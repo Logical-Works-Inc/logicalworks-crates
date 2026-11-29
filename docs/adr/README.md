@@ -117,3 +117,4 @@ Records are numbered and append-only: `NNNN-short-name.md`, four digits, one dec
 | [0092](0092-a-process-starts-only-through-the-owned-command.md) | A process starts only through the owned `Command` |
 | [0093](0093-the-process-kind-is-modelled-by-kani.md) | The process kind is modelled by Kani on an allocation-free host |
 | [0094](0094-an-address-rule-judges-every-answer-before-a-dial.md) | An address rule judges every answer before a dial |
+| [0095](0095-one-call-for-every-answer-the-app-edge-writes.md) | One call for every answer the app edge writes, off the driver and bounded |

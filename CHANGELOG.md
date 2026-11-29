@@ -9,6 +9,7 @@ breaks are listed explicitly under the crate.
 
 ## Releases, newest first
 
+- lgwks_bot 10.1.0 - 2026-11-29: [notes](docs/changelog/30-an-app-hears-every-answer-2026-11-29.md)
 - lgwks_std 5.1.0 - 2026-11-28: [notes](docs/changelog/29-an-address-rule-judges-every-dial-2026-11-28.md)
 - lgwks_bot 10.0.3 - 2026-11-24: [notes](docs/changelog/28-a-denied-child-keeps-its-devices-2026-11-24.md)
 - lgwks_bot 10.0.2 - 2026-11-23: [notes](docs/changelog/27-one-sweep-per-machine-2026-11-23.md)
