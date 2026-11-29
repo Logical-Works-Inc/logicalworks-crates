@@ -11,6 +11,9 @@ use lgwks_bot::app::{App, AppError, Effect, Method, Principal, RequestHeaders};
 use lgwks_bot::rt::edge::EdgeStop;
 use lgwks_std::seeded::Seeded;
 
+/// What `App::observe` hears of these same answers (#1177).
+mod sim_observe;
+
 /// A test's outcome: setup failures propagate instead of panicking.
 type Outcome<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -30,6 +33,11 @@ struct Heard {
 
 /// One request on its own connection, with exactly the headers given.
 fn ask(to: SocketAddr, request: &str, shown: &[Shown<'_>]) -> Outcome<Heard> {
+    send(to, request, shown, b"")
+}
+
+/// [`ask`] carrying `payload` as the request body.
+fn send(to: SocketAddr, request: &str, shown: &[Shown<'_>], payload: &[u8]) -> Outcome<Heard> {
     let mut wire = TcpStream::connect(to)?;
     let mut bytes =
         format!("{request} HTTP/1.1\r\nhost: edge\r\nconnection: close\r\n").into_bytes();
@@ -39,7 +47,8 @@ fn ask(to: SocketAddr, request: &str, shown: &[Shown<'_>]) -> Outcome<Heard> {
         bytes.extend_from_slice(value);
         bytes.extend_from_slice(b"\r\n");
     }
-    bytes.extend_from_slice(b"content-length: 0\r\n\r\n");
+    bytes.extend_from_slice(format!("content-length: {}\r\n\r\n", payload.len()).as_bytes());
+    bytes.extend_from_slice(payload);
     wire.write_all(&bytes)?;
     let mut raw = Vec::new();
     if let Err(cause) = wire.read_to_end(&mut raw) {

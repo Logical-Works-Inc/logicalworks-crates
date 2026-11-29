@@ -203,6 +203,8 @@ where
             authenticator: None,
             commands: super::CommandLimits::default(),
             budget: None,
+            observer: None,
+            observe_clock: None,
             routes,
             ons: Vec::new(),
         };

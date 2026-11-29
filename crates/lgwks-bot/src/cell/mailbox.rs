@@ -39,6 +39,8 @@ struct Inner<J> {
     /// Jobs of the batch the worker took last and may still be serving; they
     /// count against the bound with the queue until the next take.
     serving: usize,
+    /// Pushes refused as full since a counting take last read them.
+    full: u64,
 }
 
 /// Why a push did not queue. The job travels back so the caller decides what
@@ -62,6 +64,7 @@ impl<J> Mailbox<J> {
                 closed: false,
                 parked: 0,
                 serving: 0,
+                full: 0,
             }),
             room: Condvar::new(),
             work: Condvar::new(),
@@ -96,6 +99,7 @@ impl<J> Mailbox<J> {
         }
         let held = inner.queue.len().saturating_add(inner.serving);
         if held >= self.bound {
+            inner.full = inner.full.saturating_add(1);
             lgwks_std::trace::debug!(held, bound = self.bound, "cell: a push met a full mailbox");
             return Err(PushRefused::Full(job));
         }
@@ -188,13 +192,24 @@ impl<J> Mailbox<J> {
     ///
     /// [`CellError::Poisoned`] on a poisoned lock.
     pub(crate) fn take_one(&self) -> Result<Option<J>, CellError> {
+        Ok(self.take_one_counted()?.map(|(job, _full)| job))
+    }
+
+    /// [`Mailbox::take_one`], with how many pushes the full mailbox refused since
+    /// the last take, read under the same lock. A refusal is seen by a full
+    /// mailbox, so a later take always follows it and none goes unreported.
+    ///
+    /// # Errors
+    ///
+    /// [`CellError::Poisoned`] on a poisoned lock.
+    pub(crate) fn take_one_counted(&self) -> Result<Option<(J, u64)>, CellError> {
         let Some(mut inner) = self.lock() else {
             lgwks_std::trace::warn!(bound = self.bound, "cell: a taker met a poisoned mailbox");
             return Err(CellError::Poisoned { what: "mailbox" });
         };
         loop {
             if let Some(job) = inner.queue.pop_front() {
-                return Ok(Some(job));
+                return Ok(Some((job, core::mem::take(&mut inner.full))));
             }
             if inner.closed {
                 return Ok(None);

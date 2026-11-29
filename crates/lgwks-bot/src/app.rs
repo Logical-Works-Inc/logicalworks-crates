@@ -32,6 +32,9 @@
 //! [`App::budget`] gives every tenant a unit allowance per window, spent by each
 //! effect the dispatcher serves; one past it is answered
 //! [`EffectResult::Refused`] and never served.
+//!
+//! [`App::observe`] is told of every answer the edge writes, refusals and the
+//! probe included, so a host can log, count and time them (ADR 0095).
 
 use core::fmt;
 use std::net::TcpListener;
@@ -49,6 +52,7 @@ mod budget;
 mod check;
 mod command;
 mod error;
+mod observe;
 mod serve;
 #[cfg(test)]
 mod sim_app;
@@ -58,6 +62,8 @@ mod sim_budget;
 mod sim_command;
 #[cfg(test)]
 mod sim_command_faults;
+#[cfg(test)]
+mod sim_observe;
 mod transition;
 
 pub use crate::cell::{Effect, EffectResult, OnInput, ReplyTag};
@@ -65,10 +71,12 @@ pub use auth::{Principal, RequestHeaders};
 pub use budget::BudgetLimits;
 pub use command::CommandLimits;
 pub use error::AppError;
+pub use observe::Answered;
 
 use auth::Authenticate;
 use budget::Ledger;
 use error::refused;
+use observe::Observing;
 use transition::{Answers, AppCell, AppRunner, OnEntry, RouteEntry};
 
 /// A plan may carry at most this many bytes.
@@ -198,6 +206,10 @@ pub struct App<S = ()> {
     commands: CommandLimits,
     /// The per-tenant budget and the clock it is read on, when the app has one.
     budget: Option<(BudgetLimits, Clock)>,
+    /// Who is told of each answer, when the app names one.
+    observer: Option<observe::Observer>,
+    /// The clock answers are timed on for the observer; the wall clock when none.
+    observe_clock: Option<Clock>,
     /// Routes in registration order.
     routes: Vec<RouteEntry<S>>,
     /// `on` handlers in registration order.
@@ -226,6 +238,8 @@ impl App<()> {
             authenticator: None,
             commands: CommandLimits::default(),
             budget: None,
+            observer: None,
+            observe_clock: None,
             routes: Vec::new(),
             ons: Vec::new(),
         }
@@ -243,6 +257,8 @@ impl App<()> {
             authenticator: self.authenticator,
             commands: self.commands,
             budget: self.budget,
+            observer: self.observer,
+            observe_clock: self.observe_clock,
             routes: Vec::new(),
             ons: Vec::new(),
         }
@@ -416,18 +432,132 @@ where
         self
     }
 
+    /// Call `observer` once for every answer the edge writes: each refusal, the
+    /// probe, and each answer of a route or a command.
+    ///
+    /// The observer is synchronous and should do no I/O. It runs on one thread of
+    /// its own, after the answer is decided, so it can neither change an answer
+    /// nor hold a driver worker. Up to 4,096 answers wait for it; one past that is
+    /// not heard, and [`Answered::missed`] on a later call counts it. A panic ends
+    /// that call alone. [`App::serve`] returns once every waiting answer was heard,
+    /// so an observer that never returns holds that return. An app with no observer
+    /// starts no thread and reads no clock. A later call replaces the observer.
+    ///
+    /// Nothing is heard for a request the app never answered: a request head the
+    /// HTTP layer refused itself, a connection whose authenticator panicked, or a
+    /// caller that left while its request was held.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use std::sync::Arc;
+    /// use std::sync::atomic::{AtomicU64, Ordering};
+    ///
+    /// use lgwks_bot::app::{Answered, App};
+    ///
+    /// let faults = Arc::new(AtomicU64::new(0));
+    /// let counted = Arc::clone(&faults);
+    /// let app = App::new("counted").observe(move |answered: &Answered<'_>| {
+    ///     if answered.status() >= 500 {
+    ///         counted.fetch_add(1, Ordering::Relaxed);
+    ///     }
+    /// });
+    /// assert!(app.check().is_ok());
+    /// ```
+    #[must_use]
+    pub fn observe<F>(mut self, observer: F) -> Self
+    where
+        F: Fn(&Answered<'_>) + Send + Sync + 'static,
+    {
+        self.observer = Some(Arc::new(observer));
+        self
+    }
+
+    /// Time each observed answer on `clock` instead of the wall clock.
+    ///
+    /// It governs [`Answered::elapsed`] alone: budgets read the clock
+    /// [`App::budget`] was given, and a held command's deadline is the driver's.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use std::time::Duration;
+    ///
+    /// use lgwks_bot::app::{Answered, App};
+    /// use lgwks_bot::clock::Clock;
+    ///
+    /// let app = App::new("timed")
+    ///     .observe_clock(Clock::virtual_at(Duration::ZERO))
+    ///     .observe(|answered: &Answered<'_>| assert_eq!(answered.elapsed(), Duration::ZERO));
+    /// assert!(app.check().is_ok());
+    /// ```
+    #[must_use]
+    pub fn observe_clock(mut self, clock: Clock) -> Self {
+        self.observe_clock = Some(clock);
+        self
+    }
+
     /// Check the app, then serve `listener` until `stop`, answering every
     /// tenant from its own state.
     ///
     /// # Errors
     ///
-    /// Whatever [`App::check`] refuses, [`AppError::Spawn`] when no worker
-    /// could start, and [`AppError::ServeIo`] when the listener fails.
-    pub fn serve(self, listener: TcpListener, stop: &EdgeStop) -> Result<(), AppError> {
+    /// Whatever [`App::check`] refuses, [`AppError::Spawn`] when no worker or
+    /// observer thread could start, and [`AppError::ServeIo`] when the listener
+    /// fails.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use std::net::TcpListener;
+    ///
+    /// use lgwks_bot::app::{App, AppError};
+    /// use lgwks_bot::rt::edge::EdgeStop;
+    ///
+    /// fn run(listener: TcpListener, stop: &EdgeStop) -> Result<(), AppError> {
+    ///     App::new("demo").serve(listener, stop)
+    /// }
+    /// ```
+    pub fn serve(mut self, listener: TcpListener, stop: &EdgeStop) -> Result<(), AppError> {
         let authenticator = self.authenticator.clone();
         let held_for = self.runs_commands().then(|| self.commands.deadline());
+        let observed = self.observer.take().map(|observer| {
+            let clock = match self.observe_clock.take() {
+                Some(clock) => clock,
+                None => Clock::wall(),
+            };
+            (observer, clock, self.route_names())
+        });
         let host = self.start(auto_workers(), DEFAULT_MAILBOX_BOUND)?;
-        serve::serve_host(&host, authenticator, held_for, listener, stop)
+        let observing = match observed {
+            Some((observer, clock, routes)) => {
+                match Observing::start(routes, clock, observer, observe::OBSERVE_BOUND) {
+                    Ok(observing) => Some(observing),
+                    Err(cause) => return refused(AppError::Spawn { cause }),
+                }
+            }
+            None => None,
+        };
+        let recorder = observing.as_ref().map(Observing::recorder);
+        let edge = serve::Edge::new(
+            &host,
+            authenticator,
+            held_for,
+            stop.token().clone(),
+            recorder,
+        );
+        serve::serve_host(edge, observing, listener, stop)
+    }
+
+    /// Each route's verb and path, for the observer to name a matched one by.
+    fn route_names(&self) -> Box<[observe::RouteName]> {
+        self.routes
+            .iter()
+            .map(|route| observe::RouteName {
+                method: route.method,
+                template: Arc::from(&*route.path),
+            })
+            .collect()
     }
 
     /// Whether this app was granted commands, and so owns a pool to run them on.

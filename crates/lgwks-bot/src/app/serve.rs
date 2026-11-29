@@ -7,11 +7,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use lgwks_deps::axum::Router;
+use lgwks_deps::axum::body::Body;
 use lgwks_deps::axum::extract::{Request as HttpRequest, State};
+use lgwks_deps::axum::http::request::Parts;
 use lgwks_deps::axum::http::{HeaderMap, HeaderValue, header};
 use lgwks_deps::axum::response::Response as HttpResponse;
 
 use super::auth::{Authenticate, RequestHeaders};
+use super::observe::{Arrival, Observing, Recorder};
 use super::transition::{AppCell, AppMessage};
 use super::{AppError, Method, Principal, normalise_path, refused};
 use crate::cell::{CellHost, DynHost, PendingReply, ReplySlot, SubmitRefused};
@@ -21,7 +24,7 @@ use crate::rt::edge::{
 use crate::rt::sync::CancellationToken;
 
 /// What every request of one serve reads.
-struct Edge<S: Clone + Default + Send + 'static> {
+pub(super) struct Edge<S: Clone + Default + Send + 'static> {
     /// The tenants.
     host: Arc<CellHost<AppCell<S>>>,
     /// Who decides who a request is, when the app names one.
@@ -30,27 +33,47 @@ struct Edge<S: Clone + Default + Send + 'static> {
     stop: CancellationToken,
     /// How long a request may be held, when the app runs commands.
     held_for: Option<Duration>,
+    /// Where each answer is queued for the app's observer, when it has one.
+    recorder: Option<Arc<Recorder>>,
 }
 
-/// Serve `host` on `listener` until `stop`, then close the host.
+impl<S> Edge<S>
+where
+    S: Clone + Default + Send + 'static,
+{
+    /// The edge over `host`.
+    pub(super) fn new(
+        host: &Arc<CellHost<AppCell<S>>>,
+        authenticator: Option<Authenticate>,
+        held_for: Option<Duration>,
+        stop: CancellationToken,
+        recorder: Option<Arc<Recorder>>,
+    ) -> Self {
+        Self {
+            host: Arc::clone(host),
+            authenticator,
+            stop,
+            held_for,
+            recorder,
+        }
+    }
+}
+
+/// Serve `edge` on `listener` until `stop`, then close its host and let the
+/// observer, when there is one, hear what is still queued.
 pub(super) fn serve_host<S>(
-    host: &Arc<CellHost<AppCell<S>>>,
-    authenticator: Option<Authenticate>,
-    held_for: Option<Duration>,
+    edge: Edge<S>,
+    observing: Option<Observing>,
     listener: TcpListener,
     stop: &EdgeStop,
 ) -> Result<(), AppError>
 where
     S: Clone + Default + Send + 'static,
 {
-    let edge = Edge {
-        host: Arc::clone(host),
-        authenticator,
-        stop: stop.token().clone(),
-        held_for,
-    };
+    let host = Arc::clone(&edge.host);
     let served = serve_http(edge, listener, stop);
     host.close();
+    drop(observing);
     served
 }
 
@@ -110,13 +133,40 @@ fn admit(
     }
 }
 
-/// Queue one request on its tenant's cell and await the answer.
-async fn ingress<S>(State(edge): State<Arc<Edge<S>>>, request: HttpRequest) -> HttpResponse
+/// The one exit of the edge: every answer it writes leaves through here, where
+/// the app's observer, when it has one, is told of it.
+pub(super) async fn ingress<S>(
+    State(edge): State<Arc<Edge<S>>>,
+    request: HttpRequest,
+) -> HttpResponse
 where
     S: Clone + Default + Send + 'static,
 {
     let (parts, body) = request.into_parts();
+    let Some(recorder) = edge.recorder.as_deref() else {
+        return respond(&edge, &parts, body, None).await;
+    };
+    let mut arrival = recorder.arrived(parts.method.as_str(), parts.uri.path());
+    let response = respond(&edge, &parts, body, Some(&mut arrival)).await;
+    recorder.answered(arrival, &response);
+    response
+}
+
+/// Queue one request on its tenant's cell and await the answer, telling
+/// `arrival`, when the app is observed, what the edge learnt on the way.
+async fn respond<S>(
+    edge: &Edge<S>,
+    parts: &Parts,
+    body: Body,
+    arrival: Option<&mut Arrival>,
+) -> HttpResponse
+where
+    S: Clone + Default + Send + 'static,
+{
     if let Some(probe) = liveness(parts.method.as_str(), parts.uri.path(), &edge.stop) {
+        if let Some(arrival) = arrival {
+            arrival.probed(parts.uri.path());
+        }
         return probe;
     }
     let Some((tenant, rest)) = tenant_of(parts.uri.path()) else {
@@ -132,6 +182,9 @@ where
         },
         None => None,
     };
+    if let Some(arrival) = arrival {
+        arrival.admitted(tenant, principal.as_ref());
+    }
     let Some(method) = Method::parse(parts.method.as_str()) else {
         return answer(405, b"an app route answers GET or POST".to_vec());
     };

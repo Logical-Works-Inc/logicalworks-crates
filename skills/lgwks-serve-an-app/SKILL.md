@@ -77,6 +77,7 @@ This is the doctest on `App::route_as` in `crates/lgwks-bot/src/app.rs`, which c
 | `budget(BudgetLimits::new(units, window, tenants), clock)` | A unit allowance per tenant per window; one past it is `Refused` |
 | `approvals(store)` | Parks `AwaitApproval` through the same store a flow's approval uses |
 | `command_limits(limits)` | Bounds `Effect::Command` on its own pool |
+| `observe(f)` and `observe_clock(c)` | One call per answer the edge writes, refusals included, on a thread of its own |
 
 A request names its tenant in its path, as `t/{tenant}/{rest}` under a leading slash, and the health route names none and is answered by the edge itself. Each tenant owns its own state.
 
