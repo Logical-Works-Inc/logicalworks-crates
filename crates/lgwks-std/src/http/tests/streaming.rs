@@ -272,6 +272,16 @@ fn post_stream_reads_each_sse_event_as_it_lands() -> Result<(), Box<dyn std::err
         if !text.starts_with("POST /v1/chat ") {
             return Err(std::io::Error::other(format!("not the POST: {text}")));
         }
+        // The body is read whole before the reply: a socket closed with unread
+        // bytes sends RST, and the client's next read of the reply fails as a
+        // disconnect (PR #1188, the lgwks-std full job, run on Linux).
+        let ended = head
+            .windows(4)
+            .position(|window| window == b"\r\n\r\n")
+            .ok_or_else(|| std::io::Error::other("the head has no end"))?;
+        let held = head.len().saturating_sub(ended.saturating_add(4));
+        let mut rest = vec![0_u8; br#"{"stream":true}"#.len().saturating_sub(held)];
+        std::io::Read::read_exact(&mut stream, &mut rest)?;
         stream.write_all(
             b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n",
         )?;
