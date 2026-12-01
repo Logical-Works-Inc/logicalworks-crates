@@ -244,6 +244,34 @@ fn all_stop(pids: &[i32]) -> Result<bool, Box<dyn Error>> {
     Ok(stopped.is_some())
 }
 
+/// Whether every record in the `leases` ledger is unlocked within the budget:
+/// free exactly when its owner and its lifeline have both exited. On Linux
+/// `running_processes` counts a process whose SIGKILL is pending as stopped,
+/// before its exit closes the record, so a sweep started on that answer met a
+/// lock the dying lifeline still held and rightly released nothing (PR #1188,
+/// slice 9/10, both-deadbeefcafe0001-0).
+fn records_unlocked(leases: &Path) -> Result<bool, Box<dyn Error>> {
+    let freed = poll_within(TABLE_BUDGET, || {
+        for entry in std::fs::read_dir(leases)? {
+            let path = entry?.path();
+            let record = match std::fs::File::open(&path) {
+                Ok(record) => record,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(error) => {
+                    lgwks_std::trace::debug!(%error, path = %path.display(), "a case record could not be opened");
+                    return Err(error.into());
+                }
+            };
+            // A lock taken here is let go when `record` drops, at once.
+            if record.try_lock().is_err() {
+                return Ok(None);
+            }
+        }
+        Ok(Some(()))
+    })?;
+    Ok(freed.is_some())
+}
+
 /// The variable that puts this binary in the sweeper role: a later process
 /// whose first hold sweeps the ledger the dead owner left.
 const SWEEPER_VAR: &str = "LGWKS_LEDGER_SWEEPER";
@@ -352,6 +380,10 @@ fn one_case(plan: &Plan, tag: &str, death: Death) -> TestResult {
         assert!(
             !early,
             "{tag}: a release ran with no lifeline alive, or the lifeline outlived its SIGKILL"
+        );
+        assert!(
+            records_unlocked(&dir.0.join("leases"))?,
+            "{tag}: a record stayed locked after its owner and lifeline were killed"
         );
         sweep_from(&dir.0)?;
     }
