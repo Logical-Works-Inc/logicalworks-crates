@@ -298,7 +298,10 @@ jobs:
       # The listings are fetched by id from the same REST answer the wait
       # matched. A second listing (download-artifact's) lagged it: bot-rest's
       # listing was created at 17:27:08, the wait saw it at 17:27:09.15, and
-      # the download listed 12 of 13 at 17:27:09.49 (run 45448206410).
+      # the download listed 12 of 13 at 17:27:09.49 (run 45448206410). A zip
+      # fetched the moment its artifact is listed can still answer 404, which
+      # curl's plain --retry never retries (PR #1188, 2026-12-01), so every
+      # error is retried.
       - name: Wait for and fetch the Linux suite listings
         env:
           TOKEN: ${{ github.token }}
@@ -322,7 +325,7 @@ jobs:
                 id="${before##*\"id\":}"
                 id="${id%%,*}"
                 mkdir -p "${dir}"
-                curl -fsSL --max-time 30 --retry 3 -H "Authorization: Bearer ${TOKEN}" -o /tmp/listing.zip "${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/actions/artifacts/${id}/zip"
+                curl -fsSL --max-time 30 --retry 5 --retry-delay 1 --retry-all-errors -H "Authorization: Bearer ${TOKEN}" -o /tmp/listing.zip "${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/actions/artifacts/${id}/zip"
                 unzip -o -q /tmp/listing.zip -d "${dir}"
                 test -s "${file}"
               done
@@ -1617,13 +1620,41 @@ jobs:
           pattern: lgwks-bot-junit-*
           path: acceptance-artifact
       # The Linux reports come from the bot rows, which a routed pull request
-      # skips (ADR 0086).
+      # skips (ADR 0086). Each is a small artifact of its own; fetched one after
+      # another they cost 41 s of a 300 s run (run 46657073013, 22 reports of
+      # 150 KB in all), so they are listed once and fetched 8 at a time into
+      # the layout download-artifact wrote: acceptance-junit/<name>/junit.xml.
+      # A fetch the API answers 5xx is tried three times, then fails the step.
       - name: Download the Linux and Windows JUnit reports
         if: needs.changes.outputs.code != 'false' && needs.changes.outputs.bot != 'false'
-        uses: actions/download-artifact@v8
-        with:
-          pattern: acceptance-junit-*
-          path: acceptance-junit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p acceptance-junit acceptance-zips
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100" --jq '.artifacts[] | select(.name | startswith("acceptance-junit-")) | select(.expired | not) | "\(.id) \(.name)"' > junit-artifacts.txt
+          echo "$(wc -l < junit-artifacts.txt) JUnit reports"
+          fetch() {
+            for attempt in 1 2 3; do
+              if gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$1/zip" > "acceptance-zips/$2.zip"; then
+                unzip -q -o "acceptance-zips/$2.zip" -d "acceptance-junit/$2"
+                return
+              fi
+              sleep "$attempt"
+            done
+            echo "::error::JUnit report $2 could not be fetched"
+            return 1
+          }
+          pids=()
+          while read -r id name; do
+            fetch "$id" "$name" &
+            pids+=("$!")
+            if [ "${#pids[@]}" -ge 8 ]; then
+              for pid in "${pids[@]}"; do wait "$pid"; done
+              pids=()
+            fi
+          done < junit-artifacts.txt
+          for pid in "${pids[@]}"; do wait "$pid"; done
       # A pull request records the Linux receipt; the merge queue and main
       # record the Darwin and Windows ones too, from the jobs only they run.
       - name: Record acceptance receipts
