@@ -13,22 +13,10 @@
 //! rule and lookup) differ from the client's runs on a one-shot agent instead:
 //! still correct, just unpooled for that call. Two clones of one client share
 //! the same pool; two clients built separately share nothing.
-//!
-//! ```rust
-//! # fn main() -> Result<(), Box<dyn std::error::Error>> {
-//! use lgwks_std::http::{Client, Options, PoolConfig};
-//! let pool = PoolConfig::default().max_idle_connections_per_host(4);
-//! let client = Client::with_pool(Options::default(), pool)?;
-//! assert_eq!(
-//!     client.options().pool.max_idle_connections_per_host,
-//!     4,
-//!     "the client carries the pool it was built with"
-//! );
-//! # Ok(())
-//! # }
-//! ```
+//! [`Client::post_stream_with`] shows a pooled client built and used.
 //!
 //! [`Client`]: super::Client
+//! [`Client::post_stream_with`]: super::Client::post_stream_with
 
 use super::stream::StreamResponse;
 use super::walk::Method;
@@ -187,5 +175,56 @@ impl Client {
     /// [`StreamResponse::into_sse`] dispatches its body as events.
     pub fn get_stream(&self, url: &str) -> Result<StreamResponse, Error> {
         super::walk::exchange_stream_on(&self.agent, url, Method::Get, &self.options)
+    }
+
+    /// POST `body` to `url` with `content_type` and per-call `options`, and
+    /// leave the answer's body on the wire (#1174).
+    ///
+    /// A model gateway answers a completion as server-sent events: this is
+    /// how a caller reads each event as it lands instead of waiting for the
+    /// whole reply. The per-call options work as in [`Client::post_with`]: one
+    /// that changes an agent-level setting runs on a one-shot agent. Reading
+    /// the body to its end returns the connection to the pool; a body dropped
+    /// half-read closes it. The status is known before the body is read, so a
+    /// refusal can be read whole with [`StreamedBody::read_chunk`].
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// use lgwks_std::http::{Client, Options, PoolConfig};
+    /// let pool = PoolConfig::default().max_idle_connections_per_host(4);
+    /// let client = Client::with_pool(Options::default(), pool)?;
+    /// // Port 9 is the discard service, closed here, so the call is a typed
+    /// // transport error and never a body.
+    /// let refused = client.post_stream_with(
+    ///     "http://127.0.0.1:9/v1/chat/completions",
+    ///     "application/json",
+    ///     br#"{"stream":true}"#,
+    ///     client.options(),
+    /// );
+    /// assert!(refused.is_err(), "a closed port is refused, never a body");
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// [`StreamedBody::read_chunk`]: super::StreamedBody::read_chunk
+    pub fn post_stream_with(
+        &self,
+        url: &str,
+        content_type: &str,
+        body: &[u8],
+        options: &Options,
+    ) -> Result<StreamResponse, Error> {
+        let method = Method::Post { content_type, body };
+        if super::exchange::agent_settings_differ(&self.options, options) {
+            let one_shot = Options {
+                addressing: options.addressing.or(&self.options.addressing),
+                ..options.clone()
+            };
+            let agent = super::exchange::agent_for(&one_shot, &one_shot.pool)?;
+            return super::walk::exchange_stream_on(&agent, url, method, &one_shot);
+        }
+        super::walk::exchange_stream_on(&self.agent, url, method, options)
     }
 }

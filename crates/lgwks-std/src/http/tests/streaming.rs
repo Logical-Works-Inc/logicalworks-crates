@@ -256,6 +256,57 @@ fn streamed_redirect_lands_and_streams() -> Result<(), Box<dyn std::error::Error
     Ok(())
 }
 
+/// A POSTed completion streams (#1174): the request body reaches the server,
+/// and each server-sent event is read as it lands, before the stream ends.
+/// Source: the OpenAI and Anthropic streaming APIs answer a POST with
+/// `text/event-stream` (WHATWG HTML, server-sent events).
+#[test]
+fn post_stream_reads_each_sse_event_as_it_lands() -> Result<(), Box<dyn std::error::Error>> {
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let port = listener.local_addr()?.port();
+    let (heard, hear) = std::sync::mpsc::sync_channel::<()>(0);
+    let server = fixture_thread(move || -> std::io::Result<()> {
+        let (mut stream, _) = listener.accept()?;
+        let head = read_request_head(&mut stream)?;
+        let text = String::from_utf8_lossy(&head).into_owned();
+        if !text.starts_with("POST /v1/chat ") {
+            return Err(std::io::Error::other(format!("not the POST: {text}")));
+        }
+        stream.write_all(
+            b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n",
+        )?;
+        let first = b"data: {\"n\":1}\n\n";
+        stream.write_all(format!("{:X}\r\n", first.len()).as_bytes())?;
+        stream.write_all(first)?;
+        stream.write_all(b"\r\n")?;
+        stream.flush()?;
+        // The second event waits until the client has read the first, so the
+        // first is proven to land before the stream ends.
+        heard.send(()).map_err(std::io::Error::other)?;
+        let second = b"data: [DONE]\n\n";
+        stream.write_all(format!("{:X}\r\n", second.len()).as_bytes())?;
+        stream.write_all(second)?;
+        stream.write_all(b"\r\n0\r\n\r\n")
+    })?;
+    let client = Client::new(quiet())?;
+    let response = client.post_stream_with(
+        &format!("http://127.0.0.1:{port}/v1/chat"),
+        "application/json",
+        br#"{"stream":true}"#,
+        client.options(),
+    )?;
+    assert_eq!(response.status(), 200, "the stream head answers");
+    let mut events = response.into_sse();
+    let first = events.next_event()?.ok_or("the first event must land")?;
+    assert_eq!(first.data(), "{\"n\":1}", "the first event lands whole");
+    hear.recv()?;
+    let second = events.next_event()?.ok_or("the second event must land")?;
+    assert_eq!(second.data(), "[DONE]", "then the end marker");
+    assert!(events.next_event()?.is_none(), "and the stream ends");
+    join_server(server)?;
+    Ok(())
+}
+
 /// A fetch refusal the pagination tests carry: typed, so `?` keeps working.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct FetchRefusal(&'static str);
