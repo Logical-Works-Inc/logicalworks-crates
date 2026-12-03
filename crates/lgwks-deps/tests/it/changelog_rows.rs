@@ -100,10 +100,21 @@ fn the_newest_changelog_row_is_the_manifests() -> TestResult {
         );
     }
     let link = row.link.ok_or("the newest row links no notes page")?;
-    assert!(
-        page(&link).is_ok(),
-        "the newest row links {link}, which is missing"
-    );
+    let notes = page(&link)
+        .map_err(|cause| format!("the newest row links {link}, which is unreadable: {cause}"))?;
+    // A notes page copied from the last cut and left untitled read as this
+    // release's notes: its title names each crate and version the row does.
+    let title = notes
+        .lines()
+        .next()
+        .ok_or_else(|| format!("{link} is empty"))?;
+    for release in &row.released {
+        let named = format!("{} {}", release.0, release.1);
+        assert!(
+            title.starts_with("# ") && title.contains(&named),
+            "{link} is titled {title:?}, which does not name {named}"
+        );
+    }
     let scaffold = page("crates/lgwks-deps/src/bin/lgwks/new.rs")?;
     for (constant, package) in [("BOT_VERSION", "lgwks_bot"), ("STD_VERSION", "lgwks_std")] {
         let prefix = format!("const {constant}: &str = \"");
