@@ -315,3 +315,33 @@ opt-level = 3
 
 [profile.ci-bot.package.sha2]
 opt-level = 3
+
+# lgwks_auth's suites spend their time in the post-quantum engines (ADR 0098).
+# At opt-level 0, SLH-DSA-SHAKE-256s signing ran
+# `sim_root::sim_a_root_signature_needs_all_three_parts` past 60 s, and
+# workspace slice 6/10 was cancelled at its limit (run 47190875858).
+[profile.ci-bot.package.keccak]
+opt-level = 3
+
+[profile.ci-bot.package.slh-dsa]
+opt-level = 3
+
+[profile.ci-bot.package.ml-dsa]
+opt-level = 3
+
+[profile.ci-bot.package.ml-kem]
+opt-level = 3
+
+[profile.ci-bot.package.p384]
+opt-level = 3
+
+[profile.ci-bot.package.primeorder]
+opt-level = 3
+
+# The engines are generic, so their hot loops compile inside lgwks_auth, the
+# crate that instantiates them: it needs the same opt-level.
+[profile.ci-bot.package.lgwks_auth]
+opt-level = 3
+
+[profile.ci-bot.package.sha3]
+opt-level = 3
