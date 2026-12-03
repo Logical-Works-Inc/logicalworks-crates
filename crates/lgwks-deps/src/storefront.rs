@@ -56,6 +56,8 @@ pub use crate::tokio;
 pub use crate::tower_http;
 #[cfg(feature = "desktop-preview")]
 pub use crate::winit;
+#[cfg(feature = "pqc")]
+pub use crate::{aes_gcm, ml_dsa, ml_kem, p384, sha2, sha3, shake, slh_dsa, zeroize};
 #[cfg(feature = "ml-candle")]
 pub use crate::{candle_core, candle_nn, candle_transformers};
 #[cfg(feature = "otel")]

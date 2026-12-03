@@ -6,6 +6,7 @@ members = [
     "crates/lgwks-deps",
     "crates/lgwks-macros",
     "crates/drishti",
+    "crates/lgwks-auth",
 ]
 resolver = "2"
 
@@ -27,7 +28,7 @@ lgwks_ast = { version = "6.1.1", path = "crates/lgwks-ast" }
 lgwks_macros = { version = "2.1.4", path = "crates/lgwks-macros" }
 # The storefront's default selection is empty; dependents opt into storefront
 # features such as `tokio` explicitly.
-lgwks_deps = { version = "9.0.0", path = "crates/lgwks-deps", default-features = false }
+lgwks_deps = { version = "9.1.0", path = "crates/lgwks-deps", default-features = false }
 
 [profile.release]
 opt-level = 3

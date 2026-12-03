@@ -14,13 +14,13 @@ lgwks_std ──► lgwks_ast ──► lgwks_deps ──► lgwks_macros ──
 `lgwks_ast` needs only `lgwks_std`, and only for its `tool`. `lgwks_deps` needs
 `lgwks_std` and `lgwks_ast` (#787). `lgwks_macros` needs all three, `lgwks_bot`
 needs those and `lgwks_macros`, and `drishti` needs `lgwks_bot`, `lgwks_std` and
-`lgwks_deps`. `the_publish_order_is_the_dependency_order` reads this list against
-the manifests. Skip a crate that did not move:
-
+`lgwks_deps`. The new `lgwks_auth` needs `lgwks_std` and `lgwks_deps`.
+`the_publish_order_is_the_dependency_order` reads it against the manifests; skip a crate that did not move:
 ```sh
 cargo publish -p lgwks_std    --locked
 cargo publish -p lgwks_ast    --locked   # needs lgwks_std
 cargo publish -p lgwks_deps   --locked   # needs lgwks_std, lgwks_ast
+cargo publish -p lgwks_auth   --locked   # needs lgwks_std, lgwks_deps
 cargo publish -p lgwks_macros --locked   # needs lgwks_deps, lgwks_ast, lgwks_std
 cargo publish -p lgwks_bot    --locked   # needs all of the above
 cargo publish -p drishti      --locked   # last: needs lgwks_bot

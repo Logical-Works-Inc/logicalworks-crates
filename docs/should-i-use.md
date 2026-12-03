@@ -1,8 +1,8 @@
 # Should I use logicalworks-crates?
 
-`logicalworks-crates` is the Rust repository of Logical Works Incorporated: six
+`logicalworks-crates` is the Rust repository of Logical Works Incorporated: seven
 independently versioned crates, each usable alone (`lgwks_std`, `lgwks_bot`,
-`lgwks_ast`, `lgwks_macros`, `lgwks_deps` and `drishti`, at the versions the
+`lgwks_ast`, `lgwks_macros`, `lgwks_deps`, `lgwks_auth` and `drishti`, at the versions the
 [root README](../README.md#crates) lists). It is not a framework and not a rewrite of the
 ecosystem: it is the layer where a program's authority, its dependency graph and
 its code reading are decided once instead of in every project.
@@ -35,6 +35,8 @@ ecosystem, a support contract, or a package whose bus factor you can ignore.
 - You want "what third-party code is in this build, and who approved it?"
   answered by a command rather than an archaeology project. → `lgwks_deps`
   (`lgwks-deps init .`, `lgwks-deps check .`).
+- You want signatures and encryption to a key that stay safe if lattices or
+  elliptic curves fall, at NIST Level 5. → `lgwks_auth` (`SigningKey`, `seal`).
 - You want the Logical Works brand as data (tokens with WCAG grades, the eleven
   seeded ink effects) or a GPU residency model whose every frame replays by seed.
   → `drishti` (`drishti tokens`, `drishti ink`, `drishti present`).
@@ -56,7 +58,7 @@ ecosystem, a support contract, or a package whose bus factor you can ignore.
 - **You want a distributed system.** These crates refuse a network path rather
   than pretend; read [distributed boundaries](distributed-boundaries.md) first.
 - **`MPL-2.0` is a problem for you.** `lgwks_bot` is file-level copyleft;
-  `lgwks_std`, `lgwks_ast`, `lgwks_deps`, `lgwks_macros` and `drishti` are Apache-2.0. The rule and the
+  `lgwks_std`, `lgwks_ast`, `lgwks_deps`, `lgwks_macros`, `lgwks_auth` and `drishti` are Apache-2.0. The rule and the
   commercial licence are in [`LICENSING.md`](../LICENSING.md).
 - **You need breadth.** One crate here does not replace a stack: adopting
   `lgwks_ast` does not ask you to drop tokio or serde, and adopting `lgwks_bot`
@@ -71,6 +73,7 @@ ecosystem, a support contract, or a package whose bus factor you can ignore.
 | `lgwks_ast` | A linter, codemod or audit reads several languages into one shape | You need a parser generator, or one language with a bespoke parser |
 | `lgwks_macros` | You are using `script!`; it is reached through `lgwks_bot` | Always: there is no standalone reason to depend on it |
 | `lgwks_deps` | You want dependency admission, an audit command, and a storefront where you select each third-party stack | You want a licence scanner or an SBOM generator; it is neither |
+| `lgwks_auth` | A key must stay safe past 2030: release signing, identity records, data sealed to a recipient | You need FIPS 140-3 validated modules or a TLS stack; it is neither |
 | `drishti` | You want the brand's tokens, ink effects or residency model as deterministic, replayable code, or its design publication | You need a usable UI framework today: its proof gates G01–G15 are blocked and no browser host exists |
 
 ## What you are not buying

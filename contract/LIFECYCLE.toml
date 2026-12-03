@@ -315,6 +315,69 @@ last_reviewed = "2026-11-02"
 review = "https://github.com/Logical-Works-Inc/logicalworks-crates/issues/785"
 
 [[lifecycle]]
+crate = "ml-kem"
+replacement = "An ML-KEM-1024 in lgwks_auth with no third-party edge, proven on the FIPS 203 vectors."
+removal_trigger = "Composite KEM vectors pass without the ml-kem edge and no consumer remains."
+last_reviewed = "2026-12-03"
+review = "https://github.com/Logical-Works-Inc/logicalworks-crates/issues/1197"
+
+[[lifecycle]]
+crate = "ml-dsa"
+replacement = "An ML-DSA-87 in lgwks_auth with no third-party edge, proven on the FIPS 204 vectors."
+removal_trigger = "Composite signature vectors pass without the ml-dsa edge and no consumer remains."
+last_reviewed = "2026-12-03"
+review = "https://github.com/Logical-Works-Inc/logicalworks-crates/issues/1197"
+
+[[lifecycle]]
+crate = "slh-dsa"
+replacement = "The slh-dsa 0.2.0 release, then an SLH-DSA in lgwks_auth proven on the FIPS 205 vectors."
+removal_trigger = "Root signatures verify on a slh-dsa 0.2.0 release with no release-candidate lock and no consumer remains."
+last_reviewed = "2026-12-03"
+review = "https://github.com/Logical-Works-Inc/logicalworks-crates/issues/1197"
+
+[[lifecycle]]
+crate = "p384"
+replacement = "P-384 arithmetic in lgwks_auth with no third-party edge."
+removal_trigger = "Both composites pass their vectors without the p384 edge and no consumer remains."
+last_reviewed = "2026-12-03"
+review = "https://github.com/Logical-Works-Inc/logicalworks-crates/issues/1197"
+
+[[lifecycle]]
+crate = "aes-gcm"
+replacement = "An estate AES-256-GCM with no third-party edge."
+removal_trigger = "Sealed messages open without the aes-gcm edge and no consumer remains."
+last_reviewed = "2026-12-03"
+review = "https://github.com/Logical-Works-Inc/logicalworks-crates/issues/1197"
+
+[[lifecycle]]
+crate = "sha2"
+replacement = "SHA-512 exposed by lgwks_std::hash."
+removal_trigger = "lgwks_auth pre-hashes without the sha2 edge and no consumer remains."
+last_reviewed = "2026-12-03"
+review = "https://github.com/Logical-Works-Inc/logicalworks-crates/issues/1197"
+
+[[lifecycle]]
+crate = "sha3"
+replacement = "SHA3-256 exposed by lgwks_std::hash."
+removal_trigger = "The KEM combiner and seal KDF hash without the sha3 edge and no consumer remains."
+last_reviewed = "2026-12-03"
+review = "https://github.com/Logical-Works-Inc/logicalworks-crates/issues/1197"
+
+[[lifecycle]]
+crate = "shake"
+replacement = "A seedable SHAKE256 stream in lgwks_std::random."
+removal_trigger = "lgwks_auth entropy draws without the shake edge and no consumer remains."
+last_reviewed = "2026-12-03"
+review = "https://github.com/Logical-Works-Inc/logicalworks-crates/issues/1197"
+
+[[lifecycle]]
+crate = "zeroize"
+replacement = "A volatile wipe primitive in lgwks_std."
+removal_trigger = "Every lgwks_auth secret wipes on drop without the zeroize edge and no engine needs it."
+last_reviewed = "2026-12-03"
+review = "https://github.com/Logical-Works-Inc/logicalworks-crates/issues/1197"
+
+[[lifecycle]]
 crate = "prettyplease"
 replacement = "An estate Rust pretty-printer in lgwks_ast once formatting needs no third-party edge."
 removal_trigger = "`lgwks expand` formats without the prettyplease edge and no consumer remains."

@@ -507,6 +507,57 @@ words = ["aead", "chacha20poly1305", "chacha", "poly1305", "sealed records", "au
 replaces = ["chacha20poly1305 as a direct edge", "an unauthenticated cipher", "plaintext records"]
 
 [[capability]]
+name = "post-quantum engines"
+path = "lgwks_deps::storefront::ml_kem"
+file = "crates/lgwks-deps/src/lib.rs"
+crate = "lgwks_deps"
+feature = "pqc"
+default = "off"
+reason = "The Level 5 post-quantum engines (ML-KEM-1024, ML-DSA-87, SLH-DSA-SHAKE-256s, P-384, AES-256-GCM, SHA-2, SHA-3, SHAKE) add 79 crates and 2.4 s of cold build that no other caller needs, so only lgwks_auth selects them. One flag: --features pqc (ADR 0098)."
+words = ["pqc", "post-quantum", "ml-kem", "ml-dsa", "slh-dsa", "p384", "aes-gcm", "sha3", "shake"]
+replaces = ["ml-kem or ml-dsa as a direct edge", "a hand-picked post-quantum crate"]
+
+[[capability]]
+name = "post-quantum signatures"
+path = "lgwks_auth::SigningKey"
+file = "crates/lgwks-auth/src/sign.rs"
+crate = "lgwks_auth"
+feature = "always"
+default = "on"
+words = ["signature", "sign", "verify", "ml-dsa-87", "ecdsa-p384", "composite signature", "post-quantum signature", "pq signature"]
+replaces = ["ed25519 for long-lived keys", "a hand-rolled hybrid signature", "rsa signatures"]
+
+[[capability]]
+name = "root signatures"
+path = "lgwks_auth::RootSigningKey"
+file = "crates/lgwks-auth/src/root.rs"
+crate = "lgwks_auth"
+feature = "always"
+default = "on"
+words = ["root key", "root of trust", "slh-dsa", "sphincs", "hash-based signature", "release signing", "defense in depth"]
+replaces = ["one-algorithm root keys", "a hand-rolled multi-signature"]
+
+[[capability]]
+name = "post-quantum key establishment"
+path = "lgwks_auth::DecapsulationKey"
+file = "crates/lgwks-auth/src/kem.rs"
+crate = "lgwks_auth"
+feature = "always"
+default = "on"
+words = ["kem", "ml-kem-1024", "ecdh-p384", "key exchange", "key agreement", "hybrid kem", "x25519 replacement"]
+replaces = ["x25519 alone", "x-wing at level 3", "a hand-rolled kem combiner"]
+
+[[capability]]
+name = "sealing to a public key"
+path = "lgwks_auth::seal"
+file = "crates/lgwks-auth/src/seal.rs"
+crate = "lgwks_auth"
+feature = "always"
+default = "on"
+words = ["seal", "open", "encrypt to a public key", "hpke", "envelope encryption", "aes-256-gcm", "public-key encryption"]
+replaces = ["hpke with a classical kem", "rsa-oaep", "a hand-rolled kdf and nonce"]
+
+[[capability]]
 name = "in-process tls"
 path = "lgwks_deps::storefront::tls"
 file = "crates/lgwks-deps/src/agent_standards.rs"

@@ -16,6 +16,7 @@ ml-candle = ["lgwks_deps/ml-candle"]
 ml-candle-metal = ["lgwks_deps/ml-candle-metal"]
 ml-tokenizers = ["lgwks_deps/ml-tokenizers"]
 sqlite = ["lgwks_deps/sqlite"]
+pqc = ["lgwks_deps/pqc"]
 all-storefront = [
     "appcui",
     "axum",
@@ -26,6 +27,7 @@ all-storefront = [
     "ml-candle-metal",
     "ml-tokenizers",
     "sqlite",
+    "pqc",
     "tokio-base",
     "tokio-time",
     "tokio-sync",
@@ -92,6 +94,9 @@ required-features = ["ml-tokenizers"]
 [[example]]
 name = "sqlite"
 required-features = ["sqlite"]
+[[example]]
+name = "pqc"
+required-features = ["pqc"]
 [[example]]
 name = "tokio_base"
 required-features = ["tokio-base"]

@@ -2,7 +2,7 @@
 
 The enforced rules, one short line each: rule · why · enforced by. The `invariants` lane reads this file and every
 `crates/*/INVARIANTS.md` and `INVARIANTS-<n>.md` part as one register, and refuses a part past 120 lines counted at
-120 columns (ADR 0040). The crate parts hold the rules of
+120 columns (ADR 0040). The crate parts hold the rules of [`lgwks_auth`](crates/lgwks-auth/INVARIANTS.md),
 [`lgwks_std`](crates/lgwks-std/INVARIANTS.md), [`lgwks_deps`](crates/lgwks-deps/INVARIANTS.md),
 [`lgwks_ast`](crates/lgwks-ast/INVARIANTS.md) and `lgwks_bot` ([part 1](crates/lgwks-bot/INVARIANTS.md),
 [part 2](crates/lgwks-bot/INVARIANTS-2.md), [part 3](crates/lgwks-bot/INVARIANTS-3.md)). Each test file named here

@@ -9,10 +9,8 @@ Every architecture decision in this repository is a record here, and the record 
 | `Requirements:` | 6.5: rationale | the `REQUIREMENTS.md` ids (`R1`) the decision serves; a decision that traces to nothing is not one |
 | `Viewpoint:` | 5.2: viewpoints | the model kind and conventions the view is written in |
 | `Elements and relations:` | 5.2: views | the elements (crates, modules, features) and the relations between them the record describes |
-| `## Context` | 6.5: rationale | the situation the decision answers |
-| `## Decision` | 6.5: rationale | what was decided, in the imperative |
-| `## Alternatives rejected` | 8.2: rationale | each credible alternative, why it lost, and what it cost |
-| `## Consequences` | 8.2: rationale | what the decision costs, including what stays open |
+| `## Context`, `## Decision` | 6.5: rationale | the situation the decision answers, and what was decided, in the imperative |
+| `## Alternatives rejected`, `## Consequences` | 8.2: rationale | each credible alternative, why it lost, and what it cost; what the decision costs, including what stays open |
 | `## Correspondence` | 7.3: correspondence | the other records this one supersedes, refines or relates to |
 | `## Verification` | 8.3: conformance | the test, gate or lane that holds the decision true, or `review only` with its owner |
 
@@ -118,3 +116,5 @@ Records are numbered and append-only: `NNNN-short-name.md`, four digits, one dec
 | [0095](0095-one-call-for-every-answer-the-app-edge-writes.md) | One call for every answer the app edge writes, off the driver and bounded |
 | [0096](0096-lgwks-deps-ships-the-statement-cache.md) | lgwks_deps 8.1.0 ships rusqlite's statement cache |
 | [0097](0097-gpui-leaves-the-workspace.md) | gpui leaves the workspace, and lgwks_deps 9.0.0 uploads without it |
+| [0098](0098-lgwks-auth-level-5-post-quantum.md) | lgwks_auth, the Level 5 post-quantum crate |
+| [0099](0099-lgwks-auth-ships-a-consumer-binary.md) | lgwks_auth ships the `lgwks-auth` binary |

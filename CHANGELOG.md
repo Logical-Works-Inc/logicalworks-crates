@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to the six crates are recorded here. Versions move
+All notable changes to the seven crates are recorded here. Versions move
 independently; each release lists per-crate deltas. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versioning is
 semantic from 1.0.0: a major bump breaks, a minor adds, a patch fixes
@@ -9,6 +9,7 @@ breaks are listed explicitly under the crate.
 
 ## Releases, newest first
 
+- lgwks_auth 0.1.0 / lgwks_deps 9.1.0 - 2026-12-03: [notes](docs/changelog/33-post-quantum-auth-2026-12-03.md)
 - lgwks_deps 9.0.0 - 2026-12-03: [notes](docs/changelog/32-gpui-leaves-the-storefront-2026-12-03.md)
 - lgwks_std 5.2.0 - 2026-12-01: [notes](docs/changelog/31-a-completion-streams-2026-12-01.md)
 - lgwks_bot 10.1.0 - 2026-11-29: [notes](docs/changelog/30-an-app-hears-every-answer-2026-11-29.md)

@@ -1,0 +1,392 @@
+//! Composite ML-DSA-87 + ECDSA-P384-SHA512 signatures.
+//!
+//! Byte-exact to draft-ietf-lamps-pq-composite-sigs-19. Both components sign
+//! the message representative `M' = Prefix || Label || len(ctx) || ctx ||
+//! SHA-512(M)`; ML-DSA-87 signs it with the label as its FIPS 204 context. A
+//! signature verifies only when both components do, so a forgery needs a
+//! break of lattices and of P-384.
+
+use crate::ecc;
+use crate::entropy::Entropy;
+use crate::error::{AuthError, ensure, fail, need, split};
+use lgwks_deps::ml_dsa::{
+    B32, EncodedVerifyingKey, MlDsa87, Signature as MlDsaSignature, SigningKey as MlDsaSigningKey,
+    VerifyingKey as MlDsaVerifyingKey,
+};
+use lgwks_deps::p384::{PublicKey, SecretKey};
+use lgwks_deps::sha2::{Digest, Sha512};
+use lgwks_deps::zeroize::Zeroizing;
+use std::fmt;
+
+/// The draft's fixed prefix (section 2.2).
+const PREFIX: &[u8] = b"CompositeAlgorithmSignatures2025";
+/// The draft's label for this algorithm (section 6).
+const LABEL: &[u8] = b"COMPSIG-MLDSA87-ECDSA-P384-SHA512";
+/// ML-DSA-87 seed width (FIPS 204, the 32-byte xi).
+const SEED_BYTES: usize = 32;
+/// ML-DSA-87 encoded verifying key width (FIPS 204 Table 2).
+const ML_DSA_PUBLIC_BYTES: usize = 2_592;
+/// ML-DSA-87 signature width (FIPS 204 Table 2).
+pub(crate) const ML_DSA_SIGNATURE_BYTES: usize = 4_627;
+/// The shortest DER `Ecdsa-Sig-Value`: two one-byte integers.
+const MIN_ECDSA_BYTES: usize = 8;
+/// Composite private key: ML-DSA seed then the P-384 `ECPrivateKey`.
+const SIGNING_KEY_BYTES: usize = SEED_BYTES + ecc::PRIVATE_KEY_BYTES;
+/// Composite public key: ML-DSA key then the uncompressed P-384 point.
+pub(crate) const VERIFYING_KEY_BYTES: usize = ML_DSA_PUBLIC_BYTES + ecc::POINT_BYTES;
+/// The longest composite signature.
+pub(crate) const MAX_SIGNATURE_BYTES: usize = ML_DSA_SIGNATURE_BYTES + ecc::MAX_SIGNATURE_BYTES;
+/// The longest FIPS 204 context.
+const MAX_CONTEXT: usize = 255;
+
+/// A composite ML-DSA-87 + ECDSA-P384 private key.
+///
+/// ```
+/// # fn main() -> Result<(), lgwks_auth::AuthError> {
+/// let mut entropy = lgwks_auth::Entropy::insecure_from_seed([3; 32]);
+/// let key = lgwks_auth::SigningKey::generate(&mut entropy)?;
+/// let signature = key.sign(b"invoice 42", b"billing", &mut entropy)?;
+/// key.verifying_key().verify(b"invoice 42", b"billing", &signature)?;
+/// # Ok(()) }
+/// ```
+pub struct SigningKey {
+    /// The ML-DSA key; it keeps its seed and its expanded form, and wipes both.
+    ml_dsa: MlDsaSigningKey<MlDsa87>,
+    /// The P-384 secret; it wipes itself on drop.
+    ecdsa: SecretKey,
+}
+
+impl SigningKey {
+    /// A fresh key from the stream.
+    ///
+    /// # Errors
+    ///
+    /// [`AuthError::Engine`] when four P-384 scalar draws all miss, which is
+    /// below 2^-760.
+    ///
+    /// ```
+    /// let mut entropy = lgwks_auth::Entropy::insecure_from_seed([4; 32]);
+    /// assert!(lgwks_auth::SigningKey::generate(&mut entropy).is_ok());
+    /// ```
+    pub fn generate(entropy: &mut Entropy) -> Result<Self, AuthError> {
+        let seed = Zeroizing::new(entropy.array::<SEED_BYTES>());
+        let ecdsa = ecc::random_secret(entropy)?;
+        Ok(Self::assemble(&seed, ecdsa))
+    }
+
+    /// Parses the draft's private key: the 32-byte ML-DSA seed, then the
+    /// 64-byte `ECPrivateKey`.
+    ///
+    /// # Errors
+    ///
+    /// [`AuthError::Length`] or [`AuthError::Encoding`] for a malformed key.
+    ///
+    /// ```
+    /// # fn main() -> Result<(), lgwks_auth::AuthError> {
+    /// let mut entropy = lgwks_auth::Entropy::insecure_from_seed([5; 32]);
+    /// let key = lgwks_auth::SigningKey::generate(&mut entropy)?;
+    /// let again = lgwks_auth::SigningKey::from_bytes(&key.to_bytes())?;
+    /// assert_eq!(again.verifying_key(), key.verifying_key());
+    /// # Ok(()) }
+    /// ```
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, AuthError> {
+        need("composite signing key", SIGNING_KEY_BYTES, bytes.len())?;
+        let (seed, ecdsa) = split("composite signing key", bytes, SEED_BYTES)?;
+        let mut array = Zeroizing::new([0_u8; SEED_BYTES]);
+        array.copy_from_slice(seed);
+        Ok(Self::assemble(&array, ecc::decode_secret(ecdsa)?))
+    }
+
+    /// Builds both halves from their secrets.
+    fn assemble(seed: &[u8; SEED_BYTES], ecdsa: SecretKey) -> Self {
+        let xi = Zeroizing::new(B32::from(*seed));
+        Self {
+            ml_dsa: MlDsaSigningKey::from_seed(&xi),
+            ecdsa,
+        }
+    }
+
+    /// The draft's private-key bytes, wiped when dropped.
+    ///
+    /// ```
+    /// # fn main() -> Result<(), lgwks_auth::AuthError> {
+    /// let mut entropy = lgwks_auth::Entropy::insecure_from_seed([6; 32]);
+    /// let key = lgwks_auth::SigningKey::generate(&mut entropy)?;
+    /// assert_eq!(key.to_bytes().len(), 96);
+    /// # Ok(()) }
+    /// ```
+    #[must_use]
+    pub fn to_bytes(&self) -> Zeroizing<Vec<u8>> {
+        let mut out = Zeroizing::new(Vec::with_capacity(SIGNING_KEY_BYTES));
+        out.extend_from_slice(self.ml_dsa.as_seed().as_slice());
+        out.extend_from_slice(ecc::encode_secret(&self.ecdsa).as_slice());
+        out
+    }
+
+    /// The matching public key.
+    ///
+    /// ```
+    /// # fn main() -> Result<(), lgwks_auth::AuthError> {
+    /// let mut entropy = lgwks_auth::Entropy::insecure_from_seed([7; 32]);
+    /// let key = lgwks_auth::SigningKey::generate(&mut entropy)?;
+    /// assert_eq!(key.verifying_key().to_bytes().len(), 2_689);
+    /// # Ok(()) }
+    /// ```
+    #[must_use]
+    pub fn verifying_key(&self) -> VerifyingKey {
+        VerifyingKey {
+            ml_dsa: self.ml_dsa.expanded_key().verifying_key(),
+            ecdsa: self.ecdsa.public_key(),
+        }
+    }
+
+    /// Signs `message` under the application context `context`. Both
+    /// components are hedged: ML-DSA draws its 32-byte `rnd` and ECDSA mixes
+    /// fresh entropy into its RFC 6979 nonce.
+    ///
+    /// # Errors
+    ///
+    /// [`AuthError::ContextTooLong`] past 255 bytes; [`AuthError::Engine`]
+    /// when a component signer refuses.
+    ///
+    /// ```
+    /// # fn main() -> Result<(), lgwks_auth::AuthError> {
+    /// let mut entropy = lgwks_auth::Entropy::insecure_from_seed([8; 32]);
+    /// let key = lgwks_auth::SigningKey::generate(&mut entropy)?;
+    /// let signature = key.sign(b"payload", b"", &mut entropy)?;
+    /// assert!(signature.to_bytes().len() > 4_627);
+    /// # Ok(()) }
+    /// ```
+    pub fn sign(
+        &self,
+        message: &[u8],
+        context: &[u8],
+        entropy: &mut Entropy,
+    ) -> Result<Signature, AuthError> {
+        let representative = representative(message, context)?;
+        let ml_dsa = self
+            .ml_dsa
+            .expanded_key()
+            .sign_randomized(&representative, LABEL, entropy)
+            .map_err(|cause| {
+                lgwks_std::trace::debug!(target: "lgwks_auth", %cause, "ml-dsa sign");
+                fail(AuthError::Engine("ml-dsa-87 sign"))
+            })?;
+        let ecdsa = ecc::sign(&self.ecdsa, &representative, entropy)?;
+        Ok(Signature {
+            ml_dsa: ml_dsa.encode().as_slice().to_vec(),
+            ecdsa,
+        })
+    }
+}
+
+impl fmt::Debug for SigningKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SigningKey")
+            .field("suite", &"MLDSA87-ECDSA-P384-SHA512")
+            .finish_non_exhaustive()
+    }
+}
+
+/// A composite ML-DSA-87 + ECDSA-P384 public key.
+///
+/// ```
+/// # fn main() -> Result<(), lgwks_auth::AuthError> {
+/// let mut entropy = lgwks_auth::Entropy::insecure_from_seed([9; 32]);
+/// let public = lgwks_auth::SigningKey::generate(&mut entropy)?.verifying_key();
+/// let again = lgwks_auth::VerifyingKey::from_bytes(&public.to_bytes())?;
+/// assert_eq!(again, public);
+/// # Ok(()) }
+/// ```
+#[derive(Clone, PartialEq)]
+pub struct VerifyingKey {
+    /// The ML-DSA-87 half.
+    ml_dsa: MlDsaVerifyingKey<MlDsa87>,
+    /// The P-384 half.
+    ecdsa: PublicKey,
+}
+
+impl Eq for VerifyingKey {}
+
+impl VerifyingKey {
+    /// Parses the draft's public key: the ML-DSA-87 key, then the
+    /// uncompressed P-384 point.
+    ///
+    /// # Errors
+    ///
+    /// [`AuthError::Length`] or [`AuthError::Encoding`] for a malformed key.
+    ///
+    /// ```
+    /// assert!(lgwks_auth::VerifyingKey::from_bytes(&[0_u8; 10]).is_err());
+    /// ```
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, AuthError> {
+        need("composite verifying key", VERIFYING_KEY_BYTES, bytes.len())?;
+        let (ml_dsa, ecdsa) = split("composite verifying key", bytes, ML_DSA_PUBLIC_BYTES)?;
+        let encoded = EncodedVerifyingKey::<MlDsa87>::try_from(ml_dsa).map_err(|cause| {
+            lgwks_std::trace::debug!(target: "lgwks_auth", %cause, "ml-dsa key width");
+            fail(AuthError::Encoding("ml-dsa-87 verifying key"))
+        })?;
+        Ok(Self {
+            ml_dsa: MlDsaVerifyingKey::decode(&encoded),
+            ecdsa: ecc::decode_point("ecdsa-p384 verifying key", ecdsa)?,
+        })
+    }
+
+    /// The draft's public-key bytes.
+    ///
+    /// ```
+    /// # fn main() -> Result<(), lgwks_auth::AuthError> {
+    /// let mut entropy = lgwks_auth::Entropy::insecure_from_seed([10; 32]);
+    /// let public = lgwks_auth::SigningKey::generate(&mut entropy)?.verifying_key();
+    /// assert_eq!(public.to_bytes().get(2_592), Some(&0x04));
+    /// # Ok(()) }
+    /// ```
+    #[must_use]
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(VERIFYING_KEY_BYTES);
+        out.extend_from_slice(self.ml_dsa.encode().as_slice());
+        out.extend_from_slice(&self.ecdsa.to_sec1_bytes());
+        out
+    }
+
+    /// Verifies `signature` over `message` and `context`. Both components
+    /// are checked every time, and either failing refuses.
+    ///
+    /// # Errors
+    ///
+    /// [`AuthError::ContextTooLong`] past 255 bytes; otherwise
+    /// [`AuthError::Verification`], whichever component refused.
+    ///
+    /// ```
+    /// # fn main() -> Result<(), lgwks_auth::AuthError> {
+    /// let mut entropy = lgwks_auth::Entropy::insecure_from_seed([11; 32]);
+    /// let key = lgwks_auth::SigningKey::generate(&mut entropy)?;
+    /// let signature = key.sign(b"a", b"", &mut entropy)?;
+    /// assert!(key.verifying_key().verify(b"b", b"", &signature).is_err());
+    /// # Ok(()) }
+    /// ```
+    pub fn verify(
+        &self,
+        message: &[u8],
+        context: &[u8],
+        signature: &Signature,
+    ) -> Result<(), AuthError> {
+        let representative = representative(message, context)?;
+        let ml_dsa = match MlDsaSignature::<MlDsa87>::try_from(signature.ml_dsa.as_slice()) {
+            Ok(parsed) => self
+                .ml_dsa
+                .verify_with_context(&representative, LABEL, &parsed),
+            Err(cause) => {
+                lgwks_std::trace::debug!(target: "lgwks_auth", %cause, "ml-dsa signature decode");
+                false
+            }
+        };
+        let ecdsa = ecc::verify(&self.ecdsa, &representative, &signature.ecdsa);
+        if ml_dsa & ecdsa {
+            Ok(())
+        } else {
+            Err(fail(AuthError::Verification))
+        }
+    }
+}
+
+impl fmt::Debug for VerifyingKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("VerifyingKey")
+            .field("suite", &"MLDSA87-ECDSA-P384-SHA512")
+            .finish_non_exhaustive()
+    }
+}
+
+/// A composite signature: the ML-DSA-87 signature, then the DER ECDSA one.
+///
+/// ```
+/// assert!(lgwks_auth::Signature::from_bytes(&[0_u8; 8]).is_err());
+/// ```
+#[derive(Clone, PartialEq, Eq)]
+pub struct Signature {
+    /// The 4,627-byte ML-DSA-87 signature.
+    ml_dsa: Vec<u8>,
+    /// The DER `Ecdsa-Sig-Value`, 8 to 104 bytes.
+    ecdsa: Vec<u8>,
+}
+
+impl Signature {
+    /// Parses the draft's signature value.
+    ///
+    /// # Errors
+    ///
+    /// [`AuthError::Length`] when shorter than the ML-DSA part plus the
+    /// shortest DER signature, or longer than the longest.
+    ///
+    /// ```
+    /// let short = lgwks_auth::Signature::from_bytes(&[1_u8; 4_627]);
+    /// assert!(short.is_err());
+    /// ```
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, AuthError> {
+        let shortest = ML_DSA_SIGNATURE_BYTES.saturating_add(MIN_ECDSA_BYTES);
+        ensure(
+            bytes.len() >= shortest && bytes.len() <= MAX_SIGNATURE_BYTES,
+            AuthError::Length {
+                field: "composite signature",
+                expected: ML_DSA_SIGNATURE_BYTES,
+                actual: bytes.len(),
+            },
+        )?;
+        let (ml_dsa, ecdsa) = split("composite signature", bytes, ML_DSA_SIGNATURE_BYTES)?;
+        Ok(Self {
+            ml_dsa: ml_dsa.to_vec(),
+            ecdsa: ecdsa.to_vec(),
+        })
+    }
+
+    /// The draft's signature bytes.
+    ///
+    /// ```
+    /// # fn main() -> Result<(), lgwks_auth::AuthError> {
+    /// let mut entropy = lgwks_auth::Entropy::insecure_from_seed([12; 32]);
+    /// let key = lgwks_auth::SigningKey::generate(&mut entropy)?;
+    /// let signature = key.sign(b"x", b"", &mut entropy)?;
+    /// assert_eq!(lgwks_auth::Signature::from_bytes(&signature.to_bytes())?, signature);
+    /// # Ok(()) }
+    /// ```
+    #[must_use]
+    pub fn to_bytes(&self) -> Vec<u8> {
+        [self.ml_dsa.as_slice(), self.ecdsa.as_slice()].concat()
+    }
+}
+
+impl fmt::Debug for Signature {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Signature")
+            .field("bytes", &self.ml_dsa.len().saturating_add(self.ecdsa.len()))
+            .finish()
+    }
+}
+
+/// `M' = Prefix || Label || len(ctx) || ctx || SHA-512(M)` (draft section 2.2).
+fn representative(message: &[u8], context: &[u8]) -> Result<Vec<u8>, AuthError> {
+    ensure(
+        context.len() <= MAX_CONTEXT,
+        AuthError::ContextTooLong(context.len()),
+    )?;
+    let context_len = u8::try_from(context.len()).map_err(|cause| {
+        lgwks_std::trace::debug!(target: "lgwks_auth", %cause, "context width");
+        fail(AuthError::ContextTooLong(context.len()))
+    })?;
+    let digest = Sha512::digest(message);
+    let mut out = Vec::with_capacity(
+        PREFIX
+            .len()
+            .saturating_add(LABEL.len())
+            .saturating_add(1)
+            .saturating_add(context.len())
+            .saturating_add(digest.len()),
+    );
+    out.extend_from_slice(PREFIX);
+    out.extend_from_slice(LABEL);
+    out.push(context_len);
+    out.extend_from_slice(context);
+    out.extend_from_slice(digest.as_slice());
+    Ok(out)
+}

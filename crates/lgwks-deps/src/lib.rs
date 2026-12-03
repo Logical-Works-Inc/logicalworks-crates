@@ -418,6 +418,12 @@ pub use llm_guard;
 #[doc(hidden)]
 pub use chacha20poly1305;
 
+/// The post-quantum engines (ADR 0098), re-exported for `lgwks_auth`, the one
+/// crate that builds constructions on them. Reached only through `pqc`.
+#[cfg(feature = "pqc")]
+#[doc(hidden)]
+pub use {aes_gcm, ml_dsa, ml_kem, p384, sha2, sha3, shake, slh_dsa, zeroize};
+
 /// Offline RustSec advisory evaluation: lockfiles against a local database
 /// checkout (#799, #942). `advisories::audit` is the library entry
 /// logical_ci's advisory gate calls; support code, not the supported surface

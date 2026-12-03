@@ -1,0 +1,36 @@
+[package]
+name = "lgwks_auth"
+description = "Level 5 post-quantum signatures and sealing: composite ML-DSA-87 + ECDSA-P384, composite ML-KEM-1024 + ECDH-P384 (IETF LAMPS), and SLH-DSA root keys, on one seeded entropy stream."
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100.1"
+license = "Apache-2.0"
+repository = "https://github.com/Logical-Works-Inc/logicalworks-crates"
+documentation = "https://docs.rs/lgwks_auth"
+readme = "README.md"
+homepage = "https://github.com/Logical-Works-Inc/logicalworks-crates/tree/main/crates/lgwks-auth"
+categories = ["cryptography", "authentication"]
+keywords = ["post-quantum", "ml-kem", "ml-dsa", "slh-dsa", "composite"]
+
+[features]
+# Every capability this crate owns is in the default set (INV-DEFAULT-1).
+default = ["cli"]
+# The `lgwks-auth` binary, every operation on files (ADR 0099).
+cli = []
+
+[dependencies]
+# The one entropy source (INV-RANDOM-1), the trace a refusal logs through,
+# and the storefront that owns every third-party engine (ADR 0098).
+lgwks_std = { workspace = true, default-features = false, features = ["random", "trace"] }
+lgwks_deps = { workspace = true, default-features = false, features = ["pqc"] }
+
+[dev-dependencies]
+lgwks_std = { workspace = true, default-features = false, features = ["random", "trace", "json", "process"] }
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "lgwks-auth"
+path = "src/bin/lgwks_auth.rs"
+required-features = ["cli"]
