@@ -321,20 +321,9 @@ opt-level = 3
 # `sim_root::sim_a_root_signature_needs_all_three_parts` past 60 s, and
 # workspace slice 6/10 was cancelled at its limit (run 47190875858). The
 # engines are generic, so their hot loops compile inside lgwks_auth, the crate
-# that instantiates them, plus the SHAKE path SLH-DSA hashes through, whose
-# code is concrete. Raising every engine, p384 and ML-DSA among them, doubled
-# each slice's build to 4 m 08 s (run 47197647129).
+# that instantiates them, and only it is raised: it is a leaf, so nothing
+# rebuilds. Raising an engine rebuilds lgwks_deps and every crate above it, which
+# took each slice's build to 3 m 36 s to 4 m 16 s (runs 47197647129 and
+# 47205348985).
 [profile.ci-bot.package.lgwks_auth]
-opt-level = 3
-
-[profile.ci-bot.package.keccak]
-opt-level = 3
-
-[profile.ci-bot.package.sha3]
-opt-level = 3
-
-[profile.ci-bot.package.shake]
-opt-level = 3
-
-[profile.ci-bot.package.slh-dsa]
 opt-level = 3

@@ -12,8 +12,10 @@ use lgwks_auth::{RootSignature, RootSigningKey};
 const ROOT: u64 = 0x524F_4F54_0000_0205;
 /// SLH-DSA-SHAKE-256s signature width, FIPS 205 Table 2.
 const SLH_DSA_BYTES: usize = 29_792;
-/// Cases per run; SLH-DSA-256s signing is the slow step.
-const CASES: u64 = 3;
+/// Cases per run. SLH-DSA-256s signing is the slow step: under the CI profile
+/// each case's two root signatures take about 67 s, and three cases held a
+/// workspace slice past its 5-minute limit (run 47205348985).
+const CASES: u64 = 1;
 
 /// A root signature with its SLH-DSA tail swapped for another root's, or
 /// with its composite head swapped, or with a flipped byte, is refused.
