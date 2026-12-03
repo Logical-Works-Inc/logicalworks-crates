@@ -39,8 +39,10 @@ accepted_licenses = "0BSD, Apache-2.0, Apache-2.0 WITH LLVM-exception, BSD-3-Cla
 # `surfaces`: INV-DEP-1's closed set of workspace members and approval owners.
 # `drishti` joined as a member on ADR 0006 R6 (the Director's order to merge it
 # with its history): it owns no approval and reaches every third-party crate
-# through the `lgwks_deps` storefront.
-surfaces = "lgwks_std, lgwks_bot, lgwks_deps, lgwks_ast, lgwks_macros, drishti"
+# through the `lgwks_deps` storefront. `lgwks_auth` joined on ADR 0098 (the
+# Director's answer of 2026-12-03): it owns no approval and reaches its
+# post-quantum engines through the storefront's `pqc` feature.
+surfaces = "lgwks_std, lgwks_bot, lgwks_deps, lgwks_ast, lgwks_macros, drishti, lgwks_auth"
 # `frozen_surfaces` / `frozen_tier`: the standalone lgwks_ast's approvals stay
 # boundary (INV-DEP-1). Its edge set grows only on the Director's word: the
 # `script!` parser moved in on the SL-2 direction of 2026-10-08 (#383), reaching
@@ -1011,6 +1013,207 @@ replacement = "lgwks_bot::sealed"
 blocker = "Authenticated encryption under a fresh key per record needs an estate AEAD the sealed store does not own."
 cost = { cold_build_s = 0.55, crates = 13, binary_bytes = 5463728, measured = "2026-11-02", command = "cargo tree --locked -e normal -p lgwks_deps --no-default-features --features sealed-aead --prefix none (33 distinct, 13 over the 20-crate base); CARGO_TARGET_DIR=/private/tmp/lgwks-retire-sealed-aead cargo build --locked -p lgwks_deps --no-default-features --features sealed-aead (9.82s vs 9.27s base); rlib bytes summed under /private/tmp/lgwks-retire-sealed-aead/debug/deps (48927248 vs 43463520 base)" }
 review = "2027-02-01"
+
+# ─────────────────────────────────────────────────────────────────────────────
+# The `pqc` storefront feature: Level 5 post-quantum engines for lgwks_auth
+# (ADR 0098, gap #1197). Every row shares one measurement, the feature whole.
+# ─────────────────────────────────────────────────────────────────────────────
+
+[[approved]]
+crate = "ml-kem"
+tier = "boundary"
+version = "^0.3.4"
+license = "Apache-2.0 OR MIT"
+owner = "lgwks_deps"
+capability = "crypto.pq-kem"
+source = "registry"
+uses_default_features = "false"
+features = "alloc, zeroize"
+allowed_consumers = "lgwks_deps"
+allowed_kinds = "normal"
+reason = "Composite key establishment needs ML-KEM-1024 from FIPS 203, and neither the standard library nor the estate owns a lattice KEM; default features are off so only the KEM and zeroization compile."
+approved_by = "Director"
+approved_on = "2026-12-03"
+review = "https://github.com/Logical-Works-Inc/logicalworks-crates/issues/1197"
+[approved.retire]
+replacement = "lgwks_auth::kem"
+blocker = "An estate ML-KEM needs a constant-time NTT and FIPS 203 vectors that lgwks_auth does not own yet."
+cost = { cold_build_s = 2.36, crates = 79, binary_bytes = 48254976, measured = "2026-12-03", command = "cargo tree --locked -e normal -p lgwks_deps --no-default-features --features pqc --prefix none (104 distinct, 79 over the 25-crate base); CARGO_TARGET_DIR=<scratch> cargo build --locked -p lgwks_deps --no-default-features --features pqc (8.55s vs 6.19s base); target dir bytes (192999424 vs 144744448 base)" }
+review = "2027-03-01"
+
+[[approved]]
+crate = "ml-dsa"
+tier = "boundary"
+version = "^0.1.2"
+license = "Apache-2.0 OR MIT"
+owner = "lgwks_deps"
+capability = "crypto.pq-signature"
+source = "registry"
+uses_default_features = "false"
+features = "alloc, rand_core, zeroize"
+allowed_consumers = "lgwks_deps"
+allowed_kinds = "normal"
+reason = "Composite signatures need ML-DSA-87 from FIPS 204 with hedged signing, and lgwks_std::sign is Ed25519 only; default features are off so only signing, verifying and zeroization compile."
+approved_by = "Director"
+approved_on = "2026-12-03"
+review = "https://github.com/Logical-Works-Inc/logicalworks-crates/issues/1197"
+[approved.retire]
+replacement = "lgwks_auth::sign"
+blocker = "An estate ML-DSA needs rejection sampling and FIPS 204 vectors that lgwks_auth does not own yet."
+cost = { cold_build_s = 2.36, crates = 79, binary_bytes = 48254976, measured = "2026-12-03", command = "shared with ml-kem: the pqc feature measured whole" }
+review = "2027-03-01"
+
+[[approved]]
+crate = "slh-dsa"
+tier = "boundary"
+version = "^0.2.0-rc.5"
+license = "Apache-2.0 OR MIT"
+owner = "lgwks_deps"
+capability = "crypto.hash-signature"
+source = "registry"
+uses_default_features = "true"
+features = "zeroize"
+allowed_consumers = "lgwks_deps"
+allowed_kinds = "normal"
+reason = "Root keys add SLH-DSA-SHAKE-256s from FIPS 205 so a lattice break alone forges nothing, and no estate crate owns a hash-based signature; the lock holds the release candidate, and it keeps its default features because its key encoding needs them."
+approved_by = "Director"
+approved_on = "2026-12-03"
+review = "https://github.com/Logical-Works-Inc/logicalworks-crates/issues/1197"
+[approved.retire]
+replacement = "lgwks_auth::root"
+blocker = "A hash-based signature needs a hypertree implementation and FIPS 205 vectors that lgwks_auth does not own yet."
+cost = { cold_build_s = 2.36, crates = 79, binary_bytes = 48254976, measured = "2026-12-03", command = "shared with ml-kem: the pqc feature measured whole" }
+review = "2027-03-01"
+
+[[approved]]
+crate = "p384"
+tier = "boundary"
+version = "^0.14"
+license = "Apache-2.0 OR MIT"
+owner = "lgwks_deps"
+capability = "crypto.ecc-p384"
+source = "registry"
+uses_default_features = "false"
+features = "ecdsa, ecdh, std"
+allowed_consumers = "lgwks_deps"
+allowed_kinds = "normal"
+reason = "Both Level 5 composites pair the lattice half with ECDSA and ECDH over NIST P-384, and the standard library has no elliptic-curve arithmetic; default features are off so only ECDSA, ECDH and encodings compile."
+approved_by = "Director"
+approved_on = "2026-12-03"
+review = "https://github.com/Logical-Works-Inc/logicalworks-crates/issues/1197"
+[approved.retire]
+replacement = "lgwks_auth::sign"
+blocker = "P-384 arithmetic needs constant-time field code that no estate crate owns."
+cost = { cold_build_s = 2.36, crates = 79, binary_bytes = 48254976, measured = "2026-12-03", command = "shared with ml-kem: the pqc feature measured whole" }
+review = "2027-03-01"
+
+[[approved]]
+crate = "aes-gcm"
+tier = "boundary"
+version = "^0.11.1"
+license = "Apache-2.0 OR MIT"
+owner = "lgwks_deps"
+capability = "crypto.aead-aes-gcm"
+source = "registry"
+uses_default_features = "false"
+features = "aes, alloc, zeroize"
+allowed_consumers = "lgwks_deps"
+allowed_kinds = "normal"
+reason = "Sealing to a post-quantum key encrypts under AES-256-GCM from SP 800-38D, the AEAD the CNSA 2.0 suite names, and the estate owns only ChaCha20-Poly1305; default features are off with alloc and zeroization only."
+approved_by = "Director"
+approved_on = "2026-12-03"
+review = "https://github.com/Logical-Works-Inc/logicalworks-crates/issues/1197"
+[approved.retire]
+replacement = "lgwks_auth::seal"
+blocker = "Constant-time AES needs hardware intrinsics or bitsliced code that no estate crate owns."
+cost = { cold_build_s = 2.36, crates = 79, binary_bytes = 48254976, measured = "2026-12-03", command = "shared with ml-kem: the pqc feature measured whole" }
+review = "2027-03-01"
+
+[[approved]]
+crate = "sha2"
+tier = "boundary"
+version = "^0.11.1"
+license = "MIT OR Apache-2.0"
+owner = "lgwks_deps"
+capability = "crypto.sha2"
+source = "registry"
+uses_default_features = "false"
+allowed_consumers = "lgwks_deps"
+allowed_kinds = "normal"
+reason = "The composite signature pre-hashes with SHA-512 as its draft fixes, and lgwks_std hashing does not expose SHA-512; default features are off."
+approved_by = "Director"
+approved_on = "2026-12-03"
+review = "https://github.com/Logical-Works-Inc/logicalworks-crates/issues/1197"
+[approved.retire]
+replacement = "lgwks_std::hash"
+blocker = "lgwks_std::hash does not expose SHA-512, and lgwks_std cannot route through lgwks_deps."
+cost = { cold_build_s = 2.36, crates = 79, binary_bytes = 48254976, measured = "2026-12-03", command = "shared with ml-kem: the pqc feature measured whole" }
+review = "2027-03-01"
+
+[[approved]]
+crate = "sha3"
+tier = "boundary"
+version = "^0.12.0"
+license = "MIT OR Apache-2.0"
+owner = "lgwks_deps"
+capability = "crypto.sha3"
+source = "registry"
+uses_default_features = "false"
+allowed_consumers = "lgwks_deps"
+allowed_kinds = "normal"
+reason = "The composite KEM combiner and the sealing KDF hash with SHA3-256 as the draft and SP 800-56C fix, and no estate crate exposes SHA-3; default features are off."
+approved_by = "Director"
+approved_on = "2026-12-03"
+review = "https://github.com/Logical-Works-Inc/logicalworks-crates/issues/1197"
+[approved.retire]
+replacement = "lgwks_std::hash"
+blocker = "lgwks_std::hash does not expose SHA-3, and lgwks_std cannot route through lgwks_deps."
+cost = { cold_build_s = 2.36, crates = 79, binary_bytes = 48254976, measured = "2026-12-03", command = "shared with ml-kem: the pqc feature measured whole" }
+review = "2027-03-01"
+
+[[approved]]
+crate = "shake"
+tier = "boundary"
+version = "^0.1.0"
+license = "MIT OR Apache-2.0"
+owner = "lgwks_deps"
+capability = "crypto.shake-xof"
+source = "registry"
+uses_default_features = "false"
+features = "zeroize"
+allowed_consumers = "lgwks_deps"
+allowed_kinds = "normal"
+reason = "The one entropy stream lgwks_auth draws from is a SHAKE256 extendable output from FIPS 202, and sha3 0.12 moved SHAKE into this crate; default features are off with zeroization only."
+approved_by = "Director"
+approved_on = "2026-12-03"
+review = "https://github.com/Logical-Works-Inc/logicalworks-crates/issues/1197"
+[approved.retire]
+replacement = "lgwks_std::random"
+blocker = "lgwks_std::random has no seedable stream, and lgwks_std cannot route through lgwks_deps."
+cost = { cold_build_s = 2.36, crates = 79, binary_bytes = 48254976, measured = "2026-12-03", command = "shared with ml-kem: the pqc feature measured whole" }
+review = "2027-03-01"
+
+[[approved]]
+crate = "zeroize"
+tier = "boundary"
+version = "^1.8"
+license = "Apache-2.0 OR MIT"
+owner = "lgwks_deps"
+capability = "crypto.zeroize"
+source = "registry"
+uses_default_features = "false"
+features = "alloc"
+allowed_consumers = "lgwks_deps"
+allowed_kinds = "normal"
+reason = "Key bytes, seeds and shared secrets in lgwks_auth must be wiped on drop with writes the optimizer cannot remove, and the standard library has no such guarantee; every engine above already depends on it."
+approved_by = "Director"
+approved_on = "2026-12-03"
+review = "https://github.com/Logical-Works-Inc/logicalworks-crates/issues/1197"
+[approved.retire]
+replacement = "lgwks_auth::entropy"
+blocker = "A volatile wipe that survives optimization needs a primitive lgwks_std does not own."
+cost = { cold_build_s = 2.36, crates = 79, binary_bytes = 48254976, measured = "2026-12-03", command = "shared with ml-kem: the pqc feature measured whole; zeroize is already in that closure through every engine" }
+review = "2027-03-01"
 
 # ─────────────────────────────────────────────────────────────────────────────
 # One-file apps and the Rust they compile to (#787).

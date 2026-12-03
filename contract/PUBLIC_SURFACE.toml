@@ -106,6 +106,13 @@
 "crates/lgwks-ast/src/script/tree/serve.rs" = 15
 "crates/lgwks-ast/src/script/tree/shape.rs" = 15
 "crates/lgwks-ast/src/script/tree/vocab.rs" = 28
+"crates/lgwks-auth/src/entropy.rs" = 4
+"crates/lgwks-auth/src/error.rs" = 1
+"crates/lgwks-auth/src/kem.rs" = 15
+"crates/lgwks-auth/src/lib.rs" = 6
+"crates/lgwks-auth/src/root.rs" = 13
+"crates/lgwks-auth/src/seal.rs" = 4
+"crates/lgwks-auth/src/sign.rs" = 13
 "crates/lgwks-bot/src/app.rs" = 23
 "crates/lgwks-bot/src/app/auth.rs" = 6
 "crates/lgwks-bot/src/app/budget.rs" = 2
@@ -319,7 +326,8 @@
 "crates/lgwks-bot/src/verb.rs" = 16
 "crates/lgwks-deps/src/agent_standards.rs" = 14
 "crates/lgwks-deps/src/audit.rs" = 2
-"crates/lgwks-deps/src/catalog.rs" = 13
+"crates/lgwks-deps/src/catalog.rs" = 11
+"crates/lgwks-deps/src/catalog/render.rs" = 3
 "crates/lgwks-deps/src/contract.rs" = 18
 "crates/lgwks-deps/src/contract/error.rs" = 1
 "crates/lgwks-deps/src/deferral.rs" = 4
@@ -340,7 +348,7 @@
 "crates/lgwks-deps/src/refusal.rs" = 4
 "crates/lgwks-deps/src/retire.rs" = 4
 "crates/lgwks-deps/src/sqlite.rs" = 12
-"crates/lgwks-deps/src/storefront.rs" = 28
+"crates/lgwks-deps/src/storefront.rs" = 29
 "crates/lgwks-deps/src/vendor.rs" = 11
 "crates/lgwks-macros/src/lib.rs" = 2
 "crates/lgwks-std/src/encoding.rs" = 8
@@ -509,6 +517,14 @@
 "crates/lgwks-ast/src/script/tree/serve.rs" = 15
 "crates/lgwks-ast/src/script/tree/shape.rs" = 15
 "crates/lgwks-ast/src/script/tree/vocab.rs" = 28
+"crates/lgwks-auth/README.md" = 1
+"crates/lgwks-auth/src/entropy.rs" = 4
+"crates/lgwks-auth/src/error.rs" = 1
+"crates/lgwks-auth/src/kem.rs" = 15
+"crates/lgwks-auth/src/lib.rs" = 1
+"crates/lgwks-auth/src/root.rs" = 13
+"crates/lgwks-auth/src/seal.rs" = 4
+"crates/lgwks-auth/src/sign.rs" = 13
 "crates/lgwks-bot/src/app.rs" = 8
 "crates/lgwks-bot/src/app/auth.rs" = 6
 "crates/lgwks-bot/src/app/budget.rs" = 2
@@ -571,6 +587,7 @@
 "crates/lgwks-bot/src/tenant_store/store.rs" = 2
 "crates/lgwks-bot/src/verb.rs" = 7
 "crates/lgwks-deps/src/agent_standards.rs" = 2
+"crates/lgwks-deps/src/catalog/render.rs" = 3
 "crates/lgwks-deps/src/contract.rs" = 2
 "crates/lgwks-deps/src/invariants.rs" = 1
 "crates/lgwks-deps/src/invariants/verdict.rs" = 2

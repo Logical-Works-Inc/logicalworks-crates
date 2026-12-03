@@ -18,23 +18,30 @@ use super::builtins::{crate_directories, relative, tail};
 use super::{GateError, read};
 
 /// The crates the block names, in the order it names them. A crate directory with
-/// a README that is not here is refused, so a seventh crate cannot ship without the
-/// block naming it. `drishti` joined on ADR 0006 R6.
-const CRATES: [&str; 6] = [
+/// a README that is not here is refused, so a new crate cannot ship without the
+/// block naming it. `drishti` joined on ADR 0006 R6, `lgwks_auth` on ADR 0098.
+const CRATES: [&str; 7] = [
     "lgwks_std",
     "lgwks_bot",
     "lgwks_ast",
     "lgwks_macros",
     "lgwks_deps",
+    "lgwks_auth",
     "drishti",
 ];
 
-/// The repository's README, as the block links it.
-const REPOSITORY_README: &str = "https://github.com/Logical-Works-Inc/logicalworks-crates#readme";
+/// How the block counts `CRATES` in words; it moves with the list.
+const COUNT: &str = "seven";
+
+/// The repository's README, as the block links it: the manifest's `repository`
+/// field, so the link and the published metadata cannot drift apart.
+const REPOSITORY_README: &str = concat!(env!("CARGO_PKG_REPOSITORY"), "#readme");
 
 /// `docs/should-i-use.md`, as the block links it.
-const SHOULD_I_USE: &str =
-    "https://github.com/Logical-Works-Inc/logicalworks-crates/blob/HEAD/docs/should-i-use.md";
+const SHOULD_I_USE: &str = concat!(
+    env!("CARGO_PKG_REPOSITORY"),
+    "/blob/HEAD/docs/should-i-use.md"
+);
 
 /// The markdown link the front page carries to the agent-readable index.
 const LLMS_LINK: &str = "](llms.txt)";
@@ -52,7 +59,7 @@ fn flat(text: &str) -> String {
 /// first missing piece, or `None` when the block is whole.
 fn publisher_gap(readme: &str, name: &str) -> Option<String> {
     let words = flat(readme);
-    let opening = format!("Logical Works Incorporated publishes `{name}` as one of six");
+    let opening = format!("Logical Works Incorporated publishes `{name}` as one of {COUNT}");
     let Some(at) = words.find(&opening) else {
         return Some(format!("no sentence beginning {opening:?}"));
     };
@@ -177,7 +184,7 @@ mod tests {
     /// The block of crate `name`, as a README carries it.
     fn block_of(name: &str) -> String {
         format!(
-            "Logical Works Incorporated publishes `{name}` as one of six independently versioned crates in [logicalworks-crates](https://github.com/Logical-Works-Inc/logicalworks-crates#readme): `lgwks_std`, `lgwks_bot`, `lgwks_ast`, `lgwks_macros`, `lgwks_deps` and `drishti`.\n[Should I use logicalworks-crates?](https://github.com/Logical-Works-Inc/logicalworks-crates/blob/HEAD/docs/should-i-use.md) says when to reach for each one and when to skip it.\n"
+            "Logical Works Incorporated publishes `{name}` as one of seven independently versioned crates in [logicalworks-crates](https://github.com/Logical-Works-Inc/logicalworks-crates#readme): `lgwks_std`, `lgwks_bot`, `lgwks_ast`, `lgwks_macros`, `lgwks_deps`, `lgwks_auth` and `drishti`.\n[Should I use logicalworks-crates?](https://github.com/Logical-Works-Inc/logicalworks-crates/blob/HEAD/docs/should-i-use.md) says when to reach for each one and when to skip it.\n"
         )
     }
 

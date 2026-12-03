@@ -14,15 +14,19 @@
 //! here plus a re-render the `catalog` lane proves.
 
 use std::collections::BTreeSet;
-use std::fmt;
-use std::fs;
-use std::io;
 use std::path::{Path, PathBuf};
+use std::{fmt, fs, io};
 
 #[path = "bin/shared/toml_subset.rs"]
 mod toml_subset;
 
 use toml_subset::{Table, list, raw, read_tables, text};
+
+/// The renderings: terminal table, site rows, `docs/catalog.md` and JSON.
+mod render;
+
+pub(crate) use render::render_document;
+pub use render::{render_json, render_site_section, render_table};
 
 /// The register this catalog is read from.
 pub const CATALOG_PATH: &str = "contract/CATALOG.toml";
@@ -40,12 +44,13 @@ const GATE_SOURCES: [&str; 3] = [
 ];
 
 /// The publishing crates, plus the repository itself for a documentation row.
-const CRATES: [&str; 6] = [
+const CRATES: [&str; 7] = [
     "lgwks_std",
     "lgwks_bot",
     "lgwks_ast",
     "lgwks_deps",
     "lgwks_macros",
+    "lgwks_auth",
     "repository",
 ];
 
@@ -181,10 +186,7 @@ impl Capability {
     /// Why a capability is off, when it is.
     #[must_use]
     pub(crate) fn reason(&self) -> Option<&str> {
-        match self.reason {
-            Some(ref reason) => Some(reason.as_str()),
-            None => None,
-        }
+        self.reason.as_deref()
     }
 
     /// The owner as one string, for a row that has no Rust path.
@@ -351,165 +353,6 @@ pub fn read(root: &Path) -> Result<Catalog, CatalogError> {
         return Err(refusal);
     }
     Ok(Catalog { rows })
-}
-
-/// `text` with the characters a Markdown table cell or a JSON string cannot
-/// carry raw replaced.
-fn escaped(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for ch in text.chars() {
-        match ch {
-            '|' => out.push_str("\\|"),
-            '\\' => out.push_str("\\\\"),
-            '"' => out.push_str("\\\""),
-            '\n' => out.push(' '),
-            other => out.push(other),
-        }
-    }
-    out
-}
-
-/// One rendered line of the page.
-fn line(out: &mut String, arguments: fmt::Arguments<'_>) -> Result<(), CatalogError> {
-    use std::fmt::Write as _;
-    writeln!(out, "{arguments}").map_err(|cause| CatalogError::Render { cause })
-}
-
-/// One line per capability for a terminal, in register order.
-pub fn render_table(printable: &Catalog) -> Result<String, CatalogError> {
-    let mut out = String::new();
-    for row in printable.rows() {
-        let state = if row.default_on() { "on" } else { "off" };
-        line(
-            &mut out,
-            format_args!("{state:3}  {:<24} {}", row.name(), row.owner()),
-        )?;
-    }
-    Ok(out)
-}
-
-/// The capability table as the published page renders it: one `<tr>` per
-/// capability, owner linked to the repository path, and the default column
-/// carrying the reason an `off` row is off.
-pub fn render_site_section(catalog: &Catalog) -> Result<String, CatalogError> {
-    let mut out = String::new();
-    for row in catalog.rows() {
-        let state = match (row.default_on(), row.reason()) {
-            (true, _) => "on".to_owned(),
-            (false, Some(reason)) => format!("off — {}", escaped(reason)),
-            (false, None) => "off".to_owned(),
-        };
-        line(
-            &mut out,
-            format_args!(
-                "<tr><td><code>{}</code></td><td><code>{}</code></td><td>{}</td><td>{}</td></tr>",
-                escaped(row.name()),
-                escaped(row.owner()),
-                escaped(row.krate()),
-                state
-            ),
-        )?;
-    }
-    Ok(out)
-}
-
-/// The generated page.
-pub(crate) fn render_document(catalog: &Catalog) -> Result<String, CatalogError> {
-    let mut out = String::new();
-    out.push_str("# Capability catalog\n\n");
-    out.push_str(
-        "> Generated from [`contract/CATALOG.toml`](../contract/CATALOG.toml) by\n\
-         > `lgwks-deps catalog --write`. Do not edit this page: change the register and\n\
-         > re-render. The `catalog` lane refuses a page that differs from a fresh render.\n\n",
-    );
-    out.push_str(
-        "Every capability this repository owns, the path that owns it, and whether it\n\
-         is on by default. A row whose **Default** is `on` needs no feature flag: adding\n\
-         the crate is the decision. An `off` row states why in ADR 0003.\n\n",
-    );
-    out.push_str("| Capability | Owner | Crate | Feature | Default | Search words |\n");
-    out.push_str("|---|---|---|---|---|---|\n");
-    for row in &catalog.rows {
-        let default = match (row.default_on, row.reason.as_deref()) {
-            (true, _) => "on".to_owned(),
-            (false, Some(reason)) => format!("off — {}", escaped(reason)),
-            (false, None) => "off".to_owned(),
-        };
-        let words: Vec<String> = row.words.iter().map(|word| escaped(word)).collect();
-        line(
-            &mut out,
-            format_args!(
-                "| {} | `{}` | `{}` | `{}` | {} | {} |",
-                escaped(&row.name),
-                escaped(row.owner()),
-                escaped(&row.krate),
-                escaped(&row.feature),
-                default,
-                words.join(", ")
-            ),
-        )?;
-    }
-    out.push_str(
-        "\n## When the gate refuses your code\n\n\
-         The std-first gate refuses a capability hand-rolled beside the module that\n\
-         owns it, and names the owner. That name is a row above: read the owner's\n\
-         module documentation, or print the machine-readable catalog with\n\
-         `lgwks-deps catalog --json`. The refusal and this page are held together by\n\
-         the `catalog` lane, which refuses an owner the gate can name and this page\n\
-         does not list.\n",
-    );
-    Ok(out)
-}
-
-/// The catalog as one JSON document: `{"capabilities":[…]}`.
-#[must_use]
-pub fn render_json(catalog: &Catalog) -> String {
-    let mut out = String::from("{\"capabilities\":[");
-    for (index, row) in catalog.rows.iter().enumerate() {
-        if index > 0 {
-            out.push(',');
-        }
-        out.push_str("{\"name\":\"");
-        out.push_str(&escaped(&row.name));
-        out.push_str("\",\"path\":");
-        match row.path {
-            Some(ref path) => {
-                out.push('"');
-                out.push_str(&escaped(path));
-                out.push('"');
-            }
-            None => out.push_str("null"),
-        }
-        out.push_str(",\"file\":\"");
-        out.push_str(&escaped(&row.file));
-        out.push_str("\",\"crate\":\"");
-        out.push_str(&escaped(&row.krate));
-        out.push_str("\",\"feature\":\"");
-        out.push_str(&escaped(&row.feature));
-        out.push_str("\",\"default\":\"");
-        out.push_str(if row.default_on { "on" } else { "off" });
-        out.push_str("\",\"words\":[");
-        for (position, word) in row.words.iter().enumerate() {
-            if position > 0 {
-                out.push(',');
-            }
-            out.push('"');
-            out.push_str(&escaped(word));
-            out.push('"');
-        }
-        out.push_str("],\"replaces\":[");
-        for (position, value) in row.replaces.iter().enumerate() {
-            if position > 0 {
-                out.push(',');
-            }
-            out.push('"');
-            out.push_str(&escaped(value));
-            out.push('"');
-        }
-        out.push_str("]}");
-    }
-    out.push_str("]}\n");
-    out
 }
 
 /// The features a manifest declares, from its `[features]` tables.

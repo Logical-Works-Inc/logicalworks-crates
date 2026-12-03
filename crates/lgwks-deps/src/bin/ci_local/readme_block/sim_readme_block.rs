@@ -76,7 +76,7 @@ type TestResult = Result<(), SimError>;
 const SEEDS: u64 = 2048;
 
 /// The ways `damage` can break a block.
-const DAMAGES: usize = 11;
+const DAMAGES: usize = 12;
 
 /// What a refusal says when the opening sentence is the broken piece.
 const NO_SENTENCE: &str = "no sentence";
@@ -107,7 +107,7 @@ impl Parts {
         Self {
             name: name.to_owned(),
             publisher: "Logical Works Incorporated publishes".to_owned(),
-            count: "one of six".to_owned(),
+            count: "one of seven".to_owned(),
             crates: CRATES.iter().map(|listed| (*listed).to_owned()).collect(),
             repository: "https://github.com/Logical-Works-Inc/logicalworks-crates#readme".to_owned(),
             guide: "https://github.com/Logical-Works-Inc/logicalworks-crates/blob/HEAD/docs/should-i-use.md"
@@ -211,25 +211,25 @@ fn sweep(each: impl Fn(u64) -> TestResult) -> TestResult {
 fn damage(parts: &mut Parts, kind: usize) -> Result<String, SimError> {
     let named = match kind {
         0 => {
-            parts.count = "one of seven".to_owned();
+            parts.count = "one of eight".to_owned();
             None
         }
         1 => {
             parts.publisher = "Logical Works publishes".to_owned();
             None
         }
-        2..=7 => {
+        2..=8 => {
             let gone = CRATES
                 .get(kind.saturating_sub(2))
                 .ok_or(SimError::Absent("a crate to drop"))?;
             parts.crates.retain(|listed| listed.as_str() != *gone);
             Some(format!("`{gone}`"))
         }
-        8 => {
+        9 => {
             parts.repository = "../../README.md".to_owned();
             Some("#readme)".to_owned())
         }
-        9 => {
+        10 => {
             parts.guide = "../../docs/should-i-use.md".to_owned();
             Some("should-i-use.md".to_owned())
         }
