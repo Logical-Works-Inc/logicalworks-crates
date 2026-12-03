@@ -405,7 +405,7 @@ jobs:
           # them all past the compile cache, built for 3 m 36 s to 4 m 16 s, and
           # were cancelled (runs 47205348985 and 47209810857). Its row builds the
           # crate alone.
-          - { suite: workspace, archive: auth, partition: "", build: "-p lgwks_auth --locked --cargo-profile ci-bot" }
+          - { suite: workspace, archive: auth, partition: "", build: "-p lgwks_auth --locked --cargo-profile test" }
           - { suite: bot-full, archive: bot-it-scale, it_group: scale, partition: "slice:1/4", build: "-p lgwks_bot --test it --locked --features full --cargo-profile ci-bot" }
           - { suite: bot-full, archive: bot-it-scale, it_group: scale, partition: "slice:2/4", build: "-p lgwks_bot --test it --locked --features full --cargo-profile ci-bot" }
           - { suite: bot-full, archive: bot-it-scale, it_group: scale, partition: "slice:3/4", build: "-p lgwks_bot --test it --locked --features full --cargo-profile ci-bot" }
