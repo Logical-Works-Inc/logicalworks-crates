@@ -37,6 +37,9 @@ per-connection cache of parsed statements only when its `cache` feature is on, a
 - The `sqlite` feature pulls 3 more crates (hashlink, hashbrown, foldhash). A cold build of rusqlite took 13.2 s and
   12.6 s without, and 13.1 s and 13.7 s with, so about +0.5 s (toronto, no compiler cache).
 - Each connection holds up to 16 parsed statements.
+- The upload waits on #1122. On 2026-12-02 `cargo publish -p lgwks_deps` from main refused with "no matching package
+  named `gpui_platform` found": the `gpui` edge builds Zed main (ADR 0073), and crates.io holds no `gpui_platform`
+  until zed-industries/zed#67338 ships. The 8.1.0 bump stays on main, and the upload runs when that lands.
 - The measurement that reverses this: a consumer suite or service that is slower with `prepare_cached` than with
   `prepare` on the same workload.
 
