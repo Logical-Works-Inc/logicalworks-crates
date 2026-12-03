@@ -275,7 +275,7 @@ jobs:
     timeout-minutes: ${{ github.event_name == 'push' && 15 || 5 }}
     env:
       RUSTC_WORKSPACE_WRAPPER: ""
-      SIMULATION_LISTINGS: nextest-listing/nextest-listing-workspace-Linux/listing.json nextest-listing/nextest-listing-bot-rest-Linux/listing.json nextest-listing/nextest-listing-bot-it-scale-Linux/listing.json nextest-listing/nextest-listing-bot-it-surface-Linux/listing.json nextest-listing/nextest-listing-bot-it-refusals-Linux/listing.json nextest-listing/nextest-listing-bot-it-g1-Linux/listing.json nextest-listing/nextest-listing-bot-it-g2-Linux/listing.json nextest-listing/nextest-listing-bot-it-g3-Linux/listing.json nextest-listing/nextest-listing-bot-it-g4-Linux/listing.json nextest-listing/nextest-listing-bot-it-g5-Linux/listing.json nextest-listing/nextest-listing-bot-it-g6-Linux/listing.json nextest-listing/nextest-listing-bot-it-g7-Linux/listing.json nextest-listing/nextest-listing-bot-it-g8-Linux/listing.json
+      SIMULATION_LISTINGS: nextest-listing/nextest-listing-workspace-Linux/listing.json nextest-listing/nextest-listing-auth-Linux/listing.json nextest-listing/nextest-listing-bot-rest-Linux/listing.json nextest-listing/nextest-listing-bot-it-scale-Linux/listing.json nextest-listing/nextest-listing-bot-it-surface-Linux/listing.json nextest-listing/nextest-listing-bot-it-refusals-Linux/listing.json nextest-listing/nextest-listing-bot-it-g1-Linux/listing.json nextest-listing/nextest-listing-bot-it-g2-Linux/listing.json nextest-listing/nextest-listing-bot-it-g3-Linux/listing.json nextest-listing/nextest-listing-bot-it-g4-Linux/listing.json nextest-listing/nextest-listing-bot-it-g5-Linux/listing.json nextest-listing/nextest-listing-bot-it-g6-Linux/listing.json nextest-listing/nextest-listing-bot-it-g7-Linux/listing.json nextest-listing/nextest-listing-bot-it-g8-Linux/listing.json
     steps:
       - uses: actions/checkout@v7
       - name: Pin Rust nightly
@@ -306,13 +306,13 @@ jobs:
       - name: Wait for and fetch the Linux suite listings
         env:
           TOKEN: ${{ github.token }}
-          SUITES: ${{ needs.changes.outputs.bot == 'false' && 'workspace' || 'workspace bot-rest bot-it-scale bot-it-surface bot-it-refusals bot-it-g1 bot-it-g2 bot-it-g3 bot-it-g4 bot-it-g5 bot-it-g6 bot-it-g7 bot-it-g8' }}
+          SUITES: ${{ needs.changes.outputs.bot == 'false' && 'workspace auth' || 'workspace auth bot-rest bot-it-scale bot-it-surface bot-it-refusals bot-it-g1 bot-it-g2 bot-it-g3 bot-it-g4 bot-it-g5 bot-it-g6 bot-it-g7 bot-it-g8' }}
         run: |
           set -euo pipefail
           for attempt in $(seq 1 60); do
             listed="$(curl -fsS --max-time 20 --retry 3 -H "Authorization: Bearer ${TOKEN}" "${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts?per_page=100" | tr -d ' \n')"
             missing=""
-            for suite in ${SUITES:-workspace bot-rest bot-it-scale bot-it-surface bot-it-refusals bot-it-g1 bot-it-g2 bot-it-g3 bot-it-g4 bot-it-g5 bot-it-g6 bot-it-g7 bot-it-g8}; do
+            for suite in ${SUITES:-workspace auth bot-rest bot-it-scale bot-it-surface bot-it-refusals bot-it-g1 bot-it-g2 bot-it-g3 bot-it-g4 bot-it-g5 bot-it-g6 bot-it-g7 bot-it-g8}; do
               case "${listed}" in *"\"name\":\"nextest-listing-${suite}-Linux\""*) ;; *) missing="${missing} ${suite}" ;; esac
             done
             if [ -z "${missing}" ]; then
@@ -390,16 +390,22 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { suite: workspace, archive: workspace, partition: "slice:1/10", build: "--workspace --exclude lgwks_bot --locked --cargo-profile ci-bot" }
-          - { suite: workspace, archive: workspace, partition: "slice:2/10", build: "--workspace --exclude lgwks_bot --locked --cargo-profile ci-bot" }
-          - { suite: workspace, archive: workspace, partition: "slice:3/10", build: "--workspace --exclude lgwks_bot --locked --cargo-profile ci-bot" }
-          - { suite: workspace, archive: workspace, partition: "slice:4/10", build: "--workspace --exclude lgwks_bot --locked --cargo-profile ci-bot" }
-          - { suite: workspace, archive: workspace, partition: "slice:5/10", build: "--workspace --exclude lgwks_bot --locked --cargo-profile ci-bot" }
-          - { suite: workspace, archive: workspace, partition: "slice:6/10", build: "--workspace --exclude lgwks_bot --locked --cargo-profile ci-bot" }
-          - { suite: workspace, archive: workspace, partition: "slice:7/10", build: "--workspace --exclude lgwks_bot --locked --cargo-profile ci-bot" }
-          - { suite: workspace, archive: workspace, partition: "slice:8/10", build: "--workspace --exclude lgwks_bot --locked --cargo-profile ci-bot" }
-          - { suite: workspace, archive: workspace, partition: "slice:9/10", build: "--workspace --exclude lgwks_bot --locked --cargo-profile ci-bot" }
-          - { suite: workspace, archive: workspace, partition: "slice:10/10", build: "--workspace --exclude lgwks_bot --locked --cargo-profile ci-bot" }
+          - { suite: workspace, archive: workspace, partition: "slice:1/10", build: "--workspace --exclude lgwks_bot --exclude lgwks_auth --locked --cargo-profile ci-bot" }
+          - { suite: workspace, archive: workspace, partition: "slice:2/10", build: "--workspace --exclude lgwks_bot --exclude lgwks_auth --locked --cargo-profile ci-bot" }
+          - { suite: workspace, archive: workspace, partition: "slice:3/10", build: "--workspace --exclude lgwks_bot --exclude lgwks_auth --locked --cargo-profile ci-bot" }
+          - { suite: workspace, archive: workspace, partition: "slice:4/10", build: "--workspace --exclude lgwks_bot --exclude lgwks_auth --locked --cargo-profile ci-bot" }
+          - { suite: workspace, archive: workspace, partition: "slice:5/10", build: "--workspace --exclude lgwks_bot --exclude lgwks_auth --locked --cargo-profile ci-bot" }
+          - { suite: workspace, archive: workspace, partition: "slice:6/10", build: "--workspace --exclude lgwks_bot --exclude lgwks_auth --locked --cargo-profile ci-bot" }
+          - { suite: workspace, archive: workspace, partition: "slice:7/10", build: "--workspace --exclude lgwks_bot --exclude lgwks_auth --locked --cargo-profile ci-bot" }
+          - { suite: workspace, archive: workspace, partition: "slice:8/10", build: "--workspace --exclude lgwks_bot --exclude lgwks_auth --locked --cargo-profile ci-bot" }
+          - { suite: workspace, archive: workspace, partition: "slice:9/10", build: "--workspace --exclude lgwks_bot --exclude lgwks_auth --locked --cargo-profile ci-bot" }
+          - { suite: workspace, archive: workspace, partition: "slice:10/10", build: "--workspace --exclude lgwks_bot --exclude lgwks_auth --locked --cargo-profile ci-bot" }
+          # lgwks_auth turns on lgwks_deps' `pqc` feature, which in a workspace
+          # build unifies into every crate above lgwks_deps: the slices rebuilt
+          # them all past the compile cache, built for 3 m 36 s to 4 m 16 s, and
+          # were cancelled (runs 47205348985 and 47209810857). Its row builds the
+          # crate alone.
+          - { suite: workspace, archive: auth, partition: "", build: "-p lgwks_auth --locked --cargo-profile ci-bot" }
           - { suite: bot-full, archive: bot-it-scale, it_group: scale, partition: "slice:1/4", build: "-p lgwks_bot --test it --locked --features full --cargo-profile ci-bot" }
           - { suite: bot-full, archive: bot-it-scale, it_group: scale, partition: "slice:2/4", build: "-p lgwks_bot --test it --locked --features full --cargo-profile ci-bot" }
           - { suite: bot-full, archive: bot-it-scale, it_group: scale, partition: "slice:3/4", build: "-p lgwks_bot --test it --locked --features full --cargo-profile ci-bot" }
