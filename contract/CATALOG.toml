@@ -414,16 +414,6 @@ words = ["tui", "terminal ui", "appcui", "widgets"]
 replaces = ["appcui as a direct edge"]
 
 [[capability]]
-name = "gpu ui"
-file = "crates/lgwks-deps/src/lib.rs"
-crate = "lgwks_deps"
-feature = "gpui"
-default = "off"
-reason = "objc2 refuses to compile off Apple targets, so a default carrying it would break Linux and Windows; measured 122 s warm on macOS. One flag: --features gpui (ADR 0003)."
-words = ["gpui", "gpu ui", "desktop ui", "zed"]
-replaces = ["gpui as a direct edge"]
-
-[[capability]]
 name = "ml inference"
 file = "crates/lgwks-deps/src/lib.rs"
 crate = "lgwks_deps"

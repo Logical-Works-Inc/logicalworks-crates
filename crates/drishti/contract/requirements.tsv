@@ -7,7 +7,7 @@ R05	Result adoption validates subject generation dependencies freshness and auth
 R06	Commands cannot be replayed by rendering or speculated without authority and explicit effect semantics	S01	docs/architecture.md	operations/admission.rs	tests/runtime/effects.rs	J06	unmeasured
 R07	Cancellation after dispatch preserves draining leases and unknown external outcomes until reconciled	S14	docs/architecture.md	operations/reconciliation.rs	tests/faults/cancellation.rs	J07	unmeasured
 R08	Every runtime profile has finite enforced resource limits and safe saturation behavior	S18	docs/architecture.md	execution/budgets.rs	tests/faults/saturation.rs	J08	unmeasured
-R09	GPUI supplies presentation through an admitted usable logicalworks-crates dependency boundary	S04	docs/codebase.md	presentation/gpui.rs	tests/conformance/gpui.rs	J09	unmeasured
+R09	A native window supplies presentation through an admitted usable logicalworks-crates dependency boundary; GPUI left with ADR 0097	S04	docs/codebase.md	presentation/host.rs	tests/conformance/host.rs	J09	unmeasured
 R10	Rust-first browser hosting permits JS Wasm glue and hybrid presentation with real mainstream desktop and mobile qualification	S19	docs/decisions.md	hosts/browser.rs	tests/conformance/browser.rs	J10	unmeasured
 R11	Any justified future script adapter has bounded computation and no independent egress authority with result flow explicitly qualified	S19	docs/architecture.md	scripting/boundary.rs	tests/faults/scripts.rs	J11	unmeasured
 R12	Observed guest confinement cannot silently fall back to trusted-native execution	S02	docs/architecture.md	hosts/isolation.rs	tests/faults/confinement.rs	J11	unmeasured

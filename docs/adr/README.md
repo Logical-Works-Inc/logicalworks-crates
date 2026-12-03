@@ -1,5 +1,4 @@
 # Architecture decision records
-
 Every architecture decision in this repository is a record here, and the record is held to **ISO/IEC/IEEE 42010** by `check-docs` in the `doc-governance` lane.
 
 | Field | 42010 clause | What it must say |
@@ -94,7 +93,7 @@ Records are numbered and append-only: `NNNN-short-name.md`, four digits, one dec
 | [0070](0070-a-model-call-is-a-durable-step.md) | A model call is a durable step: a resume replays the answer and never pays twice |
 | [0071](0071-a-justify-token-rule-bounds-a-runs-model-spend.md) | A `justify` token rule bounds a run's model spend: reserve before the call, settle to the bill |
 | [0072](0072-a-landlock-allowlist-holds-4096-rules.md) | A Landlock allowlist holds 4,096 rules and 1 MiB of path bytes, refused before the fork |
-| [0073](0073-gpui-builds-from-zed-main-until-it-ships.md) | gpui builds from Zed main until crates.io holds the fix for two future-incompatible crates |
+| [0073](0073-gpui-builds-from-zed-main-until-it-ships.md) | gpui builds from Zed main until crates.io holds the fix for two future-incompatible crates (superseded by 0097) |
 | [0074](0074-a-moved-lockfile-builds-on-mains-entry-for-its-own-build.md) | A moved lockfile builds on main's entry for its own build (refines 0036) |
 | [0075](0075-every-page-reads-zero-findings-with-no-exemption.md) | Every page reads 0 `check-docs` findings, `AGENTS.md` included |
 | [0076](0076-doc-tests-run-beside-the-suites-on-their-own-cache.md) | Doc tests run beside the suites, on their own cache |
@@ -118,3 +117,4 @@ Records are numbered and append-only: `NNNN-short-name.md`, four digits, one dec
 | [0094](0094-an-address-rule-judges-every-answer-before-a-dial.md) | An address rule judges every answer before a dial |
 | [0095](0095-one-call-for-every-answer-the-app-edge-writes.md) | One call for every answer the app edge writes, off the driver and bounded |
 | [0096](0096-lgwks-deps-ships-the-statement-cache.md) | lgwks_deps 8.1.0 ships rusqlite's statement cache |
+| [0097](0097-gpui-leaves-the-workspace.md) | gpui leaves the workspace, and lgwks_deps 9.0.0 uploads without it |

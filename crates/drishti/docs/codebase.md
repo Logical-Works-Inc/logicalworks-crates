@@ -14,9 +14,6 @@ src/ink_lab/engine.rs          host state, the seeded source and the frame step
 src/ink_lab/engine/effects.rs  the per-effect advances
 src/ink_lab/engine/beams.rs    the mark's published beams and shared helpers
 src/runtime.rs                 GPU residency: demand, budgets, epochs, transfers (R36)
-src/native.rs                  native GPUI host for the ink lab, feature `ui` (R09, R36)
-src/native/lab.rs              the window, its tiles and controls
-src/native/lab/paint.rs        placement and painting of frames
 src/bin/drishti/main.rs        the CLI: tokens, ink frames, residency and limits as JSON
 src/canvas_protocol/ motion/ canvas_scene/ preview/ native_host/ cli.rs
                                the absorbed Canvas mechanisms (D17), each with falsifying tests
@@ -39,9 +36,8 @@ tests/cli.rs                   the drishti command, through its binary
 tests/sim.rs + tests/sim/      one target of seeded deterministic simulations: engine, runtime, broker, motion, scene
 tests/*.rs + tests/support/    motion_*, native_host_*, canvas and preview suites with shared fixtures
 examples/ink_preview.rs        writes an animated SVG preview of the mark (public-API consumer)
-examples/ink_lab.rs            opens the ink lab window and prints a measured session report
 ```
-One public `drishti` package is the planned authoring surface. Internal modules are not separate public crates merely because they have different responsibilities. The 0.0.1 release exported only documentation; the working tree now adds the first realized seats as an explicit API transition. These realized seats are deterministic reference cores with unit and simulation tests, not qualified runtime subsystems: `design` and `ink_lab` realize the planned brand/motion seats, `runtime` realizes the planned `presentation/residency.rs` seat, and `native` is the first slice of the planned `presentation/gpui.rs` seat. The rest of the planned tree below remains **planned / absent**.
+One public `drishti` package is the planned authoring surface. Internal modules are not separate public crates merely because they have different responsibilities. The 0.0.1 release exported only documentation; the working tree now adds the first realized seats as an explicit API transition. These realized seats are deterministic reference cores with unit and simulation tests, not qualified runtime subsystems: `design` and `ink_lab` realize the planned brand/motion seats, and `runtime` realizes the planned `presentation/residency.rs` seat. The GPUI host left with ADR 0097, so no native presentation seat is realized. The rest of the planned tree below remains **planned / absent**.
 
 The planned runtime tree, a plan and not shipped code, is in [planned-tree.md](planned-tree.md).
 
@@ -72,23 +68,19 @@ Decisions are D18 and D19 in `docs/decisions.md`; the record is `docs/adr/0001-s
 
 ## Allowed dependency direction
 
-Authoring produces semantic descriptions and operation requests. Semantics does not import GPUI, networking, a scripting VM, or the scheduler. Operations consume the host authority contract. Execution consumes admitted operations. Presentation consumes snapshots and emits typed interactions. Host integration connects lifecycle and external outcomes without becoming a second state owner. Scripting lowers into the same authoring/operation boundary, never around it.
+Authoring produces semantic descriptions and operation requests. Semantics does not import a presentation toolkit, networking, a scripting VM, or the scheduler. Operations consume the host authority contract. Execution consumes admitted operations. Presentation consumes snapshots and emits typed interactions. Host integration connects lifecycle and external outcomes without becoming a second state owner. Scripting lowers into the same authoring/operation boundary, never around it.
 
 An observed asynchronous result returns through operations to the host's transition boundary; it does not mutate a widget directly. Diagnostics observes these boundaries under a finite budget. It does not grant authority or change behavior to improve a metric.
 
 ## Primary dependency surface
 
-Use `std` first, `lgwks_std` for owned primitives, `lgwks_bot` for admitted async/actor work, and `lgwks_ast` where its supported parser contract is needed. All new third-party dependencies, including GPUI or a scripting engine, go through optional `lgwks_deps` storefront features and the owning approval registry. No direct `tokio`, `serde_json`, `rhai`, `mlua`, or `wgpu` edge is silently introduced in Drishti.
+Use `std` first, `lgwks_std` for owned primitives, `lgwks_bot` for admitted async/actor work, and `lgwks_ast` where its supported parser contract is needed. All new third-party dependencies, including a presentation toolkit or a scripting engine, go through optional `lgwks_deps` storefront features and the owning approval registry. No direct `tokio`, `serde_json`, `rhai`, `mlua`, or `wgpu` edge is silently introduced in Drishti.
 
 The documentation-only 0.0.1 release had zero dependencies; that is not evidence of the future runtime's dependency cost. Runtime manifests must pin actual usable published/source identities and measure complete target feature closures. Do not copy upstream source into this repository as a shortcut around admission.
 
-The `lgwks_deps` manifest exposes a `gpui` feature over GPUI 0.2 and a public `pub use gpui` export under it. Export existence does not establish the complete consumer contract: version/macro compatibility, executor ownership, and target closure still require verification.
-
 ## Feature plan, not current Cargo features
 
-Keep the authoring/semantic core independent of presentation and runtime selection. `ui` now exists: it enables `lgwks_deps/gpui` (GPUI 0.2.2 in the lock file) and the `native` module, and nothing else. `desktop` enables `lgwks_deps/desktop-preview` (winit, softbuffer, cosmic-text) and the preview window; SQLite, P-256 and libm are always on through the same storefront. Remaining candidate features include `compute`, `speculation`, a later justified script adapter, and host-specific bindings. The product default is adaptive bounded speculation when qualified; compile-time packaging and exact default feature sets remain blocked on measured closures and host proof. Do not add empty Cargo feature switches to make this plan appear implemented.
-
-GPUI main currently contains web/wgpu adapter crates, but the admitted GPUI 0.2 dependency does not by itself establish access to those exact sources. Version compatibility, published availability, licenses, macros/re-export compatibility, UI-thread ownership, and GPU synchronization must be verified together.
+Keep the authoring/semantic core independent of presentation and runtime selection. `desktop` is the native window. It enables `lgwks_deps/desktop-preview` (winit, softbuffer, cosmic-text) and the preview window; SQLite, P-256 and libm are always on through the same storefront. Remaining candidate features include `compute`, `speculation`, a later justified script adapter, and host-specific bindings. The product default is adaptive bounded speculation when qualified; compile-time packaging and exact default feature sets remain blocked on measured closures and host proof. Do not add empty Cargo feature switches to make this plan appear implemented.
 
 ## Test allocation
 

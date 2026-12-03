@@ -40,8 +40,6 @@ const STOREFRONT_EDGES: &[&str] = &[
     "axum",
     "tower-http",
     "llm-guard",
-    "gpui",
-    "gpui_platform",
     "appcui",
     "bevy_ecs",
     "bevy_app",

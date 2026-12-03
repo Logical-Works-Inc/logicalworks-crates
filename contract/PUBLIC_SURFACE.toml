@@ -21,7 +21,7 @@
 "crates/drishti/src/design.rs" = 66
 "crates/drishti/src/ink_lab.rs" = 35
 "crates/drishti/src/ink_lab/engine.rs" = 12
-"crates/drishti/src/lib.rs" = 30
+"crates/drishti/src/lib.rs" = 29
 "crates/drishti/src/motion.rs" = 22
 "crates/drishti/src/motion/clock.rs" = 4
 "crates/drishti/src/motion/easing.rs" = 5
@@ -42,7 +42,6 @@
 "crates/drishti/src/motion/node/tween.rs" = 12
 "crates/drishti/src/motion/patch.rs" = 12
 "crates/drishti/src/motion/scrub.rs" = 9
-"crates/drishti/src/native.rs" = 5
 "crates/drishti/src/native_host.rs" = 11
 "crates/drishti/src/native_host/attest.rs" = 26
 "crates/drishti/src/native_host/attest/app_attest.rs" = 11
@@ -341,7 +340,7 @@
 "crates/lgwks-deps/src/refusal.rs" = 4
 "crates/lgwks-deps/src/retire.rs" = 4
 "crates/lgwks-deps/src/sqlite.rs" = 12
-"crates/lgwks-deps/src/storefront.rs" = 29
+"crates/lgwks-deps/src/storefront.rs" = 28
 "crates/lgwks-deps/src/vendor.rs" = 11
 "crates/lgwks-macros/src/lib.rs" = 2
 "crates/lgwks-std/src/encoding.rs" = 8

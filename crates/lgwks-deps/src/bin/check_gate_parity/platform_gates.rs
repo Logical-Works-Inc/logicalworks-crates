@@ -240,17 +240,17 @@ fn the_platform_rows_run_only_the_platform_gates() -> TestResult {
     let full = std::fs::read_to_string(root().join("docs/acceptance/t-rows.toml"))?;
     let darwin = std::fs::read_to_string(root().join("docs/acceptance/t-rows-darwin.toml"))?;
     assert_eq!(platform_problems(&ci, &full, &darwin), Vec::<String>::new());
-    // The eleven ADR 0042 counts: three seam rows (two lgwks_std slices and
-    // the process binaries), four `_tNN` rows, three Apple storefront legs and
-    // AppCUI's macOS backend.
-    assert_eq!(macos_jobs(&ci), 11);
+    // Nine counts: three seam rows (two lgwks_std slices and the process
+    // binaries), four `_tNN` rows, the Apple ML storefront leg and AppCUI's
+    // macOS backend. ADR 0042 counted eleven; the two gpui legs left with ADR 0097.
+    assert_eq!(macos_jobs(&ci), 9);
     let listed = ci.replacen(
         "os: [windows-latest, ubuntu-24.04-arm]",
         "os: [windows-latest, macos-15]",
         1,
     );
     assert_ne!(listed, ci, "the AppCUI os list must exist");
-    assert_eq!(macos_jobs(&listed), 12, "a list item on macos-15 is a job");
+    assert_eq!(macos_jobs(&listed), 10, "a list item on macos-15 is a job");
     let suite_rows = suite_rows(&ci).ok_or("the Linux suite rows must exist")?;
     let on_macos = ci.replacen(
         suite_rows,

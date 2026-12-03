@@ -24,9 +24,10 @@ slow-timeout = { period = "60s", terminate-after = 5 }
 # macOS removes at a protected binary, and a proc-macro crate's tests failed to
 # load libstd). The setup script builds it once per run, in the target directory
 # the run already uses, so a job that builds only lgwks_bot still has it. The
-# wrapper needs none of the storefront's features: with them the build pulled
-# gpui and took about 150 s of a hosted macOS archive job (run 41630759634);
-# without, 13.5 s cold locally. A test still on the macOS default TMPDIR (a plain
+# wrapper needs none of the storefront's features: with them the build took
+# about 150 s of a hosted macOS archive job (run 41630759634, when the
+# storefront still carried gpui, removed by ADR 0097); without, 13.5 s cold
+# locally. A test still on the macOS default TMPDIR (a plain
 # `cargo nextest run`, the mutation gate) runs on the shared RAM volume
 # `/Volumes/lgwks-test-tmp` at one slot per core instead: on disk the full
 # lgwks_bot suite took 671 s (2026-11-11), with its files on a RAM disk 144 s.

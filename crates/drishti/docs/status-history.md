@@ -94,3 +94,7 @@ journey oracle, an accessibility observation or a device capture.
 ## Canvas fold amendment — 2026-11-14
 
 The Director ordered the private repository that held the Logic OS Canvas mechanisms (kernel#850 row 15, D17) folded into this crate, which publishes that code. Added `canvas_protocol`, `canvas_scene`, `motion`, `native_host`, `preview` and `cli`, five diagnostic binaries, `assets/`, the `motion_*`, `native_host_*`, `canvas_*` and preview test suites, and `docs/adr/0001-scope-audit-and-bound-the-broker.md`. Decisions D15 to D17 of the private ledger became D17 to D19 here, because D15 and D16 were already taken. The private repository had merged the absorption in its PR drishti#11 and the broker work (D18, drishti#8 to drishti#10) after it, with `cargo nextest run --locked` green there. In this workspace `cargo nextest run --locked -p drishti` passed 568 of 568 tests, and 572 of 572 with feature `desktop`. The sims share one `tests/sim/rng.rs` that holds both generators, the private xorshift64 `SimRng` and the ink lab's splitmix64 `SplitMix64`, so no seed changed its trace. All product journeys stay `unmeasured`.
+
+## GPUI window removal — 2026-12-03
+
+The GPUI window left with ADR 0097: the `ui` feature, `src/native.rs`, `src/native/` and `examples/ink_lab.rs` are gone. The 2026-10-06 section above is the record of what existed. The native window is `desktop`.

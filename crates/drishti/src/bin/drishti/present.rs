@@ -247,21 +247,3 @@ pub(crate) fn limits() -> Value {
         },
     })
 }
-
-/// A native session's report, as the document reports it.
-#[cfg(feature = "ui")]
-pub(crate) fn session_report(report: &drishti::native::SessionReport) -> Value {
-    json!({
-        "totals": totals(&report.totals),
-        "frame_interval_ms": percentiles(&report.frame_interval_ms),
-        "refusals": report.refusals,
-        "paint_failures": report.paint_failures,
-        "wall_ms": report.wall_ms,
-    })
-}
-
-/// Why the native host could not run, as the document reports it.
-#[cfg(feature = "ui")]
-pub(crate) fn native_refusal(error: &drishti::native::NativeError) -> Value {
-    json!({ "refused": error.to_string() })
-}

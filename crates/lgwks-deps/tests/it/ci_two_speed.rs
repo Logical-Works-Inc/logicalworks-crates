@@ -185,7 +185,7 @@ fn the_queue_runs_what_a_pull_request_skips() -> TestResult {
         ("changes", "success"),
         ("tests_linux", "success"),
         ("tests_macos", "skipped"),
-        ("gpui-windows", "skipped"),
+        ("process-windows", "skipped"),
     ];
     assert!(verdict("pr-pass", "pull_request", "true", &passed)?);
     assert!(

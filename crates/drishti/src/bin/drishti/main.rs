@@ -10,8 +10,6 @@
 //! drishti present [--seed N] [--frames N] a residency session through loss and recovery
 //! drishti limits                          the engine's and the runtime's declared bounds
 //! drishti docs [PAGE]                     a page of the design publication, or the index
-//! drishti lab [--seed N] [--frames N] [--dark] [--reduce-motion]
-//!                                         the native window (feature `ui`)
 //! ```
 //!
 //! `ink` and `present` run as `script!` flows: every effect is one body of a
@@ -120,8 +118,8 @@ impl From<FlowError> for CliError {
 }
 
 /// The help text, printed for a missing or unknown subcommand.
-const USAGE: &str = "usage: drishti <tokens | ink | present | limits | docs [PAGE] | lab> \
-                     [--seed N] [--frames N] [--reduce-motion] [--dark]";
+const USAGE: &str = "usage: drishti <tokens | ink | present | limits | docs [PAGE]> \
+                     [--seed N] [--frames N] [--reduce-motion]";
 
 /// Frames a session runs when `--frames` is not given: two seconds at 60 Hz.
 const DEFAULT_FRAMES: u32 = 120;
@@ -138,23 +136,19 @@ struct Flags {
     frames: u32,
     /// Resolve every effect to its finished frame.
     reduce_motion: bool,
-    /// The graphite theme (the native window only).
-    dark: bool,
 }
 
-/// Read `--seed`, `--frames`, `--reduce-motion` and `--dark`.
+/// Read `--seed`, `--frames` and `--reduce-motion`.
 fn flags(words: &[String]) -> Result<Flags, CliError> {
     let mut parsed = Flags {
         seed: 1,
         frames: DEFAULT_FRAMES,
         reduce_motion: false,
-        dark: false,
     };
     let mut rest = words.iter();
     while let Some(word) = rest.next() {
         match word.as_str() {
             "--reduce-motion" => parsed.reduce_motion = true,
-            "--dark" => parsed.dark = true,
             "--seed" => {
                 let given = rest.next().ok_or_else(|| CliError::Flag(word.clone()))?;
                 parsed.seed = match given.parse::<u64>() {
@@ -267,44 +261,8 @@ fn document(words: &[String]) -> Result<Value, CliError> {
                 parsed.frames,
             ))?)
         }
-        "lab" => Ok(lab(flags(rest)?)),
         _ => Err(CliError::Usage),
     }
-}
-
-/// `drishti lab`: the native ink lab window. Its session report is printed
-/// when the window closes or the frame limit is reached.
-#[cfg(feature = "ui")]
-fn lab(parsed: Flags) -> Value {
-    let mut launch = drishti::native::Launch::new();
-    launch.seed = parsed.seed;
-    launch.reduce_motion = parsed.reduce_motion;
-    launch.dark = parsed.dark;
-    launch.frame_limit = Some(u64::from(parsed.frames));
-    drishti::native::run(launch, |outcome| {
-        let document = match outcome {
-            Ok(report) => present::session_report(&report),
-            Err(error) => present::native_refusal(&error),
-        };
-        // The event loop owns the process from here, so a refused write has
-        // no caller left to return to: it is reported as a broken contract.
-        if let Err(error) = emit(&document) {
-            lgwks_std::trace::error!(%error, "drishti lab: the session report was not written");
-        }
-    });
-    json!({ "lab": "closed" })
-}
-
-/// `drishti lab` without the `ui` feature: say how to get the window.
-#[cfg(not(feature = "ui"))]
-fn lab(parsed: Flags) -> Value {
-    json!({
-        "refused": "the native window needs the `ui` feature: cargo run -p drishti --features ui -- lab",
-        "seed": parsed.seed,
-        "frames": parsed.frames,
-        "dark": parsed.dark,
-        "reduce_motion": parsed.reduce_motion,
-    })
 }
 
 /// Write one document to stdout as pretty JSON.

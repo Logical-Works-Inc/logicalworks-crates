@@ -1,5 +1,7 @@
 # Bot semantics on an ECS substrate: The GPUI assessment
 
+Superseded 2026-12-03: gpui left the workspace (ADR 0097).
+
 Part of [Bot semantics on an ECS substrate](bot-on-ecs.md).
 
 ## 6. The gpui assessment

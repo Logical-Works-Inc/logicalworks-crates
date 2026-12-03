@@ -26,7 +26,6 @@ Import from the in-tree column. "Feature" is the `lgwks_std` cargo feature.
 | `ureq`, `reqwest` (blocking) | `lgwks_std::http` | `http` | blocking GET/POST; run on `spawn_blocking` from async |
 | `url`, `iri-string` (validation) | `lgwks_std::http::validate_url` | `http` | absolute http(s) only |
 | `tokio` | `lgwks_bot::rt` | `rt` | `lgwks_deps` owns the optional storefront edge; bot reaches it through its `tokio` feature |
-| `gpui` | `lgwks_deps` feature `gpui` | none | storefront; default-off, user-selected |
 | `futures`, `pollster`, `async-trait`, `tokio` (sync-only use) | `lgwks_std::task` | core | zero-dep synchronous executor; see §4 |
 | `tokio::time`, `tokio::sync`, `tokio::net`, `tokio::process`, `tokio::fs`, `tokio::signal` | `lgwks_bot::rt::{time, sync, net, process, fs, signal}` | `time`, `sync`, `net`, `process`, `fs`, `signal` | feature-gated through `lgwks_deps` |
 | actor/state frameworks | `lgwks_bot` | none | capability-gated four-verb bots |

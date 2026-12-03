@@ -1,17 +1,17 @@
 # The GPU-accelerated runtime
 
-Status: the deterministic residency model is implemented (`src/runtime.rs`),
-and the first backend consumes it: the native GPUI host (`src/native.rs`,
-feature `ui`). No wgpu edge, driver capture or shared compute/render residency
-exists. The model owns the contract every backend must satisfy (R16, J13).
+Status: the deterministic residency model is implemented (`src/runtime.rs`).
+No window backend consumes it since ADR 0097 removed the GPUI host. No wgpu
+edge, driver capture or shared compute/render residency exists. The model owns
+the contract every backend must satisfy (R16, J13).
 
-The native GPUI host that consumes this model is described in [native-host.md](native-host.md).
+What a window backend must do is described in [native-host.md](native-host.md).
 
 ## Why a model before a backend
 
 Drishti's architecture already separates "reserve before proportional
-allocation or submission" from the presentation foundation. GPUI is the
-selected foundation, and an accelerated wgpu/WebGPU path is a preferred
+allocation or submission" from the presentation foundation. The foundation is
+open since ADR 0097, and an accelerated wgpu/WebGPU path is a preferred
 candidate rather than proof of universal fallback. Before admitting a GPU
 dependency, the framework owes an honest answer to three questions that do not
 need a driver to answer:
@@ -76,7 +76,7 @@ new evidence.
 
 ## What is not here
 
-* **No shared device/queue/allocator.** GPUI using wgpu somewhere does not
+* **No shared device/queue/allocator.** A renderer using wgpu somewhere does not
   establish one shareable residency contract for compute and render. That proof
   (G03) remains blocked; this module does not claim it.
 * **No driver or adapter.** No `wgpu` edge is registered. A backend would be admitted

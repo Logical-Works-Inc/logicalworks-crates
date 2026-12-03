@@ -17,7 +17,7 @@ The tables preserve answer provenance, not a verbatim chat transcript. Quotation
 | Q05 | "Human should not feel a difference, safer than today, faster ideally" | No broken interaction seams; safety mandatory, speed comparative, R20/R24 |
 | Q06 | Mainstream desktop and mobile | Versioned real-browser matrix required, R10/R25 |
 | Q07 | Native and browser proofs first | Both required before shared API stabilization; not evidence for remaining targets, R33 |
-| Q08 | Renderer replaceable | Later GPUI preference constrains escalation; no automatic replacement authority, B1B.6 |
+| Q08 | Renderer replaceable | Later renderer preference constrains escalation; no automatic replacement authority, B1B.6 |
 | Q09 | Shared identity, native behavior | Platform conventions without losing product identity, R25/R26 |
 | Q10 | Automatic adaptation first | Framework adapts before author overrides; no missing phone UI workflow, R25 |
 | Q11 | Stacks, grids, constraints | Typed authoring vocabulary; not a mandate for bespoke layout code, R26 |
@@ -61,7 +61,7 @@ The tables preserve answer provenance, not a verbatim chat transcript. Quotation
 | B1.4 | "everything runs in sandbox" | Scoped by B1B.4: untrusted extensions confined, not a mandatory sandbox around all first-party code |
 | B1.5 | Unified behavior across boundaries | Focus, input, selection, overlays, accessibility and supported dragging must remain coherent |
 | B1.6 | End-user access and performance; laptop sentence later corrected | Phone functionality is mandatory; renderer-switch state policy below is an engineering derivation, not a selected option |
-| B1.7 | GPUI strongly preferred; accelerated universal fallback desired | Reuse GPUI; qualification of web/mobile seams and fallback remains G01/G02/G13 |
+| B1.7 | GPUI strongly preferred; accelerated universal fallback desired | GPUI was reused, then removed by ADR 0097 (2026-12-03); qualification of web/mobile seams and fallback remains G01/G02/G13 |
 | B1.8 | Deployment up to developer; least unnecessary compute/egress | Support deployment choices through explicit host contracts; do not silently choose a mandatory server |
 | B1B.1 | "NOT Need my laptop"; Jira/GitHub missing phone UI counterexamples | Shared ordinary UI workflows cannot be omitted for screen size or implementation convenience |
 | B1B.2 | "Dev chooses between Server Offload vs Skip" | Applies only to genuine execution/capability constraints, not lazy UI omissions; offload still obeys data/authority policy |
@@ -94,4 +94,4 @@ Default controls and strict design tokens do not impose branded error widgets: p
 
 Requirements and journeys remain canonical in their TSV registries; all are unmeasured. R24–R34/J20–J30 extend the original cases, and R35–R37/J31–J33 add the brand ink lab and GPU residency model (D15) without claiming a device. The framework must demonstrate native and browser workflows before shared API stabilization, then qualify every advertised target. Numeric resource ceilings, diagnostic-seconds thresholds, agent egress ratios, renderer versions, macro syntax, trust admission, retention and information-flow policy are not silently decided here; their affected runtime profiles remain blocked under G01–G14.
 
-For a disputed future behavior: cite the answer ID, its later correction, requirement and acceptance case. If the behavior was not selected or contradicts the case, it is an engineering defect or open decision, not the Director's fault. This record is traceability, not a waiver of responsibility. Any change to a settled outcome requires the affected IDs, reason, counterexamples, trade-off, migration effect and renewed Director approval. Finalizing this document authorizes neither runtime implementation nor another public release.
+For a disputed future behavior: cite the answer ID, its later correction, requirement and acceptance case. If the behavior was not selected or contradicts the case, it is an engineering defect or open decision, not the Director's fault. This record is traceability, not a waiver of responsibility. Any change to a settled outcome requires the affected IDs, reason, counterexamples, trade-off, migration effect and renewed Director approval. Finalizing the contract authorizes neither runtime implementation nor another public release.

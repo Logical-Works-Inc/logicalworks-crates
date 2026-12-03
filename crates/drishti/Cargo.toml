@@ -8,7 +8,7 @@ license = "Apache-2.0"
 repository = "https://github.com/Logical-Works-Inc/logicalworks-crates"
 documentation = "https://docs.rs/drishti"
 readme = "README.md"
-keywords = ["frontend", "orchestration", "architecture", "gpui"]
+keywords = ["frontend", "orchestration", "architecture", "canvas"]
 categories = ["gui"]
 include = [
     "Cargo.toml",
@@ -35,14 +35,14 @@ path = "src/lib.rs"
 # The library reaches `lgwks_std` for JSON, ids, randomness and the trace event
 # every refusal emits, `lgwks_ast` and `lgwks_macros` for the typed-error derive,
 # and `lgwks_deps` for every third-party edge: SQLite (`sqlite`), P-256
-# signatures (`p256`) and float maths (`libm`) are always on; GPUI (`ui`) and
-# the desktop preview window (`desktop`) are optional storefront features, never
-# direct edges (docs/codebase.md, "Primary dependency surface"). `cli` is the
-# `drishti` command, which orchestrates through lgwks_bot's `script!`.
+# signatures (`p256`) and float maths (`libm`) are always on; the desktop preview
+# window (`desktop`) is an optional storefront feature, never a direct edge
+# (docs/codebase.md, "Primary dependency surface"). The GPUI window left with
+# ADR 0097. `cli` is the `drishti` command, which orchestrates through
+# lgwks_bot's `script!`.
 [features]
 default = ["cli"]
 cli = ["dep:lgwks_bot", "lgwks_bot/script"]
-ui = ["lgwks_deps/gpui"]
 desktop = ["lgwks_deps/desktop-preview"]
 
 [dependencies]
@@ -89,10 +89,6 @@ required-features = ["cli"]
 [[test]]
 name = "sim"
 path = "tests/sim.rs"
-
-[[example]]
-name = "ink_lab"
-required-features = ["ui"]
 
 # Drishti's own contract was 66 clippy lints at `forbid`; as a member it holds
 # the workspace's shared lint contract instead, one contract for every crate.

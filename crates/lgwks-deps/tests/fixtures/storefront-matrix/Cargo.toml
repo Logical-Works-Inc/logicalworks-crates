@@ -12,7 +12,6 @@ axum = ["lgwks_deps/axum"]
 tower-http = ["lgwks_deps/tower-http"]
 llm-guard = ["lgwks_deps/llm-guard"]
 bevy-ecs = ["lgwks_deps/bevy-ecs"]
-gpui = ["lgwks_deps/gpui"]
 ml-candle = ["lgwks_deps/ml-candle"]
 ml-candle-metal = ["lgwks_deps/ml-candle-metal"]
 ml-tokenizers = ["lgwks_deps/ml-tokenizers"]
@@ -23,7 +22,6 @@ all-storefront = [
     "tower-http",
     "llm-guard",
     "bevy-ecs",
-    "gpui",
     "ml-candle",
     "ml-candle-metal",
     "ml-tokenizers",
@@ -82,9 +80,6 @@ required-features = ["llm-guard"]
 [[example]]
 name = "bevy_ecs"
 required-features = ["bevy-ecs"]
-[[example]]
-name = "gpui"
-required-features = ["gpui"]
 [[example]]
 name = "ml_candle"
 required-features = ["ml-candle"]

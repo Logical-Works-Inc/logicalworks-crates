@@ -13,7 +13,7 @@ for the version you are installing.
 | Hex, base64, timestamps, UUIDs, hashing, globs, LEB128, retry budgets, a single-threaded executor, and default structured debugging | `lgwks_std` | [lgwks-std](lgwks-std/index.md) |
 | One AST type across several languages, with bounded traversal, and the reader of the `script!` language | `lgwks_ast` | [lgwks-ast](lgwks-ast/index.md) |
 | A place to opt into a third-party stack, plus commands that prove no unowned dependency or missing debugger wiring entered a build | `lgwks_deps` | [lgwks-deps](lgwks-deps/index.md) |
-| The Drishti frontend's brand tokens, ink effects, GPU residency model and GPUI host | `drishti` | [docs.rs](https://docs.rs/drishti) |
+| The Drishti frontend's brand tokens, ink effects, GPU residency model and desktop preview window | `drishti` | [docs.rs](https://docs.rs/drishti) |
 
 `lgwks_bot` depends on `lgwks_macros`, `lgwks_std`, `lgwks_ast` and
 `lgwks_deps`; `lgwks_macros` depends on `lgwks_ast`, `lgwks_deps` and

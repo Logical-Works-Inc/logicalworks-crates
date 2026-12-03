@@ -34,7 +34,7 @@ Cognitive load is `std` + `bot` + `deps`, plus the standalone `ast`:
   `lgwks_std` for its `tool`.
 
 A new dependency is registered with `owner = "lgwks_deps"` and exposed as an
-optional feature of `lgwks_deps` (for example `--features gpui`).
+optional feature of `lgwks_deps` (for example `--features appcui`).
 
 The storefront's default selection is empty: a default that cannot build on a
 declared target is not a default, as ADR 0003 records.

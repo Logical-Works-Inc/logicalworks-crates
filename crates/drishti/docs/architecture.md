@@ -11,9 +11,9 @@ Status: proposed technical design. The runtime described here is absent from thi
 | Canonical content identity/IR | Braid when integrated | Invent another Cid encoding or silently reinterpret Braid |
 | Cryptographic custody | Selected authority service; Secure Authority when integrated | Hide key custody inside a UI renderer |
 | Governed execution receipts | Existing receipt owner; Forge SDK when integrated | Rename an internal event into an authoritative receipt |
-| Interaction and derived presentation | Drishti using GPUI and qualified HTML/native islands | Treat component address, traversal index, or screen position as domain identity |
+| Interaction and derived presentation | Drishti using the native host and qualified HTML/native islands | Treat component address, traversal index, or screen position as domain identity |
 | Execution readiness and leases | Drishti's bounded orchestration layer | Treat task completion order as business ordering |
-| Host mechanisms | GPUI and explicit platform adapters | Introduce another business scheduler inside a host callback |
+| Host mechanisms | The native host and explicit platform adapters | Introduce another business scheduler inside a host callback |
 | Experience evaluation | Independent public-surface evaluator | Treat declaration, screenshot creation, or unit tests as journey success |
 
 A generic host contract is not another OS authority. It supplies opaque identities, authorized snapshots, action admission, and operation outcomes. A standalone application may implement that contract; it must disclose which durability and isolation guarantees it provides. The LOK adapter binds existing owners rather than copying their types or algorithms.
@@ -35,7 +35,7 @@ creator declarations / admitted human or agent actions
                          |
           bounded execution and resource leases
                          |
-        validated presentation snapshot through GPUI
+        validated presentation snapshot through the native host
                          |
       pixels / input geometry / accessibility / semantics
 ```
@@ -81,7 +81,7 @@ Unknown effects cannot be inferred pure from Rust types, an AST, a function name
 
 ## Presentation and interaction coherence
 
-GPUI owns its supported layout, prepaint, paint, text, and platform machinery. Drishti must integrate with that ownership rather than run a competing frame loop. An integration proof must establish where demands enter, where tasks wake the UI, and how resource completion becomes a state transition.
+A native toolkit owns its supported layout, paint, text, and platform machinery. Drishti must integrate with that ownership rather than run a competing frame loop. An integration proof must establish where demands enter, where tasks wake the UI, and how resource completion becomes a state transition.
 
 Logical snapshots connect visible state, hit testing, focus, selection, composition, and semantic exposure. Hosts may acknowledge accessibility and presentation at different times; track those states instead of pretending there is one atomic OS commit. Stale gestures and agent actions must resolve against subject generation and an admitted version, never a replacement control occupying the same pixels.
 

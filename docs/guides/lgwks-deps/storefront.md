@@ -6,7 +6,7 @@ This page lists the features that bring an upstream crate in through
 ## Storefront features
 
 Each feature exposes its reviewed upstream capability through the storefront, so
-you never declare it directly. `cargo add tokio` and `cargo add gpui` are refused
+you never declare it directly. `cargo add tokio` and `cargo add appcui` are refused
 by the gate as second edges. A feature is on by default unless ADR 0003 records
 its cost or a declared target denies it, and the default today selects none of them.
 
@@ -26,7 +26,6 @@ its cost or a declared target denies it, and the default today selects none of t
 | `bevy-app` | `lgwks_deps::bevy_app` | Bevy `App` runtime, layered on `bevy-ecs`. |
 | `bevy-time` | `lgwks_deps::bevy_time` | Bevy time resources and plugin, layered on `bevy-ecs`. |
 | `bevy-state` | `lgwks_deps::bevy_state` | Bevy state runtime, layered on `bevy-ecs`. For `States` derives, alias `lgwks_deps::bevy_state` as `bevy_state` at the consumer crate root; the upstream derive resolves that manifest crate name. |
-| `gpui` | `lgwks_deps::gpui` | Zed's GPU desktop UI framework, retaining its normal platform renderer. macOS builds require a usable Xcode Metal toolchain (`metal` and `metallib`); Linux builds require the platform development stack GPUI selects. External consumer checks run on Linux, macOS, and Windows. |
 | `appcui` | `lgwks_deps::appcui` | Native terminal UI (appcui 0.5.10). Downstream code uses `use lgwks_deps::appcui; use appcui::prelude::*;` so upstream macros resolve their crate alias without a direct dependency. |
 | `axum` | `lgwks_deps::axum` | Day-0 HTTP routing for the revenue slice: Tower-compatible routing with the http1, tokio, json and tracing stack. |
 | `tower-http` | `lgwks_deps::tower_http` | Day-0 HTTP middleware: cors, trace and gzip/deflate compression layers. |
@@ -43,21 +42,19 @@ its cost or a declared target denies it, and the default today selects none of t
 | `mcp`, `model`, `json-schema`, `oauth2`, `cose`, `merkle-log`, `otel` | rmcp, genai, jsonschema 0.62, oauth2, coset, ct-merkle, OpenTelemetry | Agent standards (ADR 0015). `agent` selects all seven. |
 | `macro`, `script`, `prettyplease`, `lgwks`, `debug-doctor` | `proc-macro2`, `quote`, `syn` | First-party tooling edges. `lgwks` and `debug-doctor` are the defaults. |
 
-The facade-only consumer matrix compiles GPUI examples on Linux, macOS, and
-Windows, and Candle Metal only on macOS.
-It does not treat those platform-bound combinations as all-target features.
+The facade-only consumer matrix compiles Candle Metal only on macOS.
+It does not treat that platform-bound combination as an all-target feature.
 
 ```toml
 [dependencies]
-lgwks_deps = { version = "8", default-features = false, features = ["tokio"] }
+lgwks_deps = { version = "9", default-features = false, features = ["tokio"] }
 ```
 The ML features are off by default, so the default build compiles none of
 Candle's closure. Selecting `ml-candle` pulls `hf-hub` through
 `candle-transformers`. That makes the compiled tree network-capable, though
 this repository's runtime loads a local checkpoint and never calls the hub.
 `docs/candle-admission.md` records the authority and the transitive surface.
-`gpui` is likewise outside the default build; `docs/bevy-admission.md` and
-`docs/appcui-admission.md` cover the other two. Native terminal support does not
+`docs/bevy-admission.md` and `docs/appcui-admission.md` cover Bevy and AppCUI. Native terminal support does not
 imply a full editor, backend execution, or measured platform parity.
 
 If you want the tokio engine behind the bot facade, use `lgwks_bot::rt` rather

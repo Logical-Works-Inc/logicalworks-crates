@@ -27,14 +27,14 @@ once carried behind a default `scan` feature moved to `lgwks_ast` with the one R
 ## Storefront
 
 Each feature exposes a reviewed upstream capability through the storefront, so
-a consumer never declares it directly. Do not add `tokio`, `gpui`, or Bevy
+a consumer never declares it directly. Do not add `tokio`, `appcui`, or Bevy
 crates directly; select the storefront feature and import its public path. The
 explicit admission gate detects unregistered direct edges when it runs; the
 library does not intercept arbitrary Cargo invocations. Every feature, what it
 re-exports, and what it pulls in is in
 [`storefront.md`](../../docs/guides/lgwks-deps/storefront.md); the admission
 records are [Candle](../../docs/candle-admission.md),
-[Bevy and GPUI](../../docs/bevy-admission.md) and
+[Bevy](../../docs/bevy-admission.md) and
 [AppCUI](../../docs/appcui-admission.md).
 
 ## Gate

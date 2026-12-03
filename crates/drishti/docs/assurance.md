@@ -2,7 +2,7 @@
 
 This is how the code I have written or will write attempts to be frontier and universal.
 
-The design reuses GPUI and the Logicalworks estate, separates semantics from scheduling and effects, and treats the immersive reference experience as a test fixture rather than a singleton assumption. Research sources and limits are in the research document. Requirements bind to owner seats and independent journey oracles. The current evidence covers the documentation package, the reference cores and the `drishti` command; runtime acceptance remains blocked by the decision ledger.
+The design reuses the Logicalworks estate, separates semantics from scheduling and effects, and treats the immersive reference experience as a test fixture rather than a singleton assumption. Research sources and limits are in the research document. Requirements bind to owner seats and independent journey oracles. The current evidence covers the documentation package, the reference cores and the `drishti` command; runtime acceptance remains blocked by the decision ledger.
 
 ## DMADV now; DMAIC for measured improvements
 
@@ -60,7 +60,7 @@ When Keel is restored: pin a real artifact/source identity, discover its support
 
 ## Comparison protocol
 
-Use equivalent implementations of context re-entry, search/preview, editing during refresh, interrupted command submission, immersive navigation, accessible forms, and compute visualization. Include idiomatic Dioxus resource management, SwiftUI state/tasks, React's appropriate action abstractions, and direct GPUI. Do not benchmark against an intentionally serial or incorrectly invalidated baseline.
+Use equivalent implementations of context re-entry, search/preview, editing during refresh, interrupted command submission, immersive navigation, accessible forms, and compute visualization. Include idiomatic Dioxus resource management, SwiftUI state/tasks, React's appropriate action abstractions, and direct native toolkit code. Do not benchmark against an intentionally serial or incorrectly invalidated baseline.
 
 Counterbalance author tasks, report participants/task counts and prior framework experience, keep hidden acceptance cases independent of the implementer, and measure maintenance changes as well as first implementation. No claimed reduction in cognitive load based solely on token counts, LOC, or the author's preference.
 

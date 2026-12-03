@@ -19,7 +19,7 @@ rungs and the finding below. The two options were:
   `vendor/` and extend it for the clock and RNG needs of this workspace. The `vendor/` tree
   existed then (294 crates, since removed under INV-DEP-17), and `lgwks-deps vendor`
   is the rung-7 tool. This
-  gets the seeded-interleaving scheduler without taking gpui's UI closure.
+  gets the seeded-interleaving scheduler without taking gpui's UI closure (gpui left with ADR 0097).
 - **ELIMINATE, against the instruction.** Write the seeded scheduler as an
   `lgwks_std` module. Cheaper at the boundary, but it is rebuilding something
   that already exists and works. **This is the option taken.**
