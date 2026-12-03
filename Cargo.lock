@@ -111,9 +111,9 @@ checksum = "330a5ed07fa54e4702c9d6c4174f74427fc0ef6e214bbd677ae50a5099946470"
 
 [[package]]
 name = "appcui"
-version = "0.5.10"
+version = "0.5.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ea176532cee9a3ce2efb3f1925e3a27fcbc710a46f22d973385b6337f46e4b4e"
+checksum = "81eccf99f2567a9695c80d6b45786216df69f2d48509424e2848cd609440ec6a"
 dependencies = [
  "EnumBitFlags",
  "appcui_proc_macro",
@@ -134,9 +134,9 @@ dependencies = [
 
 [[package]]
 name = "appcui_proc_macro"
-version = "0.3.10"
+version = "0.3.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2052e91efd46c0620a44d6962fdc751c0b939c6c7db148ecfa4e4d4413471eff"
+checksum = "a4417b968ce77386d2f70b56beca8734bb175180f8c04f13f521455147e66c0e"
 
 [[package]]
 name = "arrayref"
@@ -2419,15 +2419,14 @@ dependencies = [
 
 [[package]]
 name = "genai"
-version = "0.7.5"
+version = "0.7.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "441cc8b30e7e1eb18fb20404b68f8c28ade723a22be32aa31067d4ccaa3e21db"
+checksum = "801ee54c9d1f5bb59576c9b9e883a86d37b38026a4ce75dd5ae2c08b18561296"
 dependencies = [
  "base64 0.23.1",
  "bytes",
  "derive_more",
  "futures",
- "macro_rules_attribute",
  "mime_guess",
  "pastey",
  "regex",
@@ -2435,9 +2434,7 @@ dependencies = [
  "serde",
  "serde_json",
  "serde_with",
- "strum",
  "tokio",
- "tokio-stream",
  "tracing",
  "uuid",
  "value-ext",
@@ -3054,12 +3051,12 @@ dependencies = [
 
 [[package]]
 name = "jiff"
-version = "1.0.2"
+version = "1.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c5e77cbfb9fff4798e283c2d69dff39fc2c45e7da017e5ce95b654e46ea41236"
+checksum = "107f2e89536b6818514025f6787b0d94d819e54fe3b40365275fc753de485b3f"
 dependencies = [
- "jiff-core 1.0.1",
- "jiff-static 1.0.2",
+ "jiff-core 1.1.0",
+ "jiff-static 1.0.3",
  "jiff-tzdb-platform 1.0.0",
  "log",
  "portable-atomic",
@@ -3079,9 +3076,9 @@ dependencies = [
 
 [[package]]
 name = "jiff-core"
-version = "1.0.1"
+version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b6b46a105a9874634dd96231021526bf24ca04955a5998c59a9c7666e634b7b8"
+checksum = "0df46fc314b4f458aee614afcd8676ed6cb3637413aa359d47d2646cbc038b79"
 dependencies = [
  "log",
 ]
@@ -3100,11 +3097,11 @@ dependencies = [
 
 [[package]]
 name = "jiff-static"
-version = "1.0.2"
+version = "1.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e9067a0b23e5be3147d56b2dcf652b18e6b1364caca93fb157653b6fbcab23a9"
+checksum = "4996f71e569e3a3e32b925c28ef8f0027dc30bb1d594b33eeda409eea185f5c8"
 dependencies = [
- "jiff-core 1.0.1",
+ "jiff-core 1.1.0",
  "proc-macro2",
  "quote",
  "syn 3.0.10",
@@ -3322,7 +3319,7 @@ dependencies = [
  "cosmic-text",
  "ct-merkle",
  "genai",
- "jiff 1.0.2",
+ "jiff 1.0.3",
  "jsonschema",
  "lgwks_ast",
  "lgwks_std",
@@ -5059,19 +5056,19 @@ dependencies = [
 
 [[package]]
 name = "rmcp"
-version = "3.11.0"
+version = "3.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "391f153431ab68664d946513ea0cb3edbca78eaf99c5a983036cacab6220d85b"
+checksum = "fc4fa9a7558c480e1817c0f02e9a73782001ac1f47fb9d26cc073915963282ea"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
  "bytes",
- "chrono",
  "futures",
  "http",
  "http-body",
  "http-body-util",
  "indexmap 2.14.2",
+ "jiff 1.0.3",
  "libc",
  "oauth2",
  "pastey",
@@ -5342,7 +5339,6 @@ version = "1.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ab508826f74a77ca9d5aba6ff19b522583ee3eaf28a19384ff3d0e5835fadf6e"
 dependencies = [
- "chrono",
  "dyn-clone",
  "ref-cast",
  "schemars_derive",
@@ -5531,7 +5527,7 @@ dependencies = [
  "indexmap 1.9.3",
  "indexmap 2.14.2",
  "jiff 0.2.46",
- "jiff 1.0.2",
+ "jiff 1.0.3",
  "schemars 0.9.0",
  "schemars 1.2.3",
  "serde_core",
