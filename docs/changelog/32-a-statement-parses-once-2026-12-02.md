@@ -2,6 +2,8 @@
 
 Cut 2026-12-02. The `sqlite` feature now builds rusqlite with its statement cache, so a consumer can parse each statement once per connection (#1189). A consumer can call a new method, so this is a minor.
 
+Not on crates.io yet. The upload refused because crates.io holds no `gpui_platform`, which the `gpui` edge needs (#1122, ADR 0096). It uploads when zed-industries/zed#67338 ships.
+
 ## What a consumer notices
 
 - `Connection::prepare_cached` exists through `lgwks_deps::storefront::rusqlite`. The connection keeps up to 16 parsed statements and hands one back on the next call with the same text.

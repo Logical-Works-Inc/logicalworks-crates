@@ -68,7 +68,7 @@ fn open_establishes_the_estates_defaults() -> TestResult {
     Ok(())
 }
 
-/// A hot lookup is parsed once per connection (#1189, larry#415): 64 calls of
+/// A hot lookup is parsed once per connection (#1189, ADR 0096): 64 calls of
 /// `prepare_cached` reuse one engine statement, so its run counter reaches 64.
 /// A plain `prepare` builds a fresh statement each time and counts one.
 #[test]
