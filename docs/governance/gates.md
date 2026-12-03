@@ -32,8 +32,8 @@ diverged from the lane table.
 | Suppressions | every `#[allow]`/`#[expect]` carries `reason` | a reasonless suppression |
 | Artifacts | no `target/`, `graphify-out/`, `.lgwks/`, `node_modules/`, `.codegraph/` | any in the commit |
 
-`gpui` and `ml-candle-metal` storefronts require the Xcode Metal toolchain and
-are covered by the macOS lanes, not the Linux lanes. Their absence from a Linux
+The `ml-candle-metal` storefront requires the Xcode Metal toolchain and
+is covered by the macOS lanes, not the Linux lanes. Its absence from a Linux
 run is not a pass; it is a lane that did not run.
 
 ### Merge gate
@@ -46,7 +46,7 @@ execution gate.
 
 Hosted Actions executes on this account and is the CI surface. The workflow
 routes to `ubuntu-latest`, `macos-14`, and `windows-latest`, with `macos-14`
-reserved for the Metal storefronts (`gpui`, `ml-candle-metal`). A lane whose
+reserved for the Metal storefront (`ml-candle-metal`). A lane whose
 `platforms` exclude this host is `skip`, named in the receipt, and is never
 counted as `pass`. Portable claims rest on the three-OS matrix executing.
 

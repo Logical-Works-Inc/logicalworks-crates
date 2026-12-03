@@ -1,7 +1,7 @@
 [package]
 name = "lgwks_deps"
 description = "Dependency admission, supply-chain policy, and debugger-doctor CLI for a Rust workspace: every external edge and default trace install is verified."
-version = "8.1.0"
+version = "9.0.0"
 edition = "2024"
 rust-version = "1.98"
 license = "Apache-2.0"
@@ -33,19 +33,16 @@ default-run = "lgwks-deps"
 # The storefront's default selection is empty, and that is a decision this
 # register states rather than an omission: the target matrix builds this crate
 # with no flags as a *required* claim for every declared target, `wasm32-wasip1`
-# among them, and every storefront group is either native (`appcui`, `gpui`) or a
+# among them, and every storefront group is either native (`appcui`) or a
 # driver with no wasm surface (`tokio-net`, `tokio-process`, `tokio-signal`). A
 # default that cannot build on a declared target is not a default (ADR 0003).
 #
 # Discovery is what a storefront owes its user, and it is the catalog's job
 # rather than a compile's: `lgwks-deps catalog` prints every group with its
 # feature, its owner and its measured cost, so nothing here is hidden behind a
-# flag an agent has to guess. Three groups are default-off with their measured
-# cost in ADR 0003:
+# flag an agent has to guess. These groups are default-off with their measured
+# cost in ADR 0003 (gpui left the storefront in ADR 0097):
 #
-#   * `gpui` — Zed's GPU UI framework. macOS builds need an Xcode Metal toolchain
-#     and Linux builds the platform development stack, so a default carrying it
-#     would fail to build wherever those are absent.
 #   * `ml-candle`, `ml-candle-metal`, `ml-tokenizers` — an ML inference runtime
 #     and the HuggingFace tokenizer. Measured on this machine 2026-10-22:
 #     `cargo check -p lgwks_deps --features ml-candle,ml-tokenizers` cost 90 s on
@@ -71,11 +68,9 @@ lgwks = ["dep:lgwks_ast", "prettyplease"]
 # without either pulling `syn` or `quote` for it.
 script = ["dep:proc-macro2"]
 # Storefront features. `lgwks_deps` is the install-and-select surface:
-# the end user enables the third-party capability they want. gpui is Zed's GPU
-# desktop UI framework; `tokio` is the async engine behind `lgwks_bot`'s runner
-# surface. None is in the default set; the `default` comment above says why, and
-# `lgwks-deps catalog` lists each one.
-gpui = ["dep:gpui", "gpui/default", "dep:gpui_platform"]
+# the end user enables the third-party capability they want. `tokio` is the
+# async engine behind `lgwks_bot`'s runner surface. None is in the default set;
+# the `default` comment above says why, and `lgwks-deps catalog` lists each one.
 appcui = ["dep:appcui"]
 # Day-0 revenue slice (#721): HTTP routing, HTTP middleware and the AI input
 # guard. Pure-Rust, permissive licences, default-off like every other
@@ -225,14 +220,6 @@ quote = { version = "1", optional = true }
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "json", "tracing"], optional = true }
 tower-http = { version = "0.7", default-features = false, features = ["cors", "trace", "compression-gzip", "compression-deflate"], optional = true }
 llm-guard = { version = "0.2", default-features = false, features = ["fuzzy"], optional = true }
-# Upstream pin (contract/PATCHES.toml): gpui 0.2.2 on crates.io pulls block
-# 0.1.6 and proc-macro-error2, two future-incompat lints (rust#74840,
-# rust#127909). Zed main fixed both (zed#62468); the release is asked in
-# zed#67338. `cargo publish` drops `git` and keeps `version`. On main the
-# platform backends left gpui for `gpui_platform`, which crates.io does not
-# hold yet, so a publish of this crate waits on that release.
-gpui = { version = "0.2", git = "https://github.com/zed-industries/zed", rev = "f126950f9d3b62666f97437ae5d4ccac2272c4db", optional = true }
-gpui_platform = { version = "0.1", git = "https://github.com/zed-industries/zed", rev = "f126950f9d3b62666f97437ae5d4ccac2272c4db", default-features = false, features = ["font-kit", "wayland", "x11"], optional = true }
 appcui = { version = "0.5.7", default-features = false, optional = true }
 # Bevy's ECS and the three crates that make it a runtime. `default-features =
 # false` throughout, and two omissions are deliberate: `bevy_reflect` stays off
@@ -465,10 +452,8 @@ semver = { version = "1.0.28", default-features = false } # gap: Logical-Works-I
 workspace = true
 
 [package.metadata.docs.rs]
-# Not `all-features`. docs.rs builds for x86_64-unknown-linux-gnu, and two
-# storefront features are platform-bound: `gpui` pulls `objc2`, which refuses to
-# compile off Apple targets, and `ml-candle-metal` selects Candle's Metal
-# backend. With `all-features = true` every published version failed to build,
+# Not `all-features`. docs.rs builds for x86_64-unknown-linux-gnu, and
+# `ml-candle-metal` is platform-bound: it selects Candle's Metal backend. With `all-features = true` every published version failed to build,
 # so this crate had no rendered documentation at all. This list is the set the
 # CI doc and clippy lanes already verify on Linux; the platform-bound features
 # are covered by the per-platform jobs instead.

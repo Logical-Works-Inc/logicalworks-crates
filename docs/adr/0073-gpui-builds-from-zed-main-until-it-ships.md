@@ -1,6 +1,6 @@
 # ADR 0073: gpui builds from Zed main until crates.io holds the fix
 
-Status: **accepted**, 2026-11-22.
+Status: **superseded** by ADR 0097, 2026-12-03 (accepted 2026-11-22).
 
 Stakeholders: the Director; drishti, whose native ink lab host runs on gpui; a consumer that selects the
 `lgwks_deps/gpui` feature.

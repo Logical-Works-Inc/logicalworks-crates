@@ -33,7 +33,7 @@ src/
     speculation.rs              adaptive bounded candidate isolation and adoption
   presentation/
     mod.rs
-    gpui.rs                     GPUI integration boundary with qualified islands
+    host.rs                     native toolkit integration boundary with qualified islands
     interaction.rs              action targets, focus, selection, composition
     semantics.rs                accessibility/agent projections, not domain truth
     motion.rs                   interruptible motion + equivalent reduced motion
@@ -41,7 +41,7 @@ src/
   hosts/
     mod.rs
     application.rs              replaceable default host + authority/state contract
-    native.rs                   platform lifecycle through supported GPUI seams
+    native.rs                   platform lifecycle through supported toolkit seams
     browser.rs                  hybrid HTML/GPU integration with permitted glue
     lok.rs                      optional binding to existing LOK contracts
     isolation.rs                observed guest confinement; no native fallback
@@ -59,7 +59,7 @@ tests/runtime/                  independent invariant and negative-control tests
 tests/experience/               real public human/agent journey tests
 tests/conformance/              host/schema/version-skew equivalence
 tests/faults/                   interruption, loss, corruption, partial failure
-benches/                       matched direct-GPUI/idiomatic-comparator workloads
+benches/                       matched direct-toolkit/idiomatic-comparator workloads
 examples/                      complete applications, not fake success demos
 ```
 Before introducing the runtime paths, decide whether each source seat is genuinely needed. A planned module may merge with an adjacent owner through a recorded decision; requirements and tests must not disappear with the file. The scripting adapter alternatives must not both be implemented by inertia.

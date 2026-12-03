@@ -31,7 +31,6 @@ depends on those four. `drishti` depends on `lgwks_bot`, `lgwks_std` and
 | Parse any of 28 languages in a tool | `lgwks_ast` | default |
 | Rust source lint scan (zero-gate detectors) | `lgwks_ast` | `scan` and `tool`, both default, run as `lgwks-ast scan` |
 | Raw `tokio` engine without the bot facade | `lgwks_deps` | `tokio*` with `default-features = false` |
-| GPU desktop UI (Zed's GPUI) | `lgwks_deps` | `gpui` with `default-features = false` |
 | Native terminal UI (AppCUI) | `lgwks_deps` | `appcui` with `default-features = false`, version as `contract/APPROVED.toml` pins it |
 | Detached ed25519 seals that verify offline from the public key | `lgwks_std::sign` | `sign`, default (ed25519-dalek, alloc-only, no rand_core) |
 

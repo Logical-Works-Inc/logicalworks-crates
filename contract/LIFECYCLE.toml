@@ -15,7 +15,7 @@
 
 [[lifecycle]]
 crate = "appcui"
-replacement = "A terminal widget renderer in lgwks_std or the gpui storefront covering the same widgets."
+replacement = "A terminal widget renderer in lgwks_std covering the same widgets."
 removal_trigger = "The estate covers terminal widgets with equal capability and the storefront has no consumer."
 last_reviewed = "2026-10-26"
 review = "docs/appcui-admission.md"
@@ -145,20 +145,6 @@ replacement = "lgwks_bot::rt once the estate owns an I/O and timer reactor with 
 removal_trigger = "The runner proves its bounds without tokio and the storefront has no consumer."
 last_reviewed = "2026-10-26"
 review = "https://github.com/Logical-Works-Inc/logicalworks-crates"
-
-[[lifecycle]]
-crate = "gpui"
-replacement = "An estate GPU UI surface once a desktop product needs one."
-removal_trigger = "A paying desktop product names a measured gap and the storefront has no consumer."
-last_reviewed = "2026-10-26"
-review = "https://crates.io/crates/gpui"
-
-[[lifecycle]]
-crate = "gpui_platform"
-replacement = "The gpui row's replacement: it is gpui's platform half on Zed main."
-removal_trigger = "The gpui edge is removed, or gpui puts its backends back in its own crate."
-last_reviewed = "2026-11-22"
-review = "https://github.com/Logical-Works-Inc/logicalworks-crates/issues/1122"
 
 [[lifecycle]]
 crate = "candle-core"

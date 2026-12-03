@@ -26,8 +26,6 @@ pub use crate::cosmic_text;
 pub use crate::ct_merkle;
 #[cfg(feature = "model")]
 pub use crate::genai;
-#[cfg(feature = "gpui")]
-pub use crate::gpui;
 #[cfg(feature = "time-jiff")]
 pub use crate::jiff;
 #[cfg(feature = "json-schema")]

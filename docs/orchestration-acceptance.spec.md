@@ -5,7 +5,7 @@ Every T01–T36 falsifier names its tests ([`acceptance/t-rows.toml`](acceptance
 [38795282994](https://github.com/Logical-Works-Inc/logicalworks-crates/actions/runs/38795282994)
 ran exactly those on the two supported containment backends: macOS (`darwin-arm64`) and Linux
 (`linux-aarch64`, the container leg). Both receipts read 251 of 251 named tests passing and 35 of 36
-rows `exercised`. The run's conclusion is `cancelled`: its `GPUI Windows renderer` job hit the
+rows `exercised`. The run's conclusion is `cancelled`: its `GPUI Windows renderer` job (gone since ADR 0097) hit the
 5-minute job cap, and every job the receipts read passed.
 
 The rows that need an independent oracle run their children from outside (T03 `t03_non_yielding`,

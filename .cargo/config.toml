@@ -31,11 +31,10 @@ debug = 0
 [net]
 git-fetch-with-cli = true
 
-# The gpui upstream pin (ADR 0073) is a git source in the Zed repository, whose
-# full history is 418 MB. Every cold hosted job fetched it before building,
-# 23 s each, and run 45079575010 walled at 306 s. A depth-1 fetch of the pinned
-# commit is 26 MB in 4 s (measured 2026-11-22). Stable cargo ignores this table,
-# so the release jobs fetch in full.
+# The Candle upstream pin (contract/PATCHES.toml) is a git source. A depth-1
+# fetch of the pinned commit skips its full history on every cold hosted job
+# (the Zed pin this was written for: 418 MB in full, 26 MB shallow, measured
+# 2026-11-22). Stable cargo ignores this table, so the release jobs fetch in full.
 [unstable]
 git = { shallow_deps = true }
 

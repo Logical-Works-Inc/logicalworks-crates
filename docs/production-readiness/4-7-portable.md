@@ -7,7 +7,7 @@ are built. A build receipt is not an execution receipt, and this page says which
 
 Every job in `.github/workflows/ci.yml` runs on a GitHub-hosted runner:
 `ubuntu-24.04-arm` for the Linux legs, `macos-15` for the Darwin seams and
-`windows-latest` for the GPUI, process and AppCUI Windows legs
+`windows-latest` for the process and AppCUI Windows legs
 ([the table](../workflow/ci-layout.md)). So "three operating systems" is true of
 those storefront features and of process containment, and not of the estate. The
 Linux paths execute in the `rust:1.99.1-trixie` container on `ubuntu-24.04-arm`

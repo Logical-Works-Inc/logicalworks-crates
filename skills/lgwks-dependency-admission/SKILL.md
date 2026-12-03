@@ -77,7 +77,7 @@ Rules the parser enforces:
   selected through the `lgwks_deps` storefront's `tokio` feature.
 - Parsing → `crates/lgwks-ast`, the one parser.
 - **Everything else → an optional feature of `crates/lgwks-deps`**, the storefront:
-  register with `owner = "lgwks_deps"` and expose it such as `gpui = ["dep:gpui"]`.
+  register with `owner = "lgwks_deps"` and expose it such as `appcui = ["dep:appcui"]`.
   It is on by default unless ADR 0003 records its cost or a declared target denies it.
 
 ## 4. Update everything that pins the closure

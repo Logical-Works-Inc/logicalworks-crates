@@ -1,6 +1,6 @@
 # Research basis and limits
 
-Research date: 2026-09-12. This is source/document research, not a comparative benchmark or runtime audit. Author-reported results remain reports. No performance, isolation, accessibility, or portability claim is promoted to verified by this package.
+Research date: 2026-09-12. This is source/document research, not a comparative benchmark or runtime audit. Author-reported results remain reports. No performance, isolation, accessibility, or portability claim is promoted to verified by this package. GPUI findings below are 2026-09-12 research. GPUI left the workspace with ADR 0097 (2026-12-03).
 
 ## What changed the design
 
@@ -17,9 +17,9 @@ The browser's compatibility promise is to preserve application semantics while r
 | Tauri 2 | System WebView, IPC, capabilities/scopes for frontend-to-core access | Useful authority-boundary precedent; not a DOM replacement or a sandbox for arbitrary Rust core code |
 | Dioxus 0.7.10 | Signals, reactive resources, cancellation/restart on dependency changes, component task lifetime | Automatic invalidation/cancellation is prior art, not sufficient differentiation |
 | Dioxus Native / Blitz | Native HTML/CSS renderer with its own DOM abstraction; README says beta | Removing the WebView need not remove DOM-oriented semantics |
-| SwiftUI | Observed state, identity, bindings, view-associated tasks, standard-control accessibility | Learn semantic leverage: one declaration establishes several coherent behaviors; do not copy only syntax |
+| SwiftUI | Observed state, identity, bindings, view-associated tasks, standard-control accessibility | Learn the semantic gain: one declaration establishes several coherent behaviors; do not copy only syntax |
 | React | Interruptible transitions; higher-level action/form abstractions handle common ordering | Compare modern competent usage. Custom transition workflows still have explicitly documented ordering obligations |
-| GPUI | Entities, layout/prepaint/paint, text/input, platform integration | Selected reusable presentation foundation; not an already-proved complete orchestration contract |
+| GPUI | Entities, layout/prepaint/paint, text/input, platform integration | Was the selected foundation until ADR 0097 removed it; never a proved complete orchestration contract |
 
 Tauri's own capabilities documentation states that malicious/insecure Rust, intentional Rust bypasses, and incorrect command scope checks are outside that boundary. Swift task cancellation requires the running code to cooperate. Dioxus cancels a local future; that cannot by itself undo a remote side effect. These distinctions shape operation lifecycle and authority requirements.
 
@@ -35,7 +35,7 @@ Rhai is a Rust-embedded scripting/evaluation engine. `Engine::compile` produces 
 
 Rhai provides expression/call depth, operations, variables, imports, and collection/string limits. Its operations limit is unlimited by default (`0`); `unchecked` disables safeguards. Crucially, one external Rust call may count as one operation while consuming arbitrary time or memory. Interpreter fuel therefore does not bound host calls. Module resolution, mutable host objects, and native registrations belong in the threat model.
 
-A Rhai AST is not a portable Drishti wire format or an automatically inferred complete effect/dependency graph. Pin language/engine semantics; do not expose internals or mutable GPUI contexts to scripts. The library's sandbox claim is about accessible environment, not proof of OS process isolation.
+A Rhai AST is not a portable Drishti wire format or an automatically inferred complete effect/dependency graph. Pin language/engine semantics; do not expose internals or mutable host contexts to scripts. The library's sandbox claim is about accessible environment, not proof of OS process isolation.
 
 ### Lua
 
@@ -69,7 +69,7 @@ PASTE reports 43.5% lower average completion time in its workloads; SPORK report
 
 ## Experience-as-Code and Keel
 
-Experience-as-Code distinguishes declaration, validation, plan, observation, evaluation, receipt, state, and drift. That is useful design discipline. Its current process-journey schema is not a ready-made native-GPUI journey schema. Source inspection also found a simulated browser provider wired to the core; do not reuse its `Passed` status as live-browser evidence.
+Experience-as-Code distinguishes declaration, validation, plan, observation, evaluation, receipt, state, and drift. That is useful design discipline. Its current process-journey schema is not a ready-made native journey schema. Source inspection also found a simulated browser provider wired to the core; do not reuse its `Passed` status as live-browser evidence.
 
 Keel's current local checkout lacks a complete executable/consumer contract. Historical strict standards are useful requirements inputs, not usable commands or current green evidence. Details and source identity are in the assurance document. No detector implementation or proprietary Keel source is redistributed here.
 

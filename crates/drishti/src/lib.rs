@@ -36,10 +36,6 @@ pub mod native_host;
 pub mod preview;
 pub mod runtime;
 
-/// The native GPU host (GPUI through `lgwks_deps`), behind the `ui` feature.
-#[cfg(feature = "ui")]
-pub mod native;
-
 #[doc = include_str!("../VISION.md")]
 pub mod vision {
     /// This page's Markdown, as `drishti docs vision` prints it.

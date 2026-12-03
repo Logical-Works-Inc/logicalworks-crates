@@ -39,7 +39,7 @@ The baseline is competent production use of existing systems, not deliberately b
 - Against Tauri: add coherent application orchestration and the desired presentation model without losing an enforceable trust boundary.
 - Against Dioxus: exceed its existing Rust authoring, resource lifetime, reactive dependency, and tooling ergonomics; do not relabel these as inventions.
 - Against SwiftUI: make semantic declarations buy consistent behavior across the complete operation lifecycle, with equally serious native interaction and accessibility.
-- Against direct GPUI: demonstrate that Drishti reduces author-maintained coordination and failure defects enough to justify its overhead.
+- Against direct native toolkit code: demonstrate that Drishti reduces author-maintained coordination and failure defects enough to justify its overhead.
 
 Measure author completion time, change time, manually maintained coordination rules, realistic failure defects, diagnostic comprehension, escape-hatch use, build/iteration time, and actual end-user task outcomes. Measure resource costs on those same workloads. No weighted score may compensate for failed authority, accessibility, state integrity, or admitted browser-host requirements.
 
@@ -53,7 +53,7 @@ The model is not the scheduler. Prediction may improve readiness; deterministic 
 
 The finalized questionnaire contract in `docs/decisions.md` makes macOS, Windows, mainstream desktop/mobile browsers, iOS and Android target families. Shared ordinary UI workflows must not require a laptop merely because phone implementation was omitted; the Director's Jira/GitHub example is an acceptance case. Automatic adaptation preserves meaning and native behavior. Only genuine execution/capability constraints permit a declared developer-selected offload or skip; neither authorizes unsanctioned data transfer.
 
-Rust-first authoring allows JS/Wasm glue, visible HTML/native islands and automatic inspectable hybrid rendering. Public content and ordinary forms must work before Wasm or without scripting. GPUI remains the strong default; accelerated fallback is a qualification task, not evidence of universal support.
+Rust-first authoring allows JS/Wasm glue, visible HTML/native islands and automatic inspectable hybrid rendering. Public content and ordinary forms must work before Wasm or without scripting. The native presentation foundation is open since ADR 0097 removed GPUI; accelerated fallback is a qualification task, not evidence of universal support.
 
 Safety should feel like ordinary dependable behavior: removing work retains recoverable identity/content; closing a view does not lose a draft. The Director's later need for line 33,221 of a removed file must be satisfied within the declared recovery contract without prior backup ceremony. Finite retention and failure behavior require proof, not silent irreversible deletion.
 

@@ -1,6 +1,6 @@
 # Bot semantics on an ECS substrate
 
-Continued in: [The one finding](bot-on-ecs-finding.md), [The design rule](bot-on-ecs-design-rule.md), [The GPUI assessment](bot-on-ecs-gpui.md), [The data plane](bot-on-ecs-data-plane.md), [The open decision](bot-on-ecs-decision.md), [Running the tests](bot-on-ecs-tests.md).
+Continued in: [The one finding](bot-on-ecs-finding.md), [The design rule](bot-on-ecs-design-rule.md), [The GPUI assessment, superseded](bot-on-ecs-gpui.md), [The data plane](bot-on-ecs-data-plane.md), [The open decision](bot-on-ecs-decision.md), [Running the tests](bot-on-ecs-tests.md).
 
 This page describes the mapping of the four-verb bot model onto an ECS
 substrate, and the cost of that mapping. It assumes the async surface defined in

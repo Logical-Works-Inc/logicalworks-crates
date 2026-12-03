@@ -9,7 +9,7 @@ on:
   pull_request:
   # Two speeds (ADR 0086). A pull request runs the Linux inner loop: the gate,
   # every lint leg and every Linux suite. The merge queue runs all of it plus
-  # the jobs a pull request skips (macOS, Windows, the GPUI, Metal and AppCUI
+  # the jobs a pull request skips (macOS, Windows, the Metal and AppCUI
   # legs, the target, feature and timing matrices, Miri, the release docs and
   # the package smoke), on the commit that would land, for a batch of queued
   # pull requests at once. Each of those jobs carries
@@ -30,7 +30,7 @@ on:
 # runs on `ubuntu-24.04-arm` (arm64, as the Mac is), the cheapest runner, and
 # every suite runs there. `macos-15` and `windows-latest` hold only the platform
 # gates (ADR 0042): the Darwin and Windows seams, each platform's row-named
-# receipt tests, and the Metal, GPUI and AppCUI legs.
+# receipt tests, and the Metal and AppCUI legs.
 #
 # Build where you test. Each shard compiles the suite it runs and runs its
 # partition in the same job, so the run's critical path is one compile plus one
@@ -1016,8 +1016,8 @@ jobs:
         run: cargo run --locked --release -p lgwks_ast --no-default-features --features tool,scan --bin lgwks-ast -- script check
       - name: Clippy feature matrix
         if: matrix.part == 'features'
-        # Per-crate all-features (gpui excluded: it needs the Xcode Metal
-        # toolchain and is checked by its own lane in the matrix job).
+        # lgwks-ast with all features; lgwks-deps with its tokio set, because
+        # the Metal ML features need Xcode and run in the storefront matrix.
         run: >
           cargo clippy --locked --manifest-path crates/lgwks-ast/Cargo.toml
           --all-targets --all-features -- -D warnings &&
@@ -1093,8 +1093,8 @@ jobs:
         if: ${{ always() }}
         uses: ./.github/actions/kache-report
 
-  # The lgwks-deps storefronts and the standalone consumer packages. The GPUI,
-  # GPUI fixture and Metal ML legs need Apple's toolchain; the rest are
+  # The lgwks-deps storefronts and the standalone consumer packages. The Metal
+  # ML leg needs Apple's toolchain; the rest are
   # portable and run on Linux. A leg runs only the steps named for it, so every
   # check runs exactly once per commit.
   storefront-matrix:
@@ -1108,9 +1108,7 @@ jobs:
       matrix:
         include:
           - { part: deps, os: ubuntu-24.04-arm, cache: storefront-deps }
-          # mac-specific: the three Apple legs build against Xcode's Metal toolchain.
-          - { part: gpui, os: macos-15, cache: storefront-gpui }
-          - { part: gpui-fixture, os: macos-15, cache: storefront-gpui-fixture }
+          # mac-specific: the ML leg builds against Xcode's Metal toolchain.
           - { part: ml, os: macos-15, cache: storefront-ml }
           # Six shards: each consumer test is a nested cargo build behind one
           # target lock, so three shards ran 12 or 13 each in series and the
@@ -1137,21 +1135,9 @@ jobs:
       - name: Check lgwks-deps storefront engine feature
         if: matrix.part == 'deps'
         run: cargo check --locked --manifest-path crates/lgwks-deps/Cargo.toml --all-targets --features tokio
-      - name: Check lgwks-deps GPUI storefront feature
-        if: matrix.part == 'gpui'
-        run: cargo check --locked --manifest-path crates/lgwks-deps/Cargo.toml --all-targets --features gpui
       - name: Check lgwks-deps ML storefront features
         if: matrix.part == 'ml'
         run: cargo check --locked --manifest-path crates/lgwks-deps/Cargo.toml --all-targets --features ml-candle,ml-tokenizers
-      - name: Check normal GPUI renderer feature
-        if: matrix.part == 'gpui-fixture'
-        # The fixture is its own workspace, so it compiles the GPUI stack into
-        # the target directory this leg owns.
-        run: >
-          cargo check --locked
-          --manifest-path crates/lgwks-deps/tests/fixtures/storefront-matrix/Cargo.toml
-          --target-dir "${CARGO_TARGET_DIR:-target}"
-          --no-default-features --features gpui --example gpui
       - name: Check Candle Metal storefront features
         if: matrix.part == 'ml'
         run: cargo check --locked -p lgwks_deps --all-targets --features ml-candle-metal,ml-tokenizers
@@ -1413,31 +1399,6 @@ jobs:
         if: ${{ always() }}
         uses: ./.github/actions/kache-report
 
-  # Its own job rather than a step of the AppCUI Windows leg: the GPUI build is
-  # 194 s, and behind the AppCUI steps it made that leg the run's longest job.
-  gpui-windows:
-    name: GPUI Windows renderer
-    needs: changes
-    if: needs.changes.outputs.code == 'true' && github.event_name != 'pull_request'
-    runs-on: windows-latest
-    timeout-minutes: ${{ github.event_name == 'push' && 15 || 5 }}
-    steps:
-      - uses: actions/checkout@v7
-      - name: Pin Rust nightly
-        uses: ./.github/actions/hosted-rust
-        with:
-          toolchain: "nightly-2026-11-12"
-          cache-key: storefront-fixture-target
-      - name: Check GPUI Windows renderer fixture
-        run: >
-          cargo check --locked
-          --manifest-path crates/lgwks-deps/tests/fixtures/storefront-matrix/Cargo.toml
-          --target-dir target
-          --no-default-features --features gpui --example gpui
-      - name: Upload the compile cache
-        if: ${{ always() }}
-        uses: ./.github/actions/kache-report
-
   # #263 on Windows, executed. The job object a supervised tree lives in is the
   # kernel's own membership list, so the only evidence that containment works is
   # a Windows host running the supervisor's real path and reading that list empty
@@ -1515,7 +1476,7 @@ jobs:
   # jobs already wrote, with the receipts binary the evidence job built.
   build_verdict:
     name: Build and workspace tests
-    needs: [changes, workspace_all_targets, workspace_build, tests_linux, tests_macos, workspace_tail, doc_tests, package_smoke, gate, advisories, simulation_evidence, debug_e2e, tests_std_full, tests_nodefault, clippy, docs, storefront-matrix, target-matrix, timing_gates, timing_async, feature-matrix-bot-ast, appcui-native, appcui-native-hosted, gpui-windows, process-windows, clippy_verdict, miri_unsafe]
+    needs: [changes, workspace_all_targets, workspace_build, tests_linux, tests_macos, workspace_tail, doc_tests, package_smoke, gate, advisories, simulation_evidence, debug_e2e, tests_std_full, tests_nodefault, clippy, docs, storefront-matrix, target-matrix, timing_gates, timing_async, feature-matrix-bot-ast, appcui-native, appcui-native-hosted, process-windows, clippy_verdict, miri_unsafe]
     if: ${{ always() }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: ${{ github.event_name == 'push' && 15 || 5 }}
@@ -1547,7 +1508,7 @@ jobs:
         env:
           NEEDS: ${{ toJSON(needs) }}
           BOT: ${{ needs.changes.outputs.bot }}
-          QUEUE_ONLY: workspace_all_targets tests_macos package_smoke docs storefront-matrix target-matrix timing_gates timing_async feature-matrix-bot-ast appcui-native appcui-native-hosted gpui-windows process-windows miri_unsafe
+          QUEUE_ONLY: workspace_all_targets tests_macos package_smoke docs storefront-matrix target-matrix timing_gates timing_async feature-matrix-bot-ast appcui-native appcui-native-hosted process-windows miri_unsafe
           BOT_ONLY: tests_nodefault
         run: |
           set -euo pipefail
