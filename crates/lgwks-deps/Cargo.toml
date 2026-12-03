@@ -273,7 +273,9 @@ jiff = { version = "1.0", default-features = false, features = ["std", "tz-syste
 # #696, #700): one requirement here, the exact release in `Cargo.lock` (ADR
 # 0031). Bundled so no system library is needed, and no default features so
 # the no-flag build stays portable: the engine is selected, never the crate.
-rusqlite = { version = "0.43.0", default-features = false, features = ["bundled"], optional = true }
+# `cache` gives each connection `prepare_cached`, so a hot lookup is parsed
+# once per connection, not once per call (#1189).
+rusqlite = { version = "0.43.0", default-features = false, features = ["bundled", "cache"], optional = true }
 # drishti's fold (ADR 0058). `p256` keeps `ecdsa` (signing, verifying, DER) and
 # `std` only; `libm` is the pure-Rust float library; the three desktop crates take
 # caret requirements and `Cargo.lock` holds the releases the preview's golden

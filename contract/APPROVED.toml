@@ -845,7 +845,7 @@ owner = "lgwks_deps"
 capability = "durable.sqlite"
 source = "registry"
 uses_default_features = "false"
-features = "bundled"
+features = "bundled, cache"
 allowed_consumers = "lgwks_deps"
 allowed_kinds = "normal"
 reason = "The one durable store every estate service opens instead of declaring its own SQLite crate: a file with WAL readers beside a writer, kernel-released locks and user_version migrations has no standard-library equivalent. Pinned exactly and bundled so no system library is needed; opened only through lgwks_deps::sqlite, which carries the estate's pragma and migration defaults."
@@ -855,7 +855,7 @@ review = "https://github.com/Logical-Works-Inc/logicalworks-crates/issues/696"
 [approved.retire]
 replacement = "lgwks_deps::sqlite"
 blocker = "A durable file-backed store with WAL readers and migrations needs an estate engine the sqlite facade does not own."
-cost = { cold_build_s = 10.38, crates = 6, binary_bytes = 17947976, measured = "2026-11-02", command = "cargo tree --locked -e normal -p lgwks_deps --no-default-features --features sqlite --prefix none (26 distinct, 6 over the 20-crate base); CARGO_TARGET_DIR=/private/tmp/lgwks-retire-sqlite cargo build --locked -p lgwks_deps --no-default-features --features sqlite (19.65s vs 9.27s base); rlib bytes summed under /private/tmp/lgwks-retire-sqlite/debug/deps (61411496 vs 43463520 base)" }
+cost = { cold_build_s = 10.88, crates = 9, binary_bytes = 17947976, measured = "2026-12-02", command = "#1189 cache feature, toronto, cold, no compiler cache, an empty package on rusqlite =0.43.0: bundled 13.2 s and 12.6 s with 7 crates, bundled plus cache 13.1 s and 13.7 s with 10 (hashlink, hashbrown, foldhash), so +0.5 s and +3 crates on the 2026-11-02 figures. Before: cargo tree --locked -e normal -p lgwks_deps --no-default-features --features sqlite --prefix none (26 distinct, 6 over the 20-crate base); CARGO_TARGET_DIR=/private/tmp/lgwks-retire-sqlite cargo build --locked -p lgwks_deps --no-default-features --features sqlite (19.65s vs 9.27s base); rlib bytes summed under /private/tmp/lgwks-retire-sqlite/debug/deps (61411496 vs 43463520 base)" }
 review = "2027-02-01"
 
 [[approved]]

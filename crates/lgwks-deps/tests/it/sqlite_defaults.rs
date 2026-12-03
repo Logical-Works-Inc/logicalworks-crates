@@ -68,6 +68,42 @@ fn open_establishes_the_estates_defaults() -> TestResult {
     Ok(())
 }
 
+/// A hot lookup is parsed once per connection (#1189, larry#415): 64 calls of
+/// `prepare_cached` reuse one engine statement, so its run counter reaches 64.
+/// A plain `prepare` builds a fresh statement each time and counts one.
+#[test]
+fn a_cached_statement_is_prepared_once_per_connection() -> TestResult {
+    let scratch = Scratch::new("cache")?;
+    let connection = open(&scratch.path().join("store.sqlite"))?;
+    connection.execute_batch("CREATE TABLE kv(k INTEGER PRIMARY KEY, v TEXT);")?;
+    let lookup = "SELECT v FROM kv WHERE k = ?1";
+    for key in 0..64_i64 {
+        let mut statement = connection.prepare_cached(lookup)?;
+        let found: Option<String> = statement
+            .query_row([key], |row| row.get(0))
+            .map(Some)
+            .or_else(|error| match error {
+                storefront_engine::Error::QueryReturnedNoRows => Ok(None),
+                other => Err(other),
+            })?;
+        assert_eq!(found, None, "an empty table answers no row");
+    }
+    let cached = connection.prepare_cached(lookup)?;
+    assert_eq!(
+        cached.get_status(storefront_engine::StatementStatus::Run),
+        64,
+        "every lookup ran on the one cached statement"
+    );
+    drop(cached);
+    let fresh = connection.prepare(lookup)?;
+    assert_eq!(
+        fresh.get_status(storefront_engine::StatementStatus::Run),
+        0,
+        "a plain prepare parses a new statement"
+    );
+    Ok(())
+}
+
 #[test]
 fn migrations_run_once_and_never_twice() -> TestResult {
     let scratch = Scratch::new("migrate")?;
