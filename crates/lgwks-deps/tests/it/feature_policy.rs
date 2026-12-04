@@ -7,6 +7,7 @@
 //! its dimension.
 
 use std::error::Error;
+use std::path::Path;
 
 use lgwks_deps::contract::Contract;
 use lgwks_deps::metadata::{self, DirectEdge};
@@ -41,9 +42,11 @@ fn edge(dims: &Dims) -> Result<Vec<DirectEdge>, Box<dyn Error>> {
         .map(|feature| format!("\"{feature}\""))
         .collect::<Vec<_>>()
         .join(",");
-    let target = dims
-        .target
-        .map_or("null".to_owned(), |value| format!("\"{value}\""));
+    // JSON `null` is how Cargo reports an unconditional declaration.
+    let target = match dims.target {
+        Some(value) => format!("\"{value}\""),
+        None => "null".to_owned(),
+    };
     let document = format!(
         r#"{{"packages":[{{"id":"app","name":"app","repository":null,"manifest_path":"/repo/Cargo.toml","dependencies":[{{"name":"engine","source":"registry+https://github.com/rust-lang/crates.io-index","req":"1.0","kind":null,"rename":null,"optional":{optional},"uses_default_features":{default},"features":[{features}],"target":{target},"path":null}}]}},{{"id":"lic-engine","name":"engine","license":"MIT OR Apache-2.0","manifest_path":"/dep/Cargo.toml","dependencies":[]}}],"workspace_members":["app"]}}"#,
         optional = dims.optional,
@@ -247,5 +250,32 @@ fn the_intended_bevy_delta_is_admitted_and_a_widening_is_refused() -> TestResult
         first(&audit_direct(&widened_defaults, &register))?,
         Refusal::DefaultFeaturesDrift { .. }
     ));
+    Ok(())
+}
+
+/// Source: the cost probe of 2026-12-03 on the Toronto box, warm medians of 9
+/// processes: sign 3.70 to 2.11 ms and seal 2.56 to 1.79 ms once the table is
+/// on; the Director approved the register change that day.
+/// Proves: the authored `p384` edge keeps p384's base-point table, so k*G in
+/// every lgwks_auth key generation, signature and seal is a table lookup, not
+/// a full variable-base multiply. Dropping the feature fails here.
+#[test]
+fn p384_is_built_with_its_base_point_table() -> TestResult {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let (edges, cleanup) = metadata::read(&root)?.into_parts();
+    if let Some(error) = cleanup {
+        return Err(error.into());
+    }
+    let p384 = edges
+        .iter()
+        .find(|edge| edge.consumer() == "lgwks_deps" && edge.package() == "p384")
+        .ok_or("lgwks_deps authors no p384 edge")?;
+    assert!(
+        p384.features()
+            .iter()
+            .any(|feature| feature == "precomputed-tables"),
+        "p384 lost its base-point table: {:?}",
+        p384.features()
+    );
     Ok(())
 }

@@ -1,7 +1,7 @@
 [package]
 name = "lgwks_deps"
 description = "Dependency admission, supply-chain policy, and debugger-doctor CLI for a Rust workspace: every external edge and default trace install is verified."
-version = "9.1.0"
+version = "9.1.1"
 edition = "2024"
 rust-version = "1.98"
 license = "Apache-2.0"
@@ -292,7 +292,7 @@ chacha20poly1305 = { version = "0.11.0", default-features = false, features = ["
 ml-kem = { version = "0.3.4", default-features = false, features = ["alloc", "zeroize"], optional = true } # gap: Logical-Works-Inc/logicalworks-crates#1197
 ml-dsa = { version = "0.1.2", default-features = false, features = ["alloc", "rand_core", "zeroize"], optional = true } # gap: Logical-Works-Inc/logicalworks-crates#1197
 slh-dsa = { version = "0.2.0-rc.5", features = ["zeroize"], optional = true } # gap: Logical-Works-Inc/logicalworks-crates#1197
-p384 = { version = "0.14", default-features = false, features = ["ecdsa", "ecdh", "std"], optional = true } # gap: Logical-Works-Inc/logicalworks-crates#1197
+p384 = { version = "0.14", default-features = false, features = ["ecdsa", "ecdh", "precomputed-tables", "std"], optional = true } # gap: Logical-Works-Inc/logicalworks-crates#1197
 aes-gcm = { version = "0.11.1", default-features = false, features = ["aes", "alloc", "zeroize"], optional = true } # gap: Logical-Works-Inc/logicalworks-crates#1197
 sha2 = { version = "0.11.1", default-features = false, optional = true } # gap: Logical-Works-Inc/logicalworks-crates#1197
 sha3 = { version = "0.12.0", default-features = false, features = ["zeroize"], optional = true } # gap: Logical-Works-Inc/logicalworks-crates#1197
