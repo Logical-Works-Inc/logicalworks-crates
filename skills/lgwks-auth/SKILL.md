@@ -20,7 +20,7 @@ Do not add `ed25519-dalek`, `ring`, `rsa`, `jsonwebtoken` or an X.509 crate besi
 | Say who holds a key | `Issuer::issue`, `Credential` | `docs/adr/0102-lgwks-auth-names-who-holds-a-key.md` |
 | Revoke a key, check a credential | `Revocations`, `Trust::check` | `crates/lgwks-auth/src/trust.rs` |
 | Sign a user or service in | `Challenge`, `Proof`, `Trust::sign_in` | `crates/lgwks-auth/src/sign_in.rs` |
-| Do any of it from a shell | `lgwks-auth` | `cargo install lgwks_auth`, then `lgwks-auth` with no arguments |
+| Do any of it from a shell | `lgwks-auth` | `cargo install lgwks_auth`, then `lgwks-auth help` |
 
 The doc of `Trust::sign_in` holds the whole flow as one tested program: root, issuer, lists, credential, challenge, proof.
 
