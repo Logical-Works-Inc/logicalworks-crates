@@ -123,16 +123,16 @@ pub(crate) fn entropy(root: u64, case: u64) -> Entropy {
 }
 
 /// `len` bytes drawn from a seeded stream, for messages and tamper positions.
-pub(crate) fn draw(entropy: &mut Entropy, len: usize) -> Vec<u8> {
+pub(crate) fn draw(entropy: &mut Entropy, len: usize) -> Result<Vec<u8>, TestError> {
     let mut out = vec![0_u8; len];
-    entropy.fill(&mut out);
-    out
+    entropy.fill(&mut out)?;
+    Ok(out)
 }
 
 /// A position below `len`, drawn from the stream.
 pub(crate) fn below(entropy: &mut Entropy, len: usize) -> Result<usize, TestError> {
     let mut raw = [0_u8; 8];
-    entropy.fill(&mut raw);
+    entropy.fill(&mut raw)?;
     let wide = u64::from_le_bytes(raw);
     let bound = u64::try_from(len).map_err(|error| TestError::Check(error.to_string()))?;
     let at = wide

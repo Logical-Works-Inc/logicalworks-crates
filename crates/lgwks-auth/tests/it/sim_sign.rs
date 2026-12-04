@@ -23,9 +23,9 @@ fn sim_every_tampered_signature_is_refused() -> Outcome {
         let key = SigningKey::generate(&mut stream)?;
         let other = SigningKey::generate(&mut stream)?;
         let message_len = below(&mut stream, 512)?;
-        let message = draw(&mut stream, message_len);
+        let message = draw(&mut stream, message_len)?;
         let context_len = below(&mut stream, 256)?;
-        let context = draw(&mut stream, context_len);
+        let context = draw(&mut stream, context_len)?;
         let signature = key.sign(&message, &context, &mut stream)?;
         let public = key.verifying_key();
         public.verify(&message, &context, &signature)?;

@@ -7,7 +7,7 @@
 //! break of lattices and of P-384.
 
 use crate::ecc;
-use crate::entropy::Entropy;
+use crate::entropy::{Draws, Entropy};
 use crate::error::{AuthError, ensure, fail, need, split};
 use lgwks_deps::ml_dsa::{
     B32, EncodedVerifyingKey, MlDsa87, Signature as MlDsaSignature, SigningKey as MlDsaSigningKey,
@@ -69,9 +69,13 @@ impl SigningKey {
     /// assert!(lgwks_auth::SigningKey::generate(&mut entropy).is_ok());
     /// ```
     pub fn generate(entropy: &mut Entropy) -> Result<Self, AuthError> {
-        entropy.refresh()?;
-        let seed = Zeroizing::new(entropy.array::<SEED_BYTES>());
-        let ecdsa = ecc::random_secret(entropy)?;
+        Self::generate_from(&mut entropy.begin()?)
+    }
+
+    /// A fresh key from the draws of an operation already begun.
+    pub(crate) fn generate_from(draws: &mut Draws<'_>) -> Result<Self, AuthError> {
+        let seed = Zeroizing::new(draws.array::<SEED_BYTES>());
+        let ecdsa = ecc::random_secret(draws)?;
         Ok(Self::assemble(&seed, ecdsa))
     }
 
@@ -164,17 +168,26 @@ impl SigningKey {
         context: &[u8],
         entropy: &mut Entropy,
     ) -> Result<Signature, AuthError> {
+        self.sign_with(message, context, &mut entropy.begin()?)
+    }
+
+    /// Signs with the draws of an operation already begun.
+    pub(crate) fn sign_with(
+        &self,
+        message: &[u8],
+        context: &[u8],
+        draws: &mut Draws<'_>,
+    ) -> Result<Signature, AuthError> {
         let representative = representative(message, context)?;
-        entropy.refresh()?;
         let ml_dsa = self
             .ml_dsa
             .expanded_key()
-            .sign_randomized(&representative, LABEL, entropy)
+            .sign_randomized(&representative, LABEL, draws)
             .map_err(|cause| {
                 lgwks_std::trace::debug!(target: "lgwks_auth", %cause, "ml-dsa sign");
                 fail(AuthError::Engine("ml-dsa-87 sign"))
             })?;
-        let ecdsa = ecc::sign(&self.ecdsa, &representative, entropy)?;
+        let ecdsa = ecc::sign(&self.ecdsa, &representative, draws)?;
         Ok(Signature {
             ml_dsa: ml_dsa.encode().as_slice().to_vec(),
             ecdsa,

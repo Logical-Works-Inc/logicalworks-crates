@@ -23,10 +23,11 @@ fn main() -> Result<(), lgwks_auth::AuthError> {
 | Agree a secret | `DecapsulationKey` | ML-KEM-1024 + ECDH-P384, draft-ietf-lamps-pq-composite-kem-23 |
 | Encrypt to a key | `seal`, `open` | the KEM + SP 800-56C KDF + AES-256-GCM |
 
-All randomness comes from one `Entropy` stream. In production, `Entropy::os()` takes
-32 fresh OS bytes at the start of every operation, so a fork or a VM snapshot never
-replays (ADR 0100). `Entropy::insecure_from_seed` seeds it in a sim, and one seed
-replays every key and signature byte for byte.
+All randomness comes from one `Entropy`. In production, `Entropy::os()` takes 32
+fresh OS bytes at the start of every operation and `fill`, so a forked child never
+replays (ADR 0100). A VM snapshot is covered on Linux with `vmgenid`, not on macOS.
+`Entropy::insecure_from_seed` seeds it in a sim, and one seed replays every key and
+signature byte for byte.
 
 ## Command line
 

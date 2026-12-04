@@ -22,12 +22,16 @@ Cloudflare's LavaRand as the bar, and asked for a dependency, not hand-rolled mi
 
 ## Decision
 
-1. Every key generation, signature and encapsulation starts with `Entropy::refresh`. An OS stream drops its state
-   and rekeys from 32 fresh bytes of `lgwks_std::random`, so no state of ours lives from one operation to the next.
-2. The source is the OS generator through the estate's one `getrandom` owner. The kernel mixes RDSEED, interrupt
-   timing and jitter, reseeds itself, and on Linux reseeds on a VM clone through `vmgenid`.
-3. An OS refusal is `AuthError::Entropy`. Nothing falls back to a clock, a counter or a userspace generator.
-4. `Entropy::insecure_from_seed` never reads the OS and ignores `refresh`, so a seed still replays every byte.
+1. Every key generation, signature, encapsulation and public `Entropy::fill` starts with `Entropy::begin`. An OS
+   source drops its state and rekeys from 32 fresh bytes of `lgwks_std::random`, so no state of ours lives from one
+   operation to the next.
+2. `Entropy` is not a `rand_core` generator. Only the crate-private `Draws` that `begin` returns is one, so no
+   engine draw can skip the rekey (adversarial review, 2026-12-03).
+3. The source is the OS generator through the estate's one `getrandom` owner. The kernel mixes RDSEED, interrupt
+   timing and jitter and reseeds itself. A VM snapshot is covered only on Linux with a `vmgenid` device, after its
+   notification lands; macOS does not reseed on a clone.
+4. An OS refusal is `AuthError::Entropy`. Nothing falls back to a clock, a counter or a userspace generator.
+5. `Entropy::insecure_from_seed` never reads the OS and ignores `begin`, so a seed still replays every byte.
 
 ## Alternatives rejected
 
@@ -39,8 +43,12 @@ Cloudflare's LavaRand as the bar, and asked for a dependency, not hand-rolled mi
 
 ## Consequences
 
-Each operation makes one more OS read, about a microsecond against 12.6 ms for a signature. The decision reverses if
-that read adds over 5% to the sign or seal p99. Within one operation the SHAKE256 stream and its ratchet stay.
+Each operation makes one more OS read. Measured on the Toronto box, 300 interleaved CLI signs each: 0.1.0 p50 33.4,
+p95 47.2, p99 58.2 ms; this change p50 32.4, p95 42.8, p99 49.4 ms, so the cost is below the noise. The decision
+reverses if that read adds over 5% to the sign or seal p99. `Entropy::fill` now returns a `Result`, a breaking change.
+
+What stays open: a VM snapshot taken inside one operation restores two copies of its stream. Two clones of one
+`encapsulate` then hold one shared secret, and no generator design can prevent that.
 
 ## Correspondence
 
@@ -48,5 +56,6 @@ Refines ADR 0098 (the entropy stream of decision 5). Follows INV-RANDOM-1 (one O
 
 ## Verification
 
-`an_os_stream_copied_mid_life_diverges_after_refresh` copies an OS stream as a fork does and proves the copies
-diverge. `a_seeded_stream_ignores_refresh` and the golden digests prove a seed still replays.
+`sim_forked_twins_never_share_a_key_signature_or_seal` copies an OS source as a fork does and runs every operation
+and `fill` on both copies; removing any `begin` fails it. `an_os_stream_copied_mid_life_diverges_after_refresh`
+holds the rekey itself. `a_seeded_stream_ignores_refresh` and the golden digests prove a seed still replays.

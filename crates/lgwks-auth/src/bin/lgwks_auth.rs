@@ -373,7 +373,7 @@ fn run(args: Vec<String>) -> Result<String, CliError> {
             within("the random count", count, RANDOM_LIMIT)?;
             let mut bytes = Zeroizing::new(Vec::with_capacity(count));
             bytes.resize(count, 0_u8);
-            entropy.fill(&mut bytes);
+            entropy.fill(&mut bytes)?;
             Ok(lgwks_std::hex::encode(&*bytes))
         }
         _ => Err(usage(USAGE)),
