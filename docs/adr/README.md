@@ -1,5 +1,5 @@
 # Architecture decision records
-Every architecture decision in this repository is a record here, and the record is held to **ISO/IEC/IEEE 42010** by `check-docs` in the `doc-governance` lane.
+Every architecture decision in this repository is a record here, and the record is held to **ISO/IEC/IEEE 42010** by `check-docs` in the `doc-governance` lane. Records are numbered and append-only: `NNNN-short-name.md`, four digits, one decision each. **A record is superseded, never rewritten.** The later record names it in its `## Correspondence`, and only the old record's `Status:` changes. The `doc-governance` lane refuses a missing *field*, not a missing judgement; review owns whether it was right. The measurements a record cites are commands and their output, and an estimate is labelled one until a measurement replaces it.
 
 | Field | 42010 clause | What it must say |
 |---|---|---|
@@ -12,7 +12,6 @@ Every architecture decision in this repository is a record here, and the record 
 | `## Correspondence` | 7.3: correspondence | the other records this one supersedes, refines or relates to |
 | `## Verification` | 8.3: conformance | the test, gate or lane that holds the decision true, or `review only` with its owner |
 
-Records are numbered and append-only: `NNNN-short-name.md`, four digits, one decision each. **A record is superseded, never rewritten.** The later record names it in its `## Correspondence`, and only the old record's `Status:` changes. The `doc-governance` lane refuses a missing *field*, not a missing judgement; review owns whether it was right. The measurements a record cites are commands and their output, and an estimate is labelled one until a measurement replaces it.
 ## Index
 | Record | Decision |
 |---|---|
@@ -118,3 +117,4 @@ Records are numbered and append-only: `NNNN-short-name.md`, four digits, one dec
 | [0100](0100-lgwks-auth-draws-fresh-os-entropy.md) | lgwks_auth draws fresh OS entropy for every operation |
 | [0101](0101-p384-builds-with-its-base-point-table.md) | `lgwks_deps` builds P-384 with its base-point table |
 | [0102](0102-lgwks-auth-names-who-holds-a-key.md) | lgwks_auth names who holds a key, and signs them in |
+| [0103](0103-pr-builds-stay-kache-read-only.md) | Pull-request builds stay read-only on the kache store (rejected) |
