@@ -278,6 +278,12 @@ fn a_non_yielding_callback_is_detected_from_outside_and_not_preempted() -> TestR
              This test detects a non-yielding callback; it does not preempt one."
         );
     }
+    // Off Unix a kill is TerminateProcess, which leaves a failing exit code.
+    #[cfg(not(unix))]
+    assert!(
+        !status.success(),
+        "the child must have been killed from outside, not have exited cleanly: {status}"
+    );
 
     // The counterweight: an unrelated process must be untouched. A signal aimed
     // more broadly than the wedged child fails here.
