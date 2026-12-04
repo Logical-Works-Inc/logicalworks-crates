@@ -1,7 +1,7 @@
 [package]
 name = "lgwks_auth"
-description = "Level 5 post-quantum signatures and sealing: composite ML-DSA-87 + ECDSA-P384, composite ML-KEM-1024 + ECDH-P384 (IETF LAMPS), and SLH-DSA root keys, on one seeded entropy stream."
-version = "0.2.0"
+description = "Level 5 post-quantum signatures, sealing and identity: composite ML-DSA-87 + ECDSA-P384, composite ML-KEM-1024 + ECDH-P384 (IETF LAMPS), SLH-DSA root keys, COSE/CWT credentials, revocation and challenge sign-in."
+version = "0.3.0"
 edition = "2024"
 rust-version = "1.100.1"
 license = "Apache-2.0"
@@ -20,9 +20,10 @@ cli = []
 
 [dependencies]
 # The one entropy source (INV-RANDOM-1), the trace a refusal logs through,
-# and the storefront that owns every third-party engine (ADR 0098).
+# and the storefront that owns every third-party engine (ADR 0098) and the
+# COSE envelope credentials travel in (`cose`, ADR 0102).
 lgwks_std = { workspace = true, default-features = false, features = ["random", "trace"] }
-lgwks_deps = { workspace = true, default-features = false, features = ["pqc"] }
+lgwks_deps = { workspace = true, default-features = false, features = ["pqc", "cose"] }
 
 [dev-dependencies]
 lgwks_std = { workspace = true, default-features = false, features = ["random", "trace", "json", "process"] }

@@ -7,6 +7,9 @@
 //! | Sign a root of trust | [`RootSigningKey`] | the above + SLH-DSA-SHAKE-256s |
 //! | Agree a secret | [`DecapsulationKey`] | ML-KEM-1024 + ECDH-P384, draft-ietf-lamps-pq-composite-kem-23 |
 //! | Encrypt to a key | [`seal`], [`open`] | the KEM + SP 800-56C KDF + AES-256-GCM |
+//! | Name a key's holder | [`Credential`], [`Issuer`] | COSE_Sign1 over CWT claims (RFC 9052, 8392, 8747) |
+//! | Revoke and check | [`Revocations`], [`Trust`] | signed lists that expire and fail closed |
+//! | Sign in | [`Challenge`], [`Proof`], [`Trust::sign_in`] | a one-time challenge the holder signs |
 //!
 //! Each construction mixes independent hardness assumptions: a break of
 //! lattices or of elliptic curves alone forges or reads nothing. All
@@ -22,10 +25,14 @@
 //! # Ok(()) }
 //! ```
 
+/// Credentials: who holds a key, and who vouches for them.
+mod credential;
 /// P-384 encodings, ECDH and ECDSA, shared by both composites.
 mod ecc;
 /// Seeded SHAKE256 entropy.
 mod entropy;
+/// The COSE_Sign1 envelope and validity window identity types share.
+mod envelope;
 /// The crate's error.
 mod error;
 /// The composite KEM.
@@ -36,10 +43,18 @@ mod root;
 mod seal;
 /// The composite signature.
 mod sign;
+/// Sign-in by challenge and proof.
+mod sign_in;
+/// The verifier: admitted issuers and revocation lists.
+mod trust;
 
+pub use credential::{Credential, Issuer};
 pub use entropy::Entropy;
+pub use envelope::Window;
 pub use error::AuthError;
 pub use kem::{Ciphertext, DecapsulationKey, EncapsulationKey, SharedSecret};
 pub use root::{RootSignature, RootSigningKey, RootVerifyingKey};
 pub use seal::{MAX_ASSOCIATED_DATA, MAX_SEALED_PLAINTEXT, open, seal};
 pub use sign::{Signature, SigningKey, VerifyingKey};
+pub use sign_in::{Challenge, Proof};
+pub use trust::{Identity, Revocations, Trust};

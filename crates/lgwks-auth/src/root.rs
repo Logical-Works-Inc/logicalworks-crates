@@ -18,7 +18,7 @@ use crate::entropy::Entropy;
 use crate::error::{AuthError, ensure, fail, need, split};
 use crate::sign::{
     MAX_SIGNATURE_BYTES, ML_DSA_SIGNATURE_BYTES, Signature, SigningKey, VERIFYING_KEY_BYTES,
-    VerifyingKey,
+    VerifyingKey, unreserved,
 };
 use lgwks_deps::sha2::{Digest, Sha512};
 use lgwks_deps::slh_dsa::{
@@ -158,6 +158,17 @@ impl RootSigningKey {
         context: &[u8],
         entropy: &mut Entropy,
     ) -> Result<RootSignature, AuthError> {
+        unreserved(context)?;
+        self.sign_any(message, context, entropy)
+    }
+
+    /// Signs under any context, the crate's reserved ones included.
+    pub(crate) fn sign_any(
+        &self,
+        message: &[u8],
+        context: &[u8],
+        entropy: &mut Entropy,
+    ) -> Result<RootSignature, AuthError> {
         let public = self.verifying_key();
         let inner = inner(&public, message);
         let mut draws = entropy.begin()?;
@@ -259,8 +270,21 @@ impl RootVerifyingKey {
         context: &[u8],
         signature: &RootSignature,
     ) -> Result<(), AuthError> {
+        unreserved(context).and_then(|()| self.verify_any(message, context, signature))
+    }
+
+    /// Verifies under any context, the crate's reserved ones included.
+    pub(crate) fn verify_any(
+        &self,
+        message: &[u8],
+        context: &[u8],
+        signature: &RootSignature,
+    ) -> Result<(), AuthError> {
         let inner = inner(self, message);
-        let composite = held(self.composite.verify(&inner, context, &signature.composite))?;
+        let checked = self
+            .composite
+            .verify_any(&inner, context, &signature.composite);
+        let composite = held(checked)?;
         let outer = outer(&inner, &signature.composite);
         let slh = match self
             .slh

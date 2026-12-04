@@ -9,6 +9,7 @@
 use crate::ecc;
 use crate::entropy::{Draws, Entropy};
 use crate::error::{AuthError, ensure, fail, need, split};
+
 use lgwks_deps::ml_dsa::{
     B32, EncodedVerifyingKey, MlDsa87, Signature as MlDsaSignature, SigningKey as MlDsaSigningKey,
     VerifyingKey as MlDsaVerifyingKey,
@@ -38,6 +39,18 @@ pub(crate) const VERIFYING_KEY_BYTES: usize = ML_DSA_PUBLIC_BYTES + ecc::POINT_B
 pub(crate) const MAX_SIGNATURE_BYTES: usize = ML_DSA_SIGNATURE_BYTES + ecc::MAX_SIGNATURE_BYTES;
 /// The longest FIPS 204 context.
 const MAX_CONTEXT: usize = 255;
+/// The context prefix the crate's own envelopes sign under (ADR 0102). The
+/// public `sign` and `verify` refuse it, so no caller that picks both the
+/// context and the message can mint a credential, list or proof signature.
+const RESERVED_PREFIX: &[u8] = b"lgwks-auth ";
+
+/// Refuses a context the crate reserves for its envelopes.
+pub(crate) fn unreserved(context: &[u8]) -> Result<(), AuthError> {
+    ensure(
+        !context.starts_with(RESERVED_PREFIX),
+        AuthError::ReservedContext,
+    )
+}
 
 /// A composite ML-DSA-87 + ECDSA-P384 private key.
 ///
@@ -151,8 +164,9 @@ impl SigningKey {
     ///
     /// # Errors
     ///
-    /// [`AuthError::ContextTooLong`] past 255 bytes; [`AuthError::Engine`]
-    /// when a component signer refuses.
+    /// [`AuthError::ContextTooLong`] past 255 bytes;
+    /// [`AuthError::ReservedContext`] for a context starting `lgwks-auth `;
+    /// [`AuthError::Engine`] when a component signer refuses.
     ///
     /// ```
     /// # fn main() -> Result<(), lgwks_auth::AuthError> {
@@ -160,6 +174,7 @@ impl SigningKey {
     /// let key = lgwks_auth::SigningKey::generate(&mut entropy)?;
     /// let signature = key.sign(b"payload", b"", &mut entropy)?;
     /// assert!(signature.to_bytes().len() > 4_627);
+    /// assert!(key.sign(b"x", b"lgwks-auth sign-in v1", &mut entropy).is_err());
     /// # Ok(()) }
     /// ```
     pub fn sign(
@@ -168,6 +183,7 @@ impl SigningKey {
         context: &[u8],
         entropy: &mut Entropy,
     ) -> Result<Signature, AuthError> {
+        unreserved(context)?;
         self.sign_with(message, context, &mut entropy.begin()?)
     }
 
@@ -269,8 +285,9 @@ impl VerifyingKey {
     ///
     /// # Errors
     ///
-    /// [`AuthError::ContextTooLong`] past 255 bytes; otherwise
-    /// [`AuthError::Verification`], whichever component refused.
+    /// [`AuthError::ContextTooLong`] past 255 bytes;
+    /// [`AuthError::ReservedContext`] for a context starting `lgwks-auth `;
+    /// otherwise [`AuthError::Verification`], whichever component refused.
     ///
     /// ```
     /// # fn main() -> Result<(), lgwks_auth::AuthError> {
@@ -281,6 +298,17 @@ impl VerifyingKey {
     /// # Ok(()) }
     /// ```
     pub fn verify(
+        &self,
+        message: &[u8],
+        context: &[u8],
+        signature: &Signature,
+    ) -> Result<(), AuthError> {
+        unreserved(context)?;
+        self.verify_any(message, context, signature)
+    }
+
+    /// Verifies under any context, the crate's reserved ones included.
+    pub(crate) fn verify_any(
         &self,
         message: &[u8],
         context: &[u8],

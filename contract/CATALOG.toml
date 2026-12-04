@@ -558,6 +558,36 @@ words = ["seal", "open", "encrypt to a public key", "hpke", "envelope encryption
 replaces = ["hpke with a classical kem", "rsa-oaep", "a hand-rolled kdf and nonce"]
 
 [[capability]]
+name = "key-holder credentials"
+path = "lgwks_auth::Credential"
+file = "crates/lgwks-auth/src/credential.rs"
+crate = "lgwks_auth"
+feature = "always"
+default = "on"
+words = ["credential", "certificate", "issuer", "cwt", "cose", "proof of possession", "who holds this key", "identity"]
+replaces = ["x.509 certificates with classical keys", "a hand-rolled signed json token", "jwt with a classical signature"]
+
+[[capability]]
+name = "revocation and credential checks"
+path = "lgwks_auth::Trust"
+file = "crates/lgwks-auth/src/trust.rs"
+crate = "lgwks_auth"
+feature = "always"
+default = "on"
+words = ["revoke", "revocation list", "crl", "trust anchor", "verify credential", "path validation", "fail closed"]
+replaces = ["a crl parsed by hand", "an allow-list of public keys", "trusting a credential with no revocation check"]
+
+[[capability]]
+name = "challenge sign-in"
+path = "lgwks_auth::Challenge"
+file = "crates/lgwks-auth/src/sign_in.rs"
+crate = "lgwks_auth"
+feature = "always"
+default = "on"
+words = ["sign in", "login", "challenge response", "nonce", "passwordless", "authenticate a holder"]
+replaces = ["passwords", "a hand-rolled nonce check", "a bearer token with no proof of possession"]
+
+[[capability]]
 name = "in-process tls"
 path = "lgwks_deps::storefront::tls"
 file = "crates/lgwks-deps/src/agent_standards.rs"

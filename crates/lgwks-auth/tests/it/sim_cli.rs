@@ -16,20 +16,20 @@ use std::path::{Path, PathBuf};
 const ROOT: u64 = 0x11_C1;
 
 /// What one run of the binary ended with.
-struct Ran {
+pub(crate) struct Ran {
     /// The exit code; `None` when a signal ended it.
-    code: Option<i32>,
+    pub(crate) code: Option<i32>,
     /// What it wrote to stdout.
-    out: String,
+    pub(crate) out: String,
 }
 
 /// An I/O failure in the harness, named by what it touched.
-fn harness(what: &str, cause: &io::Error) -> TestError {
+pub(crate) fn harness(what: &str, cause: &io::Error) -> TestError {
     TestError::Check(format!("{what}: {cause}"))
 }
 
 /// An empty directory for one case, under cargo's per-target scratch root.
-fn scratch(name: &str) -> Result<PathBuf, TestError> {
+pub(crate) fn scratch(name: &str) -> Result<PathBuf, TestError> {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
         .join("lgwks-auth-cli")
         .join(name);
@@ -45,7 +45,7 @@ fn scratch(name: &str) -> Result<PathBuf, TestError> {
 
 /// Runs the binary in `dir` with `args`, after `--insecure-seed` from case
 /// `seeded` when one is given.
-fn run(seeded: Option<u64>, dir: &Path, args: &[&str]) -> Result<Ran, TestError> {
+pub(crate) fn run(seeded: Option<u64>, dir: &Path, args: &[&str]) -> Result<Ran, TestError> {
     let mut command = Command::new(env!("CARGO_BIN_EXE_lgwks-auth"));
     if let Some(case) = seeded {
         command
@@ -64,14 +64,14 @@ fn run(seeded: Option<u64>, dir: &Path, args: &[&str]) -> Result<Ran, TestError>
 }
 
 /// Fails unless the run ended with `code`.
-fn ended(ran: &Ran, code: i32, what: &str) -> Outcome {
+pub(crate) fn ended(ran: &Ran, code: i32, what: &str) -> Outcome {
     check(ran.code == Some(code), || {
         format!("{what}: exit {:?}, wanted {code}", ran.code)
     })
 }
 
 /// The bytes of `name` in `dir`.
-fn bytes(dir: &Path, name: &str) -> Result<Vec<u8>, TestError> {
+pub(crate) fn bytes(dir: &Path, name: &str) -> Result<Vec<u8>, TestError> {
     fs::read(dir.join(name)).map_err(|cause| harness(name, &cause))
 }
 

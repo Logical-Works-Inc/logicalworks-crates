@@ -9,6 +9,7 @@ breaks are listed explicitly under the crate.
 
 ## Releases, newest first
 
+- lgwks_auth 0.3.0 - 2026-12-04: [notes](docs/changelog/35-lgwks-auth-identity-2026-12-04.md)
 - lgwks_auth 0.2.0 / lgwks_deps 9.1.1 - 2026-12-03: [notes](docs/changelog/34-fresh-os-entropy-2026-12-03.md)
 - lgwks_auth 0.1.0 / lgwks_deps 9.1.0 - 2026-12-03: [notes](docs/changelog/33-post-quantum-auth-2026-12-03.md)
 - lgwks_deps 9.0.0 - 2026-12-03: [notes](docs/changelog/32-gpui-leaves-the-storefront-2026-12-03.md)
