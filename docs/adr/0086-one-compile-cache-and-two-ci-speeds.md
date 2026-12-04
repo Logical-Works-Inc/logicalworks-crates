@@ -1,6 +1,8 @@
 # ADR 0086: one compile cache, and two CI speeds
 
-Status: **accepted**, 2026-11-24.
+Status: **accepted**, 2026-11-24. Amended 2026-12-04: a writer keeps 4 remote operations (#1210).
+Approved-By: AskUserQuestion 5702106a-6e15-41e2-828e-8e31e15697de/toolu_01Av6CpsPYD7pS3XgeVnSHb4
+Director answer: "Revert to 4 (Recommended)"
 
 Stakeholders: the Director; an agent whose pull request waits on CI.
 Concerns: a run past its 300 s wall with every job green; lanes that compile cold on every pull request; macOS queue waits.
@@ -27,7 +29,9 @@ kache keys each rustc output by its inputs. It caches bins, test binaries, build
 
    kache's scheduler is off, because a hosted job runs one cargo. With it on, cargo ran half its jobs in run 45504674831: 125 s against 76 s for the same 8 crates.
 
-   One job writes each build. In run 45627908295 GHCR answered 429 to almost every upload ("0 ok, 48 failed" on workspace slice 1). Every slice of a sliced build compiles the same crates, so slices 2 and up only repeated the first slice's writes. Now only a job with no slice, or slice 1, writes. Every other job only reads. At 4 remote operations a writer, about 45 writers still drew 429 on most uploads (run 45646393189: workspace slice 1 "0 ok, 16 failed"), so a writer sends one at a time (`KACHE_S3_CONCURRENCY=1`). Each run still lands some writes, and each landed write is one miss fewer next run. This is reversed if five `main` runs at one operation a writer do not cut the refused uploads.
+   One job writes each build. In run 45627908295 GHCR answered 429 to almost every upload ("0 ok, 48 failed" on workspace slice 1). Every slice of a sliced build compiles the same crates, so slices 2 and up only repeated the first slice's writes. Now only a job with no slice, or slice 1, writes. Every other job only reads.
+
+   A writer keeps 4 remote operations (`KACHE_S3_CONCURRENCY=4`). At 4, about 45 writers drew 429 on most uploads (run 45646393189: workspace slice 1 "0 ok, 16 failed"), yet every job passed in 310 s. From 2026-11-26 to 2026-12-04 a writer sent one at a time. kache 2.3.0 shares that permit with downloads, so every hit queued: main ran 434 to 736 s, and run 47385328230's clippy waited 8 min, failed 298 of 547 downloads and landed no upload (#1210). This is reversed if, over three `main` runs, the wall still fails, or a pull request's clippy hit rate falls below 60% because uploads were refused.
 3. **Each compiling job ends with `kache-report`.** It stops the daemon, which drains the upload queue, and prints the hit rate to the log and the job summary.
 4. **Two speeds.** A pull request runs the Linux inner loop: the gate, every lint leg and every Linux suite. The merge queue and `main` also run the 14 jobs a pull request skips: the build of every target, macOS, Windows, the GPUI, Metal and AppCUI legs, the target, feature and timing matrices, Miri, the release docs and the package smoke. A pull request type-checks every target in the workspace clippy leg. The build that links them all ran cold on a pull request, 0 of 573 crates from kache, which only `main` and the queue write (run 45462381296).
 5. **The required row judges every job by name.** A pull request may skip only the `QUEUE_ONLY` jobs, and the `BOT_ONLY` jobs when decision 6 routed them off. In the queue and on `main`, a skipped job fails the row like a failed one.

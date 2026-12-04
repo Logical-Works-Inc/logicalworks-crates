@@ -333,14 +333,16 @@ runs:
           echo "KACHE_GITHUB_WRITES=merge_group"
           echo "KACHE_SCHEDULER=0"
           # One writer per build: every slice compiles the same crates, and in
-          # run 45627908295 GHCR answered 429 to their repeated uploads. At 4
-          # operations a writer, about 45 writers still drew 429 on most
-          # uploads (run 45646393189), so each sends one at a time.
+          # run 45627908295 GHCR answered 429 to their repeated uploads. A
+          # writer keeps 4 operations: kache 2.3.0 shares this one permit
+          # pool between downloads and uploads, so at 1 every hit queued. Main
+          # went from 297 s to 434-736 s, and run 47385328230's clippy waited
+          # 8 min, failed 298 of 547 downloads and landed no upload (#1210).
           case "${PARTITION:-}" in "" | slice:1/*) slice=first ;; *) slice=later ;; esac
           if [ "${GITHUB_EVENT_NAME}" = pull_request ] || [ "${slice}" = later ]; then
             echo "KACHE_REMOTE_READONLY=1"
           else
-            echo "KACHE_S3_CONCURRENCY=1"
+            echo "KACHE_S3_CONCURRENCY=4"
           fi
           echo "CARGO_INCREMENTAL=0"
         } >> "${GITHUB_ENV}"
