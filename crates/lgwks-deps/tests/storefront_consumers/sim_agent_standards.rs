@@ -1,8 +1,10 @@
 //! Seeded adversaries against the agent-standards journeys (ADR 0015).
 //!
 //! Each runs a storefront-matrix example in its `sim <first> <count>` mode,
-//! the same build its journey test made, so a sim costs its run and no
-//! compile. The example holds the oracle (a reference model or an invariant,
+//! the same build its journey test makes. The sims run in the serial
+//! `storefront-cargo` group below the journeys (`.config/nextest.toml`), so a
+//! sim reuses that build when its CI slice holds the journey, and otherwise
+//! pays one compile of its own with no lock wait on top. The example holds the oracle (a reference model or an invariant,
 //! never the crate's own output) and exits non-zero on the first seed that
 //! breaks it; these tests add replay (the same seeds print the same trace
 //! hash) and coverage (every fool was reached, counted from the trace).
