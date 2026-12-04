@@ -44,8 +44,11 @@ Cloudflare's LavaRand as the bar, and asked for a dependency, not hand-rolled mi
 ## Consequences
 
 Each operation makes one more OS read. Measured on the Toronto box, 300 interleaved CLI signs each: 0.1.0 p50 33.4,
-p95 47.2, p99 58.2 ms; this change p50 32.4, p95 42.8, p99 49.4 ms, so the cost is below the noise. The decision
+p95 47.2, p99 58.2 ms; this change p50 32.4, p95 42.8, p99 49.4 ms. A 4 KiB seal, the same way: 0.1.0 p50 26.0,
+p99 31.5 ms; this change p50 25.3, p99 32.9 ms (+4.5%, inside the 5% line and within run noise). The decision
 reverses if that read adds over 5% to the sign or seal p99. `Entropy::fill` now returns a `Result`, a breaking change.
+No test reaches the OS-refusal path: `lgwks_std::random` has no seam to inject one from outside its crate, so the
+typed `AuthError::Entropy` there is held by the code's `?` alone.
 
 What stays open: a VM snapshot taken inside one operation restores two copies of its stream. Two clones of one
 `encapsulate` then hold one shared secret, and no generator design can prevent that.
@@ -56,6 +59,7 @@ Refines ADR 0098 (the entropy stream of decision 5). Follows INV-RANDOM-1 (one O
 
 ## Verification
 
-`sim_forked_twins_never_share_a_key_signature_or_seal` copies an OS source as a fork does and runs every operation
-and `fill` on both copies; removing any `begin` fails it. `an_os_stream_copied_mid_life_diverges_after_refresh`
-holds the rekey itself. `a_seeded_stream_ignores_refresh` and the golden digests prove a seed still replays.
+`sim_forked_twins_never_share_a_key_signature_or_seal` copies an OS source as a fork does and runs composite and KEM
+key generation, signing, encapsulation, sealing and `fill` on both copies; a `begin` that skips the rekey fails it.
+A removed `begin` does not compile, since only `begin` makes the `Draws` every engine needs; that covers the root
+key too. `an_os_stream_copied_mid_life_diverges_after_refresh` holds the rekey itself. `a_seeded_stream_ignores_refresh` and the golden digests prove a seed still replays.

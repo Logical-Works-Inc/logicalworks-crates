@@ -184,7 +184,8 @@ pub(crate) struct Draws<'e>(&'e mut Entropy);
 
 impl Draws<'_> {
     /// Fills `out` with the next bytes of the stream, then restarts the
-    /// stream from a fresh key so the bytes drawn cannot be recomputed later.
+    /// stream from a fresh key, so the live state alone does not give back the
+    /// bytes drawn. Moves of the sponge can leave unwiped copies on the stack.
     pub(crate) fn fill(&mut self, out: &mut [u8]) {
         self.0.reader.read(out);
         let mut key = Zeroizing::new([0_u8; RATCHET_BYTES]);
