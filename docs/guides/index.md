@@ -1,6 +1,6 @@
 # Consumer guides
 
-Six Rust crates ship from this repository. Each is usable on its own, and each
+Seven Rust crates ship from this repository. Each is usable on its own, and each
 has its own version. Pick the one whose problem you have, then read its guide
 for the version you are installing.
 
@@ -13,11 +13,13 @@ for the version you are installing.
 | Hex, base64, timestamps, UUIDs, hashing, globs, LEB128, retry budgets, a single-threaded executor, and default structured debugging | `lgwks_std` | [lgwks-std](lgwks-std/index.md) |
 | One AST type across several languages, with bounded traversal, and the reader of the `script!` language | `lgwks_ast` | [lgwks-ast](lgwks-ast/index.md) |
 | A place to opt into a third-party stack, plus commands that prove no unowned dependency or missing debugger wiring entered a build | `lgwks_deps` | [lgwks-deps](lgwks-deps/index.md) |
+| Post-quantum signatures and sealing, credentials that name a key's holder, revocation lists that fail closed, and challenge sign-in | `lgwks_auth` | [README](../../crates/lgwks-auth/README.md) |
 | The Drishti frontend's brand tokens, ink effects, GPU residency model and desktop preview window | `drishti` | [docs.rs](https://docs.rs/drishti) |
 
 `lgwks_bot` depends on `lgwks_macros`, `lgwks_std`, `lgwks_ast` and
 `lgwks_deps`; `lgwks_macros` depends on `lgwks_ast`, `lgwks_deps` and
-`lgwks_std`; `lgwks_deps` depends on `lgwks_ast` and `lgwks_std`; and `lgwks_ast`
+`lgwks_std`; `lgwks_deps` depends on `lgwks_ast` and `lgwks_std`; `lgwks_auth` depends on
+`lgwks_deps` and `lgwks_std`; and `lgwks_ast`
 depends on `lgwks_std` only for its `tool`. Adding one does not require adopting
 the others. In particular, adding `lgwks_ast` to a project that already uses
 tokio and serde_json does not ask you to replace them; the dependency policy in
@@ -32,7 +34,7 @@ the registry is the source of truth for what you install. The release process in
 after the upload it names. The [root README](../../README.md#crates) lists this
 tree's versions, and a test holds that table to the manifests.
 
-Four surfaces carry a compatibility promise. The
+Five surfaces carry a compatibility promise. The
 orchestration surface is `script!`, `try_join!` and the `script` module of
 `lgwks_bot`, plus `lgwks_ast::script`. The [kernel surface](lgwks-bot/kernel.md)
 is `lgwks_bot::kernel`, for a host of flows (ADR 0021). The code-understanding surface is
@@ -40,7 +42,8 @@ is `lgwks_bot::kernel`, for a host of flows (ADR 0021). The code-understanding s
 `ParseError`, `Diagnostic`) and scanner (`lgwks_ast::scan`). The admission
 surface is `lgwks_deps`'s gate (`check_dependencies`, `check_verdict`,
 `Verdict`, `Refusal`, `GateError`, `contract::Contract`) and its
-`storefront` module. Every other item is `#[doc(hidden)]` support code with no
+`storefront` module. The security surface is every item `lgwks_auth` re-exports
+at its root, and its `lgwks-auth` command. Every other item is `#[doc(hidden)]` support code with no
 compatibility promise (#526). The migration notes are under
 [`../changelog/`](../changelog).
 

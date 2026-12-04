@@ -70,8 +70,9 @@ pub(crate) struct Row {
 /// Every consumer, in receipt order. `lgwks_bot`'s runnable flow is on its
 /// script page, and its `README.md` opens with the same block by a test.
 /// `lgwks_macros` is linked on its own, so a version that resolves only
-/// through `lgwks_bot` is still caught.
-pub(crate) const ROWS: [Row; 10] = [
+/// through `lgwks_bot` is still caught. `lgwks_auth`'s README opens with a
+/// whole program that signs and verifies, so a stranger's first run is that.
+pub(crate) const ROWS: [Row; 11] = [
     Row {
         name: "lgwks_std",
         dir: "crates/lgwks-std",
@@ -139,6 +140,14 @@ pub(crate) const ROWS: [Row; 10] = [
     Row {
         name: "lgwks_macros",
         dir: "crates/lgwks-macros",
+        label: "default",
+        spec: "default-features = true",
+        page: "README.md",
+        minimal: LINKS,
+    },
+    Row {
+        name: "lgwks_auth",
+        dir: "crates/lgwks-auth",
         label: "default",
         spec: "default-features = true",
         page: "README.md",

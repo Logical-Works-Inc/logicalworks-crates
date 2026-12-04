@@ -24,6 +24,7 @@ A test reads this page and every skill against the tree, so a path, lane, binary
 | Start a child process, confine it or read its cleanup receipt | `skills/lgwks-supervise-processes/SKILL.md` |
 | Serve a flow or app over HTTP, or use `lgwks new`, `check`, `expand` and `run` | `skills/lgwks-serve-an-app/SKILL.md` |
 | Build your own runtime on `lgwks_bot::kernel` | `skills/lgwks-kernel/SKILL.md` |
+| Sign, seal, name a key's holder, revoke it or sign someone in | `skills/lgwks-auth/SKILL.md` |
 | Write a test, a simulation, or fix a test the census failed | `skills/lgwks-test-on-the-rails/SKILL.md` |
 | About to hand-roll a spawn, retry, deadline, channel, temp dir or tenant key | `skills/lgwks-stay-on-the-rails/SKILL.md` |
 | The task suggests `tokio`, `regex`, `uuid`, `serde_json` or another familiar crate | `skills/lgwks-std-first/SKILL.md` |
@@ -41,6 +42,7 @@ A test reads this page and every skill against the tree, so a path, lane, binary
 | `lgwks_deps` | `crates/lgwks-deps` | `lgwks-deps`, `lgwks`, the gate binaries | The storefront, the dependency gate, `ci-local` |
 | `lgwks_macros` | `crates/lgwks-macros` | none | The syntax of `script!`, used through `lgwks_bot` |
 | `lgwks_bot` | `crates/lgwks-bot` | `record-journal`, `recorded-instant` and others | `script!`, the ECS world, the driver, `lgwks_bot::kernel` |
+| `lgwks_auth` | `crates/lgwks-auth` | `lgwks-auth` | Post-quantum signatures, sealing, credentials, revocation and sign-in |
 | `drishti` | `crates/drishti` | `drishti` | The frontend's tokens, ink effects and residency model |
 
 A package is `lgwks_std` with an underscore, its directory is `crates/lgwks-std` with a hyphen, and a binary is `lgwks-deps` with a hyphen.
@@ -71,7 +73,7 @@ Use `cargo nextest`, because `cargo test` alone is only for the `doc-tests` lane
 
 ## Traps that cost a session
 
-- **The supported surface is small.** `script!`, `lgwks_bot::kernel`, the parser and `lgwks_ast::scan`, and the gate and `storefront` of `lgwks_deps`. Every other item is `#[doc(hidden)]` support code with no promise (INV-SURFACE-1).
+- **The supported surface is small.** `script!`, `lgwks_bot::kernel`, the parser and `lgwks_ast::scan`, the gate and `storefront` of `lgwks_deps`, and the root of `lgwks_auth`. Every other item is `#[doc(hidden)]` support code with no promise (INV-SURFACE-1).
 - **Every `pub` needs its ceiling.** A library file with no row in `contract/PUBLIC_SURFACE.toml` is held to zero `pub` items, and a ceiling above the count is refused too.
 - **Every new `pub` shows an example.** The `examples` lane judges added lines, and `lgwks_ast` and `lgwks_macros` are held whole (INV-DOC-6).
 - **A doc page has a shape.** It opens with `# ` and then a sentence, each fence names a language, and added prose holds no sentence past 45 words (INV-DOC-5).

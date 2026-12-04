@@ -79,6 +79,8 @@ mod doc_citations_cli;
 mod embedding;
 mod estate_edges;
 mod feature_policy;
+/// `published-consumer`'s rows, held to the crates the README says ship.
+mod published_consumer_rows;
 // The `lgwks` binary is built only with its feature (#787), so its journeys
 // run where it exists.
 #[cfg(feature = "lgwks")]
