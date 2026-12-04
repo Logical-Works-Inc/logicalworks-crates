@@ -142,21 +142,16 @@ fn the_deps_minimal_program_names_only_modules_the_root_keeps() {
     );
 }
 
+/// Each crate and feature set is its own package. Which crates need a row is
+/// held to the README by `published_consumer_rows` in the `it` suite.
 #[test]
-fn ten_consumers_each_their_own_package() {
+fn each_consumer_is_its_own_package() {
     let packages: BTreeSet<(&str, &str)> = ROWS.iter().map(|row| (row.name, row.label)).collect();
     assert_eq!(
         packages.len(),
         ROWS.len(),
         "a crate and feature set name one consumer"
     );
-    assert_eq!(
-        ROWS.len(),
-        10,
-        "std x3, ast, deps x2, bot x2, macros, drishti"
-    );
-    let crates: BTreeSet<&str> = ROWS.iter().map(|row| row.name).collect();
-    assert_eq!(crates.len(), 6, "every published crate has a consumer");
 }
 
 #[test]

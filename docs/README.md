@@ -116,4 +116,4 @@ the table is design history and contributor policy.
 
 Each crate also carries its own README: [`lgwks_std`](../crates/lgwks-std/README.md),
 [`lgwks_bot`](../crates/lgwks-bot/README.md), [`lgwks_ast`](../crates/lgwks-ast/README.md), [`lgwks_macros`](../crates/lgwks-macros/README.md),
-[`lgwks_deps`](../crates/lgwks-deps/README.md), [`drishti`](../crates/drishti/README.md).
+[`lgwks_deps`](../crates/lgwks-deps/README.md), [`lgwks_auth`](../crates/lgwks-auth/README.md), [`drishti`](../crates/drishti/README.md).

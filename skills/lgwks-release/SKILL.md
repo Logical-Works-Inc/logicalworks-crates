@@ -42,6 +42,7 @@ Land the bump through a pull request whose every check is green, then publish fr
 cargo publish -p lgwks_std --locked
 cargo publish -p lgwks_ast --locked
 cargo publish -p lgwks_deps --locked
+cargo publish -p lgwks_auth --locked
 cargo publish -p lgwks_macros --locked
 cargo publish -p lgwks_bot --locked
 cargo publish -p drishti --locked
