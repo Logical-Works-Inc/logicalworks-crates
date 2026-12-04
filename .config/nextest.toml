@@ -122,10 +122,22 @@ slow-timeout = { period = "60s", terminate-after = 1 }
 # binary took every slot instead, its 38 tests ran alone at the head of the
 # mutation gate's base on a loaded Mac, 148.6 s for the first 6 of them, and
 # the base ran out of its budget with 6 of 1,397 tests done (2026-11-24). Its
-# sim_agent_standards tests compile nothing, so they are not in the group. The
-# group, `storefront-cargo`, is declared with the others under `[test-groups]`.
+# sim_agent_standards tests compile nothing only after their journey built the
+# example. CI slices this binary six ways, so a sim often runs without its
+# journey and compiles the fixture itself; outside the group that compile also
+# waited on a journey's lock, and `sim_tls_double_clicker_racers_all_agree_on_ring`
+# timed out at 300 s on every main run from 2026-12-03 (run 47376266471). So the
+# sims join the group at a lower priority: each runs after the journeys of its
+# slice, reuses their build when it shares one, and is bounded by its own
+# compile otherwise. The group, `storefront-cargo`, is declared with the others
+# under `[test-groups]`.
 [[profile.default.overrides]]
-filter = 'package(lgwks_deps) & binary(storefront_consumers) & not test(/^sim_agent_standards::/)'
+filter = 'package(lgwks_deps) & binary(storefront_consumers) & test(/^sim_agent_standards::/)'
+test-group = 'storefront-cargo'
+priority = 50
+
+[[profile.default.overrides]]
+filter = 'package(lgwks_deps) & binary(storefront_consumers)'
 test-group = 'storefront-cargo'
 priority = 100
 
