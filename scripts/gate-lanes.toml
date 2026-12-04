@@ -1056,13 +1056,16 @@ reason = "dedicated PR check row whose job name is the ruleset's required Build 
 # The Director, 2026-10-26: CI fails when a run is over 5 minutes, whatever the
 # excuse. No GitHub setting bounds a run, so the required row's job, which needs
 # every other job, reads the attempt's start from the runs API and fails past
-# 300 s. The start is read with GNU `date -d` and, where that is refused, BSD
-# `date -j -f`, so the row holds on the hosted Linux runner and on a Mac.
+# 300 s. The Director, 2026-12-04: "if variation of run is less than 10% then
+# it's fine ... 303 and 300 should both pass", so the row fails past 330 s, the
+# 300 s budget plus 10% run-to-run variation. The start is read with GNU
+# `date -d` and, where that is refused, BSD `date -j -f`, so the row holds on
+# the hosted Linux runner and on a Mac.
 [[lane]]
 id = "ci-wall"
 surfaces = "ci"
 required = true
-command = "started=$(gh api \"repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT\" --jq .run_started_at) && epoch=$(date -u -d \"$started\" +%s 2>/dev/null || date -j -u -f %Y-%m-%dT%H:%M:%SZ \"$started\" +%s) && wall=$(( $(date -u +%s) - epoch )) && echo \"run wall ${wall} s since ${started}, limit 300 s\" && test \"$wall\" -le 300"
-ci_step = "Run wall is at most 300 seconds"
+command = "started=$(gh api \"repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT\" --jq .run_started_at) && epoch=$(date -u -d \"$started\" +%s 2>/dev/null || date -j -u -f %Y-%m-%dT%H:%M:%SZ \"$started\" +%s) && wall=$(( $(date -u +%s) - epoch )) && echo \"run wall ${wall} s since ${started}, budget 300 s, limit 330 s with 10% variation\" && test \"$wall\" -le 330"
+ci_step = "Run wall is at most 300 seconds, plus 10% variation"
 reason = "a run's wall clock exists only in CI"
 
