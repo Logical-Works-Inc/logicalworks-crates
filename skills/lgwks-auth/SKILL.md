@@ -38,7 +38,7 @@ It pulls its engines through the `pqc` and `cose` features of `lgwks_deps`. Do n
 - **A context is a domain tag.** Pass the same context to `sign` and `verify`. A context that starts with `lgwks-auth ` is reserved and refused (INV-AUTH-13).
 - **Time is an argument in Unix seconds.** Pass your clock's `now` to `check`, `update` and `sign_in`. Never read the wall clock in a decision you test.
 - **Lists expire and fail closed.** An issuer's list lives at most 31 days and the root's 366. A verifier with no list, or a stale one, refuses every credential. Publish the next list before the old one expires (INV-AUTH-14).
-- **Keep the newest accepted list.** Store it in your database, and load it into `Trust` first after a restart. An older list is refused, so a restart cannot roll a revocation back.
+- **Keep the newest accepted list.** Store it in your database, and load it into `Trust` first after a restart. `lgwks_auth` refuses an older list, so a restart cannot roll an `lgwks_auth` revocation back.
 - **A challenge is spent once.** `Trust::sign_in` takes the `Challenge` by value. Store the challenge server side and drop it on the first answer.
 - **Sign-in ends at the identity.** The session cookie or token after it belongs to your web framework, which is Loco.rs in the estate.
 - **The root key stays offline.** It signs issuers only. An issuer key signs holders. A holder key never issues (INV-AUTH-11).
