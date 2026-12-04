@@ -58,6 +58,8 @@ mod ai_authoring;
 /// Every cfg arm held to the lint floor, including those this host never builds.
 mod cfg_arm_silencers;
 mod check_cli;
+/// The target matrix's checks, listed by the shipped binary and held to deny warnings.
+mod check_target_matrix_cli;
 /// A red main never turns the cache pruner off.
 mod ci_cache_budget;
 /// The `Classify the change` step of ci.yml, run under bash with a fake `gh`.

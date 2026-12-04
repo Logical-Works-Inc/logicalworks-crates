@@ -34,6 +34,7 @@ use std::process::{ExitStatus, Output, Stdio};
 mod child;
 
 pub use child::Child;
+#[cfg(unix)]
 use child::trace_error;
 
 /// A process to start, built as `std::process::Command` is, started owned.

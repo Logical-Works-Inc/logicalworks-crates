@@ -9,8 +9,9 @@
 //! and a failure of it is exempt only when the exact cc-rs toolchain phrases
 //! appear, which keeps the exemption from becoming a lid over a real regression.
 //!
-//! Usage: `check-target-matrix [TARGET ...]`, unset meaning every declared
-//! target plus the host triple.
+//! Usage: `check-target-matrix [--list] [TARGET ...]`, unset meaning every
+//! declared target plus the host triple. `--list` prints each check's cargo
+//! command and runs none.
 
 use std::error::Error;
 use std::fmt::{self, Display, Formatter};
@@ -168,7 +169,11 @@ fn ensure_target(target: &str) -> Result<bool, MatrixError> {
 fn checks_for(target: &str) -> Vec<Check> {
     let mut checks = Vec::new();
     let mut push = |crate_name: &str, features: &[&str], exemptible: bool| {
+        // CI's builds deny warnings, so a check that lets one pass would call a
+        // target green that CI refuses (run 47344169413, an import unused off Unix).
         let mut arguments = vec![
+            "--config".to_owned(),
+            "build.warnings=\"deny\"".to_owned(),
             "--target".to_owned(),
             target.to_owned(),
             "-p".to_owned(),
@@ -324,8 +329,20 @@ fn run(out: &mut impl Write, targets: &[String]) -> Result<Summary, MatrixError>
     Ok(summary)
 }
 
+/// Writes each check's cargo command for `targets` to `out`, running none.
+fn list(out: &mut impl Write, targets: &[String]) -> io::Result<()> {
+    for target in targets {
+        for check in checks_for(target) {
+            writeln!(out, "cargo check --locked {}", check.arguments.join(" "))?;
+        }
+    }
+    Ok(())
+}
+
 fn main() -> ExitCode {
-    let arguments: Vec<String> = std::env::args().skip(1).collect();
+    let given: Vec<String> = std::env::args().skip(1).collect();
+    let listing = given.first().is_some_and(|first| first == "--list");
+    let arguments: Vec<String> = given.into_iter().skip(usize::from(listing)).collect();
     let targets = if arguments.is_empty() {
         DEFAULT_TARGETS
             .iter()
@@ -336,6 +353,15 @@ fn main() -> ExitCode {
     };
     let stdout = io::stdout();
     let mut out = stdout.lock();
+    if listing {
+        return match list(&mut out, &targets) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(cause) => {
+                lgwks_std::trace::debug!(error = %cause, "matrix: the list could not be written");
+                ExitCode::from(2)
+            }
+        };
+    }
     let summary = match run(&mut out, &targets) {
         Ok(summary) => summary,
         Err(cause) => {
