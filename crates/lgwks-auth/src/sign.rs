@@ -69,6 +69,7 @@ impl SigningKey {
     /// assert!(lgwks_auth::SigningKey::generate(&mut entropy).is_ok());
     /// ```
     pub fn generate(entropy: &mut Entropy) -> Result<Self, AuthError> {
+        entropy.refresh()?;
         let seed = Zeroizing::new(entropy.array::<SEED_BYTES>());
         let ecdsa = ecc::random_secret(entropy)?;
         Ok(Self::assemble(&seed, ecdsa))
@@ -164,6 +165,7 @@ impl SigningKey {
         entropy: &mut Entropy,
     ) -> Result<Signature, AuthError> {
         let representative = representative(message, context)?;
+        entropy.refresh()?;
         let ml_dsa = self
             .ml_dsa
             .expanded_key()

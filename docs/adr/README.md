@@ -15,7 +15,6 @@ Every architecture decision in this repository is a record here, and the record 
 | `## Verification` | 8.3: conformance | the test, gate or lane that holds the decision true, or `review only` with its owner |
 
 Records are numbered and append-only: `NNNN-short-name.md`, four digits, one decision each. **A record is superseded, never rewritten.** The later record names it in its `## Correspondence`, and only the old record's `Status:` changes. The `doc-governance` lane refuses a missing *field*, not a missing judgement; review owns whether it was right. The measurements a record cites are commands and their output, and an estimate is labelled one until a measurement replaces it.
-
 ## Index
 | Record | Decision |
 |---|---|
@@ -118,3 +117,4 @@ Records are numbered and append-only: `NNNN-short-name.md`, four digits, one dec
 | [0097](0097-gpui-leaves-the-workspace.md) | gpui leaves the workspace, and lgwks_deps 9.0.0 uploads without it |
 | [0098](0098-lgwks-auth-level-5-post-quantum.md) | lgwks_auth, the Level 5 post-quantum crate |
 | [0099](0099-lgwks-auth-ships-a-consumer-binary.md) | lgwks_auth ships the `lgwks-auth` binary |
+| [0100](0100-lgwks-auth-draws-fresh-os-entropy.md) | lgwks_auth draws fresh OS entropy for every operation |

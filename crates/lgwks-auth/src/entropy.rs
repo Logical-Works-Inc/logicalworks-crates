@@ -1,13 +1,18 @@
 //! The one entropy stream every key, signature and seal draws from.
 //!
-//! A SHAKE256 stream (FIPS 202) over a 32-byte seed. In production the seed
-//! comes from `lgwks_std::random`, the estate's one OS source
-//! (INV-RANDOM-1); in a simulation it comes from the test's seed, so the same
-//! seed replays every key and signature byte for byte (SD-4).
+//! In production every operation starts from 32 fresh bytes of the operating
+//! system's generator, read through `lgwks_std::random`, the estate's one OS
+//! source (INV-RANDOM-1). The kernel mixes the hardware sources (RDSEED,
+//! interrupt timing, jitter), reseeds itself, and on Linux reseeds when a VM is
+//! cloned or restored. So no state of ours lives from one operation to the next,
+//! and a forked process or a restored snapshot has nothing to replay (ADR 0100).
 //!
-//! After every draw the stream squeezes a fresh 32-byte key and restarts from
-//! it, so a state read out of memory later cannot be run backwards to the
-//! bytes already drawn (backtracking resistance, SP 800-90A section 8.8).
+//! Inside one operation those bytes key a SHAKE256 stream (FIPS 202). After every
+//! draw the stream squeezes a fresh 32-byte key and restarts from it, so a state
+//! read out of memory later cannot be run backwards to the bytes already drawn
+//! (backtracking resistance, SP 800-90A section 8.8). A simulation seeds the
+//! stream once and never refreshes it, so the same seed replays every key and
+//! signature byte for byte (SD-4).
 
 use crate::error::{AuthError, fail};
 use core::convert::Infallible;
@@ -16,14 +21,29 @@ use lgwks_deps::shake::{ExtendableOutput, Shake256, Shake256Reader, Update, XofR
 use lgwks_deps::zeroize::Zeroizing;
 use std::fmt;
 
+#[cfg(test)]
+mod sim_fork;
+
 /// Domain separator, so this stream never equals another SHAKE256 use.
 const DOMAIN: &[u8] = b"lgwks_auth/entropy/v1\0";
 
 /// Domain separator of the restart after each draw.
 const RATCHET: &[u8] = b"lgwks_auth/entropy/ratchet/v1\0";
 
+/// Domain separator of the restart from fresh OS bytes at each operation.
+const FRESH: &[u8] = b"lgwks_auth/entropy/fresh/v1\0";
+
 /// Width of the key each draw restarts the stream from.
 const RATCHET_BYTES: usize = 32;
+
+/// Where a stream's keys come from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Source {
+    /// The operating system, read again at the start of every operation.
+    Os,
+    /// A test's seed, read once, so a simulation replays.
+    Seeded,
+}
 
 /// A SHAKE256 reader over `domain || key`.
 fn sponge(domain: &[u8], key: &[u8]) -> Shake256Reader {
@@ -33,7 +53,17 @@ fn sponge(domain: &[u8], key: &[u8]) -> Shake256Reader {
     sponge.finalize_xof()
 }
 
-/// A seeded SHAKE256 stream: the randomness behind every operation.
+/// 32 fresh bytes of the OS generator, or [`AuthError::Entropy`].
+fn os_key() -> Result<Zeroizing<[u8; RATCHET_BYTES]>, AuthError> {
+    let key = lgwks_std::random::bytes::<RATCHET_BYTES>().map_err(|cause| {
+        lgwks_std::trace::error!(target: "lgwks_auth", %cause, "entropy source refused");
+        fail(AuthError::Entropy)
+    })?;
+    Ok(Zeroizing::new(key))
+}
+
+/// The randomness behind every operation: fresh OS bytes in production, a
+/// fixed seed in a simulation.
 ///
 /// ```
 /// use lgwks_auth::Entropy;
@@ -47,11 +77,14 @@ fn sponge(domain: &[u8], key: &[u8]) -> Shake256Reader {
 pub struct Entropy {
     /// The squeezing half of the sponge; its state is the only secret.
     reader: Shake256Reader,
+    /// Whether each operation rekeys from the OS.
+    source: Source,
 }
 
 impl Entropy {
-    /// A stream seeded from the operating system. Draw one per process or
-    /// per request; it never repeats.
+    /// A stream that takes 32 fresh OS bytes now and again at the start of
+    /// every key generation, signature, encapsulation and seal, so it is safe to
+    /// keep for the life of a process and across a `fork()`.
     ///
     /// # Errors
     ///
@@ -65,17 +98,17 @@ impl Entropy {
     /// # Ok(()) }
     /// ```
     pub fn os() -> Result<Self, AuthError> {
-        let seed = lgwks_std::random::bytes::<32>().map_err(|cause| {
-            lgwks_std::trace::error!(target: "lgwks_auth", %cause, "entropy source refused");
-            fail(AuthError::Entropy)
-        })?;
-        Ok(Self::insecure_from_seed(seed))
+        let key = os_key()?;
+        Ok(Self {
+            reader: sponge(FRESH, key.as_slice()),
+            source: Source::Os,
+        })
     }
 
     /// A stream fixed by `seed`, for simulations and test vectors only. The
     /// same seed gives the same bytes, so a key or a sealed message made from
-    /// a known seed is known to anyone who has it. Production uses
-    /// [`Entropy::os`].
+    /// a known seed is known to anyone who has it. It never reads the OS.
+    /// Production uses [`Entropy::os`].
     ///
     /// ```
     /// let mut entropy = lgwks_auth::Entropy::insecure_from_seed([1; 32]);
@@ -87,7 +120,22 @@ impl Entropy {
     pub fn insecure_from_seed(seed: [u8; 32]) -> Self {
         Self {
             reader: sponge(DOMAIN, &seed),
+            source: Source::Seeded,
         }
+    }
+
+    /// Starts an operation: an OS stream drops its state and rekeys from 32
+    /// fresh OS bytes; a seeded stream is left as it is.
+    ///
+    /// # Errors
+    ///
+    /// [`AuthError::Entropy`] when the operating system refuses.
+    pub(crate) fn refresh(&mut self) -> Result<(), AuthError> {
+        if self.source == Source::Os {
+            let key = os_key()?;
+            self.reader = sponge(FRESH, key.as_slice());
+        }
+        Ok(())
     }
 
     /// Fills `out` with the next bytes of the stream, then restarts the
@@ -117,7 +165,9 @@ impl Entropy {
 
 impl fmt::Debug for Entropy {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Entropy").finish_non_exhaustive()
+        f.debug_struct("Entropy")
+            .field("source", &self.source)
+            .finish_non_exhaustive()
     }
 }
 

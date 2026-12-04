@@ -66,6 +66,7 @@ impl DecapsulationKey {
     /// assert!(lgwks_auth::DecapsulationKey::generate(&mut entropy).is_ok());
     /// ```
     pub fn generate(entropy: &mut Entropy) -> Result<Self, AuthError> {
+        entropy.refresh()?;
         let seed = Zeroizing::new(entropy.array::<SEED_BYTES>());
         let ecdh = ecc::random_secret(entropy)?;
         Self::assemble(&seed, ecdh)
@@ -278,6 +279,7 @@ impl EncapsulationKey {
         &self,
         entropy: &mut Entropy,
     ) -> Result<(Ciphertext, SharedSecret), AuthError> {
+        entropy.refresh()?;
         let (ml_kem_ct, ml_kem_ss) = self.ml_kem.encapsulate_with_rng(entropy);
         let ml_kem_ss = Zeroizing::new(ml_kem_ss);
         let ephemeral = ecc::random_secret(entropy)?;
