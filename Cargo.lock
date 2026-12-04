@@ -3372,7 +3372,7 @@ dependencies = [
 
 [[package]]
 name = "lgwks_auth"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "lgwks_deps",
  "lgwks_std",
@@ -3391,7 +3391,7 @@ dependencies = [
 
 [[package]]
 name = "lgwks_deps"
-version = "9.1.0"
+version = "9.1.1"
 dependencies = [
  "aes-gcm",
  "appcui",

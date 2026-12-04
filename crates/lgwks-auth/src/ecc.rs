@@ -5,7 +5,7 @@
 //! leading `0x04`; a private key is the RFC 5915 `ECPrivateKey` in DER with
 //! the `secp384r1` parameters and no `publicKey` field, 64 bytes.
 
-use crate::entropy::Entropy;
+use crate::entropy::Draws;
 use crate::error::{AuthError, ensure, fail, need};
 use lgwks_deps::p384::ecdsa::{DerSignature, Signature, SigningKey, VerifyingKey};
 use lgwks_deps::p384::{PublicKey, SecretKey};
@@ -61,9 +61,9 @@ const KEY_TAIL_LEN: usize = 9;
 const SCALAR_DRAWS: usize = 4;
 
 /// A fresh P-384 secret drawn from the stream.
-pub(crate) fn random_secret(entropy: &mut Entropy) -> Result<SecretKey, AuthError> {
+pub(crate) fn random_secret(draws: &mut Draws<'_>) -> Result<SecretKey, AuthError> {
     for _ in 0..SCALAR_DRAWS {
-        let candidate = Zeroizing::new(entropy.array::<SCALAR_BYTES>());
+        let candidate = Zeroizing::new(draws.array::<SCALAR_BYTES>());
         if let Ok(secret) = SecretKey::from_slice(candidate.as_slice()) {
             return Ok(secret);
         }
@@ -144,11 +144,11 @@ pub(crate) fn agree(secret: &SecretKey, public: &PublicKey) -> Zeroizing<[u8; SC
 pub(crate) fn sign(
     secret: &SecretKey,
     message: &[u8],
-    entropy: &mut Entropy,
+    draws: &mut Draws<'_>,
 ) -> Result<Vec<u8>, AuthError> {
     use lgwks_deps::ml_dsa::signature::RandomizedSigner;
     let key = SigningKey::from(secret);
-    let signature: Signature = key.try_sign_with_rng(entropy, message).map_err(|cause| {
+    let signature: Signature = key.try_sign_with_rng(draws, message).map_err(|cause| {
         lgwks_std::trace::debug!(target: "lgwks_auth", %cause, "ecdsa sign");
         fail(AuthError::Engine("ecdsa-p384 sign"))
     })?;

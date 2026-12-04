@@ -74,8 +74,9 @@ impl RootSigningKey {
     /// assert!(lgwks_auth::RootSigningKey::generate(&mut entropy).is_ok());
     /// ```
     pub fn generate(entropy: &mut Entropy) -> Result<Self, AuthError> {
-        let composite = SigningKey::generate(entropy)?;
-        let slh = SlhSigningKey::<Shake256s>::new(entropy);
+        let mut draws = entropy.begin()?;
+        let composite = SigningKey::generate_from(&mut draws)?;
+        let slh = SlhSigningKey::<Shake256s>::new(&mut draws);
         Ok(Self { composite, slh })
     }
 
@@ -159,9 +160,10 @@ impl RootSigningKey {
     ) -> Result<RootSignature, AuthError> {
         let public = self.verifying_key();
         let inner = inner(&public, message);
-        let composite = self.composite.sign(&inner, context, entropy)?;
+        let mut draws = entropy.begin()?;
+        let composite = self.composite.sign_with(&inner, context, &mut draws)?;
         let outer = outer(&inner, &composite);
-        let random = Zeroizing::new(entropy.array::<SLH_RANDOM_BYTES>());
+        let random = Zeroizing::new(draws.array::<SLH_RANDOM_BYTES>());
         let slh = self
             .slh
             .try_sign_with_context(&outer, context, Some(random.as_slice()))

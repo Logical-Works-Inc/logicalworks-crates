@@ -23,9 +23,9 @@ fn sim_sealed_round_trips_and_every_tamper_is_refused() -> Outcome {
         let key = DecapsulationKey::generate(&mut stream)?;
         let other = DecapsulationKey::generate(&mut stream)?;
         let plain_len = below(&mut stream, 4_096)?;
-        let plaintext = draw(&mut stream, plain_len);
+        let plaintext = draw(&mut stream, plain_len)?;
         let aad_len = below(&mut stream, 128)?;
-        let aad = draw(&mut stream, aad_len);
+        let aad = draw(&mut stream, aad_len)?;
         let sealed = seal(&key.encapsulation_key(), &plaintext, &aad, &mut stream)?;
         check(open(&key, &sealed, &aad)? == plaintext, || {
             format!("seed {n}: the opened plaintext differs")

@@ -89,7 +89,7 @@ fn sim_cli_signs_verifies_and_refuses_tampering() -> Outcome {
     for case in 0..4 {
         let dir = scratch(&format!("sign-{case}"))?;
         let mut stream = entropy(ROOT ^ 1, case);
-        let message = draw(&mut stream, 64);
+        let message = draw(&mut stream, 64)?;
         put(&dir, "message", &message)?;
         ended(&run(None, &dir, &["keygen", "sign", "alice"])?, 0, "keygen")?;
         let sign = ["sign", "alice.secret", "ctx", "message"];
@@ -148,7 +148,7 @@ fn sim_cli_signs_verifies_and_refuses_tampering() -> Outcome {
 fn sim_cli_seals_opens_and_agrees() -> Outcome {
     for case in 0..4 {
         let dir = scratch(&format!("seal-{case}"))?;
-        let plaintext = draw(&mut entropy(ROOT ^ 2, case), 300);
+        let plaintext = draw(&mut entropy(ROOT ^ 2, case), 300)?;
         put(&dir, "plain", &plaintext)?;
         ended(&run(None, &dir, &["keygen", "kem", "bob"])?, 0, "keygen")?;
         ended(
@@ -315,7 +315,7 @@ fn cli_refuses_a_seed_for_secrets_and_never_overwrites() -> Outcome {
 fn cli_root_signs_and_refuses_tampering() -> Outcome {
     let dir = scratch("root")?;
     let mut stream = entropy(ROOT ^ 3, 0);
-    let message = draw(&mut stream, 48);
+    let message = draw(&mut stream, 48)?;
     put(&dir, "message", &message)?;
     put(&dir, "tampered", &flip(&mut stream, &message)?)?;
     ended(&run(None, &dir, &["keygen", "root", "ca"])?, 0, "keygen")?;

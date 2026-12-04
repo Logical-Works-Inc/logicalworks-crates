@@ -66,8 +66,9 @@ impl DecapsulationKey {
     /// assert!(lgwks_auth::DecapsulationKey::generate(&mut entropy).is_ok());
     /// ```
     pub fn generate(entropy: &mut Entropy) -> Result<Self, AuthError> {
-        let seed = Zeroizing::new(entropy.array::<SEED_BYTES>());
-        let ecdh = ecc::random_secret(entropy)?;
+        let mut draws = entropy.begin()?;
+        let seed = Zeroizing::new(draws.array::<SEED_BYTES>());
+        let ecdh = ecc::random_secret(&mut draws)?;
         Self::assemble(&seed, ecdh)
     }
 
@@ -260,7 +261,9 @@ impl EncapsulationKey {
     }
 
     /// A fresh shared secret and the ciphertext that carries it to the
-    /// holder of the decapsulation key.
+    /// holder of the decapsulation key. It rekeys an OS source first, so a
+    /// forked copy never repeats it; a VM snapshot taken during this call
+    /// restores two holders of one secret (ADR 0100).
     ///
     /// # Errors
     ///
@@ -278,9 +281,10 @@ impl EncapsulationKey {
         &self,
         entropy: &mut Entropy,
     ) -> Result<(Ciphertext, SharedSecret), AuthError> {
-        let (ml_kem_ct, ml_kem_ss) = self.ml_kem.encapsulate_with_rng(entropy);
+        let mut draws = entropy.begin()?;
+        let (ml_kem_ct, ml_kem_ss) = self.ml_kem.encapsulate_with_rng(&mut draws);
         let ml_kem_ss = Zeroizing::new(ml_kem_ss);
-        let ephemeral = ecc::random_secret(entropy)?;
+        let ephemeral = ecc::random_secret(&mut draws)?;
         let point = ephemeral.public_key();
         let point_bytes = ecc::encode_point(&point)?;
         let trad = ecc::agree(&ephemeral, &self.point);

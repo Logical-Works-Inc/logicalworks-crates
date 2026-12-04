@@ -65,10 +65,10 @@
       "tag": "lgwks_ast-v6.1.1"
     },
     {
-      "tag": "lgwks_deps-v9.1.0"
+      "tag": "lgwks_deps-v9.1.1"
   },
   {
-    "tag": "lgwks_auth-v0.1.0"
+    "tag": "lgwks_auth-v0.2.0"
     },
     {
       "tag": "lgwks_macros-v2.1.4"
