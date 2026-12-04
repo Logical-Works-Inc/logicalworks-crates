@@ -74,7 +74,15 @@ const OPERATION: [&str; 5] = [
 /// inventories as an asset to port and `docs/guidance-runner-spec.md` cites as
 /// one of the shapes a future runner would draw on. Neither is a claim about
 /// `lgwks_bot`.
-const OTHER_SUBJECTS: [&str; 5] = [
+const OTHER_SUBJECTS: [&str; 7] = [
+    // `lgwks_auth`'s signed revocation lists (ADR 0102): a credential is
+    // revoked by the root's or its issuer's list, a shipped, tested operation
+    // of another crate, not `GrantSet`. Flattened, `lgwks_auth` and
+    // `lgwks-auth` both read `lgwks auth`, so a mention must name the crate.
+    "lgwks auth",
+    // The same lists as the crate description, the README table and the
+    // module map name them: ADR 0102's phrase, used for nothing else.
+    "lists that fail closed",
     // The alias table: "revoking one is deleting a row".
     "deleting a row",
     // The `learn` method's doc: "a row is readable and revocable which a
@@ -88,6 +96,10 @@ const OTHER_SUBJECTS: [&str; 5] = [
     // estate assets inform the shape ... while the bot keeps its own seams".
     "estate assets inform the shape",
 ];
+
+/// Why an `lgwks_auth` file names revocation: the crate's signed lists.
+const AUTH_LISTS: &str = "lgwks_auth's signed revocation lists (ADR 0102) and the Revoked refusal of \
+     a credential they name: a shipped, tested operation of another crate, not GrantSet";
 
 /// Why a drishti Canvas file names revocation: the instance's own `revoke`.
 const DRISHTI_CANVAS: &str = "drishti's Canvas instance revoke and its Revoked refusal are shipped, \
@@ -138,7 +150,18 @@ const DRISHTI_PROTOCOL: &str = "the Canvas protocol's capability.revoked signal 
 /// broker's audited `Revoke` action for the handles it issued. Each name is a
 /// public identifier or a frozen protocol string, so the prose cannot dodge it;
 /// every other drishti mention was reworded (ADR 0058).
-const NOT_AUTHORITY_CLAIMS: [(&str, &str); 51] = [
+///
+/// The `lgwks_auth` ADR and release notes record that crate's shipped lists
+/// (ADR 0102); its whole tree is `NOT_AUTHORITY_TREES` below.
+const NOT_AUTHORITY_CLAIMS: [(&str, &str); 53] = [
+    (
+        "docs/adr/0102-lgwks-auth-names-who-holds-a-key.md",
+        AUTH_LISTS,
+    ),
+    (
+        "docs/changelog/35-lgwks-auth-identity-2026-12-04.md",
+        AUTH_LISTS,
+    ),
     (
         "crates/lgwks-bot/src/broker.rs",
         "the broker's refusals name its shipped withdrawal of an operation, not GrantSet",
@@ -304,6 +327,30 @@ const NOT_AUTHORITY_CLAIMS: [(&str, &str); 51] = [
         "the simulation proof of the bearer-token ledger above, not a capability claim",
     ),
 ];
+
+/// Directories the scan does not read, each with the reason.
+///
+/// `lgwks_auth` ships signed revocation lists and a `Revoked` refusal as public
+/// names, so its source, tests and docs cannot dodge the stem. Shared pages
+/// are not exempt: they must name the crate beside each mention.
+const NOT_AUTHORITY_TREES: [(&str, &str); 1] = [("crates/lgwks-auth/", AUTH_LISTS)];
+
+/// Whether `relative` is exempt under `entries`, matched by `matches`; marks
+/// the entry seen, so a stale exemption is caught.
+fn exempt(
+    relative: &str,
+    entries: &[(&str, &str)],
+    seen: &mut [bool],
+    matches: fn(&str, &str) -> bool,
+) -> bool {
+    let Some(index) = entries.iter().position(|entry| matches(relative, entry.0)) else {
+        return false;
+    };
+    if let Some(flag) = seen.get_mut(index) {
+        *flag = true;
+    }
+    true
+}
 
 /// File extensions the scan reads. A revocation claim is prose or code; a
 /// lockfile or an image is neither.
@@ -530,6 +577,7 @@ fn no_first_party_text_claims_revocation_this_crate_lacks() -> TestResult {
     let mut mentions = 0usize;
     let mut checked_files = 0usize;
     let mut exempt_seen = vec![false; NOT_AUTHORITY_CLAIMS.len()];
+    let mut tree_seen = vec![false; NOT_AUTHORITY_TREES.len()];
     for path in &files {
         if is_this_file(path) {
             continue;
@@ -539,13 +587,18 @@ fn no_first_party_text_claims_revocation_this_crate_lacks() -> TestResult {
             .map_err(|error| format!("{} is outside the repository root: {error}", path.display()))?
             .to_string_lossy()
             .into_owned();
-        if let Some(index) = NOT_AUTHORITY_CLAIMS
-            .iter()
-            .position(|entry| entry.0 == relative)
-        {
-            if let Some(seen) = exempt_seen.get_mut(index) {
-                *seen = true;
-            }
+        let relative = relative.replace('\\', "/");
+        if exempt(
+            &relative,
+            &NOT_AUTHORITY_CLAIMS,
+            &mut exempt_seen,
+            |path, entry| path == entry,
+        ) || exempt(
+            &relative,
+            &NOT_AUTHORITY_TREES,
+            &mut tree_seen,
+            |path, entry| path.starts_with(entry),
+        ) {
             continue;
         }
         let text = fs::read_to_string(path)
@@ -557,7 +610,8 @@ fn no_first_party_text_claims_revocation_this_crate_lacks() -> TestResult {
 
     // A stale exemption is an unchecked file nobody noticed: every name in the
     // list has to be a file the walk actually reaches.
-    for (entry, seen) in NOT_AUTHORITY_CLAIMS.iter().zip(exempt_seen.iter()) {
+    let claims = NOT_AUTHORITY_CLAIMS.iter().zip(exempt_seen.iter());
+    for (entry, seen) in claims.chain(NOT_AUTHORITY_TREES.iter().zip(tree_seen.iter())) {
         assert!(
             *seen,
             "{} is exempt from this scan ({}) and the walk did not reach it, \
