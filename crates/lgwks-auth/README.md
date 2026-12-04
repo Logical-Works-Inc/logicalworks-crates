@@ -22,6 +22,9 @@ fn main() -> Result<(), lgwks_auth::AuthError> {
 | Sign a root of trust | `RootSigningKey` | the above + SLH-DSA-SHAKE-256s |
 | Agree a secret | `DecapsulationKey` | ML-KEM-1024 + ECDH-P384, draft-ietf-lamps-pq-composite-kem-23 |
 | Encrypt to a key | `seal`, `open` | the KEM + SP 800-56C KDF + AES-256-GCM |
+| Name a key's holder | `Credential`, `Issuer` | COSE_Sign1 over CWT claims (RFC 9052, 8392, 8747) |
+| Revoke and check | `Revocations`, `Trust` | signed lists that expire and fail closed |
+| Sign in | `Challenge`, `Proof`, `Trust::sign_in` | a one-time challenge the holder signs |
 
 All randomness comes from one `Entropy`. In production, `Entropy::os()` takes 32
 fresh OS bytes at the start of every operation and `fill`, so a forked child never
@@ -40,6 +43,34 @@ verify, and 2 any other refusal.
 lgwks-auth keygen sign alice
 lgwks-auth sign alice.secret billing invoice.pdf invoice.sig
 lgwks-auth verify alice.public billing invoice.pdf invoice.sig
+```
+
+## Who holds a key (ADR 0102)
+
+A key proves nothing about a person until someone you trust names its holder.
+
+1. Keep one root key offline. It certifies each issuer: `RootSigningKey::certify`.
+2. An issuer issues each holder a credential: `Issuer::issue`. It names the holder and their public key.
+3. The root and each issuer publish a revocation list with an expiry: `revoke`. An issuer's list lives at most 31 days, the root's 366. Publish a new one before the old one expires.
+4. A verifier builds a `Trust` from the root's public key, then `admit`s each issuer and `update`s each list. Keep the newest list you accepted and load it first after a restart.
+5. `Trust::check` answers "who holds this key". It refuses a revoked serial, an expired window or a stale list.
+6. To sign someone in, the verifier makes a `Challenge`. The holder answers with a `Proof`, only for the audience it expects. `Trust::sign_in` spends the challenge.
+
+Time is an argument in seconds, so a simulation replays. After sign-in, the session belongs to your web
+framework. Credentials and lists are standard COSE envelopes. The composite algorithm ids are private-use
+values until IANA assigns them.
+
+```sh
+lgwks-auth keygen root root && lgwks-auth keygen sign billing && lgwks-auth keygen sign alice
+lgwks-auth certify root.secret billing billing.public 365 billing.issuer
+lgwks-auth issue billing.secret billing.issuer alice alice.public 30 alice.cred
+mkdir trust && cp root.public billing.issuer trust/
+lgwks-auth root-revoke root.secret 30 trust/root.revocations
+lgwks-auth revoke billing.secret billing.issuer 7 trust/billing.revocations
+lgwks-auth check trust alice.cred                      # valid: subject=alice issuer=billing ...
+lgwks-auth challenge forge 300 asked                   # the verifier asks
+lgwks-auth prove alice.secret alice.cred forge asked proof
+lgwks-auth sign-in trust asked proof                   # signed in: subject=alice issuer=billing ...
 ```
 
 ## Why Level 5

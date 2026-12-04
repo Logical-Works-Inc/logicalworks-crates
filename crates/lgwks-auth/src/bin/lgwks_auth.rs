@@ -4,8 +4,10 @@
 //! A key, signature, ciphertext or sealed message is a file of the crate's own
 //! bytes, so a file this binary writes is one the library reads. A secret is
 //! written once, readable by its owner only on Unix, and never overwritten.
-//! Every input is read through a bound. Exit 0 is success, 1 a signature or
-//! sealed message that did not verify, and 2 any other refusal.
+//! Every input is read through a bound. Exit 0 is success; 1 a signature or
+//! sealed message that did not verify, or an identity refused: revoked,
+//! unknown issuer, stale or rolled-back list, outside its window, or parts
+//! that do not match; 2 any other refusal.
 
 use std::array::TryFromSliceError;
 use std::ffi::OsString;
@@ -14,7 +16,13 @@ use std::io::{self, Read as _, Write};
 use std::num::{ParseIntError, TryFromIntError};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::time::SystemTimeError;
 use std::{env, fmt};
+
+/// The identity commands. A crate root resolves `mod` beside itself, and a
+/// file beside it in `src/bin` would be a second binary, so the path is named.
+#[path = "lgwks_auth/identity.rs"]
+mod identity;
 
 use lgwks_auth::{
     AuthError, Ciphertext, DecapsulationKey, EncapsulationKey, Entropy, MAX_ASSOCIATED_DATA,
@@ -35,8 +43,20 @@ const USAGE: &str = "usage: lgwks-auth [--insecure-seed HEX64] COMMAND
   encap PUBLIC CIPHERTEXT SECRET_OUT      composite ML-KEM-1024 + ECDH-P384
   decap SECRET CIPHERTEXT SECRET_OUT
   random COUNT                            COUNT bytes of the entropy stream, hex
+identity (ADR 0102); DAYS is how long it stays valid, TRUST a directory of
+root.public, *.issuer and *.revocations:
+  certify ROOT_SECRET NAME ISSUER_PUBLIC DAYS OUT        root vouches for an issuer
+  issue ISSUER_SECRET ISSUER_CRED SUBJECT PUBLIC DAYS OUT issuer vouches for a holder
+  revoke ISSUER_SECRET ISSUER_CRED DAYS OUT [SERIAL...]  the issuer's list, DAYS <= 31
+  root-revoke ROOT_SECRET DAYS OUT [SERIAL...]           the root's list, DAYS <= 366
+  inspect CREDENTIAL                                     what it names, unchecked
+  listed LIST [SERIAL...]                                a list's window; each serial revoked or absent
+  check TRUST CREDENTIAL                                 exit 0 valid, 1 not
+  challenge AUDIENCE SECONDS OUT                         a one-time sign-in challenge
+  prove SECRET CREDENTIAL AUDIENCE CHALLENGE OUT         the holder answers it
+  sign-in TRUST CHALLENGE PROOF                          spends the challenge; exit 0 or 1
 --insecure-seed fixes the signers' draws for a replayable test; it is refused for
-every command that makes a key, a secret, a seal or random bytes.";
+every command that makes a key, a secret, a seal, random bytes or an identity.";
 
 /// The bound on a key, signature or ciphertext file; the largest, a root
 /// signature, is under 35 KiB.
@@ -80,6 +100,12 @@ enum CliError {
     Count(ParseIntError),
     /// A bound does not fit a `u64` on this target.
     Width(TryFromIntError),
+    /// A serial argument is not hex.
+    SerialHex(lgwks_std::hex::DecodeError),
+    /// A serial argument is not 16 bytes.
+    SerialWidth(TryFromSliceError),
+    /// The system clock reads before the Unix epoch.
+    Clock(SystemTimeError),
 }
 
 impl fmt::Display for CliError {
@@ -99,6 +125,9 @@ impl fmt::Display for CliError {
             Self::SeedWidth(ref cause) => write!(f, "--insecure-seed is not 32 bytes: {cause}"),
             Self::Count(ref cause) => write!(f, "random takes a byte count: {cause}"),
             Self::Width(ref cause) => write!(f, "a bound does not fit u64: {cause}"),
+            Self::SerialHex(ref cause) => write!(f, "a serial is not hex: {cause}"),
+            Self::SerialWidth(ref cause) => write!(f, "a serial is not 16 bytes: {cause}"),
+            Self::Clock(ref cause) => write!(f, "the clock reads before 1970: {cause}"),
         }
     }
 }
@@ -112,6 +141,9 @@ impl std::error::Error for CliError {
             Self::SeedWidth(ref cause) => Some(cause),
             Self::Count(ref cause) => Some(cause),
             Self::Width(ref cause) => Some(cause),
+            Self::SerialHex(ref cause) => Some(cause),
+            Self::SerialWidth(ref cause) => Some(cause),
+            Self::Clock(ref cause) => Some(cause),
             Self::Usage(_) | Self::TooLarge { .. } | Self::Argument(_) => None,
         }
     }
@@ -160,8 +192,8 @@ fn within(what: &str, len: usize, limit: usize) -> Result<(), CliError> {
 /// The whole of `path`, refused past `limit` bytes without reading further.
 /// The buffer is sized from the file's length before the read, so it does
 /// not grow and leave an unwiped copy behind, and it is wiped when dropped.
-fn read_bounded(path: &str, limit: usize) -> Result<Zeroizing<Vec<u8>>, CliError> {
-    let path = Path::new(path);
+fn read_bounded(path: impl AsRef<Path>, limit: usize) -> Result<Zeroizing<Vec<u8>>, CliError> {
+    let path = path.as_ref();
     let file = File::open(path).map_err(|cause| io_error(path, cause))?;
     let cap =
         u64::try_from(limit.saturating_add(1)).map_err(|cause| logged(CliError::Width(cause)))?;
@@ -376,14 +408,22 @@ fn run(args: Vec<String>) -> Result<String, CliError> {
             entropy.fill(&mut bytes)?;
             Ok(lgwks_std::hex::encode(&*bytes))
         }
-        _ => Err(usage(USAGE)),
+        _ => identity::run(&words, &mut entropy)?.ok_or_else(|| usage(USAGE)),
     }
 }
 
-/// The exit code a refusal ends with: 1 when a check did not verify.
+/// The exit code a refusal ends with: 1 when a signature, credential or
+/// sign-in did not check out, 2 for anything else.
 fn code(refusal: &CliError) -> ExitCode {
     match *refusal {
-        CliError::Auth(AuthError::Verification) => ExitCode::from(1),
+        CliError::Auth(
+            AuthError::Verification
+            | AuthError::Revoked
+            | AuthError::UnknownIssuer
+            | AuthError::StaleRevocations
+            | AuthError::Window(_)
+            | AuthError::Mismatch(_),
+        ) => ExitCode::from(1),
         _ => ExitCode::from(2),
     }
 }

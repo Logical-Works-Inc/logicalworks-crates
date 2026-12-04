@@ -43,6 +43,22 @@ pub enum AuthError {
     },
     /// An engine refused a step it should complete; the step is named.
     Engine(&'static str),
+    /// A credential, list or challenge is checked outside its validity window.
+    Window(&'static str),
+    /// A credential's serial is on its signer's revocation list.
+    Revoked,
+    /// A credential or list names an issuer the verifier has not admitted.
+    UnknownIssuer,
+    /// The verifier holds no unexpired revocation list for a signer, so it
+    /// refuses rather than trust a credential it cannot check.
+    StaleRevocations,
+    /// A revocation list is older than the one the verifier holds.
+    Rollback,
+    /// Two parts that must agree do not; the part is named.
+    Mismatch(&'static str),
+    /// A caller's context starts `lgwks-auth `, which the crate's own
+    /// envelopes sign under.
+    ReservedContext,
 }
 
 impl fmt::Display for AuthError {
@@ -59,6 +75,13 @@ impl fmt::Display for AuthError {
             Self::ContextTooLong(len) => write!(f, "context has {len} bytes, at most 255"),
             Self::TooLarge { field, limit } => write!(f, "{field} is past its {limit}-byte bound"),
             Self::Engine(step) => write!(f, "the engine refused at {step}"),
+            Self::Window(what) => write!(f, "the {what} is outside its validity window"),
+            Self::Revoked => f.write_str("the credential is revoked"),
+            Self::UnknownIssuer => f.write_str("the issuer is not admitted"),
+            Self::StaleRevocations => f.write_str("no unexpired revocation list is held"),
+            Self::Rollback => f.write_str("the revocation list is older than the one held"),
+            Self::Mismatch(what) => write!(f, "the {what} does not match"),
+            Self::ReservedContext => f.write_str("contexts starting `lgwks-auth ` are reserved"),
         }
     }
 }

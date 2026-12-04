@@ -6,8 +6,7 @@ Every architecture decision in this repository is a record here, and the record 
 | `Status:` | 5.2: an AD identifies its state | `proposed`, `accepted`, `superseded`, `rejected` or `deprecated`, and the `YYYY-MM-DD` it was decided |
 | `Stakeholders:`, `Concerns:` | 5.1: stakeholders and concerns | who holds a concern about this decision, and the interest in the system it answers |
 | `Requirements:` | 6.5: rationale | the `REQUIREMENTS.md` ids (`R1`) the decision serves; a decision that traces to nothing is not one |
-| `Viewpoint:` | 5.2: viewpoints | the model kind and conventions the view is written in |
-| `Elements and relations:` | 5.2: views | the elements (crates, modules, features) and the relations between them the record describes |
+| `Viewpoint:`, `Elements and relations:` | 5.2: viewpoints and views | the model kind and conventions the view is written in; the elements (crates, modules, features) and the relations between them the record describes |
 | `## Context`, `## Decision` | 6.5: rationale | the situation the decision answers, and what was decided, in the imperative |
 | `## Alternatives rejected`, `## Consequences` | 8.2: rationale | each credible alternative, why it lost, and what it cost; what the decision costs, including what stays open |
 | `## Correspondence` | 7.3: correspondence | the other records this one supersedes, refines or relates to |
@@ -118,3 +117,4 @@ Records are numbered and append-only: `NNNN-short-name.md`, four digits, one dec
 | [0099](0099-lgwks-auth-ships-a-consumer-binary.md) | lgwks_auth ships the `lgwks-auth` binary |
 | [0100](0100-lgwks-auth-draws-fresh-os-entropy.md) | lgwks_auth draws fresh OS entropy for every operation |
 | [0101](0101-p384-builds-with-its-base-point-table.md) | `lgwks_deps` builds P-384 with its base-point table |
+| [0102](0102-lgwks-auth-names-who-holds-a-key.md) | lgwks_auth names who holds a key, and signs them in |
