@@ -58,3 +58,4 @@ The second part of the record index. The fields each record holds, and records 0
 | [0102](../0102-lgwks-auth-names-who-holds-a-key.md) | lgwks_auth names who holds a key, and signs them in |
 | [0103](../0103-pr-builds-stay-kache-read-only.md) | Pull-request builds stay read-only on the kache store (rejected) |
 | [0104](../0104-sign-a-record-read-as-a-stream.md) | Sign and verify a record read as a stream |
+| [0105](../0105-one-durable-replace-in-lgwks-std.md) | One durable replace in lgwks_std::fs |
