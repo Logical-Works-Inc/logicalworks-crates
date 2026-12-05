@@ -26,7 +26,8 @@ lgwks_std = { workspace = true, default-features = false, features = ["random", 
 lgwks_deps = { workspace = true, default-features = false, features = ["pqc", "cose"] }
 
 [dev-dependencies]
-lgwks_std = { workspace = true, default-features = false, features = ["random", "trace", "json", "process"] }
+# `sign`: one read tees into an ed25519 seal and a composite signature (ADR 0104).
+lgwks_std = { workspace = true, default-features = false, features = ["random", "trace", "json", "process", "sign"] }
 
 [lints]
 workspace = true

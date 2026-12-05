@@ -7,7 +7,8 @@
 //! Every input is read through a bound. Exit 0 is success; 1 a signature or
 //! sealed message that did not verify, or an identity refused: revoked,
 //! unknown issuer, stale or rolled-back list, outside its window, or parts
-//! that do not match; 2 any other refusal.
+//! that do not match; 2 any other refusal. A message to sign or verify
+//! streams through a fixed buffer, so it has no size bound (#1184).
 
 use std::array::TryFromSliceError;
 use std::ffi::OsString;
@@ -26,8 +27,8 @@ mod identity;
 
 use lgwks_auth::{
     AuthError, Ciphertext, DecapsulationKey, EncapsulationKey, Entropy, MAX_ASSOCIATED_DATA,
-    MAX_SEALED_PLAINTEXT, RootSignature, RootSigningKey, RootVerifyingKey, SharedSecret, Signature,
-    SigningKey, VerifyingKey, open, seal,
+    MAX_SEALED_PLAINTEXT, Prehash, RootSignature, RootSigningKey, RootVerifyingKey, SharedSecret,
+    Signature, SigningKey, VerifyingKey, open, seal,
 };
 use lgwks_deps::zeroize::Zeroizing;
 
@@ -211,6 +212,16 @@ fn read_bounded(path: impl AsRef<Path>, limit: usize) -> Result<Zeroizing<Vec<u8
     Ok(bytes)
 }
 
+/// The message at `path`, streamed through `io::copy`'s fixed buffer into its
+/// SHA-512, so a message of any length signs in fixed memory (#1184).
+fn prehash_file(path: &str) -> Result<Prehash, CliError> {
+    let path = Path::new(path);
+    let mut file = File::open(path).map_err(|cause| io_error(path, cause))?;
+    let mut prehash = Prehash::new();
+    io::copy(&mut file, &mut prehash).map_err(|cause| io_error(path, cause))?;
+    Ok(prehash)
+}
+
 /// A secret file's bytes, wiped when dropped.
 fn read_secret(path: &str) -> Result<Zeroizing<Vec<u8>>, CliError> {
     read_bounded(path, KEY_LIMIT)
@@ -341,30 +352,30 @@ fn run(args: Vec<String>) -> Result<String, CliError> {
         ["keygen", kind, stem] => keygen(kind, stem, &mut entropy),
         ["sign", secret, context, message, out] => {
             let key = SigningKey::from_bytes(&read_secret(secret)?)?;
-            let message = read_bounded(message, MAX_SEALED_PLAINTEXT)?;
-            let signature = key.sign(&message, context.as_bytes(), &mut entropy)?;
+            let message = prehash_file(message)?;
+            let signature = key.sign_prehash(&message, context.as_bytes(), &mut entropy)?;
             write_new(out, &signature.to_bytes(), false)?;
             Ok(format!("signed into {out}"))
         }
         ["verify", public, context, message, signature] => {
             let key = VerifyingKey::from_bytes(&read_bounded(public, KEY_LIMIT)?)?;
             let signature = Signature::from_bytes(&read_bounded(signature, KEY_LIMIT)?)?;
-            let message = read_bounded(message, MAX_SEALED_PLAINTEXT)?;
-            key.verify(&message, context.as_bytes(), &signature)?;
+            let message = prehash_file(message)?;
+            key.verify_prehash(&message, context.as_bytes(), &signature)?;
             Ok("valid".to_owned())
         }
         ["root-sign", secret, context, message, out] => {
             let key = RootSigningKey::from_bytes(&read_secret(secret)?)?;
-            let message = read_bounded(message, MAX_SEALED_PLAINTEXT)?;
-            let signature = key.sign(&message, context.as_bytes(), &mut entropy)?;
+            let message = prehash_file(message)?;
+            let signature = key.sign_prehash(&message, context.as_bytes(), &mut entropy)?;
             write_new(out, &signature.to_bytes(), false)?;
             Ok(format!("root-signed into {out}"))
         }
         ["root-verify", public, context, message, signature] => {
             let key = RootVerifyingKey::from_bytes(&read_bounded(public, KEY_LIMIT)?)?;
             let signature = RootSignature::from_bytes(&read_bounded(signature, KEY_LIMIT)?)?;
-            let message = read_bounded(message, MAX_SEALED_PLAINTEXT)?;
-            key.verify(&message, context.as_bytes(), &signature)?;
+            let message = prehash_file(message)?;
+            key.verify_prehash(&message, context.as_bytes(), &signature)?;
             Ok("valid".to_owned())
         }
         ["seal", public, aad, input, out] => {

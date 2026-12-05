@@ -1,4 +1,5 @@
-//! Seeded fools against the ADR index (`docs/adr/README.md`). The reference
+//! Seeded fools against the ADR index (`docs/adr/README.md` and its later pages
+//! under `docs/adr/index/`), the one check that every record has its row. The reference
 //! model is the record directory itself: every `NNNN-*.md` record is linked
 //! exactly once and no numbered link names a record that is gone. The saboteur
 //! drops rows, the double-clicker repeats rows, and the fat-finger adds rows for
@@ -36,7 +37,9 @@ fn is_record(name: &str) -> bool {
         && name.ends_with(".md")
 }
 
-/// The committed records by file name, sorted, and the committed index.
+/// The committed records by file name, sorted, and the committed index: the
+/// first page (`docs/adr/README.md`) and every later page under
+/// `docs/adr/index/`, whose `../NNNN-*.md` links name the same records.
 fn committed() -> Result<(Vec<String>, String), Box<dyn Error>> {
     let mut records = Vec::new();
     for entry in fs::read_dir(adr_dir())? {
@@ -46,7 +49,15 @@ fn committed() -> Result<(Vec<String>, String), Box<dyn Error>> {
         }
     }
     records.sort();
-    let index = fs::read_to_string(adr_dir().join("README.md"))?;
+    let mut index = fs::read_to_string(adr_dir().join("README.md"))?;
+    let mut pages = Vec::new();
+    for entry in fs::read_dir(adr_dir().join("index"))? {
+        pages.push(entry?.path());
+    }
+    pages.sort();
+    for page in pages {
+        index.push_str(&fs::read_to_string(page)?.replace("](../", "]("));
+    }
     Ok((records, index))
 }
 

@@ -17,8 +17,8 @@
 use crate::entropy::Entropy;
 use crate::error::{AuthError, ensure, fail, need, split};
 use crate::sign::{
-    MAX_SIGNATURE_BYTES, ML_DSA_SIGNATURE_BYTES, Signature, SigningKey, VERIFYING_KEY_BYTES,
-    VerifyingKey, unreserved,
+    MAX_SIGNATURE_BYTES, ML_DSA_SIGNATURE_BYTES, Prehash, Signature, SigningKey,
+    VERIFYING_KEY_BYTES, VerifyingKey, unreserved,
 };
 use lgwks_deps::sha2::{Digest, Sha512};
 use lgwks_deps::slh_dsa::{
@@ -158,14 +158,50 @@ impl RootSigningKey {
         context: &[u8],
         entropy: &mut Entropy,
     ) -> Result<RootSignature, AuthError> {
+        self.sign_prehash(&Prehash::of(message), context, entropy)
+    }
+
+    /// Signs a message fed in pieces to `message`; byte for byte what
+    /// [`Self::sign`] makes over the whole message from the same entropy
+    /// (#1184).
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::sign`].
+    ///
+    /// ```no_run
+    /// # fn main() -> Result<(), lgwks_auth::AuthError> {
+    /// let mut entropy = lgwks_auth::Entropy::insecure_from_seed([57; 32]);
+    /// let root = lgwks_auth::RootSigningKey::generate(&mut entropy)?;
+    /// let mut release = lgwks_auth::Prehash::new();
+    /// release.update(b"part 1").update(b"part 2");
+    /// assert!(root.sign_prehash(&release, b"", &mut entropy).is_ok());
+    /// # Ok(()) }
+    /// ```
+    pub fn sign_prehash(
+        &self,
+        message: &Prehash,
+        context: &[u8],
+        entropy: &mut Entropy,
+    ) -> Result<RootSignature, AuthError> {
         unreserved(context)?;
-        self.sign_any(message, context, entropy)
+        self.sign_prehash_any(message, context, entropy)
     }
 
     /// Signs under any context, the crate's reserved ones included.
     pub(crate) fn sign_any(
         &self,
         message: &[u8],
+        context: &[u8],
+        entropy: &mut Entropy,
+    ) -> Result<RootSignature, AuthError> {
+        self.sign_prehash_any(&Prehash::of(message), context, entropy)
+    }
+
+    /// Signs a prehashed message under any context.
+    fn sign_prehash_any(
+        &self,
+        message: &Prehash,
         context: &[u8],
         entropy: &mut Entropy,
     ) -> Result<RootSignature, AuthError> {
@@ -270,13 +306,49 @@ impl RootVerifyingKey {
         context: &[u8],
         signature: &RootSignature,
     ) -> Result<(), AuthError> {
-        unreserved(context).and_then(|()| self.verify_any(message, context, signature))
+        self.verify_prehash(&Prehash::of(message), context, signature)
+    }
+
+    /// Verifies a root signature over a message fed in pieces to `message`,
+    /// the same check as [`Self::verify`] (#1184).
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::verify`].
+    ///
+    /// ```no_run
+    /// # fn main() -> Result<(), lgwks_auth::AuthError> {
+    /// let mut entropy = lgwks_auth::Entropy::insecure_from_seed([58; 32]);
+    /// let root = lgwks_auth::RootSigningKey::generate(&mut entropy)?;
+    /// let signature = root.sign(b"ab", b"", &mut entropy)?;
+    /// let mut release = lgwks_auth::Prehash::new();
+    /// release.update(b"a").update(b"b");
+    /// root.verifying_key().verify_prehash(&release, b"", &signature)?;
+    /// # Ok(()) }
+    /// ```
+    pub fn verify_prehash(
+        &self,
+        message: &Prehash,
+        context: &[u8],
+        signature: &RootSignature,
+    ) -> Result<(), AuthError> {
+        unreserved(context).and_then(|()| self.verify_prehash_any(message, context, signature))
     }
 
     /// Verifies under any context, the crate's reserved ones included.
     pub(crate) fn verify_any(
         &self,
         message: &[u8],
+        context: &[u8],
+        signature: &RootSignature,
+    ) -> Result<(), AuthError> {
+        self.verify_prehash_any(&Prehash::of(message), context, signature)
+    }
+
+    /// Verifies a prehashed message under any context.
+    fn verify_prehash_any(
+        &self,
+        message: &Prehash,
         context: &[u8],
         signature: &RootSignature,
     ) -> Result<(), AuthError> {
@@ -396,9 +468,9 @@ fn held(verdict: Result<(), AuthError>) -> Result<bool, AuthError> {
 
 /// What the composite part signs: the root domain, the root key's
 /// fingerprint, and the message digest.
-fn inner(public: &RootVerifyingKey, message: &[u8]) -> Vec<u8> {
+fn inner(public: &RootVerifyingKey, message: &Prehash) -> Vec<u8> {
     let fingerprint = Sha512::digest(public.to_bytes());
-    let digest = Sha512::digest(message);
+    let digest = message.digest();
     [ROOT_DOMAIN, fingerprint.as_slice(), digest.as_slice()].concat()
 }
 

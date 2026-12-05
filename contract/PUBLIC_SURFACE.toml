@@ -112,9 +112,10 @@
 "crates/lgwks-auth/src/error.rs" = 1
 "crates/lgwks-auth/src/kem.rs" = 15
 "crates/lgwks-auth/src/lib.rs" = 10
-"crates/lgwks-auth/src/root.rs" = 13
+# Prehash doors sign a message read as a stream (#1184).
+"crates/lgwks-auth/src/root.rs" = 15
 "crates/lgwks-auth/src/seal.rs" = 4
-"crates/lgwks-auth/src/sign.rs" = 13
+"crates/lgwks-auth/src/sign.rs" = 18
 "crates/lgwks-auth/src/sign_in.rs" = 11
 "crates/lgwks-auth/src/trust.rs" = 19
 "crates/lgwks-bot/src/app.rs" = 23
@@ -406,7 +407,8 @@
 "crates/lgwks-std/src/retry.rs" = 6
 "crates/lgwks-std/src/ron.rs" = 10
 "crates/lgwks-std/src/seeded.rs" = 6
-"crates/lgwks-std/src/sign.rs" = 14
+# The digest doors seal a record read as a stream (#1184).
+"crates/lgwks-std/src/sign.rs" = 16
 "crates/lgwks-std/src/similarity.rs" = 31
 "crates/lgwks-std/src/similarity/evidence.rs" = 29
 "crates/lgwks-std/src/task.rs" = 7
@@ -425,6 +427,8 @@
 [examples]
 "crates/lgwks-std/src/process/command.rs" = 17
 "crates/lgwks-std/src/process/command/child.rs" = 8
+# One example per digest door (#1184).
+"crates/lgwks-std/src/sign.rs" = 2
 "crates/drishti/src/canvas_protocol.rs" = 11
 "crates/drishti/src/canvas_protocol/vocabulary.rs" = 9
 "crates/drishti/src/canvas_protocol/workspace_layout.rs" = 19
@@ -528,9 +532,10 @@
 "crates/lgwks-auth/src/error.rs" = 1
 "crates/lgwks-auth/src/kem.rs" = 15
 "crates/lgwks-auth/src/lib.rs" = 1
-"crates/lgwks-auth/src/root.rs" = 13
+# One example per prehash door (#1184).
+"crates/lgwks-auth/src/root.rs" = 15
 "crates/lgwks-auth/src/seal.rs" = 4
-"crates/lgwks-auth/src/sign.rs" = 13
+"crates/lgwks-auth/src/sign.rs" = 18
 "crates/lgwks-auth/src/sign_in.rs" = 4
 "crates/lgwks-auth/src/trust.rs" = 4
 "crates/lgwks-bot/src/app.rs" = 8

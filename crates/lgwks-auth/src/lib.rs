@@ -4,6 +4,7 @@
 //! | Need | Type | Construction |
 //! |---|---|---|
 //! | Sign | [`SigningKey`] | ML-DSA-87 + ECDSA-P384, draft-ietf-lamps-pq-composite-sigs-19 |
+//! | Sign a stream | [`Prehash`] | the same signature, fed in pieces |
 //! | Sign a root of trust | [`RootSigningKey`] | the above + SLH-DSA-SHAKE-256s |
 //! | Agree a secret | [`DecapsulationKey`] | ML-KEM-1024 + ECDH-P384, draft-ietf-lamps-pq-composite-kem-23 |
 //! | Encrypt to a key | [`seal`], [`open`] | the KEM + SP 800-56C KDF + AES-256-GCM |
@@ -55,6 +56,6 @@ pub use error::AuthError;
 pub use kem::{Ciphertext, DecapsulationKey, EncapsulationKey, SharedSecret};
 pub use root::{RootSignature, RootSigningKey, RootVerifyingKey};
 pub use seal::{MAX_ASSOCIATED_DATA, MAX_SEALED_PLAINTEXT, open, seal};
-pub use sign::{Signature, SigningKey, VerifyingKey};
+pub use sign::{Prehash, Signature, SigningKey, VerifyingKey};
 pub use sign_in::{Challenge, Proof};
 pub use trust::{Identity, Revocations, Trust};

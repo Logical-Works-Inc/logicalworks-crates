@@ -183,14 +183,50 @@ impl SigningKey {
         context: &[u8],
         entropy: &mut Entropy,
     ) -> Result<Signature, AuthError> {
+        self.sign_prehash(&Prehash::of(message), context, entropy)
+    }
+
+    /// Signs a message fed in pieces to `message`; the signature is byte for
+    /// byte what [`Self::sign`] makes over the whole message from the same
+    /// entropy (#1184).
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::sign`].
+    ///
+    /// ```
+    /// # fn main() -> Result<(), lgwks_auth::AuthError> {
+    /// let mut entropy = lgwks_auth::Entropy::insecure_from_seed([14; 32]);
+    /// let key = lgwks_auth::SigningKey::generate(&mut entropy)?;
+    /// let mut message = lgwks_auth::Prehash::new();
+    /// message.update(b"chunk 1").update(b"chunk 2");
+    /// assert!(key.sign_prehash(&message, b"", &mut entropy).is_ok());
+    /// # Ok(()) }
+    /// ```
+    pub fn sign_prehash(
+        &self,
+        message: &Prehash,
+        context: &[u8],
+        entropy: &mut Entropy,
+    ) -> Result<Signature, AuthError> {
         unreserved(context)?;
-        self.sign_with(message, context, &mut entropy.begin()?)
+        self.sign_prehash_with(message, context, &mut entropy.begin()?)
     }
 
     /// Signs with the draws of an operation already begun.
     pub(crate) fn sign_with(
         &self,
         message: &[u8],
+        context: &[u8],
+        draws: &mut Draws<'_>,
+    ) -> Result<Signature, AuthError> {
+        self.sign_prehash_with(&Prehash::of(message), context, draws)
+    }
+
+    /// Signs a prehashed message with the draws of an operation already begun.
+    fn sign_prehash_with(
+        &self,
+        message: &Prehash,
         context: &[u8],
         draws: &mut Draws<'_>,
     ) -> Result<Signature, AuthError> {
@@ -303,14 +339,50 @@ impl VerifyingKey {
         context: &[u8],
         signature: &Signature,
     ) -> Result<(), AuthError> {
+        self.verify_prehash(&Prehash::of(message), context, signature)
+    }
+
+    /// Verifies `signature` over a message fed in pieces to `message`, the
+    /// same check as [`Self::verify`] (#1184).
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::verify`].
+    ///
+    /// ```
+    /// # fn main() -> Result<(), lgwks_auth::AuthError> {
+    /// let mut entropy = lgwks_auth::Entropy::insecure_from_seed([15; 32]);
+    /// let key = lgwks_auth::SigningKey::generate(&mut entropy)?;
+    /// let signature = key.sign(b"ab", b"", &mut entropy)?;
+    /// let mut message = lgwks_auth::Prehash::new();
+    /// message.update(b"a").update(b"b");
+    /// key.verifying_key().verify_prehash(&message, b"", &signature)?;
+    /// # Ok(()) }
+    /// ```
+    pub fn verify_prehash(
+        &self,
+        message: &Prehash,
+        context: &[u8],
+        signature: &Signature,
+    ) -> Result<(), AuthError> {
         unreserved(context)?;
-        self.verify_any(message, context, signature)
+        self.verify_prehash_any(message, context, signature)
     }
 
     /// Verifies under any context, the crate's reserved ones included.
     pub(crate) fn verify_any(
         &self,
         message: &[u8],
+        context: &[u8],
+        signature: &Signature,
+    ) -> Result<(), AuthError> {
+        self.verify_prehash_any(&Prehash::of(message), context, signature)
+    }
+
+    /// Verifies a prehashed message under any context.
+    fn verify_prehash_any(
+        &self,
+        message: &Prehash,
         context: &[u8],
         signature: &Signature,
     ) -> Result<(), AuthError> {
@@ -407,8 +479,82 @@ impl fmt::Debug for Signature {
     }
 }
 
+/// A message fed in pieces: the SHA-512 every signer here signs in place of
+/// the message itself (draft section 2.2), so a stream of any length signs
+/// and verifies in the memory of one read window (#1184).
+///
+/// ```
+/// # fn main() -> Result<(), lgwks_auth::AuthError> {
+/// let mut entropy = lgwks_auth::Entropy::insecure_from_seed([13; 32]);
+/// let key = lgwks_auth::SigningKey::generate(&mut entropy)?;
+/// let mut message = lgwks_auth::Prehash::new();
+/// message.update(b"invoice ").update(b"42");
+/// let signature = key.sign_prehash(&message, b"billing", &mut entropy)?;
+/// key.verifying_key().verify(b"invoice 42", b"billing", &signature)?;
+/// # Ok(()) }
+/// ```
+#[derive(Clone, Default)]
+pub struct Prehash(Sha512);
+
+impl Prehash {
+    /// An empty message.
+    ///
+    /// ```
+    /// let empty = lgwks_auth::Prehash::new();
+    /// assert!(format!("{empty:?}").starts_with("Prehash"));
+    /// ```
+    #[must_use]
+    pub fn new() -> Self {
+        Self(Sha512::new())
+    }
+
+    /// Appends `bytes` to the message; returns `&mut Self` so calls chain.
+    /// The digest does not depend on how the message was split.
+    ///
+    /// ```
+    /// let mut message = lgwks_auth::Prehash::new();
+    /// message.update(b"a").update(b"b");
+    /// ```
+    pub fn update(&mut self, bytes: &[u8]) -> &mut Self {
+        Digest::update(&mut self.0, bytes);
+        self
+    }
+
+    /// `SHA-512(M)` of the bytes fed so far; the hasher keeps its state.
+    pub(crate) fn digest(&self) -> [u8; 64] {
+        self.0.clone().finalize().into()
+    }
+
+    /// `SHA-512(message)` for a message held whole.
+    pub(crate) fn of(message: &[u8]) -> Self {
+        let mut prehash = Self::new();
+        prehash.update(message);
+        prehash
+    }
+}
+
+/// A stream sink, as `lgwks_std::hash::Hasher` is (ADR 0104): `io::copy`
+/// feeds a file in fixed memory, and a tee feeds both hashers from one read.
+/// Every write takes all its bytes and never fails.
+impl std::io::Write for Prehash {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.update(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl fmt::Debug for Prehash {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Prehash").finish_non_exhaustive()
+    }
+}
+
 /// `M' = Prefix || Label || len(ctx) || ctx || SHA-512(M)` (draft section 2.2).
-fn representative(message: &[u8], context: &[u8]) -> Result<Vec<u8>, AuthError> {
+fn representative(message: &Prehash, context: &[u8]) -> Result<Vec<u8>, AuthError> {
     ensure(
         context.len() <= MAX_CONTEXT,
         AuthError::ContextTooLong(context.len()),
@@ -417,7 +563,7 @@ fn representative(message: &[u8], context: &[u8]) -> Result<Vec<u8>, AuthError> 
         lgwks_std::trace::debug!(target: "lgwks_auth", %cause, "context width");
         fail(AuthError::ContextTooLong(context.len()))
     })?;
-    let digest = Sha512::digest(message);
+    let digest = message.digest();
     let mut out = Vec::with_capacity(
         PREFIX
             .len()
@@ -430,6 +576,6 @@ fn representative(message: &[u8], context: &[u8]) -> Result<Vec<u8>, AuthError> 
     out.extend_from_slice(LABEL);
     out.push(context_len);
     out.extend_from_slice(context);
-    out.extend_from_slice(digest.as_slice());
+    out.extend_from_slice(&digest);
     Ok(out)
 }
