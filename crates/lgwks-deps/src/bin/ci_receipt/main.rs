@@ -209,7 +209,11 @@ fn write_atomic(path: &Path, text: &str) -> Result<(), ReceiptError> {
     // pid, and `lgwks_std::id` does not build for wasm (run 45522616196). A
     // name another writer holds is skipped and never opened.
     let (temp, mut file) = claim_temp(path, &name.to_string_lossy()).map_err(failed)?;
-    let wrote = file.write_all(text.as_bytes());
+    // Synced before the rename and the directory after it, or a power loss can
+    // leave the new name over an empty file (POSIX `fsync(2)`, #1141).
+    let wrote = file
+        .write_all(text.as_bytes())
+        .and_then(|()| file.sync_all());
     drop(file);
     if let Err(source) = wrote {
         lgwks_std::trace::debug!(%source, temp = %temp.display(), "a temporary receipt could not be written");
@@ -218,14 +222,14 @@ fn write_atomic(path: &Path, text: &str) -> Result<(), ReceiptError> {
         }
         return Err(failed(source));
     }
-    let Err(source) = fs::rename(&temp, path) else {
-        return Ok(());
-    };
-    lgwks_std::trace::debug!(%source, path = %path.display(), "a receipt could not be moved into place");
-    if let Err(error) = fs::remove_file(&temp) {
-        lgwks_std::trace::debug!(%error, "a temporary receipt could not be removed");
+    if let Err(source) = fs::rename(&temp, path) {
+        lgwks_std::trace::debug!(%source, path = %path.display(), "a receipt could not be moved into place");
+        if let Err(error) = fs::remove_file(&temp) {
+            lgwks_std::trace::debug!(%error, "a temporary receipt could not be removed");
+        }
+        return Err(failed(source));
     }
-    Err(failed(source))
+    lgwks_std::fs::sync_parent(path).map_err(failed)
 }
 
 /// The row of a failed job whose log names no failure: only failed jobs' logs are

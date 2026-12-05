@@ -248,10 +248,13 @@ fn create(path: &Path, secret: bool) -> Result<File, CliError> {
     options.open(path).map_err(|cause| io_error(path, cause))
 }
 
-/// Writes `bytes` to the new file `file` at `path` and syncs it.
+/// Writes `bytes` to the new file `file` at `path`, syncs it, then syncs its
+/// directory: a key or signature whose name never reached the disk is lost to a
+/// power loss though its bytes did (POSIX `fsync(2)`, #1141).
 fn fill(mut file: File, path: &Path, bytes: &[u8]) -> Result<(), CliError> {
     file.write_all(bytes)
         .and_then(|()| file.sync_all())
+        .and_then(|()| lgwks_std::fs::sync_parent(path))
         .map_err(|cause| io_error(path, cause))
 }
 
