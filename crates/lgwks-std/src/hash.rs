@@ -251,6 +251,20 @@ impl Default for Hasher {
     }
 }
 
+/// A stream sink: `io::copy` from a file or socket feeds the digest in fixed
+/// memory, and a tee feeds it and another hasher from one read (ADR 0104).
+/// Every write takes all its bytes and never fails.
+impl std::io::Write for Hasher {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.update(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
 // ── Tests ───────────────────────────────────────────────────────────────────
 
 #[cfg(test)]
@@ -364,8 +378,16 @@ mod tests {
 
     #[test]
     fn keyed_deterministic_across_calls() {
+        // Oracle: the backend's incremental keyed hasher fed in two pieces,
+        // a second code path, so a keyed tag that drew on anything but the
+        // key and the bytes would differ here.
         let key = [0x07u8; 32];
-        assert_eq!(keyed(&key, b"receipt"), keyed(&key, b"receipt"));
+        let mut incremental = blake3::Hasher::new_keyed(&key);
+        incremental.update(b"rec").update(b"eipt");
+        assert_eq!(
+            keyed(&key, b"receipt").as_bytes(),
+            incremental.finalize().as_bytes()
+        );
     }
 
     #[test]

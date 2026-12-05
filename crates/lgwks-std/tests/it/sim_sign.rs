@@ -373,6 +373,50 @@ fn public_key_and_signature_byte_forms_round_trip() -> Result<(), Box<dyn std::e
 }
 
 #[test]
+/// #1184: a record fed in pieces seals byte for byte as the whole record.
+/// Larry held a 207 MB report twice in memory only to pass it to
+/// `verify_strict`; a seeded chunking of every case through
+/// `hash::Hasher` must give the same seal and open under both doors, and a
+/// digest of a different record must refuse.
+fn a_streamed_digest_seals_byte_for_byte_as_the_whole_record() {
+    use lgwks_std::hash::Hasher;
+    use lgwks_std::sign::{sign_prehash, verify_prehash};
+    for seed in SWEEP_SEEDS {
+        let mut state = seeded_stream(seed);
+        for _ in 0..32 {
+            let (key_seed, tag, record) = draw_case(&mut state);
+            let secret = SecretKey::from_seed(key_seed);
+            let public = secret.public_key();
+            let mut hasher = Hasher::new();
+            let mut rest = record.as_slice();
+            while !rest.is_empty() {
+                let take = below(&mut state, rest.len()).saturating_add(1);
+                let (piece, tail) = rest.split_at(take.min(rest.len()));
+                hasher.update(piece);
+                rest = tail;
+            }
+            let streamed = sign_prehash(&secret, &tag, &hasher);
+            assert_eq!(
+                streamed,
+                sign(&secret, &tag, &record),
+                "seed {seed}: a streamed seal must equal the whole-record seal"
+            );
+            assert!(
+                verify_prehash(&public, &tag, &hasher, &streamed).is_ok()
+                    && verify_strict(&public, &tag, &record, &streamed).is_ok(),
+                "seed {seed}: the seal must open under both the stream and the record door"
+            );
+            let mut other = Hasher::new();
+            other.update(b"another record");
+            assert!(
+                verify_prehash(&public, &tag, &other, &streamed).is_err(),
+                "seed {seed}: a seal must not open over another record's digest"
+            );
+        }
+    }
+}
+
+#[test]
 /// The pinned seal: one fixed key, tag and record give one fixed 64-byte
 /// seal, so a future edit that moves the construction fails here rather than
 /// in a consumer's migration, and the consumer can replay this vector with

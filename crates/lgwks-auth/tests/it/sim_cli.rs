@@ -140,6 +140,44 @@ fn sim_cli_signs_verifies_and_refuses_tampering() -> Outcome {
     Ok(())
 }
 
+/// Source: #1184 (larry held a 207 MB report whole to verify it) and
+/// draft-ietf-lamps-pq-composite-sigs-19 §2.2 (only `SHA-512(M)` is signed).
+/// Proves: the binary signs and verifies a message one byte past the 16 MiB
+/// bound it used to read whole, by streaming it, and its signature is byte for
+/// byte the library's whole-message signature under the same seed.
+#[test]
+fn sim_cli_streams_a_message_past_the_old_bound_and_signs_as_the_library() -> Outcome {
+    let dir = scratch("stream")?;
+    let mut stream = entropy(ROOT ^ 4, 0);
+    let head = draw(&mut stream, 4_096)?;
+    let mut message = Vec::with_capacity(lgwks_auth::MAX_SEALED_PLAINTEXT + 1);
+    while message.len() <= lgwks_auth::MAX_SEALED_PLAINTEXT {
+        message.extend_from_slice(&head);
+    }
+    message.truncate(lgwks_auth::MAX_SEALED_PLAINTEXT + 1);
+    put(&dir, "big", &message)?;
+    ended(&run(None, &dir, &["keygen", "sign", "big"])?, 0, "keygen")?;
+    let signed = run(Some(7), &dir, &["sign", "big.secret", "ctx", "big", "sig"])?;
+    ended(&signed, 0, "sign past the old bound")?;
+    let valid = run(None, &dir, &["verify", "big.public", "ctx", "big", "sig"])?;
+    ended(&valid, 0, "verify past the old bound")?;
+    let key = lgwks_auth::SigningKey::from_bytes(&bytes(&dir, "big.secret")?)?;
+    let library = key.sign(
+        &message,
+        b"ctx",
+        &mut lgwks_auth::Entropy::insecure_from_seed(seed(ROOT, 7)),
+    )?;
+    check(bytes(&dir, "sig")? == library.to_bytes(), || {
+        "the streamed CLI signature is not the library's whole-message signature".to_owned()
+    })?;
+    put(&dir, "bent", &flip(&mut stream, &message)?)?;
+    ended(
+        &run(None, &dir, &["verify", "big.public", "ctx", "bent", "sig"])?,
+        1,
+        "a flipped bit past the old bound",
+    )
+}
+
 /// Source: draft-ietf-lamps-pq-composite-kem-23 §3 and NIST SP 800-38D (the AAD
 /// is authenticated). Proves: what the binary seals it opens, the wrong AAD
 /// exits 1 and writes nothing, both halves of an encapsulation agree, and

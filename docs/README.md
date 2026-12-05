@@ -48,6 +48,7 @@ the table is design history and contributor policy.
 | [`docs/script-language.spec.md`](script-language.spec.md) | The `script!` language: one lexicon, one parser, one call per line, guarantees carried by words, and where the parser lives. Implemented. |
 | [`docs/catalog.md`](catalog.md) | Every capability the estate owns, its owner path, its crate, its feature and whether it is on by default. Generated from `contract/CATALOG.toml`; the std-first gate's refusals name rows in it. |
 | [`docs/adr/README.md`](adr/README.md) | The architecture decision record contract: every record against ISO/IEC/IEEE 42010, the fields it must hold, and the index of records. |
+| [`docs/adr/index/part-2.md`](adr/index/part-2.md) | The second part of the record index, records 0051 on. |
 | [`docs/adr/0001-one-rust-reader.md`](adr/0001-one-rust-reader.md) | ADR 0001: Rust is read by one parser, `lgwks_ast`. The decision is backed by fidelity, latency, peak-RSS and hostile-nesting measurements on this repository's own sources. |
 | [`docs/adr/0002-scan-routed-through-lgwks-ast.md`](adr/0002-scan-routed-through-lgwks-ast.md) | ADR 0002: the `scan` gate reads Rust through `lgwks_ast`, so `lgwks_deps` no longer carries `syn`, and `lgwks-deps scan` points at `lgwks-ast scan` (#408). |
 | [`docs/adr/0003-every-capability-on-by-default.md`](adr/0003-every-capability-on-by-default.md) | ADR 0003: every capability is on by default, with the measured cost of the default and the three rows an opt-out is justified for (#732). |

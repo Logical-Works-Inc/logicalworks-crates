@@ -17,6 +17,7 @@ use std::fmt;
 
 use ed25519_dalek::Signer as _;
 
+use crate::hash::{Digest, Hasher};
 use crate::random::EntropyError;
 
 /// A signing key: the 32-byte seed and the expanded scalar derived from it.
@@ -188,8 +189,7 @@ pub fn generate() -> Result<SecretKey, EntropyError> {
 /// construction: the tag names the record kind (a seal over one kind never
 /// verifies as another), and hashing the record first bounds the signed bytes
 /// at 32 plus the tag no matter how large the record is.
-fn message(tag: &[u8], record: &[u8]) -> Vec<u8> {
-    let digest = crate::hash::blake3(record);
+fn message(tag: &[u8], digest: &Digest) -> Vec<u8> {
     let mut signed = Vec::with_capacity(tag.len().saturating_add(32));
     signed.extend_from_slice(tag);
     signed.extend_from_slice(digest.as_bytes());
@@ -203,7 +203,34 @@ fn message(tag: &[u8], record: &[u8]) -> Vec<u8> {
 /// equal.
 #[must_use]
 pub fn sign(secret: &SecretKey, tag: &[u8], record: &[u8]) -> Signature {
-    Signature(secret.0.sign(&message(tag, record)))
+    seal_digest(secret, tag, &crate::hash::blake3(record))
+}
+
+/// Seal a record fed in pieces to `record`, for the domain `tag` (#1184).
+///
+/// The record of [`sign`] is only ever hashed, so a record read as a stream
+/// goes through [`crate::hash::Hasher`] (an `io::Write`, so `io::copy` feeds
+/// it) and seals here, byte for byte as [`sign`] seals the whole record. The
+/// door matches `lgwks_auth`'s `sign_prehash` (ADR 0104).
+///
+/// ```
+/// use lgwks_std::hash::Hasher;
+/// use lgwks_std::sign::{SecretKey, sign, sign_prehash};
+///
+/// let secret = SecretKey::from_seed([7; 32]);
+/// let mut record = Hasher::new();
+/// record.update(b"part one, ").update(b"part two");
+/// let streamed = sign_prehash(&secret, b"report/v1", &record);
+/// assert_eq!(streamed, sign(&secret, b"report/v1", b"part one, part two"));
+/// ```
+#[must_use]
+pub fn sign_prehash(secret: &SecretKey, tag: &[u8], record: &Hasher) -> Signature {
+    seal_digest(secret, tag, &record.finalize())
+}
+
+/// Seals `tag || digest`.
+fn seal_digest(secret: &SecretKey, tag: &[u8], digest: &Digest) -> Signature {
+    Signature(secret.0.sign(&message(tag, digest)))
 }
 
 /// Check `signature` over `record` for the domain `tag` under `public`.
@@ -221,9 +248,53 @@ pub fn verify_strict(
     record: &[u8],
     signature: &Signature,
 ) -> Result<(), VerifyError> {
-    match public.0.verify_strict(&message(tag, record), &signature.0) {
+    open_digest(public, tag, &crate::hash::blake3(record), signature)
+}
+
+/// Check `signature` over a record fed in pieces to `record`, for the domain
+/// `tag` (#1184).
+///
+/// The same strict check as [`verify_strict`], so a verifier reads the record
+/// as a stream and never holds it whole. The door matches `lgwks_auth`'s
+/// `verify_prehash` (ADR 0104).
+///
+/// # Errors
+///
+/// [`VerifyError::Mismatch`] when the seal does not match.
+///
+/// ```
+/// use lgwks_std::hash::Hasher;
+/// use lgwks_std::sign::{SecretKey, sign, verify_prehash};
+///
+/// let secret = SecretKey::from_seed([9; 32]);
+/// let seal = sign(&secret, b"report/v1", b"whole record");
+/// let mut record = Hasher::new();
+/// record.update(b"whole ").update(b"record");
+/// assert!(verify_prehash(&secret.public_key(), b"report/v1", &record, &seal).is_ok());
+/// ```
+pub fn verify_prehash(
+    public: &PublicKey,
+    tag: &[u8],
+    record: &Hasher,
+    signature: &Signature,
+) -> Result<(), VerifyError> {
+    open_digest(public, tag, &record.finalize(), signature)
+}
+
+/// Strictly checks a seal over `tag || digest`.
+fn open_digest(
+    public: &PublicKey,
+    tag: &[u8],
+    digest: &Digest,
+    signature: &Signature,
+) -> Result<(), VerifyError> {
+    match public.0.verify_strict(&message(tag, digest), &signature.0) {
         Ok(()) => Ok(()),
-        Err(_) => Err(VerifyError::Mismatch),
+        Err(_) => {
+            #[cfg(feature = "trace")]
+            crate::trace::debug!("sign: the seal does not match");
+            Err(VerifyError::Mismatch)
+        }
     }
 }
 
