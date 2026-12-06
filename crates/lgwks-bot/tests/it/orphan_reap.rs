@@ -156,6 +156,11 @@ fn kill_a_coordinator(
             // (ADR 0077 leaves it to the next sweep); in the scratch, it goes
             // with the test (ADR 0078).
             .env("TMPDIR", scratch.path())
+            // Its lease record lives in the scratch too: in the shared ledger,
+            // any parallel test process's first hold sweeps a record whose
+            // owner and lifeline are both dead (ADR 0090), and reaped the lane
+            // before the premise was read (PR #1218, bot-it-g5).
+            .env("LGWKS_LEASE_DIR", scratch.path().join("leases"))
             .stdout(std::process::Stdio::null())
             .spawn()?,
     ));
