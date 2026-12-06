@@ -138,7 +138,8 @@ fn read_names(fresh: std::os::fd::OwnedFd, collector: &mut Collector) -> io::Res
     const DIRENT_BUFFER_BYTES: usize = 4_096;
 
     let mut buffer = [MaybeUninit::<u8>::uninit(); DIRENT_BUFFER_BYTES];
-    let mut directory = rustix::fs::RawDir::new(fresh.as_fd(), &mut buffer);
+    // The reader owns the fresh descriptor and closes it when the listing ends.
+    let mut directory = rustix::fs::RawDir::new(fresh, &mut buffer);
     while let Some(entry) = directory.next() {
         if !collector.offer(entry.map_err(errno_to_io)?.file_name().to_bytes()) {
             break;

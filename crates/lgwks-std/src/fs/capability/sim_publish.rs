@@ -93,3 +93,31 @@ fn sim_publish_a_crash_between_link_and_unlink_leaves_the_target_whole() -> Outc
     }
     Ok(())
 }
+
+/// The descriptors this process holds now, read through `/dev/fd` (Linux and
+/// macOS both serve it); the read's own descriptor is counted the same way
+/// each time.
+fn open_descriptors() -> io::Result<usize> {
+    Ok(std::fs::read_dir("/dev/fd")?.count())
+}
+
+/// Catches a listing that leaks the fresh open of `.` it reads through: 64
+/// listings leave this process holding exactly the descriptors it held before.
+/// nextest runs each test in a process of its own, so no other test's opens
+/// are counted.
+#[test]
+fn sim_publish_a_listing_closes_its_fresh_descriptor() -> Outcome {
+    let tmp = tempfile::tempdir()?;
+    let dir = Dir::open(tmp.path())?;
+    write_part(&dir)?;
+    let before = open_descriptors()?;
+    for _ in 0..64 {
+        assert_eq!(dir.entry_names(ListLimits::default())?.names(), ["x.part"]);
+    }
+    assert_eq!(
+        open_descriptors()?,
+        before,
+        "every listing closed what it opened"
+    );
+    Ok(())
+}
