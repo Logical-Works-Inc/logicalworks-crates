@@ -34,8 +34,8 @@ fn sim_tls_config_each_rustls_refusal_names_its_part() {
         ),
         (rustls::Error::HandshakeNotComplete, TlsRefusal::Unusable),
     ];
-    for (error, wanted) in cases {
-        assert_eq!(refusal_of(&error), wanted, "{error}");
+    for (case, pair) in cases.iter().enumerate() {
+        assert_eq!(&refusal_of(&pair.0), &pair.1, "case {case}");
     }
 }
 

@@ -29,6 +29,7 @@ boundary: `wasm32-wasip1` builds exactly these defaults (ADR 0003).
 | `process` | `io`, `sync` | `rt::process`: `ProcessSpec` describes a child, with `StdioPolicy::Capture` for a bounded stream. Run one with `Supervisor::spawn_process` (reported later) or `Supervisor::run_process` (returns its `ProcessRun`). They are the only ways: `Child` and its pipes are not exported |
 | `fs` | `io` | `rt::fs`: an async filesystem, a blocking-threadpool wrapper |
 | `edge` | `net`, `script` | `rt::edge`: the HTTP edge, axum on the driver, every request answered by a `RequestFeed` from its own tenant's state (ADR 0006 R4), and the world driven beside it on its wakes and `Every` deadlines (R5); the `edge-load` binary |
+| `tls` | `edge` | `App::serve_tls` and `Tls::from_pem`: TLS 1.2 and 1.3 terminated in process on rustls and ring, handshakes on an owned set (ADR 0107); the `edge-load` modes `app-tls` and `hit-tls`. Off by default |
 | `signal` | `rt` | `rt::signal`: OS signal streams. Compiled only on `unix` or `windows` (`crates/lgwks-bot/src/rt.rs:139`) |
 | `ephemeral` | | `EffectScope::ephemeral()`, `RunId::mint()`, `EnvironmentId::mint()`. Host-only: minting needs OS entropy, and `lgwks_std::random` is linux/macOS/windows only. Off by default for the same reason `signal` is: the default set is built for `wasm32-wasip1` |
 | `script` | `rt`, `time`, `sync`, `macros`, `wire`, `ecs` | `script!`, `try_join!` and the `script` module, the supported interface; reads flows through `lgwks_ast`'s `script` reader. On by default |

@@ -193,6 +193,7 @@ full = [
     "process",
     "fs",
     "edge",
+    "tls",
     "signal",
     "ephemeral",
     "script",
