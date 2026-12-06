@@ -46,7 +46,7 @@ use std::path::Path;
 
 // The same surface on every target: elsewhere each method reports
 // `Unsupported`, which is what the module and `fs` docs promise. Without this
-// re-export the stub was compiled and unreachable, so `--features fs-raw` on a
+// re-export the refusing `Dir` was compiled and unreachable, so `--features fs-raw` on a
 // non-Unix target offered no `Dir` at all.
 #[cfg(not(unix))]
 pub use unsupported::Dir;
@@ -503,116 +503,6 @@ impl Dir {
             .map_err(errno_to_io)
     }
 
-    /// The names in this directory, bounded by `limits`.
-    ///
-    /// Linux-only, and for a concrete reason: listing a descriptor means
-    /// `getdents64`, which exists only on Linux. The BSDs have no equivalent
-    /// syscall — they expose `readdir(3)` on an opaque `DIR*` from C, which
-    /// cannot be called from this crate while `unsafe_code` is forbidden
-    /// workspace-wide. So on macOS and the BSDs this reports
-    /// [`io::ErrorKind::Unsupported`] instead of a list. Every other operation
-    /// on `Dir` is `*at(2)`, which is POSIX, and works on all of them; listing
-    /// is the one gap, and it is a syscall-ABI gap rather than a design choice.
-    ///
-    /// `std::fs::read_dir` is not a workaround: it takes a path, and
-    /// `/proc/self/fd/N` is a symlink that resolves to the directory itself as a
-    /// file, which `read_dir` refuses with `ENOTDIR`.
-    ///
-    /// The listing is one `getdents64` sequence against this descriptor, so a
-    /// concurrent rename cannot make the names belong to a different directory
-    /// than the one opened. It is rewound first, so it does not depend on
-    /// whether the descriptor has read or created anything earlier. `.` and
-    /// `..` are omitted, matching `std::fs::read_dir`. Each entry is charged to
-    /// `limits` before it is kept; the first one that would exceed a ceiling
-    /// ends the listing, which [`Listing::is_truncated`] then reports.
-    ///
-    /// # Errors
-    ///
-    /// The OS error when the directory cannot be read. An error part-way
-    /// through the stream is returned and the names already collected are
-    /// discarded: a truncated list that looks complete is worse than an error,
-    /// and this is the one place a caller cannot otherwise tell a short read
-    /// from a small directory.
-    #[cfg(target_os = "linux")]
-    pub fn entry_names(&self, limits: ListLimits) -> io::Result<Listing> {
-        use std::mem::MaybeUninit;
-
-        /// One page is the kernel's own `getdents64` granularity. A wide
-        /// directory costs this much stack to enumerate, not one `PathBuf` per
-        /// sibling.
-        const DIRENT_BUFFER_BYTES: usize = 4_096;
-
-        // A directory descriptor carries a read position, and `getdents64`
-        // advances it. Rewinding this one raced: `try_clone` shares the
-        // position across clones and `Dir` is `Sync`, so two listings at once
-        // interleaved and each kept a subset that reported complete (#913
-        // item 4). A fresh open of `.` through this descriptor is a new open
-        // file description with its own position, starting at the first
-        // entry whatever this descriptor created or read before.
-        let fresh = rustix::fs::openat(
-            self.fd.as_fd(),
-            c".",
-            rustix::fs::OFlags::RDONLY
-                | rustix::fs::OFlags::DIRECTORY
-                | rustix::fs::OFlags::CLOEXEC,
-            rustix::fs::Mode::empty(),
-        )
-        .map_err(errno_to_io)?;
-
-        let mut buffer = [MaybeUninit::<u8>::uninit(); DIRENT_BUFFER_BYTES];
-        let mut directory = rustix::fs::RawDir::new(fresh.as_fd(), &mut buffer);
-        let mut listing = Listing {
-            names: Vec::new(),
-            unaddressable: 0,
-            truncated: false,
-        };
-        let mut entries = 0_usize;
-        let mut name_bytes = 0_usize;
-        while let Some(entry) = directory.next() {
-            let entry = entry.map_err(errno_to_io)?;
-            let name = entry.file_name().to_bytes();
-            // `RawDir` reports `.` and `..`; `std::fs::read_dir` does not, and
-            // no caller can act on either. Passing one back to `kind` or
-            // `open_subdir` is refused as a non-component, so a walk driven by
-            // this list would log two errors per directory and miss the real
-            // entries behind them.
-            if name == b"." || name == b".." {
-                continue;
-            }
-            if entries >= limits.max_entries {
-                listing.truncated = true;
-                break;
-            }
-            entries = entries.saturating_add(1);
-            match std::str::from_utf8(name) {
-                Ok(text) => {
-                    let charged = name_bytes.saturating_add(text.len());
-                    if charged > limits.max_name_bytes {
-                        listing.truncated = true;
-                        break;
-                    }
-                    name_bytes = charged;
-                    listing.names.push(text.to_owned());
-                }
-                Err(_) => listing.unaddressable = listing.unaddressable.saturating_add(1),
-            }
-        }
-        listing.names.sort_unstable();
-        Ok(listing)
-    }
-
-    /// The names in this directory.
-    ///
-    /// Listing a descriptor needs `getdents64`, which is Linux-only; see the
-    /// Linux implementation for why there is no portable form here.
-    #[cfg(not(target_os = "linux"))]
-    pub fn entry_names(&self, _limits: ListLimits) -> io::Result<Listing> {
-        Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "fs::capability::Dir::entry_names needs getdents64, which is Linux-only",
-        ))
-    }
-
     /// The descriptor backing this directory.
     ///
     /// Exposed for callers that must hand the same capability to a syscall this
@@ -649,7 +539,7 @@ impl Dir {
 mod unsupported {
     //! The same surface, reporting absence rather than emulating it.
     //!
-    //! These are stubs on purpose. `Dir` cannot exist without an `*at` family,
+    //! Each refuses on purpose. `Dir` cannot exist without an `*at` family,
     //! and a shim built on `path::` would reintroduce exactly the name-reuse
     //! race this module exists to remove while advertising that it did not.
 
@@ -715,7 +605,7 @@ mod unsupported {
         }
     }
 
-    /// The refusal every stub returns, naming the method that was called.
+    /// The refusal every method here returns, naming the method that was called.
     fn unsupported(name: &'static str) -> io::Error {
         io::Error::new(
             io::ErrorKind::Unsupported,
@@ -724,6 +614,14 @@ mod unsupported {
     }
 }
 
+// The bounded listing, one collector over `getdents64` and `readdir(3)`.
+#[cfg(unix)]
+mod list;
+// The no-replace publish of a finished part file (#1171).
+#[cfg(unix)]
+mod publish;
+#[cfg(all(test, unix))]
+mod sim_publish;
 // The private syscall helpers every `*at` call above shares.
 #[cfg(unix)]
 mod raw;

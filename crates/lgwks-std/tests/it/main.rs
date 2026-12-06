@@ -80,6 +80,7 @@ mod sim_codec;
 #[cfg(all(unix, feature = "process"))]
 mod sim_command;
 mod sim_descendants;
+mod sim_dir_publish;
 mod sim_encoding;
 mod sim_fs_capability;
 mod sim_fs_walk;

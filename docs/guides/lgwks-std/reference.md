@@ -93,7 +93,8 @@ For that, use `fs::capability::Dir`. It opens a directory once and resolves ever
 name beneath it from that one descriptor, so a name swapped underneath the walk
 cannot redirect it. The failure is `ENOENT` on the entry that changed, which
 `walk_dir_tolerant`'s omissions already have a place to record. Its
-`entry_names` is Linux-only, because listing a descriptor needs `getdents64` and
-the BSDs have no equivalent syscall; every other operation is `*at(2)`. A listing
+`entry_names` lists on every Unix: `getdents64` on Linux, `readdir(3)` on macOS
+and the BSDs, each through a fresh open of the held directory. `publish_new` links
+a finished part under its final name and never replaces one (#1171). A listing
 is bounded by `ListLimits` and returns UTF-8 names only, the name type every
 other `Dir` method takes, counting any other name as unaddressable.

@@ -361,7 +361,6 @@ fn open_subdir_refuses_to_follow_a_symlinked_directory() -> io::Result<()> {
 }
 
 #[test]
-#[cfg(target_os = "linux")]
 fn entry_names_lists_what_the_directory_holds() -> io::Result<()> {
     let tmp = tempfile::tempdir()?;
     let dir = Dir::open(tmp.path())?;
@@ -388,7 +387,6 @@ fn entry_names_lists_what_the_directory_holds() -> io::Result<()> {
 /// entries and reported a directory holding two files as empty. This is the
 /// shape a real caller produces: open, create, create, list.
 #[test]
-#[cfg(target_os = "linux")]
 fn listing_a_dir_that_already_created_a_child_is_not_empty() -> io::Result<()> {
     let tmp = tempfile::tempdir()?;
     let dir = Dir::open(tmp.path())?;
@@ -414,7 +412,6 @@ fn listing_a_dir_that_already_created_a_child_is_not_empty() -> io::Result<()> {
 /// directory and makes a caller that iterates the list call `kind` twice per
 /// directory and get two refusals for the privilege of finding nothing.
 #[test]
-#[cfg(target_os = "linux")]
 fn an_empty_directory_lists_nothing() -> io::Result<()> {
     let tmp = tempfile::tempdir()?;
     let dir = Dir::open(tmp.path())?;
@@ -426,7 +423,6 @@ fn an_empty_directory_lists_nothing() -> io::Result<()> {
 /// Both ceilings stop the listing before the entry that would exceed
 /// them, and the listing says so rather than looking complete (#192).
 #[test]
-#[cfg(target_os = "linux")]
 fn a_listing_is_bounded_by_entries_and_name_bytes() -> io::Result<()> {
     let tmp = tempfile::tempdir()?;
     let dir = Dir::open(tmp.path())?;
@@ -450,6 +446,7 @@ fn a_listing_is_bounded_by_entries_and_name_bytes() -> io::Result<()> {
 
 /// A name that is not UTF-8 cannot be passed to any `Dir` method, so it
 /// is counted as unaddressable instead of returned as a name (#192).
+/// Linux only: APFS refuses to create a non-UTF-8 name (`EILSEQ`).
 #[test]
 #[cfg(target_os = "linux")]
 fn a_non_utf8_name_is_counted_not_returned() -> io::Result<()> {
@@ -683,7 +680,6 @@ fn an_opened_regular_file_is_blocking() -> io::Result<()> {
 /// 4,096-byte dirent buffer, so a listing takes several reads to finish and an
 /// interleave has room to happen.
 #[test]
-#[cfg(target_os = "linux")]
 fn concurrent_listings_through_clones_each_see_every_name() -> io::Result<()> {
     const NAMES: usize = 400;
     const THREADS: usize = 16;
