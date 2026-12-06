@@ -73,6 +73,7 @@ const STOREFRONT_EDGES: &[&str] = &[
     "lgwks_ast",
     "rustls",
     "reqwest",
+    "tokio-rustls",
     "rmcp",
     "genai",
     "jsonschema",

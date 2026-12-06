@@ -3387,6 +3387,7 @@ dependencies = [
  "lgwks_macros",
  "lgwks_std",
  "proptest",
+ "rcgen",
 ]
 
 [[package]]
@@ -3440,6 +3441,7 @@ dependencies = [
  "syn 3.0.10",
  "tokenizers",
  "tokio",
+ "tokio-rustls",
  "tower-http 0.7.1",
  "tracing-opentelemetry",
  "tracing-subscriber",

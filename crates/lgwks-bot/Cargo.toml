@@ -88,6 +88,9 @@ fs = ["io", "lgwks_deps/tokio-fs"]
 # compile (`the_edge_feature_carries_the_modules_it_imports`). It carries
 # `signal`: a served flow drains on `SIGTERM` and `SIGINT` (ADR 0078).
 edge = ["net", "script", "signal", "lgwks_deps/axum"]
+# `tls`: `App::serve_tls`, TLS 1.2 and 1.3 terminated in process on rustls and
+# ring through the storefront's `edge-tls`, with no reverse proxy (ADR 0107).
+tls = ["edge", "lgwks_deps/edge-tls"]
 signal = ["rt", "lgwks_deps/tokio-signal"]
 # `inspect`: typed in-process structural code inspection (R8). Host-only, like
 # `process`/`fs`/`net`: it pulls the native tree-sitter grammars through
@@ -244,6 +247,11 @@ lgwks_ast = { workspace = true, default-features = false, features = ["tool"] }
 # A path with no version: `cargo publish` drops it, so a release of this crate
 # never waits on an `lgwks_deps` upload that carries the feature.
 lgwks_deps = { path = "../lgwks-deps", default-features = false, features = ["heap-accounting"] }
+
+# Not under Miri: ring is C and assembly. Throwaway certificates for the TLS
+# edge sims (ADR 0107), issued at test time so no key is committed.
+[target.'cfg(not(miri))'.dev-dependencies]
+rcgen = { version = "0.14", default-features = false, features = ["crypto", "ring"] }
 
 [lints]
 workspace = true

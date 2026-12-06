@@ -328,12 +328,3 @@ trigger = "The public API publishes OpenAPI and hand-written OpenAPI no longer c
 replacement = "utoipa behind lgwks_deps with hand-written OpenAPI as the removal path."
 review = "https://github.com/Logical-Works-Inc/logicalworks-crates/issues/721"
 deferred_on = "2026-10-26"
-
-[[deferred]]
-crate = "tokio-rustls"
-family = "day-0-optional"
-owner = "lgwks_deps"
-trigger = "TLS must terminate in-process and the async TLS bridge is measured on the proven path."
-replacement = "OS reverse proxy termination, which is the day-0 default with zero new crates."
-review = "https://github.com/Logical-Works-Inc/logicalworks-crates/issues/728"
-deferred_on = "2026-10-26"

@@ -124,6 +124,7 @@
 //! | `desktop-preview` | `winit`, `softbuffer` and `cosmic-text` for the preview window (#836) |
 //! | `sealed-aead` | the one AEAD the sealed records seal under (#785) |
 //! | `tls-ring` | rustls on ring for in-process TLS, installed by `tls::install_ring` |
+//! | `edge-tls` | tokio-rustls on ring, the app edge's in-process TLS (ADR 0107) |
 //! | `mcp` | the Model Context Protocol SDK: server, client, stdio, child-process, streamable HTTP, OAuth |
 //! | `model` | one client for every model provider |
 //! | `json-schema` | JSON Schema 2020-12 validation |
@@ -350,6 +351,11 @@ pub use axum;
 #[cfg(feature = "sqlite")]
 #[doc(hidden)]
 pub use rusqlite;
+/// TLS terminated in process for `lgwks_bot`'s app edge (ADR 0107): the async
+/// stream over rustls on ring, which it re-exports as `tokio_rustls::rustls`.
+#[cfg(feature = "edge-tls")]
+#[doc(hidden)]
+pub use tokio_rustls;
 
 /// The one authored P-256 ECDSA edge, re-exported for the storefront.
 ///

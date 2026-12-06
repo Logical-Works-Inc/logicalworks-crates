@@ -188,6 +188,9 @@ pqc = ["dep:ml-kem", "dep:ml-dsa", "dep:slh-dsa", "dep:p384", "dep:aes-gcm", "de
 #   * `otel` — OpenTelemetry traces, metrics and logs with OTLP/HTTP export and
 #     the bridge from `lgwks_std::trace` spans.
 tls-ring = ["dep:rustls", "dep:reqwest"]
+#   * `edge-tls` — TLS terminated in process for `lgwks_bot`'s app edge (ADR
+#     0107): tokio-rustls on the same rustls and ring, no reqwest.
+edge-tls = ["tokio", "dep:rustls", "dep:tokio-rustls"]
 mcp = ["tls-ring", "tokio-io", "dep:rmcp"]
 model = ["tls-ring", "dep:genai"]
 json-schema = ["dep:jsonschema"]
@@ -315,6 +318,9 @@ lgwks_ast = { workspace = true, default-features = false, features = ["emit", "l
 # the tree.
 rustls = { version = "0.23.46", default-features = false, features = ["std", "tls12", "ring"], optional = true }
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider"], optional = true }
+# The async TLS stream the app edge serves through (ADR 0107): default features
+# off, so aws-lc-rs stays out and ring is the one provider.
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["tls12", "ring"], optional = true }
 rmcp = { version = "3.9.0", default-features = false, features = ["server", "client", "transport-io", "transport-child-process", "transport-streamable-http-server", "transport-streamable-http-client-reqwest", "reqwest-tls-no-provider", "auth"], optional = true }
 genai = { version = "0.7.4", default-features = false, optional = true }
 jsonschema = { version = "0.62.0", default-features = false, optional = true }

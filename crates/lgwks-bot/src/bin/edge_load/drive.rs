@@ -13,11 +13,12 @@
 //! it prints hides the queueing a constant-rate client would see (coordinated
 //! omission). Throughput is printed beside the tail for that reason.
 
+use std::future::Future;
 use std::io::Write as _;
 use std::net::SocketAddr;
 use std::time::{Duration, Instant};
 
-use lgwks_bot::rt::io::{AsyncReadExt, AsyncWriteExt};
+use lgwks_bot::rt::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use lgwks_bot::rt::net::TcpStream;
 use lgwks_bot::rt::task::JoinSet;
 use lgwks_std::seeded::Seeded;
@@ -44,12 +45,21 @@ pub(super) struct Mix {
     /// The seed every connection's stream is cut from.
     seed: u64,
     /// Whether each request shows its tenant's key, `key-tenant-{n}`.
-    keyed: bool,
+    keys: Keys,
+}
+
+/// Whether a request shows its tenant's key.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Keys {
+    /// No `authorization` header.
+    Hidden,
+    /// `authorization: Bearer key-tenant-{n}`.
+    Shown,
 }
 
 impl Mix {
     /// The mix the five words name, or a usage refusal.
-    pub(super) fn parse(words: [&str; 5], keyed: bool) -> Result<Self, LoadError> {
+    pub(super) fn parse(words: [&str; 5], keys: Keys) -> Result<Self, LoadError> {
         let [conns, requests, tenants, share, seed] = words;
         let read_permille = match share.parse::<u64>() {
             Ok(share) if share <= 1_000 => share,
@@ -64,7 +74,7 @@ impl Mix {
             tenants: positive(tenants)?,
             read_permille,
             seed,
-            keyed,
+            keys,
         })
     }
 }
@@ -103,8 +113,26 @@ impl Measured {
     }
 }
 
-/// Drive `addr` with `mix` and print the line.
+/// Drive `addr` with `mix` over plain TCP and print the line.
 pub(super) fn run(addr: &str, mix: Mix) -> Result<(), LoadError> {
+    drive_with(
+        addr,
+        mix,
+        |to| async move { Ok(TcpStream::connect(to).await?) },
+    )
+}
+
+/// Drive `addr` with `mix` over the streams `connect` opens, and print the line.
+/// A connection's setup, a TLS handshake included, is outside every latency.
+pub(super) fn drive_with<S, F>(
+    addr: &str,
+    mix: Mix,
+    connect: impl Fn(SocketAddr) -> F,
+) -> Result<(), LoadError>
+where
+    S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+    F: Future<Output = Result<S, LoadError>> + Send + 'static,
+{
     let Ok(addr) = addr.parse::<SocketAddr>() else {
         return refused(LoadError::Usage);
     };
@@ -112,7 +140,9 @@ pub(super) fn run(addr: &str, mix: Mix) -> Result<(), LoadError> {
     let measured = lgwks_bot::rt::runtime::block_on(async move {
         let mut set = JoinSet::new();
         for (conn, stream) in (0..mix.conns).zip(0_u64..) {
-            set.spawn(connection(addr, conn, mix.seed.wrapping_add(stream), mix));
+            let opened = connect(addr);
+            let seed = mix.seed.wrapping_add(stream);
+            set.spawn(async move { connection(opened.await?, addr, conn, seed, mix).await });
         }
         let mut all = Measured::default();
         while let Some(joined) = set.join_next().await {
@@ -160,15 +190,15 @@ fn report(mut measured: Measured, wall: Duration, sent: usize) -> Result<(), Loa
 
 /// One keep-alive connection sending `mix.requests` requests round-robin over
 /// the tenants, starting at tenant `conn`, its reads drawn from stream `seed`.
-async fn connection(
+/// No `set_nodelay`: a connection writes one request and waits for its answer,
+/// so no unacknowledged data is ever outstanding for Nagle to hold.
+async fn connection<S: AsyncRead + AsyncWrite + Unpin>(
+    mut stream: S,
     addr: SocketAddr,
     conn: usize,
     seed: u64,
     mix: Mix,
 ) -> Result<Measured, LoadError> {
-    // No `set_nodelay`: a connection writes one request and waits for its
-    // answer, so no unacknowledged data is ever outstanding for Nagle to hold.
-    let mut stream = TcpStream::connect(addr).await?;
     let mut draws = Seeded::from_seed(seed);
     let mut measured = Measured {
         latencies: Vec::with_capacity(mix.requests),
@@ -185,10 +215,9 @@ async fn connection(
             measured.writes = measured.writes.saturating_add(1);
             "POST"
         };
-        let key = if mix.keyed {
-            format!("authorization: Bearer key-tenant-{tenant}\r\n")
-        } else {
-            String::new()
+        let key = match mix.keys {
+            Keys::Shown => format!("authorization: Bearer key-tenant-{tenant}\r\n"),
+            Keys::Hidden => String::new(),
         };
         let request = format!(
             "{verb} /t/tenant-{tenant}/count HTTP/1.1\r\nhost: {addr}\r\n{key}idempotency-key: {:x}-{conn}-{sent}\r\ncontent-length: 0\r\n\r\n",
@@ -208,7 +237,10 @@ async fn connection(
 }
 
 /// Read more bytes off `stream` into `buffer`.
-async fn fill(stream: &mut TcpStream, buffer: &mut Vec<u8>) -> Result<(), LoadError> {
+async fn fill(
+    stream: &mut (impl AsyncRead + Unpin),
+    buffer: &mut Vec<u8>,
+) -> Result<(), LoadError> {
     let mut chunk = [0_u8; 4096];
     let read = stream.read(&mut chunk).await?;
     match chunk.get(..read) {
@@ -246,7 +278,10 @@ fn parse_head(head: &[u8]) -> Result<(u16, usize), LoadError> {
 
 /// Read one response off `stream`; its status. `buffer` carries bytes past
 /// the response into the next read.
-async fn read_response(stream: &mut TcpStream, buffer: &mut Vec<u8>) -> Result<u16, LoadError> {
+async fn read_response(
+    stream: &mut (impl AsyncRead + Unpin),
+    buffer: &mut Vec<u8>,
+) -> Result<u16, LoadError> {
     loop {
         if let Some(end) = buffer.windows(4).position(|window| window == b"\r\n\r\n") {
             let Some(head) = buffer.get(..end) else {

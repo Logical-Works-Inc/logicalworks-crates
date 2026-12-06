@@ -13,7 +13,7 @@ crates/lgwks-ast/src/parser.md:73	The bounds are not interchangeable. [`MAX_SOUR
 crates/lgwks-ast/src/parser/feature_matrix_tests.rs:172	const DECLARED_GRAMMARS: usize = 28;
 crates/lgwks-ast/src/parser/feature_matrix_tests.rs:329	assert_eq!(
 crates/lgwks-ast/src/parser/feature_matrix_tests.rs:332	"the fixture table must cover every grammar the manifest declares"
-crates/lgwks-bot/src/app.rs:617	fn auto_workers() -> usize {
+crates/lgwks-bot/src/app.rs:650	fn auto_workers() -> usize {
 crates/lgwks-bot/src/cap.rs:16	//! before acting. This stops confused-deputy calls and accidental ungated
 crates/lgwks-bot/src/cap.rs:57	pub const NET: &str = "bot.net";
 crates/lgwks-bot/src/cap.rs:68	pub fn new(name: impl Into<Cow<'static, str>>) -> Self {

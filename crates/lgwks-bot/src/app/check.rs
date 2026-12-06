@@ -120,6 +120,9 @@ where
         {
             return refused(AppError::BadBudget);
         }
+        if !self.limits.usable() {
+            return refused(AppError::BadLimits);
+        }
         let who = Principal::probe();
         let mut missing = Missing::default();
         for (index, route) in self.routes.iter().enumerate() {
@@ -205,6 +208,9 @@ where
             budget: None,
             observer: None,
             observe_clock: None,
+            limits: super::EdgeLimits::new(),
+            limits_clock: None,
+            tenant_limits: None,
             routes,
             ons: Vec::new(),
         };

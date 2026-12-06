@@ -826,7 +826,7 @@ license = "MIT OR Apache-2.0"
 owner = "lgwks_std"
 capability = "test.x509-issuance"
 source = "registry"
-allowed_consumers = "lgwks_std"
+allowed_consumers = "lgwks_std, lgwks_bot"
 allowed_kinds = "dev"
 uses_default_features = "false"
 features = "crypto, ring"
@@ -1339,6 +1339,28 @@ replacement = "lgwks_std::http"
 blocker = "In-process TLS needs a TLS implementation lgwks_std::http does not own; it reaches rustls itself."
 cost = { cold_build_s = 9.14, crates = 98, binary_bytes = 119954352, measured = "2026-11-05", command = "cargo tree --locked -e normal -p lgwks_deps --no-default-features --features tls-ring --prefix none (120 distinct, 98 over the 22-crate base); CARGO_TARGET_DIR=/private/tmp/lgwks-retire-tls-ring cargo build --locked -j 4 -p lgwks_deps --lib --no-default-features --features tls-ring (16.73s vs 7.59s base); rlib bytes summed under /private/tmp/lgwks-retire-tls-ring/debug/deps (169139848 vs 49185496 base)" }
 review = "2027-02-01"
+
+[[approved]]
+crate = "tokio-rustls"
+tier = "boundary"
+version = "^0.26.6"
+license = "MIT OR Apache-2.0"
+owner = "lgwks_deps"
+capability = "net.tls-server-stream"
+source = "registry"
+uses_default_features = "false"
+features = "tls12, ring"
+allowed_consumers = "lgwks_deps"
+allowed_kinds = "normal"
+reason = "The lgwks_bot app edge terminates TLS in process (ADR 0107, #1042), and neither std nor tokio offers an async TLS stream; tokio-rustls is the thin adapter over the rustls on ring this register already admits, so no second provider and no C toolchain enter the tree."
+approved_by = "maintainer"
+approved_on = "2026-12-06"
+review = "https://github.com/Logical-Works-Inc/logicalworks-crates/issues/1042"
+[approved.retire]
+replacement = "lgwks_bot::app"
+blocker = "An async TLS server stream needs an adapter from rustls's buffered connection to tokio's reader and writer, which no workspace surface owns."
+cost = { cold_build_s = 3.95, crates = 13, binary_bytes = 17358848, measured = "2026-12-06", command = "cargo tree --locked -e normal -p lgwks_deps --no-default-features --features edge-tls --prefix none (39 distinct vs 26 for --features tokio); CARGO_TARGET_DIR=<scratch> RUSTC_WRAPPER= cargo build --locked -j 4 -p lgwks_deps --lib --no-default-features --features edge-tls (12.62s vs 8.67s for tokio); du -sk of each target dir (66804 vs 49852 KiB)" }
+review = "2027-03-01"
 
 [[approved]]
 crate = "reqwest"
