@@ -359,7 +359,11 @@
 "crates/lgwks-std/src/encoding.rs" = 8
 # +1: the `pub use` of the durable replace below (#1141).
 "crates/lgwks-std/src/fs.rs" = 38
-"crates/lgwks-std/src/fs/capability.rs" = 39
+"crates/lgwks-std/src/fs/capability.rs" = 37
+# #1171: `entry_names` moved here from capability.rs, one body for every Unix (ADR 0106).
+"crates/lgwks-std/src/fs/capability/list.rs" = 1
+# #1171: `Dir::publish_new`, the no-replace publish larry#613 needs (ADR 0106).
+"crates/lgwks-std/src/fs/capability/publish.rs" = 1
 # The one durable whole-file replace, its typed error and the directory syncs
 # every estate store calls (#1141); a store writing its own rename is the defect.
 "crates/lgwks-std/src/fs/replace.rs" = 4
@@ -612,6 +616,9 @@
 "crates/lgwks-deps/src/metadata/collect.rs" = 1
 "crates/lgwks-deps/src/metadata/types.rs" = 5
 "crates/lgwks-std/src/fs.rs" = 1
+# #1171: `Dir` is a core primitive below `script!`; its listing and publish show their direct use.
+"crates/lgwks-std/src/fs/capability/list.rs" = 1
+"crates/lgwks-std/src/fs/capability/publish.rs" = 1
 # The replace, its error and both syncs show their direct call (#1141).
 "crates/lgwks-std/src/fs/replace.rs" = 4
 "crates/lgwks-std/src/http/pool.rs" = 1
