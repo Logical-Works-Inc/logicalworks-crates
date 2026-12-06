@@ -13,8 +13,9 @@ use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use super::{replace_durably, sync_directory};
+use super::replace_durably;
 use crate::sim_stream::{RECEIPT_START, Stream, TempDir, fold};
+use lgwks_std::fs::sync_directory;
 
 /// The suffix `lgwks_std::fs::replace` reserves for a document's scratch.
 const SCRATCH_SUFFIX: &str = ".lgwks-scratch";

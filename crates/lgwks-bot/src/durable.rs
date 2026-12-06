@@ -2,8 +2,9 @@
 //!
 //! The replace and its directory sync live in `lgwks_std::fs` (INV-FS-REPLACE-1),
 //! so every estate store writes a document the same way: the body synced before
-//! the rename, the directory after it. `cas`, the `tenant_store` snapshot and
-//! the journal's seal reach it through here, on `io::Result`.
+//! the rename, the directory after it. `cas` and the `tenant_store` snapshot
+//! reach it through here, on `io::Result`; the journal's seal calls
+//! `lgwks_std::fs::sync_parent` itself, so no feature set leaves a door unused.
 
 use std::io;
 use std::path::Path;
@@ -15,11 +16,6 @@ use std::path::Path;
 /// the device's own kind, so it names the step and what the directory holds.
 pub(crate) fn replace_durably(path: &Path, bytes: &[u8]) -> io::Result<()> {
     lgwks_std::fs::replace(path, bytes).map_err(io::Error::from)
-}
-
-/// Make the names in `dir` durable, where the platform has such a call.
-pub(crate) fn sync_directory(dir: &Path) -> io::Result<()> {
-    lgwks_std::fs::sync_directory(dir)
 }
 
 #[cfg(test)]
