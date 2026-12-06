@@ -13,8 +13,22 @@ use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use super::{SCRATCH_SUFFIX, parent_of, replace_durably, scratch_path, sync_directory};
+use super::replace_durably;
 use crate::sim_stream::{RECEIPT_START, Stream, TempDir, fold};
+use lgwks_std::fs::sync_directory;
+
+/// The suffix `lgwks_std::fs::replace` reserves for a document's scratch.
+const SCRATCH_SUFFIX: &str = ".lgwks-scratch";
+
+/// The scratch a replace of `path` writes before it renames.
+fn scratch_path(path: &Path) -> io::Result<PathBuf> {
+    let name = path
+        .file_name()
+        .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?;
+    let mut scratch = name.to_os_string();
+    scratch.push(SCRATCH_SUFFIX);
+    Ok(path.with_file_name(scratch))
+}
 
 /// A test's outcome.
 type Outcome = Result<(), Box<dyn std::error::Error>>;
@@ -127,9 +141,9 @@ fn sim_durable_pulled_plug_a_failed_replace_keeps_the_old_document() -> Outcome 
     Ok(())
 }
 
-/// Catches a path that names no file reaching the device, and a bare relative
-/// name syncing the empty path: the first is `InvalidInput` with nothing
-/// written, the second syncs the current directory.
+/// Catches a path that names no file reaching the device: `InvalidInput` with
+/// nothing written, through the bot's `io::Result` door; and the current
+/// directory syncs.
 #[test]
 fn sim_durable_fat_finger_a_path_that_names_no_file_is_refused() -> Outcome {
     for path in ["", "/", "..", "a/.."] {
@@ -140,12 +154,6 @@ fn sim_durable_fat_finger_a_path_that_names_no_file_is_refused() -> Outcome {
             "{path:?} names no file: {refused:?}"
         );
     }
-    assert_eq!(parent_of(Path::new("x.json")), Path::new("."));
-    assert_eq!(parent_of(Path::new("dir/x.json")), Path::new("dir"));
-    let scratch = scratch_path(Path::new("x.json"))?;
-    assert_eq!(scratch, PathBuf::from(format!("x.json{SCRATCH_SUFFIX}")));
-    let nested = scratch_path(Path::new("d/x.db"))?;
-    assert_eq!(nested, PathBuf::from(format!("d/x.db{SCRATCH_SUFFIX}")));
     sync_directory(Path::new("."))?;
     Ok(())
 }

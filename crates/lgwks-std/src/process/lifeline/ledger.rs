@@ -378,6 +378,9 @@ impl Record {
         fresh.write_all(body.as_bytes())?;
         durable(&fresh)?;
         fs::rename(&staged, &self.path)?;
+        // The new name is durable only once its directory is synced (POSIX
+        // `rename(2)`, `fsync(2)`): without it a power loss revives the old record (#1141).
+        crate::fs::sync_parent(&self.path)?;
         self.file = fresh;
         self.lines = 0;
         Ok(())
