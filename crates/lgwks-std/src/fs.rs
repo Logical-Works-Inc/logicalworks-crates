@@ -26,6 +26,8 @@ pub mod capability;
 mod engine;
 #[cfg(test)]
 mod predicate_tests;
+/// The one durable whole-file replace and the directory sync it ends with.
+mod replace;
 /// The streaming walk: entries out as they are read.
 mod stream;
 #[cfg(test)]
@@ -37,6 +39,7 @@ use std::path::{Path, PathBuf};
 
 use self::engine::{WalkMode, enter_everything, run_walk};
 
+pub use replace::{ReplaceError, replace, sync_directory, sync_parent};
 pub use stream::{OmissionAction, OmissionPolicy, WalkIter, WalkStreamEntry, walk_dir_iter};
 
 /// Options for configuring a recursive filesystem walk.

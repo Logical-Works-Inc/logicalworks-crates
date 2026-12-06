@@ -125,24 +125,24 @@ pub(super) fn successor_is_complete(
 ///
 /// A directory entry that has not reached the disk is a successor that a power
 /// loss would not find, and the whole authority rule asks whether that file is
-/// there. The platform rule is `durable::sync_directory`'s, the one directory
-/// sync the crate makes. What the journal promises is process-crash survival,
-/// which does not depend on this call, so where the platform has no directory
-/// sync its absence costs power-loss durability the journal never claimed.
-fn sync_directory(path: &Path, created_here: bool) -> std::io::Result<()> {
-    let Some(parent) = path.parent() else {
-        return Ok(());
-    };
-    crate::durable::sync_directory(parent)?;
+/// there. The platform rule is `lgwks_std::fs::sync_parent`'s, the one
+/// directory sync the estate makes (ADR 0105): a bare relative name syncs `.`,
+/// never the empty path, which fails `ENOENT`. What the journal promises is
+/// process-crash survival, which does not depend on this call, so where the
+/// platform has no directory sync its absence costs power-loss durability the
+/// journal never claimed.
+fn sync_successor_directory(path: &Path, created_here: bool) -> std::io::Result<()> {
+    lgwks_std::fs::sync_parent(path)?;
     // Only a directory this seal *created* still has an unflushed name of its own.
     // Every later generation writes into a directory that already exists, and a
     // directory fsync is the most expensive call this seal makes, so paying for the
     // grandparent on every continuation would cost a long run far more than the
-    // durability it buys.
-    if created_here && let Some(grandparent) = parent.parent() {
-        crate::durable::sync_directory(grandparent)?;
+    // durability it buys. `sync_parent` of the parent is the grandparent by the
+    // same rule, so a directory created at a relative `run/` syncs `.`.
+    match (created_here, path.parent()) {
+        (true, Some(parent)) => lgwks_std::fs::sync_parent(parent),
+        _ => Ok(()),
     }
-    Ok(())
 }
 
 /// Write the seal frame into the successor, creating it or completing it.
@@ -212,7 +212,7 @@ pub(in crate::journal) fn seal_on_owner(
         let Some(paused) = paused_at(pause, SealPause::AfterSuccessorWrite) else {
             OpenOptions::new().read(true).open(successor)?.sync_all()?;
             let Some(paused) = paused_at(pause, SealPause::AfterSuccessorSync) else {
-                sync_directory(successor, created_directory)?;
+                sync_successor_directory(successor, created_directory)?;
                 let Some(paused) = paused_at(pause, SealPause::AfterDirectorySync) else {
                     return Ok(super::super::owner::Stage::Unsynced {
                         answer: SealOutcome::Sealed { bytes: frame.len() },
@@ -236,3 +236,6 @@ fn paused_at(pause: Option<SealPause>, boundary: SealPause) -> Option<SealOutcom
         _ => None,
     }
 }
+
+#[cfg(test)]
+mod sim_seal;
