@@ -520,12 +520,13 @@ pub(crate) struct Handle(Arc<Conn>);
 
 impl Connected<IncomingStream<'_, TcpEdge>> for Handle {
     fn connect_info(stream: IncomingStream<'_, TcpEdge>) -> Self {
-        Self(Arc::clone(stream.io().conn()))
+        Self::of(stream.io().conn())
     }
 }
 
 impl Handle {
-    /// The handle over `conn`, for a listener of another IO.
+    /// The handle over `conn`: the plain listener's and the TLS listener's one
+    /// way to make it, so a build without `tls` still reaches it.
     pub(crate) fn of(conn: &Arc<Conn>) -> Self {
         Self(Arc::clone(conn))
     }
