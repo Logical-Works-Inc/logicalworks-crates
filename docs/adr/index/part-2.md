@@ -60,3 +60,4 @@ The second part of the record index. The fields each record holds, and records 0
 | [0104](../0104-sign-a-record-read-as-a-stream.md) | Sign and verify a record read as a stream |
 | [0105](../0105-one-durable-replace-in-lgwks-std.md) | One durable replace in lgwks_std::fs |
 | [0106](../0106-a-held-directory-publishes-without-replacing.md) | A held directory publishes without replacing, and lists on every Unix |
+| [0107](../0107-the-app-edge-serves-tls-and-holds-each-tenant-to-its-limits.md) | The app edge serves TLS in process and holds each tenant to its own limits |

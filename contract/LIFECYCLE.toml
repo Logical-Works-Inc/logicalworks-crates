@@ -302,10 +302,17 @@ review = "https://github.com/Logical-Works-Inc/logicalworks-crates/issues/714"
 
 [[lifecycle]]
 crate = "rustls"
-replacement = "An estate loopback TLS peer for tests, and OS reverse proxy termination for every shipped service."
-removal_trigger = "The http mTLS end-to-end test runs against an estate TLS peer with no rustls dev edge."
-last_reviewed = "2026-10-27"
-review = "https://github.com/Logical-Works-Inc/logicalworks-crates/issues/714"
+replacement = "An estate loopback TLS peer for tests; shipped services terminate TLS in process through lgwks_bot's app edge (ADR 0107)."
+removal_trigger = "The http mTLS end-to-end test runs against the lgwks_bot app edge's TLS server with no rustls dev edge."
+last_reviewed = "2026-12-06"
+review = "https://github.com/Logical-Works-Inc/logicalworks-crates/issues/1042"
+
+[[lifecycle]]
+crate = "tokio-rustls"
+replacement = "An estate async adapter in lgwks_bot over rustls's buffered connection."
+removal_trigger = "The app edge serves TLS through an estate adapter and no consumer reaches tokio-rustls."
+last_reviewed = "2026-12-06"
+review = "https://github.com/Logical-Works-Inc/logicalworks-crates/issues/1042"
 
 [[lifecycle]]
 crate = "chacha20poly1305"

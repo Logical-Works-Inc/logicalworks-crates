@@ -67,6 +67,9 @@ mod drive;
 mod measure;
 #[path = "edge_load/rig.rs"]
 mod rig;
+#[cfg(feature = "tls")]
+#[path = "edge_load/tls.rs"]
+mod tls;
 #[path = "edge_load/usage.rs"]
 mod usage;
 
@@ -93,6 +96,9 @@ enum LoadError {
     DebugBuild,
     /// The `sqlite3` program is missing or refused the rows.
     Store(String),
+    /// A certificate, key or TLS session was refused.
+    #[cfg(feature = "tls")]
+    Tls(String),
 }
 
 impl fmt::Display for LoadError {
@@ -112,6 +118,8 @@ impl fmt::Display for LoadError {
                 "a full rig needs a release build: a debug build's numbers are refused; pass --short for a check run",
             ),
             Self::Store(ref cause) => write!(f, "store: {cause}"),
+            #[cfg(feature = "tls")]
+            Self::Tls(ref cause) => write!(f, "tls: {cause}"),
         }
     }
 }
@@ -158,17 +166,23 @@ fn main() -> Result<(), LoadError> {
         ["plan", path] => plan(path),
         ["hit", addr, conns, requests, tenants] => drive::run(
             addr,
-            drive::Mix::parse([conns, requests, tenants, "0", "0"], false)?,
+            drive::Mix::parse([conns, requests, tenants, "0", "0"], drive::Keys::Hidden)?,
         ),
         ["hit-keyed", addr, conns, requests, tenants] => drive::run(
             addr,
-            drive::Mix::parse([conns, requests, tenants, "0", "0"], true)?,
+            drive::Mix::parse([conns, requests, tenants, "0", "0"], drive::Keys::Shown)?,
         ),
         ["drive", addr, conns, requests, tenants, share, seed] => drive::run(
             addr,
-            drive::Mix::parse([conns, requests, tenants, share, seed], false)?,
+            drive::Mix::parse([conns, requests, tenants, share, seed], drive::Keys::Hidden)?,
         ),
         ["--rig", ref rest @ ..] => rig::run(rest),
+        #[cfg(feature = "tls")]
+        ["app-tls", chain, key] => tls::serve(chain, key),
+        #[cfg(feature = "tls")]
+        ["hit-tls", addr, root, conns, requests, tenants] => {
+            tls::hit(addr, root, [conns, requests, tenants])
+        }
         _ => refused(LoadError::Usage),
     }
 }
@@ -177,17 +191,20 @@ fn main() -> Result<(), LoadError> {
 /// with the route table, typed body and effect runner in front of it. A body
 /// on a count does not decode as `()` and is answered `400`.
 fn app() -> Result<(), LoadError> {
+    serve_app(counter_app())
+}
+
+/// The counter as an app: `POST` adds one, `GET` reads; plain and TLS serve it.
+fn counter_app() -> App<u64> {
     let counter =
         |count: &mut u64, (): ()| vec![Effect::reply(200, count.to_string().into_bytes())];
-    serve_app(
-        App::new("edge-load")
-            .state::<u64>()
-            .route(AppMethod::POST, "/count", move |count: &mut u64, (): ()| {
-                *count = count.saturating_add(1);
-                counter(count, ())
-            })
-            .route(AppMethod::GET, "/count", counter),
-    )
+    App::new("edge-load")
+        .state::<u64>()
+        .route(AppMethod::POST, "/count", move |count: &mut u64, (): ()| {
+            *count = count.saturating_add(1);
+            counter(count, ())
+        })
+        .route(AppMethod::GET, "/count", counter)
 }
 
 /// The counter behind a key per tenant. A tenant's key is `key-{tenant}`, shown as a
@@ -333,15 +350,20 @@ fn plan(path: &str) -> Result<(), LoadError> {
 
 /// Serve `app` on a fresh loopback port until stdin closes.
 fn serve_app<S: Clone + Default + Send + 'static>(app: App<S>) -> Result<(), LoadError> {
+    serve_app_by(app, App::serve)
+}
+
+/// [`serve_app`] through `serve`, plain or TLS.
+fn serve_app_by<S: Clone + Default + Send + 'static>(
+    app: App<S>,
+    serve: impl FnOnce(App<S>, TcpListener, &EdgeStop) -> Result<(), lgwks_bot::app::AppError>,
+) -> Result<(), LoadError> {
     let listener = listen()?;
     let stop = EdgeStop::new();
     let watcher = stop.clone();
     until_stdin_then(
         move || watcher.stop(),
-        || {
-            app.serve(listener, &stop)
-                .map_err(|cause| LoadError::World(cause.to_string()))
-        },
+        || serve(app, listener, &stop).map_err(|cause| LoadError::World(cause.to_string())),
     )
 }
 

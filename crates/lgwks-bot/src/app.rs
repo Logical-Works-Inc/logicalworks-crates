@@ -52,6 +52,7 @@ mod budget;
 mod check;
 mod command;
 mod error;
+mod limits;
 mod observe;
 mod serve;
 #[cfg(test)]
@@ -64,6 +65,8 @@ mod sim_command;
 mod sim_command_faults;
 #[cfg(test)]
 mod sim_observe;
+#[cfg(feature = "tls")]
+mod tls;
 mod transition;
 
 pub use crate::cell::{Effect, EffectResult, OnInput, ReplyTag};
@@ -71,7 +74,10 @@ pub use auth::{Principal, RequestHeaders};
 pub use budget::BudgetLimits;
 pub use command::CommandLimits;
 pub use error::AppError;
+pub use limits::EdgeLimits;
 pub use observe::Answered;
+#[cfg(feature = "tls")]
+pub use tls::{Tls, TlsRefusal};
 
 use auth::Authenticate;
 use budget::Ledger;
@@ -210,6 +216,12 @@ pub struct App<S = ()> {
     observer: Option<observe::Observer>,
     /// The clock answers are timed on for the observer; the wall clock when none.
     observe_clock: Option<Clock>,
+    /// Every tenant's edge limits, and the clock their rates refill on.
+    limits: EdgeLimits,
+    /// The clock edge rates refill on; the wall clock when none.
+    limits_clock: Option<Clock>,
+    /// A tenant's own edge limits, when the app names them.
+    tenant_limits: Option<limits::TenantLimits>,
     /// Routes in registration order.
     routes: Vec<RouteEntry<S>>,
     /// `on` handlers in registration order.
@@ -240,6 +252,9 @@ impl App<()> {
             budget: None,
             observer: None,
             observe_clock: None,
+            limits: EdgeLimits::new(),
+            limits_clock: None,
+            tenant_limits: None,
             routes: Vec::new(),
             ons: Vec::new(),
         }
@@ -259,6 +274,9 @@ impl App<()> {
             budget: self.budget,
             observer: self.observer,
             observe_clock: self.observe_clock,
+            limits: self.limits,
+            limits_clock: self.limits_clock,
+            tenant_limits: self.tenant_limits,
             routes: Vec::new(),
             ons: Vec::new(),
         }
@@ -518,8 +536,22 @@ where
     ///     App::new("demo").serve(listener, stop)
     /// }
     /// ```
-    pub fn serve(mut self, listener: TcpListener, stop: &EdgeStop) -> Result<(), AppError> {
+    pub fn serve(self, listener: TcpListener, stop: &EdgeStop) -> Result<(), AppError> {
+        let (edge, observing) = self.edge(stop)?;
+        serve::serve_host(edge, observing, serve::Wire::Plain(listener), stop)
+    }
+
+    /// Check the app, start its host and observer, and build the edge over them.
+    fn edge(mut self, stop: &EdgeStop) -> Result<(serve::Edge<S>, Option<Observing>), AppError> {
         let authenticator = self.authenticator.clone();
+        let gate = limits::Gate::new(
+            self.limits,
+            self.tenant_limits.take(),
+            match self.limits_clock.take() {
+                Some(clock) => clock,
+                None => Clock::wall(),
+            },
+        );
         let held_for = self.runs_commands().then(|| self.commands.deadline());
         let observed = self.observer.take().map(|observer| {
             let clock = match self.observe_clock.take() {
@@ -545,8 +577,9 @@ where
             held_for,
             stop.token().clone(),
             recorder,
-        );
-        serve::serve_host(edge, observing, listener, stop)
+        )
+        .gated(gate);
+        Ok((edge, observing))
     }
 
     /// Each route's verb and path, for the observer to name a matched one by.

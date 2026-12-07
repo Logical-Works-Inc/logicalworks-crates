@@ -78,6 +78,12 @@ This is the doctest on `App::route_as` in `crates/lgwks-bot/src/app.rs`, which c
 | `approvals(store)` | Parks `AwaitApproval` through the same store a flow's approval uses |
 | `command_limits(limits)` | Bounds `Effect::Command` on its own pool |
 | `observe(f)` and `observe_clock(c)` | One call per answer the edge writes, refusals included, on a thread of its own |
+| `limits(EdgeLimits, clock)` | Every tenant's body bytes, in-flight cap and token-bucket rate: past the rate is 429 and past the cap 503, both with Retry-After, past the body 413, before the body is read (ADR 0107) |
+| `tenant_limits(f)` | A tenant's own `EdgeLimits`, asked once on its first request; limits that admit nothing serve `limits` instead |
+
+## TLS
+
+Feature `tls` adds `app.serve_tls(listener, &tls, &stop)`. Use `Tls::from_pem(chain, key)?` to build `tls`. It refuses a chain with no certificate, a bad certificate, a missing or bad key, or a key that is not the leaf's own, and names the part as a `TlsRefusal` before anything binds. TLS 1.3 and 1.2 terminate in the process on rustls and ring, with no reverse proxy. Handshakes run beside the accept loop, at most 1,024 at once and each within 10 seconds.
 
 A request names its tenant in its path, as `t/{tenant}/{rest}` under a leading slash, and the health route names none and is answered by the edge itself. Each tenant owns its own state.
 
@@ -88,6 +94,7 @@ A request names its tenant in its path, as `t/{tenant}/{rest}` under a leading s
 - A handler that returns an effect whose cap was not granted.
 - A `route_as` with no authenticator.
 - A budget with a zero window or zero tenants.
+- Edge limits that admit nothing: an in-flight cap of 0, a rate with no refill or no burst, or a body past 64 MiB.
 
 A plan from a model goes through `App::from_plan` and the same check. A plan holds at most 64 KiB.
 

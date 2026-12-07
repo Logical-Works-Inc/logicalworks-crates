@@ -14,12 +14,13 @@ use lgwks_deps::axum::http::{HeaderMap, HeaderValue, header};
 use lgwks_deps::axum::response::Response as HttpResponse;
 
 use super::auth::{Authenticate, RequestHeaders};
+use super::limits::{EdgeLimits, Gate};
 use super::observe::{Arrival, Observing, Recorder};
 use super::transition::{AppCell, AppMessage};
 use super::{AppError, Method, Principal, normalise_path, refused};
 use crate::cell::{CellHost, DynHost, PendingReply, ReplySlot, SubmitRefused};
 use crate::rt::edge::{
-    EdgeStop, answer, answer_pending, liveness, read_body, refused_answer, tenant_of,
+    EdgeStop, answer, answer_pending, liveness, read_body_within, refused_answer, tenant_of,
 };
 use crate::rt::sync::CancellationToken;
 
@@ -35,6 +36,28 @@ pub(super) struct Edge<S: Clone + Default + Send + 'static> {
     held_for: Option<Duration>,
     /// Where each answer is queued for the app's observer, when it has one.
     recorder: Option<Arc<Recorder>>,
+    /// Each tenant's rate, in-flight and body limits (#1042).
+    gate: Gate,
+}
+
+/// What an edge listens on: plain TCP, or TLS sessions over it.
+pub(super) enum Wire {
+    /// Plain HTTP over the listener.
+    Plain(TcpListener),
+    /// TLS sessions over the listener, under the given certificate and key.
+    #[cfg(feature = "tls")]
+    Tls(TcpListener, super::tls::Tls),
+}
+
+impl Wire {
+    /// The TCP listener under either wire.
+    fn tcp(&self) -> &TcpListener {
+        match *self {
+            Self::Plain(ref listener) => listener,
+            #[cfg(feature = "tls")]
+            Self::Tls(ref listener, _) => listener,
+        }
+    }
 }
 
 impl<S> Edge<S>
@@ -55,7 +78,14 @@ where
             stop,
             held_for,
             recorder,
+            gate: Gate::new(EdgeLimits::new(), None, crate::clock::Clock::wall()),
         }
+    }
+
+    /// This edge, holding each tenant to `gate`.
+    pub(super) fn gated(mut self, gate: Gate) -> Self {
+        self.gate = gate;
+        self
     }
 }
 
@@ -64,14 +94,14 @@ where
 pub(super) fn serve_host<S>(
     edge: Edge<S>,
     observing: Option<Observing>,
-    listener: TcpListener,
+    wire: Wire,
     stop: &EdgeStop,
 ) -> Result<(), AppError>
 where
     S: Clone + Default + Send + 'static,
 {
     let host = Arc::clone(&edge.host);
-    let served = serve_http(edge, listener, stop);
+    let served = serve_http(edge, wire, stop);
     host.close();
     drop(observing);
     served
@@ -79,11 +109,12 @@ where
 
 /// axum on the process driver until `stop` is given and every connection
 /// has drained.
-fn serve_http<S>(edge: Edge<S>, listener: TcpListener, stop: &EdgeStop) -> Result<(), AppError>
+fn serve_http<S>(edge: Edge<S>, wire: Wire, stop: &EdgeStop) -> Result<(), AppError>
 where
     S: Clone + Default + Send + 'static,
 {
-    let ready = listener
+    let ready = wire
+        .tcp()
         .set_nonblocking(true)
         .and_then(|()| crate::rt::runtime::driver());
     let handle = match ready {
@@ -95,11 +126,25 @@ where
         .with_state(Arc::new(edge));
     let token = stop.token().clone();
     let served = handle.block_on(async move {
-        let listener = lgwks_deps::tokio::net::TcpListener::from_std(listener)?;
-        lgwks_deps::axum::serve(listener, router)
-            .with_graceful_shutdown(token.cancelled_owned())
-            .into_future()
-            .await
+        let shutdown = token.clone().cancelled_owned();
+        match wire {
+            Wire::Plain(listener) => {
+                let listener = lgwks_deps::tokio::net::TcpListener::from_std(listener)?;
+                lgwks_deps::axum::serve(listener, router)
+                    .with_graceful_shutdown(shutdown)
+                    .into_future()
+                    .await
+            }
+            #[cfg(feature = "tls")]
+            Wire::Tls(listener, tls) => {
+                let listener = lgwks_deps::tokio::net::TcpListener::from_std(listener)?;
+                let sessions = super::tls::TlsListener::start(listener, &tls, token)?;
+                lgwks_deps::axum::serve(sessions, router)
+                    .with_graceful_shutdown(shutdown)
+                    .into_future()
+                    .await
+            }
+        }
     });
     match served {
         Ok(()) => Ok(()),
@@ -188,7 +233,12 @@ where
     let Some(method) = Method::parse(parts.method.as_str()) else {
         return answer(405, b"an app route answers GET or POST".to_vec());
     };
-    let body = match read_body(body).await {
+    // Held until this answer is written or the caller leaves (#1042).
+    let (_permit, ceiling) = match edge.gate.admit(tenant) {
+        Ok(admitted) => admitted,
+        Err(refusal) => return *refusal,
+    };
+    let body = match read_body_within(body, ceiling).await {
         Ok(body) => body,
         Err(over) => return *over,
     };

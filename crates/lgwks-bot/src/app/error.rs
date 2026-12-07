@@ -55,6 +55,15 @@ pub enum AppError {
     /// The budget has a zero window or tracks zero tenants, so it could admit
     /// nothing or never reset.
     BadBudget,
+    /// The edge limits admit no request: a zero in-flight cap, a rate with no
+    /// refill or no bank, or a body ceiling past 64 MiB (#1042).
+    BadLimits,
+    /// The certificate chain or key given for TLS cannot serve (#1042).
+    #[cfg(feature = "tls")]
+    Tls {
+        /// Which part was refused.
+        refusal: super::tls::TlsRefusal,
+    },
     /// A cell worker could not start.
     Spawn {
         /// The operating system's refusal.
@@ -97,6 +106,12 @@ impl fmt::Display for AppError {
             Self::BadBudget => {
                 f.write_str("the budget needs a nonzero window and at least one tenant")
             }
+            Self::BadLimits => f.write_str(
+                "the edge limits admit nothing: an in-flight cap needs one slot, a rate needs a \
+                 refill and a bank, and a body ceiling is at most 64 MiB",
+            ),
+            #[cfg(feature = "tls")]
+            Self::Tls { refusal } => write!(f, "TLS cannot serve: {refusal}"),
             Self::Spawn { ref cause } => write!(f, "an app cell worker could not start: {cause}"),
             Self::ServeIo { ref cause } => write!(f, "the app listener failed: {cause}"),
             Self::Closed => f.write_str("the app host refused to start"),

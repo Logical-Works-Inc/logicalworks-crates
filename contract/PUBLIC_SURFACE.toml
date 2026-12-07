@@ -118,13 +118,20 @@
 "crates/lgwks-auth/src/sign.rs" = 18
 "crates/lgwks-auth/src/sign_in.rs" = 11
 "crates/lgwks-auth/src/trust.rs" = 19
-"crates/lgwks-bot/src/app.rs" = 23
+# +2: the re-exports of the edge limits and the TLS config (#1042, ADR 0107).
+"crates/lgwks-bot/src/app.rs" = 25
 "crates/lgwks-bot/src/app/auth.rs" = 6
 "crates/lgwks-bot/src/app/budget.rs" = 2
 "crates/lgwks-bot/src/app/check.rs" = 2
 "crates/lgwks-bot/src/app/command.rs" = 3
 "crates/lgwks-bot/src/app/error.rs" = 1
+# A tenant's edge limits: the type, its builders, and `App::limits` and
+# `App::tenant_limits`, which set them (#1042, ADR 0107).
+"crates/lgwks-bot/src/app/limits.rs" = 7
 "crates/lgwks-bot/src/app/observe.rs" = 9
+# The checked certificate and key, the refusal naming its bad part, and
+# `App::serve_tls` (#1042, ADR 0107).
+"crates/lgwks-bot/src/app/tls.rs" = 4
 "crates/lgwks-bot/src/app_error.rs" = 3
 "crates/lgwks-bot/src/broker.rs" = 16
 "crates/lgwks-bot/src/broker/fence.rs" = 8
@@ -550,7 +557,10 @@
 "crates/lgwks-bot/src/app/auth.rs" = 6
 "crates/lgwks-bot/src/app/budget.rs" = 2
 "crates/lgwks-bot/src/app/command.rs" = 3
+# The edge limits and the TLS config are app-builder inputs below `script!` (#1042).
+"crates/lgwks-bot/src/app/limits.rs" = 7
 "crates/lgwks-bot/src/app/observe.rs" = 9
+"crates/lgwks-bot/src/app/tls.rs" = 4
 "crates/lgwks-bot/src/app_error.rs" = 3
 "crates/lgwks-bot/src/broker.rs" = 1
 "crates/lgwks-bot/src/broker/fence.rs" = 8

@@ -4,7 +4,6 @@
 //! bearer request is `401` with `WWW-Authenticate`). Two tenants each hold a key on one
 //! app at once; a refused request must queue nothing.
 
-use std::io::{Read as _, Write as _};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 
 use lgwks_bot::app::{App, AppError, Effect, Method, Principal, RequestHeaders};
@@ -13,6 +12,13 @@ use lgwks_std::seeded::Seeded;
 
 /// What `App::observe` hears of these same answers (#1177).
 mod sim_observe;
+
+/// Per-tenant rate, in-flight and body limits on the same edge (#1042).
+mod sim_limits;
+
+/// The same edge over TLS terminated in process (#1042, ADR 0107).
+#[cfg(all(feature = "tls", not(miri)))]
+mod sim_tls;
 
 /// A test's outcome: setup failures propagate instead of panicking.
 type Outcome<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -38,7 +44,16 @@ fn ask(to: SocketAddr, request: &str, shown: &[Shown<'_>]) -> Outcome<Heard> {
 
 /// [`ask`] carrying `payload` as the request body.
 fn send(to: SocketAddr, request: &str, shown: &[Shown<'_>], payload: &[u8]) -> Outcome<Heard> {
-    let mut wire = TcpStream::connect(to)?;
+    exchange(&mut TcpStream::connect(to)?, request, shown, payload)
+}
+
+/// [`send`] over `wire`, plain TCP or a TLS session over it.
+fn exchange(
+    wire: &mut (impl std::io::Read + std::io::Write),
+    request: &str,
+    shown: &[Shown<'_>],
+    payload: &[u8],
+) -> Outcome<Heard> {
     let mut bytes =
         format!("{request} HTTP/1.1\r\nhost: edge\r\nconnection: close\r\n").into_bytes();
     for &(name, value) in shown {
@@ -105,6 +120,19 @@ where
     S: Clone + Default + Send + 'static,
     T: Send,
 {
+    served_by(app, App::serve, journey)
+}
+
+/// [`served`] through `serve`, plain or TLS.
+fn served_by<S, T>(
+    app: App<S>,
+    serve: impl FnOnce(App<S>, TcpListener, &EdgeStop) -> Result<(), AppError>,
+    journey: impl FnOnce(SocketAddr) -> Outcome<T> + Send,
+) -> Outcome<T>
+where
+    S: Clone + Default + Send + 'static,
+    T: Send,
+{
     let listener = TcpListener::bind("127.0.0.1:0")?;
     let to = listener.local_addr()?;
     let stop = EdgeStop::new();
@@ -114,7 +142,7 @@ where
             stop.stop();
             done
         });
-        app.serve(listener, &stop)?;
+        serve(app, listener, &stop)?;
         match walked.join() {
             Ok(done) => Ok(done?),
             Err(_panicked) => Err("the journey panicked".into()),

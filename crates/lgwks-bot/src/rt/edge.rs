@@ -226,10 +226,15 @@ pub(crate) fn liveness(method: &str, path: &str, stop: &CancellationToken) -> Op
 /// The body, read whole under [`MAX_BODY_BYTES`], or the `413` that refuses
 /// it. A body the framing says is empty is not read: most requests carry none.
 pub(crate) async fn read_body(body: Body) -> Result<Bytes, Box<HttpResponse>> {
+    read_body_within(body, MAX_BODY_BYTES).await
+}
+
+/// [`read_body`] under a ceiling of `max` bytes, a tenant's own (#1042).
+pub(crate) async fn read_body_within(body: Body, max: usize) -> Result<Bytes, Box<HttpResponse>> {
     if body.size_hint().exact() == Some(0) {
         return Ok(Bytes::new());
     }
-    match to_bytes(body, MAX_BODY_BYTES).await {
+    match to_bytes(body, max).await {
         Ok(bytes) => Ok(bytes),
         Err(_over) => Err(Box::new(answer(
             413,
@@ -274,10 +279,10 @@ pub(crate) fn tenant_of(path: &str) -> Option<(&str, &str)> {
     }
 }
 
-/// [`answer`] with `Retry-After`, for a full mailbox: whole seconds, rounded
-/// up from the host's millisecond delay. A value the header cannot carry is
-/// left off rather than failing the request.
-fn answer_retry(status: u16, body: Vec<u8>, retry_after_ms: u64) -> HttpResponse {
+/// [`answer`] with `Retry-After`, for a full mailbox or a tenant past its edge
+/// limits: whole seconds, rounded up from a millisecond delay. A value the
+/// header cannot carry is left off rather than failing the request.
+pub(crate) fn answer_retry(status: u16, body: Vec<u8>, retry_after_ms: u64) -> HttpResponse {
     let mut response = answer(status, body);
     let secs = retry_after_ms.div_ceil(1_000).max(1);
     match lgwks_deps::axum::http::HeaderValue::from_str(&secs.to_string()) {
@@ -466,7 +471,13 @@ mod backpressure {
         let (status_line, rest) = answer.split_once("\r\n")?;
         let code = status_line.strip_prefix("HTTP/1.1 ")?.get(..3)?;
         let (headers, body) = rest.split_once("\r\n\r\n")?;
-        Some((code.parse().ok()?, headers, body))
+        match code.parse() {
+            Ok(status) => Some((status, headers, body)),
+            Err(cause) => {
+                lgwks_std::trace::debug!(%cause, code, "edge backpressure: a status is not a number");
+                None
+            }
+        }
     }
 
     /// One `POST` on a fresh connection: its status, headers and body.
