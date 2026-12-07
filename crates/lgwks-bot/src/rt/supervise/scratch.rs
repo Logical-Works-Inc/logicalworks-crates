@@ -28,6 +28,12 @@
 //!   most once per [`SWEEP_EVERY`] per process. That dir is shared by every
 //!   tool on the machine, so only the process that wins its stamp's [`claim`]
 //!   scans it, once per interval per machine (#1130).
+//! - **A scan costs one directory read.** A name is judged before any stat, so
+//!   a temp dir of other tools' leftovers is read and never stat'd. One scan
+//!   runs at a time in a process ([`Scanning`]) and on a machine (the stamp's
+//!   lock is held until the scan ends), and each scan stops at
+//!   [`SWEEP_BUDGET`]: a dir of 147,035 leaked entries hung a supervisor for
+//!   minutes before this (#1215).
 //!
 //! Not claimed: a child that writes to a fixed path such as `/tmp/x`, or sets
 //! its own `TMPDIR` before it forks, writes where it says.
@@ -36,7 +42,7 @@ use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use super::start::KernelWide;
 use std::time::{Duration, Instant, SystemTime};
@@ -54,6 +60,11 @@ const ABANDONED_AFTER: Duration = Duration::from_secs(10);
 const SWEEP_EVERY: Duration = Duration::from_secs(2);
 /// The most entries one directory read takes, so a pathological dir bounds it.
 const SWEEP_MAX: usize = 1_000_000;
+/// The longest one scan runs before it stops, wherever it is. It runs on a
+/// dropping child's thread, so it is short; what it leaves, a later scan takes.
+const SWEEP_BUDGET: Duration = Duration::from_millis(100);
+/// A scan checks [`SWEEP_BUDGET`] before each run of this many entries.
+const CHECK_EVERY: usize = 1024;
 /// Temp writers that ignore `TMPDIR`: a name prefix and the length of the
 /// alphanumeric `mkstemp` suffix after it.
 const ABANDONED: &[(&str, usize)] = &[("xcrun_db-", 8)];
@@ -186,23 +197,78 @@ fn close_if_idle(slot: &mut Option<Root>) {
     drop(owner);
 }
 
-/// Sweep the abandoned-writer files now when [`SWEEP_EVERY`] has passed.
+/// Sweep the abandoned-writer files now when [`SWEEP_EVERY`] has passed and no
+/// other scan of this process runs.
 ///
-/// Synchronous and bounded by [`SWEEP_MAX`] entries per directory; the driver
-/// calls [`sweep_while_running`], which moves it to the blocking pool.
+/// Synchronous and bounded by [`SWEEP_BUDGET`] and [`SWEEP_MAX`] entries per
+/// directory; the driver calls [`sweep_while_running`], which moves it to the
+/// blocking pool.
 pub(super) fn sweep_if_due() {
     if !sweep_due(Instant::now()) {
         return;
     }
+    let Some(_scanning) = Scanning::begin() else {
+        lgwks_std::trace::debug!(
+            "scratch: a scan of this process still runs, so this one is skipped"
+        );
+        return;
+    };
     let now = SystemTime::now();
-    let swept: usize = sweep_dirs()
-        .iter()
-        .filter(|dir| may_scan(dir, FILES_CLAIM, now))
-        .map(|dir| sweep_abandoned(dir, now))
-        .sum();
+    let mut more = within_budget();
+    let mut swept = 0_usize;
+    for dir in sweep_dirs() {
+        // The claim holds the shared dir's stamp until this dir's scan ends.
+        if let Some(_claim) = may_scan(&dir, FILES_CLAIM, now) {
+            let removed =
+                sweep_abandoned_by(&dir, now, &mut |path| path.symlink_metadata(), &mut more);
+            swept = swept.saturating_add(removed);
+        }
+    }
     // Every due sweep reports its count, zero included: at most one line per
     // interval, and a quiet zero is how an operator sees the sweep is alive.
     lgwks_std::trace::debug!(swept, "scratch: abandoned temp files removed");
+}
+
+/// A scan's budget: true until [`SWEEP_BUDGET`] from now has passed.
+fn within_budget() -> impl FnMut() -> bool {
+    let started = Instant::now();
+    move || budget_left(started.elapsed(), SWEEP_BUDGET)
+}
+
+/// Whether a scan that has `spent` this long still has `budget` left: none
+/// once all of it is spent.
+fn budget_left(spent: Duration, budget: Duration) -> bool {
+    spent < budget
+}
+
+/// The one abandoned-file scan this process runs; the next waits until it drops.
+struct Scanning {
+    /// Made only by [`Scanning::begin`].
+    _private: (),
+}
+
+impl Scanning {
+    /// Begin a scan, or `None` while another of this process runs.
+    fn begin() -> Option<Self> {
+        SCANNING
+            .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
+            .is_ok()
+            .then_some(Self { _private: () })
+    }
+}
+
+impl Drop for Scanning {
+    fn drop(&mut self) {
+        SCANNING.store(false, Ordering::Release);
+    }
+}
+
+/// The right to scan one dir until it drops: nothing to hold for a private
+/// dir, the locked stamp for the shared one, so no other process on the
+/// machine scans it meanwhile.
+struct ScanClaim {
+    /// The shared dir's stamp, locked; `None` for a private dir.
+    _stamp: Option<File>,
 }
 
 /// The sweep a running group's driver makes from its exit poll: due at most
@@ -230,6 +296,8 @@ static NEXT_CHILD: AtomicU64 = AtomicU64::new(0);
 static ROOT: KernelWide<Option<Root>> = KernelWide::new(None);
 /// When this process last swept: milliseconds since [`SWEEP_BASE`], plus one.
 static LAST_SWEEP: AtomicU64 = AtomicU64::new(0);
+/// Set while a [`Scanning`] of this process lives.
+static SCANNING: AtomicBool = AtomicBool::new(false);
 /// When this process last swept dead owners' roots, on the same clock.
 static LAST_ROOT_SWEEP: AtomicU64 = AtomicU64::new(0);
 /// The instant sweep times are counted from.
@@ -254,13 +322,14 @@ fn sweep_dirs() -> Vec<PathBuf> {
     dirs
 }
 
-/// Whether this process scans `dir` now for the scan kind `stamp` names.
+/// Whether this process scans `dir` now for the scan kind `stamp` names: the
+/// claim to hold while it does, or `None`.
 ///
 /// A private temp dir is small and scanned whenever this process's interval
 /// allows. The shared Darwin user temp dir holds every tool's leftovers (30,145
 /// entries on the build Mac, #1130), so one process per machine scans it per
 /// interval: whichever wins the [`claim`] on its stamp.
-fn may_scan(dir: &Path, stamp: &str, now: SystemTime) -> bool {
+fn may_scan(dir: &Path, stamp: &str, now: SystemTime) -> Option<ScanClaim> {
     let shared = match *USER_TEMP.get_or_init(darwin_user_temp) {
         Some(ref user) => match (user.canonicalize(), dir.canonicalize()) {
             (Ok(darwin), Ok(this)) => darwin == this,
@@ -268,17 +337,24 @@ fn may_scan(dir: &Path, stamp: &str, now: SystemTime) -> bool {
         },
         None => false,
     };
-    !shared || claim(&dir.join(stamp), now)
+    if !shared {
+        return Some(ScanClaim { _stamp: None });
+    }
+    claim(&dir.join(stamp), now).map(|stamp| ScanClaim {
+        _stamp: Some(stamp),
+    })
 }
 
-/// Claim the machine-wide stamp at `path` for a scan at `now`.
+/// Claim the machine-wide stamp at `path` for a scan at `now`: the stamp,
+/// locked, on a win. The lock lasts until the returned file drops, so a scan
+/// longer than [`SWEEP_EVERY`] is never joined by another process's (#1215).
 ///
 /// Wins when this process creates the stamp, or locks it and its last win is
 /// [`SWEEP_EVERY`] or more before `now`, or more than that after it (a clock
 /// stepped back). A win stamps `now`. A stamp another process holds, or one
 /// that cannot be opened, locked or stamped, is not won: the next interval
 /// tries again, and one stamp file is all the scan ever leaves.
-fn claim(path: &Path, now: SystemTime) -> bool {
+fn claim(path: &Path, now: SystemTime) -> Option<File> {
     let (stamp, fresh) = match fs::OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -290,18 +366,18 @@ fn claim(path: &Path, now: SystemTime) -> bool {
                 Ok(stamp) => (stamp, false),
                 Err(error) => {
                     lgwks_std::trace::debug!(%error, stamp = %path.display(), "scratch: the sweep stamp could not be opened");
-                    return false;
+                    return None;
                 }
             }
         }
         Err(error) => {
             lgwks_std::trace::debug!(%error, stamp = %path.display(), "scratch: the sweep stamp could not be made");
-            return false;
+            return None;
         }
     };
     if stamp.try_lock().is_err() {
         // Another process is deciding or scanning: this interval is its.
-        return false;
+        return None;
     }
     let due = fresh
         || match stamp.metadata().and_then(|meta| meta.modified()) {
@@ -315,13 +391,13 @@ fn claim(path: &Path, now: SystemTime) -> bool {
             }
         };
     if !due {
-        return false;
+        return None;
     }
     match stamp.set_modified(now) {
-        Ok(()) => true,
+        Ok(()) => Some(stamp),
         Err(error) => {
             lgwks_std::trace::debug!(%error, stamp = %path.display(), "scratch: the sweep stamp could not be stamped");
-            false
+            None
         }
     }
 }
@@ -374,8 +450,9 @@ fn open_process_root(parent: &Path) -> io::Result<Root> {
         LAST_ROOT_SWEEP.store(at, Ordering::Relaxed);
     }
     let now = SystemTime::now();
-    if sweeps_roots(parent, due, now) {
-        let swept = sweep_dead_roots(parent, &path, now);
+    // The claim holds the shared dir's stamp until the sweep ends.
+    if let Some(_claim) = sweeps_roots(parent, due, now) {
+        let swept = sweep_dead_roots(parent, &path, now, &mut within_budget());
         lgwks_std::trace::debug!(swept, root = %path.display(), "scratch: dead owners' roots removed");
     }
     Ok(Root {
@@ -388,8 +465,11 @@ fn open_process_root(parent: &Path) -> io::Result<Root> {
 /// Whether this root open sweeps dead roots under `parent`: this process is
 /// `due`, and for the shared Darwin dir it won the machine's claim (#1130).
 /// The claim is not tried when not due, so a private parent gets no stamp.
-fn sweeps_roots(parent: &Path, due: bool, now: SystemTime) -> bool {
-    due && may_scan(parent, ROOTS_CLAIM, now)
+fn sweeps_roots(parent: &Path, due: bool, now: SystemTime) -> Option<ScanClaim> {
+    if !due {
+        return None;
+    }
+    may_scan(parent, ROOTS_CLAIM, now)
 }
 
 /// Create a fresh root under `parent`, named by 64 random bits (INV-BOT-116),
@@ -412,8 +492,15 @@ fn open_root(parent: &Path) -> io::Result<(PathBuf, File)> {
 /// taken, so a sweep cannot remove a root its owner is still opening.
 ///
 /// A root whose owner file cannot be opened is left alone: only a lock this
-/// process took proves its owner gone. Returns how many roots were removed.
-fn sweep_dead_roots(parent: &Path, keep: &Path, now: SystemTime) -> usize {
+/// process took proves its owner gone. The scan asks `more` before each
+/// [`CHECK_EVERY`] entries and stops on `false`. Returns how many roots were
+/// removed.
+fn sweep_dead_roots(
+    parent: &Path,
+    keep: &Path,
+    now: SystemTime,
+    more: &mut dyn FnMut() -> bool,
+) -> usize {
     let entries = match fs::read_dir(parent) {
         Ok(entries) => entries,
         Err(error) => {
@@ -422,7 +509,15 @@ fn sweep_dead_roots(parent: &Path, keep: &Path, now: SystemTime) -> usize {
         }
     };
     let mut removed = 0_usize;
-    for entry in entries.flatten().take(SWEEP_MAX) {
+    for (seen, entry) in entries.flatten().take(SWEEP_MAX).enumerate() {
+        if seen.is_multiple_of(CHECK_EVERY) && !more() {
+            lgwks_std::trace::debug!(
+                seen,
+                removed,
+                "scratch: the root sweep's budget is spent; the next sweep goes on"
+            );
+            break;
+        }
         let path = entry.path();
         let named = match entry.file_name().to_str() {
             Some(name) => name.starts_with(ROOT_PREFIX),
@@ -491,17 +586,24 @@ fn sweep_due(now: Instant) -> bool {
             .is_ok()
 }
 
-/// Whether `name`, a regular file last written at `modified`, is a temp file a
-/// writer that ignores `TMPDIR` abandoned, judged at `now`.
-fn abandoned(name: &str, regular: bool, modified: SystemTime, now: SystemTime) -> bool {
-    let shaped = ABANDONED
+/// Whether `name` has the shape of a file a writer that ignores `TMPDIR`
+/// leaves: one of [`ABANDONED`]'s prefixes and its exact alphanumeric suffix.
+/// Judged from the name alone, so a scan stats only these.
+fn shaped(name: &str) -> bool {
+    ABANDONED
         .iter()
         .any(|&(prefix, len)| match name.strip_prefix(prefix) {
             Some(rest) => {
                 rest.len() == len && rest.bytes().all(|byte| byte.is_ascii_alphanumeric())
             }
             None => false,
-        });
+        })
+}
+
+/// Whether `name`, a regular file last written at `modified`, is a temp file a
+/// writer that ignores `TMPDIR` abandoned, judged at `now`.
+fn abandoned(name: &str, regular: bool, modified: SystemTime, now: SystemTime) -> bool {
+    let shaped = shaped(name);
     let idle = match now.duration_since(modified) {
         Ok(idle) => idle >= ABANDONED_AFTER,
         // Written after `now`: a live write, or a clock step. Never abandoned.
@@ -514,24 +616,45 @@ fn abandoned(name: &str, regular: bool, modified: SystemTime, now: SystemTime) -
 }
 
 /// Remove the abandoned temp files directly in `dir`, judged at `now`.
-/// Returns how many were removed.
-fn sweep_abandoned(dir: &Path, now: SystemTime) -> usize {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return 0;
+///
+/// Only a [`shaped`] name is passed to `stat`, so a dir of other tools'
+/// leftovers costs one read and no stat (#1215). The scan asks `more` before
+/// each [`CHECK_EVERY`] entries and stops on `false`. Returns how many files
+/// were removed.
+fn sweep_abandoned_by(
+    dir: &Path,
+    now: SystemTime,
+    stat: &mut dyn FnMut(&Path) -> io::Result<fs::Metadata>,
+    more: &mut dyn FnMut() -> bool,
+) -> usize {
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(error) => {
+            lgwks_std::trace::debug!(%error, dir = %dir.display(), "scratch: a temp dir is unreadable, so nothing in it is swept");
+            return 0;
+        }
     };
     let mut removed = 0_usize;
-    for entry in entries.flatten().take(SWEEP_MAX) {
-        let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+    for (seen, entry) in entries.flatten().take(SWEEP_MAX).enumerate() {
+        if seen.is_multiple_of(CHECK_EVERY) && !more() {
+            lgwks_std::trace::debug!(seen, removed, dir = %dir.display(), "scratch: the file sweep's budget is spent; the next sweep goes on");
+            break;
+        }
+        let file_name = entry.file_name();
+        let Some(name) = file_name.to_str() else {
             continue;
         };
-        let Ok(meta) = entry.path().symlink_metadata() else {
+        if !shaped(name) {
+            continue;
+        }
+        let path = entry.path();
+        let Ok(meta) = stat(&path) else {
             continue;
         };
         let Ok(modified) = meta.modified() else {
             continue;
         };
-        if abandoned(&name, meta.is_file(), modified, now) && fs::remove_file(entry.path()).is_ok()
-        {
+        if abandoned(name, meta.is_file(), modified, now) && fs::remove_file(&path).is_ok() {
             removed = removed.saturating_add(1);
         }
     }
