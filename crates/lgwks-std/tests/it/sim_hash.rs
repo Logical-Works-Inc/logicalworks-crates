@@ -33,6 +33,10 @@ use seeded_sweep::{
 /// bit, and separates keys over one message (#275).
 mod sim_ct_eq;
 
+/// Derived keys, keyed and derive-key streams, and the wiped `Key`, against
+/// the BLAKE3 team's vectors (#1213, #1176, ADR 0109).
+mod sim_derive_key;
+
 /// The eight-byte little-endian length prefix a framed part is fed.
 ///
 /// Written here from the documented frame rather than taken from the crate, so
