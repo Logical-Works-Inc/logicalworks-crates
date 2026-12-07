@@ -49,12 +49,23 @@ const HTTP_VARIABLES: [&str; 4] = ["HTTP_PROXY", "http_proxy", "ALL_PROXY", "all
 const BYPASS_VARIABLES: [&str; 2] = ["NO_PROXY", "no_proxy"];
 
 /// One proxied route: its agent, and the proxy's host for the hop log.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub(super) struct Via {
     /// The agent whose every connection goes through the proxy.
     agent: ureq::Agent,
     /// The proxy's host, never its credentials.
     pub(super) host: String,
+}
+
+impl std::fmt::Debug for Via {
+    /// Names the route by its proxy's host: a `Client`'s `Debug` says where
+    /// its hops go, and never renders the agent's config or a credential.
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("Via")
+            .field("host", &self.host)
+            .finish_non_exhaustive()
+    }
 }
 
 /// The agents one client or one call walks on.
