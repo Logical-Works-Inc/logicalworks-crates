@@ -80,7 +80,8 @@ Every direct dependency is a vetted leaf or single-purpose stack registered by
 semantic capability and owner. `lgwks-deps check` audits authored edges from
 Cargo metadata; Cargo.lock preserves the exact transitive provenance.
 
-- **blake3**: 3 zero-dep leaves (arrayvec, cfg-if, constant_time_eq)
+- **blake3**: 3 zero-dep leaves (arrayvec, cfg-if, constant_time_eq); `zeroize` on, so a hasher wipes its key
+- **zeroize**: zero-dep leaf, the volatile wipe behind `hash::Key` (ADR 0109)
 - **regex**: 4 BurntSushi-internal crates, zero external deps
 - **serde**: derive stack (proc-macro2, quote, syn)
 - **serde_json**: 2 leaves beyond serde (itoa, ryu)

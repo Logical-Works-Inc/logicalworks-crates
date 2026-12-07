@@ -1,6 +1,15 @@
 //! `hash` owns content-addressable hashing and enforces INV-HASH-DETERMINISTIC:
 //! the same input bytes always produce the same digest, and the digest is the
 //! BLAKE3 algorithm, the sole content-identity hash in this crate.
+//!
+//! It owns BLAKE3's three modes: [`blake3`] hashes, [`keyed`] authenticates
+//! under a 32-byte key, and [`derive_key`] derives a [`Key`] from material
+//! under a context. Each has a stream form on [`Hasher`]. A derived key never
+//! leaves as a [`Digest`]. What holds a secret wipes it on drop: a [`Key`], and
+//! a keyed or derive-key [`Hasher`]. Content hashing and the one-shot forms run
+//! at the engine's full speed and wipe no engine state (ADR 0109).
+
+use zeroize::Zeroize;
 
 /// A 32-byte BLAKE3 digest.
 ///
@@ -168,6 +177,113 @@ pub fn keyed(key: &[u8; 32], data: &[u8]) -> Digest {
     Digest(*blake3::keyed_hash(key, data).as_bytes())
 }
 
+/// Derive a 32-byte [`Key`] from `material` in BLAKE3's derive-key mode.
+///
+/// `context` names one purpose in one application, such as
+/// `"moo 2026-12-01 event seal key"`. BLAKE3 asks for it to be hardcoded and
+/// globally unique, so it is a `&'static str`: a context built at run time
+/// does not compile. Two contexts give unrelated keys from one material.
+///
+/// Runs on BLAKE3's one-shot path, at [`keyed`]'s speed. The output moves into
+/// the [`Key`] and its source is wiped; the engine's own stack copies are not,
+/// which is the price of the one-shot path (ADR 0109). A stream that must wipe
+/// its engine state is [`Hasher::new_derive_key`].
+///
+/// ```
+/// use lgwks_std::hash::derive_key;
+///
+/// let seal = derive_key("example 2026-12-07 seal key", b"seed bytes");
+/// let index = derive_key("example 2026-12-07 index key", b"seed bytes");
+/// assert!(seal != index);
+/// assert!(seal == derive_key("example 2026-12-07 seal key", b"seed bytes"));
+/// ```
+#[must_use]
+pub fn derive_key(context: &'static str, material: &[u8]) -> Key {
+    let mut bytes = blake3::derive_key(context, material);
+    Key::from_bytes(&mut bytes)
+}
+
+/// A 32-byte secret key: a derived key, or key bytes taken from a caller.
+///
+/// **It wipes itself.** Drop overwrites the bytes through `zeroize`, whose
+/// volatile writes the optimiser cannot remove. It has no `Copy`, `Clone`,
+/// `Display` or ordering, so it is not duplicated, printed or compared in
+/// variable time by accident. `Debug` prints `Key(..)`, `==` takes constant
+/// time, and [`Key::expose`] is the one read, so every use of the bytes is a
+/// call site a reviewer can find.
+///
+/// A move copies the bytes, and the language cannot wipe the place they left.
+/// Keep a key in one place, such as a field or a `Box`, for its whole life.
+///
+/// ```
+/// let key = lgwks_std::hash::derive_key("example 2026-12-07 tag key", b"seed bytes");
+/// assert_eq!(format!("{key:?}"), "Key(..)");
+/// let tag = lgwks_std::hash::keyed(key.expose(), b"record");
+/// assert_eq!(tag, lgwks_std::hash::keyed(key.expose(), b"record"));
+/// ```
+pub struct Key([u8; 32]);
+
+impl Key {
+    /// Take 32 key bytes and wipe `bytes`, so the key holds the only copy.
+    ///
+    /// ```
+    /// use lgwks_std::hash::{Key, blake3};
+    ///
+    /// let mut bytes = *blake3(b"key bytes read from a keyring").as_bytes();
+    /// let key = Key::from_bytes(&mut bytes);
+    /// assert_eq!(bytes, [0; 32]);
+    /// assert_ne!(key.expose(), &[0; 32]);
+    /// ```
+    #[must_use]
+    pub fn from_bytes(bytes: &mut [u8; 32]) -> Self {
+        let key = Self(*bytes);
+        bytes.zeroize();
+        key
+    }
+
+    /// The key bytes, for the call that uses them, such as [`keyed`].
+    ///
+    /// ```
+    /// use lgwks_std::hash::{Hasher, derive_key, keyed};
+    ///
+    /// let key = derive_key("example 2026-12-07 mac key", b"seed bytes");
+    /// let mut stream = Hasher::new_keyed(key.expose());
+    /// stream.update(b"rec").update(b"ord");
+    /// assert_eq!(stream.finalize(), keyed(key.expose(), b"record"));
+    /// ```
+    #[must_use]
+    pub const fn expose(&self) -> &[u8; 32] {
+        &self.0
+    }
+}
+
+impl PartialEq for Key {
+    /// Constant-time through `blake3::Hash`'s equality, as [`Digest::eq`]; the
+    /// temporary that carries this key's bytes is wiped before it returns.
+    fn eq(&self, other: &Self) -> bool {
+        let mut ours = blake3::Hash::from_bytes(self.0);
+        let equal = ours == other.0;
+        ours.zeroize();
+        equal
+    }
+}
+
+impl Eq for Key {}
+
+impl core::fmt::Debug for Key {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("Key(..)")
+    }
+}
+
+impl Drop for Key {
+    fn drop(&mut self) {
+        self.0.zeroize();
+    }
+}
+
+impl zeroize::ZeroizeOnDrop for Key {}
+
 /// The eight-byte little-endian length prefix of one framed part.
 ///
 /// Assembled from the length's own little-endian bytes rather than narrowed into
@@ -191,7 +307,20 @@ fn length_prefix(length: usize) -> [u8; 8] {
 /// formatting is an implementation detail of the `blake3` edge, and a consumer
 /// asking to print this type wants to know where the stream stands, not which
 /// crate is underneath. `bytes_written` is the one field that answers that.
-pub struct Hasher(blake3::Hasher);
+///
+/// The second field says whether the stream holds a secret: true for
+/// [`Hasher::new_keyed`] and [`Hasher::new_derive_key`], whose engine state is
+/// wiped on drop (about 70 ns, flat); false for [`Hasher::new`], which hashes
+/// content and pays nothing (ADR 0109).
+///
+/// ```
+/// use lgwks_std::hash::{Hasher, blake3};
+///
+/// let mut stream = Hasher::new();
+/// stream.update(b"hello ").update(b"world");
+/// assert_eq!(stream.finalize(), blake3(b"hello world"));
+/// ```
+pub struct Hasher(blake3::Hasher, bool);
 
 impl core::fmt::Debug for Hasher {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -205,7 +334,67 @@ impl Hasher {
     /// Create a new incremental hasher.
     #[must_use]
     pub fn new() -> Self {
-        Self(blake3::Hasher::new())
+        Self(blake3::Hasher::new(), false)
+    }
+
+    /// Wipe the engine state if this stream holds a secret: the one body
+    /// [`Drop`] runs, apart so a test can see which streams it clears.
+    fn wipe_if_secret(&mut self) {
+        if self.1 {
+            self.0.zeroize();
+        }
+    }
+
+    /// A stream in BLAKE3's keyed mode: [`Hasher::finalize`] is [`keyed`] of
+    /// every byte fed. The key is wiped from the hasher when it drops.
+    ///
+    /// ```
+    /// use lgwks_std::hash::{Hasher, blake3, keyed};
+    ///
+    /// let key = *blake3(b"key bytes read from a keyring").as_bytes();
+    /// let mut stream = Hasher::new_keyed(&key);
+    /// stream.update(b"audit ").update(b"line");
+    /// assert_eq!(stream.finalize(), keyed(&key, b"audit line"));
+    /// ```
+    #[must_use]
+    pub fn new_keyed(key: &[u8; 32]) -> Self {
+        Self(blake3::Hasher::new_keyed(key), true)
+    }
+
+    /// A stream in BLAKE3's derive-key mode under `context`: feed the key
+    /// material, then take the key with [`Hasher::finalize_key`], which is
+    /// [`derive_key`] of every byte fed.
+    ///
+    /// ```
+    /// use lgwks_std::hash::{Hasher, derive_key};
+    ///
+    /// let mut stream = Hasher::new_derive_key("example 2026-12-07 seal key");
+    /// stream.update(b"seed ").update(b"bytes");
+    /// assert!(stream.finalize_key() == derive_key("example 2026-12-07 seal key", b"seed bytes"));
+    /// ```
+    #[must_use]
+    pub fn new_derive_key(context: &'static str) -> Self {
+        Self(blake3::Hasher::new_derive_key(context), true)
+    }
+
+    /// Finalize into a [`Key`] rather than a [`Digest`]: the output of a
+    /// derive-key stream is a secret, so it is never `Copy` or printable. The
+    /// engine's output copy is wiped before this returns.
+    ///
+    /// ```
+    /// use lgwks_std::hash::Hasher;
+    ///
+    /// let mut stream = Hasher::new_derive_key("example 2026-12-07 index key");
+    /// stream.update(b"seed bytes");
+    /// let key = stream.finalize_key();
+    /// assert_eq!(format!("{key:?}"), "Key(..)");
+    /// ```
+    #[must_use]
+    pub fn finalize_key(&self) -> Key {
+        let mut output = self.0.finalize();
+        let mut bytes = *output.as_bytes();
+        output.zeroize();
+        Key::from_bytes(&mut bytes)
     }
 
     /// Feed bytes into the hasher.
@@ -248,6 +437,15 @@ impl Hasher {
 impl Default for Hasher {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+impl Drop for Hasher {
+    /// Wipes the engine's state, and with it a keyed stream's key and every
+    /// chaining value the fed bytes left (blake3's `zeroize` feature), for a
+    /// stream that holds a secret; a content stream holds none and skips it.
+    fn drop(&mut self) {
+        self.wipe_if_secret();
     }
 }
 
@@ -388,6 +586,23 @@ mod tests {
             keyed(&key, b"receipt").as_bytes(),
             incremental.finalize().as_bytes()
         );
+    }
+
+    /// ADR 0109: a keyed or derive-key stream wipes its engine state, so its
+    /// byte count reads zero after; a content stream keeps every byte.
+    #[test]
+    fn only_secret_streams_wipe_their_state() {
+        let key = *blake3(b"stream wipe key").as_bytes();
+        let mut keyed_stream = Hasher::new_keyed(&key);
+        let mut derive_stream = Hasher::new_derive_key("lgwks_std test 2026-12-07 wipe");
+        let mut content_stream = Hasher::new();
+        for stream in [&mut keyed_stream, &mut derive_stream, &mut content_stream] {
+            stream.update(&[0x5a; 100]);
+            stream.wipe_if_secret();
+        }
+        assert_eq!(keyed_stream.0.count(), 0, "the keyed stream is wiped");
+        assert_eq!(derive_stream.0.count(), 0, "the derive-key stream is wiped");
+        assert_eq!(content_stream.0.count(), 100, "the content stream is kept");
     }
 
     #[test]
