@@ -376,7 +376,9 @@
 "crates/lgwks-std/src/fs/replace.rs" = 4
 "crates/lgwks-std/src/fs/stream.rs" = 12
 "crates/lgwks-std/src/glob.rs" = 16
-"crates/lgwks-std/src/hash.rs" = 14
+# +7: `derive_key`, `Key` with `from_bytes` and `expose`, and `Hasher::new_keyed`,
+# `new_derive_key` and `finalize_key` (#1213, #1176, ADR 0109).
+"crates/lgwks-std/src/hash.rs" = 21
 "crates/lgwks-std/src/hex.rs" = 4
 # +2: `Options::proxy` and the `Proxy` re-export; the default proxy choice is ADR 0110 (#1169).
 "crates/lgwks-std/src/http.rs" = 33
@@ -632,6 +634,8 @@
 # #1171: `Dir` is a core primitive below `script!`; its listing and publish show their direct use.
 "crates/lgwks-std/src/fs/capability/list.rs" = 1
 "crates/lgwks-std/src/fs/capability/publish.rs" = 1
+# #1213: each key door shows its direct call; a key below `script!` has no script form (ADR 0109).
+"crates/lgwks-std/src/hash.rs" = 8
 # The replace, its error and both syncs show their direct call (#1141).
 "crates/lgwks-std/src/fs/replace.rs" = 4
 # #1169: the proxy opt-in sits on an egress builder, below `script!`, so its doors show their direct call.

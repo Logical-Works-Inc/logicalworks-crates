@@ -1215,6 +1215,27 @@ blocker = "A volatile wipe that survives optimization needs a primitive lgwks_st
 cost = { cold_build_s = 2.36, crates = 79, binary_bytes = 48254976, measured = "2026-12-03", command = "shared with ml-kem: the pqc feature measured whole; zeroize is already in that closure through every engine" }
 review = "2027-03-01"
 
+[[approved]]
+crate = "zeroize"
+tier = "boundary"
+version = "^1.8"
+license = "Apache-2.0 OR MIT"
+owner = "lgwks_std"
+capability = "hash.key-wipe"
+source = "registry"
+uses_default_features = "false"
+allowed_consumers = "lgwks_std"
+allowed_kinds = "normal"
+reason = "A derived key in lgwks_std::hash must be wiped on drop with writes the optimizer cannot remove, and the standard library has no such guarantee."
+approved_by = "Director"
+approved_on = "2026-12-07"
+review = "docs/adr/0109-hash-derives-keys-and-wipes-them.md"
+[approved.retire]
+replacement = "lgwks_std::hash"
+blocker = "A volatile wipe that survives optimization needs a primitive lgwks_std does not own."
+cost = { cold_build_s = 0.85, crates = 1, binary_bytes = 20576, measured = "2026-12-07", command = "cargo build --locked -p zeroize into an empty target dir: 852 ms; release rlib 20,576 bytes; cargo tree -p lgwks_std --no-default-features --features hash: 5 to 6 crates" }
+review = "2027-03-01"
+
 # ─────────────────────────────────────────────────────────────────────────────
 # One-file apps and the Rust they compile to (#787).
 #

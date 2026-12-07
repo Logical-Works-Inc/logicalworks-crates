@@ -144,6 +144,8 @@ fn deps_are_approved_leaves() -> TestResult {
             "tracing",
             "tracing-subscriber",
             "ureq",
+            // Wipes `hash::Key` and secret hash streams on drop (ADR 0109, #1213).
+            "zeroize",
         ];
 
         let manifest = std::fs::read_to_string(workspace.join("crates/lgwks-std/Cargo.toml"))?;

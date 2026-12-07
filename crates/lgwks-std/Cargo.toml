@@ -18,8 +18,11 @@ keywords = ["stdlib", "json", "uuid", "http-client", "tracing"]
 # file and verifies each entry is on the approved list.
 #
 # APPROVED STACK (2026-08-24):
-#   blake3        — 3 zero-dep leaves (arrayvec, cfg-if, constant_time_eq)
-#   regex         — 4 BurntSushi-internal crates, zero external deps
+#   blake3        — 3 zero-dep leaves (arrayvec, cfg-if, constant_time_eq);
+#                   its `zeroize` feature wipes a hasher's key on drop (ADR 0109)
+#   zeroize       — zero-dep leaf: the volatile wipe of a `hash::Key`; already
+#                   in the lock through ed25519-dalek and every engine
+#   regex        — 4 BurntSushi-internal crates, zero external deps
 #   rkyv          — 5 djkoloski crates (rend, ptr_meta, rancor, munge + derive)
 #                   proc-macro stack shared with serde
 #   serde         — 1 crate + derive (proc-macro2, quote, syn — same stack)
@@ -78,7 +81,7 @@ trace = ["dep:tracing"]
 # not compile the subscriber; `standard` carries both.
 trace-install = ["trace", "dep:tracing-subscriber"]
 random = ["dep:getrandom"]
-hash = ["dep:blake3"]
+hash = ["dep:blake3", "blake3/zeroize", "dep:zeroize"]
 # A build script's input digest and cargo directives: composes `hash` and
 # `fs`, and reports failures through `trace`, so it adds no dependency.
 build = ["hash", "trace"]
@@ -106,6 +109,7 @@ full = ["standard", "http"]
 tracing = { version = "0.1", default-features = false, features = ["std"], optional = true }
 tracing-subscriber = { version = "0.3", default-features = false, features = ["std", "fmt", "env-filter", "json", "ansi", "registry"], optional = true }
 blake3 = { version = "1.8", default-features = false, optional = true }
+zeroize = { version = "1.8", default-features = false, optional = true }
 regex = { version = "1.13", optional = true }
 rkyv = { version = "0.8", default-features = false, features = ["alloc", "bytecheck"], optional = true }
 serde = { version = "1", features = ["derive"], optional = true }
