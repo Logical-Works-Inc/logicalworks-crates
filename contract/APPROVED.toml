@@ -960,6 +960,27 @@ cost = { cold_build_s = 1.77, crates = 20, binary_bytes = 16060168, measured = "
 review = "2027-02-01"
 
 [[approved]]
+crate = "http-body"
+tier = "boundary"
+version = "^1"
+license = "MIT"
+owner = "lgwks_deps"
+capability = "http.body-frame"
+source = "registry"
+uses_default_features = "false"
+allowed_consumers = "lgwks_deps"
+allowed_kinds = "normal"
+reason = "The edge's request-body wrapper implements the body trait, whose frame type axum does not re-export and the standard library lacks."
+approved_by = "maintainer"
+approved_on = "2026-12-07"
+review = "https://github.com/Logical-Works-Inc/logicalworks-crates/issues/1225"
+[approved.retire]
+replacement = "lgwks_bot::rt"
+blocker = "axum re-exports the body trait without its Frame, so a body wrapper must name http_body itself."
+cost = { cold_build_s = 0.88, crates = 1, binary_bytes = 53165, measured = "2026-12-07", command = "CARGO_TARGET_DIR=<fresh> cargo build --locked -p lgwks_deps --no-default-features --features axum --timings (http-body 1.1.0: 0.88 s); the 1 crate is already under axum and axum-core, so the tree gains none; rlib 2368 B + rmeta 50797 B" }
+review = "2027-03-07"
+
+[[approved]]
 crate = "llm-guard"
 tier = "boundary"
 version = "^0.2"

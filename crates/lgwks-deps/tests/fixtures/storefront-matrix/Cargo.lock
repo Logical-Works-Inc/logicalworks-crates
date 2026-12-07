@@ -2760,6 +2760,7 @@ dependencies = [
  "coset",
  "ct-merkle",
  "genai",
+ "http-body",
  "jsonschema",
  "lgwks_std",
  "llm-guard",

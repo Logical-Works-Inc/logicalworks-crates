@@ -413,9 +413,12 @@
 "crates/lgwks-std/src/legacy/limits.rs" = 3
 "crates/lgwks-std/src/online.rs" = 3
 "crates/lgwks-std/src/pattern.rs" = 29
-"crates/lgwks-std/src/process.rs" = 19
+# +1: the `raise_open_files` re-export, which every HTTP edge sizes its connection cap from (ADR 0111, #1199).
+"crates/lgwks-std/src/process.rs" = 20
 "crates/lgwks-std/src/process/capture.rs" = 26
 "crates/lgwks-std/src/process/cgroup.rs" = 10
+# `raise_open_files`: the soft descriptor limit raised within the hard one (ADR 0111, #1199).
+"crates/lgwks-std/src/process/open_files.rs" = 1
 # The owned start every raw `Command::new` moves to (#1164, ADR 0092).
 "crates/lgwks-std/src/process/command.rs" = 18
 "crates/lgwks-std/src/process/command/child.rs" = 8
@@ -646,6 +649,8 @@
 "crates/lgwks-std/src/http/stream.rs" = 2
 "crates/lgwks-std/src/http/tls.rs" = 1
 "crates/lgwks-std/src/id/tuple.rs" = 3
+# #1199: a server raises its descriptor limit once at start, below `script!`, so the door shows its direct call.
+"crates/lgwks-std/src/process/open_files.rs" = 1
 "crates/lgwks-std/src/process/lifeline.rs" = 5
 "crates/lgwks-std/src/process/orphans.rs" = 3
 "docs/guides/lgwks-ast/custom-and-diagnostics.md" = 1

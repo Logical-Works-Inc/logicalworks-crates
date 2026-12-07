@@ -127,10 +127,14 @@ where
     let token = stop.token().clone();
     let served = handle.block_on(async move {
         let shutdown = token.clone().cancelled_owned();
-        match wire {
+        // One bounded connection loop under the edge (ADR 0111): the cap, the
+        // head, idle and body-stall clocks, and the counters it reports.
+        let gate = crate::rt::conn::Gate::for_this_process(token.clone());
+        let counters = Arc::clone(gate.counters());
+        let app = crate::rt::conn::served(router);
+        let served = match wire {
             Wire::Plain(listener) => {
-                let listener = lgwks_deps::tokio::net::TcpListener::from_std(listener)?;
-                lgwks_deps::axum::serve(listener, router)
+                lgwks_deps::axum::serve(crate::rt::conn::tcp(listener, gate)?, app)
                     .with_graceful_shutdown(shutdown)
                     .into_future()
                     .await
@@ -138,13 +142,15 @@ where
             #[cfg(feature = "tls")]
             Wire::Tls(listener, tls) => {
                 let listener = lgwks_deps::tokio::net::TcpListener::from_std(listener)?;
-                let sessions = super::tls::TlsListener::start(listener, &tls, token)?;
-                lgwks_deps::axum::serve(sessions, router)
+                let sessions = super::tls::TlsListener::start(listener, &tls, gate, token)?;
+                lgwks_deps::axum::serve(sessions, app)
                     .with_graceful_shutdown(shutdown)
                     .into_future()
                     .await
             }
-        }
+        };
+        counters.report();
+        served
     });
     match served {
         Ok(()) => Ok(()),

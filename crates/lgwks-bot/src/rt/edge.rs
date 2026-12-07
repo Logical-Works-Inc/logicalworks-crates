@@ -144,11 +144,15 @@ fn serve_http(
     let token = &stop.token;
     handle
         .block_on(async move {
-            let listener = lgwks_deps::tokio::net::TcpListener::from_std(listener)?;
-            let http = lgwks_deps::axum::serve(listener, router)
+            // The one bounded connection loop (ADR 0111): cap, clocks, counters.
+            let gate = crate::rt::conn::Gate::for_this_process(token.clone());
+            let counters = std::sync::Arc::clone(gate.counters());
+            let listener = crate::rt::conn::tcp(listener, gate)?;
+            let http = lgwks_deps::axum::serve(listener, crate::rt::conn::served(router))
                 .with_graceful_shutdown(token.clone().cancelled_owned())
                 .into_future();
             let (served, ()) = lgwks_deps::tokio::join!(http, drive(world, token));
+            counters.report();
             served
         })
         .map_err(EdgeError::Io)

@@ -335,12 +335,6 @@ pub use tokenizers;
 #[doc(hidden)]
 pub use jiff;
 
-/// Day-0 HTTP routing for the revenue slice (#721): Tower-compatible routing
-/// with the serving stack the slice proves. Reached only through the
-/// `axum` storefront feature, never as a direct edge.
-#[cfg(feature = "axum")]
-#[doc(hidden)]
-pub use axum;
 /// The one authored SQLite edge, re-exported for the storefront.
 ///
 /// `lgwks_deps` owns this edge so no other crate declares `rusqlite` directly
@@ -356,6 +350,11 @@ pub use rusqlite;
 #[cfg(feature = "edge-tls")]
 #[doc(hidden)]
 pub use tokio_rustls;
+/// Day-0 HTTP routing (#721), and the body trait whose `Frame` the edge's
+/// request-body wrapper names (#1225). Only through the `axum` feature.
+#[cfg(feature = "axum")]
+#[doc(hidden)]
+pub use {axum, http_body};
 
 /// The one authored P-256 ECDSA edge, re-exported for the storefront.
 ///

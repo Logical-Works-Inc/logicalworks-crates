@@ -27,7 +27,7 @@ its cost or a declared target denies it, and the default today selects none of t
 | `bevy-time` | `lgwks_deps::bevy_time` | Bevy time resources and plugin, layered on `bevy-ecs`. |
 | `bevy-state` | `lgwks_deps::bevy_state` | Bevy state runtime, layered on `bevy-ecs`. For `States` derives, alias `lgwks_deps::bevy_state` as `bevy_state` at the consumer crate root; the upstream derive resolves that manifest crate name. |
 | `appcui` | `lgwks_deps::appcui` | Native terminal UI (appcui 0.5.10). Downstream code uses `use lgwks_deps::appcui; use appcui::prelude::*;` so upstream macros resolve their crate alias without a direct dependency. |
-| `axum` | `lgwks_deps::axum` | Day-0 HTTP routing for the revenue slice: Tower-compatible routing with the http1, tokio, json and tracing stack. |
+| `axum` | `lgwks_deps::axum`, `lgwks_deps::http_body` | Day-0 HTTP routing for the revenue slice: Tower-compatible routing with the http1, tokio, json and tracing stack. `http_body` names the body `Frame` a body wrapper needs (#1225). |
 | `tower-http` | `lgwks_deps::tower_http` | Day-0 HTTP middleware: cors, trace and gzip/deflate compression layers. |
 | `llm-guard` | `lgwks_deps::llm_guard` | Day-0 AI input guard: pure-Rust scanners with the fuzzy scanner only and no model download. |
 | `ml-candle` | `candle_core`, `candle_nn`, `candle_transformers` | ML inference: tensor compute and transformer models. |

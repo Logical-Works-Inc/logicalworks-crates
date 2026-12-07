@@ -122,6 +122,9 @@ pub mod apps;
 /// the ECS substrate is reached through `spec` rather than named directly.
 #[cfg(feature = "sync")]
 mod cancel;
+/// The one bounded connection loop every HTTP edge serves on (ADR 0111).
+#[cfg(feature = "edge")]
+pub(crate) mod conn;
 #[cfg(feature = "edge")]
 pub mod edge;
 #[cfg(feature = "script")]

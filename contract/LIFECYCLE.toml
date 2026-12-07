@@ -266,6 +266,13 @@ last_reviewed = "2026-10-26"
 review = "https://github.com/Logical-Works-Inc/logicalworks-crates/issues/721"
 
 [[lifecycle]]
+crate = "http-body"
+replacement = "axum re-exporting http_body::Frame beside the HttpBody trait it already re-exports."
+removal_trigger = "axum::body re-exports Frame, so the edge's body wrapper names it through axum."
+last_reviewed = "2026-12-07"
+review = "https://github.com/Logical-Works-Inc/logicalworks-crates/issues/1225"
+
+[[lifecycle]]
 crate = "llm-guard"
 replacement = "An estate detector matching the guard corpus with equal recall and p99."
 removal_trigger = "The estate detector matches the corpus and p99 and the storefront has no consumer."

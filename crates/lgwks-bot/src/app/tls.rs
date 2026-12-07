@@ -19,7 +19,10 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
+use lgwks_deps::axum::extract::connect_info::Connected;
+use lgwks_deps::axum::serve::IncomingStream;
 use lgwks_deps::tokio::net::{TcpListener, TcpStream};
+use lgwks_deps::tokio::sync::OwnedSemaphorePermit;
 use lgwks_deps::tokio_rustls::TlsAcceptor;
 use lgwks_deps::tokio_rustls::rustls::pki_types::pem::{self, PemObject as _};
 use lgwks_deps::tokio_rustls::rustls::pki_types::{CertificateDer, PrivateKeyDer};
@@ -27,6 +30,7 @@ use lgwks_deps::tokio_rustls::rustls::{self, InconsistentKeys, ServerConfig};
 use lgwks_deps::tokio_rustls::server::TlsStream;
 
 use super::{AppError, refused};
+use crate::rt::conn::{Gate, Handle, Watched};
 use crate::rt::sync::{CancellationToken, mpsc};
 use crate::rt::task::JoinSet;
 
@@ -234,10 +238,11 @@ fn refusal_of(error: &rustls::Error) -> TlsRefusal {
 #[cfg(test)]
 mod sim_tls_config;
 
-/// A finished session and the address it came from.
-type Session = (TlsStream<TcpStream>, SocketAddr);
+/// A finished session, watched under the edge's clocks, and where it came from.
+type Session = (Watched<TlsStream<TcpStream>>, SocketAddr);
 
 /// The listener axum serves: finished TLS sessions, handshaken beside the loop.
+/// Each holds a connection permit from before its TCP accept (ADR 0111).
 pub(super) struct TlsListener {
     /// Finished sessions, in the order their handshakes ended.
     ready: mpsc::Receiver<Session>,
@@ -248,17 +253,18 @@ pub(super) struct TlsListener {
 }
 
 impl TlsListener {
-    /// Accept TLS sessions on `listener` under `tls` until `stop`.
+    /// Accept TLS sessions on `listener` under `tls` and `gate` until `stop`.
     pub(super) fn start(
         listener: TcpListener,
         tls: &Tls,
+        gate: Gate,
         stop: CancellationToken,
     ) -> io::Result<Self> {
         let local = listener.local_addr()?;
         let (sender, ready) = mpsc::channel(READY_SESSIONS);
         let acceptor = TlsAcceptor::from(Arc::clone(&tls.0));
         let mut owner = JoinSet::new();
-        owner.spawn(accept_loop(listener, acceptor, sender, stop));
+        owner.spawn(accept_loop(listener, acceptor, gate, sender, stop));
         Ok(Self {
             ready,
             local,
@@ -268,7 +274,7 @@ impl TlsListener {
 }
 
 impl lgwks_deps::axum::serve::Listener for TlsListener {
-    type Io = TlsStream<TcpStream>;
+    type Io = Watched<TlsStream<TcpStream>>;
     type Addr = SocketAddr;
 
     async fn accept(&mut self) -> (Self::Io, Self::Addr) {
@@ -284,17 +290,27 @@ impl lgwks_deps::axum::serve::Listener for TlsListener {
     }
 }
 
+impl Connected<IncomingStream<'_, TlsListener>> for Handle {
+    fn connect_info(stream: IncomingStream<'_, TlsListener>) -> Self {
+        Self::of(stream.io().conn())
+    }
+}
+
 /// Accept connections until `stop`, handshaking each on a task of its own, at
-/// most [`MAX_HANDSHAKES`] at once.
+/// most [`MAX_HANDSHAKES`] at once. A connection permit is taken before each
+/// accept, so a full edge leaves the rest in the kernel's backlog.
 async fn accept_loop(
     listener: TcpListener,
     acceptor: TlsAcceptor,
+    gate: Gate,
     sender: mpsc::Sender<Session>,
     stop: CancellationToken,
 ) {
     let mut handshakes: JoinSet<()> = JoinSet::new();
+    let mut held: Option<OwnedSemaphorePermit> = None;
     loop {
         let room = has_room(handshakes.len());
+        let waiting = held.is_none();
         crate::rt::select! {
             () = stop.cancelled() => break,
             Some(joined) = handshakes.join_next(), if !handshakes.is_empty() => {
@@ -302,10 +318,12 @@ async fn accept_loop(
                     lgwks_std::trace::warn!(%error, "app: a TLS handshake task ended abnormally");
                 }
             }
-            accepted = listener.accept(), if room => match accepted {
+            permit = gate.permit(), if waiting => held = Some(permit),
+            accepted = listener.accept(), if room && !waiting => match accepted {
                 Ok((stream, peer)) => {
-                    let handshake = handshake(acceptor.clone(), stream, peer, sender.clone());
-                    handshakes.spawn(handshake);
+                    let Some(permit) = held.take() else { continue };
+                    let session = (acceptor.clone(), gate.clone(), permit);
+                    handshakes.spawn(handshake(session, stream, peer, sender.clone()));
                 }
                 Err(error) if connection_error(&error) => {
                     lgwks_std::trace::debug!(%error, "app: a connection ended before accept");
@@ -346,9 +364,10 @@ fn connection_error(error: &io::Error) -> bool {
     )
 }
 
-/// Handshake `stream` within [`HANDSHAKE_DEADLINE`] and queue the session.
+/// Handshake `stream` within [`HANDSHAKE_DEADLINE`] and queue the session,
+/// watched under the gate and holding the permit its accept took.
 async fn handshake(
-    acceptor: TlsAcceptor,
+    (acceptor, gate, permit): (TlsAcceptor, Gate, OwnedSemaphorePermit),
     stream: TcpStream,
     peer: SocketAddr,
     ready: mpsc::Sender<Session>,
@@ -366,7 +385,7 @@ async fn handshake(
             return;
         }
     };
-    if let Err(_unserved) = ready.send((session, peer)).await {
+    if let Err(_unserved) = ready.send((gate.watch(session, permit), peer)).await {
         lgwks_std::trace::debug!(%peer, "app: the edge stopped before a session was served");
     }
 }

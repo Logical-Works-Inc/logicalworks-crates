@@ -39,6 +39,7 @@ const STOREFRONT_EDGES: &[&str] = &[
     "quote",
     "axum",
     "tower-http",
+    "http-body",
     "llm-guard",
     "appcui",
     "bevy_ecs",
