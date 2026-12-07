@@ -10,12 +10,14 @@
 //! any order leave the root behind, or remove it while one still lives.
 
 use super::{
-    ABANDONED_AFTER, OWNER, ROOT, ROOT_PREFIX, ROOTS_CLAIM, SWEEP_EVERY, Scratch, abandoned, claim,
-    elapsed_enough, open_root, sweep_dead_roots, sweeps_roots,
+    ABANDONED_AFTER, CHECK_EVERY, OWNER, ROOT, ROOT_PREFIX, ROOTS_CLAIM, SWEEP_EVERY, Scanning,
+    Scratch, abandoned, budget_left, claim, elapsed_enough, open_root, sweep_abandoned_by,
+    sweep_dead_roots, sweeps_roots,
 };
 use lgwks_std::seeded::Seeded;
 use std::error::Error;
 use std::fs::{self, File};
+use std::path::Path;
 use std::time::{Duration, SystemTime};
 
 /// What a sim reports when a precondition did not hold.
@@ -186,7 +188,7 @@ fn sim_scratch_root_sweep_claims_only_the_shared_dir() -> SimResult {
             .checked_add(Duration::from_millis(draw.below(1_000_000)?))
             .ok_or("a drawn instant overflows")?;
         assert_eq!(
-            sweeps_roots(&parent, due, now),
+            sweeps_roots(&parent, due, now).is_some(),
             due,
             "seed {seed}: a private parent sweeps exactly when due"
         );
@@ -244,7 +246,7 @@ fn sim_scratch_machine_claim_matches_the_model() -> SimResult {
         };
         let want = due && !contended;
         assert_eq!(
-            claim(&stamp, now),
+            claim(&stamp, now).is_some(),
             want,
             "seed {seed}: due={due} contended={contended}"
         );
@@ -305,7 +307,7 @@ fn sim_scratch_dead_roots_match_the_model() -> SimResult {
                 }
             }
         }
-        let removed = sweep_dead_roots(&parent, &keep, now);
+        let removed = sweep_dead_roots(&parent, &keep, now, &mut || true);
         let want_gone = kind == 0;
         assert_eq!(
             removed,
@@ -361,5 +363,199 @@ fn sim_scratch_a_root_removed_from_outside_is_replaced() -> SimResult {
         "the last drop closes the root"
     );
     assert!(!fresh.exists(), "no root outlives its children");
+    Ok(())
+}
+
+/// Names a temp dir fills with that no abandoned-writer sweep may stat: the
+/// shapes #1215 found leaked on the build Mac, numbered. The oracle counts
+/// stats, so it holds at any count; 200,000 was measured once (ADR 0108), and
+/// 20,000 keeps this sim inside the mutation gate's budget.
+const FILLER: usize = 20_000;
+/// A shaped file's names are drawn from these suffix letters.
+const SUFFIX: &[u8] = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+
+/// A fresh held root to sweep, so no concurrent sweep removes it.
+fn held_dir() -> std::io::Result<(std::path::PathBuf, File)> {
+    open_root(&std::env::temp_dir())
+}
+
+/// Make a regular file `name` in `dir`, last written at `at`.
+fn touch(dir: &Path, name: &str, at: SystemTime) -> SimResult {
+    File::create(dir.join(name))?.set_modified(at)?;
+    Ok(())
+}
+
+/// #1215, measured 2026-12-05: a Darwin temp dir of 147,035 leaked entries hung
+/// a supervisor for minutes, because the sweep stat'd every entry before it
+/// read the name. Model: a stat per `xcrun_db-` + 8 name and none for any
+/// other; the idle regular ones go, a young one, a directory and every near
+/// miss stay.
+#[test]
+fn sim_scratch_sweep_stats_only_shaped_names() -> SimResult {
+    let (dir, _owner) = held_dir()?;
+    let now = SystemTime::UNIX_EPOCH
+        .checked_add(Duration::from_secs(1_700_000_000))
+        .ok_or("the base instant overflows")?;
+    let old = now
+        .checked_sub(ABANDONED_AFTER.saturating_mul(6))
+        .ok_or("the old instant underflows")?;
+    for n in 0..FILLER {
+        let name = match n % 4 {
+            0 => format!(".tmp{n:06}"),
+            1 => format!("{n}-director-x"),
+            2 => format!("{n}-state-y"),
+            _ => format!("xcrun_db-{n:09}"),
+        };
+        touch(&dir, &name, old)?;
+    }
+    let mut draw = Seeded::from_seed(1_215);
+    let (mut shaped_names, mut want_gone) = (0_usize, Vec::new());
+    for n in 0..256_usize {
+        let mut name = String::from("xcrun_db-");
+        for _ in 0..8 {
+            let at = draw.index(SUFFIX.len())?;
+            name.push(char::from(*SUFFIX.get(at).ok_or("suffix letter")?));
+        }
+        if dir.join(&name).exists() {
+            continue;
+        }
+        shaped_names = shaped_names.saturating_add(1);
+        match n % 3 {
+            0 => fs::create_dir(dir.join(&name))?,
+            1 => touch(&dir, &name, now)?,
+            _ => {
+                touch(&dir, &name, old)?;
+                want_gone.push(name);
+            }
+        }
+    }
+    let mut stats = 0_usize;
+    let removed = sweep_abandoned_by(
+        &dir,
+        now,
+        &mut |path| {
+            stats = stats.saturating_add(1);
+            path.symlink_metadata()
+        },
+        &mut || true,
+    );
+    let left: Vec<&String> = want_gone
+        .iter()
+        .filter(|name| dir.join(name).exists())
+        .collect();
+    let filler = [
+        ".tmp000000",
+        "1-director-x",
+        "2-state-y",
+        "xcrun_db-000000003",
+    ];
+    let filler_left = filler.iter().all(|name| dir.join(name).exists());
+    // The dir goes before the verdict, so a failing run leaves no residue.
+    fs::remove_dir_all(&dir)?;
+    assert_eq!(
+        stats, shaped_names,
+        "one stat per shaped name, none for filler"
+    );
+    assert_eq!(
+        removed,
+        want_gone.len(),
+        "exactly the idle regular files go"
+    );
+    assert!(
+        left.is_empty(),
+        "every idle shaped file is swept: {left:?} stay"
+    );
+    assert!(filler_left, "filler and near misses stay");
+    Ok(())
+}
+
+/// A spent budget stops the scan at its next check: with `k` checks granted, a
+/// dir of shaped idle files loses exactly `min(total, k * CHECK_EVERY)`.
+#[test]
+fn sim_scratch_a_spent_budget_stops_the_scan() -> SimResult {
+    let now = SystemTime::UNIX_EPOCH
+        .checked_add(Duration::from_secs(1_700_000_000))
+        .ok_or("the base instant overflows")?;
+    let old = now
+        .checked_sub(ABANDONED_AFTER.saturating_mul(6))
+        .ok_or("the old instant underflows")?;
+    let total = CHECK_EVERY.saturating_mul(3).saturating_add(5);
+    for granted in 0..=4_usize {
+        let (dir, owner) = held_dir()?;
+        // Only shaped files remain, so every entry seen is one the model counts.
+        drop(owner);
+        fs::remove_file(dir.join(OWNER))?;
+        for n in 0..total {
+            touch(&dir, &format!("xcrun_db-{n:08}"), old)?;
+        }
+        let mut checks = 0_usize;
+        let removed =
+            sweep_abandoned_by(&dir, now, &mut |path| path.symlink_metadata(), &mut || {
+                checks = checks.saturating_add(1);
+                checks <= granted
+            });
+        fs::remove_dir_all(&dir)?;
+        assert_eq!(
+            removed,
+            total.min(granted.saturating_mul(CHECK_EVERY)),
+            "{granted} checks granted"
+        );
+    }
+    Ok(())
+}
+
+/// The budget's edge: time left while less than the budget is spent, none once
+/// all of it is, judged on drawn durations, never a clock.
+#[test]
+fn sim_scratch_the_budget_ends_at_its_deadline() -> SimResult {
+    for seed in 0..512_u64 {
+        let mut draw = Seeded::from_seed(seed);
+        let budget = Duration::from_millis(draw.below(1_000)?);
+        let spent = Duration::from_millis(draw.below(1_000)?);
+        assert_eq!(budget_left(spent, budget), spent < budget, "seed {seed}");
+    }
+    let budget = Duration::from_millis(100);
+    assert!(!budget_left(budget, budget), "none once all of it is spent");
+    assert!(
+        budget_left(budget.saturating_sub(Duration::from_nanos(1)), budget),
+        "a nanosecond short still has budget"
+    );
+    Ok(())
+}
+
+/// #1215: eight threads scanned at once, and a scan longer than the interval
+/// was joined by the next machine-wide. Model: one scan per process while the
+/// first runs, and a held stamp refuses a due claim until it drops.
+#[test]
+fn sim_scratch_one_scan_at_a_time() -> SimResult {
+    let first = Scanning::begin().ok_or("the first scan begins")?;
+    assert!(
+        Scanning::begin().is_none(),
+        "a second scan waits for the first"
+    );
+    drop(first);
+    assert!(
+        Scanning::begin().is_some(),
+        "a finished scan frees the next"
+    );
+    let (parent, _owner) = held_dir()?;
+    let stamp = parent.join(".lgwks-sweep-sim");
+    let now = SystemTime::UNIX_EPOCH
+        .checked_add(Duration::from_secs(1_700_000_000))
+        .ok_or("the base instant overflows")?;
+    let later = now
+        .checked_add(SWEEP_EVERY.saturating_mul(3))
+        .ok_or("the later instant overflows")?;
+    let held = claim(&stamp, now).ok_or("a fresh stamp is won")?;
+    assert!(
+        claim(&stamp, later).is_none(),
+        "a held stamp refuses a due claim"
+    );
+    drop(held);
+    assert!(
+        claim(&stamp, later).is_some(),
+        "a dropped stamp is won when due"
+    );
+    fs::remove_dir_all(&parent)?;
     Ok(())
 }
