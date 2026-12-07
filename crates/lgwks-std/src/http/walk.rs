@@ -347,18 +347,20 @@ fn send_hop<'headers>(
 /// origin carries none. The hop count is bounded by [`redirect_limit`], and
 /// each hop's target is recorded, sanitized, in the response's chain.
 ///
-/// `agent` lives longer than one call when it comes from a
-/// [`Client`](super::Client): a second request to an origin this agent
+/// `routes` lives longer than one call when it comes from a
+/// [`Client`](super::Client): a second request to an origin a route's agent
 /// already reached reuses the idle keep-alive connection. Request-level
 /// timeouts never affect pool sharing, so the per-hop resolve override below
-/// keeps the literal fast path on a shared agent too.
+/// keeps the literal fast path on a shared agent too. Each hop picks its
+/// route itself (ADR 0110), so a redirect to loopback never leaves through a
+/// proxy the first hop used.
 pub(super) fn exchange_on(
-    agent: &ureq::Agent,
+    routes: &super::proxy::Routes,
     url: &str,
     method: Method<'_>,
     options: &Options,
 ) -> Result<Response, Error> {
-    let answered = walk(agent, url, method, options)?;
+    let answered = walk(routes, url, method, options)?;
     match answered {
         Answered::Buffered(response) => Ok(response),
         Answered::Streamed(_) => Err(failure(
@@ -376,12 +378,12 @@ pub(super) fn exchange_on(
 /// wire as a [`StreamResponse`](super::StreamResponse) instead of being
 /// drained under the ceiling.
 pub(super) fn exchange_stream_on(
-    agent: &ureq::Agent,
+    routes: &super::proxy::Routes,
     url: &str,
     method: Method<'_>,
     options: &Options,
 ) -> Result<super::StreamResponse, Error> {
-    let answered = walk_stream(agent, url, method, options)?;
+    let answered = walk_stream(routes, url, method, options)?;
     match answered {
         Answered::Streamed(response) => Ok(response),
         Answered::Buffered(_) => Err(failure(
@@ -405,22 +407,22 @@ enum Answered {
 
 /// Run the redirect walk, draining the final response under the ceiling.
 fn walk(
-    agent: &ureq::Agent,
+    routes: &super::proxy::Routes,
     url: &str,
     method: Method<'_>,
     options: &Options,
 ) -> Result<Answered, Error> {
-    walk_with(agent, url, method, options, false)
+    walk_with(routes, url, method, options, false)
 }
 
 /// Run the redirect walk, leaving the final body on the wire.
 fn walk_stream(
-    agent: &ureq::Agent,
+    routes: &super::proxy::Routes,
     url: &str,
     method: Method<'_>,
     options: &Options,
 ) -> Result<Answered, Error> {
-    walk_with(agent, url, method, options, true)
+    walk_with(routes, url, method, options, true)
 }
 
 /// Run one call, following redirects under the caller's policy.
@@ -428,7 +430,7 @@ fn walk_stream(
 /// `stream` decides what the final hop delivers: drained under the ceiling
 /// or left on the wire. Every hop before the last is identical either way.
 fn walk_with(
-    agent: &ureq::Agent,
+    routes: &super::proxy::Routes,
     url: &str,
     method: Method<'_>,
     options: &Options,
@@ -472,6 +474,7 @@ fn walk_with(
             .clone()
             .any(|header| header.0.eq_ignore_ascii_case("user-agent")))
         .then_some(options.user_agent.as_str());
+        let agent = routes.agent_for_hop(&target);
         let response = send_hop(
             agent, &target, method, headers, user_agent, remaining, resolve,
         )?;

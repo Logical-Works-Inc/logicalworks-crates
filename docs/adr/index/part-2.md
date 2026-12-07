@@ -63,3 +63,4 @@ The second part of the record index. The fields each record holds, and records 0
 | [0107](../0107-the-app-edge-serves-tls-and-holds-each-tenant-to-its-limits.md) | The app edge serves TLS in process and holds each tenant to its own limits |
 | [0108](../0108-a-temp-sweep-reads-names-before-it-stats.md) | A temp sweep reads names before it stats, runs once at a time, and stops at a budget |
 | [0109](../0109-hash-derives-keys-and-wipes-them.md) | lgwks_std::hash derives keys, keys a stream, and wipes the key it holds |
+| [0110](../0110-http-is-direct-unless-a-proxy-is-asked-for.md) | lgwks_std::http is direct unless a proxy is asked for |

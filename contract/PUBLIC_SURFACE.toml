@@ -380,10 +380,13 @@
 # `new_derive_key` and `finalize_key` (#1213, #1176, ADR 0109).
 "crates/lgwks-std/src/hash.rs" = 21
 "crates/lgwks-std/src/hex.rs" = 4
-"crates/lgwks-std/src/http.rs" = 31
+# +2: `Options::proxy` and the `Proxy` re-export; the default proxy choice is ADR 0110 (#1169).
+"crates/lgwks-std/src/http.rs" = 33
 "crates/lgwks-std/src/http/address.rs" = 2
 "crates/lgwks-std/src/http/exchange.rs" = 1
 "crates/lgwks-std/src/http/pool.rs" = 12
+# `Proxy`: whether a hop dials its target or the environment's proxy (ADR 0110, #1169).
+"crates/lgwks-std/src/http/proxy.rs" = 1
 "crates/lgwks-std/src/http/response.rs" = 9
 "crates/lgwks-std/src/http/stream.rs" = 28
 "crates/lgwks-std/src/http/tls.rs" = 4
@@ -635,7 +638,10 @@
 "crates/lgwks-std/src/hash.rs" = 8
 # The replace, its error and both syncs show their direct call (#1141).
 "crates/lgwks-std/src/fs/replace.rs" = 4
+# #1169: the proxy opt-in sits on an egress builder, below `script!`, so its doors show their direct call.
+"crates/lgwks-std/src/http.rs" = 1
 "crates/lgwks-std/src/http/pool.rs" = 1
+"crates/lgwks-std/src/http/proxy.rs" = 1
 "crates/lgwks-std/src/http/response.rs" = 9
 "crates/lgwks-std/src/http/stream.rs" = 2
 "crates/lgwks-std/src/http/tls.rs" = 1

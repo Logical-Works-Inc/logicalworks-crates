@@ -15,8 +15,8 @@
 use std::time::Duration;
 
 use lgwks_std::http::{
-    self, BodyPolicy, Client, Options, Page, Paginate, PaginationLimits, PoolConfig, Response,
-    TlsOptions,
+    self, BodyPolicy, Client, Options, Page, Paginate, PaginationLimits, PoolConfig, Proxy,
+    Response, TlsOptions,
 };
 use lgwks_std::json;
 
@@ -156,14 +156,17 @@ fn tls_from_env() -> Result<TlsOptions, Setup> {
 ///
 /// The construction options are the poll's: a preview of at most
 /// `preview_bytes`, cut rather than refused, under a whole-call deadline so a
-/// redirect chain cannot give each hop its own timeout.
+/// redirect chain cannot give each hop its own timeout. An endpoint is an
+/// egress site, so it honours the machine's proxy variables as it honours its
+/// TLS ones (ADR 0110); a loopback endpoint still goes direct.
 pub(super) fn build(preview_bytes: usize) -> Result<Client, Setup> {
     let options = Options::default()
         .timeout(Duration::from_secs(TIMEOUT_SECS))
         .deadline(Duration::from_secs(TIMEOUT_SECS))
         .max_body_bytes(preview_bytes)
         .body_policy(BodyPolicy::Preview)
-        .tls(tls_from_env()?);
+        .tls(tls_from_env()?)
+        .proxy(Proxy::Environment);
     let pool = PoolConfig::default()
         .max_idle_connections(MAX_IDLE)
         .max_idle_connections_per_host(MAX_IDLE_PER_HOST)

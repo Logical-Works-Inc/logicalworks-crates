@@ -125,9 +125,17 @@ fn split_before<'text>(text: &'text str, delimiters: &[char]) -> (&'text str, &'
 /// no resolve bound for an IP literal, whose lookup is a parse that cannot
 /// block, and the caller's bound for a name. Request-level timeouts do not
 /// affect pool sharing, so literals keep the fast path on a shared agent too.
-pub(super) fn agent_for(options: &Options, pool: &super::PoolConfig) -> Result<ureq::Agent, Error> {
+///
+/// `proxy` is set on every agent, `None` included, so ureq never reads a proxy
+/// from the environment itself (ADR 0110): [`super::proxy::Routes`] decides
+/// which agent, direct or proxied, each hop goes out on.
+pub(super) fn agent_for(
+    options: &Options,
+    pool: &super::PoolConfig,
+    proxy: Option<ureq::Proxy>,
+) -> Result<ureq::Agent, Error> {
     let tls = options.tls.tls_config()?;
-    let mut builder = ureq::Agent::config_builder()
+    let builder = ureq::Agent::config_builder()
         // Do not also set ureq's global timeout: when it equals the phase
         // limits, its earlier absolute deadline masks the typed phase timeout.
         .timeout_global(None)
@@ -145,19 +153,19 @@ pub(super) fn agent_for(options: &Options, pool: &super::PoolConfig) -> Result<u
         .max_idle_connections(pool.max_idle_connections)
         .max_idle_connections_per_host(pool.max_idle_connections_per_host)
         .max_idle_age(pool.max_idle_age)
-        .tls_config(tls);
-    // A proxy resolves the target itself, so a rule would never see it, and
-    // ureq takes one from the environment unless told otherwise.
-    if options.addressing.is_set() {
-        builder = builder.proxy(None);
-    }
+        .tls_config(tls)
+        // Always explicit: ureq takes a proxy from the environment unless
+        // told otherwise. A proxy beside an address rule never gets here:
+        // `Routes` refuses that pairing first, since a proxy resolves the
+        // target itself and the rule would never see it.
+        .proxy(proxy);
     Ok(options.addressing.agent(builder.build()))
 }
 
 /// Whether per-call `options` change an agent-level setting of `base`.
 ///
 /// Agent-level settings (phase timeouts, TLS identity, pool sizes, address
-/// rule and lookup) are baked into the agent when it is built, so a per-call
+/// rule and lookup, proxy) are baked into the agent when it is built, so a per-call
 /// value that differs runs that call on a one-shot agent instead of the pool,
 /// whose connections another rule may have admitted: still correct, just
 /// unpooled for that call. Request-level settings (headers, the user agent,
@@ -170,21 +178,30 @@ pub(super) fn agent_settings_differ(base: &Options, options: &Options) -> bool {
         || !base
             .addressing
             .same(&options.addressing.or(&base.addressing))
+        || proxy_of(options.proxy.or(base.proxy)) != proxy_of(base.proxy)
+}
+
+/// The proxy an unset choice means: [`Proxy::Off`](super::Proxy::Off).
+fn proxy_of(choice: Option<super::Proxy>) -> super::Proxy {
+    match choice {
+        Some(proxy) => proxy,
+        None => super::Proxy::Off,
+    }
 }
 
 /// Run one call on a fresh one-shot agent, following redirects under the
 /// caller's policy.
 ///
-/// The agent is built from `options` for this call only and dropped with it.
-/// The walk in [`super::walk`] owns the hop loop; this entry owns the agent
-/// it walks on.
+/// The routes are built from `options` for this call only and dropped with
+/// it. The walk in [`super::walk`] owns the hop loop; this entry owns the
+/// agents it walks on.
 pub(super) fn exchange(
     url: &str,
     method: super::walk::Method<'_>,
     options: &Options,
 ) -> Result<Response, Error> {
-    let agent = agent_for(options, &options.pool)?;
-    super::walk::exchange_on(&agent, url, method, options)
+    let routes = super::proxy::Routes::build(options, &options.pool)?;
+    super::walk::exchange_on(&routes, url, method, options)
 }
 
 /// Remove userinfo, query and fragment from an absolute target for receipts.

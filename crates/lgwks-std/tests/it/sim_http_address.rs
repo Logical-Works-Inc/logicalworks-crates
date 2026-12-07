@@ -641,8 +641,9 @@ mod sim {
 
     /// The variable naming the origin port; set only on the proxy test's child.
     const CHILD_PORT: &str = "LGWKS_ADDRESS_CHILD_PORT";
-    /// The variable saying whether the child sets a rule.
-    const CHILD_RULED: &str = "LGWKS_ADDRESS_CHILD_RULED";
+    /// The variable naming the child's call: `ruled`, `default` or
+    /// `environment`.
+    const CHILD_MODE: &str = "LGWKS_ADDRESS_CHILD_MODE";
 
     /// The proxy test's child: one exchange in a process whose environment
     /// names a proxy. It does nothing in an ordinary run.
@@ -651,19 +652,29 @@ mod sim {
         let Ok(port) = std::env::var(CHILD_PORT) else {
             return Ok(());
         };
-        let url = format!("http://service.test:{port}/");
-        if std::env::var(CHILD_RULED)? == "yes" {
+        let mode = std::env::var(CHILD_MODE)?;
+        if mode == "ruled" {
             let options = quick()
                 .address_rule(|address| address.is_loopback())
                 .lookup(|_name| Ok(vec![V4_LOOPBACK]));
             assert_eq!(
-                http::get_with(&url, &options)?.body(),
+                http::get_with(&format!("http://service.test:{port}/"), &options)?.body(),
                 b"origin",
                 "the ruled call dials the judged address itself"
             );
+        } else if mode == "default" {
+            // A literal, which ureq would have sent through the proxy too:
+            // only ADR 0110's default keeps it direct.
+            assert_eq!(
+                http::get_with(&format!("http://127.0.0.1:{port}/"), &quick())?.body(),
+                b"origin",
+                "a call that asked for no proxy dials its target"
+            );
         } else {
-            let options = Options::default().timeout(Duration::from_millis(500));
-            let answer = http::get_with(&url, &options);
+            let options = Options::default()
+                .timeout(Duration::from_millis(500))
+                .proxy(http::Proxy::Environment);
+            let answer = http::get_with(&format!("http://service.test:{port}/"), &options);
             assert!(
                 answer.is_err(),
                 "the silent proxy answers nothing: {answer:?}"
@@ -672,9 +683,9 @@ mod sim {
         Ok(())
     }
 
-    /// Run [`the_exchange_a_proxied_child_makes`] with every proxy variable
-    /// naming `proxy`.
-    fn proxied_child(origin: u16, proxy: u16, ruled: &str) -> Outcome {
+    /// Run [`the_exchange_a_proxied_child_makes`] in `mode`, with every proxy
+    /// variable cleared but `HTTP_PROXY`, which names `proxy`.
+    fn proxied_child(origin: u16, proxy: u16, mode: &str) -> Outcome {
         let mut command = lgwks_std::process::Command::new(std::env::current_exe()?);
         command
             .args([
@@ -683,7 +694,7 @@ mod sim {
                 "--test-threads=1",
             ])
             .env(CHILD_PORT, origin.to_string())
-            .env(CHILD_RULED, ruled);
+            .env(CHILD_MODE, mode);
         for variable in ["NO_PROXY", "ALL_PROXY", "HTTPS_PROXY", "HTTP_PROXY"] {
             command.env_remove(variable.to_ascii_lowercase());
             command.env_remove(variable);
@@ -691,24 +702,34 @@ mod sim {
         command.env("HTTP_PROXY", format!("http://127.0.0.1:{proxy}"));
         let output = command.output()?;
         let said = String::from_utf8_lossy(&output.stdout);
-        assert!(output.status.success(), "ruled={ruled}: {said}");
+        assert!(output.status.success(), "mode={mode}: {said}");
         assert!(said.contains("1 passed"), "the child test ran: {said}");
         Ok(())
     }
 
+    /// Requirement (ADR 0110, #1169): a process's `HTTP_PROXY` reroutes only
+    /// a call that asked for [`http::Proxy::Environment`]. A ruled call and a
+    /// default call dial the origin; the control proves the variable was live.
     #[test]
-    fn the_rule_turns_the_environment_proxy_off() -> Outcome {
+    fn the_environment_proxy_is_used_only_when_asked() -> Outcome {
         let (origin, origin_port) = listen(V4_LOOPBACK)?;
         let (proxy, proxy_port) = listen(V4_LOOPBACK)?;
-        let (ran, heads) = served(&origin, &[ok("origin")], || {
-            proxied_child(origin_port, proxy_port, "yes")
+        let (ran, heads) = served(&origin, &[ok("origin"), ok("origin")], || {
+            proxied_child(origin_port, proxy_port, "ruled")?;
+            proxied_child(origin_port, proxy_port, "default")
         })?;
         ran?;
-        assert_eq!(heads.len(), 1, "the origin served the ruled call");
-        assert!(!was_reached(&proxy)?, "the ruled call went to the proxy");
-        // The control: with no rule the proxy variable still applies.
-        proxied_child(origin_port, proxy_port, "no")?;
-        assert!(was_reached(&proxy)?, "without a rule the proxy is used");
+        assert_eq!(
+            heads.len(),
+            2,
+            "the origin served the ruled and default calls"
+        );
+        assert!(
+            !was_reached(&proxy)?,
+            "a call that asked for no proxy reached one"
+        );
+        proxied_child(origin_port, proxy_port, "environment")?;
+        assert!(was_reached(&proxy)?, "the opted-in call goes to the proxy");
         Ok(())
     }
 }
