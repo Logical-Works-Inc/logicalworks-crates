@@ -366,7 +366,8 @@ async fn fetch_in(
 
 /// The pooled client one fetch drives: `per_phase` bounds each phase and the
 /// whole, the body is read whole to the declared ceiling, and the declared
-/// headers ride on every attempt.
+/// headers ride on every attempt. A flow's fetch is egress, so it honours the
+/// machine's proxy variables (ADR 0110); a loopback target still goes direct.
 fn fetch_client(
     options: &FetchOptions,
     per_phase: std::time::Duration,
@@ -375,7 +376,8 @@ fn fetch_client(
         .timeout(per_phase)
         .deadline(per_phase)
         .max_body_bytes(options.max_body_bytes)
-        .body_policy(BodyPolicy::Whole);
+        .body_policy(BodyPolicy::Whole)
+        .proxy(lgwks_std::http::Proxy::Environment);
     for header in options.headers.iter() {
         exchange = exchange.header(header.0.clone(), header.1.clone());
     }

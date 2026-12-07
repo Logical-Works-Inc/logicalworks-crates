@@ -22,6 +22,12 @@
 //!
 //! [`Options::address_rule`]: crate::http::Options::address_rule
 //!
+//! Every exchange dials its target unless its options ask for
+//! [`Proxy::Environment`]: no `HTTP_PROXY` a process inherits reroutes a
+//! call, as no inherited `SSL_CERT_FILE` changes its roots (ADR 0110).
+//!
+//! [`Proxy::Environment`]: crate::http::Proxy::Environment
+//!
 //! Response bodies are read under a ceiling the caller declares
 //! ([`Options::max_body_bytes`], 8 MiB by default). A body that reaches the
 //! ceiling is refused with [`Error::BodyTooLarge`] rather than truncated
@@ -289,6 +295,9 @@ pub struct Options {
     /// The address rule and lookup ([`Options::address_rule`],
     /// [`Options::lookup`]). Neither is set by default.
     addressing: address::Addressing,
+    /// The route choice ([`Options::proxy`]). `None` is [`Proxy::Off`] and
+    /// keeps a [`Client`]'s choice on a per-call value.
+    proxy: Option<Proxy>,
 }
 
 impl Default for Options {
@@ -304,6 +313,7 @@ impl Default for Options {
             pool: PoolConfig::default(),
             tls: TlsOptions::default(),
             addressing: address::Addressing::default(),
+            proxy: None,
         }
     }
 }
@@ -330,6 +340,7 @@ impl fmt::Debug for Options {
             .field("pool", &self.pool)
             .field("tls", &self.tls)
             .field("addressing", &self.addressing)
+            .field("proxy", &self.proxy)
             .finish()
     }
 }
@@ -443,6 +454,32 @@ impl Options {
         self.tls = tls;
         self
     }
+
+    /// Where this exchange's hops go. The default is [`Proxy::Off`]: every hop
+    /// dials its target and no ambient variable is read.
+    ///
+    /// [`Proxy::Environment`] is for an egress site that must reach the
+    /// internet through a corporate proxy. It reads the proxy for each hop's
+    /// scheme and `NO_PROXY` when the client or call is built. A loopback
+    /// target always goes direct. Beside an address rule or lookup it is
+    /// refused with [`Error::ProxyBypassesAddressRule`].
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// use lgwks_std::http::{Client, Options, Proxy};
+    /// // An egress client that honours the machine's proxy variables.
+    /// let egress = Client::new(Options::default().proxy(Proxy::Environment))?;
+    /// assert_eq!(egress.options().headers().len(), 0);
+    /// # Ok(())
+    /// # }
+    /// ```
+    #[must_use]
+    pub fn proxy(mut self, proxy: Proxy) -> Self {
+        self.proxy = Some(proxy);
+        self
+    }
 }
 
 // ── Error ───────────────────────────────────────────────────────────────────
@@ -488,6 +525,10 @@ pub enum Error {
         /// The first refused address, as the host answered it.
         address: std::net::IpAddr,
     },
+    /// [`Proxy::Environment`] was asked for beside an address rule or lookup.
+    /// A proxy resolves the target itself, so the rule could never judge the
+    /// address it dials; the pairing is refused before any socket opens.
+    ProxyBypassesAddressRule,
 }
 
 impl fmt::Display for Error {
@@ -524,6 +565,11 @@ impl fmt::Display for Error {
                 f,
                 "host `{host}` answers {address}, which the address rule refuses; none of that \
                  answer was dialled"
+            ),
+            Self::ProxyBypassesAddressRule => write!(
+                f,
+                "the environment's proxy was asked for beside an address rule or lookup; a proxy \
+                 resolves the target itself, so the rule could not judge it"
             ),
         }
     }
@@ -630,11 +676,12 @@ pub fn post_with(
 // decides which caller headers each hop carries lives in `walk` so the hop
 // loop reads as one decision; `pool` holds the caller-owned pooled client,
 // `stream` the wire-still-open bodies, events and pages, `tls` the
-// private-CA and identity seam, and `address` the rule every dialled address
-// passes.
+// private-CA and identity seam, `address` the rule every dialled address
+// passes, and `proxy` the route each hop goes out on.
 mod address;
 mod exchange;
 mod pool;
+mod proxy;
 mod response;
 mod stream;
 mod tls;
@@ -643,6 +690,7 @@ mod walk;
 use exchange::exchange;
 pub use exchange::validate_url;
 pub use pool::{Client, PoolConfig};
+pub use proxy::Proxy;
 use response::Head;
 pub use response::Response;
 pub use stream::{

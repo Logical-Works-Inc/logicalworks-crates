@@ -85,17 +85,20 @@ impl PoolConfig {
 /// `post_with` take per-call options whose request-level settings (headers,
 /// body ceiling and policy, redirect policy, deadline remainder) override
 /// the client's for that call. Agent-level settings (timeouts, identity,
-/// pool sizes, address rule and lookup) come from the construction options; a
-/// per-call value that differs runs that call on a one-shot agent instead of
-/// the pool. A call whose options carry no address rule or lookup keeps the
-/// client's.
+/// pool sizes, address rule and lookup, proxy) come from the construction
+/// options; a per-call value that differs runs that call on a one-shot agent
+/// instead of the pool. A call whose options carry no address rule, lookup or
+/// proxy keeps the client's.
 ///
 /// Cloning shares the pool: every clone reuses the same idle connections.
-/// Dropping every clone closes every pooled connection.
+/// Dropping every clone closes every pooled connection. Under
+/// [`Proxy::Environment`](super::Proxy::Environment) each route (direct, the
+/// http proxy, the https proxy) keeps its own pool.
 #[derive(Debug, Clone)]
 pub struct Client {
-    /// The pooled agent. Shared across clones by ureq's own `Arc`.
-    agent: ureq::Agent,
+    /// The pooled agents, one per route. Shared across clones by ureq's own
+    /// `Arc`.
+    routes: super::proxy::Routes,
     /// The construction options: defaults for every exchange.
     options: Options,
 }
@@ -112,9 +115,9 @@ impl Client {
 
     /// Build a client with an explicit pool.
     pub fn with_pool(options: Options, pool: PoolConfig) -> Result<Self, Error> {
-        let agent = super::exchange::agent_for(&options, &pool)?;
+        let routes = super::proxy::Routes::build(&options, &pool)?;
         Ok(Self {
-            agent,
+            routes,
             options: options.pool(pool),
         })
     }
@@ -146,7 +149,7 @@ impl Client {
     /// Run one exchange on this client's agent, or on a one-shot agent when
     /// the per-call options change an agent-level setting.
     ///
-    /// A call whose options carry no address rule or lookup keeps the
+    /// A call whose options carry no address rule, lookup or proxy keeps the
     /// client's: leaving one out never lifts it.
     fn exchange(
         &self,
@@ -155,14 +158,21 @@ impl Client {
         options: &Options,
     ) -> Result<Response, Error> {
         if super::exchange::agent_settings_differ(&self.options, options) {
-            let one_shot = Options {
-                addressing: options.addressing.or(&self.options.addressing),
-                ..options.clone()
-            };
-            let agent = super::exchange::agent_for(&one_shot, &one_shot.pool)?;
-            return super::walk::exchange_on(&agent, url, method, &one_shot);
+            let one_shot = self.one_shot(options);
+            let routes = super::proxy::Routes::build(&one_shot, &one_shot.pool)?;
+            return super::walk::exchange_on(&routes, url, method, &one_shot);
         }
-        super::walk::exchange_on(&self.agent, url, method, options)
+        super::walk::exchange_on(&self.routes, url, method, options)
+    }
+
+    /// Per-call `options` with the client's address rule, lookup and proxy
+    /// wherever the call left them out.
+    fn one_shot(&self, options: &Options) -> Options {
+        Options {
+            addressing: options.addressing.or(&self.options.addressing),
+            proxy: options.proxy.or(self.options.proxy),
+            ..options.clone()
+        }
     }
 
     /// GET `url` as a stream, with the construction options.
@@ -174,7 +184,7 @@ impl Client {
     /// A server-sent event stream is the same call:
     /// [`StreamResponse::into_sse`] dispatches its body as events.
     pub fn get_stream(&self, url: &str) -> Result<StreamResponse, Error> {
-        super::walk::exchange_stream_on(&self.agent, url, Method::Get, &self.options)
+        super::walk::exchange_stream_on(&self.routes, url, Method::Get, &self.options)
     }
 
     /// POST `body` to `url` with `content_type` and per-call `options`, and
@@ -218,13 +228,10 @@ impl Client {
     ) -> Result<StreamResponse, Error> {
         let method = Method::Post { content_type, body };
         if super::exchange::agent_settings_differ(&self.options, options) {
-            let one_shot = Options {
-                addressing: options.addressing.or(&self.options.addressing),
-                ..options.clone()
-            };
-            let agent = super::exchange::agent_for(&one_shot, &one_shot.pool)?;
-            return super::walk::exchange_stream_on(&agent, url, method, &one_shot);
+            let one_shot = self.one_shot(options);
+            let routes = super::proxy::Routes::build(&one_shot, &one_shot.pool)?;
+            return super::walk::exchange_stream_on(&routes, url, method, &one_shot);
         }
-        super::walk::exchange_stream_on(&self.agent, url, method, options)
+        super::walk::exchange_stream_on(&self.routes, url, method, options)
     }
 }
