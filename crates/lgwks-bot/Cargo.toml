@@ -87,7 +87,7 @@ fs = ["io", "lgwks_deps/tokio-fs"]
 # `script` modules `app` and `rt::serve` import: without it `edge` alone did not
 # compile (`the_edge_feature_carries_the_modules_it_imports`). It carries
 # `signal`: a served flow drains on `SIGTERM` and `SIGINT` (ADR 0078).
-edge = ["net", "script", "signal", "lgwks_deps/axum"]
+edge = ["net", "script", "signal", "lgwks_deps/axum", "lgwks_std/process"]
 # `tls`: `App::serve_tls`, TLS 1.2 and 1.3 terminated in process on rustls and
 # ring through the storefront's `edge-tls`, with no reverse proxy (ADR 0107).
 tls = ["edge", "lgwks_deps/edge-tls"]

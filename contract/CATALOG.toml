@@ -462,8 +462,8 @@ file = "crates/lgwks-deps/src/lib.rs"
 crate = "lgwks_deps"
 feature = "axum"
 default = "off"
-reason = "revenue-slice HTTP routing; axum never builds unless selected. One flag: --features axum (ADR 0003)."
-words = ["axum", "http server", "routing", "web server", "tower"]
+reason = "revenue-slice HTTP routing, with http_body for a body wrapper's Frame (#1225); axum never builds unless selected. One flag: --features axum (ADR 0003)."
+words = ["axum", "http server", "routing", "web server", "tower", "http body", "body frame"]
 replaces = ["axum as a direct edge", "a hand-rolled http router"]
 
 [[capability]]

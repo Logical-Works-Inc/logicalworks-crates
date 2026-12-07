@@ -3413,6 +3413,7 @@ dependencies = [
  "cosmic-text",
  "ct-merkle",
  "genai",
+ "http-body",
  "jiff 1.0.2",
  "jsonschema",
  "lgwks_ast",

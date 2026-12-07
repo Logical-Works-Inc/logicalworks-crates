@@ -454,12 +454,15 @@ pub(crate) async fn serve_async(
     };
     prepared?;
     let routes = table::Table::build(routes)?;
-    let bound_listener =
-        lgwks_deps::tokio::net::TcpListener::from_std(listener).map_err(|cause| {
-            let refusal = ServeError::Io(cause);
-            lgwks_std::trace::debug!(error = ?refusal, "serve: the listener is refused");
-            refusal
-        })?;
+    // The one bounded connection loop (ADR 0111): cap, clocks, counters. Its
+    // drain is this serve's `drain_grace`, below.
+    let gate = crate::rt::conn::Gate::for_this_process(stop.clone());
+    let counters = Arc::clone(gate.counters());
+    let bound_listener = crate::rt::conn::tcp(listener, gate).map_err(|cause| {
+        let refusal = ServeError::Io(cause);
+        lgwks_std::trace::debug!(error = ?refusal, "serve: the listener is refused");
+        refusal
+    })?;
     let shared = Arc::new(Shared {
         routes,
         room: Arc::new(lgwks_deps::tokio::sync::Semaphore::new(
@@ -481,11 +484,12 @@ pub(crate) async fn serve_async(
     let mut owned = lgwks_deps::tokio::task::JoinSet::new();
     let serve_token = stop.clone();
     owned.spawn(async move {
-        let http = lgwks_deps::axum::serve(bound_listener, router)
+        let http = lgwks_deps::axum::serve(bound_listener, crate::rt::conn::served(router))
             .with_graceful_shutdown(serve_token.cancelled_owned());
         if let Err(error) = http.await {
             lgwks_std::trace::debug!(error = ?error, "serve: the server ended with an error");
         }
+        counters.report();
     });
     stop.cancelled().await;
     let (drained, cancelled) = drain_owned(&mut owned, shared, grace).await;

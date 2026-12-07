@@ -42,6 +42,9 @@ mod identity;
 mod lifeline;
 /// The process census a subreaper takes of what its child left (#1128 G2b);
 /// its rounds are portable, so every host's tests judge them.
+#[cfg(all(unix, feature = "process"))]
+mod open_files;
+
 #[cfg(any(all(target_os = "linux", feature = "process"), test))]
 mod orphans;
 /// What a zero-timeout wait on a Windows process handle answers: pure, so
@@ -87,6 +90,8 @@ pub use identity::{
 };
 #[cfg(all(unix, feature = "process"))]
 pub use lifeline::{LifelineHold, hold_device, hold_group, hold_run, lifeline_pid};
+#[cfg(all(unix, feature = "process"))]
+pub use open_files::raise_open_files;
 #[cfg(any(all(target_os = "linux", feature = "process"), test))]
 pub use orphans::Orphans;
 #[cfg(all(target_os = "linux", feature = "process"))]

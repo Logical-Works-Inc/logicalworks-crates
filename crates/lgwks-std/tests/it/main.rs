@@ -118,6 +118,8 @@ mod sim_legacy_edges;
 mod sim_legacy_fax;
 mod sim_lifeline;
 mod sim_locale;
+#[cfg(all(unix, feature = "process"))]
+mod sim_open_files;
 mod sim_orphan_reap;
 mod sim_pattern;
 mod sim_process_group;

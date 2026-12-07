@@ -76,7 +76,9 @@ appcui = ["dep:appcui"]
 # guard. Pure-Rust, permissive licences, default-off like every other
 # storefront group; the TLS the HTTP stack needs terminates at the OS reverse
 # proxy, so no TLS provider edge is admitted here (#728).
-axum = ["dep:axum"]
+# `http-body` rides with `axum`: the edge's request-body wrapper names its
+# `Frame`, which axum does not re-export (ADR 0111, #1225).
+axum = ["dep:axum", "dep:http-body"]
 tower-http = ["dep:tower-http"]
 llm-guard = ["dep:llm-guard"]
 # ML inference storefront. Candle is HuggingFace's minimalist Rust ML framework:
@@ -227,6 +229,8 @@ quote = { version = "1", optional = true }
 # no model download. All default-features off.
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "json", "tracing"], optional = true }
 tower-http = { version = "0.7", default-features = false, features = ["cors", "trace", "compression-gzip", "compression-deflate"], optional = true }
+# gap: Logical-Works-Inc/logicalworks-crates#1225
+http-body = { version = "1", default-features = false, optional = true }
 llm-guard = { version = "0.2", default-features = false, features = ["fuzzy"], optional = true }
 appcui = { version = "0.5.7", default-features = false, optional = true }
 # Bevy's ECS and the three crates that make it a runtime. `default-features =
