@@ -7,20 +7,12 @@ use crate::verb::RefreshReason;
 
 use super::EcsError;
 use super::bot::EcsBot;
-use super::ledger::Ledger;
-use super::resources::Chains;
-use super::resources::ChangeTicks;
+use super::resources::EcsChain;
 use super::resources::ForcedRefresh;
-use super::resources::Grants;
+#[cfg(doc)]
 use super::resources::Invalidated;
-use super::resources::Observed;
-use super::resources::Order;
-use super::resources::Policy;
 use super::resources::PollScratch;
-use super::resources::SourceId;
 use super::resources::StalledSource;
-use super::resources::TickReport;
-use super::wake::Cadences;
 use super::watchdog::MAX_IN_FLIGHT_POLLS;
 use super::watchdog::PollWatchdog;
 use super::watchdog::WavePoll;
@@ -137,7 +129,7 @@ impl EcsBot {
         revisions: &mut Vec<Option<u64>>,
         scratch: &mut PollScratch,
     ) -> u32 {
-        let count = self.world.non_send::<Chains>().0.len();
+        let count = self.state.chains.len();
         // Cleared and left empty: a slot per chain is filled the first time a
         // wave has a source to poll, below. A tick on which every source reports
         // the revision its value was read at polls nothing, and a `Result` the
@@ -163,9 +155,9 @@ impl EcsBot {
         scratch.stalled.clear();
         // Which `Wake` sources were woken since the last tick, taken once: a
         // wake that lands while this tick polls asks for the next tick.
-        let cadences = self.world.resource::<Cadences>();
+        let cadences = &self.state.cadences;
         cadences.take_wakes(&mut scratch.woken);
-        let now = self.world.resource::<Policy>().now;
+        let now = self.state.policy.now;
         let PollScratch {
             ref mut declared,
             ref mut stalled,
@@ -185,7 +177,7 @@ impl EcsBot {
         // rather than a guard: it does not. `Chains` is borrowed shared, nothing
         // in this function is mutably borrowed, and no system runs while a poll is
         // pending — so the guard *is* the owner, and the wave's pairs cost nothing.
-        let chains = self.world.non_send::<Chains>();
+        let chains = &self.state.chains;
         for wave_index in 0..count.div_ceil(MAX_IN_FLIGHT_POLLS) {
             let base = wave_index.saturating_mul(MAX_IN_FLIGHT_POLLS);
             let width = count.saturating_sub(base).min(MAX_IN_FLIGHT_POLLS);
@@ -201,10 +193,10 @@ impl EcsBot {
             // and the results below land on the chains that produced them.
             slots.clear();
             {
-                let ticks = self.world.non_send::<ChangeTicks>();
+                let ticks = &self.state.ticks;
                 for slot in 0..width {
                     let index = base.saturating_add(slot);
-                    let Some(chain) = chains.0.get(index) else {
+                    let Some(chain) = chains.get(index) else {
                         continue;
                     };
                     let unsound = baseline_unsound(declared, index);
@@ -258,12 +250,12 @@ impl EcsBot {
                 for &slot in slots.iter() {
                     {
                         let index = base.saturating_add(slot);
-                        let Some(chain) = chains.0.get(index) else {
+                        let Some(chain) = chains.get(index) else {
                             continue;
                         };
-                        let seen = self.world.non_send::<Observed>();
-                        let ledger = self.world.non_send::<Ledger>();
-                        let grants = self.world.resource::<Grants>();
+                        let seen = &self.state.observed;
+                        let ledger = &self.state.ledger;
+                        let grants = &self.state.grants;
                         // `None` here means *the source declared nothing*, which
                         // is the ordinary case and must hand the baseline over —
                         // so the two are separated by an explicit test, not by an
@@ -276,8 +268,7 @@ impl EcsBot {
                         let baseline = if unsound {
                             None
                         } else {
-                            seen.0
-                                .get(index)
+                            seen.get(index)
                                 .and_then(|slot| slot.as_ref())
                                 .or_else(|| ledger.bound(index))
                         };
@@ -285,7 +276,7 @@ impl EcsBot {
                             chain: index,
                             slot,
                             installed: false,
-                            poll: Box::pin(chain.source.poll_any(&grants.0, baseline)),
+                            poll: Box::pin(chain.source.poll_any(grants, baseline)),
                             watchdog: &wave_watchdog,
                         });
                     }
@@ -343,23 +334,22 @@ impl EcsBot {
     /// made a moment ago.
     fn mark_after_polls(
         &self,
-        chains: &Chains,
+        chains: &[EcsChain],
         declared: &mut [Option<RefreshReason>],
         polled: &[Result<Option<Erased>, EcsError>],
     ) {
-        let invalidated = self.world.non_send::<Invalidated>();
+        let invalidated = &self.state.invalidated;
         let nothing_polled = polled.is_empty();
         for (index, reason) in declared.iter_mut().enumerate() {
-            let Some(chain) = chains.0.get(index) else {
+            let Some(chain) = chains.get(index) else {
                 continue;
             };
             if nothing_polled && !invalidated.is_invalid(index) {
                 continue;
             }
-            let answered = match polled.get(index) {
-                Some(result) => result.is_ok(),
-                None => true,
-            };
+            // A chain with no slot was skipped: it did not move, which is an
+            // answer.
+            let answered = polled.get(index).is_none_or(Result::is_ok);
             match (chain.source.cache_state(), answered) {
                 (Some(declared_now), true) => *reason = Some(declared_now),
                 // A failed poll carries no value at all, so the reason the source
@@ -386,11 +376,11 @@ impl EcsBot {
     /// was never successfully replaced, and clearing it on silence would be the
     /// permanent quiet state, one cause at a time.
     pub(super) fn declared_refresh(&self, declared: &mut Vec<Option<RefreshReason>>, count: usize) {
-        let chains = self.world.non_send::<Chains>();
-        let invalidated = self.world.non_send::<Invalidated>();
+        let chains = &self.state.chains;
+        let invalidated = &self.state.invalidated;
         declared.clear();
         declared.resize(count, None);
-        for (index, chain) in chains.0.iter().enumerate() {
+        for (index, chain) in chains.iter().enumerate() {
             // A chain already marked this tick keeps the mark it has: re-reading
             // it would let a later poll within the same tick overwrite the reason
             // the report names with one that happened afterwards.
@@ -416,7 +406,7 @@ impl EcsBot {
     /// two different facts, and the report names the first because the first is
     /// the one whose forced read has not landed yet.
     pub(super) fn record_invalidations(&mut self, declared: &[Option<RefreshReason>]) {
-        let mut invalidated = self.world.non_send_mut::<Invalidated>();
+        let invalidated = &mut self.state.invalidated;
         for (chain, reason) in declared.iter().enumerate() {
             if let Some(reason) = *reason {
                 invalidated.mark(chain, reason);
@@ -431,69 +421,46 @@ impl EcsBot {
     /// runs of one seed, and an order that varied with poll resolution would
     /// make the comparison meaningless.
     pub(super) fn publish_refreshes(&mut self) {
-        // Built as a whole vector and then moved in, rather than pushed a row
-        // at a time: building it needs two shared borrows of the world (the
-        // marks and the source identities) and writing it needs a mutable one,
-        // and bevy's access rules cannot express "shared, shared, then mutable"
-        // through a chain of borrows on one `self`. One assignment at the end is
-        // also cheaper than a `clear` followed by a push per chain.
-        let forced: Vec<ForcedRefresh> = {
-            let invalidated = self.world.non_send::<Invalidated>();
-            let order = self.world.resource::<Order>();
-            invalidated
-                .reasons
-                .iter()
-                .enumerate()
-                .filter_map(|(chain, reason)| {
-                    let reason = (*reason)?;
-                    let domain = match order
-                        .0
-                        .get(chain)
-                        .and_then(|entity| self.world.get::<SourceId>(*entity))
-                    {
-                        Some(id) => id.domain().to_owned(),
-                        None => String::new(),
-                    };
-                    Some(ForcedRefresh {
-                        chain,
-                        domain,
-                        reason,
-                    })
+        // Built as a whole vector and then moved in: one assignment at the end
+        // is cheaper than a `clear` followed by a push per chain.
+        let state = &mut self.state;
+        state.report.forced = state
+            .invalidated
+            .reasons
+            .iter()
+            .enumerate()
+            .filter_map(|(chain, reason)| {
+                let reason = (*reason)?;
+                Some(ForcedRefresh {
+                    chain,
+                    domain: domain_of(&state.domains, chain),
+                    reason,
                 })
-                .collect()
-        };
-        self.world.resource_mut::<TickReport>().forced = forced;
+            })
+            .collect();
     }
 
     /// Copy this tick's cancelled polls onto the tick report, in chain order.
-    ///
-    /// The same build-then-assign shape as [`Self::publish_refreshes`] and the
-    /// same reason: naming a chain's domain needs two shared borrows of the world
-    /// and writing the report needs a mutable one.
     pub(super) fn publish_stalls(&mut self, stalled: &[usize], watchdogs: u32) {
-        let rows: Vec<StalledSource> = {
-            let order = self.world.resource::<Order>();
-            stalled
-                .iter()
-                .map(|chain| {
-                    let domain = match order
-                        .0
-                        .get(*chain)
-                        .and_then(|entity| self.world.get::<SourceId>(*entity))
-                    {
-                        Some(id) => id.domain().to_owned(),
-                        None => String::new(),
-                    };
-                    StalledSource {
-                        chain: *chain,
-                        domain,
-                        deadline: self.poll_deadline,
-                    }
-                })
-                .collect()
-        };
-        let mut report = self.world.resource_mut::<TickReport>();
-        report.stalled = rows;
-        report.watchdogs = watchdogs;
+        let deadline = self.poll_deadline;
+        let state = &mut self.state;
+        state.report.stalled = stalled
+            .iter()
+            .map(|chain| StalledSource {
+                chain: *chain,
+                domain: domain_of(&state.domains, *chain),
+                deadline,
+            })
+            .collect();
+        state.report.watchdogs = watchdogs;
+    }
+}
+
+/// The domain identifier of `chain`'s source, or the empty name for a chain
+/// this bot does not have, which is what a report has always written there.
+fn domain_of(domains: &[String], chain: usize) -> String {
+    match domains.get(chain) {
+        Some(domain) => domain.clone(),
+        None => String::new(),
     }
 }

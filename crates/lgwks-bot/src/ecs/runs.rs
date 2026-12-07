@@ -542,7 +542,7 @@ impl RunFeed {
     /// reopened after a kill fires only the runs that settled and were never
     /// handled.
     pub fn bind(&self, world: &mut EcsBot, on_settled: impl FnMut(SettledRun) + 'static) {
-        world.world.insert_non_send(RunHooks {
+        world.state.hooks = Some(RunHooks {
             feed: self.clone(),
             on_settled: Box::new(on_settled),
         });
@@ -553,29 +553,28 @@ impl EcsBot {
     /// Fire the bound system for up to [`RUNS_PER_TICK`] settled runs, then
     /// mark them handled in one journal batch: one sync per tick, not per run.
     ///
-    /// Taken out of the world while it fires, so the system can run without a
-    /// borrow of the world, and put back however the batch ends. A kill between
-    /// the firing and the batch refires this tick's runs after the restart:
-    /// firing is at least once, and a run whose mark landed never fires again.
+    /// The hooks are their own field of the tick state, so the system runs with
+    /// that one field borrowed and nothing else. A kill between the firing and
+    /// the batch refires this tick's runs after the restart: firing is at least
+    /// once, and a run whose mark landed never fires again. A bot with no feed
+    /// bound fires none.
     pub(super) fn fire_settled(&mut self) -> Result<usize, EcsError> {
-        let Some(mut hooks) = self.world.remove_non_send::<RunHooks>() else {
-            return Ok(0);
-        };
-        let due = hooks.feed.due(RUNS_PER_TICK);
-        for &run in &due {
-            (hooks.on_settled)(run);
+        let mut fired = 0;
+        if let Some(hooks) = self.state.hooks.as_mut() {
+            let due = hooks.feed.due(RUNS_PER_TICK);
+            for &run in &due {
+                (hooks.on_settled)(run);
+            }
+            if !due.is_empty() {
+                hooks.feed.handled(&due).map_err(|cause| {
+                    lgwks_std::trace::debug!(error = ?cause, "fire_settled: the handled mark was refused");
+                    EcsError::from(KernelError::EffectRefused {
+                        cause: DispatchError::Journal(cause),
+                    })
+                })?;
+            }
+            fired = due.len();
         }
-        let marked = if due.is_empty() {
-            Ok(())
-        } else {
-            hooks.feed.handled(&due)
-        };
-        self.world.insert_non_send(hooks);
-        match marked {
-            Ok(()) => Ok(due.len()),
-            Err(cause) => Err(EcsError::from(KernelError::EffectRefused {
-                cause: DispatchError::Journal(cause),
-            })),
-        }
+        Ok(fired)
     }
 }

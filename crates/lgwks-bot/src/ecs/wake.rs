@@ -17,9 +17,6 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::task::Waker;
 use std::time::Duration;
 
-// `self` is load-bearing: the `Resource` derive expands to `bevy_ecs::…` paths.
-use lgwks_deps::bevy_ecs::{self, prelude::Resource};
-
 use crate::verb::Cadence;
 
 use super::EcsError;
@@ -85,7 +82,7 @@ impl WakeHandle {
 }
 
 /// Each chain's cadence, its next `Every` deadline, and the world's wakes.
-#[derive(Resource, Debug)]
+#[derive(Debug)]
 pub(super) struct Cadences {
     /// Each chain's declared cadence, in chain order.
     kinds: Box<[Cadence]>,
@@ -179,7 +176,7 @@ impl WakeHandle {
     /// [`Cadence::Wake`].
     #[must_use]
     pub fn for_source(world: &EcsBot, chain: usize) -> Option<Self> {
-        let cadences = world.world.resource::<Cadences>();
+        let cadences = &world.state.cadences;
         (cadences.kinds.get(chain) == Some(&Cadence::Wake)).then(|| Self {
             shared: Arc::clone(&cadences.shared),
             chain,

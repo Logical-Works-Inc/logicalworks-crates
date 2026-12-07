@@ -23,12 +23,12 @@ refused token this way on its `Observe` verb and in every flow.
 ## The grant set is a snapshot, narrowed only through `replace_grants`
 
 This is the part that surprises people. `EcsBot::assemble` clones the set into
-the world (`crates/lgwks-bot/src/ecs/builder.rs:698`):
+the bot's tick state (`crates/lgwks-bot/src/ecs/builder.rs:687`):
 
 ```rust
-world.insert_resource(Grants(grants.clone()));
+grants: grants.clone(),
 ```
-`Grants` is a private resource holding that clone. `GrantSet`
+The tick state's `grants` field is private and holds that clone. `GrantSet`
 (`crates/lgwks-bot/src/gate.rs:14`) adds and inspects through `empty`, `all_shipped`,
 `grant`, `grant_expiring`, `admit`, `uncovered`, `issue` and `issue_at`. There is no `revoke`,
 and no method that removes a capability: the set is data, and revoking it is an
@@ -75,7 +75,7 @@ carrying on. It is **not implemented, and the reason is not effort. An action
 cannot be denied for want of a capability at run time.** Two facts make that so:
 
 - `EcsBot::assemble` admits every declared requirement before the world is built
-  (`crates/lgwks-bot/src/ecs/builder.rs:528`), so a bot whose declared requirements are
+  (`crates/lgwks-bot/src/ecs/builder.rs:506`), so a bot whose declared requirements are
   not granted does not exist to run.
 - Every per-call proof is minted from **the same list**. `run_any` and
   `run_any_on` share `execute_erased`, which calls
@@ -89,7 +89,7 @@ So a run-time hold has nothing to resume from: `BotError::CapabilityDenied`
 after admission means the retained list itself narrowed through
 `replace_grants`. The repair is a wider `replace_grants`, not a held
 entry. The `failure_state` arm that folds a denial into an abandoned entry
-(`crates/lgwks-bot/src/ecs/admit.rs:345`) is the record of exactly that: a
+(`crates/lgwks-bot/src/ecs/admit.rs:322`) is the record of exactly that: a
 denial now reachable at run time, reported rather than resumed.
 
 The consequence worth knowing is the *reverse* of a hold, and it is a real gap:

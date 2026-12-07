@@ -3,7 +3,6 @@
 use std::time::Duration;
 
 use crate::effect::InputIdentity;
-use lgwks_deps::bevy_ecs::prelude::World;
 
 use lgwks_std::retry::RetryPolicy;
 
@@ -22,32 +21,11 @@ use super::bot::EcsBot;
 use super::effects::Effects;
 use super::effects::RecordedOutcome;
 use super::entry::RetrySchedule;
-use super::fold::schedule;
-use super::fold::validate;
 use super::identity::derive_action_id;
 use super::ledger::Ledger;
-use super::resources::AdmitScratch;
-use super::resources::Chains;
-use super::resources::ChangeTicks;
-use super::resources::Committed;
 use super::resources::EcsChain;
-use super::resources::Fired;
-use super::resources::Grants;
-use super::resources::Invalidated;
-use super::resources::Moved;
-use super::resources::Observed;
-use super::resources::Order;
-use super::resources::Plan;
-use super::resources::Policy;
-use super::resources::PollBudget;
-use super::resources::PollScratch;
-use super::resources::Polled;
-use super::resources::Revision;
-use super::resources::SlotAdmission;
-use super::resources::SourceId;
-use super::resources::TickError;
-use super::resources::TickReport;
 use super::scope::EffectScope;
+use super::state::{Parts, TickState};
 use super::wake::Cadences;
 #[cfg(doc)]
 use super::watchdog::DEFAULT_POLL_DEADLINE;
@@ -544,31 +522,6 @@ fn admit_capabilities(chains: &[EcsChain], grants: &GrantSet) -> Result<(), EcsE
     Ok(())
 }
 
-/// Insert the per-tick resources, sized to `count` chains where each has a slot
-/// per chain, so the observation path never resizes them. `seen` starts empty of
-/// revisions: a chain with no committed value has nothing a source's revision
-/// could equal, so its first tick is a poll like any other. `TickReport` is a
-/// resource rather than a field on the bot, so the observation phase and the
-/// schedule step write the one record `tick_report` reads.
-fn insert_scratch(world: &mut World, count: usize) {
-    world.insert_non_send(Polled::default());
-    world.insert_non_send(ChangeTicks {
-        seen: vec![None; count],
-        polled: vec![None; count],
-    });
-    world.insert_non_send(AdmitScratch::default());
-    world.insert_non_send(Moved::default());
-    world.insert_non_send(Plan::default());
-    world.insert_non_send(PollScratch::default());
-    world.insert_non_send(Invalidated {
-        reasons: vec![None; count],
-    });
-    world.insert_non_send(Committed {
-        slots: vec![SlotAdmission::default(); count],
-    });
-    world.insert_resource(TickReport::default());
-}
-
 /// Fold every attempt the journal names into `ledger`, not only the uncertain
 /// ones: a recorded outcome sets the attempt the action must mint next, and an
 /// attempt whose effect landed is retired rather than dispatched again. A key
@@ -694,31 +647,7 @@ impl EcsBot {
         // Each source's cadence, read once: a zero `Every` is refused here,
         // before the world exists (ADR 0006 R5).
         let cadences = Cadences::new(chains.iter().map(|chain| chain.source.cadence()).collect())?;
-        let mut world = World::new();
-        world.insert_resource(Grants(grants.clone()));
-        world.insert_resource(Fired::default());
-        world.insert_resource(TickError::default());
-        world.insert_resource(Policy::new(policy));
-        world.insert_resource(PollBudget(poll_deadline));
-        world.insert_resource(cadences);
 
-        let mut order = Vec::with_capacity(chains.len());
-        for (index, chain) in chains.iter().enumerate() {
-            order.push(
-                world
-                    .spawn((
-                        SourceId {
-                            chain: index,
-                            domain: chain.source.domain_id().to_owned(),
-                        },
-                        Revision::default(),
-                    ))
-                    .id(),
-            );
-        }
-        world.insert_resource(Order(order));
-
-        let count = chains.len();
         // The declared action identity of every entry, derived once here and
         // indexed exactly as the chains are. `derive_action_id` is the single
         // producer of an `ActionId` in this crate: a second derivation anywhere
@@ -754,22 +683,19 @@ impl EcsBot {
         //   - the attempts whose effect landed, which the walk retires rather
         //     than dispatching again.
         fold_attempts(&mut ledger, recovered.attempts())?;
-        world.insert_non_send(Chains(chains));
-        // Not `vec![None; count]`: `Box<dyn Any>` is not `Clone`, so the
-        // repeat-form macro cannot build this.
-        world.insert_non_send(Observed((0..count).map(|_| None).collect()));
-        // The eligible work of the bot, one idle slot per chain. Non-send,
-        // because each transition owns the observed payload it is bound to.
-        world.insert_non_send(ledger);
-        insert_scratch(&mut world, count);
-
-        let mut schedule = schedule();
-        validate(&mut schedule, &mut world)?;
+        let state = TickState::new(Parts {
+            grants: grants.clone(),
+            policy,
+            budget: poll_deadline,
+            cadences,
+            chains,
+            // The eligible work of the bot, one idle slot per chain.
+            ledger,
+        });
 
         Ok(Self {
             name,
-            world,
-            schedule,
+            state,
             poll_deadline,
         })
     }

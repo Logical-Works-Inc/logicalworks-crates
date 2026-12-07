@@ -3,8 +3,8 @@
 Pages of this guide: [polls and actions](failures.md) · [worked example](failures-example.md) · [uncertain effects](failures-effects.md) · [reporting order](failures-order.md)
 
 Both entry points return `Result<usize, EcsError>`: `Bot::tick` is the
-synchronous adapter (`crates/lgwks-bot/src/ecs/bot.rs:556`) and `Bot::tick_async` is
-the one to `await` from inside a runtime (`crates/lgwks-bot/src/ecs/bot.rs:331`).
+synchronous adapter (`crates/lgwks-bot/src/ecs/bot.rs:542`) and `Bot::tick_async` is
+the one to `await` from inside a runtime (`crates/lgwks-bot/src/ecs/bot.rs:317`).
 Four different things can produce an `Err`. Three are failures that mean
 different things for your data. The distinction is the difference between a
 retry and a duplicate. The fourth is the adapter refusing to run a tick at
@@ -17,22 +17,19 @@ behind an indeterminate effect means.
 
 ## Case one: a poll failed
 
-Nothing ran. The `observe_fold` system returns before committing anything
-(`crates/lgwks-bot/src/ecs/fold.rs:265`):
+Nothing ran. The `observe_fold` step returns before committing anything
+(`crates/lgwks-bot/src/ecs/fold.rs:96`), and `inspect_polled`
+(`crates/lgwks-bot/src/ecs/fold.rs:257`) finds the error:
 
 ```rust,ignore
 // Pass one: the first error, in declaration order.
-let mut first_error = None;
-for result in polled.iter_mut() {
-    if result.is_err() {
-        first_error = std::mem::replace(result, Ok(None)).err();
-        break;
-    }
+} else if result.is_err() && first_error.is_none() {
+    first_error = std::mem::replace(result, Ok(None)).err();
 }
-if let Some(error) = first_error {
-    world.resource_mut::<TickError>().0 = Some(error);
-    put_polled(world, polled);
-    return;
+// ...
+(None, Some(failure)) => {
+    *error = Some(failure);
+    false
 }
 ```
 The first error in declaration order is the one `tick` reports, and it is moved
@@ -48,17 +45,17 @@ runs.
 
 ## Case two: an action failed
 
-Actions run in declaration order, but deciding and doing are two systems. The
-`fire_plan` system walks the eligible work. A chain whose `Revision` moved opens
+Actions run in declaration order, but deciding and doing are two phases. The
+`fire_plan` step walks the eligible work. A chain whose revision moved opens
 a transition, and a chain with a transition outstanding is walked whether or not
-it moved. The system records one ordered `Step` per condition that held
-(`crates/lgwks-bot/src/ecs/fold.rs:397`). The `run_steps` pass then awaits those steps
+it moved. The step records one ordered `Step` per condition that held
+(`crates/lgwks-bot/src/ecs/fold.rs:473`). The `run_steps` pass then awaits those steps
 on the caller's executor in exactly that order
-(`crates/lgwks-bot/src/ecs/bot.rs:405`). It breaks on the first failure and records
+(`crates/lgwks-bot/src/ecs/bot.rs:391`). It breaks on the first failure and records
 it, and there is no rollback:
 
 ```rust,ignore
-match entry.action.run_any(&grants.0, value).await {
+let Some(outcome) = self.run_entry(step).await else {
 ```
 `value` is the payload the transition is bound to. It moved into the transition
 when it opened or resumed, and every entry of that transition reads it from
@@ -69,9 +66,9 @@ Every action before the failure already ran, and its effect is live. `Err` here
 means "this run did not finish", not "nothing happened".
 
 One consequence is easy to miss, and it is the reason the ledger exists.
-The `observe_fold` system commits the new values and bumps the revisions
-*before* `fire_plan` decides (`crates/lgwks-bot/src/ecs/fold.rs:397`). So selecting
-work by `Changed<Revision>` alone means the next tick polls an unchanged source, finds
+The `observe_fold` step commits the new values and bumps the revisions
+*before* `fire_plan` decides (`crates/lgwks-bot/src/ecs/state.rs:163`). So selecting
+work by a moved revision alone means the next tick polls an unchanged source, finds
 nothing eligible, and never attempts the actions after the failure again. The
 work is lost, not queued.
 

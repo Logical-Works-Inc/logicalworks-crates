@@ -1,10 +1,10 @@
-//! A consumer's fold over its own record journal, held on the ECS world.
+//! A consumer's fold over its own record journal, one row per key.
 //!
 //! The journal is the truth and this is a view of it. [`RecordProjection::rebuild`]
 //! folds every record of the live generation in order, one row per key, so a restart
 //! is a rebuild and two rebuilds of one journal are equal row for row. Rows are
-//! visited in key order rather than entity order, because an entity id says when a
-//! row was made and nothing about what it means.
+//! held and visited in key order, never in the order they were made, because when
+//! a row was made says nothing about what it means.
 //!
 //! A fold that fails leaves the view half applied, so the view refuses every later
 //! call until the host rebuilds it. A continued journal is read from its checkpoint,
@@ -20,12 +20,6 @@
 use std::collections::BTreeMap;
 use std::fmt;
 use std::marker::PhantomData;
-
-// `self` is load-bearing: the `Component` derive expands to `bevy_ecs::…` paths.
-use lgwks_deps::bevy_ecs::{
-    self,
-    prelude::{Component, Entity, World},
-};
 
 use crate::journal::{Durable, JournalError, RecordEntry, RecordJournal};
 
@@ -153,11 +147,7 @@ impl<E: fmt::Display> fmt::Display for ProjectionError<E> {
 
 impl<E: fmt::Debug + fmt::Display> std::error::Error for ProjectionError<E> {}
 
-/// One row, as the world holds it.
-#[derive(Component)]
-struct Held<T: Send + Sync + 'static>(T);
-
-/// A consumer's view of its journal: a fold and one world entity per key.
+/// A consumer's view of its journal: a fold and one row per key.
 ///
 /// # Examples
 ///
@@ -208,10 +198,8 @@ struct Held<T: Send + Sync + 'static>(T);
 pub struct RecordProjection<R, F: RecordFold<R>> {
     /// The consumer's fold, with whatever it keeps beside the rows.
     fold: F,
-    /// The world the rows live on.
-    world: World,
-    /// Each key's entity, in the order rows are read.
-    entities: BTreeMap<F::Key, Entity>,
+    /// Each key's row, in the order rows are read.
+    rows: BTreeMap<F::Key, F::Row>,
     /// The sequence of the last record applied.
     applied: Option<u64>,
     /// The most rows this view may hold.
@@ -341,8 +329,7 @@ impl<R, F: RecordFold<R>> RecordProjection<R, F> {
     pub fn empty(fold: F, max_rows: usize) -> Self {
         Self {
             fold,
-            world: World::new(),
-            entities: BTreeMap::new(),
+            rows: BTreeMap::new(),
             applied: None,
             max_rows,
             poisoned: false,
@@ -448,19 +435,15 @@ impl<R, F: RecordFold<R>> RecordProjection<R, F> {
             self.applied = Some(found);
             return Ok(());
         };
-        if let Some(entity) = self.entities.get(&key).copied() {
-            let mut held = self.world.get_mut::<Held<F::Row>>(entity);
-            let row = held.as_deref().map(|cell| &cell.0);
+        if let Some(row) = self.rows.get_mut(&key) {
             self.fold
-                .check(record, row)
+                .check(record, Some(row))
                 .map_err(ProjectionError::Fold)?;
-            let folded = match held {
-                Some(ref mut cell) => self.fold.apply(entry, Some(&mut cell.0)),
-                None => self.fold.apply(entry, None),
-            };
-            folded.map_err(ProjectionError::Fold)?;
+            self.fold
+                .apply(entry, Some(row))
+                .map_err(ProjectionError::Fold)?;
         } else {
-            // A new key's row is made beside the world and joins it only once the
+            // A new key's row is made beside the view and joins it only once the
             // fold took the record, so a refused first record leaves no row.
             self.room_for_a_row()?;
             let mut fresh = F::Row::default();
@@ -470,8 +453,7 @@ impl<R, F: RecordFold<R>> RecordProjection<R, F> {
             self.fold
                 .apply(entry, Some(&mut fresh))
                 .map_err(ProjectionError::Fold)?;
-            let entity = self.world.spawn(Held(fresh)).id();
-            self.entities.insert(key, entity);
+            self.rows.insert(key, fresh);
         }
         self.applied = Some(found);
         Ok(())
@@ -479,7 +461,7 @@ impl<R, F: RecordFold<R>> RecordProjection<R, F> {
 
     /// Whether the view may make one more row.
     fn room_for_a_row(&self) -> Result<(), ProjectionError<F::Error>> {
-        if self.entities.len() >= self.max_rows {
+        if self.rows.len() >= self.max_rows {
             let refusal = Err(ProjectionError::RowLimit {
                 limit: self.max_rows,
             });
@@ -554,9 +536,11 @@ impl<R, F: RecordFold<R>> RecordProjection<R, F> {
         let Some(key) = self.fold.route(record) else {
             return self.fold.check(record, None).map_err(ProjectionError::Fold);
         };
-        if let Some(entity) = self.entities.get(&key) {
-            let row = self.world.get::<Held<F::Row>>(*entity).map(|cell| &cell.0);
-            return self.fold.check(record, row).map_err(ProjectionError::Fold);
+        if let Some(row) = self.rows.get(&key) {
+            return self
+                .fold
+                .check(record, Some(row))
+                .map_err(ProjectionError::Fold);
         }
         self.room_for_a_row()?;
         let fresh = F::Row::default();
@@ -580,9 +564,7 @@ impl<R, F: RecordFold<R>> RecordProjection<R, F> {
     /// ```
     #[must_use]
     pub fn row(&self, key: &F::Key) -> Option<&F::Row> {
-        let entity = self.entities.get(key)?;
-        let held = self.world.get::<Held<F::Row>>(*entity)?;
-        Some(&held.0)
+        self.rows.get(key)
     }
 
     /// Every row, in key order.
@@ -597,10 +579,7 @@ impl<R, F: RecordFold<R>> RecordProjection<R, F> {
     /// }
     /// ```
     pub fn rows(&self) -> impl Iterator<Item = (&F::Key, &F::Row)> {
-        self.entities.iter().filter_map(|(key, entity)| {
-            let held = self.world.get::<Held<F::Row>>(*entity)?;
-            Some((key, &held.0))
-        })
+        self.rows.iter()
     }
 
     /// The fold, with whatever it keeps beside the rows.
@@ -639,7 +618,7 @@ impl<R, F: RecordFold<R>> RecordProjection<R, F> {
 impl<R, F: RecordFold<R>> fmt::Debug for RecordProjection<R, F> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("RecordProjection")
-            .field("rows", &self.entities.len())
+            .field("rows", &self.rows.len())
             .field("applied", &self.applied)
             .field("poisoned", &self.poisoned)
             .finish_non_exhaustive()

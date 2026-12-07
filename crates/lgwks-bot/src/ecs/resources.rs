@@ -1,22 +1,10 @@
-//! World resources and components the schedule reads and writes each tick.
+//! The types the tick state's fields hold, and the reports it publishes.
 
 use std::any::Any;
 use std::time::Duration;
 
-// `self` is load-bearing: the `Component` and `Resource` derives expand to
-// `bevy_ecs::…` paths, so the crate name has to be in scope at the use site even
-// though every edge in this crate is written through the `lgwks_deps` facade.
-#[cfg(doc)]
-use lgwks_deps::bevy_ecs::schedule::IntoScheduleConfigs;
-use lgwks_deps::bevy_ecs::{
-    self,
-    prelude::{Changed, Component, Entity, Resource, World},
-    query::QueryState,
-};
-
-use crate::gate::GrantSet;
 use crate::registry::Source;
-use crate::spec::{ChainEntry, Erased, ObserveAny, Witness};
+use crate::spec::{ChainEntry, ObserveAny, Witness};
 #[cfg(doc)]
 use crate::verb::Observe;
 use crate::verb::RefreshReason;
@@ -26,61 +14,10 @@ use super::admit::AdmitKind;
 #[cfg(doc)]
 use super::bot::EcsBot;
 use super::entry::{RetryReading, RetrySchedule};
+#[cfg(doc)]
+use super::fold::observe_fold;
+use super::state::TickState;
 use super::work::AdmittedInput;
-
-/// A source's identity in the world.
-///
-/// Written once at spawn and never again. `docs/bot-on-ecs.md` §4 is the reason
-/// this is not fused with the observed value: a component that carries both is
-/// marked changed by every poll, and `Changed<T>` degenerates to "always true".
-#[derive(Component, Debug, Clone)]
-pub(crate) struct SourceId {
-    /// The chain's index in declaration order; the key into `Chains` and
-    /// `Observed`.
-    pub(crate) chain: usize,
-    /// The observer's own `domain_id()`, for diagnostics.
-    pub(super) domain: String,
-}
-
-impl SourceId {
-    /// The observed source's domain identifier (e.g. `"net::endpoint"`).
-    pub(crate) fn domain(&self) -> &str {
-        &self.domain
-    }
-}
-
-/// The change marker, bumped only when the observed value actually differs.
-///
-/// This is the component a condition filters on. It is one component for every
-/// domain rather than one per domain, because the *value* is heterogeneous and
-/// only the fact of its movement is shared, which keeps the archetype count
-/// bounded, as `docs/bot-on-ecs.md` §4 requires.
-#[derive(Component, Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub(crate) struct Revision(pub(super) u64);
-
-// ── Resources ──────────────────────────────────────────────────────────────
-
-/// The capability proof, as a world resource: one authority per world, no
-/// ambient singleton.
-#[derive(Resource, Debug)]
-pub(super) struct Grants(pub(super) GrantSet);
-
-/// Effects fired on the most recent tick.
-#[derive(Resource, Debug, Default)]
-pub(super) struct Fired(pub(super) usize);
-
-/// The first tick-time failure, if any.
-///
-/// An exclusive system returns `()` and cannot propagate, so the error is
-/// parked here and `EcsBot::tick` takes it. This is not a workaround for a
-/// missing feature: it is the shape that keeps the failure ordered, because the
-/// systems stop at the first error and the driver reports that one.
-#[derive(Resource, Debug, Default)]
-pub(super) struct TickError(pub(super) Option<EcsError>);
-
-/// The source entities in chain order.
-#[derive(Resource, Debug, Default)]
-pub(super) struct Order(pub(super) Vec<Entity>);
 
 /// The observation phase's reusable buffers.
 ///
@@ -97,7 +34,7 @@ pub(super) struct Order(pub(super) Vec<Entity>);
 /// contents are cleared every tick and never retained — a scratch that kept its
 /// entries would be a cache, and what these hold is per-tick state whose whole
 /// meaning is that it does not survive.
-#[derive(Resource, Debug, Default)]
+#[derive(Debug, Default)]
 pub(super) struct PollScratch {
     /// One entry per chain: what that chain's source declared about its own
     /// caching, read once per tick.
@@ -156,45 +93,33 @@ impl ChangeTicks {
 /// do with each chain's live transition, and the admitted input each binding
 /// takes.
 ///
-/// A world resource rather than a local, because it is per-tick scratch and the
-/// point of scratch is that it is allocated once. Built as `vec![false; count]`
-/// inside the decision system, this was a fresh zeroed allocation every tick —
-/// one of a set of them, added together, that made the schedule's own bookkeeping
-/// the larger half of a tick's cost.
+/// A field of the tick state rather than a local, because it is per-tick
+/// scratch and the point of scratch is that it is allocated once. Built as
+/// `vec![false; count]` inside the decision pass, this was a fresh zeroed
+/// allocation every tick.
 ///
-/// One resource for all three rather than three, because they are resized
+/// One value for all three rather than three, because they are resized
 /// together: a plan that grows its chain count is a bot whose chain count grew,
 /// and three buffers resized independently could hold three different widths for
 /// one tick.
 #[derive(Default)]
 pub(super) struct AdmitScratch {
-    /// Which chains the change filter reported as moved.
+    /// Which chains the change stamps reported as moved.
     pub(super) moving: Vec<bool>,
     /// What the walk will do with each chain, in declaration order.
     pub(super) kinds: Vec<AdmitKind>,
     /// The admitted-input identity each binding takes, `None` where it binds none.
     pub(super) inputs: Vec<Option<AdmittedInput>>,
-    /// The `Changed<Revision>` query, built on the first tick and kept.
-    ///
-    /// `World::query_filtered` builds a `QueryState` each call — its access
-    /// sets, its archetype matches and the allocations behind both — and the
-    /// decision pass asked for one on every tick, quiet or not. The state holds
-    /// no tick of its own: the change ticks a run compares against come from the
-    /// world, so a kept state answers exactly what a fresh one would.
-    pub(super) movers: Option<QueryState<&'static SourceId, Changed<Revision>>>,
 }
 
-/// The decision pass's scratch, taken out whole so the walk can read and write it
-/// while the world is borrowed for the query.
+/// The decision pass's scratch, taken out whole so the walk can write it while
+/// it reads the rest of the state.
 ///
-/// The one step rather than three because the borrow is the whole reason:
-/// `fire_plan` holds `&mut World`, and a mutable borrow of a single resource
-/// cannot survive the immutable borrow the change query needs. One `mem::take`
-/// moves all three buffers and keeps all three allocations.
+/// One `mem::take` moves all three buffers and keeps all three allocations.
 impl AdmitScratch {
-    /// Take the scratch out of the world, resized to `count` chains.
-    pub(super) fn take(world: &mut World, count: usize) -> Self {
-        let mut scratch = std::mem::take(&mut *world.non_send_mut::<AdmitScratch>());
+    /// Take the scratch out of the state, resized to `count` chains.
+    pub(super) fn take(state: &mut TickState, count: usize) -> Self {
+        let mut scratch = std::mem::take(&mut state.admit);
         scratch.moving.clear();
         scratch.moving.resize(count, false);
         scratch.kinds.clear();
@@ -205,8 +130,8 @@ impl AdmitScratch {
     }
 }
 
-/// The retry schedule in force: one authority per world, like `Grants`.
-#[derive(Resource, Debug)]
+/// The retry schedule in force: one authority per bot, like its grants.
+#[derive(Debug)]
 pub(super) struct Policy {
     /// The policy and the clock its backoff is measured on.
     pub(super) schedule: RetrySchedule,
@@ -256,16 +181,6 @@ pub(super) struct Invalidated {
     /// The reason each chain declared, or `None` where it declared nothing.
     pub(super) reasons: Vec<Option<RefreshReason>>,
 }
-
-/// The bot's declared per-poll deadline, as the commit step reads it.
-///
-/// A resource beside `EcsBot::poll_deadline` rather than a second source of
-/// truth: `observe_fold` is a schedule step and can only reach the world, so the
-/// value it needs to put on a typed cancellation has to be there. It is inserted
-/// from the same field the observation phase reads, so the number on the error and
-/// the number that bounded the poll cannot differ.
-#[derive(Debug, Clone, Copy, Resource)]
-pub(super) struct PollBudget(pub(super) Duration);
 
 impl Invalidated {
     /// Mark `chain` invalid for `reason`, keeping the reason it already had.
@@ -389,7 +304,7 @@ impl StalledSource {
 /// was true about the sources either way: a tick that failed still observed, and
 /// a caller triaging the failure needs to know whether the sources were the
 /// reason.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Resource)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TickReport {
     /// Effects that fired on this tick, read through `fired`.
     pub(super) fired: usize,
@@ -645,50 +560,6 @@ impl EcsChain {
         }
     }
 }
-
-/// Every chain, in declaration order.
-#[derive(Default)]
-pub(super) struct Chains(pub(super) Vec<EcsChain>);
-
-/// The observed value per chain, from the most recent successful poll.
-///
-/// Paired to [`Chains`] by index, and by index only: a vector position carries
-/// no type. Nothing here proves that `Observed[i]` belongs to `Chains[i]`, which
-/// is why each value keeps its [`Witness`] and the fold compares it against the
-/// chain's before committing anything.
-#[derive(Default)]
-pub(super) struct Observed(pub(super) Vec<Option<Erased>>);
-
-// ── Staging between the awaited phases and the schedule steps ──────────────
-//
-// The verb futures are non-`Send` and may need an executor, so they are awaited
-// by the driver *outside* the schedule. What crosses into the schedule is
-// therefore data, in declaration order, and the two resources below are that
-// handover. Both are overwritten wholesale at the point they are consumed, so
-// a tick that is dropped between phases leaves nothing behind for the next one.
-
-/// The results of the observation phase, staged for `observe_fold`.
-///
-/// In chain order, one entry per chain, exactly as `poll_sources` collected
-/// them: the fold commits them positionally, so a result that arrived early
-/// cannot be committed to the wrong chain.
-/// An `Ok(None)` is not "no observation": it is the source's answer that the
-/// value it just produced is **equal** to the baseline it was handed, so the
-/// substrate keeps the value it already holds. Only `Ok(Some(_))` carries a new
-/// payload, and only those are boxed.
-#[derive(Default)]
-pub(super) struct Polled(pub(super) Vec<Result<Option<Erased>, EcsError>>);
-
-/// Which chains moved on this tick, one flag per chain.
-///
-/// Per-tick scratch, like [`Moving`], and a resource for the same reason: it is
-/// rebuilt on every tick of every bot and a rebuilt buffer is an allocation.
-///
-/// Named `Moved` and not `Changed` because `Changed` in this module is bevy's
-/// query filter, and shadowing it would silently retarget every
-/// `Changed<Revision>` in the file at this struct.
-#[derive(Default)]
-pub(super) struct Moved(pub(super) Vec<bool>);
 
 /// What the decision phase decided for one entry it reached.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

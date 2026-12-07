@@ -11,8 +11,6 @@ use crate::clock::Clock;
 use crate::verb::Cadence;
 
 use super::super::bot::EcsBot;
-use super::super::ledger::Ledger;
-use super::super::resources::Policy;
 use super::{Cadences, Shared, nanos};
 
 /// When the world's next tick is due, as [`EcsBot::next_tick`] reads it.
@@ -65,12 +63,12 @@ impl EcsBot {
     /// deadline or retry backoff still ahead; or idle, when nothing is due
     /// until a wake.
     pub(crate) fn next_tick(&self) -> NextTick {
-        let cadences = self.world.resource::<Cadences>();
+        let cadences = &self.state.cadences;
         if cadences.shared.any.load(Ordering::Acquire) {
             return NextTick::Now;
         }
-        let now = self.world.resource::<Policy>().schedule.clock.now();
-        let retry = self.world.non_send::<Ledger>().next_retry(now);
+        let now = self.state.policy.schedule.clock.now();
+        let retry = self.state.ledger.next_retry(now);
         let deadline = match (cadences.earliest(), retry.map(nanos)) {
             (Some(every), Some(retry)) => Some(every.min(retry)),
             (every, retry) => every.or(retry),
@@ -85,14 +83,14 @@ impl EcsBot {
 
     /// The bot clock every deadline above is read on, which the driver waits on.
     pub(crate) fn clock(&self) -> &Clock {
-        &self.world.resource::<Policy>().schedule.clock
+        &self.state.policy.schedule.clock
     }
 
     /// Resolves once any source of this world is woken, at once if one already
     /// was: what a driver awaits while [`Self::next_tick`] is not `Now`.
     pub(crate) fn woken(&self) -> Woken<'_> {
         Woken {
-            shared: &self.world.resource::<Cadences>().shared,
+            shared: &self.state.cadences.shared,
         }
     }
 }

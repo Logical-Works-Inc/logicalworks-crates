@@ -8,9 +8,6 @@ use std::task::{Context, Poll, Waker};
 use std::thread;
 use std::time::Duration;
 
-#[cfg(doc)]
-use lgwks_deps::bevy_ecs::schedule::IntoScheduleConfigs;
-
 use crate::journal::owner::{lock, wait_timeout};
 
 use crate::spec::Erased;

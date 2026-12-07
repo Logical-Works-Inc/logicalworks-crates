@@ -13,19 +13,20 @@ Elements and relations: the tenant cell, its world, its log, its mailbox, the ce
 
 ## Context
 
-Read on main `37fbb264`, 2026-11-14.
+Read on main `37fbb264`, 2026-11-14. W3 (#1003) deleted the `ecs/` lines this section names, so they are cited
+at that commit (`git show 37fbb264:<path>`), not in today's tree.
 
 - `bevy_ecs` is named by 14 production import lines, all under `ecs/`, for example
-  `crates/lgwks-bot/src/ecs/fold.rs:3` and `crates/lgwks-bot/src/ecs/resources.rs:11`.
-- The world holds two components, `SourceId` (`crates/lgwks-bot/src/ecs/resources.rs:37`) and `Revision`
-  (`crates/lgwks-bot/src/ecs/resources.rs:59`).
-- One schedule runs two exclusive systems in order (`crates/lgwks-bot/src/ecs/fold.rs:778`), `observe_fold` and
-  `fire_plan`, each taking `&mut World` (`crates/lgwks-bot/src/ecs/fold.rs:68`). The executor is single-threaded
-  on purpose (`crates/lgwks-bot/src/ecs/fold.rs:771`).
+  `crates/lgwks-bot/src/ecs/fold.rs` line 3 and `crates/lgwks-bot/src/ecs/resources.rs` line 11.
+- The world holds two components, `SourceId` (`resources.rs` line 37) and `Revision` (`resources.rs` line 59).
+- One schedule runs two exclusive systems in order (`fold.rs` line 778), `observe_fold` and `fire_plan`, each
+  taking `&mut World` (`fold.rs` line 68). The executor is single-threaded on purpose (`fold.rs` line 771).
 - Real state lives in resources indexed by chain position, not in components: a source's id is only "the key into
-  `Chains` and `Observed`" (`crates/lgwks-bot/src/ecs/resources.rs:38`).
-- The one query is `Changed<Revision>` (`crates/lgwks-bot/src/ecs/resources.rs:184`), copied into a `Vec<bool>`
-  each tick (`crates/lgwks-bot/src/ecs/resources.rs:172`).
+  `Chains` and `Observed`" (`resources.rs` line 38).
+- The one query is `Changed<Revision>` (`resources.rs` line 184), copied into a `Vec<bool>` each tick
+  (`resources.rs` line 172).
+- Since W3 the tick owns its state: `crates/lgwks-bot/src/ecs/state.rs` holds every former resource as a field
+  and answers `Changed<Revision>` with change stamps, and no shipped build compiles `bevy_ecs`.
 - The cell host checkpoints by cloning a tenant's state (`crates/lgwks-bot/src/cell.rs:543`). A bevy `World` is not
   `Clone` and has no wire form, so it cannot be that state.
 - The cell host catches panics today (`crates/lgwks-bot/src/cell/host.rs:16`).

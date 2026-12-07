@@ -25,30 +25,22 @@ crates/lgwks-bot/src/cell.rs:543	type State: Clone + Default + Send + 'static;
 crates/lgwks-bot/src/cell/host.rs:16	use std::panic::{AssertUnwindSafe, catch_unwind};
 crates/lgwks-bot/src/domain/cas.rs:147	fn effect_lifetime(&self) -> verb::EffectLifetime {
 crates/lgwks-bot/src/domain/sys.rs:44	/// rest is drained and counted, never retained.
-crates/lgwks-bot/src/ecs.rs:231	pub(crate) use crate::cell::SubmitRefused;
-crates/lgwks-bot/src/ecs/admit.rs:345	RetryClass::Never => EntryState::Abandoned {
-crates/lgwks-bot/src/ecs/bot.rs:331	pub async fn tick_async(&mut self) -> Result<usize, EcsError> {
-crates/lgwks-bot/src/ecs/bot.rs:405	let (fired, failure) = self.run_steps(&steps, &mut failures, &retry).await;
-crates/lgwks-bot/src/ecs/bot.rs:556	pub fn tick(&mut self) -> Result<usize, EcsError> {
-crates/lgwks-bot/src/ecs/builder.rs:528	let mut shortages: Vec<Shortage> = Vec::new();
-crates/lgwks-bot/src/ecs/builder.rs:698	world.insert_resource(Grants(grants.clone()));
+crates/lgwks-bot/src/ecs.rs:219	pub(crate) use crate::cell::SubmitRefused;
+crates/lgwks-bot/src/ecs/admit.rs:322	cause,
+crates/lgwks-bot/src/ecs/bot.rs:317	pub async fn tick_async(&mut self) -> Result<usize, EcsError> {
+crates/lgwks-bot/src/ecs/bot.rs:391	let (fired, failure) = self.run_steps(&steps, &mut failures, &retry).await;
+crates/lgwks-bot/src/ecs/bot.rs:542	pub fn tick(&mut self) -> Result<usize, EcsError> {
+crates/lgwks-bot/src/ecs/builder.rs:506	let mut shortages: Vec<Shortage> = Vec::new();
+crates/lgwks-bot/src/ecs/builder.rs:687	grants: grants.clone(),
 crates/lgwks-bot/src/ecs/error.rs:180	/// the calling thread until its verb futures resolve, and the thread it was
-crates/lgwks-bot/src/ecs/fold.rs:3	use lgwks_deps::bevy_ecs::{
-crates/lgwks-bot/src/ecs/fold.rs:68	pub(super) fn observe_fold(world: &mut World) {
-crates/lgwks-bot/src/ecs/fold.rs:265	/// tick report. A domain failure stops the commit, as it always did: a tick that
-crates/lgwks-bot/src/ecs/fold.rs:397	pub(super) fn fire_plan(world: &mut World) {
-crates/lgwks-bot/src/ecs/fold.rs:751	*failure = Some(error);
-crates/lgwks-bot/src/ecs/fold.rs:771	schedule.set_executor(SingleThreadedExecutor::default());
-crates/lgwks-bot/src/ecs/fold.rs:778	schedule.add_systems((observe_fold, fire_plan).chain());
+crates/lgwks-bot/src/ecs/fold.rs:96	if !inspect_polled(&mut state.error, state.budget, &mut polled) {
+crates/lgwks-bot/src/ecs/fold.rs:257	first_error = std::mem::replace(result, Ok(None)).err();
+crates/lgwks-bot/src/ecs/fold.rs:473	plan_chain(
+crates/lgwks-bot/src/ecs/fold.rs:716	*failure = Some(error);
 crates/lgwks-bot/src/ecs/requests.rs:290	fn auto_workers() -> usize {
-crates/lgwks-bot/src/ecs/resources.rs:11	use lgwks_deps::bevy_ecs::{
-crates/lgwks-bot/src/ecs/resources.rs:37	pub(crate) struct SourceId {
-crates/lgwks-bot/src/ecs/resources.rs:38	/// The chain's index in declaration order; the key into `Chains` and
-crates/lgwks-bot/src/ecs/resources.rs:59	pub(crate) struct Revision(pub(super) u64);
-crates/lgwks-bot/src/ecs/resources.rs:79	pub(super) struct TickError(pub(super) Option<EcsError>);
-crates/lgwks-bot/src/ecs/resources.rs:172	pub(super) moving: Vec<bool>,
-crates/lgwks-bot/src/ecs/resources.rs:184	pub(super) movers: Option<QueryState<&'static SourceId, Changed<Revision>>>,
-crates/lgwks-bot/src/ecs/watchdog.rs:39	pub(super) const MAX_IN_FLIGHT_POLLS: usize = 32;
+crates/lgwks-bot/src/ecs/state.rs:40	pub(super) error: Option<EcsError>,
+crates/lgwks-bot/src/ecs/state.rs:163	observe_fold(self);
+crates/lgwks-bot/src/ecs/watchdog.rs:36	pub(super) const MAX_IN_FLIGHT_POLLS: usize = 32;
 crates/lgwks-bot/src/gate.rs:14	pub struct GrantSet {
 crates/lgwks-bot/src/gate.rs:59	pub fn grant(mut self, cap: Cap) -> Self {
 crates/lgwks-bot/src/gate.rs:106	pub fn uncovered(&self, required: &[Cap], demand: &Demand) -> Vec<Shortage> {

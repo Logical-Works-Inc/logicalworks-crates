@@ -35,7 +35,7 @@ fn refusing_bot(
 
 /// The tick's retry reading, as the driver would hand it to the ledger.
 fn reading(bot: &mut EcsBot) -> RetryReading {
-    let mut policy = bot.world.resource_mut::<Policy>();
+    let policy = &mut bot.state.policy;
     policy.begin_tick();
     policy.reading()
 }
@@ -68,11 +68,11 @@ fn the_ledger_refuses_an_attempt_inside_its_backoff() -> TestResult {
     if let Some(early) = retry_at.checked_sub(Duration::from_nanos(1)) {
         clock.advance(early)?;
         let retry = reading(&mut bot);
-        let inside = settle(bot.world.non_send_mut::<Ledger>().begin_attempt(
-            work,
-            EffectLifetime::Local,
-            &retry,
-        ))?;
+        let inside = settle(
+            bot.state
+                .ledger
+                .begin_attempt(work, EffectLifetime::Local, &retry),
+        )?;
         assert!(
             matches!(inside, Err(EcsError::NoSuchWork { .. })),
             "a caller one nanosecond early is refused: {inside:?}"
@@ -84,11 +84,11 @@ fn the_ledger_refuses_an_attempt_inside_its_backoff() -> TestResult {
     }
     clock.advance(retry_at.saturating_sub(clock.now()))?;
     let retry = reading(&mut bot);
-    let at_end = settle(bot.world.non_send_mut::<Ledger>().begin_attempt(
-        work,
-        EffectLifetime::Local,
-        &retry,
-    ))?;
+    let at_end = settle(
+        bot.state
+            .ledger
+            .begin_attempt(work, EffectLifetime::Local, &retry),
+    )?;
     assert!(
         at_end.is_ok(),
         "the backoff's own end admits the attempt: {at_end:?}"
@@ -106,25 +106,20 @@ fn the_ledger_refuses_an_attempt_inside_its_backoff() -> TestResult {
     Ok(())
 }
 
-/// The decision pass builds its `Changed<Revision>` query on the first tick and
-/// keeps it, and the ticks that run on the kept query still answer.
+/// The decision pass runs its change test on the first tick and remembers that
+/// it has, and the ticks after it still answer.
 ///
-/// A query built per tick is the allocations `World::query_filtered` makes, once
-/// per tick: `bench/` `--alloc-report` measured 20 per quiet tick with it and 1
-/// without. Source: bevy_ecs `QueryState` docs, a state is built once and run
-/// many times, taking its change ticks from the world it runs on, so keeping it
-/// changes the cost of a tick and not its answer. That the kept query still
-/// sees a movement is `a_source_value_that_moves_is_polled_again_and_fires`.
+/// The memory is what lets a quiet tick skip the step: before the first test
+/// every source reads as moved, so no tick before it is quiet. When the test was
+/// a bevy `Changed<Revision>` query, keeping its `QueryState` took a quiet tick
+/// from 20 allocations to 1 (`bench/` `--alloc-report`); the change stamps
+/// allocate nothing. That the test still sees a movement is
+/// `a_source_value_that_moves_is_polled_again_and_fires`.
 #[test]
 fn the_change_query_is_built_once_and_kept_between_ticks() -> TestResult {
     let runs = Rc::new(Cell::new(0));
     let mut bot = counting_bot("kept-query", &runs, test_effects()?)?;
-    let kept = |bot: &EcsBot| {
-        bot.world
-            .non_send::<crate::ecs::resources::AdmitScratch>()
-            .movers
-            .is_some()
-    };
+    let kept = |bot: &EcsBot| bot.state.revisions.queried();
     assert!(!kept(&bot), "no query is built before the first tick");
     assert_eq!(bot.tick()?, 1, "the first value fires");
     assert!(kept(&bot), "the first tick keeps the query it built");

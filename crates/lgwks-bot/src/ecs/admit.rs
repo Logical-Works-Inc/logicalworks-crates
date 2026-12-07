@@ -2,8 +2,6 @@
 
 use std::time::Duration;
 
-use lgwks_deps::bevy_ecs::prelude::World;
-
 use crate::error::RetryClass;
 use crate::spec::Erased;
 
@@ -11,26 +9,13 @@ use super::EcsError;
 use super::entry::EntryState;
 use super::entry::RetryReading;
 use super::entry::Transition;
-use super::ledger::Ledger;
-use super::resources::Chains;
-use super::resources::Committed;
-use super::resources::Observed;
-use super::resources::Order;
-use super::resources::Revision;
+use super::state::TickState;
 use super::work::AbandonReason;
 use super::work::AdmittedInput;
 
 /// The revision the chain's source last moved to, or zero if it never has.
-pub(super) fn revision_of(world: &World, chain: usize) -> u64 {
-    match world
-        .resource::<Order>()
-        .0
-        .get(chain)
-        .and_then(|entity| world.get::<Revision>(*entity))
-    {
-        Some(revision) => revision.0,
-        None => 0,
-    }
+pub(super) fn revision_of(state: &TickState, chain: usize) -> u64 {
+    state.revisions.value(chain)
 }
 
 /// Move the newest observation for `chain` out of its slot.
@@ -48,14 +33,10 @@ pub(super) fn revision_of(world: &World, chain: usize) -> u64 {
 /// generation is holding count as acted-on — the handover happens only once the
 /// transition is finally dropped, which for an entry awaiting evidence is never
 /// on the tick the pass-over occurs.
-pub(super) fn take_observed(world: &mut World, chain: usize) -> Option<Erased> {
-    let taken = world
-        .non_send_mut::<Observed>()
-        .0
-        .get_mut(chain)
-        .and_then(Option::take);
+pub(super) fn take_observed(state: &mut TickState, chain: usize) -> Option<Erased> {
+    let taken = state.observed.get_mut(chain).and_then(Option::take);
     if taken.is_some() {
-        world.non_send_mut::<Committed>().admit(chain);
+        state.committed.admit(chain);
     }
     taken
 }
@@ -70,23 +51,21 @@ pub(super) fn take_observed(world: &mut World, chain: usize) -> Option<Erased> {
 /// filter is consumed on the tick it is seen, so by the time the transition
 /// drains there is nothing left to consult — the observation itself is the only
 /// surviving record that the source moved at all.
-pub(super) fn admits(world: &World, chain: usize, bound: Option<&Erased>) -> bool {
-    let seen = world.non_send::<Observed>();
-    let Some(next) = seen.0.get(chain).and_then(|slot| slot.as_ref()) else {
+pub(super) fn admits(state: &TickState, chain: usize, bound: Option<&Erased>) -> bool {
+    let Some(next) = state.observed.get(chain).and_then(|slot| slot.as_ref()) else {
         // Nothing to admit. An empty slot beside a transition that has nothing
         // open is not a movement, and reading it as one would reopen the chain
         // on every tick and run its entries forever.
         return false;
     };
-    let Some(bound) = bound else {
-        // Bound to nothing, and now there is something: that is a movement.
-        return true;
-    };
-    let chains = world.non_send::<Chains>();
-    chains
-        .0
-        .get(chain)
-        .is_some_and(|chain| !(chain.same)(bound.as_any(), next.as_any()))
+    // Bound to nothing, and now there is something: that is a movement. Bound
+    // to a value, it is a movement only where the chain's own equality says so.
+    bound.is_none_or(|bound| {
+        state
+            .chains
+            .get(chain)
+            .is_some_and(|chain| !(chain.same)(bound.as_any(), next.as_any()))
+    })
 }
 
 /// What the decision pass decided for one chain, before it walks any of them.
@@ -151,16 +130,16 @@ impl Admit {
 /// The `has_open` test is read here and again by the walk, and it is a scan of
 /// one transition's entry states rather than a comparison of values, so the
 /// repeat costs less than the caching saves.
-pub(super) fn plan_admissions(world: &World, moving: &[bool], kinds: &mut [AdmitKind]) {
+pub(super) fn plan_admissions(state: &TickState, moving: &[bool], kinds: &mut [AdmitKind]) {
     // One lookup of the ledger for the pass: a resource lookup is a hash of its
     // type, and doing it once per chain was a per-chain cost on every tick.
-    let ledger = world.non_send::<Ledger>();
+    let ledger = &state.ledger;
     for (chain, kind) in kinds.iter_mut().enumerate() {
         let held = ledger.transitions.get(chain).and_then(Option::as_ref);
         *kind = match held {
             Some(transition) if transition.has_open() => AdmitKind::Keep,
             Some(transition) => {
-                if admits(world, chain, transition.value.as_ref()) {
+                if admits(state, chain, transition.value.as_ref()) {
                     AdmitKind::Resume
                 } else {
                     AdmitKind::Keep
@@ -177,11 +156,7 @@ pub(super) fn plan_admissions(world: &World, moving: &[bool], kinds: &mut [Admit
             // theoretical: a quiet source commits nothing, so its slot stays empty
             // however many ticks the filter keeps calling it moved.
             None if moving.get(chain).copied().is_some_and(|held| held)
-                && world
-                    .non_send::<Observed>()
-                    .0
-                    .get(chain)
-                    .is_some_and(|slot| slot.is_some()) =>
+                && state.observed.get(chain).is_some_and(|slot| slot.is_some()) =>
             {
                 AdmitKind::Open
             }
@@ -199,21 +174,21 @@ pub(super) fn plan_admissions(world: &World, moving: &[bool], kinds: &mut [Admit
 /// fallback is what a dispatch digest binds when nothing else can be, and two
 /// derivations of one identity are two identities the moment they disagree.
 pub(super) fn plan_inputs(
-    world: &mut World,
+    state: &mut TickState,
     kinds: &[AdmitKind],
     inputs: &mut [Option<AdmittedInput>],
 ) {
     let binds = |kind: &AdmitKind| matches!(kind, AdmitKind::Resume | AdmitKind::Open);
     {
-        let chains = world.non_send::<Chains>();
-        let observed = world.non_send::<Observed>();
+        let chains = &state.chains;
+        let observed = &state.observed;
         for (chain, kind) in kinds.iter().enumerate() {
             if !binds(kind) {
                 continue;
             }
             let (Some(held), Some(value)) = (
-                chains.0.get(chain),
-                observed.0.get(chain).and_then(|slot| slot.as_ref()),
+                chains.get(chain),
+                observed.get(chain).and_then(|slot| slot.as_ref()),
             ) else {
                 continue;
             };
@@ -222,7 +197,7 @@ pub(super) fn plan_inputs(
             }
         }
     }
-    let mut ledger = world.non_send_mut::<Ledger>();
+    let ledger = &mut state.ledger;
     for (chain, kind) in kinds.iter().enumerate() {
         if !binds(kind) {
             continue;
@@ -255,7 +230,7 @@ pub(super) fn plan_inputs(
 /// dropped — the newer observation is still sitting in the slot, and the tick
 /// after the transition stops being retained is the tick it becomes work.
 pub(super) fn resume(
-    world: &mut World,
+    state: &mut TickState,
     chain: usize,
     admit: Admit,
     held: Option<Transition>,
@@ -267,23 +242,23 @@ pub(super) fn resume(
         (Admit::Keep, Some(transition)) => Some(transition),
         (Admit::Keep, None) => None,
         (Admit::Bind(input), Some(transition)) => {
-            let value = take_observed(world, chain);
+            let value = take_observed(state, chain);
             Some(Transition::resumed(
                 input,
-                revision_of(world, chain),
+                revision_of(state, chain),
                 &transition,
                 value,
             ))
         }
         (Admit::Bind(input), None) => {
-            let entries = match world.non_send::<Chains>().0.get(chain) {
+            let entries = match state.chains.get(chain) {
                 Some(declared) => declared.entries.len(),
                 None => 0,
             };
-            let value = take_observed(world, chain);
+            let value = take_observed(state, chain);
             Some(Transition::opened(
                 input,
-                revision_of(world, chain),
+                revision_of(state, chain),
                 entries,
                 value,
             ))

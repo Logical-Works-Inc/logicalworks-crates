@@ -1,12 +1,14 @@
-//! ADR 0006 decision 4: the core does not import the driver, and only `ecs/`
-//! names the ECS engine.
+//! ADR 0006 decision 4: the core does not import the driver, and no shipped
+//! file names an ECS engine.
 //!
-//! The ECS world is the core; tokio and axum are the one driver below it. ADR
-//! 0005 held the same boundary as `review only`, and two pull requests (#734,
-//! #735) built a tokio stack beside the world without a test refusing them.
-//! This is that test: it reads every source file of the crate and refuses
+//! The bot's tick state is the core; tokio and axum are the one driver below
+//! it. ADR 0005 held the same boundary as `review only`, and two pull requests
+//! (#734, #735) built a tokio stack beside the world without a test refusing
+//! them. This is that test: it reads every source file of the crate and refuses
 //!
-//! - a file outside `src/ecs.rs` and `src/ecs/` that names `bevy`, and
+//! - a shipped file, `ecs/` included, that names `bevy` (W3, #1003: the tick
+//!   owns its state; only the test oracle of `ecs/tests/sim_state.rs` names
+//!   it), and
 //! - a core module (`ecs`, `verb`, `cap`, `gate`, `effect`, `journal`,
 //!   `error`, `clock`, `spec`, `world`) that names tokio, axum, or the crate's `rt`,
 //!   `task`, `script` or `domain` modules.
@@ -202,7 +204,6 @@ fn names(code: &str, path: &str) -> bool {
 /// Every boundary edge in one source file, as `path:line: reason`.
 fn edges(relative: &str, text: &str) -> Vec<String> {
     let core = CORE.iter().any(|name| in_module(relative, name));
-    let ecs = in_module(relative, "ecs");
     let mut found = Vec::new();
     let reading = test_cfg::read(text);
     if let Some(ref refusal) = reading.refused {
@@ -210,8 +211,8 @@ fn edges(relative: &str, text: &str) -> Vec<String> {
     }
     for (index, code) in reading.shipped.lines().enumerate() {
         let number = index.saturating_add(1);
-        if !ecs && code.contains("bevy") {
-            found.push(format!("{relative}:{number}: names bevy outside ecs/"));
+        if code.contains("bevy") {
+            found.push(format!("{relative}:{number}: names bevy in shipped code"));
         }
         if core {
             for driver in DRIVER.iter().filter(|driver| code.contains(**driver)) {
@@ -360,14 +361,20 @@ fn a_new_catch_unwind_site_is_refused() {
 }
 
 #[test]
-/// bevy is refused everywhere but `ecs/`, and a comment is not an edge.
+/// bevy is refused in every shipped file, `ecs/` included, and a comment is
+/// not an edge.
 fn bevy_outside_ecs_is_refused_and_comments_are_not_code() {
     assert_eq!(
         edges("task/host.rs", "use lgwks_deps::bevy_ecs::World;").len(),
         1
     );
-    assert!(edges("ecs/fold.rs", "use lgwks_deps::bevy_ecs::World;").is_empty());
-    assert!(edges("ecs.rs", "use lgwks_deps::bevy_ecs::World;").is_empty());
+    assert_eq!(
+        edges("ecs/fold.rs", "use lgwks_deps::bevy_ecs::World;"),
+        vec![String::from("ecs/fold.rs:1: names bevy in shipped code")],
+        "the substrate owns its tick state (#1003)"
+    );
+    assert_eq!(edges("ecs.rs", "use lgwks_deps::bevy_ecs::World;").len(), 1);
+    assert!(edges("ecs/state.rs", "//! replaced a bevy_ecs world").is_empty());
     assert!(edges("gate.rs", "/// built on tokio // and crate::rt").is_empty());
     assert!(edges("rt/runtime.rs", "use lgwks_deps::tokio;").is_empty());
     assert!(

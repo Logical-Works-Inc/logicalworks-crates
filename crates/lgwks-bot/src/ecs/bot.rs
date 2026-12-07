@@ -2,8 +2,6 @@
 
 use std::time::Duration;
 
-use lgwks_deps::bevy_ecs::{prelude::World, schedule::Schedule};
-
 use crate::gate::{GrantReplacement, GrantSet};
 use crate::journal::EffectJournal;
 use crate::registry::DomainRegistry;
@@ -17,39 +15,26 @@ use super::builder::EcsBuilder;
 use super::entry::RetrySchedule;
 use super::fold::put_plan_buffers;
 use super::fold::settle_quiet_tick;
-use super::ledger::Ledger;
 use super::materialize::materialize_chain;
-use super::resources::ChangeTicks;
 use super::resources::EcsChain;
-use super::resources::Fired;
-use super::resources::Order;
 use super::resources::Plan;
-use super::resources::Policy;
-use super::resources::PollScratch;
-use super::resources::Polled;
-use super::resources::Revision;
-use super::resources::SourceId;
-use super::resources::TickError;
 use super::resources::TickReport;
 use super::scope::EffectScope;
+use super::state::TickState;
 use super::watchdog::DEFAULT_POLL_DEADLINE;
 #[cfg(doc)]
 use super::work::TransitionHold;
-#[cfg(doc)]
-use lgwks_deps::bevy_ecs::schedule::IntoScheduleConfigs;
 
-/// A bot executing on a `bevy_ecs` world.
+/// A bot executing on its own tick state.
 ///
 /// Stepped by hand: one tick is one [`EcsBot::tick_async`], which is one
-/// `Schedule::run` between the awaited observe and act phases. No framework owns
-/// a loop, and no `App::run` is ever called.
+/// decision step between the awaited observe and act phases. No framework owns
+/// a loop.
 pub struct EcsBot {
     /// The name the spec declared.
     pub(super) name: String,
-    /// The world the schedule runs against.
-    pub(super) world: World,
-    /// The validated schedule.
-    pub(super) schedule: Schedule,
+    /// Everything the tick reads and writes, one field per fact.
+    pub(super) state: TickState,
     /// How long one source poll may take before the tick stops waiting for it.
     ///
     /// A field rather than a resource because nothing in the schedule reads it:
@@ -178,15 +163,24 @@ impl EcsBot {
 
     /// Take the journal back out of the bot.
     ///
-    /// `None` when the ledger is not in the world, which is the state after a
-    /// previous call already took it. What a host calls on its way out, so the
-    /// record outlives the process that wrote it — and what a restart test
-    /// calls to hand the same journal to a second bot.
+    /// What a host calls on its way out, so the record outlives the process
+    /// that wrote it — and what a restart test calls to hand the same journal
+    /// to a second bot. The call consumes the bot, so a built bot always has
+    /// its journal to give: the `Option` is kept so the signature callers
+    /// already match on does not change.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lgwks_bot::spec::Bot;
+    ///
+    /// fn shut_down(bot: Bot) -> bool {
+    ///     bot.into_journal().is_some()
+    /// }
+    /// ```
     #[must_use]
-    pub fn into_journal(mut self) -> Option<Box<dyn EffectJournal>> {
-        self.world
-            .remove_non_send::<Ledger>()
-            .map(Ledger::into_journal)
+    pub fn into_journal(self) -> Option<Box<dyn EffectJournal>> {
+        Some(self.state.ledger.into_journal())
     }
 
     /// The name the spec declared.
@@ -198,17 +192,14 @@ impl EcsBot {
     /// Effects fired on the most recent tick.
     #[must_use]
     pub fn fired(&self) -> usize {
-        self.world.resource::<Fired>().0
+        self.state.fired
     }
 
     /// The `Revision` of every source, in chain order.
     #[must_use]
     pub fn revisions(&self) -> Vec<u64> {
-        let order = self.world.resource::<Order>().0.clone();
-        order
-            .iter()
-            .filter_map(|entity| self.world.get::<Revision>(*entity))
-            .map(|revision| revision.0)
+        (0..self.state.domains.len())
+            .map(|chain| self.state.revisions.value(chain))
             .collect()
     }
 
@@ -219,12 +210,7 @@ impl EcsBot {
     /// observer objects.
     #[must_use]
     pub fn source_domains(&self) -> Vec<String> {
-        let order = self.world.resource::<Order>().0.clone();
-        order
-            .iter()
-            .filter_map(|entity| self.world.get::<SourceId>(*entity))
-            .map(|id| id.domain().to_owned())
-            .collect()
+        self.state.domains.clone()
     }
 
     /// Run one tick, awaiting the verb futures on the caller's executor.
@@ -340,19 +326,19 @@ impl EcsBot {
         // building a fresh vector per tick. They are taken rather than borrowed
         // because `poll_sources` borrows the world immutably across its awaits
         // and a mutable borrow of a resource cannot be held across them.
-        let mut polled = std::mem::take(&mut self.world.non_send_mut::<Polled>().0);
+        let mut polled = std::mem::take(&mut self.state.polled);
         polled.clear();
         // The revisions the sources reported, taken out with the rest of the
         // observation phase's scratch: this method holds `&self` across every
         // poll, so it cannot write the world it is reading.
-        let mut revisions = std::mem::take(&mut self.world.non_send_mut::<ChangeTicks>().polled);
+        let mut revisions = std::mem::take(&mut self.state.ticks.polled);
         // Taken rather than borrowed for the same reason `revisions` is, and
         // because the observation phase is the tick's only writer of these
         // buffers. It goes back with its capacity, which is the entire point:
         // a quiet tick fills the buffers, publishes them, and hands them to the
         // next tick instead of asking the allocator for them again.
         let mut scratch = {
-            let mut guard = self.world.non_send_mut::<PollScratch>();
+            let guard = &mut self.state.poll;
             std::mem::take(&mut *guard)
         };
         #[cfg(feature = "profile")]
@@ -362,10 +348,10 @@ impl EcsBot {
             .await;
         #[cfg(feature = "profile")]
         drop(poll_charge);
-        self.world.non_send_mut::<Polled>().0 = polled;
+        self.state.polled = polled;
         // Handed back before the schedule runs, because `observe_fold` commits
         // each chain's revision from it and that commit is the whole rule.
-        self.world.non_send_mut::<ChangeTicks>().polled = revisions;
+        self.state.ticks.polled = revisions;
 
         // Published before the schedule runs, so the report describes this tick's
         // observation phase even when the schedule step stops on a failure and
@@ -375,14 +361,14 @@ impl EcsBot {
         self.record_invalidations(&scratch.declared);
         self.publish_refreshes();
         self.publish_stalls(&scratch.stalled, watchdogs);
-        *self.world.non_send_mut::<PollScratch>() = scratch;
+        self.state.poll = scratch;
 
         #[cfg(feature = "profile")]
         let schedule_charge = Charge::new(TickStage::Schedule);
         // A tick that polled nothing and holds nothing is settled in place: the
         // schedule's two systems would write "nothing moved" and an empty plan.
-        if !settle_quiet_tick(&mut self.world) {
-            self.schedule.run(&mut self.world);
+        if !settle_quiet_tick(&mut self.state) {
+            self.state.decide();
         }
         #[cfg(feature = "profile")]
         drop(schedule_charge);
@@ -391,14 +377,14 @@ impl EcsBot {
         // borrow of the plan would outlive the schedule that wrote it. An empty
         // plan is left behind, so a tick dropped here stages nothing.
         let plan = {
-            let mut guard = self.world.non_send_mut::<Plan>();
+            let guard = &mut self.state.plan;
             std::mem::take(&mut *guard)
         };
         let Plan {
             mut steps,
             mut failures,
         } = plan;
-        let retry = self.world.resource::<Policy>().reading();
+        let retry = self.state.policy.reading();
         let budget = retry.budget();
         #[cfg(feature = "profile")]
         let act_charge = Charge::new(TickStage::Act);
@@ -413,15 +399,15 @@ impl EcsBot {
         // heap allocation per chain before it ran a single effect.
         steps.clear();
         failures.clear();
-        put_plan_buffers(&mut self.world, steps, failures);
+        put_plan_buffers(&mut self.state, steps, failures);
 
-        self.world.resource_mut::<Fired>().0 = fired;
-        self.world.resource_mut::<TickReport>().fired = fired;
+        self.state.fired = fired;
+        self.state.report.fired = fired;
         if let Some(error) = failure {
-            self.world.resource_mut::<TickError>().0 = Some(error);
+            self.state.error = Some(error);
         }
 
-        if let Some(error) = self.world.resource_mut::<TickError>().0.take() {
+        if let Some(error) = self.state.error.take() {
             let refusal = Err(error);
             lgwks_std::trace::debug!(error = ?refusal.as_ref().err(), "tick_async: returning an error to the caller");
             return refusal;
@@ -436,13 +422,13 @@ impl EcsBot {
         // true. That includes an abandonment, which is the case this used to
         // miss: it asks the tick for nothing, so it looks finished from inside
         // the walk, but it is work nobody resolved.
-        let ledger = self.world.non_send::<Ledger>();
+        let ledger = &self.state.ledger;
         match ledger.first_unresolved(budget) {
             Some(work) => Err(EcsError::PendingTransition {
                 work: Box::new(work),
                 outstanding: ledger.unresolved_count(budget),
             }),
-            None => Ok(self.world.resource::<Fired>().0),
+            None => Ok(self.state.fired),
         }
     }
 
@@ -577,17 +563,17 @@ impl EcsBot {
     /// both are overwritten wholesale by the phase that produces them, which is
     /// what makes a *dropped* tick safe as well as a completed one.
     pub(super) fn begin_tick(&mut self) {
-        self.world.resource_mut::<Fired>().0 = 0;
-        self.world.resource_mut::<TickError>().0 = None;
+        self.state.fired = 0;
+        self.state.error = None;
         // One reading of the bot clock for the whole tick, so every backoff a
         // tick judges is judged at the same instant.
-        self.world.resource_mut::<Policy>().begin_tick();
+        self.state.policy.begin_tick();
         // The previous tick's report is history, not this tick's. Overwritten
         // rather than appended so a caller reading it before the next tick sees
         // the tick it just ran and not a union of every tick the bot has ever
         // run — which would answer "was a refresh ever forced", a different and
         // much less useful question.
-        *self.world.resource_mut::<TickReport>() = TickReport::default();
+        self.state.report = TickReport::default();
     }
 
     /// What the most recent tick observed about its own sources.
@@ -604,7 +590,7 @@ impl EcsBot {
     /// true, and true for a tick that never happened.
     #[must_use]
     pub fn tick_report(&self) -> TickReport {
-        self.world.resource::<TickReport>().clone()
+        self.state.report.clone()
     }
 
     /// Swap the grant set this bot mints proofs from, reporting what changed.
@@ -627,10 +613,8 @@ impl EcsBot {
     /// above it never move for it.
     #[must_use]
     pub fn replace_grants(&mut self, next: &GrantSet) -> GrantReplacement {
-        let held = self.world.resource::<super::resources::Grants>();
-        let report = held.0.difference(next);
-        self.world
-            .insert_resource(super::resources::Grants(next.clone()));
+        let report = self.state.grants.difference(next);
+        self.state.grants = next.clone();
         report
     }
 }
