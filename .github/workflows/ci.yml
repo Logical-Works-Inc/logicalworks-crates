@@ -114,8 +114,25 @@ jobs:
       code: ${{ steps.classify.outputs.code }}
       bot: ${{ steps.route.outputs.bot }}
       bot_key: ${{ steps.classify.outputs.key }}
+      image: ${{ steps.image.outputs.image }}
     steps:
       - uses: actions/checkout@v7
+      # ADR 0115: the Linux rows run in an image that holds the pinned nightly,
+      # nextest and sqlite3. Its tag is the Dockerfile's hash, the formula
+      # `ci-image.yml` builds it by. A tag the registry does not answer for,
+      # asked anonymously as a job container pulls, falls back to the plain
+      # image the rows ran in before, and `hosted-rust` installs into it: a pull
+      # request that moves a pin is never held for the image build.
+      - name: Set up the CI image the Linux rows run in
+        id: image
+        run: |
+          set -euo pipefail
+          sum="$(sha256sum .github/ci-image/Dockerfile)"
+          baked="ghcr.io/logical-works-inc/lgwks-ci:${sum:0:16}"
+          image="rust:1.100.0-trixie"
+          if timeout 20 docker manifest inspect "${baked}" >/dev/null 2>&1; then image="${baked}"; fi
+          echo "image=${image}" >> "${GITHUB_OUTPUT}"
+          echo "Linux rows run in ${image}"
       # Blast-radius routing (ADR 0086). `bot` is false when no changed path is
       # one the lgwks_bot suites build from: a reader page; drishti, which
       # depends on lgwks_bot while lgwks_bot builds nothing of it; or a test,
@@ -270,7 +287,7 @@ jobs:
       actions: read
       packages: write
     container:
-      image: "rust:1.100.0-trixie"
+      image: ${{ needs.changes.outputs.image }}
       options: "--init --tmpfs /tmp:rw,exec,nosuid,size=6g"
     timeout-minutes: ${{ github.event_name == 'push' && 15 || 5 }}
     env:
@@ -383,7 +400,7 @@ jobs:
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04-arm
     container:
-      image: "rust:1.100.0-trixie"
+      image: ${{ needs.changes.outputs.image }}
       options: "--init --tmpfs /tmp:rw,exec,nosuid,size=6g"
     timeout-minutes: ${{ github.event_name == 'push' && 15 || 5 }}
     strategy:

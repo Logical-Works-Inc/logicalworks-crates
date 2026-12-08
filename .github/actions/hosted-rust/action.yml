@@ -59,7 +59,49 @@ runs:
     # `.cargo/config.toml` runs every build through clippy-driver, so every
     # toolchain carries clippy whatever a caller passes: the stable Pages job
     # passed none and cargo exited 1 with no message (check-gate-parity rule 10).
+    # The Linux rows run in an image that already holds the pinned toolchain, its
+    # components and nextest (ADR 0115), so a row there installs neither. The
+    # step answers only for what it finds: another date, a missing component, a
+    # stale nextest or a runner with no rustup each leave that install on.
+    - name: Look for the baked toolchain and nextest
+      id: baked
+      shell: bash
+      env:
+        PIN: ${{ inputs.toolchain }}
+        WANT: clippy${{ inputs.components != '' && ',' || '' }}${{ inputs.components }}
+        NEXTEST_WANT: "0.9.149"
+      run: |
+        set -euo pipefail
+        toolchain=false
+        nextest=false
+        listed=""
+        if command -v rustup >/dev/null 2>&1 && listed="$(rustup toolchain list --quiet 2>/dev/null)"; then
+          case $'\n'"${listed}" in
+            *$'\n'"${PIN}"-*) toolchain=true ;;
+          esac
+        fi
+        if [ "${toolchain}" = true ]; then
+          installed="$(rustup component list --toolchain "${PIN}" --installed 2>/dev/null || true)"
+          IFS=, read -r -a wanted <<< "${WANT}"
+          for component in "${wanted[@]}"; do
+            component="${component// /}"
+            if [ -z "${component}" ]; then continue; fi
+            case $'\n'"${installed}" in
+              *$'\n'"${component}"|*$'\n'"${component} "*|*$'\n'"${component}"-*) ;;
+              *) toolchain=false ;;
+            esac
+          done
+        fi
+        if command -v cargo-nextest >/dev/null 2>&1; then
+          case "$(cargo-nextest --version 2>/dev/null || true)" in
+            *" ${NEXTEST_WANT} "*) nextest=true ;;
+          esac
+        fi
+        echo "toolchain=${toolchain}" >> "${GITHUB_OUTPUT}"
+        echo "nextest=${nextest}" >> "${GITHUB_OUTPUT}"
+        echo "baked toolchain: ${toolchain}; baked nextest: ${nextest}"
     - name: Pin Rust
+      if: steps.baked.outputs.toolchain != 'true'
       uses: dtolnay/rust-toolchain@stable
       with:
         toolchain: ${{ inputs.toolchain }}
@@ -347,7 +389,7 @@ runs:
           echo "CARGO_INCREMENTAL=0"
         } >> "${GITHUB_ENV}"
     - name: Install cargo-nextest
-      if: inputs.nextest == 'true'
+      if: inputs.nextest == 'true' && steps.baked.outputs.nextest != 'true'
       continue-on-error: true
       uses: taiki-e/install-action@v2
       with:

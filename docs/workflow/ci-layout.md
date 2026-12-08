@@ -1,17 +1,16 @@
 # Workflow §12: the CI specification
 
-Moved verbatim from `WORKFLOW.md` on 2026-10-22, when every Markdown file in a
-repository was held to 120 lines (Director, 2026-10-10). `WORKFLOW.md` is the
-index and keeps the § number. Rewritten on 2026-11-03 for GitHub-hosted runners
-(province#9); the self-hosted layout it replaced is in `ci-runs.md` and git.
+Moved from `WORKFLOW.md` on 2026-10-22 for the 120-line law (Director, 2026-10-10);
+`WORKFLOW.md` is the index and keeps the § number. Rewritten on 2026-11-03 for
+GitHub-hosted runners (province#9); the self-hosted layout is in `ci-runs.md`.
 
 ---
 
 ## 12. CI: the specification
 
-`.github/workflows/ci.yml` and `.github/actions/hosted-rust/action.yml`
-implement this section. A change to either is held to it, and a number below is
-replaced only by a newer measurement of the same thing, with its run id.
+`ci.yml` and `.github/actions/hosted-rust/action.yml` implement this section. A
+change to either is held to it; a number below is replaced only by a newer
+measurement of the same thing, with its run id.
 
 ### The budget
 
@@ -36,7 +35,7 @@ fork's pull request on the Director's Mac.
 
 | Runner | Jobs |
 |---|---|
-| `ubuntu-24.04-arm` (4 vCPU) | the Linux shards (in `rust:1.99.1-trixie`, for util-linux 2.41 `setpriv` and Landlock, #337), the workspace build and simulation evidence, the evidence job, gate, advisories, std-full, no-default, docs, feature matrix, target matrix, portable storefront legs, the timing gates, Pages, both check rows |
+| `ubuntu-24.04-arm` (4 vCPU) | the Linux shards (in the baked `lgwks-ci` image on `rust:1.100.0-trixie`, ADR 0115; util-linux 2.41 `setpriv` applies Landlock, #337), the workspace build and simulation evidence, the evidence job, gate, advisories, std-full, no-default, docs, feature matrix, target matrix, portable storefront legs, the timing gates, Pages, both check rows |
 | `macos-15` (3 vCPU) | the platform gates alone, 11 jobs a run (ADR 0042): lgwks_std's Darwin seams and lgwks_bot's process binaries (through `churn-slot`, INV-CI-SLOT-1), the `_tNN` rows of the Darwin receipt, the Metal storefront, AppCUI; `ld64.lld` is the toolchain's `rust-lld` |
 | `windows-latest` | the platform gates alone: process containment and the `_tNN` rows of the Windows receipt, AppCUI Windows |
 
@@ -96,8 +95,11 @@ whole tree, and in a workspace shard the two held one lock for 100 s.
   pull request reads it. Each compiling job ends with `kache-report`, which drains
   uploads and prints the hit rate (ADR 0086).
 
-Tools arrive prebuilt and pinned through `taiki-e/install-action`
-(`nextest@0.9.149`, `cargo-audit@0.22.2`), never `cargo install`.
+Tools arrive prebuilt and pinned: baked into the `lgwks-ci` image for the Linux
+rows (tag = first 16 hex of the Dockerfile's SHA-256, built by `ci-image.yml`,
+`rust:1.100.0-trixie` when the tag cannot be pulled, ADR 0115) and through
+`taiki-e/install-action` elsewhere (`nextest@0.9.149`, `cargo-audit@0.22.2`),
+never `cargo install`.
 
 ### The nine axes
 
@@ -115,5 +117,4 @@ Tools arrive prebuilt and pinned through `taiki-e/install-action`
 
 ### Runs
 
-The run table is [`ci-runs.md`](ci-runs.md), kept whole so this file stays
-inside the size law.
+The run table is [`ci-runs.md`](ci-runs.md), kept whole for the size law.
