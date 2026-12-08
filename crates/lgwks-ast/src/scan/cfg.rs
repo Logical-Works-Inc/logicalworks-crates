@@ -9,6 +9,7 @@ use std::collections::{BTreeSet, HashMap};
 
 use tree_sitter::Node;
 
+use super::TestSpan;
 use super::syntax::{self, Path, Tok};
 
 /// The most free atoms a `cfg` may have before the scan stops enumerating
@@ -119,10 +120,15 @@ pub(super) fn parse_list(tokens: &[Tok]) -> Option<Vec<Meta>> {
 }
 
 /// The single meta item an attribute's arguments are, or `None` when they are
-/// anything else (a bare `#[cfg]`, an empty list, token soup).
+/// anything else (a bare `#[cfg]`, an empty list, token soup). One trailing
+/// comma is the same item: the Reference's grammar is
+/// `cfg ( ConfigurationPredicate ,? )`.
 fn single_meta(tokens: &[Tok]) -> Option<Meta> {
     let mut at = 0;
     let meta = parse_meta(tokens, &mut at)?;
+    if punct_at(tokens, at) == Some(",") {
+        at = at.saturating_add(1);
+    }
     (at == tokens.len()).then_some(meta)
 }
 
@@ -327,6 +333,74 @@ pub(super) fn is_test_item(source: &str, item: Node<'_>) -> bool {
     syntax::attributes(item)
         .into_iter()
         .any(|attribute| is_test_attribute(source, attribute))
+}
+
+/// Every item under `root` that exists only in test builds, in source order.
+///
+/// A test item is one span and its children are not listed again. An inner
+/// `#![cfg(test)]` gates what holds it: the whole file at the root, the module
+/// whose body it opens anywhere else. The walk holds one stack of the nodes
+/// still to visit, so a deep tree costs heap, never call stack; the checked
+/// parse has already bounded its depth and size.
+pub(super) fn test_only_spans(source: &str, root: Node<'_>) -> Vec<TestSpan> {
+    let mut found = Vec::new();
+    let mut pending = vec![root];
+    while let Some(node) = pending.pop() {
+        let children = syntax::named_kids(node);
+        let gated = children.iter().any(|child| {
+            child.kind() == "inner_attribute_item" && is_test_attribute(source, *child)
+        });
+        if gated {
+            found.push(gate_span(source, node));
+            continue;
+        }
+        for child in children {
+            if child.kind() == "attribute_item" {
+                continue;
+            }
+            if is_test_item(source, child) {
+                found.push(item_span(child));
+            } else {
+                pending.push(child);
+            }
+        }
+    }
+    found.sort_by_key(|span| span.bytes.start);
+    found
+}
+
+/// What an inner test `cfg` inside `holder` gates: the whole source at the
+/// root, the item a declaration list is the body of, or the holder itself.
+fn gate_span(source: &str, holder: Node<'_>) -> TestSpan {
+    match holder.parent() {
+        None => TestSpan {
+            bytes: 0..source.len(),
+            lines: 1..=source.lines().count().max(1),
+        },
+        Some(owner) if holder.kind() == "declaration_list" => item_span(owner),
+        Some(_) => item_span(holder),
+    }
+}
+
+/// An item's span: from its first outer attribute to its last byte, as bytes
+/// and as 1-based inclusive lines.
+fn item_span(item: Node<'_>) -> TestSpan {
+    let first = match syntax::attributes(item).first() {
+        Some(attribute) => *attribute,
+        None => item,
+    };
+    let start = first.start_position().row.saturating_add(1);
+    let end = item.end_position();
+    // A node whose last byte is a newline ends at column 0 of the next row.
+    let last = if end.column == 0 && end.row >= start {
+        end.row
+    } else {
+        end.row.saturating_add(1)
+    };
+    TestSpan {
+        bytes: first.start_byte()..item.end_byte(),
+        lines: start..=last.max(start),
+    }
 }
 
 /// True when an attribute names a test or a test helper: `test`, or any name

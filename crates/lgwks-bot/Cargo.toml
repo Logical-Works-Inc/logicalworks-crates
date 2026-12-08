@@ -236,9 +236,10 @@ lgwks_ast = { workspace = true, optional = true, default-features = false }
 [dev-dependencies]
 proptest = { version = "1.11", default-features = false, features = ["std"] }
 # The script tool's reading (`lgwks_ast::script::read_source`, `Script::to_json`),
-# held to the `ARCHITECTURE` this crate's tests compile (#384). No grammar: the
-# tool reads tokens, not tree-sitter trees.
-lgwks_ast = { workspace = true, default-features = false, features = ["tool"] }
+# held to the `ARCHITECTURE` this crate's tests compile (#384), and the estate's
+# one test-code rule (`lgwks_ast::scan::test_only_spans`, #1100) that the layer
+# scan reads; `scan` is the Rust grammar the `inspect` feature already builds.
+lgwks_ast = { workspace = true, default-features = false, features = ["tool", "scan"] }
 # The heap census of `tests/heap_baseline.rs` (#1128 G1) counts every byte
 # through the storefront's counting allocator (`heap-accounting`), since
 # `unsafe_code` is forbidden here and `lgwks_deps` owns every third-party edge.

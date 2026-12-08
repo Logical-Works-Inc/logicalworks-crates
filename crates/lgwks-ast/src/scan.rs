@@ -72,11 +72,12 @@ pub use manifest::scan_manifest;
 
 use std::error::Error;
 use std::fmt;
+use std::ops::{Range, RangeInclusive};
 use std::path::Path;
 
 use tree_sitter::Node;
 
-use crate::{Language, ParseError, try_parse};
+use crate::{Language, ParseError, Parsed, try_parse};
 
 /// One detector finding, in the shape CI printers already read.
 ///
@@ -355,6 +356,108 @@ impl Rule {
             .copied()
             .find(|rule| rule.name().eq_ignore_ascii_case(name))
     }
+}
+
+/// One item that exists only in test builds, from [`test_only_spans`]: its
+/// bytes and its 1-based inclusive lines, from its first outer attribute to its
+/// last byte.
+///
+/// # Examples
+///
+/// ```
+/// use lgwks_ast::scan::test_only_spans;
+/// use lgwks_ast::{Language, try_parse};
+///
+/// let source = "fn run() {}\n#[cfg(test)]\nmod tests {}\n";
+/// let parsed = try_parse(source, Language::Rust)?;
+/// let spans = test_only_spans(&parsed);
+/// assert_eq!(spans.iter().map(|span| span.lines()).collect::<Vec<_>>(), [2..=3]);
+/// assert_eq!(spans.iter().map(|span| span.bytes()).collect::<Vec<_>>(), [12..source.len() - 1]);
+/// # Ok::<(), lgwks_ast::ParseError>(())
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TestSpan {
+    /// The item's bytes in the parsed source.
+    bytes: Range<usize>,
+    /// The item's lines, counted from 1.
+    lines: RangeInclusive<usize>,
+}
+
+impl TestSpan {
+    /// The item's bytes in the parsed source: blank them to read what ships
+    /// beside a test item on the same line.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lgwks_ast::scan::test_only_spans;
+    /// use lgwks_ast::{Language, try_parse};
+    ///
+    /// let source = "use a::B; #[test] fn t() {}";
+    /// let parsed = try_parse(source, Language::Rust)?;
+    /// let bytes: Vec<_> = test_only_spans(&parsed).iter().map(|span| span.bytes()).collect();
+    /// assert_eq!(bytes, [10..source.len()]);
+    /// # Ok::<(), lgwks_ast::ParseError>(())
+    /// ```
+    #[must_use]
+    pub fn bytes(&self) -> Range<usize> {
+        self.bytes.clone()
+    }
+
+    /// The item's lines, counted from 1 and inclusive: exempt them from a rule
+    /// that reads only shipped code.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lgwks_ast::scan::test_only_spans;
+    /// use lgwks_ast::{Language, try_parse};
+    ///
+    /// let parsed = try_parse("#![cfg(test)]\nfn t() {}\n", Language::Rust)?;
+    /// let lines: Vec<_> = test_only_spans(&parsed).iter().map(|span| span.lines()).collect();
+    /// assert_eq!(lines, [1..=2]);
+    /// # Ok::<(), lgwks_ast::ParseError>(())
+    /// ```
+    #[must_use]
+    pub fn lines(&self) -> RangeInclusive<usize> {
+        self.lines.clone()
+    }
+}
+
+/// The items of a parsed Rust source that exist only in test builds, in source
+/// order: the estate's one test-code rule, which the error detectors skip by.
+///
+/// An item is test code when its attributes hold `#[test]`, `#[test_case]`,
+/// `#[rstest]`, or a `#[cfg(..)]` that no build without `test` satisfies,
+/// decided by exhaustive SAT over at most 12 other atoms; past that, or for a
+/// predicate that does not parse, the item is read as shipped. An inner
+/// `#![cfg(test)]` gates the whole file at its top and its module inside one.
+/// The caller parses, so its deadline and its [`crate::ParseError`] stay its
+/// own and the source is parsed once. A tree that is not Rust has no Rust test
+/// items, so it answers no spans.
+///
+/// # Examples
+///
+/// ```
+/// use lgwks_ast::scan::test_only_spans;
+/// use lgwks_ast::{Language, try_parse};
+///
+/// let source = "#[cfg(all(test, unix))]\nfn helper() {}\n#[cfg(not(test))]\nfn shipped() {}\n";
+/// let parsed = try_parse(source, Language::Rust)?;
+/// let lines: Vec<_> = test_only_spans(&parsed).iter().map(|span| span.lines()).collect();
+/// assert_eq!(lines, [1..=2]);
+/// # Ok::<(), lgwks_ast::ParseError>(())
+/// ```
+#[must_use]
+pub fn test_only_spans(parsed: &Parsed) -> Vec<TestSpan> {
+    let root = parsed.root();
+    if root.kind() != "source_file" {
+        return Vec::new();
+    }
+    // The document's own text: the root node starts after any leading
+    // whitespace, so its text is shorter than the source its offsets index.
+    let source = root.get_doc().src.as_str();
+    cfg::test_only_spans(source, root.get_inner_node())
 }
 
 /// Scans one Rust source text with the five detectors of [`Rule::ALL`],
