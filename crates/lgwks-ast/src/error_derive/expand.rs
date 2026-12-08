@@ -4,7 +4,7 @@ use proc_macro2::{Delimiter, Ident, Literal, Span, TokenStream, TokenTree};
 use quote::quote;
 
 use super::cursor::{ErrorDeriveError, TokenCursor, refuse};
-use super::format::{FormatAttr, rewrite_format_string};
+use super::format::{FormatAttr, rewrite_format_string, rewrite_shorthands};
 use super::parse::{
     Attribute, ParsedField, ParsedVariant, parse_attributes, parse_fields, parse_generics,
     parse_where_clause,
@@ -134,10 +134,6 @@ fn write_arguments(
     is_named: bool,
     fields: &[ParsedField],
 ) -> Result<TokenStream, ErrorDeriveError> {
-    if let Some(ref extra) = fmt.extra_args {
-        let lit = &fmt.literal;
-        return Ok(quote!(#lit, #extra));
-    }
     let field_names: Vec<String> = fields
         .iter()
         .filter_map(|field_item| {
@@ -147,6 +143,12 @@ fn write_arguments(
                 .map(|ident_val| ident_val.to_string())
         })
         .collect();
+    if let Some(ref extra) = fmt.extra_args {
+        let lit = &fmt.literal;
+        let names = is_named.then_some(field_names.as_slice());
+        let extra = rewrite_shorthands(extra.clone(), names, fields.len())?;
+        return Ok(quote!(#lit, #extra));
+    }
     match rewrite_format_string(&fmt.format, !is_named, &field_names, fields.len()) {
         Ok(rewritten_str) => {
             let rewritten_lit = Literal::string(&rewritten_str);
@@ -305,7 +307,16 @@ fn enum_parts(variants: &[ParsedVariant]) -> Result<ErrorParts, ErrorDeriveError
             #(#display_arms)*
         }
     };
+    let carries_source = variants.iter().any(|variant| {
+        !variant.is_transparent && variant.fields.iter().any(|field_item| field_item.is_source)
+    });
+    let dispatch = if carries_source {
+        source_dispatch()
+    } else {
+        TokenStream::new()
+    };
     let source_body = quote! {
+        #dispatch
         match *self {
             #(#source_arms)*
         }
@@ -378,23 +389,66 @@ fn variant_display_arm(
     })
 }
 
-/// The reference a `source` arm returns for a field bound by `ref` as `binding`.
+/// The two traits a `source` body declares before it names a field (#1151).
 ///
-/// A boxed field is reported as the error inside the box. Coercing `&Box<E>` to
-/// `&dyn Error` yields the box itself as the link, so a caller who walks
-/// `source()` and downcasts to `E` finds nothing, and `Box<E>::source` then
-/// skips `E`'s own layer.
-fn borrowed_source(binding: TokenStream, boxed: bool) -> TokenStream {
-    if boxed { quote!(&**#binding) } else { binding }
+/// A boxed field is reported as the error inside the box: coercing `&Box<E>`
+/// to `&dyn Error` yields the box itself as the link, so a caller who walks
+/// `source()` and downcasts to `E` finds nothing. A derive sees only the
+/// written type, so a `Box` alias cannot be read from tokens; method
+/// resolution reads the real type instead. `__LgwksBoxed` is implemented on
+/// `&Box<..>` and takes `self`, so it is found first; `__LgwksPlain` is
+/// implemented on `&E` and takes `&self`, so it is found one autoref later and
+/// only when no box matched. The result borrows the field, never the binding.
+fn source_dispatch() -> TokenStream {
+    let boxed_dyn = [
+        quote!(dyn ::core::error::Error + 'static),
+        quote!(dyn ::core::error::Error + ::core::marker::Send + 'static),
+        quote!(dyn ::core::error::Error + ::core::marker::Sync + 'static),
+        quote!(dyn ::core::error::Error + ::core::marker::Send + ::core::marker::Sync + 'static),
+    ];
+    quote! {
+        extern crate alloc as __lgwks_alloc;
+        trait __LgwksBoxed<'__a> {
+            fn __lgwks_leaf(self) -> &'__a (dyn ::core::error::Error + 'static);
+        }
+        trait __LgwksPlain<'__a> {
+            fn __lgwks_leaf(&self) -> &'__a (dyn ::core::error::Error + 'static);
+        }
+        impl<'__a, __E: ::core::error::Error + 'static> __LgwksBoxed<'__a>
+            for &'__a __lgwks_alloc::boxed::Box<__E>
+        {
+            fn __lgwks_leaf(self) -> &'__a (dyn ::core::error::Error + 'static) {
+                &**self
+            }
+        }
+        #(
+            impl<'__a> __LgwksBoxed<'__a> for &'__a __lgwks_alloc::boxed::Box<#boxed_dyn> {
+                fn __lgwks_leaf(self) -> &'__a (dyn ::core::error::Error + 'static) {
+                    &**self
+                }
+            }
+        )*
+        impl<'__a, __E: ::core::error::Error + 'static> __LgwksPlain<'__a> for &'__a __E {
+            fn __lgwks_leaf(&self) -> &'__a (dyn ::core::error::Error + 'static) {
+                *self
+            }
+        }
+    }
 }
 
-/// The reference a `source` body returns for the struct field `place`, with the
-/// same boxed rule as [`borrowed_source`].
-fn owned_source(place: &TokenStream, boxed: bool) -> TokenStream {
-    if boxed {
-        quote!(&*#place)
+/// The `Option<&dyn Error>` a source reports from `binding`, a reference to
+/// the field. A field written `Option<..>` reports that option, as thiserror's
+/// rule has it (#1151); any other field reports itself.
+fn reported_source(binding: &TokenStream, optional: bool) -> TokenStream {
+    if optional {
+        quote! {
+            ::core::option::Option::map(
+                ::core::option::Option::as_ref(#binding),
+                |__inner| __inner.__lgwks_leaf(),
+            )
+        }
     } else {
-        quote!(&#place)
+        quote!(::core::option::Option::Some(#binding.__lgwks_leaf()))
     }
 }
 
@@ -407,12 +461,12 @@ fn variant_source_arm(variant: &ParsedVariant) -> TokenStream {
         .enumerate()
         .find(|&(_, field_item)| field_item.is_source);
     if let Some((idx, field_item)) = source_field {
-        let boxed = field_item.is_boxed;
+        let optional = field_item.is_optional;
         if variant.is_named {
             let f_name = &field_item.name;
-            let source = borrowed_source(quote!(#f_name), boxed);
+            let source = reported_source(&quote!(#f_name), optional);
             quote! {
-                Self::#v_name { ref #f_name, .. } => ::core::option::Option::Some(#source),
+                Self::#v_name { ref #f_name, .. } => #source,
             }
         } else {
             let bindings = (0..variant.fields.len()).map(|field_idx| {
@@ -422,9 +476,9 @@ fn variant_source_arm(variant: &ParsedVariant) -> TokenStream {
                     quote!(_)
                 }
             });
-            let source = borrowed_source(quote!(__field_source), boxed);
+            let source = reported_source(&quote!(__field_source), optional);
             quote! {
-                Self::#v_name(#(#bindings),*) => ::core::option::Option::Some(#source),
+                Self::#v_name(#(#bindings),*) => #source,
             }
         }
     } else if variant.fields.is_empty() {
@@ -596,19 +650,18 @@ fn struct_source(is_transparent: bool, is_named: bool, fields: &[ParsedField]) -
         .enumerate()
         .find(|&(_, field_item)| field_item.is_source)
     {
-        let boxed = field_item.is_boxed;
-        if is_named {
+        let place = if is_named {
             let f_name = &field_item.name;
-            let source = owned_source(&quote!(self.#f_name), boxed);
-            quote! {
-                ::core::option::Option::Some(#source)
-            }
+            quote!((&self.#f_name))
         } else {
             let index = Literal::usize_unsuffixed(idx);
-            let source = owned_source(&quote!(self.#index), boxed);
-            quote! {
-                ::core::option::Option::Some(#source)
-            }
+            quote!((&self.#index))
+        };
+        let dispatch = source_dispatch();
+        let source = reported_source(&place, field_item.is_optional);
+        quote! {
+            #dispatch
+            #source
         }
     } else {
         quote! {

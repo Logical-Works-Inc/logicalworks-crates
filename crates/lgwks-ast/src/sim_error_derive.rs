@@ -243,7 +243,7 @@ fn verify_from_enum(step: usize) {
         "missing From implementation"
     );
     assert!(
-        expanded.contains(":: core :: option :: Option :: Some (__field_source)"),
+        expanded.contains(":: core :: option :: Option :: Some (__field_source . __lgwks_leaf ())"),
         "missing Some source return for from field"
     );
 }
@@ -268,7 +268,7 @@ fn verify_source_enum(step: usize) {
     };
 
     assert!(
-        expanded.contains(":: core :: option :: Option :: Some (cause)"),
+        expanded.contains(":: core :: option :: Option :: Some (cause . __lgwks_leaf ())"),
         "missing Some cause source return"
     );
 }
@@ -498,22 +498,36 @@ fn sim_error_derive_a_tuple_source_binds_its_own_slot() -> Result<(), EdgeFault>
     Ok(())
 }
 
-/// A source spelled `std::boxed::Box<E>` is a box and reports the error inside
-/// it; a reference to a box, `&'static Box<E>`, is not, and is returned as is.
+/// #1151: a source is decided by its real type, not its spelling. Every source
+/// goes through the declared dispatch, so `Box<E>`, an alias for it and a
+/// reference to a box are told apart by the compiler (lgwks_macros'
+/// `sim_derive_box_source` proves each); a field spelled `Option<..>` maps
+/// through it; and an enum with no source declares no dispatch.
 #[test]
-fn sim_error_derive_a_boxed_source_is_known_by_its_path_not_a_reference() -> Result<(), EdgeFault> {
-    let pathed =
-        expanded("enum E { #[error(\"x\")] Io(#[source] std::boxed::Box<std::io::Error>), }")?;
+fn sim_error_derive_a_source_is_dispatched_by_its_type_and_an_option_maps() -> Result<(), EdgeFault>
+{
+    for ty in [
+        "std::boxed::Box<std::io::Error>",
+        "Cause",
+        "&'static Box<std::io::Error>",
+    ] {
+        let text = expanded(&format!("enum E {{ #[error(\"x\")] Io(#[source] {ty}), }}"))?;
+        assert!(
+            text.contains(":: core :: option :: Option :: Some (__field_source . __lgwks_leaf ())")
+                && text.contains("trait __LgwksBoxed")
+                && text.contains("trait __LgwksPlain"),
+            "{ty}: {text}"
+        );
+    }
+    let optional = expanded("#[error(\"x\")] struct S { #[source] cause: Option<Cause> }")?;
     assert!(
-        pathed.contains(":: core :: option :: Option :: Some (& * * __field_source)"),
-        "{pathed}"
+        optional.contains(
+            ":: core :: option :: Option :: map (:: core :: option :: Option :: as_ref ((& self . cause))"
+        ),
+        "{optional}"
     );
-    let borrowed =
-        expanded("enum E { #[error(\"x\")] Io(#[source] &'static Box<std::io::Error>), }")?;
-    assert!(
-        borrowed.contains(":: core :: option :: Option :: Some (__field_source)"),
-        "{borrowed}"
-    );
+    let sourceless = expanded("enum E { #[error(\"x\")] Io(u32), }")?;
+    assert!(!sourceless.contains("__LgwksBoxed"), "{sourceless}");
     Ok(())
 }
 
