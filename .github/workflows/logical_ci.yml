@@ -200,6 +200,17 @@ jobs:
           LCI_RECORD="$RUNNER_TEMP/logical_ci-record.json"
           set +e; "$RUNNER_TEMP/lci/logical_ci-macos-arm64" ci --tenant "$LCI_TENANT" --json > "$LCI_RECORD"; code=$?; set -e
           echo "exit=$code" | tee -a "$GITHUB_OUTPUT"; cat "$LCI_RECORD"
+      # The job compiles through kache (hosted-rust sets it up), and a job that
+      # ends without stopping kache's daemon loses the outputs still queued for
+      # the shared store: run 48125660067 ended with "Terminate orphan process:
+      # kache-engine", so no main run of this job ever published a unit for a
+      # pull request to read, and its build step took 668 s on an exact
+      # dependency-cache hit. This step prints the hit rate, which says what a
+      # pull request's build read, and drains the queue on main (ADR 0116).
+      - name: Drain kache's uploads and report the hit rate
+        if: always()
+        continue-on-error: true
+        uses: ./.github/actions/kache-report
       # The sealed record keeps each lane's output by digest alone, so a lane
       # that ran out of time named no step (run 43273499037). `show` prints
       # each lane's redacted output tail from the run the record names. A job

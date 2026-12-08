@@ -236,6 +236,28 @@ fn the_logical_ci_download_names_an_unpublished_release() -> TestResult {
     Ok(())
 }
 
+/// Run 48125660067 (a main push): the job compiled through kache, ended without stopping its
+/// daemon ("Terminate orphan process: kache-engine"), and so published nothing a pull request
+/// could read; its build step took 668 s on an exact dependency-cache hit. The report step is the
+/// owner that drains the queue, so it follows the engine and runs whatever the engine did.
+#[test]
+fn the_logical_ci_job_drains_kache_after_the_engine_whatever_it_did() -> TestResult {
+    let text = fs::read_to_string(workflows().join("logical_ci.yml"))?;
+    let drain = "      - name: Drain kache's uploads and report the hit rate\n        if: always()\n        continue-on-error: true\n        uses: ./.github/actions/kache-report\n";
+    let at = text
+        .find(drain)
+        .ok_or("logical_ci.yml never drains kache's uploads with `if: always()`")?;
+    let engine = text
+        .find("- name: Run ci and keep the sealed record")
+        .ok_or("logical_ci.yml has no engine step")?;
+    assert!(at > engine, "the drain runs before the engine's lanes end");
+    let report = text
+        .find("      - name: Report the verdict\n")
+        .ok_or("logical_ci.yml has no verdict report")?;
+    assert!(at < report, "the drain runs after the verdict is reported");
+    Ok(())
+}
+
 /// Run 45448206410: the wait step saw bot-rest's listing in the REST answer at 17:27:09.15, and
 /// `download-artifact`, which reads its own listing, fetched 12 of 13 at 17:27:09.49, so the
 /// simulation lane could not run. The job fetches each listing by id from the answer it waited on.
