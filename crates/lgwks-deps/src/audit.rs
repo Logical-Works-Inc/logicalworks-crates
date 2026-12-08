@@ -265,70 +265,15 @@ fn is_estate_edge(edge: &DirectEdge) -> bool {
 /// permission.
 const NO_LICENSE: &str = "<none>";
 
-/// The licence identifiers in `expression` outside the register's `accepted`
-/// set, in the order they appear.
+/// The operands of `expression` that keep it outside the register's
+/// `accepted` set, in the order written; empty when it is admitted.
 ///
-/// The expression is scanned for SPDX *identifiers*, not split on whitespace.
-/// The difference decides whether two real licences pass. `Apache-2.0 WITH
-/// LLVM-exception` is one identifier with one exception attached; splitting it
-/// yields a bare `LLVM-exception`, which is not a licence anyone can be under,
-/// so `blake3` and `rustix` were refused for carrying exactly the terms the
-/// register had approved for them. `WITH` binds to the identifier on its left
-/// and is not a conjunction, so it never separates two alternatives.
-///
-/// `AND` and `OR` are operators and are consumed as part of the scan rather
-/// than reported: refusing `OR` would refuse every compound expression ever
-/// written. The register has already refused an expression that is not valid
-/// SPDX, so what reaches here from Cargo metadata is reported whole rather than
-/// parsed into a grammar this gate would then have to keep in step with the
-/// specification.
-///
-/// An identifier that is an accepted one passes even when the expression pairs
-/// it with an exception this repository does not name, because the accepted
-/// table lists `Apache-2.0 WITH LLVM-exception` in full and matching it is what
-/// "accepted" means; a bare `Apache-2.0 WITH GPL-exception` is refused on the
-/// `GPL-exception` token, which is the case the exception arm exists to catch.
+/// The expression is judged by its SPDX grammar ([`crate::spdx`], #1181): an
+/// `OR` is a choice, so one accepted choice admits it, and an `AND` needs every
+/// part. `Apache-2.0 WITH LLVM-exception` is one operand, met only by that whole
+/// accepted term. A declared text that is not SPDX is reported whole.
 pub(crate) fn rejected_license_identifiers(expression: &str, accepted: &[String]) -> Vec<String> {
-    let mut rejected = Vec::new();
-    // Walk left to right, taking the longest accepted identifier that matches
-    // here. Longest-first is what lets `Apache-2.0 WITH LLVM-exception` win over
-    // the bare `Apache-2.0` that also matches at this position.
-    let tokens = expression
-        .split_ascii_whitespace()
-        .map(|token| token.trim_matches(['(', ')']))
-        .filter(|token| !token.is_empty())
-        .collect::<Vec<_>>();
-    let mut index = 0;
-    while let Some(&token) = tokens.get(index) {
-        let rest = tokens
-            .iter()
-            .skip(index)
-            .copied()
-            .collect::<Vec<_>>()
-            .join(" ");
-        if let Some(accepted) = accepted
-            .iter()
-            .filter(|candidate| starts_with_term(&rest, candidate))
-            .max_by_key(|candidate| candidate.len())
-        {
-            // Consume exactly the words this identifier occupies.
-            let consumed = accepted.split_ascii_whitespace().count();
-            index = index.saturating_add(consumed);
-            continue;
-        }
-        if !matches!(token, "AND" | "OR" | "WITH") {
-            rejected.push(token.to_owned());
-        }
-        index = index.saturating_add(1);
-    }
-    rejected
-}
-
-/// Whether `rest` begins with the whole licence term `term`, ending at a word
-/// boundary, so an accepted `MIT` does not also accept `MIT-0`.
-fn starts_with_term(rest: &str, term: &str) -> bool {
-    rest.strip_prefix(term)
-        .is_some_and(|after| after.is_empty() || after.starts_with(' '))
+    crate::spdx::rejected(expression, accepted)
 }
 
 /// Every approval whose recorded licence no longer says what the package

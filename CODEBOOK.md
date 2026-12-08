@@ -103,7 +103,7 @@ The estate identity type, replacing the `uuid` crate for stored identities (ADR 
 | Module | Owns | Invariant |
 |---|---|---|
 | `advisories` | offline RustSec audit: `audit` entry, `semver` (Cargo's reader), `db` layout and matching; the binary's `bin/deps_cmd/advisories.rs` renders it; `git` is the crate's one git launcher; a match's title is the first heading (#799, #942, #955) | INV-SEC-AUDIT-1, INV-SEC-AUDIT-2, INV-SEC-AUDIT-3 |
-| `sqlite` | the one opener and `migrate`: serialized first open, one transaction per step (#872, #873) | INV-DEP-EDGE-OWNED |
+| `sqlite` | the one opener and `migrate`: serialized first open, one transaction per step (#872, #873); `spdx` (crate-private) reads a licence by its SPDX 2.3 grammar for the register and the audit, so one accepted `OR` choice admits it (#1181) | INV-DEP-EDGE-OWNED, INV-DEP-16 |
 
 ### `lgwks_bot::rt::serve`, `lgwks_bot::task` and `lgwks_bot::journal`
 
