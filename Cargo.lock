@@ -1804,7 +1804,7 @@ checksum = "d8b14ccef22fc6f5a8f4d7d768562a182c04ce9a3b3157b91390b52ddfdf1a76"
 
 [[package]]
 name = "drishti"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "lgwks_ast",
  "lgwks_bot",
@@ -3362,7 +3362,7 @@ checksum = "20870f649af7073d53e38067b2a84312175d56ea15217e1b15bc83506ec50afb"
 
 [[package]]
 name = "lgwks_ast"
-version = "6.1.1"
+version = "6.1.2"
 dependencies = [
  "ast-grep-core",
  "ast-grep-language",
@@ -3376,7 +3376,7 @@ dependencies = [
 
 [[package]]
 name = "lgwks_auth"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "lgwks_deps",
  "lgwks_std",
@@ -3384,7 +3384,7 @@ dependencies = [
 
 [[package]]
 name = "lgwks_bot"
-version = "10.1.0"
+version = "11.0.0"
 dependencies = [
  "lgwks_ast",
  "lgwks_deps",
@@ -3396,7 +3396,7 @@ dependencies = [
 
 [[package]]
 name = "lgwks_deps"
-version = "9.1.1"
+version = "9.2.0"
 dependencies = [
  "aes-gcm",
  "appcui",
@@ -3456,7 +3456,7 @@ dependencies = [
 
 [[package]]
 name = "lgwks_macros"
-version = "2.1.4"
+version = "2.1.5"
 dependencies = [
  "lgwks_ast",
  "lgwks_deps",
@@ -3465,7 +3465,7 @@ dependencies = [
 
 [[package]]
 name = "lgwks_std"
-version = "5.2.0"
+version = "6.0.0"
 dependencies = [
  "blake3",
  "ed25519-dalek",

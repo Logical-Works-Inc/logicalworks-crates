@@ -2729,7 +2729,7 @@ checksum = "20870f649af7073d53e38067b2a84312175d56ea15217e1b15bc83506ec50afb"
 
 [[package]]
 name = "lgwks_ast"
-version = "6.1.1"
+version = "6.1.2"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2738,7 +2738,7 @@ dependencies = [
 
 [[package]]
 name = "lgwks_bot"
-version = "10.1.0"
+version = "11.0.0"
 dependencies = [
  "lgwks_ast",
  "lgwks_deps",
@@ -2748,7 +2748,7 @@ dependencies = [
 
 [[package]]
 name = "lgwks_deps"
-version = "9.1.1"
+version = "9.2.0"
 dependencies = [
  "aes-gcm",
  "appcui",
@@ -2791,7 +2791,7 @@ dependencies = [
 
 [[package]]
 name = "lgwks_macros"
-version = "2.1.4"
+version = "2.1.5"
 dependencies = [
  "lgwks_ast",
  "lgwks_deps",
@@ -2800,7 +2800,7 @@ dependencies = [
 
 [[package]]
 name = "lgwks_std"
-version = "5.2.0"
+version = "6.0.0"
 dependencies = [
  "blake3",
  "ed25519-dalek",
