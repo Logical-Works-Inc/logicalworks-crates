@@ -16,6 +16,7 @@ mod hostile;
 mod parse_deadline;
 mod scan_bounds;
 mod scan_cases;
+mod scan_cfg_spans;
 mod scan_evidence;
 mod scan_unlogged_evidence;
 mod scan_verdicts;

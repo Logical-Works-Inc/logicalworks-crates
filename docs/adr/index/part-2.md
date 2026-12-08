@@ -66,3 +66,4 @@ The second part of the record index. The fields each record holds, and records 0
 | [0110](../0110-http-is-direct-unless-a-proxy-is-asked-for.md) | lgwks_std::http is direct unless a proxy is asked for |
 | [0111](../0111-one-bounded-connection-loop-under-every-http-edge.md) | One bounded connection loop under every HTTP edge |
 | [0112](../0112-publish-the-2026-12-08-release.md) | Publish every crate at the 2026-12-08 milestone |
+| [0113](../0113-one-test-code-rule-in-lgwks-ast-scan.md) | One test-code rule, `lgwks_ast::scan::test_only_spans` |
