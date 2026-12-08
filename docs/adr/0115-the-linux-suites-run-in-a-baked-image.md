@@ -1,10 +1,14 @@
 # ADR 0115: the Linux suites run in a baked image, and the longest chain of a run is cut first
 
-Status: **proposed**, 2026-12-08. The Director answered the first question, "10 full shards, baked image
-(Recommended)", on a premise that did not hold: that fewer rows save the minutes of a 50,000 a month budget. This
-repository is public, so its hosted minutes are free, and the target is wall time. Measured against that target, ten
-shards lengthen the run; the lead records the Director's answer to the measured layout, the `Approved-By` line and
-`Status: accepted` before merge.
+Status: **accepted**, 2026-12-08
+Approved-By: AskUserQuestion 047febb1-cfa4-5107-a1c8-3c4a3a15390e/toolu_01PXYuhKWYBmH3fRxdF8VZ7t
+Director answer: "Accept as measured (Recommended)"
+
+The Director's first answer, "10 full shards, baked image (Recommended)", rested on a premise that did not hold: that
+fewer rows save the minutes of a 50,000 a month budget. This repository is public, so its hosted minutes are free, and
+the target is wall time. Measured against that target, ten shards lengthen the run. The accepted decision keeps
+today's shard rows, the baked image, no kache on pull-request rows and `apps run` split in two. It takes the wall
+from 271 s to 232 s, and it is reversed if a 10-row run walls under 232 s.
 
 Stakeholders: every author who waits on a pull-request run; the lead who reviews and merges.
 Concerns: wall time of a pull request; a pin that drifts between the image and the files it repeats.
