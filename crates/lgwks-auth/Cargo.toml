@@ -1,7 +1,7 @@
 [package]
 name = "lgwks_auth"
 description = "Level 5 post-quantum signatures, sealing and identity: composite ML-DSA-87 + ECDSA-P384, composite ML-KEM-1024 + ECDH-P384 (IETF LAMPS), SLH-DSA root keys, COSE/CWT credentials, revocation and challenge sign-in."
-version = "0.3.1"
+version = "0.3.2"
 edition = "2024"
 rust-version = "1.100.1"
 license = "Apache-2.0"

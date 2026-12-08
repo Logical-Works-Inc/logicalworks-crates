@@ -268,7 +268,7 @@ dependencies = [
 
 [[package]]
 name = "lgwks_std"
-version = "6.0.0"
+version = "6.1.0"
 dependencies = [
  "blake3",
  "ed25519-dalek",
