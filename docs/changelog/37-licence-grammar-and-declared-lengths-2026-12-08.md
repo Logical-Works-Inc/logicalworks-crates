@@ -1,8 +1,8 @@
-# lgwks_std 6.1.0 / lgwks_ast 6.2.0 / lgwks_macros 2.2.0 / lgwks_deps 9.3.0
+# lgwks_std 6.1.0 / lgwks_ast 6.2.0 / lgwks_deps 9.3.0 / lgwks_auth 0.3.2 / lgwks_macros 2.2.0 / lgwks_bot 11.0.1 / drishti 0.3.2
 
-Cut 2026-12-08. Four crates take a minor bump for four consumer gaps. No public
-item is removed. `lgwks_bot` 11.0.0, `lgwks_auth` 0.3.1 and `drishti` 0.3.1 do
-not move: their caret requirements already admit these releases.
+Cut 2026-12-08 (ADR 0112). Four crates take a minor bump for four consumer gaps.
+No public item is removed. `lgwks_bot`, `lgwks_auth` and `drishti` take a patch
+bump that raises their requirements to the new minors.
 
 ## What a consumer notices
 
@@ -14,7 +14,7 @@ not move: their caret requirements already admit these releases.
   as `Error::BodyTooLarge`, before any body byte is read (#1152).
 - `#[derive(lgwks_macros::Error)]` takes an `Option` source, a `Box` alias and
   `.0` / `.field` in extra format arguments (#1151).
-- `lgwks new` pins `lgwks_std` 6.1.0.
+- `lgwks new` pins `lgwks_bot` 11.0.1 and `lgwks_std` 6.1.0.
 
 ## lgwks_std 6.1.0 (minor: a stricter refusal)
 
@@ -39,3 +39,7 @@ not move: their caret requirements already admit these releases.
   Sync>` reports the value inside the box.
 - `.0` and `.field` in extra format arguments read the field. A shorthand that
   names no field is refused at the derive (#1151).
+
+## lgwks_bot 11.0.1, lgwks_auth 0.3.2, drishti 0.3.2
+
+- Requirements only: each takes the minors above.

@@ -1804,7 +1804,7 @@ checksum = "d8b14ccef22fc6f5a8f4d7d768562a182c04ce9a3b3157b91390b52ddfdf1a76"
 
 [[package]]
 name = "drishti"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "lgwks_ast",
  "lgwks_bot",
@@ -3376,7 +3376,7 @@ dependencies = [
 
 [[package]]
 name = "lgwks_auth"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "lgwks_deps",
  "lgwks_std",
@@ -3384,7 +3384,7 @@ dependencies = [
 
 [[package]]
 name = "lgwks_bot"
-version = "11.0.0"
+version = "11.0.1"
 dependencies = [
  "lgwks_ast",
  "lgwks_deps",

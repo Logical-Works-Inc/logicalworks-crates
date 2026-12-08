@@ -9,7 +9,7 @@ breaks are listed explicitly under the crate.
 
 ## Releases, newest first
 
-- lgwks_std 6.1.0 / lgwks_ast 6.2.0 / lgwks_macros 2.2.0 / lgwks_deps 9.3.0 - 2026-12-08: [notes](docs/changelog/37-licence-grammar-and-declared-lengths-2026-12-08.md)
+- lgwks_std 6.1.0 / lgwks_ast 6.2.0 / lgwks_deps 9.3.0 / lgwks_auth 0.3.2 / lgwks_macros 2.2.0 / lgwks_bot 11.0.1 / drishti 0.3.2 - 2026-12-08: [notes](docs/changelog/37-licence-grammar-and-declared-lengths-2026-12-08.md)
 - lgwks_std 6.0.0 / lgwks_ast 6.1.2 / lgwks_deps 9.2.0 / lgwks_auth 0.3.1 / lgwks_macros 2.1.5 / lgwks_bot 11.0.0 / drishti 0.3.1 - 2026-12-08: [notes](docs/changelog/36-the-tick-owns-its-state-2026-12-08.md)
 - lgwks_auth 0.3.0 - 2026-12-04: [notes](docs/changelog/35-lgwks-auth-identity-2026-12-04.md)
 - lgwks_auth 0.2.0 / lgwks_deps 9.1.1 - 2026-12-03: [notes](docs/changelog/34-fresh-os-entropy-2026-12-03.md)

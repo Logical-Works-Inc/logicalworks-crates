@@ -65,3 +65,4 @@ The second part of the record index. The fields each record holds, and records 0
 | [0109](../0109-hash-derives-keys-and-wipes-them.md) | lgwks_std::hash derives keys, keys a stream, and wipes the key it holds |
 | [0110](../0110-http-is-direct-unless-a-proxy-is-asked-for.md) | lgwks_std::http is direct unless a proxy is asked for |
 | [0111](../0111-one-bounded-connection-loop-under-every-http-edge.md) | One bounded connection loop under every HTTP edge |
+| [0112](../0112-publish-the-2026-12-08-release.md) | Publish every crate at the 2026-12-08 milestone |
