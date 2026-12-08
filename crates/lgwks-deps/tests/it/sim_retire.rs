@@ -255,6 +255,79 @@ fn the_good_twin_of_a_seeded_register_passes() -> TestResult {
     }
 }
 
+/// The `retire.replacement` refusals of a one-entry register naming
+/// `replacement`, judged against `members` at `root`.
+fn replacement_refusals(
+    replacement: &str,
+    members: &[&str],
+    root: &Path,
+) -> Result<Vec<Refusal>, Box<dyn Error>> {
+    let text = format!(
+        "[policy]\nschema = 3\nenforce = true\n{}",
+        entry("edge", Some(&table(replacement, GOOD_REVIEW, "1.0", 1, 1)))
+    );
+    let members: Vec<String> = members.iter().map(|name| (*name).to_owned()).collect();
+    Ok(retire::refusals(&Contract::parse(&text)?, &members, root, TODAY)
+        .into_iter()
+        .filter(|refusal| matches!(refusal, Refusal::RetireInvalid { field, .. } if field == "retire.replacement"))
+        .collect())
+}
+
+#[test]
+/// #1153: Cargo names a member `logical-db-crdt`, Rust names it
+/// `logical_db_crdt`, and the replacement is written the Rust way; a module the
+/// member does not own is still refused. An estate crate that is also a member
+/// (this repository) owns only what its source holds, never by its name alone.
+fn a_hyphenated_member_owns_its_underscored_replacement() -> TestResult {
+    let scratch = Scratch::fresh("retire-hyphen")?;
+    let source = scratch.dir().join("crates/logical-db-crdt/src");
+    std::fs::create_dir_all(source.join("store"))?;
+    std::fs::write(source.join("view.rs"), "")?;
+    std::fs::write(source.join("store/mod.rs"), "")?;
+    std::fs::create_dir_all(scratch.dir().join("crates/lgwks-std/src"))?;
+    std::fs::write(scratch.dir().join("crates/lgwks-std/src/json.rs"), "")?;
+    let members = ["lgwks_std", "logical-db-crdt"];
+    for owned in [
+        "logical_db_crdt::view",
+        "logical_db_crdt::store",
+        "lgwks_std::json",
+    ] {
+        let found = replacement_refusals(owned, &members, scratch.dir())?;
+        assert!(found.is_empty(), "{owned} is owned: {found:?}");
+    }
+    for unowned in [
+        "logical_db_crdt::missing",
+        "logical_db::view",
+        "logical_db_crdt::view::deep",
+        "lgwks_std::missing",
+    ] {
+        let found = replacement_refusals(unowned, &members, scratch.dir())?;
+        assert_eq!(found.len(), 1, "{unowned} is owned by nothing: {found:?}");
+    }
+    Ok(())
+}
+
+#[test]
+/// #1153: a consumer repository names a published estate crate as the owner
+/// that retires its edge; a lookalike or a third-party crate is still refused.
+fn a_consumer_names_an_estate_crate_as_its_replacement() -> TestResult {
+    let scratch = Scratch::fresh("retire-estate")?;
+    let members = ["larry"];
+    for estate in [
+        "lgwks_std::fs::capability",
+        "lgwks_bot::rt",
+        "lgwks_deps::sqlite",
+    ] {
+        let found = replacement_refusals(estate, &members, scratch.dir())?;
+        assert!(found.is_empty(), "{estate} is an estate owner: {found:?}");
+    }
+    for foreign in ["lgwks_stdx::fs", "serde_json::value", "lgwks_auth_x::sign"] {
+        let found = replacement_refusals(foreign, &members, scratch.dir())?;
+        assert_eq!(found.len(), 1, "{foreign} owns nothing here: {found:?}");
+    }
+    Ok(())
+}
+
 /// A scratch repo whose one path edge carries the mortgage `review`.
 fn scratch_repo(label: &str, review: &str) -> Result<(Scratch, PathBuf), Box<dyn Error>> {
     let scratch = Scratch::fresh(label)?;

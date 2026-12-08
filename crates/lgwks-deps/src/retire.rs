@@ -369,10 +369,14 @@ pub(crate) fn is_replacement_shape(value: &str) -> bool {
 
 /// Whether `replacement` names a module its crate owns, at `root`.
 ///
-/// The head must be `std`, `core`, `alloc` or one of `members`; a workspace
-/// head must resolve to `crates/<head>/src/<rest>.rs` or `<rest>/mod.rs`
-/// beside `root`, and a `std` head must name a top-level module this gate
-/// knows. Anything else is a path nothing owns.
+/// The head must be `std`, `core`, `alloc`, one of `members` or a published
+/// estate crate. A member matches by its Rust name, so Cargo's
+/// `logical-db-crdt` owns `logical_db_crdt::…` (#1153), and must resolve to
+/// `crates/<head>/src/<rest>.rs` or `<rest>/mod.rs` beside `root`. A head that
+/// is no member but is on the estate's closed list (`estate::is_estate_crate`)
+/// is the owner a consumer repository names; its source is not in that tree,
+/// so the name admits it (#1153). A `std` head must name a top-level module
+/// this gate knows. Anything else is a path nothing owns.
 fn replacement_resolves(replacement: &str, members: &[String], root: &Path) -> bool {
     let parts: Vec<&str> = replacement.split("::").collect();
     let Some((&head, rest)) = parts.split_first() else {
@@ -390,8 +394,11 @@ fn replacement_resolves(replacement: &str, members: &[String], root: &Path) -> b
         };
         return STD_TOP.contains(first);
     }
-    if !members.iter().any(|member| member == head) {
-        return false;
+    if !members
+        .iter()
+        .any(|member| member.replace('-', "_") == head)
+    {
+        return crate::estate::is_estate_crate(head);
     }
     let base = root.join("crates").join(head.replace('_', "-")).join("src");
     let mut file = base.clone();
@@ -436,7 +443,8 @@ pub fn refusals(register: &Contract, members: &[String], root: &Path, today: &st
                 krate: entry.krate().to_owned(),
                 field: "retire.replacement".to_owned(),
                 value: mortgage.replacement().to_owned(),
-                expected: "expected std, core, alloc or a workspace member owning that module path"
+                expected: "expected std, core, alloc, a workspace member owning that module path, \
+                           or a published estate crate"
                     .to_owned(),
             });
         }
