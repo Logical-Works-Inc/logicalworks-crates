@@ -48,8 +48,11 @@ compute minutes are free, so its one target is the wall of a pull-request run, a
    Dockerfile's SHA-256. The image removes the 18 to 23 s `Pin Rust nightly` step of every container row.
 2. `ci-image.yml` builds a tag that does not exist, smoke-runs it, and pushes it, on a push to `main` that changes the
    Dockerfile and on a same-repository pull request. A tag that exists is never rebuilt.
-3. `ci.yml` asks the registry anonymously, as a job container pulls. A tag it can pull is the row's image. A tag it
-   cannot pull falls back to the same base by the same digest, and `hosted-rust` installs into it as before.
+3. `changes` logs in to the registry with the job token (`packages: read`) and asks for the tag; the rows pull it with
+   the same token. A tag it can pull is the row's image. A tag it cannot pull falls back to the same base by the same
+   digest, and `hosted-rust` installs into it as before. A baked row exports `CARGO_TERM_COLOR=always`, the one
+   variable the toolchain action leaves, because the dependency key hashes every `CARGO*` variable: without it the
+   baked rows keyed 577fa8e7c0ac against main's 5a1e37430be3 and rebuilt their dependencies.
 4. The 36 rows stay. `apps run` is two rows, one per test, so each has four cores.
 5. `hosted-rust` takes `kache`, on by default. A pull request only reads the store, and each hit is a 1.1 to 1.4 s
    download, so its rows run without it; `main` and the queue keep writing it. The workspace clippy leg runs without
@@ -68,13 +71,21 @@ compute minutes are free, so its one target is the wall of a pull-request run, a
 ## Consequences
 
 The first pull request that moves a pin runs in the plain image until `ci-image.yml` has built the new tag. The image
-is a new registry artifact the estate owns (packages: write, this repository only). The package must be public: a
-job container pulls anonymously, and a private package answers 401, so every row would take the plain image. An
-organisation owner sets that once in the package's settings; no workflow can.
+is a new registry artifact the estate owns (packages: write, this repository only). The package is private; the job
+token pulls it, so no visibility change is needed. A public package would let a fork's run pull it too.
 
 ## Measured
 
-To be filled from the pull request's runs: run wall, slowest job, and a baked row against a fallback row.
+Run 48083894659 is the baseline, run 48150371735 the plain image with the cuts, run 48157226227 the baked image.
+
+| Run | Wall | Slowest row | Clippy workspace | `apps run` |
+|---|---|---|---|---|
+| 48083894659 (before) | 271 s | 231 s `apps run` | 229 s | 231 s |
+| 48150371735 (cuts, plain image) | 238 s | 200 s `bot-saturation` | 105 s | 127 / 109 s |
+| 48157226227 (cuts, baked image) | 232 s | 195 s `bot-saturation` | 102 s | 112 / 86 s |
+
+With the image the workspace slices ran 104 to 169 s, against 150 to 198 s in the baseline run. The slowest row is
+`bot-saturation`: a 100 s test on 43 s of build; `bot-it-g3` and `bot-it-g7` follow at 191 and 175 s.
 
 ## Correspondence
 
