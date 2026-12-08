@@ -67,6 +67,9 @@ mod sim_test_cfg;
 /// timed-out parses on every thread.
 mod sim_shipped_view;
 
+/// The guide names no bevy substrate, as the source does not (#1003).
+mod guide_substrate;
+
 /// The modules ADR 0006 names as the core.
 const CORE: [&str; 10] = [
     "ecs", "verb", "cap", "gate", "effect", "journal", "error", "clock", "spec", "world",
