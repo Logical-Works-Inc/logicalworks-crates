@@ -212,9 +212,11 @@ fn sse_dispatches_a_pending_event_at_eof() -> Result<(), Box<dyn std::error::Err
 }
 
 /// A line longer than the ceiling is refused: a line is only deliverable whole.
+/// The reply is close-delimited: a declared length past the ceiling would be
+/// refused from the head (#1152) before the decoder saw a line.
 #[test]
 fn sse_refuses_a_line_past_the_ceiling() -> Result<(), Box<dyn std::error::Error>> {
-    let reply = b"HTTP/1.1 200 OK\r\nContent-Length: 106\r\n\r\ndata: 012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789\n\n".to_vec();
+    let reply = b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\ndata:012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789\n\n".to_vec();
     let (port, server) = serve_once_and_close(reply)?;
     let options = ceiling(16);
     let client = Client::new(options)?;
@@ -449,4 +451,93 @@ fn paginate_with_zero_pages_fetches_nothing() {
         0,
         "no fetch runs when no page is allowed"
     );
+}
+
+/// Serve `reply` once and answer it as a buffered get under `options`.
+fn buffered_answer(
+    reply: String,
+    options: &Options,
+) -> Result<Result<Response, Error>, Box<dyn std::error::Error>> {
+    let (port, server) = serve_raw(reply.into_bytes())?;
+    let answer = get_with(&format!("http://127.0.0.1:{port}/"), options);
+    join_server(server)?;
+    Ok(answer)
+}
+
+/// #1152, RFC 9110 section 8.6: a declared length past the ceiling is refused
+/// from the head, in both shapes, before a body byte is read. The body sent is
+/// two bytes, short of the declared length, so a client that read it would
+/// report a torn body at the body stage instead of the ceiling.
+#[test]
+fn a_declared_length_above_the_ceiling_is_refused_before_the_body_is_read()
+-> Result<(), Box<dyn std::error::Error>> {
+    let over = SMALL_CEILING.saturating_add(1);
+    let reply = format!("HTTP/1.1 200 OK\r\nContent-Length: {over}\r\nConnection: close\r\n\r\nab");
+    let buffered = buffered_answer(reply.clone(), &ceiling(SMALL_CEILING))?;
+    assert!(
+        matches!(buffered, Err(Error::BodyTooLarge { limit }) if limit == SMALL_CEILING),
+        "a buffered answer is refused from its head, got {buffered:?}"
+    );
+    let (port, server) = serve_raw(reply.into_bytes())?;
+    let streamed =
+        Client::new(ceiling(SMALL_CEILING))?.get_stream(&format!("http://127.0.0.1:{port}/"));
+    assert!(
+        matches!(streamed, Err(Error::BodyTooLarge { limit }) if limit == SMALL_CEILING),
+        "a streamed answer is refused from its head, got {:?}",
+        streamed.err()
+    );
+    join_server(server)?;
+    Ok(())
+}
+
+/// #1152, RFC 9110 section 8.6 and RFC 9112 section 6.3: the declared length
+/// is a decimal count, leading zeros and all; a 204 or 304 states a length it
+/// sends no body for; a length at the ceiling is whole; and a preview keeps its
+/// prefix rather than refusing from the head.
+#[test]
+fn a_declared_length_is_read_as_rfc_9112_frames_it() -> Result<(), Box<dyn std::error::Error>> {
+    let over = SMALL_CEILING.saturating_add(1);
+    let zeros = buffered_answer(
+        format!("HTTP/1.1 200 OK\r\nContent-Length: 00{over}\r\nConnection: close\r\n\r\nab"),
+        &ceiling(SMALL_CEILING),
+    )?;
+    assert!(
+        matches!(zeros, Err(Error::BodyTooLarge { .. })),
+        "leading zeros do not hide the count, got {zeros:?}"
+    );
+    for status in ["204 No Content", "304 Not Modified"] {
+        let bodiless = buffered_answer(
+            format!("HTTP/1.1 {status}\r\nContent-Length: {over}\r\nConnection: close\r\n\r\n"),
+            &ceiling(SMALL_CEILING),
+        )??;
+        assert!(
+            bodiless.body.is_empty(),
+            "{status} carries no body to refuse"
+        );
+    }
+    let whole = buffered_answer(
+        format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {SMALL_CEILING}\r\nConnection: close\r\n\r\n{}",
+            filler(SMALL_CEILING)
+        ),
+        &ceiling(SMALL_CEILING),
+    )??;
+    assert_eq!(
+        whole.body.len(),
+        SMALL_CEILING,
+        "a length at the ceiling is whole"
+    );
+    let preview = buffered_answer(
+        format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {over}\r\nConnection: close\r\n\r\n{}",
+            filler(over)
+        ),
+        &previewing(SMALL_CEILING),
+    )??;
+    assert_eq!(
+        preview.truncation,
+        Truncation::Cut,
+        "a preview keeps its prefix"
+    );
+    Ok(())
 }
