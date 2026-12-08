@@ -51,7 +51,7 @@
 "crates/drishti/src/native_host/attest/der.rs" = 4
 "crates/drishti/src/native_host/attest/trustzone.rs" = 2
 # The durable audit log, its record and error, two bounds (ADR 0114).
-"crates/drishti/src/native_host/audit_log.rs" = 15
+"crates/drishti/src/native_host/audit_log.rs" = 16
 # Six registration doors moved to broker/registry.rs (size law, ADR 0114).
 "crates/drishti/src/native_host/broker.rs" = 7
 "crates/drishti/src/native_host/broker/audit.rs" = 23
@@ -499,7 +499,7 @@
 "crates/drishti/src/native_host/attest/der.rs" = 4
 "crates/drishti/src/native_host/attest/trustzone.rs" = 2
 # The broker's sink sits below `script!`, so the log's doors show their direct call (ADR 0114).
-"crates/drishti/src/native_host/audit_log.rs" = 15
+"crates/drishti/src/native_host/audit_log.rs" = 16
 # Six examples moved with their doors to broker/registry.rs (ADR 0114).
 "crates/drishti/src/native_host/broker.rs" = 3
 "crates/drishti/src/native_host/broker/audit.rs" = 23

@@ -146,7 +146,7 @@ impl Broker {
         })?;
         let envelope = stamp_widget(kind, payload, &registration, now_ms, &signal_id);
         let throttled = {
-            let slot = state.rate_limited_counts.entry(key).or_insert(0);
+            let slot = state.rate_limited_counts.entry(key.clone()).or_insert(0);
             let taken = *slot;
             *slot = 0;
             taken
@@ -155,7 +155,14 @@ impl Broker {
         let listeners = matching_listeners(&state, &envelope, skip);
         let taps = tap_listeners(&state);
         drop(state);
-        self.route(&listeners, &taps, envelope, throttled, now_ms)
+        let routed = self.route(&listeners, &taps, envelope, throttled, now_ms);
+        if routed.is_err() && throttled > 0 {
+            // The route reached no tap, so its count goes to the next one.
+            let mut state = self.lock();
+            let slot = state.rate_limited_counts.entry(key).or_insert(0);
+            *slot = slot.saturating_add(throttled);
+        }
+        routed
     }
 
     /// Subscribe a registered widget's listener. Delivery scope is the
@@ -325,7 +332,17 @@ impl Broker {
         let listeners = matching_listeners(&state, &envelope, None);
         let taps = tap_listeners(&state);
         drop(state);
-        self.route(&listeners, &taps, envelope, throttled, now_ms)
+        let routed = self.route(&listeners, &taps, envelope, throttled, now_ms);
+        if routed.is_err() && throttled > 0 {
+            // The route reached no tap, so its count goes to the next one.
+            let mut state = self.lock();
+            let slot = state
+                .intent_limited_counts
+                .entry(handle.nonce())
+                .or_insert(0);
+            *slot = slot.saturating_add(throttled);
+        }
+        routed
     }
 
     /// Emit an ML prediction: peer plus session lookup, kind check, ML

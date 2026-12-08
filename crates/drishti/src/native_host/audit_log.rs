@@ -26,7 +26,7 @@ use std::path::Path;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::Duration;
 
-use lgwks_deps::rusqlite::{Connection, TransactionBehavior, params};
+use lgwks_deps::rusqlite::{Connection, OpenFlags, TransactionBehavior, params};
 use lgwks_deps::sqlite::{SqliteError, migrate};
 use lgwks_macros::Error;
 
@@ -67,7 +67,8 @@ const MIGRATIONS: [&str; 1] = ["CREATE TABLE audit_events (
         action TEXT NOT NULL,
         reach TEXT NOT NULL,
         allowed INTEGER NOT NULL,
-        decision TEXT NOT NULL
+        decision TEXT NOT NULL,
+        verified INTEGER NOT NULL
     );
     CREATE INDEX idx_audit_tenant ON audit_events (tenant_id, id);"];
 
@@ -122,6 +123,9 @@ struct Row {
     allowed: bool,
     /// The decision, as its `Debug` rendering (the denial's reason included).
     decision: String,
+    /// Whether the broker resolved the caller itself, or only took a forged or
+    /// retired handle's claim of tenant, session and user.
+    verified: bool,
 }
 
 impl Row {
@@ -141,6 +145,7 @@ impl Row {
             reach: format!("{:?}", event.reach()),
             allowed: matches!(event.decision(), Decision::Allowed),
             decision: format!("{:?}", event.decision()),
+            verified: event.caller().verified(),
         })
     }
 }
@@ -150,6 +155,8 @@ impl Row {
 struct Queue {
     /// Records waiting for the next group, by ticket.
     pending: Vec<(u64, Row)>,
+    /// How many of `pending` are claimed (unverified) records.
+    claimed: usize,
     /// Answers for tickets whose group committed or failed.
     answers: BTreeMap<u64, Result<(), AuditFault>>,
     /// The next ticket.
@@ -158,10 +165,50 @@ struct Queue {
     writing: bool,
 }
 
+impl Queue {
+    /// Queue `row` under a bound of `capacity`, or refuse it at once with
+    /// [`AuditFault::Full`]. Claimed records (a forged or retired handle's)
+    /// may hold at most half the queue, rounded up, so a flood of forged
+    /// handles cannot starve a verified caller's decisions.
+    fn admit(&mut self, row: Row, capacity: usize) -> Result<u64, AuditFault> {
+        if self.pending.len() >= capacity {
+            lgwks_std::trace::warn!(capacity, "audit queue full");
+            return Err(AuditFault::Full);
+        }
+        let claimed_bound = capacity.div_ceil(2);
+        if !row.verified && self.claimed >= claimed_bound {
+            lgwks_std::trace::warn!(
+                claimed = self.claimed,
+                claimed_bound,
+                "claimed audit records hold their half of the queue"
+            );
+            return Err(AuditFault::Full);
+        }
+        if !row.verified {
+            self.claimed = self.claimed.saturating_add(1);
+        }
+        let ticket = self.next;
+        self.next = self.next.wrapping_add(1);
+        self.pending.push((ticket, row));
+        Ok(ticket)
+    }
+
+    /// Take every queued record for the next group.
+    fn take_group(&mut self) -> Vec<(u64, Row)> {
+        self.claimed = 0;
+        std::mem::take(&mut self.pending)
+    }
+}
+
 /// What every handle and sink of one log shares.
 struct Shared {
-    /// The file's one connection, used by the writer of the moment.
+    /// The file's one write connection, used by the writer of the moment.
     connection: Mutex<Connection>,
+    /// A second, read-only connection to the same file, so a read never
+    /// waits on the writer's lock (WAL lets a reader run beside a commit). An
+    /// in-memory log has no second view of its database and reads through
+    /// `connection`.
+    reader: Option<Mutex<Connection>>,
     /// The shared queue.
     queue: Mutex<Queue>,
     /// Woken when a group settles.
@@ -183,17 +230,7 @@ impl Shared {
     /// next group.
     fn record(&self, event: &AuditEvent) -> Result<(), AuditFault> {
         let row = Row::of(event)?;
-        let ticket = {
-            let mut queue = hold(&self.queue);
-            if queue.pending.len() >= self.capacity {
-                lgwks_std::trace::warn!(capacity = self.capacity, "audit queue full");
-                return Err(AuditFault::Full);
-            }
-            let ticket = queue.next;
-            queue.next = queue.next.wrapping_add(1);
-            queue.pending.push((ticket, row));
-            ticket
-        };
+        let ticket = hold(&self.queue).admit(row, self.capacity)?;
         let mut queue = hold(&self.queue);
         loop {
             if let Some(answer) = queue.answers.remove(&ticket) {
@@ -201,7 +238,7 @@ impl Shared {
             }
             if !queue.writing {
                 queue.writing = true;
-                let group = std::mem::take(&mut queue.pending);
+                let group = queue.take_group();
                 drop(queue);
                 let answer = self.commit(&group);
                 queue = hold(&self.queue);
@@ -228,6 +265,14 @@ impl Shared {
         }
         written
     }
+
+    /// The connection reads go through: the reader when the log has one.
+    fn reading(&self) -> MutexGuard<'_, Connection> {
+        match self.reader {
+            Some(ref reader) => hold(reader),
+            None => hold(&self.connection),
+        }
+    }
 }
 
 /// The transaction for [`Shared::commit`].
@@ -240,7 +285,8 @@ fn write_group(connection: &mut Connection, group: &[(u64, Row)]) -> Result<(), 
         let mut insert = transaction
             .prepare_cached(
                 "INSERT INTO audit_events (seq, at_ms, tenant_id, session_id, user_sub, action, \
-                 reach, allowed, decision) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                 reach, allowed, decision, verified) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
             )
             .map_err(down)?;
         for row in group.iter().map(|entry| &entry.1) {
@@ -254,7 +300,8 @@ fn write_group(connection: &mut Connection, group: &[(u64, Row)]) -> Result<(), 
                     row.action,
                     row.reach,
                     row.allowed,
-                    row.decision
+                    row.decision,
+                    row.verified
                 ])
                 .map_err(down)?;
         }
@@ -288,9 +335,31 @@ pub struct AuditRecord {
     action: String,
     /// Whether the decision admitted the action.
     allowed: bool,
+    /// Whether the broker resolved the caller itself.
+    verified: bool,
 }
 
 impl AuditRecord {
+    /// Whether the broker resolved the caller itself (an authenticated session
+    /// or a live registration). `false` marks a record whose tenant, session
+    /// and user are only what a forged or retired handle claimed: it is kept
+    /// under the tenant it names, as evidence, and is not that tenant acting.
+    /// # Examples
+    /// ```
+    /// use drishti::cli::drive::{broker_over, session};
+    /// use drishti::native_host::audit_log::AuditLog;
+    /// let log = AuditLog::open_in_memory(4)?;
+    /// let who = session(&mut String::new(), "t")?;
+    /// assert!(broker_over(log.sink()).register_command_bar(who).is_err());
+    /// // The session is authenticated, so the denial names a verified caller.
+    /// assert!(log.recent("t", 1)?.remove(0).verified());
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    #[must_use]
+    pub const fn verified(&self) -> bool {
+        self.verified
+    }
+
     /// The broker's ordinal.
     /// # Examples
     /// ```
@@ -420,7 +489,12 @@ impl AuditLog {
         connection
             .pragma_update(None, "fullfsync", true)
             .map_err(store)?;
-        Self::over(connection, capacity)
+        // The writer created the file, so the reader opens it; it reads the
+        // schema at query time, after `over` has migrated it.
+        let reader =
+            Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(store)?;
+        reader.busy_timeout(BUSY_WAIT).map_err(store)?;
+        Self::over(connection, Some(reader), capacity)
     }
 
     /// Open a log that lives in memory, for hosts that keep no file and for
@@ -438,11 +512,16 @@ impl AuditLog {
     /// ```
     pub fn open_in_memory(capacity: usize) -> Result<Self, AuditLogError> {
         within_capacity(capacity)?;
-        Self::over(Connection::open_in_memory().map_err(store)?, capacity)
+        Self::over(Connection::open_in_memory().map_err(store)?, None, capacity)
     }
 
-    /// Bring `connection` to the schema and share it under a `capacity` queue.
-    fn over(connection: Connection, capacity: usize) -> Result<Self, AuditLogError> {
+    /// Bring `connection` to the schema and share it, and `reader` when the
+    /// file has one, under a `capacity` queue.
+    fn over(
+        connection: Connection,
+        reader: Option<Connection>,
+        capacity: usize,
+    ) -> Result<Self, AuditLogError> {
         migrate(&connection, SCHEMA_VERSION, &MIGRATIONS).map_err(|error| match error {
             SqliteError::Downgrade { found, wanted } => AuditLogError::Store(format!(
                 "audit schema version {found} is newer than this build's {wanted}"
@@ -452,6 +531,7 @@ impl AuditLog {
         Ok(Self {
             shared: Arc::new(Shared {
                 connection: Mutex::new(connection),
+                reader: reader.map(Mutex::new),
                 queue: Mutex::new(Queue::default()),
                 settled: Condvar::new(),
                 capacity,
@@ -489,7 +569,7 @@ impl AuditLog {
     /// # Ok::<(), drishti::native_host::audit_log::AuditLogError>(())
     /// ```
     pub fn count(&self) -> Result<u64, AuditLogError> {
-        let connection = hold(&self.shared.connection);
+        let connection = self.shared.reading();
         let rows: i64 = connection
             .query_row("SELECT COUNT(*) FROM audit_events", [], |row| row.get(0))
             .map_err(store)?;
@@ -512,10 +592,10 @@ impl AuditLog {
     /// ```
     pub fn recent(&self, tenant_id: &str, limit: usize) -> Result<Vec<AuditRecord>, AuditLogError> {
         let limit = i64::try_from(limit.min(MAX_RECENT)).map_err(store)?;
-        let connection = hold(&self.shared.connection);
+        let connection = self.shared.reading();
         let mut select = connection
             .prepare_cached(
-                "SELECT seq, at_ms, session_id, action, allowed FROM audit_events \
+                "SELECT seq, at_ms, session_id, action, allowed, verified FROM audit_events \
                  WHERE tenant_id = ?1 ORDER BY id DESC LIMIT ?2",
             )
             .map_err(store)?;
@@ -526,99 +606,26 @@ impl AuditLog {
                 let session_id = row.get::<_, String>(2)?;
                 let action = row.get::<_, String>(3)?;
                 let allowed = row.get::<_, bool>(4)?;
-                Ok((seq, at_ms, session_id, action, allowed))
+                let verified = row.get::<_, bool>(5)?;
+                Ok((seq, at_ms, session_id, action, allowed, verified))
             })
             .map_err(store)?;
         let mut found = Vec::new();
         for row in rows {
-            let (seq, at_ms, session_id, action, allowed) = row.map_err(store)?;
+            let (seq, at_ms, session_id, action, allowed, verified) = row.map_err(store)?;
             found.push(AuditRecord {
                 seq: u64::try_from(seq).map_err(store)?,
                 at_ms: u64::try_from(at_ms).map_err(store)?,
                 session_id,
                 action,
                 allowed,
+                verified,
             });
         }
         Ok(found)
     }
 }
 
+/// Unit cases that reach the queue and the connections.
 #[cfg(test)]
-mod tests {
-    use std::sync::{Arc, Mutex, MutexGuard};
-
-    use super::{AuditLog, Queue, Row, hold};
-    use crate::cli::drive::{broker_over, session};
-    use crate::native_host::broker::{AuditEvent, AuditFault, AuditFn};
-
-    /// One real broker event, captured by a sink that keeps it.
-    fn one_event() -> Result<AuditEvent, String> {
-        let kept: Arc<Mutex<Vec<AuditEvent>>> = Arc::new(Mutex::new(Vec::new()));
-        let sink: AuditFn = {
-            let kept = Arc::clone(&kept);
-            Arc::new(move |event: &AuditEvent| {
-                hold(&kept).push(event.clone());
-                Ok(())
-            })
-        };
-        let who = session(&mut String::new(), "tenant-a").map_err(|error| error.to_string())?;
-        let refused = broker_over(sink).register_command_bar(who);
-        if refused.is_ok() {
-            return Err(String::from("the closed grant store must refuse the bar"));
-        }
-        hold(&kept)
-            .pop()
-            .ok_or_else(|| String::from("the sink saw no event"))
-    }
-
-    /// A queue already at its bound refuses the next record at once with
-    /// `Full`, while a writer holds the group: backpressure never waits.
-    #[test]
-    fn a_full_queue_refuses_at_once() -> Result<(), String> {
-        let event = one_event()?;
-        let log = AuditLog::open_in_memory(1).map_err(|error| error.to_string())?;
-        {
-            let mut queue: MutexGuard<'_, Queue> = hold(&log.shared.queue);
-            let row = Row::of(&event).map_err(|fault| fault.to_string())?;
-            queue.pending.push((0, row));
-            queue.next = 1;
-            queue.writing = true;
-        }
-        let answer = log.shared.record(&event);
-        if answer != Err(AuditFault::Full) {
-            return Err(format!("a full queue answered {answer:?}"));
-        }
-        let pending = hold(&log.shared.queue).pending.len();
-        if pending != 1 {
-            return Err(format!(
-                "a refused record joined the queue: {pending} pending"
-            ));
-        }
-        Ok(())
-    }
-
-    /// A group the store accepts answers every caller in it, and the queue
-    /// keeps no answer once each caller took its own.
-    #[test]
-    fn a_committed_group_leaves_no_answer_behind() -> Result<(), String> {
-        let event = one_event()?;
-        let log = AuditLog::open_in_memory(8).map_err(|error| error.to_string())?;
-        for _ in 0..3 {
-            log.shared
-                .record(&event)
-                .map_err(|fault| fault.to_string())?;
-        }
-        let settled = {
-            let queue = hold(&log.shared.queue);
-            queue.answers.is_empty() && queue.pending.is_empty() && !queue.writing
-        };
-        let count = log.count().map_err(|error| error.to_string())?;
-        if settled && count == 3 {
-            return Ok(());
-        }
-        Err(format!(
-            "after three records: settled {settled}, {count} kept"
-        ))
-    }
-}
+mod tests;

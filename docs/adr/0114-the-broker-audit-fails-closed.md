@@ -42,6 +42,10 @@ desktop is what the CLOUD Act moat is sold on.
 - `AuditLog` keeps records in one SQLite file through `lgwks_deps::sqlite::open` (WAL, `synchronous = FULL`), with
   `fullfsync`. It acknowledges a record only after its group commits. Its queue holds at most `capacity` records
   (at most 65,536), and a record past that answers `Full`. A commit waits at most 1 s on another lock holder.
+- Each record says whether the broker verified its caller (a session or a live registration) or only took a forged or
+  retired handle's claim. A claimed record stays under the tenant it names, as evidence, marked `verified = false`.
+  Claimed records hold at most half the queue, so a forged-handle flood cannot starve a real tenant's decisions.
+- A file-backed log reads through a second, read-only WAL connection, so a read never waits on the writer.
 
 ## Alternatives rejected
 
@@ -69,3 +73,8 @@ Amends D18 in `crates/drishti/docs/decisions.md`. Adds INV-DRISHTI-AUDIT-1 and I
 - `audit_log_group_commit_answers_concurrent_decisions`: on the Toronto box, 16 callers wrote 8,000 records in 170 ms,
   with registration p50 189 µs, p95 1.1 ms and p99 3.6 ms.
 - `a_full_queue_refuses_at_once` and `a_committed_group_leaves_no_answer_behind` (unit tests).
+- Opus risk review of #1243: `a_forged_handle_names_its_claimed_tenant_unverified`,
+  `claimed_records_never_take_the_reserved_half`, `a_read_never_waits_on_the_writer`,
+  `a_subscription_awaiting_its_record_hears_and_shows_nothing`, `a_refused_route_keeps_the_throttled_count`,
+  `an_unrecorded_denial_answers_unaudited`, `an_unrecorded_telemetry_denial_answers_unaudited`.
+- `api-drive-host` prints the durable trail (`durable=` lines) from a broker over an `AuditLog`.

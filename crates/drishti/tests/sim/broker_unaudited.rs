@@ -18,10 +18,14 @@ use drishti::canvas_protocol::Capability;
 use drishti::native_host::broker::{
     AuditFault, BrokerError, Limit, Reach, RegisteredHandle, SignedMlGrant, TapEvent, TapListener,
 };
+use drishti::native_host::governance::GovernanceStore;
 use drishti::native_host::protocol::{JsonValue, SignalEnvelope, SignalPattern};
+use drishti::native_host::telemetry::TelemetryTap;
 use lgwks_std::id::Uuid;
 
-use crate::broker_shared::{Harness, SESSION_ONE, collector, lock_vec, register, session};
+use crate::broker_shared::{
+    Harness, SESSION_ONE, collector, lock_recover, lock_vec, register, session, tap_own,
+};
 use crate::fixtures::ensure;
 use crate::rng::{SimRng, TraceHash};
 
@@ -342,5 +346,84 @@ fn sim_broker_refuses_every_decision_its_sink_cannot_record() -> Result<(), Stri
     }
     ensure(hashes.len() > 1, || {
         String::from("distinct seeds must diverge")
+    })
+}
+
+/// A denial is a decision too: an emit from a retired handle whose denial the
+/// sink will not record answers `Unaudited`, never a bare `InvalidHandle`
+/// (Opus review of #1243, `emit.rs` `audit_denial(..)?`).
+#[test]
+fn an_unrecorded_denial_answers_unaudited() -> Result<(), String> {
+    let harness = Harness::valid();
+    let handle = register(&harness, "widget.retired", TENANT, SESSION_ONE)?;
+    harness.broker().unregister(&handle);
+    harness.refuse_audit(true);
+    let emitted = harness.broker().emit(&handle, "a.b", JsonValue::Null);
+    harness.refuse_audit(false);
+    ensure(emitted.as_ref().err() == Some(&unaudited()), || {
+        format!("an unrecorded denial answered {emitted:?}")
+    })
+}
+
+/// A telemetry start the tap may not make is denied, and a denial the sink
+/// will not record answers `Unaudited` (Opus review of #1243, `telemetry.rs`
+/// `deny_handle(..)?`).
+#[test]
+fn an_unrecorded_telemetry_denial_answers_unaudited() -> Result<(), String> {
+    let harness = Harness::valid();
+    let handle = register(&harness, "widget.telemetry", TENANT, SESSION_ONE)?;
+    let store = GovernanceStore::open_in_memory().map_err(|error| format!("store: {error}"))?;
+    let tap = TelemetryTap::new(store, vec![], 8).map_err(|error| format!("tap: {error}"))?;
+    harness.refuse_audit(true);
+    let started = tap.start(harness.broker(), &handle);
+    harness.refuse_audit(false);
+    ensure(started.as_ref().err() == Some(&unaudited()), || {
+        format!("an unrecorded telemetry denial answered {started:?}")
+    })
+}
+
+/// The emits a token bucket throttled reach a tap with the next route that
+/// lands. A route the sink refuses delivers nothing, so it must hand the count
+/// on rather than spend it (Opus review of #1243, `emit.rs` `*slot = 0`).
+#[test]
+fn a_refused_route_keeps_the_throttled_count() -> Result<(), String> {
+    let harness = Harness::valid();
+    let handle = register(&harness, "widget.flood", TENANT, SESSION_ONE)?;
+    let counts = Arc::new(Mutex::new(Vec::new()));
+    let heard = Arc::clone(&counts);
+    let listener: TapListener = Arc::new(move |event: TapEvent| {
+        lock_recover(&heard).push(event.rate_limited_count());
+    });
+    tap_own(&harness, &handle, listener)?;
+    let mut throttled = 0_u64;
+    for _ in 0..1_000 {
+        match harness.broker().emit(&handle, "a.b", JsonValue::Null) {
+            Ok(_) => {}
+            Err(BrokerError::RateLimited) => throttled = throttled.saturating_add(1),
+            Err(other) => return Err(format!("a flood emit answered {other}")),
+        }
+        if throttled == 3 {
+            break;
+        }
+    }
+    ensure(throttled == 3, || {
+        String::from("the bucket never throttled")
+    })?;
+    harness
+        .time()
+        .set(harness.time().get().saturating_add(1_000));
+    harness.refuse_audit(true);
+    let refused = harness.broker().emit(&handle, "a.b", JsonValue::Null);
+    harness.refuse_audit(false);
+    ensure(refused.as_ref().err() == Some(&unaudited()), || {
+        format!("a refused route answered {refused:?}")
+    })?;
+    harness
+        .broker()
+        .emit(&handle, "a.b", JsonValue::Null)
+        .map_err(|error| format!("the next emit failed: {error}"))?;
+    let last = lock_recover(&counts).last().copied();
+    ensure(last == Some(3), || {
+        format!("the landed route carried {last:?} throttled emits, not 3")
     })
 }

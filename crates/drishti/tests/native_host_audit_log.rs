@@ -10,8 +10,8 @@
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::Instant;
 
 use drishti::canvas_protocol::{Capability, SessionInvariant};
@@ -19,10 +19,12 @@ use drishti::native_host::audit_log::{
     AuditLog, AuditLogError, AuditRecord, MAX_CAPACITY, MAX_RECENT,
 };
 use drishti::native_host::broker::{
-    AuditFault, Broker, BrokerError, ClockFn, GrantFn, GrantVerificationResult, IdFn,
-    RegisteredHandle, VerifyGrantFn,
+    AuditAction, AuditEvent, AuditFault, AuditFn, Broker, BrokerError, ClockFn, GrantFn,
+    GrantVerificationResult, IdFn, Reach, RegisteredHandle, SignalListener, Subject, VerifyGrantFn,
 };
-use drishti::native_host::protocol::{WidgetDescriptor, WidgetSurface};
+use drishti::native_host::protocol::{
+    JsonValue, SignalEnvelope, SignalPattern, WidgetDescriptor, WidgetSurface,
+};
 use lgwks_deps::rusqlite::Connection;
 use lgwks_std::id::Uuid;
 
@@ -74,6 +76,11 @@ impl Drop for Scratch {
 
 /// A broker over `log`, with a fixed clock, counting ids and every grant held.
 fn broker_over(log: &AuditLog) -> Broker {
+    broker_with(log.sink())
+}
+
+/// A broker over any `sink`, with the clock, ids and grants of [`broker_over`].
+fn broker_with(sink: AuditFn) -> Broker {
     let ids = Arc::new(AtomicU64::new(0));
     let clock: ClockFn = Arc::new(|| 1_000);
     let new_id: IdFn = Arc::new(move || {
@@ -82,7 +89,7 @@ fn broker_over(log: &AuditLog) -> Broker {
     });
     let verify: VerifyGrantFn = Arc::new(|_| GrantVerificationResult::Valid);
     let grants: GrantFn = Arc::new(|_, _| true);
-    Broker::new(clock, new_id, verify, grants, log.sink())
+    Broker::new(clock, new_id, verify, grants, sink)
 }
 
 /// The session every case acts in.
@@ -93,7 +100,11 @@ fn session() -> Result<SessionInvariant, Box<dyn std::error::Error>> {
 
 /// A widget named `id` that emits.
 fn widget(id: &str) -> WidgetDescriptor {
-    let capabilities = vec![Capability::SignalEmit];
+    widget_with(id, vec![Capability::SignalEmit])
+}
+
+/// A widget named `id` holding `capabilities`.
+fn widget_with(id: &str, capabilities: Vec<Capability>) -> WidgetDescriptor {
     let surface = WidgetSurface::Native;
     WidgetDescriptor::new(
         "k".into(),
@@ -200,6 +211,112 @@ fn audit_log_bounds_hold_at_their_edges() -> Outcome {
     let all = log.recent("tenant-a", usize::MAX)?;
     assert!(all.len() <= MAX_RECENT && all.len() == 1);
     assert!(all.iter().all(AuditRecord::allowed));
+    Ok(())
+}
+
+/// A handle the broker no longer holds names a tenant the broker cannot prove.
+/// Its denial is kept under that tenant, marked unverified, beside the
+/// verified records of the session that acted. So a forged handle cannot pass
+/// for the tenant it names (Opus review of #1243).
+#[test]
+fn a_forged_handle_names_its_claimed_tenant_unverified() -> Outcome {
+    let log = AuditLog::open_in_memory(CAPACITY)?;
+    let broker = broker_over(&log);
+    let handle = register(&broker, "widget.a")?;
+    broker.unregister(&handle);
+    let refused = broker.emit(&handle, "a.b", JsonValue::Null);
+    assert_eq!(refused.err(), Some(BrokerError::InvalidHandle));
+    let shape: Vec<(String, bool)> = log
+        .recent("tenant-a", 10)?
+        .iter()
+        .map(|record| (record.action().to_owned(), record.verified()))
+        .collect();
+    let expected = [
+        ("Emit(Widget)", false),
+        ("Revoke(Widget(\"widget.a\"))", true),
+        ("Register(Widget(\"widget.a\"))", true),
+    ];
+    let expected: Vec<(String, bool)> = expected
+        .iter()
+        .map(|&(action, verified)| (action.to_owned(), verified))
+        .collect();
+    assert_eq!(
+        shape, expected,
+        "newest first; only the claimed caller is unverified"
+    );
+    Ok(())
+}
+
+/// A subscription whose record has not landed is not live: while the sink
+/// holds its record, an emit in its session does not reach it and the
+/// inspector does not list it. Once the record lands, both do (Opus review of
+/// #1243, the `live` checks). Channels order the two threads, so no clock
+/// decides the outcome.
+#[test]
+fn a_subscription_awaiting_its_record_hears_and_shows_nothing() -> Outcome {
+    let (entered_tx, entered_rx) = mpsc::sync_channel::<()>(1);
+    let (release_tx, release_rx) = mpsc::sync_channel::<()>(1);
+    let gate = Mutex::new(Some((entered_tx, release_rx)));
+    let sink: AuditFn = Arc::new(move |event: &AuditEvent| {
+        if *event.action() != AuditAction::Register(Subject::Subscription) {
+            return Ok(());
+        }
+        let taken = match gate.lock() {
+            Ok(mut slot) => slot.take(),
+            Err(poisoned) => poisoned.into_inner().take(),
+        };
+        if let Some((entered, release)) = taken
+            && (entered.send(()).is_err() || release.recv().is_err())
+        {
+            return Err(AuditFault::Unavailable(String::from(
+                "the test gate closed",
+            )));
+        }
+        Ok(())
+    });
+    let broker = broker_with(sink);
+    let caps = vec![Capability::SignalEmit, Capability::SignalSubscribe];
+    let listener = broker.register(widget_with("widget.ear", caps.clone()), session()?)?;
+    let emitter = broker.register(widget_with("widget.mouth", caps), session()?)?;
+    let heard: Arc<Mutex<Vec<SignalEnvelope>>> = Arc::new(Mutex::new(Vec::new()));
+    let slot = Arc::clone(&heard);
+    let collect: SignalListener = Arc::new(move |envelope: SignalEnvelope| match slot.lock() {
+        Ok(mut held) => held.push(envelope),
+        Err(poisoned) => poisoned.into_inner().push(envelope),
+    });
+    let count = |heard: &Arc<Mutex<Vec<SignalEnvelope>>>| match heard.lock() {
+        Ok(held) => held.len(),
+        Err(poisoned) => poisoned.into_inner().len(),
+    };
+    let (broker_ref, listener_ref) = (&broker, &listener);
+    std::thread::scope(|scope| -> Outcome {
+        let pattern = SignalPattern::new(String::from("**"), None);
+        let subscribing = scope.spawn(move || broker_ref.subscribe(listener_ref, pattern, collect));
+        entered_rx.recv()?;
+        broker.emit(&emitter, "a.b", JsonValue::Null)?;
+        let listed = broker.registered_subscriptions(&listener, Reach::Own)?;
+        assert!(
+            listed.is_empty(),
+            "a pending subscription was listed: {listed:?}"
+        );
+        assert_eq!(count(&heard), 0, "a pending subscription heard an emit");
+        release_tx.send(())?;
+        let subscribed = match subscribing.join() {
+            Ok(subscribed) => subscribed,
+            Err(payload) => return Err(format!("the subscriber panicked: {payload:?}").into()),
+        };
+        assert!(
+            subscribed.is_ok(),
+            "the recorded subscription was refused: {subscribed:?}"
+        );
+        Ok(())
+    })?;
+    broker.emit(&emitter, "a.b", JsonValue::Null)?;
+    assert_eq!(
+        count(&heard),
+        1,
+        "a recorded subscription must hear the next emit"
+    );
     Ok(())
 }
 
