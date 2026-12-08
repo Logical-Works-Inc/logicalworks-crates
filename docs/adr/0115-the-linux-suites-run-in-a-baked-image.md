@@ -51,8 +51,9 @@ compute minutes are free, so its one target is the wall of a pull-request run, a
 3. `ci.yml` asks the registry anonymously, as a job container pulls. A tag it can pull is the row's image. A tag it
    cannot pull falls back to the same base by the same digest, and `hosted-rust` installs into it as before.
 4. The 36 rows stay. `apps run` is two rows, one per test, so each has four cores.
-5. `hosted-rust` takes `kache`, on by default. A leg that `cargo check`s many small units can turn it off. The
-   workspace clippy leg ran with it off beside the leg that ran with it on, and the faster one stayed (Measured, below).
+5. `hosted-rust` takes `kache`, on by default. A pull request only reads the store, and each hit is a 1.1 to 1.4 s
+   download, so its rows run without it; `main` and the queue keep writing it. The workspace clippy leg runs without
+   it everywhere: 112 s against 229 s with it, side by side in one run.
 
 ## Alternatives rejected
 
@@ -67,7 +68,9 @@ compute minutes are free, so its one target is the wall of a pull-request run, a
 ## Consequences
 
 The first pull request that moves a pin runs in the plain image until `ci-image.yml` has built the new tag. The image
-is a new registry artifact the estate owns (packages: write, this repository only).
+is a new registry artifact the estate owns (packages: write, this repository only). The package must be public: a
+job container pulls anonymously, and a private package answers 401, so every row would take the plain image. An
+organisation owner sets that once in the package's settings; no workflow can.
 
 ## Measured
 
