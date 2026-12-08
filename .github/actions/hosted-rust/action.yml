@@ -115,6 +115,14 @@ runs:
       with:
         toolchain: ${{ inputs.toolchain }}
         components: clippy${{ inputs.components != '' && ',' || '' }}${{ inputs.components }}
+    # The toolchain action exports `CARGO_TERM_COLOR=always`, and the dependency key
+    # below hashes every `CARGO*` variable, so a row that skips the action sets the
+    # same one: without it the baked rows keyed 577fa8e7c0ac against main's
+    # 5a1e37430be3 and rebuilt every dependency (run 48155409062, ADR 0115).
+    - name: Match the toolchain action's one cargo variable
+      if: steps.baked.outputs.toolchain == 'true'
+      shell: bash
+      run: echo "CARGO_TERM_COLOR=always" >> "${GITHUB_ENV}"
     # rust-cache hashes every installed toolchain, so one the image adds rotates
     # the key and throws the cache away (run 39379487172: image 20261018.339.1
     # added stable beside the pin and the std-full job compiled cold).
@@ -206,10 +214,6 @@ runs:
           } | digest | cut -c1-12
         }
         lock="${WORKSPACE}/Cargo.lock"
-        # What the key hashes, in the log: a row that differs from main's entry
-        # shows here which input moved (run 48152416796: a baked row's key was not main's).
-        echo "key inputs: $(rustc -vV | digest | cut -c1-8) $(digest < rust-toolchain.toml | cut -c1-8) $(awk '/^\[/ { keep = ($0 ~ /^\[profile/) } keep' "${WORKSPACE}/Cargo.toml" | digest | cut -c1-8)"
-        env | LC_ALL=C sort | awk -F= '$1 ~ /^(CARGO|CC|CFLAGS|CXX|CMAKE|RUST)/ && $2 != "" { print "key env: " $0 }'
         hash="$(key "${lock}")"
         echo "deps key ${hash}"
         echo "hash=${hash}" >> "${GITHUB_OUTPUT}"
