@@ -25,9 +25,9 @@
 //!   exit. A tick charged on thirty-six `Instant::now()` calls would cost more
 //!   in the instrument than the stage it measures.
 //! - **A guard nested inside another measures only what its parent has not
-//!   already claimed.** The schedule step wraps the whole `Schedule::run`, and
+//!   already claimed.** The schedule step wraps the whole decision step, and
 //!   the stages inside it charge first, so the schedule's own figure is the
-//!   *residual*: the dispatch of the two systems plus the bookkeeping inside
+//!   *residual*: the two calls of the decision step plus the bookkeeping inside
 //!   `observe_fold` that no other stage claims. The stages therefore partition
 //!   the tick rather than overlapping, which is what makes their shares
 //!   summable.
@@ -62,11 +62,13 @@ pub enum TickStage {
     /// parameter. Charged over the batch that derives them.
     Fingerprint,
     /// The substrate's own change detection outside the poll: which chains the
-    /// `Changed<Revision>` query reports as moved, and whether the newest
+    /// change stamps report as moved, and whether the newest
     /// observation is admitted over the payload a retained transition holds.
     Compare,
-    /// The ECS schedule step: dispatching `observe_fold` and `fire_plan`, and
-    /// the commit bookkeeping inside the first that no other stage claims.
+    /// The decision step: calling `observe_fold` and `fire_plan`, and the
+    /// commit bookkeeping inside the first that no other stage claims. The name
+    /// is kept from when the step was a bevy schedule, so a profile read before
+    /// and after W3 (#1003) compares one stage.
     /// A **residual**, because the stages nested inside it charge first.
     Schedule,
     /// The condition walk: every `Evaluate::check` this tick reached, over the
@@ -258,9 +260,10 @@ fn charge(stage: TickStage) {
     // mark reached after `end` closed the window. Nothing to attribute, and that
     // is a zero-length interval rather than a stage that went unmeasured — the
     // window simply had not begun.
-    let since = LAST
-        .get()
-        .map_or(Duration::ZERO, |last| now.duration_since(last));
+    let since = match LAST.get() {
+        Some(last) => now.duration_since(last),
+        None => Duration::ZERO,
+    };
     LAST.set(Some(now));
     match stage {
         TickStage::Poll => POLL.set(POLL.get().saturating_add(since)),

@@ -1,13 +1,7 @@
-//! The observe fold and the fire plan, the schedule's two systems.
+//! The observe fold and the fire plan, the decision step's two calls.
 
-use lgwks_deps::bevy_ecs::{
-    prelude::{Changed, World},
-    schedule::{
-        IntoScheduleConfigs, LogLevel, Schedule, ScheduleBuildSettings, SingleThreadedExecutor,
-    },
-};
+use std::time::Duration;
 
-use crate::error::{DispatchCertainty, KernelError};
 use crate::spec::Erased;
 #[cfg(doc)]
 use crate::verb::Observe;
@@ -28,26 +22,12 @@ use super::entry::RetryReading;
 use super::entry::Transition;
 use super::ledger::Ledger;
 use super::resources::AdmitScratch;
-use super::resources::Chains;
-use super::resources::ChangeTicks;
-use super::resources::Committed;
 use super::resources::Decision;
 use super::resources::EcsChain;
-use super::resources::Invalidated;
-use super::resources::Moved;
-use super::resources::Observed;
-use super::resources::Order;
-use super::resources::Plan;
-use super::resources::Policy;
-use super::resources::PollBudget;
-use super::resources::Polled;
-use super::resources::Revision;
 use super::resources::SlotState;
-use super::resources::SourceId;
 use super::resources::Step;
 use super::resources::SupersededObservation;
-use super::resources::TickError;
-use super::resources::TickReport;
+use super::state::TickState;
 use super::work::WorkId;
 use super::work::parked;
 #[cfg(doc)]
@@ -65,12 +45,12 @@ use crate::spec::ObserveAny;
 /// That the polls themselves happen outside is what makes a timer- or
 /// socket-backed source work: this system is a synchronous step, and a source
 /// awaiting a reactor inside it would have no reactor making progress.
-pub(super) fn observe_fold(world: &mut World) {
-    if parked(world) {
+pub(super) fn observe_fold(state: &mut TickState) {
+    if parked(state) {
         return;
     }
 
-    let mut polled = std::mem::take(&mut world.non_send_mut::<Polled>().0);
+    let mut polled = std::mem::take(&mut state.polled);
 
     // Nothing was polled: every source reported the revision its committed value
     // was read at (or there is no source), so there is no result to inspect, no
@@ -80,8 +60,8 @@ pub(super) fn observe_fold(world: &mut World) {
     // chain to find what this already knows. What is left to say is that nothing
     // moved, which `fire_plan` reads from `Moved`.
     if polled.is_empty() {
-        clear_moved(world);
-        put_polled(world, polled);
+        clear_moved(state);
+        put_polled(state, polled);
         return;
     }
 
@@ -113,8 +93,8 @@ pub(super) fn observe_fold(world: &mut World) {
     // cancellation as a failure here would mean one wedged source stopped every
     // chain on the bot from committing for as long as it stayed wedged, which is
     // precisely the starvation this deadline exists to prevent.
-    if !inspect_polled(world, &mut polled) {
-        put_polled(world, polled);
+    if !inspect_polled(&mut state.error, state.budget, &mut polled) {
+        put_polled(state, polled);
         return;
     }
 
@@ -134,8 +114,8 @@ pub(super) fn observe_fold(world: &mut World) {
     // allocated nothing and has no witness to offer — and needs none: to answer
     // that, it had to downcast the baseline to its own output type, which is a
     // stricter proof of the pairing than comparing two names.
-    if rendezvous_missed(world, &polled) {
-        put_polled(world, polled);
+    if rendezvous_missed(state, &polled) {
+        put_polled(state, polled);
         return;
     }
 
@@ -159,7 +139,7 @@ pub(super) fn observe_fold(world: &mut World) {
     // observation back after an equal-valued tick gets the older instance. A
     // type whose equality is not its identity should not be a chain's output
     // type, and this is the point where that shows up.
-    let mut changed = std::mem::take(&mut world.non_send_mut::<Moved>().0);
+    let mut changed = std::mem::take(&mut state.moved);
     changed.clear();
     changed.resize(polled.len(), false);
     let mut superseded: Vec<SupersededObservation> = Vec::new();
@@ -169,16 +149,16 @@ pub(super) fn observe_fold(world: &mut World) {
     // revision stays where it was and the next tick asks again — the
     // fingerprint-commit rule (#99 / INV-BOT-5) applied to a change tick rather
     // than to a digest.
-    let revisions = std::mem::take(&mut world.non_send_mut::<ChangeTicks>().polled);
+    let revisions = std::mem::take(&mut state.ticks.polled);
     {
-        let mut observed = world.non_send_mut::<Observed>();
+        let observed = &mut state.observed;
         for (index, result) in polled.iter_mut().enumerate() {
             let moved = result
                 .as_mut()
                 .ok()
                 .and_then(Option::take)
                 .is_some_and(|value| {
-                    if let Some(slot) = observed.0.get_mut(index) {
+                    if let Some(slot) = observed.get_mut(index) {
                         *slot = Some(value);
                         return true;
                     }
@@ -196,23 +176,17 @@ pub(super) fn observe_fold(world: &mut World) {
     for index in 0..changed.len() {
         if changed.get(index).copied().is_some_and(|held| held) {
             let reported = revisions.get(index).copied().flatten();
-            world.non_send_mut::<ChangeTicks>().commit(index, reported);
+            state.ticks.commit(index, reported);
         }
     }
-    world.non_send_mut::<ChangeTicks>().polled = revisions;
-    put_polled(world, polled);
+    state.ticks.polled = revisions;
+    put_polled(state, polled);
 
-    // Walked by index rather than over a cloned `Order`: the entity is one
-    // `copy` away and the clone was a heap allocation per tick to avoid it.
+    // Each chain that moved steps its revision and stamps it now, which is
+    // what the decision pass's change test reads.
     for (index, moved) in changed.iter().copied().enumerate() {
-        if !moved {
-            continue;
-        }
-        let Some(entity) = world.resource::<Order>().0.get(index).copied() else {
-            continue;
-        };
-        if let Some(mut revision) = world.get_mut::<Revision>(entity) {
-            revision.0 = revision.0.wrapping_add(1);
+        if moved {
+            state.revisions.bump(index);
         }
     }
 
@@ -231,7 +205,7 @@ pub(super) fn observe_fold(world: &mut World) {
         .enumerate()
         .filter_map(|(index, moved)| moved.then_some(index))
     {
-        if let Some(previous) = world.non_send::<Committed>().slot(index)
+        if let Some(previous) = state.committed.slot(index)
             && previous.state == SlotState::Unacted
         {
             superseded.push(SupersededObservation {
@@ -239,20 +213,20 @@ pub(super) fn observe_fold(world: &mut World) {
                 revision: previous.revision,
             });
         }
-        let revision = revision_of(world, index);
-        world.non_send_mut::<Committed>().commit(index, revision);
+        let revision = revision_of(state, index);
+        state.committed.commit(index, revision);
         // The mark is spent by the read it forced, and only by it. This is the
         // point at which a forced poll has provably committed a value, so the
         // baseline this tick holds is one the source produced rather than one the
         // source disowned. A tick that never reaches here — parked, or stopped on
         // a rendezvous miss — leaves the mark standing, which is the correct
         // outcome for a refresh that did not land.
-        if let Some(slot) = world.non_send_mut::<Invalidated>().reasons.get_mut(index) {
+        if let Some(slot) = state.invalidated.reasons.get_mut(index) {
             *slot = None;
         }
     }
-    world.resource_mut::<TickReport>().superseded = superseded;
-    world.non_send_mut::<Moved>().0 = changed;
+    state.report.superseded = superseded;
+    state.moved = changed;
 }
 
 /// Pass one of the fold: the first error in declaration order, taken out of
@@ -264,7 +238,14 @@ pub(super) fn observe_fold(world: &mut World) {
 /// exists to prevent. One stall is reported here and the rest are named in the
 /// tick report. A domain failure stops the commit, as it always did: a tick that
 /// could not act on what a chain said commits nothing.
-fn inspect_polled(world: &mut World, polled: &mut [Result<Option<Erased>, EcsError>]) -> bool {
+///
+/// It takes the tick's error slot and the per-poll budget, and nothing else of
+/// the state, because those are the only two facts it reads or writes.
+fn inspect_polled(
+    error: &mut Option<EcsError>,
+    budget: Duration,
+    polled: &mut [Result<Option<Erased>, EcsError>],
+) -> bool {
     let mut first_error = None;
     let mut first_stall = None;
     for (index, result) in polled.iter_mut().enumerate() {
@@ -278,14 +259,14 @@ fn inspect_polled(world: &mut World, polled: &mut [Result<Option<Erased>, EcsErr
     }
     match (first_stall, first_error) {
         (Some(chain), _) => {
-            world.resource_mut::<TickError>().0 = Some(EcsError::PollStalled {
+            *error = Some(EcsError::PollStalled {
                 chain,
-                deadline: world.resource::<PollBudget>().0,
+                deadline: budget,
             });
             true
         }
-        (None, Some(error)) => {
-            world.resource_mut::<TickError>().0 = Some(error);
+        (None, Some(failure)) => {
+            *error = Some(failure);
             false
         }
         (None, None) => true,
@@ -295,14 +276,14 @@ fn inspect_polled(world: &mut World, polled: &mut [Result<Option<Erased>, EcsErr
 /// The rendezvous check: whether a polled value's witness disagrees with the
 /// chain at its index, which is a defect in this crate and is written to the
 /// tick's error as `TypeMismatch`. Only a value that moved is inspected.
-fn rendezvous_missed(world: &mut World, polled: &[Result<Option<Erased>, EcsError>]) -> bool {
+fn rendezvous_missed(state: &mut TickState, polled: &[Result<Option<Erased>, EcsError>]) -> bool {
     let mismatch = {
-        let chains = world.non_send::<Chains>();
+        let chains = &state.chains;
         polled.iter().enumerate().find_map(|(index, result)| {
             let Ok(Some(ref next)) = *result else {
                 return None;
             };
-            let chain = chains.0.get(index)?;
+            let chain = chains.get(index)?;
             (!chain.witness.agrees_with(next.witness)).then_some(EcsError::TypeMismatch {
                 site: "observe_fold rendezvous",
                 chain: Some(index),
@@ -313,45 +294,45 @@ fn rendezvous_missed(world: &mut World, polled: &[Result<Option<Erased>, EcsErro
     };
     let missed = mismatch.is_some();
     if let Some(error) = mismatch {
-        world.resource_mut::<TickError>().0 = Some(error);
+        state.error = Some(error);
     }
     missed
 }
 
 /// Record that no chain moved: one `false` per chain, in the buffer `fire_plan`
 /// reads, kept at its capacity.
-fn clear_moved(world: &mut World) {
-    let count = world.non_send::<Chains>().0.len();
-    let mut moved = std::mem::take(&mut world.non_send_mut::<Moved>().0);
+fn clear_moved(state: &mut TickState) {
+    let count = state.chains.len();
+    let mut moved = std::mem::take(&mut state.moved);
     moved.clear();
     moved.resize(count, false);
-    world.non_send_mut::<Moved>().0 = moved;
+    state.moved = moved;
 }
 
 /// Settle a tick on which nothing was polled and nothing is held, without
-/// dispatching the schedule, and say whether it did.
+/// running the decision step, and say whether it did.
 ///
-/// Both of the schedule's systems would do exactly this and no more. `observe_fold`
+/// Both of the step's calls would do exactly this and no more. `observe_fold`
 /// finds the staging buffer empty and writes "nothing moved" ([`clear_moved`]);
-/// `fire_plan` finds the change query built, no flag set and no transition held
-/// ([`quiet_tick`]) and returns with an empty plan. Dispatching two systems to reach
-/// that answer was 282 ns of a 907 ns tick, the largest cost a quiet tick still had
-/// after the poll itself (`bench/bot-profile.md`).
+/// `fire_plan` finds the change test run once, no flag set and no transition held
+/// ([`quiet_tick`]) and returns with an empty plan. When the step was a bevy
+/// schedule, dispatching its two systems to reach that answer was 282 ns of a
+/// 907 ns tick (`bench/bot-profile.md`).
 ///
-/// `false` leaves the world untouched, so the caller runs the schedule as it always
-/// did: a tick that polled something, a parked tick, the first tick (whose query is
-/// not built) and any tick with a transition held all take the full path. The
-/// change query's tick is the system's own, not the world's, so a run the schedule
-/// does not make changes nothing the next run reads: no `Revision` is written on a
-/// tick that polled nothing.
-pub(super) fn settle_quiet_tick(world: &mut World) -> bool {
-    let settled = !parked(world)
-        && world.non_send::<Polled>().0.is_empty()
-        && world.non_send::<AdmitScratch>().movers.is_some()
-        && no_transition_held(world);
+/// `false` leaves the state untouched, so the caller runs the step as it always
+/// did: a tick that polled something, a parked tick, the first tick (whose change
+/// test has not run) and any tick with a transition held all take the full path.
+/// A step that does not run marks nothing as seen, as a system that did not run
+/// kept its `last_run`, and no revision is written on a tick that polled nothing,
+/// so the next change test answers exactly what it would have.
+pub(super) fn settle_quiet_tick(state: &mut TickState) -> bool {
+    let settled = !parked(state)
+        && state.polled.is_empty()
+        && state.revisions.queried()
+        && no_transition_held(state);
     if settled {
-        clear_moved(world);
-        let mut plan = world.non_send_mut::<Plan>();
+        clear_moved(state);
+        let plan = &mut state.plan;
         plan.steps.clear();
         plan.failures.clear();
     }
@@ -364,8 +345,8 @@ pub(super) fn settle_quiet_tick(world: &mut World) -> bool {
 /// the same allocation back is the point: a staging area rebuilt per tick is an
 /// allocation per tick, and the observation phase is the one phase guaranteed to
 /// run on every tick of every bot.
-pub(super) fn put_polled(world: &mut World, polled: Vec<Result<Option<Erased>, EcsError>>) {
-    world.non_send_mut::<Polled>().0 = polled;
+pub(super) fn put_polled(state: &mut TickState, polled: Vec<Result<Option<Erased>, EcsError>>) {
+    state.polled = polled;
 }
 
 /// Fire, decide half: walk the eligible work of every chain, in declaration
@@ -394,45 +375,45 @@ pub(super) fn put_polled(world: &mut World, polled: Vec<Result<Option<Erased>, E
 /// unattempted effect from being lost when its source holds still. A failure
 /// stops its own chain rather than every chain after it, so the chains behind a
 /// failing one still record their work.
-pub(super) fn fire_plan(world: &mut World) {
+pub(super) fn fire_plan(state: &mut TickState) {
     // The plan's buffers are moved out and put back rather than refilled. This
     // used to clear the plan and then assign it a freshly collected `Vec` for
     // each field — so the `clear` bought nothing and every tick paid two heap
     // allocations per chain to rebuild buffers it was about to overwrite. The
     // buffers are scratch: allocated once, cleared (which keeps capacity), and
     // reused until the chain count actually changes.
-    let (mut steps, mut failures) = take_plan_buffers(world);
+    let (mut steps, mut failures) = take_plan_buffers(state);
     steps.clear();
     failures.clear();
 
-    if parked(world) || quiet_tick(world) {
-        put_plan_buffers(world, steps, failures);
+    if parked(state) || quiet_tick(state) {
+        put_plan_buffers(state, steps, failures);
+        // The pass ran and returned before its change test: every bump so far
+        // is behind it, as bevy's `last_run` moved whether or not the system
+        // queried (`ecs/tests/sim_state.rs` holds the two to one answer).
+        state.revisions.ran();
         return;
     }
 
-    let count = world.non_send::<Chains>().0.len();
+    let count = state.chains.len();
 
     // A flag per chain rather than a search of the moved set: the walk below is
     // in declaration order, and membership has to be answerable in constant time
     // for that order to be the one that decides what runs.
     //
-    // Taken out of the world because the query below borrows the world
-    // immutably; `clear` + `resize` keeps the allocation, where the
-    // `vec![false; count]` this replaces made a new zeroed one every tick. The
-    // intermediate `Vec<usize>` of moved chains is gone with it: filling the
-    // flags directly from the query is one pass instead of two and allocates
-    // nothing.
+    // Taken out of the state because the walk below reads the state while it
+    // writes these; `clear` + `resize` keeps the allocation, where the
+    // `vec![false; count]` this replaces made a new zeroed one every tick.
     //
-    // The admission plan rides in the same resource, because it is the same
-    // per-tick scratch for the same phase and a second resource for it would be
-    // a second place for the two halves of change detection to be resized
+    // The admission plan rides in the same scratch, because it is the same
+    // per-tick scratch for the same phase and a second one would be a second
+    // place for the two halves of change detection to be resized
     // independently.
-    let mut scratch = AdmitScratch::take(world, count);
+    let mut scratch = AdmitScratch::take(state, count);
     let AdmitScratch {
         ref mut moving,
         ref mut kinds,
         ref mut inputs,
-        ref mut movers,
     } = scratch;
 
     // Which chains moved, and whether each newest observation is admitted over
@@ -441,19 +422,8 @@ pub(super) fn fire_plan(world: &mut World) {
     // below reads a decision rather than making one.
     #[cfg(feature = "profile")]
     let compare_charge = Charge::new(TickStage::Compare);
-    {
-        let mut query = match movers.take() {
-            Some(query) => query,
-            None => world.query_filtered::<&SourceId, Changed<Revision>>(),
-        };
-        for id in query.iter(world) {
-            if let Some(flag) = moving.get_mut(id.chain) {
-                *flag = true;
-            }
-        }
-        *movers = Some(query);
-    }
-    plan_admissions(world, moving, kinds);
+    state.revisions.movers(moving);
+    plan_admissions(state, moving, kinds);
     #[cfg(feature = "profile")]
     drop(compare_charge);
 
@@ -461,7 +431,7 @@ pub(super) fn fire_plan(world: &mut World) {
     // one batch so the stamps stay in declaration order.
     #[cfg(feature = "profile")]
     let fingerprint_charge = Charge::new(TickStage::Fingerprint);
-    plan_inputs(world, kinds, inputs);
+    plan_inputs(state, kinds, inputs);
     #[cfg(feature = "profile")]
     drop(fingerprint_charge);
 
@@ -475,7 +445,7 @@ pub(super) fn fire_plan(world: &mut World) {
         if matches!(kinds.get(index), Some(AdmitKind::Idle)) {
             continue;
         }
-        let held = world.non_send_mut::<Ledger>().take(index);
+        let held = state.ledger.take(index);
         let admit = Admit::bind(
             // A chain the compare pass did not reach is idle, which is the same
             // answer the buffer's own initial value carries.
@@ -485,7 +455,7 @@ pub(super) fn fire_plan(world: &mut World) {
             },
             inputs.get(index).copied().flatten(),
         );
-        let Some(mut transition) = resume(world, index, admit, held) else {
+        let Some(mut transition) = resume(state, index, admit, held) else {
             continue;
         };
 
@@ -495,10 +465,10 @@ pub(super) fn fire_plan(world: &mut World) {
         // the transition here — every state that depends on an attempt is
         // written by the driver, which is the only place that knows the outcome.
         {
-            let chains = world.non_send::<Chains>();
-            let ledger = world.non_send::<Ledger>();
-            let retry = world.resource::<Policy>().reading();
-            if let (Some(chain), Some(value)) = (chains.0.get(index), transition.value.as_ref()) {
+            let chains = &state.chains;
+            let ledger = &state.ledger;
+            let retry = state.policy.reading();
+            if let (Some(chain), Some(value)) = (chains.get(index), transition.value.as_ref()) {
                 let mut failure = None;
                 plan_chain(
                     chain,
@@ -547,8 +517,8 @@ pub(super) fn fire_plan(world: &mut World) {
         } else {
             std::mem::take(&mut transition.value)
         };
-        world
-            .non_send_mut::<Ledger>()
+        state
+            .ledger
             .put(index, if retained { Some(transition) } else { None });
         if let Some(returned) = returned {
             // Handed back only when the slot is empty, because a slot the
@@ -556,8 +526,8 @@ pub(super) fn fire_plan(world: &mut World) {
             // one being returned. Nothing to mark here: the value was admitted
             // when its generation took it out of the slot, and a value standing
             // in the slot again is *still* admitted — it has been acted on.
-            let mut observed = world.non_send_mut::<Observed>();
-            if let Some(slot) = observed.0.get_mut(index).filter(|slot| slot.is_none()) {
+            let observed = &mut state.observed;
+            if let Some(slot) = observed.get_mut(index).filter(|slot| slot.is_none()) {
                 *slot = Some(returned);
             }
         }
@@ -565,38 +535,33 @@ pub(super) fn fire_plan(world: &mut World) {
 
     #[cfg(feature = "profile")]
     drop(decide_charge);
-    *world.non_send_mut::<AdmitScratch>() = scratch;
-    put_plan_buffers(world, steps, failures);
+    state.admit = scratch;
+    put_plan_buffers(state, steps, failures);
 }
 
 /// Whether this tick has nothing to decide, so the decision pass can be skipped.
 ///
-/// Three facts, all read without touching a chain: the change query has been
-/// built (so this is not the first run, whose spawned components all read as
-/// changed), no chain took a value this tick, and no chain holds a transition.
-/// Every chain is then [`AdmitKind::Idle`] by construction — `Idle` is "no
-/// transition held and the source did not move" — so the pass would build its
-/// scratch, iterate a query that reports nothing, and walk every chain to
-/// confirm it.
+/// Three facts, all read without touching a chain: the change test has run once
+/// (so this is not the first run, on which every source reads as moved), no
+/// chain took a value this tick, and no chain holds a transition. Every chain
+/// is then [`AdmitKind::Idle`] by construction — `Idle` is "no transition held
+/// and the source did not move" — so the pass would build its scratch, run a
+/// change test that reports nothing, and walk every chain to confirm it.
 ///
-/// `Moved` is the flags `observe_fold` wrote for the chains whose `Revision` it
-/// bumped, which is the whole of what `Changed<Revision>` can report between two
-/// runs of this system. A tick whose commit stopped early leaves the previous
+/// `moved` is the flags `observe_fold` wrote for the chains whose revision it
+/// bumped, which is the whole of what the change stamps can report between two
+/// runs of the pass. A tick whose commit stopped early leaves the previous
 /// tick's flags in place, which can only make this answer `false` and run the
 /// pass; it can never hide a movement.
-fn quiet_tick(world: &World) -> bool {
-    world.non_send::<AdmitScratch>().movers.is_some()
-        && !world.non_send::<Moved>().0.iter().any(|moved| *moved)
-        && no_transition_held(world)
+fn quiet_tick(state: &TickState) -> bool {
+    state.revisions.queried()
+        && !state.moved.iter().any(|moved| *moved)
+        && no_transition_held(state)
 }
 
 /// Whether no chain holds a transition, so no chain has work the walk could owe.
-fn no_transition_held(world: &World) -> bool {
-    world
-        .non_send::<Ledger>()
-        .transitions
-        .iter()
-        .all(Option::is_none)
+fn no_transition_held(state: &TickState) -> bool {
+    state.ledger.transitions.iter().all(Option::is_none)
 }
 
 /// Take the plan's two buffers, leaving empty ones behind.
@@ -605,8 +570,8 @@ fn no_transition_held(world: &World) -> bool {
 /// while the world is borrowed immutably for the chains and the transition
 /// bindings. Empty `Vec`s are left in their place, so a tick that dies before
 /// putting them back stages nothing.
-pub(super) fn take_plan_buffers(world: &mut World) -> (Vec<Step>, Vec<(usize, EcsError)>) {
-    let mut plan = world.non_send_mut::<Plan>();
+pub(super) fn take_plan_buffers(state: &mut TickState) -> (Vec<Step>, Vec<(usize, EcsError)>) {
+    let plan = &mut state.plan;
     (
         std::mem::take(&mut plan.steps),
         std::mem::take(&mut plan.failures),
@@ -620,11 +585,11 @@ pub(super) fn take_plan_buffers(world: &mut World) -> (Vec<Step>, Vec<(usize, Ec
 /// chain for each of its two fields, which is the cost this pair exists to
 /// remove.
 pub(super) fn put_plan_buffers(
-    world: &mut World,
+    state: &mut TickState,
     steps: Vec<Step>,
     failures: Vec<(usize, EcsError)>,
 ) {
-    let mut plan = world.non_send_mut::<Plan>();
+    let plan = &mut state.plan;
     plan.steps = steps;
     plan.failures = failures;
 }
@@ -761,85 +726,37 @@ pub(super) fn plan_chain(
     }
 }
 
-/// Build the schedule this substrate runs, with the two settings that make its
-/// order a property of the graph rather than of thread arrival.
-pub(super) fn schedule() -> Schedule {
-    let mut schedule = Schedule::default();
-    // Explicit, not inherited: the multithreaded executor admits any system
-    // whose access set is disjoint from the running set, so which of two
-    // non-conflicting systems runs first is not fixed.
-    schedule.set_executor(SingleThreadedExecutor::default());
-    schedule.set_build_settings(ScheduleBuildSettings {
-        ambiguity_detection: LogLevel::Error,
-        ..Default::default()
-    });
-    // `.chain()` is the declared order: commit the observations, then decide
-    // the effects.
-    schedule.add_systems((observe_fold, fire_plan).chain());
-    schedule
-}
-
-/// Initialize and validate a schedule, turning a build failure into a
-/// a [`KernelError::DomainError`]. Factored out so the refusal is testable
-/// without constructing a bot whose schedule happens to be ambiguous.
-pub(super) fn validate(schedule: &mut Schedule, world: &mut World) -> Result<(), EcsError> {
-    schedule.initialize(world).map(|_| ()).map_err(|error| {
-        EcsError::from(KernelError::DomainError {
-            domain: "ecs::schedule".into(),
-            certainty: DispatchCertainty::Refused,
-            // `ScheduleBuildError` carries an inherent `to_string(&self, graph,
-            // world)` that shadows `Display::to_string`; the inherent one is the
-            // one that resolves system names against the graph.
-            cause: error.to_string(schedule.graph(), world),
-        })
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use std::time::Duration;
 
-    use lgwks_deps::bevy_ecs::prelude::World;
-
     use super::super::EcsError;
-    use super::super::resources::{PollBudget, TickError};
     use super::inspect_polled;
     use crate::spec::Erased;
 
     /// The polled slots one tick hands the fold.
     type Polled = Vec<Result<Option<Erased>, EcsError>>;
 
-    /// The per-poll budget the world declares.
+    /// The per-poll budget the bot declares.
     const BUDGET: Duration = Duration::from_millis(250);
-
-    /// A world holding the two resources the fold's first pass writes.
-    fn world() -> World {
-        let mut world = World::new();
-        world.insert_resource(TickError::default());
-        world.insert_resource(PollBudget(BUDGET));
-        world
-    }
 
     /// A domain failure stops the commit: the first error in declaration order
     /// is the tick's error and its slot is emptied, while a later error keeps
     /// its slot, so a tick never reports the second failure as the first.
     #[test]
     fn fold_the_first_domain_error_stops_the_commit() {
-        let mut world = world();
+        let mut error = None;
         let mut polled: Polled = vec![
             Ok(None),
             Err(EcsError::TickInsideRuntime),
             Err(EcsError::TickInsideRuntime),
         ];
         assert!(
-            !inspect_polled(&mut world, &mut polled),
+            !inspect_polled(&mut error, BUDGET, &mut polled),
             "a domain failure stops the commit"
         );
         assert!(
-            matches!(
-                world.resource::<TickError>().0,
-                Some(EcsError::TickInsideRuntime)
-            ),
+            matches!(error, Some(EcsError::TickInsideRuntime)),
             "the first failure is the tick's error"
         );
         assert!(
@@ -852,7 +769,7 @@ mod tests {
     /// emptied, so the chains beside a wedged one still commit.
     #[test]
     fn fold_a_stall_reports_and_the_commit_proceeds() {
-        let mut world = world();
+        let mut error = None;
         let stall = |chain| {
             Err(EcsError::PollStalled {
                 chain,
@@ -861,12 +778,12 @@ mod tests {
         };
         let mut polled: Polled = vec![Ok(None), stall(1), stall(2)];
         assert!(
-            inspect_polled(&mut world, &mut polled),
+            inspect_polled(&mut error, BUDGET, &mut polled),
             "a stall never withholds the other chains"
         );
         assert!(
             matches!(
-                world.resource::<TickError>().0,
+                error,
                 Some(EcsError::PollStalled { chain: 1, deadline }) if deadline == BUDGET
             ),
             "the first stall is named with the declared budget"
@@ -880,16 +797,13 @@ mod tests {
     /// A clean poll commits and leaves no tick error.
     #[test]
     fn fold_a_clean_poll_commits_with_no_error() {
-        let mut world = world();
+        let mut error = None;
         let mut polled: Polled = vec![Ok(None), Ok(None)];
         assert!(
-            inspect_polled(&mut world, &mut polled),
+            inspect_polled(&mut error, BUDGET, &mut polled),
             "a clean poll commits"
         );
-        assert!(
-            world.resource::<TickError>().0.is_none(),
-            "a clean poll sets no tick error"
-        );
+        assert!(error.is_none(), "a clean poll sets no tick error");
     }
 }
 

@@ -207,6 +207,33 @@ impl Execute for CountU64 {
     }
 }
 
+/// An action over a `u64` that never delivers, counting its attempts: the
+/// `u64` twin of `Refuses::undelivered`, so a `Rev` chain can hold a transition.
+pub(super) struct RefusesU64(pub(super) Rc<Cell<usize>>);
+
+impl Execute for RefusesU64 {
+    type Input = u64;
+    type Output = ();
+
+    fn required_caps(&self) -> &[Cap] {
+        &[]
+    }
+
+    fn effect_lifetime(&self) -> EffectLifetime {
+        EffectLifetime::Local
+    }
+
+    async fn execute_action(&self, call: (Auth, &u64)) -> Result<(), EcsError> {
+        call.0.check(&[])?;
+        self.0.set(self.0.get().saturating_add(1));
+        domain_refusal("test::refuses_u64", "the action refuses every attempt")
+    }
+
+    fn domain_id(&self) -> &'static str {
+        "test::refuses_u64"
+    }
+}
+
 /// A source that fails once its script runs out.
 pub(super) struct Exhausting {
     pub(super) remaining: Rc<Cell<usize>>,

@@ -2,9 +2,6 @@
 
 use std::time::Duration;
 
-#[cfg(doc)]
-use lgwks_deps::bevy_ecs::schedule::IntoScheduleConfigs;
-
 use crate::journal::frame::SaturatingFrom;
 
 use crate::broker::Authority;

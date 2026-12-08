@@ -1,8 +1,5 @@
 //! Running chain steps and resolving held effects.
 
-#[cfg(doc)]
-use lgwks_deps::bevy_ecs::schedule::IntoScheduleConfigs;
-
 use crate::broker::DispatchError;
 use crate::effect::EffectKey;
 use crate::error::{DispatchCertainty, KernelError};
@@ -14,11 +11,7 @@ use super::EcsError;
 use super::bot::EcsBot;
 use super::entry::RetryReading;
 use super::entry::Settled;
-use super::ledger::Ledger;
-use super::resources::Chains;
 use super::resources::Decision;
-use super::resources::Grants;
-use super::resources::Policy;
 use super::resources::Step;
 use super::work::PendingWork;
 #[cfg(doc)]
@@ -167,8 +160,8 @@ impl EcsBot {
             // nothing established that the bytes did not arrive, and the report
             // a caller needs is the one `first_unresolved` renders from the same
             // fact.
-            if let Some(action) = self.world.non_send::<Ledger>().action_of(work) {
-                let ledger = self.world.non_send::<Ledger>();
+            if let Some(action) = self.state.ledger.action_of(work) {
+                let ledger = &self.state.ledger;
                 if ledger.generation(step.chain).is_some_and(|(input, event)| {
                     ledger
                         .effects
@@ -178,7 +171,7 @@ impl EcsBot {
                     // landed owes nothing for this generation, and leaving it
                     // outstanding would report finished work as pending for as
                     // long as the generation lasts.
-                    self.world.non_send_mut::<Ledger>().skip(work);
+                    self.state.ledger.skip(work);
                     continue;
                 }
                 if ledger.effects.blocks(action) {
@@ -189,11 +182,7 @@ impl EcsBot {
             // A retry that came due after its deadline is given up here, at the
             // instant it would begin, rather than begun: the abandonment is the
             // barrier the rest of the chain waits behind, and the tick reports it.
-            if self
-                .world
-                .non_send_mut::<Ledger>()
-                .expire_retry(work, retry)
-            {
+            if self.state.ledger.expire_retry(work, retry) {
                 break;
             }
 
@@ -211,22 +200,18 @@ impl EcsBot {
             // settlement checks have to be one identity, and two derivations of
             // one identity are two identities the moment they disagree.
             let lifetime = self.lifetime_of(step);
-            let (key, authority) = match self
-                .world
-                .non_send_mut::<Ledger>()
-                .begin_attempt(work, lifetime, retry)
-                .await
-            {
-                Ok(pair) => pair,
-                Err(error) => {
-                    // The entry is not in a state an attempt can start from, or
-                    // a guard refused it. Either way nothing left the process,
-                    // and the run stops here rather than guessing what the entry
-                    // now means.
-                    failure = Some(error);
-                    break;
-                }
-            };
+            let (key, authority) =
+                match self.state.ledger.begin_attempt(work, lifetime, retry).await {
+                    Ok(pair) => pair,
+                    Err(error) => {
+                        // The entry is not in a state an attempt can start from, or
+                        // a guard refused it. Either way nothing left the process,
+                        // and the run stops here rather than guessing what the entry
+                        // now means.
+                        failure = Some(error);
+                        break;
+                    }
+                };
 
             // The generation check, at the handoff rather than at the mint.
             // Authorization and handing over are two instants, and a replacement
@@ -236,20 +221,11 @@ impl EcsBot {
             // presented as close to the handoff as the substrate can put it. It is
             // also the count: this attempt is the reach an offline bound limits, so
             // the check and the spend are one call and a retry spends again.
-            if let Err(cause) = self
-                .world
-                .non_send_mut::<Ledger>()
-                .effects
-                .scope
-                .broker
-                .spend(&authority)
-            {
+            if let Err(cause) = self.state.ledger.effects.scope.broker.spend(&authority) {
                 let error = EcsError::from(KernelError::EffectRefused {
                     cause: DispatchError::Broker(cause),
                 });
-                self.world
-                    .non_send_mut::<Ledger>()
-                    .fail(work, &error, key.attempt(), retry);
+                self.state.ledger.fail(work, &error, key.attempt(), retry);
                 failure = Some(error);
                 break;
             }
@@ -290,13 +266,13 @@ impl EcsBot {
     /// the entry stays where it was.
     fn skip_entry(&mut self, work: WorkId) -> bool {
         let blocked = {
-            let ledger = self.world.non_send::<Ledger>();
+            let ledger = &self.state.ledger;
             ledger
                 .action_of(work)
                 .is_some_and(|action| ledger.effects.blocks(action))
         };
         if !blocked {
-            self.world.non_send_mut::<Ledger>().skip(work);
+            self.state.ledger.skip(work);
         }
         blocked
     }
@@ -312,16 +288,12 @@ impl EcsBot {
         work: WorkId,
         retry: &RetryReading,
     ) -> Option<Result<bool, EcsError>> {
-        let (key, evidence, attempts) = self.world.non_send::<Ledger>().recording_failed(work)?;
-        let result = self
-            .world
-            .non_send_mut::<Ledger>()
-            .effects
-            .ensure_outcome(key, evidence);
+        let (key, evidence, attempts) = self.state.ledger.recording_failed(work)?;
+        let result = self.state.ledger.effects.ensure_outcome(key, evidence);
         Some(match result {
             Ok(()) => Ok(self
-                .world
-                .non_send_mut::<Ledger>()
+                .state
+                .ledger
                 .finish_recording(work, evidence, attempts, retry)
                 && evidence == EffectEvidence::Applied),
             Err(cause) => {
@@ -330,9 +302,7 @@ impl EcsBot {
                     evidence,
                     cause: Box::new(DispatchError::Journal(cause)),
                 };
-                self.world
-                    .non_send_mut::<Ledger>()
-                    .hold_recording(work, evidence, &error);
+                self.state.ledger.hold_recording(work, evidence, &error);
                 Err(error)
             }
         })
@@ -342,9 +312,8 @@ impl EcsBot {
     /// external, the most careful answer.
     fn lifetime_of(&self, step: &Step) -> EffectLifetime {
         match self
-            .world
-            .non_send::<Chains>()
-            .0
+            .state
+            .chains
             .get(step.chain)
             .and_then(|chain| chain.entries.get(step.entry))
         {
@@ -360,12 +329,12 @@ impl EcsBot {
     /// a transition bound to nothing: the entry stays held by the record written
     /// before the attempt rather than being guessed at.
     async fn run_entry(&self, step: &Step) -> Option<Result<Box<dyn std::any::Any>, EcsError>> {
-        let chains = self.world.non_send::<Chains>();
-        let grants = self.world.resource::<Grants>();
-        let bound = self.world.non_send::<Ledger>().bound(step.chain);
-        match (chains.0.get(step.chain), bound) {
+        let chains = &self.state.chains;
+        let grants = &self.state.grants;
+        let bound = self.state.ledger.bound(step.chain);
+        match (chains.get(step.chain), bound) {
             (Some(chain), Some(value)) => match chain.entries.get(step.entry) {
-                Some(entry) => Some(entry.action.run_any(&grants.0, value).await),
+                Some(entry) => Some(entry.action.run_any(grants, value).await),
                 None => None,
             },
             _ => None,
@@ -401,30 +370,22 @@ impl EcsBot {
             },
         };
         if let Some(evidence) = observed
-            && let Err(cause) = self
-                .world
-                .non_send_mut::<Ledger>()
-                .effects
-                .ensure_outcome(key, evidence)
+            && let Err(cause) = self.state.ledger.effects.ensure_outcome(key, evidence)
         {
             let error = EcsError::EffectUnrecorded {
                 key: Box::new(key),
                 evidence,
                 cause: Box::new(DispatchError::Journal(cause)),
             };
-            self.world
-                .non_send_mut::<Ledger>()
-                .fail(work, &error, key.attempt(), retry);
+            self.state.ledger.fail(work, &error, key.attempt(), retry);
             let refusal = Err(error);
             lgwks_std::trace::debug!(error = ?refusal.as_ref().err(), "settle_outcome: returning an error to the caller");
             return refusal;
         }
         match outcome {
-            Ok(_) => Ok(self.world.non_send_mut::<Ledger>().succeed(work)),
+            Ok(_) => Ok(self.state.ledger.succeed(work)),
             Err(error) => {
-                self.world
-                    .non_send_mut::<Ledger>()
-                    .fail(work, &error, key.attempt(), retry);
+                self.state.ledger.fail(work, &error, key.attempt(), retry);
                 Err(error)
             }
         }
@@ -439,8 +400,8 @@ impl EcsBot {
     /// handled.
     #[must_use]
     pub fn pending(&self) -> Vec<PendingWork> {
-        let budget = self.world.resource::<Policy>().reading().budget();
-        self.world.non_send::<Ledger>().pending(budget)
+        let budget = self.state.policy.reading().budget();
+        self.state.ledger.pending(budget)
     }
 
     /// Settle an entry whose effect may or may not have happened.
@@ -500,8 +461,8 @@ impl EcsBot {
         // `NoSuchWork`. It is the one case where "settle it" is the repair for a
         // refusal the substrate itself raised.
         let recovered = self
-            .world
-            .non_send::<Ledger>()
+            .state
+            .ledger
             .effects
             .unsettled_for(key.action())
             .is_some_and(|held| held == *key);
@@ -516,8 +477,8 @@ impl EcsBot {
             // recovered attempt belongs to no live transition, so the entry
             // holds no revision to take it from.
             return self
-                .world
-                .non_send_mut::<Ledger>()
+                .state
+                .ledger
                 .effects
                 .settle_recovered(*key, evidence)
                 .map_err(|cause| {
@@ -527,15 +488,15 @@ impl EcsBot {
                 });
         }
         let recording = self
-            .world
-            .non_send::<Ledger>()
+            .state
+            .ledger
             .effects
             .recording_for(key.action())
             .is_some_and(|held| held.key == *key && held.evidence == evidence);
         if recording {
             return self
-                .world
-                .non_send_mut::<Ledger>()
+                .state
+                .ledger
                 .effects
                 .settle_recording(*key, evidence)
                 .map_err(|cause| EcsError::EffectUnrecorded {
@@ -544,11 +505,7 @@ impl EcsBot {
                     cause: Box::new(DispatchError::Journal(cause)),
                 });
         }
-        match self
-            .world
-            .non_send::<Ledger>()
-            .classify_settlement(key, evidence)
-        {
+        match self.state.ledger.classify_settlement(key, evidence) {
             // A journal that could not be read is not a settlement fact and
             // must not be reported as one. Nothing has been mutated: the call
             // is a classification, and the caller may repeat it once reads
@@ -562,8 +519,8 @@ impl EcsBot {
             // *before* either is acknowledged, so a restart cannot resurrect an
             // attempt this process already settled (issue #106).
             Ok(verdict @ (Settled::Decided | Settled::Duplicate)) => {
-                self.world
-                    .non_send_mut::<Ledger>()
+                self.state
+                    .ledger
                     .effects
                     .ensure_outcome(*key, evidence)
                     .map_err(|cause| EcsError::EffectUnrecorded {
@@ -572,9 +529,7 @@ impl EcsBot {
                         cause: Box::new(DispatchError::Journal(cause)),
                     })?;
                 if verdict == Settled::Decided {
-                    self.world
-                        .non_send_mut::<Ledger>()
-                        .apply_settlement(key, evidence);
+                    self.state.ledger.apply_settlement(key, evidence);
                 }
                 Ok(())
             }

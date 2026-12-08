@@ -7,10 +7,6 @@ use std::time::Duration;
 
 #[cfg(any(feature = "ecs", feature = "script", feature = "inspect"))]
 use crate::effect::InputIdentity;
-#[cfg(feature = "ecs")]
-use lgwks_deps::bevy_ecs::prelude::World;
-#[cfg(all(doc, feature = "ecs"))]
-use lgwks_deps::bevy_ecs::schedule::IntoScheduleConfigs;
 #[cfg(any(feature = "ecs", feature = "script", feature = "inspect"))]
 use lgwks_std::hash::Hasher;
 
@@ -27,7 +23,7 @@ use super::bot::EcsBot;
 #[cfg(any(feature = "ecs", feature = "script", feature = "inspect"))]
 use super::identity::OUTPUT_IDENTITY_DOMAIN;
 #[cfg(feature = "ecs")]
-use super::resources::TickError;
+use super::state::TickState;
 
 /// Compare two erased outputs as `S::Output`.
 ///
@@ -132,13 +128,11 @@ where
 /// The report still names every cancelled chain, and the tick still returns the
 /// typed cancellation; what it does not do is stop the bot.
 #[cfg(feature = "ecs")]
-pub(super) fn parked(world: &World) -> bool {
-    world.get_resource::<TickError>().is_some_and(|error| {
-        error
-            .0
-            .as_ref()
-            .is_some_and(|error| !matches!(error, EcsError::PollStalled { .. }))
-    })
+pub(super) fn parked(state: &TickState) -> bool {
+    state
+        .error
+        .as_ref()
+        .is_some_and(|error| !matches!(error, EcsError::PollStalled { .. }))
 }
 
 // ── The work ledger: eligible work, separate from change detection ─────────

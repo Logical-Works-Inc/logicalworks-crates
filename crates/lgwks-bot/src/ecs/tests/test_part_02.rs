@@ -154,8 +154,8 @@ fn an_attempt_whose_outcome_was_never_recorded_is_held_not_replayed() -> TestRes
         // stamp would mint a key the journal never recorded, and the
         // later settlement would be about a different attempt entirely.
         let input = match bot
-            .world
-            .non_send::<Ledger>()
+            .state
+            .ledger
             .transitions
             .first()
             .and_then(Option::as_ref)
@@ -187,7 +187,7 @@ fn an_attempt_whose_outcome_was_never_recorded_is_held_not_replayed() -> TestRes
             settled: None,
             first_begun: None,
         };
-        bot.world.non_send_mut::<Ledger>().put(0, Some(transition));
+        bot.state.ledger.put(0, Some(transition));
     }
 
     assert!(
@@ -316,9 +316,8 @@ fn a_condition_that_cannot_be_evaluated_holds_the_chain_without_claiming_anythin
         .on(|value: &u16| *value >= 200, Record(Rc::clone(&log)))
         .with_effects(test_effects()?)
         .build(&net_grants())?;
-    bot.world
-        .non_send_mut::<Chains>()
-        .0
+    bot.state
+        .chains
         .first_mut()
         .ok_or("the bot declares one chain")?
         .entries
@@ -403,36 +402,45 @@ fn a_condition_failure_stops_the_walk_after_the_effects_it_cleared() -> TestResu
     Ok(())
 }
 
+/// The decision step commits before it decides: a value staged for the fold is
+/// the value the plan walks, on the same step. This is the order bevy's
+/// ambiguity check once guarded at build (#1003 replaced the schedule with two
+/// calls), so it is held here on what the step does: the revision steps, and
+/// the entry whose condition reads the committed value is planned.
 #[test]
-fn an_ambiguous_schedule_is_refused_at_build() -> TestResult {
-    let mut world = World::new();
+fn the_decision_step_commits_before_it_decides() -> TestResult {
+    let attempts = Rc::new(Cell::new(0));
+    let declared = EcsBot::builder("ordered").observe(Script::new(vec![7]));
+    let mut bot = declared
+        .on(
+            |seen: &u16| *seen == 7,
+            Refuses::undelivered(Rc::clone(&attempts)),
+        )
+        .with_effects(test_effects()?)
+        .build(&net_grants())?;
 
-    // Two exclusive systems conflict with everything, including each other,
-    // so their relative order is indeterminate.
-    let mut ambiguous = Schedule::default();
-    ambiguous.set_build_settings(ScheduleBuildSettings {
-        ambiguity_detection: LogLevel::Error,
-        ..Default::default()
-    });
-    ambiguous.add_systems((observe_fold, fire_plan));
+    bot.state.polled = vec![Ok(Some(Erased::new(7u16)))];
+    bot.state.decide();
 
-    match validate(&mut ambiguous, &mut world) {
-        Ok(()) => return Err("an ambiguous schedule was accepted at build".into()),
-        Err(error) => assert!(
-            matches!(error, EcsError::Kernel(KernelError::DomainError { .. })),
-            "a schedule-build failure must surface as a typed EcsError, got {error:?}"
+    assert!(
+        bot.state.error.is_none(),
+        "a clean staged value parks nothing"
+    );
+    assert_eq!(
+        bot.revisions(),
+        vec![1],
+        "the fold committed and stepped the revision"
+    );
+    assert!(
+        matches!(
+            bot.state.plan.steps.as_slice(),
+            [step] if step.chain == 0
+                && step.entry == 0
+                && step.decision == crate::ecs::resources::Decision::Attempt
         ),
-    }
-
-    // Control: the same two systems, ordered, must validate. Without this
-    // the refusal above could be any failure at all.
-    let mut ordered = Schedule::default();
-    ordered.set_build_settings(ScheduleBuildSettings {
-        ambiguity_detection: LogLevel::Error,
-        ..Default::default()
-    });
-    ordered.add_systems((observe_fold, fire_plan).chain());
-    validate(&mut ordered, &mut world)?;
+        "the plan walked the value the fold committed on the same step"
+    );
+    assert_eq!(attempts.get(), 0, "deciding runs no effect");
     Ok(())
 }
 
@@ -444,8 +452,8 @@ fn a_mispairing_behind_the_erasure_is_a_witness_miss() -> TestResult {
     //
     // Written into the staging resource directly, because the shipped path
     // cannot produce this state: `poll_sources` boxes the output of the very
-    // source it took the witness from, so a disagreement means the world
-    // moved behind the schedule's back. That is precisely the state the
+    // source it took the witness from, so a disagreement means the state
+    // moved behind the decision step's back. That is precisely the state the
     // witness exists to refuse rather than to downcast, and it is why the
     // test has to construct it rather than trigger it.
     //
@@ -468,10 +476,10 @@ fn a_mispairing_behind_the_erasure_is_a_witness_miss() -> TestResult {
     // carries a witness to check. A source answering `Ok(None)` has proven
     // its pairing by downcasting the baseline to its own output type, and
     // there is nothing left for the rendezvous to inspect.
-    bot.world.non_send_mut::<Polled>().0 = vec![Ok(Some(Erased::new(300u32)))];
-    bot.schedule.run(&mut bot.world);
+    bot.state.polled = vec![Ok(Some(Erased::new(300u32)))];
+    bot.state.decide();
 
-    match bot.world.resource::<TickError>().0 {
+    match bot.state.error {
         Some(EcsError::TypeMismatch {
             site,
             chain,
@@ -489,11 +497,7 @@ fn a_mispairing_behind_the_erasure_is_a_witness_miss() -> TestResult {
     }
 
     assert!(
-        bot.world
-            .non_send::<Observed>()
-            .0
-            .iter()
-            .all(Option::is_none),
+        bot.state.observed.iter().all(Option::is_none),
         "the fold commits nothing on a mismatch, so the previous tick's state survives"
     );
     assert_eq!(ran.get(), 0, "the action was never reached");
@@ -529,9 +533,9 @@ fn a_mismatched_pairing_costs_one_attempt_not_the_retry_budget() -> TestResult {
         .with_effects(test_effects()?)
         .build(&net_grants())?;
     {
-        let mut chains = bot.world.non_send_mut::<Chains>();
-        let entry = chains
-            .0
+        let entry = bot
+            .state
+            .chains
             .first_mut()
             .and_then(|chain| chain.entries.first_mut())
             .ok_or("the bot declares one chain with one entry")?;

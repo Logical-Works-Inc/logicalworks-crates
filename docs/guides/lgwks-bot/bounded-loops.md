@@ -84,8 +84,8 @@ still does not stop its thread. The pool's shutdown stops idle threads. It does
 not cancel a running closure.
 
 The tick still bounds its own fan-out on both adapters, because the wave loop
-lives in the `observe_fold` system rather than in either entry point.
-`MAX_IN_FLIGHT_POLLS` is 32 (`crates/lgwks-bot/src/ecs/watchdog.rs:39`), and
+lives in the tick's observation phase rather than in either entry point.
+`MAX_IN_FLIGHT_POLLS` is 32 (`crates/lgwks-bot/src/ecs/watchdog.rs:36`), and
 `observe_fold` polls sources in waves of that size. Chains beyond 32 are polled
 in additional waves, so the cap holds regardless of how many chains a spec
 declares.

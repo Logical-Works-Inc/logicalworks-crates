@@ -3,8 +3,8 @@
 Pages of this guide: [overview](index.md) · [non-goals and next steps](index-scope.md)
 
 A Rust automation library built around four verbs: Observe, Evaluate, Execute,
-Query. One ECS world is the core: `Bot` runs change-triggered condition/action
-chains on its schedule. One driver on tokio sits below the world for tasks and
+Query. One tick is the core: `Bot` runs change-triggered condition/action
+chains over state it owns. One driver on tokio sits below the tick for tasks and
 I/O, used only where rebuilding a piece makes no sense, and `script!` is the
 language above it ([ADR 0006](../../adr/0006-one-ecs-world-one-tokio-axum-driver.md)).
 Capability checks apply to participating library calls; the crate is not a
@@ -39,14 +39,15 @@ pub use crate::ecs::{
     EcsBot as Bot, EcsBuilder as BotBuilder, EcsObserveBuilder as ObserveBuilder, EffectScope,
 };
 ```
-There is one execution path, on the `bevy_ecs` substrate behind the default-on
-`ecs` feature. A process-only consumer opts out of it with
+There is one execution path, the tick substrate behind the default-on `ecs`
+feature. The bot owns its tick state; no shipped build compiles a third-party
+ECS (#1003). A process-only consumer opts out of it with
 `default-features = false` (#687, [ADR 0007](../../adr/0007-process-only-defaults.md)).
 
-The synchronous adapter is `Bot::tick` (`crates/lgwks-bot/src/ecs/bot.rs:556`). It
+The synchronous adapter is `Bot::tick` (`crates/lgwks-bot/src/ecs/bot.rs:542`). It
 drives the non-`Send` verb futures on a thread-parking executor, so there is
 nothing to await. The same tick awaited on the caller's executor is
-`Bot::tick_async` (`crates/lgwks-bot/src/ecs/bot.rs:331`), and it is the one to call from
+`Bot::tick_async` (`crates/lgwks-bot/src/ecs/bot.rs:317`), and it is the one to call from
 inside a runtime: `tick` refuses there with `EcsError::TickInsideRuntime`
 rather than park the thread that owns the reactor. Do not write
 `bot.tick().await`; that is `tick` returning `usize`, then a `usize` that is not
@@ -73,6 +74,6 @@ That is `script`, `ecs`, `trace`, `wire` and `ron`; `script` brings `rt`, `time`
 `sync` and `macros` (`crates/lgwks-bot/Cargo.toml`). The default build pulls tokio
 through the `lgwks_deps` storefront's `tokio` feature.
 
-`--no-default-features` withdraws the async surface, the tokio edge and `bevy_ecs`.
+`--no-default-features` withdraws the async surface, the tokio edge and the tick substrate.
 It is the process-only build, and it compiles neither `script!` nor a `Bot`; see
 [features](features.md) for the feature-by-feature facts.

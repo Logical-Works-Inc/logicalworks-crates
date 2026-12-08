@@ -144,13 +144,13 @@ ephemeral = ["lgwks_std/random"]
 # for the same reason: the profile is only trustworthy while something compiles
 # and tests it. It implies `ecs` because every charge site profiles the ECS tick.
 profile = ["ecs"]
-# `ecs`: the `bevy_ecs` substrate the verbs execute on. Default-on because the
-# substrate is how a bot executes; a process-only consumer opts out with
-# `--no-default-features`, which is what #687 demands. The gate that refuses a
-# second substrate is `tests/it/core_boundary.rs`: only `ecs/` names `bevy`.
-# The substrate journals every dispatch through the wire form, so `ecs` carries
-# `wire`.
-ecs = ["lgwks_deps/bevy-ecs", "wire"]
+# `ecs`: the substrate the verbs execute on, the bot's own tick state (W3,
+# #1003). Default-on because the substrate is how a bot executes; a
+# process-only consumer opts out with `--no-default-features`, which is what
+# #687 demands. It names no third-party crate: `tests/it/core_boundary.rs`
+# refuses `bevy` in any file a build compiles. The substrate journals every
+# dispatch through the wire form, so `ecs` carries `wire`.
+ecs = ["wire"]
 # `trace`: the tracing facade (`lgwks_std::trace` without its installer).
 # Default-on because libraries only emit; the installer lives in
 # `lgwks_std/trace-install` and no bot build needs it.
@@ -217,12 +217,9 @@ full = [
 # `lgwks_std/process`, `ephemeral` adds `lgwks_std/random`, `wire` and `ron`
 # carry the encodings; each gated module implies the feature it reads through.
 lgwks_std = { workspace = true, default-features = false, features = ["json", "hash", "trace", "random"] }
-# Optional, and behind the default-on `ecs` feature. `Bot` *is* the ECS bot, so
-# the default build keeps the substrate; a consumer that only supervises
-# processes opts out with `default-features = false` and never compiles
-# `bevy_ecs` (#687). Every other `lgwks_deps` edge (`tokio-*` below) enables
-# this dependency for its own driver when its feature is on, without the
-# substrate: `ecs` alone adds `lgwks_deps/bevy-ecs`.
+# Optional: each driver feature (`tokio-*` and the rest) enables this
+# dependency for its own edge when it is on. The `ecs` substrate needs none of
+# it, so a process-only build compiles no storefront edge at all (#687).
 lgwks_deps = { workspace = true, default-features = false, optional = true }
 # The estate's proc macros: the `script!` flow macro and the `Error` derive every
 # typed error here uses. First-party and host-only, so it is always present.
@@ -247,7 +244,9 @@ lgwks_ast = { workspace = true, default-features = false, features = ["tool"] }
 # `unsafe_code` is forbidden here and `lgwks_deps` owns every third-party edge.
 # A path with no version: `cargo publish` drops it, so a release of this crate
 # never waits on an `lgwks_deps` upload that carries the feature.
-lgwks_deps = { path = "../lgwks-deps", default-features = false, features = ["heap-accounting"] }
+# `bevy-ecs` is the oracle `ecs/tests/sim_state.rs` holds the tick's own change
+# stamps to: test builds only, so no build a consumer makes compiles bevy.
+lgwks_deps = { path = "../lgwks-deps", default-features = false, features = ["heap-accounting", "bevy-ecs"] }
 
 # Not under Miri: ring is C and assembly. Throwaway certificates for the TLS
 # edge sims (ADR 0107), issued at test time so no key is committed.

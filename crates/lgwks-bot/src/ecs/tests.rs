@@ -15,19 +15,10 @@ use super::entry::AttemptRecord;
 use super::entry::EntryState;
 use super::entry::RetryReading;
 use super::entry::Transition;
-use super::fold::fire_plan;
-use super::fold::observe_fold;
-use super::fold::validate;
 use super::identity::derive_action_digest;
 use super::identity::derive_action_id;
 use super::identity::derive_input_stamp;
 use super::identity::hash_parts;
-use super::ledger::Ledger;
-use super::resources::Chains;
-use super::resources::Observed;
-use super::resources::Policy;
-use super::resources::Polled;
-use super::resources::TickError;
 use super::scope::EffectScope;
 use super::watchdog::PollWatchdog;
 use super::watchdog::WavePoll;
@@ -53,10 +44,6 @@ use crate::journal::{DurabilityPromise, DurableAck, JournalPosition, MemoryJourn
 use crate::journal::{EffectEvent, EffectJournal, JournalError};
 use crate::spec::{Erased, typed_entry};
 use crate::verb::{EffectLifetime, Evaluate, Execute, Observe};
-use lgwks_deps::bevy_ecs::{
-    prelude::World,
-    schedule::{IntoScheduleConfigs, LogLevel, Schedule, ScheduleBuildSettings},
-};
 use lgwks_std::hash::Hasher;
 use lgwks_std::retry::RetryPolicy;
 use std::io;

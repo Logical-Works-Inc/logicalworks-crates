@@ -85,7 +85,9 @@ through the `lgwks_deps` storefront. Above the world sits `script!`, the
 language an agent or a developer writes in.
 
 The boundary is a test, not a convention: `tests/it/core_boundary.rs` fails the
-build if a core module names the driver or a file outside `ecs/` names bevy.
+build if a core module names the driver or any shipped file names bevy: the
+tick owns its state (W3, #1003), and bevy is only the test oracle its change
+stamps are held to.
 
 This is **not a sandbox**. In-process code can always dial out directly, and
 capability gating is auditable authority, not isolation. A flow's `Tenant` is

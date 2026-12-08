@@ -323,12 +323,12 @@ pub use crate::ecs::EphemeralError;
 pub use crate::ecs::{
     AbandonReason, EffectEvidence, PendingWork, RetryPolicy, TransitionHold, WorkId,
 };
-/// A built bot: name, admitted capabilities, and the `bevy_ecs` world its
-/// chains execute in.
+/// A built bot: name, admitted capabilities, and the tick state its chains
+/// execute in.
 ///
-/// **One bot, one executor.** `Bot` *is* the ECS bot: `tick` runs one schedule
-/// step, and a condition is `Changed<Revision>` on the source entity rather than
-/// a re-evaluation of a value that did not move. There is no second way to run a
+/// **One bot, one executor.** `Bot` *is* the ECS bot: `tick` runs one decision
+/// step, and a condition is asked only of a source whose revision moved since
+/// the step last ran, never re-evaluated on a value that did not move. There is no second way to run a
 /// bot. The bot lives behind the default-on `ecs` feature, so a consumer that
 /// only supervises processes opts out with `--no-default-features` (#687).
 ///

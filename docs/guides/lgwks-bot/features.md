@@ -33,7 +33,7 @@ boundary: `wasm32-wasip1` builds exactly these defaults (ADR 0003).
 | `signal` | `rt` | `rt::signal`: OS signal streams. Compiled only on `unix` or `windows` (`crates/lgwks-bot/src/rt.rs:142`) |
 | `ephemeral` | | `EffectScope::ephemeral()`, `RunId::mint()`, `EnvironmentId::mint()`. Host-only: minting needs OS entropy, and `lgwks_std::random` is linux/macOS/windows only. Off by default for the same reason `signal` is: the default set is built for `wasm32-wasip1` |
 | `script` | `rt`, `time`, `sync`, `macros`, `wire`, `ecs` | `script!`, `try_join!` and the `script` module, the supported interface; reads flows through `lgwks_ast`'s `script` reader. On by default |
-| `ecs` | `wire` | the `bevy_ecs` substrate, `Bot` and the four verbs. On by default |
+| `ecs` | `wire` | the tick substrate, `Bot` and the four verbs; the bot owns its tick state and compiles no third-party ECS (W3, #1003). On by default |
 | `trace` | | `lgwks_std::trace` without its installer. On by default |
 | `wire` | | the wire encoding the journal, the tenant store and the effect keys persist through. On by default |
 | `ron` | | the RON notation `FlowSpec` reads. On by default |
@@ -50,7 +50,7 @@ well as the channels.
 
 ## `--no-default-features` is the process-only build
 
-It removes tokio, every `rt` driver, `script!`, `bevy_ecs` and the encodings, so
+It removes tokio, every `rt` driver, `script!`, the tick substrate and the encodings, so
 a consumer that only supervises processes never compiles them (#687,
 [ADR 0007](../../adr/0007-process-only-defaults.md)). It is a narrow build, not
 the supported surface.

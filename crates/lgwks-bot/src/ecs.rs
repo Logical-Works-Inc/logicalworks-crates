@@ -1,32 +1,32 @@
-//! The four verbs on a `bevy_ecs` substrate.
+//! The four verbs on the bot's own tick state.
 //!
 //! `Bot` executes a spec by polling every source on every tick and
 //! evaluating every condition on the freshly polled value. That is correct and
 //! it re-derives an answer it already had: a source that did not move is
 //! evaluated anyway. This module keeps the same four verbs and the same
-//! `(condition, action)` tuples, and moves the *execution* onto an ECS where the
-//! condition is bevy's own change detection.
+//! `(condition, action)` tuples, and moves the *execution* onto change
+//! detection: a source's revision steps only when its value moves, and a
+//! condition is asked only of a source that moved.
 //!
 //! # The mapping
 //!
 //! | Verb | On this substrate |
 //! |---|---|
-//! | `GrantSet` | the `Grants` resource: one authority per world |
-//! | `Observe` | a `Chains` entry, polled by the `observe_fold` system |
-//! | `Evaluate::check` | `Changed<Revision>` on the source entity |
-//! | `Execute::execute_action` | the `fire_plan` system, whose effects run between schedule steps |
-//! | `Bot::tick()` | `EcsBot::tick_async`, one `Schedule::run` between two awaited phases |
+//! | `GrantSet` | the tick state's `grants`: one authority per bot |
+//! | `Observe` | a `chains` entry, committed by `observe_fold` |
+//! | `Evaluate::check` | the change stamps: a revision bumped since the decision pass last ran |
+//! | `Execute::execute_action` | `fire_plan`, whose effects run after the decision step |
+//! | `Bot::tick()` | `EcsBot::tick_async`, one decision step between two awaited phases |
 //!
 //! # One execution path, and who drives it
 //!
-//! A tick is four phases, and only the middle one is a synchronous schedule
-//! step:
+//! A tick is four phases, and only the middle one is a synchronous step:
 //!
 //! 1. **observe** — every source is polled, in bounded waves, awaited on the
 //!    caller's executor.
-//! 2. **decide** — one `Schedule::run` folds those observations into the world
-//!    (committing each value and bumping `Revision` where it moved) and records
-//!    the effect program for this tick.
+//! 2. **decide** — one decision step folds those observations into the tick
+//!    state (committing each value and bumping its revision where it moved) and
+//!    records the effect program for this tick.
 //! 3. **act** — the recorded effects run in declaration order, awaited on the
 //!    caller's executor.
 //! 4. **report** — the count and the first failure are written back.
@@ -51,7 +51,7 @@
 //!
 //! # Work outlives the change filter
 //!
-//! `Changed<Revision>` says a chain is *eligible*; it is not a record of what
+//! A moved revision says a chain is *eligible*; it is not a record of what
 //! still has to happen. Committing the revision and then failing halfway marks
 //! the source handled, so the entries the failure skipped are never reached on
 //! an unchanged source, and a failure in the first chain stops every later
@@ -122,62 +122,46 @@
 //! caller that catches an unwind around `tick` must treat that chain's work as
 //! unknown rather than as handled.
 //!
-//! # What is measured, and what is deliberately not done
+//! # Why the tick owns its state
 //!
-//! Three findings from the measurement behind this module (`bevy_ecs` 0.19.1,
-//! `default-features = false, features = ["std"]`), each with a control:
-//!
-//! - **`NonSend` is the only route for a verb.** `Component: Send + Sync +
-//!   'static` is unconditional in this version and there is no `non_send`
-//!   feature to relax it, so a `Box<dyn Any>` (which the verb erasure produces
-//!   and which is not `Send`) cannot be a component. The observers, the
-//!   entries and the observed values all live in `NonSend` resources, reachable
-//!   only from an exclusive system. The crate's non-`Send` contract is
-//!   preserved rather than tightened.
-//! - **`Changed<T>` is visible to a second exclusive system in the same tick,
-//!   and it is precise.** Against an input that holds still the change filter
-//!   matched `[2, 0, 2, 0, 2]` (the ticks where the value actually moved),
-//!   which is the whole reason a `Revision` marker exists rather than a
-//!   "this system ran" flag.
-//! - **Effects do not go through `Commands`.** `auto_insert_apply_deferred`
-//!   defaults to `true` but inserts the sync point only where some system is
-//!   ordered *after* the writer; a `Commands`-writing system with no successor
-//!   has its queue dropped under a manually stepped `Schedule::run`, measured
-//!   as 0 effects where 3 were expected. Adding a bare `ApplyDeferred` is not a
-//!   fix either: unordered relative to the writer it runs first and defers the
-//!   effect by a tick, giving 2 of 3. Both are silent. Here the effect is a
-//!   direct resource write from an exclusive system, ordered by `.chain()`.
+//! Until W3 (#1003) this ran on a `bevy_ecs` world, and what that engine's own
+//! rules allowed is what shaped it. A `Box<dyn Any>` is not `Send`, so every
+//! verb and value lived in a `NonSend` resource that only an exclusive system
+//! can reach; a `Commands` write with no ordered successor was dropped under a
+//! stepped `Schedule::run`, so every effect was a direct write; the two systems
+//! were chained, so nothing ran in parallel. Every system exclusive, every
+//! resource reached by a type-map lookup, one thread: the engine's scheduler
+//! and storage bought nothing the tick used. The state is now one struct
+//! (`state::TickState`), the schedule is two calls in a fixed order, and
+//! `Changed<Revision>` is a column of change stamps that answers by bevy's rule:
+//! `ecs/tests/sim_state.rs` runs bevy beside it as the oracle over 2,048 seeded
+//! runs.
 //!
 //! # One path
 //!
-//! This is how a bot executes, not a candidate the caller may decline. There is
-//! no `ecs` feature: `Bot` *is* this, and the project's build and test gate
-//! compiles and tests it like any other code. A default-off flag would have left
-//! it unexercised and unowned.
+//! This is how a bot executes, not a candidate the caller may decline. The
+//! `ecs` feature is on by default: `Bot` *is* this, and the project's build and
+//! test gate compiles and tests it like any other code. A process-only build
+//! opts out with `--no-default-features` (#687).
 //!
-//! # Build-time validation
+//! # Failure ordering
 //!
-//! `EcsObserveBuilder::build` runs `Schedule::initialize()` with
-//! `ambiguity_detection: LogLevel::Error`, so a schedule whose systems cannot be
-//! totally ordered is a refusal at build rather than a silent misordering at
-//! tick. An exclusive system cannot return an error, so a failure at *tick* time
-//! is recorded in the `TickError` resource and surfaced by
-//! `EcsBot::tick`: the same error ordering `Bot::tick` documents, where the
-//! first error in declaration order is returned.
+//! The decision step returns nothing, so a failure at tick time is parked in
+//! the tick state's `error` and surfaced by `EcsBot::tick`: the same error
+//! ordering `Bot::tick` documents, where the first error in declaration order
+//! is returned.
 
 // The world layer's one error: what the verbs, the spec and the substrate refuse with (#990).
 mod error;
-// `self` is load-bearing for the derives in the child modules.
 /// The per-stage tick profiler. Compiled out entirely without the default-off
 /// `profile` feature: every charge site in this file sits behind the same
 /// `cfg`, so a build without it reads no clock and does no per-stage arithmetic.
 #[cfg(feature = "profile")]
 mod profile;
 #[cfg(feature = "profile")]
-#[cfg(feature = "profile")]
 pub use profile::{TickProfile, TickStage};
 
-// The substrate: every module that names `bevy_ecs`, behind `ecs` (#687).
+// The substrate, behind `ecs` (#687).
 #[cfg(feature = "ecs")]
 mod admit;
 #[cfg(feature = "ecs")]
@@ -203,7 +187,7 @@ mod materialize;
 // the edge, its one producer.
 #[cfg(feature = "edge")]
 mod requests;
-// A consumer's fold over its own record journal, on a world of its own (#877).
+// A consumer's fold over its own record journal, one row per key (#877).
 #[cfg(all(feature = "ecs", feature = "wire"))]
 mod projection;
 #[cfg(feature = "ecs")]
@@ -223,6 +207,10 @@ mod watchdog;
 mod identity;
 #[cfg(feature = "ecs")]
 mod scope;
+// The tick's owned state: the revisions and the change stamps that replace
+// `Changed<Revision>` (W3, #1003).
+#[cfg(feature = "ecs")]
+mod state;
 // The vocabulary the substrate reports in, built in every configuration.
 mod work;
 // Entity UUID and tenant-scoped FoundationDB tuple entity index (#851).

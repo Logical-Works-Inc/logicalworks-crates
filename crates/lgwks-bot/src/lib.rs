@@ -58,7 +58,7 @@
 //! | `rt` | on | the orchestration runtime surface, driven by the `lgwks_deps` driver |
 //! | `time`, `sync`, `macros` | on | the matching runtime drivers; each implies `rt` |
 //! | `script` | on | `script!` and the `script` module; implies `rt`, `time`, `sync`, `macros` and `wire` |
-//! | `ecs` | on | the `bevy_ecs` substrate `Bot` executes on; opt out with `--no-default-features` for a process-only build |
+//! | `ecs` | on | the tick substrate `Bot` executes on (no third-party edge); opt out with `--no-default-features` for a process-only build |
 //! | `trace` | on | the tracing facade; the installer lives in `lgwks_std/trace-install` |
 //! | `wire`, `ron` | on | the wire encoding and the RON document notation the journal and the session persist |
 //! | `io` | off | reader and writer traits; implies `rt` |
@@ -247,7 +247,7 @@ pub mod dist_lease;
 /// directory. Private: `cas`, the `tenant_store` snapshot and the journal's seal
 /// are its callers, so the order of those calls is decided once (#910).
 mod durable;
-/// The `bevy_ecs` substrate the verbs execute on, and the one path to the types
+/// The tick substrate the verbs execute on, and the one path to the types
 /// it reports in, since #1016 took the crate-root copies away. Its substrate
 /// submodules are gated behind `ecs` inside, so a process-only consumer never
 /// compiles them (#687); the pending-work vocabulary they report in is built
