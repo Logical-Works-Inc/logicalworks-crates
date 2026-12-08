@@ -1,6 +1,8 @@
 # ADR 0116: the logical_ci job drains kache and reports its hit rate
 
-Status: **proposed**, 2026-12-08. The lead records the Director's answer and the `Approved-By` line before merge.
+Status: **accepted**, 2026-12-08
+Approved-By: AskUserQuestion 047febb1-cfa4-5107-a1c8-3c4a3a15390e/toolu_01PXYuhKWYBmH3fRxdF8VZ7t
+Director answer: "Accept (Recommended)"
 
 Stakeholders: every author who waits on the `logical_ci` check; the lead who reviews and merges.
 Concerns: wall time of the macOS job, 853 s on average and 1,528 s at the peak (30 days, Actions API), about 6,500
