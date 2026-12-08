@@ -211,12 +211,13 @@ impl TelemetryTap {
                 tap.running = true;
             })
         };
-        admitted.map_err(|refusal| {
+        if let Err(refusal) = admitted {
             let denial = BrokerError::from(refusal);
             let action = AuditAction::Register(Subject::Tap);
-            broker.deny_handle(caller, action, &denial);
-            denial
-        })?;
+            broker.deny_handle(caller, action, &denial)?;
+            lgwks_std::trace::debug!(%denial, "the telemetry tap lacks signal.subscribe");
+            return Err(denial);
+        }
         let inner = Arc::clone(&self.inner);
         let tapped = broker.tap(
             caller,

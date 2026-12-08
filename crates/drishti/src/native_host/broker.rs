@@ -20,8 +20,15 @@
 //! Split for the size law: identity types live in `handles`, the audit
 //! vocabulary in `audit`, the registry bounds in `limits`, the inspectors in
 //! `inspect`, the emit and delivery paths in `emit`, the injected callbacks
-//! and the signed grant in `grant`; this root owns the registry state,
-//! admission, and rate-limit machinery.
+//! and the signed grant in `grant`, registration and revocation in
+//! `registry`; this root owns the registry state, the audit plumbing, and the
+//! rate-limit machinery.
+//!
+//! The audit fails closed (ADR 0114): a decision whose record the sink
+//! refuses answers [`BrokerError::Unaudited`], an admission is undone before
+//! that answer, a route is recorded before any listener hears it, and a
+//! subscription or tap stays invisible until its record lands. A revocation
+//! stands either way; its lost record is logged at error level.
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -31,7 +38,7 @@ use lgwks_macros::Error;
 
 use lgwks_std::id::Uuid;
 
-use super::capability::{CapabilityError, is_ml_only, is_privileged};
+use super::capability::CapabilityError;
 use super::ensure;
 use super::protocol::{SignalPattern, WidgetDescriptor, valid_signal_kind};
 use crate::canvas_protocol::{Capability, SessionInvariant};
@@ -48,21 +55,21 @@ mod handles;
 mod inspect;
 /// Registry bounds.
 mod limits;
+/// Registration and revocation of widgets, ML peers and the command bar.
+mod registry;
 
 pub use audit::{
     AuditAction, AuditEvent, Caller, Decision, Emitter, Inspector, Permission, Reach, Scope,
     Subject,
 };
 pub use grant::{
-    AuditFn, ClockFn, GrantFn, GrantVerificationResult, IdFn, SignalListener, SignedMlGrant,
-    TapListener, VerifyGrantFn,
+    AuditFault, AuditFn, ClockFn, GrantFn, GrantVerificationResult, IdFn, SignalListener,
+    SignedMlGrant, TapListener, VerifyGrantFn,
 };
 pub use handles::{
     IntentHandle, MlHandle, RegisteredHandle, Subscription, SubscriptionId, TapEvent, TapId,
 };
 pub use limits::Limit;
-
-use limits::{tenant_count, within};
 
 /// Broker failures.
 /// # Examples
@@ -109,6 +116,10 @@ pub enum BrokerError {
     /// A registry is full.
     #[error("limit exceeded: {0}")]
     LimitExceeded(Limit),
+    /// The audit sink did not record the decision, so it was refused and
+    /// anything it would have granted was undone.
+    #[error("unaudited: {0}")]
+    Unaudited(AuditFault),
 }
 
 /// Token-bucket rate limiter: 100 tokens/second refill with a 200 burst on
@@ -199,6 +210,8 @@ struct StoredSubscription {
     pattern: SignalPattern,
     /// Delivery closure.
     listener: SignalListener,
+    /// False until the admission's record lands: no delivery, no listing.
+    live: bool,
 }
 
 /// Stored tap record.
@@ -209,6 +222,8 @@ struct StoredTap {
     tenant: String,
     /// Scope-filtered listener.
     listener: TapListener,
+    /// False until the admission's record lands: the tap hears nothing.
+    live: bool,
 }
 
 /// Tenant and widget id: the key of everything a widget id names, so two
@@ -307,7 +322,7 @@ impl Broker {
     /// let new_id: IdFn = Arc::new(|| lgwks_std::id::Uuid::from([7_u8; 16]));
     /// let verify: VerifyGrantFn = Arc::new(|_| GrantVerificationResult::Valid);
     /// let grants: GrantFn = Arc::new(|_, _| false);
-    /// let audit: AuditFn = Arc::new(|_: &AuditEvent| {});
+    /// let audit: AuditFn = Arc::new(|_: &AuditEvent| Ok(()));
     /// let broker = Broker::new(clock, new_id, verify, grants, audit);
     /// // The grant store denies everything, so the command bar cannot register.
     /// let session = drishti::cli::drive::session(&mut String::new(), "t")?;
@@ -357,15 +372,25 @@ impl Broker {
     /// the ordinal is taken, then the sink runs, all outside the state lock:
     /// a re-entrant closure finishes its own event before this one takes its
     /// ordinal, so one thread's events reach the sink in ordinal order.
-    fn publish(&self, caller: Caller, action: AuditAction, reach: Reach, decision: Decision) {
+    ///
+    /// # Errors
+    ///
+    /// [`BrokerError::Unaudited`] when the sink did not keep the record.
+    fn publish(
+        &self,
+        caller: Caller,
+        action: AuditAction,
+        reach: Reach,
+        decision: Decision,
+    ) -> Result<(), BrokerError> {
         let at_ms = (self.now)();
         let seq = self.audit_seq.fetch_add(1, Ordering::SeqCst);
-        (self.audit)(&AuditEvent::new(
-            seq, at_ms, caller, action, reach, decision,
-        ));
+        let event = AuditEvent::new(seq, at_ms, caller, action, reach, decision);
+        (self.audit)(&event).map_err(BrokerError::Unaudited)
     }
 
-    /// Audit the outcome of a public decision and hand it back.
+    /// Audit the outcome of a decision that granted nothing (a read or a
+    /// denial) and hand it back; with no record, the answer is the refusal.
     fn decide<T>(
         &self,
         caller: Caller,
@@ -373,8 +398,45 @@ impl Broker {
         reach: Reach,
         outcome: Result<T, BrokerError>,
     ) -> Result<T, BrokerError> {
-        self.publish(caller, action, reach, Decision::of(&outcome));
+        self.publish(caller, action, reach, Decision::of(&outcome))?;
         outcome
+    }
+
+    /// Audit the outcome of an admission and hand it back. When the sink
+    /// refuses the record, `undo` takes back what the admission granted before
+    /// the refusal returns, so no grant outlives its missing record.
+    fn admit<T>(
+        &self,
+        caller: Caller,
+        action: AuditAction,
+        reach: Reach,
+        outcome: Result<T, BrokerError>,
+        undo: impl FnOnce(&T),
+    ) -> Result<T, BrokerError> {
+        let decision = Decision::of(&outcome);
+        if let Err(refusal) = self.publish(caller, action, reach, decision) {
+            if let Ok(ref granted) = outcome {
+                undo(granted);
+            }
+            lgwks_std::trace::debug!(%refusal, "an admission without its record is undone");
+            return Err(refusal);
+        }
+        outcome
+    }
+
+    /// Record a revocation that has already happened. Dropping a privilege
+    /// never waits on the sink and is never reported as refused, so a record
+    /// the sink refuses is logged at error level and the revocation stands.
+    fn record_revocation(
+        &self,
+        caller: Caller,
+        action: AuditAction,
+        outcome: &Result<(), BrokerError>,
+    ) {
+        let decision = Decision::of(outcome);
+        if let Err(lost) = self.publish(caller, action, Reach::Own, decision) {
+            lgwks_std::trace::error!(%lost, "a revocation stands without its audit record");
+        }
     }
 
     /// Ask the grant store (outside the lock) for `permission`.
@@ -384,305 +446,6 @@ impl Broker {
         permission: Permission,
     ) -> Result<(), BrokerError> {
         ensure((self.grants)(session, &permission), || permission.refusal())
-    }
-
-    /// Register a widget. Rejects ML-only and privileged capabilities,
-    /// duplicate widget ids within the tenant, and a full registry.
-    ///
-    /// # Errors
-    ///
-    /// [`BrokerError::CapabilityElevation`], [`BrokerError::DuplicateSourceId`]
-    /// or [`BrokerError::LimitExceeded`]; every outcome is audited.
-    /// # Examples
-    /// ```
-    /// use drishti::canvas_protocol::Capability;
-    /// use drishti::cli::drive::{frozen_broker, session};
-    /// use drishti::native_host::broker::BrokerError;
-    /// use drishti::native_host::protocol::{WidgetDescriptor, WidgetSurface};
-    /// let (broker, _events, _open) = frozen_broker();
-    /// let session = session(&mut String::new(), "tenant-a")?;
-    /// let widget = |caps| WidgetDescriptor::new("k".into(), "widget.a".into(), "1".into(), WidgetSurface::Native, vec![], vec![], caps);
-    /// broker.register(widget(vec![Capability::SignalEmit]), session.clone())?;
-    /// assert_eq!(
-    ///     broker.register(widget(vec![Capability::SignalEmit]), session.clone()).err(),
-    ///     Some(BrokerError::DuplicateSourceId("widget.a".into()))
-    /// );
-    /// // ML-only capabilities never register as a widget.
-    /// let ml = WidgetDescriptor::new("k".into(), "widget.b".into(), "1".into(), WidgetSurface::Native, vec![], vec![], vec![Capability::TapeRead]);
-    /// assert_eq!(broker.register(ml, session).err(), Some(BrokerError::CapabilityElevation(Capability::TapeRead)));
-    /// # Ok::<(), Box<dyn std::error::Error>>(())
-    /// ```
-    pub fn register(
-        &self,
-        descriptor: WidgetDescriptor,
-        session: SessionInvariant,
-    ) -> Result<RegisteredHandle, BrokerError> {
-        let caller = Caller::of(&session);
-        let subject = Subject::Widget(descriptor.widget_id().to_owned());
-        let outcome = self.admit_widget(descriptor, session);
-        self.decide(caller, AuditAction::Register(subject), Reach::Own, outcome)
-    }
-
-    /// Admission for [`Broker::register`].
-    fn admit_widget(
-        &self,
-        descriptor: WidgetDescriptor,
-        session: SessionInvariant,
-    ) -> Result<RegisteredHandle, BrokerError> {
-        let elevated = descriptor
-            .capabilities()
-            .iter()
-            .find(|capability| is_ml_only(capability) || is_privileged(capability));
-        if let Some(capability) = elevated {
-            let refusal = Err(BrokerError::CapabilityElevation(capability.clone()));
-            lgwks_std::trace::debug!(error = ?refusal.as_ref().err(), "admit_widget: returning an error to the caller");
-            return refusal;
-        }
-        let nonce = (self.new_id)();
-        let registration = WidgetRegistration {
-            descriptor,
-            session,
-        };
-        let key = widget_key(&registration);
-        let mut state = self.lock();
-        ensure(!state.source_ids.contains_key(&key), || {
-            BrokerError::DuplicateSourceId(key.1.clone())
-        })?;
-        within(state.widgets.len(), Limit::Widgets)?;
-        let owners = state.widgets.values().map(|held| held.session.tenant_id());
-        within(tenant_count(owners, &key.0), Limit::WidgetsPerTenant)?;
-        let handle = canonical_handle(nonce, &registration);
-        state.source_ids.insert(key, nonce);
-        state.widgets.insert(nonce, registration);
-        Ok(handle)
-    }
-
-    /// Unregister a widget: drop its subscriptions, taps, registration,
-    /// source-id reservation, and rate-limit state. Only a live registration
-    /// is acted on, and it is cleaned up by its own key, never by the fields
-    /// of the handle presented; a retired or forged handle is audited as a
-    /// denial and changes nothing.
-    /// # Examples
-    /// ```
-    /// use drishti::cli::drive::{captured, frozen_broker, session, widget_owner};
-    /// use drishti::native_host::broker::{BrokerError, Decision};
-    /// let (broker, events, _open) = frozen_broker();
-    /// let mut digest = String::new();
-    /// let session = session(&mut digest, "tenant-a")?;
-    /// let owner = widget_owner(&mut digest, &broker, &session)?;
-    /// broker.unregister(&owner);
-    /// broker.unregister(&owner); // the retired handle is a denial
-    /// let last = captured(&events).pop().map(|event| event.decision().clone());
-    /// assert_eq!(last, Some(Decision::Denied(BrokerError::InvalidHandle)));
-    /// # Ok::<(), drishti::cli::Failure>(())
-    /// ```
-    pub fn unregister(&self, handle: &RegisteredHandle) {
-        let nonce = handle.nonce();
-        let removed = self.lock().widgets.remove(&nonce);
-        let (caller, outcome) = match removed {
-            None => (Caller::from_widget(handle), Err(BrokerError::InvalidHandle)),
-            Some(registration) => {
-                let key = widget_key(&registration);
-                let mut state = self.lock();
-                state
-                    .subscriptions
-                    .retain(|_, sub| sub.handle.nonce() != nonce);
-                state.taps.retain(|_, tap| tap.owner != nonce);
-                state.source_ids.remove(&key);
-                state.rate_limiters.remove(&key);
-                state.rate_limited_counts.remove(&key);
-                (Caller::of(&registration.session), Ok(()))
-            }
-        };
-        let subject = Subject::Widget(handle.descriptor_id().to_owned());
-        self.publish(
-            caller,
-            AuditAction::Revoke(subject),
-            Reach::Own,
-            Decision::of(&outcome),
-        );
-    }
-
-    /// Register an ML peer: the grant must verify, must carry at least one
-    /// ML-only capability, and must fit the registry.
-    ///
-    /// # Errors
-    ///
-    /// [`BrokerError::MlGrantInvalid`] or [`BrokerError::LimitExceeded`] (the
-    /// registry or the session's tenant is full); every outcome is audited.
-    /// # Examples
-    /// ```
-    /// use drishti::canvas_protocol::Capability;
-    /// use drishti::cli::drive::{frozen_broker, session};
-    /// use drishti::native_host::broker::{BrokerError, GrantVerificationResult, SignedMlGrant};
-    /// let (broker, _events, _open) = frozen_broker();
-    /// let session = session(&mut String::new(), "tenant-a")?;
-    /// let id = lgwks_std::id::Uuid::from([1_u8; 16]);
-    /// let grant = |caps| SignedMlGrant::new(id, "tenant-a".into(), caps, 9_999, 1_000, vec![]);
-    /// let peer = broker.register_ml_peer(grant(vec![Capability::TapeRead]), session.clone())?;
-    /// assert_eq!(peer.tenant_id(), "tenant-a");
-    /// // A grant with no ML-only capability is structurally invalid.
-    /// let plain = broker.register_ml_peer(grant(vec![Capability::SignalEmit]), session);
-    /// assert_eq!(plain.err(), Some(BrokerError::MlGrantInvalid(GrantVerificationResult::InvalidGrant)));
-    /// # Ok::<(), Box<dyn std::error::Error>>(())
-    /// ```
-    pub fn register_ml_peer(
-        &self,
-        grant: SignedMlGrant,
-        session: SessionInvariant,
-    ) -> Result<MlHandle, BrokerError> {
-        let caller = Caller::of(&session);
-        let outcome = self.admit_ml_peer(grant, session);
-        let action = AuditAction::Register(Subject::MlPeer);
-        self.decide(caller, action, Reach::Own, outcome)
-    }
-
-    /// Admission for [`Broker::register_ml_peer`].
-    fn admit_ml_peer(
-        &self,
-        grant: SignedMlGrant,
-        session: SessionInvariant,
-    ) -> Result<MlHandle, BrokerError> {
-        let verdict = (self.verify_grant)(&grant);
-        ensure(verdict == GrantVerificationResult::Valid, || {
-            BrokerError::MlGrantInvalid(verdict.clone())
-        })?;
-        ensure(grant.capabilities().iter().any(is_ml_only), || {
-            BrokerError::MlGrantInvalid(GrantVerificationResult::InvalidGrant)
-        })?;
-        let nonce = (self.new_id)();
-        let mut state = self.lock();
-        within(state.ml_peers.len(), Limit::MlPeers)?;
-        let holders = state.ml_sessions.values().map(|held| held.tenant_id());
-        within(
-            tenant_count(holders, session.tenant_id()),
-            Limit::MlPeersPerTenant,
-        )?;
-        let handle = MlHandle::new(nonce, grant.tenant_id().to_owned());
-        state.ml_peers.insert(nonce, MlRegistration { grant });
-        state.ml_sessions.insert(nonce, session);
-        Ok(handle)
-    }
-
-    /// Unregister an ML peer. An unknown handle is audited as a denial.
-    /// # Examples
-    /// ```
-    /// use drishti::canvas_protocol::Capability;
-    /// use drishti::cli::drive::{captured, frozen_broker, session};
-    /// use drishti::native_host::broker::{BrokerError, Decision, SignedMlGrant};
-    /// let (broker, events, _open) = frozen_broker();
-    /// let session = session(&mut String::new(), "tenant-a")?;
-    /// let id = lgwks_std::id::Uuid::from([1_u8; 16]);
-    /// let grant = SignedMlGrant::new(id, "tenant-a".into(), vec![Capability::TapeRead], 9_999, 1_000, vec![]);
-    /// let peer = broker.register_ml_peer(grant, session)?;
-    /// broker.unregister_ml_peer(&peer);
-    /// broker.unregister_ml_peer(&peer);
-    /// let last = captured(&events).pop().map(|event| event.decision().clone());
-    /// assert_eq!(last, Some(Decision::Denied(BrokerError::InvalidHandle)));
-    /// # Ok::<(), Box<dyn std::error::Error>>(())
-    /// ```
-    pub fn unregister_ml_peer(&self, handle: &MlHandle) {
-        let outcome = {
-            let mut state = self.lock();
-            state.ml_sessions.remove(&handle.nonce());
-            match state.ml_peers.remove(&handle.nonce()) {
-                Some(_) => Ok(()),
-                None => Err(BrokerError::InvalidHandle),
-            }
-        };
-        let caller = Caller::from_tenant(handle.tenant_id());
-        let action = AuditAction::Revoke(Subject::MlPeer);
-        self.publish(caller, action, Reach::Own, Decision::of(&outcome));
-    }
-
-    /// Register the singleton command bar. The injected grant store must
-    /// hold `intent.emit` for the session (checked before the slot, so a
-    /// caller without the grant learns nothing about the slot), and the
-    /// session must name a tenant and a user.
-    ///
-    /// # Errors
-    ///
-    /// [`BrokerError::CapabilityDenied`],
-    /// [`BrokerError::CommandBarAlreadyRegistered`] or
-    /// [`BrokerError::InvalidSession`]; every outcome is audited.
-    /// # Examples
-    /// ```
-    /// use std::sync::atomic::Ordering;
-    /// use drishti::cli::drive::{frozen_broker, session};
-    /// use drishti::native_host::broker::BrokerError;
-    /// let (broker, _events, open) = frozen_broker();
-    /// let session = session(&mut String::new(), "tenant-a")?;
-    /// // The grant store starts closed, then opens.
-    /// assert!(matches!(broker.register_command_bar(session.clone()), Err(BrokerError::CapabilityDenied(_))));
-    /// open.store(true, Ordering::SeqCst);
-    /// broker.register_command_bar(session.clone())?;
-    /// assert_eq!(broker.register_command_bar(session).err(), Some(BrokerError::CommandBarAlreadyRegistered));
-    /// # Ok::<(), Box<dyn std::error::Error>>(())
-    /// ```
-    pub fn register_command_bar(
-        &self,
-        session: SessionInvariant,
-    ) -> Result<IntentHandle, BrokerError> {
-        let caller = Caller::of(&session);
-        let outcome = self.admit_command_bar(session);
-        let action = AuditAction::Register(Subject::CommandBar);
-        self.decide(caller, action, Reach::Own, outcome)
-    }
-
-    /// Admission for [`Broker::register_command_bar`].
-    fn admit_command_bar(&self, session: SessionInvariant) -> Result<IntentHandle, BrokerError> {
-        self.require(&session, Permission::Capability(Capability::IntentEmit))?;
-        let nonce = (self.new_id)();
-        let mut state = self.lock();
-        ensure(state.command_bar.is_none(), || {
-            BrokerError::CommandBarAlreadyRegistered
-        })?;
-        ensure(
-            !session.tenant_id().is_empty() && !session.user_sub().is_empty(),
-            || BrokerError::InvalidSession,
-        )?;
-        let handle = IntentHandle::new(
-            nonce,
-            session.session_id().to_owned(),
-            session.tenant_id().to_owned(),
-            session.user_sub().to_owned(),
-        );
-        state.command_bar = Some(CommandBarRegistration {
-            handle: handle.clone(),
-            session,
-        });
-        Ok(handle)
-    }
-
-    /// Unregister the command bar, dropping its rate-limit state. Only the
-    /// live bar's own handle acts; any other is audited as a denial.
-    /// # Examples
-    /// ```
-    /// use std::sync::atomic::Ordering;
-    /// use drishti::cli::drive::{captured, frozen_broker, session};
-    /// use drishti::native_host::broker::{BrokerError, Decision};
-    /// let (broker, events, open) = frozen_broker();
-    /// open.store(true, Ordering::SeqCst);
-    /// let bar = broker.register_command_bar(session(&mut String::new(), "tenant-a")?)?;
-    /// broker.unregister_command_bar(&bar);
-    /// broker.unregister_command_bar(&bar);
-    /// let last = captured(&events).pop().map(|event| event.decision().clone());
-    /// assert_eq!(last, Some(Decision::Denied(BrokerError::InvalidHandle)));
-    /// # Ok::<(), Box<dyn std::error::Error>>(())
-    /// ```
-    pub fn unregister_command_bar(&self, handle: &IntentHandle) {
-        let nonce = handle.nonce();
-        let mut state = self.lock();
-        let held = state.command_bar.take_if(|bar| bar.handle.nonce() == nonce);
-        state.intent_limiters.remove(&nonce);
-        state.intent_limited_counts.remove(&nonce);
-        drop(state);
-        let (caller, outcome) = match held {
-            Some(bar) => (Caller::of(&bar.session), Ok(())),
-            None => (Caller::from_bar(handle), Err(BrokerError::InvalidHandle)),
-        };
-        let action = AuditAction::Revoke(Subject::CommandBar);
-        self.publish(caller, action, Reach::Own, Decision::of(&outcome));
     }
 }
 

@@ -17,6 +17,7 @@
 //! every routed envelope to the governance log.
 
 pub mod attest;
+pub mod audit_log;
 pub mod broker;
 pub mod capability;
 pub mod cbor;
