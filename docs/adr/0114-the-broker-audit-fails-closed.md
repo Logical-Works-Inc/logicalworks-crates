@@ -22,12 +22,12 @@ record changed no decision: the audit failed open. A route was delivered before 
 
 This is how the code I have written or will write attempts to be frontier and universal.
 - Windows `CrashOnAuditFail` halts the whole machine when the security log cannot take an event
-  (`STATUS_AUDIT_FAILED`, 0xC0000244), so one tenant's full log stops every tenant, and revocations stop too.
+  (`STATUS_AUDIT_FAILED`, 0xC0000244), so one tenant's full log stops every tenant, and handle withdrawals stop too.
 - Linux audit chooses silent, printk or panic on failure (`auditctl -f 0|1|2`; the default 1 only logs). It queues
   in a kernel backlog (`-b`, default 64) and waits `backlog_wait_time` when that is full.
 - LevelDB's `DBImpl::Write` joins queued writers into one batch under the front writer, so one log sync serves many
   callers. PostgreSQL's `commit_delay` does the same for commits.
-- Here each decision fails closed alone. A full queue refuses at once and never waits. Revocations always stand.
+- Here each decision fails closed alone. A full queue refuses at once and never waits. An unregister always stands.
   Commits are shared without a background thread.
 
 Strategic fit: drishti is the Logic OS frontend organ (mission: replace Microsoft's stack by 2027-03-21). An audited
@@ -38,7 +38,7 @@ desktop is what the CLOUD Act moat is sold on.
 - `AuditFn` returns `Result<(), AuditFault>` (`Full`, `Unavailable`). A refused record answers
   `BrokerError::Unaudited` and undoes the admission.
 - A route is recorded before any listener or tap runs. A subscription or tap stays hidden until its record lands.
-- A revocation stands whether or not its record lands; the lost record is logged at error level.
+- An unregister stands whether or not its record lands; the lost record is logged at error level.
 - `AuditLog` keeps records in one SQLite file through `lgwks_deps::sqlite::open` (WAL, `synchronous = FULL`), with
   `fullfsync`. It acknowledges a record only after its group commits. Its queue holds at most `capacity` records
   (at most 65,536), and a record past that answers `Full`. A commit waits at most 1 s on another lock holder.
@@ -46,7 +46,7 @@ desktop is what the CLOUD Act moat is sold on.
 ## Alternatives rejected
 
 - A second, fallible constructor beside `Broker::new`: the fail-open path would keep shipping.
-- Halting the broker on the first failed record (`CrashOnAuditFail`): every tenant stops, and so do revocations.
+- Halting the broker on the first failed record (`CrashOnAuditFail`): every tenant stops, and so does every unregister.
 - An async queue acknowledged before commit: a `kill -9` loses records the broker already acted on.
 - Waiting when the queue is full (Linux `backlog_wait_time`): one slow disk stalls every decision.
 
