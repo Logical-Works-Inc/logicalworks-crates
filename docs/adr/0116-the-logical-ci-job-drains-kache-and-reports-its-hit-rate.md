@@ -21,8 +21,12 @@ third.
 
 kache serves a unit by its inputs. A job that publishes to it is the only way a pull request reads one. This job sets
 kache up as the compiler wrapper and never stops it. The log ends with "Terminate orphan process: pid (kache-engine)",
-so the uploads still queued when the job ended were lost. No main run of this job has filled the store. The job
-prints no hit rate, so no one could see that.
+so the uploads still queued when the job ended were lost. The job prints no hit rate, so no one could see that.
+
+Pull-request run 48165526287 printed it once the report step ran: 164 of 883 crates from cache, all from the job's
+own local store, and "0 ok, 700 failed" remote downloads (`downloading v3 pack`). The workflow's token is
+`permissions: contents: read`. ci.yml grants `packages: write` because kache's store is a GHCR package. Without it
+no download of this job succeeds and no upload from a main run can. No main run of this job has filled the store.
 
 The verdict is not GO. Of the last 40 completed runs over 300 s, 0 are GO, 35 are UNMEASURED (exit 2) and 5 are NO-GO.
 A02 passes in 75 s. A10 (`ci/regression`) runs `cargo nextest run --workspace` with a test filter. A11
@@ -41,10 +45,13 @@ and "I WANT ENTIRE CI TO BE UNDER 5 MINUTES IDEALLY".
 
 ## Decision
 
-1. `logical_ci.yml` ends its builds with `./.github/actions/kache-report` (`if: always()`, `continue-on-error`). On
+1. `logical_ci.yml` declares `packages: write`, as ci.yml does and for the same reason: kache's store is a GHCR
+   package. kache writes it from a `main` push or the merge queue only, and a fork's pull request gets a read-only
+   token whatever the file says. The job already skips a fork's pull request.
+2. `logical_ci.yml` ends its builds with `./.github/actions/kache-report` (`if: always()`, `continue-on-error`). On
    `main` it drains the upload queue for 30 s, so the next pull request reads the units; on every ref it prints the
    hit rate to the log and the job summary, the number any later change to this job is measured by.
-2. The pinned release, its public key and the verifier hash stay as they are.
+3. The pinned release, its public key and the verifier hash stay as they are.
 
 ## Alternatives rejected
 

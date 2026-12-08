@@ -16,8 +16,13 @@ on:
   push:
     branches: [main]
 
+# `packages: write` is kache's store in GHCR (ADR 0086, ADR 0116), as in ci.yml: kache
+# writes it only from a `main` push or the merge queue, and a fork's pull request gets a
+# read-only token whatever this says. With `contents: read` alone every kache download of
+# the job failed (run 48165526287: 0 ok, 700 failed), and a main run could not upload.
 permissions:
   contents: read
+  packages: write
 
 concurrency:
   group: logical-ci-${{ github.ref }}

@@ -243,6 +243,10 @@ fn the_logical_ci_download_names_an_unpublished_release() -> TestResult {
 #[test]
 fn the_logical_ci_job_drains_kache_after_the_engine_whatever_it_did() -> TestResult {
     let text = fs::read_to_string(workflows().join("logical_ci.yml"))?;
+    assert!(
+        text.contains("\npermissions:\n  contents: read\n  packages: write\n"),
+        "the job's token cannot read or write kache's store in GHCR: run 48165526287 had 0 of 700 downloads"
+    );
     let drain = "      - name: Drain kache's uploads and report the hit rate\n        if: always()\n        continue-on-error: true\n        uses: ./.github/actions/kache-report\n";
     let at = text
         .find(drain)
