@@ -691,6 +691,10 @@ fn an_unreadable_license_expression_is_refused_at_its_field() {
         "MIT/Apache-2.0",
         "see LICENSE for terms",
         "MIT, Apache-2.0",
+        "Apache-2.0 WITH LLVM-exception WITH Other",
+        "(MIT OR Apache-2.0) WITH LLVM-exception",
+        "MIT WITH",
+        "()",
     ] {
         let input = entry("").replace(
             "license = \"MIT OR Apache-2.0\"",
@@ -724,6 +728,8 @@ fn a_readable_spdx_expression_is_kept_verbatim() -> TestResult {
         "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT",
         "(MIT OR Apache-2.0) AND Unicode-3.0",
         "LicenseRef-Proprietary",
+        "GPL-2.0+ OR MIT",
+        "ISC AND (MIT OR (Apache-2.0 AND Zlib))",
     ] {
         let input = entry("").replace(
             "license = \"MIT OR Apache-2.0\"",

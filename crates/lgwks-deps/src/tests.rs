@@ -234,14 +234,18 @@ fn a_slash_license_matches_its_spdx_or_approval() -> TestResult {
     Ok(())
 }
 
-/// The slash only separates alternatives; it does not launder one. A
-/// declared `GPL-3.0/MIT` with only `MIT` accepted still names `GPL-3.0`.
+/// The slash is `OR` (#1181): a declared `GPL-3.0/MIT` is a choice, so an
+/// accepted `MIT` admits it, and with neither choice accepted both are named.
+/// An approval recorded under another expression is still drift.
 #[test]
-fn a_slash_license_still_rejects_an_unaccepted_alternative() -> TestResult {
-    let accepted = vec!["MIT".to_owned()];
+fn a_slash_license_is_a_choice_of_its_alternatives() -> TestResult {
+    let slash = declared_expression(Some("GPL-3.0/MIT"));
+    let mit = vec!["MIT".to_owned()];
+    assert!(rejected_license_identifiers(&slash, &mit).is_empty());
+    let zlib = vec!["Zlib".to_owned()];
     assert_eq!(
-        rejected_license_identifiers(&declared_expression(Some("GPL-3.0/MIT")), &accepted),
-        vec!["GPL-3.0".to_owned()]
+        rejected_license_identifiers(&slash, &zlib),
+        vec!["GPL-3.0".to_owned(), "MIT".to_owned()]
     );
     let register = Contract::parse(&REGISTER.replace(
         "accepted_licenses = \"0BSD, Apache-2.0, Apache-2.0 WITH LLVM-exception, BSD-3-Clause, CC0-1.0, MIT, Zlib\"",
@@ -255,7 +259,7 @@ fn a_slash_license_still_rejects_an_unaccepted_alternative() -> TestResult {
             krate: "serde".into(),
             approved: "MIT OR Apache-2.0".into(),
             declared: "GPL-3.0/MIT".into(),
-            rejected: vec!["GPL-3.0".into()],
+            rejected: Vec::new(),
         }]
     );
     Ok(())

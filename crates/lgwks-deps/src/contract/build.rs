@@ -128,19 +128,19 @@ pub(crate) fn is_identifier(value: &str) -> bool {
 
 /// Tests whether `value` is a legible SPDX licence expression.
 ///
-/// Deliberately structural rather than semantic. The gate does not ship an
-/// SPDX parser, and inventing one would make the accepted-licence set a
-/// judgement call in code; what it *can* check without a table is the shape a
-/// licence field must have before it is worth comparing byte-for-byte against
-/// what Cargo reports (#208):
+/// The shape SPDX 2.3 Annex D gives a licence expression, read by the same
+/// parser the audit judges with ([`crate::spdx`], #1181), before it is worth
+/// comparing byte-for-byte against what Cargo reports (#208):
 ///
 /// - at least one identifier;
 /// - `AND` / `OR` / `WITH` in upper case only, and never leading or trailing;
 /// - no empty operand, so `OR MIT`, `MIT OR` and `MIT  OR` are all refused;
 /// - parenthesised groups kept together, so `(MIT OR Apache-2.0) AND
 ///   Unicode-3.0` parses the way a reader parses it;
-/// - identifiers made of letters, digits, `.`, `-` and `_`, which covers every
-///   SPDX identifier and licence-reference suffix this repository can meet.
+/// - `WITH` once, after a licence and never after a group;
+/// - identifiers made of letters, digits, `.`, `-` and `_`, with one trailing
+///   `+` on a licence, which covers every SPDX identifier and licence-reference
+///   suffix this repository can meet.
 ///
 /// Whether the identifiers are *accepted* is a separate question, answered by
 /// [`Contract::accepted_licenses`] in the audit rather than here: an expression can
@@ -157,46 +157,10 @@ pub(super) fn is_spdx_expression(value: &str) -> bool {
     {
         return false;
     }
-    let mut operands = 0_usize;
-    let mut depth = 0_usize;
-    let mut previous_operand = false;
-    let spaced = value.replace('(', " ( ").replace(')', " ) ");
-    for token in spaced.split_ascii_whitespace() {
-        if token == "(" {
-            if previous_operand {
-                return false;
-            }
-            depth = depth.saturating_add(1);
-        } else if token == ")" {
-            if !previous_operand || depth == 0 {
-                return false;
-            }
-            depth = depth.saturating_sub(1);
-            // A closed group is an operand, so `(MIT)(Apache-2.0)` is refused at
-            // the second `(` and `(MIT OR Apache-2.0)` is whole.
-            previous_operand = true;
-        } else if matches!(token, "AND" | "OR" | "WITH") {
-            if !previous_operand {
-                return false;
-            }
-            previous_operand = false;
-        } else {
-            if previous_operand {
-                return false;
-            }
-            let identifier = token;
-            if identifier.is_empty()
-                || !identifier
-                    .chars()
-                    .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '-' | '_'))
-            {
-                return false;
-            }
-            previous_operand = true;
-            operands = operands.saturating_add(1);
-        }
-    }
-    operands > 0 && depth == 0 && previous_operand
+    // The grammar is the audit's own (#1181): one parser for what a register
+    // records and what a package declares, so a register cannot record an
+    // expression the audit would read differently.
+    crate::spdx::parse(value).is_ok()
 }
 
 /// Whether an authored `origin` names a supported origin identity.
@@ -603,26 +567,16 @@ pub(super) fn policy_list(
 /// Tests whether `term` is one SPDX licence term: an identifier, or an
 /// identifier `WITH` an exception identifier.
 ///
-/// An identifier is ASCII letters, digits, `.`, `-` and `+`, which spans every
-/// SPDX list identifier and `LicenseRef-*`. This is the shape, not the SPDX
-/// list: which identifiers a repository accepts is exactly the decision this
-/// list records, so the reader admits any well-formed one.
+/// An identifier is ASCII letters, digits, `.`, `-` and `_`, with one trailing
+/// `+` on the licence, which spans every SPDX list identifier and
+/// `LicenseRef-*`. This is the shape, not the SPDX list: which identifiers a
+/// repository accepts is exactly the decision this list records, so the reader
+/// admits any well-formed one. Words are one space apart and no parenthesis
+/// stands in a term, so the list is written the one way the audit matches it.
 pub(super) fn is_spdx_term(term: &str) -> bool {
-    let identifier = |word: &str| {
-        !word.is_empty()
-            && word
-                .chars()
-                .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '-' | '+'))
-            && !matches!(word, "AND" | "OR" | "WITH")
-    };
-    let mut words = term.split(' ');
-    match (words.next(), words.next(), words.next(), words.next()) {
-        (Some(single), None, None, None) => identifier(single),
-        (Some(licence), Some("WITH"), Some(exception), None) => {
-            identifier(licence) && identifier(exception)
-        }
-        _ => false,
-    }
+    !term.contains(['(', ')'])
+        && term.split(' ').all(|word| !word.is_empty())
+        && crate::spdx::is_term(term)
 }
 
 /// Splits a comma-separated list, retaining empty members for schema refusal.
@@ -763,4 +717,46 @@ pub(super) fn split_pair(line: &str) -> Option<(&str, &str)> {
         return None;
     }
     Some((key, value.trim()))
+}
+
+/// The two licence-shape checks, held to SPDX 2.3 Annex D (#1181).
+#[cfg(test)]
+mod spdx_shape_tests {
+    use super::{is_spdx_expression, is_spdx_term};
+
+    /// An accepted entry is one term written one way: no group, single spaces.
+    #[test]
+    fn an_accepted_term_is_one_term_written_one_way() {
+        for term in ["MIT", "GPL-2.0+", "Apache-2.0 WITH LLVM-exception"] {
+            assert!(is_spdx_term(term), "{term:?}");
+        }
+        for term in [
+            "(MIT)",
+            "MIT  WITH X",
+            "Apache-2.0  WITH LLVM-exception",
+            "MIT OR ISC",
+            "MIT WITH",
+            "",
+        ] {
+            assert!(!is_spdx_term(term), "{term:?}");
+        }
+    }
+
+    /// A recorded expression is single-spaced SPDX, read by the audit's parser.
+    #[test]
+    fn a_recorded_expression_is_single_spaced_spdx() {
+        for value in ["MIT", "(MIT OR ISC) AND Zlib", "GPL-2.0+ OR MIT"] {
+            assert!(is_spdx_expression(value), "{value:?}");
+        }
+        for value in [
+            " MIT",
+            "MIT ",
+            "MIT  OR ISC",
+            "MIT\tOR ISC",
+            "MIT or ISC",
+            "A WITH B WITH C",
+        ] {
+            assert!(!is_spdx_expression(value), "{value:?}");
+        }
+    }
 }

@@ -227,6 +227,8 @@ mod sim_edge;
 /// The closed estate list, swept over seeded name draws (#701).
 #[cfg(test)]
 mod sim_estate;
+/// SPDX licence expressions, read by their grammar (#1181).
+mod spdx;
 
 #[doc(hidden)]
 pub use audit::{audit_direct, declared_scope};
