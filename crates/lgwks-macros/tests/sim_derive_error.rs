@@ -122,3 +122,43 @@ fn a_from_conversion_lets_the_question_mark_carry_the_cause() {
         "`?` converts through #[from]"
     );
 }
+
+/// A tuple struct whose message reads its fields through `.0` and `.1` (#1151).
+#[derive(lgwks_macros::Error, Debug)]
+#[error("{}: {} bytes at {}", .0, .1.len(), .2.display())]
+struct Positional(&'static str, Vec<u8>, std::path::PathBuf);
+
+/// A named struct and an enum whose messages read `.field` shorthands.
+#[derive(lgwks_macros::Error, Debug)]
+#[error("{} at {}", .what, .path.display())]
+struct Named {
+    what: String,
+    path: std::path::PathBuf,
+}
+
+/// An enum whose variants read shorthands, one inside a call.
+#[derive(lgwks_macros::Error, Debug)]
+enum Shorthand {
+    #[error("short by {}", usize::saturating_sub(*.want, *.have))]
+    Short { want: usize, have: usize },
+    #[error("{} entries", .0.len())]
+    Entries(Vec<u8>),
+}
+
+/// #1151, thiserror's rule: an extra format argument names a field as `.0` or
+/// `.field`, so no message reaches for the derive's internal bindings.
+#[test]
+fn a_field_shorthand_in_a_format_argument_reads_the_field() {
+    let positional = Positional("log", vec![1, 2, 3], "/var/log/x".into());
+    assert_eq!(positional.to_string(), "log: 3 bytes at /var/log/x");
+    let named = Named {
+        what: "lock".to_owned(),
+        path: "/run/a.lock".into(),
+    };
+    assert_eq!(named.to_string(), "lock at /run/a.lock");
+    assert_eq!(
+        Shorthand::Short { want: 9, have: 4 }.to_string(),
+        "short by 5"
+    );
+    assert_eq!(Shorthand::Entries(vec![0; 7]).to_string(), "7 entries");
+}

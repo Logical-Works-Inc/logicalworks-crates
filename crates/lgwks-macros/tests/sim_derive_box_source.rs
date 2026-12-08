@@ -348,3 +348,81 @@ fn sim_box_source_a_hundred_neighbour_threads_walk_their_own_chains() -> TestRes
     }
     Ok(())
 }
+
+/// What a `Box` alias names: a derive sees only `Cause`, never `Box` (#1151).
+type Cause = Box<dyn Error + Send + Sync>;
+
+/// Sources a consumer keeps optional or behind an alias (#1151, larry#435).
+#[derive(lgwks_macros::Error, Debug)]
+enum Optional {
+    #[error("damaged")]
+    Damaged {
+        #[source]
+        cause: Option<Box<Inner>>,
+    },
+    #[error("receipt")]
+    Receipt(#[source] Option<io::Error>),
+    #[error("aliased")]
+    Aliased(#[source] Cause),
+    #[error("optional alias")]
+    MaybeAliased(#[source] Option<Cause>),
+}
+
+/// A struct whose one source is optional and boxed.
+#[derive(lgwks_macros::Error, Debug)]
+#[error("maybe inner")]
+struct MaybeInner {
+    #[source]
+    cause: Option<Box<Inner>>,
+}
+
+/// #1151, thiserror's rule: an `Option` source makes `source()` that option,
+/// and an alias for `Box` reports the value inside the box, as `Box<E>` does.
+#[test]
+fn sim_box_source_an_optional_or_aliased_source_reports_the_value_inside() -> TestResult {
+    let mut stream = Seeded::from_seed(0x5EED_B0C5_0000_0151);
+    for _ in 0..DRAWS {
+        let text = piece(&mut stream)?;
+        let present = stream.below(2)? == 0;
+        let (optional, typed_inner) = match stream.below(4)? {
+            0 => (
+                Optional::Damaged {
+                    cause: present.then(|| Box::new(Inner(text.to_owned()))),
+                },
+                true,
+            ),
+            1 => (
+                Optional::Receipt(present.then(|| io::Error::other(text.to_owned()))),
+                false,
+            ),
+            2 => (
+                Optional::MaybeAliased(
+                    present.then(|| -> Cause { Box::new(Inner(text.to_owned())) }),
+                ),
+                true,
+            ),
+            _ => (
+                Optional::Aliased(Box::new(io::Error::other(text.to_owned()))),
+                false,
+            ),
+        };
+        let reports = present || matches!(optional, Optional::Aliased(_));
+        let source = optional.source();
+        assert_eq!(source.is_some(), reports, "{optional:?}");
+        if let Some(source) = source {
+            assert_eq!(
+                (source.is::<Inner>(), source.is::<io::Error>()),
+                (typed_inner, !typed_inner),
+                "the value inside is what a caller downcasts: {optional:?}"
+            );
+        }
+        let maybe = MaybeInner {
+            cause: present.then(|| Box::new(Inner(text.to_owned()))),
+        };
+        let inner = maybe
+            .source()
+            .and_then(|source| source.downcast_ref::<Inner>());
+        assert_eq!(inner.map(|inner| inner.0.as_str()), present.then_some(text));
+    }
+    Ok(())
+}

@@ -46,8 +46,9 @@ pub(super) struct ParsedField {
     pub(super) is_source: bool,
     /// Type of the field as tokens.
     pub(super) ty: TokenStream,
-    /// Whether the type is written `Box<..>`, by any path to `Box`.
-    pub(super) is_boxed: bool,
+    /// Whether the type is written `Option<..>`, by any path to `Option`: such a
+    /// source makes `source()` that option (#1151).
+    pub(super) is_optional: bool,
     /// Span of the field.
     pub(super) span: Span,
 }
@@ -223,12 +224,12 @@ pub(super) fn parse_fields(
             break;
         }
 
-        let is_boxed = spells_box(&ty_tokens);
+        let is_optional = spells_option(&ty_tokens);
         fields.push(ParsedField {
             name,
             is_from,
             is_source,
-            is_boxed,
+            is_optional,
             ty: ty_tokens.into_iter().collect(),
             span,
         });
@@ -237,16 +238,17 @@ pub(super) fn parse_fields(
     Ok(fields)
 }
 
-/// Whether the type tokens spell `Box<..>`: a path whose last segment before the
-/// first `<` is `Box`. A derive sees only the written type, so an alias for
-/// `Box` is not recognised.
-fn spells_box(ty_tokens: &[TokenTree]) -> bool {
+/// Whether the type tokens spell `Option<..>`: a path whose last segment before
+/// the first `<` is `Option`. A derive sees only the written type, so an alias
+/// for `Option` is not recognised, as in thiserror. A box needs no spelling: the
+/// generated `source` reads it from the real type.
+fn spells_option(ty_tokens: &[TokenTree]) -> bool {
     let mut last: Option<&Ident> = None;
     for tree in ty_tokens {
         match *tree {
             TokenTree::Ident(ref ident) => last = Some(ident),
             TokenTree::Punct(ref punct) if punct.as_char() == '<' => {
-                return last.is_some_and(|name| name == "Box");
+                return last.is_some_and(|name| name == "Option");
             }
             TokenTree::Punct(ref punct) if punct.as_char() == ':' => {}
             TokenTree::Punct(_) | TokenTree::Group(_) | TokenTree::Literal(_) => return false,

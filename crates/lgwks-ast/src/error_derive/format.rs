@@ -233,3 +233,160 @@ pub(super) fn rewrite_format_string(
 
     Ok(out)
 }
+
+/// The extra arguments of an `#[error("...", args)]` with each field shorthand
+/// rewritten onto the binding the arm makes for that field (#1151): `.0` reads
+/// tuple field 0 and `.name` reads field `name`, as thiserror documents.
+///
+/// A `.` is a shorthand where an expression may start: first in a group or
+/// after any punctuation but `.`. After a name, a literal or a group it is a
+/// method call or a field access and is kept. The lexer reads `.1.len()` as
+/// `.` then the float `1.`, so a literal splits at its `.` into the index and
+/// what follows.
+pub(super) fn rewrite_shorthands(
+    tokens: TokenStream,
+    names: Option<&[String]>,
+    field_count: usize,
+) -> Result<TokenStream, super::cursor::ErrorDeriveError> {
+    use proc_macro2::{Group, Ident, Punct, Spacing, TokenTree};
+    let mut out: Vec<TokenTree> = Vec::new();
+    let mut trees = tokens.into_iter();
+    let mut starts = true;
+    while let Some(tree) = trees.next() {
+        match tree {
+            TokenTree::Punct(ref dot) if dot.as_char() == '.' && starts => {
+                let field = trees.next();
+                match (field, names) {
+                    (Some(TokenTree::Ident(name)), Some(names))
+                        if names.iter().any(|known| name == known.as_str()) =>
+                    {
+                        out.push(TokenTree::Ident(name));
+                    }
+                    (Some(TokenTree::Literal(index)), None) => {
+                        let text = index.to_string();
+                        let (head, tail) = match text.split_once('.') {
+                            Some((head, tail)) => (head.to_owned(), Some(tail.to_owned())),
+                            None => (text, None),
+                        };
+                        let slot = match head.parse::<usize>() {
+                            Ok(slot) if slot < field_count => slot,
+                            Ok(_) | Err(_) => {
+                                return super::cursor::refuse(
+                                    index.span(),
+                                    format!("`.{head}` names no field of this shape"),
+                                );
+                            }
+                        };
+                        out.push(TokenTree::Ident(Ident::new(
+                            &format!("__field_{slot}"),
+                            Span::call_site(),
+                        )));
+                        if let Some(tail) = tail {
+                            out.push(TokenTree::Punct(Punct::new('.', Spacing::Alone)));
+                            if !tail.is_empty() {
+                                let Ok(nested) = tail.parse::<usize>() else {
+                                    return super::cursor::refuse(
+                                        index.span(),
+                                        format!("`.{text}` is not a field path", text = index),
+                                    );
+                                };
+                                out.push(TokenTree::Literal(Literal::usize_unsuffixed(nested)));
+                            }
+                        }
+                    }
+                    (other, _) => {
+                        let at = match other {
+                            Some(ref tree) => tree.span(),
+                            None => dot.span(),
+                        };
+                        return super::cursor::refuse(
+                            at,
+                            "expected `.0` or `.field` naming a field of this shape",
+                        );
+                    }
+                }
+                starts = false;
+            }
+            TokenTree::Punct(punct) => {
+                starts = punct.as_char() != '.';
+                out.push(TokenTree::Punct(punct));
+            }
+            TokenTree::Group(group) => {
+                let inner = rewrite_shorthands(group.stream(), names, field_count)?;
+                let mut rebuilt = Group::new(group.delimiter(), inner);
+                rebuilt.set_span(group.span());
+                out.push(TokenTree::Group(rebuilt));
+                starts = false;
+            }
+            TokenTree::Ident(_) | TokenTree::Literal(_) => {
+                starts = false;
+                out.push(tree);
+            }
+        }
+    }
+    Ok(out.into_iter().collect())
+}
+
+/// Each rule of [`rewrite_shorthands`] (#1151), read off the rewritten tokens.
+#[cfg(test)]
+mod shorthand_tests {
+    use core::str::FromStr;
+
+    use proc_macro2::TokenStream;
+
+    use super::rewrite_shorthands;
+
+    /// The rewrite of `args` for a tuple shape of `count` fields.
+    fn tuple(args: &str, count: usize) -> Result<String, String> {
+        let tokens = TokenStream::from_str(args).map_err(|error| error.to_string())?;
+        rewrite_shorthands(tokens, None, count)
+            .map(|out| out.to_string())
+            .map_err(|refusal| refusal.message().to_owned())
+    }
+
+    /// The rewrite of `args` for a named shape with `names`.
+    fn named(args: &str, names: &[&str]) -> Result<String, String> {
+        let tokens = TokenStream::from_str(args).map_err(|error| error.to_string())?;
+        let names: Vec<String> = names.iter().map(|name| (*name).to_owned()).collect();
+        rewrite_shorthands(tokens, Some(&names), names.len())
+            .map(|out| out.to_string())
+            .map_err(|refusal| refusal.message().to_owned())
+    }
+
+    #[test]
+    fn a_leading_or_punctuated_dot_reads_a_field() -> Result<(), String> {
+        assert_eq!(tuple(".0", 1)?, "__field_0");
+        assert_eq!(tuple(".0 , .1", 2)?, "__field_0 , __field_1");
+        assert_eq!(tuple("* .1", 2)?, "* __field_1");
+        assert_eq!(tuple("f (.1)", 2)?, "f (__field_1)");
+        assert_eq!(tuple(".1.len()", 2)?, "__field_1 . len ()");
+        assert_eq!(tuple(".0.1", 1)?, "__field_0 . 1");
+        assert_eq!(
+            named(".what , .path.display()", &["what", "path"])?,
+            "what , path . display ()"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_dot_after_a_name_or_group_is_kept() -> Result<(), String> {
+        assert_eq!(tuple("x.len()", 0)?, "x . len ()");
+        assert_eq!(tuple("(x).len()", 0)?, "(x) . len ()");
+        assert_eq!(tuple("1.max(2)", 0)?, "1 . max (2)");
+        assert_eq!(named("self_.what", &["what"])?, "self_ . what");
+        Ok(())
+    }
+
+    #[test]
+    fn a_shorthand_naming_no_field_is_refused() {
+        assert!(tuple(".2", 2).is_err(), "index 2 of two fields");
+        assert!(tuple(".0", 0).is_err(), "a unit shape has no field");
+        assert!(tuple(".name", 1).is_err(), "a tuple shape has no names");
+        assert!(
+            named(".0", &["what"]).is_err(),
+            "a named shape has no positions"
+        );
+        assert!(named(".who", &["what"]).is_err(), "an unknown name");
+        assert!(tuple(".", 1).is_err(), "a dot naming nothing");
+    }
+}
