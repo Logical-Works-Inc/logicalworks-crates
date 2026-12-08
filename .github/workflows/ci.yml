@@ -469,7 +469,6 @@ jobs:
           # `lgwks_json`: 150 s each when the two share a row's four cores (run
           # 48083894659, the longest job of the run at 231 s), so each has a row.
           - { suite: apps, archive: apps, tier: "apps run e2e", partition: "", build: "-p lgwks_deps --test it --locked --cargo-profile ci-it", apps_filter: "binary(it) & test(/^(lgwks_e2e|lgwks_json)::/) & test(=lgwks_e2e::new_check_expand_run_serves_one_request)" }
-          - { suite: apps, archive: apps, tier: "apps run e2e without kache", kache: "false", partition: "", build: "-p lgwks_deps --test it --locked --cargo-profile ci-it", apps_filter: "binary(it) & test(/^(lgwks_e2e|lgwks_json)::/) & test(=lgwks_e2e::new_check_expand_run_serves_one_request)" }
           - { suite: apps, archive: apps, tier: "apps run json", partition: "", build: "-p lgwks_deps --test it --locked --cargo-profile ci-it", apps_filter: "binary(it) & test(/^(lgwks_e2e|lgwks_json)::/) & not test(=lgwks_e2e::new_check_expand_run_serves_one_request)" }
           - { suite: apps, archive: apps, tier: "apps clippy", partition: "", build: "-p lgwks_deps --test it --locked --cargo-profile ci-it", apps_filter: "binary(it) & test(=sim_lgwks_expand::expanded_app_passes_clippy)" }
           # The clean-consumer gate journey is the same family: one nested
@@ -514,7 +513,10 @@ jobs:
         with:
           toolchain: "nightly-2026-11-12"
           cache-key: ${{ matrix.it_group && 'bot-it' || matrix.archive }}
-          kache: ${{ matrix.kache || 'true' }}
+          # A pull request only reads the store, and each hit is a 1.1 to 1.4 s
+          # download; a row's nested builds and a check-only leg ran 2x faster
+          # without it (run 48148744040). `main` and the queue still write it.
+          kache: ${{ github.event_name != 'pull_request' && 'true' || 'false' }}
           nextest: "true"
       # A group row compiles its workspace wrapper before any cargo call.
       - name: Prepare the checkout
@@ -1013,8 +1015,9 @@ jobs:
           components: clippy
           # The workspace leg checks 728 crates, 525 of them kache hits at 1.1 s
           # each: 230 s with kache and 111 s without it, side by side on run
-          # 48147507208, ADR 0115.
-          kache: ${{ matrix.part != 'workspace' && 'true' || 'false' }}
+          # 48147507208, ADR 0115. A pull request reads the store and never
+          # writes it, so no leg of one needs it.
+          kache: ${{ matrix.part != 'workspace' && github.event_name != 'pull_request' && 'true' || 'false' }}
       - name: Clippy all workspace targets
         if: matrix.part == 'workspace'
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
