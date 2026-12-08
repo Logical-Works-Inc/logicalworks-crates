@@ -109,19 +109,6 @@ runs:
         echo "toolchain=${toolchain}" >> "${GITHUB_OUTPUT}"
         echo "nextest=${nextest}" >> "${GITHUB_OUTPUT}"
         echo "baked toolchain: ${toolchain}; baked nextest: ${nextest}"
-    # The dependency build's key hashes every CARGO* variable (below), and the
-    # toolchain action exports these three. A row that skips it must export them
-    # too, or its key differs from the entry `main` saved and the row compiles
-    # the dependencies again (run 48152416796: 6 workspace slices, 120 s against 75 s).
-    - name: Match the environment the toolchain action leaves
-      if: steps.baked.outputs.toolchain == 'true'
-      shell: bash
-      run: |
-        {
-          echo CARGO_TERM_COLOR=always
-          echo CARGO_REGISTRIES_CRATES_IO_PROTOCOL=sparse
-          echo CARGO_HTTP_MULTIPLEXING=false
-        } >> "${GITHUB_ENV}"
     - name: Pin Rust
       if: steps.baked.outputs.toolchain != 'true'
       uses: dtolnay/rust-toolchain@stable
@@ -219,6 +206,10 @@ runs:
           } | digest | cut -c1-12
         }
         lock="${WORKSPACE}/Cargo.lock"
+        # What the key hashes, in the log: a row that differs from main's entry
+        # shows here which input moved (run 48152416796: a baked row's key was not main's).
+        echo "key inputs: $(rustc -vV | digest | cut -c1-8) $(digest < rust-toolchain.toml | cut -c1-8) $(awk '/^\[/ { keep = ($0 ~ /^\[profile/) } keep' "${WORKSPACE}/Cargo.toml" | digest | cut -c1-8)"
+        env | LC_ALL=C sort | awk -F= '$1 ~ /^(CARGO|CC|CFLAGS|CXX|CMAKE|RUST)/ && $2 != "" { print "key env: " $0 }'
         hash="$(key "${lock}")"
         echo "deps key ${hash}"
         echo "hash=${hash}" >> "${GITHUB_OUTPUT}"
