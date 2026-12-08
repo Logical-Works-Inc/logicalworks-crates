@@ -7,8 +7,10 @@
 # moves is a new tag and a tag never changes meaning. `ci-image.yml` builds a
 # tag that does not exist yet; `ci.yml` runs a row in the tag it can pull and
 # falls back to the plain `rust` image, which `hosted-rust` then installs into.
-# `tests/it/ci_image.rs` holds the three pins below to the files they repeat.
-FROM rust:1.100.0-trixie
+# The base is named by the digest of its multi-arch index, so the tag of this image
+# means the same bytes on every build, and the fallback row of `ci.yml` runs on it.
+# `tests/it/ci_image.rs` holds that digest and the pins below to the files they repeat.
+FROM rust:1.100.0-trixie@sha256:e84068000361bf3d4a5ba2b7647f62893528b1eb9f847d7a23b493f5ce8ea254
 
 ARG NIGHTLY=nightly-2026-11-12
 ARG NEXTEST=0.9.149

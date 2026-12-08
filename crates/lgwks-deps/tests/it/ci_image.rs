@@ -41,6 +41,11 @@ fn quoted<'text>(text: &'text str, key: &str) -> Result<&'text str, Box<dyn Erro
         .ok_or_else(|| format!("no `{key}` in the text").into())
 }
 
+/// The digest of the multi-arch index of `rust:<release>-trixie`, read from the
+/// registry on 2026-12-08. The image is built on it and the fallback row runs
+/// on it, so both routes start from the same bytes, not from a tag that moves.
+const BASE_DIGEST: &str = "sha256:e84068000361bf3d4a5ba2b7647f62893528b1eb9f847d7a23b493f5ce8ea254";
+
 /// The files the image's pins are held to.
 struct Pins<'files> {
     dockerfile: &'files str,
@@ -72,8 +77,10 @@ fn drift(pins: &Pins<'_>) -> Vec<String> {
             "rust-toolchain.toml pins {channel}, the lanes {nightly}"
         ));
     }
-    if !dockerfile.contains(&format!("\nFROM rust:{release}-trixie\n")) {
-        found.push(format!("the image is not built FROM rust:{release}-trixie"));
+    if !dockerfile.contains(&format!("\nFROM rust:{release}-trixie@{BASE_DIGEST}\n")) {
+        found.push(format!(
+            "the image is not built FROM rust:{release}-trixie@{BASE_DIGEST}"
+        ));
     }
     if !dockerfile.contains(&format!("\nARG NIGHTLY={nightly}\n")) {
         found.push(format!("the image does not bake {nightly}"));
@@ -112,9 +119,9 @@ fn drift(pins: &Pins<'_>) -> Vec<String> {
     if ci.contains("image: \"rust:") {
         found.push("a containered job names the plain Rust image itself".to_owned());
     }
-    if !ci.contains(&format!("image=\"rust:{release}-trixie\"")) {
+    if !ci.contains(&format!("image=\"rust:{release}-trixie@{BASE_DIGEST}\"")) {
         found.push(format!(
-            "the image step falls back to nothing but rust:{release}-trixie"
+            "the image step falls back to nothing but rust:{release}-trixie@{BASE_DIGEST}"
         ));
     }
     if !ci.contains("sha256sum .github/ci-image/Dockerfile") || !ci.contains("${sum:0:16}") {
@@ -156,6 +163,11 @@ fn the_image_pins_what_hosted_rust_installs() -> TestResult {
         (
             "FROM rust:1.100.0-trixie",
             "FROM rust:1.99.1-trixie",
+            "is not built FROM",
+        ),
+        (
+            "trixie@sha256:e84068",
+            "trixie@sha256:e84069",
             "is not built FROM",
         ),
         (
@@ -424,7 +436,11 @@ fn a_row_runs_in_the_baked_tag_it_can_pull_and_in_the_plain_image_when_it_cannot
                 "{case}: {image}"
             );
         } else {
-            assert_eq!(image, &format!("rust:{release}-trixie"), "{case}");
+            assert_eq!(
+                image,
+                &format!("rust:{release}-trixie@{BASE_DIGEST}"),
+                "{case}"
+            );
         }
         fs::remove_dir_all(&bare.root)?;
     }

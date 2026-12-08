@@ -43,6 +43,15 @@ inputs:
       so it skips restoring a dependency build it would never read.
     required: false
     default: "true"
+  kache:
+    description: >
+      Whether the job compiles through kache. A hit costs a download, 1.1 to 1.4 s
+      each, and a unit that `cargo check` builds in less than that is slower as a
+      hit than compiled: the workspace clippy leg took 215 s on 525 hits and 205
+      misses, the hits ~10 min of overhead for 0.4x that in compile work it
+      saved (run 48083894659).
+    required: false
+    default: "true"
   save-cache:
     description: >
       Whether main saves this job's dependency build. GitHub holds 10 GB per
@@ -282,7 +291,7 @@ runs:
     # checkout path: kache served 224 of 226 crates in 34 s, where the wrapper it
     # replaced served 141 of 200 in 112 s.
     - name: Install kache
-      if: inputs.caches == 'true'
+      if: inputs.caches == 'true' && inputs.kache == 'true'
       shell: bash
       env:
         KACHE_VERSION: "2.3.0"
@@ -339,7 +348,7 @@ runs:
     # rustc 2 slots of a 4-CPU pool, so cargo ran half its jobs: 125 s against
     # 76 s for the same 8 workspace crates.
     - name: Set up kache as the compiler wrapper
-      if: inputs.caches == 'true'
+      if: inputs.caches == 'true' && inputs.kache == 'true'
       shell: bash
       env:
         TOKEN: ${{ github.token }}

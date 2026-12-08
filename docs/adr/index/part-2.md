@@ -67,4 +67,4 @@ The second part of the record index. The fields each record holds, and records 0
 | [0111](../0111-one-bounded-connection-loop-under-every-http-edge.md) | One bounded connection loop under every HTTP edge |
 | [0112](../0112-publish-the-2026-12-08-release.md) | Publish every crate at the 2026-12-08 milestone |
 | [0113](../0113-one-test-code-rule-in-lgwks-ast-scan.md) | One test-code rule, `lgwks_ast::scan::test_only_spans` |
-| [0115](../0115-the-linux-suites-run-in-a-baked-image-in-ten-shards.md) | The Linux suites run in a baked image, in at most ten shards |
+| [0115](../0115-the-linux-suites-run-in-a-baked-image.md) | The Linux suites run in a baked image, and the longest chain of a run is cut first |

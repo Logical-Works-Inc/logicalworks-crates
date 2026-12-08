@@ -87,13 +87,13 @@ One owner per layer, both in `hosted-rust`:
   Only a job that compiles past 150 s cold saves, and `cache-budget.yml` deletes every
   entry main's latest runs did not touch, so the cache stays under 9 GiB (ADR 0041).
 
-The scaffolded-app journeys (lane `app-builds`) run on two `tests_linux` rows of
-their own, `apps run` and `apps clippy`. Each nests a cargo build of a new app's
-whole tree, and in a workspace shard the two held one lock for 100 s.
+The app journeys (lane `app-builds`) have rows of their own, `apps run e2e`,
+`apps run json`, `apps clippy` and `apps gate`; each nests a cargo build of a whole app.
 - **kache** (2.3.0, checksum-pinned) holds every rustc output in one GHCR store,
   `ghcr.io/logical-works-inc/kache-cache`. `main` and the merge queue write it; a
-  pull request reads it. Each compiling job ends with `kache-report`, which drains
-  uploads and prints the hit rate (ADR 0086).
+  pull request reads it. Each compiling job ends with `kache-report`, which prints
+  the hit rate (ADR 0086). A job passes `kache: "false"` when its hits cost more
+  than the compiles they save (ADR 0115).
 
 Tools arrive prebuilt and pinned: baked into the `lgwks-ci` image for the Linux
 rows (tag = first 16 hex of the Dockerfile's SHA-256, built by `ci-image.yml`,

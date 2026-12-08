@@ -129,7 +129,7 @@ jobs:
           set -euo pipefail
           sum="$(sha256sum .github/ci-image/Dockerfile)"
           baked="ghcr.io/logical-works-inc/lgwks-ci:${sum:0:16}"
-          image="rust:1.100.0-trixie"
+          image="rust:1.100.0-trixie@sha256:e84068000361bf3d4a5ba2b7647f62893528b1eb9f847d7a23b493f5ce8ea254"
           if timeout 20 docker manifest inspect "${baked}" >/dev/null 2>&1; then image="${baked}"; fi
           echo "image=${image}" >> "${GITHUB_OUTPUT}"
           echo "Linux rows run in ${image}"
@@ -464,7 +464,11 @@ jobs:
           # and was cancelled (run 43144663118). Here each family builds only
           # lgwks_deps' `it` binary, and the run and check builds, which share no
           # artifacts, run on runners of their own.
-          - { suite: apps, archive: apps, tier: "apps run", partition: "", build: "-p lgwks_deps --test it --locked --cargo-profile ci-it", apps_filter: "binary(it) & test(/^(lgwks_e2e|lgwks_json)::/)" }
+          # `lgwks run` builds a scaffolded app twice, in `lgwks_e2e` and in
+          # `lgwks_json`: 150 s each when the two share a row's four cores (run
+          # 48083894659, the longest job of the run at 231 s), so each has a row.
+          - { suite: apps, archive: apps, tier: "apps run e2e", partition: "", build: "-p lgwks_deps --test it --locked --cargo-profile ci-it", apps_filter: "binary(it) & test(/^(lgwks_e2e|lgwks_json)::/) & test(=lgwks_e2e::new_check_expand_run_serves_one_request)" }
+          - { suite: apps, archive: apps, tier: "apps run json", partition: "", build: "-p lgwks_deps --test it --locked --cargo-profile ci-it", apps_filter: "binary(it) & test(/^(lgwks_e2e|lgwks_json)::/) & not test(=lgwks_e2e::new_check_expand_run_serves_one_request)" }
           - { suite: apps, archive: apps, tier: "apps clippy", partition: "", build: "-p lgwks_deps --test it --locked --cargo-profile ci-it", apps_filter: "binary(it) & test(=sim_lgwks_expand::expanded_app_passes_clippy)" }
           # The clean-consumer gate journey is the same family: one nested
           # cargo build of a consumer, 42.7 s. In workspace slice 10/10 it sat
@@ -989,7 +993,7 @@ jobs:
         # 297 s and was cancelled at the limit (run for 68bef2d12). The
         # all-features leg likewise split: lgwks-bot alone, since the three
         # crates in one leg were cancelled at 296 s (run for 417e9ea93).
-        part: [workspace, features, features-bot, scan, reduced-bot, reduced, process]
+        part: [workspace, workspace-nokache, features, features-bot, scan, reduced-bot, reduced, process]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -1004,8 +1008,9 @@ jobs:
           # sets the wall and none saves (ADR 0041).
           save-cache: "false"
           components: clippy
+          kache: ${{ matrix.part != 'workspace-nokache' && 'true' || 'false' }}
       - name: Clippy all workspace targets
-        if: matrix.part == 'workspace'
+        if: matrix.part == 'workspace' || matrix.part == 'workspace-nokache'
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       # INV-SCAN-ZERO: the scan refuses on any finding rather than reporting a
       # count. The two tool runs build optimised binaries without the release
