@@ -66,14 +66,16 @@ mod manifest;
 mod raw_process;
 mod swallow;
 mod syntax;
+mod tree;
 mod unlogged;
 
 pub use manifest::scan_manifest;
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::fmt;
 use std::ops::{Range, RangeInclusive};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use tree_sitter::Node;
 
@@ -508,7 +510,11 @@ pub fn scan_source(source: &str, path: &str) -> Result<Vec<Hit>, ScanError> {
 pub fn scan_source_with(source: &str, path: &str, rules: &[Rule]) -> Result<Vec<Hit>, ScanError> {
     let parsed =
         try_parse(source, Language::Rust).map_err(|refusal| refused(source, path, refusal))?;
-    let root = parsed.root().get_inner_node();
+    Ok(detect(source, path, parsed.root().get_inner_node(), rules))
+}
+
+/// Run `rules`, each once, over one parsed file: the findings ordered by line.
+fn detect(source: &str, path: &str, root: Node<'_>, rules: &[Rule]) -> Vec<Hit> {
     let mut selected = rules.to_vec();
     selected.sort_unstable();
     selected.dedup();
@@ -525,7 +531,117 @@ pub fn scan_source_with(source: &str, path: &str, rules: &[Rule]) -> Result<Vec<
         }
     }
     hits.sort_by(|left, right| (left.line, left.rule).cmp(&(right.line, right.rule)));
-    Ok(hits)
+    hits
+}
+
+/// The rules whose detectors skip test code inside a file. A file that is test
+/// code as a whole keeps none of their findings; ALLOW-SILENCE and raw-process
+/// read test code in-file, so they read a test-only file too.
+const SKIPS_TEST_CODE: [Rule; 5] = [
+    Rule::SwallowedError,
+    Rule::UnloggedError,
+    Rule::LongTryChain,
+    Rule::TautologicalDoc,
+    Rule::MissingExample,
+];
+
+/// Scans a set of Rust files as the module trees they form, with `rules`. A
+/// file loaded only through test-only `mod` declarations (`#[cfg(test)] mod x;`,
+/// a `#[path]` include under one, or any module inside a test-only file) is test
+/// code, so it keeps only the findings of the rules that read test code in-file;
+/// every other file keeps what [`scan_source_with`] gives it alone. Each file is
+/// parsed once, and a file that does not parse is answered with its refusal
+/// and declares nothing, so what it would load is read as shipped.
+///
+/// The keys are paths as the files' declarations name each other: one root
+/// joined the same way for every file (`src/lib.rs`, `src/a.rs`). The module
+/// rules are the Rust Reference's, `#[path]` and inline modules included.
+///
+/// # Examples
+///
+/// ```
+/// use std::collections::BTreeMap;
+/// use std::path::{Path, PathBuf};
+///
+/// use lgwks_ast::scan::{Rule, scan_tree};
+///
+/// let helper = "fn helper(v: u8) -> Result<(), u8> {\n    return Err(v);\n}\n";
+/// let files = BTreeMap::from([
+///     (PathBuf::from("src/lib.rs"), String::from("#[cfg(test)]\n#[path = \"sim.rs\"]\nmod sim;\n")),
+///     (PathBuf::from("src/sim.rs"), String::from(helper)),
+/// ]);
+/// let found = scan_tree(&files, &Rule::ALL);
+/// assert_eq!(found.get(Path::new("src/sim.rs")).map(|hits| hits.as_ref().map(Vec::len)), Some(Ok(0)));
+/// ```
+#[must_use]
+pub fn scan_tree(
+    sources: &BTreeMap<PathBuf, String>,
+    rules: &[Rule],
+) -> BTreeMap<PathBuf, Result<Vec<Hit>, ScanError>> {
+    let mut declared = BTreeMap::new();
+    let mut found = BTreeMap::new();
+    for (path, source) in sources {
+        let named = path.display().to_string();
+        match try_parse(source, Language::Rust) {
+            Ok(parsed) => {
+                let root = parsed.root().get_inner_node();
+                declared.insert(path.clone(), Some(tree::declarations(source, root)));
+                found.insert(path.clone(), Ok(detect(source, &named, root, rules)));
+            }
+            Err(refusal) => {
+                declared.insert(path.clone(), None);
+                found.insert(path.clone(), Err(refused(source, &named, refusal)));
+            }
+        }
+    }
+    let skipped = SKIPS_TEST_CODE.map(Rule::name);
+    for path in tree::test_only(&declared) {
+        if let Some(&mut Ok(ref mut hits)) = found.get_mut(&path) {
+            hits.retain(|hit| !skipped.contains(&hit.rule));
+        }
+    }
+    found
+}
+
+/// The files of a set no build without `test` compiles: every `mod` declaration
+/// that loads one is test-only (by the rule of [`test_only_spans`]) or sits in a
+/// file that is. A crate root, a file nothing in the set declares, is never one.
+/// This is the decision [`scan_tree`] drops findings by, for a caller that
+/// judges files itself.
+///
+/// # Examples
+///
+/// ```
+/// use std::collections::{BTreeMap, BTreeSet};
+/// use std::path::PathBuf;
+///
+/// use lgwks_ast::scan::test_only_files;
+///
+/// let files = BTreeMap::from([
+///     (PathBuf::from("src/lib.rs"), String::from("mod shipped;\n#[cfg(all(test, unix))]\nmod helpers;\n")),
+///     (PathBuf::from("src/shipped.rs"), String::new()),
+///     (PathBuf::from("src/helpers.rs"), String::from("mod deeper;\n")),
+///     (PathBuf::from("src/helpers/deeper.rs"), String::new()),
+/// ]);
+/// let expected = BTreeSet::from([PathBuf::from("src/helpers.rs"), PathBuf::from("src/helpers/deeper.rs")]);
+/// assert_eq!(test_only_files(&files), expected);
+/// ```
+#[must_use]
+pub fn test_only_files(sources: &BTreeMap<PathBuf, String>) -> BTreeSet<PathBuf> {
+    let declared = sources
+        .iter()
+        .map(|(path, source)| {
+            let read = match try_parse(source, Language::Rust) {
+                Ok(parsed) => Some(tree::declarations(source, parsed.root().get_inner_node())),
+                Err(refusal) => {
+                    tracing::debug!(error = %refusal, path = %path.display(), "an unparsed file declares no module");
+                    None
+                }
+            };
+            (path.clone(), read)
+        })
+        .collect();
+    tree::test_only(&declared)
 }
 
 /// Scans one `.rs` file from disk with the five detectors of [`Rule::ALL`].

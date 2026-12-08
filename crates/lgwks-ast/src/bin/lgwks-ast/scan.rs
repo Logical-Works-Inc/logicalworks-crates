@@ -17,15 +17,17 @@
 //! `64` (EX_USAGE) is a command line the tool could not read: the caller's
 //! mistake, not the tree's.
 
+use std::collections::BTreeMap;
+use std::fmt;
 use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
 use std::process::ExitCode;
 
 use lgwks_ast::hunks;
-use lgwks_ast::scan::{Hit, Rule, scan_manifest, scan_source_with};
+use lgwks_ast::scan::{Hit, Rule, ScanError, scan_manifest, scan_tree};
 use lgwks_std::json::Value;
 
-use super::{Wanted, files_under, is_manifest, object, read_bounded};
+use super::{ReadingError, Wanted, files_under, is_manifest, object, read_bounded};
 
 /// The status when findings stand against a tree every file of which was read.
 const EXIT_FINDINGS: u8 = 1;
@@ -41,7 +43,44 @@ struct ScanReading {
     /// The path as given on the command line, joined to the walk's relative path.
     path: PathBuf,
     /// The findings, or the refusal: a file the scan cannot read is never passed.
-    outcome: Result<Vec<Hit>, String>,
+    outcome: Result<Vec<Hit>, Unscanned>,
+}
+
+/// Why a named file, root or base has no findings to report: each is a
+/// refusal, never a pass.
+#[derive(Debug)]
+enum Unscanned {
+    /// The file or root could not be read or walked.
+    Unread(ReadingError),
+    /// The detectors refused the file (bad syntax, a parse bound).
+    Refused(ScanError),
+    /// A manifest was named while no selected rule reads one.
+    Manifest(PathBuf),
+    /// The `--base` revision git could not diff against.
+    Base {
+        /// The revision as given.
+        base: String,
+        /// Why git could not read it.
+        error: io::Error,
+    },
+}
+
+impl fmt::Display for Unscanned {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match *self {
+            Self::Unread(ref error) => write!(formatter, "{error}"),
+            Self::Refused(ref error) => write!(formatter, "{error}"),
+            Self::Manifest(ref path) => write!(
+                formatter,
+                "{} is a manifest, and only ALLOW-SILENCE reads one",
+                path.display()
+            ),
+            Self::Base {
+                ref base,
+                ref error,
+            } => write!(formatter, "--base {base}: {error}"),
+        }
+    }
 }
 
 /// The counts a scan reports.
@@ -127,15 +166,38 @@ impl Counts {
     }
 }
 
-/// Scan one file: read it under the byte bound, then run `rules` over it.
-fn scan_file(path: PathBuf, rules: &[Rule]) -> ScanReading {
-    let outcome = read_bounded(&path)
-        .map_err(|refusal| refusal.to_string())
-        .and_then(|text| {
-            scan_source_with(&text, &path.display().to_string(), rules)
-                .map_err(|refusal| refusal.to_string())
-        });
-    ScanReading { path, outcome }
+/// Scan every Rust file the walk named as one set of module trees (#946): each
+/// is read under the byte bound, then `scan_tree` judges them together, so a
+/// file loaded only through test-only `mod` declarations is read as test code.
+/// A file that could not be read is a refusal, listed first; the rest keep the
+/// walk's order, and a file named twice is read once.
+fn scan_files(paths: Vec<PathBuf>, rules: &[Rule]) -> Vec<ScanReading> {
+    let mut sources = BTreeMap::new();
+    let mut readings = Vec::new();
+    let mut order = Vec::new();
+    for path in paths {
+        if sources.contains_key(&path) {
+            continue;
+        }
+        match read_bounded(&path) {
+            Ok(text) => {
+                sources.insert(path.clone(), text);
+                order.push(path);
+            }
+            Err(refusal) => readings.push(ScanReading {
+                path,
+                outcome: Err(Unscanned::Unread(refusal)),
+            }),
+        }
+    }
+    let mut judged = scan_tree(&sources, rules);
+    for path in order {
+        if let Some(found) = judged.remove(&path) {
+            let outcome = found.map_err(Unscanned::Refused);
+            readings.push(ScanReading { path, outcome });
+        }
+    }
+    readings
 }
 
 /// Scan one manifest: read it under the byte bound, then read its lint tables.
@@ -145,29 +207,33 @@ fn scan_file(path: PathBuf, rules: &[Rule]) -> ScanReading {
 /// never saw is one it cannot clear.
 fn scan_manifest_file(path: PathBuf) -> ScanReading {
     let outcome = read_bounded(&path)
-        .map_err(|refusal| refusal.to_string())
+        .map_err(Unscanned::Unread)
         .map(|text| scan_manifest(&text));
     ScanReading { path, outcome }
 }
 
-/// Scan one file the walk (or the command line) named, with the reader that owns
-/// it: a `Cargo.toml` is read for its lint tables and anything else as Rust.
+/// Scan every file the walks (or the command line) named, with the reader that
+/// owns each: a `Cargo.toml` is read for its lint tables, and the rest as Rust,
+/// together, as module trees. The readings keep the order the files were named.
 ///
 /// A manifest named on the command line while ALLOW-SILENCE is not selected has
 /// no detector to read it with. It is refused by name, never read as Rust, which
 /// it is not, and never passed unread.
-fn scan_path(path: PathBuf, rules: &[Rule], manifests: bool) -> ScanReading {
-    match (is_manifest(&path), manifests) {
-        (false, _) => scan_file(path, rules),
-        (true, true) => scan_manifest_file(path),
-        (true, false) => ScanReading {
-            outcome: Err(format!(
-                "{} is a manifest, and only ALLOW-SILENCE reads one",
-                path.display()
-            )),
-            path,
-        },
+fn scan_paths(paths: Vec<PathBuf>, rules: &[Rule], manifests: bool) -> Vec<ScanReading> {
+    let (manifest_paths, rust_paths): (Vec<PathBuf>, Vec<PathBuf>) =
+        paths.into_iter().partition(|path| is_manifest(path));
+    let mut readings = scan_files(rust_paths, rules);
+    for path in manifest_paths {
+        readings.push(if manifests {
+            scan_manifest_file(path)
+        } else {
+            ScanReading {
+                outcome: Err(Unscanned::Manifest(path.clone())),
+                path,
+            }
+        });
     }
+    readings
 }
 
 /// What a scan judges: the detectors, and the revision whose added lines alone
@@ -198,20 +264,18 @@ pub(super) fn run(
 ) -> io::Result<ExitCode> {
     let rules = selection.rules;
     let manifests = rules.contains(&Rule::AllowSilence);
+    let mut named = Vec::new();
     let mut readings = Vec::new();
     for root in roots {
         match files_under(root, Wanted::Scan { manifests }) {
-            Ok(files) => readings.extend(
-                files
-                    .into_iter()
-                    .map(|path| scan_path(path, rules, manifests)),
-            ),
+            Ok(files) => named.extend(files),
             Err(error) => readings.push(ScanReading {
                 path: root.clone(),
-                outcome: Err(error.to_string()),
+                outcome: Err(Unscanned::Unread(error)),
             }),
         }
     }
+    readings.extend(scan_paths(named, rules, manifests));
     if let Some(base) = selection.base {
         keep_added(base, &mut readings);
     }
@@ -234,7 +298,10 @@ fn keep_added(base: &str, readings: &mut Vec<ScanReading>) {
         Err(error) => {
             readings.push(ScanReading {
                 path: PathBuf::from(format!("--base {base}")),
-                outcome: Err(format!("--base {base}: {error}")),
+                outcome: Err(Unscanned::Base {
+                    base: base.to_owned(),
+                    error,
+                }),
             });
             return;
         }
@@ -332,7 +399,7 @@ fn write_json(readings: &[ScanReading], counts: &Counts, out: &mut impl Write) -
             }
             Err(ref failure) => refused.push(object(vec![
                 ("path", Value::from(path.as_str())),
-                ("message", Value::from(failure.as_str())),
+                ("message", Value::from(failure.to_string())),
             ])),
         }
     }

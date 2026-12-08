@@ -90,7 +90,8 @@
 "crates/lgwks-ast/src/parser/language.rs" = 14
 "crates/lgwks-ast/src/parser/markdown.rs" = 1
 "crates/lgwks-ast/src/parser/walk.rs" = 6
-"crates/lgwks-ast/src/scan.rs" = 18
+# +2: `scan_tree` and `test_only_files`, a crate read as its module tree (#946).
+"crates/lgwks-ast/src/scan.rs" = 20
 "crates/lgwks-ast/src/scan/manifest.rs" = 1
 "crates/lgwks-ast/src/script.rs" = 10
 "crates/lgwks-ast/src/script/emit.rs" = 2
@@ -532,7 +533,8 @@
 "crates/lgwks-ast/src/parser/language.rs" = 9
 "crates/lgwks-ast/src/parser/markdown.rs" = 1
 "crates/lgwks-ast/src/parser/walk.rs" = 6
-"crates/lgwks-ast/src/scan.rs" = 18
+# +2: `scan_tree` and `test_only_files`, a crate read as its module tree (#946).
+"crates/lgwks-ast/src/scan.rs" = 20
 "crates/lgwks-ast/src/scan/manifest.rs" = 1
 "crates/lgwks-ast/src/script.rs" = 6
 "crates/lgwks-ast/src/script/emit.rs" = 1

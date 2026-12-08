@@ -33,6 +33,7 @@ mod sim_scan_detectors;
 mod sim_scan_examples;
 mod sim_scan_manifest;
 mod sim_scan_reading;
+mod sim_scan_tree;
 mod sim_scan_unlogged;
 mod sim_script_find;
 
