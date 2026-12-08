@@ -278,7 +278,89 @@ fn head_of(response: &ureq::http::Response<ureq::Body>) -> HeadParts {
     (status, headers, header_bytes, final_target)
 }
 
-/// Read a completed ureq response into a [`StreamResponse`](super::StreamResponse),
+/// Refuse, from its head alone, a response that declares a body longer than
+/// `options.max_body_bytes` under [`BodyPolicy::Whole`] (#1152).
+///
+/// The body is never read: a server that declares more than the ceiling is
+/// refused with [`Error::BodyTooLarge`] whether it then sends the whole body,
+/// a short one, or nothing, and the buffered and streamed shapes answer alike.
+/// A preview keeps its prefix, so it is never refused here.
+pub(super) fn refuse_declared_over(
+    response: &ureq::http::Response<ureq::Body>,
+    options: &Options,
+) -> Result<(), Error> {
+    if options.body_policy != BodyPolicy::Whole {
+        return Ok(());
+    }
+    let headers: Vec<(&str, &[u8])> = response
+        .headers()
+        .iter()
+        .map(|(name, value)| (name.as_str(), value.as_bytes()))
+        .collect();
+    if declared_over(response.status().as_u16(), &headers, options.max_body_bytes) {
+        let refusal = Err(Error::BodyTooLarge {
+            limit: options.max_body_bytes,
+        });
+        #[cfg(feature = "trace")]
+        crate::trace::debug!(error = ?refusal.as_ref().err(), "refuse_declared_over: returning an error to the caller");
+        return refusal;
+    }
+    Ok(())
+}
+
+/// Whether a head declares a body longer than `ceiling`.
+///
+/// RFC 9110 section 8.6 and RFC 9112 section 6.3 decide what the head means:
+/// a 1xx, 204 or 304 sends no body whatever length it states (a 304 states the
+/// representation's), a `Transfer-Encoding` overrides every `Content-Length`,
+/// and a `Content-Length` is a decimal count, repeated or comma-listed only as
+/// the same count. A head that frames its body any other way declares nothing
+/// here: the bounded read still holds it to the ceiling. A count too long for
+/// any integer is past every ceiling.
+fn declared_over(status: u16, headers: &[(&str, &[u8])], ceiling: usize) -> bool {
+    if status < 200 || status == 204 || status == 304 {
+        return false;
+    }
+    if headers
+        .iter()
+        .any(|&(name, _)| name.eq_ignore_ascii_case("transfer-encoding"))
+    {
+        return false;
+    }
+    let mut declared: Option<&[u8]> = None;
+    for &(name, value) in headers {
+        if !name.eq_ignore_ascii_case("content-length") {
+            continue;
+        }
+        for item in value.split(|byte| *byte == b',') {
+            let Some(count) = significant_digits(item) else {
+                return false;
+            };
+            match declared {
+                Some(seen) if seen != count => return false,
+                _ => declared = Some(count),
+            }
+        }
+    }
+    match (declared, significant_digits(ceiling.to_string().as_bytes())) {
+        // Decimal counts with no leading zero order by length, then by digit.
+        (Some(count), Some(limit)) => count.len().cmp(&limit.len()).then(count.cmp(limit)).is_gt(),
+        _ => false,
+    }
+}
+
+/// The digits of one `Content-Length` item past its leading zeros (empty for
+/// zero), or `None` when the item is not a decimal count.
+fn significant_digits(item: &[u8]) -> Option<&[u8]> {
+    let digits = item.trim_ascii();
+    if digits.is_empty() || !digits.iter().all(u8::is_ascii_digit) {
+        return None;
+    }
+    match digits.iter().position(|digit| *digit != b'0') {
+        Some(first) => digits.get(first..),
+        None => Some(&[]),
+    }
+}
 /// leaving the final body on the wire.
 ///
 /// Status, headers, and provenance are read exactly like [`response_of`];
@@ -558,4 +640,67 @@ pub(super) fn map_error(error: ureq::Error, is_tls: bool) -> Error {
 pub(super) fn is_https(url: &str) -> bool {
     url.get(..8)
         .is_some_and(|scheme| scheme.eq_ignore_ascii_case("https://"))
+}
+
+/// The declared-length rules of RFC 9110 section 8.6 and RFC 9112 section 6.3
+/// (#1152), one head at a time.
+#[cfg(test)]
+mod declared_length_tests {
+    use super::declared_over;
+
+    /// One head of `status` carrying `headers`, judged at a 64-byte ceiling.
+    fn over(status: u16, headers: &[(&str, &str)]) -> bool {
+        let bytes: Vec<(&str, &[u8])> = headers
+            .iter()
+            .map(|&(name, value)| (name, value.as_bytes()))
+            .collect();
+        declared_over(status, &bytes, 64)
+    }
+
+    #[test]
+    fn a_count_past_the_ceiling_is_over_and_one_at_it_is_not() {
+        assert!(over(200, &[("Content-Length", "65")]));
+        assert!(over(200, &[("content-length", "0065")]));
+        assert!(over(200, &[("CONTENT-LENGTH", " 100 ")]));
+        assert!(over(
+            200,
+            &[("Content-Length", "99999999999999999999999999999")]
+        ));
+        assert!(over(
+            200,
+            &[("Content-Length", "65, 65"), ("Content-Length", "65")]
+        ));
+        assert!(!over(200, &[("Content-Length", "64")]));
+        assert!(!over(200, &[("Content-Length", "0064")]));
+        assert!(!over(200, &[("Content-Length", "63")]));
+        assert!(!over(200, &[("Content-Length", "0")]));
+        assert!(!over(200, &[("Content-Type", "text/plain")]));
+        assert!(!declared_over(200, &[("Content-Length", b"0")], 0));
+        assert!(declared_over(200, &[("Content-Length", b"1")], 0));
+    }
+
+    #[test]
+    fn a_head_that_frames_no_counted_body_declares_nothing() {
+        for status in [100, 101, 199, 204, 304] {
+            assert!(!over(status, &[("Content-Length", "65")]), "{status}");
+        }
+        for status in [200, 201, 205, 299, 300, 303, 305, 404, 500] {
+            assert!(over(status, &[("Content-Length", "65")]), "{status}");
+        }
+        assert!(!over(
+            200,
+            &[("Transfer-Encoding", "chunked"), ("Content-Length", "65")]
+        ));
+        assert!(!over(
+            200,
+            &[("Content-Length", "65"), ("transfer-encoding", "chunked")]
+        ));
+        for odd in ["65, 66", "+65", "6 5", "", ",", "65,", "0x41", "-1"] {
+            assert!(!over(200, &[("Content-Length", odd)]), "{odd:?}");
+        }
+        assert!(!over(
+            200,
+            &[("Content-Length", "65"), ("Content-Length", "66")]
+        ));
+    }
 }

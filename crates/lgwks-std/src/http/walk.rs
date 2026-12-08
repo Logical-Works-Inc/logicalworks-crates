@@ -505,6 +505,7 @@ fn finish(
     chain: Vec<String>,
     stream: bool,
 ) -> Result<Answered, Error> {
+    super::exchange::refuse_declared_over(&response, options)?;
     if stream {
         return Ok(Answered::Streamed(stream_of(response, options, chain)));
     }
