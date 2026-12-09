@@ -6,11 +6,12 @@
 //! target itself. Session identities come from the shared fixtures module.
 
 use std::collections::BTreeSet;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use drishti::canvas_protocol::{Capability, SessionInvariant};
 use drishti::native_host::broker::{
-    AuditAction, AuditEvent, AuditFn, Broker, BrokerError, ClockFn, Decision, GrantFn,
+    AuditAction, AuditEvent, AuditFault, AuditFn, Broker, BrokerError, ClockFn, Decision, GrantFn,
     GrantVerificationResult, IdFn, Inspector, Permission, Reach, RegisteredHandle, SignalListener,
     Subscription, TapEvent, TapId, TapListener, VerifyGrantFn,
 };
@@ -166,6 +167,8 @@ pub(crate) struct Harness {
     grants: Arc<GrantBook>,
     /// Captured audit events.
     audit: Arc<Mutex<Vec<AuditEvent>>>,
+    /// While set, the sink refuses every record, as a full or failed store does.
+    refusing: Arc<AtomicBool>,
 }
 
 impl Harness {
@@ -203,10 +206,18 @@ impl Harness {
             let book = Arc::clone(&grants);
             Arc::new(move |session, permission| book.allows(session.tenant_id(), permission))
         };
+        let refusing = Arc::new(AtomicBool::new(false));
         let audit_fn: AuditFn = {
             let audit = Arc::clone(&audit);
+            let refusing = Arc::clone(&refusing);
             Arc::new(move |event: &AuditEvent| {
+                if refusing.load(Ordering::SeqCst) {
+                    let fault = AuditFault::Unavailable(String::from("sim: store down"));
+                    lgwks_std::trace::debug!(error = %fault, "the sim sink refuses the record");
+                    return Err(fault);
+                }
                 lock_recover(&audit).push(event.clone());
+                Ok(())
             })
         };
         Self {
@@ -214,7 +225,13 @@ impl Harness {
             time,
             grants,
             audit,
+            refusing,
         }
+    }
+
+    /// Make the sink refuse (`true`) or keep (`false`) every later record.
+    pub(crate) fn refuse_audit(&self, refusing: bool) {
+        self.refusing.store(refusing, Ordering::SeqCst);
     }
 
     /// Build a harness with valid grants.
@@ -432,6 +449,18 @@ pub(crate) fn subscribe_all(
     Ok(deliveries)
 }
 
+/// With the sink refusing, a registration is refused and leaves its id free;
+/// with the sink keeping records again, the same id registers.
+fn unrecorded_registration_is_undone(harness: &Harness) -> Result<(), String> {
+    harness.refuse_audit(true);
+    let unrecorded = register(harness, "widget.shared-unrecorded", "tenant", SESSION_ONE);
+    harness.refuse_audit(false);
+    let recorded = register(harness, "widget.shared-unrecorded", "tenant", SESSION_ONE);
+    ensure(unrecorded.is_err() && recorded.is_ok(), || {
+        String::from("a refused record must refuse and undo the registration")
+    })
+}
+
 /// Harness validity: the shared broker harness registers, subscribes, emits,
 /// taps, and audits across the isolation sessions. This test lives with the
 /// harness so every suite that includes it also proves it.
@@ -519,6 +548,7 @@ fn shared_harness_is_valid() -> Result<(), String> {
     let mute: TapListener = Arc::new(|_: TapEvent| {});
     let id = tap_own(&harness, &first, mute)?;
     untap_ok(&harness, &first, &id)?;
+    unrecorded_registration_is_undone(&harness)?;
     harness.grants().clear();
     let wide = harness
         .broker()

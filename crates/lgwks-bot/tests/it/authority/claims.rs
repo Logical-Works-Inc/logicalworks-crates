@@ -143,7 +143,7 @@ const DRISHTI_PROTOCOL: &str = "the Canvas protocol's capability.revoked signal 
 /// `Broker::revoke_operation` is a shipped, tested one-way withdrawal of one
 /// operation's dispatch authority, and it says nothing about `GrantSet`.
 ///
-/// The twenty-seven `crates/drishti` source, asset and test entries below the
+/// The thirty `crates/drishti` source, asset and test entries below the
 /// design records are drishti's own shipped operations, not `GrantSet`: the
 /// Canvas instance's `revoke` and its `Revoked` refusal, the trace summary key
 /// `revocation_refused`, the protocol's `capability.revoked` signal kind, and the
@@ -153,7 +153,7 @@ const DRISHTI_PROTOCOL: &str = "the Canvas protocol's capability.revoked signal 
 ///
 /// The `lgwks_auth` ADR and release notes record that crate's shipped lists
 /// (ADR 0102); its whole tree is `NOT_AUTHORITY_TREES` below.
-const NOT_AUTHORITY_CLAIMS: [(&str, &str); 53] = [
+const NOT_AUTHORITY_CLAIMS: [(&str, &str); 56] = [
     (
         "docs/adr/0102-lgwks-auth-names-who-holds-a-key.md",
         AUTH_LISTS,
@@ -278,6 +278,14 @@ const NOT_AUTHORITY_CLAIMS: [(&str, &str); 53] = [
         "crates/drishti/src/native_host/broker/inspect.rs",
         DRISHTI_BROKER,
     ),
+    (
+        "crates/drishti/src/native_host/broker/registry.rs",
+        DRISHTI_BROKER,
+    ),
+    (
+        "crates/drishti/tests/native_host_audit_log.rs",
+        DRISHTI_BROKER,
+    ),
     ("crates/drishti/tests/native_host_drive.rs", DRISHTI_BROKER),
     (
         "crates/drishti/tests/presentation_contract.rs",
@@ -291,6 +299,10 @@ const NOT_AUTHORITY_CLAIMS: [(&str, &str); 53] = [
     ("crates/drishti/tests/sim/broker_bounds.rs", DRISHTI_BROKER),
     ("crates/drishti/tests/sim/broker_leaks.rs", DRISHTI_BROKER),
     ("crates/drishti/tests/sim/broker_scope.rs", DRISHTI_BROKER),
+    (
+        "crates/drishti/tests/sim/broker_unaudited.rs",
+        DRISHTI_BROKER,
+    ),
     ("crates/drishti/tests/sim/canvas_frames.rs", DRISHTI_CANVAS),
     ("crates/drishti/tests/sim/canvas_journey.rs", DRISHTI_CANVAS),
     ("crates/drishti/tests/sim/canvas_reducer.rs", DRISHTI_CANVAS),

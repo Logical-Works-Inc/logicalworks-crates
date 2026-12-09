@@ -453,6 +453,7 @@ fn run_reentry(seed: u64) -> Result<u64, String> {
         Arc::new(move |event| {
             lock_recover(&events).push(format!("{}:{:?}", event.seq(), event.action()));
             sink_hook();
+            Ok(())
         })
     };
     let broker = Arc::new(Broker::new(clock, new_id, verify, grants, audit));
