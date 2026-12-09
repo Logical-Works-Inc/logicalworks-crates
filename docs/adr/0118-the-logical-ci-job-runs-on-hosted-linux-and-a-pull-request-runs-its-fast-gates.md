@@ -67,6 +67,10 @@ The first `main` run after the merge, run 48374104902 on 8f23066, was still cold
 `Build what the compile lanes start from` took 473 s and `Run ci` 398 s. A02 and A10 were GO, and A11 was UNMEASURED
 at 398 s of its 420 s budget. The job took 911 s, and `main`'s `ci` run on that commit took 295 s.
 
+Warm, the next pull request (run 48383233778, pull request 1250) restored that cache. `logical_ci GO (scoped:
+A02,A10)`, 14.8 s of lanes: `Prepare this repository's Rust` 18 s, the build 66 s (470 s cold), `Run ci` 15 s. The
+job took 115 s, under the 300 s every gate owes.
+
 ## Correspondence
 
 Refines ADR 0029 (the verdict runs in this repository) and ADR 0116 (the job reports kache's hit rate).
