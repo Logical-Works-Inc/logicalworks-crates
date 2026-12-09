@@ -61,8 +61,11 @@ Run 48245439805 on head f578d7e (pull request 1246): `logical_ci GO (scoped: A02
 `Prepare this repository's Rust` 10 s, `Build what the compile lanes start from` 470 s, `Run ci` 28 s (A02 27.9 s,
 A10 2.0 s); the job took 8 m 38 s. The build is cold: only `main` saves a dependency build, and none exists yet for
 Linux, so the pull request restored nothing ("Cache not found"). Run 48231158312 (all three gates, cold): A02 54 s,
-A10 1.9 s, A11 killed at 397 s, UNMEASURED, 886 s. The warm figure is read from the first `main` run after merge and
-the next pull request that follows it.
+A10 1.9 s, A11 killed at 397 s, UNMEASURED, 886 s.
+
+The first `main` run after the merge, run 48374104902 on 8f23066, was still cold, and it saved the Linux cache.
+`Build what the compile lanes start from` took 473 s and `Run ci` 398 s. A02 and A10 were GO, and A11 was UNMEASURED
+at 398 s of its 420 s budget. The job took 911 s, and `main`'s `ci` run on that commit took 295 s.
 
 ## Correspondence
 
@@ -74,5 +77,6 @@ Refines ADR 0029 (the verdict runs in this repository) and ADR 0116 (the job rep
 - `gate_runner::the_logical_ci_gate_runs_on_hosted_linux_with_the_linux_engine`: the runner, the platform and the
   macOS controls.
 - `gate_runner::a_pull_request_runs_the_fast_gates_and_main_runs_every_gate`: the `LCI_GATES` expression.
+- `gate_runner::adr_0118_cites_only_tests_that_exist`: each test this record cites in `gate_runner.rs` exists.
 - `workflow_idle_sleeps::the_logical_ci_verdict_never_fails_the_job`: every step continues on error and the engine
   runs only after its seal verifies.

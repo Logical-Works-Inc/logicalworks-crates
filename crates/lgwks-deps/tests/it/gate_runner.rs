@@ -110,3 +110,41 @@ fn the_logical_ci_gate_runs_on_hosted_linux_with_the_linux_engine() -> TestResul
     );
     Ok(())
 }
+
+/// The ADR's file, read whole.
+const ADR_0118: &str = "docs/adr/0118-the-logical-ci-job-runs-on-hosted-linux-and-a-pull-request-runs-its-fast-gates.md";
+
+/// Each `gate_runner::<name>` that `adr` cites with no `fn <name>(` in `source`.
+fn missing_citations(adr: &str, source: &str) -> Vec<String> {
+    adr.split("`gate_runner::")
+        .skip(1)
+        .filter_map(|rest| rest.split('`').next())
+        .filter(|name| !name.is_empty() && !source.contains(&format!("fn {name}(")))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Source: SD-7 (a doc claims only what a test enforces). ADR 0118's Verification names the tests
+/// that hold its decision; a renamed or deleted test leaves the ADR citing nothing. Requirement
+/// proved: every `gate_runner::` test the ADR cites exists here, and a dropped one is named.
+#[test]
+fn adr_0118_cites_only_tests_that_exist() -> TestResult {
+    let adr = std::fs::read_to_string(root().join(ADR_0118))?;
+    let source = std::fs::read_to_string(root().join("crates/lgwks-deps/tests/it/gate_runner.rs"))?;
+    assert!(
+        adr.contains("`gate_runner::"),
+        "ADR 0118 cites the tests that hold it"
+    );
+    assert_eq!(missing_citations(&adr, &source), Vec::<String>::new());
+
+    // Built at run time, so this file holds the cited test's `fn` line once, at its definition.
+    let cited = "a_pull_request_runs_the_fast_gates_and_main_runs_every_gate";
+    let renamed = source.replacen(&format!("fn {cited}("), "fn renamed(", 1);
+    assert_ne!(renamed, source, "the test the control renames must exist");
+    assert_eq!(
+        missing_citations(&adr, &renamed),
+        vec![cited.to_owned()],
+        "a cited test that no longer exists is named"
+    );
+    Ok(())
+}
