@@ -157,10 +157,13 @@ impl Broker {
         drop(state);
         let routed = self.route(&listeners, &taps, envelope, throttled, now_ms);
         if routed.is_err() && throttled > 0 {
-            // The route reached no tap, so its count goes to the next one.
+            // The route reached no tap, so its count goes to the next one, while
+            // the widget is still registered: a retired widget's count is gone.
             let mut state = self.lock();
-            let slot = state.rate_limited_counts.entry(key).or_insert(0);
-            *slot = slot.saturating_add(throttled);
+            if state.widgets.contains_key(&handle.nonce()) {
+                let slot = state.rate_limited_counts.entry(key).or_insert(0);
+                *slot = slot.saturating_add(throttled);
+            }
         }
         routed
     }
@@ -253,8 +256,7 @@ impl Broker {
             Err(BrokerError::InvalidHandle)
         };
         drop(state);
-        self.record_revocation(who, AuditAction::Revoke(Subject::Subscription), &outcome);
-        outcome
+        self.revoke(who, AuditAction::Revoke(Subject::Subscription), outcome)
     }
 
     /// Emit a command-bar intent: handle-bound session check, kind check,
@@ -334,13 +336,20 @@ impl Broker {
         drop(state);
         let routed = self.route(&listeners, &taps, envelope, throttled, now_ms);
         if routed.is_err() && throttled > 0 {
-            // The route reached no tap, so its count goes to the next one.
+            // The route reached no tap, so its count goes to the next one, while
+            // this bar is still the live one: a retired nonce keeps no entry.
             let mut state = self.lock();
-            let slot = state
-                .intent_limited_counts
-                .entry(handle.nonce())
-                .or_insert(0);
-            *slot = slot.saturating_add(throttled);
+            let live = state
+                .command_bar
+                .as_ref()
+                .is_some_and(|bar| bar.handle.nonce() == handle.nonce());
+            if live {
+                let slot = state
+                    .intent_limited_counts
+                    .entry(handle.nonce())
+                    .or_insert(0);
+                *slot = slot.saturating_add(throttled);
+            }
         }
         routed
     }

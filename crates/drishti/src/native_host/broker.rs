@@ -424,18 +424,43 @@ impl Broker {
         outcome
     }
 
-    /// Record a revocation that has already happened. Dropping a privilege
-    /// never waits on the sink and is never reported as refused, so a record
-    /// the sink refuses is logged at error level and the revocation stands.
+    /// Record a revocation and hand back its answer. Dropping a privilege never
+    /// waits on the sink and is never reported as refused, so a revocation that
+    /// took effect stands when the sink refuses its record, logged at error
+    /// level. A refused revocation changed nothing: it is a denial like any
+    /// other, and a denial the sink will not record answers the sink's refusal.
+    fn revoke(
+        &self,
+        caller: Caller,
+        action: AuditAction,
+        outcome: Result<(), BrokerError>,
+    ) -> Result<(), BrokerError> {
+        let decision = Decision::of(&outcome);
+        let Err(lost) = self.publish(caller, action, Reach::Own, decision) else {
+            return outcome;
+        };
+        match outcome {
+            Ok(()) => {
+                lgwks_std::trace::error!(%lost, "a revocation stands without its audit record");
+                Ok(())
+            }
+            Err(denied) => {
+                lgwks_std::trace::debug!(%lost, %denied, "an unrecorded refused revocation");
+                Err(lost)
+            }
+        }
+    }
+
+    /// [`Broker::revoke`] for an unregister, whose caller has no answer to
+    /// hear: a refused unregister whose record is lost is logged at error level.
     fn record_revocation(
         &self,
         caller: Caller,
         action: AuditAction,
-        outcome: &Result<(), BrokerError>,
+        outcome: Result<(), BrokerError>,
     ) {
-        let decision = Decision::of(outcome);
-        if let Err(lost) = self.publish(caller, action, Reach::Own, decision) {
-            lgwks_std::trace::error!(%lost, "a revocation stands without its audit record");
+        if let Err(unaudited) = self.revoke(caller, action, outcome) {
+            lgwks_std::trace::error!(%unaudited, "a refused unregister has no audit record");
         }
     }
 

@@ -20,7 +20,8 @@ use drishti::native_host::audit_log::{
 };
 use drishti::native_host::broker::{
     AuditAction, AuditEvent, AuditFault, AuditFn, Broker, BrokerError, ClockFn, GrantFn,
-    GrantVerificationResult, IdFn, Reach, RegisteredHandle, SignalListener, Subject, VerifyGrantFn,
+    GrantVerificationResult, IdFn, Reach, RegisteredHandle, SignalListener, SignedMlGrant, Subject,
+    VerifyGrantFn,
 };
 use drishti::native_host::protocol::{
     JsonValue, SignalEnvelope, SignalPattern, WidgetDescriptor, WidgetSurface,
@@ -243,6 +244,38 @@ fn a_forged_handle_names_its_claimed_tenant_unverified() -> Outcome {
     assert_eq!(
         shape, expected,
         "newest first; only the claimed caller is unverified"
+    );
+    Ok(())
+}
+
+/// A live ML peer's revocation is the session it was registered under, so it is
+/// kept verified; only the retired handle's second revocation is a claimed
+/// caller (Opus review of #1243, `registry.rs` `Caller::from_tenant`).
+#[test]
+fn a_live_ml_unregister_is_recorded_verified() -> Outcome {
+    let log = AuditLog::open_in_memory(CAPACITY)?;
+    let broker = broker_over(&log);
+    let id = Uuid::from([7_u8; 16]);
+    let grant = SignedMlGrant::new(
+        id,
+        "tenant-a".into(),
+        vec![Capability::TapeRead],
+        9_999,
+        1_000,
+        vec![],
+    );
+    let peer = broker.register_ml_peer(grant, session()?)?;
+    broker.unregister_ml_peer(&peer);
+    broker.unregister_ml_peer(&peer);
+    let shape: Vec<(bool, bool)> = log
+        .recent("tenant-a", 10)?
+        .iter()
+        .map(|record| (record.allowed(), record.verified()))
+        .collect();
+    assert_eq!(
+        shape,
+        [(false, false), (true, true), (true, true)],
+        "newest first: the retired handle's denial is claimed, the live revoke and the registration verified"
     );
     Ok(())
 }

@@ -19,7 +19,7 @@ use drishti::native_host::broker::{
     AuditFault, BrokerError, Limit, Reach, RegisteredHandle, SignedMlGrant, TapEvent, TapListener,
 };
 use drishti::native_host::governance::GovernanceStore;
-use drishti::native_host::protocol::{JsonValue, SignalEnvelope, SignalPattern};
+use drishti::native_host::protocol::{JsonValue, PartialIntent, SignalEnvelope, SignalPattern};
 use drishti::native_host::telemetry::TelemetryTap;
 use lgwks_std::id::Uuid;
 
@@ -382,25 +382,29 @@ fn an_unrecorded_telemetry_denial_answers_unaudited() -> Result<(), String> {
     })
 }
 
-/// The emits a token bucket throttled reach a tap with the next route that
-/// lands. A route the sink refuses delivers nothing, so it must hand the count
-/// on rather than spend it (Opus review of #1243, `emit.rs` `*slot = 0`).
-#[test]
-fn a_refused_route_keeps_the_throttled_count() -> Result<(), String> {
-    let harness = Harness::valid();
-    let handle = register(&harness, "widget.flood", TENANT, SESSION_ONE)?;
+/// Flood `send` until its bucket throttles three times, refuse the next
+/// route's record, then land one: `watcher`'s own tap must hear the three with
+/// the route that landed, since the refused route delivered nothing.
+fn refused_route_keeps_three<T>(
+    harness: &Harness,
+    watcher: &RegisteredHandle,
+    mut send: impl FnMut() -> Result<T, BrokerError>,
+) -> Result<(), String> {
     let counts = Arc::new(Mutex::new(Vec::new()));
     let heard = Arc::clone(&counts);
     let listener: TapListener = Arc::new(move |event: TapEvent| {
         lock_recover(&heard).push(event.rate_limited_count());
     });
-    tap_own(&harness, &handle, listener)?;
+    tap_own(harness, watcher, listener)?;
     let mut throttled = 0_u64;
     for _ in 0..1_000 {
-        match harness.broker().emit(&handle, "a.b", JsonValue::Null) {
+        match send() {
             Ok(_) => {}
             Err(BrokerError::RateLimited) => throttled = throttled.saturating_add(1),
-            Err(other) => return Err(format!("a flood emit answered {other}")),
+            Err(other) => {
+                lgwks_std::trace::debug!(%other, throttled, "a flood send was refused");
+                return Err(format!("a flood answered {other}"));
+            }
         }
         if throttled == 3 {
             break;
@@ -413,17 +417,79 @@ fn a_refused_route_keeps_the_throttled_count() -> Result<(), String> {
         .time()
         .set(harness.time().get().saturating_add(1_000));
     harness.refuse_audit(true);
-    let refused = harness.broker().emit(&handle, "a.b", JsonValue::Null);
+    let refused = send().map(drop);
     harness.refuse_audit(false);
-    ensure(refused.as_ref().err() == Some(&unaudited()), || {
+    ensure(refused == Err(unaudited()), || {
         format!("a refused route answered {refused:?}")
     })?;
-    harness
-        .broker()
-        .emit(&handle, "a.b", JsonValue::Null)
-        .map_err(|error| format!("the next emit failed: {error}"))?;
+    send().map_err(|error| format!("the next route failed: {error}"))?;
     let last = lock_recover(&counts).last().copied();
     ensure(last == Some(3), || {
-        format!("the landed route carried {last:?} throttled emits, not 3")
+        format!("the landed route carried {last:?} throttled sends, not 3")
+    })
+}
+
+/// The emits a token bucket throttled reach a tap with the next route that
+/// lands. A route the sink refuses delivers nothing, so it must hand the count
+/// on rather than spend it (Opus review of #1243, `emit.rs` `*slot = 0`).
+#[test]
+fn a_refused_route_keeps_the_throttled_count() -> Result<(), String> {
+    let harness = Harness::valid();
+    let handle = register(&harness, "widget.flood", TENANT, SESSION_ONE)?;
+    let broker = harness.broker();
+    refused_route_keeps_three(&harness, &handle, || {
+        broker.emit(&handle, "a.b", JsonValue::Null)
+    })
+}
+
+/// A refused revocation changed nothing, so it is a denial like any other: an
+/// `untap` or `unsubscribe` of an id the caller does not hold, whose denial the
+/// sink will not record, answers `Unaudited`, never a bare `InvalidHandle`
+/// (Opus review of #1243, `inspect.rs` and `emit.rs` `record_revocation`).
+#[test]
+fn an_unrecorded_refused_revocation_answers_unaudited() -> Result<(), String> {
+    let harness = Harness::valid();
+    let handle = register(&harness, "widget.revoker", TENANT, SESSION_ONE)?;
+    let broker = harness.broker();
+    let listener: TapListener = Arc::new(|event: TapEvent| drop(event));
+    let tapped = broker
+        .tap(&handle, Reach::Own, listener)
+        .map_err(|error| format!("tap: {error}"))?;
+    broker
+        .untap(&handle, &tapped)
+        .map_err(|error| format!("untap: {error}"))?;
+    let slot: Heard = Arc::new(Mutex::new(Vec::new()));
+    let held = broker
+        .subscribe(&handle, everything(), collector(&slot))
+        .map_err(|error| format!("subscribe: {error}"))?;
+    broker
+        .unsubscribe(&handle, &held)
+        .map_err(|error| format!("unsubscribe: {error}"))?;
+    harness.refuse_audit(true);
+    let untapped = broker.untap(&handle, &tapped);
+    let unsubscribed = broker.unsubscribe(&handle, &held);
+    harness.refuse_audit(false);
+    ensure(
+        untapped == Err(unaudited()) && unsubscribed == Err(unaudited()),
+        || format!("unrecorded refused revocations answered {untapped:?} and {unsubscribed:?}"),
+    )
+}
+
+/// The intent path keeps its throttled count through a refused route, as the
+/// widget path does (Opus review of #1243, `emit.rs` intent restore untested).
+#[test]
+fn a_refused_intent_route_keeps_the_throttled_count() -> Result<(), String> {
+    let harness = Harness::valid();
+    let watcher = register(&harness, "widget.watcher", TENANT, SESSION_ONE)?;
+    let broker = harness.broker();
+    let bar = broker
+        .register_command_bar(session(TENANT, SESSION_ONE)?)
+        .map_err(|error| format!("command bar: {error}"))?;
+    refused_route_keeps_three(&harness, &watcher, || {
+        let find = String::from("intent.find");
+        broker.emit_intent(
+            &bar,
+            PartialIntent::new(find, JsonValue::Null, String::from("/find")),
+        )
     })
 }

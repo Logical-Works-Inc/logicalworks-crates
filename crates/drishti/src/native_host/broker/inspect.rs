@@ -249,7 +249,6 @@ impl Broker {
             Err(BrokerError::InvalidHandle)
         };
         drop(state);
-        self.record_revocation(who, AuditAction::Revoke(Subject::Tap), &outcome);
-        outcome
+        self.revoke(who, AuditAction::Revoke(Subject::Tap), outcome)
     }
 }

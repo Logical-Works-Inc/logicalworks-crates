@@ -141,7 +141,7 @@ impl Broker {
             Some(registration) => (Caller::of(&registration.session), Ok(())),
         };
         let subject = Subject::Widget(handle.descriptor_id().to_owned());
-        self.record_revocation(caller, AuditAction::Revoke(subject), &outcome);
+        self.record_revocation(caller, AuditAction::Revoke(subject), outcome);
     }
 
     /// Register an ML peer: the grant must verify, must carry at least one
@@ -208,11 +208,12 @@ impl Broker {
         Ok(handle)
     }
 
-    /// Retire the ML peer `nonce` names; true when it was registered.
-    fn retire_ml_peer(&self, nonce: Uuid) -> bool {
+    /// Retire the ML peer `nonce` names, handing back the session it was
+    /// registered under; `None` when no live peer held the nonce.
+    fn retire_ml_peer(&self, nonce: Uuid) -> Option<SessionInvariant> {
         let mut state = self.lock();
-        state.ml_sessions.remove(&nonce);
-        state.ml_peers.remove(&nonce).is_some()
+        let session = state.ml_sessions.remove(&nonce);
+        state.ml_peers.remove(&nonce).and(session)
     }
 
     /// Unregister an ML peer. An unknown handle is audited as a denial.
@@ -233,13 +234,16 @@ impl Broker {
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     pub fn unregister_ml_peer(&self, handle: &MlHandle) {
-        let outcome = if self.retire_ml_peer(handle.nonce()) {
-            Ok(())
-        } else {
-            Err(BrokerError::InvalidHandle)
+        // A live peer's revocation is the session it was registered under; only
+        // a retired or forged handle is known by the tenant it claims.
+        let (caller, outcome) = match self.retire_ml_peer(handle.nonce()) {
+            Some(session) => (Caller::of(&session), Ok(())),
+            None => (
+                Caller::from_tenant(handle.tenant_id()),
+                Err(BrokerError::InvalidHandle),
+            ),
         };
-        let caller = Caller::from_tenant(handle.tenant_id());
-        self.record_revocation(caller, AuditAction::Revoke(Subject::MlPeer), &outcome);
+        self.record_revocation(caller, AuditAction::Revoke(Subject::MlPeer), outcome);
     }
 
     /// Register the singleton command bar. The injected grant store must
@@ -336,6 +340,6 @@ impl Broker {
             None => (Caller::from_bar(handle), Err(BrokerError::InvalidHandle)),
         };
         let action = AuditAction::Revoke(Subject::CommandBar);
-        self.record_revocation(caller, action, &outcome);
+        self.record_revocation(caller, action, outcome);
     }
 }
