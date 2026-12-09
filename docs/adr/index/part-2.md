@@ -69,3 +69,4 @@ The second part of the record index. The fields each record holds, and records 0
 | [0113](../0113-one-test-code-rule-in-lgwks-ast-scan.md) | One test-code rule, `lgwks_ast::scan::test_only_spans` |
 | [0116](../0116-the-logical-ci-job-drains-kache-and-reports-its-hit-rate.md) | The logical_ci job drains kache and reports its hit rate |
 | [0115](../0115-the-linux-suites-run-in-a-baked-image.md) | The Linux suites run in a baked image, and the longest chain of a run is cut first |
+| [0118](../0118-the-logical-ci-job-runs-on-hosted-linux-and-a-pull-request-runs-its-fast-gates.md) | The logical_ci job runs on hosted Linux, and a pull request runs its fast gates |

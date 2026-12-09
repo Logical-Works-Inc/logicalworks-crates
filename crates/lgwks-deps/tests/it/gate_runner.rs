@@ -49,6 +49,27 @@ fn runner_problems(workflow: &str) -> Vec<String> {
     problems
 }
 
+/// Source: run 48231158312 on hosted Linux, logical_ci v0.4.12: A02 54 s and A10 1.9 s passed, and
+/// A11 (`nextest -p lgwks_deps --run-ignored=all`, the whole suite) was killed at 397 s of its
+/// 420 s budget, so no pull request could finish under 300 s with it. Requirement proved (ADR
+/// 0118): a pull request adopts the gates A02 and A10, and a push to `main` adopts every family.
+#[test]
+fn a_pull_request_runs_the_fast_gates_and_main_runs_every_gate() -> TestResult {
+    let workflow = std::fs::read_to_string(root().join(".github/workflows/logical_ci.yml"))?;
+    assert_eq!(
+        env_value(&workflow, "LCI_GATES"),
+        Some("${{ github.event_name == 'pull_request' && 'A02,A10' || '' }}"),
+        "a pull request adopts A02 and A10, every other event the engine's default set"
+    );
+    let slow = workflow.replacen("'A02,A10'", "'A02,A10,A11'", 1);
+    assert_ne!(slow, workflow, "the gate list the control edits must exist");
+    assert!(
+        env_value(&slow, "LCI_GATES").is_some_and(|gates| gates.contains("A11")),
+        "a pull request that adopts A11 is named by the value the control reads"
+    );
+    Ok(())
+}
+
 /// The committed job runs on hosted Linux with the Linux engine, and each way back is named.
 #[test]
 fn the_logical_ci_gate_runs_on_hosted_linux_with_the_linux_engine() -> TestResult {

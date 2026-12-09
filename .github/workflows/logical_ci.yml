@@ -50,7 +50,11 @@ jobs:
       CARGO_TERM_COLOR: never
       LCI_TENANT: crates
       LCI_HARDNESS: C
-      LCI_GATES: ''
+      # A pull request runs the scale and regression gates: A02 took 54 s and A10 1.9 s on hosted
+      # Linux (run 48231158312). A11 runs the whole lgwks_deps suite with its ignored tests
+      # (`nextest --run-ignored=all`) and was killed at 397 s of its 420 s budget there, so it runs
+      # on a push to `main` alone, where the empty value adopts every family (ADR 0118).
+      LCI_GATES: ${{ github.event_name == 'pull_request' && 'A02,A10' || '' }}
       LCI_RELEASE: v0.4.12
       # The engine built every lane's Rust into its own cache directory, which
       # no rust-cache entry holds, so A02 compiled the workspace cold on every
