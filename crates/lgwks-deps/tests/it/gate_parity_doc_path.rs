@@ -16,9 +16,10 @@ use std::process::Command;
 type TestResult = Result<(), Box<dyn Error>>;
 
 /// Every file the binary reads, relative to the repository root.
-const READS: [&str; 8] = [
+const READS: [&str; 9] = [
     "scripts/gate-lanes.toml",
     ".github/workflows/ci.yml",
+    ".github/workflows/ci-image.yml",
     ".github/workflows/pages.yml",
     ".github/workflows/logical_ci.yml",
     ".github/workflows/consumer-gate.yml",

@@ -1,0 +1,61 @@
+name: ci-image
+# Builds the image the Linux suites of ci.yml run in (ADR 0115). The tag is the
+# first 16 hex digits of the Dockerfile's SHA-256, the formula `ci.yml` uses to
+# look for it, so a tag that exists is never built again and never changes.
+# `ci.yml` runs a row in the plain `rust` image until the tag it wants exists,
+# so a pull request that moves a pin is never held for this build.
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/ci-image/Dockerfile
+      - .github/workflows/ci-image.yml
+  pull_request:
+    paths:
+      - .github/ci-image/Dockerfile
+      - .github/workflows/ci-image.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: ci-image-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  image:
+    name: Build the CI image
+    # A fork's pull request gets a read-only token and cannot push.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - name: Name the image by its inputs
+        id: tag
+        run: |
+          set -euo pipefail
+          sum="$(sha256sum .github/ci-image/Dockerfile)"
+          echo "image=ghcr.io/logical-works-inc/lgwks-ci:${sum:0:16}" >> "${GITHUB_OUTPUT}"
+      - name: Log in to GHCR
+        env:
+          TOKEN: ${{ github.token }}
+        run: echo "${TOKEN}" | docker login ghcr.io -u "${GITHUB_ACTOR}" --password-stdin
+      # A tag is the hash of what it holds: one that exists is never rebuilt, so
+      # a pull request never replaces the image main's rows run in.
+      - name: Build, run once and push the image when its tag is new
+        env:
+          IMAGE: ${{ steps.tag.outputs.image }}
+        run: |
+          set -euo pipefail
+          if docker manifest inspect "${IMAGE}" >/dev/null 2>&1; then
+            echo "${IMAGE} exists; nothing to build"
+            exit 0
+          fi
+          docker build --pull -t "${IMAGE}" .github/ci-image
+          pinned="$(awk -F'"' '/^channel/ { print $2 }' rust-toolchain.toml)"
+          docker run --rm "${IMAGE}" sh -c "rustc +${pinned} --version && cargo +${pinned} clippy --version && cargo-nextest nextest --version && sqlite3 --version && setpriv --version && jq --version"
+          docker push "${IMAGE}"
+          docker image inspect "${IMAGE}" --format 'pushed {{.Id}} {{.Size}} bytes'

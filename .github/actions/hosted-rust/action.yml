@@ -43,6 +43,15 @@ inputs:
       so it skips restoring a dependency build it would never read.
     required: false
     default: "true"
+  kache:
+    description: >
+      Whether the job compiles through kache. A hit costs a download, 1.1 to 1.4 s
+      each, and a unit that `cargo check` builds in less than that is slower as a
+      hit than compiled: the workspace clippy leg took 215 s on 525 hits and 205
+      misses, the hits ~10 min of overhead for 0.4x that in compile work it
+      saved (run 48083894659).
+    required: false
+    default: "true"
   save-cache:
     description: >
       Whether main saves this job's dependency build. GitHub holds 10 GB per
@@ -59,11 +68,61 @@ runs:
     # `.cargo/config.toml` runs every build through clippy-driver, so every
     # toolchain carries clippy whatever a caller passes: the stable Pages job
     # passed none and cargo exited 1 with no message (check-gate-parity rule 10).
+    # The Linux rows run in an image that already holds the pinned toolchain, its
+    # components and nextest (ADR 0115), so a row there installs neither. The
+    # step answers only for what it finds: another date, a missing component, a
+    # stale nextest or a runner with no rustup each leave that install on.
+    - name: Look for the baked toolchain and nextest
+      id: baked
+      shell: bash
+      env:
+        PIN: ${{ inputs.toolchain }}
+        WANT: clippy${{ inputs.components != '' && ',' || '' }}${{ inputs.components }}
+        NEXTEST_WANT: "0.9.149"
+      run: |
+        set -euo pipefail
+        toolchain=false
+        nextest=false
+        listed=""
+        if command -v rustup >/dev/null 2>&1 && listed="$(rustup toolchain list --quiet 2>/dev/null)"; then
+          case $'\n'"${listed}" in
+            *$'\n'"${PIN}"-*) toolchain=true ;;
+          esac
+        fi
+        if [ "${toolchain}" = true ]; then
+          installed="$(rustup component list --toolchain "${PIN}" --installed 2>/dev/null || true)"
+          IFS=, read -r -a wanted <<< "${WANT}"
+          for component in "${wanted[@]}"; do
+            component="${component// /}"
+            if [ -z "${component}" ]; then continue; fi
+            case $'\n'"${installed}" in
+              *$'\n'"${component}"|*$'\n'"${component} "*|*$'\n'"${component}"-*) ;;
+              *) toolchain=false ;;
+            esac
+          done
+        fi
+        if command -v cargo-nextest >/dev/null 2>&1; then
+          case "$(cargo-nextest --version 2>/dev/null || true)" in
+            *" ${NEXTEST_WANT} "*) nextest=true ;;
+          esac
+        fi
+        echo "toolchain=${toolchain}" >> "${GITHUB_OUTPUT}"
+        echo "nextest=${nextest}" >> "${GITHUB_OUTPUT}"
+        echo "baked toolchain: ${toolchain}; baked nextest: ${nextest}"
     - name: Pin Rust
+      if: steps.baked.outputs.toolchain != 'true'
       uses: dtolnay/rust-toolchain@stable
       with:
         toolchain: ${{ inputs.toolchain }}
         components: clippy${{ inputs.components != '' && ',' || '' }}${{ inputs.components }}
+    # The toolchain action exports `CARGO_TERM_COLOR=always`, and the dependency key
+    # below hashes every `CARGO*` variable, so a row that skips the action sets the
+    # same one: without it the baked rows keyed 577fa8e7c0ac against main's
+    # 5a1e37430be3 and rebuilt every dependency (run 48155409062, ADR 0115).
+    - name: Match the toolchain action's one cargo variable
+      if: steps.baked.outputs.toolchain == 'true'
+      shell: bash
+      run: echo "CARGO_TERM_COLOR=always" >> "${GITHUB_ENV}"
     # rust-cache hashes every installed toolchain, so one the image adds rotates
     # the key and throws the cache away (run 39379487172: image 20261018.339.1
     # added stable beside the pin and the std-full job compiled cold).
@@ -240,7 +299,7 @@ runs:
     # checkout path: kache served 224 of 226 crates in 34 s, where the wrapper it
     # replaced served 141 of 200 in 112 s.
     - name: Install kache
-      if: inputs.caches == 'true'
+      if: inputs.caches == 'true' && inputs.kache == 'true'
       shell: bash
       env:
         KACHE_VERSION: "2.3.0"
@@ -297,7 +356,7 @@ runs:
     # rustc 2 slots of a 4-CPU pool, so cargo ran half its jobs: 125 s against
     # 76 s for the same 8 workspace crates.
     - name: Set up kache as the compiler wrapper
-      if: inputs.caches == 'true'
+      if: inputs.caches == 'true' && inputs.kache == 'true'
       shell: bash
       env:
         TOKEN: ${{ github.token }}
@@ -347,7 +406,7 @@ runs:
           echo "CARGO_INCREMENTAL=0"
         } >> "${GITHUB_ENV}"
     - name: Install cargo-nextest
-      if: inputs.nextest == 'true'
+      if: inputs.nextest == 'true' && steps.baked.outputs.nextest != 'true'
       continue-on-error: true
       uses: taiki-e/install-action@v2
       with:
