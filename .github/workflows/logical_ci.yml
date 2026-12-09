@@ -5,7 +5,7 @@ name: logical_ci
 # 0 s on every run. The job below is logical_ci's own gate.yml at
 # Logical-Works-Inc/logical_ci@d0daddd235a8558de5465620714a314dcd2229db (#215),
 # step for step on its release assets (the Linux pair here), re-pinned to
-# the signed v0.4.11 release: its ci/fault-tolerance runs only the members a change
+# pin the signed v0.4.12 release: its ci/fault-tolerance runs only the members a change
 # reaches, and `plan --builds` prints what its compile lanes build, so this job prebuilds
 # exactly that (logical_ci#549; v0.4.9 ran A02 and A11 out of their lanes, run 45392276274).
 # v0.4.10's reach was still the whole workspace here, because `.cargo/audit.toml` is in no
@@ -38,7 +38,7 @@ jobs:
     # Hosted Linux, free on this public repository. The Apple-silicon runner took 620 to 863 s a
     # run (runs 48213887178, 48209488797, 48202729314) and killed A10 and A11 at 397 s of 420 s.
     # v0.4.11 refused `ci` on Linux ("until per-run key isolation lands", run 48229792085).
-    # v0.4.12 contains the lanes there (logical_ci#566, #85) and ships the linux-arm64 pair.
+    # logical_ci v0.4.12 publishes a linux-arm64 pair and contains the lanes there (#566, #85).
     runs-on: ubuntu-24.04-arm
     # Warm, the job is setup, a prebuild that compiles nothing and its lanes.
     # Cold, the printed builds took 12.3 min (4 m 03 s A02, 1 m 45 s loom,
