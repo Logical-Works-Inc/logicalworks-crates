@@ -1,6 +1,8 @@
 # ADR 0117: a pull request runs the docs rows when a rustdoc input changes
 
-Status: **proposed**, 2026-12-08
+Status: **accepted**, 2026-12-09
+Approved-By: AskUserQuestion 047febb1-cfa4-5107-a1c8-3c4a3a15390e/toolu_01UaRHiyR86raCg8UbCEm6dh
+Director answer: "Accept ADR 0117 (Recommended)"
 
 Stakeholders: every author who merges to `main`; the lead who reviews and merges.
 Concerns: a red `main` that no pull request showed; row cost (42 s, 101 s and 137 s on `main`).
@@ -24,6 +26,10 @@ defect reached `main` because the only rows that could see it never ran before t
 Bazel and nextest-style CI select checks by the inputs a change reaches, never by a blanket skip
 (https://bazel.build/remote/caching). A check whose inputs did not change is skipped, and a check whose inputs did
 change runs before the merge.
+
+The projects the rejected alternative follows run a docs job on every pull request: tokio's
+`.github/workflows/ci.yml` and cargo's `.github/workflows/main.yml`. This repository's three rows cost 49 s to 152 s
+beside suites that run longer, so selecting by input keeps their safety at the cost of a changed-path list.
 
 Strategic fit: the Director's order of 2026-12-08, "ALL CI SHOULD BE FAST, EFFICINET AND META CHECKING WHERE
 POSSIBLE", and the mission line that `main` stays shippable.
@@ -51,7 +57,9 @@ examples, benches or reader pages costs nothing more.
 
 ## Measured
 
-To be filled from this pull request's own run: the three rows ran and passed, with their seconds.
+Run 48223902368 on head 4778982 (pull request 1245): the three rows ran and passed, `all-features` 152 s, `default`
+121 s and `no-default-features` 49 s, against 137 s, 101 s and 42 s on `main`. The run's wall was 207 s, and all 73
+checks passed or skipped.
 
 ## Correspondence
 
