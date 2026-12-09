@@ -17,7 +17,8 @@
 "crates/drishti/src/canvas_scene/model.rs" = 19
 "crates/drishti/src/canvas_scene/scene.rs" = 12
 "crates/drishti/src/canvas_scene/scene/query.rs" = 14
-"crates/drishti/src/cli.rs" = 23
+# +1: `drive::broker_over`, a frozen broker over any sink (ADR 0114).
+"crates/drishti/src/cli.rs" = 24
 "crates/drishti/src/design.rs" = 66
 "crates/drishti/src/ink_lab.rs" = 35
 "crates/drishti/src/ink_lab/engine.rs" = 12
@@ -42,19 +43,25 @@
 "crates/drishti/src/motion/node/tween.rs" = 12
 "crates/drishti/src/motion/patch.rs" = 12
 "crates/drishti/src/motion/scrub.rs" = 9
-"crates/drishti/src/native_host.rs" = 11
+# +1: `pub mod audit_log` (ADR 0114).
+"crates/drishti/src/native_host.rs" = 12
 "crates/drishti/src/native_host/attest.rs" = 26
 "crates/drishti/src/native_host/attest/app_attest.rs" = 11
 "crates/drishti/src/native_host/attest/apple.rs" = 1
 "crates/drishti/src/native_host/attest/der.rs" = 4
 "crates/drishti/src/native_host/attest/trustzone.rs" = 2
-"crates/drishti/src/native_host/broker.rs" = 13
+# The durable audit log, its record and error, two bounds (ADR 0114).
+"crates/drishti/src/native_host/audit_log.rs" = 16
+# Six registration doors moved to broker/registry.rs (size law, ADR 0114).
+"crates/drishti/src/native_host/broker.rs" = 7
 "crates/drishti/src/native_host/broker/audit.rs" = 23
 "crates/drishti/src/native_host/broker/emit.rs" = 5
-"crates/drishti/src/native_host/broker/grant.rs" = 16
+# +1: `AuditFault`, why a sink did not record (ADR 0114).
+"crates/drishti/src/native_host/broker/grant.rs" = 17
 "crates/drishti/src/native_host/broker/handles.rs" = 32
 "crates/drishti/src/native_host/broker/inspect.rs" = 3
 "crates/drishti/src/native_host/broker/limits.rs" = 2
+"crates/drishti/src/native_host/broker/registry.rs" = 6
 "crates/drishti/src/native_host/capability.rs" = 4
 "crates/drishti/src/native_host/cbor.rs" = 6
 "crates/drishti/src/native_host/command_bar.rs" = 5
@@ -466,7 +473,7 @@
 "crates/drishti/src/canvas_scene/model.rs" = 17
 "crates/drishti/src/canvas_scene/scene.rs" = 11
 "crates/drishti/src/canvas_scene/scene/query.rs" = 14
-"crates/drishti/src/cli.rs" = 22
+"crates/drishti/src/cli.rs" = 23
 "crates/drishti/src/ink_lab.rs" = 3
 "crates/drishti/src/motion/clock.rs" = 4
 "crates/drishti/src/motion/easing.rs" = 5
@@ -491,13 +498,17 @@
 "crates/drishti/src/native_host/attest/apple.rs" = 1
 "crates/drishti/src/native_host/attest/der.rs" = 4
 "crates/drishti/src/native_host/attest/trustzone.rs" = 2
-"crates/drishti/src/native_host/broker.rs" = 9
+# The broker's sink sits below `script!`, so the log's doors show their direct call (ADR 0114).
+"crates/drishti/src/native_host/audit_log.rs" = 16
+# Six examples moved with their doors to broker/registry.rs (ADR 0114).
+"crates/drishti/src/native_host/broker.rs" = 3
 "crates/drishti/src/native_host/broker/audit.rs" = 23
 "crates/drishti/src/native_host/broker/emit.rs" = 5
-"crates/drishti/src/native_host/broker/grant.rs" = 16
+"crates/drishti/src/native_host/broker/grant.rs" = 17
 "crates/drishti/src/native_host/broker/handles.rs" = 32
 "crates/drishti/src/native_host/broker/inspect.rs" = 3
 "crates/drishti/src/native_host/broker/limits.rs" = 2
+"crates/drishti/src/native_host/broker/registry.rs" = 6
 "crates/drishti/src/native_host/capability.rs" = 4
 "crates/drishti/src/native_host/cbor.rs" = 6
 "crates/drishti/src/native_host/command_bar.rs" = 5

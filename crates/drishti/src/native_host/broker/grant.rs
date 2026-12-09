@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use lgwks_macros::Error;
 use lgwks_std::id::Uuid;
 
 use super::super::protocol::SignalEnvelope;
@@ -74,15 +75,39 @@ pub type VerifyGrantFn = Arc<dyn Fn(&SignedMlGrant) -> GrantVerificationResult +
 /// ```
 pub type GrantFn = Arc<dyn Fn(&SessionInvariant, &Permission) -> bool + Send + Sync>;
 
-/// Injected audit sink: sees every decision, required at construction.
+/// Injected audit sink: sees every decision, required at construction. It
+/// answers whether the record holds; a refused record refuses the decision
+/// with [`BrokerError::Unaudited`](super::BrokerError::Unaudited), and
+/// nothing that decision would have granted remains.
 /// # Examples
 /// ```
 /// use std::sync::Arc;
-/// use drishti::native_host::broker::{AuditEvent, AuditFn};
-/// let sink: AuditFn = Arc::new(|event: &AuditEvent| drop(event.seq()));
+/// use drishti::native_host::broker::{AuditEvent, AuditFault, AuditFn};
+/// let sink: AuditFn = Arc::new(|event: &AuditEvent| {
+///     if event.seq() < 8 { Ok(()) } else { Err(AuditFault::Full) }
+/// });
 /// assert_eq!(Arc::strong_count(&sink), 1);
 /// ```
-pub type AuditFn = Arc<dyn Fn(&AuditEvent) + Send + Sync>;
+pub type AuditFn = Arc<dyn Fn(&AuditEvent) -> Result<(), AuditFault> + Send + Sync>;
+
+/// Why an audit sink did not record an event.
+/// # Examples
+/// ```
+/// use drishti::native_host::broker::AuditFault;
+/// assert_eq!(AuditFault::Full.to_string(), "audit queue full");
+/// let down = AuditFault::Unavailable("disk I/O error".into());
+/// assert_eq!(down.to_string(), "audit store unavailable: disk I/O error");
+/// ```
+#[derive(Clone, Debug, PartialEq, Eq, Error)]
+#[non_exhaustive]
+pub enum AuditFault {
+    /// The sink's bounded queue is full: backpressure, refused at once.
+    #[error("audit queue full")]
+    Full,
+    /// The sink could not make the record durable.
+    #[error("audit store unavailable: {0}")]
+    Unavailable(String),
+}
 
 /// ML grant verification outcome.
 /// # Examples

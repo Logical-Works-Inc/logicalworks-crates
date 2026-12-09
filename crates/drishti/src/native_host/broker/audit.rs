@@ -99,16 +99,20 @@ pub struct Caller {
     scope: Scope,
     /// User subject the session acts for.
     user_sub: String,
+    /// True when the broker resolved this caller itself (an authenticated
+    /// session or a live registration), false when it is only what a forged or
+    /// retired handle claims. A claimed tenant is not the tenant that acted.
+    verified: bool,
 }
 
 impl Caller {
     /// The caller behind an authenticated session.
     pub(super) fn of(session: &SessionInvariant) -> Self {
-        Self::claimed(
-            session.tenant_id(),
-            session.session_id(),
-            session.user_sub(),
-        )
+        Self {
+            scope: Scope::new(session.tenant_id(), session.session_id()),
+            user_sub: session.user_sub().to_owned(),
+            verified: true,
+        }
     }
 
     /// A caller known only by what it claims (a forged or retired handle).
@@ -116,7 +120,14 @@ impl Caller {
         Self {
             scope: Scope::new(tenant_id, session_id),
             user_sub: user_sub.to_owned(),
+            verified: false,
         }
+    }
+
+    /// Whether the broker resolved this caller itself; a claimed caller's
+    /// tenant is what its handle says, not who acted.
+    pub(crate) const fn verified(&self) -> bool {
+        self.verified
     }
 
     /// The caller a widget handle claims.
@@ -334,9 +345,9 @@ pub enum Decision {
 impl Decision {
     /// The decision a broker result records.
     pub(super) fn of<T>(result: &Result<T, BrokerError>) -> Self {
-        match result.as_ref().err() {
-            None => Self::Allowed,
-            Some(error) => Self::Denied(error.clone()),
+        match *result {
+            Ok(_) => Self::Allowed,
+            Err(ref error) => Self::Denied(error.clone()),
         }
     }
 

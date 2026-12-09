@@ -325,6 +325,7 @@ fn drive_broker(digest: &mut String, session: &SessionInvariant) -> Result<(), F
         &Permission::CrossTenantInspect.to_string(),
     )?;
     audit_drive::trail(digest, &events)?;
+    audit_drive::durable(digest, session)?;
     Ok(())
 }
 
