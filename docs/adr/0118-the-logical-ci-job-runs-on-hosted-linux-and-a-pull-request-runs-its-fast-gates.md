@@ -57,7 +57,12 @@ UNMEASURED on every run, so nothing a merge relied on is lost. Main still runs A
 
 ## Measured
 
-To be filled from this pull request's own run.
+Run 48245439805 on head f578d7e (pull request 1246): `logical_ci GO (scoped: A02,A10)`, the first GO of this job.
+`Prepare this repository's Rust` 10 s, `Build what the compile lanes start from` 470 s, `Run ci` 28 s (A02 27.9 s,
+A10 2.0 s); the job took 8 m 38 s. The build is cold: only `main` saves a dependency build, and none exists yet for
+Linux, so the pull request restored nothing ("Cache not found"). Run 48231158312 (all three gates, cold): A02 54 s,
+A10 1.9 s, A11 killed at 397 s, UNMEASURED, 886 s. The warm figure is read from the first `main` run after merge and
+the next pull request that follows it.
 
 ## Correspondence
 
