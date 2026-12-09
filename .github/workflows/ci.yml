@@ -114,6 +114,7 @@ jobs:
       code: ${{ steps.classify.outputs.code }}
       bot: ${{ steps.route.outputs.bot }}
       bot_key: ${{ steps.classify.outputs.key }}
+      docs: ${{ steps.classify.outputs.docs }}
     steps:
       - uses: actions/checkout@v7
       # Blast-radius routing (ADR 0086). `bot` is false when no changed path is
@@ -147,6 +148,18 @@ jobs:
               *) kind=bot ;;
             esac
           }
+          # `docs` is true when a path can change rustdoc's output, so a pull request runs the
+          # `docs` rows for it (run 48202729372: a dangling link merged because none did). Tests,
+          # examples and benches are not documented by `cargo doc --no-deps`. A page a crate's
+          # docs include (`README.md`, `VISION.md`, a `skills/*/SKILL.md`) is an input;
+          # ci_changes.rs holds every such include to this list.
+          rustdoc_input() {
+            case "$1" in
+              crates/*/src/*|crates/*/Cargo.toml|crates/*/*.md|skills/*) return 0 ;;
+              Cargo.toml|Cargo.lock|rust-toolchain*|.cargo/*|scripts/doc-lanes.sh|.github/workflows/ci.yml) return 0 ;;
+              *) return 1 ;;
+            esac
+          }
           files=""
           if [ -n "${PR}" ]; then
             # A listing GitHub refuses (HTTP 500 under load, run 45417609208) is empty, so it is code.
@@ -157,9 +170,11 @@ jobs:
           fi
           code=false
           bot=false
-          if [ -z "${files}" ]; then code=true; bot=true; fi
+          docs=false
+          if [ -z "${files}" ]; then code=true; bot=true; docs=true; fi
           while IFS= read -r file; do
             if [ -z "${file}" ]; then continue; fi
+            if rustdoc_input "${file}"; then docs=true; fi
             kind_of "${file}"
             case "${kind}" in
               bot) code=true; bot=true ;;
@@ -174,9 +189,10 @@ jobs:
           {
             echo "code=${code}"
             echo "bot=${bot}"
+            echo "docs=${docs}"
             echo "key=bot-listings-${sum%% *}"
           } >> "${GITHUB_OUTPUT}"
-          echo "code changed: ${code}; lgwks_bot inputs changed: ${bot}"
+          echo "code changed: ${code}; lgwks_bot inputs changed: ${bot}; rustdoc inputs changed: ${docs}"
       # The bot rows skip only when main's run of these inputs left their
       # suite listings, which the simulation lane counts.
       - name: Cache lookup for main's lgwks_bot listings of these inputs
@@ -1065,7 +1081,7 @@ jobs:
   docs:
     name: Docs and release gates (${{ matrix.lane }})
     needs: changes
-    if: needs.changes.outputs.code == 'true' && github.event_name != 'pull_request'
+    if: needs.changes.outputs.code == 'true' && (github.event_name != 'pull_request' || needs.changes.outputs.docs == 'true')
     runs-on: ubuntu-24.04-arm
     timeout-minutes: ${{ github.event_name == 'push' && 15 || 5 }}
     strategy:

@@ -221,6 +221,52 @@ fn the_queue_runs_what_a_pull_request_skips() -> TestResult {
     Ok(())
 }
 
+/// Source: ci run 48202729372 (main, 2026-12-08): a broken rustdoc link merged because no pull
+/// request ran the `docs` rows. Requirement proved: the `docs` job runs on a pull request exactly
+/// when the changes job's `docs` output says a rustdoc input changed, on every other event
+/// whenever code changed, and a pull request that skips it still passes the verdict.
+#[test]
+fn the_docs_rows_run_on_a_pull_request_that_changes_rustdoc_input() -> TestResult {
+    let text = workflow()?;
+    let conditions = job_conditions(&text);
+    let docs = conditions
+        .iter()
+        .find_map(|&(id, held)| (id == "docs").then_some(held))
+        .flatten()
+        .ok_or("the docs job has no `if`")?;
+    assert_eq!(
+        docs,
+        "needs.changes.outputs.code == 'true' && (github.event_name != 'pull_request' || needs.changes.outputs.docs == 'true')"
+    );
+    assert!(
+        text.contains("      docs: ${{ steps.classify.outputs.docs }}\n"),
+        "the changes job hands the docs flag to its dependents"
+    );
+    assert!(
+        named(&text, "QUEUE_ONLY")?.contains(&"docs"),
+        "a pull request that changed no rustdoc input may skip the rows"
+    );
+    let skipped = [("tests_linux", "success"), ("docs", "skipped")];
+    assert!(verdict(
+        "docs-skipped-pr",
+        "pull_request",
+        "true",
+        &skipped
+    )?);
+    assert!(!verdict(
+        "docs-skipped-queue",
+        "merge_group",
+        "true",
+        &skipped
+    )?);
+    let failed = [("tests_linux", "success"), ("docs", "failure")];
+    assert!(
+        !verdict("docs-failed-pr", "pull_request", "true", &failed)?,
+        "a docs row that ran and failed fails the pull request"
+    );
+    Ok(())
+}
+
 /// Each way the failure receipt of a failed row is lost, or `None`.
 fn receipt_problem(text: &str) -> Option<&'static str> {
     let required: [(&str, &str); 4] = [

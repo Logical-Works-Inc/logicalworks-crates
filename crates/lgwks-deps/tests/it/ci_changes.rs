@@ -237,6 +237,101 @@ fn a_failed_listing_is_code_and_a_docs_listing_is_not() -> TestResult {
     fixture.finish()
 }
 
+/// Source: ci run 48202729372 (main, 2026-12-08). `docs` was QUEUE_ONLY, so no pull request ran
+/// the three `Docs and release gates` rows, and a dangling intra-doc link in `lgwks_std::hash`
+/// merged and turned main red on 11 pushes. Requirement proved: a pull request runs the rows when
+/// a changed path can change rustdoc's output (a crate's `src/`, manifest or README, the
+/// workspace manifest and lock, the lane script and the workflow) or the listing failed, and
+/// skips them for a change that only reaches tests, examples, benches or reader pages.
+#[test]
+fn a_rustdoc_input_runs_the_docs_rows_on_a_pull_request() -> TestResult {
+    let fixture = Fixture::new("docs-route", &[("Cargo.toml", "[workspace]\n")])?;
+    let cases = [
+        ("failed-listing", "", 1, "true"),
+        ("empty", "", 0, "true"),
+        ("source", "crates/lgwks-std/src/hash.rs", 0, "true"),
+        (
+            "nested-source",
+            "crates/lgwks-bot/src/rt/pool.rs",
+            0,
+            "true",
+        ),
+        ("manifest", "crates/lgwks-deps/Cargo.toml", 0, "true"),
+        ("readme", "crates/lgwks-std/README.md", 0, "true"),
+        ("workspace-manifest", "Cargo.toml", 0, "true"),
+        ("lock", "Cargo.lock", 0, "true"),
+        ("lane-script", "scripts/doc-lanes.sh", 0, "true"),
+        ("workflow", ".github/workflows/ci.yml", 0, "true"),
+        (
+            "mixed",
+            "docs/guide.md\ncrates/lgwks-ast/tests/it/a.rs\ncrates/lgwks-ast/src/lib.rs",
+            0,
+            "true",
+        ),
+        ("page", "docs/guide.md\nllms.txt\nGOVERNANCE.md", 0, "false"),
+        (
+            "tests",
+            "crates/lgwks-ast/tests/it/sim_scan_examples.rs\ncrates/lgwks-deps/benches/a.rs",
+            0,
+            "false",
+        ),
+        ("examples", "crates/lgwks-deps/examples/a.rs", 0, "false"),
+        ("other-workflow", ".github/workflows/larry.yml", 0, "false"),
+    ];
+    for (case, listing, exit, docs) in cases {
+        let (status, written) = fixture.classify(listing, exit)?;
+        assert_eq!(status, Some(0), "{case}: the step must not fail the run");
+        assert_eq!(
+            written.get("docs").map(String::as_str),
+            Some(docs),
+            "{case}"
+        );
+    }
+    fixture.finish()
+}
+
+/// Every file a crate's own docs include is a rustdoc input too, so a change to it runs the rows.
+#[test]
+fn every_file_a_crate_doc_includes_runs_the_docs_rows() -> TestResult {
+    let root = repo()?;
+    let mut files = Vec::new();
+    for entry in fs::read_dir(root.join("crates"))? {
+        let src = entry?.path().join("src");
+        if src.is_dir() {
+            sources(&src, &mut files)?;
+        }
+    }
+    let mut targets = BTreeSet::new();
+    for file in &files {
+        let text = fs::read_to_string(file)?;
+        let dir = file.parent().ok_or("no dir")?;
+        for line in text.lines() {
+            let line = line.trim_start();
+            if !(line.starts_with("#![doc") || line.starts_with("#[doc")) {
+                continue;
+            }
+            for path in included(line) {
+                let target = normal(&dir.join(path));
+                targets.insert(target.strip_prefix(&root)?.to_string_lossy().into_owned());
+            }
+        }
+    }
+    let fixture = Fixture::new("docs-includes", &[("Cargo.toml", "[workspace]\n")])?;
+    let mut missed = Vec::new();
+    for path in &targets {
+        let (_, written) = fixture.classify(path, 0)?;
+        if written.get("docs").map(String::as_str) != Some("true") {
+            missed.push(path.clone());
+        }
+    }
+    assert_eq!(
+        missed,
+        Vec::<String>::new(),
+        "a change to a file a crate's docs include must run the docs rows"
+    );
+    fixture.finish()
+}
+
 #[test]
 fn the_listings_key_moves_only_with_a_bot_input() -> TestResult {
     let base = [

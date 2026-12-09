@@ -68,3 +68,4 @@ The second part of the record index. The fields each record holds, and records 0
 | [0112](../0112-publish-the-2026-12-08-release.md) | Publish every crate at the 2026-12-08 milestone |
 | [0113](../0113-one-test-code-rule-in-lgwks-ast-scan.md) | One test-code rule, `lgwks_ast::scan::test_only_spans` |
 | [0116](../0116-the-logical-ci-job-drains-kache-and-reports-its-hit-rate.md) | The logical_ci job drains kache and reports its hit rate |
+| [0117](../0117-a-pull-request-runs-the-docs-rows-when-rustdoc-input-changes.md) | A pull request runs the docs rows when a rustdoc input changes |
