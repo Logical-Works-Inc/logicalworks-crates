@@ -97,5 +97,16 @@ fn the_logical_ci_gate_runs_on_hosted_linux_with_the_linux_engine() -> TestResul
         found.iter().any(|line| line.contains("Linux bytes")),
         "a job that runs the macOS engine is named: {found:?}"
     );
+
+    let mac_path = workflow.replacen("logical_ci-${LCI_PLATFORM}", "logical_ci-macos-arm64", 1);
+    assert_ne!(
+        mac_path, workflow,
+        "the asset path the control hardcodes must exist"
+    );
+    assert_eq!(
+        runner_problems(&mac_path),
+        vec!["logical_ci.yml still names the macOS bytes".to_owned()],
+        "a step that names the macOS asset while the platform stays Linux is named"
+    );
     Ok(())
 }
