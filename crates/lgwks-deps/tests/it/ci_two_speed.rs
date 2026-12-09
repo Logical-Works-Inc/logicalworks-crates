@@ -72,8 +72,9 @@ fn gated<'text>(text: &'text str, condition: &str) -> Vec<&'text str> {
     jobs
 }
 
-/// The body of step `name`'s `run: |` block, its indent removed.
-fn step_body(text: &str, name: &str) -> Result<String, Box<dyn Error>> {
+/// The body of step `name`'s `run: |` block, its indent removed. The one
+/// reader of a step in a workflow or action text; `ci_image` calls it too.
+pub(crate) fn step_body(text: &str, name: &str) -> Result<String, Box<dyn Error>> {
     let wanted = format!("- name: {name}");
     let mut lines = text
         .lines()
