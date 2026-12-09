@@ -1,6 +1,7 @@
 //! `hash` owns content-addressable hashing and enforces INV-HASH-DETERMINISTIC:
 //! the same input bytes always produce the same digest, and the digest is the
-//! BLAKE3 algorithm, the sole content-identity hash in this crate.
+//! BLAKE3 algorithm, the sole content-identity hash in this crate. The module is
+//! behind feature `hash`.
 //!
 //! It owns BLAKE3's three modes: [`blake3`] hashes, [`keyed`] authenticates
 //! under a 32-byte key, and [`derive_key`] derives a [`Key`] from material
