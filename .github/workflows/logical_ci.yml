@@ -4,8 +4,8 @@ name: logical_ci
 # public repository call a private reusable workflow: the `uses:` call failed in
 # 0 s on every run. The job below is logical_ci's own gate.yml at
 # Logical-Works-Inc/logical_ci@d0daddd235a8558de5465620714a314dcd2229db (#215),
-# step for step on its macos-arm64 asset, re-pinned to
-# pin the signed v0.4.11 release: its ci/fault-tolerance runs only the members a change
+# step for step on its release assets (the Linux pair here), re-pinned to
+# the signed v0.4.11 release: its ci/fault-tolerance runs only the members a change
 # reaches, and `plan --builds` prints what its compile lanes build, so this job prebuilds
 # exactly that (logical_ci#549; v0.4.9 ran A02 and A11 out of their lanes, run 45392276274).
 # v0.4.10's reach was still the whole workspace here, because `.cargo/audit.toml` is in no
@@ -34,8 +34,10 @@ jobs:
     # A fork's pull request is never handed LOGICAL_CI_TOKEN, so it could only
     # fail at the download; it skips instead of reporting a false NO-GO.
     if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
-    # mac-specific: logical_ci v0.4.11 publishes a linux-arm64 pair too, but Linux refuses `ci` until lane containment lands (logical_ci#85), so the pins are of the macos-arm64 bytes.
-    runs-on: macos-latest
+    # Hosted Linux, free on this public repository. The Apple-silicon runner took 620 to 863 s a
+    # run (runs 48213887178, 48209488797, 48202729314) and killed A10 and A11 at 397 s of 420 s.
+    # logical_ci#85 (closed) gave the engine Linux containment, and v0.4.11 ships the linux-arm64 pair.
+    runs-on: ubuntu-24.04-arm
     # Warm, the job is setup, a prebuild that compiles nothing and its lanes.
     # Cold, the printed builds took 12.3 min (4 m 03 s A02, 1 m 45 s loom,
     # 6 m 28 s A11) and 15 minutes cancelled A11 91 s in (run 45442648134).
@@ -69,7 +71,10 @@ jobs:
       # The release ed25519 public key and the verifier's sha256, pinned by
       # logical_ci's gate.yml (its ADR 0014): a swapped release cannot verify.
       LCI_RELEASE_PUBKEY: 'fe3995fafb2d8bb58eb0817975b1cd10bb34855ed93afd2d79315bf0873c7bce'
-      LCI_VERIFIER_SHA256: '806f7857f01bedeb66d24e2e369cc36f323e46028f20db2cad74acff804fee77'
+      # The sha256 of v0.4.11's `lci-verify-linux-arm64`; the release seal covers both platforms'
+      # binaries, so the one public key above verifies either pair.
+      LCI_PLATFORM: linux-arm64
+      LCI_VERIFIER_SHA256: '7550da6aba71fd9f5d4e481defe3f85135768155ea8b611a67fcfc2f5e159364'
     # The verdict never stops a merge (Director 2026-11-24: "LOGICAL CI WILL NEVER FUCKING CAUSE
     # A REPO TO STOP MERGE IF IT FAILS"). Every step continues on error, so the job is green
     # whatever the verdict; the last step reports GO, NO-GO or UNMEASURED and why. It still
@@ -151,12 +156,12 @@ jobs:
           # 45490255730: the download at 21:21:52, v0.4.11 published at 21:22:12).
           gh release download "$LCI_RELEASE" --repo Logical-Works-Inc/logical_ci --pattern "logical_ci-*" --pattern "lci-verify-*" --pattern "release.blake3" --pattern "release.sig" --clobber --dir "$LCI_DIST" \
             || { echo "$LCI_RELEASE is not published on Logical-Works-Inc/logical_ci: a pin lands only after its release.yml run publishes"; exit 1; }
-          chmod +x "$LCI_DIST/logical_ci-macos-arm64" "$LCI_DIST/lci-verify-macos-arm64"
+          chmod +x "$LCI_DIST/logical_ci-${LCI_PLATFORM}" "$LCI_DIST/lci-verify-${LCI_PLATFORM}"
       - name: Pin the verifier
         id: verifier
         if: steps.download.outcome == 'success'
         continue-on-error: true
-        run: echo "$LCI_VERIFIER_SHA256  $RUNNER_TEMP/lci/lci-verify-macos-arm64" | shasum -a 256 -c -
+        run: echo "$LCI_VERIFIER_SHA256  $RUNNER_TEMP/lci/lci-verify-${LCI_PLATFORM}" | sha256sum -c -
       - name: Verify release plan and seal
         id: verify
         if: steps.verifier.outcome == 'success'
@@ -168,15 +173,22 @@ jobs:
           LCI_VERIFY_PUBKEY: ${{ env.LCI_RELEASE_PUBKEY }}
         run: |
           export LCI_VERIFY_DIR="$RUNNER_TEMP/lci"
-          "$LCI_VERIFY_DIR/lci-verify-macos-arm64"
+          "$LCI_VERIFY_DIR/lci-verify-${LCI_PLATFORM}"
+      # The engine hides its state directory from each lane in a mount namespace
+      # (`lgwks_bot::Confinement::deny_beneath`: bwrap, else `unshare -m -r`). Ubuntu 24.04
+      # restricts unprivileged user namespaces with AppArmor, and the hosted runner's root lifts
+      # that for this job alone.
+      - name: Allow the lanes' mount namespace
+        continue-on-error: true
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Write subject plan when absent
         if: steps.verify.outcome == 'success'
         continue-on-error: true
-        run: test -f .logical_ci/plan.json || "$RUNNER_TEMP/lci/logical_ci-macos-arm64" plan --new
+        run: test -f .logical_ci/plan.json || "$RUNNER_TEMP/lci/logical_ci-${LCI_PLATFORM}" plan --new
       - name: Init tenant policy (idempotent by policy version)
         if: steps.verify.outcome == 'success'
         continue-on-error: true
-        run: '"$RUNNER_TEMP/lci/logical_ci-macos-arm64" init --tenant "$LCI_TENANT" --gates "$LCI_GATES" --hardness "$LCI_HARDNESS"'
+        run: '"$RUNNER_TEMP/lci/logical_ci-${LCI_PLATFORM}" init --tenant "$LCI_TENANT" --gates "$LCI_GATES" --hardness "$LCI_HARDNESS"'
       # The compile lanes' own builds, run before the engine. Cold on a 3-slot
       # hosted Mac, v0.4.3's narrowed lane was still compiling when its 392.8 s
       # cap killed it (run 43315235672), and a `--no-run` naming no target built
@@ -192,7 +204,7 @@ jobs:
         continue-on-error: true
         timeout-minutes: 14
         run: |
-          "$RUNNER_TEMP/lci/logical_ci-macos-arm64" plan --builds --tenant "$LCI_TENANT" --json > "$RUNNER_TEMP/lci-builds.json"
+          "$RUNNER_TEMP/lci/logical_ci-${LCI_PLATFORM}" plan --builds --tenant "$LCI_TENANT" --json > "$RUNNER_TEMP/lci-builds.json"
           jq -r '.builds[] | select(.program == "cargo") | ["env"] + [.env[] | "\(.name)=\(.value)"] + ["cargo"] + .args | @sh' "$RUNNER_TEMP/lci-builds.json" > "$RUNNER_TEMP/lci-builds.sh"
           cat "$RUNNER_TEMP/lci-builds.sh"
           sh -e "$RUNNER_TEMP/lci-builds.sh"
@@ -203,7 +215,7 @@ jobs:
         timeout-minutes: 8
         run: |
           LCI_RECORD="$RUNNER_TEMP/logical_ci-record.json"
-          set +e; "$RUNNER_TEMP/lci/logical_ci-macos-arm64" ci --tenant "$LCI_TENANT" --json > "$LCI_RECORD"; code=$?; set -e
+          set +e; "$RUNNER_TEMP/lci/logical_ci-${LCI_PLATFORM}" ci --tenant "$LCI_TENANT" --json > "$LCI_RECORD"; code=$?; set -e
           echo "exit=$code" | tee -a "$GITHUB_OUTPUT"; cat "$LCI_RECORD"
       # The job compiles through kache (hosted-rust sets it up), and a job that
       # ends without stopping kache's daemon loses the outputs still queued for
@@ -228,7 +240,7 @@ jobs:
         run: |
           test -f "$RUNNER_TEMP/logical_ci-record.json" || exit 0
           run_id="$(jq -r '.run_id // empty' "$RUNNER_TEMP/logical_ci-record.json")"
-          test -z "$run_id" || "$RUNNER_TEMP/lci/logical_ci-macos-arm64" show "$run_id" --tenant "$LCI_TENANT"
+          test -z "$run_id" || "$RUNNER_TEMP/lci/logical_ci-${LCI_PLATFORM}" show "$run_id" --tenant "$LCI_TENANT"
       - name: Upload sealed record
         if: always()
         continue-on-error: true

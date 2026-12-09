@@ -202,7 +202,7 @@ fn never_blocks_problems(text: &str) -> Vec<String> {
         if !step.contains("\n        continue-on-error: true\n") {
             problems.push(format!("step `{name}` can fail the job"));
         }
-        let runs_engine = step.contains("logical_ci-macos-arm64\"")
+        let runs_engine = step.contains("logical_ci-${LCI_PLATFORM}\"")
             && !step.contains("test -f \"$RUNNER_TEMP/logical_ci-record.json\" || exit 0");
         if runs_engine
             && !name.starts_with("Download")
