@@ -68,3 +68,5 @@ The second part of the record index. The fields each record holds, and records 0
 | [0112](../0112-publish-the-2026-12-08-release.md) | Publish every crate at the 2026-12-08 milestone |
 | [0113](../0113-one-test-code-rule-in-lgwks-ast-scan.md) | One test-code rule, `lgwks_ast::scan::test_only_spans` |
 | [0114](../0114-the-broker-audit-fails-closed.md) | The drishti broker audit fails closed, on a durable group-commit log |
+| [0115](../0115-the-linux-suites-run-in-a-baked-image.md) | The Linux suites run in a baked image, and the longest chain of a run is cut first |
+| [0116](../0116-the-logical-ci-job-drains-kache-and-reports-its-hit-rate.md) | The logical_ci job drains kache and reports its hit rate |

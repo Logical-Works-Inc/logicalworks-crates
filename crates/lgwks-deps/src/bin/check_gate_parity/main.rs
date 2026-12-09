@@ -87,11 +87,13 @@ const WORKFLOW_REL: &str = ".github/workflows/ci.yml";
 const PAGES_REL: &str = ".github/workflows/pages.yml";
 
 /// The workflows only rules 5 and 7 read: the logical_ci verdict (ADR 0029),
-/// the consumer gate other repositories call and the cache budget (ADR 0041).
-const OTHER_WORKFLOWS_REL: [&str; 3] = [
+/// the consumer gate other repositories call, the cache budget (ADR 0041) and
+/// the build of the Linux test image (ADR 0115).
+const OTHER_WORKFLOWS_REL: [&str; 4] = [
     ".github/workflows/logical_ci.yml",
     ".github/workflows/consumer-gate.yml",
     ".github/workflows/cache-budget.yml",
+    ".github/workflows/ci-image.yml",
 ];
 
 /// Step-name prefixes that are setup, not gate.
