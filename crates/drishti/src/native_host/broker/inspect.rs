@@ -52,20 +52,33 @@ impl Broker {
     }
 
     /// Audit one refusal as [`Decision::Denied`] (own reach).
-    pub(super) fn audit_denial(&self, caller: Caller, action: AuditAction, error: &BrokerError) {
-        self.publish(caller, action, Reach::Own, Decision::Denied(error.clone()));
+    ///
+    /// # Errors
+    ///
+    /// [`BrokerError::Unaudited`] when the sink did not keep the record.
+    pub(super) fn audit_denial(
+        &self,
+        caller: Caller,
+        action: AuditAction,
+        error: &BrokerError,
+    ) -> Result<(), BrokerError> {
+        self.publish(caller, action, Reach::Own, Decision::Denied(error.clone()))
     }
 
     /// Audit a refusal the broker did not take itself (a host module that
     /// refused before reaching the broker), as `handle`'s caller.
+    ///
+    /// # Errors
+    ///
+    /// [`BrokerError::Unaudited`] when the sink did not keep the record.
     pub(crate) fn deny_handle(
         &self,
         handle: &RegisteredHandle,
         action: AuditAction,
         error: &BrokerError,
-    ) {
+    ) -> Result<(), BrokerError> {
         let who = caller_of(&self.lock(), handle);
-        self.audit_denial(who, action, error);
+        self.audit_denial(who, action, error)
     }
 
     /// Snapshot of the subscriptions `caller` may see: its own session and
@@ -106,7 +119,8 @@ impl Broker {
                 .subscriptions
                 .iter()
                 .filter(|entry| {
-                    view.admits(entry.1.handle.session_id(), entry.1.handle.tenant_id())
+                    entry.1.live
+                        && view.admits(entry.1.handle.session_id(), entry.1.handle.tenant_id())
                 })
                 .map(|(id, sub)| Subscription {
                     id: SubscriptionId(*id),
@@ -153,7 +167,16 @@ impl Broker {
     ) -> Result<TapId, BrokerError> {
         let (who, access) = self.authorize(caller, reach);
         let outcome = access.and_then(|view| self.admit_tap(caller.nonce(), view, listener));
-        self.decide(who, AuditAction::Inspect(Inspector::Taps), reach, outcome)
+        let action = AuditAction::Inspect(Inspector::Taps);
+        let admitted = self.admit(who, action, reach, outcome, |held| {
+            self.lock().taps.remove(&held.0);
+        });
+        if let Ok(ref held) = admitted
+            && let Some(stored) = self.lock().taps.get_mut(&held.0)
+        {
+            stored.live = true;
+        }
+        admitted
     }
 
     /// Admission for [`Broker::tap`]: bounds, then a listener that only hears
@@ -185,6 +208,7 @@ impl Broker {
                 owner,
                 tenant,
                 listener: scoped,
+                live: false,
             },
         );
         Ok(TapId(id))
@@ -225,6 +249,6 @@ impl Broker {
             Err(BrokerError::InvalidHandle)
         };
         drop(state);
-        self.decide(who, AuditAction::Revoke(Subject::Tap), Reach::Own, outcome)
+        self.revoke(who, AuditAction::Revoke(Subject::Tap), outcome)
     }
 }

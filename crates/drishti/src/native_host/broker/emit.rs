@@ -25,11 +25,12 @@ use super::{
 use crate::canvas_protocol::SessionInvariant;
 
 impl Broker {
-    /// Deliver `envelope` to collected listeners, audit it, and fire taps:
-    /// the shared tail of the widget, intent, and prediction emit paths.
-    /// The lock must already be released; delivery runs caller closures.
-    /// The route is audited before any tap runs, so a panicking tap surfaces
-    /// after the record exists.
+    /// Audit `envelope`'s route, then deliver it to collected listeners and
+    /// fire taps: the shared tail of the widget, intent, and prediction emit
+    /// paths. The lock must already be released; delivery runs caller
+    /// closures. The route is recorded before any listener or tap runs, so a
+    /// route the sink refuses reaches nobody, and a panicking listener or tap
+    /// surfaces after the record exists.
     fn route(
         &self,
         listeners: &[SignalListener],
@@ -37,15 +38,15 @@ impl Broker {
         envelope: SignalEnvelope,
         throttled: u64,
         now_ms: u64,
-    ) -> SignalEnvelope {
-        let (matched, fanout_duration_ns) = deliver(listeners, &envelope);
+    ) -> Result<SignalEnvelope, BrokerError> {
         let action = AuditAction::Route {
             signal_id: envelope.signal_id().to_owned(),
             kind: envelope.kind().to_owned(),
             source_id: envelope.source_id().to_owned(),
         };
         let caller = Caller::of(envelope.session_invariant());
-        self.publish(caller, action, Reach::Own, Decision::Allowed);
+        self.publish(caller, action, Reach::Own, Decision::Allowed)?;
+        let (matched, fanout_duration_ns) = deliver(listeners, &envelope);
         fire_taps(
             taps,
             &TapEvent::new(
@@ -56,14 +57,15 @@ impl Broker {
                 now_ms,
             ),
         );
-        envelope
+        Ok(envelope)
     }
 
     /// Audit the refusal in `outcome`, if any, as a denied emit by the caller
     /// `resolve` finds in the registry (or the handle's own claim). The lock is
     /// taken after the refusing path released it and dropped before the sink
     /// runs. Every refusal is audited, rate limits included: the sink owns its
-    /// own backpressure, and a hidden flood is worse than a loud one.
+    /// own backpressure (it answers `Full`), and a hidden flood is worse than
+    /// a loud one. A refusal the sink would not record answers `Unaudited`.
     fn audit_refusal<T>(
         &self,
         outcome: Result<T, BrokerError>,
@@ -72,7 +74,7 @@ impl Broker {
     ) -> Result<T, BrokerError> {
         if let Err(ref error) = outcome {
             let who = resolve(&self.lock());
-            self.audit_denial(who, AuditAction::Emit(emitter), error);
+            self.audit_denial(who, AuditAction::Emit(emitter), error)?;
         }
         outcome
     }
@@ -144,7 +146,7 @@ impl Broker {
         })?;
         let envelope = stamp_widget(kind, payload, &registration, now_ms, &signal_id);
         let throttled = {
-            let slot = state.rate_limited_counts.entry(key).or_insert(0);
+            let slot = state.rate_limited_counts.entry(key.clone()).or_insert(0);
             let taken = *slot;
             *slot = 0;
             taken
@@ -153,7 +155,17 @@ impl Broker {
         let listeners = matching_listeners(&state, &envelope, skip);
         let taps = tap_listeners(&state);
         drop(state);
-        Ok(self.route(&listeners, &taps, envelope, throttled, now_ms))
+        let routed = self.route(&listeners, &taps, envelope, throttled, now_ms);
+        if routed.is_err() && throttled > 0 {
+            // The route reached no tap, so its count goes to the next one, while
+            // the widget is still registered: a retired widget's count is gone.
+            let mut state = self.lock();
+            if state.widgets.contains_key(&handle.nonce()) {
+                let slot = state.rate_limited_counts.entry(key).or_insert(0);
+                *slot = slot.saturating_add(throttled);
+            }
+        }
+        routed
     }
 
     /// Subscribe a registered widget's listener. Delivery scope is the
@@ -191,12 +203,16 @@ impl Broker {
         let who = caller_of(&state, handle);
         let outcome = admit_subscription(&mut state, handle, id, pattern, listener);
         drop(state);
-        self.decide(
-            who,
-            AuditAction::Register(Subject::Subscription),
-            Reach::Own,
-            outcome,
-        )
+        let action = AuditAction::Register(Subject::Subscription);
+        let admitted = self.admit(who, action, Reach::Own, outcome, |held| {
+            self.lock().subscriptions.remove(&held.0);
+        });
+        if let Ok(ref held) = admitted
+            && let Some(stored) = self.lock().subscriptions.get_mut(&held.0)
+        {
+            stored.live = true;
+        }
+        admitted
     }
 
     /// Remove a subscription. Only the owning widget's handle acts; a
@@ -240,12 +256,7 @@ impl Broker {
             Err(BrokerError::InvalidHandle)
         };
         drop(state);
-        self.decide(
-            who,
-            AuditAction::Revoke(Subject::Subscription),
-            Reach::Own,
-            outcome,
-        )
+        self.revoke(who, AuditAction::Revoke(Subject::Subscription), outcome)
     }
 
     /// Emit a command-bar intent: handle-bound session check, kind check,
@@ -323,7 +334,24 @@ impl Broker {
         let listeners = matching_listeners(&state, &envelope, None);
         let taps = tap_listeners(&state);
         drop(state);
-        Ok(self.route(&listeners, &taps, envelope, throttled, now_ms))
+        let routed = self.route(&listeners, &taps, envelope, throttled, now_ms);
+        if routed.is_err() && throttled > 0 {
+            // The route reached no tap, so its count goes to the next one, while
+            // this bar is still the live one: a retired nonce keeps no entry.
+            let mut state = self.lock();
+            let live = state
+                .command_bar
+                .as_ref()
+                .is_some_and(|bar| bar.handle.nonce() == handle.nonce());
+            if live {
+                let slot = state
+                    .intent_limited_counts
+                    .entry(handle.nonce())
+                    .or_insert(0);
+                *slot = slot.saturating_add(throttled);
+            }
+        }
+        routed
     }
 
     /// Emit an ML prediction: peer plus session lookup, kind check, ML
@@ -389,7 +417,7 @@ impl Broker {
         let listeners = matching_listeners(&state, &envelope, None);
         let taps = tap_listeners(&state);
         drop(state);
-        Ok(self.route(&listeners, &taps, envelope, 0, now_ms))
+        self.route(&listeners, &taps, envelope, 0, now_ms)
     }
 }
 
@@ -404,7 +432,7 @@ fn matching_listeners(
 ) -> Vec<SignalListener> {
     let mut listeners = Vec::new();
     for sub in state.subscriptions.values() {
-        if skip_nonce == Some(sub.handle.nonce()) {
+        if !sub.live || skip_nonce == Some(sub.handle.nonce()) {
             continue;
         }
         let seen = envelope.session_invariant();
@@ -451,6 +479,7 @@ fn admit_subscription(
             handle: owner,
             pattern,
             listener,
+            live: false,
         },
     );
     Ok(SubscriptionId(id))
@@ -561,6 +590,7 @@ fn tap_listeners(state: &BrokerState) -> Vec<TapListener> {
     state
         .taps
         .values()
+        .filter(|held| held.live)
         .map(|held| Arc::clone(&held.listener))
         .collect()
 }

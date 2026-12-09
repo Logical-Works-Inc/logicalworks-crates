@@ -36,6 +36,8 @@ mod broker_fuzz;
 mod broker_leaks;
 #[path = "sim/broker_scope.rs"]
 mod broker_scope;
+#[path = "sim/broker_unaudited.rs"]
+mod broker_unaudited;
 #[path = "sim/canvas_frames.rs"]
 mod canvas_frames;
 #[path = "sim/canvas_journey.rs"]

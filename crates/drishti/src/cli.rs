@@ -320,6 +320,45 @@ pub mod drive {
     /// ```
     #[must_use]
     pub fn frozen_broker() -> (Broker, Events, Arc<AtomicBool>) {
+        let open = Arc::new(AtomicBool::new(false));
+        let gate = Arc::clone(&open);
+        let grants: GrantFn = Arc::new(move |_, _| gate.load(Ordering::SeqCst));
+        let events: Events = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&events);
+        let audit: AuditFn = Arc::new(move |event: &AuditEvent| {
+            match sink.lock() {
+                Ok(mut guard) => guard.push(event.clone()),
+                Err(poisoned) => poisoned.into_inner().push(event.clone()),
+            }
+            Ok(())
+        });
+        (frozen_over(grants, audit), events, open)
+    }
+
+    /// A frozen broker over `audit` (a durable log's sink, say): the frozen
+    /// clock and identities of [`frozen_broker`], and a grant store that
+    /// grants nothing, so the command bar is always refused.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use std::sync::Arc;
+    ///
+    /// use drishti::cli::drive::{broker_over, session};
+    /// use drishti::native_host::broker::{AuditFault, AuditFn, BrokerError};
+    ///
+    /// let down: AuditFn = Arc::new(|_| Err(AuditFault::Full));
+    /// let refused = broker_over(down).register_command_bar(session(&mut String::new(), "t")?);
+    /// assert_eq!(refused.err(), Some(BrokerError::Unaudited(AuditFault::Full)));
+    /// # Ok::<(), drishti::cli::Failure>(())
+    /// ```
+    #[must_use]
+    pub fn broker_over(audit: AuditFn) -> Broker {
+        frozen_over(Arc::new(|_, _| false), audit)
+    }
+
+    /// The frozen clock and counting identities under `grants` and `audit`.
+    fn frozen_over(grants: GrantFn, audit: AuditFn) -> Broker {
         let ids = Arc::new(Mutex::new(0_u128));
         let clock: ClockFn = Arc::new(|| 1_000);
         let new_id: IdFn = Arc::new(move || {
@@ -331,20 +370,7 @@ pub mod drive {
             lgwks_std::id::Uuid::from(guard.to_le_bytes())
         });
         let verify: VerifyGrantFn = Arc::new(|_| GrantVerificationResult::Valid);
-        let open = Arc::new(AtomicBool::new(false));
-        let gate = Arc::clone(&open);
-        let grants: GrantFn = Arc::new(move |_, _| gate.load(Ordering::SeqCst));
-        let events: Events = Arc::new(Mutex::new(Vec::new()));
-        let sink = Arc::clone(&events);
-        let audit: AuditFn = Arc::new(move |event: &AuditEvent| match sink.lock() {
-            Ok(mut guard) => guard.push(event.clone()),
-            Err(poisoned) => poisoned.into_inner().push(event.clone()),
-        });
-        (
-            Broker::new(clock, new_id, verify, grants, audit),
-            events,
-            open,
-        )
+        Broker::new(clock, new_id, verify, grants, audit)
     }
 
     /// Fixed work-object identity for every fixture; a canonical UUID so
