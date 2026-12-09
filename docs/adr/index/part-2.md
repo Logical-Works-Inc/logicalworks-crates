@@ -70,4 +70,5 @@ The second part of the record index. The fields each record holds, and records 0
 | [0114](../0114-the-broker-audit-fails-closed.md) | The drishti broker audit fails closed, on a durable group-commit log |
 | [0115](../0115-the-linux-suites-run-in-a-baked-image.md) | The Linux suites run in a baked image, and the longest chain of a run is cut first |
 | [0116](../0116-the-logical-ci-job-drains-kache-and-reports-its-hit-rate.md) | The logical_ci job drains kache and reports its hit rate |
+| [0117](../0117-a-pull-request-runs-the-docs-rows-when-rustdoc-input-changes.md) | A pull request runs the docs rows when a rustdoc input changes |
 | [0118](../0118-the-logical-ci-job-runs-on-hosted-linux-and-a-pull-request-runs-its-fast-gates.md) | The logical_ci job runs on hosted Linux, and a pull request runs its fast gates |

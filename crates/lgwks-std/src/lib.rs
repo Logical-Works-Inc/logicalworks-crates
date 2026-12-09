@@ -78,7 +78,9 @@ pub mod fs;
 /// Shell-style glob matching.
 #[doc(hidden)]
 pub mod glob;
-/// BLAKE3 content-addressable hashing (feature `hash`).
+// No `///` here: when a module has an outer and an inner (`//!`) doc, rustdoc resolves the
+// links of both in the parent's scope, so `hash.rs`'s own links dangled (ci run 48202729372).
+// The module's doc lives in `hash.rs` alone.
 #[cfg(feature = "hash")]
 #[doc(hidden)]
 pub mod hash;
