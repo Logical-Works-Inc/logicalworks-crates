@@ -183,7 +183,7 @@ jobs:
           rustdoc_input() {
             case "$1" in
               crates/*/src/*|crates/*/Cargo.toml|crates/*/*.md|skills/*) return 0 ;;
-              Cargo.toml|Cargo.lock|rust-toolchain*|.cargo/*|scripts/doc-lanes.sh|.github/workflows/ci.yml) return 0 ;;
+              Cargo.toml|Cargo.lock|rust-toolchain*|.cargo/*|scripts/doc-lanes.sh|.github/workflows/ci.yml|.github/actions/*) return 0 ;;
               *) return 1 ;;
             esac
           }

@@ -36,9 +36,11 @@ POSSIBLE", and the mission line that `main` stays shippable.
 
 ## Decision
 
-1. The `Classify the change` step writes `docs`. It is true when the listing failed or is empty, or a changed path
-   is a rustdoc input: a crate's `src/`, `Cargo.toml` or root page (`README.md`, `VISION.md`), `skills/`, the
+1. The `Classify the change` step writes `docs`. It is true when the listing failed or is empty.
+   It is also true when a changed path is a rustdoc input: a crate's `src/`, `Cargo.toml` or root page (`README.md`, `VISION.md`), `skills/`, the
    workspace `Cargo.toml` and `Cargo.lock`, `rust-toolchain*`, `.cargo/`, `scripts/doc-lanes.sh` and `ci.yml`.
+   Every composite action under `.github/actions/` is an input too, because the `docs` job installs its toolchain
+   through `hosted-rust`.
 2. The `docs` job runs on a pull request when `docs` is true, and on every other event whenever code changed.
 3. `docs` stays in QUEUE_ONLY. A pull request that changed no rustdoc input skips the rows and passes the verdict,
    and a row that ran and failed fails it.

@@ -262,6 +262,16 @@ fn a_rustdoc_input_runs_the_docs_rows_on_a_pull_request() -> TestResult {
         ("lock", "Cargo.lock", 0, "true"),
         ("lane-script", "scripts/doc-lanes.sh", 0, "true"),
         ("workflow", ".github/workflows/ci.yml", 0, "true"),
+        ("toolchain", "rust-toolchain.toml", 0, "true"),
+        ("cargo-config", ".cargo/config.toml", 0, "true"),
+        ("skill", "skills/lgwks-std-first/SKILL.md", 0, "true"),
+        ("vision", "crates/lgwks-std/VISION.md", 0, "true"),
+        (
+            "composite-action",
+            ".github/actions/hosted-rust/action.yml",
+            0,
+            "true",
+        ),
         (
             "mixed",
             "docs/guide.md\ncrates/lgwks-ast/tests/it/a.rs\ncrates/lgwks-ast/src/lib.rs",
@@ -276,6 +286,7 @@ fn a_rustdoc_input_runs_the_docs_rows_on_a_pull_request() -> TestResult {
             "false",
         ),
         ("examples", "crates/lgwks-deps/examples/a.rs", 0, "false"),
+        ("crate-test", "crates/lgwks-std/tests/x.rs", 0, "false"),
         ("other-workflow", ".github/workflows/larry.yml", 0, "false"),
     ];
     for (case, listing, exit, docs) in cases {
