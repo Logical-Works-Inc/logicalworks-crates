@@ -4,6 +4,8 @@
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
+use lgwks_std::task::BlockingPool;
+
 use super::cap::{Auth, Cap, Deficit, Demand, Shortage, uncovered};
 use super::clock::Clock;
 use super::error::KernelError;
@@ -26,6 +28,10 @@ pub struct GrantSet {
     /// runs for weeks should hold its filesystem capability for weeks while the
     /// token it holds for a remote API expires in an hour.
     expiries: HashMap<Cap, Duration>,
+    /// The blocking pool every proof this set issues carries (ADR 0119), so
+    /// every domain a bot calls under these grants shares one thread ceiling
+    /// and one set of idle threads. A clone of the set shares the pool.
+    blocking: BlockingPool,
 }
 
 impl GrantSet {
@@ -35,6 +41,7 @@ impl GrantSet {
         Self {
             granted: HashSet::new(),
             expiries: HashMap::new(),
+            blocking: BlockingPool::new(),
         }
     }
 
@@ -49,6 +56,7 @@ impl GrantSet {
         Self {
             granted,
             expiries: HashMap::new(),
+            blocking: BlockingPool::new(),
         }
     }
 
@@ -125,10 +133,14 @@ impl GrantSet {
     /// assert!(grants.admit(&[Cap::net(), Cap::fs()]).is_err());
     /// ```
     pub fn admit(&self, required: &[Cap]) -> Result<(), KernelError> {
-        match Deficit::from_shortages(uncovered(required, |cap| self.grants(cap), None)) {
-            Some(deficit) => Err(KernelError::CapabilityDenied { deficit }),
-            None => Ok(()),
+        let shortages = uncovered(required, |cap| self.grants(cap), None);
+        if let Some(deficit) = Deficit::from_shortages(shortages) {
+            let refusal = KernelError::CapabilityDenied { deficit };
+            lgwks_std::trace::debug!(error = ?refusal, "admit: a required capability is not granted");
+            return Err(refusal);
         }
+        // The walk visited every requirement and found each one granted.
+        Ok(())
     }
 
     /// Mint a sealed [`Auth`] proof covering `required`, or deny naming every
@@ -186,7 +198,7 @@ impl GrantSet {
     /// ```
     pub fn issue_at(&self, required: &[Cap], clock: &Clock) -> Result<Auth, KernelError> {
         self.admit(required)?;
-        let proof = Auth::new(required.to_vec());
+        let proof = Auth::new(required.to_vec(), self.blocking.clone());
         let Some(ttl) = self.shortest_lifetime(required) else {
             return Ok(proof);
         };
@@ -214,7 +226,7 @@ impl GrantSet {
         max_skew: super::skew::SkewBound,
     ) -> Result<Auth, KernelError> {
         self.admit(required)?;
-        let proof = Auth::new(required.to_vec());
+        let proof = Auth::new(required.to_vec(), self.blocking.clone());
         let Some(ttl) = self.shortest_lifetime(required) else {
             return Ok(proof);
         };

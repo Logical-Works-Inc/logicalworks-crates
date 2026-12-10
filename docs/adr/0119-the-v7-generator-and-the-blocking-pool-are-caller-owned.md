@@ -54,7 +54,7 @@ widened `unlogged-err-return` rule has to touch both files.
 ## Correspondence
 
 Refines ADR 0010 (the clamped `now_v7`, now a method) and ADR 0030 (the blocking pool, now caller-owned). ADR 0120
-lands with it, in the same major version. Unblocks ADR 0118 (#946).
+lands with it, in the same major version. Unblocks #946's scan rule.
 
 ## Verification
 

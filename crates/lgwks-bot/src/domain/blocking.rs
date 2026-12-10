@@ -19,28 +19,52 @@ pub(crate) async fn run<T: Send + 'static>(
     panicked: impl FnOnce(String) -> KernelError,
     job: impl FnOnce() -> T + Send + 'static,
 ) -> Result<T, KernelError> {
-    let refused = |cause: String| {
-        let refusal = KernelError::DomainError {
-            domain: domain.to_owned(),
-            certainty: unrun,
-            cause,
-        };
-        lgwks_std::trace::debug!(error = ?refusal, "domain: the blocking pool did not run the job");
-        refusal
+    let handle = match pool.try_spawn_blocking(job) {
+        Ok(handle) => handle,
+        Err(error) => {
+            let refusal = refused(
+                domain,
+                unrun,
+                format!("no thread was available for the job: {error}"),
+            );
+            lgwks_std::trace::debug!(error = ?refusal, "domain: the blocking pool did not run the job");
+            return Err(refusal);
+        }
     };
-    let handle = pool
-        .try_spawn_blocking(job)
-        .map_err(|error| refused(format!("no thread was available for the job: {error}")))?;
     match handle.await {
         Ok(value) => Ok(value),
-        Err(ended @ (JoinError::Refused(_) | JoinError::Abandoned)) => {
-            Err(refused(ended.to_string()))
-        }
         Err(ended) => {
-            let failure = panicked(ended.to_string());
+            let failure = ended_without_value(&ended, domain, unrun, panicked);
             lgwks_std::trace::debug!(error = ?failure, "domain: the blocking job ended without its value");
             Err(failure)
         }
+    }
+}
+
+/// What a job that ended without its value establishes: a job the pool
+/// refused or dropped unrun ran nothing, so it is the domain's `unrun`
+/// refusal, and a job that panicked did run, so `panicked` says what that
+/// means for the domain's effect.
+pub(crate) fn ended_without_value(
+    ended: &JoinError,
+    domain: &str,
+    unrun: DispatchCertainty,
+    panicked: impl FnOnce(String) -> KernelError,
+) -> KernelError {
+    match *ended {
+        JoinError::Refused(_) | JoinError::Abandoned => refused(domain, unrun, ended.to_string()),
+        // A panic, a second poll, or an ending added later: the job may have
+        // run, so the domain cannot claim it sent nothing.
+        _ => panicked(ended.to_string()),
+    }
+}
+
+/// The domain's refusal of a job it never ran.
+fn refused(domain: &str, unrun: DispatchCertainty, cause: String) -> KernelError {
+    KernelError::DomainError {
+        domain: domain.to_owned(),
+        certainty: unrun,
+        cause,
     }
 }
 

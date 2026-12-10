@@ -4,7 +4,7 @@ Pages of this guide: [admission](authority.md) · [proofs and grants](authority-
 
 ## Capability names
 
-Four capabilities ship (`crates/lgwks-bot/src/cap.rs:57`):
+Four capabilities ship (`crates/lgwks-bot/src/cap.rs:58`):
 
 | Constant | Name | Used for |
 |---|---|---|
@@ -15,7 +15,7 @@ Four capabilities ship (`crates/lgwks-bot/src/cap.rs:57`):
 
 `GrantSet::all_shipped()` grants all four. The `ask` word checks a fifth name,
 `Cap::new("bot.model")`, which a host grants by name. `Cap::new` accepts any name
-(`crates/lgwks-bot/src/cap.rs:68`), because custom capabilities are data-driven:
+(`crates/lgwks-bot/src/cap.rs:69`), because custom capabilities are data-driven:
 `Cap::new("your.domain.cap")` is a valid capability that nothing grants unless
 you grant it. Enforcement is equality at the gate, so a misspelled name is simply
 a capability that never matches, not an error at construction.
@@ -31,6 +31,6 @@ The second is refused at the step that needs the grant, and the action never run
 ```text
 no grant: watching/watch/page: blocked: 1 ungranted: bot.notify
 ```
-`grant` is idempotent (`crates/lgwks-bot/src/gate.rs:59`), so granting a
+`grant` is idempotent (`crates/lgwks-bot/src/gate.rs:67`), so granting a
 capability twice is the same as granting it once and you need not track what an
 earlier call added.

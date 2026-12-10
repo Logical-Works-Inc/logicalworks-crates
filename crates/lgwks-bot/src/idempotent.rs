@@ -48,7 +48,6 @@
 use std::time::Duration;
 
 use lgwks_std::http::{self, BodyPolicy, FailureStage, Options, RedirectPolicy};
-use lgwks_std::task::BlockingPool;
 
 use crate::cap::{Auth, Cap};
 use crate::domain::net::BODY_PREVIEW;
@@ -199,8 +198,6 @@ pub struct IdempotentPost {
     /// Forced to `[bot.net]`: a POST dials out, and no constructor omits the
     /// capability.
     caps: Vec<Cap>,
-    /// The pool each post runs on (ADR 0119): this adapter's own.
-    blocking: BlockingPool,
 }
 
 impl IdempotentPost {
@@ -210,7 +207,6 @@ impl IdempotentPost {
     pub fn new() -> Self {
         Self {
             caps: vec![Cap::net()],
-            blocking: BlockingPool::new(),
         }
     }
 }
@@ -247,14 +243,15 @@ impl verb::Execute for IdempotentPost {
             .redirect_policy(RedirectPolicy::NoFollow)
             .idempotency_key(input.key());
         // The bounded form, as in `domain::net`: a burst of concurrent
-        // effects waits for, or is refused by, this adapter's blocking pool
-        // rather than starting one OS thread per effect. A refusal sent
-        // nothing, so it is `Refused`; a post that panicked may have landed.
+        // effects waits for, or is refused by, the granting bot's blocking
+        // pool, which the proof carries (ADR 0119), rather than starting one
+        // OS thread per effect. A refusal sent nothing, so it is `Refused`; a
+        // post that panicked may have landed.
         let url = input.url().to_owned();
         let content_type = input.content_type().to_owned();
         let body = input.body().to_vec();
         let response = crate::domain::blocking::run(
-            &self.blocking,
+            call.0.blocking(),
             &domain,
             DispatchCertainty::Refused,
             crate::domain::blocking::may_have_delivered(&domain),

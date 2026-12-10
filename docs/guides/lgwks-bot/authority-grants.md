@@ -29,7 +29,7 @@ the bot's tick state (`crates/lgwks-bot/src/ecs/builder.rs:687`):
 grants: grants.clone(),
 ```
 The tick state's `grants` field is private and holds that clone. `GrantSet`
-(`crates/lgwks-bot/src/gate.rs:14`) adds and inspects through `empty`, `all_shipped`,
+(`crates/lgwks-bot/src/gate.rs:16`) adds and inspects through `empty`, `all_shipped`,
 `grant`, `grant_expiring`, `admit`, `uncovered`, `issue` and `issue_at`. There is no `revoke`,
 and no method that removes a capability: the set is data, and revoking it is an
 operation on the bot that holds it, `EcsBot::replace_grants`, not on the set.

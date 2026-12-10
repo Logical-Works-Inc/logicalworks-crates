@@ -2,8 +2,6 @@
 
 use std::path::PathBuf;
 
-use lgwks_std::task::BlockingPool;
-
 use crate::cap::{Auth, Cap};
 use crate::ecs::EcsError;
 use crate::error::DispatchCertainty;
@@ -19,9 +17,6 @@ pub struct Path {
     /// Forced to `[bot.fs]` by the constructor: a stat is a filesystem
     /// operation and no constructor omits the capability.
     caps: Vec<Cap>,
-    /// The pool each poll's stat runs on (ADR 0119): this observer's own, so
-    /// its ceiling bounds its own polls.
-    blocking: BlockingPool,
 }
 
 /// Filesystem state returned by observation or query.
@@ -45,7 +40,6 @@ impl Path {
         Self {
             target: target.into(),
             caps: vec![Cap::fs()],
-            blocking: BlockingPool::new(),
         }
     }
 }
@@ -76,12 +70,12 @@ impl verb::Observe for Path {
     async fn poll(&self, call: (Auth, ())) -> Result<FsState, EcsError> {
         call.0.check(self.required_caps())?;
         let target = self.target.clone();
-        // The stat runs on this domain's bounded blocking pool, and its handle
-        // is awaited here, so the poll owns the job; a full pool is a typed
-        // refusal rather than an unbounded queue. A stat sends nothing, so a
-        // job that panicked delivered nothing.
+        // The stat runs on the granting bot's bounded pool, which the proof
+        // carries (ADR 0119), and its handle is awaited here, so the poll owns
+        // the job; a full pool is a typed refusal rather than an unbounded
+        // queue. A stat sends nothing, so a job that panicked delivered nothing.
         let (exists, size) = super::blocking::run(
-            &self.blocking,
+            call.0.blocking(),
             "fs::path",
             DispatchCertainty::Refused,
             super::blocking::delivered_nothing("fs::path"),

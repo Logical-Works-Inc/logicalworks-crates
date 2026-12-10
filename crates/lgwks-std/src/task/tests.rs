@@ -551,16 +551,12 @@ fn first_only(pool: Arc<Pool>, first: Handoff) -> io::Result<ThreadHandle> {
     }
 }
 
-/// ADR 0120: when the last thread is unwound by a panicking job and no
-/// replacement can start, every job still waiting resolves to
-/// `JoinError::Abandoned` instead of leaving its awaiter parked forever, and
-/// the pool's accounting reads no thread alive.
-#[test]
-fn a_panic_with_no_replacement_abandons_the_waiting_jobs_instead_of_hanging() {
-    let pool = Arc::new(Pool::new(1, first_only));
+/// On a one-thread `pool`, a job that panics once a second job is queued
+/// behind it: the panicking job's handle, then the queued job's (value 2).
+fn a_panic_with_one_job_queued_behind_it(pool: &Arc<Pool>) -> (JoinHandle<u32>, JoinHandle<u32>) {
     let gate = Arc::new(Gate::default());
     let held = Arc::clone(&gate);
-    let failing = spawn_blocking_on(&pool, move || -> u32 {
+    let failing = spawn_blocking_on(pool, move || -> u32 {
         held.pass();
         assert_eq!(
             held.inside.load(AtomicOrdering::SeqCst),
@@ -570,8 +566,24 @@ fn a_panic_with_no_replacement_abandons_the_waiting_jobs_instead_of_hanging() {
         0
     });
     gate.await_inside(1, Duration::from_secs(60));
-    let waiting = spawn_blocking_on(&pool, || 2u32);
+    let queued = spawn_blocking_on(pool, || 2u32);
+    assert_eq!(
+        lock(&pool.state).queue.len(),
+        1,
+        "the second job waits behind the first"
+    );
     gate.release();
+    (failing, queued)
+}
+
+/// ADR 0120: when the last thread is unwound by a panicking job and no
+/// replacement can start, every job still waiting resolves to
+/// `JoinError::Abandoned` instead of leaving its awaiter parked forever, and
+/// the pool's accounting reads no thread alive.
+#[test]
+fn a_panic_with_no_replacement_abandons_the_waiting_jobs_instead_of_hanging() {
+    let pool = Arc::new(Pool::new(1, first_only));
+    let (failing, waiting) = a_panic_with_one_job_queued_behind_it(&pool);
     assert!(matches!(settle(failing), Err(JoinError::Panicked)));
     assert!(
         matches!(settle(waiting), Err(JoinError::Abandoned)),
@@ -581,6 +593,22 @@ fn a_panic_with_no_replacement_abandons_the_waiting_jobs_instead_of_hanging() {
         lock(&pool.state).live,
         0,
         "the panicked thread gave its slot back"
+    );
+}
+
+/// ADR 0120, the other half: when a panicking job unwinds a one-thread pool's
+/// only thread and a replacement *can* start, the job queued behind it runs
+/// and returns its value. A pool that abandoned the queue here, as it may only
+/// when no replacement starts, would lose work it had accepted (risk review of
+/// #1252).
+#[test]
+fn a_panic_on_the_only_thread_starts_a_replacement_that_runs_the_queued_job() {
+    let pool = Arc::new(Pool::new(1, start_os_thread));
+    let (failing, queued) = a_panic_with_one_job_queued_behind_it(&pool);
+    assert!(matches!(settle(failing), Err(JoinError::Panicked)));
+    assert!(
+        matches!(settle(queued), Ok(2)),
+        "the replacement thread ran the job queued behind the panic"
     );
 }
 

@@ -4,6 +4,7 @@
 use super::{Auth, Cap, Deficit, Demand, assert_repair_closes};
 use crate::error::{DispatchCertainty, KernelError};
 use crate::gate::GrantSet;
+use lgwks_std::task::BlockingPool;
 
 /// A typed test failure, in the shape the other modules' tests use. Not a
 /// `panic!`, which this workspace forbids outright.
@@ -41,7 +42,7 @@ fn names(deficit: &Deficit) -> Vec<&str> {
 /// from **one** refusal.
 #[test]
 fn a_check_names_every_uncovered_requirement_at_once() -> Result<(), KernelError> {
-    let proof = Auth::new(caps(&[Cap::NET]));
+    let proof = Auth::new(caps(&[Cap::NET]), BlockingPool::new());
     let required = caps(&[Cap::NET, Cap::FS, Cap::SYS]);
 
     match proof.check(&required) {
@@ -68,7 +69,7 @@ fn a_check_names_every_uncovered_requirement_at_once() -> Result<(), KernelError
 
 #[test]
 fn a_requirement_declared_twice_is_reported_once() -> Result<(), KernelError> {
-    let proof = Auth::new(Vec::new());
+    let proof = Auth::new(Vec::new(), BlockingPool::new());
 
     match proof.check(&caps(&[Cap::NET, Cap::NET, Cap::FS])) {
         Err(KernelError::CapabilityDenied { deficit }) => {
@@ -89,7 +90,7 @@ fn a_requirement_declared_twice_is_reported_once() -> Result<(), KernelError> {
 /// where a hand-written repair drops everything after the first line.
 #[test]
 fn the_deficit_derives_the_grant_set_that_repairs_it() -> Result<(), KernelError> {
-    let proof = Auth::new(caps(&[Cap::NET]));
+    let proof = Auth::new(caps(&[Cap::NET]), BlockingPool::new());
     let required = caps(&[Cap::NET, Cap::FS, Cap::SYS]);
 
     match proof.check(&required) {
@@ -119,7 +120,10 @@ fn the_deficit_derives_the_grant_set_that_repairs_it() -> Result<(), KernelError
 /// measured.
 #[test]
 fn a_proof_holds_its_capabilities_sorted_and_deduplicated() {
-    let proof = Auth::new(caps(&[Cap::SYS, Cap::NET, Cap::SYS, Cap::FS]));
+    let proof = Auth::new(
+        caps(&[Cap::SYS, Cap::NET, Cap::SYS, Cap::FS]),
+        BlockingPool::new(),
+    );
 
     assert_eq!(
         proof.covers(),
@@ -142,7 +146,7 @@ fn a_proof_holds_its_capabilities_sorted_and_deduplicated() {
 #[test]
 fn the_proof_and_the_gate_name_the_same_shortfall() {
     let required = caps(&[Cap::NET, Cap::FS]);
-    let proof = Auth::new(Vec::new());
+    let proof = Auth::new(Vec::new(), BlockingPool::new());
     let gate = GrantSet::empty();
 
     let from_proof = proof.uncovered(&required);
@@ -208,7 +212,7 @@ fn a_borrowed_and_an_owned_spelling_are_one_capability() {
 
 #[test]
 fn a_covered_requirement_is_admitted() -> Result<(), KernelError> {
-    let proof = Auth::new(caps(&[Cap::NET, Cap::FS]));
+    let proof = Auth::new(caps(&[Cap::NET, Cap::FS]), BlockingPool::new());
     proof.check(&caps(&[Cap::FS, Cap::NET]))?;
     assert!(
         proof.uncovered(&caps(&[Cap::NET, Cap::FS])).is_empty(),

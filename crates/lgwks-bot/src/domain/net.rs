@@ -18,7 +18,6 @@
 
 use lgwks_std::http::{self, Paginate};
 use lgwks_std::json;
-use lgwks_std::task::BlockingPool;
 
 use crate::cap::{Auth, Cap};
 use crate::ecs::EcsError;
@@ -57,9 +56,6 @@ pub struct Endpoint {
     /// The pooled client every exchange of this endpoint shares, or why it
     /// could not be built; the reason is reported by the first call, typed.
     client: Result<http::Client, client::Setup>,
-    /// The pool every exchange of this endpoint runs on (ADR 0119): its own,
-    /// so a burst against one endpoint is bounded by that endpoint's ceiling.
-    blocking: BlockingPool,
 }
 
 /// Network state returned by observation or query.
@@ -145,7 +141,6 @@ impl Endpoint {
             url: url.into(),
             caps: vec![Cap::net()],
             client: client::build(BODY_PREVIEW_BYTES),
-            blocking: BlockingPool::new(),
         }
     }
 
@@ -177,14 +172,15 @@ impl Endpoint {
         }
     }
 
-    /// Run `job` on this endpoint's bounded pool (ADR 0119): a full pool sent
-    /// nothing, so it is `Refused`; `panicked` says what a panicked job means.
+    /// Run `job` on the pool `auth` carries, the granting bot's (ADR 0119): a
+    /// full pool sent nothing, so it is `Refused`; `panicked` says what a
+    /// panicked job means.
     async fn blocking<T: Send + 'static>(
-        &self,
+        auth: &Auth,
         panicked: impl FnOnce(String) -> KernelError,
         job: impl FnOnce() -> T + Send + 'static,
     ) -> Result<T, EcsError> {
-        let pool = &self.blocking;
+        let pool = auth.blocking();
         Ok(super::blocking::run(pool, ENDPOINT, DispatchCertainty::Refused, panicked, job).await?)
     }
 }
@@ -211,11 +207,12 @@ impl verb::Observe for Endpoint {
         call.0.check(self.required_caps())?;
         let pooled = self.pooled()?;
         let url = self.url.clone();
-        match self
-            .blocking(super::blocking::delivered_nothing(ENDPOINT), move || {
-                client::preview(&pooled, &url)
-            })
-            .await?
+        match Self::blocking(
+            &call.0,
+            super::blocking::delivered_nothing(ENDPOINT),
+            move || client::preview(&pooled, &url),
+        )
+        .await?
         {
             Ok((status, bytes)) => Ok(NetState::new(status, true, preview_text(&bytes))),
             Err(http::Error::InvalidUrl) => Err(self.invalid_url()),
@@ -246,11 +243,12 @@ impl verb::Query for Endpoint {
         call.0.check(verb::Query::required_caps(self))?;
         let pooled = self.pooled()?;
         let url = self.url.clone();
-        match self
-            .blocking(super::blocking::delivered_nothing(ENDPOINT), move || {
-                client::listing(&pooled, &url)
-            })
-            .await?
+        match Self::blocking(
+            &call.0,
+            super::blocking::delivered_nothing(ENDPOINT),
+            move || client::listing(&pooled, &url),
+        )
+        .await?
         {
             Ok(items) => Ok(items),
             Err(Paginate::Fetch(client::Listing::Http(http::Error::InvalidUrl))) => {
@@ -288,11 +286,12 @@ impl verb::Execute for Endpoint {
         let pooled = self.pooled()?;
         let url = self.url.clone();
         let (content_type, body) = call.1.clone();
-        let posted = self
-            .blocking(super::blocking::may_have_delivered(ENDPOINT), move || {
-                client::post(&pooled, &url, &content_type, &body)
-            })
-            .await?;
+        let posted = Self::blocking(
+            &call.0,
+            super::blocking::may_have_delivered(ENDPOINT),
+            move || client::post(&pooled, &url, &content_type, &body),
+        )
+        .await?;
         match posted {
             Ok(reply) => Ok(NetState::new(
                 reply.status(),
@@ -323,7 +322,7 @@ pub fn endpoint(url: impl Into<String>) -> Endpoint {
 mod tests {
     use super::*;
     use crate::gate::GrantSet;
-    use lgwks_std::task::SpawnError;
+    use lgwks_std::task::{BlockingPool, SpawnError};
     use std::io::{Read, Write};
     use std::net::TcpListener;
     use std::sync::Arc;
@@ -577,11 +576,14 @@ mod tests {
             "http://127.0.0.1:{}/",
             listener.local_addr()?.port()
         ));
+        // The proof carries the granting set's pool (ADR 0119), so the burst
+        // saturates the pool every endpoint polled under this proof runs on.
+        let auth = net_auth()?;
         let gate = Arc::new((Mutex::new(false), Condvar::new()));
         let mut parked = Vec::new();
         loop {
             let held = Arc::clone(&gate);
-            let job = live.blocking.try_spawn_blocking(move || {
+            let job = auth.blocking().try_spawn_blocking(move || {
                 let (ref open, ref opened) = *held;
                 let mut is_open = crate::journal::owner::lock(open);
                 while !*is_open {
@@ -598,7 +600,6 @@ mod tests {
             }
         }
 
-        let auth = net_auth()?;
         let full = lgwks_std::task::block_on(lgwks_std::task::join_all(
             (0..OBSERVERS).map(|_| live.poll((auth.clone(), ()))),
         ));
@@ -636,10 +637,10 @@ mod tests {
             let probe = TcpListener::bind("127.0.0.1:0")?;
             probe.local_addr()?.port()
         };
-        // The same pool the burst saturated, now drained: "free" is that
-        // pool's state, not a second pool's.
-        let mut free = Endpoint::new(format!("http://127.0.0.1:{closed}/"));
-        free.blocking = live.blocking;
+        // Another endpoint under the same proof runs on the pool the burst
+        // saturated, now drained: "free" is that pool's state, not a second
+        // pool's.
+        let free = Endpoint::new(format!("http://127.0.0.1:{closed}/"));
         let answered = lgwks_std::task::block_on(lgwks_std::task::join_all(
             (0..OBSERVERS).map(|_| free.poll((auth.clone(), ()))),
         ));

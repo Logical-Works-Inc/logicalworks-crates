@@ -391,3 +391,136 @@ fn sim_distinct_seeds_draw_different_renderings() -> Outcome {
     );
     Ok(())
 }
+
+/// What a domain reads from a blocking job that ended without its value (ADR
+/// 0120). A job the pool never ran sent nothing and is the domain's refusal. A
+/// job that panicked did run: a read delivered nothing, and a post may have
+/// reached its peer.
+///
+/// Source: the Opus risk review of #1252 found no test that drove either
+/// ending, so swapped arms would report a post that panicked mid-send as never
+/// sent, and a retry would deliver it twice (RFC 9110 section 9.2.2: only an
+/// idempotent request may be sent again without that risk).
+#[test]
+fn a_job_that_ended_without_its_value_reads_as_what_it_established() {
+    use crate::domain::blocking::{delivered_nothing, ended_without_value};
+    use lgwks_std::task::{JoinError, SpawnError};
+    for ended in [
+        JoinError::Abandoned,
+        JoinError::Refused(SpawnError::Shutdown),
+    ] {
+        let read = ended_without_value(
+            &ended,
+            "fs::path",
+            DispatchCertainty::Refused,
+            delivered_nothing("fs::path"),
+        );
+        assert!(
+            matches!(
+                read,
+                KernelError::DomainError {
+                    certainty: DispatchCertainty::Refused,
+                    ..
+                }
+            ),
+            "a job the pool never ran is the domain's refusal: {read:?}"
+        );
+    }
+    let read = ended_without_value(
+        &JoinError::Panicked,
+        "fs::path",
+        DispatchCertainty::Refused,
+        delivered_nothing("fs::path"),
+    );
+    assert!(
+        matches!(
+            read,
+            KernelError::DomainError {
+                certainty: DispatchCertainty::NotDelivered,
+                ..
+            }
+        ),
+        "a read that panicked delivered nothing: {read:?}"
+    );
+    #[cfg(feature = "net")]
+    {
+        use crate::domain::blocking::may_have_delivered;
+        let post = ended_without_value(
+            &JoinError::Panicked,
+            "net::endpoint",
+            DispatchCertainty::Refused,
+            may_have_delivered("net::endpoint"),
+        );
+        assert!(
+            matches!(post, KernelError::EffectIndeterminate { .. }),
+            "a post that panicked may have reached its peer: {post:?}"
+        );
+        let unsent = ended_without_value(
+            &JoinError::Abandoned,
+            "net::endpoint",
+            DispatchCertainty::Refused,
+            may_have_delivered("net::endpoint"),
+        );
+        assert!(
+            matches!(
+                unsent,
+                KernelError::DomainError {
+                    certainty: DispatchCertainty::Refused,
+                    ..
+                }
+            ),
+            "a post the pool dropped unrun sent nothing: {unsent:?}"
+        );
+    }
+}
+
+/// The same two endings driven through `domain::blocking::run` on a real
+/// pool: a job that panics comes back as a value, and a closed pool runs
+/// nothing.
+#[test]
+fn a_panicking_job_and_a_closed_pool_each_reach_their_reading_through_run() {
+    use crate::domain::blocking::{delivered_nothing, run};
+    use lgwks_std::task::{BlockingPool, PoolShutdown, block_on};
+    let pool = BlockingPool::new();
+    let panicked = block_on(run(
+        &pool,
+        "fs::path",
+        DispatchCertainty::Refused,
+        delivered_nothing("fs::path"),
+        || -> u32 {
+            assert_eq!(std::hint::black_box(1), 2, "deliberate");
+            0
+        },
+    ));
+    assert!(
+        matches!(
+            panicked,
+            Err(KernelError::DomainError {
+                certainty: DispatchCertainty::NotDelivered,
+                ..
+            })
+        ),
+        "the panic came back as a value: {panicked:?}"
+    );
+    assert!(matches!(
+        pool.shutdown(std::time::Duration::from_secs(5)),
+        PoolShutdown::Drained { .. }
+    ));
+    let closed = block_on(run(
+        &pool,
+        "fs::path",
+        DispatchCertainty::Refused,
+        delivered_nothing("fs::path"),
+        || 1u32,
+    ));
+    assert!(
+        matches!(
+            closed,
+            Err(KernelError::DomainError {
+                certainty: DispatchCertainty::Refused,
+                ..
+            })
+        ),
+        "a closed pool ran nothing: {closed:?}"
+    );
+}

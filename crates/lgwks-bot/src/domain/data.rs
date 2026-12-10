@@ -17,8 +17,6 @@
 //! parses is the caller's judgement, because a store whose contents are
 //! malformed is a state a bot may legitimately have to act on.
 
-use lgwks_std::task::BlockingPool;
-
 use crate::cap::{Auth, Cap};
 use crate::ecs::EcsError;
 use crate::error::{DispatchCertainty, KernelError};
@@ -35,8 +33,6 @@ pub struct JsonStore {
     /// Forced to `[bot.fs]` by the constructor: reading the store is a
     /// filesystem operation and no constructor omits the capability.
     caps: Vec<Cap>,
-    /// The pool each poll's settled read runs on (ADR 0119): this store's own.
-    blocking: BlockingPool,
 }
 
 /// Data state returned by observation or query.
@@ -97,7 +93,6 @@ impl JsonStore {
         Self {
             path: path.into(),
             caps: vec![Cap::fs()],
-            blocking: BlockingPool::new(),
         }
     }
 }
@@ -113,19 +108,18 @@ impl verb::Observe for JsonStore {
         call.0.check(self.required_caps())?;
         let path = self.path.clone();
         let domain = self.domain_id().to_owned();
-        let reading =
-            read_stable_file(&self.blocking, &path)
-                .await
-                .map_err(|failure| match failure {
-                    ReadFailure::Unstable(unstable) => {
-                        EcsError::UnstableObservation { domain, unstable }
-                    }
-                    ReadFailure::Unreadable { cause } => EcsError::from(KernelError::DomainError {
-                        domain,
-                        certainty: DispatchCertainty::NotDelivered,
-                        cause: cause.to_string(),
-                    }),
-                })?;
+        let reading = read_stable_file(call.0.blocking(), &path)
+            .await
+            .map_err(|failure| match failure {
+                ReadFailure::Unstable(unstable) => {
+                    EcsError::UnstableObservation { domain, unstable }
+                }
+                ReadFailure::Unreadable { cause } => EcsError::from(KernelError::DomainError {
+                    domain,
+                    certainty: DispatchCertainty::NotDelivered,
+                    cause: cause.to_string(),
+                }),
+            })?;
         let raw = String::from_utf8(reading.bytes().to_vec()).map_err(|error| {
             let refusal = KernelError::DomainError {
                 domain: self.domain_id().to_owned(),

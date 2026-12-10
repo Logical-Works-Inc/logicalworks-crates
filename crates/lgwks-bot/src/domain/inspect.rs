@@ -40,8 +40,6 @@
 //! [`Auth`]: crate::cap::Auth
 //! [`Inspection`]: crate::inspect::Inspection
 
-use lgwks_std::task::BlockingPool;
-
 use crate::cap::{Auth, Cap};
 use crate::ecs::EcsError;
 use crate::effect::InputIdentity;
@@ -187,9 +185,6 @@ pub struct Subject {
     caps: Vec<Cap>,
     /// The bounds applied to the poll, including the byte read ceiling.
     budgets: Budgets,
-    /// The pool each poll's read runs on (ADR 0119): shared by this source's
-    /// clones, so one source's ceiling bounds all of its polls.
-    blocking: BlockingPool,
 }
 
 impl Subject {
@@ -200,7 +195,6 @@ impl Subject {
             artifact: path.into(),
             caps: vec![Cap::fs()],
             budgets: Budgets::default_budgets(),
-            blocking: BlockingPool::new(),
         }
     }
 
@@ -258,11 +252,12 @@ impl verb::Observe for Subject {
         call.0.check(self.required_caps())?;
         let path = self.artifact.clone();
         let limit = self.budgets.max_source_bytes;
-        // The read runs on this source's bounded blocking pool and is awaited
-        // here; a full pool is a typed refusal the next tick retries, and a
-        // read sends nothing, so a read that panicked delivered nothing.
+        // The read runs on the granting bot's bounded pool, which the proof
+        // carries (ADR 0119), and is awaited here; a full pool is a typed
+        // refusal the next tick retries, and a read sends nothing, so a read
+        // that panicked delivered nothing.
         let subject = super::blocking::run(
-            &self.blocking,
+            call.0.blocking(),
             DOMAIN,
             DispatchCertainty::NotDelivered,
             super::blocking::delivered_nothing(DOMAIN),

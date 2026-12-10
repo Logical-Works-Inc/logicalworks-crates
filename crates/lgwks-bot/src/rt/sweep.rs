@@ -28,7 +28,7 @@
 
 use std::time::Duration;
 
-use lgwks_std::task::{BlockingPool, JoinError};
+use lgwks_std::task::{BlockingPool, JoinError, PoolShutdown};
 
 use crate::clock::Clock;
 use crate::rt::sync::CancellationToken;
@@ -38,6 +38,9 @@ use crate::sealed::sweep::SweepTarget;
 
 /// The shortest wait between two sweeps: a smaller interval is raised to it.
 const SWEEP_FLOOR: Duration = Duration::from_millis(1);
+
+/// How long the loop's exit waits to join its pool's idle thread.
+const POOL_DRAIN: Duration = Duration::from_secs(1);
 
 /// The owned TTL driver: one [`JoinSet`], one [`CancellationToken`], and the
 /// store it sweeps.
@@ -234,5 +237,14 @@ async fn run_loop<T>(
                 lgwks_std::trace::debug!(%ended, "sealed-sweep: the sweep did not finish on the pool");
             }
         }
+    }
+    // Every sweep is awaited before the next wait, so none is in flight here:
+    // the drain joins at most the pool's one idle thread, and nothing the
+    // sweeper started outlives it.
+    if let PoolShutdown::DeadlineExceeded { running, .. } = pool.shutdown(POOL_DRAIN) {
+        lgwks_std::trace::debug!(
+            running,
+            "sealed-sweep: a pool thread outlived the drain bound"
+        );
     }
 }
