@@ -349,7 +349,9 @@ impl RunStore {
                 }
             })
             .collect();
-        runs.sort_by_key(|item| item.id().to_hex());
+        // The id's numeric order is its key-hex order: the hex is fixed-width
+        // big-endian lowercase, so comparing the integers allocates nothing.
+        runs.sort_by_key(|item| item.id());
         for run in runs {
             let Some(kept) = index.runs.get(&run) else {
                 continue;
