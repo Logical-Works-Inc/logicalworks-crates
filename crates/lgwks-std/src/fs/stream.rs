@@ -391,7 +391,7 @@ impl WalkIter {
                 }
             }
         }
-        buffered.sort_by_key(DirEntry::file_name);
+        buffered.sort_by_cached_key(DirEntry::file_name);
         frame.reader = FrameReader::Sorted(buffered.into_iter());
         self.stack.push(frame);
         None

@@ -321,7 +321,7 @@ fn read_sorted_entries<E, P>(
         }
     }
     if sort_alphabetically {
-        entries.sort_by_key(|entry| entry.file_name());
+        entries.sort_by_cached_key(DirEntry::file_name);
     }
     Ok(entries)
 }
