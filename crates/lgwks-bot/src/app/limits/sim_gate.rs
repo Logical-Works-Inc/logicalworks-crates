@@ -208,6 +208,60 @@ fn sim_gate_a_full_table_drops_a_rated_tenant_only_once_its_bucket_is_whole() ->
     Ok(())
 }
 
+/// Catches a full table that trusts a fruitless sweep past the release or the
+/// refill that frees a slot, or walks every tenant again while nothing moved:
+/// newcomers are refused while every tenant is busy, a released tenant still
+/// refilling frees nothing until its bucket is whole, and it frees its slot on
+/// that millisecond and not the one before.
+#[test]
+fn sim_gate_a_full_table_frees_a_slot_on_the_release_and_refill_that_earn_it() -> Outcome {
+    let clock = Clock::virtual_at(Duration::ZERO);
+    let gate = Gate::new(
+        EdgeLimits::new().rate(1, 1).in_flight(1),
+        None,
+        clock.clone(),
+    );
+    let mut held = Vec::with_capacity(MAX_TENANTS);
+    for n in 0..MAX_TENANTS {
+        let admitted = gate.admit(&format!("t{n}"));
+        assert_eq!(verdict(&admitted).0, 200, "tenant {n}");
+        held.push(admitted);
+    }
+    for late in ["a", "b", "c"] {
+        assert_eq!(
+            verdict(&gate.admit(late)).0,
+            503,
+            "{late}: every tenant is busy"
+        );
+    }
+    drop(held.pop());
+    assert_eq!(
+        verdict(&gate.admit("d")).0,
+        503,
+        "the released tenant's bucket is still refilling"
+    );
+    clock.advance(Duration::from_millis(999))?;
+    assert_eq!(
+        verdict(&gate.admit("e")).0,
+        503,
+        "a millisecond short of a whole bucket"
+    );
+    clock.advance(Duration::from_millis(1))?;
+    assert_eq!(
+        verdict(&gate.admit("f")).0,
+        200,
+        "the whole bucket made room"
+    );
+    assert_eq!(verdict(&gate.admit("g")).0, 503, "the table is full again");
+    drop(held);
+    assert_eq!(
+        verdict(&gate.admit("g")).0,
+        200,
+        "the releases made room with every bucket whole"
+    );
+    Ok(())
+}
+
 /// Catches defaults that keep state: with no rate and no cap every request is
 /// admitted under the default body ceiling, however many arrive.
 #[test]
