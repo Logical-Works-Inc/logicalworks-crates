@@ -456,3 +456,82 @@ fn dropping_the_last_handle_closes_the_pool() {
         "the last handle closed admission, so its parked threads leave now"
     );
 }
+
+/// A starter that starts a pool's first two threads and refuses every later
+/// one, as an OS out of threads does. The caller's `Arc`, the clone handed
+/// here and one per live thread are what the count holds.
+fn two_threads_then_none(
+    pool: std::sync::Arc<super::Pool>,
+    first: super::Handoff,
+) -> std::io::Result<super::ThreadHandle> {
+    if std::sync::Arc::strong_count(&pool) <= 3 {
+        return super::start_os_thread(pool, first);
+    }
+    Err(std::io::Error::new(
+        std::io::ErrorKind::OutOfMemory,
+        "injected: no thread",
+    ))
+}
+
+/// Source: the fifth Opus risk review of #1252: no test reached the branch
+/// where a panicking job's departure cannot start a replacement while another
+/// thread lives, so a branch that dropped the queued job would pass every test
+/// and leave its awaiter waiting (ADR 0120). Requirement: the job goes back to
+/// the head of the queue, and the live thread runs it when its own job ends.
+#[test]
+fn a_refused_replacement_beside_a_live_thread_requeues_the_job_at_the_front()
+-> Result<(), Box<dyn std::error::Error>> {
+    use super::{JoinError, Pool, block_on, lock, spawn_blocking_on};
+    use std::sync::{Arc, mpsc};
+    let pool = Arc::new(Pool::new(2, two_threads_then_none));
+    let (busy_go, busy_wait) = mpsc::sync_channel::<()>(1);
+    let (panic_go, panic_wait) = mpsc::sync_channel::<()>(1);
+    let (started, both_started) = mpsc::sync_channel::<()>(2);
+    let busy_started = started.clone();
+    let busy = spawn_blocking_on(&pool, move || {
+        busy_started.send(()).is_ok() && busy_wait.recv().is_ok()
+    });
+    let panicking = spawn_blocking_on(&pool, move || -> bool {
+        let ready = started.send(()).is_ok() && panic_wait.recv().is_ok();
+        assert!(
+            !std::hint::black_box(ready),
+            "deliberate: it panics once a job waits"
+        );
+        ready
+    });
+    both_started.recv()?;
+    both_started.recv()?;
+    let queued = spawn_blocking_on(&pool, || 2_u32);
+    assert_eq!(
+        lock(&pool.state).queue.len(),
+        1,
+        "both threads are busy, so the job waits"
+    );
+    panic_go.send(())?;
+    assert!(matches!(block_on(panicking), Err(JoinError::Panicked)));
+    // The departure leaves the count and requeues under one lock, so a reader
+    // that sees one thread live also sees the job back in the queue.
+    let mut spins = 0_u64;
+    while lock(&pool.state).live != 1 && spins < 100_000_000 {
+        std::thread::yield_now();
+        spins = spins.saturating_add(1);
+    }
+    let state = lock(&pool.state);
+    assert_eq!(
+        state.live, 1,
+        "the panicked thread left and no replacement started"
+    );
+    assert_eq!(
+        state.queue.len(),
+        1,
+        "the refused replacement's job went back to the queue"
+    );
+    drop(state);
+    busy_go.send(())?;
+    assert!(matches!(block_on(busy), Ok(true)));
+    assert!(
+        matches!(block_on(queued), Ok(2)),
+        "the live thread reached the requeued job"
+    );
+    Ok(())
+}
