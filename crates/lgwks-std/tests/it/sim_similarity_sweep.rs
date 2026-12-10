@@ -258,6 +258,31 @@ fn different_seeds_produce_different_traces() {
     assert_distinct_seeds_diverge(run_seeded_sweep, SWEEP_SEEDS[0], SWEEP_SEEDS[1]);
 }
 
+/// Requirement: `EditDistance` reads every whitespace scalar as one word break,
+/// on its ASCII fast path and its Unicode path alike (Unicode `White_Space`,
+/// UAX #44). `u8::is_ascii_whitespace` omits U+000B, so a byte test there
+/// would score `"a\u{b}b"` as a three-letter word.
+#[test]
+fn every_whitespace_scalar_separates_words_like_a_space() {
+    let edit = EditDistance::new(64);
+    for space in ['\t', '\n', '\u{b}', '\u{c}', '\r', ' ', '\u{85}', '\u{a0}'] {
+        for (left, right) in [
+            (format!("a{space}b"), String::from("a b")),
+            (
+                format!("{space}Ab{space}{space}c{space}"),
+                String::from("ab c"),
+            ),
+        ] {
+            let score = edit.try_score(&left, &right);
+            assert!(
+                matches!(score, Ok(value) if value.to_bits() == 1.0_f64.to_bits()),
+                "U+{:04X}: {left:?} against {right:?} scored {score:?}, not 1.0",
+                u32::from(space)
+            );
+        }
+    }
+}
+
 #[test]
 fn a_failure_reports_the_seed_that_produced_it() {
     // The sweep's assertions carry the seed in their message, so a failing run

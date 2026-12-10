@@ -57,7 +57,7 @@ use core::fmt;
 use core::marker::PhantomData;
 
 use self::kernels::{
-    char_sequence_similarity, geometry_score, normalize_text, normalized_path, sequence_similarity,
+    edit_distance_try_score, geometry_score, normalize_text, normalized_path, sequence_similarity,
     unique_count, unit_score,
 };
 
@@ -176,9 +176,7 @@ impl EditDistance {
     /// and the normalized pass are checked, and the raw pass runs first, so a
     /// hostile input is refused before the row is allocated.
     pub fn try_score(&self, left: &str, right: &str) -> Result<f64, EditDistanceError> {
-        let left = normalize_text(left, self.maximum_length)?;
-        let right = normalize_text(right, self.maximum_length)?;
-        Ok(char_sequence_similarity(&left, &right))
+        edit_distance_try_score(self.maximum_length, left, right)
     }
 }
 

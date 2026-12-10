@@ -37,7 +37,7 @@ impl AstMetrics {
 /// ```
 #[must_use]
 pub fn has_syntax_issues<L: LanguageExt>(root: &AstNode<'_, L>) -> bool {
-    inspect_ast(root, None).has_syntax_issues
+    root.get_inner_node().has_error()
 }
 
 /// Deepest branch depth, root counting as 1.
@@ -127,6 +127,20 @@ pub(super) fn inspect_ast_with_pending<'t, L: LanguageExt>(
     stop_after_nodes: Option<usize>,
     stop_after_depth: Option<usize>,
 ) -> (AstMetrics, usize, Vec<SyntaxDiagnostic>, bool) {
+    inspect_ts_node(root.get_inner_node(), stop_after_nodes, stop_after_depth)
+}
+
+/// Inspects a raw `tree_sitter::Node` in one cursor pass, taking an O(1)
+/// `has_error()` check at the root so clean trees skip `cursor.node()`,
+/// `is_error()`, `is_missing()`, and byte-span queries on every node (#1147).
+pub(super) fn inspect_ts_node(
+    root: tree_sitter::Node<'_>,
+    stop_after_nodes: Option<usize>,
+    stop_after_depth: Option<usize>,
+) -> (AstMetrics, usize, Vec<SyntaxDiagnostic>, bool) {
+    // `has_error` covers ERROR and MISSING nodes anywhere below the root, so a
+    // clean tree holds no recovery for any node to report.
+    let clean = !root.has_error();
     let mut metrics = AstMetrics {
         nodes: 0,
         max_depth: 0,
@@ -137,25 +151,20 @@ pub(super) fn inspect_ast_with_pending<'t, L: LanguageExt>(
     };
     let mut diagnostics = Vec::new();
     let mut diagnostics_truncated = false;
-    let mut cursor = root.get_inner_node().walk();
+    let mut cursor = root.walk();
     // The cursor starts on the root, which counts as depth 1, so its zero-based
     // depth is always one less than the depth a caller reads.
     let mut cursor_depth = 0_usize;
     let mut peak_depth = 0_usize;
     loop {
-        let node = cursor.node();
-        let span = node.range();
-        let recovery = if node.is_error() {
-            Some(SyntaxIssueKind::Error)
-        } else if node.is_missing() {
-            Some(SyntaxIssueKind::Missing)
-        } else {
+        let recovery = if clean {
             None
+        } else {
+            recovery_of(cursor.node())
         };
         let visit = Visit {
             depth: cursor_depth.saturating_add(1),
             recovery,
-            span,
         };
         peak_depth = peak_depth.max(visit.depth);
         metrics = metrics.charging(&visit);
@@ -189,6 +198,18 @@ pub(super) fn inspect_ast_with_pending<'t, L: LanguageExt>(
     (metrics, peak_depth, diagnostics, diagnostics_truncated)
 }
 
+/// The recovery kind and byte span `node` carries, or `None` for a clean node.
+fn recovery_of(node: tree_sitter::Node<'_>) -> Option<(SyntaxIssueKind, usize, usize)> {
+    let kind = if node.is_error() {
+        SyntaxIssueKind::Error
+    } else if node.is_missing() {
+        SyntaxIssueKind::Missing
+    } else {
+        return None;
+    };
+    Some((kind, node.start_byte(), node.end_byte()))
+}
+
 /// One node as the walk read it, detached from the cursor that produced it.
 ///
 /// The walk asks three questions of every node and keeps nothing else, so the
@@ -198,11 +219,8 @@ pub(super) fn inspect_ast_with_pending<'t, L: LanguageExt>(
 struct Visit {
     /// One-based branch depth, the root counting as 1.
     depth: usize,
-    /// The recovery kind this node carries, or `None` for a clean node.
-    recovery: Option<SyntaxIssueKind>,
-    /// Inclusive start and exclusive end byte offsets in the source, in the
-    /// node type's own range so no conversion sits in the walk's inner loop.
-    span: ast_grep_core::tree_sitter::TSRange,
+    /// The recovery kind and byte span this node carries, or `None` for a clean node.
+    recovery: Option<(SyntaxIssueKind, usize, usize)>,
 }
 
 /// Which cap this observation already exceeded, if either.
@@ -238,15 +256,14 @@ fn push_recovery_span(
     diagnostics: &mut Vec<SyntaxDiagnostic>,
     diagnostics_truncated: &mut bool,
 ) {
-    let Some(kind) = visit.recovery else {
+    let Some((kind, start_byte, end_byte)) = visit.recovery else {
         return;
     };
-    let span = visit.span;
     push_syntax_diagnostic(
         SyntaxDiagnostic {
             kind,
-            start_byte: span.start_byte,
-            end_byte: span.end_byte,
+            start_byte,
+            end_byte,
         },
         diagnostics,
         diagnostics_truncated,

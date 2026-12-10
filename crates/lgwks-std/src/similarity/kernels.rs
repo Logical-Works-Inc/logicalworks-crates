@@ -74,6 +74,223 @@ pub(super) fn normalize_text(input: &str, maximum: usize) -> Result<Vec<char>, E
 /// The widest pattern the bit-parallel search handles in one machine word.
 const WORD_BITS: usize = 64;
 
+/// Normalizes an ASCII slice into a fixed stack buffer in one pass, refusing
+/// raw inputs longer than `maximum` before scanning the full buffer.
+fn normalize_ascii_stack(
+    input: &str,
+    maximum: usize,
+    buffer: &mut [u8; WORD_BITS],
+) -> Result<usize, EditDistanceError> {
+    let bytes = input.as_bytes();
+    if bytes.len() > maximum {
+        let refusal = Err(EditDistanceError::InputTooLong {
+            maximum,
+            observed: maximum.saturating_add(1),
+        });
+        #[cfg(feature = "trace")]
+        crate::trace::debug!(error = ?refusal.as_ref().err(), "normalize_ascii_stack: returning an error to the caller");
+        return refusal;
+    }
+    let mut written = 0_usize;
+    let mut pending_space = false;
+    for &byte in bytes {
+        // `char::is_whitespace`, the predicate `normalize_text` reads: unlike
+        // `u8::is_ascii_whitespace`, it counts U+000B, the vertical tab.
+        if char::from(byte).is_whitespace() {
+            if written > 0 {
+                pending_space = true;
+            }
+            continue;
+        }
+        if pending_space {
+            if let Some(slot) = buffer.get_mut(written) {
+                *slot = b' ';
+            }
+            written = written.saturating_add(1);
+            pending_space = false;
+        }
+        if let Some(slot) = buffer.get_mut(written) {
+            *slot = byte.to_ascii_lowercase();
+        }
+        written = written.saturating_add(1);
+    }
+    Ok(written)
+}
+
+/// Strips the matching prefix and suffix of two slices, returning the differing
+/// interiors. Levenshtein distance is invariant under identical anchors.
+fn trim_common_affixes<'pair, T: PartialEq>(
+    left: &'pair [T],
+    right: &'pair [T],
+) -> (&'pair [T], &'pair [T]) {
+    let prefix = left
+        .iter()
+        .zip(right.iter())
+        .take_while(|&(first, second)| first == second)
+        .count();
+    let left_tail = match left.get(prefix..) {
+        Some(slice) => slice,
+        None => &[],
+    };
+    let right_tail = match right.get(prefix..) {
+        Some(slice) => slice,
+        None => &[],
+    };
+    let suffix = left_tail
+        .iter()
+        .rev()
+        .zip(right_tail.iter().rev())
+        .take_while(|&(first, second)| first == second)
+        .count();
+    let left_end = left_tail.len().saturating_sub(suffix);
+    let right_end = right_tail.len().saturating_sub(suffix);
+    let left_mid = match left_tail.get(..left_end) {
+        Some(slice) => slice,
+        None => &[],
+    };
+    let right_mid = match right_tail.get(..right_end) {
+        Some(slice) => slice,
+        None => &[],
+    };
+    (left_mid, right_mid)
+}
+
+/// Myers' bit-parallel Levenshtein distance over ASCII byte slices up to
+/// [`WORD_BITS`] bytes wide.
+///
+/// For short differing interiors (at most 12 bytes, the common case after
+/// affix stripping), a tiny linear mask table avoids zeroing a 1 KiB ASCII
+/// lookup array on every call.
+fn myers_distance_ascii(pattern: &[u8], text: &[u8]) -> usize {
+    let width = pattern.len();
+    let top_bit = 1_u64 << width.saturating_sub(1);
+    if width <= 12 {
+        let mut entries = [(0_u8, 0_u64); 12];
+        let mut unique = 0_usize;
+        for (index, &byte) in pattern.iter().enumerate() {
+            let bit = 1_u64 << index;
+            let mut merged = false;
+            if let Some(active) = entries.get_mut(..unique) {
+                for entry in active {
+                    if entry.0 == byte {
+                        entry.1 |= bit;
+                        merged = true;
+                        break;
+                    }
+                }
+            }
+            if !merged {
+                if let Some(slot) = entries.get_mut(unique) {
+                    *slot = (byte, bit);
+                }
+                unique = unique.saturating_add(1);
+            }
+        }
+        let active = match entries.get(..unique) {
+            Some(slice) => slice,
+            None => &[],
+        };
+        return run_myers_steps(width, top_bit, text.iter().copied(), |byte| {
+            let mut mask = 0_u64;
+            for &(known, bits) in active {
+                if known == byte {
+                    mask = bits;
+                    break;
+                }
+            }
+            mask
+        });
+    }
+    let mut table = [0_u64; 128];
+    for (index, &byte) in pattern.iter().enumerate() {
+        if let Some(slot) = table.get_mut(usize::from(byte)) {
+            *slot |= 1_u64 << index;
+        }
+    }
+    run_myers_steps(width, top_bit, text.iter().copied(), |byte| {
+        match table.get(usize::from(byte)) {
+            Some(&mask) => mask,
+            None => 0,
+        }
+    })
+}
+
+/// Executes Myers' word-parallel recurrence over `items`, consulting `mask_for`
+/// for each item's pattern equality bitmask.
+fn run_myers_steps<T>(
+    width: usize,
+    top_bit: u64,
+    items: impl Iterator<Item = T>,
+    mut mask_for: impl FnMut(T) -> u64,
+) -> usize {
+    let mut positive: u64 = !0;
+    let mut negative: u64 = 0;
+    let mut distance = width;
+    for item in items {
+        let equality = mask_for(item);
+        let vertical = equality | negative;
+        let horizontal = (((equality & positive).wrapping_add(positive)) ^ positive) | equality;
+        let positive_horizontal = negative | !(horizontal | positive);
+        let negative_horizontal = positive & horizontal;
+        if positive_horizontal & top_bit != 0 {
+            distance = distance.saturating_add(1);
+        }
+        if negative_horizontal & top_bit != 0 {
+            distance = distance.saturating_sub(1);
+        }
+        let positive_horizontal = (positive_horizontal << 1) | 1;
+        let negative_horizontal = negative_horizontal << 1;
+        positive = negative_horizontal | !(vertical | positive_horizontal);
+        negative = positive_horizontal & vertical;
+    }
+    distance
+}
+
+/// Scores two strings under `EditDistance`'s normalization and length budget,
+/// avoiding heap allocations when both inputs are short ASCII strings.
+pub(super) fn edit_distance_try_score(
+    maximum: usize,
+    left: &str,
+    right: &str,
+) -> Result<f64, EditDistanceError> {
+    if left.is_ascii() && right.is_ascii() && left.len() <= WORD_BITS && right.len() <= WORD_BITS {
+        let mut left_buf = [0_u8; WORD_BITS];
+        let mut right_buf = [0_u8; WORD_BITS];
+        let left_len = normalize_ascii_stack(left, maximum, &mut left_buf)?;
+        let right_len = normalize_ascii_stack(right, maximum, &mut right_buf)?;
+        let left_norm = match left_buf.get(..left_len) {
+            Some(slice) => slice,
+            None => &[],
+        };
+        let right_norm = match right_buf.get(..right_len) {
+            Some(slice) => slice,
+            None => &[],
+        };
+        let max_len = left_norm.len().max(right_norm.len());
+        if max_len == 0 {
+            return Ok(1.0);
+        }
+        if left_norm.is_empty() || right_norm.is_empty() {
+            return Ok(0.0);
+        }
+        let (left_mid, right_mid) = trim_common_affixes(left_norm, right_norm);
+        let (shorter, longer) = if left_mid.len() <= right_mid.len() {
+            (left_mid, right_mid)
+        } else {
+            (right_mid, left_mid)
+        };
+        let distance = if shorter.is_empty() {
+            longer.len()
+        } else {
+            myers_distance_ascii(shorter, longer)
+        };
+        return Ok(normalized(distance, max_len));
+    }
+    let left_chars = normalize_text(left, maximum)?;
+    let right_chars = normalize_text(right, maximum)?;
+    Ok(char_sequence_similarity(&left_chars, &right_chars))
+}
+
 /// Computes normalized Levenshtein similarity between two character sequences.
 ///
 /// The score is the same arithmetic as [`sequence_similarity`]; the distance is
@@ -88,17 +305,21 @@ pub(super) fn char_sequence_similarity(left: &[char], right: &[char]) -> f64 {
     if left.is_empty() || right.is_empty() {
         return 0.0;
     }
-    let (shorter, longer) = if left.len() <= right.len() {
-        (left, right)
+    let max_len = left.len().max(right.len());
+    let (left_mid, right_mid) = trim_common_affixes(left, right);
+    let (shorter, longer) = if left_mid.len() <= right_mid.len() {
+        (left_mid, right_mid)
     } else {
-        (right, left)
+        (right_mid, left_mid)
     };
-    let distance = if shorter.len() <= WORD_BITS {
+    let distance = if shorter.is_empty() {
+        longer.len()
+    } else if shorter.len() <= WORD_BITS {
         myers_distance(shorter, longer)
     } else {
         usize_distance(longer, shorter)
     };
-    normalized(distance, longer.len())
+    normalized(distance, max_len)
 }
 
 /// The table slot for `character` when it is ASCII, and `None` when it is not.
@@ -137,27 +358,9 @@ fn myers_distance(pattern: &[char], text: &[char]) -> usize {
         }
     }
 
-    let mut positive: u64 = !0;
-    let mut negative: u64 = 0;
-    let mut distance = width;
-    for character in text {
-        let equality = equality_mask(*character, &ascii, &others);
-        let vertical = equality | negative;
-        let horizontal = (((equality & positive).wrapping_add(positive)) ^ positive) | equality;
-        let positive_horizontal = negative | !(horizontal | positive);
-        let negative_horizontal = positive & horizontal;
-        if positive_horizontal & top_bit != 0 {
-            distance = distance.saturating_add(1);
-        }
-        if negative_horizontal & top_bit != 0 {
-            distance = distance.saturating_sub(1);
-        }
-        let positive_horizontal = (positive_horizontal << 1) | 1;
-        let negative_horizontal = negative_horizontal << 1;
-        positive = negative_horizontal | !(vertical | positive_horizontal);
-        negative = positive_horizontal & vertical;
-    }
-    distance
+    run_myers_steps(width, top_bit, text.iter().copied(), |character| {
+        equality_mask(character, &ascii, &others)
+    })
 }
 
 /// The positions in `pattern` that hold `character`, as one bit vector.
@@ -452,5 +655,38 @@ mod tests {
             sequence_similarity(&left, &right),
             "a wide pair is scored by the row the bit-parallel search defers to"
         );
+    }
+
+    /// The ASCII stack fast path agrees bit-for-bit with the general Unicode
+    /// normalization and rolling-row path across seeded inputs with whitespace,
+    /// mixed case, shared affixes, and budget boundaries.
+    #[test]
+    fn sim_ascii_stack_fast_path_matches_general_unicode_path()
+    -> Result<(), Box<dyn std::error::Error>> {
+        // U+000B and U+000C: `char::is_whitespace` and `u8::is_ascii_whitespace`
+        // disagree on the vertical tab, so both sit in the alphabet.
+        let alphabet: Vec<char> = "aAbB -_\t\n\u{b}\u{c}\r09/".chars().collect();
+        let mut stream = crate::seeded::Seeded::from_seed(0x51a0);
+        for _ in 0..8_000 {
+            let left: String = draw(&mut stream, &alphabet, 48).into_iter().collect();
+            let right: String = draw(&mut stream, &alphabet, 48).into_iter().collect();
+            let maximum = usize::try_from(stream.below(56)?)?;
+            let fast = edit_distance_try_score(maximum, &left, &right);
+            let reference = normalize_text(&left, maximum).and_then(|left_norm| {
+                normalize_text(&right, maximum)
+                    .map(|right_norm| sequence_similarity(&left_norm, &right_norm))
+            });
+            assert_eq!(
+                fast.as_ref().map(|score| score.to_bits()),
+                reference.as_ref().map(|score| score.to_bits()),
+                "left={left:?} right={right:?} max={maximum}"
+            );
+            assert_eq!(
+                fast.err(),
+                reference.err(),
+                "error mismatch for left={left:?} right={right:?} max={maximum}"
+            );
+        }
+        Ok(())
     }
 }

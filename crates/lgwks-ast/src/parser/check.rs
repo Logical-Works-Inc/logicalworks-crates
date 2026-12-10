@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use ast_grep_core::tree_sitter::LanguageExt;
 
 use super::markdown::{MARKDOWN, validate_markdown_containers};
-use super::walk::inspect_ast_with_pending;
+use super::walk::inspect_ts_node;
 use super::{
     AstGrep, ContentDetection, DEFAULT_PARSE_DEADLINE, InspectionStopReason, Language,
     MAX_AST_DEPTH, MAX_AST_NODES, MAX_DETECT_BYTES, MAX_MARKDOWN_CONTAINERS_PER_LINE,
@@ -301,14 +301,11 @@ pub(super) fn parse_bounded<L: LanguageExt>(
     if name == MARKDOWN {
         validate_markdown_containers(code, name, MAX_MARKDOWN_CONTAINERS_PER_LINE)?;
     }
-    let tree = parse_tree(code, &language.get_ts_language(), name, deadline);
-    let parsed = AstGrep::doc(StrDoc {
-        src: code.to_owned(),
-        lang: language.clone(),
-        tree: tree?,
-    });
+    let tree = parse_tree(code, &language.get_ts_language(), name, deadline)?;
+    // Inspect the raw tree before copying `code` into `StrDoc`, so a refused
+    // tree pays no heap copy of the source bytes (#1147).
     let (metrics, _, diagnostics, diagnostics_truncated) =
-        inspect_ast_with_pending(&parsed.root(), Some(max_ast_nodes), Some(max_ast_depth));
+        inspect_ts_node(tree.root_node(), Some(max_ast_nodes), Some(max_ast_depth));
     if metrics.stop_reason == Some(InspectionStopReason::DepthLimitExceeded) {
         let refusal = Err(ParseError::AstTooDeep {
             language: name,
@@ -336,7 +333,11 @@ pub(super) fn parse_bounded<L: LanguageExt>(
         tracing::debug!(error = ?refusal.as_ref().err(), "parse_bounded: returning an error to the caller");
         return refusal;
     }
-    Ok(parsed)
+    Ok(AstGrep::doc(StrDoc {
+        src: code.to_owned(),
+        lang: language.clone(),
+        tree,
+    }))
 }
 
 /// Build `code`'s tree with this thread's parser for `grammar`, stopping it at

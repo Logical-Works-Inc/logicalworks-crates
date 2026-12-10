@@ -494,15 +494,22 @@ pub(super) fn contract_drift(context: &Context<'_>) -> Result<Verdict, GateError
             }
         }
     }
+    let overrides = super::workspace_defaults::check(context)?;
     let gaps = super::readme_block::gaps(context.root)?;
-    if bad.is_empty() && gaps.is_empty() {
+    if bad.is_empty() && gaps.is_empty() && overrides.is_empty() {
         return Ok(pass(
-            "README dependency philosophy and version pins track the manifests; each crate README names its publisher and the front page links llms.txt",
+            "README dependency philosophy and version pins track the manifests; each crate README names its publisher, the front page links llms.txt, and workspace default-features inheritance holds MSRV 1.98",
         ));
     }
     let mut refusals = Vec::new();
     if !bad.is_empty() {
         refusals.push(format!("Stale README version pins:\n{}", bad.join("\n")));
+    }
+    if !overrides.is_empty() {
+        refusals.push(format!(
+            "Workspace default-features overrides (MSRV 1.98, #1249):\n{}",
+            overrides.join("\n")
+        ));
     }
     if !gaps.is_empty() {
         refusals.push(format!("README publisher blocks:\n{}", gaps.join("\n")));

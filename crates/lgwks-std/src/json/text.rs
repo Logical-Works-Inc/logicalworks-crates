@@ -72,6 +72,7 @@ impl Text {
     /// The text's UTF-8 bytes, read without validation; equality, order and
     /// hashing go through these, so they agree with the `&str` reading.
     #[must_use]
+    #[inline]
     pub fn as_bytes(&self) -> &[u8] {
         match self.storage {
             Storage::Inline { len, ref bytes } => match bytes.get(..usize::from(len)) {
@@ -89,26 +90,57 @@ impl Text {
     }
 
     /// Copies `text` inline when it fits, or returns `None`.
+    #[inline]
     fn inline(text: &str) -> Option<Self> {
-        if text.len() > INLINE_CAPACITY {
-            return None;
-        }
-        let len = u8::try_from(text.len()).ok()?;
-        let mut bytes = [0; INLINE_CAPACITY];
-        bytes
-            .get_mut(..text.len())?
-            .copy_from_slice(text.as_bytes());
+        let src = text.as_bytes();
+        let mut bytes = [0_u8; INLINE_CAPACITY];
+        // `None` here is the answer "too long for inline": the caller boxes it.
+        bytes.get_mut(..src.len())?.copy_from_slice(src);
+        // The copy proved at most `INLINE_CAPACITY` (22) bytes, so the
+        // saturating count is exact and no narrowing conversion is needed.
+        let len = src.iter().fold(0_u8, |count, _| count.saturating_add(1));
         Some(Self {
             storage: Storage::Inline { len, bytes },
         })
     }
 
     /// Boxes `text` on the heap.
+    #[cold]
     fn heap(text: Box<str>) -> Self {
         Self {
             storage: Storage::Heap(text),
         }
     }
+
+    /// Constructs an inline [`Text`] directly from validated UTF-8 bytes packed
+    /// into zero-padded `[u8; INLINE_CAPACITY]` storage.
+    #[inline]
+    pub(super) const fn from_raw_inline(len: u8, bytes: [u8; INLINE_CAPACITY]) -> Self {
+        Self {
+            storage: Storage::Inline { len, bytes },
+        }
+    }
+}
+
+/// Compares two zero-padded 22-byte inline buffers in lexicographic byte order
+/// using two big-endian 64-bit word compares before the 6-byte tail.
+#[inline]
+fn cmp_inline_bytes(left: &[u8; INLINE_CAPACITY], right: &[u8; INLINE_CAPACITY]) -> Ordering {
+    let (left_words, left_tail) = left.as_chunks::<8>();
+    let (right_words, right_tail) = right.as_chunks::<8>();
+    if let (Some(left_w0), Some(right_w0)) = (left_words.first(), right_words.first()) {
+        let ord = u64::from_be_bytes(*left_w0).cmp(&u64::from_be_bytes(*right_w0));
+        if ord != Ordering::Equal {
+            return ord;
+        }
+    }
+    if let (Some(left_w1), Some(right_w1)) = (left_words.get(1), right_words.get(1)) {
+        let ord = u64::from_be_bytes(*left_w1).cmp(&u64::from_be_bytes(*right_w1));
+        if ord != Ordering::Equal {
+            return ord;
+        }
+    }
+    left_tail.cmp(right_tail)
 }
 
 impl Default for Text {
@@ -118,6 +150,7 @@ impl Default for Text {
 }
 
 impl From<&str> for Text {
+    #[inline]
     fn from(text: &str) -> Self {
         match Self::inline(text) {
             Some(inline) => inline,
@@ -192,15 +225,46 @@ impl Borrow<str> for Text {
     }
 }
 
+/// One inline text as its length and zero-padded buffer.
+type InlineView<'text> = (u8, &'text [u8; INLINE_CAPACITY]);
+
+/// Both texts' inline buffers and lengths, or `None` when either is boxed.
+#[inline]
+const fn both_inline<'pair>(
+    left: &'pair Text,
+    right: &'pair Text,
+) -> Option<(InlineView<'pair>, InlineView<'pair>)> {
+    match (&left.storage, &right.storage) {
+        (
+            &Storage::Inline {
+                len: left_len,
+                bytes: ref left_bytes,
+            },
+            &Storage::Inline {
+                len: right_len,
+                bytes: ref right_bytes,
+            },
+        ) => Some(((left_len, left_bytes), (right_len, right_bytes))),
+        _ => None,
+    }
+}
+
 impl PartialEq for Text {
+    /// Two inline texts compare whole zero-padded buffers; any boxed side
+    /// compares byte slices.
+    #[inline]
     fn eq(&self, other: &Self) -> bool {
-        self.as_bytes() == other.as_bytes()
+        match both_inline(self, other) {
+            Some(((left_len, left), (right_len, right))) => left_len == right_len && left == right,
+            None => self.as_bytes() == other.as_bytes(),
+        }
     }
 }
 
 impl Eq for Text {}
 
 impl PartialOrd for Text {
+    #[inline]
     fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
         Some(self.cmp(other))
     }
@@ -208,8 +272,18 @@ impl PartialOrd for Text {
 
 impl Ord for Text {
     /// Byte order, which for UTF-8 is the scalar order `str` sorts by.
+    ///
+    /// Inline storage zero-pads unused tail bytes, so fixed-width array
+    /// comparison followed by length tie-break is identical to slice byte
+    /// comparison even when embedded NUL bytes appear.
+    #[inline]
     fn cmp(&self, other: &Self) -> Ordering {
-        self.as_bytes().cmp(other.as_bytes())
+        match both_inline(self, other) {
+            Some(((left_len, left), (right_len, right))) => {
+                cmp_inline_bytes(left, right).then_with(|| left_len.cmp(&right_len))
+            }
+            None => self.as_bytes().cmp(other.as_bytes()),
+        }
     }
 }
 
@@ -343,5 +417,46 @@ mod tests {
             "past the cut it is boxed whole"
         );
         assert_eq!(Text::new().as_str(), "", "the empty text reads as empty");
+    }
+
+    /// Requirement: zero-padded inline comparison matches slice byte order
+    /// across embedded NUL bytes and across the inline/heap boundary.
+    #[test]
+    fn inline_ordering_matches_byte_order_with_embedded_nuls() {
+        let samples = [
+            "",
+            "\0",
+            "\0\0",
+            "a",
+            "a\0",
+            "a\0\0",
+            "a\0b",
+            "aa",
+            "capability",
+            "default",
+            "feature",
+            "owner",
+            "why",
+            "words",
+            "aaaaaaaaaaaaaaaaaaaaaa",
+            "aaaaaaaaaaaaaaaaaaaaaa\0",
+            "aaaaaaaaaaaaaaaaaaaaaab",
+        ];
+        for left_raw in samples {
+            let left = Text::from(left_raw);
+            for right_raw in samples {
+                let right = Text::from(right_raw);
+                assert_eq!(
+                    left.cmp(&right),
+                    left_raw.as_bytes().cmp(right_raw.as_bytes()),
+                    "Ord mismatch for {left_raw:?} vs {right_raw:?}"
+                );
+                assert_eq!(
+                    left == right,
+                    left_raw.as_bytes() == right_raw.as_bytes(),
+                    "Eq mismatch for {left_raw:?} vs {right_raw:?}"
+                );
+            }
+        }
     }
 }
