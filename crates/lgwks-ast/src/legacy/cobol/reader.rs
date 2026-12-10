@@ -181,16 +181,24 @@ pub(crate) fn read_statements(
             if part.trim().is_empty() {
                 continue;
             }
-            if pending.text.is_empty() {
+            let opens = pending.text.is_empty();
+            if opens {
                 pending.start = line.attr_line;
-            }
-            if !pending.text.is_empty() {
+            } else {
                 pending.text.push(' ');
             }
             pending.text.push_str(part.trim());
             pending.end = line.attr_line;
-            let upper = uppercased(pending.text.as_str());
-            if starts_exec(upper.as_str()) {
+            // Only the appended part is uppercased and searched: the first word
+            // is fixed by the statement's first part, and END-EXEC holds no
+            // blank so it never spans the one joining a part to the text before
+            // it, which held no END-EXEC or the block would have closed there.
+            let upper = if opens || in_exec {
+                uppercased(part.trim())
+            } else {
+                String::new()
+            };
+            if opens && starts_exec(upper.as_str()) {
                 in_exec = true;
             }
             let complete = part.trim_end().ends_with('.');

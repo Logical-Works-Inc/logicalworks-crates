@@ -513,3 +513,53 @@ fn check_sentence(text: &str, ranges: &[Value], source: &str) -> TestResult {
     }
     Ok(())
 }
+
+/// Proves an EXEC block runs from its first line to the END-EXEC that closes
+/// it, in any case, whatever periods sit inside, and that the statements after
+/// it split on their own periods: the reader checks only each appended line
+/// for END-EXEC, so a block of any length assembles in one pass.
+#[test]
+fn sim_exec_blocks_close_at_their_end_exec_and_no_sooner() -> TestResult {
+    let lines = [
+        "PROCEDURE DIVISION.",
+        "MAIN-PARA.",
+        "exec sql",
+        "  select a into :b",
+        "  from t1.",
+        "  where c = 1",
+        "end-exec.",
+        "MOVE A TO B.",
+        "EXEC SQL SELECT X FROM T2 END-EXEC.",
+        "DISPLAY \"DONE\".",
+    ];
+    let source: Vec<String> = lines.iter().map(|line| fixed(line)).collect();
+    let verdict = verdict_of(source.join("\n").as_str())?;
+    let mut seen = Vec::new();
+    for statement in json_array(&verdict, &["statements"])? {
+        let kind = statement.get("kind").and_then(Value::as_str);
+        let text = statement.get("text").and_then(Value::as_str);
+        if let (Some(kind), Some(text)) = (kind, text) {
+            seen.push((String::from(kind), String::from(text)));
+        }
+    }
+    let tail: Vec<(&str, &str)> = seen
+        .iter()
+        .skip_while(|entry| entry.1.as_str() != "MAIN-PARA.")
+        .skip(1)
+        .map(|entry| (entry.0.as_str(), entry.1.as_str()))
+        .collect();
+    assert_eq!(
+        tail,
+        [
+            (
+                "exec-sql",
+                "exec sql select a into :b from t1. where c = 1 end-exec."
+            ),
+            ("move", "MOVE A TO B."),
+            ("exec-sql", "EXEC SQL SELECT X FROM T2 END-EXEC."),
+            ("other", "DISPLAY \"DONE\"."),
+        ],
+        "each EXEC block is one statement and the rest split on periods"
+    );
+    Ok(())
+}

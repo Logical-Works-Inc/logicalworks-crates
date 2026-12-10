@@ -4,6 +4,8 @@
 //! it. Anything outside the recorded set is [`StatementKind::Other`]: kept
 //! with its text and lines, and never claimed to mean anything.
 
+use std::collections::HashSet;
+
 use super::super::{is_count, stripped, unquoted};
 use super::{CallTarget, FileUse, StatementKind};
 
@@ -341,13 +343,16 @@ fn classify_exec_sql(words: &[&str]) -> StatementKind {
         };
     };
     let mut tables: Vec<String> = Vec::new();
+    // First appearance orders `tables`; the set answers "seen?" without a
+    // scan, so a block naming many tables stays linear in its words.
+    let mut seen: HashSet<&str> = HashSet::new();
     let mut offset = 0_usize;
     while let Some(word) = words.get(offset) {
         if (*word == "FROM" || *word == "INTO" || *word == "UPDATE" || *word == "TABLE")
             && let Some(next) = words.get(offset.saturating_add(1))
         {
             let bare = stripped(next);
-            if !bare.is_empty() && !tables.contains(&String::from(bare)) {
+            if !bare.is_empty() && seen.insert(bare) {
                 tables.push(String::from(bare));
             }
         }
