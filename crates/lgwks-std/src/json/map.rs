@@ -123,9 +123,20 @@ impl Map {
     }
 }
 
+/// Largest object normalized by inline insertion sort without invoking `slice::sort_by`.
+const SMALL_SORT_LIMIT: usize = 16;
+
 /// Sorts `entries` by key and keeps the last value of a repeated key, so a
 /// run of members in any order becomes a map's sorted, unique vector.
 fn normalize(entries: &mut Vec<(Text, Value)>) {
+    let len = entries.len();
+    if len <= 1 {
+        return;
+    }
+    if len <= SMALL_SORT_LIMIT {
+        normalize_small(entries);
+        return;
+    }
     let sorted = entries
         .windows(2)
         .all(|pair| matches!(*pair, [(ref left, _), (ref right, _)] if left < right));
@@ -134,14 +145,51 @@ fn normalize(entries: &mut Vec<(Text, Value)>) {
         // each later duplicate with the kept earlier one, and the later
         // value moves into the kept slot so the last one wins.
         entries.sort_by(|left, right| left.0.cmp(&right.0));
-        entries.dedup_by(|later, kept| {
-            let repeated = later.0 == kept.0;
-            if repeated {
-                std::mem::swap(&mut later.1, &mut kept.1);
-            }
-            repeated
-        });
+        dedup_keep_last(entries);
     }
+}
+
+/// Stable inline insertion sort for small objects, tracking whether any equal
+/// keys appeared so the common unique-key object skips the dedup pass.
+fn normalize_small(entries: &mut Vec<(Text, Value)>) {
+    let mut has_duplicates = false;
+    let len = entries.len();
+    for cursor in 1..len {
+        let mut slot = cursor;
+        while slot > 0 {
+            let previous = slot.saturating_sub(1);
+            let order = match (entries.get(previous), entries.get(slot)) {
+                (Some(left), Some(right)) => left.0.cmp(&right.0),
+                _ => break,
+            };
+            match order {
+                std::cmp::Ordering::Greater => {
+                    entries.swap(previous, slot);
+                    slot = previous;
+                }
+                std::cmp::Ordering::Equal => {
+                    has_duplicates = true;
+                    break;
+                }
+                std::cmp::Ordering::Less => break,
+            }
+        }
+    }
+    if has_duplicates {
+        dedup_keep_last(entries);
+    }
+}
+
+/// Removes duplicate adjacent keys from a stably sorted vector, keeping the
+/// last value for each repeated key.
+fn dedup_keep_last(entries: &mut Vec<(Text, Value)>) {
+    entries.dedup_by(|later, kept| {
+        let repeated = later.0 == kept.0;
+        if repeated {
+            std::mem::swap(&mut later.1, &mut kept.1);
+        }
+        repeated
+    });
 }
 
 /// The members of a [`Map`] in key order, borrowed.

@@ -8,7 +8,10 @@
 //!
 //! The oracle is the token count: a per-token row allocation would make a
 //! warmed six-token match cost at least six allocations and a warmed
-//! twelve-token match at least twelve. After warm capacity both are zero.
+//! twelve-token match at least twelve. Both patterns fit the one-word NFA,
+//! which allocates nothing on any path, cold or longer. A pattern past one
+//! word (65 states) falls back to the rolling rows, and there a warmed match
+//! is zero and a longer path costs one resize per buffer.
 
 // The probe is its own downstream package with its own feature list, so the
 // run's features cannot change its result: it runs once under `full`, not once
@@ -35,30 +38,36 @@ fn consumer_counts_no_allocation_per_token_after_warm_capacity()
         "the probe reported nothing:\n{stdout}"
     );
 
-    // A warmed same-length match allocates nothing: the scalar index, both
-    // rolling rows, and every per-token transition reuse existing memory.
-    assert_eq!(
-        measurement(&stdout, "warm-match"),
-        0,
-        "a warmed same-length match must allocate nothing per token:\n{stdout}"
-    );
-    // Returning to the warm size after a larger path also allocates nothing.
-    assert_eq!(
-        measurement(&stdout, "warm-match-same-length"),
-        0,
-        "returning to the warm size must reuse the retained capacity:\n{stdout}"
-    );
-    // Doubling the token count must not allocate per token either.
-    assert_eq!(
-        measurement(&stdout, "warm-match-12-token"),
-        0,
-        "doubling the token count must not allocate per token:\n{stdout}"
-    );
+    // The one-word NFA holds its state in a register: no match on it
+    // allocates, the first one, a longer path and the doubled pattern included.
+    for label in [
+        "first-match",
+        "warm-match",
+        "warm-match-longer",
+        "warm-match-same-length",
+        "warm-match-12-token",
+    ] {
+        assert_eq!(
+            measurement(&stdout, label),
+            0,
+            "a match on the one-word NFA must allocate nothing ({label}):\n{stdout}"
+        );
+    }
+    // Past one word the rolling rows answer. A warmed same-length match
+    // allocates nothing: the scalar index, both rows and every per-token
+    // transition reuse existing memory, also back at the warm size.
+    for label in ["wide-warm-match", "wide-warm-match-same-length"] {
+        assert_eq!(
+            measurement(&stdout, label),
+            0,
+            "a warmed rolling-rows match must reuse the retained capacity ({label}):\n{stdout}"
+        );
+    }
     // Growing the scratch costs one resize per buffer — the scalar index and
     // both rolling rows — independent of the token count. A per-token row
-    // allocation would cost at least six here.
+    // allocation would cost at least 65 here.
     assert_eq!(
-        measurement(&stdout, "warm-match-longer"),
+        measurement(&stdout, "wide-warm-match-longer"),
         3,
         "growing the scratch must cost one resize per buffer, not a row per token:\n{stdout}"
     );
@@ -86,10 +95,17 @@ fn consumer_counts_no_allocation_per_token_after_warm_capacity()
         2,
         "the rolling rows are two, reported separately from the scalar index:\n{stdout}"
     );
+    // The scalar index grows by `extend` and the rows by `resize` to one past
+    // the path, so each buffer's capacity is read on its own.
     let scalar_slots = measurement(&stdout, "scalar-index");
+    let row_bytes = measurement(&stdout, "row-capacity");
+    assert!(
+        row_bytes > 90,
+        "each row holds one byte per scalar of the 90-scalar path plus the end:\n{stdout}"
+    );
     assert_eq!(
         measurement(&stdout, "scratch-after-warm"),
-        scalar_slots * 4 + 2 * scalar_slots,
+        scalar_slots * 4 + 2 * row_bytes,
         "caller-owned scratch is the scalar index plus both rolling rows:\n{stdout}"
     );
     assert!(
@@ -104,6 +120,7 @@ fn consumer_counts_no_allocation_per_token_after_warm_capacity()
 const GLOB_ALLOCATION_PROBE: &str = r#"
 use lgwks_std::glob::{GlobDialect, GlobPattern, GlobScratch};
 use std::alloc::{GlobalAlloc, Layout, System};
+use std::io::Write as _;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 struct Counting;
@@ -150,7 +167,7 @@ fn main() {
 
     let mut scratch = GlobScratch::new();
 
-    // The first match warms the scratch's scalar index and both rolling rows.
+    // Both patterns fit the one-word NFA, which never touches the scratch.
     counted("first-match", || {
         if let Some(pattern) = six.as_ref() {
             std::hint::black_box(pattern.is_match_with("a/x/b7z", &mut scratch));
@@ -161,22 +178,47 @@ fn main() {
             std::hint::black_box(pattern.is_match_with("a/y/b7q", &mut scratch));
         }
     });
-    // A longer path reallocates the scratch: one resize per buffer.
     counted("warm-match-longer", || {
         if let Some(pattern) = six.as_ref() {
             std::hint::black_box(pattern.is_match_with("a/x/y/b7z/deep", &mut scratch));
         }
     });
-    // Back at the warm size, the retained capacity serves it for free.
     counted("warm-match-same-length", || {
         if let Some(pattern) = six.as_ref() {
             std::hint::black_box(pattern.is_match_with("a/x/b7z", &mut scratch));
         }
     });
-    // The twelve-token pattern reuses the same scratch.
     counted("warm-match-12-token", || {
         if let Some(pattern) = twelve.as_ref() {
             std::hint::black_box(pattern.is_match_with("a/x/b7z/a/y/b7q", &mut scratch));
+        }
+    });
+
+    // 64 `?` and a `*` need 65 states, past one word: the rolling rows answer.
+    let wide = GlobPattern::compile_with_dialect(&format!("{}*", "?".repeat(64)), GlobDialect::Legacy).ok();
+    let warm_path = "x".repeat(70);
+    let longer_path = "x".repeat(90);
+    // The first wide match warms the scalar index and both rolling rows.
+    counted("wide-first-match", || {
+        if let Some(pattern) = wide.as_ref() {
+            std::hint::black_box(pattern.is_match_with(&warm_path, &mut scratch));
+        }
+    });
+    counted("wide-warm-match", || {
+        if let Some(pattern) = wide.as_ref() {
+            std::hint::black_box(pattern.is_match_with(&warm_path, &mut scratch));
+        }
+    });
+    // A longer path reallocates the scratch: one resize per buffer.
+    counted("wide-warm-match-longer", || {
+        if let Some(pattern) = wide.as_ref() {
+            std::hint::black_box(pattern.is_match_with(&longer_path, &mut scratch));
+        }
+    });
+    // Back at the warm size, the retained capacity serves it for free.
+    counted("wide-warm-match-same-length", || {
+        if let Some(pattern) = wide.as_ref() {
+            std::hint::black_box(pattern.is_match_with(&warm_path, &mut scratch));
         }
     });
 
@@ -186,5 +228,10 @@ fn main() {
     println!("rows {}", scratch.row_count());
     println!("scratch-after-warm {}", scratch.storage_bytes());
     println!("scalar-index {}", scratch.scalar_capacity());
+    // A probe that cannot report its last figure fails loudly instead of
+    // leaving the reader to miss it.
+    if writeln!(std::io::stdout().lock(), "row-capacity {}", scratch.row_capacity()).is_err() {
+        std::process::exit(2);
+    }
 }
 "#;

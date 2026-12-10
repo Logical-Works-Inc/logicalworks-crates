@@ -162,12 +162,19 @@ fn the_cursor_walk_visits_exactly_the_nodes_the_positional_walk_did() {
         wide,
         deep,
         String::from("@\nfn broken( {\n"),
+        String::from("fn missing_semi() { let x = 1 }\nfn unclosed(a: u32"),
     ];
     for (index, source) in fixtures.iter().enumerate() {
         let parsed = parse(source.as_str(), Language::Rust);
         let root = parsed.root();
         let (model_nodes, model_depth, model_peak, model_issues) = positional_walk(&root);
         let (metrics, peak_depth, _, _) = inspect_ast_with_pending(&root, None, None);
+
+        assert_eq!(
+            has_syntax_issues(&root),
+            model_issues,
+            "fixture {index}: O(1) has_syntax_issues disagrees with the positional model"
+        );
 
         assert_eq!(
             metrics.nodes, model_nodes,
