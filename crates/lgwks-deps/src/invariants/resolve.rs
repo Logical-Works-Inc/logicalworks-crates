@@ -220,7 +220,7 @@ pub fn audit(register: &Register, root: &Path, members: &[crate::metadata::Membe
             line: entry.line,
         });
     }
-    refusals.sort_by_key(ToString::to_string);
+    refusals.sort_by_cached_key(ToString::to_string);
     Audit { refusals, outcomes }
 }
 
