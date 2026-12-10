@@ -505,8 +505,14 @@ impl Supervisor {
     /// Refresh retained owners and append terminal receipts when report capacity
     /// allows it.
     pub(super) fn refresh_cleanup_owners(&mut self) {
+        // Collected on the first owner that asks, then probed per owner: a pass
+        // over every identity per owner is O(owners * in-flight) on every
+        // report read, and a refresh with no absent owner asks nothing.
+        let live: std::cell::OnceCell<std::collections::HashSet<TaskId>> =
+            std::cell::OnceCell::new();
         for (task, containment) in self.cleanup_owners.drive(&NATIVE_GROUP_OBSERVER, |task| {
-            self.identities.values().any(|live| *live == task)
+            live.get_or_init(|| self.identities.values().copied().collect())
+                .contains(&task)
         }) {
             if self.reports.len() < self.report_cap {
                 self.reports.push_back(TaskOutcome::CleanupSettled {
