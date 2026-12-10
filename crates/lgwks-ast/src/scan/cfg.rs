@@ -244,43 +244,77 @@ fn collect_atoms(meta: &Meta, atoms: &mut BTreeSet<String>) {
     }
 }
 
-/// One atom's value under the assignment, or `Unevaluated` when the assignment
-/// never recorded it.
-fn atom_verdict(meta: &Meta, values: &HashMap<&str, bool>) -> Verdict {
-    match values.get(atom_key(meta).as_str()).copied() {
-        Some(true) => Verdict::Satisfied,
-        Some(false) => Verdict::Unsatisfied,
-        None => Verdict::Unevaluated,
-    }
+/// A `cfg` expression with each free atom replaced by its bit in an
+/// assignment, so one assignment evaluates with no key rendering or lookup.
+enum Compiled {
+    /// A fixed verdict: `test`, an atom no assignment records, or a
+    /// combinator whose arguments do not parse.
+    Fixed(Verdict),
+    /// The free atom at this bit of the assignment.
+    Atom(usize),
+    /// `all(..)`.
+    All(Vec<Compiled>),
+    /// `any(..)`.
+    Any(Vec<Compiled>),
+    /// `not(..)` of exactly one entry.
+    Not(Box<Compiled>),
 }
 
-/// Evaluate a `cfg` expression under one assignment of its free atoms, with
-/// `test` fixed false.
-fn evaluate(meta: &Meta, values: &HashMap<&str, bool>) -> Verdict {
+/// Compiles `meta` against `atoms`, the sorted free atoms whose positions are
+/// the assignment bits; `test` is fixed false.
+fn compile(meta: &Meta, atoms: &HashMap<String, usize>) -> Compiled {
     match *meta {
-        Meta::Path(ref path) if path.single() == Some("test") => Verdict::Unsatisfied,
+        Meta::Path(ref path) if path.single() == Some("test") => {
+            Compiled::Fixed(Verdict::Unsatisfied)
+        }
         Meta::List {
             ref path,
             ref children,
         } => match (combinator(path), children.as_deref()) {
             (Some("all"), Some(entries)) => {
-                entries.iter().fold(Verdict::Satisfied, |held, entry| {
-                    held.all(evaluate(entry, values))
-                })
+                Compiled::All(entries.iter().map(|entry| compile(entry, atoms)).collect())
             }
             (Some("any"), Some(entries)) => {
-                entries.iter().fold(Verdict::Unsatisfied, |held, entry| {
-                    held.any(evaluate(entry, values))
-                })
+                Compiled::Any(entries.iter().map(|entry| compile(entry, atoms)).collect())
             }
             (Some("not"), Some(entries)) => match entries.first() {
-                Some(only) if entries.len() == 1 => evaluate(only, values).negate(),
-                _ => atom_verdict(meta, values),
+                Some(only) if entries.len() == 1 => Compiled::Not(Box::new(compile(only, atoms))),
+                _ => compile_atom(meta, atoms),
             },
-            (Some("all" | "any"), None) => Verdict::Unevaluated,
-            _ => atom_verdict(meta, values),
+            (Some("all" | "any"), None) => Compiled::Fixed(Verdict::Unevaluated),
+            _ => compile_atom(meta, atoms),
         },
-        _ => atom_verdict(meta, values),
+        _ => compile_atom(meta, atoms),
+    }
+}
+
+/// One atom's bit, or `Unevaluated` when no assignment records it.
+fn compile_atom(meta: &Meta, atoms: &HashMap<String, usize>) -> Compiled {
+    match atoms.get(atom_key(meta).as_str()) {
+        Some(&bit) => Compiled::Atom(bit),
+        None => Compiled::Fixed(Verdict::Unevaluated),
+    }
+}
+
+/// Evaluate a compiled `cfg` expression under one assignment of its free
+/// atoms, bit `n` holding atom `n`.
+fn evaluate(compiled: &Compiled, assignment: usize) -> Verdict {
+    match *compiled {
+        Compiled::Fixed(verdict) => verdict,
+        Compiled::Atom(bit) => {
+            if assignment & (1 << bit) != 0 {
+                Verdict::Satisfied
+            } else {
+                Verdict::Unsatisfied
+            }
+        }
+        Compiled::All(ref entries) => entries.iter().fold(Verdict::Satisfied, |held, entry| {
+            held.all(evaluate(entry, assignment))
+        }),
+        Compiled::Any(ref entries) => entries.iter().fold(Verdict::Unsatisfied, |held, entry| {
+            held.any(evaluate(entry, assignment))
+        }),
+        Compiled::Not(ref only) => evaluate(only, assignment).negate(),
     }
 }
 
@@ -292,15 +326,14 @@ fn requires_test(meta: &Meta) -> bool {
     if atoms.len() > MAX_CFG_ATOMS {
         return false;
     }
-    let atoms: Vec<String> = atoms.into_iter().collect();
-    !(0..(1usize << atoms.len())).any(|assignment| {
-        let values: HashMap<&str, bool> = atoms
-            .iter()
-            .enumerate()
-            .map(|(index, atom)| (atom.as_str(), assignment & (1 << index) != 0))
-            .collect();
-        evaluate(meta, &values).may_hold()
-    })
+    let width = atoms.len();
+    let bits: HashMap<String, usize> = atoms
+        .into_iter()
+        .enumerate()
+        .map(|(bit, atom)| (atom, bit))
+        .collect();
+    let compiled = compile(meta, &bits);
+    !(0..(1usize << width)).any(|assignment| evaluate(&compiled, assignment).may_hold())
 }
 
 /// True when one attribute marks its item as test-only: a test harness macro
