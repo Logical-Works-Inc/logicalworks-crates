@@ -35,4 +35,20 @@ pub mod unix {
     pub use lgwks_deps::tokio::net::unix::{
         OwnedReadHalf, OwnedWriteHalf, ReadHalf, ReuniteError, WriteHalf,
     };
+
+    /// The two ends of a FIFO or an OS pipe, read and written on readiness by
+    /// the runtime's own driver (epoll(7) or kqueue(2)), never by a
+    /// blocking-pool thread (#1251).
+    ///
+    /// A [`Receiver`](pipe::Receiver) opens non-blocking, so the open never
+    /// waits for a writer. A read waits on readiness, so a cancelled read
+    /// frees nothing but its task, and many silent readers hold no thread.
+    /// [`rt::fs::File`](crate::rt::fs::File) reads a pipe on the blocking pool
+    /// instead: one parked thread per silent pipe, which no cancel reaches.
+    /// Each end registers with the runtime it is opened on, so open it from a
+    /// task on that runtime. `tests/it/net_split.rs` reads two pipes this way
+    /// on one worker and one blocking thread.
+    pub mod pipe {
+        pub use lgwks_deps::tokio::net::unix::pipe::{OpenOptions, Receiver, Sender, pipe};
+    }
 }

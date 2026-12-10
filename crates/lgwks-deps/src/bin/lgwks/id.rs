@@ -1,7 +1,7 @@
 //! `lgwks id <action>`: time-ordered identities and the FoundationDB key bytes
 //! they pack to, from the shell (#851, ADR 0010).
 //!
-//! `new` issues version 7 identifiers from `Uuid::now_v7`, which never
+//! `new` issues version 7 identifiers from one `V7Generator`, which never
 //! refuses. `key` packs each identifier as the tuple-layer UUID element, `0x30`
 //! then its 16 bytes, so an operator can find a row by its key. `read` takes a
 //! key back to the identifier at its front and the bytes after it, and refuses
@@ -10,7 +10,7 @@
 use std::io::Write;
 use std::process::ExitCode;
 
-use lgwks_std::id::{TupleError, Uuid};
+use lgwks_std::id::{TupleError, Uuid, V7Generator};
 use lgwks_std::json::{Value, json};
 
 use super::common::{self, Refusal};
@@ -61,7 +61,9 @@ fn new_ids(options: &[&str]) -> Result<Fact, Refusal> {
             }
         };
     }
-    let ids: Vec<String> = (0..count).map(|_| Uuid::now_v7().to_string()).collect();
+    // One generator per call: the ids it prints sort in the order printed.
+    let generator = V7Generator::new();
+    let ids: Vec<String> = (0..count).map(|_| generator.now_v7().to_string()).collect();
     Ok(Fact {
         human: format!("{}\n", ids.join("\n")),
         value: json!({ "ids": ids }),

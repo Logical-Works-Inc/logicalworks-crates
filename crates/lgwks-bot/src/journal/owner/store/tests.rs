@@ -13,7 +13,7 @@
 #[cfg(test)]
 use super::{Stage, StorageOwner};
 use crate::journal::owner::{lock, wait_timeout_while};
-use lgwks_std::task::spawn_blocking;
+use lgwks_std::task::BlockingPool;
 use std::fs::File;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
@@ -217,7 +217,7 @@ fn an_answer_published_during_registration_still_wakes_the_poll()
     let owner = StorageOwner::<(), u64>::spawn(File::create(&path)?, (), false)?;
     let progress = Arc::new((Mutex::new((0_u64, false)), Condvar::new()));
     let reported = Arc::clone(&progress);
-    let driver = spawn_blocking(move || -> Result<(), String> {
+    let driver = BlockingPool::new().spawn_blocking(move || -> Result<(), String> {
         let (ref state, ref changed) = *reported;
         let mut outcome = Ok(());
         for trip in 0..ROUND_TRIPS {
@@ -261,7 +261,7 @@ fn an_answer_published_during_registration_still_wakes_the_poll()
         }
         seen = completed;
     }
-    lgwks_std::task::block_on(driver)?;
+    lgwks_std::task::block_on(driver)??;
     std::fs::remove_file(&path)?;
     Ok(())
 }

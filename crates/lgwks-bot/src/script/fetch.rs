@@ -33,6 +33,7 @@
 use std::time::Duration;
 
 use lgwks_std::http::{BodyPolicy, Client, Options, PoolConfig};
+use lgwks_std::task::JoinError;
 
 use crate::cap::Cap;
 use crate::journal::frame::SaturatingFrom;
@@ -400,7 +401,7 @@ async fn exchange_once(
     let url = url.to_owned();
     let post = options.post.clone();
     let owned = client.clone();
-    let job = lgwks_std::task::try_spawn_blocking(move || {
+    let job = scope.blocking().try_spawn_blocking(move || {
         let call = owned.options().clone();
         match post {
             Some(post) => owned.post_with(&url, &post.content_type, &post.body, &call),
@@ -418,8 +419,30 @@ async fn exchange_once(
             return refusal;
         }
     };
-    let answered = exchange.await;
-    classify(scope, options, answered)
+    match exchange.await {
+        Ok(answered) => classify(scope, options, answered),
+        Err(ended) => {
+            let refusal = Err(ended_without_answer(scope, &ended));
+            lgwks_std::trace::debug!(error = ?refusal.as_ref().err(), "exchange_once: the fetch job ended without an answer");
+            refusal
+        }
+    }
+}
+
+/// What a fetch job that ended without its answer established. A job the pool
+/// refused or dropped unrun sent nothing, so another attempt is safe; a job
+/// that panicked, or an ending added later, may have sent its request, so the
+/// retry loop must not send it again.
+pub(crate) fn ended_without_answer(scope: &Scope, ended: &JoinError) -> FlowError {
+    match *ended {
+        JoinError::Refused(_) | JoinError::Abandoned => transient_at(
+            scope,
+            format!("the fetch never ran on the blocking pool: {ended}"),
+        ),
+        _ => {
+            FlowError::failed(format!("the fetch ended without an answer: {ended}")).located(scope)
+        }
+    }
 }
 
 /// The exchange's answer as a response or a typed failure.

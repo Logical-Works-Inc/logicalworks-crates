@@ -45,43 +45,48 @@ grows with input length, so fanning out over thousands of inputs needs no manual
 chunking. A panicking input comes back as `Err(FanOutError::Panicked)`, never a
 shorter vector, so the call ends in `?`.
 
-## `spawn_blocking`: a bounded pool
+## `BlockingPool`: a bounded pool the caller owns
 
-`lgwks_std::task::spawn_blocking` runs a closure on a process-wide blocking
-pool and returns a future for its result
-(`crates/lgwks-std/src/task/blocking.rs:155`). At most 512 pool threads run at once;
-a job submitted while all of them are busy waits its turn, and a thread with
-no work for ten seconds exits, so an idle process holds none. Jobs that wait
-on each other must number fewer than the ceiling, or the waiters hold every
-thread the awaited job needs.
+`lgwks_std::task::BlockingPool` runs a closure on a blocking pool the caller
+built and owns (ADR 0119), and returns a future for its result
+(`crates/lgwks-std/src/task.rs:206`). `BlockingPool::new()` runs at most 512
+threads at once, and `BlockingPool::with_threads(n)` sets another ceiling,
+refusing zero with `PoolConfigError::InvalidCeiling`. A job submitted while
+every thread is busy waits its turn, and a thread with no work for ten seconds
+exits, so an idle pool holds none. Jobs that wait on each other must number
+fewer than the ceiling, or the waiters hold every thread the awaited job needs.
+Two pools are two ceilings: `lgwks_bot` gives each grant set, supervisor,
+sweeper and host policy its own, so one owner's burst cannot take another's
+threads, and every domain one bot calls runs on its grant set's pool. When the
+last handle to a pool drops, the pool closes and its idle threads leave at once.
 
-`spawn_blocking` keeps its 1.0 contract: its wait queue is not bounded and it
-never refuses. `try_spawn_blocking` is the bounded form. When 16,384 jobs are
-already waiting it refuses with `SpawnError::AtCapacity`. When no thread
-can be started it refuses with `SpawnError::Os`. Either way the job never ran.
-`lgwks_bot`'s `net::Endpoint` poll uses the bounded form and reports a refusal
-as a `Refused` domain error, because nothing was sent.
+`spawn_blocking` never refuses: its wait queue is not bounded.
+`try_spawn_blocking` is the bounded form. When 16,384 jobs are already waiting
+it refuses with `SpawnError::AtCapacity`. When no thread can be started it
+refuses with `SpawnError::Os`. Either way the job never ran. `lgwks_bot`'s
+`net::Endpoint` poll uses the bounded form and reports a refusal as a
+`Refused` domain error, because nothing was sent.
 
-**A process that wants a different ceiling sets it once, before first use.**
-The call `configure_blocking_pool(threads)` builds the pool at that ceiling. The
-pool's own creation arbitrates. A configure that loses the race to a first job
-is refused with `PoolConfigError::InUse`, not silently ignored. A second
-configure is refused with `AlreadyConfigured` naming the ceiling in force.
-Asking again for the ceiling already in force is not a refusal: the pool is at it.
+**A job's failure is a value, never an unwind (ADR 0120).** Awaiting a handle
+gives `Result<T, JoinError>`: `Panicked` when the job panicked, `Refused` when
+the pool never took it, `Abandoned` when the pool dropped it unrun because no
+thread could be started, and `Polled` for a poll after the outcome was taken.
+A panicked job's thread gives its slot back, and the pool starts a
+replacement when jobs wait.
 
-**A process that owns the pool can shut it down.**
-`shutdown_blocking_pool(within)` closes admission, lets the queued and running
-jobs finish, and joins every pool thread inside the deadline. No thread
-outlives a `PoolShutdown::Drained`. It never cancels queued or running work: a
-thread with no job leaves instead of parking, and a parked thread is woken to
-take a waiting job or leave. When the deadline expires first it reports
+**The owner can shut its pool down.** `BlockingPool::shutdown(within)` closes
+admission, lets the queued and running jobs finish, and joins every pool
+thread inside the deadline. No thread outlives a `PoolShutdown::Drained`. It
+never cancels queued or running work: a thread with no job leaves instead of
+parking, and a parked thread is woken to take a waiting job or leave. When the
+deadline expires first it reports
 `PoolShutdown::DeadlineExceeded { joined, running, queued }`, the threads still
 executing and the jobs still waiting, and their join handles stay registered so
 a later shutdown joins them. After a shutdown both entry points refuse as
-`SpawnError::Shutdown`; the never-refusing `spawn_blocking` fails its awaiter
-with that refusal as the payload, as it does for `Os`. A dropped `JoinHandle`
-still does not stop its thread. The pool's shutdown stops idle threads. It does
-not cancel a running closure.
+`SpawnError::Shutdown`; the never-refusing `spawn_blocking` resolves its
+awaiter to `JoinError::Refused`. A dropped `JoinHandle` still does not stop its
+thread. The pool's shutdown stops idle threads. It does not cancel a running
+closure.
 
 The tick still bounds its own fan-out on both adapters, because the wave loop
 lives in the tick's observation phase rather than in either entry point.

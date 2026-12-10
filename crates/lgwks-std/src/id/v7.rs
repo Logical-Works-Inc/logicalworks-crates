@@ -32,21 +32,23 @@
 //!   [`V7Error::TimestampOutOfRange`], never wrapped, and the generator is left
 //!   as it was.
 //!
-//! The order holds for one generator, and [`crate::id::Uuid::new_v7`] is one
-//! generator for the whole process, so every thread and every tenant of the
-//! process shares it. Across a restart there is no memory: the first stamp is
+//! The order holds for one generator, and the caller owns each generator
+//! (ADR 0119): a host that needs one order across its threads or tenants
+//! shares one [`V7Generator`], and two generators may interleave, as RFC 9562
+//! section 6.2 allows. Across a restart there is no memory: the first stamp is
 //! the wall clock, so order across a restart rests on the clock not having
 //! stepped back past the last stamp issued. A host that needs more keeps the
 //! last identifier it issued and refuses a lower one.
 //!
-//! The generator itself is private to the `id` module. Its clock and entropy
-//! are the two arguments of [`V7Generator::issue_at`], so the seeded simulations
-//! in `id::sim_v7` drive the whole ordering rule with a drawn clock and drawn
-//! entropy, the way `Uuid::new_v4` is driven through its entropy seam.
+//! The ordering rule lives in [`V7State`], private to the `id` module. Its
+//! clock and entropy are the two arguments of [`V7State::issue_at`], so the
+//! seeded simulations in `id::sim_v7` drive the whole rule with a drawn clock
+//! and drawn entropy, the way `Uuid::new_v4` is driven through its entropy
+//! seam.
 
 use std::error::Error;
 use std::fmt;
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use super::Uuid;
@@ -79,19 +81,18 @@ const RANDOM_HEAD_MASK: u8 = 0x3f;
 /// The mask that keeps the counter's high four bits in the seventh byte.
 const COUNTER_HEAD_MASK: u8 = 0x0f;
 
-/// A source of strictly increasing UUID version 7 values.
+/// The ordering rule behind a [`V7Generator`], with no lock, clock or entropy.
 ///
 /// Two integers of state: the stamp and counter of the last identifier issued.
-/// The process owns one, behind [`Uuid::new_v7`](crate::id::Uuid::new_v7). The
-/// clock and the entropy are inputs of [`V7Generator::issue_at`], so the
+/// The clock and the entropy are inputs of [`V7State::issue_at`], so the
 /// ordering rule runs without either.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub(super) struct V7Generator {
+pub(super) struct V7State {
     /// The stamp and counter of the last identifier issued, or `None` before
     /// the first.
     last: Option<(u64, u16)>,
     /// The eight OS-drawn bytes of the last random field issued, all zero
-    /// before the first: what [`V7Generator::issue_clamped`] carries forward
+    /// before the first: what [`V7State::issue_clamped`] carries forward
     /// when the OS refuses a fresh read.
     tail: [u8; TAIL_BYTES],
 }
@@ -99,8 +100,8 @@ pub(super) struct V7Generator {
 /// The entropy bytes that fill the random field, after the two counter bytes.
 const TAIL_BYTES: usize = 8;
 
-impl V7Generator {
-    /// A generator that has issued nothing.
+impl V7State {
+    /// A state that has issued nothing.
     #[must_use]
     pub(super) const fn new() -> Self {
         Self {
@@ -110,7 +111,7 @@ impl V7Generator {
     }
 
     /// Issues the next identifier and never refuses (#851): the infallible
-    /// rule behind [`Uuid::now_v7`](crate::id::Uuid::now_v7).
+    /// rule behind [`V7Generator::now_v7`].
     ///
     /// `entropy` is `None` when the OS refused the read. Nothing is drawn in
     /// its place: the counter seed is zero and the random field is the last one
@@ -261,23 +262,141 @@ fn read_inputs(
     Ok((now_ms, drawn))
 }
 
-/// The generator behind `Uuid::new_v7`, one per process.
-static SHARED: Mutex<V7Generator> = Mutex::new(V7Generator::new());
-
-/// Issues from the process-wide generator.
+/// A source of strictly increasing UUID version 7 values (RFC 9562 section
+/// 5.7), owned by its caller (ADR 0119).
 ///
-/// The clock and entropy are read before the lock is taken, so the lock covers
-/// two integer comparisons. A thread that read an earlier millisecond and
-/// locks later is clamped to the last stamp, not reordered. The lock's state is
-/// two plain integers that a panic cannot leave torn, so a poisoned lock is
-/// used as it stands.
-pub(super) fn new_v7() -> Result<Uuid, V7Error> {
-    let (now_ms, entropy) = read_inputs(wall_clock_ms, random::bytes)?;
-    let mut generator = match SHARED.lock() {
-        Ok(guard) => guard,
-        Err(poisoned) => poisoned.into_inner(),
-    };
-    generator.issue_at(now_ms, entropy)
+/// Every identifier one generator issues is strictly greater, as a value and
+/// as text, than every one it issued before, across the threads that share it
+/// and under a clock that steps backwards (INV-ID-2). The 48-bit stamp is the
+/// wall clock in milliseconds, the next 12 bits a counter, and the remaining
+/// 62 bits OS entropy. The rule is the dedicated counter of section 6.2,
+/// method 1:
+///
+/// - a later millisecond takes that stamp and reseeds the counter below
+///   2,048, so 2,048 more identifiers fit in the stamp before it overflows;
+/// - the same millisecond, or a clock that stepped backwards, keeps the last
+///   stamp and adds one to the counter, because taking the earlier stamp
+///   would issue a value that sorts before one already issued;
+/// - a counter that would pass 4,095 borrows the next millisecond and
+///   reseeds. It never waits on the clock and never repeats a value, so a
+///   burst past 2,048,000 identifiers a second only moves the stamp ahead of
+///   the wall clock;
+/// - a stamp past 48 bits (the year 10889) is refused, never wrapped, and the
+///   generator is left as it was.
+///
+/// The order is per generator: a host that needs one order across its threads
+/// or tenants shares one generator. Nothing is persisted, so across a restart
+/// the order rests on the clock not having stepped back past the last stamp
+/// issued.
+///
+/// # Examples
+///
+/// ```
+/// use lgwks_std::id::V7Generator;
+///
+/// let ids = V7Generator::new();
+/// let first = ids.now_v7();
+/// let second = ids.now_v7();
+/// assert!(second > first, "one generator issues in order");
+/// assert_eq!(second.version(), Some(7));
+/// ```
+#[derive(Debug, Default)]
+pub struct V7Generator {
+    /// The last stamp, counter and random field issued. The clock and entropy
+    /// are read before this lock is taken, so it covers two integer
+    /// comparisons.
+    state: Mutex<V7State>,
+}
+
+impl V7Generator {
+    /// A generator that has issued nothing.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lgwks_std::id::V7Generator;
+    ///
+    /// // One generator per tenant: each keeps its own order.
+    /// let tenant = V7Generator::new();
+    /// assert_eq!(tenant.now_v7().version(), Some(7));
+    /// ```
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            state: Mutex::new(V7State::new()),
+        }
+    }
+
+    /// The ordering state, under its lock. The state is two plain integers and
+    /// eight bytes that a panic cannot leave torn, so a poisoned lock is used
+    /// as it stands.
+    fn state(&self) -> MutexGuard<'_, V7State> {
+        match self.state.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        }
+    }
+
+    /// Issues the next identifier, strictly greater than every one this
+    /// generator issued before it.
+    ///
+    /// A thread that read an earlier millisecond and locks later is clamped to
+    /// the last stamp, not reordered.
+    ///
+    /// # Errors
+    ///
+    /// [`V7Error::ClockBeforeEpoch`] when the wall clock reads before 1970,
+    /// [`V7Error::TimestampOutOfRange`] when the stamp does not fit 48 bits,
+    /// and [`V7Error::Entropy`] when the OS entropy source cannot be read;
+    /// nothing is substituted for it.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lgwks_std::id::{V7Error, V7Generator};
+    ///
+    /// let ids = V7Generator::new();
+    /// let first = ids.new_v7()?;
+    /// let second = ids.new_v7()?;
+    /// assert!(second > first);
+    /// assert!(second.to_string() > first.to_string(), "the text sorts the same way");
+    /// # Ok::<(), V7Error>(())
+    /// ```
+    pub fn new_v7(&self) -> Result<Uuid, V7Error> {
+        let (now_ms, entropy) = read_inputs(wall_clock_ms, random::bytes)?;
+        self.state().issue_at(now_ms, entropy)
+    }
+
+    /// Issues the next identifier and never refuses (#851, INV-ID-4).
+    ///
+    /// Where [`V7Generator::new_v7`] refuses, this clamps, and the value stays
+    /// strictly greater than every one this generator issued before it:
+    ///
+    /// - a clock before 1970 reads as a clock that stepped backwards, so the
+    ///   last stamp is kept and the counter steps;
+    /// - a refused entropy read draws nothing in its place: the counter steps
+    ///   and the random field is the last one the OS gave, so the value is
+    ///   ordered and unique for this generator but carries no new randomness;
+    /// - a stamp past 48 bits is pinned at the largest stamp, where the
+    ///   counter climbs to 4,095 and then holds: from there, past the year
+    ///   10889, uniqueness rests on the random field alone.
+    ///
+    /// Each clamp is logged under the `trace` feature.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lgwks_std::id::V7Generator;
+    ///
+    /// let ids = V7Generator::new();
+    /// let issued: Vec<_> = (0..1_000).map(|_| ids.now_v7()).collect();
+    /// assert!(issued.windows(2).all(|pair| matches!(pair, [earlier, later] if earlier < later)));
+    /// ```
+    #[must_use]
+    pub fn now_v7(&self) -> Uuid {
+        let (now_ms, entropy) = clamped_inputs();
+        self.state().issue_clamped(now_ms, entropy)
+    }
 }
 
 /// Logs a refusal `now_v7` clamped instead of returning, under `trace`.
@@ -290,15 +409,14 @@ fn note_clamp(error: &dyn Error, clamp: &'static str) {
 #[cfg(not(feature = "trace"))]
 const fn note_clamp(_error: &dyn Error, _clamp: &'static str) {}
 
-/// Issues from the process-wide generator and never refuses (#851).
+/// The clock and entropy `now_v7` issues from, with every refusal clamped.
 ///
 /// A clock before 1970 reads as millisecond zero, which the ordering rule
 /// treats as a clock that stepped backwards: the last stamp is kept. A refused
-/// entropy read issues with no new randomness, as
-/// [`V7Generator::issue_clamped`] says. Both refusals are logged under
-/// `trace`, so a host whose identifiers stopped carrying fresh entropy can see
-/// it.
-pub(super) fn now_v7() -> Uuid {
+/// entropy read is `None`, and the state issues with no new randomness, as
+/// [`V7State::issue_clamped`] says. Both refusals are logged under `trace`, so
+/// a host whose identifiers stopped carrying fresh entropy can see it.
+fn clamped_inputs() -> (u64, Option<[u8; ENTROPY_BYTES]>) {
     let now_ms = match wall_clock_ms() {
         Ok(now_ms) => now_ms,
         Err(before_epoch) => {
@@ -319,14 +437,10 @@ pub(super) fn now_v7() -> Uuid {
             None
         }
     };
-    let mut generator = match SHARED.lock() {
-        Ok(guard) => guard,
-        Err(poisoned) => poisoned.into_inner(),
-    };
-    generator.issue_clamped(now_ms, entropy)
+    (now_ms, entropy)
 }
 
-/// Why a version 7 identifier was not issued.
+/// Why [`V7Generator::new_v7`] did not issue a version 7 identifier.
 ///
 /// Variants are stable and machine-readable; callers match on them rather than
 /// on the message text, and `#[non_exhaustive]` keeps a future reason an

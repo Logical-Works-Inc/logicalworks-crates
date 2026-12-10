@@ -1,17 +1,16 @@
 # Workflow §12: the CI specification
 
-Moved verbatim from `WORKFLOW.md` on 2026-10-22, when every Markdown file in a
-repository was held to 120 lines (Director, 2026-10-10). `WORKFLOW.md` is the
-index and keeps the § number. Rewritten on 2026-11-03 for GitHub-hosted runners
-(province#9); the self-hosted layout it replaced is in `ci-runs.md` and git.
+Moved from `WORKFLOW.md` on 2026-10-22 for the 120-line law (Director, 2026-10-10);
+`WORKFLOW.md` is the index and keeps the § number. Rewritten on 2026-11-03 for
+GitHub-hosted runners (province#9); the self-hosted layout is in `ci-runs.md`.
 
 ---
 
 ## 12. CI: the specification
 
-`.github/workflows/ci.yml` and `.github/actions/hosted-rust/action.yml`
-implement this section. A change to either is held to it, and a number below is
-replaced only by a newer measurement of the same thing, with its run id.
+`ci.yml` and `.github/actions/hosted-rust/action.yml` implement this section. A
+change to either is held to it; a number below is replaced only by a newer
+measurement of the same thing, with its run id.
 
 ### The budget
 
@@ -36,7 +35,7 @@ fork's pull request on the Director's Mac.
 
 | Runner | Jobs |
 |---|---|
-| `ubuntu-24.04-arm` (4 vCPU) | the Linux shards (in `rust:1.99.1-trixie`, for util-linux 2.41 `setpriv` and Landlock, #337), the workspace build and simulation evidence, the evidence job, gate, advisories, std-full, no-default, docs, feature matrix, target matrix, portable storefront legs, the timing gates, Pages, both check rows |
+| `ubuntu-24.04-arm` (4 vCPU) | the Linux shards (in the baked `lgwks-ci` image on `rust:1.100.0-trixie`, ADR 0115; util-linux 2.41 `setpriv` applies Landlock, #337), the workspace build and simulation evidence, the evidence job, gate, advisories, std-full, no-default, docs, feature matrix, target matrix, portable storefront legs, the timing gates, Pages, both check rows |
 | `macos-15` (3 vCPU) | the platform gates alone, 11 jobs a run (ADR 0042): lgwks_std's Darwin seams and lgwks_bot's process binaries (through `churn-slot`, INV-CI-SLOT-1), the `_tNN` rows of the Darwin receipt, the Metal storefront, AppCUI; `ld64.lld` is the toolchain's `rust-lld` |
 | `windows-latest` | the platform gates alone: process containment and the `_tNN` rows of the Windows receipt, AppCUI Windows |
 
@@ -88,16 +87,19 @@ One owner per layer, both in `hosted-rust`:
   Only a job that compiles past 150 s cold saves, and `cache-budget.yml` deletes every
   entry main's latest runs did not touch, so the cache stays under 9 GiB (ADR 0041).
 
-The scaffolded-app journeys (lane `app-builds`) run on two `tests_linux` rows of
-their own, `apps run` and `apps clippy`. Each nests a cargo build of a new app's
-whole tree, and in a workspace shard the two held one lock for 100 s.
+The app journeys (lane `app-builds`) have rows of their own, `apps run e2e`,
+`apps run json`, `apps clippy` and `apps gate`; each nests a cargo build of a whole app.
 - **kache** (2.3.0, checksum-pinned) holds every rustc output in one GHCR store,
   `ghcr.io/logical-works-inc/kache-cache`. `main` and the merge queue write it; a
-  pull request reads it. Each compiling job ends with `kache-report`, which drains
-  uploads and prints the hit rate (ADR 0086).
+  pull request reads it. Each compiling job ends with `kache-report`, which prints
+  the hit rate (ADR 0086). A job passes `kache: "false"` when its hits cost more
+  than the compiles they save (ADR 0115).
 
-Tools arrive prebuilt and pinned through `taiki-e/install-action`
-(`nextest@0.9.149`, `cargo-audit@0.22.2`), never `cargo install`.
+Tools arrive prebuilt and pinned: baked into the `lgwks-ci` image for the Linux
+rows (tag = first 16 hex of the Dockerfile's SHA-256, built by `ci-image.yml`,
+`rust:1.100.0-trixie` when the tag cannot be pulled, ADR 0115) and through
+`taiki-e/install-action` elsewhere (`nextest@0.9.149`, `cargo-audit@0.22.2`),
+never `cargo install`.
 
 ### The nine axes
 
@@ -115,5 +117,4 @@ Tools arrive prebuilt and pinned through `taiki-e/install-action`
 
 ### Runs
 
-The run table is [`ci-runs.md`](ci-runs.md), kept whole so this file stays
-inside the size law.
+The run table is [`ci-runs.md`](ci-runs.md), kept whole for the size law.

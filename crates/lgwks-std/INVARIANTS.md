@@ -11,8 +11,8 @@ The `lgwks_std` part of the invariant register, one short line per rule: rule ·
 - **INV-ENCODING-1** Percent-escape errors use input byte offsets; UTF-8 errors use decoded offsets and never pose as source coordinates. · enforced by: `tests/it/sim_encoding.rs`
 - **INV-RANDOM-1** `lgwks_std::random` supports exactly its `getrandom` backend's targets, substitutes nothing and types the cause. · why: #276 · enforced by: `tests/it/sim_random_error.rs`, the `target-matrix` lane
 - **INV-ID-1** UUID v4 masks apply only to generated ids; parsing preserves any value, and malformed hex names group and offset. · enforced by: `id::tests`, `tests/it/sim_id.rs`
-- **INV-ID-2** Each `Uuid::new_v7` is strictly greater than the last in value and text, across threads and a backwards clock. · why: #715 · enforced by: `id::sim_v7`, `tests/it/sim_id_v7.rs`
-- **INV-ID-4** `Uuid::now_v7` never refuses and keeps `new_v7`'s order: a bad clock keeps the last stamp, and past 48 bits it pins. · why: #851, ADR 0010 · enforced by: `id::sim_v7_clamped`
+- **INV-ID-2** A caller-owned `V7Generator::new_v7` beats its last in value and text, across threads and a backwards clock. · why: #715 · enforced by: `id::sim_v7`, `tests/it/sim_id_v7.rs`
+- **INV-ID-4** `V7Generator::now_v7` never refuses and keeps `new_v7`'s order: a bad clock keeps the last stamp, and past 48 bits it pins. · why: #851, ADR 0010 · enforced by: `id::sim_v7_clamped`
 - **INV-ID-5** `Uuid::pack_tuple` appends the FoundationDB UUID element (code `0x30`) in identifier order, and `Element` encodes all twelve codes. · why: #851 · enforced by: `id::sim_tuple`, `tests/it/sim_lgwks_id.rs`
 - **INV-STD-BUILD-1** A build digest depends only on tag, root-relative names, bytes, variables and features; a path outside the root is refused. · why: #733 · enforced by: `tests/it/sim_build.rs`
 - **INV-LEB128-1** LEB128 decoders accept only minimal encodings and return the consumed length, leaving trailing input to the caller. · enforced by: `tests/it/sim_leb128.rs`
@@ -42,7 +42,7 @@ The `lgwks_std` part of the invariant register, one short line per rule: rule ·
 - **INV-FS-7** A predicate walk offers each entry once with its `lstat`; `Skip` withholds an uncharged subtree and `Stop` ends the walk. · why: #343 · enforced by: `tests/it/sim_fs_walk_prune.rs`
 - **INV-FS-REPLACE-1** `fs::replace` leaves the whole old body or the whole new one after a fault at any step, syncs the directory after the rename, and never writes through a planted scratch link; estate stores replace and publish through it. · why: #1141 · enforced by: `lgwks_std::fs::replace::sim_replace`
 - **INV-FS-8** The streaming walk lists every link as `Symlink`, keeps a followed link's name and still lists a directory a link entered first. · why: #945 · enforced by: `lgwks_std::fs::stream::sim_links`
-- **INV-TASK-POOL-1** The blocking pool's ceiling is fixed once, shutdown closes admission and joins every thread, and finished threads are reaped. · why: #264, #289 · enforced by: `tests/sim_task_pool_public.rs`, `task::tests`
+- **INV-TASK-POOL-1** A caller-owned pool fixes its ceiling when built, a job's panic is a `JoinError` value, and shutdown joins every thread. · why: #264, #1248 · enforced by: `tests/sim_task_pool_public.rs`, `task::tests`
 - **INV-STD-PROCESS-1** A non-reaping waitid judges by `si_code`, so a stopped child never reads as exited. · why: #691 · enforced by: `process::tests`, `a_gated_spawn_holds_its_payload_until_release`
 - **INV-STD-PROCESS-2** A tree stop signals every target whatever earlier ones answered, and reports the first refusal last. · why: #913 · enforced by: `process::sim_signal_every`
 - **INV-STD-LIFELINE-1** A hold is on the lifeline before it returns; the owner's death by any path, SIGKILL included, kills each held group, detaches each held disk and runs each held release; a dropped hold releases nothing; it holds no owner stream. · why: #1160, ADR 0087 · enforced by: `sim_lifeline_*`

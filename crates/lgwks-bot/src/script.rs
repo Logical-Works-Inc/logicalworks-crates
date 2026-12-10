@@ -170,6 +170,8 @@ pub use ask::{AskRequest, ModelOutput, ModelPort, ask};
 pub use ask_decode::{AskDecode, Json};
 pub use compensate::{Compensations, MAX_COMPENSATIONS, compensated, compensated_at};
 pub use control::{at_most, attempts, retry, retry_at, within, within_at, within_on};
+#[cfg(test)]
+pub(crate) use domain::exactly;
 pub use domain::{Acted, DomainUse, act, admit_domains, observe};
 pub use each::{each, each_at};
 pub use error::{FlowError, OptionExt, ResultExt};

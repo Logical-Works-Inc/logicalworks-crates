@@ -6,6 +6,7 @@ use super::{
     read_to_end_watching,
 };
 use crate::sim_stream::TempDir;
+use lgwks_std::task::BlockingPool;
 use std::collections::VecDeque;
 use std::error::Error;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -261,7 +262,7 @@ fn a_real_file_is_read_stably_and_a_missing_one_is_unreadable() -> TestResult {
     let directory = TempDir::new("stability-file")?;
     let path = directory.path().join("subject.json");
     std::fs::write(&path, b"{\"a\":1}\n")?;
-    let settled = lgwks_std::task::block_on(read_stable_file(&path))?;
+    let settled = lgwks_std::task::block_on(read_stable_file(&BlockingPool::new(), &path))?;
     assert_eq!(
         settled.bytes(),
         b"{\"a\":1}\n",
@@ -273,7 +274,7 @@ fn a_real_file_is_read_stably_and_a_missing_one_is_unreadable() -> TestResult {
     );
 
     let absent = path.with_extension("absent");
-    let outcome = lgwks_std::task::block_on(read_stable_file(&absent));
+    let outcome = lgwks_std::task::block_on(read_stable_file(&BlockingPool::new(), &absent));
     assert!(
         matches!(outcome, Err(ReadFailure::Unreadable { .. })),
         "a file that does not exist is unreadable, never unstable: {outcome:?}"

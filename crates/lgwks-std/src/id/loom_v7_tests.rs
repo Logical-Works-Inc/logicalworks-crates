@@ -1,6 +1,6 @@
-//! The loom model of the process-wide version 7 generator (INV-ID-2).
+//! The loom model of the version 7 generator's lock (INV-ID-2).
 //!
-//! `v7::new_v7` reads the clock and the entropy before it takes the lock, so a
+//! `V7Generator::new_v7` reads the clock and the entropy before it takes the lock, so a
 //! thread that read an earlier millisecond can lock second. The claim is that
 //! the lock order is the issue order: whatever interleaving loom drives, the
 //! identifiers come out strictly increasing in the order the lock was held, and
@@ -15,10 +15,10 @@ use loom::sync::{Arc, Mutex};
 use loom::thread;
 
 use super::Uuid;
-use super::v7::{V7Error, V7Generator};
+use super::v7::{V7Error, V7State};
 
 /// The generator and every issue it answered, in lock order.
-type Shared = Arc<Mutex<(V7Generator, Vec<Result<Uuid, V7Error>>)>>;
+type Shared = Arc<Mutex<(V7State, Vec<Result<Uuid, V7Error>>)>>;
 
 /// The entropy of the thread whose clock reads earlier.
 const EARLY: [u8; 10] = [0x7f; 10];
@@ -68,7 +68,7 @@ fn stamp(id: Uuid) -> u64 {
 #[test]
 fn loom_the_lock_order_is_the_issue_order_whatever_the_clock_each_thread_read() {
     loom::model(|| {
-        let shared: Shared = Arc::new(Mutex::new((V7Generator::new(), Vec::new())));
+        let shared: Shared = Arc::new(Mutex::new((V7State::new(), Vec::new())));
         let other = Arc::clone(&shared);
         let earlier_clock = thread::Builder::new()
             .name("earlier-clock".to_owned())
@@ -100,7 +100,7 @@ fn loom_the_lock_order_is_the_issue_order_whatever_the_clock_each_thread_read() 
 #[test]
 fn loom_a_refused_entropy_read_still_issues_in_lock_order() {
     loom::model(|| {
-        let shared: Shared = Arc::new(Mutex::new((V7Generator::new(), Vec::new())));
+        let shared: Shared = Arc::new(Mutex::new((V7State::new(), Vec::new())));
         let other = Arc::clone(&shared);
         let refused = thread::Builder::new()
             .name("refused-entropy".to_owned())

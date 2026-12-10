@@ -24,6 +24,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use lgwks_deps::axum::Router;
+use lgwks_std::task::BlockingPool;
 
 use crate::rt::edge::EdgeStop;
 use crate::rt::sync::CancellationToken;
@@ -425,6 +426,24 @@ fn prepare_store(dir: &Path) -> Result<(), ServeError> {
     Ok(())
 }
 
+/// [`prepare_store`] on `pool`, awaited: a pool that refused or dropped the
+/// job, or a job that panicked, is an I/O refusal of the start, never a serve
+/// over a store nobody prepared (ADR 0120).
+pub(crate) async fn prepare_on(pool: &BlockingPool, dir: PathBuf) -> Result<(), ServeError> {
+    let prepared = match pool.try_spawn_blocking(move || prepare_store(dir.as_path())) {
+        Ok(handle) => handle.await.map_err(std::io::Error::other),
+        Err(cause) => Err(std::io::Error::other(cause)),
+    };
+    match prepared {
+        Ok(stored) => stored,
+        Err(error) => {
+            let refusal = ServeError::Io(error);
+            lgwks_std::trace::debug!(error = ?refusal, "serve: the store prepare did not run");
+            Err(refusal)
+        }
+    }
+}
+
 /// Serve until `stop` is cancelled: accept, drain, cancel, report.
 ///
 /// The one spawned server task is owned by a `JoinSet`; `stop` cancels it
@@ -443,16 +462,9 @@ pub(crate) async fn serve_async(
     // Declared before `Shared` so it drops after it, on every return below,
     // including a refusal after `prepare_store` made the directory.
     let _scratch = EphemeralStore(options.ephemeral.then(|| options.store_dir.clone()));
-    let dir = options.store_dir.clone();
-    let prepared = match lgwks_std::task::try_spawn_blocking(move || prepare_store(dir.as_path())) {
-        Ok(handle) => handle.await,
-        Err(cause) => {
-            let refusal = ServeError::Io(std::io::Error::other(format!("{cause:?}")));
-            lgwks_std::trace::debug!(error = ?refusal, "serve: the store prepare is refused");
-            return Err(refusal);
-        }
-    };
-    prepared?;
+    // One job, once per serve, on a pool this serve owns (ADR 0119): its one
+    // thread leaves after the keep-alive, and no other caller shares it.
+    prepare_on(&BlockingPool::new(), options.store_dir.clone()).await?;
     let routes = table::Table::build(routes)?;
     // The one bounded connection loop (ADR 0111): cap, clocks, counters. Its
     // drain is this serve's `drain_grace`, below.

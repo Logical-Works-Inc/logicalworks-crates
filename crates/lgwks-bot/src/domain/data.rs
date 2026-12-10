@@ -108,7 +108,7 @@ impl verb::Observe for JsonStore {
         call.0.check(self.required_caps())?;
         let path = self.path.clone();
         let domain = self.domain_id().to_owned();
-        let reading = read_stable_file(&path)
+        let reading = read_stable_file(call.0.blocking(), &path)
             .await
             .map_err(|failure| match failure {
                 ReadFailure::Unstable(unstable) => {

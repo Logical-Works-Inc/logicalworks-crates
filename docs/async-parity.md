@@ -39,7 +39,7 @@ at that date is **0.19.1** (`0.20.0-rc.2` is a pre-release).
 | Spawn a `Send` task | ✅ | ✅ | ✅ | ❌ **by design**: `Supervisor::spawn` is bounded by an in-flight ceiling and reported, and returns no handle to drop |
 | Spawn non-`Send` | ✅ `LocalSet` | ✅ `spawn_local` | ✅ | ❌ **by design**, and neither escape route is a workaround: a non-`Send` future is awaited inline, or handed to a **caller-owned single-threaded driver**, not to `join_all_bounded` or `Supervisor::spawn` (both require `Send + 'static`) |
 | Structured task set | ✅ `JoinSet` | ◐ `spawn`/`JoinHandle`, no set type | ◐ `spawn`/`Task`, no set type | ✅ `rt::task::JoinSet` |
-| Off-thread blocking call | ✅ `spawn_blocking` | ✅ | ✅ | ✅ `lgwks_std::task::spawn_blocking`: not in `rt`, and it returns a future for the result, not a handle |
+| Off-thread blocking call | ✅ `spawn_blocking` | ✅ | ✅ | ✅ `lgwks_std::task::BlockingPool::spawn_blocking`: a caller-owned pool (ADR 0119), not in `rt`, and its future resolves to `Result<T, JoinError>` (ADR 0120) |
 | `yield_now` | ✅ | ✅ | ✅ | ✅ |
 | Cancellation token | ✅ `tokio-util` | ❌ | ❌ | ✅ **closed 0.4.0** |
 | `sleep`/`timeout`/`interval` | ✅ | ✅ | ✅ | ✅ `rt::time` |

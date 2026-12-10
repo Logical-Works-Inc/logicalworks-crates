@@ -12,7 +12,7 @@
 //! finds the lease free and reclaims the volume: no process id is read, and no
 //! id is reused under a stranger.
 //!
-//! The name after the prefix is a time-ordered UUID (`Uuid::new_v7`, issue
+//! The name after the prefix is a time-ordered UUID (`V7Generator::new_v7`, issue
 //! #715). It is distinct from every other run's, a listing of `/Volumes` or the
 //! temporary directory shows the leftovers oldest first, and it carries the
 //! instant it was made, so a leftover's age is read from its own name and not
@@ -27,7 +27,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use super::ram_disk::{self, run_quietly};
 
 #[cfg(not(target_family = "wasm"))]
-use lgwks_std::id::Uuid;
+use lgwks_std::id::{Uuid, V7Generator};
 
 /// The name every scratch volume and lease starts with.
 const PREFIX: &str = "lgwks-gate-";
@@ -90,7 +90,7 @@ impl Scratch {
         #[cfg(target_family = "wasm")]
         let identity: Option<String> = None;
         #[cfg(not(target_family = "wasm"))]
-        let identity = Some(Uuid::now_v7().to_string());
+        let identity = Some(V7Generator::new().now_v7().to_string());
         let Some(identity) = identity else {
             return Self::none();
         };
@@ -308,7 +308,7 @@ mod tests {
     #[cfg(not(target_family = "wasm"))]
     use super::{PREFIX, age_from_name};
     #[cfg(not(target_family = "wasm"))]
-    use lgwks_std::id::Uuid;
+    use lgwks_std::id::V7Generator;
     #[cfg(not(target_family = "wasm"))]
     use std::time::{Duration, UNIX_EPOCH};
 
@@ -318,7 +318,7 @@ mod tests {
     /// carries.
     #[cfg(not(target_family = "wasm"))]
     fn made_name() -> Result<(String, u64), Box<dyn Error>> {
-        let identity = Uuid::new_v7()?;
+        let identity = V7Generator::new().new_v7()?;
         let stamp = identity.unix_millis().ok_or("a new id carries no stamp")?;
         Ok((format!("{PREFIX}{identity}"), stamp))
     }

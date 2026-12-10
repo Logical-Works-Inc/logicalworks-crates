@@ -559,3 +559,36 @@ fn sim_scratch_one_scan_at_a_time() -> SimResult {
     fs::remove_dir_all(&parent)?;
     Ok(())
 }
+
+/// Source: the third Opus risk review of #1252: no test drove the running
+/// sweep on a pool that refused it. ADR 0120: a sweep that did not finish is
+/// shed, never fatal. Requirement: a refused sweep is still owed, and the next
+/// poll on a pool that runs it pays it.
+#[test]
+fn a_refused_running_sweep_is_still_owed_and_the_next_poll_pays_it() {
+    use lgwks_std::task::{BlockingPool, PoolShutdown, block_on};
+    use std::sync::atomic::Ordering;
+    let closed = BlockingPool::new();
+    assert!(matches!(
+        closed.shutdown(Duration::from_secs(5)),
+        PoolShutdown::Drained { .. }
+    ));
+    // A stamp of zero is a process that has never swept, so its sweep is owed.
+    assert_eq!(
+        super::LAST_SWEEP.load(Ordering::Acquire),
+        0,
+        "a fresh process has never swept"
+    );
+    block_on(super::sweep_while_running(&closed));
+    assert_eq!(
+        super::LAST_SWEEP.load(Ordering::Acquire),
+        0,
+        "a sweep the pool refused stamped nothing, so it is still owed"
+    );
+    block_on(super::sweep_while_running(&BlockingPool::new()));
+    assert_ne!(
+        super::LAST_SWEEP.load(Ordering::Acquire),
+        0,
+        "the next poll ran the owed sweep and stamped it"
+    );
+}

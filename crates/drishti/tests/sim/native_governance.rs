@@ -514,7 +514,7 @@ fn sim_governance_attribution_filter_returns_only_its_source() -> Result<(), Str
 pub(crate) fn scratch(label: &str, seed: u64) -> PathBuf {
     std::env::temp_dir().join(format!(
         "drishti-sim-gov-{label}-{seed}-{}.db",
-        lgwks_std::id::Uuid::now_v7()
+        lgwks_std::id::V7Generator::new().now_v7()
     ))
 }
 

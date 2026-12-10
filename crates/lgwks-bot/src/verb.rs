@@ -568,7 +568,7 @@ pub trait Execute {
 
     /// Perform the effect this action models, after `call.0` proves the
     /// required caps. Awaited by `Bot::tick` in chain order; blocking work
-    /// belongs on a `lgwks_std::task::spawn_blocking` thread inside the domain.
+    /// belongs on a `lgwks_std::task::BlockingPool` the domain owns.
     ///
     /// Declared as a return-position [`Future`] for the same reason as
     /// [`Observe::poll`]: no crate-level suppression, and the future stays

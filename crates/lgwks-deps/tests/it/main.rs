@@ -67,6 +67,9 @@ mod ci_cache_budget;
 mod ci_changes;
 /// Every compiling CI job runs rustc through kache and its one shared store.
 mod ci_compile_cache;
+/// The baked image the Linux rows run in, and the install steps it lets a row skip.
+#[cfg(unix)]
+mod ci_image;
 /// The shipped `ci-receipt` binary, driven on real failed-job logs.
 mod ci_receipt_cli;
 /// The pull-request and merge-queue speeds of ci.yml, and the verdict between them.
@@ -142,6 +145,8 @@ mod sim_policy_properties;
 /// The `ci-receipt` write against a neighbour that holds its temporary names.
 mod sim_receipt_temp;
 mod sim_register_policy;
+/// Every release pin site held to the member manifests under seeded drift.
+mod sim_release_pins;
 mod sim_requirements_pages;
 #[cfg(feature = "lgwks")]
 mod sim_retire;

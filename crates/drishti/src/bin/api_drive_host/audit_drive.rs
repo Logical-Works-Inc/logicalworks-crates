@@ -12,8 +12,10 @@ use std::fmt::Write as _;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
+use drishti::canvas_protocol::SessionInvariant;
 use drishti::cli::Failure;
-use drishti::cli::drive::{Events, captured, must, note, refused};
+use drishti::cli::drive::{Events, broker_over, captured, must, note, refused, widget_owner};
+use drishti::native_host::audit_log::AuditLog;
 use drishti::native_host::broker::{
     AuditAction, AuditEvent, Broker, BrokerError, Caller, Decision, Emitter, Reach,
     RegisteredHandle, Subject, TapEvent, TapId, TapListener,
@@ -121,6 +123,39 @@ pub(super) fn trail(digest: &mut String, events: &Events) -> Result<(), Failure>
         let line = event_line(&event)?;
         writeln!(digest, "{line}")
             .map_err(|error| Failure::from(format!("digest unwritable: {error}")))?;
+    }
+    Ok(())
+}
+
+/// The durable trail (ADR 0114): a broker over an in-memory [`AuditLog`]
+/// refuses the command bar (a verified caller), then refuses an emit from a
+/// widget handle it already retired (a caller known only by its claim). Each
+/// record the log kept prints as one `durable=` line, newest first, with
+/// whether the broker verified its caller.
+pub(super) fn durable(digest: &mut String, session: &SessionInvariant) -> Result<(), Failure> {
+    let log = must(digest, "audit-log", AuditLog::open_in_memory(64))?;
+    let broker = broker_over(log.sink());
+    refused(
+        broker.register_command_bar(session.clone()),
+        "the durable broker grants no command bar",
+    )?;
+    let owner = widget_owner(digest, &broker, session)?;
+    broker.unregister(&owner);
+    refused(
+        broker.emit(&owner, "drive.retired", JsonValue::Null),
+        "a retired handle must not emit",
+    )?;
+    let records = must(digest, "audit-records", log.recent(session.tenant_id(), 16))?;
+    for record in records {
+        writeln!(
+            digest,
+            "durable={},{},{},{}",
+            record.seq(),
+            json_text(record.action())?,
+            record.allowed(),
+            record.verified()
+        )
+        .map_err(|error| Failure::from(format!("digest unwritable: {error}")))?;
     }
     Ok(())
 }

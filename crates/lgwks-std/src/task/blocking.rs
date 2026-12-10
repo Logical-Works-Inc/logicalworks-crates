@@ -1,40 +1,103 @@
-//! [`JoinHandle`] and the two ways to hand the blocking pool a job:
-//! [`spawn_blocking`], which never refuses, and [`try_spawn_blocking`], which
-//! refuses with a typed reason.
+//! [`JoinHandle`], [`JoinError`], and the two ways to hand a
+//! [`BlockingPool`] a job: [`BlockingPool::spawn_blocking`], which never
+//! refuses, and [`BlockingPool::try_spawn_blocking`], which refuses with a
+//! typed reason.
+//!
+//! Nothing unwinds across the pool (ADR 0120). A job that panics ends its own
+//! pool thread; the [`Completion`] it held is dropped by that unwind and
+//! records [`JoinError::Panicked`] for the awaiter, and the pool's departure
+//! guard gives the thread's slot back.
 
-use std::any::Any;
+use std::fmt;
 use std::future::Future;
-use std::panic::{AssertUnwindSafe, resume_unwind};
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll, Waker};
 
-use super::{MAX_QUEUED_BLOCKING_JOBS, Pool, SpawnError, Work, lock, pool};
 #[cfg(doc)]
-use super::{configure_blocking_pool, join_all, shutdown_blocking_pool};
+use super::{BlockingPool, join_all};
+use super::{MAX_QUEUED_BLOCKING_JOBS, Pool, SpawnError, Work, lock};
+
+/// Why a [`JoinHandle`] resolved without its job's value.
+///
+/// Variants are stable and machine-readable, and `#[non_exhaustive]` keeps a
+/// future reason an additive change. The panic payload is not carried: a
+/// caller that needs to know why the job failed logs it from inside the job.
+///
+/// # Examples
+///
+/// ```
+/// use std::time::Duration;
+/// use lgwks_std::task::{BlockingPool, JoinError, SpawnError, block_on};
+///
+/// let pool = BlockingPool::new();
+/// pool.shutdown(Duration::from_secs(5));
+/// match block_on(pool.spawn_blocking(|| 1)) {
+///     Err(JoinError::Refused(SpawnError::Shutdown)) => {}
+///     other => panic!("a closed pool refuses the job, got {other:?}"),
+/// }
+/// ```
+#[derive(Debug)]
+#[non_exhaustive]
+pub enum JoinError {
+    /// The job panicked. Its pool thread ended with it and the pool gave the
+    /// thread's slot back.
+    Panicked,
+    /// The pool did not accept the job: no thread could be started for it, or
+    /// the pool was shut down. The job never ran.
+    Refused(SpawnError),
+    /// The handle was polled again after it had already resolved.
+    Polled,
+    /// The pool dropped the job without running it: its last thread ended and
+    /// no other could be started to run what was waiting.
+    Abandoned,
+}
+
+impl fmt::Display for JoinError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match *self {
+            Self::Panicked => formatter.write_str("the blocking job panicked"),
+            Self::Refused(ref cause) => write!(formatter, "the blocking job was refused: {cause}"),
+            Self::Polled => {
+                formatter.write_str("the blocking job's handle was polled after it resolved")
+            }
+            Self::Abandoned => formatter.write_str(
+                "the blocking job was dropped unrun: the pool had no thread left to run it",
+            ),
+        }
+    }
+}
+
+impl std::error::Error for JoinError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match *self {
+            Self::Refused(ref cause) => Some(cause),
+            Self::Panicked | Self::Polled | Self::Abandoned => None,
+        }
+    }
+}
 
 /// One blocking job's completion state.
 enum Job<T> {
-    /// The dedicated thread is still running the closure.
+    /// The pool thread is still running the closure, or it waits its turn.
     Running,
     /// The closure returned.
     Done(T),
-    /// The closure panicked, or its thread could not be spawned; the payload is
-    /// resumed on the task that awaits the handle.
-    Panicked(Box<dyn Any + Send>),
-    /// A completed poll already took the result.
+    /// The job failed, was refused, or was dropped unrun.
+    Failed(JoinError),
+    /// A completed poll already took the outcome.
     Taken,
 }
 
-/// Completion state shared between a [`spawn_blocking`] worker and its
-/// [`JoinHandle`], behind one mutex.
+/// Completion state shared between a pool worker and its [`JoinHandle`],
+/// behind one mutex.
 ///
 /// The worker writes `job`; the awaiting task reads it and writes `waker`. They
 /// are one struct under one lock so that a completion cannot land between the
 /// poll's read of `job` and its registration of `waker`, the interleaving that
 /// would lose a wakeup and hang the awaiter.
 struct Shared<T> {
-    /// The job's lifecycle state. `Running` until the worker thread records an
+    /// The job's lifecycle state. `Running` until the worker records an
     /// outcome, `Taken` once the handle has moved the outcome out.
     job: Job<T>,
     /// The waker of the task awaiting this handle, replaced only when it would
@@ -44,24 +107,18 @@ struct Shared<T> {
     waker: Option<Waker>,
 }
 
-/// A future for the result of one [`spawn_blocking`] job.
+/// A future for the outcome of one blocking job: its value, or the
+/// [`JoinError`] that says why there is none.
 ///
-/// Awaiting parks the current task until the dedicated thread finishes; the
-/// thread wakes the task's waker exactly once. If the closure panicked, or the
-/// thread could not be spawned, awaiting resumes that failure on the current
-/// thread rather than hanging. Polling after completion panics with a named
-/// message, matching the `Future` contract.
-///
-/// The result is handed out exactly once: `T` is not `Clone`, so a second poll
-/// has no value to return, and the alternatives to failing loudly are a silent
-/// deadlock (`Pending` with nothing left to wake it) or a fabricated value.
-/// Both are worse than the panic the `Future` contract already permits, so the
-/// completed-but-polled state is resumed with `resume_unwind`, the same
-/// mechanism, and the same "fail on the awaiter, never abort the process" rule,
-/// that already carries a panicking closure's payload back to the caller.
+/// Awaiting parks the current task until the job finishes; the worker wakes
+/// the task's waker exactly once, whether the job returned, panicked, was
+/// refused, or was dropped unrun. Nothing unwinds on the awaiting thread
+/// (ADR 0120): a panicked job is [`JoinError::Panicked`], and a poll after the
+/// outcome was taken is [`JoinError::Polled`] rather than the panic the
+/// `Future` contract would permit.
 pub struct JoinHandle<T> {
-    /// The state this handle and its worker thread share. The `Arc` is held by
-    /// both sides while the job runs and by neither once both are gone, so the
+    /// The state this handle and its worker share. The `Arc` is held by both
+    /// sides while the job runs and by neither once both are gone, so the
     /// job's result and its worker are released when the handle is dropped.
     shared: Arc<Mutex<Shared<T>>>,
 }
@@ -78,19 +135,14 @@ impl<T> JoinHandle<T> {
 }
 
 impl<T> Future for JoinHandle<T> {
-    type Output = T;
+    type Output = Result<T, JoinError>;
 
-    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<T> {
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
         let mut state = lock(&self.shared);
         match std::mem::replace(&mut state.job, Job::Taken) {
-            Job::Done(value) => Poll::Ready(value),
-            Job::Panicked(payload) => {
-                drop(state);
-                resume_unwind(payload)
-            }
-            Job::Taken => resume_unwind(Box::new(
-                "spawn_blocking JoinHandle polled after completion",
-            )),
+            Job::Done(value) => Poll::Ready(Ok(value)),
+            Job::Failed(error) => Poll::Ready(Err(error)),
+            Job::Taken => Poll::Ready(Err(JoinError::Polled)),
             Job::Running => {
                 state.job = Job::Running;
                 // `as_ref` rather than `&state.waker`: it yields an
@@ -109,64 +161,71 @@ impl<T> Future for JoinHandle<T> {
     }
 }
 
-impl<T> core::fmt::Debug for JoinHandle<T> {
+impl<T> fmt::Debug for JoinHandle<T> {
     /// Reports whether the job is still running, never the value.
     ///
     /// `T` carries no `Debug` bound here on purpose: the handle is awaited for
     /// its value, and a caller that only wants to log which job is outstanding
     /// should not have to make the payload printable to do it. The job state is
     /// the one fact the handle holds, so it is the whole of what is printed.
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let state = lock(&self.shared);
         let state = match state.job {
             Job::Running => "running",
             Job::Done(_) => "done",
-            Job::Panicked(_) => "panicked",
+            Job::Failed(_) => "failed",
             Job::Taken => "taken",
         };
         f.debug_struct("JoinHandle").field("state", &state).finish()
     }
 }
 
-/// Run `job` on the blocking pool and return a future for its result.
+/// The worker's side of one job: it records the outcome on the handle and
+/// wakes the awaiter exactly once.
 ///
-/// The job is handed to a pool thread at once; the returned future is what
-/// carries the result back to the driving task. Awaiting it inside
-/// [`join_all`] therefore overlaps the blocking job with its siblings instead
-/// of serializing them.
-///
-/// Bound: at most 512 threads run jobs at once,
-/// process-wide — the one ceiling [`configure_blocking_pool`] can fix once,
-/// before first use. A job submitted while all of them are busy waits in a
-/// queue and runs when one frees up, in submission order. A thread that has
-/// had no work for 10 seconds exits, so an idle process holds no pool
-/// thread. Jobs that wait on *each other* must therefore number fewer than
-/// the ceiling, or the waiters hold every thread the awaited job needs.
-///
-/// This entry point keeps its 1.0 contract: its queue is not bounded and it
-/// never refuses. [`try_spawn_blocking`] is the bounded form, and the one to
-/// use where callers are not already bounding their own fan-out.
-///
-/// Failure: a panicking closure, an OS refusal to start the first pool
-/// thread, or a pool already closed by [`shutdown_blocking_pool`], is resumed
-/// as a panic on the task that awaits the handle, the refusal carrying the
-/// [`SpawnError`] as its payload. Success, panic, and refusal all wake the
-/// task exactly once.
-pub fn spawn_blocking<F, T>(job: F) -> JoinHandle<T>
-where
-    F: FnOnce() -> T + Send + 'static,
-    T: Send + 'static,
-{
-    // Nothing is written to stderr here, opt-in or otherwise. A trace line per
-    // job would flood callers that treat stderr as a machine-readable channel,
-    // and a library that prints what its caller did cannot be silenced by that
-    // caller. A caller that wants to reconstruct the spawn already holds the
-    // call site: it made the call, so it can trace it before making this one.
-    spawn_blocking_on(pool(), job)
+/// It lives inside the job's closure, so it is dropped in every way the job
+/// can end: after the value is recorded (a no-op), by the unwind of a job that
+/// panicked ([`JoinError::Panicked`]), or with a closure the pool dropped
+/// without running ([`JoinError::Abandoned`]). That is how a failure reaches
+/// the awaiter with no `catch_unwind`.
+struct Completion<T> {
+    /// The state the handle polls.
+    shared: Arc<Mutex<Shared<T>>>,
+    /// Set as the job starts: a drop after it with no outcome recorded is the
+    /// job's own unwind, and one before it is a job the pool never ran.
+    started: bool,
 }
 
-/// [`spawn_blocking`] on `pool`: a refusal reaches the awaiter as the job's
-/// failure, carrying the [`SpawnError`] as the unwind payload.
+impl<T> Completion<T> {
+    /// Records `outcome` unless one is already recorded, and wakes the
+    /// awaiter outside the lock.
+    fn finish(&self, outcome: Job<T>) {
+        let mut state = lock(&self.shared);
+        if !matches!(state.job, Job::Running) {
+            return;
+        }
+        state.job = outcome;
+        let waker = state.waker.take();
+        drop(state);
+        if let Some(waker) = waker {
+            waker.wake();
+        }
+    }
+}
+
+impl<T> Drop for Completion<T> {
+    fn drop(&mut self) {
+        let failure = if self.started {
+            JoinError::Panicked
+        } else {
+            JoinError::Abandoned
+        };
+        self.finish(Job::Failed(failure));
+    }
+}
+
+/// Run `job` on `pool`, whatever the pool answers: a refusal reaches the
+/// awaiter as [`JoinError::Refused`].
 pub(super) fn spawn_blocking_on<F, T>(pool: &Arc<Pool>, job: F) -> JoinHandle<T>
 where
     F: FnOnce() -> T + Send + 'static,
@@ -174,33 +233,24 @@ where
 {
     let (handle, work) = prepare(job);
     if let Err(error) = pool.submit(work, None) {
-        lock(&handle.shared).job = Job::Panicked(Box::new(error));
+        #[cfg(feature = "trace")]
+        crate::trace::debug!(%error, "spawn_blocking: the refusal is the awaiter's outcome");
+        lock(&handle.shared).job = Job::Failed(JoinError::Refused(error));
     }
     handle
 }
 
-/// Run `job` on the blocking pool, or refuse it with a typed reason.
-///
-/// The same pool and the same thread ceiling as [`spawn_blocking`], with a
-/// bounded queue: when 16,384 jobs are already waiting,
-/// the job is refused as [`SpawnError::AtCapacity`] and never runs. An OS
-/// refusal to start a thread, when no pool thread is alive to run the job
-/// later, is [`SpawnError::Os`]. Once [`shutdown_blocking_pool`] has been
-/// called, every job is refused as [`SpawnError::Shutdown`]. A refused job is
-/// dropped without running.
-///
-/// # Errors
-///
-/// [`SpawnError::AtCapacity`] when the queue is full, [`SpawnError::Os`]
-/// when no thread could be started to run the job, and
-/// [`SpawnError::Shutdown`] when the pool no longer admits work.
-pub fn try_spawn_blocking<F, T>(job: F) -> Result<JoinHandle<T>, SpawnError>
+/// Run `job` on `pool` with a bounded queue, or refuse it with a typed reason.
+pub(super) fn try_spawn_blocking_on<F, T>(
+    pool: &Arc<Pool>,
+    job: F,
+) -> Result<JoinHandle<T>, SpawnError>
 where
     F: FnOnce() -> T + Send + 'static,
     T: Send + 'static,
 {
     let (handle, work) = prepare(job);
-    pool().submit(work, Some(MAX_QUEUED_BLOCKING_JOBS))?;
+    pool.submit(work, Some(MAX_QUEUED_BLOCKING_JOBS))?;
     Ok(handle)
 }
 
@@ -214,18 +264,15 @@ where
         job: Job::Running,
         waker: None,
     }));
-    let worker = Arc::clone(&shared);
+    let completion = Completion {
+        shared: Arc::clone(&shared),
+        started: false,
+    };
     let work: Work = Box::new(move || {
-        let outcome = std::panic::catch_unwind(AssertUnwindSafe(job));
-        let mut state = lock(&worker);
-        state.job = match outcome {
-            Ok(value) => Job::Done(value),
-            Err(payload) => Job::Panicked(payload),
-        };
-        if let Some(waker) = state.waker.take() {
-            drop(state);
-            waker.wake();
-        }
+        let mut completion = completion;
+        completion.started = true;
+        let value = job();
+        completion.finish(Job::Done(value));
     });
     (JoinHandle { shared }, work)
 }

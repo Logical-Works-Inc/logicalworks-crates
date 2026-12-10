@@ -202,7 +202,7 @@ fn never_blocks_problems(text: &str) -> Vec<String> {
         if !step.contains("\n        continue-on-error: true\n") {
             problems.push(format!("step `{name}` can fail the job"));
         }
-        let runs_engine = step.contains("logical_ci-macos-arm64\"")
+        let runs_engine = step.contains("logical_ci-${LCI_PLATFORM}\"")
             && !step.contains("test -f \"$RUNNER_TEMP/logical_ci-record.json\" || exit 0");
         if runs_engine
             && !name.starts_with("Download")
@@ -233,6 +233,32 @@ fn the_logical_ci_download_names_an_unpublished_release() -> TestResult {
         step.contains("|| { echo \"$LCI_RELEASE is not published on Logical-Works-Inc/logical_ci: a pin lands only after its release.yml run publishes\"; exit 1; }"),
         "the download does not name an unpublished release as the cause"
     );
+    Ok(())
+}
+
+/// Run 48125660067 (a main push): the job compiled through kache, ended without stopping its
+/// daemon ("Terminate orphan process: kache-engine"), and so published nothing a pull request
+/// could read; its build step took 668 s on an exact dependency-cache hit. The report step is the
+/// owner that drains the queue, so it follows the engine and runs whatever the engine did.
+#[test]
+fn the_logical_ci_job_drains_kache_after_the_engine_whatever_it_did() -> TestResult {
+    let text = fs::read_to_string(workflows().join("logical_ci.yml"))?;
+    assert!(
+        text.contains("\npermissions:\n  contents: read\n  packages: write\n"),
+        "the job's token cannot read or write kache's store in GHCR: run 48165526287 had 0 of 700 downloads"
+    );
+    let drain = "      - name: Drain kache's uploads and report the hit rate\n        if: always()\n        continue-on-error: true\n        uses: ./.github/actions/kache-report\n";
+    let at = text
+        .find(drain)
+        .ok_or("logical_ci.yml never drains kache's uploads with `if: always()`")?;
+    let engine = text
+        .find("- name: Run ci and keep the sealed record")
+        .ok_or("logical_ci.yml has no engine step")?;
+    assert!(at > engine, "the drain runs before the engine's lanes end");
+    let report = text
+        .find("      - name: Report the verdict\n")
+        .ok_or("logical_ci.yml has no verdict report")?;
+    assert!(at < report, "the drain runs after the verdict is reported");
     Ok(())
 }
 

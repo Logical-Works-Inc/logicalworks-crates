@@ -391,3 +391,249 @@ fn sim_distinct_seeds_draw_different_renderings() -> Outcome {
     );
     Ok(())
 }
+
+/// What a domain reads from a blocking job that ended without its value (ADR
+/// 0120). A job the pool never ran sent nothing and is the domain's refusal. A
+/// job that panicked did run: a read delivered nothing, and a post may have
+/// reached its peer.
+///
+/// Source: the Opus risk review of #1252 found no test that drove either
+/// ending, so swapped arms would report a post that panicked mid-send as never
+/// sent, and a retry would deliver it twice (RFC 9110 section 9.2.2: only an
+/// idempotent request may be sent again without that risk).
+#[test]
+fn a_job_that_ended_without_its_value_reads_as_what_it_established() {
+    use crate::domain::blocking::{delivered_nothing, ended_without_value};
+    use lgwks_std::task::{JoinError, SpawnError};
+    for ended in [
+        JoinError::Abandoned,
+        JoinError::Refused(SpawnError::Shutdown),
+    ] {
+        let read = ended_without_value(
+            &ended,
+            "fs::path",
+            DispatchCertainty::Refused,
+            delivered_nothing("fs::path"),
+        );
+        assert!(
+            matches!(
+                read,
+                KernelError::DomainError {
+                    certainty: DispatchCertainty::Refused,
+                    ..
+                }
+            ),
+            "a job the pool never ran is the domain's refusal: {read:?}"
+        );
+    }
+    let read = ended_without_value(
+        &JoinError::Panicked,
+        "fs::path",
+        DispatchCertainty::Refused,
+        delivered_nothing("fs::path"),
+    );
+    assert!(
+        matches!(
+            read,
+            KernelError::DomainError {
+                certainty: DispatchCertainty::NotDelivered,
+                ..
+            }
+        ),
+        "a read that panicked delivered nothing: {read:?}"
+    );
+    #[cfg(feature = "net")]
+    {
+        use crate::domain::blocking::may_have_delivered;
+        let post = ended_without_value(
+            &JoinError::Panicked,
+            "net::endpoint",
+            DispatchCertainty::Refused,
+            may_have_delivered("net::endpoint"),
+        );
+        assert!(
+            matches!(post, KernelError::EffectIndeterminate { .. }),
+            "a post that panicked may have reached its peer: {post:?}"
+        );
+        let unsent = ended_without_value(
+            &JoinError::Abandoned,
+            "net::endpoint",
+            DispatchCertainty::Refused,
+            may_have_delivered("net::endpoint"),
+        );
+        assert!(
+            matches!(
+                unsent,
+                KernelError::DomainError {
+                    certainty: DispatchCertainty::Refused,
+                    ..
+                }
+            ),
+            "a post the pool dropped unrun sent nothing: {unsent:?}"
+        );
+    }
+}
+
+/// The same two endings driven through `domain::blocking::run` on a real
+/// pool: a job that panics comes back as a value, and a closed pool runs
+/// nothing.
+#[test]
+fn a_panicking_job_and_a_closed_pool_each_reach_their_reading_through_run() {
+    use crate::domain::blocking::{delivered_nothing, run};
+    use lgwks_std::task::{BlockingPool, PoolShutdown, block_on};
+    let pool = BlockingPool::new();
+    let panicked = block_on(run(
+        &pool,
+        "fs::path",
+        DispatchCertainty::Refused,
+        delivered_nothing("fs::path"),
+        || -> u32 {
+            assert_eq!(std::hint::black_box(1), 2, "deliberate");
+            0
+        },
+    ));
+    assert!(
+        matches!(
+            panicked,
+            Err(KernelError::DomainError {
+                certainty: DispatchCertainty::NotDelivered,
+                ..
+            })
+        ),
+        "the panic came back as a value: {panicked:?}"
+    );
+    assert!(matches!(
+        pool.shutdown(std::time::Duration::from_secs(5)),
+        PoolShutdown::Drained { .. }
+    ));
+    let closed = block_on(run(
+        &pool,
+        "fs::path",
+        DispatchCertainty::Refused,
+        delivered_nothing("fs::path"),
+        || 1u32,
+    ));
+    assert!(
+        matches!(
+            closed,
+            Err(KernelError::DomainError {
+                certainty: DispatchCertainty::Refused,
+                ..
+            })
+        ),
+        "a closed pool ran nothing: {closed:?}"
+    );
+}
+
+/// Source: the second Opus risk review of #1252. `exchange_once` held its own
+/// copy of the join split, and no test drove it, so swapped arms would read a
+/// fetch that panicked mid-POST as never sent and the retry loop would send it
+/// again (RFC 9110 section 9.2.2: only an idempotent request may be repeated).
+/// Requirement: a fetch the pool never ran is retryable; any other ending is not.
+#[cfg(all(feature = "net", feature = "script"))]
+#[test]
+fn a_fetch_job_that_ended_without_its_answer_retries_only_when_nothing_ran() -> Result<(), String> {
+    use crate::script::fetch::ended_without_answer;
+    use crate::script::{Scope, Tenant};
+    use lgwks_std::task::{JoinError, SpawnError};
+    let scope = Scope::root(Tenant::new("acme").map_err(|error| error.to_string())?);
+    for ended in [
+        JoinError::Abandoned,
+        JoinError::Refused(SpawnError::Shutdown),
+    ] {
+        let read = ended_without_answer(&scope, &ended);
+        assert!(
+            read.is_retryable(),
+            "a fetch the pool never ran sent nothing, so another attempt is safe: {read:?}"
+        );
+    }
+    for ended in [JoinError::Panicked, JoinError::Polled] {
+        let read = ended_without_answer(&scope, &ended);
+        assert!(
+            !read.is_retryable(),
+            "a fetch that may have sent its request is never sent again: {read:?}"
+        );
+    }
+    Ok(())
+}
+
+/// Source: the second Opus risk review of #1252: `read_stable_file` was only
+/// driven on an open pool, so its refusal path was never reached. Requirement:
+/// a pool that will not run the read is an unreadable subject, returned at
+/// once, never a hang and never a settled value.
+#[test]
+fn a_stable_read_on_a_closed_pool_is_unreadable_at_once() {
+    use crate::stability::{ReadFailure, read_stable_file};
+    use lgwks_std::task::{BlockingPool, PoolShutdown, block_on};
+    let pool = BlockingPool::new();
+    assert!(matches!(
+        pool.shutdown(std::time::Duration::from_secs(5)),
+        PoolShutdown::Drained { .. }
+    ));
+    let read = block_on(read_stable_file(&pool, &std::env::temp_dir()));
+    assert!(
+        matches!(read, Err(ReadFailure::Unreadable { .. })),
+        "a closed pool read nothing: {read:?}"
+    );
+}
+
+/// Source: the third Opus risk review of #1252: no test ran a panicking post
+/// through the runner the net and idempotent posts share. Requirement: a post
+/// that panicked may have reached its peer and reads `EffectIndeterminate`;
+/// a post the pool never ran sent nothing and reads as the domain's refusal.
+#[cfg(feature = "net")]
+#[test]
+fn a_post_that_panicked_is_indeterminate_and_one_never_run_is_refused() {
+    use crate::domain::blocking::run_effect;
+    use lgwks_std::task::{BlockingPool, PoolShutdown, block_on};
+    let pool = BlockingPool::new();
+    let panicked = block_on(run_effect(&pool, "net::endpoint", || -> u32 {
+        assert_eq!(std::hint::black_box(1), 2, "deliberate: the post panics");
+        0
+    }));
+    assert!(
+        matches!(panicked, Err(KernelError::EffectIndeterminate { .. })),
+        "a post that panicked may have reached its peer: {panicked:?}"
+    );
+    assert!(matches!(
+        pool.shutdown(std::time::Duration::from_secs(5)),
+        PoolShutdown::Drained { .. }
+    ));
+    let unrun = block_on(run_effect(&pool, "net::endpoint", || 1_u32));
+    assert!(
+        matches!(
+            unrun,
+            Err(KernelError::DomainError {
+                certainty: DispatchCertainty::Refused,
+                ..
+            })
+        ),
+        "a post the pool never ran sent nothing: {unrun:?}"
+    );
+}
+
+/// Source: the third Opus risk review of #1252: serve's store prepare ran on a
+/// pool nothing could close, so its refusal arm had no test. Requirement: a
+/// pool that will not run the prepare refuses the serve with an I/O error
+/// before any listener converts, and creates no directory.
+#[cfg(feature = "edge")]
+#[test]
+fn a_store_prepare_the_pool_never_ran_refuses_the_serve() -> std::io::Result<()> {
+    use crate::rt::serve::{ServeError, prepare_on};
+    use crate::sim_stream::TempDir;
+    use lgwks_std::task::{BlockingPool, PoolShutdown, block_on};
+    let pool = BlockingPool::new();
+    assert!(matches!(
+        pool.shutdown(std::time::Duration::from_secs(5)),
+        PoolShutdown::Drained { .. }
+    ));
+    let root = TempDir::new("serve-unrun")?;
+    let dir = root.path().join("store");
+    let prepared = block_on(prepare_on(&pool, dir.clone()));
+    assert!(
+        matches!(prepared, Err(ServeError::Io(_))),
+        "a prepare the pool never ran is the serve's refusal: {prepared:?}"
+    );
+    assert!(!dir.exists(), "nothing ran, so no directory was made");
+    Ok(())
+}
