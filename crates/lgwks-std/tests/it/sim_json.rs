@@ -363,6 +363,18 @@ fn edge_texts() -> Vec<String> {
     for depth in [127_usize, 128, 129, 200] {
         texts.push(format!("{}{}", "[".repeat(depth), "]".repeat(depth)));
     }
+    // RFC 8259 §7: a raw control byte in a string is refused. With 16 bytes
+    // after the opening quote the reader scans whole 8-byte words, so a
+    // control at each offset 0..16 lands in each lane of the first two words,
+    // not only in the byte-at-a-time remainder.
+    for control in ['\u{0}', '\u{1}', '\u{1f}'] {
+        for offset in 0..16 {
+            let mut body: String = "abcdefghijklmnop".to_owned();
+            body.replace_range(offset..=offset, control.encode_utf8(&mut [0; 4]));
+            texts.push(format!("\"{body}xyz\""));
+        }
+    }
+    texts.push("\"abcdefghijklmnopxyz\"".to_owned());
     texts
 }
 
