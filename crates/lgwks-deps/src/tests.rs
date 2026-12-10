@@ -685,3 +685,19 @@ fn a_repository_root_is_the_nearest_ancestor_holding_a_lock() -> TestResult {
     assert!(root.join("Cargo.lock").is_file());
     Ok(())
 }
+
+#[test]
+fn the_invariant_audit_over_the_verdicts_members_matches_a_fresh_read() -> TestResult {
+    let root = repository_root(Path::new(env!("CARGO_MANIFEST_DIR")))?;
+    let (verdict, _) = check_verdict(&root, None)?.into_parts();
+    let (fresh, _) = metadata::workspace_members(&root)?.into_parts();
+    assert_eq!(verdict.members, fresh);
+    let shared = check_invariants(&root, Some(&verdict))?.map(|audit| audit.into_parts().0);
+    let read = check_invariants(&root, None)?.map(|audit| audit.into_parts().0);
+    assert!(
+        shared.is_some(),
+        "the repository carries an invariant register"
+    );
+    assert_eq!(shared, read);
+    Ok(())
+}
