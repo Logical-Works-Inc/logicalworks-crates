@@ -15,17 +15,17 @@ use super::layout::binary_width;
 use super::model::{CopybookError, FieldValue, LayoutField};
 use super::reader::depending_count;
 
-/// Encodes one field's value at its offset, reading dynamic counts from `numbers`.
+/// Encodes one field's value at its offset; `held` is its holder's encoded count.
 pub(crate) fn encode_field(
     field: &LayoutField,
     value: &FieldValue,
     out: &mut [u8],
-    numbers: &[(String, i128)],
+    held: Option<i128>,
     limits: &Limits,
     page: CodePage,
 ) -> Result<(), CopybookError> {
     if let Some(holder) = field.holder() {
-        return encode_dynamic(field, value, holder, out, numbers, limits, page);
+        return encode_dynamic(field, value, holder, out, held, limits, page);
     }
     if field.max_occurs() > 1 {
         let items = group_items(field, value, "a repeated field needs a group value")?;
@@ -57,7 +57,7 @@ fn encode_dynamic(
     value: &FieldValue,
     holder: &str,
     out: &mut [u8],
-    numbers: &[(String, i128)],
+    held: Option<i128>,
     limits: &Limits,
     page: CodePage,
 ) -> Result<(), CopybookError> {
@@ -74,7 +74,7 @@ fn encode_dynamic(
         crate::trace::debug!("copybook: refusing a dynamic group past its range");
         return refusal;
     }
-    let held = depending_count(holder, numbers, field)?;
+    let held = depending_count(holder, held, field)?;
     if held != items.len() {
         let refusal = Err(CopybookError::CountOutOfRange {
             field: String::from(field.name()),
