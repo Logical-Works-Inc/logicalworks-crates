@@ -347,11 +347,27 @@ fn refusal_reason<T>(nodes: &[GraphNode<'_, T>]) -> Option<String> {
             }
         }
     }
-    // Kahn's pass over names: what never reaches zero waits on a cycle.
+    // Kahn's pass over names: what never reaches zero waits on a cycle. A
+    // node's count is every need it lists, and a finished name releases it
+    // once however often it lists that name, so a repeated need never
+    // reaches zero. The dependants are indexed once, so a finished name
+    // visits what needs it rather than every node.
     let mut outstanding: BTreeMap<Arc<str>, usize> = nodes
         .iter()
         .map(|node| (Arc::clone(&node.name), node.needs.len()))
         .collect();
+    let mut dependants: BTreeMap<&str, Vec<&Arc<str>>> = BTreeMap::new();
+    for node in nodes {
+        let mut listed: BTreeSet<&str> = BTreeSet::new();
+        for need in node.needs.iter() {
+            if listed.insert(need.as_ref()) {
+                dependants
+                    .entry(need.as_ref())
+                    .or_default()
+                    .push(&node.name);
+            }
+        }
+    }
     let mut ready: Vec<Arc<str>> = outstanding
         .iter()
         .filter(|item| *item.1 == 0)
@@ -359,13 +375,11 @@ fn refusal_reason<T>(nodes: &[GraphNode<'_, T>]) -> Option<String> {
         .collect();
     while let Some(name) = ready.pop() {
         outstanding.remove(name.as_ref());
-        for node in nodes {
-            if node.needs.contains(&name)
-                && let Some(count) = outstanding.get_mut(&node.name)
-            {
+        for dependant in dependants.get(name.as_ref()).into_iter().flatten() {
+            if let Some(count) = outstanding.get_mut(*dependant) {
                 *count = count.saturating_sub(1);
                 if *count == 0 {
-                    ready.push(Arc::clone(&node.name));
+                    ready.push(Arc::clone(dependant));
                 }
             }
         }
@@ -701,6 +715,16 @@ mod tests {
             ("unknown", vec![named("a", &["missing"])]),
             ("self-need", vec![named("a", &["a"])]),
             ("cycle", vec![named("a", &["b"]), named("b", &["a"])]),
+            (
+                "cycle behind a chain",
+                vec![
+                    named("root", &[]),
+                    named("x", &["root", "z"]),
+                    named("y", &["x"]),
+                    named("z", &["y"]),
+                    named("tail", &["z"]),
+                ],
+            ),
         ] {
             assert!(
                 validate(&nodes).is_err(),
@@ -711,6 +735,50 @@ mod tests {
             validate(&[named("a", &[]), named("b", &["a"])]).is_ok(),
             "a chain must validate"
         );
+    }
+
+    /// A cycle is named by the least name left waiting, whichever order the
+    /// pass finishes names in, and a need listed twice is released once.
+    #[test]
+    fn a_cycle_is_named_by_its_least_waiting_name() -> TestResult {
+        for (nodes, named_in) in [
+            (
+                vec![
+                    named("root", &[]),
+                    named("x", &["root", "z"]),
+                    named("y", &["x"]),
+                    named("z", &["y"]),
+                    named("tail", &["z"]),
+                ],
+                "tail",
+            ),
+            (
+                vec![
+                    named("a", &[]),
+                    named("m", &["a", "n"]),
+                    named("n", &["m"]),
+                    named("b", &["a"]),
+                ],
+                "m",
+            ),
+            (vec![named("a", &[]), named("b", &["a", "a"])], "b"),
+        ] {
+            let refusal = validate(&nodes).err().map(|error| error.to_string());
+            let expected = format!("the needs cycle through {named_in}: nothing can start it");
+            if !refusal
+                .as_deref()
+                .is_some_and(|text| text.contains(&expected))
+            {
+                return Err(format!("expected {expected:?}, got {refusal:?}"));
+            }
+        }
+        let wide: Vec<GraphNode<'static, &'static str>> = vec![
+            named("a", &[]),
+            named("b", &["a"]),
+            named("c", &["a", "b"]),
+            named("d", &["c", "b", "a"]),
+        ];
+        validate(&wide).map_err(|error| error.to_string())
     }
 
     /// Heights count the heaviest chain from a node to the end of the graph.
