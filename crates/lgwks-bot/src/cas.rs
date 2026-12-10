@@ -308,14 +308,14 @@ impl RecordStore {
     /// the persist fails, in which case nothing was applied.
     pub fn write(&self, record: &str, expected: u64, value: &str) -> Result<u64, CasError> {
         let mut state = lock(&self.state);
-        // The next state is built on a copy and installed only once it is on
-        // disk: a persist that fails must leave memory as the file has it, or
-        // the live store reports a write (or a conflict) a reopen never sees
-        // (`sim_cas_disk::a_failed_persist_applies_nothing`).
-        let mut next = state.clone();
+        // The next state is applied in place and undone if it does not reach
+        // the disk: a persist that fails must leave memory as the file has it,
+        // or the live store reports a write (or a conflict) a reopen never
+        // sees (`sim_cas_disk::a_failed_persist_applies_nothing`). In place
+        // rather than on a copy, because a copy is every record per write.
         // A record never written is at version zero, which is what an
         // expected zero creates against.
-        let found = match next.records.get(record) {
+        let found = match state.records.get(record) {
             Some(existing) => existing.version(),
             None => NO_VERSION,
         };
@@ -326,13 +326,22 @@ impl RecordStore {
                 found,
                 stamped: WallStamp::now(),
             };
-            next.conflicts.push_back(entry);
-            if next.conflicts.len() > MAX_CONFLICTS {
-                next.conflicts.pop_front();
-                next.evicted = next.evicted.saturating_add(1);
+            let evicted_before = state.evicted;
+            state.conflicts.push_back(entry);
+            let evicted = if state.conflicts.len() > MAX_CONFLICTS {
+                state.evicted = state.evicted.saturating_add(1);
+                state.conflicts.pop_front()
+            } else {
+                None
+            };
+            if let Err(refusal) = persist(&self.path, &state) {
+                state.conflicts.pop_back();
+                if let Some(oldest) = evicted {
+                    state.conflicts.push_front(oldest);
+                }
+                state.evicted = evicted_before;
+                return Err(refusal);
             }
-            persist(&self.path, &next)?;
-            *state = next;
             lgwks_std::trace::warn!(
                 "cas store write: refusing the write to {record} that named version {expected} against version {found}"
             );
@@ -343,15 +352,24 @@ impl RecordStore {
             });
         }
         let version = expected.saturating_add(1).max(1);
-        next.records.insert(
+        let previous = state.records.insert(
             record.to_owned(),
             Record {
                 version,
                 value: value.to_owned(),
             },
         );
-        persist(&self.path, &next)?;
-        *state = next;
+        if let Err(refusal) = persist(&self.path, &state) {
+            match previous {
+                Some(previous) => {
+                    state.records.insert(record.to_owned(), previous);
+                }
+                None => {
+                    state.records.remove(record);
+                }
+            }
+            return Err(refusal);
+        }
         Ok(version)
     }
 }
@@ -546,42 +564,99 @@ fn decode(text: &str) -> Result<StoreState, CasError> {
 /// state in place with the error reported rather than an outcome the store
 /// never recorded (#910 defect 8).
 fn persist(path: &Path, state: &StoreState) -> Result<(), CasError> {
-    let mut records = lgwks_std::json::Map::new();
-    // Sorted, so the persisted file is stable for the same state: iterating
-    // the map directly would write records in hash order and two identical
-    // states could persist as different bytes.
-    let mut entries: Vec<_> = state.records.iter().collect();
-    entries.sort_by(|left, right| left.0.cmp(right.0));
-    for (name, record) in entries {
-        records.insert(
-            name.clone(),
-            lgwks_std::json::json!({"version": record.version, "value": record.value}),
-        );
-    }
-    let conflicts: Vec<lgwks_std::json::Value> = state
-        .conflicts
-        .iter()
-        .map(|entry| {
-            lgwks_std::json::json!({
-                "record": entry.record,
-                "expected": entry.expected,
-                "found": entry.found,
-                "stamped": format!("{:?}", entry.stamped.get()),
-            })
-        })
-        .collect();
-    let document = lgwks_std::json::json!({
-        "cas": "lgwks-bot-cas/1",
-        "records": lgwks_std::json::Value::Object(records),
-        "conflicts": conflicts,
-        "evicted": state.evicted,
-    });
-    let text = lgwks_std::json::to_string_pretty(&document).map_err(|error| CasError::Io {
+    let text = encode(state).map_err(|error| CasError::Io {
         cause: format!("encoding {}: {error}", path.display()),
     })?;
     crate::durable::replace_durably(path, text.as_bytes()).map_err(|error| CasError::Io {
         cause: format!("persisting {}: {error}", path.display()),
     })
+}
+
+/// The store file's text for `state`, pretty-printed.
+///
+/// Encoded straight from the state rather than through a `Value` tree, with
+/// every object's keys in ascending order — the order the tree wrote them in —
+/// so the file is the same bytes for the same state either way.
+fn encode(state: &StoreState) -> Result<String, lgwks_std::json::Error> {
+    // Sorted, so the persisted file is stable for the same state: iterating
+    // the map directly would write records in hash order and two identical
+    // states could persist as different bytes.
+    let mut records: Vec<(&String, &Record)> = state.records.iter().collect();
+    records.sort_unstable_by(|left, right| left.0.cmp(right.0));
+    lgwks_std::json::to_string_pretty(&StoreDocument {
+        cas: "lgwks-bot-cas/1",
+        conflicts: state
+            .conflicts
+            .iter()
+            .map(|entry| ConflictLine {
+                expected: entry.expected,
+                found: entry.found,
+                record: &entry.record,
+                stamped: format!("{:?}", entry.stamped.get()),
+            })
+            .collect(),
+        evicted: state.evicted,
+        records: SortedRecords(records),
+    })
+}
+
+/// The store file as JSON, borrowed from the state it encodes. Fields in
+/// ascending key order, which is the order the file has always held them in.
+#[derive(lgwks_std::json::Serialize)]
+#[serde(crate = "lgwks_std::json::serde")]
+struct StoreDocument<'state> {
+    /// The document tag [`decode`] requires.
+    cas: &'static str,
+    /// The retained conflicts, oldest first.
+    conflicts: Vec<ConflictLine<'state>>,
+    /// How many conflicts the cap evicted.
+    evicted: u64,
+    /// The records, by name in ascending order.
+    records: SortedRecords<'state>,
+}
+
+/// One retained conflict as the file holds it, keys in ascending order.
+#[derive(lgwks_std::json::Serialize)]
+#[serde(crate = "lgwks_std::json::serde")]
+struct ConflictLine<'state> {
+    /// The version the write expected.
+    expected: u64,
+    /// The version the store held.
+    found: u64,
+    /// The record the write named.
+    record: &'state str,
+    /// When the conflict was recorded, as its `Debug` form.
+    stamped: String,
+}
+
+/// One record as the file holds it, keys in ascending order.
+#[derive(lgwks_std::json::Serialize)]
+#[serde(crate = "lgwks_std::json::serde")]
+struct RecordLine<'state> {
+    /// The value the winning write left.
+    value: &'state str,
+    /// The installed version.
+    version: u64,
+}
+
+/// The records, already sorted by name, written as one JSON object.
+struct SortedRecords<'state>(Vec<(&'state String, &'state Record)>);
+
+impl lgwks_std::json::Serialize for SortedRecords<'_> {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: lgwks_std::json::serde::Serializer,
+    {
+        serializer.collect_map(self.0.iter().map(|&(name, record)| {
+            (
+                name,
+                RecordLine {
+                    value: &record.value,
+                    version: record.version,
+                },
+            )
+        }))
+    }
 }
 
 #[cfg(test)]
@@ -652,6 +727,125 @@ mod tests {
             "a conflicted write changes nothing"
         );
         remove(&path);
+        Ok(())
+    }
+
+    /// The file as the `Value` tree wrote it before the state was encoded
+    /// directly: the bytes the direct encoding must keep.
+    fn tree_encoding(state: &StoreState) -> Result<String, lgwks_std::json::Error> {
+        let mut records = lgwks_std::json::Map::new();
+        let mut entries: Vec<_> = state.records.iter().collect();
+        entries.sort_by(|left, right| left.0.cmp(right.0));
+        for (name, record) in entries {
+            records.insert(
+                name.clone(),
+                lgwks_std::json::json!({"version": record.version, "value": record.value}),
+            );
+        }
+        let conflicts: Vec<lgwks_std::json::Value> = state
+            .conflicts
+            .iter()
+            .map(|entry| {
+                lgwks_std::json::json!({
+                    "record": entry.record,
+                    "expected": entry.expected,
+                    "found": entry.found,
+                    "stamped": format!("{:?}", entry.stamped.get()),
+                })
+            })
+            .collect();
+        let document = lgwks_std::json::json!({
+            "cas": "lgwks-bot-cas/1",
+            "records": lgwks_std::json::Value::Object(records),
+            "conflicts": conflicts,
+            "evicted": state.evicted,
+        });
+        lgwks_std::json::to_string_pretty(&document)
+    }
+
+    #[test]
+    fn the_direct_encoding_writes_the_tree_bytes() -> TestResult {
+        let empty = StoreState {
+            records: HashMap::new(),
+            conflicts: VecDeque::new(),
+            evicted: 0,
+        };
+        assert_eq!(encode(&empty)?, tree_encoding(&empty)?, "an empty store");
+        let mut state = empty;
+        for (name, version) in [
+            ("b", 2),
+            ("a\"q\u{1}", 1),
+            ("ab", 7),
+            ("B", u64::MAX),
+            ("é", 3),
+        ] {
+            state.records.insert(
+                name.to_owned(),
+                Record {
+                    version,
+                    value: format!("{name} \\ \n value"),
+                },
+            );
+        }
+        for found in 0..3_u64 {
+            state.conflicts.push_back(ConflictEntry {
+                record: format!("r{found}"),
+                expected: found.saturating_add(1),
+                found,
+                stamped: WallStamp::now(),
+            });
+        }
+        state.evicted = 9;
+        assert_eq!(encode(&state)?, tree_encoding(&state)?, "a populated store");
+        Ok(())
+    }
+
+    /// A conflict that evicts the oldest entry and then cannot persist leaves
+    /// the log and the eviction count as they were, and a write that cannot
+    /// persist leaves the record it would have replaced.
+    #[test]
+    fn a_failed_persist_restores_an_eviction_and_a_replaced_record() -> TestResult {
+        let path = scratch("restore");
+        let store = RecordStore::open(&path)?;
+        store.write("record", NO_VERSION, "winner")?;
+        for _ in 0..=MAX_CONFLICTS {
+            if store.write("record", NO_VERSION, "loser").is_ok() {
+                return Err("a stale write must conflict".into());
+            }
+        }
+        let before = store.state();
+        assert_eq!(before.evicted(), 1, "the log must be past its cap");
+        remove(&path);
+        let unwritable = std::env::temp_dir().join("lgwks-bot-cas-test-missing-dir-restore");
+        let blocked = RecordStore {
+            path: unwritable.join("store.json"),
+            state: Mutex::new(before.clone()),
+        };
+        assert!(
+            matches!(
+                blocked.write("record", NO_VERSION, "loser"),
+                Err(CasError::Io { .. })
+            ),
+            "a conflict with no directory to persist into is an I/O refusal"
+        );
+        assert_eq!(
+            blocked.state(),
+            before,
+            "a failed conflict persist evicts nothing"
+        );
+        assert!(
+            matches!(blocked.write("record", 1, "next"), Err(CasError::Io { .. })),
+            "a write with no directory to persist into is an I/O refusal"
+        );
+        assert_eq!(blocked.state(), before, "a failed write replaces nothing");
+        assert!(
+            matches!(
+                blocked.write("fresh", NO_VERSION, "new"),
+                Err(CasError::Io { .. })
+            ),
+            "a create with no directory to persist into is an I/O refusal"
+        );
+        assert_eq!(blocked.state(), before, "a failed create installs nothing");
         Ok(())
     }
 }
