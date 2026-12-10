@@ -10,7 +10,7 @@ use std::sync::Arc;
 use lgwks_std::id::Uuid;
 
 use super::super::ensure;
-use super::super::pattern::match_pattern;
+use super::super::pattern::{match_validated, validate_pattern};
 use super::super::protocol::{JsonValue, PartialIntent, SignalEnvelope, SignalPattern, SourceKind};
 use super::super::time::format_millis;
 use super::audit::same_scope;
@@ -442,7 +442,7 @@ fn matching_listeners(
             seen.session_id(),
             seen.tenant_id(),
         );
-        if in_scope && match_pattern(envelope, &sub.pattern) {
+        if in_scope && sub.valid && match_validated(envelope, &sub.pattern) {
             listeners.push(Arc::clone(&sub.listener));
         }
     }
@@ -477,6 +477,7 @@ fn admit_subscription(
         id,
         StoredSubscription {
             handle: owner,
+            valid: validate_pattern(&pattern),
             pattern,
             listener,
             live: false,

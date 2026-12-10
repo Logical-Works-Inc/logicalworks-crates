@@ -37,13 +37,11 @@ pub fn validate_pattern(pattern: &SignalPattern) -> bool {
     if pattern.kind_glob().is_empty() {
         return false;
     }
-    let segments: Vec<&str> = pattern.kind_glob().split('.').collect();
-    if segments.len() > MAX_SEGMENTS {
-        return false;
-    }
-    let last = segments.len().saturating_sub(1);
-    for segment in segments.iter().take(last) {
-        if *segment == "**" {
+    let mut segments = pattern.kind_glob().split('.').peekable();
+    let mut count = 0_usize;
+    while let Some(segment) = segments.next() {
+        count = count.saturating_add(1);
+        if count > MAX_SEGMENTS || (segment == "**" && segments.peek().is_some()) {
             return false;
         }
     }
@@ -114,9 +112,12 @@ fn keypath_depth(keypath: &str) -> usize {
 /// ```
 #[must_use]
 pub fn match_pattern(envelope: &SignalEnvelope, pattern: &SignalPattern) -> bool {
-    if !validate_pattern(pattern) {
-        return false;
-    }
+    validate_pattern(pattern) && match_validated(envelope, pattern)
+}
+
+/// [`match_pattern`] for a pattern [`validate_pattern`] already accepted, so a
+/// holder that validated once at admission does not walk it again per match.
+pub(crate) fn match_validated(envelope: &SignalEnvelope, pattern: &SignalPattern) -> bool {
     if !match_kind_glob(pattern.kind_glob(), envelope.kind()) {
         return false;
     }
@@ -130,30 +131,32 @@ pub fn match_pattern(envelope: &SignalEnvelope, pattern: &SignalPattern) -> bool
 /// `**` matches the prefix plus any (including zero) trailing segments.
 /// Empty segments match literally on both sides.
 fn match_kind_glob(glob: &str, kind: &str) -> bool {
-    let glob_segments: Vec<&str> = glob.split('.').collect();
-    let kind_segments: Vec<&str> = kind.split('.').collect();
-    if glob_segments.last() == Some(&"**") {
-        let prefix_len = glob_segments.len().saturating_sub(1);
-        if kind_segments.len() < prefix_len {
-            return false;
-        }
-        for (index, segment) in glob_segments.iter().take(prefix_len).enumerate() {
-            let Some(kind_segment) = kind_segments.get(index) else {
-                return false;
-            };
-            if *segment != "*" && segment != kind_segment {
-                return false;
-            }
-        }
+    let mut kind_segments = kind.split('.');
+    let matches = |glob_segment: &str, kind_segment: &str| {
+        glob_segment == "*" || glob_segment == kind_segment
+    };
+    if glob == "**" {
         return true;
     }
-    if glob_segments.len() != kind_segments.len() {
-        return false;
+    if let Some(prefix) = glob.strip_suffix(".**") {
+        return prefix.split('.').all(|glob_segment| {
+            kind_segments
+                .next()
+                .is_some_and(|kind_segment| matches(glob_segment, kind_segment))
+        });
     }
-    glob_segments
-        .iter()
-        .zip(kind_segments.iter())
-        .all(|(glob_segment, kind_segment)| *glob_segment == "*" || glob_segment == kind_segment)
+    let mut glob_segments = glob.split('.');
+    loop {
+        match (glob_segments.next(), kind_segments.next()) {
+            (Some(glob_segment), Some(kind_segment)) => {
+                if !matches(glob_segment, kind_segment) {
+                    return false;
+                }
+            }
+            (None, None) => return true,
+            _ => return false,
+        }
+    }
 }
 
 /// Read a dotted keypath from a payload. Empty segments are skipped, so
@@ -279,8 +282,86 @@ pub fn glob_match(pattern: &str, value: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{glob_match, validate_pattern};
+    use super::{MAX_SEGMENTS, glob_match, match_kind_glob, validate_pattern};
     use crate::native_host::protocol::{PayloadPredicate, SignalPattern};
+
+    /// The kind glob as first written, over collected segment lists: the
+    /// model the split-walking matcher must agree with.
+    fn model_kind_glob(glob: &str, kind: &str) -> bool {
+        let glob_segments: Vec<&str> = glob.split('.').collect();
+        let kind_segments: Vec<&str> = kind.split('.').collect();
+        if glob_segments.last() == Some(&"**") {
+            let prefix_len = glob_segments.len().saturating_sub(1);
+            if kind_segments.len() < prefix_len {
+                return false;
+            }
+            return glob_segments
+                .iter()
+                .take(prefix_len)
+                .zip(kind_segments.iter())
+                .all(|(glob_segment, kind_segment)| {
+                    *glob_segment == "*" || glob_segment == kind_segment
+                });
+        }
+        glob_segments.len() == kind_segments.len()
+            && glob_segments
+                .iter()
+                .zip(kind_segments.iter())
+                .all(|(glob_segment, kind_segment)| {
+                    *glob_segment == "*" || glob_segment == kind_segment
+                })
+    }
+
+    /// The glob shape check as first written, over a collected segment list.
+    fn model_glob_shape(glob: &str) -> bool {
+        let segments: Vec<&str> = glob.split('.').collect();
+        !glob.is_empty()
+            && segments.len() <= MAX_SEGMENTS
+            && !segments
+                .iter()
+                .take(segments.len().saturating_sub(1))
+                .any(|segment| *segment == "**")
+    }
+
+    /// Every dotted text of one to `depth` segments drawn from `alphabet`.
+    fn dotted(alphabet: &[&str], depth: usize) -> Vec<String> {
+        let mut all: Vec<String> = alphabet.iter().map(|&part| part.to_owned()).collect();
+        let mut frontier = all.clone();
+        for _ in 1..depth {
+            frontier = frontier
+                .iter()
+                .flat_map(|head| alphabet.iter().map(move |part| format!("{head}.{part}")))
+                .collect();
+            all.extend(frontier.iter().cloned());
+        }
+        all
+    }
+
+    /// Every glob and kind of up to four segments over literals, empties and
+    /// both wildcards matches as the collected-segment model does, and every
+    /// glob validates as it did.
+    #[test]
+    fn kind_globs_agree_with_the_segment_list_model() -> Result<(), String> {
+        let texts = dotted(&["", "a", "b", "*", "**", "a*"], 4);
+        for glob in &texts {
+            if validate_pattern(&glob_only(glob)) != model_glob_shape(glob) {
+                return Err(format!(
+                    "validate_pattern({glob:?}) disagrees with the model"
+                ));
+            }
+            for kind in &texts {
+                if match_kind_glob(glob, kind) != model_kind_glob(glob, kind) {
+                    return Err(format!("match_kind_glob({glob:?}, {kind:?}) disagrees"));
+                }
+            }
+        }
+        let long = vec!["a"; MAX_SEGMENTS.saturating_add(1)].join(".");
+        let longest = vec!["a"; MAX_SEGMENTS].join(".");
+        if validate_pattern(&glob_only(&long)) || !validate_pattern(&glob_only(&longest)) {
+            return Err(String::from("the segment bound moved"));
+        }
+        Ok(())
+    }
 
     /// Build a glob-only pattern.
     fn glob_only(glob: &str) -> SignalPattern {
