@@ -76,44 +76,66 @@ struct Dependency {
     defaults_off: bool,
 }
 
-/// Every dependency under a table `is_table` accepts: each `name = ...` entry
-/// of the table itself, and each dotted `[<table>.<name>]` table as one entry
-/// (cargo reads both spellings alike).
+/// A TOML key without its quotes.
+fn bare(key: &str) -> &str {
+    key.trim().trim_matches(['"', '\''])
+}
+
+/// Records one field of `dependency`, `<field> = <value>`, as a dotted table
+/// `[<table>.<name>]` or a dotted key `<name>.<field>` spells it.
+fn apply_field(dependency: &mut Dependency, field: &str, value: &Value) {
+    let Value::Raw(ref raw) = *value else {
+        return;
+    };
+    match (bare(field), raw.trim()) {
+        ("workspace", "true") => dependency.inherits = true,
+        ("default-features" | "default_features", "false") => dependency.defaults_off = true,
+        _ => {}
+    }
+}
+
+/// A dependency of `table` named `name` with nothing said yet.
+fn unset(table: &str, name: &str) -> Dependency {
+    Dependency {
+        table: table.to_owned(),
+        name: bare(name).to_owned(),
+        inherits: false,
+        defaults_off: false,
+    }
+}
+
+/// Every dependency under a table `is_table` accepts, in the three spellings
+/// cargo reads alike: an inline `name = { ... }` entry, dotted
+/// `name.<field> = ...` keys, and a dotted `[<table>.<name>]` table.
 fn dependency_entries(manifest: &str, is_table: fn(&str) -> bool) -> Vec<Dependency> {
     let mut found = Vec::new();
     for table in read_tables(manifest) {
         if is_table(&table.path) {
+            let mut dotted = std::collections::BTreeMap::<String, Dependency>::new();
             for entry in table.entries {
-                let (inherits, defaults_off) = match entry.value {
-                    Value::Raw(ref raw) => (
-                        inline_table_has(raw, "workspace", "true"),
-                        disables_defaults(raw),
-                    ),
-                    Value::Text(_) | Value::List(_) => (false, false),
-                };
-                found.push(Dependency {
-                    table: table.path.clone(),
-                    name: entry.key,
-                    inherits,
-                    defaults_off,
-                });
+                if let Some((name, field)) = entry.key.split_once('.') {
+                    let dependency = dotted
+                        .entry(bare(name).to_owned())
+                        .or_insert_with(|| unset(&table.path, name));
+                    apply_field(dependency, field, &entry.value);
+                    continue;
+                }
+                let mut dependency = unset(&table.path, &entry.key);
+                if let Value::Raw(ref raw) = entry.value {
+                    dependency.inherits = inline_table_has(raw, "workspace", "true");
+                    dependency.defaults_off = disables_defaults(raw);
+                }
+                found.push(dependency);
             }
+            found.extend(dotted.into_values());
         } else if let Some((parent, name)) = table.path.rsplit_once('.')
             && is_table(parent)
         {
-            let says = |key: &str, expected: &str| {
-                table.entries.iter().any(|entry| {
-                    entry.key == key
-                        && matches!(entry.value, Value::Raw(ref raw) if raw.trim() == expected)
-                })
-            };
-            found.push(Dependency {
-                table: parent.to_owned(),
-                name: name.trim_matches(['"', '\'']).to_owned(),
-                inherits: says("workspace", "true"),
-                defaults_off: says("default-features", "false")
-                    || says("default_features", "false"),
-            });
+            let mut dependency = unset(parent, name);
+            for entry in &table.entries {
+                apply_field(&mut dependency, &entry.key, &entry.value);
+            }
+            found.push(dependency);
         }
     }
     found
@@ -174,6 +196,49 @@ mod tests {
     use std::fmt::Write as _;
 
     use super::{dependency_entries, is_dependency_table, overrides};
+
+    /// Requirement (#1249, second risk review of #1255): dotted keys inside a
+    /// dependency table, `name.workspace = true`, are one dependency's fields,
+    /// on both sides; only `workspace` and `default-features` mark it.
+    #[test]
+    fn a_dotted_key_is_one_field_of_its_dependency() {
+        let member = "[dependencies]\nalpha.workspace = true\nalpha.default-features = false\n\
+            \"beta\".workspace = true\nbeta.optional = true\ngamma.optional = true\n\
+            gamma.default_features = false\n";
+        let found = dependency_entries(member, is_dependency_table);
+        let read: Vec<(&str, bool, bool)> = found
+            .iter()
+            .map(|dependency| {
+                (
+                    dependency.name.as_str(),
+                    dependency.inherits,
+                    dependency.defaults_off,
+                )
+            })
+            .collect();
+        assert_eq!(
+            read,
+            [
+                ("alpha", true, true),
+                ("beta", true, false),
+                ("gamma", false, true)
+            ],
+            "each name's dotted keys are one dependency"
+        );
+        let root = "[workspace.dependencies]\nalpha.version = \"1.0\"\ngamma.version = \"1.0\"\n";
+        let refused = overrides(root, &[("crates/m/Cargo.toml", member)]);
+        assert_eq!(
+            refused.len(),
+            1,
+            "only alpha inherits and turns defaults off: {refused:?}"
+        );
+        let fixed =
+            "[workspace.dependencies]\nalpha.version = \"1.0\"\nalpha.default-features = false\n";
+        assert!(
+            overrides(fixed, &[("crates/m/Cargo.toml", member)]).is_empty(),
+            "a dotted root key with defaults off admits the member"
+        );
+    }
 
     /// Requirement (#1249, risk review of #1255): cargo reads a dotted
     /// `[dependencies.<name>]` table as the same dependency as an inline
@@ -280,21 +345,54 @@ mod tests {
         Ok(())
     }
 
-    /// The member spellings the sim draws: whether the entry is inline (else a
-    /// dotted `[<table>.<name>]` table), its body, and whether the rule refuses
-    /// it over a default-on root entry.
-    const MEMBER_SPELLINGS: [(bool, &str, bool); 6] = [
-        (true, "{ workspace = true, default-features = false }", true),
-        (true, "{ workspace = true, default_features = false }", true),
-        (true, "{ workspace = true, features = [\"a\"] }", false),
+    /// An inline `name = { ... }` entry.
+    const INLINE: u8 = 0;
+    /// A dotted `[<table>.<name>]` table.
+    const TABLE: u8 = 1;
+    /// Dotted `name.<field> = ...` keys inside the table.
+    const KEYS: u8 = 2;
+
+    /// The member spellings the sim draws: how the entry is spelled, its body,
+    /// and whether the rule refuses it over a default-on root entry.
+    const MEMBER_SPELLINGS: [(u8, &str, bool); 8] = [
         (
+            INLINE,
+            "{ workspace = true, default-features = false }",
             true,
+        ),
+        (
+            INLINE,
+            "{ workspace = true, default_features = false }",
+            true,
+        ),
+        (INLINE, "{ workspace = true, features = [\"a\"] }", false),
+        (
+            INLINE,
             "{ version = \"1.0\", default-features = false }",
             false,
         ),
-        (false, "workspace = true\ndefault-features = false", true),
-        (false, "workspace = true\nfeatures = [\"a\"]", false),
+        (TABLE, "workspace = true\ndefault-features = false", true),
+        (TABLE, "workspace = true\nfeatures = [\"a\"]", false),
+        (KEYS, "workspace = true\ndefault_features = false", true),
+        (KEYS, "optional = true\ndefault-features = false", false),
     ];
+
+    /// Writes `body` under `name` in the drawn spelling: inline or dotted keys
+    /// into `lines`, a dotted table into `dotted`.
+    fn spell(
+        kind: u8,
+        (table, name, body): (&str, &str, &str),
+        lines: &mut String,
+        dotted: &mut String,
+    ) -> std::fmt::Result {
+        match kind {
+            INLINE => writeln!(lines, "{name} = {body}"),
+            TABLE => writeln!(dotted, "[{table}.{name}]\n{body}"),
+            _ => body
+                .lines()
+                .try_for_each(|line| writeln!(lines, "{name}.{line}")),
+        }
+    }
 
     /// Seeded simulation (#1249): across drawn workspace and member tables, the
     /// rule refuses every and only `(root default-on, member workspace = true
@@ -311,8 +409,8 @@ mod tests {
         for seed in 0..256_u64 {
             let mut stream = lgwks_std::seeded::Seeded::from_seed(seed);
             for _ in 0..32 {
-                // Each entry is drawn inline or as a dotted table, on both
-                // sides: cargo reads the two spellings alike, so must the rule.
+                // Each entry is drawn inline, as a dotted table or as dotted
+                // keys, on both sides: cargo reads the three alike, so must the rule.
                 let mut root_lines = String::from("[workspace.dependencies]\n");
                 let mut root_dotted = String::new();
                 let mut root_defaults_on = [false; 4];
@@ -321,22 +419,15 @@ mod tests {
                     if let Some(slot) = root_defaults_on.get_mut(index) {
                         *slot = !defaults_off;
                     }
-                    if stream.below(2)? == 0 {
-                        writeln!(
-                            root_dotted,
-                            "[workspace.dependencies.{name}]\nversion = \"1.0\""
-                        )?;
-                        if defaults_off {
-                            writeln!(root_dotted, "default-features = false")?;
-                        }
-                    } else if defaults_off {
-                        writeln!(
-                            root_lines,
-                            "{name} = {{ version = \"1.0\", default-features = false }}"
-                        )?;
-                    } else {
-                        writeln!(root_lines, "{name} = {{ version = \"1.0\" }}")?;
-                    }
+                    let kind = u8::try_from(stream.below(3)?)?;
+                    let body = match (kind, defaults_off) {
+                        (INLINE, true) => "{ version = \"1.0\", default-features = false }",
+                        (INLINE, false) => "{ version = \"1.0\" }",
+                        (_, true) => "version = \"1.0\"\ndefault-features = false",
+                        (_, false) => "version = \"1.0\"",
+                    };
+                    let place = ("workspace.dependencies", *name, body);
+                    spell(kind, place, &mut root_lines, &mut root_dotted)?;
                 }
                 root_lines.push_str(&root_dotted);
                 let mut member_lines = String::new();
@@ -345,16 +436,13 @@ mod tests {
                 for table in tables {
                     writeln!(member_lines, "[{table}]")?;
                     for (index, name) in names.iter().enumerate() {
-                        let Some(&(inline, body, refused)) =
-                            MEMBER_SPELLINGS.get(usize::try_from(stream.below(7)?)?)
+                        let Some(&(kind, body, refused)) =
+                            MEMBER_SPELLINGS.get(usize::try_from(stream.below(9)?)?)
                         else {
                             continue;
                         };
-                        if inline {
-                            writeln!(member_lines, "{name} = {body}")?;
-                        } else {
-                            writeln!(member_dotted, "[{table}.{name}]\n{body}")?;
-                        }
+                        let place = (table, *name, body);
+                        spell(kind, place, &mut member_lines, &mut member_dotted)?;
                         if refused && root_defaults_on.get(index).is_some_and(|on| *on) {
                             expected_count = expected_count.saturating_add(1);
                         }
