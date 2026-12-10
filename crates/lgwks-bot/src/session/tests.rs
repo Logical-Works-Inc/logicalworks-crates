@@ -481,3 +481,52 @@ fn a_report_round_trips_through_json() -> Result<(), Box<dyn std::error::Error>>
     assert!(back.needs_reconciliation(), "so does the unresolved effect");
     Ok(())
 }
+
+/// The grouped edges answer what a pass over every edge answers: each node's
+/// destinations in document order, duplicates kept, sources that prefix one
+/// another kept apart, and nothing for a node with no edges.
+#[test]
+fn the_edge_index_lists_each_nodes_targets_in_document_order() {
+    let edges = vec![
+        FlowEdge::next("b", "x"),
+        FlowEdge::next("a", "3"),
+        FlowEdge::next("ab", "y"),
+        FlowEdge::After {
+            from: "a".to_owned(),
+            to: "1".to_owned(),
+        },
+        FlowEdge::next("", "e"),
+        FlowEdge::next("a", "3"),
+        FlowEdge::next("b", "w"),
+        FlowEdge::next("a", "2"),
+    ];
+    let spec = FlowSpec {
+        vars: BTreeMap::new(),
+        entry: "a".to_owned(),
+        nodes: BTreeMap::new(),
+        edges,
+        terminals: BTreeMap::new(),
+        bounds: FlowBounds::new(4),
+    };
+    let index = spec.edge_index();
+    for from in ["a", "ab", "b", "", "c", "aa"] {
+        let scanned: Vec<&str> = spec
+            .edges
+            .iter()
+            .filter_map(|edge| {
+                let (source, target) = edge.endpoints();
+                (source == from).then_some(target)
+            })
+            .collect();
+        let grouped: Vec<&str> = index.targets(&spec, from).collect();
+        assert_eq!(
+            grouped, scanned,
+            "the targets of {from:?} must match a scan"
+        );
+    }
+    assert_eq!(
+        index.targets(&spec, "a").collect::<Vec<_>>(),
+        ["3", "1", "3", "2"],
+        "a node's targets keep their document order"
+    );
+}

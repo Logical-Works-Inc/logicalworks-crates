@@ -2,6 +2,7 @@
 
 use super::analysis::comparison_operands;
 use super::compile_for_node;
+use crate::session::graph::EdgeIndex;
 use crate::session::{
     AnswerDomain, BTreeMap, BTreeSet, FlowSpec, NodeId, NodeKind, Predicate, ResourceAxis,
     ResourceLimits, SessionError, TemplatePart, ValueExpr, VarType, decode_integer,
@@ -24,13 +25,14 @@ fn validate_branch_node(
 /// Validates one `refer` node: its template and every edge it continues along.
 fn validate_refer_node(
     spec: &FlowSpec,
+    edges: &EdgeIndex,
     node_id: &str,
     text: &str,
     limits: ResourceLimits,
 ) -> Result<(), SessionError> {
     validate_template(spec, node_id, text, "refer.text", limits)?;
-    for target in spec.edge_targets(node_id) {
-        check_target(&spec.nodes, node_id, &target)?;
+    for target in edges.targets(spec, node_id) {
+        check_target(&spec.nodes, node_id, target)?;
     }
     Ok(())
 }
@@ -44,19 +46,21 @@ fn validate_refer_node(
 /// both are refused at load rather than at the moment a person is waiting.
 fn validate_say_node(
     spec: &FlowSpec,
+    edges: &EdgeIndex,
     node_id: &str,
     text: &str,
     limits: ResourceLimits,
 ) -> Result<(), SessionError> {
     validate_template(spec, node_id, text, "say.text", limits)?;
-    if spec.edge_targets(node_id).len() > 1 {
+    let continuations = edges.targets(spec, node_id).take(2).count();
+    if continuations > 1 {
         let refusal = Err(SessionError::MalformedFlow {
             cause: format!("say node {node_id:?} has multiple continuations"),
         });
         lgwks_std::trace::debug!(error = ?refusal.as_ref().err(), "validate_say_node: returning an error to the caller");
         return refusal;
     }
-    if spec.edge_targets(node_id).is_empty() && !spec.terminals.contains_key(node_id) {
+    if continuations == 0 && !spec.terminals.contains_key(node_id) {
         let refusal = Err(SessionError::MissingTransition {
             node: node_id.to_owned(),
         });
@@ -197,13 +201,14 @@ fn check_edge_pair(
 /// that reads the whole `match` as one statement.
 pub(super) fn validate_node(
     spec: &FlowSpec,
+    edges: &EdgeIndex,
     node_id: &str,
     kind: &NodeKind,
     limits: ResourceLimits,
     writers: &mut BTreeSet<String>,
 ) -> Result<(), SessionError> {
     match *kind {
-        NodeKind::Say { ref text } => validate_say_node(spec, node_id, text, limits),
+        NodeKind::Say { ref text } => validate_say_node(spec, edges, node_id, text, limits),
         NodeKind::Ask {
             ref var,
             ref options,
@@ -215,7 +220,7 @@ pub(super) fn validate_node(
             ref then,
             ref otherwise,
         } => validate_branch_node(spec, node_id, var, when, then, otherwise),
-        NodeKind::Refer { ref text, .. } => validate_refer_node(spec, node_id, text, limits),
+        NodeKind::Refer { ref text, .. } => validate_refer_node(spec, edges, node_id, text, limits),
         NodeKind::Route {
             ref dispatch,
             ref fallback,

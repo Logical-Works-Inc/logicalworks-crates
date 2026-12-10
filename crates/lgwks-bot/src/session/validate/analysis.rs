@@ -1,6 +1,7 @@
 //! Graph analyses over a flow: definite assignment and reachability. Split from `validate.rs` (#990).
 
 use super::compile_for_node;
+use crate::session::graph::EdgeIndex;
 use crate::session::{
     BTreeMap, BTreeSet, FlowSpec, NodeId, NodeKind, Predicate, SessionError, TemplatePart,
     ValueExpr, VecDeque,
@@ -33,7 +34,10 @@ use crate::session::{
 /// assigned on one predecessor of a join but not another is *not* available at
 /// the join. Both choices fail toward silence rather than rejecting a flow the
 /// runner would have executed.
-pub(super) fn reject_uninitialized_reads(spec: &FlowSpec) -> Result<(), SessionError> {
+pub(super) fn reject_uninitialized_reads(
+    spec: &FlowSpec,
+    edges: &EdgeIndex,
+) -> Result<(), SessionError> {
     let universe: BTreeSet<String> = spec.vars.keys().cloned().collect();
     let mut available: BTreeMap<NodeId, BTreeSet<String>> = spec
         .nodes
@@ -53,7 +57,7 @@ pub(super) fn reject_uninitialized_reads(spec: &FlowSpec) -> Result<(), SessionE
             if let NodeKind::Ask { ref var, .. } = *kind {
                 outgoing.insert(var.clone());
             }
-            for target in successor_targets(spec, &node_id, kind) {
+            for target in successor_targets(spec, edges, &node_id, kind) {
                 if let Some(state) = available.get_mut(&target) {
                     let before = state.len();
                     state.retain(|name| outgoing.contains(name));
@@ -193,7 +197,7 @@ fn collect_expr_variables(expression: &ValueExpr, into: &mut BTreeSet<String>) {
 }
 
 /// Reject a graph node that cannot be reached from the entry.
-pub(super) fn reject_unreachable(spec: &FlowSpec) -> Result<(), SessionError> {
+pub(super) fn reject_unreachable(spec: &FlowSpec, edges: &EdgeIndex) -> Result<(), SessionError> {
     let mut seen = BTreeSet::new();
     let mut pending = VecDeque::from([spec.entry.clone()]);
     while let Some(node_id) = pending.pop_front() {
@@ -202,7 +206,7 @@ pub(super) fn reject_unreachable(spec: &FlowSpec) -> Result<(), SessionError> {
         }
         // Validation refused a dangling target first, so every queued node exists.
         if let Some(kind) = spec.nodes.get(&node_id) {
-            for target in successor_targets(spec, &node_id, kind) {
+            for target in successor_targets(spec, edges, &node_id, kind) {
                 if !seen.contains(&target) {
                     pending.push_back(target);
                 }
@@ -222,8 +226,13 @@ pub(super) fn reject_unreachable(spec: &FlowSpec) -> Result<(), SessionError> {
 }
 
 /// Collect every statically possible destination from one node.
-fn successor_targets(spec: &FlowSpec, node_id: &str, kind: &NodeKind) -> Vec<NodeId> {
-    let mut targets = spec.edge_targets(node_id);
+fn successor_targets(
+    spec: &FlowSpec,
+    edges: &EdgeIndex,
+    node_id: &str,
+    kind: &NodeKind,
+) -> Vec<NodeId> {
+    let mut targets: Vec<NodeId> = edges.targets(spec, node_id).map(str::to_owned).collect();
     match *kind {
         NodeKind::Ask { ref routes, .. } => targets.extend(routes.values().cloned()),
         NodeKind::Branch {
