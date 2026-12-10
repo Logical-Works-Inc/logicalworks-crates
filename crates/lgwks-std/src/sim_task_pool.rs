@@ -431,3 +431,28 @@ fn sim_a_seed_replays_its_trace_and_distinct_seeds_diverge() {
     let [first, second, ..] = SWEEP_SEEDS;
     assert_distinct_seeds_diverge(sweep, first, second);
 }
+
+/// Source: the fourth Opus risk review of #1252: a root scope's pool kept its
+/// idle threads parked for the keep-alive after every handle to it was gone,
+/// so threads grew with request rate (ADR 0119). Requirement: while any clone
+/// holds the pool it stays open, and the last handle to drop closes admission,
+/// which sends every parked thread away at once.
+#[test]
+fn dropping_the_last_handle_closes_the_pool() {
+    use super::{BlockingPool, block_on, lock};
+    use std::sync::Arc;
+    let pool = BlockingPool::new();
+    let kept = pool.clone();
+    let inner = Arc::clone(&pool.pool.0);
+    assert!(matches!(block_on(pool.spawn_blocking(|| 1_u8)), Ok(1)));
+    drop(pool);
+    assert!(
+        !lock(&inner.state).draining,
+        "a clone still holds the pool open"
+    );
+    drop(kept);
+    assert!(
+        lock(&inner.state).draining,
+        "the last handle closed admission, so its parked threads leave now"
+    );
+}

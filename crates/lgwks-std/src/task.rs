@@ -49,6 +49,7 @@ pub use blocking::{JoinError, JoinHandle};
 use blocking::{spawn_blocking_on, try_spawn_blocking_on};
 pub use executor::{block_on, join_all, join_all_boxed};
 
+mod owner;
 /// The lock helpers every pool path shares.
 mod sync;
 use sync::{lock, wait, wait_timeout};
@@ -203,9 +204,8 @@ pub enum PoolShutdown {
 /// ```
 #[derive(Clone)]
 pub struct BlockingPool {
-    /// The pool's queue, accounting and threads, shared by every clone and by
-    /// each running thread.
-    pool: Arc<Pool>,
+    /// The pool, shared by every clone and closed when the last one drops.
+    pool: Arc<owner::Owner>,
 }
 
 impl BlockingPool {
@@ -225,7 +225,7 @@ impl BlockingPool {
     #[must_use]
     pub fn new() -> Self {
         Self {
-            pool: Arc::new(Pool::new(MAX_BLOCKING_THREADS, start_os_thread)),
+            pool: owner::Owner::handle(Pool::new(MAX_BLOCKING_THREADS, start_os_thread)),
         }
     }
 
@@ -259,7 +259,7 @@ impl BlockingPool {
             });
         }
         Ok(Self {
-            pool: Arc::new(Pool::new(threads, start_os_thread)),
+            pool: owner::Owner::handle(Pool::new(threads, start_os_thread)),
         })
     }
 
@@ -531,25 +531,29 @@ impl Pool {
         }
     }
 
-    /// A pool thread is unwinding out of a job that panicked (ADR 0120): it
-    /// leaves the accounting, and a shutdown waiting on it is woken.
-    ///
-    /// When it was the last thread and jobs still wait, a replacement starts
-    /// with the first of them, so a panic never strands the queue. When no
-    /// replacement can start, nothing would ever run what waits: each waiting
-    /// job is dropped unrun, and its handle resolves to
-    /// [`JoinError::Abandoned`] instead of hanging.
+    /// A pool thread is unwinding out of a job that panicked (ADR 0120): it leaves the
+    /// accounting and wakes a waiting shutdown. When jobs wait and no thread is idle, a
+    /// replacement starts with the first, so a panic never strands the queue behind busy
+    /// threads; when none can start and none is left, each waiting job is dropped unrun
+    /// and its handle resolves to [`JoinError::Abandoned`] instead of hanging.
     fn depart_unwinding(self: &Arc<Self>) {
         let mut state = lock(&self.state);
         state.live = state.live.saturating_sub(1);
         self.work_ready.notify_all();
-        if state.live > 0 {
-            return;
-        }
-        let Some(work) = state.take() else {
+        // A thread parks only on an empty queue and every later job claims a
+        // parked one, so with one idle each waiting job already has its wakeup;
+        // with none, a busy thread may never finish, so a replacement starts.
+        let Some(work) = (state.idle == 0).then(|| state.take()).flatten() else {
             return;
         };
         if let Err((unrun, error)) = self.start_with(&mut state, work) {
+            // The OS refused a thread: a live one reaches the job in turn.
+            if state.live > 0 {
+                unrun
+                    .into_iter()
+                    .for_each(|work| state.queue.push_front(work));
+                return;
+            }
             let stranded = std::mem::take(&mut state.queue);
             #[cfg(feature = "trace")]
             crate::trace::debug!(
@@ -557,8 +561,7 @@ impl Pool {
                 abandoned = stranded.len().saturating_add(1),
                 "depart: no thread could replace a panicked one; its waiting jobs are dropped unrun"
             );
-            // The lock is released before the jobs are dropped: each dropped
-            // job resolves its own handle and wakes its awaiter.
+            // Unlocked first: each dropped job resolves its handle and wakes its awaiter.
             drop(state);
             drop(unrun);
             drop(stranded);

@@ -49,14 +49,16 @@ shorter vector, so the call ends in `?`.
 
 `lgwks_std::task::BlockingPool` runs a closure on a blocking pool the caller
 built and owns (ADR 0119), and returns a future for its result
-(`crates/lgwks-std/src/task.rs:205`). `BlockingPool::new()` runs at most 512
+(`crates/lgwks-std/src/task.rs:206`). `BlockingPool::new()` runs at most 512
 threads at once, and `BlockingPool::with_threads(n)` sets another ceiling,
 refusing zero with `PoolConfigError::InvalidCeiling`. A job submitted while
 every thread is busy waits its turn, and a thread with no work for ten seconds
 exits, so an idle pool holds none. Jobs that wait on each other must number
 fewer than the ceiling, or the waiters hold every thread the awaited job needs.
-Two pools are two ceilings: `lgwks_bot` gives each domain, supervisor, sweeper
-and host policy its own, so one owner's burst cannot take another's threads.
+Two pools are two ceilings: `lgwks_bot` gives each grant set, supervisor,
+sweeper and host policy its own, so one owner's burst cannot take another's
+threads, and every domain one bot calls runs on its grant set's pool. When the
+last handle to a pool drops, the pool closes and its idle threads leave at once.
 
 `spawn_blocking` never refuses: its wait queue is not bounded.
 `try_spawn_blocking` is the bounded form. When 16,384 jobs are already waiting

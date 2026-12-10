@@ -742,3 +742,34 @@ fn spawn_blocking_result_ready_before_first_poll() -> TestResult {
     assert_eq!(settle(handle)?, 1234);
     Ok(())
 }
+
+/// Source: the fourth Opus risk review of #1252: on a pool of two, a panic
+/// beside a busy thread freed its slot without starting a thread for the job
+/// queued behind it, so a job waiting on that queued one hung (ADR 0120).
+/// Requirement: the queued job runs on the freed slot while the other thread
+/// is still busy. The waiter's bound turns a stranded queue into a failure.
+#[test]
+fn a_panic_beside_a_busy_thread_starts_a_replacement_for_the_queued_job()
+-> Result<(), Box<dyn std::error::Error>> {
+    let pool = BlockingPool::with_threads(2)?;
+    // One message each, so a capacity of one never blocks a sender.
+    let (ran_tx, ran_rx) = mpsc::sync_channel::<()>(1);
+    let (release_tx, release_rx) = mpsc::sync_channel::<()>(1);
+    let waiter = pool.spawn_blocking(move || ran_rx.recv_timeout(Duration::from_secs(10)).is_ok());
+    let panicking = pool.spawn_blocking(move || {
+        let released = release_rx.recv().is_ok();
+        assert!(
+            !std::hint::black_box(released),
+            "deliberate: it panics once a job waits"
+        );
+    });
+    let queued = pool.spawn_blocking(move || ran_tx.send(()).is_ok());
+    release_tx.send(())?;
+    assert!(matches!(block_on(panicking), Err(JoinError::Panicked)));
+    assert!(block_on(queued)?, "the queued job ran");
+    assert!(
+        block_on(waiter)?,
+        "the queued job ran on the freed slot while the waiter held the other thread"
+    );
+    Ok(())
+}
