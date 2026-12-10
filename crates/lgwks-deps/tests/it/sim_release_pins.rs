@@ -127,11 +127,38 @@ fn spelled(kind: Kind, name: &str, version: &str) -> Option<String> {
     })
 }
 
+/// Tags the docs index holds past one per member: a tag that names no member,
+/// as a crate absorbed into another would leave, and a second tag of a member.
+fn surplus(site: &Site, members: &[Release]) -> BTreeSet<String> {
+    let mut problems = BTreeSet::new();
+    let mut seen = BTreeSet::new();
+    for tag in context7_tags(&site.text) {
+        let owner = members
+            .iter()
+            .find(|member| tag.starts_with(&format!("{}-v", member.0)));
+        match owner {
+            None => {
+                problems.insert(format!("{}: tag {tag} names no member", site.label));
+            }
+            Some(member) => {
+                if !seen.insert(member.0.as_str()) {
+                    problems.insert(format!("{}: {} tagged twice", site.label, member.0));
+                }
+            }
+        }
+    }
+    problems
+}
+
 /// Every pin of every site that names a member at another version than its
-/// manifest, and every member a site must pin and does not.
+/// manifest, every member a site must pin and does not, and every tag the docs
+/// index holds past one per member.
 fn drift(sites: &[Site], members: &[Release]) -> BTreeSet<String> {
     let mut problems = BTreeSet::new();
     for site in sites {
+        if matches!(site.kind, Kind::Context7) {
+            problems.extend(surplus(site, members));
+        }
         let held = pins(site, members);
         for pin in &held {
             let (name, version) = (&pin.0, &pin.1);
@@ -248,12 +275,29 @@ fn one(sites: &[Site], members: &[Release], seed: u64) -> Result<u64, Box<dyn Er
     let (drifted, expected) = mutate(sites, members, &mut rng)?;
     let found = drift(&drifted, members);
     assert_eq!(found, expected, "seed {seed}: the reader against the model");
+    Ok(trace_of(seed, &found))
+}
+
+/// A seed's trace: the seed and the problems the reader named.
+fn trace_of(seed: u64, found: &BTreeSet<String>) -> u64 {
     let mut trace = Trace::new();
     trace.record_number("seed", seed);
-    for problem in &found {
+    for problem in found {
         trace.record(problem);
     }
-    Ok(trace.hash())
+    trace.hash()
+}
+
+/// Every seed judged twice, each replay to the same trace.
+fn replays(judge: impl Fn(u64) -> Result<u64, Box<dyn Error>>) -> TestResult {
+    for seed in 0..SEEDS {
+        assert_eq!(
+            judge(seed)?,
+            judge(seed)?,
+            "seed {seed} replays to the same trace"
+        );
+    }
+    Ok(())
 }
 
 /// Every committed site pins each member at its manifest version, and every
@@ -268,10 +312,80 @@ fn sim_release_pins_every_site_moves_with_its_manifest() -> TestResult {
         BTreeSet::new(),
         "every committed pin is its manifest's"
     );
-    for seed in 0..SEEDS {
-        let first = one(&sites, &members, seed)?;
-        let again = one(&sites, &members, seed)?;
-        assert_eq!(first, again, "seed {seed} replays to the same trace");
+    replays(|seed| one(&sites, &members, seed))
+}
+
+/// Crate names a saboteur tags in the index; none is a member, and the first is
+/// the crate absorbed into `lgwks_bot` (kernel#850).
+const FOREIGN: [&str; 3] = ["lgwks_kernel", "lgwks_std_extra", "tokio"];
+
+/// The `previousVersions` opening a saboteur writes new entries after.
+const INDEX_OPEN: &str = "\"previousVersions\": [";
+
+/// One seed's index with foreign and doubled tags added, and the problems the
+/// model expects of it.
+fn sabotage_index(
+    index: &Site,
+    members: &[Release],
+    rng: &mut Rng,
+) -> Result<(Site, BTreeSet<String>), Box<dyn Error>> {
+    let mut drifted = index.clone();
+    let mut expected = BTreeSet::new();
+    assert!(
+        drifted.text.contains(INDEX_OPEN),
+        "{}: no {INDEX_OPEN}",
+        drifted.label
+    );
+    for round in 0..rng.between(1, 3) {
+        let tag = if rng.below(2) == 0 {
+            let width = u32::try_from(FOREIGN.len())?;
+            let name = FOREIGN
+                .get(usize::try_from(rng.below(width))?)
+                .ok_or("a draw past the foreign names")?;
+            let tag = format!("{name}-v1.{round}.0");
+            expected.insert(format!("{}: tag {tag} names no member", drifted.label));
+            tag
+        } else {
+            let width = u32::try_from(members.len())?;
+            let member = members
+                .get(usize::try_from(rng.below(width))?)
+                .ok_or("a draw past the members")?;
+            expected.insert(format!("{}: {} tagged twice", drifted.label, member.0));
+            format!("{}-v{}", member.0, member.1)
+        };
+        let entry = format!("{INDEX_OPEN}\n    {{\n      \"tag\": \"{tag}\"\n    }},");
+        drifted.text = drifted.text.replacen(INDEX_OPEN, &entry, 1);
     }
-    Ok(())
+    Ok((drifted, expected))
+}
+
+/// One seed of index sabotage judged against the model.
+fn one_index(index: &Site, members: &[Release], seed: u64) -> Result<u64, Box<dyn Error>> {
+    let mut rng = Rng::new(seed);
+    let (drifted, expected) = sabotage_index(index, members, &mut rng)?;
+    let found = drift(&[drifted], members);
+    assert_eq!(
+        found, expected,
+        "seed {seed}: the index reader against the model"
+    );
+    Ok(trace_of(seed, &found))
+}
+
+/// Every cut rewrites the `context7.json` tags by hand, and the pin sim read
+/// only the tags that name a member: a tag left for a crate that is gone, or a
+/// second tag beside the moved one, kept the docs index on a release the
+/// registry no longer serves. Each seeded foreign or doubled tag is named, alone.
+#[test]
+fn sim_context7_index_names_every_foreign_or_doubled_tag() -> TestResult {
+    let (sites, members) = committed()?;
+    let index = sites
+        .iter()
+        .find(|site| matches!(site.kind, Kind::Context7))
+        .ok_or("no context7.json site")?;
+    assert_eq!(
+        drift(std::slice::from_ref(index), &members),
+        BTreeSet::new(),
+        "the committed index tags each member once, at its manifest"
+    );
+    replays(|seed| one_index(index, &members, seed))
 }
