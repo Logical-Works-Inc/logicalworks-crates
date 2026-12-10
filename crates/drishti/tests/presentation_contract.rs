@@ -313,6 +313,38 @@ fn hit_testing_uses_the_presented_viewport_and_rejects_nonfinite_coordinates() -
     Ok(())
 }
 
+/// Each view clamps to its own text's last line, on every scroll after the
+/// first as on the first.
+#[test]
+fn each_view_scrolls_to_its_own_last_line() -> Result<(), String> {
+    let limits = Limits::default();
+    let artifact = Artifact::new(
+        WORK_OBJECT,
+        1,
+        "s0\ns1\ns2\ns3\ns4",
+        Some("p0\np1"),
+        Some("e0"),
+        limits,
+    )
+    .map_err(|error| format!("{error}"))?;
+    let mut scene =
+        Canvas::new(session("a")?, 1, artifact, limits).map_err(|error| format!("{error}"))?;
+    for _ in 0..2 {
+        for view in [View::Source, View::Proposal, View::Evidence] {
+            queue(&mut scene, Action::scroll(view, i32::MAX))?;
+        }
+        if present(&mut scene, 0.0)?.scroll() != [4, 1, 0] {
+            return Err(String::from("each view must clamp to its own last line"));
+        }
+        queue(&mut scene, Action::scroll(View::Source, -2))?;
+        queue(&mut scene, Action::scroll(View::Proposal, i32::MIN))?;
+        if present(&mut scene, 0.0)?.scroll() != [2, 0, 0] {
+            return Err(String::from("a scroll back moves from the clamped line"));
+        }
+    }
+    Ok(())
+}
+
 /// Scroll clamps in both directions, including extreme deltas.
 #[test]
 fn scroll_is_bounded_in_both_directions() -> Result<(), String> {
