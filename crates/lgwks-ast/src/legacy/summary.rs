@@ -12,9 +12,7 @@
 
 use super::cobol::{CobolProgram, StatementKind};
 use super::error::LegacyError;
-use super::graph::{
-    CallGraph, DataFlow, PerformGraph, Transfer, call_graph, data_flow, perform_graph,
-};
+use super::graph::{CallGraph, DataFlow, PerformGraph, Transfer};
 use super::jcl::Job;
 use super::{LegacyLimits, LineRange};
 
@@ -59,8 +57,9 @@ impl Sentence {
     }
 }
 
-/// Summarizes `program`: reads, writes, calls, changes and honest gaps, one
-/// sentence per fact in source order.
+/// Summarizes `program` from its PERFORM, CALL and data-flow graphs: reads,
+/// writes, calls, changes and honest gaps, one sentence per fact in source
+/// order.
 ///
 /// # Errors
 ///
@@ -68,16 +67,16 @@ impl Sentence {
 /// summary would have to build.
 pub(crate) fn summarize_program(
     program: &CobolProgram,
+    perform: &PerformGraph,
+    calls: &CallGraph,
+    flow: &DataFlow,
     limits: &LegacyLimits,
 ) -> Result<Vec<Sentence>, LegacyError> {
-    let perform = perform_graph(program, limits)?;
-    let calls = call_graph(program, limits)?;
-    let flow = data_flow(program, limits)?;
-    let mut sentences = summarize_reads(program, &flow, limits)?;
-    sentences.extend(summarize_writes(&flow, limits)?);
-    sentences.extend(summarize_calls(&calls, limits)?);
-    sentences.extend(summarize_performs(&perform, limits)?);
-    sentences.extend(summarize_changes(&flow, limits)?);
+    let mut sentences = summarize_reads(program, flow, limits)?;
+    sentences.extend(summarize_writes(flow, limits)?);
+    sentences.extend(summarize_calls(calls, limits)?);
+    sentences.extend(summarize_performs(perform, limits)?);
+    sentences.extend(summarize_changes(flow, limits)?);
     sentences.extend(summarize_copies(program, limits)?);
     sentences.extend(summarize_gaps(program, limits)?);
     Ok(sentences)

@@ -563,3 +563,87 @@ fn sim_exec_blocks_close_at_their_end_exec_and_no_sooner() -> TestResult {
     );
     Ok(())
 }
+
+/// Proves each edge names the paragraph holding it and each summary sentence
+/// merges its file, record or field in first-appearance order with every line
+/// that names it: a three-word statement that opens with a paragraph name
+/// never moves the holder.
+#[test]
+fn sim_known_answers_pin_holders_and_merged_sentences() -> TestResult {
+    let lines = [
+        "PROCEDURE DIVISION.",
+        "MAIN-PARA.",
+        "OPEN INPUT IN-B IN-A.",
+        "PERFORM LOOP-PARA.",
+        "CALL \"X1\".",
+        "LOOP-PARA.",
+        "READ IN-A INTO WS-A.",
+        "MOVE 1 TO WS-A.",
+        "READ IN-B.",
+        "ADD 1 TO WS-C.",
+        "MOVE 2 TO WS-A.",
+        "CALL WS-DYN.",
+        "MAIN-PARA IS HERE.",
+        "GO TO END-PARA.",
+        "end-para.",
+        "WRITE OUT-R FROM WS-A.",
+        "REWRITE OUT-Q.",
+        "WRITE OUT-R.",
+        "COMPUTE WS-C = 3.",
+        "PERFORM LOOP-PARA THRU END-PARA.",
+        "STOP RUN.",
+    ];
+    let source: Vec<String> = lines.iter().map(|line| fixed(line)).collect();
+    let verdict = verdict_of(source.join("\n").as_str())?;
+    let mut edges = Vec::new();
+    for graph in ["perform", "call"] {
+        for edge in json_array(&verdict, &["graphs", graph])? {
+            let from = edge.get("from").and_then(Value::as_str).unwrap_or("-");
+            let to = edge.get("to").and_then(Value::as_str).unwrap_or("-");
+            edges.push(format!("{graph} {from} -> {to}"));
+        }
+    }
+    let mut sentences = Vec::new();
+    for sentence in json_array(&verdict, &["sentences"])? {
+        let text = sentence.get("text").and_then(Value::as_str).unwrap_or("-");
+        let mut spans = Vec::new();
+        for range in sentence
+            .get("lines")
+            .and_then(Value::as_array)
+            .ok_or("a sentence carries no lines")?
+        {
+            let start = range.get("start").and_then(Value::as_u64).unwrap_or(0);
+            spans.push(start.to_string());
+        }
+        sentences.push(format!("{text} @{}", spans.join(",")));
+    }
+    assert_eq!(
+        edges,
+        [
+            "perform MAIN-PARA -> LOOP-PARA",
+            "perform LOOP-PARA -> END-PARA",
+            "perform END-PARA -> LOOP-PARA THRU END-PARA",
+            "call MAIN-PARA -> X1",
+            "call LOOP-PARA -> -",
+        ],
+        "each edge names the paragraph holding it"
+    );
+    assert_eq!(
+        sentences,
+        [
+            "Program UNNAMED reads file IN-B. @3,9",
+            "Program UNNAMED reads file IN-A. @7",
+            "The run writes OUT-R. @16,18",
+            "The run writes OUT-Q. @17",
+            "The run calls X1. @5",
+            "The run cannot tell what the dynamic call targets. @12",
+            "The run performs LOOP-PARA. @4",
+            "Control passes to END-PARA. @14",
+            "The run performs LOOP-PARA THRU END-PARA. @20",
+            "The run changes WS-A. @7,8,11",
+            "The run changes WS-C. @10,19",
+        ],
+        "each sentence merges its name in first-appearance order with every line naming it"
+    );
+    Ok(())
+}
