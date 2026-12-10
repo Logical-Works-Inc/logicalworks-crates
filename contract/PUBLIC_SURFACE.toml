@@ -244,7 +244,8 @@
 "crates/lgwks-bot/src/rt/estate.rs" = 22
 "crates/lgwks-bot/src/rt/fs.rs" = 1
 "crates/lgwks-bot/src/rt/io.rs" = 1
-"crates/lgwks-bot/src/rt/net.rs" = 6
+# +2: `unix::pipe` and its re-export, the FIFO ends read on readiness (#1251).
+"crates/lgwks-bot/src/rt/net.rs" = 8
 "crates/lgwks-bot/src/rt/process.rs" = 31
 "crates/lgwks-bot/src/rt/process/confine.rs" = 25
 "crates/lgwks-bot/src/rt/process/frames.rs" = 17
