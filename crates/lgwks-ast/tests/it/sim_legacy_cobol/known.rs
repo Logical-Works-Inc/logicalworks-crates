@@ -647,3 +647,31 @@ fn sim_known_answers_pin_holders_and_merged_sentences() -> TestResult {
     );
     Ok(())
 }
+
+/// Proves symbol precedence: a repeated SET keeps its first value, an EXEC
+/// override beats a SET, and a spliced PROC step reads the outer EXEC, then
+/// its own EXEC, then the PROC default.
+#[test]
+fn sim_known_answers_pin_symbol_precedence() -> TestResult {
+    let source = "//J JOB X\n//A SET HLQ=FIRST\n//B SET HLQ=SECOND\n//C SET TAIL=T\n//S1 EXEC PGM=P&TAIL,TAIL=OWN\n//D1 DD DSN=&HLQ..&TAIL,DISP=SHR\n//S2 EXEC PROC=PR,LVL=OUTER\n//PR PROC LVL=DEFAULT,MID=DEFAULT,LOW=DEFAULT\n//PS EXEC PGM=Q&MID,MID=INNER,LVL=INNER\n//PD DD DSN=&LVL..&MID..&LOW..&HLQ,DISP=(NEW,CATLG)\n//  PEND\n";
+    let verdict = job_json(&parse_job(source, &BOUNDS)?, &BOUNDS)?;
+    let mut edges = Vec::new();
+    for edge in json_array(&verdict, &["edges"])? {
+        let from = edge.get("from").and_then(Value::as_str).unwrap_or("-");
+        let to = edge.get("to").and_then(Value::as_str).unwrap_or("-");
+        edges.push(format!("{from} -> {to}"));
+    }
+    assert_eq!(
+        edges,
+        [
+            "J -> S1",
+            "S1 -> POWN",
+            "FIRST.T -> S1",
+            "J -> PS",
+            "PS -> QINNER",
+            "PS -> OUTERINNERDEFAULTFIRST",
+        ],
+        "each symbol reads its first supplier"
+    );
+    Ok(())
+}

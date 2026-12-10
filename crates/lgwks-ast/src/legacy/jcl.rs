@@ -25,6 +25,8 @@ mod cards;
 /// The JCL parameters: splitting, substitution and DISP direction.
 mod params;
 
+use std::collections::HashSet;
+
 use super::error::LegacyError;
 use super::{LegacyLimits, LineRange, uppercased};
 
@@ -391,13 +393,12 @@ fn read_job_card(card: &Card, job: &mut Job, limits: &LegacyLimits) -> Result<()
         return Ok(());
     }
     if card.operation == "DD" {
-        let symbols: Vec<Symbol> = job.symbols.clone();
         let Some(step) = job.steps.last_mut() else {
             let refusal = Err(no_step_error(card, ""));
             tracing::debug!("jcl: refusing a DD card before any EXEC");
             return refusal;
         };
-        push_dataset(&mut step.core, card, symbols.as_slice(), limits)?;
+        push_dataset(&mut step.core, card, job.symbols.as_slice(), limits)?;
         return Ok(());
     }
     if card.operation == "INCLUDE" {
@@ -524,15 +525,7 @@ fn exec_target(
             });
         }
     }
-    let mut table: Vec<Symbol> = Vec::new();
-    for entry in local.iter().chain(symbols.iter()) {
-        if !table.iter().any(|held| held.name == entry.name) {
-            table.push(Symbol {
-                name: entry.name.clone(),
-                value: entry.value.clone(),
-            });
-        }
-    }
+    let table = first_of_each_name(local.iter().chain(symbols.iter()));
     let mut unresolved: Vec<String> = Vec::new();
     if let Some(held) = program.clone() {
         let (text, missing) = substitute(held.as_str(), table.as_slice());
@@ -624,12 +617,18 @@ fn splice_procs(job: &mut Job, limits: &LegacyLimits) -> Result<(), LegacyError>
 /// first, then the body EXEC overrides, then the PROC defaults, each name
 /// once. An override ahead wins; the table order is the precedence.
 fn exec_table(first: &[Symbol], second: &[Symbol], defaults: &[Symbol]) -> Vec<Symbol> {
+    first_of_each_name(first.iter().chain(second.iter()).chain(defaults.iter()))
+}
+
+/// The first symbol of each name in `symbols`, in order: an earlier entry wins.
+fn first_of_each_name<'symbol>(symbols: impl Iterator<Item = &'symbol Symbol>) -> Vec<Symbol> {
+    let mut seen: HashSet<&str> = HashSet::new();
     let mut table: Vec<Symbol> = Vec::new();
-    for pair in first.iter().chain(second.iter()).chain(defaults.iter()) {
-        if !table.iter().any(|held| held.name == pair.name) {
+    for entry in symbols {
+        if seen.insert(entry.name.as_str()) {
             table.push(Symbol {
-                name: pair.name.clone(),
-                value: pair.value.clone(),
+                name: entry.name.clone(),
+                value: entry.value.clone(),
             });
         }
     }
