@@ -250,13 +250,9 @@ impl verb::Execute for IdempotentPost {
         let url = input.url().to_owned();
         let content_type = input.content_type().to_owned();
         let body = input.body().to_vec();
-        let response = crate::domain::blocking::run(
-            call.0.blocking(),
-            &domain,
-            DispatchCertainty::Refused,
-            crate::domain::blocking::may_have_delivered(&domain),
-            move || http::post_with(&url, &content_type, &body, &options),
-        )
+        let response = crate::domain::blocking::run_effect(call.0.blocking(), &domain, move || {
+            http::post_with(&url, &content_type, &body, &options)
+        })
         .await?
         .map_err(|error| transport_failure(domain.clone(), &error))?;
         let preview = String::from_utf8_lossy(response.body())

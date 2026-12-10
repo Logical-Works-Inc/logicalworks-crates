@@ -167,7 +167,7 @@ pub async fn observe<T: 'static>(scope: &Scope, id: &str, target: &str) -> Resul
     let (observer, ..) = source.into_parts();
     let caps = observer.required_caps();
     scope.require(caps)?;
-    let grants = exactly(caps);
+    let grants = exactly(scope, caps);
     let polled = observer
         .poll_any(&grants, None)
         .await
@@ -243,7 +243,7 @@ pub async fn act<V: 'static>(
             .admit_external_handoff()
             .map_err(|refused| refused.located(scope))?;
     }
-    let grants = exactly(caps);
+    let grants = exactly(scope, caps);
     let input = Erased::new(value);
     gate_approval(
         scope,
@@ -354,9 +354,12 @@ fn unknown(registry: Option<&'static DomainRegistry>, role: Role, id: &str) -> N
 }
 
 /// A grant of exactly `caps`: what a domain is handed once the run's authority
-/// is known to cover them, so it can reach nothing it did not declare.
-fn exactly(caps: &[crate::cap::Cap]) -> GrantSet {
-    caps.iter()
-        .cloned()
-        .fold(GrantSet::empty(), GrantSet::grant)
+/// is known to cover them, so it can reach nothing it did not declare. Its
+/// proofs run on the run's blocking pool, so every step of a run shares one
+/// thread ceiling (ADR 0119).
+pub(crate) fn exactly(scope: &Scope, caps: &[crate::cap::Cap]) -> GrantSet {
+    caps.iter().cloned().fold(
+        GrantSet::empty_on(scope.blocking().clone()),
+        GrantSet::grant,
+    )
 }

@@ -280,6 +280,19 @@ impl GrantSet {
         added.sort();
         GrantReplacement { withdrawn, added }
     }
+
+    /// An empty grant whose proofs run their blocking work on `blocking`: the
+    /// narrowed set a script step derives shares its run's pool and ceiling
+    /// rather than opening a pool of its own per step (ADR 0119). At the end
+    /// of this `impl`, like `difference`, so the cited lines above never move.
+    #[cfg(feature = "script")]
+    pub(crate) fn empty_on(blocking: BlockingPool) -> Self {
+        Self {
+            granted: HashSet::new(),
+            expiries: HashMap::new(),
+            blocking,
+        }
+    }
 }
 
 /// What swapping a built bot's grant set withdrew and added.

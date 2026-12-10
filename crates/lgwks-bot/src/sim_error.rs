@@ -576,3 +576,64 @@ fn a_stable_read_on_a_closed_pool_is_unreadable_at_once() {
         "a closed pool read nothing: {read:?}"
     );
 }
+
+/// Source: the third Opus risk review of #1252: no test ran a panicking post
+/// through the runner the net and idempotent posts share. Requirement: a post
+/// that panicked may have reached its peer and reads `EffectIndeterminate`;
+/// a post the pool never ran sent nothing and reads as the domain's refusal.
+#[cfg(feature = "net")]
+#[test]
+fn a_post_that_panicked_is_indeterminate_and_one_never_run_is_refused() {
+    use crate::domain::blocking::run_effect;
+    use lgwks_std::task::{BlockingPool, PoolShutdown, block_on};
+    let pool = BlockingPool::new();
+    let panicked = block_on(run_effect(&pool, "net::endpoint", || -> u32 {
+        assert_eq!(std::hint::black_box(1), 2, "deliberate: the post panics");
+        0
+    }));
+    assert!(
+        matches!(panicked, Err(KernelError::EffectIndeterminate { .. })),
+        "a post that panicked may have reached its peer: {panicked:?}"
+    );
+    assert!(matches!(
+        pool.shutdown(std::time::Duration::from_secs(5)),
+        PoolShutdown::Drained { .. }
+    ));
+    let unrun = block_on(run_effect(&pool, "net::endpoint", || 1_u32));
+    assert!(
+        matches!(
+            unrun,
+            Err(KernelError::DomainError {
+                certainty: DispatchCertainty::Refused,
+                ..
+            })
+        ),
+        "a post the pool never ran sent nothing: {unrun:?}"
+    );
+}
+
+/// Source: the third Opus risk review of #1252: serve's store prepare ran on a
+/// pool nothing could close, so its refusal arm had no test. Requirement: a
+/// pool that will not run the prepare refuses the serve with an I/O error
+/// before any listener converts, and creates no directory.
+#[cfg(feature = "edge")]
+#[test]
+fn a_store_prepare_the_pool_never_ran_refuses_the_serve() -> std::io::Result<()> {
+    use crate::rt::serve::{ServeError, prepare_on};
+    use crate::sim_stream::TempDir;
+    use lgwks_std::task::{BlockingPool, PoolShutdown, block_on};
+    let pool = BlockingPool::new();
+    assert!(matches!(
+        pool.shutdown(std::time::Duration::from_secs(5)),
+        PoolShutdown::Drained { .. }
+    ));
+    let root = TempDir::new("serve-unrun")?;
+    let dir = root.path().join("store");
+    let prepared = block_on(prepare_on(&pool, dir.clone()));
+    assert!(
+        matches!(prepared, Err(ServeError::Io(_))),
+        "a prepare the pool never ran is the serve's refusal: {prepared:?}"
+    );
+    assert!(!dir.exists(), "nothing ran, so no directory was made");
+    Ok(())
+}

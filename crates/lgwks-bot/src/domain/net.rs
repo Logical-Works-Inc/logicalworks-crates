@@ -286,11 +286,9 @@ impl verb::Execute for Endpoint {
         let pooled = self.pooled()?;
         let url = self.url.clone();
         let (content_type, body) = call.1.clone();
-        let posted = Self::blocking(
-            &call.0,
-            super::blocking::may_have_delivered(ENDPOINT),
-            move || client::post(&pooled, &url, &content_type, &body),
-        )
+        let posted = super::blocking::run_effect(call.0.blocking(), ENDPOINT, move || {
+            client::post(&pooled, &url, &content_type, &body)
+        })
         .await?;
         match posted {
             Ok(reply) => Ok(NetState::new(

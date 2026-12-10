@@ -301,7 +301,6 @@ impl Scope {
     /// The blocking pool a step under this root hands its blocking work to:
     /// the host's when a host admitted the run (ADR 0119), so every run of one
     /// host shares one thread ceiling.
-    #[cfg(feature = "net")]
     pub(crate) fn blocking(&self) -> &lgwks_std::task::BlockingPool {
         self.inner.policy.blocking()
     }

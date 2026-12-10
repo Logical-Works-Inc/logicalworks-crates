@@ -201,3 +201,57 @@ fn the_rt_sweeper_shutdown_ends_the_wait_at_once() -> TestResult {
     )?;
     Ok(())
 }
+
+/// A target whose first sweep panics and whose later sweeps are counted.
+#[derive(Clone)]
+struct PanicsOnce {
+    sweeps: Arc<std::sync::atomic::AtomicU64>,
+}
+
+impl lgwks_bot::sealed::sweep::SweepTarget for PanicsOnce {
+    type Error = std::io::Error;
+
+    fn sweep_once(&self, _now: Duration) -> Result<u64, Self::Error> {
+        let before = self
+            .sweeps
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        assert_ne!(
+            std::hint::black_box(before),
+            0,
+            "deliberate: the first sweep panics"
+        );
+        Ok(0)
+    }
+}
+
+/// Source: the third Opus risk review of #1252: the sweeper's ended-job arm
+/// had no test. ADR 0120: a sweep that panicked is shed, as a refusal always
+/// was. Requirement: the sweeper sweeps again after a panicking sweep, and its
+/// shutdown still drains.
+#[test]
+fn a_sweep_that_panicked_is_shed_and_the_sweeper_sweeps_again() -> TestResult {
+    let sweeps = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let target = PanicsOnce {
+        sweeps: Arc::clone(&sweeps),
+    };
+    let clock = moved_clock()?;
+    let again = block_on(async move {
+        let sweeper = Sweeper::spawn(target, clock, Duration::ZERO);
+        let polled = timeout(WAIT, async {
+            let mut polls = 0_u64;
+            while sweeps.load(std::sync::atomic::Ordering::SeqCst) < 2 && polls < POLLS {
+                yield_now().await;
+                polls = polls.saturating_add(1);
+            }
+            sweeps.load(std::sync::atomic::Ordering::SeqCst) >= 2
+        })
+        .await;
+        sweeper.shutdown().await;
+        matches!(polled, Ok(true))
+    });
+    assert!(
+        again,
+        "the sweeper never swept again after a panicking sweep within {WAIT:?}"
+    );
+    Ok(())
+}

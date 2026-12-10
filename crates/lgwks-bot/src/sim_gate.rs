@@ -379,3 +379,30 @@ fn every_proof_one_grant_set_issues_runs_its_domain_on_one_pool() -> Result<(), 
     assert!(own.is_ok(), "another grant set's pool is its own: {own:?}");
     Ok(())
 }
+
+/// Source: the third Opus risk review of #1252: script `observe` and `act`
+/// issued each step's proof from a new `GrantSet`, so every step opened a
+/// 512-thread pool of its own and the run's ceiling bounded nothing.
+/// Requirement: the narrowed grant a step holds runs its blocking work on its
+/// run's pool, so a closed run pool refuses the step's job.
+#[cfg(feature = "script")]
+#[test]
+fn a_script_steps_narrowed_grant_runs_on_the_runs_pool() -> Result<(), String> {
+    use crate::script::{Scope, Tenant, exactly};
+    use lgwks_std::task::{PoolShutdown, SpawnError};
+    let scope = Scope::root(Tenant::new("acme").map_err(|error| error.to_string())?);
+    let caps = [Cap::fs()];
+    let proof = exactly(&scope, &caps)
+        .issue(&caps)
+        .map_err(|refused| format!("{refused:?}"))?;
+    assert!(matches!(
+        scope.blocking().shutdown(Duration::from_secs(5)),
+        PoolShutdown::Drained { .. }
+    ));
+    let refused = proof.blocking().try_spawn_blocking(|| 1_u32);
+    assert!(
+        matches!(refused, Err(SpawnError::Shutdown)),
+        "the step's proof must run on its run's pool, which is closed"
+    );
+    Ok(())
+}

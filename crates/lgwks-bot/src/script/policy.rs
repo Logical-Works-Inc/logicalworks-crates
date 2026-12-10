@@ -72,7 +72,6 @@ use std::num::NonZeroUsize;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
-#[cfg(feature = "net")]
 use lgwks_std::task::BlockingPool;
 
 use crate::rt::clock::{Clock, duration_to_nanos};
@@ -122,7 +121,6 @@ pub(crate) struct Policy {
     /// The blocking pool every step under the root hands its blocking work
     /// to (ADR 0119): one per host when a host admits the run, so a burst of
     /// fetches across its runs shares one thread ceiling.
-    #[cfg(feature = "net")]
     blocking: BlockingPool,
 }
 
@@ -161,7 +159,6 @@ impl Policy {
                 fan_out,
                 retries: AtomicU64::new(RETRY_RESERVE_MILLI),
                 window: None,
-                #[cfg(feature = "net")]
                 blocking: BlockingPool::new(),
             },
             None => Self::one_body_per_core_placeholder(),
@@ -187,7 +184,6 @@ impl Policy {
             fan_out,
             retries: AtomicU64::new(RETRY_RESERVE_MILLI),
             window: Some(Window::new(clock)),
-            #[cfg(feature = "net")]
             blocking: BlockingPool::new(),
         }
     }
@@ -218,7 +214,6 @@ impl Policy {
             fan_out: NonZeroUsize::MIN,
             retries: AtomicU64::new(RETRY_RESERVE_MILLI),
             window: None,
-            #[cfg(feature = "net")]
             blocking: BlockingPool::new(),
         }
     }
@@ -229,7 +224,6 @@ impl Policy {
     }
 
     /// The pool a step under this root runs its blocking work on.
-    #[cfg(feature = "net")]
     pub(super) const fn blocking(&self) -> &BlockingPool {
         &self.blocking
     }

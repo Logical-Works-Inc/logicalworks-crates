@@ -78,6 +78,26 @@ pub(crate) fn delivered_nothing(domain: &str) -> impl FnOnce(String) -> KernelEr
     }
 }
 
+/// Run an effect's job (a post) on `pool` for `domain`: a job the pool never
+/// ran sent nothing, so it is the domain's `Refused`; a job that panicked may
+/// have reached its peer, so it is [`KernelError::EffectIndeterminate`]. Every
+/// shipped post runs through here, so no call site picks its own reading.
+#[cfg(feature = "net")]
+pub(crate) async fn run_effect<T: Send + 'static>(
+    pool: &BlockingPool,
+    domain: &str,
+    job: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, KernelError> {
+    run(
+        pool,
+        domain,
+        DispatchCertainty::Refused,
+        may_have_delivered(domain),
+        job,
+    )
+    .await
+}
+
 /// The failure of a job that sends an effect (a post) and panicked: the peer
 /// may hold the effect, so it is indeterminate, never a domain error.
 #[cfg(feature = "net")]
