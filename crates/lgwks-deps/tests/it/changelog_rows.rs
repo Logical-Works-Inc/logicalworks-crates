@@ -285,16 +285,81 @@ fn the_newest_ledger_part_names_the_newest_release() -> TestResult {
             "docs/governance/{part} has no entry naming {named}"
         );
     }
+    // A receipt names a test that exists: the 2026-12-10 entry listed tests by
+    // hand, and nothing held a renamed or never-written one to the tree.
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut sources = Vec::new();
+    files_under(
+        &root.join("crates"),
+        8,
+        |name| name.ends_with(".rs"),
+        &mut sources,
+    )?;
+    let texts = sources
+        .iter()
+        .map(fs::read_to_string)
+        .collect::<Result<Vec<_>, _>>()?;
+    let receipts = newest_receipts(&ledger)
+        .ok_or_else(|| format!("docs/governance/{part}: the newest entry has no Receipts block"))?;
+    assert!(
+        !receipts.is_empty(),
+        "docs/governance/{part}: the newest entry names no receipt"
+    );
+    for receipt in receipts {
+        let defined = format!("fn {receipt}(");
+        assert!(
+            texts.iter().any(|text| text.contains(&defined)),
+            "docs/governance/{part} cites {receipt}, which no crate defines"
+        );
+    }
     Ok(())
 }
 
-/// Directories a lock walk never enters: build output and other people's code.
+/// The test names the newest entry of a ledger part lists under `Receipts`:
+/// each backticked snake-case name in that block; `None` with no such block.
+fn newest_receipts(ledger: &str) -> Option<Vec<&str>> {
+    let entry = ledger.split("\n## ").nth(1)?;
+    let (_, rest) = entry.split_once("\n- Receipts")?;
+    let block = rest.split("\n- ").next()?;
+    let names = block
+        .split('`')
+        .skip(1)
+        .step_by(2)
+        .filter(|name| {
+            name.contains('_')
+                && name.chars().all(|scalar| {
+                    scalar.is_ascii_lowercase() || scalar.is_ascii_digit() || scalar == '_'
+                })
+        })
+        .collect();
+    Some(names)
+}
+
+/// The receipt reader takes the newest entry's receipts and nothing else.
+#[test]
+fn a_receipt_is_read_from_the_newest_entry_alone() {
+    let ledger = "# L\n\n## new\n\n- `V7Generator` ships.\n- Receipts:\n  - `sim_a_b`, which `holds`;\n  - `the_c`.\n- **Not claimed**: `not_this`.\n\n## old\n\n- Receipts: `old_one`.\n";
+    assert_eq!(newest_receipts(ledger), Some(vec!["sim_a_b", "the_c"]));
+    assert_eq!(newest_receipts("# L\n\n## new\n\n- no receipts\n"), None);
+}
+
+/// Directories a file walk never enters: build output and other people's code.
 const NOT_WALKED: [&str; 4] = ["target", ".git", "vendor", "node_modules"];
 
 /// Every committed `Cargo.lock` under `dir`, at most `depth` levels down.
 pub(super) fn locks_under(
     dir: &std::path::Path,
     depth: usize,
+    out: &mut Vec<std::path::PathBuf>,
+) -> TestResult {
+    files_under(dir, depth, |name| name == "Cargo.lock", out)
+}
+
+/// Every file under `dir` whose name `keep` accepts, at most `depth` levels down.
+fn files_under(
+    dir: &std::path::Path,
+    depth: usize,
+    keep: fn(&str) -> bool,
     out: &mut Vec<std::path::PathBuf>,
 ) -> TestResult {
     for entry in fs::read_dir(dir)? {
@@ -306,9 +371,9 @@ pub(super) fn locks_under(
                 .to_str()
                 .is_some_and(|text| !NOT_WALKED.contains(&text));
             if walked && depth > 0 {
-                locks_under(&path, depth.saturating_sub(1), out)?;
+                files_under(&path, depth.saturating_sub(1), keep, out)?;
             }
-        } else if name == "Cargo.lock" {
+        } else if name.to_str().is_some_and(keep) {
             out.push(path);
         }
     }
