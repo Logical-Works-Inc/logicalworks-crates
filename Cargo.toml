@@ -21,10 +21,13 @@ resolver = "2"
 # crates.io.
 # ─────────────────────────────────────────────────────────────────────────────
 [workspace.dependencies]
-lgwks_std = { version = "6.1.0", path = "crates/lgwks-std" }
+# Every member selects its own features explicitly, so workspace entries declare
+# `default-features = false`: Cargo 1.98 (our declared MSRV, #1249) rejects a
+# member's `default-features = false` overriding an inherited default-on entry.
+lgwks_std = { version = "6.1.0", path = "crates/lgwks-std", default-features = false }
 # Drishti's command orchestrates through `script!`; members opt into features.
 lgwks_bot = { version = "11.1.0", path = "crates/lgwks-bot", default-features = false }
-lgwks_ast = { version = "6.2.0", path = "crates/lgwks-ast" }
+lgwks_ast = { version = "6.2.0", path = "crates/lgwks-ast", default-features = false }
 lgwks_macros = { version = "2.2.0", path = "crates/lgwks-macros" }
 # The storefront's default selection is empty; dependents opt into storefront
 # features such as `tokio` explicitly.

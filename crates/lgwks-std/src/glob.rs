@@ -27,6 +27,14 @@
 
 use core::fmt;
 
+/// Class compilation and membership: sorted, merged scalar intervals.
+mod class;
+/// Literal anchors and a one-word bit-parallel NFA, tried before the rows.
+mod nfa;
+
+use class::{ScalarRange, class_contains, compile_class};
+use nfa::FastPath;
+
 /// The rolling DP rows the matcher retains: the previous token's row and the
 /// one being written. A third would buy nothing, since only these two are ever
 /// read.
@@ -94,18 +102,9 @@ fn refusal(kind: PatternErrorKind, byte_offset: usize) -> PatternError {
     error
 }
 
-/// One inclusive Unicode scalar interval compiled from a class.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct ScalarRange {
-    /// Lowest included Unicode scalar.
-    start: char,
-    /// Highest included Unicode scalar.
-    end: char,
-}
-
 /// One compiled transition in the pattern automaton.
 #[derive(Clone, Debug, PartialEq, Eq)]
-enum Token {
+pub(super) enum Token {
     /// One exact Unicode scalar.
     Literal(char),
     /// Exactly one non-separator scalar.
@@ -146,6 +145,8 @@ enum Token {
 pub struct GlobPattern {
     /// The compiled sequence of matching transitions.
     tokens: Vec<Token>,
+    /// The literal anchors and one-word NFA that answer most paths first.
+    fast: FastPath,
 }
 
 /// The compile-time assertion that one pattern is shareable across threads: a
@@ -182,15 +183,14 @@ impl GlobPattern {
         compile_pattern(pattern, dialect, &mut work)
     }
 
-    /// Matches a path in stack buffers: no allocation and no state shared
-    /// between calls or callers.
-    ///
-    /// A path of up to 256 Unicode scalars is matched in two stack rows and a
-    /// stack scalar index; a longer one takes a fresh [`GlobScratch`] for that
-    /// call. A caller that owns a [`GlobScratch`] should call
-    /// [`Self::is_match_with`]; the two produce the same answer.
+    /// Matches a path without allocating when the compiled pattern fits the
+    /// bit-parallel NFA or is a pure literal; larger patterns fall back to
+    /// stack rolling rows (up to 256 scalars) or a transient [`GlobScratch`].
     #[must_use]
     pub fn is_match(&self, path: &str) -> bool {
+        if let Some(matched) = self.fast.matches(path, &self.tokens, &mut Work::new()) {
+            return matched;
+        }
         let count = path.chars().count();
         let mut scalars = ['\0'; STACK_SCALARS];
         let mut previous = [0_u8; STACK_ROW];
@@ -287,8 +287,12 @@ impl GlobScratch {
             .saturating_add(self.next.capacity())
     }
 
-    /// Runs the two-row automaton over the retained buffers.
+    /// Runs the bit-parallel fast path when applicable, falling back to the
+    /// retained two-row buffers for patterns exceeding one 64-bit state word.
     fn match_path(&mut self, pattern: &GlobPattern, path: &str) -> bool {
+        if let Some(matched) = pattern.fast.matches(path, &pattern.tokens, &mut self.work) {
+            return matched;
+        }
         self.scalars.clear();
         self.scalars.extend(path.chars());
         let row_len = self.scalars.len().saturating_add(1);
@@ -333,7 +337,7 @@ fn run_rows<'row>(
 
 /// Counts deterministic parser and transition operations in test builds only.
 #[derive(Debug, Default)]
-struct Work {
+pub(super) struct Work {
     /// Parser inspections, included only in unit-test builds.
     #[cfg(test)]
     parse: usize,
@@ -388,7 +392,8 @@ fn compile_pattern(
     let next_close = close_index(&chars, work);
     check_double_stars(&chars, &next_close, dialect, work)?;
     let tokens = compile_tokens(&chars, &next_close, dialect, work)?;
-    Ok(GlobPattern { tokens })
+    let fast = FastPath::compile(&tokens);
+    Ok(GlobPattern { tokens, fast })
 }
 
 /// Maps each scalar offset to the offset of the nearest `]` at or after it, in
@@ -553,55 +558,6 @@ fn byte_offset(chars: &[char], scalar_offset: usize) -> usize {
         .sum()
 }
 
-/// Compiles the members of one class into intervals sorted for binary lookup.
-fn compile_class(
-    body: &[char],
-    dialect: GlobDialect,
-    class_offset: usize,
-    work: &mut Work,
-) -> Result<Vec<ScalarRange>, PatternError> {
-    let mut ranges = Vec::with_capacity(body.len());
-    let mut index = 0;
-    while let Some(&start) = body.get(index) {
-        work.parser_step();
-        let dash = body.get(index.saturating_add(1));
-        let last = body.get(index.saturating_add(2));
-        if let (Some(&'-'), Some(&end)) = (dash, last) {
-            if start > end && dialect == GlobDialect::Strict {
-                let refusal = Err(refusal(PatternErrorKind::DescendingRange, class_offset));
-                #[cfg(feature = "trace")]
-                crate::trace::debug!(error = ?refusal.as_ref().err(), "compile_class: returning an error to the caller");
-                return refusal;
-            }
-            if start <= end {
-                ranges.push(ScalarRange { start, end });
-            }
-            index = index.saturating_add(3);
-        } else {
-            ranges.push(ScalarRange { start, end: start });
-            index = index.saturating_add(1);
-        }
-    }
-    for _range in &ranges {
-        work.parser_step();
-    }
-    ranges.sort_unstable_by_key(|range| (range.start, range.end));
-    merge_overlapping_ranges(&mut ranges, work);
-    Ok(ranges)
-}
-
-/// Merges overlapping intervals so binary-search membership remains monotone.
-fn merge_overlapping_ranges(ranges: &mut Vec<ScalarRange>, work: &mut Work) {
-    ranges.dedup_by(|current, kept| {
-        work.parser_step();
-        let overlaps = current.start <= kept.end;
-        if overlaps && current.end > kept.end {
-            kept.end = current.end;
-        }
-        overlaps
-    });
-}
-
 /// Advances one compiled token over one path using the rolling previous row.
 fn step_token(token: &Token, path: &[char], previous: &[u8], next: &mut [u8], work: &mut Work) {
     match *token {
@@ -709,29 +665,6 @@ fn step_slash_double_star_slash(path: &[char], previous: &[u8], next: &mut [u8],
         let separator = scalar == '/';
         started |= earlier != 0 && separator;
         *slot = u8::from(started && separator);
-    }
-}
-
-/// Looks up one scalar in pre-sorted, disjointness-independent intervals.
-fn class_contains(ranges: &[ScalarRange], value: char, work: &mut Work) -> bool {
-    if ranges.len() <= 16 {
-        ranges.iter().any(|range| {
-            work.transition_step();
-            range.start <= value && value <= range.end
-        })
-    } else {
-        ranges
-            .binary_search_by(|range| {
-                work.transition_step();
-                if value < range.start {
-                    core::cmp::Ordering::Greater
-                } else if value > range.end {
-                    core::cmp::Ordering::Less
-                } else {
-                    core::cmp::Ordering::Equal
-                }
-            })
-            .is_ok()
     }
 }
 

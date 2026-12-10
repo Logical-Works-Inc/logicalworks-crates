@@ -288,44 +288,38 @@ fn unmatched_class_parser_work_is_linear_and_controls_are_explicit() -> Result<(
 }
 
 #[test]
-fn a_compiled_pattern_is_shareable_across_threads_by_construction() {
+fn a_compiled_pattern_is_shareable_across_threads_by_construction()
+-> Result<(), Box<dyn std::error::Error>> {
     // The claim on `GlobPattern` is not a comment: the assertion is
     // checked at compile time, and this is what keeps it from being
     // deleted as an uncalled constant. It also proves the pattern is
     // shareable across real OS threads, not only that the bounds hold.
     assert_shared_across_threads();
-    let compiled = GlobPattern::compile_with_dialect(SHARED_PATTERN, GlobDialect::Legacy);
-    let Ok(pattern) = compiled else {
-        return;
-    };
+    let pattern = GlobPattern::compile_with_dialect(SHARED_PATTERN, GlobDialect::Legacy)?;
     let shared = std::sync::Arc::new(pattern);
-    let observed: Vec<bool> = (0..8)
-        .map(|index| {
-            let shared = std::sync::Arc::clone(&shared);
-            match std::thread::Builder::new()
-                .name(format!("glob-share-{index}"))
-                .stack_size(64 * 1024)
-                .spawn(move || {
-                    let mut scratch = GlobScratch::new();
-                    let path = format!("a/{}b7z", "x/".repeat(index));
-                    shared.is_match_with(&path, &mut scratch)
-                }) {
-                // A thread that panicked has not answered the question, so
-                // its panic is re-raised here rather than read as a
-                // non-match; the assertion below then fails with the
-                // panicking thread's own message instead of a quiet false.
-                Ok(joined) => match joined.join() {
-                    Ok(matched) => matched,
-                    Err(panic) => std::panic::resume_unwind(panic),
-                },
-                Err(_) => false,
-            }
-        })
-        .collect();
+    let mut observed = Vec::with_capacity(8);
+    for index in 0..8 {
+        let shared = std::sync::Arc::clone(&shared);
+        let joined = std::thread::Builder::new()
+            .name(format!("glob-share-{index}"))
+            .stack_size(64 * 1024)
+            .spawn(move || {
+                let mut scratch = GlobScratch::new();
+                let path = format!("a/{}b7z", "x/".repeat(index));
+                shared.is_match_with(&path, &mut scratch)
+            })?;
+        // A thread that panicked has not answered the question, so its join
+        // error fails this test by name instead of reading as a non-match.
+        match joined.join() {
+            Ok(matched) => observed.push(matched),
+            Err(_panic) => return Err(format!("glob-share-{index} panicked").into()),
+        }
+    }
     assert!(
         observed.iter().all(|matched| *matched),
         "every caller must match the shared pattern identically: {observed:?}"
     );
+    Ok(())
 }
 
 /// The pattern the shareability test above matches with, kept next to it so
@@ -365,5 +359,99 @@ fn scratch_capacity_is_reused_without_per_token_row_allocations() -> Result<(), 
         6,
         "compiled pattern storage is counted separately"
     );
+    Ok(())
+}
+
+/// Runs the rolling-row DP directly as the ground-truth reference model.
+fn run_rows_reference(pattern: &GlobPattern, path: &str) -> bool {
+    let scalars: Vec<char> = path.chars().collect();
+    let row_len = scalars.len().saturating_add(1);
+    let mut previous = vec![0_u8; row_len];
+    let mut next = vec![0_u8; row_len];
+    run_rows(
+        pattern,
+        &scalars,
+        &mut previous,
+        &mut next,
+        &mut Work::new(),
+    )
+}
+
+/// Seeded differential simulation: across randomly composed patterns mixing
+/// literals, `/`, `?`, `*`, `**`, `**/`, `/**`, `/**/`, classes, negated classes,
+/// and multibyte Unicode scalars, the bit-parallel NFA matches the rolling-row
+/// reference on every single pair.
+#[test]
+fn sim_bit_nfa_matches_rolling_rows_on_every_drawn_pattern()
+-> Result<(), Box<dyn std::error::Error>> {
+    let pattern_pieces = [
+        "a",
+        "b",
+        "/",
+        "é",
+        "?",
+        "*",
+        "**",
+        "**/",
+        "/**",
+        "/**/",
+        "[a-c]",
+        "[!b]",
+        "[é-😀]",
+    ];
+    let path_pieces = ["a", "b", "c", "/", "é", "😀", "a/b", "x/y/", ""];
+    for seed in 0..256_u64 {
+        let mut stream = crate::seeded::Seeded::from_seed(seed ^ 0x910b);
+        for _ in 0..80 {
+            let piece_count = usize::try_from(stream.below(8)?)?;
+            let mut raw = String::new();
+            for _ in 0..piece_count {
+                let idx = usize::try_from(stream.below(u64::try_from(pattern_pieces.len())?)?)?;
+                if let Some(piece) = pattern_pieces.get(idx) {
+                    raw.push_str(piece);
+                }
+            }
+            let pattern = GlobPattern::compile_with_dialect(&raw, GlobDialect::Legacy)?;
+            let mut scratch = GlobScratch::new();
+            for _ in 0..8 {
+                let path_len = usize::try_from(stream.below(7)?)?;
+                let mut path = String::new();
+                for _ in 0..path_len {
+                    let idx = usize::try_from(stream.below(u64::try_from(path_pieces.len())?)?)?;
+                    if let Some(piece) = path_pieces.get(idx) {
+                        path.push_str(piece);
+                    }
+                }
+                let expected = run_rows_reference(&pattern, &path);
+                assert_eq!(
+                    pattern.is_match(&path),
+                    expected,
+                    "seed {seed}: is_match disagreed with rolling rows for pattern={raw:?} path={path:?}"
+                );
+                assert_eq!(
+                    pattern.is_match_with(&path, &mut scratch),
+                    expected,
+                    "seed {seed}: is_match_with disagreed with rolling rows for pattern={raw:?} path={path:?}"
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Patterns exceeding 63 NFA states fall back transparently to rolling rows and
+/// preserve exact semantics.
+#[test]
+fn patterns_past_one_word_fall_back_to_rolling_rows() -> Result<(), PatternError> {
+    let long_pattern = format!("{}z", "a?".repeat(40));
+    let compiled = GlobPattern::compile(&long_pattern)?;
+    assert!(
+        compiled.fast.bit_nfa.is_none(),
+        "an 80-token middle must fall back past the 64-bit NFA"
+    );
+    let matching = format!("{}z", "ab".repeat(40));
+    let mismatching = format!("{}y", "ab".repeat(40));
+    assert!(compiled.is_match(&matching), "long fallback matches");
+    assert!(!compiled.is_match(&mismatching), "long fallback refuses");
     Ok(())
 }

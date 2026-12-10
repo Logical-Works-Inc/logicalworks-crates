@@ -69,6 +69,7 @@ mod test_gated;
 mod toml_subset;
 #[path = "../shared/utc.rs"]
 mod utc;
+mod workspace_defaults;
 
 #[cfg(all(test, unix))]
 mod cli_tests;
