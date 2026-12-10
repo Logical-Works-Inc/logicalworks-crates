@@ -10,6 +10,8 @@
 //! overlay read as an Other line, an unknown dialect directive, and a
 //! symbolic no SET or default supplies. Never a guess.
 
+use std::collections::HashMap;
+
 use super::cobol::{CobolProgram, StatementKind};
 use super::error::LegacyError;
 use super::graph::{CallGraph, DataFlow, PerformGraph, Transfer};
@@ -82,6 +84,49 @@ pub(crate) fn summarize_program(
     Ok(sentences)
 }
 
+/// Names in first-appearance order, each with the lines naming it in order.
+#[derive(Default)]
+struct Merged<'name> {
+    /// Each name's position in `groups`.
+    index: HashMap<&'name str, usize>,
+    /// The names in first-appearance order, with their lines.
+    groups: Vec<(&'name str, Vec<LineRange>)>,
+}
+
+impl<'name> Merged<'name> {
+    /// Opens a group for `name` unless one is open, and returns its position.
+    fn open(&mut self, name: &'name str) -> usize {
+        let next = self.groups.len();
+        let at = *self.index.entry(name).or_insert(next);
+        if at == next {
+            self.groups.push((name, Vec::new()));
+        }
+        at
+    }
+
+    /// Adds `lines` to the group for `name`, opening it first when needed.
+    fn add(&mut self, name: &'name str, lines: LineRange) {
+        let at = self.open(name);
+        if let Some(group) = self.groups.get_mut(at) {
+            group.1.push(lines);
+        }
+    }
+
+    /// Adds `lines` to the group for `name` only when one is open.
+    fn extend(&mut self, name: &str, lines: LineRange) {
+        if let Some(&at) = self.index.get(name)
+            && let Some(group) = self.groups.get_mut(at)
+        {
+            group.1.push(lines);
+        }
+    }
+
+    /// The groups in first-appearance order.
+    fn into_groups(self) -> Vec<(&'name str, Vec<LineRange>)> {
+        self.groups
+    }
+}
+
 /// One sentence per file read: SELECT declarations, OPEN INPUT modes, and READ
 /// statements with their INTO fields.
 fn summarize_reads(
@@ -90,19 +135,11 @@ fn summarize_reads(
     limits: &LegacyLimits,
 ) -> Result<Vec<Sentence>, LegacyError> {
     let mut out: Vec<Sentence> = Vec::new();
-    let mut files: Vec<String> = Vec::new();
+    let mut files = Merged::default();
     for read in flow.reads.iter() {
-        if !files.contains(&read.file) {
-            files.push(read.file.clone());
-        }
+        files.add(read.file.as_str(), read.lines);
     }
-    for file in files.iter() {
-        let mut ranges: Vec<LineRange> = Vec::new();
-        for read in flow.reads.iter() {
-            if read.file == *file {
-                ranges.push(read.lines);
-            }
-        }
+    for (file, ranges) in files.into_groups() {
         limits.check_nodes(out.len().saturating_add(1))?;
         out.push(Sentence::new(
             format!("Program {} reads file {}.", program.name, file),
@@ -115,19 +152,11 @@ fn summarize_reads(
 /// One sentence per record written: WRITE and REWRITE with their FROM fields.
 fn summarize_writes(flow: &DataFlow, limits: &LegacyLimits) -> Result<Vec<Sentence>, LegacyError> {
     let mut out: Vec<Sentence> = Vec::new();
-    let mut records: Vec<String> = Vec::new();
+    let mut records = Merged::default();
     for write in flow.writes.iter() {
-        if !records.contains(&write.record) {
-            records.push(write.record.clone());
-        }
+        records.add(write.record.as_str(), write.lines);
     }
-    for record in records.iter() {
-        let mut ranges: Vec<LineRange> = Vec::new();
-        for write in flow.writes.iter() {
-            if write.record == *record {
-                ranges.push(write.lines);
-            }
-        }
+    for (record, ranges) in records.into_groups() {
         limits.check_nodes(out.len().saturating_add(1))?;
         out.push(Sentence::new(format!("The run writes {record}."), ranges)?);
     }
@@ -179,19 +208,16 @@ fn summarize_performs(
 /// One sentence per changed field: the MOVE family targets merged by field.
 fn summarize_changes(flow: &DataFlow, limits: &LegacyLimits) -> Result<Vec<Sentence>, LegacyError> {
     let mut out: Vec<Sentence> = Vec::new();
-    let mut fields: Vec<String> = Vec::new();
+    let mut fields = Merged::default();
     for movement in flow.moves.iter() {
-        if movement.from_field == "(statement)" && !fields.contains(&movement.to_field) {
-            fields.push(movement.to_field.clone());
+        if movement.from_field == "(statement)" {
+            fields.open(movement.to_field.as_str());
         }
     }
-    for field in fields.iter() {
-        let mut ranges: Vec<LineRange> = Vec::new();
-        for movement in flow.moves.iter() {
-            if movement.to_field == *field {
-                ranges.push(movement.lines);
-            }
-        }
+    for movement in flow.moves.iter() {
+        fields.extend(movement.to_field.as_str(), movement.lines);
+    }
+    for (field, ranges) in fields.into_groups() {
         limits.check_nodes(out.len().saturating_add(1))?;
         out.push(Sentence::new(format!("The run changes {field}."), ranges)?);
     }
