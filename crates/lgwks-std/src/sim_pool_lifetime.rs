@@ -23,8 +23,8 @@
 //!   shutdown must then come back inside the pool's keep-alive rather than
 //!   waiting the thread out — the wake, measured in wall time.
 //!
-//! - **Configure after use.** A running pool refuses a later ceiling by name,
-//!   at any ceiling, and still drains.
+//! - **Panic then drain.** A job that panics is its awaiter's `JoinError::Panicked`,
+//!   its thread gives the slot back, the next job runs, and the pool drains (ADR 0120).
 //!
 //! On top of those, the handle identity: a start cannot reap a thread that has
 //! left the accounting but not yet returned, and the fixture holds that window
@@ -33,14 +33,13 @@
 //!
 //! In every scenario admission is closed afterwards: both entry points refuse
 //! the job, the never-refusing one with the typed refusal as its awaiter's
-//! payload, and the job never runs.
+//! outcome, and the job never runs.
 //!
 //! A failure names its seed; the same seed replays the same trace. The trace
 //! folds the seed and every fact the draw fixes — the accounting, each
 //! shutdown report, each job's own value — and nothing that depends on how
 //! fast a thread happened to run.
 
-use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::thread;
@@ -54,12 +53,10 @@ use std::time::Duration;
 mod gate;
 
 use std::io;
-use std::sync::OnceLock;
 
 use super::{
-    BLOCKING_KEEP_ALIVE, Handoff, Pool, PoolConfigError, PoolShutdown, SpawnError, block_on,
-    configure_decision, join_all, lock, prepare, rng, seeded_sweep, serve_pool, spawn_blocking_on,
-    start_os_thread,
+    BLOCKING_KEEP_ALIVE, Handoff, JoinError, Pool, PoolShutdown, SpawnError, block_on, join_all,
+    lock, prepare, rng, seeded_sweep, serve_pool, spawn_blocking_on, start_os_thread,
 };
 use gate::{Gate, Release};
 use rng::Rng;
@@ -93,8 +90,8 @@ enum Scenario {
     DeadlineThenDrain,
     /// One instant job, so the thread parks, then a shutdown that must wake it.
     ParkedThenShutdown,
-    /// A running pool refusing a later ceiling, then draining.
-    ConfigureAfterUse,
+    /// A job that panics, the next job on the slot it freed, then a drain.
+    PanicThenDrain,
 }
 
 /// Every scenario, in a fixed order so the draw picks a named one.
@@ -102,7 +99,7 @@ const SCENARIOS: [Scenario; 4] = [
     Scenario::BurstDrain,
     Scenario::DeadlineThenDrain,
     Scenario::ParkedThenShutdown,
-    Scenario::ConfigureAfterUse,
+    Scenario::PanicThenDrain,
 ];
 
 impl Scenario {
@@ -115,7 +112,7 @@ impl Scenario {
             Self::BurstDrain => 40,
             Self::DeadlineThenDrain => 41,
             Self::ParkedThenShutdown => 42,
-            Self::ConfigureAfterUse => 43,
+            Self::PanicThenDrain => 43,
         }
     }
 }
@@ -125,8 +122,8 @@ const ARM_DRAINED: u64 = 50;
 const ARM_EXPIRED: u64 = 51;
 /// A parked thread came back inside the keep-alive.
 const ARM_WOKEN: u64 = 52;
-/// A running pool refused a later ceiling.
-const ARM_IN_USE: u64 = 53;
+/// A panicked job was its awaiter's typed outcome, and its slot came back.
+const ARM_PANICKED: u64 = 53;
 /// A drained pool refused a job, typed, and the job never ran.
 const ARM_CLOSED: u64 = 54;
 
@@ -209,16 +206,17 @@ fn burst_scenario(pool: &Arc<Pool>, burst: &Burst, trace: &mut u64) {
     fold(trace, ARM_DRAINED);
     for (index, value) in block_on(join_all(handles)).into_iter().enumerate() {
         assert_eq!(
-            value, index,
+            value.ok(),
+            Some(index),
             "seed {seed:#x}: job {index} returned another job's value"
         );
-        fold_usize(trace, value);
+        fold_usize(trace, index);
     }
 }
 
 /// A thread parked in its keep-alive is woken by the shutdown, not waited out.
 fn parked_scenario(pool: &Arc<Pool>, seed: u64, trace: &mut u64) {
-    assert_eq!(block_on(spawn_blocking_on(pool, || 5u32)), 5);
+    assert_eq!(block_on(spawn_blocking_on(pool, || 5u32)).ok(), Some(5));
     // The wait is load-bearing: the thread must reach its park, so the
     // broadcast is what releases it rather than a running job
     // finishing. It waits for that state rather than for a guessed
@@ -239,32 +237,30 @@ fn parked_scenario(pool: &Arc<Pool>, seed: u64, trace: &mut u64) {
     fold(trace, ARM_WOKEN);
 }
 
-/// A running pool refuses a later ceiling by name, then still drains.
-fn configure_scenario(pool: &Arc<Pool>, seed: u64, ceiling: usize, trace: &mut u64) {
-    assert_eq!(block_on(spawn_blocking_on(pool, || 6u32)), 6);
-    assert_eq!(
-        configure_decision(pool, ceiling.saturating_add(1)),
-        Err(PoolConfigError::InUse {
-            requested: ceiling.saturating_add(1),
-            running: ceiling
-        }),
-        "seed {seed:#x}: a running pool refuses another ceiling by name"
+/// A job that panics ends its thread and gives its slot back (ADR 0120): the
+/// awaiter reads `JoinError::Panicked`, the next job still runs at the same
+/// ceiling, and the pool drains. How many threads the drain joins depends on
+/// whether a start already reaped the panicked one, so the report's arm is
+/// checked and its count is not folded.
+fn panic_scenario(pool: &Arc<Pool>, seed: u64, trace: &mut u64) {
+    let failed = block_on(spawn_blocking_on(pool, move || -> u64 {
+        assert_eq!(seed, u64::MAX, "deliberate");
+        seed
+    }));
+    assert!(
+        matches!(failed, Err(JoinError::Panicked)),
+        "seed {seed:#x}: a panicked job is its awaiter's typed outcome, got {failed:?}"
     );
-    // Even its own ceiling: this pool was built by first use, and the
-    // answer says so rather than pretending a configure took effect.
+    fold(trace, ARM_PANICKED);
     assert_eq!(
-        configure_decision(pool, ceiling),
-        Err(PoolConfigError::InUse {
-            requested: ceiling,
-            running: ceiling
-        }),
-        "seed {seed:#x}: the same ceiling is still refused as unconfigured"
+        block_on(spawn_blocking_on(pool, || 6u32)).ok(),
+        Some(6),
+        "seed {seed:#x}: the slot the panic freed runs the next job"
     );
-    fold(trace, ARM_IN_USE);
-    assert_eq!(
-        pool.shutdown(GENEROUS),
-        PoolShutdown::Drained { threads: 1 },
-        "seed {seed:#x}: a pool that refused a configure still drains"
+    let report = pool.shutdown(GENEROUS);
+    assert!(
+        matches!(report, PoolShutdown::Drained { .. }),
+        "seed {seed:#x}: a pool that lost a thread to a panic still drains: {report:?}"
     );
     fold(trace, ARM_DRAINED);
 }
@@ -281,13 +277,13 @@ fn journey(seed: u64) -> u64 {
         burst,
         deadline_then_drain,
         parked_then_shutdown,
-        configure_after_use,
+        panic_then_drain,
     ] = SCENARIOS;
     let scenario = match rng.below(SCENARIOS.len()) {
         0 => burst,
         1 => deadline_then_drain,
         2 => parked_then_shutdown,
-        _ => configure_after_use,
+        _ => panic_then_drain,
     };
     // The threads a burst of this shape can start: the gate holds every job,
     // so each thread that starts stays started and the rest queue.
@@ -313,7 +309,7 @@ fn journey(seed: u64) -> u64 {
             &mut trace,
         ),
         Scenario::ParkedThenShutdown => parked_scenario(&pool, seed, &mut trace),
-        Scenario::ConfigureAfterUse => configure_scenario(&pool, seed, ceiling, &mut trace),
+        Scenario::PanicThenDrain => panic_scenario(&pool, seed, &mut trace),
     }
 
     // Admission is closed in every scenario, and the job refused never runs.
@@ -325,13 +321,11 @@ fn journey(seed: u64) -> u64 {
         "seed {seed:#x}: a drained pool refuses admission with the typed reason"
     );
     drop(refused);
-    let handle = spawn_blocking_on(&pool, || 9u32);
-    let payload = catch_unwind(AssertUnwindSafe(|| block_on(handle)))
-        .err()
-        .map(|payload| payload.downcast::<SpawnError>());
+    let outcome = block_on(spawn_blocking_on(&pool, || 9u32));
     assert!(
-        matches!(payload, Some(Ok(ref error)) if matches!(**error, SpawnError::Shutdown)),
-        "seed {seed:#x}: the never-refusing entry point fails its awaiter with the refusal"
+        matches!(outcome, Err(JoinError::Refused(SpawnError::Shutdown))),
+        "seed {seed:#x}: the never-refusing entry point resolves its awaiter to the refusal, \
+         got {outcome:?}"
     );
     assert!(
         !ran.load(Ordering::SeqCst),
@@ -466,10 +460,11 @@ fn cycles(seed: u64) -> u64 {
         }
         for (index, value) in block_on(join_all(handles)).into_iter().enumerate() {
             assert_eq!(
-                value, index,
+                value.ok(),
+                Some(index),
                 "seed {seed:#x}: cycle {cycle} job {index} ran elsewhere"
             );
-            fold_usize(&mut trace, value);
+            fold_usize(&mut trace, index);
         }
         assert_handles_accounted(&pool, &format!("cycle {cycle} drained"), seed);
         wait_until_empty(&pool, seed);
@@ -490,7 +485,7 @@ fn cycles(seed: u64) -> u64 {
         // new thread does afterwards: a handle leaves only at the next reap.
         wait_until_all_returned(&pool, seed);
         let head = spawn_blocking_on(&pool, || 0u32);
-        assert_eq!(block_on(head), 0);
+        assert_eq!(block_on(head).ok(), Some(0));
         let after_reap = lock(&pool.state).handles.len();
         assert_eq!(
             after_reap, 1,
@@ -512,48 +507,66 @@ fn cycles(seed: u64) -> u64 {
     trace
 }
 
-/// The hold a [`start_lingering`] thread waits on after leaving the pool.
-///
-/// One hold for the whole simulation family, re-armed per release so a replayed
-/// seed is held by its own release rather than finding the previous run's.
-static LINGER: OnceLock<Arc<Release>> = OnceLock::new();
-
-/// A starter whose thread stays running after it has left the pool's
-/// accounting.
-///
-/// This is the mid-exit window made deterministic. A real thread decrements
-/// `live` under the lock, signals, and only then returns, so there is a span in
-/// which the pool has counted it as gone while `is_finished` is still false.
-/// This starter holds exactly that span open: the thread returns from `run()`
-/// — so `live` is decremented — and then waits for its generation to pass before
-/// the thread function ends.
-fn start_lingering(pool: Arc<Pool>, first: Handoff) -> io::Result<super::ThreadHandle> {
-    let hold = Arc::clone(LINGER.get_or_init(|| Arc::new(Release::new())));
-    let held = hold.generation();
-    thread::Builder::new()
-        .name("lgwks-blocking".into())
-        .spawn(move || {
-            serve_pool(&pool, first);
-            HELD_IN_WINDOW.fetch_add(1, Ordering::SeqCst);
-            // Tell a waiter on the pool's condvar the window is now held.
-            pool.work_ready.notify_all();
-            hold.wait_past(held);
-            HELD_IN_WINDOW.fetch_sub(1, Ordering::SeqCst);
-        })
+/// The mid-exit fixture one [`mid_exit`] run owns: the hold its lingering
+/// threads wait on and the count of threads held, both carried into the pool
+/// by its starter closure rather than kept in a process-wide static.
+#[derive(Clone)]
+struct Linger {
+    /// The hold a lingering thread waits on after leaving the pool.
+    hold: Arc<Release>,
+    /// How many threads are held between leaving the accounting and
+    /// returning: the second term of the handle identity, counted by the
+    /// threads themselves rather than inferred from a bound.
+    in_window: Arc<AtomicUsize>,
 }
 
-/// How many threads [`start_lingering`] is holding between leaving the
-/// accounting and returning: the second term of the handle identity, counted by
-/// the threads themselves rather than inferred from a bound.
-static HELD_IN_WINDOW: AtomicUsize = AtomicUsize::new(0);
+impl Linger {
+    /// A fixture holding no thread.
+    fn new() -> Self {
+        Self {
+            hold: Arc::new(Release::new()),
+            in_window: Arc::new(AtomicUsize::new(0)),
+        }
+    }
+
+    /// Threads held in the window now.
+    fn held(&self) -> usize {
+        self.in_window.load(Ordering::SeqCst)
+    }
+
+    /// A starter whose thread stays running after it has left the pool's
+    /// accounting.
+    ///
+    /// This is the mid-exit window made deterministic. A real thread decrements
+    /// `live` under the lock, signals, and only then returns, so there is a span
+    /// in which the pool has counted it as gone while `is_finished` is still
+    /// false. This starter holds exactly that span open: the thread returns from
+    /// `run()` — so `live` is decremented — and then waits for its generation to
+    /// pass before the thread function ends.
+    fn start(&self, pool: Arc<Pool>, first: Handoff) -> io::Result<super::ThreadHandle> {
+        let hold = Arc::clone(&self.hold);
+        let in_window = Arc::clone(&self.in_window);
+        let held = hold.generation();
+        thread::Builder::new()
+            .name("lgwks-blocking".into())
+            .spawn(move || {
+                serve_pool(&pool, first);
+                in_window.fetch_add(1, Ordering::SeqCst);
+                // Tell a waiter on the pool's condvar the window is now held.
+                pool.work_ready.notify_all();
+                hold.wait_past(held);
+                in_window.fetch_sub(1, Ordering::SeqCst);
+            })
+    }
+}
 
 /// Wait until exactly `count` threads are held in the window, or fail naming
 /// the seed. The identity is checked against this count, so the check waits for
 /// the threads rather than racing them.
-fn wait_until_held(pool: &Arc<Pool>, count: usize, seed: u64) {
+fn wait_until_held(pool: &Arc<Pool>, linger: &Linger, count: usize, seed: u64) {
     let mut state = lock(&pool.state);
     for _ in 0..IDLE_POLLS {
-        if HELD_IN_WINDOW.load(Ordering::SeqCst) == count {
+        if linger.held() == count {
             return;
         }
         let (woken, _timed_out) =
@@ -561,7 +574,7 @@ fn wait_until_held(pool: &Arc<Pool>, count: usize, seed: u64) {
         state = woken;
     }
     drop(state);
-    let held = HELD_IN_WINDOW.load(Ordering::SeqCst);
+    let held = linger.held();
     assert!(
         held == count,
         "seed {seed:#x}: {held} threads were held in the mid-exit window, not {count}, after \
@@ -572,11 +585,11 @@ fn wait_until_held(pool: &Arc<Pool>, count: usize, seed: u64) {
 
 /// The handle identity, against the count the fixture keeps: the list is the
 /// live threads plus exactly the threads the fixture is holding.
-fn assert_handles_equal_live_plus_held(pool: &Arc<Pool>, where_: &str, seed: u64) {
+fn assert_handles_equal_live_plus_held(pool: &Arc<Pool>, linger: &Linger, where_: &str, seed: u64) {
     let state = lock(&pool.state);
     let live = state.live;
     let held = state.handles.len();
-    let in_window = HELD_IN_WINDOW.load(Ordering::SeqCst);
+    let in_window = linger.held();
     assert_eq!(
         held,
         live.saturating_add(in_window),
@@ -620,15 +633,24 @@ fn wait_until_all_returned(pool: &Arc<Pool>, seed: u64) {
 fn mid_exit(seed: u64) -> u64 {
     let mut trace = initial_trace();
     fold(&mut trace, seed);
-    let hold = Arc::clone(LINGER.get_or_init(|| Arc::new(Release::new())));
+    let linger = Linger::new();
+    let starter = linger.clone();
     // One thread, so the numbers below are exact: the window holds one
     // departed-and-unjoined handle, and a start adds exactly one more.
-    let pool = Arc::new(Pool::tuned(1, start_lingering, CYCLE_KEEP_ALIVE));
+    let pool = Arc::new(Pool::tuned(
+        1,
+        move |pool, first| starter.start(pool, first),
+        CYCLE_KEEP_ALIVE,
+    ));
 
     let first = spawn_blocking_on(&pool, || 1u32);
-    assert_eq!(block_on(first), 1, "seed {seed:#x}: the first job must run");
+    assert_eq!(
+        block_on(first).ok(),
+        Some(1),
+        "seed {seed:#x}: the first job must run"
+    );
     wait_until_empty(&pool, seed);
-    wait_until_held(&pool, 1, seed);
+    wait_until_held(&pool, &linger, 1, seed);
     {
         let state = lock(&pool.state);
         assert_eq!(
@@ -638,7 +660,7 @@ fn mid_exit(seed: u64) -> u64 {
              accounting, still unjoined"
         );
     }
-    assert_handles_equal_live_plus_held(&pool, "in the mid-exit window", seed);
+    assert_handles_equal_live_plus_held(&pool, &linger, "in the mid-exit window", seed);
     fold(&mut trace, 60);
 
     // A start inside the window cannot reap the departing handle: that thread
@@ -655,21 +677,25 @@ fn mid_exit(seed: u64) -> u64 {
         );
     }
     assert_eq!(
-        block_on(second),
-        2,
+        block_on(second).ok(),
+        Some(2),
         "seed {seed:#x}: the second job must run"
     );
-    wait_until_held(&pool, 2, seed);
-    assert_handles_equal_live_plus_held(&pool, "after the start in the window", seed);
+    wait_until_held(&pool, &linger, 2, seed);
+    assert_handles_equal_live_plus_held(&pool, &linger, "after the start in the window", seed);
     fold(&mut trace, 61);
 
     // Release both, wait for both to return, and start once more: now the two
     // departed handles are reapable, and the list is its own alone.
-    hold.release();
+    linger.hold.release();
     wait_until_empty(&pool, seed);
     wait_until_all_returned(&pool, seed);
     let third = spawn_blocking_on(&pool, || 3u32);
-    assert_eq!(block_on(third), 3, "seed {seed:#x}: the third job must run");
+    assert_eq!(
+        block_on(third).ok(),
+        Some(3),
+        "seed {seed:#x}: the third job must run"
+    );
     {
         let state = lock(&pool.state);
         assert_eq!(
@@ -684,13 +710,13 @@ fn mid_exit(seed: u64) -> u64 {
     // becomes "held 1" for good. Asserting the transient state passed only when
     // this line ran within that millisecond; the settled one is deterministic.
     wait_until_empty(&pool, seed);
-    wait_until_held(&pool, 1, seed);
-    assert_handles_equal_live_plus_held(&pool, "after the reap", seed);
+    wait_until_held(&pool, &linger, 1, seed);
+    assert_handles_equal_live_plus_held(&pool, &linger, "after the reap", seed);
     fold(&mut trace, 62);
 
     // The last thread lingers too: release it, and the shutdown joins it rather
     // than reporting it, which is the whole of what a handle is for.
-    hold.release();
+    linger.hold.release();
     wait_until_all_returned(&pool, seed);
     let report = pool.shutdown(GENEROUS);
     let state = lock(&pool.state);

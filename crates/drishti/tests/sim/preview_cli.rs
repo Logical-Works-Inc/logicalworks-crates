@@ -16,7 +16,7 @@ const OVER: &str = "input too large";
 fn scratch(label: &str, seed: u64) -> PathBuf {
     std::env::temp_dir().join(format!(
         "drishti-sim-cli-{label}-{seed}-{}.bin",
-        lgwks_std::id::Uuid::now_v7()
+        lgwks_std::id::V7Generator::new().now_v7()
     ))
 }
 

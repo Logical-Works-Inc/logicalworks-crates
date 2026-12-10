@@ -10,6 +10,12 @@ experimental = ["setup-scripts", "wrapper-scripts"]
 
 [profile.default]
 slow-timeout = { period = "60s", terminate-after = 5 }
+# A red run ends at its first failure: tests still running are stopped, not
+# waited for. On 2026-12-10 (#1248) a pool mutant failed its test at 15 s, and
+# the run went on to the mutation gate's cap waiting on a sibling the same
+# fault had hung, so the kill was recorded as a timeout. A failure still fails
+# the run; only the wait after it goes.
+fail-fast = { max-fail = 1, terminate = "immediate" }
 
 # #272: on macOS the thirteen jobs of a run share one kernel, and the same suite
 # that takes 40 s alone with its temporary files on a RAM disk (bot-full: 4,733

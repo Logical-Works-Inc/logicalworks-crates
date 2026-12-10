@@ -212,6 +212,8 @@ impl crate::verb::Observe for Failing {
 /// flight at once on a one-thread executor whose `block_on` has no timer.
 struct PeakSource {
     rendezvous: Arc<Rendezvous>,
+    /// The pool both sources share, so the two meetings run side by side.
+    blocking: lgwks_std::task::BlockingPool,
 }
 impl crate::verb::Observe for PeakSource {
     type Output = u32;
@@ -223,15 +225,14 @@ impl crate::verb::Observe for PeakSource {
         let rendezvous = Arc::clone(&self.rendezvous);
         // The bounded pool hands back the job's handle, and the poll awaits it,
         // so the poll owns the thread; a full pool is a typed refusal.
-        let meeting =
-            lgwks_std::task::try_spawn_blocking(move || rendezvous.meet(2)).map_err(|refusal| {
-                crate::error::KernelError::DomainError {
-                    domain: String::from("test::peak"),
-                    certainty: crate::error::DispatchCertainty::Refused,
-                    cause: refusal.to_string(),
-                }
-            })?;
-        meeting.await;
+        crate::domain::blocking::run(
+            &self.blocking,
+            "test::peak",
+            crate::error::DispatchCertainty::Refused,
+            crate::domain::blocking::delivered_nothing("test::peak"),
+            move || rendezvous.meet(2),
+        )
+        .await?;
         Ok(1)
     }
     fn domain_id(&self) -> &str {
@@ -606,8 +607,10 @@ fn tick_polls_sources_concurrently() -> TestResult<()> {
     // Each poll waits on a pool thread for its sibling, so the peak reaches
     // 2 only if tick has both sources in flight at the same time.
     let rendezvous = Arc::new(Rendezvous::default());
+    let blocking = lgwks_std::task::BlockingPool::new();
     let source = || PeakSource {
         rendezvous: Arc::clone(&rendezvous),
+        blocking: blocking.clone(),
     };
     let mut bot = Bot::builder("concurrent")
         .observe(source())

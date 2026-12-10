@@ -15,7 +15,7 @@
 //!
 //! A script word's future is deliberately not `Send` (it carries a non-`Send`
 //! store write), so `join_all_bounded` cannot take one directly. Each spawned
-//! input hands the word to `lgwks_std::task::try_spawn_blocking`, whose own OS
+//! input hands the word to `BlockingPool::try_spawn_blocking`, whose own OS
 //! thread reports through a future: that is a spawn like any other, and no
 //! task-local travels across it either.
 
@@ -37,7 +37,7 @@ use lgwks_bot::script::{
 };
 use lgwks_bot::task::{Disposition, Host, StoreError, task};
 use lgwks_bot::verb::{EffectLifetime, Execute};
-use lgwks_std::task::try_spawn_blocking;
+use lgwks_std::task::BlockingPool;
 
 use crate::memory_records::MemoryRecords;
 use crate::scratch::Scratch;
@@ -70,12 +70,23 @@ where
     T: Send + 'static,
     F: FnOnce() -> Result<T, FlowError> + Send + 'static,
 {
-    let handle = try_spawn_blocking(step).map_err(|refused| KernelError::DomainError {
-        domain: "test::spawn".to_owned(),
-        certainty: DispatchCertainty::Refused,
-        cause: refused.to_string(),
-    })?;
-    handle.await
+    let handle = BlockingPool::new()
+        .try_spawn_blocking(step)
+        .map_err(|refused| KernelError::DomainError {
+            domain: "test::spawn".to_owned(),
+            certainty: DispatchCertainty::Refused,
+            cause: refused.to_string(),
+        })?;
+    // A step the pool lost (ADR 0120) never answered: a domain failure the
+    // assertions name, not a value they could mistake for the step's own.
+    match handle.await {
+        Ok(answer) => answer,
+        Err(ended) => Err(FlowError::from(KernelError::DomainError {
+            domain: "test::spawn".to_owned(),
+            certainty: DispatchCertainty::NotDelivered,
+            cause: ended.to_string(),
+        })),
+    }
 }
 
 /// Drive `width` spawned acts of `action`, each on its own thread, and collect

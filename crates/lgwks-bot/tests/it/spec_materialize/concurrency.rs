@@ -4,7 +4,7 @@
 
 use lgwks_bot::gate::GrantSet;
 use lgwks_bot::spec::{Bot, BotSpec};
-use lgwks_std::task::try_spawn_blocking;
+use lgwks_std::task::BlockingPool;
 
 use super::{SPEC_DOMAINS, TestResult, scope_for_run};
 
@@ -25,9 +25,10 @@ fn a_thousand_materializations_across_tenants_are_independent() -> TestResult<()
     // its bot entirely on its own thread. Nothing is shared, so nothing can
     // collide; the assertion is that every one of a thousand independent runs
     // reaches the same answer.
+    let pool = BlockingPool::new();
     let jobs = (0..JOBS)
         .map(|index| {
-            try_spawn_blocking(move || -> Result<usize, String> {
+            pool.try_spawn_blocking(move || -> Result<usize, String> {
                 let spec =
                     BotSpec::from_json(CONCURRENT_SPEC).map_err(|error| error.to_string())?;
                 // One-based: a zero run identifier is refused, and every job
@@ -50,7 +51,11 @@ fn a_thousand_materializations_across_tenants_are_independent() -> TestResult<()
     let fired = runtime.block_on(async {
         let mut counts = Vec::with_capacity(jobs.len());
         for job in jobs {
-            counts.push(job.await);
+            counts.push(
+                job.await
+                    .map_err(|ended| ended.to_string())
+                    .and_then(|ticked| ticked),
+            );
         }
         counts
     });

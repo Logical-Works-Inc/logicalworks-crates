@@ -252,15 +252,18 @@ impl verb::Observe for Subject {
         call.0.check(self.required_caps())?;
         let path = self.artifact.clone();
         let limit = self.budgets.max_source_bytes;
-        // The read runs on the bounded blocking pool and is awaited here; a full
-        // pool is a typed refusal the next tick retries.
-        let read = lgwks_std::task::try_spawn_blocking(move || read_subject(&path, limit))
-            .map_err(|refusal| KernelError::DomainError {
-                domain: DOMAIN.into(),
-                certainty: DispatchCertainty::NotDelivered,
-                cause: format!("the blocking pool refused the read: {refusal}"),
-            })?;
-        let subject = read.await?;
+        // The read runs on the granting bot's bounded pool, which the proof
+        // carries (ADR 0119), and is awaited here; a full pool is a typed
+        // refusal the next tick retries, and a read sends nothing, so a read
+        // that panicked delivered nothing.
+        let subject = super::blocking::run(
+            call.0.blocking(),
+            DOMAIN,
+            DispatchCertainty::NotDelivered,
+            super::blocking::delivered_nothing(DOMAIN),
+            move || read_subject(&path, limit),
+        )
+        .await??;
         Ok(crate::inspect::inspect(
             &InspectRequest::new(&self.artifact, &subject).budgets(self.budgets),
         ))

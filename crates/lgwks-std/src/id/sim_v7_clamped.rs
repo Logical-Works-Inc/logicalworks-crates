@@ -12,7 +12,7 @@ use std::collections::BTreeSet;
 use std::thread;
 
 use super::Uuid;
-use super::v7::V7Generator;
+use super::v7::V7State;
 use crate::seeded::Seeded;
 
 /// The seeds the sweeps replay: the estate's one named table.
@@ -79,16 +79,17 @@ fn draw_clock(stream: &mut Seeded, now: u64) -> u64 {
     }
 }
 
-/// Issues `PER_SEED` identifiers under `seed`'s clock and entropy and checks
-/// every one against the rule; returns the trace of every issued value.
-/// Without `ceiling_draws` a reading past 48 bits is replaced by the clock.
-fn replay(seed: u64, ceiling_draws: bool) -> u64 {
+/// One issue's inputs: the clock reading and the entropy, `None` where the OS
+/// refused it.
+type Draw = (u64, Option<[u8; 10]>);
+
+/// The `PER_SEED` clock readings and entropy reads `seed` draws. Without
+/// `ceiling_draws` a reading past 48 bits is replaced by the clock.
+fn draws(seed: u64, ceiling_draws: bool) -> Vec<Draw> {
     let mut stream = Seeded::from_seed(seed);
-    let mut generator = V7Generator::new();
-    let mut trace = FNV_BASIS;
     let mut clock = BASE_MS;
-    let mut previous: Option<Uuid> = None;
-    for step in 0..PER_SEED {
+    let mut drawn_all = Vec::with_capacity(PER_SEED);
+    for _ in 0..PER_SEED {
         let drawn = draw_clock(&mut stream, clock);
         let reading = if !ceiling_draws && drawn > MAX_MS {
             clock
@@ -99,6 +100,78 @@ fn replay(seed: u64, ceiling_draws: bool) -> u64 {
             clock = reading;
         }
         let entropy = (stream.next_u64().rem_euclid(3) != 0).then(|| draw_entropy(&mut stream));
+        drawn_all.push((reading, entropy));
+    }
+    drawn_all
+}
+
+/// Folds the sixteen bytes of one identifier into the trace.
+fn fold_id(trace: &mut u64, bytes: &[u8; 16]) {
+    for byte in bytes {
+        *trace = trace.wrapping_mul(FNV_PRIME).wrapping_add(u64::from(*byte));
+    }
+}
+
+/// The trace the documented clamped rule gives for `draws`, computed with no
+/// code of the generator: an independent oracle for the replay.
+///
+/// The rule as `V7Generator::now_v7` documents it: a refused read carries the
+/// last random field with a zero counter seed; a reading at or before the last
+/// stamp steps the counter, and a spent counter borrows the next millisecond;
+/// a later reading takes its stamp with the seed; past 48 bits the stamp pins
+/// at the largest, where the counter climbs to 4,095 and holds.
+fn model_trace(draws: &[Draw]) -> u64 {
+    let mut last: Option<(u64, u16)> = None;
+    let mut tail = [0_u8; 8];
+    let mut trace = FNV_BASIS;
+    for &(now, entropy) in draws {
+        let [e0, e1, r0, r1, r2, r3, r4, r5, r6, r7] = match entropy {
+            Some(drawn) => drawn,
+            None => {
+                let [t0, t1, t2, t3, t4, t5, t6, t7] = tail;
+                [0, 0, t0, t1, t2, t3, t4, t5, t6, t7]
+            }
+        };
+        let seed = u16::from_be_bytes([e0, e1]) & 0x07FF;
+        let stepped = match last {
+            Some((stamp, count)) if now <= stamp => {
+                if count < COUNTER_MAX {
+                    Some((stamp, count.saturating_add(1)))
+                } else if stamp < MAX_MS {
+                    Some((stamp.saturating_add(1), seed))
+                } else {
+                    None
+                }
+            }
+            _ if now > MAX_MS => None,
+            _ => Some((now, seed)),
+        };
+        let (stamp, count) = match (stepped, last) {
+            (Some(position), _) => position,
+            (None, Some((MAX_MS, count))) => (MAX_MS, count.saturating_add(1).min(COUNTER_MAX)),
+            (None, _) => (MAX_MS, seed),
+        };
+        last = Some((stamp, count));
+        tail = [r0, r1, r2, r3, r4, r5, r6, r7];
+        let random = u64::from_be_bytes(tail) & 0x3FFF_FFFF_FFFF_FFFF;
+        let value = (u128::from(stamp) << 80)
+            | (0x7_u128 << 76)
+            | (u128::from(count) << 64)
+            | (0b10_u128 << 62)
+            | u128::from(random);
+        fold_id(&mut trace, &value.to_be_bytes());
+    }
+    trace
+}
+
+/// Issues `PER_SEED` identifiers under `seed`'s clock and entropy and checks
+/// every one against the rule; returns the trace of every issued value.
+/// Without `ceiling_draws` a reading past 48 bits is replaced by the clock.
+fn replay(seed: u64, ceiling_draws: bool) -> u64 {
+    let mut generator = V7State::new();
+    let mut trace = FNV_BASIS;
+    let mut previous: Option<Uuid> = None;
+    for (step, (reading, entropy)) in draws(seed, ceiling_draws).into_iter().enumerate() {
         let id = generator.issue_clamped(reading, entropy);
         assert_eq!(id.version(), Some(7), "seed {seed} step {step}");
         if let Some(before) = previous {
@@ -118,9 +191,7 @@ fn replay(seed: u64, ceiling_draws: bool) -> u64 {
                 );
             }
         }
-        for byte in id.as_bytes() {
-            trace = trace.wrapping_mul(FNV_PRIME).wrapping_add(u64::from(*byte));
-        }
+        fold_id(&mut trace, id.as_bytes());
         previous = Some(id);
     }
     trace
@@ -143,13 +214,19 @@ fn readings_past_forty_eight_bits_pin_the_stamp_and_never_refuse() {
 #[test]
 fn the_same_seed_replays_to_the_same_trace_and_seeds_diverge() {
     let [first, second, ..] = SEEDS;
-    assert_eq!(replay(first, true), replay(first, true));
+    for seed in SEEDS {
+        assert_eq!(
+            replay(seed, true),
+            model_trace(&draws(seed, true)),
+            "seed {seed}: the generator's trace is the documented rule's"
+        );
+    }
     assert_ne!(replay(first, true), replay(second, true));
 }
 
 #[test]
 fn a_first_id_without_entropy_is_the_clock_with_a_zero_counter_and_field() {
-    let mut generator = V7Generator::new();
+    let mut generator = V7State::new();
     let id = generator.issue_clamped(BASE_MS, None);
     assert_eq!((stamp(id), counter(id)), (BASE_MS, 0));
     assert_eq!(random_field(id), [0x80, 0, 0, 0, 0, 0, 0, 0]);
@@ -160,7 +237,7 @@ fn a_first_id_without_entropy_is_the_clock_with_a_zero_counter_and_field() {
 
 #[test]
 fn at_the_ceiling_the_counter_climbs_to_its_maximum_and_holds() {
-    let mut generator = V7Generator::new();
+    let mut generator = V7State::new();
     let mut seen = Vec::new();
     for _ in 0..usize::from(COUNTER_MAX).saturating_add(64) {
         seen.push(generator.issue_clamped(MAX_MS.saturating_add(1), Some([0; 10])));
@@ -178,14 +255,18 @@ fn at_the_ceiling_the_counter_climbs_to_its_maximum_and_holds() {
 
 #[test]
 fn a_hundred_threads_on_the_live_generator_never_repeat_and_each_sees_order() {
+    // One caller-owned generator, shared by every thread (ADR 0119): the order
+    // is the generator's, so the threads that need one order share one.
+    let generator = super::V7Generator::new();
+    let generator = &generator;
     let per_thread: Vec<Option<Vec<Uuid>>> = thread::scope(|scope| {
         // Every thread is spawned before the first is joined, so all of them
         // contend for the generator at once.
         let mut handles = Vec::with_capacity(THREADS);
         for _ in 0..THREADS {
-            handles.push(scope.spawn(|| {
+            handles.push(scope.spawn(move || {
                 (0..PER_THREAD)
-                    .map(|_| Uuid::now_v7())
+                    .map(|_| generator.now_v7())
                     .collect::<Vec<Uuid>>()
             }));
         }

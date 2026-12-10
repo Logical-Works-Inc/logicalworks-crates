@@ -243,25 +243,18 @@ impl verb::Execute for IdempotentPost {
             .redirect_policy(RedirectPolicy::NoFollow)
             .idempotency_key(input.key());
         // The bounded form, as in `domain::net`: a burst of concurrent
-        // effects waits for, or is refused by, the shared blocking pool
-        // rather than starting one OS thread per effect. A refusal sent
-        // nothing, so it is `Refused`.
+        // effects waits for, or is refused by, the granting bot's blocking
+        // pool, which the proof carries (ADR 0119), rather than starting one
+        // OS thread per effect. A refusal sent nothing, so it is `Refused`; a
+        // post that panicked may have landed.
         let url = input.url().to_owned();
         let content_type = input.content_type().to_owned();
         let body = input.body().to_vec();
-        let request =
-            lgwks_std::task::try_spawn_blocking(move || http::post_with(&url, &content_type, &body, &options))
-                .map_err(|error| {
-                    lgwks_std::trace::debug!(%error, "execute_action: the blocking pool refused the request");
-                    KernelError::DomainError {
-                        domain: domain.clone(),
-                        certainty: DispatchCertainty::Refused,
-                        cause: format!("no thread was available for the request: {error}"),
-                    }
-                })?;
-        let response = request
-            .await
-            .map_err(|error| transport_failure(domain.clone(), &error))?;
+        let response = crate::domain::blocking::run_effect(call.0.blocking(), &domain, move || {
+            http::post_with(&url, &content_type, &body, &options)
+        })
+        .await?
+        .map_err(|error| transport_failure(domain.clone(), &error))?;
         let preview = String::from_utf8_lossy(response.body())
             .chars()
             .take(BODY_PREVIEW)

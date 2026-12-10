@@ -298,6 +298,13 @@ impl Scope {
         held.iter().map(Approved::digest).cloned().collect()
     }
 
+    /// The blocking pool a step under this root hands its blocking work to:
+    /// the host's when a host admitted the run (ADR 0119), so every run of one
+    /// host shares one thread ceiling.
+    pub(crate) fn blocking(&self) -> &lgwks_std::task::BlockingPool {
+        self.inner.policy.blocking()
+    }
+
     /// How many undecided approvals this tenant may hold: the ceiling an
     /// `await approval` is admitted against.
     ///

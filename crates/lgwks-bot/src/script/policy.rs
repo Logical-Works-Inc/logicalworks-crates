@@ -72,6 +72,8 @@ use std::num::NonZeroUsize;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
+use lgwks_std::task::BlockingPool;
+
 use crate::rt::clock::{Clock, duration_to_nanos};
 
 use super::MAX_IN_FLIGHT;
@@ -116,6 +118,10 @@ pub(crate) struct Policy {
     /// The shared window, when this policy belongs to a host rather than to
     /// one run.
     window: Option<Window>,
+    /// The blocking pool every step under the root hands its blocking work
+    /// to (ADR 0119): one per host when a host admits the run, so a burst of
+    /// fetches across its runs shares one thread ceiling.
+    blocking: BlockingPool,
 }
 
 /// The shared window behind a host's budget: when credit above the reserve
@@ -153,6 +159,7 @@ impl Policy {
                 fan_out,
                 retries: AtomicU64::new(RETRY_RESERVE_MILLI),
                 window: None,
+                blocking: BlockingPool::new(),
             },
             None => Self::one_body_per_core_placeholder(),
         }
@@ -177,6 +184,7 @@ impl Policy {
             fan_out,
             retries: AtomicU64::new(RETRY_RESERVE_MILLI),
             window: Some(Window::new(clock)),
+            blocking: BlockingPool::new(),
         }
     }
 
@@ -206,6 +214,7 @@ impl Policy {
             fan_out: NonZeroUsize::MIN,
             retries: AtomicU64::new(RETRY_RESERVE_MILLI),
             window: None,
+            blocking: BlockingPool::new(),
         }
     }
 
@@ -213,6 +222,12 @@ impl Policy {
     pub(super) const fn fan_out(&self) -> NonZeroUsize {
         self.fan_out
     }
+
+    /// The pool a step under this root runs its blocking work on.
+    pub(super) const fn blocking(&self) -> &BlockingPool {
+        &self.blocking
+    }
+
     /// A `retry` block is making its first attempt: earn a fraction of a retry.
     pub(super) fn first_attempt(&self) {
         match self.window.as_ref() {

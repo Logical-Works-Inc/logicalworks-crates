@@ -72,3 +72,5 @@ The second part of the record index. The fields each record holds, and records 0
 | [0116](../0116-the-logical-ci-job-drains-kache-and-reports-its-hit-rate.md) | The logical_ci job drains kache and reports its hit rate |
 | [0117](../0117-a-pull-request-runs-the-docs-rows-when-rustdoc-input-changes.md) | A pull request runs the docs rows when a rustdoc input changes |
 | [0118](../0118-the-logical-ci-job-runs-on-hosted-linux-and-a-pull-request-runs-its-fast-gates.md) | The logical_ci job runs on hosted Linux, and a pull request runs its fast gates |
+| [0119](../0119-the-v7-generator-and-the-blocking-pool-are-caller-owned.md) | The UUIDv7 generator and the blocking pool are values the caller owns |
+| [0120](../0120-a-blocking-join-handle-resolves-to-a-result.md) | A blocking JoinHandle resolves to a Result, and nothing unwinds across the pool |

@@ -3,7 +3,8 @@
 //!
 //! `Sweeper::spawn` places exactly one task, which loops: wait for the
 //! interval or the token, whichever comes first, then sweep expired records
-//! on the blocking pool through [`lgwks_std::task::try_spawn_blocking`] —
+//! on a blocking pool the sweeper owns (ADR 0119) through
+//! [`BlockingPool::try_spawn_blocking`] —
 //! never on the awaiting task, so a slow device parks the pool and not the
 //! runtime. `Sweeper::shutdown` cancels the token and joins the task, so
 //! nothing outlives the sweeper that made it.
@@ -27,7 +28,7 @@
 
 use std::time::Duration;
 
-use lgwks_std::task::SpawnError;
+use lgwks_std::task::{BlockingPool, JoinError, PoolShutdown};
 
 use crate::clock::Clock;
 use crate::rt::sync::CancellationToken;
@@ -37,6 +38,9 @@ use crate::sealed::sweep::SweepTarget;
 
 /// The shortest wait between two sweeps: a smaller interval is raised to it.
 const SWEEP_FLOOR: Duration = Duration::from_millis(1);
+
+/// How long the loop's exit waits to join its pool's idle thread.
+const POOL_DRAIN: Duration = Duration::from_secs(1);
 
 /// The owned TTL driver: one [`JoinSet`], one [`CancellationToken`], and the
 /// store it sweeps.
@@ -152,7 +156,7 @@ impl Sweeper {
         let mut set = JoinSet::new();
         let floor = SWEEP_FLOOR.max(interval);
         set.spawn(async move {
-            run_loop(target, clock, floor, child).await;
+            run_loop(target, clock, floor, child, BlockingPool::new()).await;
         });
         Self { set, token }
     }
@@ -199,8 +203,13 @@ impl Sweeper {
 }
 
 /// The sweeper's one task: wait, sweep, repeat until the token cancels.
-async fn run_loop<T>(target: T, clock: Clock, interval: Duration, token: CancellationToken)
-where
+async fn run_loop<T>(
+    target: T,
+    clock: Clock,
+    interval: Duration,
+    token: CancellationToken,
+    pool: BlockingPool,
+) where
     T: SweepTarget,
 {
     loop {
@@ -212,19 +221,30 @@ where
         }
         let now = clock.now();
         let sweep = target.clone();
-        match lgwks_std::task::try_spawn_blocking(move || sweep.sweep_once(now)) {
-            Ok(job) => match job.await {
-                Ok(shredded) => {
-                    lgwks_std::trace::debug!(shredded, "sealed-sweep: the TTL sweep ran");
-                }
-                Err(error) => {
-                    lgwks_std::trace::debug!(error = ?error, "sealed-sweep: the TTL sweep refused");
-                }
-            },
-            Err(error) => {
-                let refused: SpawnError = error;
-                lgwks_std::trace::debug!(error = ?refused, "sealed-sweep: the blocking pool refused the sweep");
+        let joined = match pool.try_spawn_blocking(move || sweep.sweep_once(now)) {
+            Ok(job) => job.await,
+            Err(refused) => Err(JoinError::Refused(refused)),
+        };
+        match joined {
+            Ok(Ok(shredded)) => {
+                lgwks_std::trace::debug!(shredded, "sealed-sweep: the TTL sweep ran");
+            }
+            Ok(Err(error)) => {
+                lgwks_std::trace::debug!(error = ?error, "sealed-sweep: the TTL sweep refused");
+            }
+            // Shed, as a refusal always was: the next interval sweeps again.
+            Err(ended) => {
+                lgwks_std::trace::debug!(%ended, "sealed-sweep: the sweep did not finish on the pool");
             }
         }
+    }
+    // Every sweep is awaited before the next wait, so none is in flight here:
+    // the drain joins at most the pool's one idle thread, and nothing the
+    // sweeper started outlives it.
+    if let PoolShutdown::DeadlineExceeded { running, .. } = pool.shutdown(POOL_DRAIN) {
+        lgwks_std::trace::debug!(
+            running,
+            "sealed-sweep: a pool thread outlived the drain bound"
+        );
     }
 }

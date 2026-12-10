@@ -27,7 +27,7 @@ the capability: implemented here, caller policy, storefront BOUNDARY (requires
 | Capability | Status | Owner |
 |---|---|---|
 | UUID v4 generation + parse | Shipped | `lgwks_std::id` (feature `random`) |
-| Time-ordered IDs (UUIDv7) for WAL keys / dedup | Shipped | `lgwks_std::id` (`Uuid::new_v7`, `Uuid::unix_millis`; feature `random`): strictly increasing across the process, a backwards clock keeps the last stamp, a spent counter borrows the next millisecond (INV-ID-2) |
+| Time-ordered IDs (UUIDv7) for WAL keys / dedup | Shipped | `lgwks_std::id` (`V7Generator::new_v7`, `Uuid::unix_millis`; feature `random`): strictly increasing per caller-owned generator (ADR 0119), a backwards clock keeps the last stamp, a spent counter borrows the next millisecond (INV-ID-2) |
 | Keyed BLAKE3 MAC primitive | Shipped | `lgwks_std::hash::keyed` |
 | Key sourcing, rotation, keyring loading | Out of scope | Host secret manager; a keyring crate would be a storefront BOUNDARY |
 | Peer signatures (`ed25519`) | Shipped | `lgwks_std::sign` |

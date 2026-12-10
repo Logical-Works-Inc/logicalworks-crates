@@ -144,7 +144,7 @@ pub mod sign;
 /// Pure, replaceable similarity metrics and weighted composition.
 #[doc(hidden)]
 pub mod similarity;
-/// Single-threaded executor: `block_on`, `join_all`, `spawn_blocking`.
+/// Single-threaded executor: `block_on`, `join_all`, and the caller-owned `BlockingPool`.
 #[doc(hidden)]
 pub mod task;
 /// RFC 3339 timestamps and calendar math.

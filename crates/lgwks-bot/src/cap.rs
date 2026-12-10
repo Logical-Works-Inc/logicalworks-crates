@@ -19,6 +19,7 @@
 //! confinement.
 
 use lgwks_std::json::{Deserialize, Serialize};
+use lgwks_std::task::BlockingPool;
 use std::borrow::Cow;
 use std::fmt;
 use std::time::Duration;
@@ -408,6 +409,10 @@ pub struct Auth {
     /// no expiry is a grant that never expires on its own, and conflating the
     /// two would make every ordinary proof look like a lapsed one.
     lease: Option<Lease>,
+    /// The blocking pool of the grant set that minted this proof (ADR 0119):
+    /// a domain runs the work this proof authorizes on it, so every domain
+    /// one bot calls shares that bot's thread ceiling.
+    blocking: BlockingPool,
 }
 
 /// How long a minted proof stays usable, and on whose clock.
@@ -449,13 +454,20 @@ impl Auth {
     /// order rather than the order the capabilities were required in — the order
     /// a requirement list has is a property of that list, and a proof does not
     /// carry one.
-    pub(crate) fn new(mut caps: Vec<Cap>) -> Self {
+    pub(crate) fn new(mut caps: Vec<Cap>, blocking: BlockingPool) -> Self {
         caps.sort_unstable();
         caps.dedup();
         Self {
             covers: caps,
             lease: None,
+            blocking,
         }
+    }
+
+    /// The pool a domain runs this proof's blocking work on: the minting
+    /// grant set's, shared by every proof that set issues.
+    pub(crate) const fn blocking(&self) -> &BlockingPool {
+        &self.blocking
     }
 
     /// Attach a credential expiry measured on `clock`, with no skew allowance.
@@ -583,10 +595,13 @@ impl Auth {
     /// ```
     pub fn check(&self, required: &[Cap]) -> Result<(), KernelError> {
         self.check_expiry()?;
-        match Deficit::from_shortages(self.uncovered(required)) {
-            Some(deficit) => Err(KernelError::CapabilityDenied { deficit }),
-            None => Ok(()),
+        if let Some(deficit) = Deficit::from_shortages(self.uncovered(required)) {
+            let refusal = KernelError::CapabilityDenied { deficit };
+            lgwks_std::trace::debug!(error = ?refusal, "check: the proof does not cover the call");
+            return Err(refusal);
         }
+        // Every requirement was walked and each one is covered.
+        Ok(())
     }
 
     /// The skew allowance this proof's lease carries, when its grant named an
@@ -636,27 +651,29 @@ impl Auth {
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     pub fn check_remote(&self, required: &[Cap], observer: &Clock) -> Result<(), KernelError> {
-        match Deficit::from_shortages(self.uncovered(required)) {
-            Some(deficit) => Err(KernelError::CapabilityDenied { deficit }),
-            None => Ok(()),
-        }?;
-        let Some(lease) = self.lease.as_ref() else {
-            return Ok(());
-        };
-        let observer_now = observer.now();
-        if lease_holds(lease.expires_at, observer_now, lease.max_skew) {
-            return Ok(());
+        if let Some(deficit) = Deficit::from_shortages(self.uncovered(required)) {
+            let refusal = KernelError::CapabilityDenied { deficit };
+            lgwks_std::trace::debug!(error = ?refusal, "check_remote: the proof does not cover the call");
+            return Err(refusal);
         }
-        let refusal = Err(KernelError::CredentialExpired {
-            capabilities: self.covers.clone(),
-            expired_at: lease.expires_at,
-            now: observer_now,
-        });
-        lgwks_std::trace::debug!(
-            error = ?refusal.as_ref().err(),
-            "check_remote: returning an error to the caller"
-        );
-        refusal
+        // A proof whose grant named no expiry has no lease to lapse; one that
+        // did is judged on the observer's clock within the lease's bound.
+        if let Some(lease) = self.lease.as_ref() {
+            let observer_now = observer.now();
+            if !lease_holds(lease.expires_at, observer_now, lease.max_skew) {
+                let refusal = Err(KernelError::CredentialExpired {
+                    capabilities: self.covers.clone(),
+                    expired_at: lease.expires_at,
+                    now: observer_now,
+                });
+                lgwks_std::trace::debug!(
+                    error = ?refusal.as_ref().err(),
+                    "check_remote: returning an error to the caller"
+                );
+                return refusal;
+            }
+        }
+        Ok(())
     }
 
     /// Refuse a proof whose credential has expired, naming every capability the
@@ -668,26 +685,26 @@ impl Auth {
     /// held and still worthless. A caller handed one arm for both would grant
     /// what it already has and be refused again.
     fn check_expiry(&self) -> Result<(), KernelError> {
-        let Some(lease) = self.lease.as_ref() else {
-            return Ok(());
-        };
-        let now = lease.clock.now();
-        // Read through the deadline type rather than comparing durations by
-        // hand: the expiry is a monotonic deadline on the granting clock, and
-        // the type is what says so.
-        if !MonoDeadline::at(lease.expires_at).is_due_on(now) {
-            return Ok(());
+        // A proof whose grant named no expiry has no lease to lapse.
+        if let Some(lease) = self.lease.as_ref() {
+            let now = lease.clock.now();
+            // Read through the deadline type rather than comparing durations by
+            // hand: the expiry is a monotonic deadline on the granting clock,
+            // and the type is what says so.
+            if MonoDeadline::at(lease.expires_at).is_due_on(now) {
+                let refusal = Err(KernelError::CredentialExpired {
+                    capabilities: self.covers.clone(),
+                    expired_at: lease.expires_at,
+                    now,
+                });
+                lgwks_std::trace::debug!(
+                    error = ?refusal.as_ref().err(),
+                    "check_expiry: returning an error to the caller"
+                );
+                return refusal;
+            }
         }
-        let refusal = Err(KernelError::CredentialExpired {
-            capabilities: self.covers.clone(),
-            expired_at: lease.expires_at,
-            now,
-        });
-        lgwks_std::trace::debug!(
-            error = ?refusal.as_ref().err(),
-            "check_expiry: returning an error to the caller"
-        );
-        refusal
+        Ok(())
     }
 }
 

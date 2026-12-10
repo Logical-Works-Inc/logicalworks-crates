@@ -60,7 +60,7 @@ type TestResult = Result<(), Box<dyn std::error::Error>>;
 ///
 /// The failure is the subject of the tests that call it: it must reach the
 /// task that observes it. It rides a deliberately false assertion, the estate
-/// form (`lgwks_std` `spawn_blocking_panic_resumes_on_joiner`), because the
+/// form (`lgwks_std` `a_panicked_job_is_a_value_and_frees_its_slot`), because the
 /// workspace forbids `panic` with no test carve-out. Declared to return `()` so
 /// a future that calls it keeps a concrete output type.
 fn explode(message: &'static str) {

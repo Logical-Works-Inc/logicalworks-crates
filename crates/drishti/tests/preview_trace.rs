@@ -16,8 +16,10 @@ fn preview_bin() -> PathBuf {
 
 /// Run a closure inside a fresh process-unique temp dir, removed after.
 fn with_temp_dir(name: &str, run: impl FnOnce(&Path) -> Result<(), String>) -> Result<(), String> {
-    let dir =
-        std::env::temp_dir().join(format!("drishti-{name}-{}", lgwks_std::id::Uuid::now_v7()));
+    let dir = std::env::temp_dir().join(format!(
+        "drishti-{name}-{}",
+        lgwks_std::id::V7Generator::new().now_v7()
+    ));
     std::fs::create_dir_all(&dir).map_err(|error| format!("temp setup: {error}"))?;
     let outcome = run(&dir);
     let cleaned = std::fs::remove_dir_all(&dir).map_err(|error| format!("temp cleanup: {error}"));

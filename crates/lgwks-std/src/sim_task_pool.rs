@@ -6,8 +6,7 @@
 //! happens to schedule. Here one seed schedules every interleaving instead:
 //! submits with and without a queue bound, a thread start that the OS
 //! refuses, a notify that finds no waiter, a spurious wake, a keep-alive that
-//! runs out at the same moment a job arrives, a configure attempt that must
-//! leave the running pool's ceiling where it stands, and a shutdown that
+//! runs out at the same moment a job arrives, and a shutdown that
 //! closes admission at a seeded step and must still see every admitted job
 //! run exactly once. Each step drives the same [`PoolState`] transitions
 //! [`super::Pool`] calls, with numbered jobs in place of closures, and every
@@ -81,15 +80,6 @@ enum Fate {
     Draining,
 }
 
-/// The arms a configure attempt can meet, folded by number. These mirror
-/// [`super::configure_decision`], which the unit tests drive directly; what
-/// the simulation adds is the invariant the arms stand for — a running pool's
-/// ceiling never moves.
-const CONFIGURE_INVALID: u64 = 20;
-const CONFIGURE_IN_FORCE: u64 = 21;
-const CONFIGURE_ALREADY: u64 = 22;
-const CONFIGURE_IN_USE: u64 = 23;
-
 /// One seeded run of the pool.
 struct Sim {
     /// The state under test.
@@ -100,9 +90,6 @@ struct Sim {
     ceiling: usize,
     /// The bound bounded submits are held to.
     limit: usize,
-    /// Whether this pool was built by a configure call, as
-    /// [`super::configure_blocking_pool`] builds it, or by first use.
-    configured_at_birth: bool,
     /// The scheduled step at which shutdown closes admission.
     drain_at: usize,
     /// Each job's fate, by job number.
@@ -120,25 +107,22 @@ struct Sim {
 }
 
 impl Sim {
-    /// A pool shaped by `seed`: ceiling 1 to 4, bound 1 to 8, a birth by
-    /// configure or by first use, and the step shutdown arrives at.
+    /// A pool shaped by `seed`: ceiling 1 to 4, fixed when the pool is built
+    /// (ADR 0119), bound 1 to 8, and the step shutdown arrives at.
     fn new(seed: u64) -> Self {
         let mut rng = Rng::new(seed);
         let ceiling = rng.below(4).saturating_add(1);
         let limit = rng.below(8).saturating_add(1);
-        let configured_at_birth = rng.below(4) == 0;
         let drain_at = rng.below(STEPS);
         let mut trace = initial_trace();
         fold_usize(&mut trace, ceiling);
         fold_usize(&mut trace, limit);
-        fold(&mut trace, u64::from(configured_at_birth));
         fold_usize(&mut trace, drain_at);
         Self {
             state: PoolState::new(),
             threads: Vec::new(),
             ceiling,
             limit,
-            configured_at_birth,
             drain_at,
             fates: Vec::new(),
             runs: Vec::new(),
@@ -256,44 +240,6 @@ impl Sim {
         }
     }
 
-    /// Attempt to fix the ceiling mid-run, as [`super::configure_blocking_pool`]
-    /// would: the pool exists, so every arm refuses, the ceiling stands, and
-    /// no work the pool holds is moved. The arms mirror
-    /// [`super::configure_decision`], which the unit tests drive directly;
-    /// what this step adds is that no arm disturbs the pool's accounting.
-    fn configure(&mut self) {
-        let proposed = self.rng.below(9);
-        let before = (
-            self.state.queue.len(),
-            self.state.live,
-            self.state.idle,
-            self.state.wakeups,
-        );
-        let arm = if proposed < 1 {
-            CONFIGURE_INVALID
-        } else if self.configured_at_birth {
-            if proposed == self.ceiling {
-                CONFIGURE_IN_FORCE
-            } else {
-                CONFIGURE_ALREADY
-            }
-        } else {
-            CONFIGURE_IN_USE
-        };
-        assert_eq!(
-            before,
-            (
-                self.state.queue.len(),
-                self.state.live,
-                self.state.idle,
-                self.state.wakeups
-            ),
-            "a configure attempt moved work it must not touch: {}",
-            self.at()
-        );
-        fold(&mut self.trace, arm);
-    }
-
     /// Advance thread `index` by one step of [`super::Pool::run`]. In a
     /// settle, a parked thread's keep-alive runs out rather than waking
     /// spuriously.
@@ -404,11 +350,10 @@ impl Sim {
                 }
                 fold_usize(&mut self.trace, 9);
             }
-            let pick = self.rng.below(self.threads.len().saturating_add(3));
+            let pick = self.rng.below(self.threads.len().saturating_add(2));
             match pick {
                 0 => self.submit(),
-                1 => self.configure(),
-                index => self.advance(index.saturating_sub(2), false),
+                index => self.advance(index.saturating_sub(1), false),
             }
             self.check();
         }
@@ -485,4 +430,108 @@ fn sim_a_seed_replays_its_trace_and_distinct_seeds_diverge() {
     }
     let [first, second, ..] = SWEEP_SEEDS;
     assert_distinct_seeds_diverge(sweep, first, second);
+}
+
+/// Source: the fourth Opus risk review of #1252: a root scope's pool kept its
+/// idle threads parked for the keep-alive after every handle to it was gone,
+/// so threads grew with request rate (ADR 0119). Requirement: while any clone
+/// holds the pool it stays open, and the last handle to drop closes admission,
+/// which sends every parked thread away at once.
+#[test]
+fn dropping_the_last_handle_closes_the_pool() {
+    use super::{BlockingPool, block_on, lock};
+    use std::sync::Arc;
+    let pool = BlockingPool::new();
+    let kept = pool.clone();
+    let inner = Arc::clone(&pool.pool.0);
+    assert!(matches!(block_on(pool.spawn_blocking(|| 1_u8)), Ok(1)));
+    drop(pool);
+    assert!(
+        !lock(&inner.state).draining,
+        "a clone still holds the pool open"
+    );
+    drop(kept);
+    assert!(
+        lock(&inner.state).draining,
+        "the last handle closed admission, so its parked threads leave now"
+    );
+}
+
+/// A starter that starts a pool's first two threads and refuses every later
+/// one, as an OS out of threads does. The caller's `Arc`, the clone handed
+/// here and one per live thread are what the count holds.
+fn two_threads_then_none(
+    pool: std::sync::Arc<super::Pool>,
+    first: super::Handoff,
+) -> std::io::Result<super::ThreadHandle> {
+    if std::sync::Arc::strong_count(&pool) <= 3 {
+        return super::start_os_thread(pool, first);
+    }
+    Err(std::io::Error::new(
+        std::io::ErrorKind::OutOfMemory,
+        "injected: no thread",
+    ))
+}
+
+/// Source: the fifth Opus risk review of #1252: no test reached the branch
+/// where a panicking job's departure cannot start a replacement while another
+/// thread lives, so a branch that dropped the queued job would pass every test
+/// and leave its awaiter waiting (ADR 0120). Requirement: the job goes back to
+/// the head of the queue, and the live thread runs it when its own job ends.
+#[test]
+fn a_refused_replacement_beside_a_live_thread_requeues_the_job_at_the_front()
+-> Result<(), Box<dyn std::error::Error>> {
+    use super::{JoinError, Pool, block_on, lock, spawn_blocking_on};
+    use std::sync::{Arc, mpsc};
+    let pool = Arc::new(Pool::new(2, two_threads_then_none));
+    let (busy_go, busy_wait) = mpsc::sync_channel::<()>(1);
+    let (panic_go, panic_wait) = mpsc::sync_channel::<()>(1);
+    let (started, both_started) = mpsc::sync_channel::<()>(2);
+    let busy_started = started.clone();
+    let busy = spawn_blocking_on(&pool, move || {
+        busy_started.send(()).is_ok() && busy_wait.recv().is_ok()
+    });
+    let panicking = spawn_blocking_on(&pool, move || -> bool {
+        let ready = started.send(()).is_ok() && panic_wait.recv().is_ok();
+        assert!(
+            !std::hint::black_box(ready),
+            "deliberate: it panics once a job waits"
+        );
+        ready
+    });
+    both_started.recv()?;
+    both_started.recv()?;
+    let queued = spawn_blocking_on(&pool, || 2_u32);
+    assert_eq!(
+        lock(&pool.state).queue.len(),
+        1,
+        "both threads are busy, so the job waits"
+    );
+    panic_go.send(())?;
+    assert!(matches!(block_on(panicking), Err(JoinError::Panicked)));
+    // The departure leaves the count and requeues under one lock, so a reader
+    // that sees one thread live also sees the job back in the queue.
+    let mut spins = 0_u64;
+    while lock(&pool.state).live != 1 && spins < 100_000_000 {
+        std::thread::yield_now();
+        spins = spins.saturating_add(1);
+    }
+    let state = lock(&pool.state);
+    assert_eq!(
+        state.live, 1,
+        "the panicked thread left and no replacement started"
+    );
+    assert_eq!(
+        state.queue.len(),
+        1,
+        "the refused replacement's job went back to the queue"
+    );
+    drop(state);
+    busy_go.send(())?;
+    assert!(matches!(block_on(busy), Ok(true)));
+    assert!(
+        matches!(block_on(queued), Ok(2)),
+        "the live thread reached the requeued job"
+    );
+    Ok(())
 }

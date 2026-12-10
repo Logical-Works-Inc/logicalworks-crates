@@ -81,6 +81,7 @@ use std::path::Path;
 use std::time::SystemTime;
 
 use lgwks_std::hash::{Digest, blake3};
+use lgwks_std::task::BlockingPool;
 
 // Defined with the verb whose failure carries them, so the world layer's error
 // names `Unstable` without importing this protocol; the paths stay what they were.
@@ -356,16 +357,31 @@ where
 
 /// Read a file until two reads of it agree.
 ///
-/// The blocking read runs on the estate's blocking pool rather than on the
+/// The blocking read runs on the caller's `pool` (ADR 0119) rather than on the
 /// caller's thread, because every `Observe::poll` in this crate is polled on a
 /// runtime's executor and a filesystem read parked on it is a stalled tick for
 /// every task beside it.
 ///
 /// # Errors
 ///
-/// [`ReadFailure::Unreadable`] when the file cannot be opened or read, and
+/// [`ReadFailure::Unreadable`] when the file cannot be opened or read, or the
+/// pool refused, dropped or lost the read (ADR 0120), and
 /// [`ReadFailure::Unstable`] when it never settled.
-pub async fn read_stable_file(path: &Path) -> Result<Reading, ReadFailure> {
+///
+/// # Examples
+///
+/// ```
+/// use std::path::Path;
+/// use lgwks_bot::stability::read_stable_file;
+/// use lgwks_std::task::{BlockingPool, block_on};
+///
+/// let pool = BlockingPool::new();
+/// let manifest = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+/// let reading = block_on(read_stable_file(&pool, &manifest))?;
+/// assert!(reading.bytes().starts_with(b"[package]"));
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+pub async fn read_stable_file(pool: &BlockingPool, path: &Path) -> Result<Reading, ReadFailure> {
     let owned = path.to_path_buf();
     // The whole loop runs inside the blocking task, so each pass through
     // `read_file` is a fresh open of the path. A loop that read once and then
@@ -373,20 +389,22 @@ pub async fn read_stable_file(path: &Path) -> Result<Reading, ReadFailure> {
     // twice, which is the defect this module exists to remove.
     // The bounded form: a full queue or a closed pool is a typed refusal the
     // caller reads as an unreadable subject, never an unbounded backlog.
-    let blocking = match lgwks_std::task::try_spawn_blocking(move || settle_file(&owned)) {
-        Ok(handle) => handle,
-        Err(refused) => {
-            let refusal = Err(ReadFailure::Unreadable {
-                cause: Box::new(refused),
-            });
+    let joined: Result<_, Box<dyn std::error::Error + Send + Sync>> =
+        match pool.try_spawn_blocking(move || settle_file(&owned)) {
+            Ok(handle) => handle.await.map_err(Into::into),
+            Err(refused) => Err(refused.into()),
+        };
+    match joined {
+        Ok(reading) => reading,
+        Err(cause) => {
+            let refusal = Err(ReadFailure::Unreadable { cause });
             lgwks_std::trace::debug!(
                 error = ?refusal.as_ref().err(),
-                "read_stable_file: returning an error to the caller"
+                "read_stable_file: the pool did not return the read"
             );
-            return refusal;
+            refusal
         }
-    };
-    blocking.await
+    }
 }
 
 /// How many bytes one `read` call asks a file for.

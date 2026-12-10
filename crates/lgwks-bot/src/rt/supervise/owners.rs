@@ -107,6 +107,10 @@ pub(super) struct CleanupOwners {
     pub(super) registered: Notify,
     /// Spawned process tasks that have not yet returned; see [`LiveProcess`].
     pub(super) live: std::sync::atomic::AtomicUsize,
+    /// The pool this supervisor's process identity reads and running-group
+    /// scratch sweeps go to (ADR 0119): one per supervisor, carried to every
+    /// group it starts beside the cleanup obligations it already carries.
+    pub(super) blocking: lgwks_std::task::BlockingPool,
 }
 
 /// One spawned process task that has not yet returned.

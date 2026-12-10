@@ -252,7 +252,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         armed: true,
     };
     let stop = std::sync::Arc::clone(&cancel.stop);
-    let server = lgwks_std::task::try_spawn_blocking(move || serve(&listener, bodies, &stop))
+    let server = lgwks_std::task::BlockingPool::new()
+        .try_spawn_blocking(move || serve(&listener, bodies, &stop))
         .map_err(std::io::Error::other)?;
 
     let exchange = Options::default()
@@ -275,7 +276,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut send_overhead = send_samples(&host)?;
     report("send", &mut send_overhead)?;
 
-    lgwks_std::task::block_on(server);
+    lgwks_std::task::block_on(server).map_err(std::io::Error::other)?;
     cancel.disarm();
     let mut out = std::io::stdout().lock();
     writeln!(out, "samples per word: {SAMPLES}")?;

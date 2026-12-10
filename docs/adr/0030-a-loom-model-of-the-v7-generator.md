@@ -1,7 +1,8 @@
 # ADR 0030: a loom model of the v7 generator
 
 Status: **accepted**, 2026-11-12. The Director's order was "I DO NOT FUCKING UNDERSTAND WHY YOU
-MENTION BLOCKERS YOU CAN JUST FUCKING FIX."
+MENTION BLOCKERS YOU CAN JUST FUCKING FIX." The generator it models is caller-owned since ADR 0119; the
+model, which drives one `V7State` from many threads, is unchanged.
 
 Stakeholders: the Director; every consumer that keys records by `Uuid::new_v7`; logical_ci's A02 verdict.
 Concerns: an ordering claim about threads that no test explored; a verdict that stayed UNMEASURED.

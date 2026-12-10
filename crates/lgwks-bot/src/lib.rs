@@ -191,6 +191,7 @@ pub mod domain {
     //! the crate root. Nine generic words — `fs`, `net`, `sys`, `data` — read
     //! like the standard library's at a call site that has not imported this
     //! crate's prelude, and a second path is a second thing to keep stable.
+    pub(crate) mod blocking;
     pub mod cas;
     pub mod chat;
     pub mod data;

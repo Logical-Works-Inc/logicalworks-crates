@@ -28,6 +28,7 @@ pub(super) async fn observe_pid_without_reaping(
     pid: i32,
     deadline: Option<Duration>,
     token: &CancellationToken,
+    blocking: &lgwks_std::task::BlockingPool,
 ) -> ProcessObservation {
     if pid <= 0 {
         return ProcessObservation::Unobservable;
@@ -57,7 +58,7 @@ pub(super) async fn observe_pid_without_reaping(
         // A writer that ignores `TMPDIR` can pile up files for as long as the
         // group lives, so the abandoned-file sweep also runs here, at most once
         // per interval per process (INV-BOT-TEMP-1).
-        super::scratch::sweep_while_running().await;
+        super::scratch::sweep_while_running(blocking).await;
         if token
             .run_until_cancelled(crate::rt::time::sleep(Duration::from_millis(5)))
             .await
@@ -131,6 +132,9 @@ pub(super) async fn drive_process_observed(
         out_limit,
         err_limit,
     } = bounds;
+    // The supervisor's pool, carried by the group's owners, for the sweep
+    // the exit observation runs (ADR 0119).
+    let blocking = group.owners.blocking.clone();
     let pid = match child.group() {
         Ok(pid) => Some(pid),
         Err(error) => {
@@ -160,7 +164,7 @@ pub(super) async fn drive_process_observed(
     // that borrow ends when this future completes.
     let wait = async {
         let observation = match pid {
-            Some(pid) => observe_pid_without_reaping(clock, pid, deadline, token).await,
+            Some(pid) => observe_pid_without_reaping(clock, pid, deadline, token, &blocking).await,
             None => ProcessObservation::Unobservable,
         };
         if matches!(observation, ProcessObservation::Exited) {

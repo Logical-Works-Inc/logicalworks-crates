@@ -4,26 +4,27 @@
 //! takes the next item only when it has finished its last, so no more than
 //! [`workers_for`] items are ever in progress. That makes the bound a property
 //! of construction rather than of a counter someone must remember to decrement,
-//! and it is the only thing a caller can raise or lower. The workers run on
-//! `lgwks_std::task`'s blocking pool, which is bounded and owned by the process,
-//! and are awaited together, so nothing outlives the call that started it.
+//! and it is the only thing a caller can raise or lower. The workers run on a
+//! `lgwks_std::task::BlockingPool` the call owns (ADR 0119), and are awaited
+//! together, so nothing outlives the call that started it.
 //!
-//! A job that panics costs its own item and no other: the panic is caught at
-//! the item, the item's slot reports it, and the worker takes the next one.
+//! A job that panics costs its own item and no other: the item's slot is
+//! marked before the job runs, so the panic ends that worker with the mark as
+//! the item's outcome, and the items it never reached run in the next round.
+//! No unwind is caught (ADR 0120).
 
 use std::fmt;
 use std::iter::Enumerate;
-use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::vec::IntoIter;
 
-use lgwks_std::task::{block_on, join_all, try_spawn_blocking};
+use lgwks_std::task::{BlockingPool, block_on, join_all};
 
 /// The shared cursor over the items, each with its position.
 type Cursor<I> = Mutex<Enumerate<IntoIter<I>>>;
 
-/// What one worker brings back: its items' positions and outcomes.
-type Finished<T> = Vec<(usize, Result<T, PoolError>)>;
+/// One outcome slot per item, filled in place by the worker that ran it.
+type Slots<T> = Mutex<Vec<Option<Result<T, PoolError>>>>;
 
 /// Why an item has no result.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -73,7 +74,10 @@ pub(super) fn workers_for(limit: usize, items: usize) -> usize {
 
 /// Runs `job` on every item with at most `limit` in progress at once.
 ///
-/// Results come back in input order whatever order the items finished in.
+/// Results come back in input order whatever order the items finished in. The
+/// work runs in rounds: a round ends when its workers have drained the cursor,
+/// or when every one of them has ended with the item it panicked on. Each such
+/// end spends one item, so the rounds end.
 pub(super) fn run<I, T, F>(items: Vec<I>, limit: usize, job: F) -> Done<T>
 where
     I: Send + 'static,
@@ -81,42 +85,55 @@ where
     F: Fn(I) -> T + Send + Sync + 'static,
 {
     let total = items.len();
-    let workers = workers_for(limit, total);
     let cursor: Arc<Cursor<I>> = Arc::new(Mutex::new(items.into_iter().enumerate()));
+    let slots: Arc<Slots<T>> = Arc::new(Mutex::new((0..total).map(|_| None).collect()));
     let job = Arc::new(job);
-    let mut handles = Vec::with_capacity(workers);
+    let pool = BlockingPool::new();
     let mut refusal = None;
-    for _ in 0..workers {
-        let worker_cursor = Arc::clone(&cursor);
-        let worker_job = Arc::clone(&job);
-        match try_spawn_blocking(move || work(&worker_cursor, worker_job.as_ref())) {
-            Ok(handle) => handles.push(handle),
-            Err(error) => {
-                refusal = Some(error.to_string());
-                break;
+    let mut most = 0;
+    loop {
+        let workers = workers_for(limit, left(&cursor));
+        let mut handles = Vec::with_capacity(workers);
+        for _ in 0..workers {
+            let worker_cursor = Arc::clone(&cursor);
+            let worker_slots = Arc::clone(&slots);
+            let worker_job = Arc::clone(&job);
+            match pool.try_spawn_blocking(move || {
+                work(&worker_cursor, &worker_slots, worker_job.as_ref())
+            }) {
+                Ok(handle) => handles.push(handle),
+                Err(error) => {
+                    refusal = Some(error.to_string());
+                    break;
+                }
             }
         }
-    }
-    let started = handles.len();
-    let finished: Vec<Finished<T>> = block_on(join_all(handles));
-
-    let mut slots: Vec<Option<Result<T, PoolError>>> = (0..total).map(|_| None).collect();
-    for (position, outcome) in finished.into_iter().flatten() {
-        if let Some(slot) = slots.get_mut(position) {
-            *slot = Some(outcome);
+        if handles.is_empty() {
+            break;
+        }
+        most = most.max(handles.len());
+        // A worker that panicked left its item marked; its join says only
+        // that it ended (ADR 0120), which is traced and already accounted for.
+        for ended in block_on(join_all(handles))
+            .into_iter()
+            .filter_map(Result::err)
+        {
+            lgwks_std::trace::debug!(%ended, "freshness pool: a worker ended with its item");
         }
     }
+
     // With no worker started, every item is still on the cursor: say so for
     // each, rather than leaving a hole.
     let reason = match refusal {
         Some(reason) => reason,
         None => "the pool started no worker".to_owned(),
     };
-    let results = slots
+    let filled = std::mem::take(&mut *lock(&slots));
+    let results = filled
         .into_iter()
         .map(|slot| match slot {
             Some(outcome) => outcome,
-            None if started == 0 => Err(PoolError::Refused {
+            None if most == 0 => Err(PoolError::Refused {
                 reason: reason.clone(),
             }),
             None => Err(PoolError::Lost),
@@ -124,38 +141,54 @@ where
         .collect();
     Done {
         results,
-        workers: started,
+        workers: most,
     }
 }
 
 /// One worker: takes the next item, runs the job on it, and repeats until the
 /// cursor is empty.
-fn work<I, T, F>(cursor: &Cursor<I>, job: &F) -> Finished<T>
+///
+/// The item's slot is marked [`PoolError::Panicked`] before the job runs and
+/// overwritten with the value after it, so a job that panics ends this
+/// worker's thread with the mark in place, and that mark is the outcome.
+fn work<I, T, F>(cursor: &Cursor<I>, slots: &Slots<T>, job: &F)
 where
     F: Fn(I) -> T,
 {
-    let mut finished = Vec::new();
     while let Some((position, item)) = next(cursor) {
-        let outcome = match catch_unwind(AssertUnwindSafe(|| job(item))) {
-            Ok(value) => Ok(value),
-            Err(_payload) => Err(PoolError::Panicked),
-        };
-        finished.push((position, outcome));
+        record(slots, position, Err(PoolError::Panicked));
+        let value = job(item);
+        record(slots, position, Ok(value));
     }
-    finished
 }
 
-/// The next item, taking the lock for that and nothing else.
-///
-/// The guard is gone before the job runs, so no lock is held across the
-/// blocking call. A poisoned lock still guards a consistent cursor, because
-/// the only thing done under it is moving one item out.
+/// The next item, taking the lock for that and nothing else: the guard is
+/// gone when this returns, so no lock is held across the job.
 fn next<I>(cursor: &Cursor<I>) -> Option<(usize, I)> {
-    let mut guard = match cursor.lock() {
+    lock(cursor).next()
+}
+
+/// How many items are still on the cursor.
+fn left<I>(cursor: &Cursor<I>) -> usize {
+    lock(cursor).len()
+}
+
+/// Write `outcome` into the slot at `position`.
+fn record<T>(slots: &Slots<T>, position: usize, outcome: Result<T, PoolError>) {
+    if let Some(slot) = lock(slots).get_mut(position) {
+        *slot = Some(outcome);
+    }
+}
+
+/// The guard of `mutex`, taken for one move in or out and nothing else.
+///
+/// A poisoned lock still guards consistent data: no guard is held across a
+/// job, so the only thing ever done under it is moving one value.
+fn lock<V>(mutex: &Mutex<V>) -> MutexGuard<'_, V> {
+    match mutex.lock() {
         Ok(guard) => guard,
         Err(poisoned) => poisoned.into_inner(),
-    };
-    guard.next()
+    }
 }
 
 #[cfg(test)]

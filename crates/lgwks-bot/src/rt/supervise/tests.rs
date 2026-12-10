@@ -60,7 +60,7 @@ fn non_unix_process_group_run_is_refused_as_unsupported() {
 /// Panic on the calling task, carrying `message` as the payload.
 ///
 /// It rides a deliberately false assertion, the estate form (`lgwks_std`
-/// `spawn_blocking_panic_resumes_on_joiner`, `tests/it/rt_async_tier.rs`),
+/// `a_panicked_job_is_a_value_and_frees_its_slot`, `tests/it/rt_async_tier.rs`),
 /// because the workspace forbids `panic` with no test carve-out. It reports on
 /// the task that observes it and never aborts the process.
 fn explode(message: &'static str) {

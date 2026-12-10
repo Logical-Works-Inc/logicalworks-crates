@@ -481,7 +481,7 @@ impl EcsBot {
     ///
     /// This is the adapter for **runtime-independent futures**: polls and
     /// actions that complete without a timer or an I/O driver. Immediate
-    /// futures, `lgwks_std::task::spawn_blocking` work, and a channel fed by
+    /// futures, `lgwks_std::task::BlockingPool` work, and a channel fed by
     /// another thread all belong here; it drives the same four phases as
     /// [`EcsBot::tick_async`] with `lgwks_std::task::block_on`, which parks
     /// this thread until they resolve.

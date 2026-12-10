@@ -8,7 +8,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::task::{Context, Poll, Wake, Waker};
 
 #[cfg(doc)]
-use super::spawn_blocking;
+use super::BlockingPool;
 use super::{lock, wait};
 
 // ── block_on ───────────────────────────────────────────────────────────────
@@ -142,7 +142,7 @@ pub fn block_on<F: Future>(future: F) -> F::Output {
 ///
 /// Cancellation: dropping the returned future drops every child that has not
 /// resolved, which cancels a child only if that child is cancel-safe on drop.
-/// It does not stop work already handed to [`spawn_blocking`]: a dropped
+/// It does not stop work already handed to [`BlockingPool::spawn_blocking`]: a dropped
 /// `JoinHandle` drops the handle, not the pool thread, which runs its closure
 /// to completion. A caller that must stop in-flight blocking work has
 /// to arrange that cooperatively inside the closure.

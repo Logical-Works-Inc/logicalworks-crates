@@ -344,3 +344,65 @@ fn sim_distinct_seeds_draw_different_verdicts() -> Outcome {
     );
     Ok(())
 }
+
+/// ADR 0119: every proof one grant set issues carries that set's one blocking
+/// pool, and a domain runs its work on the proof's pool, so every domain one
+/// bot calls shares one thread ceiling. The risk review of #1252 found each
+/// domain building a 512-thread pool of its own, so a bot with ten thousand
+/// endpoints kept up to ten thousand threads where one ceiling held before.
+#[test]
+fn every_proof_one_grant_set_issues_runs_its_domain_on_one_pool() -> Result<(), KernelError> {
+    use crate::verb::Observe;
+    use lgwks_std::task::{PoolShutdown, SpawnError, block_on};
+    let grants = GrantSet::empty().grant(Cap::fs());
+    let first = grants.issue(&[Cap::fs()])?;
+    let second = grants.issue(&[Cap::fs()])?;
+    let other = GrantSet::empty().grant(Cap::fs()).issue(&[Cap::fs()])?;
+    assert!(matches!(
+        first.blocking().shutdown(Duration::from_secs(5)),
+        PoolShutdown::Drained { .. }
+    ));
+    assert!(
+        matches!(
+            second.blocking().try_spawn_blocking(|| ()),
+            Err(SpawnError::Shutdown)
+        ),
+        "a second proof from the set carries the same, now closed, pool"
+    );
+    let polled = block_on(crate::domain::fs::Path::new(".").poll((second, ())));
+    let refusal = format!("{polled:?}");
+    assert!(
+        refusal.contains("DomainError") && refusal.contains("Refused"),
+        "the domain ran on the proof's closed pool and refused: {refusal}"
+    );
+    let own = block_on(crate::domain::fs::Path::new(".").poll((other, ())));
+    assert!(own.is_ok(), "another grant set's pool is its own: {own:?}");
+    Ok(())
+}
+
+/// Source: the third Opus risk review of #1252: script `observe` and `act`
+/// issued each step's proof from a new `GrantSet`, so every step opened a
+/// 512-thread pool of its own and the run's ceiling bounded nothing.
+/// Requirement: the narrowed grant a step holds runs its blocking work on its
+/// run's pool, so a closed run pool refuses the step's job.
+#[cfg(feature = "script")]
+#[test]
+fn a_script_steps_narrowed_grant_runs_on_the_runs_pool() -> Result<(), String> {
+    use crate::script::{Scope, Tenant, exactly};
+    use lgwks_std::task::{PoolShutdown, SpawnError};
+    let scope = Scope::root(Tenant::new("acme").map_err(|error| error.to_string())?);
+    let caps = [Cap::fs()];
+    let proof = exactly(&scope, &caps)
+        .issue(&caps)
+        .map_err(|refused| format!("{refused:?}"))?;
+    assert!(matches!(
+        scope.blocking().shutdown(Duration::from_secs(5)),
+        PoolShutdown::Drained { .. }
+    ));
+    let refused = proof.blocking().try_spawn_blocking(|| 1_u32);
+    assert!(
+        matches!(refused, Err(SpawnError::Shutdown)),
+        "the step's proof must run on its run's pool, which is closed"
+    );
+    Ok(())
+}
