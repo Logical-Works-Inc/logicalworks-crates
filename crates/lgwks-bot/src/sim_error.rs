@@ -524,3 +524,55 @@ fn a_panicking_job_and_a_closed_pool_each_reach_their_reading_through_run() {
         "a closed pool ran nothing: {closed:?}"
     );
 }
+
+/// Source: the second Opus risk review of #1252. `exchange_once` held its own
+/// copy of the join split, and no test drove it, so swapped arms would read a
+/// fetch that panicked mid-POST as never sent and the retry loop would send it
+/// again (RFC 9110 section 9.2.2: only an idempotent request may be repeated).
+/// Requirement: a fetch the pool never ran is retryable; any other ending is not.
+#[cfg(all(feature = "net", feature = "script"))]
+#[test]
+fn a_fetch_job_that_ended_without_its_answer_retries_only_when_nothing_ran() -> Result<(), String> {
+    use crate::script::fetch::ended_without_answer;
+    use crate::script::{Scope, Tenant};
+    use lgwks_std::task::{JoinError, SpawnError};
+    let scope = Scope::root(Tenant::new("acme").map_err(|error| error.to_string())?);
+    for ended in [
+        JoinError::Abandoned,
+        JoinError::Refused(SpawnError::Shutdown),
+    ] {
+        let read = ended_without_answer(&scope, &ended);
+        assert!(
+            read.is_retryable(),
+            "a fetch the pool never ran sent nothing, so another attempt is safe: {read:?}"
+        );
+    }
+    for ended in [JoinError::Panicked, JoinError::Polled] {
+        let read = ended_without_answer(&scope, &ended);
+        assert!(
+            !read.is_retryable(),
+            "a fetch that may have sent its request is never sent again: {read:?}"
+        );
+    }
+    Ok(())
+}
+
+/// Source: the second Opus risk review of #1252: `read_stable_file` was only
+/// driven on an open pool, so its refusal path was never reached. Requirement:
+/// a pool that will not run the read is an unreadable subject, returned at
+/// once, never a hang and never a settled value.
+#[test]
+fn a_stable_read_on_a_closed_pool_is_unreadable_at_once() {
+    use crate::stability::{ReadFailure, read_stable_file};
+    use lgwks_std::task::{BlockingPool, PoolShutdown, block_on};
+    let pool = BlockingPool::new();
+    assert!(matches!(
+        pool.shutdown(std::time::Duration::from_secs(5)),
+        PoolShutdown::Drained { .. }
+    ));
+    let read = block_on(read_stable_file(&pool, &std::env::temp_dir()));
+    assert!(
+        matches!(read, Err(ReadFailure::Unreadable { .. })),
+        "a closed pool read nothing: {read:?}"
+    );
+}

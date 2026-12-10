@@ -3,12 +3,12 @@
 //! INV-TASK-ZERO-RUNTIME: futures are driven to completion on the current
 //! thread using `std::task::Wake` and a condition variable, with zero background
 //! reactors and zero external dependencies. Blocking work runs on a
-//! [`BlockingPool`] the caller owns (ADR 0119), like a tokio `Runtime`: each
-//! pool is bounded (512 threads, or the ceiling
-//! [`BlockingPool::with_threads`] fixes), starts its threads on first use, and
-//! lets them exit after ten idle seconds, so a pool with no blocking work
-//! holds no thread. Two pools are two ceilings: one tenant's burst never
-//! queues behind another's. [`BlockingPool::shutdown`] closes admission, lets
+//! [`BlockingPool`](crate::task::BlockingPool) the caller owns (ADR 0119), like a tokio
+//! `Runtime`: each pool is bounded (512 threads, or the ceiling
+//! [`with_threads`](crate::task::BlockingPool::with_threads) fixes), starts its threads on
+//! first use, and lets them exit after ten idle seconds, so a pool with no blocking work
+//! holds no thread. Two pools are two ceilings: one tenant's burst never queues behind
+//! another's. [`shutdown`](crate::task::BlockingPool::shutdown) closes admission, lets
 //! the admitted jobs finish, and joins every pool thread within a
 //! caller-given deadline.
 //!
@@ -17,13 +17,13 @@
 //! - [`block_on`] drives one future to completion on the calling thread.
 //! - [`join_all`] drives many futures concurrently on the calling thread and
 //!   returns their outputs in input order.
-//! - [`BlockingPool::spawn_blocking`] runs one blocking closure on the pool
-//!   and returns a future for its outcome, so a blocking syscall (file read,
-//!   HTTP) does not stall the sibling futures driven by [`join_all`] or
-//!   [`block_on`]. [`BlockingPool::try_spawn_blocking`] is the same with a
-//!   bounded queue and a typed [`SpawnError`] instead of an unbounded wait.
-//!   A job's failure is a value, [`JoinError`], and nothing unwinds across
-//!   the pool (ADR 0120).
+//! - [`spawn_blocking`](crate::task::BlockingPool::spawn_blocking) runs one blocking closure
+//!   on the pool and returns a future for its outcome, so a blocking syscall (file read,
+//!   HTTP) does not stall the sibling futures driven by [`join_all`] or [`block_on`].
+//!   [`try_spawn_blocking`](crate::task::BlockingPool::try_spawn_blocking) is the same with
+//!   a bounded queue and a typed [`SpawnError`](crate::task::SpawnError) instead of an
+//!   unbounded wait. A job's failure is a value, [`JoinError`](crate::task::JoinError), and
+//!   nothing unwinds across the pool (ADR 0120).
 //!
 //! Together these replace `tokio`, `futures`, `pollster`, and `async-trait`
 //! for applications that only need to await futures, await a bounded set of

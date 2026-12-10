@@ -663,3 +663,50 @@ fn shutdown_retains_every_report_even_past_the_cap() {
         );
     });
 }
+
+/// Source: the second Opus risk review of #1252: no test drove a panicking
+/// identity read through `spawn_process_reading`. ADR 0120 makes a job's
+/// panic a value. Requirement: the spawn returns an I/O error naming the
+/// panic, places no task, and its guards give the slot back for the next spawn.
+#[cfg(all(unix, feature = "process"))]
+#[test]
+fn a_panicking_identity_read_is_an_io_error_and_places_no_task() {
+    use crate::rt::process::ProcessSpec;
+    use lgwks_std::task::JoinError;
+
+    block_on(async {
+        let mut supervisor = Supervisor::new(1);
+        let spawned_before = supervisor.stats().spawned;
+        let mut spec = ProcessSpec::new("sh");
+        spec.arg("-c").arg("exit 0");
+        let read = supervisor
+            .spawn_process_reading(&spec, false, |group: i32| -> std::io::Result<i32> {
+                assert_eq!(
+                    std::hint::black_box(group),
+                    -1,
+                    "deliberate: the read panics"
+                );
+                Ok(group)
+            })
+            .await;
+        let cause = read
+            .as_ref()
+            .err()
+            .and_then(std::io::Error::get_ref)
+            .and_then(|cause| cause.downcast_ref::<JoinError>());
+        assert!(
+            matches!(cause, Some(JoinError::Panicked)),
+            "the panicking read must come back as its own error: {read:?}"
+        );
+        assert_eq!(
+            supervisor.stats().spawned,
+            spawned_before,
+            "a spawn whose identity was never learned places no task"
+        );
+        let next = supervisor.spawn_process(&spec).await;
+        assert!(
+            next.is_ok(),
+            "the one slot came back with the dropped guards: {next:?}"
+        );
+    });
+}

@@ -2,8 +2,9 @@
 //! parsing. Generated values carry their version and the RFC variant bits;
 //! parsing and raw-byte construction accept any 128-bit UUID value without
 //! imposing a version. A version 7 value sorts in the order one caller-owned
-//! [`V7Generator`] issued it (ADR 0119): see it for the policy under a
-//! backwards clock, several identifiers in one millisecond and a spent counter.
+//! [`V7Generator`](crate::id::V7Generator) issued it (ADR 0119): see it for
+//! the policy under a backwards clock, several identifiers in one millisecond
+//! and a spent counter.
 
 use std::error::Error;
 use std::fmt;
