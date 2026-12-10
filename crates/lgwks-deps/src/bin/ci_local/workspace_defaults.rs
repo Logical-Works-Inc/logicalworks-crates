@@ -64,46 +64,84 @@ fn is_dependency_table(path: &str) -> bool {
             || path.ends_with(".build-dependencies")))
 }
 
+/// One dependency as a manifest declares it, in either spelling.
+struct Dependency {
+    /// The dependency table it sits in, `dependencies` or `target.<cfg>.dependencies`.
+    table: String,
+    /// The dependency's key.
+    name: String,
+    /// Whether it says `workspace = true`.
+    inherits: bool,
+    /// Whether it says `default-features = false`, in either key spelling.
+    defaults_off: bool,
+}
+
+/// Every dependency under a table `is_table` accepts: each `name = ...` entry
+/// of the table itself, and each dotted `[<table>.<name>]` table as one entry
+/// (cargo reads both spellings alike).
+fn dependency_entries(manifest: &str, is_table: fn(&str) -> bool) -> Vec<Dependency> {
+    let mut found = Vec::new();
+    for table in read_tables(manifest) {
+        if is_table(&table.path) {
+            for entry in table.entries {
+                let (inherits, defaults_off) = match entry.value {
+                    Value::Raw(ref raw) => (
+                        inline_table_has(raw, "workspace", "true"),
+                        disables_defaults(raw),
+                    ),
+                    Value::Text(_) | Value::List(_) => (false, false),
+                };
+                found.push(Dependency {
+                    table: table.path.clone(),
+                    name: entry.key,
+                    inherits,
+                    defaults_off,
+                });
+            }
+        } else if let Some((parent, name)) = table.path.rsplit_once('.')
+            && is_table(parent)
+        {
+            let says = |key: &str, expected: &str| {
+                table.entries.iter().any(|entry| {
+                    entry.key == key
+                        && matches!(entry.value, Value::Raw(ref raw) if raw.trim() == expected)
+                })
+            };
+            found.push(Dependency {
+                table: parent.to_owned(),
+                name: name.trim_matches(['"', '\'']).to_owned(),
+                inherits: says("workspace", "true"),
+                defaults_off: says("default-features", "false")
+                    || says("default_features", "false"),
+            });
+        }
+    }
+    found
+}
+
 /// Every workspace-inherited dependency in `members` that sets
 /// `default-features = false` while root `[workspace.dependencies]` leaves
 /// default features on, one refusal line each.
 fn overrides(root_manifest: &str, members: &[(&str, &str)]) -> Vec<String> {
-    let mut defaults_on = std::collections::BTreeSet::new();
-    for table in read_tables(root_manifest) {
-        if table.path != "workspace.dependencies" {
-            continue;
-        }
-        for entry in table.entries {
-            let off = match entry.value {
-                Value::Raw(ref raw) => disables_defaults(raw),
-                Value::Text(_) | Value::List(_) => false,
-            };
-            if !off {
-                defaults_on.insert(entry.key);
-            }
-        }
-    }
+    let defaults_on: std::collections::BTreeSet<String> =
+        dependency_entries(root_manifest, |path| path == "workspace.dependencies")
+            .into_iter()
+            .filter(|dependency| !dependency.defaults_off)
+            .map(|dependency| dependency.name)
+            .collect();
     let mut violations = Vec::new();
     for &(manifest_path, manifest_text) in members {
-        for table in read_tables(manifest_text) {
-            if !is_dependency_table(&table.path) {
-                continue;
-            }
-            for entry in table.entries {
-                let Value::Raw(ref raw) = entry.value else {
-                    continue;
-                };
-                if inline_table_has(raw, "workspace", "true")
-                    && disables_defaults(raw)
-                    && defaults_on.contains(&entry.key)
-                {
-                    violations.push(format!(
-                        "{manifest_path} [{}] `{}`: `default-features = false` cannot override \
-                         `[workspace.dependencies]` (MSRV 1.98, #1249); set `default-features = false` \
-                         in the root Cargo.toml",
-                        table.path, entry.key
-                    ));
-                }
+        for dependency in dependency_entries(manifest_text, is_dependency_table) {
+            if dependency.inherits
+                && dependency.defaults_off
+                && defaults_on.contains(&dependency.name)
+            {
+                violations.push(format!(
+                    "{manifest_path} [{}] `{}`: `default-features = false` cannot override \
+                     `[workspace.dependencies]` (MSRV 1.98, #1249); set `default-features = false` \
+                     in the root Cargo.toml",
+                    dependency.table, dependency.name
+                ));
             }
         }
     }
@@ -135,7 +173,60 @@ pub(super) fn check(context: &Context<'_>) -> Result<Vec<String>, GateError> {
 mod tests {
     use std::fmt::Write as _;
 
-    use super::overrides;
+    use super::{dependency_entries, is_dependency_table, overrides};
+
+    /// Requirement (#1249, risk review of #1255): cargo reads a dotted
+    /// `[dependencies.<name>]` table as the same dependency as an inline
+    /// entry, so the rule reads it as one entry too, on both sides: a dotted
+    /// member override of a dotted default-on root entry is refused.
+    #[test]
+    fn a_dotted_dependency_table_is_read_as_one_entry() {
+        let member = "[dependencies.alpha]\nworkspace = true\ndefault-features = false\n\
+            [target.'cfg(unix)'.dev-dependencies.\"beta\"]\nworkspace = true\n";
+        let found = dependency_entries(member, is_dependency_table);
+        assert_eq!(found.len(), 2, "each dotted table is one dependency");
+        assert!(
+            found.first().is_some_and(|alpha| alpha.name == "alpha"
+                && alpha.table == "dependencies"
+                && alpha.inherits
+                && alpha.defaults_off),
+            "the dotted keys are read as the entry's own"
+        );
+        assert!(
+            found.get(1).is_some_and(|beta| beta.name == "beta"
+                && beta.table == "target.'cfg(unix)'.dev-dependencies"
+                && beta.inherits
+                && !beta.defaults_off),
+            "a quoted dotted name is the bare name"
+        );
+        let root = "[workspace.dependencies.alpha]\nversion = \"1.0\"\n";
+        let refused = overrides(root, &[("crates/m/Cargo.toml", member)]);
+        assert_eq!(
+            refused.len(),
+            1,
+            "the dotted override is refused: {refused:?}"
+        );
+        // A root entry spelled as a bare version string leaves defaults on, and
+        // only the `workspace` key itself marks inheritance: `optional = true`
+        // beside `default-features = false` is a member's own dependency.
+        let wide_root = "[workspace.dependencies]\ngamma = \"1.0\"\ndelta = \"1.0\"\n\
+            [workspace.dependencies.alpha]\nversion = \"1.0\"\n";
+        let wide_member = format!(
+            "[dev-dependencies]\ngamma = {{ workspace = true, default-features = false }}\n\
+             {member}[dependencies.delta]\noptional = true\ndefault-features = false\n"
+        );
+        let wide = overrides(wide_root, &[("crates/m/Cargo.toml", &wide_member)]);
+        assert_eq!(
+            wide.len(),
+            2,
+            "alpha and gamma are refused, delta is not inherited: {wide:?}"
+        );
+        let fixed = "[workspace.dependencies.alpha]\nversion = \"1.0\"\ndefault-features = false\n";
+        assert!(
+            overrides(fixed, &[("crates/m/Cargo.toml", member)]).is_empty(),
+            "a dotted root entry with defaults off admits the member"
+        );
+    }
 
     /// Requirement (#1249): a member overriding `default-features = false` on a
     /// `workspace = true` dependency whose root entry leaves default features
@@ -189,6 +280,22 @@ mod tests {
         Ok(())
     }
 
+    /// The member spellings the sim draws: whether the entry is inline (else a
+    /// dotted `[<table>.<name>]` table), its body, and whether the rule refuses
+    /// it over a default-on root entry.
+    const MEMBER_SPELLINGS: [(bool, &str, bool); 6] = [
+        (true, "{ workspace = true, default-features = false }", true),
+        (true, "{ workspace = true, default_features = false }", true),
+        (true, "{ workspace = true, features = [\"a\"] }", false),
+        (
+            true,
+            "{ version = \"1.0\", default-features = false }",
+            false,
+        ),
+        (false, "workspace = true\ndefault-features = false", true),
+        (false, "workspace = true\nfeatures = [\"a\"]", false),
+    ];
+
     /// Seeded simulation (#1249): across drawn workspace and member tables, the
     /// rule refuses every and only `(root default-on, member workspace = true
     /// + default-features = false)` pair, replaying identically per seed.
@@ -204,38 +311,56 @@ mod tests {
         for seed in 0..256_u64 {
             let mut stream = lgwks_std::seeded::Seeded::from_seed(seed);
             for _ in 0..32 {
+                // Each entry is drawn inline or as a dotted table, on both
+                // sides: cargo reads the two spellings alike, so must the rule.
                 let mut root_lines = String::from("[workspace.dependencies]\n");
+                let mut root_dotted = String::new();
                 let mut root_defaults_on = [false; 4];
                 for (index, name) in names.iter().enumerate() {
                     let defaults_off = stream.below(2)? == 0;
                     if let Some(slot) = root_defaults_on.get_mut(index) {
                         *slot = !defaults_off;
                     }
-                    let line = if defaults_off {
-                        "{ version = \"1.0\", default-features = false }"
+                    if stream.below(2)? == 0 {
+                        writeln!(
+                            root_dotted,
+                            "[workspace.dependencies.{name}]\nversion = \"1.0\""
+                        )?;
+                        if defaults_off {
+                            writeln!(root_dotted, "default-features = false")?;
+                        }
+                    } else if defaults_off {
+                        writeln!(
+                            root_lines,
+                            "{name} = {{ version = \"1.0\", default-features = false }}"
+                        )?;
                     } else {
-                        "{ version = \"1.0\" }"
-                    };
-                    writeln!(root_lines, "{name} = {line}")?;
+                        writeln!(root_lines, "{name} = {{ version = \"1.0\" }}")?;
+                    }
                 }
+                root_lines.push_str(&root_dotted);
                 let mut member_lines = String::new();
+                let mut member_dotted = String::new();
                 let mut expected_count = 0_usize;
                 for table in tables {
                     writeln!(member_lines, "[{table}]")?;
                     for (index, name) in names.iter().enumerate() {
-                        let (line, refused) = match stream.below(5)? {
-                            0 => ("{ workspace = true, default-features = false }", true),
-                            1 => ("{ workspace = true, default_features = false }", true),
-                            2 => ("{ workspace = true, features = [\"a\"] }", false),
-                            3 => ("{ version = \"1.0\", default-features = false }", false),
-                            _ => continue,
+                        let Some(&(inline, body, refused)) =
+                            MEMBER_SPELLINGS.get(usize::try_from(stream.below(7)?)?)
+                        else {
+                            continue;
                         };
-                        writeln!(member_lines, "{name} = {line}")?;
+                        if inline {
+                            writeln!(member_lines, "{name} = {body}")?;
+                        } else {
+                            writeln!(member_dotted, "[{table}.{name}]\n{body}")?;
+                        }
                         if refused && root_defaults_on.get(index).is_some_and(|on| *on) {
                             expected_count = expected_count.saturating_add(1);
                         }
                     }
                 }
+                member_lines.push_str(&member_dotted);
                 let found = overrides(&root_lines, &[("crates/sim/Cargo.toml", &member_lines)]);
                 assert_eq!(
                     found.len(),
