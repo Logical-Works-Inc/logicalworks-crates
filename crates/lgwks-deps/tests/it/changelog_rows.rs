@@ -132,7 +132,7 @@ fn the_newest_changelog_row_is_the_manifests() -> TestResult {
 }
 
 /// Every `previousVersions` tag of `context7.json`, as written.
-fn context7_tags(json: &str) -> Vec<&str> {
+pub(super) fn context7_tags(json: &str) -> Vec<&str> {
     json.lines()
         .filter_map(|line| line.trim().strip_prefix("\"tag\": \""))
         .filter_map(|rest| rest.strip_suffix('"'))
@@ -292,7 +292,7 @@ fn the_newest_ledger_part_names_the_newest_release() -> TestResult {
 const NOT_WALKED: [&str; 4] = ["target", ".git", "vendor", "node_modules"];
 
 /// Every committed `Cargo.lock` under `dir`, at most `depth` levels down.
-fn locks_under(
+pub(super) fn locks_under(
     dir: &std::path::Path,
     depth: usize,
     out: &mut Vec<std::path::PathBuf>,
@@ -317,7 +317,7 @@ fn locks_under(
 
 /// The path pins of a lock: each `[[package]]` with no `source`, by name and
 /// version.
-fn path_pins(lock: &str) -> Vec<Release> {
+pub(super) fn path_pins(lock: &str) -> Vec<Release> {
     lock.split("[[package]]")
         .skip(1)
         .filter(|block| !block.contains("\nsource = "))

@@ -23,7 +23,7 @@ resolver = "2"
 [workspace.dependencies]
 lgwks_std = { version = "6.1.0", path = "crates/lgwks-std" }
 # Drishti's command orchestrates through `script!`; members opt into features.
-lgwks_bot = { version = "11.0.1", path = "crates/lgwks-bot", default-features = false }
+lgwks_bot = { version = "11.1.0", path = "crates/lgwks-bot", default-features = false }
 lgwks_ast = { version = "6.2.0", path = "crates/lgwks-ast" }
 lgwks_macros = { version = "2.2.0", path = "crates/lgwks-macros" }
 # The storefront's default selection is empty; dependents opt into storefront

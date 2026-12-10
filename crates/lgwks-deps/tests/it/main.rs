@@ -145,6 +145,8 @@ mod sim_policy_properties;
 /// The `ci-receipt` write against a neighbour that holds its temporary names.
 mod sim_receipt_temp;
 mod sim_register_policy;
+/// Every release pin site held to the member manifests under seeded drift.
+mod sim_release_pins;
 mod sim_requirements_pages;
 #[cfg(feature = "lgwks")]
 mod sim_retire;

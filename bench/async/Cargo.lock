@@ -279,7 +279,7 @@ dependencies = [
 
 [[package]]
 name = "lgwks_bot"
-version = "11.0.1"
+version = "11.1.0"
 dependencies = [
  "lgwks_ast",
  "lgwks_deps",

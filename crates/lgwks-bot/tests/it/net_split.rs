@@ -154,6 +154,65 @@ mod unix_socket {
         })
     }
 
+    /// A pipe read through the facade waits on readiness, so a silent pipe
+    /// holds no thread and a cancel reaches its read (#1251). One worker and
+    /// one blocking thread make it exact: a reader parked on the blocking pool
+    /// would hold the only thread, and the second pipe's read could never run.
+    /// Source: logical_ci's 10,000-lane profile of 2026-12-10, where each live
+    /// lane parked two blocking threads in FIFO reads that no cancel reached.
+    #[cfg(feature = "sync")]
+    #[test]
+    fn a_fifo_read_through_the_facade_waits_on_readiness_and_hears_a_cancel() -> TestResult {
+        use std::io::Write as _;
+
+        use lgwks_bot::rt::io::AsyncReadExt as _;
+        use lgwks_bot::rt::net::unix::pipe;
+        use lgwks_bot::rt::sync::CancellationToken;
+
+        /// One end of an OS pipe, read on readiness through the facade.
+        fn reader(end: std::io::PipeReader) -> std::io::Result<pipe::Receiver> {
+            pipe::Receiver::from_owned_fd(std::os::fd::OwnedFd::from(end))
+        }
+
+        let one = std::num::NonZeroUsize::new(1);
+        let runtime = lgwks_bot::rt::runtime::Builder::new()
+            .worker_threads(one)
+            .max_blocking_threads(one)
+            .build()?;
+        let (silent_rx, silent_tx) = std::io::pipe()?;
+        let (ready_rx, mut ready_tx) = std::io::pipe()?;
+        ready_tx.write_all(b"ready")?;
+        let ended = runtime.block_on(async {
+            // An end registers with the runtime it is opened on.
+            let (mut silent_rx, mut ready_rx) = (reader(silent_rx)?, reader(ready_rx)?);
+            let token = CancellationToken::new();
+            let mut silent = [0u8; 8];
+            let mut ready = [0u8; 8];
+            let (cancelled, read) = timeout(STEP, async {
+                lgwks_bot::rt::join!(
+                    token.run_until_cancelled(silent_rx.read(&mut silent)),
+                    async {
+                        let read = ready_rx.read(&mut ready).await;
+                        token.cancel();
+                        read
+                    }
+                )
+            })
+            .await?;
+            assert!(
+                cancelled.is_none(),
+                "a silent pipe's read did not hear its cancel"
+            );
+            let read = read?;
+            assert_eq!(ready.get(..read), Some(&b"ready"[..]));
+            Ok::<(), Box<dyn Error>>(())
+        });
+        // A reader still parked in the silent pipe ends here, so the runtime's
+        // drop never waits on it, whichever way the test went.
+        drop(silent_tx);
+        ended
+    }
+
     #[test]
     fn borrowed_unix_halves_are_named_through_the_facade() -> TestResult {
         async fn echo_once(
