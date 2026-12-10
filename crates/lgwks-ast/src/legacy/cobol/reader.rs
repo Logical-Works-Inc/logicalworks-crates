@@ -217,8 +217,7 @@ pub(crate) fn read_statements(
     if !pending.text.trim().is_empty() {
         emit_statement(&mut statements, &mut pending, limits)?;
     }
-    expand_copies(&mut statements, limits, copy, depth)?;
-    Ok(statements)
+    expand_copies(statements, limits, copy, depth)
 }
 
 /// Whether the accumulated statement opens an EXEC block.
@@ -261,20 +260,20 @@ fn emit_statement(
 /// its line attribution. A COPY no resolver entry names, or whose
 /// REPLACING clause holds any other form, stays standing unresolved.
 fn expand_copies(
-    statements: &mut Vec<Statement>,
+    statements: Vec<Statement>,
     limits: &LegacyLimits,
     copy: &dyn Fn(&str) -> Option<String>,
     depth: usize,
-) -> Result<(), LegacyError> {
-    let mut expanded: Vec<Statement> = Vec::new();
+) -> Result<Vec<Statement>, LegacyError> {
+    let mut expanded: Vec<Statement> = Vec::with_capacity(statements.len());
     let mut copies: usize = 0;
-    for statement in statements.iter() {
+    for statement in statements {
         let wanted = match statement.kind {
             StatementKind::Copy { ref name, .. } => Some(name.clone()),
             _ => None,
         };
         let Some(wanted) = wanted else {
-            expanded.push(statement.clone());
+            expanded.push(statement);
             continue;
         };
         copies = copies.saturating_add(1);
@@ -283,32 +282,32 @@ fn expand_copies(
         let body = match copy(wanted.as_str()) {
             Some(body) => body,
             None => {
-                expanded.push(statement.clone());
+                expanded.push(statement);
                 continue;
             }
         };
         let shaped = apply_replacing(body.as_str(), statement.text.as_str());
         let Some(text) = shaped else {
-            expanded.push(statement.clone());
+            expanded.push(statement);
             continue;
         };
+        let site = statement.lines;
         expanded.push(Statement {
             kind: StatementKind::Copy {
                 name: wanted,
                 resolved: true,
             },
-            lines: statement.lines,
-            text: String::from(statement.text.as_str()),
+            lines: site,
+            text: statement.text,
         });
         let mut lines = to_logical_lines(text.as_str(), limits, 0)?;
         for line in lines.iter_mut() {
-            line.attr_line = statement.lines.start();
+            line.attr_line = site.start();
         }
         let mut inner = read_statements(lines.as_slice(), limits, copy, depth.saturating_add(1))?;
         expanded.append(&mut inner);
     }
-    *statements = expanded;
-    Ok(())
+    Ok(expanded)
 }
 
 /// Applies a COPY's `==` to `==` REPLACING pairs to `body`.
