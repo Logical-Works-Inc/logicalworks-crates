@@ -84,7 +84,7 @@ Lane ids are from `scripts/gate-lanes.toml`. Full set: `tests-bot-full`, `tests-
 ## Repeated blocks and test pairs
 `lgwks-ast scan` has no repeated-block rule, so this census used its own: 8 code lines in a row, string contents
 emptied, 6 of them at least 12 characters, found in two modules. Two blocks pass. One is the `Verb` impl prologue at
-`crates/lgwks-bot/src/domain/cas.rs:147` and `crates/lgwks-bot/src/idempotent.rs:230`. The other is 9 lines at
+`crates/lgwks-bot/src/domain/cas.rs:147` and `crates/lgwks-bot/src/idempotent.rs:234`. The other is 9 lines at
 `crates/lgwks-bot/src/rt/estate.rs:553` and `crates/lgwks-bot/src/task/admit.rs:43`.
 
 `tests/` holds 34 pairs of `x.rs` and `sim_x.rs`: 19,804 and 16,785 lines. Two pairs assert the same thing:
@@ -109,6 +109,6 @@ Each file sits in its ADR 0052 planned crate and imports a crate that one may no
 
 - Fixed by #991: the sweep driver, which imported `rt::task`, `rt::sync` and `task`, now sits in `crates/lgwks-bot/src/rt/sweep.rs:1`; only the port stays in `crates/lgwks-bot/src/sealed/sweep.rs:1`.
 - Fixed by #991: the run-store read types, which imported `script::run_store`, now sit in `crates/lgwks-bot/src/task/store/sealed_read.rs:1`.
-- `crates/lgwks-bot/src/rt/runtime.rs:462`, `:465` (rt) import `rt::estate` (app) and `task` (script).
+- `crates/lgwks-bot/src/rt/runtime.rs:461`, `:464` (rt) import `rt::estate` (app) and `task` (script).
 - `crates/lgwks-bot/src/script/serve.rs:8` (script) imports `rt::serve` (app).
 - `crates/lgwks-bot/src/ecs.rs:219`, `:234` (world) re-export `cell` and `ecs::requests` (app).

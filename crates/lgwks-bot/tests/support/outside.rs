@@ -420,23 +420,24 @@ impl Upstream {
         let counted = Arc::clone(&hits);
         let cancelled = Arc::new(AtomicBool::new(false));
         let watched = Arc::clone(&cancelled);
-        let task = lgwks_std::task::try_spawn_blocking(move || {
-            for _ in 0..expect {
-                let stream = match listener.accept() {
-                    Ok(accepted) => accepted.0,
-                    Err(failed) => {
-                        lgwks_std::trace::debug!(error = ?failed, "upstream: accept failed");
+        let task = lgwks_std::task::BlockingPool::new()
+            .try_spawn_blocking(move || {
+                for _ in 0..expect {
+                    let stream = match listener.accept() {
+                        Ok(accepted) => accepted.0,
+                        Err(failed) => {
+                            lgwks_std::trace::debug!(error = ?failed, "upstream: accept failed");
+                            return;
+                        }
+                    };
+                    if watched.load(Ordering::SeqCst) {
                         return;
                     }
-                };
-                if watched.load(Ordering::SeqCst) {
-                    return;
+                    counted.fetch_add(1, Ordering::SeqCst);
+                    serve_one(stream, behavior, delay);
                 }
-                counted.fetch_add(1, Ordering::SeqCst);
-                serve_one(stream, behavior, delay);
-            }
-        })
-        .map_err(std::io::Error::other)?;
+            })
+            .map_err(std::io::Error::other)?;
         Ok(Self {
             port,
             hits,
@@ -457,8 +458,10 @@ impl Upstream {
 
     /// Join the server task, which has answered its connections by now.
     pub(crate) fn join(mut self) {
-        if let Some(task) = self.task.take() {
-            lgwks_std::task::block_on(task);
+        if let Some(task) = self.task.take()
+            && let Err(ended) = lgwks_std::task::block_on(task)
+        {
+            lgwks_std::trace::warn!(%ended, "upstream: the server task did not finish");
         }
     }
 }

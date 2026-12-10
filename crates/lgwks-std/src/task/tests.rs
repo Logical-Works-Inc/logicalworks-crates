@@ -3,15 +3,54 @@
 //! `thread::Builder` whose handle the test joins. No test waits on wall time:
 //! every "let the other side get there first" is a channel hand-off or an
 //! observed state, so a loaded host changes how long a test takes and never
-//! what it proves.
+//! what it proves. The one bound is `settle`'s: a handle that never settles
+//! is a hung pool, and it fails the test instead of holding the run open.
 
 use super::*;
 use std::future::Future;
-use std::panic::AssertUnwindSafe;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering as AtomicOrdering};
 use std::sync::mpsc;
 use std::task::{Context, Poll, Waker};
+
+/// What a test returns: a failed job or a refused pool ends it with the cause.
+type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+/// How long a pool test waits on a handle before it fails. A pool that loses a
+/// job parks its awaiter for good: on 2026-12-10, 6 of the 9 mutants of the
+/// pool's changed lines (#1248) hung these tests to the mutation gate's cap
+/// instead of failing them. A handle settles in milliseconds, so this bound
+/// changes no verdict of a working pool; it turns a hang into a failure.
+const SETTLE_BUDGET: Duration = Duration::from_secs(15);
+
+/// Wakes the test thread that parked on a pending handle.
+struct Unpark(thread::Thread);
+
+impl std::task::Wake for Unpark {
+    fn wake(self: Arc<Self>) {
+        self.0.unpark();
+    }
+}
+
+/// `block_on` bounded by [`SETTLE_BUDGET`]: the handle's output, or a failure
+/// that names the hang.
+fn settle<F: Future>(future: F) -> F::Output {
+    let started = Instant::now();
+    let waker = Waker::from(Arc::new(Unpark(thread::current())));
+    let mut context = Context::from_waker(&waker);
+    let mut future = std::pin::pin!(future);
+    loop {
+        if let Poll::Ready(output) = future.as_mut().poll(&mut context) {
+            return output;
+        }
+        let left = SETTLE_BUDGET.saturating_sub(started.elapsed());
+        assert!(
+            !left.is_zero(),
+            "the pool left a handle unsettled for {SETTLE_BUDGET:?}"
+        );
+        thread::park_timeout(left);
+    }
+}
 
 #[test]
 fn immediate_future_returns_value() {
@@ -98,48 +137,63 @@ fn join_all_empty_resolves_immediately() {
 }
 
 #[test]
-fn join_all_preserves_input_order_across_completion_order() {
+fn join_all_preserves_input_order_across_completion_order() -> TestResult {
     // The jobs finish in the order 2, 3, 1 by construction: the third waits for
     // the second to finish, and the first for the third. Input order must
-    // still be what comes back.
+    // still be what comes back. A broken hand-off is the job's own error, so
+    // it reaches the assertion named instead of as a stand-in value.
+    let pool = BlockingPool::new();
     let (second_done, after_second) = mpsc::sync_channel::<()>(1);
     let (third_done, after_third) = mpsc::sync_channel::<()>(1);
     let output = block_on(join_all(vec![
-        spawn_blocking(move || match after_third.recv() {
-            Ok(()) => 1u32,
-            Err(_) => 0,
+        pool.spawn_blocking(move || {
+            after_third
+                .recv()
+                .map(|()| 1u32)
+                .map_err(|broken| broken.to_string())
         }),
-        spawn_blocking(move || match second_done.send(()) {
-            Ok(()) => 2u32,
-            Err(_) => 0,
+        pool.spawn_blocking(move || {
+            second_done
+                .send(())
+                .map(|()| 2u32)
+                .map_err(|broken| broken.to_string())
         }),
-        spawn_blocking(move || match after_second.recv() {
-            Ok(()) => match third_done.send(()) {
-                Ok(()) => 3u32,
-                Err(_) => 0,
-            },
-            Err(_) => 0,
+        pool.spawn_blocking(move || {
+            after_second.recv().map_err(|broken| broken.to_string())?;
+            third_done
+                .send(())
+                .map(|()| 3u32)
+                .map_err(|broken| broken.to_string())
         }),
     ]));
-    assert_eq!(output, vec![1, 2, 3]);
+    let mut values = Vec::with_capacity(output.len());
+    for joined in output {
+        values.push(joined??);
+    }
+    assert_eq!(values, vec![1, 2, 3]);
+    Ok(())
 }
 
 #[test]
-fn join_all_runs_children_concurrently() {
+fn join_all_runs_children_concurrently() -> TestResult {
     // Both jobs block on a shared barrier: the pair can only complete if
     // the two dedicated threads are alive at the same time.
+    let pool = BlockingPool::new();
     let barrier = Arc::new(std::sync::Barrier::new(2));
     let handles: Vec<_> = (0..2)
         .map(|_| {
             let barrier = Arc::clone(&barrier);
-            spawn_blocking(move || {
+            pool.spawn_blocking(move || {
                 barrier.wait();
                 7u32
             })
         })
         .collect();
-    let output = block_on(join_all(handles));
+    let output = block_on(join_all(handles))
+        .into_iter()
+        .collect::<Result<Vec<_>, JoinError>>()?;
     assert_eq!(output, vec![7, 7]);
+    Ok(())
 }
 
 struct CountPolls {
@@ -230,12 +284,9 @@ fn join_all_never_repolls_a_completed_future() {
         );
         return;
     };
-    // A panicking waker thread is re-raised here rather than counted as a
-    // joined thread, so its own message is the failure report.
-    match joined.join() {
-        Ok(()) => {}
-        Err(panic) => std::panic::resume_unwind(panic),
-    }
+    // A panicking waker thread fails the test here rather than counting as a
+    // joined thread; its own message is already on stderr from the hook.
+    assert!(joined.join().is_ok(), "the waker thread panicked");
     // The fast child resolved on its first poll. When the slow child wakes
     // the group, only the incomplete set may be polled again, so the fast
     // child's count must stay at one.
@@ -400,13 +451,14 @@ impl Gate {
 }
 
 #[test]
-fn no_more_than_the_ceiling_run_at_once_and_every_job_completes() -> Result<(), SpawnError> {
+fn no_more_than_the_ceiling_run_at_once_and_every_job_completes() -> TestResult {
     for jobs in [100usize, 1_000, 10_000] {
+        let pool = BlockingPool::new();
         let gate = Arc::new(Gate::default());
         let mut handles = Vec::with_capacity(jobs);
         for index in 0..jobs {
             let gate = Arc::clone(&gate);
-            handles.push(try_spawn_blocking(move || {
+            handles.push(pool.try_spawn_blocking(move || {
                 gate.pass();
                 index
             })?);
@@ -417,7 +469,9 @@ fn no_more_than_the_ceiling_run_at_once_and_every_job_completes() -> Result<(), 
         let floor = jobs.min(MAX_BLOCKING_THREADS).min(64);
         gate.await_inside(floor, Duration::from_secs(60));
         gate.release();
-        let output = block_on(join_all(handles));
+        let output = settle(join_all(handles))
+            .into_iter()
+            .collect::<Result<Vec<_>, JoinError>>()?;
         assert_eq!(output, (0..jobs).collect::<Vec<_>>(), "{jobs} jobs");
         let peak = gate.peak.load(AtomicOrdering::SeqCst);
         assert!(
@@ -435,12 +489,13 @@ fn no_more_than_the_ceiling_run_at_once_and_every_job_completes() -> Result<(), 
 #[test]
 fn past_the_queue_bound_a_job_is_refused_with_a_typed_reason() {
     const OFFERED: usize = 100_000;
+    let pool = BlockingPool::new();
     let gate = Arc::new(Gate::default());
     let mut accepted = Vec::new();
     let mut refused = 0usize;
     for _ in 0..OFFERED {
         let gate = Arc::clone(&gate);
-        match try_spawn_blocking(move || gate.pass()) {
+        match pool.try_spawn_blocking(move || gate.pass()) {
             Ok(handle) => accepted.push(handle),
             Err(error) => {
                 assert!(
@@ -465,27 +520,15 @@ fn past_the_queue_bound_a_job_is_refused_with_a_typed_reason() {
         accepted.len()
     );
     assert_eq!(accepted.len().saturating_add(refused), OFFERED);
-    let completed = block_on(join_all(accepted)).len();
+    let completed = settle(join_all(accepted))
+        .into_iter()
+        .filter(Result::is_ok)
+        .count();
     assert!(
         completed >= MAX_QUEUED_BLOCKING_JOBS,
         "every accepted job ran"
     );
     assert!(gate.peak.load(AtomicOrdering::SeqCst) <= MAX_BLOCKING_THREADS);
-}
-
-#[test]
-fn a_panicking_job_does_not_cost_the_pool_its_thread() {
-    // One thread's worth of panics, then work: the pool must still answer,
-    // because the job's panic is caught inside the job, not the thread.
-    for _ in 0..4 {
-        let handle = spawn_blocking(|| -> u32 {
-            assert_eq!(1, 2, "deliberate");
-            0
-        });
-        let caught = std::panic::catch_unwind(AssertUnwindSafe(|| block_on(handle)));
-        assert!(caught.is_err(), "the panic reaches the awaiter");
-    }
-    assert_eq!(block_on(spawn_blocking(|| 5u32)), 5);
 }
 
 /// A starter that never starts a thread, as when the OS is out of them.
@@ -496,13 +539,54 @@ fn refuse_to_start(_pool: Arc<Pool>, _first: Handoff) -> io::Result<ThreadHandle
     ))
 }
 
+/// Starts a thread only while no other holds the pool: the caller's `Arc`
+/// and the clone handed to this starter are two, and every live thread holds
+/// one more. A `fn` pointer captures nothing, so the pool's own reference
+/// count is the one per-pool fact it can read without a process-wide counter.
+fn first_only(pool: Arc<Pool>, first: Handoff) -> io::Result<ThreadHandle> {
+    if Arc::strong_count(&pool) <= 2 {
+        start_os_thread(pool, first)
+    } else {
+        refuse_to_start(pool, first)
+    }
+}
+
+/// ADR 0120: when the last thread is unwound by a panicking job and no
+/// replacement can start, every job still waiting resolves to
+/// `JoinError::Abandoned` instead of leaving its awaiter parked forever, and
+/// the pool's accounting reads no thread alive.
+#[test]
+fn a_panic_with_no_replacement_abandons_the_waiting_jobs_instead_of_hanging() {
+    let pool = Arc::new(Pool::new(1, first_only));
+    let gate = Arc::new(Gate::default());
+    let held = Arc::clone(&gate);
+    let failing = spawn_blocking_on(&pool, move || -> u32 {
+        held.pass();
+        assert_eq!(
+            held.inside.load(AtomicOrdering::SeqCst),
+            usize::MAX,
+            "deliberate"
+        );
+        0
+    });
+    gate.await_inside(1, Duration::from_secs(60));
+    let waiting = spawn_blocking_on(&pool, || 2u32);
+    gate.release();
+    assert!(matches!(settle(failing), Err(JoinError::Panicked)));
+    assert!(
+        matches!(settle(waiting), Err(JoinError::Abandoned)),
+        "the queued job is abandoned, never left to hang"
+    );
+    assert_eq!(
+        lock(&pool.state).live,
+        0,
+        "the panicked thread gave its slot back"
+    );
+}
+
 #[test]
 fn a_thread_that_cannot_start_refuses_the_job_and_it_never_runs() {
-    fn refusing() -> &'static Arc<Pool> {
-        static OWN: OnceLock<Arc<Pool>> = OnceLock::new();
-        OWN.get_or_init(|| Arc::new(Pool::new(4, refuse_to_start)))
-    }
-    let pool = refusing();
+    let pool = &Arc::new(Pool::new(4, refuse_to_start));
     let ran = Arc::new(AtomicBool::new(false));
     let witness = Arc::clone(&ran);
     let (_handle, work) = prepare(move || witness.store(true, AtomicOrdering::SeqCst));
@@ -533,113 +617,54 @@ fn a_thread_that_cannot_start_refuses_the_job_and_it_never_runs() {
 
 #[test]
 fn spawn_blocking_reports_a_refusal_to_its_awaiter_as_the_job_failing() {
-    fn refusing() -> &'static Arc<Pool> {
-        static OWN: OnceLock<Arc<Pool>> = OnceLock::new();
-        OWN.get_or_init(|| Arc::new(Pool::new(4, refuse_to_start)))
-    }
-    let pool = refusing();
-    let handle = spawn_blocking_on(pool, || 7u32);
-    let unwound = std::panic::catch_unwind(AssertUnwindSafe(|| block_on(handle)));
-    let payload = unwound
-        .err()
-        .map(|payload| payload.downcast::<SpawnError>());
+    let pool = Arc::new(Pool::new(4, refuse_to_start));
+    let outcome = settle(spawn_blocking_on(&pool, || 7u32));
     assert!(
-        matches!(payload, Some(Ok(ref error)) if matches!(**error, SpawnError::Os(_))),
-        "the awaiter unwinds with the SpawnError itself"
+        matches!(outcome, Err(JoinError::Refused(SpawnError::Os(_)))),
+        "the awaiter receives the SpawnError itself, got {outcome:?}"
     );
 }
 
 #[test]
-fn a_failed_start_beside_a_live_thread_leaves_the_job_to_that_thread() {
-    /// Starts the first thread, then refuses every later one.
-    fn first_only(pool: Arc<Pool>, first: Handoff) -> io::Result<ThreadHandle> {
-        static STARTS: AtomicUsize = AtomicUsize::new(0);
-        if STARTS.fetch_add(1, AtomicOrdering::SeqCst) == 0 {
-            start_os_thread(pool, first)
-        } else {
-            refuse_to_start(pool, first)
-        }
-    }
-    fn single() -> &'static Arc<Pool> {
-        static OWN: OnceLock<Arc<Pool>> = OnceLock::new();
-        OWN.get_or_init(|| Arc::new(Pool::new(4, first_only)))
-    }
-    let pool = single();
+fn a_failed_start_beside_a_live_thread_leaves_the_job_to_that_thread() -> TestResult {
+    let pool = Arc::new(Pool::new(4, first_only));
     let gate = Arc::new(Gate::default());
     let held = Arc::clone(&gate);
-    let first = spawn_blocking_on(pool, move || {
+    let first = spawn_blocking_on(&pool, move || {
         held.pass();
         thread::current().id()
     });
-    let second = spawn_blocking_on(pool, || thread::current().id());
+    let second = spawn_blocking_on(&pool, || thread::current().id());
     assert_eq!(lock(&pool.state).live, 1, "the second start was refused");
     gate.release();
-    let (first, second) = (block_on(first), block_on(second));
+    let (first, second) = (settle(first)?, settle(second)?);
     assert_eq!(
         first, second,
         "the live thread ran the job its sibling could not start"
     );
+    Ok(())
 }
 
 #[test]
-fn spawn_blocking_returns_value() {
-    assert_eq!(block_on(spawn_blocking(|| 99u32)), 99);
+fn spawn_blocking_returns_value() -> TestResult {
+    assert_eq!(settle(BlockingPool::new().spawn_blocking(|| 99u32))?, 99);
+    Ok(())
 }
 
-/// A configure after the pool has run work names the ceiling that stands.
+/// A pool's ceiling is the one it was built with (ADR 0119): `threads`
+/// reports it, and a ceiling below one is refused before any pool exists.
 #[test]
-fn a_configure_after_the_pool_has_run_is_refused_with_the_running_ceiling() {
-    let pool = Arc::new(Pool::new(4, start_os_thread));
-    assert_eq!(block_on(spawn_blocking_on(&pool, || 1u32)), 1);
+fn a_pool_keeps_the_ceiling_it_was_built_with_and_refuses_one_below_one() -> TestResult {
+    assert_eq!(BlockingPool::new().threads(), MAX_BLOCKING_THREADS);
+    assert_eq!(BlockingPool::with_threads(6)?.threads(), 6);
     assert_eq!(
-        configure_decision(&pool, 8),
-        Err(PoolConfigError::InUse {
-            requested: 8,
-            running: 4
-        }),
-        "a configure after first use is refused, never silently ignored"
-    );
-    // Even the same number is `InUse`: this pool ran before it was asked
-    // about, and the answer reports how its ceiling really came about.
-    assert_eq!(
-        configure_decision(&pool, 4),
-        Err(PoolConfigError::InUse {
-            requested: 4,
-            running: 4
-        })
-    );
-}
-
-/// A configured pool answers a second configure by name: the same ceiling
-/// is the one in force, a different one is refused with both numbers.
-#[test]
-fn a_second_configure_is_refused_named_or_is_the_ceiling_already_in_force() {
-    let pool = Arc::new(Pool::at_configured(6, refuse_to_start));
-    assert_eq!(
-        configure_decision(&pool, 6),
-        Ok(()),
-        "asking again for the ceiling already in force describes the pool as it is"
-    );
-    assert_eq!(
-        configure_decision(&pool, 9),
-        Err(PoolConfigError::AlreadyConfigured {
-            requested: 9,
-            configured: 6
-        })
-    );
-}
-
-/// A ceiling below one is refused before the pool is touched, so the arm
-/// is decided by the argument alone.
-#[test]
-fn a_ceiling_below_one_is_refused_before_the_pool_is_touched() {
-    assert_eq!(
-        configure_blocking_pool(0),
-        Err(PoolConfigError::InvalidCeiling {
+        BlockingPool::with_threads(0).err(),
+        Some(PoolConfigError::InvalidCeiling {
             requested: 0,
             minimum: 1
         })
     );
+    Ok(())
 }
 
 /// After a shutdown both entry points refuse, the job never runs, and the
@@ -650,7 +675,7 @@ fn a_ceiling_below_one_is_refused_before_the_pool_is_touched() {
 fn after_a_shutdown_admission_is_refused_and_the_job_never_runs() {
     let pool = Arc::new(Pool::new(2, start_os_thread));
     let warm = spawn_blocking_on(&pool, || 3u32);
-    assert_eq!(block_on(warm), 3);
+    assert_eq!(settle(warm).ok(), Some(3));
     assert_eq!(
         pool.shutdown(Duration::from_secs(10)),
         PoolShutdown::Drained { threads: 1 }
@@ -670,38 +695,22 @@ fn after_a_shutdown_admission_is_refused_and_the_job_never_runs() {
 
     // The never-refusing arm, through the entry point that hands a handle
     // back whatever happened: the refusal is the job's failure.
-    let handle = spawn_blocking_on(&pool, || 11u32);
-    let unwound = std::panic::catch_unwind(AssertUnwindSafe(|| block_on(handle)));
-    let payload = unwound
-        .err()
-        .map(|payload| payload.downcast::<SpawnError>());
+    let outcome = settle(spawn_blocking_on(&pool, || 11u32));
     assert!(
-        matches!(payload, Some(Ok(ref error)) if matches!(**error, SpawnError::Shutdown)),
-        "the never-refusing entry point fails its awaiter with the refusal"
+        matches!(outcome, Err(JoinError::Refused(SpawnError::Shutdown))),
+        "the never-refusing entry point resolves its awaiter to the refusal, got {outcome:?}"
     );
     assert!(!ran.load(AtomicOrdering::SeqCst), "a refused job never ran");
 }
 
 #[test]
-fn spawn_blocking_result_ready_before_first_poll() {
-    let handle = spawn_blocking(|| 1234u32);
+fn spawn_blocking_result_ready_before_first_poll() -> TestResult {
+    let handle = BlockingPool::new().spawn_blocking(|| 1234u32);
     // Observed, not waited out: the first poll below happens only once the
     // job has recorded its value, which is the state this test is about.
     while !handle.is_done() {
         thread::yield_now();
     }
-    assert_eq!(block_on(handle), 1234);
-}
-
-#[test]
-#[should_panic(expected = "worker exploded")]
-fn spawn_blocking_panic_resumes_on_joiner() {
-    // The job's panic is the subject under test: it must resume on the
-    // joiner rather than vanish with the worker thread. The message rides
-    // on a deliberately-false comparison because `clippy::panic` is
-    // forbidden workspace-wide with no test carve-out.
-    let _: u32 = block_on(spawn_blocking(|| -> u32 {
-        assert_eq!(1, 2, "worker exploded");
-        0u32
-    }));
+    assert_eq!(settle(handle)?, 1234);
+    Ok(())
 }

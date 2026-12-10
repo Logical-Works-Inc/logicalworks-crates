@@ -19,7 +19,7 @@
 use std::io::Write;
 use std::time::Instant;
 
-use lgwks_std::id::Uuid;
+use lgwks_std::id::{Uuid, V7Generator};
 
 #[path = "../../examples/support/measure.rs"]
 mod measure;
@@ -233,13 +233,15 @@ fn insert(
     let mut ids = Vec::with_capacity(rows);
     let mut samples = Vec::new();
     let mut seq = 0_u64;
+    // One generator for the whole load, so every row id sorts after the last.
+    let generator = V7Generator::new();
     while ids.len() < rows {
         let started = Instant::now();
         let mut tx = world.begin();
         let mut batch = 0;
         while batch < INSERT_BATCH && ids.len() < rows {
             seq = seq.saturating_add(1);
-            let id = Uuid::now_v7();
+            let id = generator.now_v7();
             tx.spawn(id)?;
             tx.set(pos, id, &Pos { x: 0, y: 0 })?;
             tx.set(tag, id, &Tag(seq))?;
@@ -354,8 +356,9 @@ fn self_check(out: &mut impl Write) -> Result<(), BenchError> {
     let (mut world, pos, tag) = build(8)?;
     let mut live = Vec::new();
     let mut tx = world.begin();
+    let generator = V7Generator::new();
     for seq in 1..=4_u64 {
-        let id = Uuid::now_v7();
+        let id = generator.now_v7();
         tx.spawn(id)?;
         tx.set(pos, id, &Pos { x: 1, y: 2 })?;
         tx.set(tag, id, &Tag(seq))?;

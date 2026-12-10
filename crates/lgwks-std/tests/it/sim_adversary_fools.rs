@@ -17,16 +17,17 @@ use std::error::Error;
 use std::time::Duration;
 
 use lgwks_std::hex;
-use lgwks_std::id::Uuid;
+use lgwks_std::id::{Uuid, V7Generator};
 use lgwks_std::leb128;
 use lgwks_std::retry::RetryPolicy;
 use lgwks_std::seeded::Seeded;
 
 #[test]
 fn sim_fool_double_clicker_concurrent_v7_monotonic() -> Result<(), Box<dyn Error>> {
+    let generator = V7Generator::new();
     let mut ids = Vec::with_capacity(128);
     for _ in 0..128 {
-        let identifier = Uuid::new_v7()?;
+        let identifier = generator.new_v7()?;
         ids.push(identifier);
     }
     for window in ids.windows(2) {
@@ -140,8 +141,9 @@ fn sim_fool_liar_upstream_retry_policy_progression() {
 
 #[test]
 fn sim_fool_clock_fool_v7_clock_step_backwards_monotonic() -> Result<(), Box<dyn Error>> {
-    let id_a = Uuid::new_v7()?;
-    let id_b = Uuid::new_v7()?;
+    let generator = V7Generator::new();
+    let id_a = generator.new_v7()?;
+    let id_b = generator.new_v7()?;
     assert!(
         id_a < id_b,
         "clock-fool: monotonicity maintained even under clock skew"

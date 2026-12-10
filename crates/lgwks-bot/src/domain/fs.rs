@@ -2,9 +2,11 @@
 
 use std::path::PathBuf;
 
+use lgwks_std::task::BlockingPool;
+
 use crate::cap::{Auth, Cap};
 use crate::ecs::EcsError;
-use crate::error::{DispatchCertainty, KernelError};
+use crate::error::DispatchCertainty;
 use crate::verb;
 
 /// Observe a filesystem path for changes. Supports Observe and Query.
@@ -17,6 +19,9 @@ pub struct Path {
     /// Forced to `[bot.fs]` by the constructor: a stat is a filesystem
     /// operation and no constructor omits the capability.
     caps: Vec<Cap>,
+    /// The pool each poll's stat runs on (ADR 0119): this observer's own, so
+    /// its ceiling bounds its own polls.
+    blocking: BlockingPool,
 }
 
 /// Filesystem state returned by observation or query.
@@ -40,6 +45,7 @@ impl Path {
         Self {
             target: target.into(),
             caps: vec![Cap::fs()],
+            blocking: BlockingPool::new(),
         }
     }
 }
@@ -70,18 +76,18 @@ impl verb::Observe for Path {
     async fn poll(&self, call: (Auth, ())) -> Result<FsState, EcsError> {
         call.0.check(self.required_caps())?;
         let target = self.target.clone();
-        // The stat runs on the bounded blocking pool, and its handle is awaited
-        // here, so the poll owns the job; a full pool is a typed refusal rather
-        // than an unbounded queue.
-        let stat =
-            lgwks_std::task::try_spawn_blocking(move || stat_of(&target)).map_err(|refusal| {
-                KernelError::DomainError {
-                    domain: String::from("fs::path"),
-                    certainty: DispatchCertainty::Refused,
-                    cause: refusal.to_string(),
-                }
-            })?;
-        let (exists, size) = stat.await;
+        // The stat runs on this domain's bounded blocking pool, and its handle
+        // is awaited here, so the poll owns the job; a full pool is a typed
+        // refusal rather than an unbounded queue. A stat sends nothing, so a
+        // job that panicked delivered nothing.
+        let (exists, size) = super::blocking::run(
+            &self.blocking,
+            "fs::path",
+            DispatchCertainty::Refused,
+            super::blocking::delivered_nothing("fs::path"),
+            move || stat_of(&target),
+        )
+        .await?;
         Ok(FsState {
             modified: false,
             exists,

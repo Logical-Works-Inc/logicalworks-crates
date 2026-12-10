@@ -14,14 +14,14 @@
 //! These probes live in the crate because the generator's seam, which takes a
 //! clock reading and ten bytes of entropy, is private (`Uuid::new_v4` is driven
 //! the same way through `new_v4_with`). What a downstream caller can reach,
-//! `Uuid::new_v7` and `Uuid::unix_millis`, is probed through the public API in
+//! `V7Generator::new_v7` and `Uuid::unix_millis`, is probed through the public API in
 //! `tests/it/sim_id_v7.rs`.
 
 use std::collections::BTreeSet;
 use std::error::Error;
 use std::fmt;
 
-use super::v7::{V7Error, V7Generator};
+use super::v7::{V7Error, V7State};
 use super::{ParseError, Uuid};
 use crate::seeded::{DrawError, Seeded};
 
@@ -195,7 +195,7 @@ fn reference_bytes(stamp: u64, counter: u16, entropy: &[u8; 10]) -> [u8; 16] {
 /// Issues one identifier and asserts it is the one the model and the layout
 /// reference say it must be, returning it.
 fn issue_checked(
-    generator: &mut V7Generator,
+    generator: &mut V7State,
     model: &mut Model,
     now: u64,
     entropy: [u8; 10],
@@ -247,20 +247,57 @@ fn draw_clock_run(stream: &mut Seeded, count: usize, spread: u64) -> (Vec<u64>, 
     (run, backwards)
 }
 
-/// Runs the whole mixed sweep for one seed and returns its trace.
-fn v7_trace(seed: u64) -> u64 {
+/// Runs the whole mixed sweep for one seed through `issue` and returns its
+/// trace: an issued value folds its sixteen bytes and a refusal folds zero, so
+/// a refusal is in the trace and never skipped.
+fn sweep_trace(
+    seed: u64,
+    mut issue: impl FnMut(u64, [u8; 10]) -> Result<[u8; 16], V7Error>,
+) -> u64 {
     let mut stream = Seeded::from_seed(seed);
     let mut trace = FNV_BASIS;
-    let mut generator = V7Generator::new();
     let (run, _) = draw_clock_run(&mut stream, 256, 3);
     for now in run {
         let entropy = draw_entropy(&mut stream);
-        match generator.issue_at(now, entropy) {
-            Ok(issued) => fold_bytes(&mut trace, issued.as_bytes()),
-            Err(_) => fold(&mut trace, 0),
+        match issue(now, entropy) {
+            Ok(bytes) => fold_bytes(&mut trace, &bytes),
+            Err(refused) => fold(&mut trace, refusal_code(&refused)),
         }
     }
     trace
+}
+
+/// The word a refusal folds into a trace: one per kind, so two sweeps that
+/// refuse for different reasons trace differently.
+const fn refusal_code(refused: &V7Error) -> u64 {
+    match *refused {
+        V7Error::TimestampOutOfRange { .. } => 1,
+        V7Error::ClockBeforeEpoch { .. } => 2,
+        V7Error::Entropy(_) => 3,
+    }
+}
+
+/// The mixed sweep's trace through the generator under test.
+fn v7_trace(seed: u64) -> u64 {
+    let mut generator = V7State::new();
+    sweep_trace(seed, |now, entropy| {
+        generator
+            .issue_at(now, entropy)
+            .map(|issued| *issued.as_bytes())
+    })
+}
+
+/// The same sweep's trace through the independent oracle: the documented rule
+/// (`Model`) and the 128-bit layout reference, which share no code with the
+/// generator.
+fn model_trace(seed: u64) -> u64 {
+    let mut model = Model::default();
+    sweep_trace(seed, |now, entropy| {
+        match model.issue(now, reference_seed(&entropy)) {
+            Some((stamp, counter)) => Ok(reference_bytes(stamp, counter, &entropy)),
+            None => Err(V7Error::TimestampOutOfRange { unix_ms: now }),
+        }
+    })
 }
 
 #[test]
@@ -273,7 +310,7 @@ fn the_layout_of_an_issued_id_matches_a_bit_level_reference() -> RuleResult {
         for _ in 0..256 {
             let now = draw_clock(&mut stream);
             let entropy = draw_entropy(&mut stream);
-            let mut generator = V7Generator::new();
+            let mut generator = V7State::new();
             let issued = issue_checked(&mut generator, &mut Model::default(), now, entropy, seed)?;
             let parsed = Uuid::parse(&issued.to_string())?;
             assert_eq!(parsed, issued, "seed {seed:#018x}: the text round-trips");
@@ -294,7 +331,7 @@ fn the_layout_of_an_issued_id_matches_a_bit_level_reference() -> RuleResult {
 fn a_forward_clock_issues_strictly_increasing_ids_in_value_and_text_order() -> RuleResult {
     for seed in SEEDS {
         let mut stream = Seeded::from_seed(seed);
-        let mut generator = V7Generator::new();
+        let mut generator = V7State::new();
         let mut model = Model::default();
         let mut now = draw_clock(&mut stream);
         let mut previous: Option<Uuid> = None;
@@ -329,7 +366,7 @@ fn two_ids_in_one_millisecond_differ_by_exactly_one_counter_step() -> RuleResult
             let now = draw_clock(&mut stream);
             let first_entropy = draw_entropy(&mut stream);
             let second_entropy = draw_entropy(&mut stream);
-            let mut generator = V7Generator::new();
+            let mut generator = V7State::new();
             let mut model = Model::default();
             let first = issue_checked(&mut generator, &mut model, now, first_entropy, seed)?;
             let second = issue_checked(&mut generator, &mut model, now, second_entropy, seed)?;
@@ -362,7 +399,7 @@ fn a_clock_stepping_backwards_keeps_the_last_stamp_and_the_order() -> RuleResult
         let mut stream = Seeded::from_seed(seed);
         let (run, backwards) = draw_clock_run(&mut stream, 1_024, 3);
         backward_steps = backward_steps.saturating_add(backwards);
-        let mut generator = V7Generator::new();
+        let mut generator = V7State::new();
         let mut model = Model::default();
         let mut previous: Option<Uuid> = None;
         for now in run {
@@ -396,7 +433,7 @@ fn a_spent_counter_borrows_the_next_millisecond_and_never_repeats() -> RuleResul
     for seed in SEEDS {
         let mut stream = Seeded::from_seed(seed);
         let now = draw_clock(&mut stream);
-        let mut generator = V7Generator::new();
+        let mut generator = V7State::new();
         let mut model = Model::default();
         let mut previous: Option<Uuid> = None;
         let mut in_first_stamp = 0_usize;
@@ -446,7 +483,7 @@ fn a_spent_counter_borrows_the_next_millisecond_and_never_repeats() -> RuleResul
 fn a_later_millisecond_reseeds_the_counter_below_the_rollover_guard() -> RuleResult {
     for seed in SEEDS {
         let mut stream = Seeded::from_seed(seed);
-        let mut generator = V7Generator::new();
+        let mut generator = V7State::new();
         let mut now = draw_clock(&mut stream);
         for _ in 0..1_024 {
             now = now
@@ -473,7 +510,7 @@ fn a_stamp_past_forty_eight_bits_is_refused_and_leaves_the_generator_untouched()
     for seed in SEEDS {
         let mut stream = Seeded::from_seed(seed);
         for _ in 0..128 {
-            let mut generator = V7Generator::new();
+            let mut generator = V7State::new();
             let warm = draw_clock(&mut stream);
             for _ in 0..draw_below(&mut stream, 8) {
                 generator.issue_at(warm, draw_entropy(&mut stream))?;
@@ -492,7 +529,7 @@ fn a_stamp_past_forty_eight_bits_is_refused_and_leaves_the_generator_untouched()
                 "seed {seed:#018x}: a refusal must change nothing"
             );
         }
-        let mut generator = V7Generator::new();
+        let mut generator = V7State::new();
         let entropy = draw_entropy(&mut stream);
         let allowed = 4_096_u32.saturating_sub(u32::from(reference_seed(&entropy)));
         for _ in 0..allowed {
@@ -526,7 +563,7 @@ fn a_stamp_past_forty_eight_bits_is_refused_and_leaves_the_generator_untouched()
 fn a_hundred_tenants_sharing_one_generator_keep_one_strict_order() -> RuleResult {
     for seed in SEEDS {
         let mut stream = Seeded::from_seed(seed);
-        let mut generator = V7Generator::new();
+        let mut generator = V7State::new();
         let mut model = Model::default();
         let mut last_of: Vec<Option<Uuid>> = vec![None; 100];
         let mut previous: Option<Uuid> = None;
@@ -563,13 +600,14 @@ fn a_hundred_tenants_sharing_one_generator_keep_one_strict_order() -> RuleResult
 }
 
 #[test]
-/// The replay oracle: one seed, one trace.
+/// The replay oracle: one seed's trace through the generator is the trace the
+/// independent model and layout reference give for the same draws.
 fn the_same_seed_replays_to_the_same_v7_trace() {
     for seed in SEEDS {
         assert_eq!(
             v7_trace(seed),
-            v7_trace(seed),
-            "seed {seed:#018x}: the same seed must produce the same trace"
+            model_trace(seed),
+            "seed {seed:#018x}: the generator's trace must be the documented rule's"
         );
     }
 }

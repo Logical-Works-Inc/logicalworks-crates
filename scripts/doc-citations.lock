@@ -46,7 +46,7 @@ crates/lgwks-bot/src/gate.rs:59	pub fn grant(mut self, cap: Cap) -> Self {
 crates/lgwks-bot/src/gate.rs:106	pub fn uncovered(&self, required: &[Cap], demand: &Demand) -> Vec<Shortage> {
 crates/lgwks-bot/src/gate.rs:127	pub fn admit(&self, required: &[Cap]) -> Result<(), KernelError> {
 crates/lgwks-bot/src/gate.rs:155	pub fn issue(&self, required: &[Cap]) -> Result<Auth, KernelError> {
-crates/lgwks-bot/src/idempotent.rs:230	fn effect_lifetime(&self) -> verb::EffectLifetime {
+crates/lgwks-bot/src/idempotent.rs:234	fn effect_lifetime(&self) -> verb::EffectLifetime {
 crates/lgwks-bot/src/language.rs:1	//! Language understanding: turning what a person actually typed into a choice.
 crates/lgwks-bot/src/language.rs:76	/// The longest normalized input the shipped resolver will compare.
 crates/lgwks-bot/src/language.rs:85	/// receipt. `the_digest_input_bound_is_the_shipped_bound` asserts the two agree,
@@ -67,9 +67,9 @@ crates/lgwks-bot/src/rt/process/confine.rs:92	pub struct SandboxProfile {
 crates/lgwks-bot/src/rt/process/confine.rs:304	pub struct LandlockRules {
 crates/lgwks-bot/src/rt/process/run_result.rs:138	pub struct ProcessRun {
 crates/lgwks-bot/src/rt/process/run_result.rs:262	pub enum ProcessRunError {
-crates/lgwks-bot/src/rt/runtime.rs:213	let mut builder = lgwks_deps::tokio::runtime::Builder::new_current_thread();
-crates/lgwks-bot/src/rt/runtime.rs:216	if self.worker_threads.is_some() && workers.get() > MAX_WORKER_THREADS {
-crates/lgwks-bot/src/rt/runtime.rs:462	use crate::rt::estate::Estate;
+crates/lgwks-bot/src/rt/runtime.rs:212	let mut builder = lgwks_deps::tokio::runtime::Builder::new_current_thread();
+crates/lgwks-bot/src/rt/runtime.rs:215	if self.worker_threads.is_some() && workers.get() > MAX_WORKER_THREADS {
+crates/lgwks-bot/src/rt/runtime.rs:461	use crate::rt::estate::Estate;
 crates/lgwks-bot/src/rt/supervise.rs:9	//! # Why a task cannot leak
 crates/lgwks-bot/src/rt/supervise.rs:58	//! cannot be written without a [`Budget`]. Every iteration races the
 crates/lgwks-bot/src/rt/supervise.rs:80	//! permits inside a task this supervisor owns can deadlock with itself. The
@@ -79,7 +79,7 @@ crates/lgwks-bot/src/rt/supervise.rs:510	/// long enough on one worker and far t
 crates/lgwks-bot/src/rt/supervise/repeat.rs:168	token.run_until_cancelled(body(iterations)),
 crates/lgwks-bot/src/rt/supervise/run.rs:95	pub async fn spawn_process(&mut self, spec: &ProcessSpec) -> io::Result<TaskId> {
 crates/lgwks-bot/src/rt/supervise/run.rs:134	pub async fn spawn_process_identified(
-crates/lgwks-bot/src/rt/supervise/run.rs:337	pub async fn run_process(&mut self, spec: &ProcessSpec) -> Result<ProcessRun, ProcessRunError> {
+crates/lgwks-bot/src/rt/supervise/run.rs:342	pub async fn run_process(&mut self, spec: &ProcessSpec) -> Result<ProcessRun, ProcessRunError> {
 crates/lgwks-bot/src/rt/supervise/supervisor.rs:250	pub fn new(max_in_flight: usize) -> Self {
 crates/lgwks-bot/src/rt/supervise/tests.rs:1	//! The supervisor's unit tests: the shared seams and helpers, and one module per concern.
 crates/lgwks-bot/src/rt/sweep.rs:1	//! The owned TTL driver: one [`JoinSet`], one [`CancellationToken`], and the
@@ -122,4 +122,4 @@ crates/lgwks-bot/src/task/store/sealed_read.rs:1	//! The run-store half of seale
 crates/lgwks-bot/src/tenant_store/record.rs:30	pub(super) fn genesis_head() -> Digest {
 crates/lgwks-deps/src/lib.rs:23	//! remote CI. It reads `cargo metadata --no-deps`, not the transitive lockfile
 crates/lgwks-std/src/process/identity.rs:388	pub fn reap_orphaned_group(leader: &ProcessIdentity) -> io::Result<OrphanReap> {
-crates/lgwks-std/src/task/blocking.rs:155	pub fn spawn_blocking<F, T>(job: F) -> JoinHandle<T>
+crates/lgwks-std/src/task.rs:205	pub struct BlockingPool {

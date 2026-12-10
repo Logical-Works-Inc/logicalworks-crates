@@ -48,6 +48,7 @@
 use std::time::Duration;
 
 use lgwks_std::http::{self, BodyPolicy, FailureStage, Options, RedirectPolicy};
+use lgwks_std::task::BlockingPool;
 
 use crate::cap::{Auth, Cap};
 use crate::domain::net::BODY_PREVIEW;
@@ -198,6 +199,8 @@ pub struct IdempotentPost {
     /// Forced to `[bot.net]`: a POST dials out, and no constructor omits the
     /// capability.
     caps: Vec<Cap>,
+    /// The pool each post runs on (ADR 0119): this adapter's own.
+    blocking: BlockingPool,
 }
 
 impl IdempotentPost {
@@ -207,6 +210,7 @@ impl IdempotentPost {
     pub fn new() -> Self {
         Self {
             caps: vec![Cap::net()],
+            blocking: BlockingPool::new(),
         }
     }
 }
@@ -243,25 +247,21 @@ impl verb::Execute for IdempotentPost {
             .redirect_policy(RedirectPolicy::NoFollow)
             .idempotency_key(input.key());
         // The bounded form, as in `domain::net`: a burst of concurrent
-        // effects waits for, or is refused by, the shared blocking pool
+        // effects waits for, or is refused by, this adapter's blocking pool
         // rather than starting one OS thread per effect. A refusal sent
-        // nothing, so it is `Refused`.
+        // nothing, so it is `Refused`; a post that panicked may have landed.
         let url = input.url().to_owned();
         let content_type = input.content_type().to_owned();
         let body = input.body().to_vec();
-        let request =
-            lgwks_std::task::try_spawn_blocking(move || http::post_with(&url, &content_type, &body, &options))
-                .map_err(|error| {
-                    lgwks_std::trace::debug!(%error, "execute_action: the blocking pool refused the request");
-                    KernelError::DomainError {
-                        domain: domain.clone(),
-                        certainty: DispatchCertainty::Refused,
-                        cause: format!("no thread was available for the request: {error}"),
-                    }
-                })?;
-        let response = request
-            .await
-            .map_err(|error| transport_failure(domain.clone(), &error))?;
+        let response = crate::domain::blocking::run(
+            &self.blocking,
+            &domain,
+            DispatchCertainty::Refused,
+            crate::domain::blocking::may_have_delivered(&domain),
+            move || http::post_with(&url, &content_type, &body, &options),
+        )
+        .await?
+        .map_err(|error| transport_failure(domain.clone(), &error))?;
         let preview = String::from_utf8_lossy(response.body())
             .chars()
             .take(BODY_PREVIEW)

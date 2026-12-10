@@ -1,6 +1,6 @@
 # ADR 0010: the estate UUID issues v7 infallibly and packs as an FDB tuple element
 
-Status: **accepted**, 2026-11-04. Answers gap #851 items 2 and 3; declines item 1; refines INV-ID-2.
+Status: **accepted**, 2026-11-04. Answers gap #851 items 2 and 3; declines item 1; refines INV-ID-2. The process-wide generator it names became the caller-owned `V7Generator` under ADR 0119.
 
 Stakeholders: the Director; logical-DB, whose ADR-0005 keeps `uuid` and `foundationdb-tuple`'s `uuid` feature until this lands; every estate crate that persists or keys by an identity.
 Concerns: an identity that cannot be constructed without `Result` plumbing, or packed into a store key byte-identically to the bytes already stored.

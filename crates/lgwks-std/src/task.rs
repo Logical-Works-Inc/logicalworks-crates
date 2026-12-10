@@ -2,26 +2,28 @@
 //! for CLI tools, DAG interpreters, polling loops, and test runners, enforcing
 //! INV-TASK-ZERO-RUNTIME: futures are driven to completion on the current
 //! thread using `std::task::Wake` and a condition variable, with zero background
-//! reactors and zero external dependencies. The one pool is for blocking work:
-//! it is bounded (512 threads, or the one ceiling
-//! [`crate::task::configure_blocking_pool()`] fixes
-//! once before first use), created on first use, and its threads exit after
-//! ten idle seconds, so a process with no blocking work holds no thread.
-//! [`crate::task::shutdown_blocking_pool()`] closes
-//! admission, lets the admitted jobs finish, and joins every pool thread
-//! within a caller-given deadline.
+//! reactors and zero external dependencies. Blocking work runs on a
+//! [`BlockingPool`] the caller owns (ADR 0119), like a tokio `Runtime`: each
+//! pool is bounded (512 threads, or the ceiling
+//! [`BlockingPool::with_threads`] fixes), starts its threads on first use, and
+//! lets them exit after ten idle seconds, so a pool with no blocking work
+//! holds no thread. Two pools are two ceilings: one tenant's burst never
+//! queues behind another's. [`BlockingPool::shutdown`] closes admission, lets
+//! the admitted jobs finish, and joins every pool thread within a
+//! caller-given deadline.
 //!
 //! Three primitives compose:
 //!
 //! - [`block_on`] drives one future to completion on the calling thread.
 //! - [`join_all`] drives many futures concurrently on the calling thread and
 //!   returns their outputs in input order.
-//! - [`spawn_blocking`] runs one blocking closure on the bounded blocking pool
-//!   and returns a future for its result, so a blocking syscall (file read,
+//! - [`BlockingPool::spawn_blocking`] runs one blocking closure on the pool
+//!   and returns a future for its outcome, so a blocking syscall (file read,
 //!   HTTP) does not stall the sibling futures driven by [`join_all`] or
-//!   [`block_on`]. [`crate::task::try_spawn_blocking()`] is
-//!   the same with a bounded queue and a typed
-//!   [`crate::task::SpawnError`] instead of an unbounded wait.
+//!   [`block_on`]. [`BlockingPool::try_spawn_blocking`] is the same with a
+//!   bounded queue and a typed [`SpawnError`] instead of an unbounded wait.
+//!   A job's failure is a value, [`JoinError`], and nothing unwinds across
+//!   the pool (ADR 0120).
 //!
 //! Together these replace `tokio`, `futures`, `pollster`, and `async-trait`
 //! for applications that only need to await futures, await a bounded set of
@@ -29,11 +31,10 @@
 //!
 //! [`block_on`]: crate::task::block_on
 //! [`join_all`]: crate::task::join_all
-//! [`spawn_blocking`]: crate::task::spawn_blocking
 
 use std::fmt;
 use std::io;
-use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -42,9 +43,10 @@ mod blocking;
 /// [`block_on`] and [`join_all`]: driving futures on the calling thread.
 mod executor;
 
-pub use blocking::{JoinHandle, spawn_blocking, try_spawn_blocking};
 #[cfg(test)]
-use blocking::{prepare, spawn_blocking_on};
+use blocking::prepare;
+pub use blocking::{JoinError, JoinHandle};
+use blocking::{spawn_blocking_on, try_spawn_blocking_on};
 pub use executor::{block_on, join_all, join_all_boxed};
 
 /// The lock helpers every pool path shares.
@@ -53,26 +55,27 @@ use sync::{lock, wait, wait_timeout};
 
 // ── the blocking pool ──────────────────────────────────────────────────────
 
-/// Most pool threads running jobs at once, process-wide, before any
-/// [`configure_blocking_pool`] call fixes another ceiling.
+/// Most threads one [`BlockingPool::new`] pool runs jobs on at once;
+/// [`BlockingPool::with_threads`] fixes another ceiling.
 ///
 /// Tokio's blocking pool uses the same default ceiling. It bounds what a burst
 /// of blocking work can take from the OS: without it, ten thousand concurrent
 /// calls were ten thousand threads, each reserving its own stack.
 const MAX_BLOCKING_THREADS: usize = 512;
 
-/// The smallest ceiling [`configure_blocking_pool`] accepts.
+/// The smallest ceiling [`BlockingPool::with_threads`] accepts.
 ///
 /// A pool without a thread can run nothing: every job would wait forever.
 const MIN_BLOCKING_THREADS: usize = 1;
 
-/// Most jobs [`try_spawn_blocking`] lets wait for a thread before it refuses.
+/// Most jobs [`BlockingPool::try_spawn_blocking`] lets wait for a thread
+/// before it refuses.
 const MAX_QUEUED_BLOCKING_JOBS: usize = 16_384;
 
 /// How long a pool thread with no work waits for some before it exits.
 const BLOCKING_KEEP_ALIVE: Duration = Duration::from_secs(10);
 
-/// Why [`try_spawn_blocking`] did not accept a job. The job did not run.
+/// Why a [`BlockingPool`] did not accept a job. The job did not run.
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum SpawnError {
@@ -86,7 +89,7 @@ pub enum SpawnError {
     /// The OS refused to start a thread, and no pool thread was alive to run
     /// the job later.
     Os(io::Error),
-    /// The pool no longer admits work: [`shutdown_blocking_pool`] has been
+    /// The pool no longer admits work: [`BlockingPool::shutdown`] has been
     /// called. The job did not run.
     Shutdown,
 }
@@ -118,30 +121,13 @@ impl std::error::Error for SpawnError {
     }
 }
 
-/// Why [`configure_blocking_pool`] did not fix the pool's ceiling.
+/// Why [`BlockingPool::with_threads`] did not build a pool.
 ///
-/// The ceiling is decided once, by whatever builds the pool: a `configure`
-/// call before first use, or the first job. Every later attempt is refused
-/// with the pool's own numbers rather than silently ignored, so a caller
-/// never believes a ceiling moved that did not.
+/// The ceiling is fixed when the pool is built, so the only refusal is a
+/// ceiling that could never run a job.
 #[derive(Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum PoolConfigError {
-    /// The pool has already run work, so it was built at the default ceiling
-    /// and cannot be rebuilt under another.
-    InUse {
-        /// The ceiling asked for.
-        requested: usize,
-        /// The ceiling the running pool already has.
-        running: usize,
-    },
-    /// A `configure` call already fixed the ceiling at another value.
-    AlreadyConfigured {
-        /// The ceiling this later call asked for.
-        requested: usize,
-        /// The ceiling the earlier `configure` fixed.
-        configured: usize,
-    },
     /// A ceiling below one can never run a job.
     InvalidCeiling {
         /// The ceiling asked for.
@@ -154,19 +140,6 @@ pub enum PoolConfigError {
 impl fmt::Display for PoolConfigError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match *self {
-            Self::InUse { requested, running } => write!(
-                formatter,
-                "the blocking pool has already run work at {running} threads; \
-                 configure_blocking_pool({requested}) must run before first use"
-            ),
-            Self::AlreadyConfigured {
-                requested,
-                configured,
-            } => write!(
-                formatter,
-                "the blocking pool ceiling was already configured at {configured} threads, \
-                 not {requested}"
-            ),
             Self::InvalidCeiling { requested, minimum } => write!(
                 formatter,
                 "a blocking pool of {requested} threads can run nothing; \
@@ -178,7 +151,7 @@ impl fmt::Display for PoolConfigError {
 
 impl std::error::Error for PoolConfigError {}
 
-/// What [`shutdown_blocking_pool`] found when its wait ended.
+/// What [`BlockingPool::shutdown`] found when its wait ended.
 ///
 /// The wait is bounded by the deadline the caller passes. When every pool
 /// thread finished inside it, each one was joined and none outlives the call
@@ -186,7 +159,7 @@ impl std::error::Error for PoolConfigError {}
 /// still working are reported by count ([`PoolShutdown::DeadlineExceeded`]);
 /// they keep draining on their own — shutdown closes admission, it never
 /// cancels work in flight — and their join handles stay registered, so a
-/// later `shutdown_blocking_pool` can wait for and join what is left of them.
+/// later `shutdown` can wait for and join what is left of them.
 #[must_use = "the report is the only record of threads still running"]
 #[derive(Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -208,101 +181,220 @@ pub enum PoolShutdown {
     },
 }
 
-/// Fix the blocking pool's thread ceiling, once, before the pool first runs.
+/// A bounded pool of threads for blocking work, owned by its caller
+/// (ADR 0119).
 ///
-/// The pool is built on its first use at its default ceiling of 512
-/// threads. This is the startup door on that choice: called before any
-/// [`spawn_blocking`] or [`try_spawn_blocking`], it builds the pool at
-/// `threads` instead. The arbitration is the pool's own creation — whichever
-/// of a `configure` or a first use builds the pool fixes the ceiling — so a
-/// ceiling is never silently ignored, whatever races the call.
+/// Built like a tokio `Runtime` and handed to the code that blocks: a host
+/// running many tenants builds one per tenant, so one tenant's burst never
+/// queues behind another's and one tenant's shutdown never closes another's
+/// pool. A clone is the same pool. Threads start on first use and leave after
+/// ten idle seconds, so a pool with no work holds no thread.
 ///
-/// The one retry that succeeds is asking again for the ceiling already in
-/// force: the pool is at that ceiling, so the caller's belief matches the
-/// pool. Every other later attempt is refused typed: [`PoolConfigError::InUse`]
-/// once the pool has run work, [`PoolConfigError::AlreadyConfigured`] when an
-/// earlier `configure` fixed a different ceiling, and
-/// [`PoolConfigError::InvalidCeiling`] for a ceiling below one.
+/// # Examples
 ///
-/// # Errors
+/// ```
+/// use lgwks_std::task::{BlockingPool, JoinError, block_on, join_all};
 ///
-/// Refuses with [`PoolConfigError::InvalidCeiling`] when `threads` is below
-/// one, [`PoolConfigError::InUse`] when the pool has already run work, and
-/// [`PoolConfigError::AlreadyConfigured`] when an earlier call configured a
-/// different ceiling. A refusal leaves the pool exactly as it was.
-///
-/// Configuring a ceiling of eight before first use bounds the pool this process
-/// runs at eight threads from then on; the `sim_task_pool_public` test binary
-/// owns its process and runs that journey against the real pool.
-pub fn configure_blocking_pool(threads: usize) -> Result<(), PoolConfigError> {
-    if threads < MIN_BLOCKING_THREADS {
-        let refusal = Err(PoolConfigError::InvalidCeiling {
-            requested: threads,
-            minimum: MIN_BLOCKING_THREADS,
-        });
-        #[cfg(feature = "trace")]
-        crate::trace::debug!(
-            requested = threads,
-            minimum = MIN_BLOCKING_THREADS,
-            "configure_blocking_pool: a ceiling below one can run nothing"
-        );
-        return refusal;
-    }
-    // Building the pool here is the arbitration: the OnceLock decides between
-    // a configure and a first use, and neither can miss the other's write.
-    let pool = POOL.get_or_init(|| Arc::new(Pool::at_configured(threads, start_os_thread)));
-    let decision = configure_decision(pool, threads);
-    // The whole `if` is behind the feature, so a build without `trace` never
-    // binds the error at all.
-    #[cfg(feature = "trace")]
-    if let Err(ref error) = decision {
-        crate::trace::debug!(
-            error = ?error,
-            "configure_blocking_pool: the ceiling stands as it was"
-        );
-    }
-    decision
+/// let pool = BlockingPool::with_threads(4)?;
+/// let sums = block_on(join_all((1..=3u64).map(|n| pool.spawn_blocking(move || n * n))));
+/// let sums: Result<Vec<u64>, JoinError> = sums.into_iter().collect();
+/// assert_eq!(sums?, [1, 4, 9]);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+#[derive(Clone)]
+pub struct BlockingPool {
+    /// The pool's queue, accounting and threads, shared by every clone and by
+    /// each running thread.
+    pool: Arc<Pool>,
 }
 
-/// The configure decision for a pool that already exists, shared by
-/// [`configure_blocking_pool`] and the tests. The ceiling is whatever built
-/// the pool; this only reports which of the two builders won.
-fn configure_decision(pool: &Pool, threads: usize) -> Result<(), PoolConfigError> {
-    match pool.configured {
-        Some(configured) if configured == threads => Ok(()),
-        Some(configured) => Err(PoolConfigError::AlreadyConfigured {
-            requested: threads,
-            configured,
-        }),
-        None => Err(PoolConfigError::InUse {
-            requested: threads,
-            running: pool.ceiling,
-        }),
+impl BlockingPool {
+    /// A pool of at most 512 threads, the ceiling tokio's blocking pool also
+    /// uses: it bounds what a burst of blocking work can take from the OS,
+    /// where ten thousand concurrent calls would otherwise be ten thousand
+    /// threads, each reserving its own stack.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lgwks_std::task::BlockingPool;
+    ///
+    /// let pool = BlockingPool::new();
+    /// assert_eq!(pool.threads(), 512);
+    /// ```
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            pool: Arc::new(Pool::new(MAX_BLOCKING_THREADS, start_os_thread)),
+        }
+    }
+
+    /// A pool of at most `threads` threads.
+    ///
+    /// # Errors
+    ///
+    /// [`PoolConfigError::InvalidCeiling`] when `threads` is below one: such a
+    /// pool could never run a job.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lgwks_std::task::{BlockingPool, PoolConfigError};
+    ///
+    /// assert_eq!(BlockingPool::with_threads(8)?.threads(), 8);
+    /// assert!(matches!(BlockingPool::with_threads(0), Err(PoolConfigError::InvalidCeiling { .. })));
+    /// # Ok::<(), PoolConfigError>(())
+    /// ```
+    pub fn with_threads(threads: usize) -> Result<Self, PoolConfigError> {
+        if threads < MIN_BLOCKING_THREADS {
+            #[cfg(feature = "trace")]
+            crate::trace::debug!(
+                requested = threads,
+                minimum = MIN_BLOCKING_THREADS,
+                "BlockingPool::with_threads: a ceiling below one can run nothing"
+            );
+            return Err(PoolConfigError::InvalidCeiling {
+                requested: threads,
+                minimum: MIN_BLOCKING_THREADS,
+            });
+        }
+        Ok(Self {
+            pool: Arc::new(Pool::new(threads, start_os_thread)),
+        })
+    }
+
+    /// The most threads this pool runs jobs on at once.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lgwks_std::task::BlockingPool;
+    ///
+    /// let pool = BlockingPool::with_threads(2)?;
+    /// assert_eq!(pool.clone().threads(), 2, "a clone is the same pool");
+    /// # Ok::<(), lgwks_std::task::PoolConfigError>(())
+    /// ```
+    #[must_use]
+    pub fn threads(&self) -> usize {
+        self.pool.ceiling
+    }
+
+    /// Run `job` on this pool and return a future for its outcome.
+    ///
+    /// The job is handed to a pool thread at once; the returned future is what
+    /// carries the outcome back to the driving task. Awaiting it inside
+    /// [`join_all`] therefore overlaps the blocking job with its siblings
+    /// instead of serializing them.
+    ///
+    /// Bound: at most [`BlockingPool::threads`] threads run jobs at once. A
+    /// job submitted while all of them are busy waits in a queue and runs when
+    /// one frees up, in submission order. Jobs that wait on *each other* must
+    /// therefore number fewer than the ceiling, or the waiters hold every
+    /// thread the awaited job needs. This entry point never refuses and its
+    /// queue is not bounded; [`BlockingPool::try_spawn_blocking`] is the
+    /// bounded form, for callers not already bounding their own fan-out.
+    ///
+    /// The outcome is [`JoinError::Panicked`] when the job panicked, and
+    /// [`JoinError::Refused`] when the OS refused to start the first thread or
+    /// the pool was already shut down; the closure then never runs. Success,
+    /// panic and refusal each wake the awaiting task exactly once.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lgwks_std::task::{BlockingPool, block_on};
+    ///
+    /// let pool = BlockingPool::new();
+    /// assert_eq!(block_on(pool.spawn_blocking(|| "read from disk".len()))?, 14);
+    /// # Ok::<(), lgwks_std::task::JoinError>(())
+    /// ```
+    pub fn spawn_blocking<F, T>(&self, job: F) -> JoinHandle<T>
+    where
+        F: FnOnce() -> T + Send + 'static,
+        T: Send + 'static,
+    {
+        // Nothing is written to stderr here, opt-in or otherwise. A trace line
+        // per job would flood callers that treat stderr as a machine-readable
+        // channel; a caller that wants to trace the spawn holds the call site.
+        spawn_blocking_on(&self.pool, job)
+    }
+
+    /// Run `job` on this pool, or refuse it with a typed reason.
+    ///
+    /// The same threads and ceiling as [`BlockingPool::spawn_blocking`], with a
+    /// bounded queue: when 16,384 jobs are already waiting, the job is refused
+    /// and never runs. A refused job is dropped without running.
+    ///
+    /// # Errors
+    ///
+    /// [`SpawnError::AtCapacity`] when the queue is full, [`SpawnError::Os`]
+    /// when no thread could be started to run the job, and
+    /// [`SpawnError::Shutdown`] once [`BlockingPool::shutdown`] has been
+    /// called.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lgwks_std::task::{BlockingPool, SpawnError, block_on};
+    ///
+    /// let pool = BlockingPool::new();
+    /// let handle = pool.try_spawn_blocking(|| 2 + 2)?;
+    /// assert_eq!(block_on(handle)?, 4);
+    /// pool.shutdown(std::time::Duration::from_secs(5));
+    /// assert!(matches!(pool.try_spawn_blocking(|| 0), Err(SpawnError::Shutdown)));
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn try_spawn_blocking<F, T>(&self, job: F) -> Result<JoinHandle<T>, SpawnError>
+    where
+        F: FnOnce() -> T + Send + 'static,
+        T: Send + 'static,
+    {
+        try_spawn_blocking_on(&self.pool, job)
+    }
+
+    /// Close this pool's admission, let its admitted jobs finish, and join
+    /// every pool thread — or report, inside `within`, the threads still
+    /// running.
+    ///
+    /// Queued and running jobs are never cancelled: the threads drain the
+    /// queue and exit instead of parking, so the pool empties by finishing its
+    /// work. A thread that has already exited on its idle keep-alive is still
+    /// joined. When the deadline expires first the report is
+    /// [`PoolShutdown::DeadlineExceeded`], naming what is left; those threads
+    /// finish and leave on their own, and a second call waits for and joins
+    /// them. From the first call on, every job is refused as
+    /// [`SpawnError::Shutdown`] and its closure never runs. Other pools are
+    /// untouched.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// let report = lgwks_std::task::BlockingPool::new().shutdown(std::time::Duration::from_secs(5));
+    /// assert!(matches!(report, lgwks_std::task::PoolShutdown::Drained { .. }));
+    /// ```
+    pub fn shutdown(&self, within: Duration) -> PoolShutdown {
+        self.pool.shutdown(within)
     }
 }
 
-/// Close the pool's admission, let its admitted jobs finish, and join every
-/// pool thread — or report, inside `within`, the threads still running.
-///
-/// Queued and running jobs are never cancelled: the threads drain the queue
-/// and exit instead of parking, so the pool empties by finishing its work.
-/// Parked threads are woken to take their share or leave, and a thread that
-/// has already exited on its idle keep-alive is still joined. The call waits
-/// for the last thread to leave; when the deadline expires first it returns
-/// [`PoolShutdown::DeadlineExceeded`] naming what is left, and those threads
-/// finish and leave on their own — a second call waits for and joins them.
-///
-/// From the first call on, admission is closed: [`try_spawn_blocking`]
-/// refuses every job as [`SpawnError::Shutdown`], and [`spawn_blocking`]
-/// fails its awaiter with that refusal as the payload. The closure is never
-/// run.
-///
-/// A job spawned just before the call still finishes (its awaiter reads the
-/// job's value), the report is [`PoolShutdown::Drained`], and a later
-/// [`try_spawn_blocking`] is refused as [`SpawnError::Shutdown`]; the
-/// `sim_task_pool_public` test binary owns its process and runs that journey.
-pub fn shutdown_blocking_pool(within: Duration) -> PoolShutdown {
-    pool().shutdown(within)
+impl Default for BlockingPool {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl fmt::Debug for BlockingPool {
+    /// The ceiling and the live counts, never the queued jobs themselves.
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let state = lock(&self.pool.state);
+        formatter
+            .debug_struct("BlockingPool")
+            .field("threads", &self.pool.ceiling)
+            .field("live", &state.live)
+            .field("queued", &state.queue.len())
+            .field("draining", &state.draining)
+            .finish()
+    }
 }
 
 /// One job, with its result already wired to its handle.
@@ -313,7 +405,7 @@ type Work = Box<dyn FnOnce() + Send>;
 /// awaited by the task the job's result belongs to.
 type ThreadHandle = thread::JoinHandle<()>;
 
-/// The process-wide pool.
+/// One [`BlockingPool`]'s queue, accounting and threads.
 struct Pool {
     /// Queue and thread accounting, under one lock.
     state: Mutex<PoolState>,
@@ -322,37 +414,25 @@ struct Pool {
     work_ready: Condvar,
     /// The most threads alive at once.
     ceiling: usize,
-    /// `Some(threads)` when [`configure_blocking_pool`] built this pool at
-    /// that ceiling; `None` when first use built it at the default.
-    configured: Option<usize>,
-    /// How long a thread with no work waits before it leaves. The process pool
-    /// always uses [`BLOCKING_KEEP_ALIVE`]; the seeded lifetime family builds
-    /// pools with a short one, so many burst/idle cycles cost milliseconds
-    /// rather than the ten seconds each would really take.
+    /// How long a thread with no work waits before it leaves. A
+    /// [`BlockingPool`] always uses [`BLOCKING_KEEP_ALIVE`]; the seeded
+    /// lifetime family builds pools with a short one, so many burst/idle
+    /// cycles cost milliseconds rather than the ten seconds each would take.
     keep_alive: Duration,
-    /// Starts one thread running [`Pool::run`]. The process pool starts an OS
-    /// thread and hands back its join handle; a test pool can refuse, which is
-    /// how a refusal is exercised without exhausting the machine's threads.
-    start: fn(Arc<Pool>, Handoff) -> io::Result<ThreadHandle>,
+    /// Starts one thread running [`Pool::run`]. A [`BlockingPool`] starts an
+    /// OS thread and hands back its join handle; a test pool can refuse, which
+    /// is how a refusal is exercised without exhausting the machine's threads.
+    /// A closure, not a `fn` pointer, so a fixture's starter carries its own
+    /// state in the pool it serves instead of in a process-wide static.
+    start: Starter,
 }
+
+/// What starts one pool thread: see [`Pool::start`].
+type Starter = Box<dyn Fn(Arc<Pool>, Handoff) -> io::Result<ThreadHandle> + Send + Sync>;
 
 /// What the pool's lock guards, and every transition on it.
 mod state;
 use state::{Admitted, PoolState, Refused, Woken};
-
-/// The process-wide pool. [`configure_blocking_pool`] and first use race to
-/// initialize it; whoever wins fixes the ceiling, and the `OnceLock` is the
-/// whole of that arbitration.
-static POOL: OnceLock<Arc<Pool>> = OnceLock::new();
-
-/// The pool, built on first use at the default ceiling.
-///
-/// A reference, not a clone: the pool outlives every caller by construction,
-/// and the one place a thread needs its own reference — the `start` call
-/// inside [`Pool::submit`] — clones from the `&Arc` it already holds.
-fn pool() -> &'static Arc<Pool> {
-    POOL.get_or_init(|| Arc::new(Pool::new(MAX_BLOCKING_THREADS, start_os_thread)))
-}
 
 /// The body every pool thread runs: its handed-off first job, then the pool
 /// loop until the thread is told to leave.
@@ -361,13 +441,36 @@ fn pool() -> &'static Arc<Pool> {
 /// which holds a thread in the window between leaving the accounting and
 /// being marked finished — composes this instead of repeating the sequence and
 /// drifting from it.
-fn serve_pool(pool: &Pool, first: Handoff) {
+///
+/// A job that panics unwinds out of this function and ends the thread
+/// (ADR 0120). The [`Departure`] guard is dropped by that unwind and gives the
+/// thread's slot back; on a normal return `Pool::run` has already left the
+/// accounting, so the guard is disarmed first.
+fn serve_pool(pool: &Arc<Pool>, first: Handoff) {
+    let mut departure = Departure { pool, armed: true };
     let work = lock(&first).take();
     drop(first);
     if let Some(work) = work {
         work();
     }
     pool.run();
+    departure.armed = false;
+}
+
+/// Gives a pool thread's slot back when a job's panic unwinds the thread.
+struct Departure<'pool> {
+    /// The pool the thread served.
+    pool: &'pool Arc<Pool>,
+    /// Cleared once `Pool::run` returns, having left the accounting itself.
+    armed: bool,
+}
+
+impl Drop for Departure<'_> {
+    fn drop(&mut self) {
+        if self.armed {
+            self.pool.depart_unwinding();
+        }
+    }
 }
 
 /// Start one named OS thread serving `pool`, and hand back its join handle.
@@ -389,24 +492,23 @@ type Handoff = Arc<Mutex<Option<Work>>>;
 
 /// Join one pool thread, reporting a panic rather than resuming it.
 ///
-/// A pool thread cannot panic through its jobs — `prepare` catches each job's
-/// panic — so an unwind here is a defect outside any job. It is reported as a
-/// trace event; the thread still counts as finished, because `join`
+/// A job that panics ends its thread (ADR 0120), and its awaiter already holds
+/// [`JoinError::Panicked`], so the unwind is reported here as a trace event
+/// and nothing more; the thread still counts as finished, because `join`
 /// returning is the fact a shutdown waits on.
 fn join_pool_thread(handle: ThreadHandle) {
     if let Err(_payload) = handle.join() {
         #[cfg(feature = "trace")]
-        crate::trace::debug!("shutdown: a pool thread exited on a panic outside any job");
+        crate::trace::debug!("join: a pool thread ended on a job's panic");
     }
 }
 
 impl Pool {
-    /// An empty pool of at most `ceiling` threads, started by `start`, built
-    /// by first use rather than by [`configure_blocking_pool`]. Its threads
-    /// leave after [`BLOCKING_KEEP_ALIVE`].
-    const fn new(
+    /// An empty pool of at most `ceiling` threads, started by `start`. Its
+    /// threads leave after [`BLOCKING_KEEP_ALIVE`].
+    fn new(
         ceiling: usize,
-        start: fn(Arc<Self>, Handoff) -> io::Result<ThreadHandle>,
+        start: impl Fn(Arc<Self>, Handoff) -> io::Result<ThreadHandle> + Send + Sync + 'static,
     ) -> Self {
         Self::tuned(ceiling, start, BLOCKING_KEEP_ALIVE)
     }
@@ -415,29 +517,53 @@ impl Pool {
     /// the production pool's keep-alive is [`BLOCKING_KEEP_ALIVE`] and a
     /// ceiling is the only thing a caller may choose; the seeded lifetime
     /// family uses this to reach the idle-exit path in milliseconds.
-    const fn tuned(
+    fn tuned(
         ceiling: usize,
-        start: fn(Arc<Self>, Handoff) -> io::Result<ThreadHandle>,
+        start: impl Fn(Arc<Self>, Handoff) -> io::Result<ThreadHandle> + Send + Sync + 'static,
         keep_alive: Duration,
     ) -> Self {
         Self {
             state: Mutex::new(PoolState::new()),
             work_ready: Condvar::new(),
             ceiling,
-            configured: None,
             keep_alive,
-            start,
+            start: Box::new(start),
         }
     }
 
-    /// An empty pool whose ceiling a [`configure_blocking_pool`] call fixed.
-    const fn at_configured(
-        ceiling: usize,
-        start: fn(Arc<Self>, Handoff) -> io::Result<ThreadHandle>,
-    ) -> Self {
-        let mut pool = Self::tuned(ceiling, start, BLOCKING_KEEP_ALIVE);
-        pool.configured = Some(ceiling);
-        pool
+    /// A pool thread is unwinding out of a job that panicked (ADR 0120): it
+    /// leaves the accounting, and a shutdown waiting on it is woken.
+    ///
+    /// When it was the last thread and jobs still wait, a replacement starts
+    /// with the first of them, so a panic never strands the queue. When no
+    /// replacement can start, nothing would ever run what waits: each waiting
+    /// job is dropped unrun, and its handle resolves to
+    /// [`JoinError::Abandoned`] instead of hanging.
+    fn depart_unwinding(self: &Arc<Self>) {
+        let mut state = lock(&self.state);
+        state.live = state.live.saturating_sub(1);
+        self.work_ready.notify_all();
+        if state.live > 0 {
+            return;
+        }
+        let Some(work) = state.take() else {
+            return;
+        };
+        if let Err((unrun, error)) = self.start_with(&mut state, work) {
+            let stranded = std::mem::take(&mut state.queue);
+            #[cfg(feature = "trace")]
+            crate::trace::debug!(
+                %error,
+                abandoned = stranded.len().saturating_add(1),
+                "depart: no thread could replace a panicked one; its waiting jobs are dropped unrun"
+            );
+            // The lock is released before the jobs are dropped: each dropped
+            // job resolves its own handle and wakes its awaiter.
+            drop(state);
+            drop(unrun);
+            drop(stranded);
+            drop(error);
+        }
     }
 
     /// Queue `work` and make sure a thread will run it.
@@ -479,38 +605,51 @@ impl Pool {
                 Ok(())
             }
             Admitted::Queued => Ok(()),
-            Admitted::Start(work) => {
-                let first = Arc::new(Mutex::new(Some(work)));
-                match (self.start)(Arc::clone(self), Arc::clone(&first)) {
-                    Ok(handle) => {
-                        // The reap comes before the count, not after it: the
-                        // exited threads of earlier bursts are released here,
-                        // while the new one is still unheld, which is what
-                        // keeps the list within the ceiling.
-                        state.reap_finished_threads();
-                        state.started();
-                        state.handles.push(handle);
-                        Ok(())
+            Admitted::Start(work) => match self.start_with(&mut state, work) {
+                Ok(()) => Ok(()),
+                // A starter reports failure only when its thread never ran,
+                // so the job is still in the slot; an empty slot means the
+                // thread took it after all.
+                Err((None, _taken)) => Ok(()),
+                Err((Some(work), error)) => match state.start_failed(work) {
+                    // A live thread will reach the job when it finishes its
+                    // own.
+                    None => Ok(()),
+                    Some(_unrun) => {
+                        let refusal = Err(SpawnError::Os(error));
+                        #[cfg(feature = "trace")]
+                        crate::trace::debug!(error = ?refusal.as_ref().err(), "submit: no blocking thread could be started");
+                        refusal
                     }
-                    Err(error) => {
-                        // A starter reports failure only when its thread never
-                        // ran, so the job is still in the slot.
-                        let Some(work) = lock(&first).take() else {
-                            return Ok(());
-                        };
-                        match state.start_failed(work) {
-                            // A live thread will reach the job when it
-                            // finishes its own.
-                            None => Ok(()),
-                            Some(_unrun) => {
-                                let refusal = Err(SpawnError::Os(error));
-                                #[cfg(feature = "trace")]
-                                crate::trace::debug!(error = ?refusal.as_ref().err(), "submit: no blocking thread could be started");
-                                refusal
-                            }
-                        }
-                    }
-                }
+                },
+            },
+        }
+    }
+
+    /// Start one thread with `work` as its first job, counted and registered
+    /// under the lock the caller holds. On failure the OS's error comes back
+    /// with the job, or `None` when the thread took the job before failing.
+    fn start_with(
+        self: &Arc<Self>,
+        state: &mut PoolState,
+        work: Work,
+    ) -> Result<(), (Option<Work>, io::Error)> {
+        let first = Arc::new(Mutex::new(Some(work)));
+        match (self.start)(Arc::clone(self), Arc::clone(&first)) {
+            Ok(handle) => {
+                // The reap comes before the count, not after it: the exited
+                // threads of earlier bursts are released here, while the new
+                // one is still unheld, which is what keeps the list within
+                // the ceiling.
+                state.reap_finished_threads();
+                state.started();
+                state.handles.push(handle);
+                Ok(())
+            }
+            Err(error) => {
+                #[cfg(feature = "trace")]
+                crate::trace::debug!(%error, "start: the OS refused a pool thread");
+                Err((lock(&first).take(), error))
             }
         }
     }
@@ -522,8 +661,8 @@ impl Pool {
         loop {
             if let Some(work) = state.take() {
                 drop(state);
-                // `prepare` catches the job's panic, so a failing job cannot
-                // take the thread down with it.
+                // A job that panics unwinds out of here and ends this thread;
+                // `serve_pool`'s departure guard gives the slot back.
                 work();
                 state = lock(&self.state);
                 continue;

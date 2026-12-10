@@ -24,6 +24,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use lgwks_deps::axum::Router;
+use lgwks_std::task::BlockingPool;
 
 use crate::rt::edge::EdgeStop;
 use crate::rt::sync::CancellationToken;
@@ -444,15 +445,21 @@ pub(crate) async fn serve_async(
     // including a refusal after `prepare_store` made the directory.
     let _scratch = EphemeralStore(options.ephemeral.then(|| options.store_dir.clone()));
     let dir = options.store_dir.clone();
-    let prepared = match lgwks_std::task::try_spawn_blocking(move || prepare_store(dir.as_path())) {
-        Ok(handle) => handle.await,
-        Err(cause) => {
-            let refusal = ServeError::Io(std::io::Error::other(format!("{cause:?}")));
-            lgwks_std::trace::debug!(error = ?refusal, "serve: the store prepare is refused");
+    // One job, once per serve, on a pool this serve owns (ADR 0119): its one
+    // thread leaves after the keep-alive, and no other caller shares it.
+    let prepared =
+        match BlockingPool::new().try_spawn_blocking(move || prepare_store(dir.as_path())) {
+            Ok(handle) => handle.await.map_err(std::io::Error::other),
+            Err(cause) => Err(std::io::Error::other(cause)),
+        };
+    match prepared {
+        Ok(stored) => stored?,
+        Err(error) => {
+            let refusal = ServeError::Io(error);
+            lgwks_std::trace::debug!(error = ?refusal, "serve: the store prepare did not run");
             return Err(refusal);
         }
-    };
-    prepared?;
+    }
     let routes = table::Table::build(routes)?;
     // The one bounded connection loop (ADR 0111): cap, clocks, counters. Its
     // drain is this serve's `drain_grace`, below.

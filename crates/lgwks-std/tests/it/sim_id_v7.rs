@@ -1,9 +1,9 @@
 //! Seeded replay of the version 7 surface a caller outside the crate can reach
-//! (INV-ID-2, #715): `Uuid::new_v7`, `Uuid::unix_millis` and `V7Error`.
+//! (INV-ID-2, #715): `V7Generator`, `Uuid::unix_millis` and `V7Error`.
 //!
 //! The ordering rule itself, with a drawn clock and drawn entropy, is proven
 //! inside the crate by `id::sim_v7`, because the seam that takes a clock reading
-//! is private. These probes drive the shipped API: the process-wide generator on
+//! is private. These probes drive the shipped API: a caller-owned generator on
 //! the live clock and across threads, and the stamp reader on drawn bytes.
 //!
 //! The module is gated `feature = "random"` because that is what gates
@@ -20,7 +20,7 @@ use crate::seeded_sweep::{
     seeded_stream,
 };
 
-use lgwks_std::id::{ParseError, Uuid, V7Error};
+use lgwks_std::id::{ParseError, Uuid, V7Error, V7Generator};
 use lgwks_std::seeded::Seeded;
 
 /// A clock reading after 2026-01-01, which any host running these tests passes.
@@ -32,7 +32,7 @@ const NO_STAMP: u64 = u64::MAX;
 /// Why a probe could not run to its assertions.
 #[derive(Debug)]
 enum ProbeError {
-    /// The process-wide generator refused an identifier.
+    /// The generator refused an identifier.
     Refused(V7Error),
     /// The canonical text of an issued identifier did not parse.
     Unparsed(ParseError),
@@ -122,13 +122,14 @@ fn unix_millis_reads_the_stamp_of_a_version_seven_value_and_no_other() {
 }
 
 #[test]
-/// The process-wide generator on the live clock and live entropy issues version
+/// A caller-owned generator on the live clock and live entropy issues version
 /// 7 values stamped after 2026 in strict order, as values and as text, and the
 /// text parses back to the value it came from.
-fn the_process_wide_generator_is_strictly_increasing_on_the_live_clock() -> ProbeResult {
+fn an_owned_generator_is_strictly_increasing_on_the_live_clock() -> ProbeResult {
+    let generator = V7Generator::new();
     let mut previous: Option<Uuid> = None;
     for _ in 0..4_000 {
-        let issued = Uuid::new_v7()?;
+        let issued = generator.new_v7()?;
         assert_eq!(issued.version(), Some(7), "a live value reports version 7");
         assert!(
             issued.unix_millis() > Some(AFTER_2026_MS),
@@ -157,17 +158,19 @@ fn the_process_wide_generator_is_strictly_increasing_on_the_live_clock() -> Prob
 
 #[test]
 /// A hundred scoped threads draw a hundred identifiers each from the
-/// process-wide generator: each thread sees its own identifiers in strict order,
+/// one shared generator: each thread sees its own identifiers in strict order,
 /// and the ten thousand values are all distinct.
-fn the_process_wide_generator_never_repeats_across_threads() -> ProbeResult {
+fn a_shared_generator_never_repeats_across_threads() -> ProbeResult {
+    let generator = V7Generator::new();
+    let generator = &generator;
     let batches: Vec<Result<Vec<Uuid>, ProbeError>> = std::thread::scope(|scope| {
         // Every thread is started before any is joined, or the hundred would
         // run one after another and share nothing.
         let mut workers = Vec::with_capacity(100);
         for _ in 0..100 {
-            workers.push(scope.spawn(|| {
+            workers.push(scope.spawn(move || {
                 (0..100)
-                    .map(|_| Uuid::new_v7().map_err(ProbeError::from))
+                    .map(|_| generator.new_v7().map_err(ProbeError::from))
                     .collect::<Result<Vec<Uuid>, ProbeError>>()
             }));
         }

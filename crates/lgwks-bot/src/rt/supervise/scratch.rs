@@ -273,18 +273,20 @@ struct ScanClaim {
 
 /// The sweep a running group's driver makes from its exit poll: due at most
 /// once per [`SWEEP_EVERY`], run on the blocking pool, awaited, never detached.
-/// A refused pool sheds this sweep; the next poll tries again.
-pub(super) async fn sweep_while_running() {
+/// A refused pool sheds this sweep; the next poll tries again. The pool is the
+/// supervisor's (ADR 0119), so its sweeps share that supervisor's ceiling.
+pub(super) async fn sweep_while_running(pool: &lgwks_std::task::BlockingPool) {
     if !sweep_pending(Instant::now()) {
         return;
     }
-    match lgwks_std::task::try_spawn_blocking(sweep_if_due) {
-        // The pool's handle yields the job's own value; a panicking job is
-        // the pool's to report, and this sweep returns nothing.
-        Ok(job) => job.await,
-        Err(refused) => {
-            lgwks_std::trace::debug!(error = ?refused, "scratch: the blocking pool refused the running sweep");
-        }
+    let ended = match pool.try_spawn_blocking(sweep_if_due) {
+        Ok(job) => job.await.err(),
+        Err(refused) => Some(lgwks_std::task::JoinError::Refused(refused)),
+    };
+    // A sweep that did not finish is shed, never fatal: the next poll's sweep
+    // reads the same directory again (ADR 0120).
+    if let Some(error) = ended {
+        lgwks_std::trace::debug!(%error, "scratch: the running sweep did not finish");
     }
 }
 

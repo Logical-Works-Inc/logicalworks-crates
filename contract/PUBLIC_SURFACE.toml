@@ -397,9 +397,11 @@
 "crates/lgwks-std/src/http/response.rs" = 9
 "crates/lgwks-std/src/http/stream.rs" = 28
 "crates/lgwks-std/src/http/tls.rs" = 4
-"crates/lgwks-std/src/id.rs" = 11
+# -2: `Uuid::new_v7` and `Uuid::now_v7` moved onto the caller-owned generator (ADR 0119, #1248).
+"crates/lgwks-std/src/id.rs" = 9
 "crates/lgwks-std/src/id/tuple.rs" = 3
-"crates/lgwks-std/src/id/v7.rs" = 1
+# +4: `V7Generator` and its `new`, `new_v7` and `now_v7`, the caller-owned generator (ADR 0119, #1248).
+"crates/lgwks-std/src/id/v7.rs" = 5
 "crates/lgwks-std/src/json.rs" = 16
 "crates/lgwks-std/src/json/map.rs" = 14
 "crates/lgwks-std/src/json/text.rs" = 3
@@ -441,8 +443,11 @@
 "crates/lgwks-std/src/sign.rs" = 16
 "crates/lgwks-std/src/similarity.rs" = 31
 "crates/lgwks-std/src/similarity/evidence.rs" = 29
-"crates/lgwks-std/src/task.rs" = 7
-"crates/lgwks-std/src/task/blocking.rs" = 3
+# +5: `BlockingPool` and its `new`, `with_threads`, `threads`, `spawn_blocking`, `try_spawn_blocking` and
+# `shutdown`, net of the free `configure_blocking_pool`/`shutdown_blocking_pool` it replaces (ADR 0119, #1248).
+"crates/lgwks-std/src/task.rs" = 12
+# -1: the free `spawn_blocking`/`try_spawn_blocking` moved onto `BlockingPool`; `JoinError` joins (ADR 0120).
+"crates/lgwks-std/src/task/blocking.rs" = 2
 "crates/lgwks-std/src/task/executor.rs" = 3
 "crates/lgwks-std/src/time.rs" = 7
 "crates/lgwks-std/src/time/calendar.rs" = 4
@@ -626,6 +631,8 @@
 "crates/lgwks-bot/src/session/graph.rs" = 2
 "crates/lgwks-bot/src/session/limits.rs" = 1
 "crates/lgwks-bot/src/session/runner.rs" = 1
+# #1248: `read_stable_file` takes the caller's blocking pool, a host input below `script!`, so it shows its direct call.
+"crates/lgwks-bot/src/stability.rs" = 1
 "crates/lgwks-bot/src/session/runner/answer.rs" = 1
 "crates/lgwks-bot/src/session/scope.rs" = 7
 "crates/lgwks-bot/src/session/value.rs" = 1
@@ -660,6 +667,11 @@
 "crates/lgwks-std/src/http/stream.rs" = 2
 "crates/lgwks-std/src/http/tls.rs" = 1
 "crates/lgwks-std/src/id/tuple.rs" = 3
+# #1248, ADR 0119: a host builds its generator and blocking pool once, below `script!`, and `lgwks_std` cannot run
+# `script!` in its own doctests, so each door of `V7Generator`, `BlockingPool` and `JoinError` shows its direct call.
+"crates/lgwks-std/src/id/v7.rs" = 4
+"crates/lgwks-std/src/task.rs" = 7
+"crates/lgwks-std/src/task/blocking.rs" = 1
 # #1199: a server raises its descriptor limit once at start, below `script!`, so the door shows its direct call.
 "crates/lgwks-std/src/process/open_files.rs" = 1
 "crates/lgwks-std/src/process/lifeline.rs" = 5

@@ -77,7 +77,7 @@ These are stated rather than left implied, because a capability assumed to
 exist costs a search that cannot succeed.
 
 1. **`block_in_place`.** For CPU-bound work inside an async task on a
-   multi-thread runtime. `lgwks_std::task::spawn_blocking` covers the common
+   multi-thread runtime. `lgwks_std::task::BlockingPool::spawn_blocking` covers the common
    case; this covers the case where the future cannot be `'static`.
 2. **`shutdown_background`.** `shutdown_timeout` exists; the non-waiting form
    does not.

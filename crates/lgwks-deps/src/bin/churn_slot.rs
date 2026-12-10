@@ -312,6 +312,24 @@ impl Slots {
         Ok(None)
     }
 
+    /// What a taker says before it waits on slot `index`. The wait counts against
+    /// the test's own timeout, and on 2026-12-10 five slots of eight on one box were
+    /// held for over an hour by tests a killed run had orphaned: every later test
+    /// queued in silence and timed out. The line names the slot, how to find its
+    /// holder, and when ending the holder is safe.
+    fn wait_notice(&self, index: usize) -> String {
+        let slot = self.path_of(index);
+        format!(
+            "every one of {} slots under {} is held; waiting on {}. Its holder is named by \
+             `lsof {}` or, on Linux, by the file's inode in /proc/locks. A holder whose parent \
+             is init outlived its run: it is an orphaned test, and ending it frees the slot",
+            self.count,
+            self.dir.display(),
+            slot.display(),
+            slot.display()
+        )
+    }
+
     /// Takes a slot, waiting on the one `start` names when every slot is held.
     fn take(&self, start: usize) -> Result<Held, SlotError> {
         if let Err(cause) = fs::create_dir_all(&self.dir) {
@@ -322,9 +340,18 @@ impl Slots {
             return Ok(held);
         }
         let index = start % self.count;
+        say(&self.wait_notice(index));
+        let waited = std::time::Instant::now();
         let file = self.open(index)?;
         match file.lock() {
-            Ok(()) => Ok(Held { file }),
+            Ok(()) => {
+                say(&format!(
+                    "took {} after waiting {:.1?}",
+                    self.path_of(index).display(),
+                    waited.elapsed()
+                ));
+                Ok(Held { file })
+            }
             Err(cause) => {
                 let path = self.path_of(index);
                 fail(SlotError::Slot { path, cause }, "Slots::take")

@@ -234,15 +234,20 @@ impl Supervisor {
         // queueing without bound; the supervisor's own ceiling bounds
         // concurrent reads, so a refusal surfaces here rather than parking
         // the spawn.
-        let identify =
-            lgwks_std::task::try_spawn_blocking(move || read(group_id)).map_err(|refused| {
+        let identify = self
+            .cleanup_owners
+            .blocking
+            .try_spawn_blocking(move || read(group_id))
+            .map_err(|refused| {
                 use lgwks_std::task::SpawnError;
                 match refused {
                     SpawnError::Os(error) => error,
                     other => io::Error::new(io::ErrorKind::WouldBlock, other),
                 }
             })?;
-        let read = identify.await?;
+        // A read the pool dropped or that panicked is an identity this spawn
+        // never learned: an I/O failure, never a guess (ADR 0120).
+        let read = identify.await.map_err(io::Error::other)??;
         let placed = self.place_owned(task, async move {
             let end = drive_process(&clock, child, &token, group, bounds, stdin).await;
             drop(live);

@@ -243,6 +243,29 @@ fn every_slot_is_held_once_and_a_further_try_finds_none() -> Result<(), Failed> 
     Ok(())
 }
 
+/// 2026-12-10: tests orphaned by a killed run held five of a box's eight slots
+/// for over an hour, and every later test queued without a word until its
+/// timeout. The line a taker prints before it waits names the slot, how to find
+/// its holder, and when ending that holder is safe.
+#[test]
+fn a_taker_that_must_wait_says_which_slot_and_how_to_free_it() -> Result<(), Failed> {
+    let dir = scratch("notice")?;
+    let slots = slots_in(&dir, 3)?;
+    let notice = slots.wait_notice(2);
+    let slot = dir.join("slot-2");
+    for part in [
+        "every one of 3 slots".to_owned(),
+        format!("under {}", dir.display()),
+        format!("waiting on {}", slot.display()),
+        format!("`lsof {}`", slot.display()),
+        "/proc/locks".to_owned(),
+        "orphaned test".to_owned(),
+    ] {
+        assert!(notice.contains(&part), "{part:?} missing from {notice:?}");
+    }
+    Ok(())
+}
+
 #[test]
 fn a_dropped_slot_is_free_for_the_next_taker() -> Result<(), Failed> {
     let dir = scratch("drop")?;

@@ -165,7 +165,7 @@ impl OnceUp {
         let counted = Arc::clone(&hits);
         let stop = Arc::new(AtomicBool::new(false));
         let stopped = Arc::clone(&stop);
-        let task = lgwks_std::task::try_spawn_blocking(move || {
+        let task = lgwks_std::task::BlockingPool::new().try_spawn_blocking(move || {
             for _ in 0..expect {
                 let (mut stream, _) = match listener.accept() {
                     Ok(accepted) => accepted,
@@ -258,8 +258,10 @@ impl OnceUp {
     /// Join the server task on the smoke's driver, once it has answered every
     /// connection it was started for.
     pub(super) fn join(mut self, driver: &Handle) {
-        if let Some(task) = self.task.take() {
-            driver.block_on(task);
+        if let Some(task) = self.task.take()
+            && let Err(ended) = driver.block_on(task)
+        {
+            lgwks_std::trace::warn!(%ended, "smoke server: the server task did not finish");
         }
     }
 }

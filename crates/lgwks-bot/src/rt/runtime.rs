@@ -128,11 +128,10 @@ impl Builder {
     /// [`crate::rt::task::join_all_bounded`] to keep both async and blocking
     /// concurrency explicit.
     ///
-    /// A blocking *call* is made with
-    /// [`lgwks_std::task::spawn_blocking`],
-    /// which owns its own OS thread per call and reports its result through a
-    /// future. This knob bounds the runtime's own pool — the one the `fs`
-    /// driver borrows — not those threads.
+    /// A blocking *call* is made on a caller-owned
+    /// [`lgwks_std::task::BlockingPool`] (ADR 0119), which bounds its own
+    /// threads and reports each result through a future. This knob bounds the
+    /// runtime's own pool — the one the `fs` driver borrows — not those threads.
     #[must_use]
     pub fn max_blocking_threads(mut self, threads: Option<NonZeroUsize>) -> Self {
         self.max_blocking_threads = threads;
