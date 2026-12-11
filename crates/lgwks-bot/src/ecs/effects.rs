@@ -99,7 +99,10 @@ pub(super) struct Effects {
     /// already records reproduces the key it was recorded under and the append
     /// is refused as out of order. Continuing a run therefore means continuing
     /// its attempt sequence, and the number to continue from is in the record.
-    pub(super) attempted: Vec<(ActionId, AttemptId)>,
+    ///
+    /// Keyed by action, because every recovered attempt folds in here: a list
+    /// searched per fold was O(N) per attempt over N actions.
+    pub(super) attempted: HashMap<ActionId, AttemptId>,
 }
 
 /// A recovered outcome that remains blocked until its journal receipt can be
@@ -124,7 +127,7 @@ impl Effects {
             requirements: Vec::new(),
             applied_latest: HashMap::new(),
             applied_events: HashSet::new(),
-            attempted: Vec::new(),
+            attempted: HashMap::new(),
         }
     }
 
@@ -431,21 +434,14 @@ impl Effects {
     /// saves, and the answer being wrong is a refused append rather than a
     /// loud failure.
     pub(super) fn recorded_attempt(&self, action: ActionId) -> Option<AttemptId> {
-        self.attempted
-            .iter()
-            .find(|entry| entry.0 == action)
-            .map(|entry| entry.1)
+        self.attempted.get(&action).copied()
     }
 
     /// Note that the journal already records `attempt` for `action`.
     pub(super) fn note_journal_attempt(&mut self, action: ActionId, attempt: AttemptId) {
-        match self.attempted.iter_mut().find(|entry| entry.0 == action) {
-            Some(slot) => {
-                if attempt.get() > slot.1.get() {
-                    slot.1 = attempt;
-                }
-            }
-            None => self.attempted.push((action, attempt)),
+        let slot = self.attempted.entry(action).or_insert(attempt);
+        if attempt.get() > slot.get() {
+            *slot = attempt;
         }
     }
 }

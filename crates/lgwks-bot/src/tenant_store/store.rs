@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::fs::{File, OpenOptions};
 use std::io::Write;
+use std::ops::Bound;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -17,7 +18,7 @@ use super::{
     LockGuard, MAX_CURSORS_PER_TENANT, MAX_LISTED, OpenRun, Policy, RELEASES, RunEntry, RunRow,
     RunStart, SNAPSHOT_INTERVAL_FRAMES, STORE_FILE, STORE_FORMAT, STORE_MAGIC, StoreInner,
     TenantStore, TenantStoreError, VERSION_BYTE, close_decision, is_open_lane, is_pending,
-    lane_ready, lock_file, lock_index, tenant_rows, unknown_run,
+    lane_ready, lock_file, lock_index, tenant_runs, unknown_run,
 };
 use crate::journal::frame::SaturatingFrom;
 use crate::journal::owner::{lock, wait_timeout};
@@ -641,15 +642,29 @@ impl TenantStore {
     /// when the device refuses.
     pub fn runs(&self, tenant: &str, limit: u32) -> Result<Vec<RunRow>, TenantStoreError> {
         self.observe(|index| {
-            let mut rows: Vec<RunRow> = tenant_rows(index, tenant).collect();
-            rows.sort_by(|left, right| {
+            // Ordered and cut as borrows, so only the listed runs are copied
+            // into rows. Run ids are the map's keys, so the order is total and
+            // selecting the newest before sorting them lists the same rows in
+            // the same order as sorting them all.
+            let newest_first = |left: &(&String, &RunEntry), right: &(&String, &RunEntry)| {
                 right
-                    .started_at()
-                    .cmp(left.started_at())
-                    .then_with(|| right.run_id().cmp(left.run_id()))
-            });
-            rows.truncate(usize::saturating_from(limit.min(MAX_LISTED)));
-            Ok(rows)
+                    .1
+                    .started_at
+                    .cmp(&left.1.started_at)
+                    .then_with(|| right.0.cmp(left.0))
+            };
+            let cap = usize::saturating_from(limit.min(MAX_LISTED));
+            let mut runs: Vec<(&String, &RunEntry)> =
+                tenant_runs(index.runs.iter(), tenant).collect();
+            if runs.len() > cap {
+                runs.select_nth_unstable_by(cap, newest_first);
+                runs.truncate(cap);
+            }
+            runs.sort_unstable_by(newest_first);
+            Ok(runs
+                .into_iter()
+                .map(|(run_id, entry)| entry.row(run_id))
+                .collect())
         })
     }
 
@@ -664,8 +679,13 @@ impl TenantStore {
     /// [`TenantStoreError::Ambiguous`] when more than one run matches.
     pub fn run(&self, tenant: &str, prefix: &str) -> Result<RunRow, TenantStoreError> {
         self.observe(|index| {
-            let mut matches =
-                tenant_rows(index, tenant).filter(|row| row.run_id().starts_with(prefix));
+            // The ids sharing a prefix are one span of the id-ordered map, met
+            // in the order a full pass meets them; only a match becomes a row.
+            let span = index
+                .runs
+                .range::<str, _>((Bound::Included(prefix), Bound::Unbounded))
+                .take_while(|&(run_id, _)| run_id.starts_with(prefix));
+            let mut matches = tenant_runs(span, tenant).map(|(run_id, entry)| entry.row(run_id));
             match (matches.next(), matches.next()) {
                 (Some(row), None) => Ok(row),
                 (Some(_), Some(_)) => Err(TenantStoreError::Ambiguous {

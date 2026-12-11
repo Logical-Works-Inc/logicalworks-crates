@@ -64,9 +64,10 @@ pub(super) fn validate_flow_within(
     validate_declarations(&spec.vars)?;
     validate_terminals(spec)?;
 
+    let edges = spec.edge_index();
     let mut writers = BTreeSet::new();
     for (node_id, kind) in &spec.nodes {
-        validate_node(spec, node_id, kind, effective, &mut writers)?;
+        validate_node(spec, &edges, node_id, kind, effective, &mut writers)?;
     }
     for name in spec.vars.keys() {
         if !writers.contains(name) {
@@ -87,8 +88,8 @@ pub(super) fn validate_flow_within(
         }
         check_target(&spec.nodes, from, to)?;
     }
-    reject_uninitialized_reads(spec)?;
-    reject_unreachable(spec)
+    reject_uninitialized_reads(spec, &edges)?;
+    reject_unreachable(spec, &edges)
 }
 
 /// Compiles `text`, attributing a malformed template to the node and field it

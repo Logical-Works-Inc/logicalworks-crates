@@ -471,6 +471,9 @@ impl BoundedRegex {
     }
 
     /// Build a complete replacement or return an error without exposing a prefix.
+    ///
+    /// A replacement with no `$` expands to itself under every match, so it
+    /// needs only the match spans, not the capture groups.
     fn replace_matches<'t>(
         &self,
         text: &'t str,
@@ -478,8 +481,40 @@ impl BoundedRegex {
         count: usize,
     ) -> Result<Cow<'t, str>, PatternRunError> {
         self.check_input(text)?;
-        let mut captures = self.engine.captures_iter(text);
-        let Some(first) = captures.next() else {
+        if replacement.contains('$') {
+            return self.splice(
+                text,
+                self.engine.captures_iter(text),
+                count,
+                |groups| {
+                    groups
+                        .get(0)
+                        .map(|whole| (whole.start(), whole.end()))
+                        .ok_or(PatternRunError::MissingWholeMatch)
+                },
+                |groups, output| expand_replacement(groups, replacement, output),
+            );
+        }
+        self.splice(
+            text,
+            self.engine.find_iter(text),
+            count,
+            |whole| Ok((whole.start(), whole.end())),
+            |_, output| output.push_str(replacement),
+        )
+    }
+
+    /// Writes `text` with the first `count` matches (every match at zero)
+    /// replaced by what `expand` writes; `span` is each match's byte span.
+    fn splice<'t, M>(
+        &self,
+        text: &'t str,
+        mut found: impl Iterator<Item = M>,
+        count: usize,
+        span: impl Fn(&M) -> Result<(usize, usize), PatternRunError>,
+        mut expand: impl FnMut(&M, &mut BoundedString) -> Result<(), PatternRunError>,
+    ) -> Result<Cow<'t, str>, PatternRunError> {
+        let Some(first) = found.next() else {
             if text.len() > self.config.output_limit {
                 let refusal = Err(PatternRunError::OutputTooLarge {
                     limit: self.config.output_limit,
@@ -495,18 +530,18 @@ impl BoundedRegex {
         let mut cursor = 0;
         let mut remaining = count;
         let mut current = Some(first);
-        while let Some(groups) = current {
-            let whole = groups.get(0).ok_or(PatternRunError::MissingWholeMatch)?;
-            output.push_str(span_of(text, cursor, whole.start())?)?;
-            expand_replacement(&groups, replacement, &mut output)?;
-            cursor = whole.end();
+        while let Some(matched) = current {
+            let (start, end) = span(&matched)?;
+            output.push_str(span_of(text, cursor, start)?)?;
+            expand(&matched, &mut output)?;
+            cursor = end;
             if count != 0 {
                 remaining = remaining.saturating_sub(1);
                 if remaining == 0 {
                     break;
                 }
             }
-            current = captures.next();
+            current = found.next();
         }
         output.push_str(span_of(text, cursor, text.len())?)?;
         Ok(Cow::Owned(output.value))

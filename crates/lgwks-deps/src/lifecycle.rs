@@ -302,7 +302,7 @@ pub fn refusals(register: &Contract, lifecycle: Option<&Lifecycle>) -> Vec<Refus
             });
         }
     }
-    found.sort_by_key(|refusal| refusal.to_string());
+    found.sort_by_cached_key(|refusal| refusal.to_string());
     found
 }
 

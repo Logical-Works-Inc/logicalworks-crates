@@ -264,7 +264,9 @@ fn burn(
 /// would be two chances to visit a different order for one index.
 fn each_run(index: &super::Index, mut visit: impl FnMut(RunId, &super::RunIndex)) {
     let mut runs: Vec<RunId> = index.runs.keys().copied().collect();
-    runs.sort_by_key(|run| run.id().to_hex());
+    // The id's numeric order is its key-hex order: the hex is fixed-width
+    // big-endian lowercase, so comparing the integers allocates nothing.
+    runs.sort_by_key(|run| run.id());
     for run in runs {
         if let Some(run_index) = index.runs.get(&run) {
             visit(run, run_index);
@@ -292,8 +294,10 @@ impl RunStore {
                 let mut steps: Vec<(&String, &super::Held)> = run_index.steps.iter().collect();
                 steps.sort_by_key(|entry| entry.0);
                 for (key_hex, step) in steps {
-                    if !index.erased.contains_key(&(run, key_hex.clone()))
-                        && wanted(run_index, step)
+                    // `wanted` first: both tests are pure, and the burn-set
+                    // probe needs an owned key, so only wanted steps build one.
+                    if wanted(run_index, step)
+                        && !index.erased.contains_key(&(run, key_hex.clone()))
                     {
                         out.push((run, key_hex.clone(), run_index.tenant.clone()));
                     }
@@ -430,7 +434,7 @@ mod tests {
     use lgwks_std::hash::Digest;
 
     use super::super::{Held, Index, RunIndex};
-    use super::shreddable;
+    use super::{each_run, shreddable};
     use crate::effect::RunId;
     use crate::task::DefinitionIdentity;
 
@@ -483,6 +487,35 @@ mod tests {
             shreddable(&index, RunId::mint()?, "k", "acme").is_err(),
             "a run the index never held is refused"
         );
+        Ok(())
+    }
+
+    /// The walk visits runs in key-hex order, the order the shreds land on
+    /// the file in, whatever the hash map's order and whichever byte the ids
+    /// differ in.
+    #[test]
+    fn sealed_shred_each_run_visits_in_key_hex_order() -> Result<(), Box<dyn std::error::Error>> {
+        let hexes = [
+            "ff000000000000000000000000000000",
+            "00000000000000000000000000000001",
+            "0000000000000000000000000000000a",
+            "00000000000000000000000000000010",
+            "0f000000000000000000000000000000",
+            "10000000000000000000000000000000",
+            "00000000000000010000000000000000",
+            "000000000000000000000000000000ff",
+        ];
+        let mut index = index_holding(RunId::mint()?, "k");
+        index.runs.clear();
+        for hex in hexes {
+            let other = index_holding(RunId::from_hex(hex)?, "k");
+            index.runs.extend(other.runs);
+        }
+        let mut visited = Vec::new();
+        each_run(&index, |run, _| visited.push(run.id().to_hex()));
+        let mut expected: Vec<String> = hexes.iter().map(|hex| (*hex).to_owned()).collect();
+        expected.sort();
+        assert_eq!(visited, expected, "the walk must follow the key hex");
         Ok(())
     }
 }

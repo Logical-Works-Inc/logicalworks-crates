@@ -108,8 +108,8 @@ crates/lgwks-bot/src/session/runner/record.rs:198	if bytes > record_bytes {
 crates/lgwks-bot/src/session/runner/record.rs:223	self.record(node_id, "resolver-degraded", &text)
 crates/lgwks-bot/src/session/runner/record.rs:240	self.record(node_id, "resolver-stale-alias", &text)
 crates/lgwks-bot/src/session/scope.rs:449	pub(super) domain: AnswerDomain,
-crates/lgwks-bot/src/session/validate.rs:225	return refusal;
-crates/lgwks-bot/src/session/validate/nodes.rs:112	for option in options {
+crates/lgwks-bot/src/session/validate.rs:226	return refusal;
+crates/lgwks-bot/src/session/validate/nodes.rs:116	for option in options {
 crates/lgwks-bot/src/session/value.rs:94	String,
 crates/lgwks-bot/src/session/value.rs:151	pub fn decode_answer(&self, answer: &str) -> Result<Value, AnswerRejection> {
 crates/lgwks-bot/src/session/value.rs:207	pub(crate) fn decode_integer(raw: &str) -> Option<i64> {

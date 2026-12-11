@@ -191,6 +191,45 @@ fn self_listen_gates_self_delivery() -> Result<(), String> {
     Ok(())
 }
 
+/// A subscription whose pattern is invalid is held but never delivers, and
+/// the valid ones beside it still hear the signal, each once.
+#[test]
+fn an_invalid_pattern_is_held_and_never_delivers() -> Result<(), String> {
+    let harness = Harness::valid();
+    let listener = register(&harness, "widget.listen", "tenant", SESSION_ID)?;
+    let speaker = register(&harness, "widget.speak", "tenant", SESSION_ID)?;
+    let mut slots = Vec::new();
+    for glob in ["a.**.b", "a.*.b", "", "a.**", "**"] {
+        let slot = Arc::new(Mutex::new(Vec::new()));
+        harness
+            .broker()
+            .subscribe(
+                &listener,
+                SignalPattern::new(String::from(glob), None),
+                collector(&slot),
+            )
+            .map_err(|error| format!("subscribe {glob:?}: {error}"))?;
+        slots.push((glob, slot));
+    }
+    harness
+        .broker()
+        .emit(&speaker, "a.x.b", JsonValue::Null)
+        .map_err(|error| format!("{error}"))?;
+    let heard: Vec<(&str, usize)> = slots
+        .iter()
+        .map(|&(glob, ref slot)| (glob, lock_vec(slot).len()))
+        .collect();
+    if heard != [("a.**.b", 0), ("a.*.b", 1), ("", 0), ("a.**", 1), ("**", 1)] {
+        return Err(format!(
+            "only the valid matching patterns hear, once: {heard:?}"
+        ));
+    }
+    if own_subscriptions(&harness, &listener)?.len() != 5 {
+        return Err(String::from("every admitted subscription is held"));
+    }
+    Ok(())
+}
+
 /// Sessions isolate: same kind in another session never delivers.
 #[test]
 fn sessions_isolate_delivery() -> Result<(), String> {

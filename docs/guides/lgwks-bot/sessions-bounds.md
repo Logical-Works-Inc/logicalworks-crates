@@ -63,7 +63,7 @@ declared outcome is a genuine override there. That is how a flow refuses
 already names its target, so the only declaration it accepts is the one that
 repeats that outcome; one that contradicts it, whether a different target or a
 refusal, is refused at load with `BotError::ConflictingTerminalDeclaration`
-(`crates/lgwks-bot/src/session/validate.rs:225`). A document that says a handoff is not
+(`crates/lgwks-bot/src/session/validate.rs:226`). A document that says a handoff is not
 authorized therefore never runs as a handoff, which is what a consumer
 dispatching on the returned disposition depends on.
 

@@ -305,12 +305,14 @@ impl TelemetryTap {
     /// ```
     #[must_use]
     pub fn snapshot(&self, session_id: Option<&str>) -> Vec<SignalEnvelope> {
-        let all = self.lock().ring.snapshot();
+        let tap = self.lock();
         match session_id {
-            None => all,
-            Some(session) => all
-                .into_iter()
+            None => tap.ring.snapshot(),
+            Some(session) => tap
+                .ring
+                .oldest_first()
                 .filter(|envelope| envelope.session_invariant().session_id() == session)
+                .cloned()
                 .collect(),
         }
     }

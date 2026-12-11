@@ -62,6 +62,9 @@ pub struct Canvas {
     target: View,
     /// Scroll offsets in view-index order.
     scroll: [usize; 3],
+    /// Each view's last line index, counted at its first scroll: the
+    /// artifact is never replaced, so the count never goes stale.
+    last_lines: [Option<usize>; 3],
     /// Reduced-motion mode.
     reduced: bool,
     /// Whether a frame is owed.
@@ -172,6 +175,7 @@ impl Canvas {
             motion,
             target: View::Source,
             scroll: [0; 3],
+            last_lines: [None; 3],
             reduced: false,
             dirty: true,
             revoked: false,
@@ -328,6 +332,17 @@ impl Canvas {
         ))
     }
 
+    /// The last line index of `view`'s text, counted once per view.
+    fn last_line(&mut self, view: View) -> usize {
+        let [source, proposal, evidence] = self.last_lines.each_mut();
+        let slot = match view {
+            View::Source => source,
+            View::Proposal => proposal,
+            View::Evidence => evidence,
+        };
+        *slot.get_or_insert_with(|| self.artifact.text(view).lines().count().saturating_sub(1))
+    }
+
     /// Drain the inbox in order. Upper bound is the fixed inbox limit: no
     /// actor, thread, or durable event per widget.
     fn drain(&mut self) -> Result<(), Error> {
@@ -349,8 +364,7 @@ impl Canvas {
                 Action::ToggleReducedMotion => self.reduced = !self.reduced,
                 Action::ReducedMotion(reduced) => self.reduced = reduced,
                 Action::Scroll { view, lines } => {
-                    let max = self.artifact.text(view).lines().count().saturating_sub(1);
-                    let max_line = i64::try_from(max)?;
+                    let max_line = i64::try_from(self.last_line(view))?;
                     let [source, proposal, evidence] = self.scroll.each_mut();
                     let slot = match view {
                         View::Source => source,

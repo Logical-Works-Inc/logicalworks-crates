@@ -706,6 +706,6 @@ pub fn audit_direct(edges: &[DirectEdge], register: &Contract) -> Vec<Refusal> {
             refusals: refusals.len(),
         });
     }
-    refusals.sort_by_key(ToString::to_string);
+    refusals.sort_by_cached_key(ToString::to_string);
     refusals
 }

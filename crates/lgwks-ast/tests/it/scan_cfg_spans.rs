@@ -158,3 +158,36 @@ fn scan_cfg_spans_of_another_language_or_an_empty_file_are_empty() -> TestResult
     assert!(lines("")?.is_empty());
     Ok(())
 }
+
+/// Every combinator form the solver reads, a malformed one included, keeps its
+/// verdict: an unsatisfiable predicate is test code with or without `test`, a
+/// `not` of other than one entry is unknown, and unknown never reads as test.
+#[test]
+fn scan_cfg_spans_read_every_combinator_form() -> TestResult {
+    let attributes = [
+        "#[cfg(all(test, not(unix, windows)))]",
+        "#[cfg(any(test, not(unix, windows)))]",
+        "#[cfg(not(any(unix, not(unix))))]",
+        "#[cfg(all(unix, not(unix)))]",
+        "#[cfg(all(test, feature = \"a\", not(feature = \"a\")))]",
+        "#[cfg(not())]",
+        "#[cfg(all(test, any()))]",
+        "#[cfg(any(all(), test))]",
+        "#[cfg(all(not(test), any(test, unix)))]",
+        "#[cfg(all(any(unix, test), any(not(unix), test), not(test)))]",
+        "#[cfg(all(test, any(unix(1), unix)))]",
+        "#[cfg(any(not(unix), unix(1), all(unix, test)))]",
+    ];
+    let mut verdicts = Vec::new();
+    for attribute in attributes {
+        verdicts.push(ships(attribute)?);
+    }
+    assert_eq!(
+        verdicts,
+        [
+            false, true, false, false, false, true, false, true, true, false, false, true
+        ],
+        "each form keeps its verdict"
+    );
+    Ok(())
+}

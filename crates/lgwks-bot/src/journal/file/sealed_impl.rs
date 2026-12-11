@@ -81,6 +81,32 @@ pub(super) struct SealedJournalState {
     pub(super) frames: u64,
 }
 
+impl SealedJournalState {
+    /// The slot committed at `sequence`, if one was.
+    ///
+    /// Slots are pushed in commit order and each frame advances the chain
+    /// sequence by one, so `slots` is strictly ascending by sequence and a
+    /// binary search finds it: a sweep or tenant erasure that shreds k of n
+    /// slots costs O(k log n), not O(k n).
+    fn slot_mut(&mut self, sequence: u64) -> Option<&mut SealedSlot> {
+        let index = self
+            .slots
+            .binary_search_by_key(&sequence, |slot| slot.sequence)
+            .ok()?;
+        self.slots.get_mut(index)
+    }
+
+    /// The slot committed at `sequence`, if one was; see [`Self::slot_mut`].
+    #[cfg(feature = "wire")]
+    fn slot(&self, sequence: u64) -> Option<&SealedSlot> {
+        let index = self
+            .slots
+            .binary_search_by_key(&sequence, |slot| slot.sequence)
+            .ok()?;
+        self.slots.get(index)
+    }
+}
+
 /// A sealed frame the write path just framed, before its ordinal is known.
 pub(super) struct SealedPending {
     /// The data key's identity, for the slot the accept folds. Named for the
@@ -420,7 +446,7 @@ impl FileJournal {
     #[cfg(feature = "wire")]
     pub fn shred_sealed(&mut self, sequence: u64) -> Result<ShredOutcome, JournalError> {
         let (key, fingerprint, target) = match self.sealed.as_ref() {
-            Some(state) => match state.slots.iter().find(|slot| slot.sequence == sequence) {
+            Some(state) => match state.slot(sequence) {
                 Some(slot) if slot.erased => {
                     return Ok(ShredOutcome::AlreadyErased { sequence });
                 }
@@ -468,11 +494,7 @@ impl FileJournal {
             lgwks_std::trace::debug!(error = ?error, "shred_sealed: the tombstone could not commit; the key stays destroyed and the record reads as erased");
             if let Some(state) = self.sealed.as_mut() {
                 state.burned.insert(fingerprint);
-                if let Some(slot) = state
-                    .slots
-                    .iter_mut()
-                    .find(|slot| slot.sequence == sequence)
-                {
+                if let Some(slot) = state.slot_mut(sequence) {
                     slot.erased = true;
                 }
             }
@@ -485,11 +507,7 @@ impl FileJournal {
         if let Some(state) = self.sealed.as_mut() {
             state.frames = state.frames.saturating_add(1);
             state.burned.insert(fingerprint);
-            if let Some(slot) = state
-                .slots
-                .iter_mut()
-                .find(|slot| slot.sequence == sequence)
-            {
+            if let Some(slot) = state.slot_mut(sequence) {
                 slot.erased = true;
             }
         }

@@ -64,6 +64,14 @@ pub struct Collected<T> {
 }
 
 impl<T> Collected<T> {
+    /// A value whose collection left no capture behind.
+    pub(crate) const fn complete(value: T) -> Self {
+        Self {
+            value,
+            unresolved: None,
+        }
+    }
+
     /// The result, and the cleanup that could not be confirmed after it as a
     /// [`MetadataError::ProcessCleanup`] with no primary cause.
     pub fn into_parts(self) -> (T, Option<MetadataError>) {
@@ -141,11 +149,24 @@ pub type EdgesAndMembers = (Vec<DirectEdge>, Vec<String>);
 /// [`read`], and the package name of every workspace member from the same
 /// Cargo run, so the member list and the edges cannot describe two states.
 pub fn read_with_members(root: &Path) -> Result<Collected<EdgesAndMembers>, MetadataError> {
+    Ok(read_with_located_members(root)?.map(|(edges, members)| {
+        (
+            edges,
+            members.into_iter().map(|member| member.name).collect(),
+        )
+    }))
+}
+
+/// Direct edges and every located workspace member, from one run.
+type EdgesAndLocated = (Vec<DirectEdge>, Vec<Member>);
+
+/// [`read_with_members`] with each member's manifest directory kept, so the
+/// invariant audit of the same `check` resolves scopes against this one run.
+pub(crate) fn read_with_located_members(
+    root: &Path,
+) -> Result<Collected<EdgesAndLocated>, MetadataError> {
     read_metadata(root)?.try_map(|metadata| {
-        let members = located_members(&metadata)?
-            .into_iter()
-            .map(|member| member.name)
-            .collect();
+        let members = located_members(&metadata)?;
         let mut edges = direct_edges(&metadata)?;
         // A second read, this time with dependencies, because the first cannot
         // see them. `--no-deps` is what makes an inactive optional edge

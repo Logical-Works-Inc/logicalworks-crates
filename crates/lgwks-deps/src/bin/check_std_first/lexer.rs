@@ -4,7 +4,7 @@
 //! This module owns *reading* Rust; the audit owns *judging* what it reads.
 //! Nothing here knows about the register, the workspace, or a finding.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 /// One `use` or `extern crate` statement found in code.
 pub(super) struct Statement {
@@ -284,9 +284,76 @@ pub(super) fn path_reaches(code: &str, name: &str) -> Vec<usize> {
         .collect()
 }
 
+/// Every path head in `code`, read in one pass: each run of ASCII word
+/// characters that ends at a `::` and is not preceded by a path or word
+/// character, keyed by its text, with the offsets it starts at.
+///
+/// Asking [`path_reaches`] once per name searches the whole file per name;
+/// this walks the `::` separators once, and [`reaches`] answers each name from
+/// it.
+pub(super) struct PathHeads<'code> {
+    /// The text the heads were read from, for a name the index cannot hold.
+    code: &'code str,
+    /// Each head's text -> the offsets it starts at, ascending.
+    heads: HashMap<&'code str, Vec<usize>>,
+}
+
+/// The path heads of `code`; see [`PathHeads`].
+pub(super) fn path_heads(code: &str) -> PathHeads<'_> {
+    let bytes = code.as_bytes();
+    let is_word_byte = |at: usize| {
+        bytes
+            .get(at)
+            .is_some_and(|byte| byte.is_ascii_alphanumeric() || *byte == b'_')
+    };
+    let mut heads: HashMap<&str, Vec<usize>> = HashMap::new();
+    for (colons, _) in code.match_indices("::") {
+        let mut start = colons;
+        while let Some(before) = start.checked_sub(1)
+            && is_word_byte(before)
+        {
+            start = before;
+        }
+        if start == colons {
+            continue;
+        }
+        if start
+            .checked_sub(1)
+            .is_some_and(|before| bytes.get(before) == Some(&b':'))
+        {
+            continue;
+        }
+        if let Some(name) = code.get(start..colons) {
+            heads.entry(name).or_default().push(start);
+        }
+    }
+    PathHeads { code, heads }
+}
+
+/// The offsets of `name::` that [`path_reaches`] finds, read from `heads`.
+///
+/// A name of ASCII word characters is exactly a head, since the character
+/// before it is neither a word character nor `:`; any other name is searched
+/// for directly.
+pub(super) fn reaches(heads: &PathHeads<'_>, name: &str) -> Vec<usize> {
+    let plain = !name.is_empty()
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_');
+    if !plain {
+        return path_reaches(heads.code, name);
+    }
+    match heads.heads.get(name) {
+        Some(offsets) => offsets.clone(),
+        None => Vec::new(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Kind, code_only, module_names, path_reaches, statements, use_tree};
+    use super::{
+        Kind, code_only, module_names, path_heads, path_reaches, reaches, statements, use_tree,
+    };
 
     /// The bodies of the `use` statements in `source`, as the audit sees them.
     fn scan_uses(source: &str) -> Vec<String> {
@@ -389,6 +456,41 @@ mod tests {
         assert!(
             path_reaches(code, "tokio").is_empty(),
             "a path through the storefront is not"
+        );
+    }
+
+    #[test]
+    fn path_heads_find_what_path_reaches_finds_for_every_name() {
+        let code = "serde::a(); xserde::b(); ::serde::c(); a::serde::d();\n\
+                    serde:::e(); tokio::x::serde::f(); r#serde::g(); \u{e9}serde::h();\n\
+                    lgwks_deps::tokio::i(); tokio2::j(); _x::k(); 9a::l(); ::::m();";
+        let heads = path_heads(code);
+        for name in [
+            "serde",
+            "tokio",
+            "lgwks_deps",
+            "tokio2",
+            "_x",
+            "9a",
+            "x",
+            "a",
+            "e",
+            "m",
+            "absent",
+            "",
+            "lgwks-deps",
+            "serde::a",
+        ] {
+            assert_eq!(
+                reaches(&heads, name),
+                path_reaches(code, name),
+                "the index and the direct search disagree on {name:?}"
+            );
+        }
+        assert_eq!(
+            reaches(&heads, "serde").len(),
+            4,
+            "a bare head, after a triple colon, after `#` and after a non-ASCII letter"
         );
     }
 }

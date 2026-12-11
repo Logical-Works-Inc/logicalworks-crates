@@ -208,6 +208,9 @@ struct StoredSubscription {
     handle: RegisteredHandle,
     /// Match pattern.
     pattern: SignalPattern,
+    /// Whether `pattern` passed `validate_pattern` at admission; an invalid
+    /// one is held but never matches, and the pattern never changes after.
+    valid: bool,
     /// Delivery closure.
     listener: SignalListener,
     /// False until the admission's record lands: no delivery, no listing.

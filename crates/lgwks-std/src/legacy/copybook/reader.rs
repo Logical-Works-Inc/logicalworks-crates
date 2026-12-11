@@ -27,16 +27,16 @@ fn is_date_leaf(field: &LayoutField) -> bool {
         && field.scale() == 0
 }
 
-/// Decodes one field at its offset, reading dynamic counts from `numbers`.
+/// Decodes one field at its offset; `held` is its holder's decoded count.
 pub(crate) fn decode_field(
     field: &LayoutField,
     bytes: &[u8],
-    numbers: &[(String, i128)],
+    held: Option<i128>,
     limits: &Limits,
     page: CodePage,
 ) -> Result<FieldValue, CopybookError> {
     if let Some(holder) = field.holder() {
-        let count = depending_count(holder, numbers, field)?;
+        let count = depending_count(holder, held, field)?;
         return decode_dynamic(field, bytes, count, limits, page);
     }
     if field.max_occurs() > 1 {
@@ -52,15 +52,15 @@ pub(crate) fn decode_field(
     decode_scalar(field, bytes, field.offset(), page)
 }
 
-/// Reads a dynamic count from the already-decoded numeric fields, refusing
+/// Reads a dynamic count from the holder's already-decoded number, refusing
 /// a missing holder and a count outside the field's range; the writer checks
 /// its values against the same count.
 pub(crate) fn depending_count(
     holder: &str,
-    numbers: &[(String, i128)],
+    held: Option<i128>,
     field: &LayoutField,
 ) -> Result<usize, CopybookError> {
-    let Some(&(_, count)) = numbers.iter().find(|entry| entry.0 == *holder) else {
+    let Some(count) = held else {
         let refusal = Err(CopybookError::DependsOnMissing {
             line: 0,
             field: String::from(field.name()),

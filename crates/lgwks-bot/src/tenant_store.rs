@@ -509,17 +509,16 @@ fn is_open_lane(state: &str) -> bool {
     state != LANE_ENDED
 }
 
-/// Every row one tenant owns, in map order.
+/// The runs among `runs` one tenant owns, borrowed and in the order given.
 ///
 /// One definition of tenant membership for the two readers — the listing and
 /// the prefix lookup — so the two cannot disagree about which runs belong to
-/// whom.
-fn tenant_rows<'a>(index: &'a Index, tenant: &'a str) -> impl Iterator<Item = RunRow> + 'a {
-    index
-        .runs
-        .iter()
-        .filter(move |&(_, entry)| entry.tenant == tenant)
-        .map(|(run_id, entry)| entry.row(run_id))
+/// whom. Borrowed, so a reader copies only the runs it answers with into rows.
+fn tenant_runs<'a>(
+    runs: impl Iterator<Item = (&'a String, &'a RunEntry)> + 'a,
+    tenant: &'a str,
+) -> impl Iterator<Item = (&'a String, &'a RunEntry)> + 'a {
+    runs.filter(move |&(_, entry)| entry.tenant == tenant)
 }
 
 impl RunEntry {

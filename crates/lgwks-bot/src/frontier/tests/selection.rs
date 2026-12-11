@@ -449,3 +449,53 @@ fn releasing_returns_every_shared_slot() -> TestResult {
     assert_eq!(frontier.outstanding(), 0);
     Ok(())
 }
+
+#[test]
+fn a_saturated_egress_leaves_nothing_admissible_until_it_frees() -> TestResult {
+    let mut frontier = frontier();
+    for index in 0..6_u32 {
+        ready(
+            &mut frontier,
+            &format!("h{index}.example"),
+            &format!("origin-{index}"),
+        );
+    }
+    let first_admitted = |frontier: &Frontier| {
+        frontier
+            .resolutions
+            .keys()
+            .find(|host| matches!(frontier.decide(host, Duration::ZERO), Verdict::Admit))
+            .cloned()
+    };
+    let mut permits = Vec::new();
+    while let Some(host) = frontier.next_admissible(Duration::ZERO) {
+        assert_eq!(
+            Some(host.clone()),
+            first_admitted(&frontier),
+            "selection names the first host the predicate admits"
+        );
+        permits.push(admitted(&mut frontier, &host, Duration::ZERO)?);
+    }
+    assert_eq!(
+        u32::try_from(permits.len())?,
+        PolitenessPolicy::DEFAULT.egress_window(),
+        "the egress bounds the run"
+    );
+    assert_eq!(
+        first_admitted(&frontier),
+        None,
+        "a saturated egress defers every host"
+    );
+    let Some(permit) = permits.pop() else {
+        return Err("the egress admitted nothing".into());
+    };
+    frontier.complete(&permit, Outcome::Success)?;
+    let next = frontier.next_admissible(Duration::ZERO);
+    assert_eq!(
+        next,
+        first_admitted(&frontier),
+        "a freed slot is selectable again"
+    );
+    assert!(next.is_some(), "the freed egress slot admits a host again");
+    Ok(())
+}

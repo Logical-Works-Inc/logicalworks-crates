@@ -576,6 +576,8 @@ pub struct Verdict {
     refusals: Vec<Refusal>,
     /// The exact metadata subject.
     subject: Subject,
+    /// The workspace members of the same Cargo run, for the invariant audit.
+    members: Vec<metadata::Member>,
 }
 
 impl Verdict {
@@ -692,8 +694,9 @@ pub fn check_verdict(
             None
         }
     };
-    let edges = metadata::read_with_members(root).map_err(GateError::Metadata)?;
-    Ok(edges.map(|(edges, members)| {
+    let edges = metadata::read_with_located_members(root).map_err(GateError::Metadata)?;
+    Ok(edges.map(|(edges, located)| {
+        let members: Vec<String> = located.iter().map(|member| member.name.clone()).collect();
         let mut refusals = audit_direct(&edges, &register);
         refusals.extend(audit::surface_refusals(&members, &register));
         refusals.extend(overrides);
@@ -711,6 +714,7 @@ pub fn check_verdict(
                 digest: subject_fingerprint(&edges),
                 edges: edges.len(),
             },
+            members: located,
         }
     }))
 }
@@ -739,11 +743,17 @@ pub fn check_dependencies_against(
 /// whose references resolved (`Resolved`) from one a recorded run attests
 /// (`Attested`). Neither is proof that the invariant holds — this crate
 /// executes nothing — and [`invariants::SCOPE`] is the sentence that says so.
+///
+/// `after` is the dependency verdict of the same run, when it was reached:
+/// its workspace members come from the Cargo read that verdict audited, so
+/// both halves of one `check` describe one state and Cargo runs once for them.
 #[doc(hidden)]
 pub fn check_invariants(
     root: &Path,
+    after: Option<&Verdict>,
 ) -> Result<Option<metadata::Collected<(invariants::Register, invariants::Audit)>>, GateError> {
-    invariants::check(root).map_err(GateError::Invariant)
+    invariants::check_against(root, after.map(|verdict| verdict.members.as_slice()))
+        .map_err(GateError::Invariant)
 }
 
 /// Reads a file to a `String`, naming the path in the failure.
