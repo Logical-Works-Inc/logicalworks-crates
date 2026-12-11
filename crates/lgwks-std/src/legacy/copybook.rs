@@ -28,6 +28,8 @@ mod reader;
 mod writer;
 
 pub use self::model::{CopybookError, DateValue, FieldValue, LayoutField};
+use std::collections::HashMap;
+
 use super::ebcdic::CodePage;
 use super::limits::Limits;
 
@@ -210,45 +212,62 @@ pub struct RecordLayout {
     conditions: Vec<String>,
     /// The EBCDIC page display text is written in.
     page: CodePage,
-    /// Per field, the positions of the earlier fields named as its
-    /// `DEPENDING ON` holder, in declaration order; empty for a fixed field.
-    holders: Vec<Vec<usize>>,
+    /// Per field, the index of its name among the distinct field names.
+    name_ids: Vec<usize>,
+    /// Per field, the name index of its `DEPENDING ON` holder: `None` for a
+    /// fixed field, or a holder no field is named.
+    holder_ids: Vec<Option<usize>>,
+    /// How many distinct names the fields carry.
+    names: usize,
 }
 
 impl RecordLayout {
     /// Assembles a layout from laid-out fields and the record length.
     pub(crate) fn from_parts(fields: Vec<LayoutField>, record_len: usize) -> Self {
-        let holders = fields
+        let mut ids: HashMap<&str, usize> = HashMap::new();
+        let name_ids: Vec<usize> = fields
             .iter()
-            .enumerate()
-            .map(|(position, field)| {
-                field.holder().map_or_else(Vec::new, |holder| {
-                    fields
-                        .iter()
-                        .take(position)
-                        .enumerate()
-                        .filter(|&(_, earlier)| earlier.name() == holder)
-                        .map(|(index, _)| index)
-                        .collect()
-                })
+            .map(|field| {
+                let next = ids.len();
+                *ids.entry(field.name()).or_insert(next)
             })
             .collect();
+        let holder_ids = fields
+            .iter()
+            .map(|field| field.holder().and_then(|holder| ids.get(holder).copied()))
+            .collect();
+        let names = ids.len();
         Self {
             fields,
             record_len,
             conditions: Vec::new(),
             page: CodePage::Cp037,
-            holders,
+            name_ids,
+            holder_ids,
+            names,
         }
     }
 
-    /// The count a dynamic field at `position` reads: the first earlier
-    /// holder-named field that carried a number, as `numbers` recorded them.
-    fn held_count(&self, position: usize, numbers: &[Option<i128>]) -> Option<i128> {
-        self.holders
-            .get(position)?
-            .iter()
-            .find_map(|&index| numbers.get(index).copied().flatten())
+    /// The count a dynamic field at `position` reads: the first number a field
+    /// of its holder's name carried, as `held` records them per name.
+    ///
+    /// Fields are walked in declaration order and a name's slot is filled by
+    /// its first number only, so the slot holds the first earlier holder-named
+    /// field that carried one, in one slot per name rather than one per field.
+    fn held_count(&self, position: usize, held: &[Option<i128>]) -> Option<i128> {
+        let id = self.holder_ids.get(position).copied().flatten()?;
+        held.get(id).copied().flatten()
+    }
+
+    /// Records the number the field at `position` carried, when it is the
+    /// first of its name to carry one.
+    fn hold(&self, position: usize, held: &mut [Option<i128>], number: i128) {
+        if let Some(&id) = self.name_ids.get(position)
+            && let Some(slot) = held.get_mut(id)
+            && slot.is_none()
+        {
+            *slot = Some(number);
+        }
     }
 
     /// The same layout reading and writing display text on `page`.
@@ -401,14 +420,12 @@ impl RecordLayout {
             return refusal;
         }
         let mut values: Vec<FieldValue> = Vec::with_capacity(self.fields.len());
-        let mut numbers: Vec<Option<i128>> = vec![None; self.fields.len()];
+        let mut numbers: Vec<Option<i128>> = vec![None; self.names];
         for (position, field) in self.fields.iter().enumerate() {
             let held = self.held_count(position, &numbers);
             let value = reader::decode_field(field, bytes, held, limits, self.page)?;
-            if let FieldValue::Number(ref drawn) = value
-                && let Some(slot) = numbers.get_mut(position)
-            {
-                *slot = Some(drawn.coefficient());
+            if let FieldValue::Number(ref drawn) = value {
+                self.hold(position, &mut numbers, drawn.coefficient());
             }
             values.push(value);
         }
@@ -437,14 +454,12 @@ impl RecordLayout {
             return refusal;
         }
         let mut out = vec![EBCDIC_SPACE; self.record_len];
-        let mut numbers: Vec<Option<i128>> = vec![None; self.fields.len()];
+        let mut numbers: Vec<Option<i128>> = vec![None; self.names];
         for (position, (field, value)) in self.fields.iter().zip(values.iter()).enumerate() {
             let held = self.held_count(position, &numbers);
             writer::encode_field(field, value, &mut out, held, limits, self.page)?;
-            if let FieldValue::Number(ref drawn) = *value
-                && let Some(slot) = numbers.get_mut(position)
-            {
-                *slot = Some(drawn.coefficient());
+            if let FieldValue::Number(ref drawn) = *value {
+                self.hold(position, &mut numbers, drawn.coefficient());
             }
         }
         Ok(out)
