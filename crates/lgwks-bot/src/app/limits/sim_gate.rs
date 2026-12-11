@@ -209,10 +209,10 @@ fn sim_gate_a_full_table_drops_a_rated_tenant_only_once_its_bucket_is_whole() ->
 }
 
 /// Catches a full table that trusts a fruitless sweep past the release or the
-/// refill that frees a slot, or walks every tenant again while nothing moved:
-/// newcomers are refused while every tenant is busy, a released tenant still
-/// refilling frees nothing until its bucket is whole, and it frees its slot on
-/// that millisecond and not the one before.
+/// refill that frees a slot: newcomers are refused while every tenant is busy,
+/// a released tenant still refilling frees nothing until its bucket is whole,
+/// and it frees its slot on that millisecond and not the one before. Verdicts
+/// only: a gate that walks every tenant on each newcomer passes it too.
 #[test]
 fn sim_gate_a_full_table_frees_a_slot_on_the_release_and_refill_that_earn_it() -> Outcome {
     let clock = Clock::virtual_at(Duration::ZERO);

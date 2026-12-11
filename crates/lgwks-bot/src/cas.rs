@@ -334,13 +334,16 @@ impl RecordStore {
             } else {
                 None
             };
-            if let Err(refusal) = persist(&self.path, &state) {
-                state.conflicts.pop_back();
-                if let Some(oldest) = evicted {
-                    state.conflicts.push_front(oldest);
+            match persist_unwinding(&self.path, &state) {
+                Ok(Ok(())) => {}
+                Ok(Err(refusal)) => {
+                    undo_conflict(&mut state, evicted, evicted_before);
+                    return Err(refusal);
                 }
-                state.evicted = evicted_before;
-                return Err(refusal);
+                Err(panic) => {
+                    undo_conflict(&mut state, evicted, evicted_before);
+                    std::panic::resume_unwind(panic);
+                }
             }
             lgwks_std::trace::warn!(
                 "cas store write: refusing the write to {record} that named version {expected} against version {found}"
@@ -359,18 +362,46 @@ impl RecordStore {
                 value: value.to_owned(),
             },
         );
-        if let Err(refusal) = persist(&self.path, &state) {
-            match previous {
-                Some(previous) => {
-                    state.records.insert(record.to_owned(), previous);
-                }
-                None => {
-                    state.records.remove(record);
-                }
+        match persist_unwinding(&self.path, &state) {
+            Ok(Ok(())) => Ok(version),
+            Ok(Err(refusal)) => {
+                undo_record(&mut state, record, previous);
+                Err(refusal)
             }
-            return Err(refusal);
+            Err(panic) => {
+                undo_record(&mut state, record, previous);
+                std::panic::resume_unwind(panic);
+            }
         }
-        Ok(version)
+    }
+}
+
+/// [`persist`], with a panic inside it caught rather than unwound past the
+/// caller: a write applied in place is undone on a refusal and on a panic
+/// alike, so the state a poisoned lock hands the next caller is the file's.
+fn persist_unwinding(path: &Path, state: &StoreState) -> std::thread::Result<Result<(), CasError>> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| persist(path, state)))
+}
+
+/// Takes back a conflict entry that never reached the disk, with the entry
+/// it evicted and the eviction count as they were.
+fn undo_conflict(state: &mut StoreState, evicted: Option<ConflictEntry>, evicted_before: u64) {
+    state.conflicts.pop_back();
+    if let Some(oldest) = evicted {
+        state.conflicts.push_front(oldest);
+    }
+    state.evicted = evicted_before;
+}
+
+/// Puts `record` back as it was before a write that never reached the disk.
+fn undo_record(state: &mut StoreState, record: &str, previous: Option<Record>) {
+    match previous {
+        Some(previous) => {
+            state.records.insert(record.to_owned(), previous);
+        }
+        None => {
+            state.records.remove(record);
+        }
     }
 }
 
