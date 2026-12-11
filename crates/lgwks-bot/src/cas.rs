@@ -338,6 +338,7 @@ impl RecordStore {
                 Ok(Ok(())) => {}
                 Ok(Err(refusal)) => {
                     undo_conflict(&mut state, evicted, evicted_before);
+                    lgwks_std::trace::debug!(error = ?refusal, "cas store write: the conflict entry for {record} could not be persisted; nothing was applied");
                     return Err(refusal);
                 }
                 Err(panic) => {
@@ -366,6 +367,7 @@ impl RecordStore {
             Ok(Ok(())) => Ok(version),
             Ok(Err(refusal)) => {
                 undo_record(&mut state, record, previous);
+                lgwks_std::trace::debug!(error = ?refusal, "cas store write: the write to {record} could not be persisted; nothing was applied");
                 Err(refusal)
             }
             Err(panic) => {
