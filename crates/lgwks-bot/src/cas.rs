@@ -334,18 +334,15 @@ impl RecordStore {
             } else {
                 None
             };
-            match persist_unwinding(&self.path, &state) {
-                Ok(Ok(())) => {}
-                Ok(Err(refusal)) => {
-                    undo_conflict(&mut state, evicted, evicted_before);
-                    lgwks_std::trace::debug!(error = ?refusal, "cas store write: the conflict entry for {record} could not be persisted; nothing was applied");
-                    return Err(refusal);
-                }
-                Err(panic) => {
-                    undo_conflict(&mut state, evicted, evicted_before);
-                    std::panic::resume_unwind(panic);
-                }
-            }
+            let pending = Pending {
+                state: &mut state,
+                undo: Some(Undo::Conflict {
+                    evicted,
+                    evicted_before,
+                }),
+            };
+            persist(&self.path, pending.state)?;
+            pending.keep();
             lgwks_std::trace::warn!(
                 "cas store write: refusing the write to {record} that named version {expected} against version {found}"
             );
@@ -363,46 +360,80 @@ impl RecordStore {
                 value: value.to_owned(),
             },
         );
-        match persist_unwinding(&self.path, &state) {
-            Ok(Ok(())) => Ok(version),
-            Ok(Err(refusal)) => {
-                undo_record(&mut state, record, previous);
-                lgwks_std::trace::debug!(error = ?refusal, "cas store write: the write to {record} could not be persisted; nothing was applied");
-                Err(refusal)
-            }
-            Err(panic) => {
-                undo_record(&mut state, record, previous);
-                std::panic::resume_unwind(panic);
-            }
-        }
+        let pending = Pending {
+            state: &mut state,
+            undo: Some(Undo::Record { record, previous }),
+        };
+        persist(&self.path, pending.state)?;
+        pending.keep();
+        Ok(version)
     }
 }
 
-/// [`persist`], with a panic inside it caught rather than unwound past the
-/// caller: a write applied in place is undone on a refusal and on a panic
-/// alike, so the state a poisoned lock hands the next caller is the file's.
-fn persist_unwinding(path: &Path, state: &StoreState) -> std::thread::Result<Result<(), CasError>> {
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| persist(path, state)))
+/// How to take back one in-place write that has not reached the disk.
+enum Undo<'write> {
+    /// A conflict entry was appended, evicting `evicted` past the bound.
+    Conflict {
+        /// The oldest entry the append evicted, if it evicted one.
+        evicted: Option<ConflictEntry>,
+        /// The eviction count before the append.
+        evicted_before: u64,
+    },
+    /// `record` was written over `previous`, or created when there was none.
+    Record {
+        /// The record written.
+        record: &'write str,
+        /// What it held before, if it existed.
+        previous: Option<Record>,
+    },
 }
 
-/// Takes back a conflict entry that never reached the disk, with the entry
-/// it evicted and the eviction count as they were.
-fn undo_conflict(state: &mut StoreState, evicted: Option<ConflictEntry>, evicted_before: u64) {
-    state.conflicts.pop_back();
-    if let Some(oldest) = evicted {
-        state.conflicts.push_front(oldest);
+/// A write applied in place and not yet on disk. Dropped before [`keep`], it
+/// is taken back, so a persist that refuses (returned through `?`) or panics
+/// (dropped while unwinding, before the lock guard poisons) leaves the state
+/// as the file has it, without catching the panic.
+///
+/// [`keep`]: Pending::keep
+struct Pending<'write> {
+    /// The store state the write was applied to.
+    state: &'write mut StoreState,
+    /// The undo, until the write is kept.
+    undo: Option<Undo<'write>>,
+}
+
+impl Pending<'_> {
+    /// The write reached the disk: keep it.
+    fn keep(mut self) {
+        self.undo = None;
     }
-    state.evicted = evicted_before;
 }
 
-/// Puts `record` back as it was before a write that never reached the disk.
-fn undo_record(state: &mut StoreState, record: &str, previous: Option<Record>) {
-    match previous {
-        Some(previous) => {
-            state.records.insert(record.to_owned(), previous);
-        }
-        None => {
-            state.records.remove(record);
+impl Drop for Pending<'_> {
+    fn drop(&mut self) {
+        match self.undo.take() {
+            Some(Undo::Conflict {
+                evicted,
+                evicted_before,
+            }) => {
+                self.state.conflicts.pop_back();
+                if let Some(oldest) = evicted {
+                    self.state.conflicts.push_front(oldest);
+                }
+                self.state.evicted = evicted_before;
+            }
+            Some(Undo::Record {
+                record,
+                previous: Some(previous),
+            }) => {
+                self.state.records.insert(record.to_owned(), previous);
+            }
+            Some(Undo::Record {
+                record,
+                previous: None,
+            }) => {
+                self.state.records.remove(record);
+            }
+            None => {}
         }
     }
 }
