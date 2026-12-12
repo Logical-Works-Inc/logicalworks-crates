@@ -26,6 +26,9 @@ use super::unsupported_for;
 #[cfg(all(unix, feature = "process"))]
 use super::{errno_to_io, invalid_pid, pid_from_raw};
 
+/// The adoption sweep's one read of the thread-group leader's child list (#1253).
+#[cfg(all(feature = "process", any(target_os = "linux", all(test, unix))))]
+pub(super) mod leader;
 /// The process-table readings: `/proc`, `sysctl`, `ps` and Toolhelp.
 #[cfg(all(any(unix, windows), feature = "process"))]
 pub(super) mod table;

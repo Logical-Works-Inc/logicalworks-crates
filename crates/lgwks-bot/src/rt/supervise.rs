@@ -707,6 +707,9 @@ mod report;
 mod run;
 #[cfg(all(unix, feature = "process"))]
 mod scratch;
+/// The adoption sweep among many idle threads (#1253).
+#[cfg(all(test, target_os = "linux", feature = "process"))]
+mod sim_sweep;
 #[cfg(all(unix, feature = "process"))]
 mod start;
 mod supervisor;

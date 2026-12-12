@@ -23,6 +23,8 @@
 use std::collections::BTreeSet;
 use std::io;
 
+#[cfg(all(target_os = "linux", feature = "process"))]
+use super::capture::leader::read_proc_adoptees;
 use super::capture::table::read_proc_children;
 use super::{errno_to_io, invalid_pid};
 
@@ -191,11 +193,34 @@ impl CgroupScope {
     /// The read's own error when the scope's member list cannot be read at all.
     pub fn members(&self) -> io::Result<Vec<i32>> {
         match std::fs::read_to_string(self.path.join("cgroup.procs")) {
-            Ok(text) => Ok(text
-                .split_ascii_whitespace()
-                .filter_map(|pid| pid.parse::<i32>().ok())
-                .filter(|pid| *pid > 0)
-                .collect()),
+            Ok(text) => {
+                let mut members = Vec::new();
+                for row in text.split_ascii_whitespace() {
+                    match row.parse::<i32>() {
+                        Ok(pid) => {
+                            if pid > 0 {
+                                members.push(pid);
+                            } else {
+                                #[cfg(feature = "trace")]
+                                crate::trace::debug!(
+                                    pid,
+                                    "CgroupScope::members: a row names no process"
+                                );
+                            }
+                        }
+                        Err(error) => {
+                            #[cfg(feature = "trace")]
+                            crate::trace::debug!(error = %error, row, "CgroupScope::members: a row is not a pid");
+                            #[cfg(not(feature = "trace"))]
+                            drop(error);
+                        }
+                    }
+                }
+                // The kernel lists members in no promised order; the contract
+                // above is a sorted list.
+                members.sort_unstable();
+                Ok(members)
+            }
             Err(error) => {
                 let refusal = Err(error);
                 #[cfg(feature = "trace")]
@@ -212,10 +237,18 @@ impl Drop for CgroupScope {
     ///
     /// A scope that still holds members refuses the removal and keeps them:
     /// the drop never kills, so a forgotten scope is an empty directory at
-    /// worst, never a signalled tree. Errors are ignored because a destructor
-    /// has nowhere truthful to report them.
+    /// worst, never a signalled tree. A destructor cannot return the error,
+    /// so a refused removal is a trace event with its cause and path.
     fn drop(&mut self) {
-        let _ignored = std::fs::remove_dir(&self.path);
+        match std::fs::remove_dir(&self.path) {
+            Ok(()) => {}
+            Err(error) => {
+                #[cfg(feature = "trace")]
+                crate::trace::debug!(error = %error, path = ?self.path, "CgroupScope::drop: the scope directory stays");
+                #[cfg(not(feature = "trace"))]
+                drop(error);
+            }
+        }
     }
 }
 
@@ -246,17 +279,23 @@ fn validate_scope_name(name: &str) -> io::Result<()> {
     }
 }
 
-/// The pids currently holding this process as their parent, sorted.
+/// The pids this process adopted, with the children its leader thread forked
+/// itself, sorted: the adoption sweep's list, read in one file whatever the
+/// thread count (#1253).
 ///
-/// The subreaper flag makes this the adoptee list: every orphan re-parented
-/// here appears beside the direct children this process forked itself. The
-/// caller tells the two apart by intersecting with what it captured — a pid
-/// it never named is somebody else's child, not an adoptee it may signal.
+/// The subreaper flag makes this the adoptee list: an orphan re-parents to
+/// the subreaper's first live thread, which is the thread-group leader, so it
+/// is in the leader's child list. A child another thread forked is listed
+/// under that thread and is not here; its owner holds its pid. The caller
+/// tells adoptees from the leader's own children by intersecting with what it
+/// captured: a pid it never named is somebody else's child, not an adoptee it
+/// may signal. When the leader's list cannot be read, every thread's list is
+/// read instead, under the capture's thread bound.
 ///
 /// # Errors
 ///
-/// The child-list read's own error, in which case nothing is claimed about
-/// who this process parents.
+/// The fallback read's own error, in which case nothing is claimed about who
+/// this process parents. Never a short list.
 #[cfg(all(target_os = "linux", feature = "process"))]
 pub fn own_children() -> io::Result<Vec<i32>> {
     let own = i32::try_from(std::process::id()).map_err(|error| {
@@ -265,11 +304,8 @@ pub fn own_children() -> io::Result<Vec<i32>> {
             format!("own_children: the supervisor's own pid does not fit i32: {error}"),
         )
     })?;
-    match read_proc_children(own) {
-        Ok(mut children) => {
-            children.sort_unstable();
-            Ok(children)
-        }
+    match read_proc_adoptees(own) {
+        Ok(children) => Ok(children),
         Err(error) => {
             let refusal = Err(error);
             #[cfg(feature = "trace")]
@@ -438,6 +474,22 @@ mod tests {
             Some(io::ErrorKind::AlreadyExists),
             "an empty scope that already exists is never adopted"
         );
+        Ok(())
+    }
+
+    #[test]
+    /// `cgroup.procs` lists one pid per row in no promised order (kernel
+    /// Documentation/admin-guide/cgroup-v2.rst, "cgroup.procs"). A row that
+    /// names no process (`0`, a negative number) or is not a number is never a
+    /// member, since signalling pid 0 or -1 reaches the caller's own group or
+    /// every process it may signal (kill(2)); the members come back sorted.
+    fn members_are_the_positive_pids_sorted() -> io::Result<()> {
+        let mount = tempfile::tempdir()?;
+        let scope = create_under(mount.path(), "tree-1")?;
+        std::fs::write(scope.path().join("cgroup.procs"), b"42\n0\n-1\n7\nzz\n1\n")?;
+        assert_eq!(scope.members()?, vec![1, 7, 42]);
+        std::fs::write(scope.path().join("cgroup.procs"), b"0\n")?;
+        assert_eq!(scope.members()?, Vec::<i32>::new(), "pid 0 names no member");
         Ok(())
     }
 

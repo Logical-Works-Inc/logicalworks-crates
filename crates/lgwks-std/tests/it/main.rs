@@ -21,6 +21,10 @@ mod group_leader;
 #[path = "../support/adversary.rs"]
 mod adversary;
 
+#[cfg(all(target_os = "linux", feature = "process"))]
+#[path = "../support/idle_threads.rs"]
+mod idle_threads;
+
 #[path = "../support/json_attacks.rs"]
 mod json_attacks;
 
@@ -130,6 +134,8 @@ mod sim_ron;
 mod sim_seeded;
 mod sim_sign;
 mod sim_similarity_sweep;
+#[cfg(all(target_os = "linux", feature = "process"))]
+mod sim_sweep_leader;
 mod sim_task_public;
 mod sim_tenant_isolation;
 mod sim_time_profile;
