@@ -96,6 +96,7 @@ impl VarScope {
             self.values.insert(name.to_owned(), value);
             Ok(())
         } else {
+            lgwks_std::trace::debug!(?name, "set: returns SessionError::VariableTypeMismatch");
             Err(SessionError::VariableTypeMismatch {
                 name: name.to_owned(),
             })

@@ -56,10 +56,15 @@ fn nanos(word: Option<&str>) -> Result<u64, CliError> {
         Some(Ok(count)) => Ok(count),
         Some(Err(cause)) => {
             let cause: std::num::ParseIntError = cause;
-            let refusal = CliError::Usage(format!("{word:?} is not a number: {cause}"));
-            Err(refusal)
+            lgwks_std::trace::debug!(?word, %cause, "recorded-instant: not a number");
+            Err(CliError::Usage(format!(
+                "{word:?} is not a number: {cause}"
+            )))
         }
-        None => Err(CliError::Usage("that command takes a number".to_owned())),
+        None => {
+            lgwks_std::trace::debug!("recorded-instant: the command takes a number");
+            Err(CliError::Usage("that command takes a number".to_owned()))
+        }
     }
 }
 

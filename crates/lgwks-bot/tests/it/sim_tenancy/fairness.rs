@@ -75,10 +75,13 @@ fn depth_for(tenants: u32) -> Result<usize, Box<dyn Error>> {
     // it is living inside.
     match MAX_TOTAL_QUEUE.checked_div(roster) {
         Some(room) => Ok(room.min(24)),
-        None => Err(format!(
-            "a roster of {roster} has no place under a supervisor bound of {MAX_TOTAL_QUEUE}"
-        )
-        .into()),
+        None => {
+            lgwks_std::trace::debug!("depth_for: returns an error");
+            Err(format!(
+                "a roster of {roster} has no place under a supervisor bound of {MAX_TOTAL_QUEUE}"
+            )
+            .into())
+        }
     }
 }
 

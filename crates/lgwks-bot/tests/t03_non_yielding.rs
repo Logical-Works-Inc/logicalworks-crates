@@ -180,6 +180,11 @@ fn run_child_branch() -> TestResult {
     // runtime never regains its thread. Reaching the end of it would mean the
     // callback was not wedged, and the parent asserts that it is killed instead.
     let _report = runtime.block_on(host.run::<_, lgwks_bot::task::Report<()>, _, _>(&wedged, ()));
+    lgwks_std::trace::debug!(
+        entered = entered.get(),
+        dropped = ended.get(),
+        "run_child_branch: returns an error"
+    );
     Err(format!(
         "the non-yielding run resolved, so the body returned or was reclaimed in process \
          (entered={}, dropped={})",

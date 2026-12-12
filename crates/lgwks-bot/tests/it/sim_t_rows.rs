@@ -156,18 +156,24 @@ impl Execute for Acting {
         self.ran.borrow_mut().push(*call.1);
         match self.outcome {
             Outcome::Lands => Ok(()),
-            Outcome::Held => Err(EcsError::Kernel(KernelError::EffectIndeterminate {
-                domain: "test::acting".to_owned(),
-                cause: "the acknowledgement never arrived".to_owned(),
-            })),
+            Outcome::Held => {
+                lgwks_std::trace::debug!("execute_action: returns EcsError::Kernel");
+                Err(EcsError::Kernel(KernelError::EffectIndeterminate {
+                    domain: "test::acting".to_owned(),
+                    cause: "the acknowledgement never arrived".to_owned(),
+                }))
+            }
             // `NotDelivered`, not `Refused`: a transient refusal the chain
             // retries while it has budget, so the Failed and Abandoned arms of
             // T10 are two budgets over one action rather than two actions.
-            Outcome::Refuses => Err(EcsError::Kernel(KernelError::DomainError {
-                domain: "test::acting".to_owned(),
-                certainty: DispatchCertainty::NotDelivered,
-                cause: "the upstream refused before anything was delivered".to_owned(),
-            })),
+            Outcome::Refuses => {
+                lgwks_std::trace::debug!("execute_action: returns EcsError::Kernel");
+                Err(EcsError::Kernel(KernelError::DomainError {
+                    domain: "test::acting".to_owned(),
+                    certainty: DispatchCertainty::NotDelivered,
+                    cause: "the upstream refused before anything was delivered".to_owned(),
+                }))
+            }
         }
     }
 
@@ -215,11 +221,14 @@ fn tick_as(bot: &mut Bot, expect: Expect) -> TestResult {
             Ok(())
         }
         (Err(error), Expect::Settled) if held(&error) => Ok(()),
-        (Ok(fired), Expect::Refusal) => Err(format!(
-            "a source that refused read as a {fired}-effect quiet tick; the refusal has to be \
+        (Ok(fired), Expect::Refusal) => {
+            lgwks_std::trace::debug!(?fired, "tick_as: returns an error");
+            Err(format!(
+                "a source that refused read as a {fired}-effect quiet tick; the refusal has to be \
              reported"
-        )
-        .into()),
+            )
+            .into())
+        }
         (Err(error), Expect::Refusal) => {
             assert!(
                 matches!(error, EcsError::Kernel(KernelError::DomainError { .. })),
@@ -227,11 +236,14 @@ fn tick_as(bot: &mut Bot, expect: Expect) -> TestResult {
             );
             Ok(())
         }
-        (Ok(fired), Expect::Hold) => Err(format!(
-            "an action whose outcome was unknown read as a {fired}-effect clean tick; the hold \
+        (Ok(fired), Expect::Hold) => {
+            lgwks_std::trace::debug!(?fired, "tick_as: returns an error");
+            Err(format!(
+                "an action whose outcome was unknown read as a {fired}-effect clean tick; the hold \
              has to be reported"
-        )
-        .into()),
+            )
+            .into())
+        }
         (Err(error), Expect::Hold) => {
             assert!(
                 held(&error),
@@ -240,7 +252,10 @@ fn tick_as(bot: &mut Bot, expect: Expect) -> TestResult {
             );
             Ok(())
         }
-        (Err(error), _) => Err(format!("the tick failed with {error:?}").into()),
+        (Err(error), _) => {
+            lgwks_std::trace::debug!("tick_as: returns an error");
+            Err(format!("the tick failed with {error:?}").into())
+        }
     }
 }
 

@@ -135,6 +135,7 @@ fn child_body() -> TestResult {
     for _ in 0..600 {
         pause(100);
     }
+    lgwks_std::trace::debug!(snapshot = %snapshot_path.display(), "child_body: never killed");
     Err("the probe child parked for its whole bound and was never killed".into())
 }
 
@@ -282,7 +283,10 @@ fn agree<T: std::fmt::Debug + PartialEq>(observed: &T, expected: &T, claim: &str
 /// a replay and one that refuses it are both "it ran".
 fn refuse<T, E>(result: Result<T, E>, why: &str) -> Result<E, Box<dyn std::error::Error>> {
     match result {
-        Ok(_) => Err(why.into()),
+        Ok(_) => {
+            lgwks_std::trace::debug!(?why, "refuse: returns an error");
+            Err(why.into())
+        }
         Err(refusal) => Ok(refusal),
     }
 }
@@ -448,7 +452,10 @@ fn row_from_env() -> Result<Option<usize>, Box<dyn std::error::Error>> {
     match std::env::var(PROBE_ROW) {
         Ok(text) => Ok(Some(text.parse()?)),
         Err(std::env::VarError::NotPresent) => Ok(None),
-        Err(error) => Err(error.into()),
+        Err(error) => {
+            lgwks_std::trace::debug!(?error, "row_from_env: returns an error");
+            Err(error.into())
+        }
     }
 }
 

@@ -117,23 +117,38 @@ impl Host {
             // which the channel under the token does not fix, so the same
             // schedule could report the same run either way. Dropping the permit
             // hands it back and the run is `Refused`, whatever that order was.
-            Ok(Some(Ok(_after_the_stop))) => Err(AdmissionFailure::Refused(Refused {
-                at: Arc::from(task.as_str()),
-            })),
+            Ok(Some(Ok(_after_the_stop))) => {
+                lgwks_std::trace::debug!(?task, "admit: returns AdmissionFailure::Refused");
+                Err(AdmissionFailure::Refused(Refused {
+                    at: Arc::from(task.as_str()),
+                }))
+            }
             // The semaphore is closed only if a `Host` closed it, and it never
             // does. Typed rather than panicked because the invariant that makes
             // this unreachable is a claim, not a proof, and a budget that is
             // closed is a fact the caller needs rather than a panic.
-            Ok(Some(Err(_closed))) => Err(AdmissionFailure::Failed(FlowError::failed(
-                "the host's admission budget is closed",
-            ))),
-            Ok(None) => Err(AdmissionFailure::Refused(Refused {
-                at: Arc::from(task.as_str()),
-            })),
-            Err(_elapsed) => Err(AdmissionFailure::DeadlineExceeded(FlowError::TimedOut {
-                at: Arc::from(BODY_STEP),
-                after: deadline,
-            })),
+            Ok(Some(Err(_closed))) => {
+                lgwks_std::trace::debug!("admit: returns AdmissionFailure::Failed");
+                Err(AdmissionFailure::Failed(FlowError::failed(
+                    "the host's admission budget is closed",
+                )))
+            }
+            Ok(None) => {
+                lgwks_std::trace::debug!(?task, "admit: returns AdmissionFailure::Refused");
+                Err(AdmissionFailure::Refused(Refused {
+                    at: Arc::from(task.as_str()),
+                }))
+            }
+            Err(_elapsed) => {
+                lgwks_std::trace::debug!(
+                    ?deadline,
+                    "admit: returns AdmissionFailure::DeadlineExceeded"
+                );
+                Err(AdmissionFailure::DeadlineExceeded(FlowError::TimedOut {
+                    at: Arc::from(BODY_STEP),
+                    after: deadline,
+                }))
+            }
         }
     }
 

@@ -291,6 +291,7 @@ impl ProbeGuard {
         }
         child.kill()?;
         child.wait()?;
+        lgwks_std::trace::debug!(?test_name, "kill_after_marker: returns an error");
         Err(format!(
             "the probe child for {test_name} never reached its marker; the observation has no \
              kill to test"

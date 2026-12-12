@@ -90,5 +90,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 #[cfg(not(target_os = "linux"))]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    lgwks_std::trace::debug!("main: returns an error");
     Err("Landlock confines a child on Linux only".into())
 }

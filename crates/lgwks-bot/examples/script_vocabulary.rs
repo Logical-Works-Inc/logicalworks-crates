@@ -32,7 +32,12 @@ use lgwks_bot::verb::{EffectLifetime, Execute, Observe};
 
 /// A check that fails the run with a readable reason, never a bare panic.
 fn check(what: bool, reason: &str) -> Result<(), String> {
-    if what { Ok(()) } else { Err(reason.to_owned()) }
+    if what {
+        Ok(())
+    } else {
+        lgwks_std::trace::debug!(?reason, "check: returns an error");
+        Err(reason.to_owned())
+    }
 }
 
 /// The domain's own error type: what a typed call maps a refusal into.
@@ -61,10 +66,13 @@ impl DemoCounter {
     fn from_target(target: &str) -> Result<Source, EcsError> {
         match target.parse::<u16>() {
             Ok(count) => Ok(Source::new(Self(count))),
-            Err(_) => Err(EcsError::IncompleteSpec {
-                field: "target",
-                cause: String::from("a demo count is a number"),
-            }),
+            Err(_) => {
+                lgwks_std::trace::debug!("from_target: returns EcsError::IncompleteSpec");
+                Err(EcsError::IncompleteSpec {
+                    field: "target",
+                    cause: String::from("a demo count is a number"),
+                })
+            }
         }
     }
 }

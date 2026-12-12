@@ -61,10 +61,16 @@ fn conflict_refusal<T>(
             intrinsic,
             declared,
         }) => Ok((node, intrinsic, declared)),
-        Err(other) => Err(format!("refused for the wrong reason: {other}")),
-        Ok(_) => Err(String::from(
-            "accepted a document whose terminal declaration contradicts its node",
-        )),
+        Err(other) => {
+            lgwks_std::trace::debug!("conflict_refusal: returns an error");
+            Err(format!("refused for the wrong reason: {other}"))
+        }
+        Ok(_) => {
+            lgwks_std::trace::debug!("conflict_refusal: returns an error");
+            Err(String::from(
+                "accepted a document whose terminal declaration contradicts its node",
+            ))
+        }
     }
 }
 

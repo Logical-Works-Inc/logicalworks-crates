@@ -318,7 +318,10 @@ fn source_for(
         "nested" => nested(shape, bytes),
         "longline" => Ok(representative.replace('\n', "")),
         "unbalanced" => Ok(repeat(shape.nest_open, levels_for(shape, bytes)?)),
-        other => Err(format!("unknown shape `{other}`")),
+        other => {
+            lgwks_std::trace::debug!("source_for: returns an error");
+            Err(format!("unknown shape `{other}`"))
+        }
     }
 }
 
@@ -652,6 +655,7 @@ fn measure_grammar(
 /// result rather than as a name this build does not compile.
 fn finish(out: &mut impl Write, options: &Options, tally: &Tally) -> Result<(), String> {
     if tally.grammars == 0 {
+        lgwks_std::trace::debug!(?options.grammar, "parse budget: no grammar was measured");
         Err(match options.grammar.as_deref() {
             Some(wanted) => format!("`{wanted}` is not a compiled grammar"),
             None => "no grammar compiled; run with --features full".to_owned(),

@@ -220,6 +220,7 @@ impl<I: IntoIterator> FanOut<I> {
             Ok(values) => Ok(values),
             Err(flow) => {
                 let kept = lock(&first).take();
+                lgwks_std::trace::debug!(item_failed = kept.is_some(), "drive: the fan-out fails");
                 Err(match kept {
                     Some((index, error)) => FanOutError::Item { index, error },
                     None => match flow {

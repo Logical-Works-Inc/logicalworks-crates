@@ -125,7 +125,10 @@ fn peak_rss() -> Result<String, Box<dyn Error>> {
     let status = std::fs::read_to_string("/proc/self/status")?;
     match status.lines().find(|line| line.starts_with("VmHWM:")) {
         Some(line) => Ok(line.trim_start_matches("VmHWM:").trim().to_owned()),
-        None => Err("/proc/self/status names no VmHWM".into()),
+        None => {
+            lgwks_std::trace::debug!("peak_rss: returns an error");
+            Err("/proc/self/status names no VmHWM".into())
+        }
     }
 }
 

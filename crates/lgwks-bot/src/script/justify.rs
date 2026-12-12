@@ -461,6 +461,10 @@ pub(crate) fn refuse_if_unjustified(scope: &Scope) -> Result<(), FlowError> {
     match decision.verdict {
         Verdict::Allow | Verdict::Slow { .. } => Ok(()),
         Verdict::Park { reason } | Verdict::Block { reason } => {
+            lgwks_std::trace::debug!(
+                ?reason,
+                "refuse_if_unjustified: the decision refuses the step"
+            );
             Err(FlowError::justified(decision.rule, reason).located(scope))
         }
     }
@@ -503,12 +507,17 @@ impl Scope {
                 if slept {
                     Ok(())
                 } else {
+                    lgwks_std::trace::debug!("justified_costing: returns FlowError::Cancelled");
                     Err(FlowError::Cancelled {
                         at: std::sync::Arc::from(self.path()),
                     })
                 }
             }
             Verdict::Park { reason } | Verdict::Block { reason } => {
+                lgwks_std::trace::debug!(
+                    ?reason,
+                    "justified_costing: the decision refuses the step"
+                );
                 Err(FlowError::justified(decision.rule, reason).located(self))
             }
         }

@@ -59,7 +59,10 @@ fn apply_flag<'arg>(
             options.list = true;
             Ok(())
         }
-        other => Err(format!("unknown argument `{other}`")),
+        other => {
+            lgwks_std::trace::debug!("apply_flag: returns an error");
+            Err(format!("unknown argument `{other}`"))
+        }
     }
 }
 
@@ -79,10 +82,13 @@ where
 /// percentiles are then percentiles of nothing.
 fn validated(options: Options) -> Result<Options, String> {
     if options.bytes == 0 {
+        lgwks_std::trace::debug!("validated: returns an error");
         Err("--bytes must be at least one".to_owned())
     } else if options.shape_bytes == 0 {
+        lgwks_std::trace::debug!("validated: returns an error");
         Err("--shape-bytes must be at least one".to_owned())
     } else if options.tiers.contains(&0) {
+        lgwks_std::trace::debug!("validated: returns an error");
         Err("--tier must be at least one".to_owned())
     } else {
         Ok(options)

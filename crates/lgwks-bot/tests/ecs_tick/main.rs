@@ -153,25 +153,37 @@ fn guarded(test_name: &'static str, body: fn() -> TestResult) -> TestResult {
         .spawn()?;
 
     match run_to_deadline(child)? {
-        ChildEnd::Killed => Err(format!(
-            "the guarded child for `{test_name}` did not finish within {GUARD_DEADLINE:?} and \
+        ChildEnd::Killed => {
+            lgwks_std::trace::debug!(?test_name, "guarded: returns an error");
+            Err(format!(
+                "the guarded child for `{test_name}` did not finish within {GUARD_DEADLINE:?} and \
              was killed. A tick that never returns is the defect this bounds."
-        )
-        .into()),
-        ChildEnd::Exited(status, output) if !status.success() => Err(format!(
-            "the guarded child for `{test_name}` failed on its own: {status}\n{output}"
-        )
-        .into()),
+            )
+            .into())
+        }
+        ChildEnd::Exited(status, output) if !status.success() => {
+            lgwks_std::trace::debug!("guarded: returns an error");
+            Err(format!(
+                "the guarded child for `{test_name}` failed on its own: {status}\n{output}"
+            )
+            .into())
+        }
         ChildEnd::Exited(..) => match std::fs::read_to_string(&marker) {
-            Err(error) => Err(format!(
+            Err(error) => {
+                lgwks_std::trace::debug!(?test_name, ?error, "guarded: returns an error");
+                Err(format!(
                 "the guarded child for `{test_name}` exited successfully but never ran the body \
                  ({error}); the child's filter matched no test"
             )
-            .into()),
-            Ok(recorded) if recorded != test_name => Err(format!(
-                "the guarded child for `{test_name}` wrote a marker for `{recorded}`"
-            )
-            .into()),
+            .into())
+            }
+            Ok(recorded) if recorded != test_name => {
+                lgwks_std::trace::debug!("guarded: returns an error");
+                Err(
+                    format!("the guarded child for `{test_name}` wrote a marker for `{recorded}`")
+                        .into(),
+                )
+            }
             Ok(_) => discard_marker(&marker),
         },
     }
@@ -234,7 +246,10 @@ fn discard_marker(marker: &std::path::Path) -> TestResult {
     match std::fs::remove_file(marker) {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(error.into()),
+        Err(error) => {
+            lgwks_std::trace::debug!(?error, "discard_marker: returns an error");
+            Err(error.into())
+        }
     }
 }
 
@@ -328,10 +343,13 @@ impl Observe for ChannelSource {
         };
         match receiver.recv().await {
             Some(value) => Ok(value),
-            None => Err(undelivered(
-                "test::channel_source",
-                "the sibling task dropped its sender before sending",
-            )),
+            None => {
+                lgwks_std::trace::debug!("poll: returns an error");
+                Err(undelivered(
+                    "test::channel_source",
+                    "the sibling task dropped its sender before sending",
+                ))
+            }
         }
     }
 

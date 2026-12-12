@@ -472,6 +472,7 @@ impl Fence for TcpGrantChannel {
         if current == lease.epoch() {
             Ok(())
         } else {
+            lgwks_std::trace::debug!(?lease, "admit: returns DispatchError::Lease");
             Err(DispatchError::Lease(LeaseError::StaleEpoch {
                 presented: lease.epoch(),
                 current,

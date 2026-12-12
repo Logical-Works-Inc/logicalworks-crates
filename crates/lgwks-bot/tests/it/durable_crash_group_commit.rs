@@ -160,6 +160,7 @@ fn probe_body() -> TestResult {
     for _ in 0..600 {
         pause(100);
     }
+    lgwks_std::trace::debug!("probe_body: returns an error");
     Err("the probe child parked for its whole bound and was never killed".into())
 }
 
@@ -391,7 +392,10 @@ fn kill_when(
         }
         pause(1);
     }
-    drop(sigkill(&mut child, test_name));
+    if let Err(cause) = sigkill(&mut child, test_name) {
+        lgwks_std::trace::debug!(%cause, "kill_when: reaping the unready probe failed");
+    }
+    lgwks_std::trace::debug!("kill_when: returns an error");
     Err(format!("the probe child for {test_name} never reached the moment it was killed at").into())
 }
 

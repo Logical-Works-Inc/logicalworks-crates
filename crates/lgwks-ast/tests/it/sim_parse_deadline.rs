@@ -181,6 +181,7 @@ fn stopped_as_named(named: bool, shape: &str, bytes: usize) -> Result<(), Box<dy
     if named {
         Ok(())
     } else {
+        lgwks_std::trace::debug!("stopped_as_named: returns an error");
         Err(format!(
             "a {shape} source of {bytes} bytes was not stopped by a zero deadline as `rust` at zero"
         )
@@ -193,6 +194,7 @@ fn same_answer(what: &str, got: &str, expected: &str) -> Result<(), Box<dyn Erro
     if got == expected {
         Ok(())
     } else {
+        lgwks_std::trace::debug!("same_answer: returns an error");
         Err(format!("{what} answered {got:?}, expected {expected:?}").into())
     }
 }

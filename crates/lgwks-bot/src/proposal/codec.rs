@@ -633,6 +633,7 @@ impl<'a> Reader<'a> {
         if value == surface.tenant() {
             Ok(())
         } else {
+            lgwks_std::trace::debug!(?value, "refuse_foreign_host: returns an error");
             Err(Refusal::escape("host", value))
         }
     }

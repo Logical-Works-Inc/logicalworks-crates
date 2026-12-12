@@ -47,7 +47,10 @@ pub(crate) fn ran(dir: &Path, step: &str) -> Result<u32, Box<dyn Error>> {
     match std::fs::read_to_string(marker(dir, step)) {
         Ok(text) => Ok(text.trim().parse::<u32>()?),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(0),
-        Err(error) => Err(error.into()),
+        Err(error) => {
+            lgwks_std::trace::debug!(?error, "ran: returns an error");
+            Err(error.into())
+        }
     }
 }
 

@@ -201,10 +201,13 @@ impl KeystoreProvider {
         }
         match held.keys.get(&id.id()) {
             Some(entry) if entry.0 == id.tenant() => Ok(entry.1),
-            _ => Err(KeyError::Missing {
-                tenant: id.tenant().to_owned(),
-                id: id.id(),
-            }),
+            _ => {
+                lgwks_std::trace::debug!(?id, "live: returns KeyError::Missing");
+                Err(KeyError::Missing {
+                    tenant: id.tenant().to_owned(),
+                    id: id.id(),
+                })
+            }
         }
     }
 
@@ -309,6 +312,7 @@ impl KeyProvider for KeystoreProvider {
         if held.destroyed.contains(&id.id()) || held.keys.contains_key(&id.id()) {
             return Ok(());
         }
+        lgwks_std::trace::debug!("note_wrapped: returns KeyError::Corrupt");
         Err(KeyError::Corrupt {
             reason: "the keystore never minted this handle",
         })

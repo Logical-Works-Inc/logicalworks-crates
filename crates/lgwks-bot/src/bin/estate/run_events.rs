@@ -63,6 +63,7 @@ fn setup<E: fmt::Display>(step: &'static str) -> impl FnOnce(E) -> RunEventsErro
 /// A run body that fails on odd inputs.
 async fn odd_fails(_scope: Scope, input: u64) -> Result<u64, FlowError> {
     if input & 1 == 1 {
+        lgwks_std::trace::debug!("odd_fails: returns an error");
         Err(FlowError::failed(format_args!("{input} is odd")))
     } else {
         Ok(input)

@@ -243,6 +243,7 @@ pub(super) fn frame_sealed(
         Ok((position, framed)) => Ok((position, framed, pending)),
         Err(error) => {
             abandon(&state.provider, &key_id);
+            lgwks_std::trace::debug!(?error, "frame_sealed: returns an error");
             Err(error)
         }
     }

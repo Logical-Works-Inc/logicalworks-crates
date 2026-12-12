@@ -70,7 +70,10 @@ fn record(records: &Mutex<Vec<String>>, scope: &Scope) -> Result<String, FlowErr
 fn trace_of(records: &Mutex<Vec<String>>) -> Result<Vec<String>, String> {
     match records.lock() {
         Ok(held) => Ok(held.clone()),
-        Err(error) => Err(format!("the trace was poisoned: {error}")),
+        Err(error) => {
+            lgwks_std::trace::debug!("trace_of: returns an error");
+            Err(format!("the trace was poisoned: {error}"))
+        }
     }
 }
 
@@ -105,9 +108,15 @@ fn key_under(tenant_name: &str) -> Result<String, Box<dyn Error>> {
     match values {
         Ok(values) => match values.into_iter().next() {
             Some(key) => Ok(key),
-            None => Err(format!("{tenant_name} ran no item").into()),
+            None => {
+                lgwks_std::trace::debug!("key_under: returns an error");
+                Err(format!("{tenant_name} ran no item").into())
+            }
         },
-        Err(error) => Err(format!("{tenant_name}'s fan-out failed: {error}").into()),
+        Err(error) => {
+            lgwks_std::trace::debug!("key_under: returns an error");
+            Err(format!("{tenant_name}'s fan-out failed: {error}").into())
+        }
     }
 }
 

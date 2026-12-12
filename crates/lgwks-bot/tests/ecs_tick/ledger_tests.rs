@@ -92,9 +92,16 @@ fn first_pending(bot: &Bot, why: &str) -> Result<PendingWork, Box<dyn std::error
 }
 
 /// A tick over an indeterminate effect fails with the action's own error.
-fn tick_holds_indeterminate(bot: &mut Bot) -> TestResult {
+///
+/// A held effect is one the substrate cannot decide about on its own, so the
+/// tick reports the action's error and leaves the entry standing. Shared with
+/// `ledger_more_tests`, which holds effects the same way.
+pub(super) fn tick_holds_indeterminate(bot: &mut Bot) -> TestResult {
     match bot.tick() {
-        Ok(fired) => Err(format!("an indeterminate effect was reported as {fired} fired").into()),
+        Ok(fired) => {
+            lgwks_std::trace::debug!("tick_holds_indeterminate: returns an error");
+            Err(format!("an indeterminate effect was reported as {fired} fired").into())
+        }
         Err(error) => {
             assert!(
                 matches!(
@@ -112,7 +119,10 @@ fn tick_holds_indeterminate(bot: &mut Bot) -> TestResult {
 /// settlement it contradicts stands.
 fn require_contradicted(bot: &mut Bot, binding: &EffectKey) -> TestResult {
     match bot.resolve_effect(binding, EffectEvidence::NotApplied) {
-        Ok(()) => Err("evidence contradicting the generation's own settlement was accepted".into()),
+        Ok(()) => {
+            lgwks_std::trace::debug!("require_contradicted: returns an error");
+            Err("evidence contradicting the generation's own settlement was accepted".into())
+        }
         Err(error) => {
             assert!(
                 matches!(

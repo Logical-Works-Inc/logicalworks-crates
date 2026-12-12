@@ -144,7 +144,10 @@ fn install() -> std::io::Result<PathBuf> {
 fn dir() -> Result<&'static PathBuf, InstallRefused> {
     match *SCRIPT_DIR {
         Ok(ref dir) => Ok(dir),
-        Err(ref refused) => Err(refused.clone()),
+        Err(ref refused) => {
+            lgwks_std::trace::debug!(?refused, "dir: returns an error");
+            Err(refused.clone())
+        }
     }
 }
 
@@ -256,7 +259,10 @@ pub(crate) fn held_on(owner: &str, repo: &str) -> Result<usize, ScriptError> {
     match std::fs::read_to_string(&path) {
         Ok(text) => Ok(text.lines().filter(|line| !line.is_empty()).count()),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(0),
-        Err(error) => Err(error.into()),
+        Err(error) => {
+            lgwks_std::trace::debug!(?error, "held_on: returns an error");
+            Err(error.into())
+        }
     }
 }
 

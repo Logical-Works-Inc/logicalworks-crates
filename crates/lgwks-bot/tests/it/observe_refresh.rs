@@ -124,6 +124,7 @@ impl Execute for NeverSettles {
     async fn execute_action(&self, call: (Auth, &u32)) -> Result<(), EcsError> {
         call.0.check(Execute::required_caps(self))?;
         self.seen.borrow_mut().push(*call.1);
+        lgwks_std::trace::debug!("execute_action: returns EcsError::Kernel");
         Err(EcsError::Kernel(KernelError::EffectIndeterminate {
             domain: "test::never_settles".to_owned(),
             cause: "the acknowledgement never arrived".to_owned(),
@@ -221,7 +222,10 @@ fn tick(bot: &mut Bot) -> TestResult {
             Ok(())
         }
         Err(EcsError::PendingTransition { .. }) => Ok(()),
-        Err(error) => Err(format!("the tick failed with {error:?}").into()),
+        Err(error) => {
+            lgwks_std::trace::debug!("tick: returns an error");
+            Err(format!("the tick failed with {error:?}").into())
+        }
     }
 }
 
@@ -235,11 +239,14 @@ fn tick(bot: &mut Bot) -> TestResult {
 /// the same silence.
 fn refused_tick(bot: &mut Bot) -> TestResult {
     match bot.tick() {
-        Ok(fired) => Err(format!(
-            "a source that refused read as a {fired}-effect quiet tick; the \
+        Ok(fired) => {
+            lgwks_std::trace::debug!(?fired, "refused_tick: returns an error");
+            Err(format!(
+                "a source that refused read as a {fired}-effect quiet tick; the \
              refusal has to be reported"
-        )
-        .into()),
+            )
+            .into())
+        }
         Err(error) => {
             assert!(
                 matches!(error, EcsError::Kernel(KernelError::DomainError { .. })),
@@ -262,11 +269,14 @@ fn refused_tick(bot: &mut Bot) -> TestResult {
 /// it was looking at.
 fn held_tick(bot: &mut Bot) -> TestResult {
     match bot.tick() {
-        Ok(fired) => Err(format!(
-            "an action whose outcome was unknown read as a {fired}-effect clean \
+        Ok(fired) => {
+            lgwks_std::trace::debug!(?fired, "held_tick: returns an error");
+            Err(format!(
+                "an action whose outcome was unknown read as a {fired}-effect clean \
              tick; the hold has to be reported"
-        )
-        .into()),
+            )
+            .into())
+        }
         Err(error) => {
             assert!(
                 matches!(

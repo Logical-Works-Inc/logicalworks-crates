@@ -364,6 +364,7 @@ pub(crate) fn refused(error: WorldError) -> WorldError {
 
 /// A refusal as a `Result`, logged.
 pub(crate) fn refuse<T>(error: WorldError) -> Result<T, WorldError> {
+    lgwks_std::trace::debug!(?error, "refuse: returns an error");
     Err(refused(error))
 }
 

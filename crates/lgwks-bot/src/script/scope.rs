@@ -657,6 +657,7 @@ impl Scope {
         let Some(deficit) = crate::cap::Deficit::from_shortages(shortfall) else {
             return Ok(());
         };
+        lgwks_std::trace::debug!(?deficit, "require: returns FlowError::Blocked");
         Err(FlowError::Blocked {
             at: Arc::clone(&self.inner.path),
             deficit: Box::new(deficit),

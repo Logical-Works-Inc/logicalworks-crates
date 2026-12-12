@@ -236,6 +236,7 @@ impl Completion {
         if missing == 0 {
             Ok(Coverage::Complete)
         } else {
+            lgwks_std::trace::debug!(?missing, "admit: returns Refusal::NotEvidenced");
             Err(Refusal::NotEvidenced {
                 named: self.named.clone(),
                 missing,

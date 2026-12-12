@@ -437,6 +437,7 @@ impl Execute for NeverSettles {
     async fn execute_action(&self, call: (Auth, &u32)) -> Result<(), EcsError> {
         call.0.check(Execute::required_caps(self))?;
         self.entered.set(self.entered.get().saturating_add(1));
+        lgwks_std::trace::debug!("execute_action: returns EcsError::Kernel");
         Err(EcsError::Kernel(KernelError::EffectIndeterminate {
             domain: "test::never_settles".to_owned(),
             cause: "the acknowledgement never arrived".to_owned(),

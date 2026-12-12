@@ -58,7 +58,18 @@ pub(super) fn resolve_on_path(
             }
         },
     };
-    if !base.is_absolute() {
+    find_on_path(program, &path, &base)
+}
+
+/// Walk `path` for `program` the way `execvp` would, relative entries read
+/// against `base`: the executable it would run, or `None` when nothing was
+/// found, the walk ran past [`MAX_PATH_ENTRIES`], or the kernel alone could
+/// decide an entry. The one PATH walk: [`resolve_on_path`] and the confinement
+/// wrapper picker both ask it.
+#[cfg(unix)]
+pub(super) fn find_on_path(program: &OsStr, path: &OsStr, base: &Path) -> Option<PathBuf> {
+    use std::os::unix::ffi::OsStrExt as _;
+    if program.is_empty() || program.as_bytes().contains(&b'/') || !base.is_absolute() {
         return None;
     }
     for (index, entry) in path.as_bytes().split(|byte| *byte == b':').enumerate() {
@@ -363,10 +374,14 @@ mod resolution_tests {
 
     #[test]
     fn a_symlink_to_a_native_binary_resolves_to_the_link() -> io::Result<()> {
-        // `/bin/sh` is ELF on Linux and a universal Mach-O on macOS, so this
-        // also drives each platform's native-magic arm.
+        // `sh` is ELF on Linux and a universal Mach-O on macOS, so this also
+        // drives each platform's native-magic arm. It is found on the inherited
+        // PATH by the same walk, never named by a host path (crates#890).
+        let inherited = std::env::var_os("PATH").ok_or_else(|| io::Error::other("no PATH"))?;
+        let shell = find_on_path(OsStr::new("sh"), &inherited, &std::env::current_dir()?)
+            .ok_or_else(|| io::Error::other("no native sh on the inherited PATH"))?;
         let scratch = Scratch::new()?;
-        let witness = scratch.link("witness", Path::new("/bin/sh"))?;
+        let witness = scratch.link("witness", &shell)?;
         let spec = spec_with_path("witness", scratch.entry());
         assert_eq!(spec.resolved_program(), witness);
         Ok(())

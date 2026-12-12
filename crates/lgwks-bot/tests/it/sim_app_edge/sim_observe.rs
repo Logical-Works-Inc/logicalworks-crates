@@ -88,7 +88,10 @@ fn said(
 fn kept(calls: &Calls) -> Outcome<Vec<Said>> {
     match calls.lock() {
         Ok(held) => Ok(held.clone()),
-        Err(_) => Err("the observer's list is poisoned".into()),
+        Err(_) => {
+            lgwks_std::trace::debug!("kept: returns an error");
+            Err("the observer's list is poisoned".into())
+        }
     }
 }
 

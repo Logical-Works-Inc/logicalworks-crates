@@ -293,20 +293,29 @@ impl Process {
         let mut supervisor = Supervisor::new(1);
         match supervisor.run_process(&self.spec).await {
             Ok(run) => Ok(ProcessState::from_run(&run, self.frame_stdout)),
-            Err(ProcessRunError::Refused) => Err(KernelError::DomainError {
-                domain: String::from("sys::process"),
-                certainty: DispatchCertainty::Refused,
-                cause: String::from("the supervisor was cancelled before the process started"),
-            }),
-            Err(ProcessRunError::NotStarted { source }) => Err(KernelError::DomainError {
-                domain: String::from("sys::process"),
-                certainty: DispatchCertainty::Refused,
-                cause: format!("the process did not start: {source}"),
-            }),
-            Err(ProcessRunError::AfterStart { source }) => Err(KernelError::EffectIndeterminate {
-                domain: String::from("sys::process"),
-                cause: format!("the process started but its outcome is unknown: {source}"),
-            }),
+            Err(ProcessRunError::Refused) => {
+                lgwks_std::trace::debug!("run_once: returns KernelError::DomainError");
+                Err(KernelError::DomainError {
+                    domain: String::from("sys::process"),
+                    certainty: DispatchCertainty::Refused,
+                    cause: String::from("the supervisor was cancelled before the process started"),
+                })
+            }
+            Err(ProcessRunError::NotStarted { source }) => {
+                lgwks_std::trace::debug!("run_once: returns KernelError::DomainError");
+                Err(KernelError::DomainError {
+                    domain: String::from("sys::process"),
+                    certainty: DispatchCertainty::Refused,
+                    cause: format!("the process did not start: {source}"),
+                })
+            }
+            Err(ProcessRunError::AfterStart { source }) => {
+                lgwks_std::trace::debug!("run_once: returns KernelError::EffectIndeterminate");
+                Err(KernelError::EffectIndeterminate {
+                    domain: String::from("sys::process"),
+                    cause: format!("the process started but its outcome is unknown: {source}"),
+                })
+            }
         }
     }
 }

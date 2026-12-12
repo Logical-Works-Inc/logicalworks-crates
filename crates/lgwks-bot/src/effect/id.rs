@@ -201,7 +201,10 @@ impl Id128 {
         };
         match NonZeroU128::new(raw) {
             Some(value) => Ok(Self(value)),
-            None => Err(IdError::Zero),
+            None => {
+                lgwks_std::trace::debug!("from_hex: returns IdError::Zero");
+                Err(IdError::Zero)
+            }
         }
     }
 
@@ -257,7 +260,10 @@ impl Id128 {
         let raw = lgwks_std::random::bytes::<16>().map_err(MintError::Entropy)?;
         match NonZeroU128::new(u128::from_be_bytes(raw)) {
             Some(value) => Ok(Self(value)),
-            None => Err(MintError::Zero),
+            None => {
+                lgwks_std::trace::debug!("mint: returns MintError::Zero");
+                Err(MintError::Zero)
+            }
         }
     }
 }

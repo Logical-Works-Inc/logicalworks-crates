@@ -109,6 +109,7 @@ impl Observe for Declarable {
     async fn poll(&self, call: (Auth, ())) -> Result<u32, EcsError> {
         crate::poll::admit_poll(&call.0, Observe::required_caps(self), &self.polls)?;
         if self.refusing.get() {
+            lgwks_std::trace::debug!("poll: returns EcsError::Kernel");
             Err(EcsError::Kernel(KernelError::DomainError {
                 domain: self.domain.to_owned(),
                 certainty: DispatchCertainty::NotDelivered,

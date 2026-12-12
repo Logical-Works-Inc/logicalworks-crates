@@ -305,13 +305,20 @@ impl<C: super::verb::Evaluate<T>, T: 'static> EvaluateAny for TypedEval<C, T> {
     fn check_any(&self, value: &Erased) -> Result<bool, EcsError> {
         match value.as_any().downcast_ref::<T>() {
             Some(typed) => self.inner.check(typed),
-            None => Err(EcsError::EvaluateError {
-                cause: format!(
-                    "type mismatch in evaluate — expected {}, got {}",
-                    type_name::<T>(),
-                    value.witness.name(),
-                ),
-            }),
+            None => {
+                lgwks_std::trace::debug!(
+                    expected = type_name::<T>(),
+                    got = value.witness.name(),
+                    "check_any: the value has another type"
+                );
+                Err(EcsError::EvaluateError {
+                    cause: format!(
+                        "type mismatch in evaluate — expected {}, got {}",
+                        type_name::<T>(),
+                        value.witness.name(),
+                    ),
+                })
+            }
         }
     }
 }

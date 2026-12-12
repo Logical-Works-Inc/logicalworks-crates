@@ -114,6 +114,7 @@ impl RequestKey {
                 "the request key may hold only ASCII letters, digits, '-', '_', '.' and ':'"
             }
         };
+        lgwks_std::trace::debug!(?reason, "new: returns FlowError::InvalidRequestKey");
         Err(FlowError::InvalidRequestKey { reason })
     }
 
@@ -597,7 +598,10 @@ pub(crate) fn derive_run(tenant: &str, key: &RequestKey) -> Result<RunId, Reques
     }
     match NonZeroU128::new(u128::from_be_bytes(raw)) {
         Some(value) => Ok(RunId::new(Id128::from_nonzero(value))),
-        None => Err(RequestError::IdCollision),
+        None => {
+            lgwks_std::trace::debug!("derive_run: returns RequestError::IdCollision");
+            Err(RequestError::IdCollision)
+        }
     }
 }
 

@@ -32,7 +32,10 @@ fn run_seed() -> Result<u64, Box<dyn std::error::Error>> {
         Err(std::env::VarError::NotPresent) => {
             Ok(u64::from_le_bytes(lgwks_std::random::bytes::<8>()?))
         }
-        Err(error) => Err(error.into()),
+        Err(error) => {
+            lgwks_std::trace::debug!(?error, "run_seed: returns an error");
+            Err(error.into())
+        }
     }
 }
 

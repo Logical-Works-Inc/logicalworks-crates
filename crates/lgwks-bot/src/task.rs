@@ -387,13 +387,19 @@ impl<O> Report<O> {
     pub fn result(&self) -> Result<&O, &FlowError> {
         match (self.output.as_ref(), self.error.as_ref()) {
             (Some(output), _) if self.disposition.is_success() => Ok(output),
-            (_, Some(error)) => Err(error),
+            (_, Some(error)) => {
+                lgwks_std::trace::debug!(?error, "result: returns an error");
+                Err(error)
+            }
             // Not reachable: every report below is built with the output and
             // the error agreeing with the disposition, and there is no other
             // constructor. The arm exists because a fabricated success is the
             // one thing a report must never be, and this module hands out
             // exactly one kind of report.
-            _ => Err(own_fault()),
+            _ => {
+                lgwks_std::trace::debug!("result: returns an error");
+                Err(own_fault())
+            }
         }
     }
 
@@ -406,10 +412,16 @@ impl<O> Report<O> {
         let (output, error) = (self.output, self.error);
         match (output, error) {
             (Some(output), _) if self.disposition.is_success() => Ok(output),
-            (_, Some(error)) => Err(error),
-            _ => Err(FlowError::failed(
-                "a report with neither an output nor a located failure",
-            )),
+            (_, Some(error)) => {
+                lgwks_std::trace::debug!(?error, "into_result: returns an error");
+                Err(error)
+            }
+            _ => {
+                lgwks_std::trace::debug!("into_result: returns an error");
+                Err(FlowError::failed(
+                    "a report with neither an output nor a located failure",
+                ))
+            }
         }
     }
 

@@ -29,7 +29,7 @@ crates/lgwks-bot/src/ecs.rs:219	pub(crate) use crate::cell::SubmitRefused;
 crates/lgwks-bot/src/ecs/admit.rs:322	cause,
 crates/lgwks-bot/src/ecs/bot.rs:317	pub async fn tick_async(&mut self) -> Result<usize, EcsError> {
 crates/lgwks-bot/src/ecs/bot.rs:391	let (fired, failure) = self.run_steps(&steps, &mut failures, &retry).await;
-crates/lgwks-bot/src/ecs/bot.rs:542	pub fn tick(&mut self) -> Result<usize, EcsError> {
+crates/lgwks-bot/src/ecs/bot.rs:545	pub fn tick(&mut self) -> Result<usize, EcsError> {
 crates/lgwks-bot/src/ecs/builder.rs:506	let mut shortages: Vec<Shortage> = Vec::new();
 crates/lgwks-bot/src/ecs/builder.rs:687	grants: grants.clone(),
 crates/lgwks-bot/src/ecs/error.rs:180	/// the calling thread until its verb futures resolve, and the thread it was
@@ -69,7 +69,7 @@ crates/lgwks-bot/src/rt/process/run_result.rs:138	pub struct ProcessRun {
 crates/lgwks-bot/src/rt/process/run_result.rs:262	pub enum ProcessRunError {
 crates/lgwks-bot/src/rt/runtime.rs:212	let mut builder = lgwks_deps::tokio::runtime::Builder::new_current_thread();
 crates/lgwks-bot/src/rt/runtime.rs:215	if self.worker_threads.is_some() && workers.get() > MAX_WORKER_THREADS {
-crates/lgwks-bot/src/rt/runtime.rs:461	use crate::rt::estate::Estate;
+crates/lgwks-bot/src/rt/runtime.rs:464	use crate::rt::estate::Estate;
 crates/lgwks-bot/src/rt/supervise.rs:9	//! # Why a task cannot leak
 crates/lgwks-bot/src/rt/supervise.rs:58	//! cannot be written without a [`Budget`]. Every iteration races the
 crates/lgwks-bot/src/rt/supervise.rs:80	//! permits inside a task this supervisor owns can deadlock with itself. The
@@ -107,17 +107,17 @@ crates/lgwks-bot/src/session/runner/record.rs:68	return refusal;
 crates/lgwks-bot/src/session/runner/record.rs:198	if bytes > record_bytes {
 crates/lgwks-bot/src/session/runner/record.rs:223	self.record(node_id, "resolver-degraded", &text)
 crates/lgwks-bot/src/session/runner/record.rs:240	self.record(node_id, "resolver-stale-alias", &text)
-crates/lgwks-bot/src/session/scope.rs:449	pub(super) domain: AnswerDomain,
+crates/lgwks-bot/src/session/scope.rs:450	pub(super) domain: AnswerDomain,
 crates/lgwks-bot/src/session/validate.rs:225	return refusal;
 crates/lgwks-bot/src/session/validate/nodes.rs:112	for option in options {
 crates/lgwks-bot/src/session/value.rs:94	String,
 crates/lgwks-bot/src/session/value.rs:151	pub fn decode_answer(&self, answer: &str) -> Result<Value, AnswerRejection> {
-crates/lgwks-bot/src/session/value.rs:207	pub(crate) fn decode_integer(raw: &str) -> Option<i64> {
-crates/lgwks-bot/src/spec.rs:343	pub use crate::ecs::{
+crates/lgwks-bot/src/session/value.rs:211	pub(crate) fn decode_integer(raw: &str) -> Option<i64> {
+crates/lgwks-bot/src/spec.rs:350	pub use crate::ecs::{
 crates/lgwks-bot/src/spec/erase.rs:356	let auth: Auth = grants.issue(self.0.required_caps())?;
 crates/lgwks-bot/src/task/admit.rs:43	where
 crates/lgwks-bot/src/task/ledger.rs:81	fn genesis_head() -> Digest {
-crates/lgwks-bot/src/task/store.rs:143	fn genesis_head() -> Digest {
+crates/lgwks-bot/src/task/store.rs:147	fn genesis_head() -> Digest {
 crates/lgwks-bot/src/task/store/sealed_read.rs:1	//! The run-store half of sealed records: what a sealed step read shows and
 crates/lgwks-bot/src/tenant_store/record.rs:30	pub(super) fn genesis_head() -> Digest {
 crates/lgwks-deps/src/lib.rs:23	//! remote CI. It reads `cargo metadata --no-deps`, not the transitive lockfile

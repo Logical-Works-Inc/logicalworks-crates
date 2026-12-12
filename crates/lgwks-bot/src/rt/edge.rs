@@ -240,10 +240,13 @@ pub(crate) async fn read_body_within(body: Body, max: usize) -> Result<Bytes, Bo
     }
     match to_bytes(body, max).await {
         Ok(bytes) => Ok(bytes),
-        Err(_over) => Err(Box::new(answer(
-            413,
-            b"the body is over the edge's ceiling".to_vec(),
-        ))),
+        Err(over) => {
+            lgwks_std::trace::debug!(%over, max, "edge: the body is over the ceiling");
+            Err(Box::new(answer(
+                413,
+                b"the body is over the edge's ceiling".to_vec(),
+            )))
+        }
     }
 }
 

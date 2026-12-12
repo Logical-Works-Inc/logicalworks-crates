@@ -119,7 +119,10 @@ fn command_line(directory: &std::path::Path) -> std::io::Result<Option<Vec<u8>>>
         {
             Ok(None)
         }
-        Err(error) => Err(error),
+        Err(error) => {
+            lgwks_std::trace::debug!(?error, "command_line: returns an error");
+            Err(error)
+        }
     }
 }
 
@@ -158,6 +161,7 @@ async fn leaves_are_up(token: &str, want: usize) -> TestResult {
         }
         sleep(POLL).await;
     }
+    lgwks_std::trace::debug!(reached, want, "leaves_are_up: the leaves did not come up");
     Err(format!(
         "{reached} of {want} leaves came up in {BUDGET:?}; the per-user process cap is {}, the pid limit is {}",
         process_cap(),

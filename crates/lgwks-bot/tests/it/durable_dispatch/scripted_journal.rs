@@ -180,6 +180,7 @@ impl EffectJournal for ScriptedJournal {
         if self.entries {
             Ok(self.store.borrow().committed().to_vec())
         } else {
+            lgwks_std::trace::debug!("committed_entries: returns JournalError::ReceiptUnavailable");
             Err(JournalError::ReceiptUnavailable {
                 required: self.durability(),
             })
@@ -230,7 +231,13 @@ impl EffectJournal for ScriptedJournal {
                 },
                 receipts.receipt.get(),
             )),
-            None => Err(JournalError::ReceiptUnavailable { required }),
+            None => {
+                lgwks_std::trace::debug!(
+                    ?required,
+                    "confirm_outcome: returns JournalError::ReceiptUnavailable"
+                );
+                Err(JournalError::ReceiptUnavailable { required })
+            }
         }
     }
 }
@@ -245,6 +252,9 @@ fn attempt_two() -> Result<AttemptId, JournalError> {
     // the parse error does not already say.
     match AttemptId::from_decimal("2") {
         Ok(attempt) => Ok(attempt),
-        Err(_not_an_attempt) => Err(JournalError::Exhausted),
+        Err(_not_an_attempt) => {
+            lgwks_std::trace::debug!("attempt_two: returns JournalError::Exhausted");
+            Err(JournalError::Exhausted)
+        }
     }
 }

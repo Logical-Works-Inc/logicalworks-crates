@@ -296,7 +296,10 @@ pub(crate) fn driver() -> io::Result<Handle> {
     });
     match *built {
         Ok(ref runtime) => Ok(runtime.handle()),
-        Err(ref refused) => Err(io::Error::new(refused.kind, refused.cause.clone())),
+        Err(ref refused) => {
+            lgwks_std::trace::debug!(?refused, "driver: returns an error");
+            Err(io::Error::new(refused.kind, refused.cause.clone()))
+        }
     }
 }
 

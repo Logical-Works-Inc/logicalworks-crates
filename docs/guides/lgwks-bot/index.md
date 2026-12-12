@@ -31,7 +31,7 @@ each tick and runs the action on the ticks where the polled value moved. A
 condition that stays true does not re-fire, which is the difference between this
 and a timer that re-evaluates a predicate every interval.
 
-`Bot` is not a separate type with a separate implementation. `crates/lgwks-bot/src/spec.rs:343`
+`Bot` is not a separate type with a separate implementation. `crates/lgwks-bot/src/spec.rs:350`
 re-exports the ECS bot under the shorter name:
 
 ```rust
@@ -44,7 +44,7 @@ feature. The bot owns its tick state; no shipped build compiles a third-party
 ECS (#1003). A process-only consumer opts out of it with
 `default-features = false` (#687, [ADR 0007](../../adr/0007-process-only-defaults.md)).
 
-The synchronous adapter is `Bot::tick` (`crates/lgwks-bot/src/ecs/bot.rs:542`). It
+The synchronous adapter is `Bot::tick` (`crates/lgwks-bot/src/ecs/bot.rs:545`). It
 drives the non-`Send` verb futures on a thread-parking executor, so there is
 nothing to await. The same tick awaited on the caller's executor is
 `Bot::tick_async` (`crates/lgwks-bot/src/ecs/bot.rs:317`), and it is the one to call from

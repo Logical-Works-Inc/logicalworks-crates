@@ -104,6 +104,10 @@ impl<T> StreamGate<T> {
             }
             Overflow::Refuse => {
                 self.refused = self.refused.saturating_add(1);
+                lgwks_std::trace::debug!(
+                    refused = self.refused,
+                    "push: the stream is full and refuses the item"
+                );
                 Err(item)
             }
         }

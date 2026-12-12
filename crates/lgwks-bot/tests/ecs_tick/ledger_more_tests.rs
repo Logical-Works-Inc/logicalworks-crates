@@ -1,6 +1,6 @@
 //! The ledger's repairs, continued: payload binding and attempt identity.
 
-use super::ledger_tests::{Noted, binding};
+use super::ledger_tests::{Noted, binding, tick_holds_indeterminate};
 use super::*;
 
 /// An action that refuses a fixed number of attempts, then succeeds.
@@ -129,26 +129,6 @@ fn an_open_transition_is_bound_to_the_payload_it_was_opened_under() -> TestResul
     Ok(())
 }
 
-/// Tick, expecting the held effect's own error rather than a decision.
-///
-/// A held effect is one the substrate cannot decide about on its own, so the
-/// tick reports the action's error and leaves the entry standing.
-fn tick_expecting_held(bot: &mut Bot) -> TestResult {
-    match bot.tick() {
-        Ok(fired) => Err(format!("an indeterminate effect was reported as {fired} fired").into()),
-        Err(error) => {
-            assert!(
-                matches!(
-                    error,
-                    EcsError::Kernel(KernelError::EffectIndeterminate { .. })
-                ),
-                "expected the action's own error, got {error:?}"
-            );
-            Ok(())
-        }
-    }
-}
-
 /// A settlement is accepted only for the attempt it names.
 ///
 /// The counterexample this closes: a chain retries *within* one generation, so
@@ -176,7 +156,7 @@ fn a_settlement_names_the_attempt_it_settles_and_no_other() -> TestResult {
     let mut bot = doubtful_bot("attempts", &value, &uncertain, &seen)?;
 
     // Attempt 1, first generation: held, because the effect may be live.
-    tick_expecting_held(&mut bot)?;
+    tick_holds_indeterminate(&mut bot)?;
     let held = bot.pending();
     let first = held.first().ok_or("the held entry is reported")?;
     let first_id = first.id();
@@ -195,7 +175,7 @@ fn a_settlement_names_the_attempt_it_settles_and_no_other() -> TestResult {
     // eligible again, and the source has not moved: the retry is at the same
     // address, under the same generation.
     bot.resolve_effect(&first_binding, EffectEvidence::NotApplied)?;
-    tick_expecting_held(&mut bot)?;
+    tick_holds_indeterminate(&mut bot)?;
     let held_again = bot.pending();
     let second = held_again.first().ok_or("the retry is reported")?;
     let second_binding = binding(second)?;

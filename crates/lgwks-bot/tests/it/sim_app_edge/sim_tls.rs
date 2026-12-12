@@ -42,8 +42,14 @@ fn issued() -> Outcome<(String, String, CertificateDer<'static>)> {
 fn refusal(chain: &[u8], key: &[u8]) -> Result<TlsRefusal, String> {
     match Tls::from_pem(chain, key) {
         Err(AppError::Tls { refusal }) => Ok(refusal),
-        Err(other) => Err(format!("another error: {other}")),
-        Ok(tls) => Err(format!("it served: {tls:?}")),
+        Err(other) => {
+            lgwks_std::trace::debug!("refusal: returns an error");
+            Err(format!("another error: {other}"))
+        }
+        Ok(tls) => {
+            lgwks_std::trace::debug!("refusal: returns an error");
+            Err(format!("it served: {tls:?}"))
+        }
     }
 }
 

@@ -42,7 +42,7 @@ pub(crate) fn write_json(
             }
             Err(ref failure) => unreadable.push(object(vec![
                 ("path", Value::from(path.as_str())),
-                ("message", Value::from(failure.as_str())),
+                ("message", Value::from(failure.to_string())),
             ])),
         }
     }

@@ -424,10 +424,13 @@ impl EcsBot {
         // the walk, but it is work nobody resolved.
         let ledger = &self.state.ledger;
         match ledger.first_unresolved(budget) {
-            Some(work) => Err(EcsError::PendingTransition {
-                work: Box::new(work),
-                outstanding: ledger.unresolved_count(budget),
-            }),
+            Some(work) => {
+                lgwks_std::trace::debug!(?work, "tick_async: returns EcsError::PendingTransition");
+                Err(EcsError::PendingTransition {
+                    work: Box::new(work),
+                    outstanding: ledger.unresolved_count(budget),
+                })
+            }
             None => Ok(self.state.fired),
         }
     }

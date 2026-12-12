@@ -386,6 +386,7 @@ impl EcsBot {
             Ok(_) => Ok(self.state.ledger.succeed(work)),
             Err(error) => {
                 self.state.ledger.fail(work, &error, key.attempt(), retry);
+                lgwks_std::trace::debug!(?error, "settle_outcome: returns an error");
                 Err(error)
             }
         }
@@ -510,9 +511,12 @@ impl EcsBot {
             // must not be reported as one. Nothing has been mutated: the call
             // is a classification, and the caller may repeat it once reads
             // come back (issue #123).
-            Err(cause) => Err(EcsError::from(KernelError::EffectRefused {
-                cause: DispatchError::Journal(cause),
-            })),
+            Err(cause) => {
+                lgwks_std::trace::debug!(?cause, "resolve_effect: returns an error");
+                Err(EcsError::from(KernelError::EffectRefused {
+                    cause: DispatchError::Journal(cause),
+                }))
+            }
             // Both are success, and deliberately one arm after the journal
             // write: to the caller, a repeat that landed a second time is the
             // same fact as one that landed the first. The append happens
@@ -533,27 +537,40 @@ impl EcsBot {
                 }
                 Ok(())
             }
-            Ok(Settled::Superseded { id, current }) => Err(EcsError::EvidenceSuperseded {
-                work: id,
-                named: key.digest(),
-                current,
-            }),
+            Ok(Settled::Superseded { id, current }) => {
+                lgwks_std::trace::debug!(?id, "ecs: the evidence is superseded");
+                Err(EcsError::EvidenceSuperseded {
+                    work: id,
+                    named: key.digest(),
+                    current,
+                })
+            }
             Ok(Settled::StaleAttempt {
                 id,
                 reported,
                 outstanding,
-            }) => Err(EcsError::EvidenceStaleAttempt {
-                work: id,
-                reported,
-                outstanding,
-            }),
-            Ok(Settled::Contradicted { id, settled }) => Err(EcsError::EvidenceContradicted {
-                work: id,
-                settled,
-                submitted: evidence,
-            }),
-            Ok(Settled::NoSuchWork { id: Some(id) }) => Err(EcsError::NoSuchWork { work: id }),
+            }) => {
+                lgwks_std::trace::debug!(?id, ?reported, "ecs: the evidence is a stale attempt");
+                Err(EcsError::EvidenceStaleAttempt {
+                    work: id,
+                    reported,
+                    outstanding,
+                })
+            }
+            Ok(Settled::Contradicted { id, settled }) => {
+                lgwks_std::trace::debug!(?id, "ecs: the evidence contradicts the outcome");
+                Err(EcsError::EvidenceContradicted {
+                    work: id,
+                    settled,
+                    submitted: evidence,
+                })
+            }
+            Ok(Settled::NoSuchWork { id: Some(id) }) => {
+                lgwks_std::trace::debug!(?id, "resolve_effect: returns EcsError::NoSuchWork");
+                Err(EcsError::NoSuchWork { work: id })
+            }
             Ok(Settled::NoSuchWork { id: None }) => {
+                lgwks_std::trace::debug!(?key, "resolve_effect: returns an error");
                 Err(EcsError::from(KernelError::ActionNotDeclared {
                     action: key.action(),
                 }))

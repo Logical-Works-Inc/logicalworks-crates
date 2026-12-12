@@ -70,6 +70,7 @@ fn seal_probe_body() -> TestResult {
     for _ in 0..600 {
         crate::journal_fixtures::pause(100);
     }
+    lgwks_std::trace::debug!("seal_probe_body: returns an error");
     Err("the seal probe parked for its whole bound and was never killed".into())
 }
 

@@ -94,7 +94,10 @@ fn assert_failed_at<O>(report: &Report<O>, path: &str, label: &str) {
 fn refused<T: std::fmt::Debug, E>(outcome: Result<T, E>, what: &str) -> Result<E, Accepted> {
     match outcome {
         Err(error) => Ok(error),
-        Ok(accepted) => Err(Accepted::of(what, &accepted)),
+        Ok(accepted) => {
+            lgwks_std::trace::debug!(?what, "refused: returns an error");
+            Err(Accepted::of(what, &accepted))
+        }
     }
 }
 

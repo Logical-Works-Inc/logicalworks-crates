@@ -134,7 +134,10 @@ pub(crate) fn read_piece(reader: &mut impl Read, buf: &mut [u8]) -> Result<Piece
     match reader.read_exact(buf) {
         Ok(()) => Ok(Piece::Filled),
         Err(error) if error.kind() == std::io::ErrorKind::UnexpectedEof => Ok(Piece::Interrupted),
-        Err(error) => Err(error),
+        Err(error) => {
+            lgwks_std::trace::debug!(?error, "read_piece: returns an error");
+            Err(error)
+        }
     }
 }
 

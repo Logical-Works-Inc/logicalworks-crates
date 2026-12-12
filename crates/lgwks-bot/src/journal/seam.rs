@@ -62,6 +62,7 @@ pub trait EffectJournal {
     /// Adapters that cannot provide positioned readback must refuse dispatch,
     /// including local effects, rather than authorize an unbound append.
     fn committed_entries(&self) -> Result<Vec<JournalEntry>, JournalError> {
+        lgwks_std::trace::debug!("committed_entries: returns JournalError::ReceiptUnavailable");
         Err(JournalError::ReceiptUnavailable {
             required: self.durability(),
         })
@@ -218,6 +219,10 @@ pub trait EffectJournal {
         _position: JournalPosition,
         required: DurabilityPromise,
     ) -> Result<DurableAck, JournalError> {
+        lgwks_std::trace::debug!(
+            ?required,
+            "confirm_outcome: returns JournalError::ReceiptUnavailable"
+        );
         Err(JournalError::ReceiptUnavailable { required })
     }
 
@@ -235,6 +240,10 @@ pub trait EffectJournal {
         if offered.survives_process_crash() {
             return Ok(offered);
         }
+        lgwks_std::trace::debug!(
+            ?offered,
+            "admit_external_handoff: returns JournalError::PromiseUnmet"
+        );
         Err(JournalError::PromiseUnmet {
             required: DurabilityPromise::ProcessCrash,
             offered,

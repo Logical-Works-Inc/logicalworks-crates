@@ -44,7 +44,12 @@ const CROWD: usize = 1_000;
 
 /// `Ok` when `held`, else the message `what` builds.
 fn require(held: bool, what: impl FnOnce() -> String) -> SimResult<()> {
-    if held { Ok(()) } else { Err(what()) }
+    if held {
+        Ok(())
+    } else {
+        lgwks_std::trace::debug!("require: returns an error");
+        Err(what())
+    }
 }
 
 /// A waker that counts its wakes, so a test can tell a sleep the clock woke from one it left parked.

@@ -131,6 +131,10 @@ fn check_format_version(header: [u8; STORE_HEADER.len()]) -> Result<(), StoreErr
     if found == STORE_FORMAT {
         return Ok(());
     }
+    lgwks_std::trace::debug!(
+        ?found,
+        "check_format_version: returns StoreError::FormatVersion"
+    );
     Err(StoreError::FormatVersion {
         found,
         expected: STORE_FORMAT,

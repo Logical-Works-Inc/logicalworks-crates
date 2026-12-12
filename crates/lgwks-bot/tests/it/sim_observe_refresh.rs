@@ -212,7 +212,10 @@ fn plan(rng: &mut Rng) -> Plan {
                     // first one would test the wrong fault.
                     true => match usize::try_from(rng.below(4)) {
                         Ok(draw) => CAUSES.get(draw).copied(),
-                        Err(_too_wide) => None,
+                        Err(too_wide) => {
+                            lgwks_std::trace::debug!(%too_wide, "fault draw wider than usize: none armed");
+                            None
+                        }
                     },
                     false => None,
                 },
@@ -408,6 +411,7 @@ impl Observe for Armed {
     async fn poll(&self, call: (Auth, ())) -> Result<u32, EcsError> {
         admit_poll(&call.0, Observe::required_caps(self), &self.polls)?;
         if self.refusing.get() {
+            lgwks_std::trace::debug!("poll: returns an error");
             Err(seeded_refusal(self.tenant, self.chain))
         } else {
             Ok(self.value.get())
@@ -509,6 +513,7 @@ impl Execute for Logs {
         call.0.check(Execute::required_caps(self))?;
         self.ran.borrow_mut().push((self.chain, *call.1));
         if self.holds.get() {
+            lgwks_std::trace::debug!("execute_action: returns EcsError::Kernel");
             Err(EcsError::Kernel(KernelError::EffectIndeterminate {
                 domain: "sim::logs".to_owned(),
                 cause: "the seeded hold".to_owned(),

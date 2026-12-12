@@ -37,6 +37,7 @@ pub(crate) fn bound_world(feed: &RunFeed) -> Result<(Bot, Fired), Box<dyn Error>
 /// A run body that fails when it is told to: the probe both families drive.
 pub(crate) async fn fallible(_scope: Scope, fail: bool) -> Result<(), FlowError> {
     if fail {
+        lgwks_std::trace::debug!("fallible: returns an error");
         Err(FlowError::failed(format_args!(
             "the probe was told to fail"
         )))

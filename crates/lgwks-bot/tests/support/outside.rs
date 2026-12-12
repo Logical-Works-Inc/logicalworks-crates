@@ -338,7 +338,10 @@ impl SendPort for StubMailer {
         }
         match self.landed.lock() {
             Ok(held) => Ok(held.get(key).copied()),
-            Err(_) => Err(MailError::Unreadable),
+            Err(_) => {
+                lgwks_std::trace::debug!("find: returns MailError::Unreadable");
+                Err(MailError::Unreadable)
+            }
         }
     }
 
@@ -363,7 +366,10 @@ impl SendPort for StubMailer {
                 held.insert(key.to_vec(), EffectEvidence::Applied);
                 Ok(EffectEvidence::Applied)
             }
-            Err(_) => Err(MailError::Unreadable),
+            Err(_) => {
+                lgwks_std::trace::debug!("dispatch: returns MailError::Unreadable");
+                Err(MailError::Unreadable)
+            }
         }
     }
 

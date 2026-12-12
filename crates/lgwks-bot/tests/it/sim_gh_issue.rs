@@ -112,7 +112,10 @@ fn settled(
             ref cause,
             ..
         }) if domain == "gh::issue" && cause.contains("rejected by GitHub") => Ok("rejected"),
-        ref other => Err(format!("an unmodelled failure {other:?}")),
+        ref other => {
+            lgwks_std::trace::debug!("settled: returns an error");
+            Err(format!("an unmodelled failure {other:?}"))
+        }
     }
 }
 

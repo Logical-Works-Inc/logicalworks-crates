@@ -276,16 +276,20 @@ async fn admit_from(
             // never saw the bytes. Recording first means a store refusal is what the
             // caller learns, rather than a silent success that left nothing behind.
             record_refusal(&here, payload, source, &refusal).await?;
+            lgwks_std::trace::debug!(?here, "admit_from: returns FlowError::Refused");
             Err(FlowError::Refused {
                 at: Arc::clone(here.shared_path()),
                 refusal: Box::new(refusal),
                 provenance,
             })
         }
-        Decision::Intervention(intervention) => Err(FlowError::Intervention {
-            at: Arc::clone(here.shared_path()),
-            intervention: Box::new(intervention),
-        }),
+        Decision::Intervention(intervention) => {
+            lgwks_std::trace::debug!(?here, "admit_from: returns FlowError::Intervention");
+            Err(FlowError::Intervention {
+                at: Arc::clone(here.shared_path()),
+                intervention: Box::new(intervention),
+            })
+        }
     }
 }
 

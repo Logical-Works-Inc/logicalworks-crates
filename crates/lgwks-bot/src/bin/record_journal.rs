@@ -129,9 +129,12 @@ fn number<T: core::str::FromStr>(
     let text = required(args, name)?;
     match text.parse() {
         Ok(value) => Ok(value),
-        Err(_refused) => Err(CliError::Usage(format!(
-            "<{name}> is not a number: {text:?}"
-        ))),
+        Err(_refused) => {
+            lgwks_std::trace::debug!("number: returns CliError::Usage");
+            Err(CliError::Usage(format!(
+                "<{name}> is not a number: {text:?}"
+            )))
+        }
     }
 }
 
@@ -297,7 +300,10 @@ fn run(mut args: impl Iterator<Item = String>) -> Result<(), CliError> {
             let note = required(&mut args, "note")?;
             continue_journal(&path, &note, args.next())
         }
-        other => Err(CliError::Usage(format!("no command named {other:?}"))),
+        other => {
+            lgwks_std::trace::debug!("run: returns CliError::Usage");
+            Err(CliError::Usage(format!("no command named {other:?}")))
+        }
     }
 }
 

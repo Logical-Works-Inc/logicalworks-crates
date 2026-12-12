@@ -109,6 +109,7 @@ pub(crate) fn require(holds: bool, what: &str) -> Result<(), String> {
     if holds {
         Ok(())
     } else {
+        lgwks_std::trace::debug!(?what, "require: returns an error");
         Err(String::from(what))
     }
 }
@@ -151,14 +152,17 @@ pub(crate) fn settled(outcome: &TaskOutcome, at_least: usize) -> Result<String, 
     ];
     match claims.iter().find(|claim| !claim.0) {
         None => Ok(String::from("confirmed job-object whole")),
-        Some(broken) => Err(format!(
-            "{}: receipt {:?}, captured {}, signalled {}, survivors {:?}",
-            broken.1,
-            outcome.cleanup(),
-            containment.captured(),
-            containment.signalled(),
-            containment.survivors()
-        )),
+        Some(broken) => {
+            lgwks_std::trace::debug!(?broken, "settled: returns an error");
+            Err(format!(
+                "{}: receipt {:?}, captured {}, signalled {}, survivors {:?}",
+                broken.1,
+                outcome.cleanup(),
+                containment.captured(),
+                containment.signalled(),
+                containment.survivors()
+            ))
+        }
     }
 }
 
@@ -174,6 +178,7 @@ pub(crate) fn exited_with(outcome: &TaskOutcome, code: u8) -> Result<(), String>
     if right {
         Ok(())
     } else {
+        lgwks_std::trace::debug!("exited_with: returns an error");
         Err(format!(
             "expected the shell to exit {code}, got {outcome:?}"
         ))

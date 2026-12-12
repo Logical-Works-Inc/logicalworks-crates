@@ -159,6 +159,7 @@ impl Watch {
         Yield(false).await;
         self.live.fetch_sub(1, Ordering::Relaxed);
         if scenario.fails(index) {
+            lgwks_std::trace::debug!(?item, "body: returns Refused");
             Err(Refused(item))
         } else {
             Ok(u64::from(item).saturating_mul(2))

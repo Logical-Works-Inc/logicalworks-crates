@@ -44,6 +44,7 @@ impl DurableSink for StubSink {
         if self.ready {
             Ok(())
         } else {
+            lgwks_std::trace::debug!("probe_barrier: returns an error");
             Err(SinkRefusal::new(
                 self.name.clone(),
                 String::from("the stubbed barrier failed"),

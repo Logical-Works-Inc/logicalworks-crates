@@ -34,7 +34,10 @@ impl Stream {
         let word = self.next() >> 33;
         match word.checked_rem(bound) {
             Some(value) => Ok(value),
-            None => Err(String::from("a sweep bound of zero draws nothing")),
+            None => {
+                lgwks_std::trace::debug!("below: returns an error");
+                Err(String::from("a sweep bound of zero draws nothing"))
+            }
         }
     }
 }
@@ -389,14 +392,20 @@ fn refused_typed(
     match outcome {
         Ok(forged) => match authority.verify(&forged, &RevocationList::new(), clock) {
             Err(TokenError::Tampered) => Ok(()),
-            other => Err(format!(
-                "a corrupted token that parses must verify tampered: {other:?}"
-            )),
+            other => {
+                lgwks_std::trace::debug!("refused_typed: returns an error");
+                Err(format!(
+                    "a corrupted token that parses must verify tampered: {other:?}"
+                ))
+            }
         },
         Err(
             TokenError::Malformed | TokenError::BadText { .. } | TokenError::TextTooLong { .. },
         ) => Ok(()),
-        Err(other) => Err(format!("hostile bytes refuse as a decode error: {other:?}")),
+        Err(other) => {
+            lgwks_std::trace::debug!("refused_typed: returns an error");
+            Err(format!("hostile bytes refuse as a decode error: {other:?}"))
+        }
     }
 }
 

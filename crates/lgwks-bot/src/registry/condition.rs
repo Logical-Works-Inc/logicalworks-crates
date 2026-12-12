@@ -82,10 +82,16 @@ where
             crate::domain::eval::Changed::new(),
         )),
         "always" => Ok(Condition::new::<O::Output, _>(|_: &O::Output| true)),
-        _ => Err(EcsError::UnknownCondition {
-            condition: identifier.to_owned(),
-            argument_parse: String::from("not an identifier this build knows"),
-        }),
+        _ => {
+            lgwks_std::trace::debug!(
+                ?identifier,
+                "make_condition: returns EcsError::UnknownCondition"
+            );
+            Err(EcsError::UnknownCondition {
+                condition: identifier.to_owned(),
+                argument_parse: String::from("not an identifier this build knows"),
+            })
+        }
     }
 }
 

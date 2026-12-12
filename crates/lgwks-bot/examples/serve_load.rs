@@ -143,6 +143,7 @@ fn peak_rss_bytes() -> Result<u64, String> {
     if seen {
         Ok(peak)
     } else {
+        lgwks_std::trace::debug!("peak_rss_bytes: returns an error");
         Err(format!("ps answered {rows} rows and none for {name:?}"))
     }
 }

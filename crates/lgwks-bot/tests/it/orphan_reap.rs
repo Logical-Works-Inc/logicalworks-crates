@@ -98,6 +98,7 @@ fn kill_own_lifeline() -> TestResult {
         }
         std::thread::yield_now();
     }
+    lgwks_std::trace::debug!("kill_own_lifeline: returns an error");
     Err("the coordinator's lifeline outlived its SIGKILL".into())
 }
 
@@ -137,6 +138,7 @@ fn coordinator(dir: &std::path::Path, without_lifeline: bool) -> TestResult {
         pause(100);
     }
     drop((supervisor, runtime));
+    lgwks_std::trace::debug!("coordinator: returns an error");
     Err("the coordinator parked for its whole bound and was never killed".into())
 }
 

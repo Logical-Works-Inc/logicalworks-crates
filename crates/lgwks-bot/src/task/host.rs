@@ -683,11 +683,21 @@ impl Host {
                 // lock, the store as arbiter.
                 match records.lookup(tenant, run, decision_key) {
                     Ok(Some(stored)) if stored.bytes() == bytes.as_slice() => Ok(()),
-                    Ok(_) => Err(DecisionError::AlreadyDecided { id: id_text }),
-                    Err(error) => Err(Self::store_refused(error)),
+                    Ok(_) => {
+                        lgwks_std::trace::debug!(
+                            ?id_text,
+                            "decide: returns DecisionError::AlreadyDecided"
+                        );
+                        Err(DecisionError::AlreadyDecided { id: id_text })
+                    }
+                    Err(error) => {
+                        lgwks_std::trace::debug!(?error, "decide: returns an error");
+                        Err(Self::store_refused(error))
+                    }
                 }
             }
             Appended::AlreadyRecorded | Appended::Conflicting => {
+                lgwks_std::trace::debug!(?id_text, "decide: returns DecisionError::AlreadyDecided");
                 Err(DecisionError::AlreadyDecided { id: id_text })
             }
         }

@@ -10,7 +10,7 @@ any matching happens, and the two readings share no tier.
 ### An `Integer` answer is decoded and compared as a value
 
 The raw utterance goes through the resolver's integer decoder
-(`crates/lgwks-bot/src/session/value.rs:207`). It runs the same `parse::<i64>` over
+(`crates/lgwks-bot/src/session/value.rs:211`). It runs the same `parse::<i64>` over
 the same trimmed bytes as the store's `VarType::decode_answer`
 (`crates/lgwks-bot/src/session/value.rs:151`). So an answer the resolver can compare
 is an answer the variable can hold, and the two cannot disagree about which

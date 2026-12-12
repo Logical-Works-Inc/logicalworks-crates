@@ -139,8 +139,14 @@ fn refusal(spec: &ProcessSpec) -> Result<std::io::ErrorKind, Box<dyn Error>> {
     let mut supervisor = Supervisor::new(1);
     match runtime.block_on(supervisor.run_process(spec)) {
         Err(ProcessRunError::NotStarted { source }) => Ok(source.kind()),
-        Err(other) => Err(format!("a pre-fork refusal must be NotStarted: {other}").into()),
-        Ok(run) => Err(format!("a refused allowlist ran a child: {:?}", run.exit_code()).into()),
+        Err(other) => {
+            lgwks_std::trace::debug!("refusal: returns an error");
+            Err(format!("a pre-fork refusal must be NotStarted: {other}").into())
+        }
+        Ok(run) => {
+            lgwks_std::trace::debug!(?run, "refusal: returns an error");
+            Err(format!("a refused allowlist ran a child: {:?}", run.exit_code()).into())
+        }
     }
 }
 

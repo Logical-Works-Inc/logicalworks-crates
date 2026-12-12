@@ -63,10 +63,13 @@ impl PullRequestStatus {
                     repository: target.to_owned(),
                 }))
             }
-            _ => Err(EcsError::IncompleteSpec {
-                field: "target",
-                cause: String::from("a repository is named as owner/repo"),
-            }),
+            _ => {
+                lgwks_std::trace::debug!("from_target: returns EcsError::IncompleteSpec");
+                Err(EcsError::IncompleteSpec {
+                    field: "target",
+                    cause: String::from("a repository is named as owner/repo"),
+                })
+            }
         }
     }
 }
@@ -224,7 +227,10 @@ fn bare_host() -> Result<Host, Box<dyn Error>> {
 pub(crate) fn bot_error<O: std::fmt::Debug>(report: &Report<O>) -> Result<&EcsError, String> {
     match *refusal(report)? {
         FlowError::Bot { ref source, .. } => Ok(&**source),
-        ref other => Err(format!("expected a bot error, got {other:?}")),
+        ref other => {
+            lgwks_std::trace::debug!("bot_error: returns an error");
+            Err(format!("expected a bot error, got {other:?}"))
+        }
     }
 }
 
@@ -235,7 +241,10 @@ pub(crate) fn blocked_on<O: std::fmt::Debug>(report: &Report<O>) -> Result<Vec<C
             .shortages()
             .map(|short| short.required().clone())
             .collect()),
-        ref other => Err(format!("expected a blocked run, got {other:?}")),
+        ref other => {
+            lgwks_std::trace::debug!("blocked_on: returns an error");
+            Err(format!("expected a blocked run, got {other:?}"))
+        }
     }
 }
 
@@ -243,7 +252,10 @@ pub(crate) fn blocked_on<O: std::fmt::Debug>(report: &Report<O>) -> Result<Vec<C
 fn refusal<O: std::fmt::Debug>(report: &Report<O>) -> Result<&FlowError, String> {
     match report.result() {
         Err(error) => Ok(error),
-        Ok(value) => Err(format!("expected a refusal, got {value:?}")),
+        Ok(value) => {
+            lgwks_std::trace::debug!("refusal: returns an error");
+            Err(format!("expected a refusal, got {value:?}"))
+        }
     }
 }
 
@@ -251,7 +263,10 @@ fn refusal<O: std::fmt::Debug>(report: &Report<O>) -> Result<&FlowError, String>
 pub(crate) fn undeclared<O: std::fmt::Debug>(report: &Report<O>) -> Result<Vec<Need>, String> {
     match *refusal(report)? {
         FlowError::UndeclaredDomains { ref needs, .. } => Ok(needs.needs().to_vec()),
-        ref other => Err(format!("expected undeclared domains, got {other:?}")),
+        ref other => {
+            lgwks_std::trace::debug!("undeclared: returns an error");
+            Err(format!("expected undeclared domains, got {other:?}"))
+        }
     }
 }
 

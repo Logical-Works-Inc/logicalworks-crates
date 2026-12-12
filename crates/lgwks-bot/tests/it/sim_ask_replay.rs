@@ -105,9 +105,12 @@ impl ReplayModel {
     fn prompt(&self) -> Result<Vec<u8>, FlowError> {
         match self.prompt.lock() {
             Ok(held) => Ok(held.clone()),
-            Err(poisoned) => Err(FlowError::failed(format!(
-                "the test prompt lock is poisoned: {poisoned}"
-            ))),
+            Err(poisoned) => {
+                lgwks_std::trace::debug!("prompt: returns an error");
+                Err(FlowError::failed(format!(
+                    "the test prompt lock is poisoned: {poisoned}"
+                )))
+            }
         }
     }
 
@@ -118,7 +121,10 @@ impl ReplayModel {
                 *held = prompt;
                 Ok(())
             }
-            Err(poisoned) => Err(format!("the test prompt lock is poisoned: {poisoned}").into()),
+            Err(poisoned) => {
+                lgwks_std::trace::debug!("set_prompt: returns an error");
+                Err(format!("the test prompt lock is poisoned: {poisoned}").into())
+            }
         }
     }
 

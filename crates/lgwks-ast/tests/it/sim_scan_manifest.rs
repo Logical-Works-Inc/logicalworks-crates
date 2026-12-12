@@ -323,6 +323,7 @@ fn agree(seed: u64, manifest: &Manifest) -> Result<Vec<(usize, String)>, Box<dyn
     if observed == manifest.expected {
         return Ok(observed);
     }
+    lgwks_std::trace::debug!(seed, "agree: the reader disagrees with the model");
     Err(format!(
         "seed {seed:#x}: the reader reported {observed:#?}\nthe model expects {:#?}\nmanifest:\n{}",
         manifest.expected, manifest.text

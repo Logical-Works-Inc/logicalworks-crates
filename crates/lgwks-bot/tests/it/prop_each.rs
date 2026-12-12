@@ -137,9 +137,12 @@ fn each_property(
                 format!("item {index} failed first but the error reads {text:?}")
             })
         }
-        (outcome, first) => Err(TestCaseError::fail(format!(
-            "outcome {outcome:?} disagrees with the first failure {first:?}"
-        ))),
+        (outcome, first) => {
+            lgwks_std::trace::debug!("each_property: returns an error");
+            Err(TestCaseError::fail(format!(
+                "outcome {outcome:?} disagrees with the first failure {first:?}"
+            )))
+        }
     }
 }
 

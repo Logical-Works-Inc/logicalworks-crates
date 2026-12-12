@@ -187,6 +187,7 @@ fn git(dir: &std::path::Path, args: &[&str]) -> Result<String, Box<dyn std::erro
     if output.status.success() {
         Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
     } else {
+        lgwks_std::trace::debug!(?output, "git: returns an error");
         Err(format!("git {args:?} exited {}", output.status).into())
     }
 }

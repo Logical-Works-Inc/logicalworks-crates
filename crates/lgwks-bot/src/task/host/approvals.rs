@@ -135,9 +135,16 @@ impl Host {
         )?;
         match self.append_decision(records, run, pending, bytes)? {
             Appended::Recorded | Appended::AlreadyRecorded => {
+                lgwks_std::trace::debug!(?id, "record_lapse: returns DecisionError::Expired");
                 Err(DecisionError::Expired { id: id.to_owned() })
             }
-            Appended::Conflicting => Err(DecisionError::AlreadyDecided { id: id.to_owned() }),
+            Appended::Conflicting => {
+                lgwks_std::trace::debug!(
+                    ?id,
+                    "record_lapse: returns DecisionError::AlreadyDecided"
+                );
+                Err(DecisionError::AlreadyDecided { id: id.to_owned() })
+            }
         }
     }
 

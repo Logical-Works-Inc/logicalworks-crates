@@ -102,6 +102,7 @@ impl SimServe {
         if head == PREFIX {
             Ok(body.to_vec())
         } else {
+            lgwks_std::trace::debug!("decode: returns an error");
             Err(String::from(
                 "the body does not decode as DraftRequest: missing field `title`",
             ))

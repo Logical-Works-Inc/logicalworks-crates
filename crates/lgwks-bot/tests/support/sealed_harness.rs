@@ -146,7 +146,10 @@ impl KeyProvider for FaultingProvider {
         };
         match decision {
             Decision::Delegate => self.inner.unwrap_with(id, wrapped, mint),
-            Decision::Refuse(refusal) => Err(refusal),
+            Decision::Refuse(refusal) => {
+                lgwks_std::trace::debug!(?refusal, "unwrap_with: returns an error");
+                Err(refusal)
+            }
         }
     }
 
@@ -236,7 +239,10 @@ pub(crate) fn live_step_bytes(
 ) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
     match store.lookup(tenant, run, key)? {
         Some(bytes) => Ok(bytes),
-        None => Err("the step reads as absent, expected live".into()),
+        None => {
+            lgwks_std::trace::debug!("live_step_bytes: returns an error");
+            Err("the step reads as absent, expected live".into())
+        }
     }
 }
 
@@ -250,8 +256,14 @@ pub(crate) fn erased_step(
     use lgwks_bot::task::SealedStepRead;
     match store.read_sealed(tenant, run, key)? {
         SealedStepRead::Erased { .. } => Ok(()),
-        SealedStepRead::Live { .. } => Err("the step reads as live, expected erased".into()),
-        _ => Err("the step reads as neither live nor erased".into()),
+        SealedStepRead::Live { .. } => {
+            lgwks_std::trace::debug!("erased_step: returns an error");
+            Err("the step reads as live, expected erased".into())
+        }
+        _ => {
+            lgwks_std::trace::debug!("erased_step: returns an error");
+            Err("the step reads as neither live nor erased".into())
+        }
     }
 }
 

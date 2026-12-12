@@ -59,6 +59,7 @@ fn attempt(tries: &AtomicU32, fails: u32) -> Result<u32, String> {
     if made > fails {
         Ok(made)
     } else {
+        lgwks_std::trace::debug!("attempt: returns an error");
         Err(format!("attempt {made} of {fails} fails"))
     }
 }

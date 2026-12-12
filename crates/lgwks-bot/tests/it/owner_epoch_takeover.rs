@@ -290,6 +290,7 @@ fn wait_for_release(release_path: &std::path::Path) -> TestResult {
         }
         pause(100);
     }
+    lgwks_std::trace::debug!("wait_for_release: returns an error");
     Err("the worker parked for its whole bound and was never released".into())
 }
 
@@ -381,6 +382,7 @@ fn await_marker(marker: &std::path::Path) -> TestResult {
         }
         pause(5);
     }
+    lgwks_std::trace::debug!(?marker, "await_marker: returns an error");
     Err(format!("the old worker never reached {}", marker.display()).into())
 }
 
@@ -667,6 +669,7 @@ fn loop_reopen(path: &std::path::Path) -> Result<FileJournal, Box<dyn std::error
             }
         }
     }
+    lgwks_std::trace::debug!("loop_reopen: returns an error");
     Err("the writer fence never came back after its holder was killed".into())
 }
 
@@ -680,6 +683,7 @@ fn wait_for_report(path: &std::path::Path) -> Result<String, Box<dyn std::error:
         }
         pause(5);
     }
+    lgwks_std::trace::debug!("wait_for_report: returns an error");
     Err("the returning worker never reported what it was allowed to do".into())
 }
 

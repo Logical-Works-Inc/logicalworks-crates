@@ -296,6 +296,28 @@ fn target_and_node_modules_are_skipped_only_beside_their_manifest() -> TestResul
     )
 }
 
+/// ADR 0121 (Director, 2026-12-09: "Skip it"): `reference` beside a
+/// `bench.toml` holds the AI-authoring bench's solution and mutant inputs,
+/// which no workspace builds and whose mutants are wrong on purpose. The same
+/// name anywhere else is source.
+#[test]
+fn bench_reference_inputs_are_skipped_only_beside_a_bench_toml() -> TestResult {
+    scan_tree(
+        "scan-bench-reference",
+        &[
+            ("bench/ai/bench.toml", "[bench]\n"),
+            ("bench/ai/reference/mutant-pipeline.rs", LOST_ERRORS),
+            ("bench/ai/tasks/reference/lost.rs", LOST_ERRORS),
+            ("crates/doc/src/reference/lost.rs", LOST_ERRORS),
+        ],
+        &[
+            "bench/ai/tasks/reference/lost.rs",
+            "crates/doc/src/reference/lost.rs",
+        ],
+        &["bench/ai/reference/mutant-pipeline.rs"],
+    )
+}
+
 /// #911 item 9a: a virtual environment is recognised by the `pyvenv.cfg` it
 /// holds; a `.venv` directory of Rust source is read.
 #[test]

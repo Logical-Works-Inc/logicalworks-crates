@@ -181,9 +181,15 @@ pub(crate) fn incompatible_axis(error: Option<&FlowError>) -> Result<&'static st
     match error {
         Some(error) => match *error {
             FlowError::Incompatible { ref drift, .. } => Ok(drift.kind()),
-            _ => Err("expected a typed Incompatible drift, got a different failure".into()),
+            _ => {
+                lgwks_std::trace::debug!("incompatible_axis: returns an error");
+                Err("expected a typed Incompatible drift, got a different failure".into())
+            }
         },
-        None => Err("expected a typed Incompatible drift, the run succeeded".into()),
+        None => {
+            lgwks_std::trace::debug!("incompatible_axis: returns an error");
+            Err("expected a typed Incompatible drift, the run succeeded".into())
+        }
     }
 }
 

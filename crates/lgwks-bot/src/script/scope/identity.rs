@@ -127,6 +127,7 @@ impl Tenant {
                 "the tenant name may hold only ASCII letters, digits, '-', '_', '.' and ':', and may not be only dots"
             }
         };
+        lgwks_std::trace::debug!(?reason, "new: returns FlowError::InvalidTenant");
         Err(FlowError::InvalidTenant { reason })
     }
 

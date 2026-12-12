@@ -534,7 +534,7 @@ pub(super) const fn wraps(confinement: &Confinement) -> bool {
 /// execs the target, so the profile holds the child and everything it forks.
 #[cfg(target_os = "macos")]
 fn sandbox(profile: &SandboxProfile) -> Command {
-    let mut command = Command::new("/usr/bin/sandbox-exec");
+    let mut command = Command::new("sandbox-exec");
     command.arg("-p").arg(profile.source());
     command
 }
@@ -542,15 +542,17 @@ fn sandbox(profile: &SandboxProfile) -> Command {
 /// Every other target has no Seatbelt.
 #[cfg(not(target_os = "macos"))]
 fn sandbox(_profile: &SandboxProfile) -> io::Result<Command> {
+    lgwks_std::trace::debug!("sandbox: returns an error");
     Err(io::Error::new(
         io::ErrorKind::Unsupported,
         "lgwks_bot: a sandbox profile confines a child on macOS only",
     ))
 }
 
-/// The util-linux wrapper that applies Landlock rules and then execs.
+/// The util-linux wrapper that applies Landlock rules and then execs, a bare
+/// name the OS resolves on PATH (crates#890).
 #[cfg(target_os = "linux")]
-const SETPRIV: &str = "/usr/bin/setpriv";
+const SETPRIV: &str = "setpriv";
 
 /// `setpriv --landlock-access fs --landlock-rule path-beneath:<access>:<path>
 /// ... --` (Linux): the wrapper restricts itself and then execs the target,
@@ -581,6 +583,7 @@ fn landlock(rules: &LandlockRules) -> io::Result<Command> {
 /// Every other target has no Landlock.
 #[cfg(not(target_os = "linux"))]
 fn landlock(_rules: &LandlockRules) -> io::Result<Command> {
+    lgwks_std::trace::debug!("landlock: returns an error");
     Err(io::Error::new(
         io::ErrorKind::Unsupported,
         "lgwks_bot: a Landlock allowlist confines a child on Linux only",
@@ -622,7 +625,7 @@ fn setpriv_supports_landlock() -> io::Result<()> {
         lgwks_std::trace::warn!("setpriv on this host has no Landlock support");
         Err(io::Error::new(
             io::ErrorKind::Unsupported,
-            "lgwks_bot: Landlock confinement needs util-linux setpriv 2.40 or later at /usr/bin/setpriv",
+            "lgwks_bot: Landlock confinement needs util-linux setpriv 2.40 or later on PATH",
         ))
     }
 }

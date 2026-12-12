@@ -35,10 +35,12 @@
 mod census;
 mod diff;
 mod json_write;
+mod options;
 #[cfg(feature = "scan")]
 mod scan;
 
 use json_write::{object, write_json};
+use options::{Options, options};
 
 use std::fmt;
 use std::io::{self, Write};
@@ -91,7 +93,10 @@ const USAGE: &str = "usage: lgwks-ast script map|check|census|diff [--json] [--t
 /// - `target` at the root or beside a `Cargo.toml`, where cargo writes it, and
 ///   `node_modules` at the root or beside a `package.json`;
 /// - `.venv` at the root or where it holds the `pyvenv.cfg` every virtual
-///   environment carries.
+///   environment carries;
+/// - `reference` beside a `bench.toml`, where the AI-authoring bench keeps
+///   its solution and mutant inputs: no workspace builds them and the mutants
+///   are wrong on purpose (ADR 0121).
 fn is_skipped(root: &Path, relative: &Path) -> bool {
     let Some(name) = relative.file_name().and_then(|name| name.to_str()) else {
         return false;
@@ -107,6 +112,7 @@ fn is_skipped(root: &Path, relative: &Path) -> bool {
         "vendor" | "third_party" => at_root,
         "target" => at_root || beside("Cargo.toml"),
         "node_modules" => at_root || beside("package.json"),
+        "reference" => beside("bench.toml"),
         ".venv" => at_root || root.join(relative).join("pyvenv.cfg").is_file(),
         _ => false,
     }
@@ -171,97 +177,12 @@ impl Verb {
     }
 }
 
-/// What the arguments after `script <verb>` asked for.
-struct Options {
-    /// `--json`: one document instead of text.
-    json: bool,
-    /// `--top`: the rows a census prints.
-    top: usize,
-    /// `--rule`: the scan detectors to run, as they were typed; empty means
-    /// every one of them.
-    rules: Vec<String>,
-    /// `--base`: the git revision whose added lines alone are judged; `None`
-    /// judges every line.
-    base: Option<String>,
-    /// The paths to read; `.` when none was named.
-    roots: Vec<PathBuf>,
-}
-
-/// Read the arguments after `script <verb>`.
-///
-/// # Errors
-///
-/// The first argument `verb` does not take, as the message printed above the
-/// usage.
-fn options(verb: Verb, rest: &[String]) -> Result<Options, String> {
-    let mut parsed = Options {
-        json: false,
-        top: census::DEFAULT_TOP,
-        rules: Vec::new(),
-        base: None,
-        roots: Vec::new(),
-    };
-    let mut arguments = rest.iter();
-    while let Some(argument) = arguments.next() {
-        take(verb, argument, &mut arguments, &mut parsed)?;
-    }
-    if parsed.roots.is_empty() {
-        parsed.roots.push(PathBuf::from("."));
-    }
-    Ok(parsed)
-}
-
-/// Apply one argument to `parsed`, taking its value from `rest` when it has one.
-///
-/// # Errors
-///
-/// The message printed above the usage when `verb` does not take `argument`.
-fn take(
-    verb: Verb,
-    argument: &str,
-    rest: &mut std::slice::Iter<'_, String>,
-    parsed: &mut Options,
-) -> Result<(), String> {
-    match argument {
-        "--json" if verb != Verb::Census => {
-            parsed.json = true;
-            Ok(())
-        }
-        "--top" if verb == Verb::Census => {
-            let value = rest
-                .next()
-                .ok_or_else(|| "--top needs a row count".to_owned())?;
-            parsed.top = census::rows(value)?;
-            Ok(())
-        }
-        "--rule" if verb == Verb::Scan => {
-            let value = rest
-                .next()
-                .ok_or_else(|| "--rule needs a detector name".to_owned())?;
-            parsed.rules.push(value.clone());
-            Ok(())
-        }
-        "--base" if verb == Verb::Scan => {
-            let value = rest
-                .next()
-                .ok_or_else(|| "--base needs a git revision".to_owned())?;
-            parsed.base = Some(value.clone());
-            Ok(())
-        }
-        unknown if unknown.starts_with("--") => Err(format!("unknown option `{unknown}`")),
-        path => {
-            parsed.roots.push(PathBuf::from(path));
-            Ok(())
-        }
-    }
-}
-
 /// One file's reading: its path as the caller named it, and what was found.
 struct FileReading {
     /// The path as given on the command line, joined to the walk's relative path.
     path: PathBuf,
     /// The invocations, or why the file could not be read at all.
-    outcome: Result<Vec<Invocation>, String>,
+    outcome: Result<Vec<Invocation>, ReadingError>,
 }
 
 /// Lock both output handles once and run the command.
@@ -329,7 +250,7 @@ fn run(args: &[String], out: &mut impl Write, err: &mut impl Write) -> io::Resul
             Ok(files) => readings.extend(files.into_iter().map(read_file)),
             Err(error) => readings.push(FileReading {
                 path: root.clone(),
-                outcome: Err(error.to_string()),
+                outcome: Err(error),
             }),
         }
     }
@@ -484,6 +405,17 @@ enum ReadingError {
         /// The size it reports.
         length: u64,
     },
+    /// A file's tokens could not be read for its `script!` invocations.
+    Unparsed {
+        /// The file as the caller named it.
+        path: PathBuf,
+        /// The 1-based line of the refusal.
+        line: usize,
+        /// The 1-based column of the refusal.
+        column: usize,
+        /// What the reader refused.
+        message: String,
+    },
 }
 
 impl fmt::Display for ReadingError {
@@ -512,6 +444,12 @@ impl fmt::Display for ReadingError {
                 "{} is {length} bytes, past the {MAX_FILE_BYTES}-byte bound on one source file",
                 path.display()
             ),
+            Self::Unparsed {
+                ref path,
+                line,
+                column,
+                ref message,
+            } => write!(formatter, "{}:{line}:{column}: {message}", path.display()),
         }
     }
 }
@@ -600,19 +538,14 @@ fn files_under(root: &Path, wanted: Wanted) -> Result<Vec<PathBuf>, ReadingError
 
 /// Read one file and every `script!` in it.
 fn read_file(path: PathBuf) -> FileReading {
-    let outcome = read_bounded(&path)
-        .map_err(|refusal| refusal.to_string())
-        .and_then(|text| {
-            read_source(&text).map_err(|refusal| {
-                format!(
-                    "{}:{}:{}: {}",
-                    path.display(),
-                    refusal.line(),
-                    refusal.column().saturating_add(1),
-                    refusal.message()
-                )
-            })
-        });
+    let outcome = read_bounded(&path).and_then(|text| {
+        read_source(&text).map_err(|refusal| ReadingError::Unparsed {
+            path: path.clone(),
+            line: refusal.line(),
+            column: refusal.column().saturating_add(1),
+            message: refusal.message().to_owned(),
+        })
+    });
     FileReading { path, outcome }
 }
 

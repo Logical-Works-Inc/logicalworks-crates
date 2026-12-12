@@ -23,6 +23,7 @@ impl Execute for NeverSettlesEvent {
     async fn execute_action(&self, call: (Auth, &EventId<u32>)) -> Result<(), EcsError> {
         call.0.check(Execute::required_caps(self))?;
         self.0.set(self.0.get().saturating_add(1));
+        lgwks_std::trace::debug!("execute_action: returns EcsError::Kernel");
         Err(EcsError::Kernel(KernelError::EffectIndeterminate {
             domain: "test::stale-controller".to_owned(),
             cause: "unknown".to_owned(),

@@ -175,6 +175,7 @@ pub(super) fn measure_tier(
 /// measured.
 fn non_empty_tier(source: &str, bytes: usize) -> Result<(), String> {
     if source.is_empty() {
+        lgwks_std::trace::debug!("non_empty_tier: returns an error");
         Err(format!(
             "no whole copy of the fragment fits in {bytes} bytes, so the tier would parse nothing"
         ))
@@ -192,6 +193,7 @@ fn all_admitted(assigned: u64, level: u64) -> Result<(), String> {
     if assigned == level {
         Ok(())
     } else {
+        lgwks_std::trace::debug!("all_admitted: returns an error");
         Err(format!("{assigned} of {level} parses were admitted"))
     }
 }

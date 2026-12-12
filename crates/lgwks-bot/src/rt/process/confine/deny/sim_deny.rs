@@ -9,6 +9,36 @@ use std::path::Path;
 
 use super::{BWRAP, UNSHARE, bwrap_deny, denial_wrapper, unshare_deny};
 
+/// crates#890: a tool is a bare name the OS resolves on PATH, never a host path
+/// such as `/usr/bin/x`, which differs across distributions (NixOS has no
+/// `/usr/bin/setpriv`) and pins a choice that belongs to the operator. Requirement:
+/// every wrapper a confinement runs, and every program its fallback script execs,
+/// is named bare.
+#[test]
+fn sim_deny_every_confinement_wrapper_is_a_bare_name_on_path() {
+    for wrapper in [BWRAP, UNSHARE, super::super::SETPRIV] {
+        assert!(
+            !wrapper.contains('/'),
+            "{wrapper} is a host path, not a name on PATH"
+        );
+    }
+    let fallback = unshare_deny(std::iter::empty());
+    let script = fallback
+        .get_args()
+        .nth(4)
+        .map(|arg| arg.to_string_lossy().into_owned());
+    assert!(
+        script
+            .as_deref()
+            .is_some_and(|text| text.contains("exec setpriv ")),
+        "{script:?}"
+    );
+    assert!(
+        !script.as_deref().is_some_and(|text| text.contains("/usr/")),
+        "{script:?}"
+    );
+}
+
 /// What the payload's secret reads as when the denial held.
 const SECRET: &str = "the-hidden-bytes";
 

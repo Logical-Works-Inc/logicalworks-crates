@@ -255,16 +255,27 @@ impl Supervisor {
                 // same instant, and the lease's drop returns the capacity to the
                 // round either way.
                 if self.token.is_cancelled() {
+                    lgwks_std::trace::debug!("claim_tenanted: returns SpawnRefused::Cancelled");
                     Err(SpawnRefused::Cancelled)
                 } else {
                     Ok(lease)
                 }
             }
-            tenancy_support::Admission::Refused { limit } => Err(SpawnRefused::TenantAtCapacity {
-                tenant: tenant.clone(),
-                limit,
-            }),
+            tenancy_support::Admission::Refused { limit } => {
+                lgwks_std::trace::debug!(
+                    ?tenant,
+                    "claim_tenanted: returns SpawnRefused::TenantAtCapacity"
+                );
+                Err(SpawnRefused::TenantAtCapacity {
+                    tenant: tenant.clone(),
+                    limit,
+                })
+            }
             tenancy_support::Admission::SupervisorQueueFull { limit } => {
+                lgwks_std::trace::debug!(
+                    ?limit,
+                    "claim_tenanted: returns SpawnRefused::SupervisorQueueFull"
+                );
                 Err(SpawnRefused::SupervisorQueueFull { limit })
             }
             tenancy_support::Admission::Queued(waiter) => {
@@ -281,7 +292,10 @@ impl Supervisor {
                 self.reap_at_most(REAP_PER_ADMISSION);
                 let token = self.token.clone();
                 match token.run_until_cancelled(waiter.as_mut()).await {
-                    None => Err(SpawnRefused::Cancelled),
+                    None => {
+                        lgwks_std::trace::debug!("claim_tenanted: returns SpawnRefused::Cancelled");
+                        Err(SpawnRefused::Cancelled)
+                    }
                     Some(permit) => {
                         let lease = Lease::tenanted(permit, Arc::clone(shell), tenant.clone());
                         // Cancellation won the race against a grant that had
@@ -289,6 +303,9 @@ impl Supervisor {
                         // here, handing the permit back through the round, so
                         // the tenant is not left holding an admission nobody owns.
                         if self.token.is_cancelled() {
+                            lgwks_std::trace::debug!(
+                                "claim_tenanted: returns SpawnRefused::Cancelled"
+                            );
                             Err(SpawnRefused::Cancelled)
                         } else {
                             Ok(lease)

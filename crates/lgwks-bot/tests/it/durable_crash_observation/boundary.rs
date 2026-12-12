@@ -87,7 +87,10 @@ impl ProbeRungs {
             "ack-before-dispatch" => Ok(Self::AckBeforeDispatch),
             "response-before-receipt" => Ok(Self::ResponseBeforeReceipt),
             "during-recovery" => Ok(Self::DuringRecovery),
-            other => Err(format!("{other:?} is not a probe rung this file knows")),
+            other => {
+                lgwks_std::trace::debug!("from_str: returns an error");
+                Err(format!("{other:?} is not a probe rung this file knows"))
+            }
         }
     }
 }
@@ -155,6 +158,7 @@ fn boundary_probe_body() -> TestResult {
     for _ in 0..600 {
         pause(100);
     }
+    lgwks_std::trace::debug!("boundary_probe_body: returns an error");
     Err("the boundary probe parked for its whole bound and was never killed".into())
 }
 
@@ -501,6 +505,7 @@ fn stalled_probe_body() -> TestResult {
     for _ in 0..600 {
         pause(100);
     }
+    lgwks_std::trace::debug!("stalled_probe_body: returns an error");
     Err("the stalled probe parked for its whole bound and was never killed".into())
 }
 

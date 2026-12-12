@@ -141,10 +141,13 @@ impl Surface {
                 name: name.to_owned(),
             })?;
         match operation.missing(&self.held) {
-            Some(required) => Err(Refusal::CapabilityNotHeld {
-                operation: name.to_owned(),
-                required: required.as_str().to_owned(),
-            }),
+            Some(required) => {
+                lgwks_std::trace::debug!(?name, "authorize: returns Refusal::CapabilityNotHeld");
+                Err(Refusal::CapabilityNotHeld {
+                    operation: name.to_owned(),
+                    required: required.as_str().to_owned(),
+                })
+            }
             None => Ok(operation),
         }
     }

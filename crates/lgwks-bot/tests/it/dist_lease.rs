@@ -48,9 +48,13 @@ fn is_stale_refusal(error: &DispatchError) -> Result<bool, String> {
             Ok(presented < current)
         }
         DispatchError::Store(ref cause) => {
+            lgwks_std::trace::debug!("is_stale_refusal: returns an error");
             Err(format!("the fence must refuse, not the store: {cause}"))
         }
-        _ => Err("an unknown dispatch refusal".to_owned()),
+        _ => {
+            lgwks_std::trace::debug!("is_stale_refusal: returns an error");
+            Err("an unknown dispatch refusal".to_owned())
+        }
     }
 }
 
@@ -276,10 +280,9 @@ fn a_partition_withholds_grants() -> TestResult {
     );
     channel.set_partitioned(true);
     assert!(channel.partitioned(), "the partition flag must read back");
-    match channel.validate(&first) {
-        Err(_) => Ok::<(), Box<dyn Error>>(()),
-        Ok(_) => return Err("a partitioned channel must not answer".into()),
-    }?;
+    if let Ok(answer) = channel.validate(&first) {
+        return Err(format!("a partitioned channel must not answer, got {answer:?}").into());
+    }
     channel.set_partitioned(false);
     let second = authority.acquire("coord-b");
     assert!(

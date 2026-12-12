@@ -110,7 +110,10 @@ fn shortfall_of(result: &Result<(), FlowError>) -> Result<Vec<String>, String> {
     match *result {
         Ok(()) => Ok(Vec::new()),
         Err(FlowError::Blocked { ref deficit, .. }) => Ok(names_of(deficit)),
-        Err(ref other) => Err(format!("require failed for another reason: {other:?}")),
+        Err(ref other) => {
+            lgwks_std::trace::debug!("shortfall_of: returns an error");
+            Err(format!("require failed for another reason: {other:?}"))
+        }
     }
 }
 
@@ -119,10 +122,13 @@ fn shortfall_of_report(report: &Report<()>) -> Result<Vec<String>, String> {
     match (report.disposition(), report.needs()) {
         (Disposition::Succeeded, None) => Ok(Vec::new()),
         (Disposition::Blocked, Some(deficit)) => Ok(names_of(deficit)),
-        (disposition, _) => Err(format!(
-            "the run ended {disposition:?}, neither succeeded nor blocked: {:?}",
-            report.error()
-        )),
+        (disposition, _) => {
+            lgwks_std::trace::debug!(?report, "shortfall_of_report: returns an error");
+            Err(format!(
+                "the run ended {disposition:?}, neither succeeded nor blocked: {:?}",
+                report.error()
+            ))
+        }
     }
 }
 

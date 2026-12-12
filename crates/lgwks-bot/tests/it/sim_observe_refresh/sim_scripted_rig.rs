@@ -115,6 +115,7 @@ impl Observe for Scripted {
     async fn poll(&self, call: (Auth, ())) -> Result<u32, EcsError> {
         call.0.check(Observe::required_caps(self))?;
         if self.refusing.get() {
+            lgwks_std::trace::debug!("poll: returns an error");
             Err(seeded_refusal(self.tenant, self.chain))
         } else {
             self.read().await

@@ -16,6 +16,10 @@ impl Observe for FailsToPoll {
 
     async fn poll(&self, call: (Auth, ())) -> Result<u32, EcsError> {
         call.0.check(Observe::required_caps(self))?;
+        lgwks_std::trace::debug!(
+            domain = self.domain_id(),
+            "poll: the source refuses every poll"
+        );
         Err(EcsError::Kernel(KernelError::DomainError {
             domain: "test::fails_to_poll".to_owned(),
             certainty: DispatchCertainty::NotDelivered,

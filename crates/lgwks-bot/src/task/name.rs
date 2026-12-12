@@ -38,6 +38,7 @@ impl TaskName {
                 "the task name may hold only ASCII letters, digits, '-', '_', '.' and ':'"
             }
         };
+        lgwks_std::trace::debug!(?reason, "new: returns FlowError::InvalidName");
         Err(FlowError::InvalidName { reason })
     }
 

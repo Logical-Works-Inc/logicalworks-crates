@@ -601,6 +601,7 @@ fn settle(
     created_id: Option<u64>,
     reviewed: CommitId,
 ) -> Result<ReviewOutcome, FlowError> {
+    lgwks_std::trace::debug!(?created_id, %reviewed, "settle: the review read back");
     match *found {
         Reconcile::Verified(id) => Ok(ReviewOutcome::Published {
             review_id: id,

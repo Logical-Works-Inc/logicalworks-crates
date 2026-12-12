@@ -522,7 +522,10 @@ where
         self.enqueue(Box::new(job), Arc::clone(&reply))?;
         match reply.wait_blocking() {
             Some(outcome) => outcome.map_err(SubmitError::Device),
-            None => Err(SubmitError::OutcomeUnknown),
+            None => {
+                lgwks_std::trace::debug!("submit: returns SubmitError::OutcomeUnknown");
+                Err(SubmitError::OutcomeUnknown)
+            }
         }
     }
 
@@ -583,8 +586,14 @@ where
     fn enqueue(&self, job: Job<S, A>, reply: Arc<Request<S, A>>) -> Result<(), SubmitError> {
         let mut held = lock(&self.slot);
         match held.admission() {
-            Admission::Poisoned => Err(SubmitError::Poisoned),
-            Admission::Refused => Err(SubmitError::QueueFull),
+            Admission::Poisoned => {
+                lgwks_std::trace::debug!("enqueue: returns SubmitError::Poisoned");
+                Err(SubmitError::Poisoned)
+            }
+            Admission::Refused => {
+                lgwks_std::trace::debug!("enqueue: returns SubmitError::QueueFull");
+                Err(SubmitError::QueueFull)
+            }
             Admission::Admitted => {
                 reply.arm(job);
                 held.pending.push_back(reply);

@@ -156,7 +156,10 @@ pub(crate) fn failed(report: &Report<OpenedIssue>) -> Result<&EcsError, String> 
     };
     match *refusal {
         FlowError::Bot { ref source, .. } => Ok(&**source),
-        ref other => Err(format!("expected a bot error, got {other:?}")),
+        ref other => {
+            lgwks_std::trace::debug!("failed: returns an error");
+            Err(format!("expected a bot error, got {other:?}"))
+        }
     }
 }
 

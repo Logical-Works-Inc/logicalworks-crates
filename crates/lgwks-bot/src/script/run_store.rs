@@ -231,6 +231,7 @@ pub trait RunRecords: Send + Sync {
     /// need this door: it may report no drift, consistent with its `compatibility`
     /// answering `true`.
     fn drift(&self, _run: RunId, _definition: &DefinitionIdentity) -> Result<Drift, FlowError> {
+        lgwks_std::trace::debug!("drift: this store holds no definition identity");
         Err(FlowError::failed(
             "this store holds no definition identity for the run, so it cannot name a \
              drift axis; refusing to invent one",
@@ -485,14 +486,20 @@ fn recorded(appended: Result<Appended, FlowError>, path: &str) -> Result<(), Flo
     let conflict: Arc<str> = Arc::from(path);
     match appended {
         Ok(Appended::Recorded) | Ok(Appended::AlreadyRecorded) => Ok(()),
-        Ok(Appended::Conflicting) => Err(FlowError::Failed {
-            at: conflict,
-            reason: format!(
-                "a different value is already recorded for step {path:?} under this run; \
+        Ok(Appended::Conflicting) => {
+            lgwks_std::trace::debug!(?conflict, "recorded: returns FlowError::Failed");
+            Err(FlowError::Failed {
+                at: conflict,
+                reason: format!(
+                    "a different value is already recorded for step {path:?} under this run; \
                  refusing to overwrite a committed record"
-            ),
-        }),
-        Err(error) => Err(error.located_at(&conflict)),
+                ),
+            })
+        }
+        Err(error) => {
+            lgwks_std::trace::debug!(?error, "recorded: returns an error");
+            Err(error.located_at(&conflict))
+        }
     }
 }
 
@@ -543,8 +550,14 @@ impl Records {
     ) -> Result<(), FlowError> {
         match self.0.compatibility(run, definition) {
             Ok(true) => Ok(()),
-            Ok(false) => Err(FlowError::incompatible("", self.0.drift(run, definition)?)),
-            Err(error) => Err(error),
+            Ok(false) => {
+                lgwks_std::trace::debug!(?run, "agrees: returns an error");
+                Err(FlowError::incompatible("", self.0.drift(run, definition)?))
+            }
+            Err(error) => {
+                lgwks_std::trace::debug!(?error, "agrees: returns an error");
+                Err(error)
+            }
         }
     }
 

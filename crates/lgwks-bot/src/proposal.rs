@@ -669,11 +669,14 @@ impl PlanBudget {
                 self.remaining = left;
                 Ok(())
             }
-            None => Err(Refusal::Limit {
-                what: "the plan budget for this step",
-                got: u64::from(self.ceiling).saturating_add(1),
-                limit: u64::from(self.ceiling),
-            }),
+            None => {
+                lgwks_std::trace::debug!("charge: returns Refusal::Limit");
+                Err(Refusal::Limit {
+                    what: "the plan budget for this step",
+                    got: u64::from(self.ceiling).saturating_add(1),
+                    limit: u64::from(self.ceiling),
+                })
+            }
         }
     }
 

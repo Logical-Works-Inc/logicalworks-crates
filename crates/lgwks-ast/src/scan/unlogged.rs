@@ -1,5 +1,12 @@
-//! Detector unlogged-err-return: a `return Err(..)` in production code that no
-//! log statement runs before.
+//! Detector unlogged-err-return: a failure a production function makes, that
+//! no log statement runs before.
+//!
+//! A failure the function makes is spelled three ways, and the rule reads all
+//! three alike (#946): `return Err(..)`, `Err(..)?`, and an `Err(..)` the
+//! function ends in (the tail of its body, through tail `if`/`else` branches
+//! and `match` arms). A `?` or `.map_err(..)?` on a call is not one: it hands
+//! on a failure the callee made, a log before the call cannot name it, and the
+//! callee's own scan judges it where it is made.
 //!
 //! The evidence is a log *statement* that runs unconditionally on the way into
 //! the return — earlier in the same block, or in an enclosing block before the
@@ -66,7 +73,7 @@ const NOT_VALUES: &[&str] = &[
 
 /// The fixed evidence text. CI printers key their remediation text off the rule
 /// name, and a stable snippet keeps that mapping total across every hit.
-const SNIPPET: &str = "return Err(...) with no log emission that runs before it — the caller sees only a value, not a signal. Log the error with enough context to diagnose it. Wording, line wrapping, and formatting do not matter: the check reads parsed statements, never physical lines.";
+const SNIPPET: &str = "an Err(...) this function returns (return Err, Err(..)?, or a tail Err) with no log emission that runs before it — the caller sees only a value, not a signal. Log the error with enough context to diagnose it. Wording, line wrapping, and formatting do not matter: the check reads parsed statements, never physical lines.";
 
 /// Runs the unlogged-error detector over a whole file.
 ///
@@ -113,17 +120,95 @@ fn callee_name<'s>(source: &'s str, function: Node<'_>) -> Option<&'s str> {
     }
 }
 
-/// The line of a `return Err(..)` expression, and `None` for any other node.
-fn err_return_line(source: &str, node: Node<'_>) -> Option<usize> {
-    if node.kind() != "return_expression" {
+/// `node` when it is a direct `Err(..)` construction.
+fn err_call<'t>(source: &str, node: Node<'t>) -> Option<Node<'t>> {
+    if node.kind() != "call_expression" {
         return None;
     }
-    let value = syntax::named_kids(node).into_iter().next()?;
-    if value.kind() != "call_expression" {
-        return None;
+    let function = node.by_field("function")?;
+    (callee_name(source, function) == Some("Err")).then_some(node)
+}
+
+/// A failure this function makes and hands to its caller (#946), as the
+/// `Err(..)` call and the line that identifies it. It is spelled three ways,
+/// and all three are one failure: `return Err(..)`, `Err(..)?`, and an
+/// `Err(..)` the function ends in. A `?` or `.map_err(..)?` on a call hands on
+/// a failure the callee made, which no log before the call could name; the
+/// callee's own scan judges it, so it is not an origin here.
+fn origin<'t>(source: &str, node: Node<'t>) -> Option<(Node<'t>, usize)> {
+    match node.kind() {
+        "return_expression" => {
+            let call = err_call(source, syntax::named_kids(node).into_iter().next()?)?;
+            Some((call, return_line(node)))
+        }
+        "try_expression" => {
+            let call = err_call(source, syntax::named_kids(node).into_iter().next()?)?;
+            Some((call, syntax::line(node)))
+        }
+        "call_expression" if in_tail(node) => Some((err_call(source, node)?, syntax::line(node))),
+        _ => None,
     }
-    let function = value.by_field("function")?;
-    (callee_name(source, function) == Some("Err")).then(|| return_line(node))
+}
+
+/// Whether `node` is the value its function ends in: the last expression of
+/// the body block, reached through the tails of blocks, `if`/`else` branches
+/// and `match` arms that are themselves in tail position. A closure, an
+/// `async` block, a loop or a `let` ends the walk, because its value is not
+/// the function's.
+fn in_tail(node: Node<'_>) -> bool {
+    let Some(parent) = node.parent() else {
+        return false;
+    };
+    let same = |field: &'static str| {
+        parent
+            .by_field(field)
+            .is_some_and(|kid| kid.id() == node.id())
+    };
+    match parent.kind() {
+        "function_item" => same("body"),
+        "block" => is_block_value(parent, node) && in_tail(parent),
+        "expression_statement" => !ends_in_semicolon(parent) && in_tail(parent),
+        "if_expression" => (same("consequence") || same("alternative")) && in_tail(parent),
+        "match_arm" => same("value") && in_tail(parent),
+        "else_clause" | "match_block" | "unsafe_block" | "parenthesized_expression" => {
+            in_tail(parent)
+        }
+        "match_expression" => same("body") && in_tail(parent),
+        _ => false,
+    }
+}
+
+/// Whether a function item is a `const fn`. No log macro runs in const
+/// context, so its failures cannot carry the evidence and the rule asks none
+/// of them; no `const fn` could ever have passed, so this changes no verdict
+/// the rule gave before #946.
+fn is_const_fn(function: Node<'_>) -> bool {
+    syntax::kids(function)
+        .into_iter()
+        .filter(|kid| kid.kind() == "function_modifiers")
+        .any(|modifiers| {
+            syntax::kids(modifiers)
+                .into_iter()
+                .any(|token| token.kind() == "const")
+        })
+}
+
+/// Whether `node` is the value `block` ends in: its last statement.
+fn is_block_value(block: Node<'_>, node: Node<'_>) -> bool {
+    let last = syntax::named_kids(block)
+        .into_iter()
+        .rev()
+        .find(|kid| !is_not_statement(*kid));
+    last.is_some_and(|kid| kid.id() == node.id())
+}
+
+/// Whether an expression statement is closed by `;`, which drops its value.
+fn ends_in_semicolon(statement: Node<'_>) -> bool {
+    let count = statement.child_count();
+    count
+        .checked_sub(1)
+        .and_then(|last| statement.child(last))
+        .is_some_and(|last| last.kind() == ";")
 }
 
 /// The line a `return` expression starts on, which is where its first outer
@@ -274,10 +359,11 @@ fn is_a_value(tokens: &[Tok], at: usize, name: &str) -> bool {
     if matches!(before, Some("." | "::")) {
         return false;
     }
-    match tokens.get(at.saturating_add(1)) {
-        Some(next) => !next.is_call() && !matches!(next.punct(), Some("::" | "!" | "=")),
-        None => true,
-    }
+    // An identifier that ends the arguments has nothing after it to make it a
+    // callee, a path, a macro or a label, so it is a value.
+    tokens
+        .get(at.saturating_add(1))
+        .is_none_or(|next| !next.is_call() && !matches!(next.punct(), Some("::" | "!" | "=")))
 }
 
 /// Append the names a format string captures: `e` in `{e}` and `{e:?}`, and a
@@ -377,11 +463,8 @@ fn is_a_name(node: Node<'_>) -> bool {
 /// Rust spelling of a binding — are returned. A return that carries none
 /// (`Err(E::Flat)`, `Err("denied")`) has nothing a log could name, and the caller
 /// treats the log itself as the signal.
-fn carried(source: &str, node: Node<'_>) -> Vec<String> {
-    let Some(value) = syntax::named_kids(node).into_iter().next() else {
-        return Vec::new();
-    };
-    let Some(arguments) = value.by_field("arguments") else {
+fn carried(source: &str, call: Node<'_>) -> Vec<String> {
+    let Some(arguments) = call.by_field("arguments") else {
         return Vec::new();
     };
     let mut names: Vec<String> = Vec::new();
@@ -416,16 +499,13 @@ struct EvidenceWalker<'a> {
 impl<'a> EvidenceWalker<'a> {
     /// Visit a node and everything under it.
     fn walk(&mut self, node: Node<'a>) {
+        if let Some((call, line)) = origin(self.source, node)
+            && self.observed(call)
+        {
+            self.evidenced.insert(line);
+        }
         match node.kind() {
             "block" => self.walk_block(node),
-            "return_expression" => {
-                if let Some(line) = err_return_line(self.source, node)
-                    && self.observed(node)
-                {
-                    self.evidenced.insert(line);
-                }
-                self.walk_children(node);
-            }
             // A function body starts with no evidence: an enclosing block's log
             // did not run inside a function that may be called from anywhere. A
             // trait's default method is no exception in the source it is written
@@ -507,7 +587,7 @@ impl ErrReturnWalker<'_> {
     fn walk(&mut self, node: Node<'_>) {
         match node.kind() {
             "function_item" if !syntax::is_in_trait(node) => {
-                self.open_scope(cfg::is_test_or_helper(self.source, node));
+                self.open_scope(cfg::is_test_or_helper(self.source, node) || is_const_fn(node));
                 self.walk_children(node);
                 self.test_scopes.pop();
             }
@@ -519,11 +599,10 @@ impl ErrReturnWalker<'_> {
                 self.walk_children(node);
                 self.test_scopes.pop();
             }
-            "return_expression" => {
+            _ => {
                 self.check(node);
                 self.walk_children(node);
             }
-            _ => self.walk_children(node),
         }
     }
 
@@ -549,7 +628,7 @@ impl ErrReturnWalker<'_> {
         if self.test_scopes.last().copied() == Some(true) {
             return;
         }
-        let Some(line) = err_return_line(self.source, node) else {
+        let Some((_, line)) = origin(self.source, node) else {
             return;
         };
         if !self.evidenced.contains(&line) {

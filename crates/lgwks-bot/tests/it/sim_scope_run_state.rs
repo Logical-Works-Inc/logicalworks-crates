@@ -81,11 +81,14 @@ where
     // assertions name, not a value they could mistake for the step's own.
     match handle.await {
         Ok(answer) => answer,
-        Err(ended) => Err(FlowError::from(KernelError::DomainError {
-            domain: "test::spawn".to_owned(),
-            certainty: DispatchCertainty::NotDelivered,
-            cause: ended.to_string(),
-        })),
+        Err(ended) => {
+            lgwks_std::trace::debug!(%ended, "spawn: the step never answered");
+            Err(FlowError::from(KernelError::DomainError {
+                domain: "test::spawn".to_owned(),
+                certainty: DispatchCertainty::NotDelivered,
+                cause: ended.to_string(),
+            }))
+        }
     }
 }
 

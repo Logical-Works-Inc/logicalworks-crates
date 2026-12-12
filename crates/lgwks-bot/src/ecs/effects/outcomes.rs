@@ -175,6 +175,10 @@ impl Effects {
         if receipt.promise().meets(required) {
             Ok(())
         } else {
+            lgwks_std::trace::debug!(
+                ?required,
+                "obtain_receipt: returns JournalError::PromiseUnmet"
+            );
             Err(JournalError::PromiseUnmet {
                 required,
                 offered: receipt.promise(),
@@ -304,11 +308,17 @@ impl Effects {
                         // settles a graded attempt.
                         self.settle_committed_outcome(key, evidence, required)
                     }
-                    _ => Err(JournalError::OutOfOrder {
-                        key: Box::new(key),
-                        expected,
-                        attempted: EventKind::OutcomeObserved,
-                    }),
+                    _ => {
+                        lgwks_std::trace::debug!(
+                            ?key,
+                            "ensure_outcome: returns JournalError::OutOfOrder"
+                        );
+                        Err(JournalError::OutOfOrder {
+                            key: Box::new(key),
+                            expected,
+                            attempted: EventKind::OutcomeObserved,
+                        })
+                    }
                 }
             }
             Err(cause @ JournalError::OutcomeUnknown { .. }) => {
@@ -320,22 +330,32 @@ impl Effects {
                     Some(recorded) if recorded == evidence => {
                         self.settle_committed_outcome(key, evidence, required)
                     }
-                    Some(_) => Err(JournalError::OutOfOrder {
-                        key: Box::new(key),
-                        expected: Some(EventKind::Verified),
-                        attempted: EventKind::OutcomeObserved,
-                    }),
+                    Some(_) => {
+                        lgwks_std::trace::debug!(
+                            ?key,
+                            "ensure_outcome: returns JournalError::OutOfOrder"
+                        );
+                        Err(JournalError::OutOfOrder {
+                            key: Box::new(key),
+                            expected: Some(EventKind::Verified),
+                            attempted: EventKind::OutcomeObserved,
+                        })
+                    }
                     // Nothing landed. The ambiguous failure is the honest
                     // report: the caller is post-effect and must surface
                     // `EffectUnrecorded` with `Occurred` certainty, and a
                     // recovery pass reconciles from the journal's own replay.
-                    None => Err(cause),
+                    None => {
+                        lgwks_std::trace::debug!(?cause, "ensure_outcome: returns an error");
+                        Err(cause)
+                    }
                 }
             }
             Err(cause) => {
                 // A refusal that left the journal unchanged. Surface it now:
                 // the caller is post-effect and must report `EffectUnrecorded`,
                 // not a clean settle.
+                lgwks_std::trace::debug!(?cause, "ensure_outcome: returns an error");
                 Err(cause)
             }
         }

@@ -125,6 +125,7 @@ fn probe_body() -> TestResult {
     for _ in 0..600 {
         pause(100);
     }
+    lgwks_std::trace::debug!(marker = %marker.display(), events, "probe_body: never killed");
     Err("the probe child parked for its whole bound and was never killed".into())
 }
 

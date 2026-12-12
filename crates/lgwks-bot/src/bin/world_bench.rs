@@ -132,7 +132,10 @@ impl Component for Pos {
                 x: i64::from_le_bytes([x0, x1, x2, x3, x4, x5, x6, x7]),
                 y: i64::from_le_bytes([y0, y1, y2, y3, y4, y5, y6, y7]),
             }),
-            _ => Err(Malformed),
+            _ => {
+                lgwks_std::trace::debug!("from_wire: returns Malformed");
+                Err(Malformed)
+            }
         }
     }
 }
@@ -153,7 +156,10 @@ impl Component for Tag {
             [b0, b1, b2, b3, b4, b5, b6, b7] => {
                 Ok(Self(u64::from_le_bytes([b0, b1, b2, b3, b4, b5, b6, b7])))
             }
-            _ => Err(Malformed),
+            _ => {
+                lgwks_std::trace::debug!("from_wire: returns Malformed");
+                Err(Malformed)
+            }
         }
     }
 }

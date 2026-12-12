@@ -366,7 +366,10 @@ pub(crate) fn failure_of<T>(
 ) -> Result<FlowError, Box<dyn std::error::Error>> {
     match outcome {
         Err(error) => Ok(error),
-        Ok(_) => Err(because.into()),
+        Ok(_) => {
+            lgwks_std::trace::debug!(?because, "failure_of: returns an error");
+            Err(because.into())
+        }
     }
 }
 
@@ -374,6 +377,7 @@ pub(crate) fn failure_of<T>(
 pub(crate) fn unexpected(
     outcome: &dyn std::fmt::Display,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    lgwks_std::trace::debug!("unexpected: returns an error");
     Err(format!("unexpected outcome: {outcome}").into())
 }
 

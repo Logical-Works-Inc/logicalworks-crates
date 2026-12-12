@@ -11,7 +11,7 @@ use std::process::ExitCode;
 use lgwks_ast::script::read_source;
 
 use super::{MAX_TOP, count, percent, render, rows, shape_of, tokens, write};
-use crate::FileReading;
+use crate::{FileReading, ReadingError};
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -109,18 +109,11 @@ fn the_share_is_rounded_to_a_tenth_and_n_a_without_a_whole() {
 
 #[test]
 fn a_row_count_is_a_whole_number_in_bounds() {
-    assert_eq!(rows("1"), Ok(1), "the least row count");
-    assert_eq!(rows(&MAX_TOP.to_string()), Ok(MAX_TOP), "the most");
+    assert_eq!(rows("1"), Some(1), "the least row count");
+    assert_eq!(rows(&MAX_TOP.to_string()), Some(MAX_TOP), "the most");
     let past = MAX_TOP.saturating_add(1).to_string();
     for bad in ["0", "-1", "x", "", "2.5", past.as_str()] {
-        let refused = match rows(bad) {
-            Err(message) => message,
-            Ok(accepted) => format!("accepted as {accepted}"),
-        };
-        assert!(
-            refused.contains("--top takes a row count from 1 to"),
-            "`{bad}` is refused with the bounds, got {refused:?}"
-        );
+        assert_eq!(rows(bad), None, "`{bad}` is refused");
     }
 }
 
@@ -196,7 +189,10 @@ fn a_file_the_language_refused_is_counted_and_never_read() -> TestResult {
         reading("bad.rs", refused)?,
         FileReading {
             path: PathBuf::from("gone.rs"),
-            outcome: Err("cannot read gone.rs".to_owned()),
+            outcome: Err(ReadingError::UnreadableFile {
+                path: PathBuf::from("gone.rs"),
+                cause: std::io::Error::from(std::io::ErrorKind::NotFound),
+            }),
         },
     ];
     let mut out = Vec::new();

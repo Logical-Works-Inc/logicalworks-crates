@@ -94,11 +94,17 @@ fn ask_refusal(result: Result<FlowSpec, SessionError>) -> Result<[String; 5], St
             expected,
             cause,
         }) => Ok([node, variable, option, String::from(expected), cause]),
-        Err(other) => Err(format!("refused for the wrong reason: {other}")),
-        Ok(spec) => Err(format!(
-            "accepted a flow that offers options it cannot store ({} nodes)",
-            spec.nodes().len()
-        )),
+        Err(other) => {
+            lgwks_std::trace::debug!("ask_refusal: returns an error");
+            Err(format!("refused for the wrong reason: {other}"))
+        }
+        Ok(spec) => {
+            lgwks_std::trace::debug!(?spec, "ask_refusal: returns an error");
+            Err(format!(
+                "accepted a flow that offers options it cannot store ({} nodes)",
+                spec.nodes().len()
+            ))
+        }
     }
 }
 

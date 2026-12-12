@@ -618,16 +618,22 @@ pub(crate) fn append_verdict(path: &[u128], bare: &[u128]) -> Result<(), String>
     let stalls_alone = path_stalls > path.len().div_euclid(100)
         && path_stalls >= STALL_RATIO.saturating_mul(bare_stalls.saturating_add(1));
     match (slow_throughout, stalls_alone) {
-        (true, _) => Err(format!(
-            "the median append took {path_p50}us, more than {TYPICAL_RATIO}x the {bare_p50}us of \
+        (true, _) => {
+            lgwks_std::trace::debug!(?path_p50, ?bare_p50, "append_verdict: returns an error");
+            Err(format!(
+                "the median append took {path_p50}us, more than {TYPICAL_RATIO}x the {bare_p50}us of \
              the bare durable write beside it plus {FIXED_COST_US}us of its own work"
-        )),
-        (false, true) => Err(format!(
-            "{path_stalls} of {} appends took {STALL_US}us or more, so the p99 is a stall, and the \
+            ))
+        }
+        (false, true) => {
+            lgwks_std::trace::debug!(?path_stalls, "append_verdict: returns an error");
+            Err(format!(
+                "{path_stalls} of {} appends took {STALL_US}us or more, so the p99 is a stall, and the \
              bare durable writes beside them stalled {bare_stalls} times: the stalls are the \
              path's, not the host's",
-            path.len()
-        )),
+                path.len()
+            ))
+        }
         (false, false) => Ok(()),
     }
 }

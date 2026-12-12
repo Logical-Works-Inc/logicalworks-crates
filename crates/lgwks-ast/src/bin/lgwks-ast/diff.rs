@@ -269,10 +269,11 @@ fn usage(err: &mut impl Write, message: &str) -> io::Result<ExitCode> {
 fn is_directory(root: &Path) -> Result<bool, DiffError> {
     match std::fs::metadata(root) {
         Ok(metadata) => Ok(metadata.is_dir()),
-        Err(cause) => Err(DiffError::Stat {
-            path: root.to_path_buf(),
-            cause,
-        }),
+        Err(cause) => {
+            lgwks_std::trace::debug!(?root, %cause, "script diff: the root cannot be read");
+            let path = root.to_path_buf();
+            Err(DiffError::Stat { path, cause })
+        }
     }
 }
 

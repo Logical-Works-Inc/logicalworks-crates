@@ -28,7 +28,7 @@ pub(super) const DEFAULT_TOP: usize = 20;
 
 /// The most rows `--top` may ask for: the table is for a reader, and a census
 /// of a whole estate has fewer shapes than this that recur at all.
-const MAX_TOP: usize = 1_000;
+pub(super) const MAX_TOP: usize = 1_000;
 
 /// How many sites a row names.
 const SITES_SHOWN: usize = 3;
@@ -47,17 +47,13 @@ const TIGHT_BEFORE: &str = ".,;?)]:";
 /// Punctuation written with no space after it.
 const TIGHT_AFTER: &str = ".([&!";
 
-/// The row count `--top` names.
-///
-/// # Errors
-///
-/// `value` is not a whole number from 1 to [`MAX_TOP`].
-pub(super) fn rows(value: &str) -> Result<usize, String> {
+/// The row count `--top` names, or `None` when `value` is not a whole number
+/// from 1 to [`MAX_TOP`].
+pub(super) fn rows(value: &str) -> Option<usize> {
     value
         .parse::<usize>()
         .ok()
         .filter(|count| (1..=MAX_TOP).contains(count))
-        .ok_or_else(|| format!("--top takes a row count from 1 to {MAX_TOP}, not `{value}`"))
 }
 
 /// Print the census of everything `readings` read.

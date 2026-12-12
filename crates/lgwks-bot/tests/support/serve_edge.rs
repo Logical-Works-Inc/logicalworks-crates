@@ -302,12 +302,18 @@ pub(crate) fn decode_draft(body: &[u8]) -> Result<String, (u16, String)> {
     match lgwks_std::json::from_slice::<Value>(body) {
         Ok(value) => match value.get("title").and_then(|title| title.as_str()) {
             Some(title) => Ok(format!("draft:{title}")),
-            None => Err((
-                400u16,
-                String::from("the body does not decode as DraftRequest: missing field `title`"),
-            )),
+            None => {
+                lgwks_std::trace::debug!("serve edge: the draft body has no title");
+                Err((
+                    400u16,
+                    String::from("the body does not decode as DraftRequest: missing field `title`"),
+                ))
+            }
         },
-        Err(error) => Err((400u16, format!("the body is not JSON: {error}"))),
+        Err(error) => {
+            lgwks_std::trace::debug!(%error, "serve edge: the draft body is not JSON");
+            Err((400u16, format!("the body is not JSON: {error}")))
+        }
     }
 }
 
@@ -357,7 +363,10 @@ impl ChildGuard {
             }
             match child.wait() {
                 Ok(_) => Ok(()),
-                Err(error) => Err(format!("the child did not exit: {error}")),
+                Err(error) => {
+                    lgwks_std::trace::debug!("stop: returns an error");
+                    Err(format!("the child did not exit: {error}"))
+                }
             }
         } else {
             Ok(())

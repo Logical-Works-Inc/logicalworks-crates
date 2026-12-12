@@ -74,6 +74,7 @@ pub(crate) fn decode_request(bytes: &[u8]) -> Result<DraftRequest, (u16, String)
                 format!("the body does not decode as DraftRequest: {error}"),
             );
             lgwks_std::trace::debug!("estate-serve: the body is refused");
+            lgwks_std::trace::debug!(?refusal, "decode_request: returns an error");
             Err(refusal)
         }
     }

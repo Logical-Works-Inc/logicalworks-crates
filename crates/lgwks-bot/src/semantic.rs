@@ -527,7 +527,10 @@ impl<E: Embedder> SemanticResolver<E> {
             // is either a panic or a silent comparison of unlike things, and
             // reporting "nothing matched" would blame the utterance for a
             // provider defect.
-            Ok(_) | Err(_) => Err(DegradedReason::EmbedderUnavailable),
+            Ok(_) | Err(_) => {
+                lgwks_std::trace::debug!("embed: returns DegradedReason::EmbedderUnavailable");
+                Err(DegradedReason::EmbedderUnavailable)
+            }
         }
     }
 
@@ -563,7 +566,10 @@ impl<E: Embedder> SemanticResolver<E> {
     fn ensure_measurable(metric: &Cosine, vector: &[f32]) -> Result<(), DegradedReason> {
         match metric.try_score(vector, vector) {
             Ok(_) => Ok(()),
-            Err(reason) => Err(Self::degrade(&reason)),
+            Err(reason) => {
+                lgwks_std::trace::debug!(?reason, "ensure_measurable: returns an error");
+                Err(Self::degrade(&reason))
+            }
         }
     }
 

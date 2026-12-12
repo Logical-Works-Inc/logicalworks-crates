@@ -144,17 +144,19 @@ impl Endpoint {
         }
     }
 
-    /// A refusal of this endpoint's, with `certainty` and `cause`.
-    fn refusal(&self, certainty: DispatchCertainty, cause: String) -> EcsError {
-        EcsError::from(KernelError::DomainError {
+    /// A refusal of this endpoint's, with `certainty` and `cause`, signalled
+    /// where it is made.
+    fn refusal<T>(&self, certainty: DispatchCertainty, cause: String) -> Result<T, EcsError> {
+        lgwks_std::trace::debug!(url = %self.url, ?certainty, %cause, "net: the endpoint refuses");
+        Err(EcsError::from(KernelError::DomainError {
             domain: ENDPOINT.into(),
             certainty,
             cause,
-        })
+        }))
     }
 
     /// The malformed-URL refusal: a spec bug, and nothing was sent.
-    fn invalid_url(&self) -> EcsError {
+    fn invalid_url<T>(&self) -> Result<T, EcsError> {
         self.refusal(
             DispatchCertainty::Refused,
             "invalid endpoint URL (absolute http(s) URI required)".into(),
@@ -165,10 +167,10 @@ impl Endpoint {
     fn pooled(&self) -> Result<http::Client, EcsError> {
         match self.client {
             Ok(ref pooled) => Ok(pooled.clone()),
-            Err(ref setup) => Err(self.refusal(
+            Err(ref setup) => self.refusal(
                 DispatchCertainty::Refused,
                 format!("the endpoint's client could not be built: {setup}"),
-            )),
+            ),
         }
     }
 
@@ -215,7 +217,7 @@ impl verb::Observe for Endpoint {
         .await?
         {
             Ok((status, bytes)) => Ok(NetState::new(status, true, preview_text(&bytes))),
-            Err(http::Error::InvalidUrl) => Err(self.invalid_url()),
+            Err(http::Error::InvalidUrl) => self.invalid_url(),
             Err(transport) => {
                 lgwks_std::trace::debug!(%transport, "poll: the endpoint is unreachable");
                 Ok(NetState::new(0, false, String::new()))
@@ -252,12 +254,12 @@ impl verb::Query for Endpoint {
         {
             Ok(items) => Ok(items),
             Err(Paginate::Fetch(client::Listing::Http(http::Error::InvalidUrl))) => {
-                Err(self.invalid_url())
+                self.invalid_url()
             }
             Err(refused @ Paginate::LimitExceeded { .. }) => {
-                Err(self.refusal(DispatchCertainty::Refused, refused.to_string()))
+                self.refusal(DispatchCertainty::Refused, refused.to_string())
             }
-            Err(failed) => Err(self.refusal(DispatchCertainty::NotDelivered, failed.to_string())),
+            Err(failed) => self.refusal(DispatchCertainty::NotDelivered, failed.to_string()),
         }
     }
 
@@ -296,11 +298,14 @@ impl verb::Execute for Endpoint {
                 true,
                 preview_text(reply.body()),
             )),
-            Err(http::Error::InvalidUrl) => Err(self.invalid_url()),
-            Err(transport) => Err(EcsError::from(KernelError::EffectIndeterminate {
-                domain: ENDPOINT.into(),
-                cause: format!("the post may have reached the endpoint: {transport}"),
-            })),
+            Err(http::Error::InvalidUrl) => self.invalid_url(),
+            Err(transport) => {
+                lgwks_std::trace::debug!(%transport, "net: the post may have reached the endpoint");
+                Err(EcsError::from(KernelError::EffectIndeterminate {
+                    domain: ENDPOINT.into(),
+                    cause: format!("the post may have reached the endpoint: {transport}"),
+                }))
+            }
         }
     }
 

@@ -42,7 +42,10 @@ fn file_bytes(path: &std::path::Path) -> std::io::Result<Option<Vec<u8>>> {
     match std::fs::read(path) {
         Ok(bytes) => Ok(Some(bytes)),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(error),
+        Err(error) => {
+            lgwks_std::trace::debug!(?error, "file_bytes: returns an error");
+            Err(error)
+        }
     }
 }
 

@@ -100,7 +100,7 @@ all 18. They were `api_path`; `with_language`, `with_language_version`, `with_ru
 
 ## Merge: same job twice
 - `genesis_head`, one signature, three copies: `crates/lgwks-bot/src/task/ledger.rs:81`,
-  `crates/lgwks-bot/src/task/store.rs:143`, `crates/lgwks-bot/src/tenant_store/record.rs:30`.
+  `crates/lgwks-bot/src/task/store.rs:147`, `crates/lgwks-bot/src/tenant_store/record.rs:30`.
 - `auto_workers`, one signature: `crates/lgwks-bot/src/app.rs:650` and `crates/lgwks-bot/src/ecs/requests.rs:290`.
 - The two repeated blocks above, and the `serve` and `estate` test pairs.
 
@@ -109,6 +109,6 @@ Each file sits in its ADR 0052 planned crate and imports a crate that one may no
 
 - Fixed by #991: the sweep driver, which imported `rt::task`, `rt::sync` and `task`, now sits in `crates/lgwks-bot/src/rt/sweep.rs:1`; only the port stays in `crates/lgwks-bot/src/sealed/sweep.rs:1`.
 - Fixed by #991: the run-store read types, which imported `script::run_store`, now sit in `crates/lgwks-bot/src/task/store/sealed_read.rs:1`.
-- `crates/lgwks-bot/src/rt/runtime.rs:461`, `:464` (rt) import `rt::estate` (app) and `task` (script).
+- `crates/lgwks-bot/src/rt/runtime.rs:464`, `:467` (rt) import `rt::estate` (app) and `task` (script).
 - `crates/lgwks-bot/src/script/serve.rs:8` (script) imports `rt::serve` (app).
 - `crates/lgwks-bot/src/ecs.rs:219`, `:234` (world) re-export `cell` and `ecs::requests` (app).

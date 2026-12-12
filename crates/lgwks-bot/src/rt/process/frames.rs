@@ -305,11 +305,14 @@ impl Frames {
                 source,
                 records,
                 retained_bytes,
-            }) => Err(FrameReadError {
-                source,
-                frames: records.len(),
-                payload_bytes: retained_bytes,
-            }),
+            }) => {
+                lgwks_std::trace::debug!(?source, "read: returns FrameReadError");
+                Err(FrameReadError {
+                    source,
+                    frames: records.len(),
+                    payload_bytes: retained_bytes,
+                })
+            }
         }
     }
 
@@ -546,7 +549,13 @@ fn read_counted<R: std::io::Read>(stream: &mut R, buf: &mut [u8]) -> Result<usiz
         Ok(Some(filled)) => Ok(filled),
         // The counted read's only refusal is the device's, and it is kept as its
         // own error rather than flattened: a caller decides a retry by kind.
-        Err(crate::journal::JournalError::Storage(source)) => Err(source),
-        Err(other) => Err(io::Error::other(other.to_string())),
+        Err(crate::journal::JournalError::Storage(source)) => {
+            lgwks_std::trace::debug!(?source, "read_counted: returns an error");
+            Err(source)
+        }
+        Err(other) => {
+            lgwks_std::trace::debug!(?other, "read_counted: returns an error");
+            Err(io::Error::other(other.to_string()))
+        }
     }
 }

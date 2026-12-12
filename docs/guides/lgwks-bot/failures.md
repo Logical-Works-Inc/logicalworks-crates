@@ -3,7 +3,7 @@
 Pages of this guide: [polls and actions](failures.md) · [worked example](failures-example.md) · [uncertain effects](failures-effects.md) · [reporting order](failures-order.md)
 
 Both entry points return `Result<usize, EcsError>`: `Bot::tick` is the
-synchronous adapter (`crates/lgwks-bot/src/ecs/bot.rs:542`) and `Bot::tick_async` is
+synchronous adapter (`crates/lgwks-bot/src/ecs/bot.rs:545`) and `Bot::tick_async` is
 the one to `await` from inside a runtime (`crates/lgwks-bot/src/ecs/bot.rs:317`).
 Four different things can produce an `Err`. Three are failures that mean
 different things for your data. The distinction is the difference between a

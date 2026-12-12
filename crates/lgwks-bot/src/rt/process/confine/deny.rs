@@ -99,10 +99,10 @@ pub(crate) fn user_runtime_dir(root: &Path, uid: u32) -> Option<PathBuf> {
 /// `unshare`.
 #[cfg(target_os = "linux")]
 fn deny_wrapper<'a>(paths: impl Iterator<Item = &'a Path>) -> io::Result<std::process::Command> {
-    if Path::new(BWRAP).exists() {
+    if on_path(BWRAP) {
         return Ok(bwrap_deny(paths));
     }
-    if Path::new(UNSHARE).exists() {
+    if on_path(UNSHARE) {
         return Ok(unshare_deny(paths));
     }
     lgwks_std::trace::warn!("no mount-namespace wrapper on this host");
@@ -110,6 +110,24 @@ fn deny_wrapper<'a>(paths: impl Iterator<Item = &'a Path>) -> io::Result<std::pr
         io::ErrorKind::Unsupported,
         "lgwks_bot: denying a subtree on Linux needs bwrap or unshare",
     ))
+}
+
+/// Whether `program` is on this process's `PATH`, judged as `execvp` would
+/// judge it, so the wrapper picked is the one the spawn will run.
+#[cfg(target_os = "linux")]
+fn on_path(program: &str) -> bool {
+    let Some(path) = std::env::var_os("PATH") else {
+        lgwks_std::trace::warn!(program, "no PATH to find a confinement wrapper on");
+        return false;
+    };
+    let base = match std::env::current_dir() {
+        Ok(base) => base,
+        Err(error) => {
+            lgwks_std::trace::warn!(%error, program, "no working directory to read PATH against");
+            return false;
+        }
+    };
+    crate::rt::process::resolve::find_on_path(std::ffi::OsStr::new(program), &path, &base).is_some()
 }
 
 /// Whether this host lets an unprivileged process open the mount namespace a
@@ -133,7 +151,7 @@ fn mount_namespace_available() -> io::Result<()> {
             }
         };
         command
-            .arg("/bin/true")
+            .arg("true")
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null());
@@ -159,20 +177,21 @@ fn mount_namespace_available() -> io::Result<()> {
 /// Every other target has no denial wrapper.
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
 fn deny_platform(_denied: &DenyBeneath) -> io::Result<Command> {
+    lgwks_std::trace::debug!("deny_platform: returns an error");
     Err(io::Error::new(
         io::ErrorKind::Unsupported,
         "lgwks_bot: denying a subtree is supported on macOS and Linux only",
     ))
 }
 
-/// The `bwrap` that overmounts denials, and the `unshare` fallback. Text, not
-/// a `Path`: `Path::new` is not callable in a const on the pinned toolchain.
+/// The `bwrap` that overmounts denials, a bare name the OS resolves on PATH
+/// (crates#890), as is every wrapper below.
 #[cfg(target_os = "linux")]
-const BWRAP: &str = "/usr/bin/bwrap";
+const BWRAP: &str = "bwrap";
 
 /// The `unshare` that opens a mount namespace when `bwrap` is absent.
 #[cfg(target_os = "linux")]
-const UNSHARE: &str = "/usr/bin/unshare";
+const UNSHARE: &str = "unshare";
 
 /// `bwrap --dev-bind / / --tmpfs <denied>... --`: the child sees its own root
 /// except for the denied subtrees, which read as empty directories. A plain
@@ -217,7 +236,7 @@ while :; do
   fi
   index=$((index+1))
 done
-exec /usr/bin/setpriv --no-new-privs --bounding-set=-all --inh-caps=-all --ambient-caps=-all -- "$@""#;
+exec setpriv --no-new-privs --bounding-set=-all --inh-caps=-all --ambient-caps=-all -- "$@""#;
     let mut command = std::process::Command::new(UNSHARE);
     command.arg("-m");
     command.arg("-r");

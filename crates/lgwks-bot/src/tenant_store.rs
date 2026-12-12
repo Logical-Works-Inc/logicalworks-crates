@@ -399,7 +399,12 @@ impl Drop for LockGuard {
     /// close the kernel already ran — and the wake only hurries waiters in
     /// this process; a waiter in another process notices on its next attempt.
     fn drop(&mut self) {
-        drop(self._file.unlock());
+        // A failed unlock is logged and the wake still runs: closing the file at
+        // the end of this drop releases the advisory lock regardless, so a waiter
+        // is never stranded behind an unlock error.
+        if let Err(cause) = self._file.unlock() {
+            lgwks_std::trace::warn!(%cause, "tenant store: unlock failed; the close releases the lock");
+        }
         let mut generation = lock(&RELEASES.generation);
         *generation = generation.wrapping_add(1);
         RELEASES.released.notify_all();
@@ -495,6 +500,7 @@ fn lane_ready(
     if ready(&slot.state) {
         Ok(())
     } else {
+        lgwks_std::trace::debug!(?run_id, "lane_ready: returns an error");
         Err(lane_lost(run_id, lane, step))
     }
 }

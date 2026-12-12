@@ -205,7 +205,10 @@ impl Gh {
         let mut supervisor = Supervisor::new(1);
         match supervisor.run_process(&spec).await {
             Ok(run) => Ok(outcome_of(&run)),
-            Err(source) => Err(GhError::Process(source)),
+            Err(source) => {
+                lgwks_std::trace::debug!(?source, "run_spec: returns GhError::Process");
+                Err(GhError::Process(source))
+            }
         }
     }
 
@@ -502,17 +505,21 @@ impl GhOutcome {
                     lgwks_std::trace::debug!(error = ?refusal.as_ref().err(), "require_success: returning an error to the caller");
                     return refusal;
                 }
+                lgwks_std::trace::debug!(?what, "require_success: returns GhError::Transport");
                 Err(GhError::Transport {
                     what: what.to_owned(),
                     exit_code: Some(code),
                     stderr: self.stderr.clone(),
                 })
             }
-            None => Err(GhError::Transport {
-                what: what.to_owned(),
-                exit_code: None,
-                stderr: self.stderr.clone(),
-            }),
+            None => {
+                lgwks_std::trace::debug!(?what, "require_success: returns GhError::Transport");
+                Err(GhError::Transport {
+                    what: what.to_owned(),
+                    exit_code: None,
+                    stderr: self.stderr.clone(),
+                })
+            }
         }
     }
 }

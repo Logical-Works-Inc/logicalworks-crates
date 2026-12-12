@@ -512,6 +512,7 @@ fn validate_signal(key: &[u8; 32], body: &[u8], tag_hex: &str) -> Result<(), Cer
     if presented.ct_eq(&wanted) {
         Ok(())
     } else {
+        lgwks_std::trace::debug!("validate_signal: returns CeremonyFailed::Mismatch");
         Err(CeremonyFailed::Mismatch {
             what: "invalid signal signature",
         })

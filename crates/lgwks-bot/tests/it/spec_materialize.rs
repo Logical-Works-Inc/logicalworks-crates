@@ -286,7 +286,10 @@ fn materialize(json: &str, grants: &GrantSet) -> TestResult<Bot> {
 fn admit(json: &str, grants: &GrantSet, effects: EffectScope) -> Result<Bot, Admission> {
     match BotSpec::from_json(json) {
         Ok(spec) => Bot::from_spec(&spec, &SPEC_DOMAINS, grants, effects),
-        Err(cause) => Err(Admission::Refused(cause)),
+        Err(cause) => {
+            lgwks_std::trace::debug!(?cause, "admit: returns Admission::Refused");
+            Err(Admission::Refused(cause))
+        }
     }
 }
 

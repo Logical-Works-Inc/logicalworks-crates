@@ -456,11 +456,14 @@ struct Release {
 /// refused — and a helper that accepted either would hide which one happened.
 fn stalled_tick(bot: &mut Bot) -> TestResult {
     match bot.tick() {
-        Ok(fired) => Err(format!(
-            "a source that never resolved read as a {fired}-effect quiet tick; the \
+        Ok(fired) => {
+            lgwks_std::trace::debug!(?fired, "stalled_tick: returns an error");
+            Err(format!(
+                "a source that never resolved read as a {fired}-effect quiet tick; the \
              cancellation has to be reported"
-        )
-        .into()),
+            )
+            .into())
+        }
         Err(error) => {
             assert!(
                 matches!(error, EcsError::PollStalled { .. }),

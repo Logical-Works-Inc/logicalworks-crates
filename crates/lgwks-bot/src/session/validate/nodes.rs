@@ -387,6 +387,10 @@ pub(super) fn check_target(
     if nodes.contains_key(target) {
         Ok(())
     } else {
+        lgwks_std::trace::debug!(
+            ?from,
+            "check_target: returns SessionError::InvalidTransitionTarget"
+        );
         Err(SessionError::InvalidTransitionTarget {
             from: from.to_owned(),
             target: target.to_owned(),

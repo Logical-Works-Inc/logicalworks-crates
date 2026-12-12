@@ -258,6 +258,7 @@ impl Held {
             *tokens = tokens.saturating_sub(MILLI);
             return Ok(());
         }
+        lgwks_std::trace::debug!(?tokens, "spend: returns MILLI");
         Err(MILLI
             .saturating_sub(*tokens)
             .div_ceil(u64::from(rate.per_second).max(1)))

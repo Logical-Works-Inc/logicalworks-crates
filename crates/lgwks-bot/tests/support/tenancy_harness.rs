@@ -103,10 +103,13 @@ where
 {
     match lgwks_bot::rt::time::timeout(bound, submission).await {
         Ok(value) => Ok(value),
-        Err(_) => Err(format!(
-            "{where_awaited} never resolved within {bound:?}: a contended \
+        Err(_) => {
+            lgwks_std::trace::debug!(?where_awaited, "bounded: returns an error");
+            Err(format!(
+                "{where_awaited} never resolved within {bound:?}: a contended \
              submission parked and nothing returned a permit to it"
-        )),
+            ))
+        }
     }
 }
 

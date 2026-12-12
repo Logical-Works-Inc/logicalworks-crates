@@ -93,7 +93,10 @@ fn verdict_of(outcome: &Outcome) -> Result<Verdict, String> {
         (Some(only), 1) if only.kind() == RefusalKind::BoundExceeded => Reason::of(only.message())
             .map(Verdict::Bound)
             .ok_or_else(|| format!("a bound no rule names: {}", only.message())),
-        _ => Err(format!("refused for another reason: {refusals:?}")),
+        _ => {
+            lgwks_std::trace::debug!("verdict_of: returns an error");
+            Err(format!("refused for another reason: {refusals:?}"))
+        }
     }
 }
 
@@ -143,6 +146,7 @@ impl Rig {
                 Verdict::Bound(_) => return Ok(admitted),
             }
         }
+        lgwks_std::trace::debug!("greedy: returns an error");
         Err(format!("{tenant} was never refused"))
     }
 }

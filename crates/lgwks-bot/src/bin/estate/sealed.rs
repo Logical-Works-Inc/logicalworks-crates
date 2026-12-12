@@ -372,6 +372,7 @@ fn restarted(evening: &Evening, out: &mut impl Write) -> Result<(), SealedError>
 /// names the feature that carries it rather than failing silently.
 #[cfg(not(feature = "sealed"))]
 fn prove(_dir: &Path, _out: &mut impl Write) -> Result<(), SealedError> {
+    lgwks_std::trace::debug!("prove: returns SealedError::Usage");
     Err(SealedError::Usage(
         "the sealed journey needs `--features sealed`".to_owned(),
     ))

@@ -307,6 +307,7 @@ pub(super) fn scan(
 /// The refusal that the file's frame at `index` is corrupt in `kind`.
 #[cfg(feature = "wire")]
 fn corrupt<T>(index: u64, kind: CorruptionKind) -> Result<T, JournalError> {
+    lgwks_std::trace::debug!(?index, "corrupt: returns JournalError::Corrupt");
     Err(JournalError::Corrupt(Box::new(Corruption::new(
         index, kind,
     ))))

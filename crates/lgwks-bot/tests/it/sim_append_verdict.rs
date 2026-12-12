@@ -156,7 +156,10 @@ fn stall_host(rng: &mut Rng, sweep: &mut Sweep) -> TestResult {
 fn refusal(seed: u64, verdict: Result<(), String>) -> Result<String, String> {
     match verdict {
         Err(reason) => Ok(reason),
-        Ok(()) => Err(format!("seed {seed}: the sweep was not refused")),
+        Ok(()) => {
+            lgwks_std::trace::debug!("refusal: returns an error");
+            Err(format!("seed {seed}: the sweep was not refused"))
+        }
     }
 }
 

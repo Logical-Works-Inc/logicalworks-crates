@@ -205,11 +205,14 @@ impl RunRecords for RunStore {
         };
         match definition.drift_from(&recorded) {
             Some(drift) => Ok(drift),
-            None => Err(FlowError::failed(format!(
-                "run {} was refused as incompatible and yet agrees with the declared \
+            None => {
+                lgwks_std::trace::debug!(?run, "drift: returns an error");
+                Err(FlowError::failed(format!(
+                    "run {} was refused as incompatible and yet agrees with the declared \
                  definition; refusing to name an axis for a disagreement that is not there",
-                run.id().to_hex()
-            ))),
+                    run.id().to_hex()
+                )))
+            }
         }
     }
 

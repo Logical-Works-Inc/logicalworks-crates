@@ -302,6 +302,15 @@ priority = 50
 [test-groups]
 file-churn = { max-threads = 3 }
 storefront-cargo = { max-threads = 1 }
+serial-budget = { max-threads = 1 }
+
+# larry#224: a wall-clock bound asserted beside the parallel suite measures the
+# neighbours' load (0.96 s alone, 6.56 s under nextest). gh_issue's two tests
+# prove a fence and a settle wait on the flow's virtual clock and not in real
+# time (`elapsed` under the virtual schedule), so they run one at a time.
+[[profile.default.overrides]]
+filter = 'package(lgwks_bot) & binary(it) & test(/^gh_issue::(a_flow_opens_an_issue_and_reads_it_back|a_lost_answer_that_landed_nowhere_is_indeterminate_after_the_settle)$/)'
+test-group = 'serial-budget'
 
 [[profile.default.overrides]]
 filter = '(package(lgwks_bot) & binary(it) & test(/^(sim_cas_disk|sim_cas_corrupt|sim_cas_execute|sim_cas|sim_journal|sim_tenant_store)::/)) | (package(lgwks_deps) & binary(it) & test(/^sim_vendor_coverage::/)) | (package(lgwks_std) & binary(it) & test(/^sim_fs_walk(_prune)?::/))'

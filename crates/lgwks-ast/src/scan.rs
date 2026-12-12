@@ -21,6 +21,11 @@
 //! adds (ADR 0012); and raw-process, a process `Command` built by hand where the
 //! `Supervisor` belongs (#1160).
 //!
+//! [`scan_tree`] scans a crate's files as one module tree (#946, ADR 0121): a
+//! file loaded only through test-only `mod` declarations is test code, so the
+//! error rules pass it over as they pass over a `#[cfg(test)]` item in a file.
+//! [`test_only_files`] answers which files those are.
+//!
 //! # Examples
 //!
 //! ```

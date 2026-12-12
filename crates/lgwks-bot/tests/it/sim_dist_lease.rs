@@ -191,10 +191,13 @@ fn check_authority(authority: &AuthorityHandle, model: &Model, seed: u64) -> Tes
             );
             Ok(())
         }
-        (found, wanted) => Err(format!(
-            "seed {seed}: the authority holder {found:?} must be the modeled {wanted:?}"
-        )
-        .into()),
+        (found, wanted) => {
+            lgwks_std::trace::debug!("check_authority: returns an error");
+            Err(format!(
+                "seed {seed}: the authority holder {found:?} must be the modeled {wanted:?}"
+            )
+            .into())
+        }
     }
 }
 

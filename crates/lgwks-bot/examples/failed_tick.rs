@@ -108,6 +108,7 @@ impl Execute for Fail {
 
     async fn execute_action(&self, call: (Auth, &u32)) -> Result<(), EcsError> {
         call.0.check(self.required_caps())?;
+        lgwks_std::trace::debug!("execute_action: returns EcsError::Kernel");
         Err(EcsError::Kernel(KernelError::DomainError {
             domain: "test::fail".into(),
             certainty: DispatchCertainty::NotDelivered,

@@ -64,7 +64,9 @@ fn deviation(cause: String) -> Deviation {
 
 /// A door's refusal: the deviation `cause`, emitted, returned as the door's own result.
 fn refuse<T>(cause: impl Into<String>) -> Result<T, Deviation> {
-    Err(deviation(cause.into()))
+    let cause: String = cause.into();
+    lgwks_std::trace::debug!(%cause, "estate-smoke: a door refuses");
+    Err(deviation(cause))
 }
 
 /// The versioned record write: a first write installs, a stale one is a typed conflict that is

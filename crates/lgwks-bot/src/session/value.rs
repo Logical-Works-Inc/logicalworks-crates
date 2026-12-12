@@ -157,12 +157,15 @@ impl VarType {
             Self::String => Ok(Value::String(answer.to_owned())),
             Self::Integer => match trimmed.parse::<i64>() {
                 Ok(value) => Ok(Value::Integer(value)),
-                Err(error) => Err(match *error.kind() {
-                    IntErrorKind::PosOverflow | IntErrorKind::NegOverflow => {
-                        AnswerRejection::IntegerOutOfRange
-                    }
-                    _ => AnswerRejection::NotAnInteger,
-                }),
+                Err(error) => {
+                    lgwks_std::trace::debug!(?error, "decode_answer: returns an error");
+                    Err(match *error.kind() {
+                        IntErrorKind::PosOverflow | IntErrorKind::NegOverflow => {
+                            AnswerRejection::IntegerOutOfRange
+                        }
+                        _ => AnswerRejection::NotAnInteger,
+                    })
+                }
             },
             Self::Boolean => {
                 if trimmed.eq_ignore_ascii_case("true") || trimmed.eq_ignore_ascii_case("yes") {
@@ -172,6 +175,7 @@ impl VarType {
                 {
                     Ok(Value::Boolean(false))
                 } else {
+                    lgwks_std::trace::debug!("decode_answer: returns AnswerRejection::NotABoolean");
                     Err(AnswerRejection::NotABoolean)
                 }
             }

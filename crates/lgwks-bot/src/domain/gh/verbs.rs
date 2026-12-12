@@ -64,16 +64,15 @@ impl GhQuery {
         let args = self.gh.args_for(&rest);
         match self.gh.call(&args).await {
             // Nothing ran, so a retry cannot duplicate anything.
-            Err(GhError::NoRunner) | Ok(GhOutcome { .. }) => Err(KernelError::DomainError {
-                domain: String::from("gh::api"),
-                certainty: DispatchCertainty::Refused,
-                cause: GhError::NoRunner.to_string(),
-            }),
-            Err(source) => Err(KernelError::DomainError {
-                domain: String::from("gh::api"),
-                certainty: DispatchCertainty::NotDelivered,
-                cause: source.to_string(),
-            }),
+            Err(GhError::NoRunner) | Ok(GhOutcome { .. }) => {
+                lgwks_std::trace::debug!("gh: this build has no process runner");
+                Err(KernelError::DomainError {
+                    domain: String::from("gh::api"),
+                    certainty: DispatchCertainty::Refused,
+                    cause: GhError::NoRunner.to_string(),
+                })
+            }
+            Err(source) => not_delivered(&source),
         }
     }
 
@@ -87,6 +86,10 @@ impl GhQuery {
             Err(GhError::Process(crate::rt::process::ProcessRunError::Refused))
             | Err(GhError::Process(crate::rt::process::ProcessRunError::NotStarted { .. })) => {
                 // Nothing ran, so a retry cannot duplicate.
+                lgwks_std::trace::debug!(
+                    program = %self.gh.program,
+                    "gh: the GitHub client did not start"
+                );
                 Err(KernelError::DomainError {
                     domain: String::from("gh::api"),
                     certainty: DispatchCertainty::Refused,
@@ -96,18 +99,26 @@ impl GhQuery {
             // The child started: whatever it was about to do may have happened,
             // so this is indeterminate rather than a clean failure.
             Err(GhError::Process(crate::rt::process::ProcessRunError::AfterStart { source })) => {
+                lgwks_std::trace::debug!(%source, "gh: the client started but did not settle");
                 Err(KernelError::EffectIndeterminate {
                     domain: String::from("gh::api"),
                     cause: format!("the GitHub client started but did not settle: {source}"),
                 })
             }
-            Err(source) => Err(KernelError::DomainError {
-                domain: String::from("gh::api"),
-                certainty: DispatchCertainty::NotDelivered,
-                cause: source.to_string(),
-            }),
+            Err(source) => not_delivered(&source),
         }
     }
+}
+
+/// The refusal for a GitHub call that failed before its effect could land,
+/// signalled where it is made.
+fn not_delivered(source: &GhError) -> Result<GhOutcome, KernelError> {
+    lgwks_std::trace::debug!(%source, "gh: the call was not delivered");
+    Err(KernelError::DomainError {
+        domain: String::from("gh::api"),
+        certainty: DispatchCertainty::NotDelivered,
+        cause: source.to_string(),
+    })
 }
 
 /// The GitHub binding as an observe surface: repeated snapshots of a pull
@@ -149,14 +160,17 @@ impl verb::Observe for PrSnapshotSource {
         call.0.check(self.required_caps())?;
         match self.gh.snapshot(&self.pull).await {
             Ok(snapshot) => Ok(snapshot),
-            Err(source) => Err(match source.credential_rejection(self.domain_id()) {
-                Some(rejection) => rejection,
-                None => EcsError::from(KernelError::DomainError {
-                    domain: self.domain_id().into(),
-                    certainty: DispatchCertainty::NotDelivered,
-                    cause: source.to_string(),
-                }),
-            }),
+            Err(source) => {
+                lgwks_std::trace::debug!(?source, "poll: returns an error");
+                Err(match source.credential_rejection(self.domain_id()) {
+                    Some(rejection) => rejection,
+                    None => EcsError::from(KernelError::DomainError {
+                        domain: self.domain_id().into(),
+                        certainty: DispatchCertainty::NotDelivered,
+                        cause: source.to_string(),
+                    }),
+                })
+            }
         }
     }
 

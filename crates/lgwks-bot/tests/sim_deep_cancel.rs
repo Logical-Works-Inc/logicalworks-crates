@@ -45,11 +45,9 @@ const SEEDS: [u64; 8] = [0, 1, 2, 3, 4, 42, 1_337, 65_535];
 /// harness running on a default-sized stack.
 const SMALL_STACK: usize = 256 * 1024;
 
-/// How many times the parent looks at a child before declaring a hang.
-const GUARD_POLLS: u32 = 600;
-
-/// How long the parent waits between looks.
-const GUARD_POLL_INTERVAL: Duration = Duration::from_millis(20);
+/// How long the parent waits for a child before declaring a hang: the bound
+/// the old 600 looks of 20 ms each added up to.
+const GUARD_DEADLINE: Duration = Duration::from_secs(12);
 
 /// The shallowest chain this family builds.
 const MIN_DEPTH: usize = 20_000;
@@ -197,48 +195,75 @@ fn trace_on_small_stack(seed: u64) -> TestResult {
 /// child cannot report a hang from the stack it was hung on.
 fn run_child(seed: u64, run: u32) -> Result<String, Box<dyn std::error::Error>> {
     let executable = std::env::current_exe()?;
-    // The build's own scratch directory plus the start instant keep concurrent
-    // runs (another worktree, another checkout of the same test) from reading
-    // each other's trace; a pid would not, because the OS reuses it.
-    let started = match std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
-        Ok(since) => since.as_nanos(),
-        // A clock set before the epoch still names an instant: how far before it.
-        Err(before) => before.duration().as_nanos(),
-    };
+    // The build's own scratch directory keeps another checkout's runs apart, and
+    // a fresh draw from the OS keeps concurrent runs of one checkout apart: a pid
+    // or a clock reading would not, the OS reuses the first and the second
+    // breaks replay. The draw names the file only; it never reaches the seeded
+    // journey, so the same seed still yields the same trace.
+    let nonce = u64::from_le_bytes(lgwks_std::random::bytes::<8>()?);
     let trace = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
-        .join(format!("sim-deep-cancel-{started}-{seed}-{run}.trace"));
+        .join(format!("sim-deep-cancel-{nonce:016x}-{seed}-{run}.trace"));
     discard(&trace)?;
     let mut child = std::process::Command::new(executable)
         .args([TEST_NAME, "--exact", "--nocapture"])
         .env(CHILD_ENV, "1")
         .env(SEED_ENV, seed.to_string())
         .env(TRACE_ENV, &trace)
+        .stdout(std::process::Stdio::piped())
         .spawn()?;
-    for _ in 0..GUARD_POLLS {
-        if let Some(status) = child.try_wait()? {
-            if !status.success() {
-                let refusal = Err(format!(
-                    "seed {seed} run {run}: the child exited with {status}; a stack overflow or \
-                 panic in the deep-cancel journey is the defect this bounds"
-                )
-                .into());
-                lgwks_std::trace::debug!(error = ?refusal.as_ref().err(), "run_child: returning an error to the caller");
-                return refusal;
+    let Some(mut output) = child.stdout.take() else {
+        child.kill()?;
+        child.wait()?;
+        lgwks_std::trace::debug!(?seed, "run_child: the child's stdout was not piped");
+        return Err("the child's stdout was not piped, so its exit cannot be awaited".into());
+    };
+    // The child's stdout reaches end of file when the child exits: that close
+    // is the event the parent waits on, under one deadline, instead of polling.
+    let finished = std::thread::scope(|scope| {
+        let (exited, exit) = std::sync::mpsc::sync_channel::<()>(1);
+        let reader = scope.spawn(move || {
+            let drained = std::io::copy(&mut output, &mut std::io::sink());
+            if let Err(gone) = exited.send(()) {
+                lgwks_std::trace::debug!(%gone, "run_child: the parent stopped waiting");
             }
-            let recorded = std::fs::read_to_string(&trace)?;
-            discard(&trace)?;
-            return Ok(recorded);
+            drained
+        });
+        let waited = exit.recv_timeout(GUARD_DEADLINE);
+        if waited.is_err() {
+            child.kill()?;
         }
-        pause_between_polls();
+        let status = child.wait()?;
+        match reader.join() {
+            Ok(drained) => {
+                drained?;
+            }
+            Err(panic) => {
+                lgwks_std::trace::debug!(?panic, "run_child: the stdout reader panicked");
+                return Err::<_, Box<dyn std::error::Error>>("the stdout reader panicked".into());
+            }
+        }
+        Ok((waited.is_ok(), status))
+    });
+    let (in_time, status) = finished?;
+    if !in_time {
+        lgwks_std::trace::debug!(?seed, "run_child: the child hung and was killed");
+        return Err(format!(
+            "seed {seed} run {run}: the child did not finish within {GUARD_DEADLINE:?} and was \
+             killed. A journey that never returns is the defect this bounds."
+        )
+        .into());
     }
-    child.kill()?;
-    child.wait()?;
-    Err(format!(
-        "seed {seed} run {run}: the child did not finish within {GUARD_POLLS} polls of \
-         {GUARD_POLL_INTERVAL:?} and was killed. A journey that never returns is the defect this \
-         bounds."
-    )
-    .into())
+    if !status.success() {
+        lgwks_std::trace::debug!(?seed, %status, "run_child: the child failed");
+        return Err(format!(
+            "seed {seed} run {run}: the child exited with {status}; a stack overflow or panic in \
+             the deep-cancel journey is the defect this bounds"
+        )
+        .into());
+    }
+    let recorded = std::fs::read_to_string(&trace)?;
+    discard(&trace)?;
+    Ok(recorded)
 }
 
 /// Remove a trace file, tolerating its absence.
@@ -250,18 +275,11 @@ fn discard(path: &std::path::Path) -> std::io::Result<()> {
     match std::fs::remove_file(path) {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(error),
+        Err(error) => {
+            lgwks_std::trace::debug!(?error, "discard: returns an error");
+            Err(error)
+        }
     }
-}
-
-/// Wait one poll interval without blocking an executor.
-///
-/// The parent branch of the watchdog is a plain process with no runtime and no
-/// reactor. A park is the synchronous wait the workspace names in place of
-/// `std::thread::sleep`; it returns early only if this thread is unparked, and
-/// nothing unparks it, so the interval is the poll interval either way.
-fn pause_between_polls() {
-    std::thread::park_timeout(GUARD_POLL_INTERVAL);
 }
 
 /// The seeded family: every journey finishes on a small stack, twice, and the

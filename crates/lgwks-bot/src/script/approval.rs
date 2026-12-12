@@ -320,6 +320,7 @@ where
     records
         .record(tenant, run, key, scope.path(), &definition, bytes)
         .await?;
+    lgwks_std::trace::debug!(?scope, "approval_in: returns an error");
     Err(parked_error(scope, run, key, &pending))
 }
 
@@ -365,6 +366,7 @@ async fn resume_parked(
     if nanos_of(scope.clock().now()) >= expires_at {
         return lapse(scope, records, run, key, &pending).await;
     }
+    lgwks_std::trace::debug!(?scope, "resume_parked: returns an error");
     Err(parked_error(scope, run, key, &pending))
 }
 

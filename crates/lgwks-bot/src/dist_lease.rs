@@ -245,6 +245,7 @@ impl LeaseAuthority {
         if lease.epoch == self.epoch {
             Ok(())
         } else {
+            lgwks_std::trace::debug!(?lease, "check: returns LeaseError::StaleEpoch");
             Err(LeaseError::StaleEpoch {
                 presented: lease.epoch,
                 current: self.epoch,

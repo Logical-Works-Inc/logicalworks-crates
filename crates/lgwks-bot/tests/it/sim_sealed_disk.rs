@@ -157,6 +157,7 @@ fn blame(at: At, tenant: usize, what: impl Display) -> Box<dyn Error> {
 
 /// Refuse with the seed attached, so a failing band names its seed.
 fn fail<Outcome>(at: At, tenant: usize, what: impl Display) -> Result<Outcome, Box<dyn Error>> {
+    lgwks_std::trace::debug!(tenant, %what, "sealed disk: the band refuses");
     Err(blame(at, tenant, what))
 }
 

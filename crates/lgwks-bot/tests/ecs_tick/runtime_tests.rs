@@ -260,8 +260,14 @@ pub(super) fn sibling_verdict<E: std::fmt::Display>(
 ) -> Result<(), String> {
     match joined {
         Some(Ok(verdict)) => verdict,
-        Some(Err(error)) => Err(format!("the sibling task did not finish: {error}")),
-        None => Err(String::from("the sibling task was never joined")),
+        Some(Err(error)) => {
+            lgwks_std::trace::debug!("sibling_verdict: returns an error");
+            Err(format!("the sibling task did not finish: {error}"))
+        }
+        None => {
+            lgwks_std::trace::debug!("sibling_verdict: returns an error");
+            Err(String::from("the sibling task was never joined"))
+        }
     }
 }
 

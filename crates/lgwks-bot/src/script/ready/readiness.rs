@@ -176,20 +176,33 @@ impl<T: Clone> Readiness<T> {
             // "this readiness already released" from "that signal was stale" —
             // two different repairs, and both common after a restart.
             Status::Released(released) if released == generation => {
+                lgwks_std::trace::debug!(?released, "ready: returns ReadinessError::AlreadyReady");
                 Err(ReadinessError::AlreadyReady {
                     what: Arc::clone(&self.inner.what),
                     generation: released,
                 })
             }
-            Status::Pending(_) => Err(self.mismatch(current, generation, false)),
-            Status::Released(_) => Err(self.mismatch(current, generation, false)),
-            Status::Closed(_) => Err(self.mismatch(current, generation, true)),
+            Status::Pending(_) => {
+                lgwks_std::trace::debug!(?current, "ready: returns an error");
+                Err(self.mismatch(current, generation, false))
+            }
+            Status::Released(_) => {
+                lgwks_std::trace::debug!(?current, "ready: returns an error");
+                Err(self.mismatch(current, generation, false))
+            }
+            Status::Closed(_) => {
+                lgwks_std::trace::debug!(?current, "ready: returns an error");
+                Err(self.mismatch(current, generation, true))
+            }
             Status::Failed {
                 generation: failed, ..
-            } => Err(ReadinessError::AlreadyFailed {
-                what: Arc::clone(&self.inner.what),
-                generation: failed,
-            }),
+            } => {
+                lgwks_std::trace::debug!(?failed, "ready: returns ReadinessError::AlreadyFailed");
+                Err(ReadinessError::AlreadyFailed {
+                    what: Arc::clone(&self.inner.what),
+                    generation: failed,
+                })
+            }
         }
     }
 
@@ -439,17 +452,26 @@ impl<T: Clone> Readiness<T> {
     fn resolve(&self, settled: Settled<T>, scope: &Scope) -> Result<Ready<T>, FlowError> {
         let at = scope.join("await-ready");
         match settled {
-            Settled::Waiting => Err(FlowError::failed(format!(
-                "{} settled between a dependant's admission and its first read",
-                self.inner.what
-            ))),
-            Settled::Ready { generation, value } => Ok(Ready { generation, value }),
-            Settled::Failed { generation, reason } => Err(ReadinessError::NotReady {
-                what: Arc::clone(&self.inner.what),
-                generation,
-                reason,
+            Settled::Waiting => {
+                lgwks_std::trace::debug!(
+                    what = %self.inner.what,
+                    "resolve: the value settled before its first read"
+                );
+                Err(FlowError::failed(format!(
+                    "{} settled between a dependant's admission and its first read",
+                    self.inner.what
+                )))
             }
-            .located(at)),
+            Settled::Ready { generation, value } => Ok(Ready { generation, value }),
+            Settled::Failed { generation, reason } => {
+                lgwks_std::trace::debug!(?generation, "resolve: returns ReadinessError::NotReady");
+                Err(ReadinessError::NotReady {
+                    what: Arc::clone(&self.inner.what),
+                    generation,
+                    reason,
+                }
+                .located(at))
+            }
             // A shut-down readiness is a **stop**, not a failure, so it is
             // reported as one. The typed refusal is what the *signalling* side
             // gets — "you signalled a readiness that was torn down" is a refusal
@@ -459,13 +481,16 @@ impl<T: Clone> Readiness<T> {
             // here would make a routine restart look like an outage in every
             // report that saw it, and would invite a `retry` that re-runs a
             // dependant against a service the operator asked to go away.
-            Settled::Closed { generation } => Err(FlowError::Cancelled {
-                at: Arc::from(format!(
-                    "{}: {} was shut down ({generation})",
-                    scope.join("await-ready"),
-                    self.inner.what
-                )),
-            }),
+            Settled::Closed { generation } => {
+                lgwks_std::trace::debug!(?scope, "resolve: returns FlowError::Cancelled");
+                Err(FlowError::Cancelled {
+                    at: Arc::from(format!(
+                        "{}: {} was shut down ({generation})",
+                        scope.join("await-ready"),
+                        self.inner.what
+                    )),
+                })
+            }
         }
     }
 
@@ -491,7 +516,14 @@ impl<T: Clone> Readiness<T> {
             .try_update(Ordering::SeqCst, Ordering::SeqCst, |count| {
                 let within_cap = match usize::try_from(count) {
                     Ok(admitted) => admitted < cap,
-                    Err(_wider_than_this_host_counts) => false,
+                    Err(wider) => {
+                        lgwks_std::trace::debug!(
+                            %wider,
+                            count,
+                            "admit: the count is wider than this host counts, so it is past the cap"
+                        );
+                        false
+                    }
                 };
                 within_cap.then_some(count.saturating_add(1))
             });

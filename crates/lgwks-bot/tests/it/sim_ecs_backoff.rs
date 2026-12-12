@@ -96,6 +96,7 @@ impl Execute for Flaky {
         if earlier < self.refusals {
             // `NotDelivered`: the effect definitely did not happen, so the entry
             // is retried under the policy rather than held for evidence.
+            lgwks_std::trace::debug!(earlier, refusals = self.refusals, "execute_action: refused");
             Err(EcsError::Kernel(KernelError::DomainError {
                 domain: "test::flaky".to_owned(),
                 certainty: DispatchCertainty::NotDelivered,
@@ -135,9 +136,12 @@ fn failed(bot: &Bot) -> Result<(Duration, u32), String> {
         Some(TransitionHold::Failed {
             retry_at, attempts, ..
         }) => Ok((retry_at, attempts)),
-        other => Err(format!(
-            "a refused attempt leaves the entry Failed, not {other:?}"
-        )),
+        other => {
+            lgwks_std::trace::debug!("failed: returns an error");
+            Err(format!(
+                "a refused attempt leaves the entry Failed, not {other:?}"
+            ))
+        }
     }
 }
 

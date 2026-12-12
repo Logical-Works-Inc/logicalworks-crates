@@ -424,7 +424,10 @@ impl AppStore {
     pub(crate) fn plan(&self, tenant: &str, id: &str) -> Result<Option<StoredPlan>, ()> {
         match self.inner.lock() {
             Ok(inner) => Ok(inner.plan(tenant, id).cloned()),
-            Err(_) => Err(()),
+            Err(_) => {
+                lgwks_std::trace::debug!("plan: returns an error");
+                Err(())
+            }
         }
     }
 

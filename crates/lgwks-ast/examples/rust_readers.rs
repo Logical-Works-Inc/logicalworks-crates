@@ -118,9 +118,12 @@ fn selection(argument: Option<&str>) -> Result<Vec<Reader>, String> {
         None | Some("both") => Ok(vec![Reader::TreeSitter, Reader::Scan]),
         Some("tree-sitter") => Ok(vec![Reader::TreeSitter]),
         Some("scan") => Ok(vec![Reader::Scan]),
-        Some(other) => Err(format!(
-            "unknown reader {other:?}: name both, tree-sitter or scan"
-        )),
+        Some(other) => {
+            lgwks_std::trace::debug!("selection: returns an error");
+            Err(format!(
+                "unknown reader {other:?}: name both, tree-sitter or scan"
+            ))
+        }
     }
 }
 

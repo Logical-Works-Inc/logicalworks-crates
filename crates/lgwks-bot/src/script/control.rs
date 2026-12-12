@@ -72,6 +72,7 @@ fn note_refusal(site: &str, error: &FlowError) {
 #[inline(always)]
 fn refuse_step<T>(site: &str, error: FlowError) -> Result<T, FlowError> {
     note_refusal(site, &error);
+    lgwks_std::trace::debug!(?error, "refuse_step: returns an error");
     Err(error)
 }
 

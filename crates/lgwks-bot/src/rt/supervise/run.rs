@@ -561,6 +561,7 @@ impl Supervisor {
         _spec: &ProcessSpec,
         _on_line: Option<LineObserver<'_>>,
     ) -> Result<ProcessRun, ProcessRunError> {
+        lgwks_std::trace::debug!("run_process_observed: returns ProcessRunError::NotStarted");
         Err(ProcessRunError::NotStarted {
             source: Self::no_process_group(),
         })
@@ -595,6 +596,7 @@ impl Supervisor {
         &mut self,
         _spec: &ProcessSpec,
     ) -> io::Result<IdentifiedSpawn> {
+        lgwks_std::trace::debug!("spawn_process_identified: returns an error");
         Err(Self::no_process_group())
     }
 
@@ -604,6 +606,7 @@ impl Supervisor {
         &mut self,
         _spec: &ProcessSpec,
     ) -> io::Result<GatedIdentifiedSpawn> {
+        lgwks_std::trace::debug!("spawn_process_identified_gated: returns an error");
         Err(Self::no_process_group())
     }
 

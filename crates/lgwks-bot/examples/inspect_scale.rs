@@ -64,6 +64,7 @@ fn main() -> std::io::Result<()> {
         Some(other) => {
             let mut err = std::io::stderr().lock();
             writeln!(err, "unknown mode {other:?}; expected `tiers` or `alloc`")?;
+            lgwks_std::trace::debug!("main: returns an error");
             Err(std::io::Error::other(format!(
                 "unknown mode {other:?}; expected `tiers` or `alloc`"
             )))

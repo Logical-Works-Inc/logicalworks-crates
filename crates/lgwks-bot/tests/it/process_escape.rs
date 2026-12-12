@@ -105,16 +105,22 @@ fn reap(sibling: &mut std::process::Child) {
 fn require_confirmed(cleanup: Option<CleanupReceipt>) -> TestResult {
     match cleanup {
         Some(CleanupReceipt::CleanupConfirmed) => Ok(()),
-        Some(other) => Err(std::io::Error::other(format!(
-            "the group is gone and the escapee was stopped, so {other:?} would understate \
+        Some(other) => {
+            lgwks_std::trace::debug!(?other, "require_confirmed: returns an error");
+            Err(std::io::Error::other(format!(
+                "the group is gone and the escapee was stopped, so {other:?} would understate \
              what this supervisor actually observed"
-        ))
-        .into()),
-        None => Err(std::io::Error::other(
-            "a supervised process reported no cleanup receipt at all, so there is no \
+            ))
+            .into())
+        }
+        None => {
+            lgwks_std::trace::debug!("require_confirmed: returns an error");
+            Err(std::io::Error::other(
+                "a supervised process reported no cleanup receipt at all, so there is no \
              evidence about the group to check the escape against",
-        )
-        .into()),
+            )
+            .into())
+        }
     }
 }
 

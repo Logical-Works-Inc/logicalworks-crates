@@ -59,13 +59,20 @@ pub(crate) fn loopback() -> TestResult<(TcpListener, SocketAddr)> {
     Ok((listener, addr))
 }
 
-/// The value a scoped thread returned; a thread that panicked re-raises its
-/// panic here, so the test fails with the thread's own message.
-fn joined<T>(handle: thread::ScopedJoinHandle<'_, T>) -> T {
-    match handle.join() {
-        Ok(value) => value,
-        Err(panic) => std::panic::resume_unwind(panic),
-    }
+/// The value a scoped thread returned; a thread that panicked is a failed
+/// test carrying the thread's own message.
+fn joined<T>(handle: thread::ScopedJoinHandle<'_, T>) -> TestResult<T> {
+    let panic = match handle.join() {
+        Ok(value) => return Ok(value),
+        Err(panic) => panic,
+    };
+    let message = match (panic.downcast_ref::<&str>(), panic.downcast_ref::<String>()) {
+        (Some(text), _) => (*text).to_owned(),
+        (None, Some(text)) => text.clone(),
+        (None, None) => String::from("a non-text panic payload"),
+    };
+    lgwks_std::trace::debug!(%message, "joined: a scoped thread panicked");
+    Err(format!("a scoped thread panicked: {message}").into())
 }
 
 /// Serve exactly `connections` for `authority` while `client` runs, and
@@ -85,11 +92,15 @@ pub(crate) fn with_server<T>(
         let serving = scope.spawn(|| server.serve(&listener, connections));
         let outcome = client(addr);
         if outcome.is_err() {
+            // Each connect only unblocks the server's accept; a refused one is
+            // logged, and the join below reports the serving side either way.
             for _ in 0..connections {
-                drop(TcpStream::connect(addr));
+                if let Err(cause) = TcpStream::connect(addr) {
+                    lgwks_std::trace::debug!(%cause, "unblock connect refused");
+                }
             }
         }
-        let report = joined(serving);
+        let report = joined(serving)?;
         Ok((outcome?, report))
     })
 }
@@ -106,7 +117,7 @@ pub(crate) fn captured_acquire(holder: &str) -> TestResult<Vec<u8>> {
         let mut frame = vec![0u8; HEADER.saturating_add(holder.len()).saturating_add(32)];
         stream.read_exact(&mut frame)?;
         drop(stream);
-        assert!(joined(asking), "an unanswered acquire must fail closed");
+        assert!(joined(asking)?, "an unanswered acquire must fail closed");
         Ok(frame)
     })
 }
@@ -135,7 +146,10 @@ pub(crate) fn send_raw(addr: SocketAddr, frame: &[u8]) -> TestResult<Vec<u8>> {
         {
             Ok(reply)
         }
-        Err(error) => Err(error.into()),
+        Err(error) => {
+            lgwks_std::trace::debug!(?error, "send_raw: returns an error");
+            Err(error.into())
+        }
     }
 }
 
@@ -188,7 +202,10 @@ fn a_forged_key_mints_nothing() -> TestResult {
     let ((), report) = with_server(&authority, 1, |addr| {
         let forged = TcpGrantChannel::new(addr, WireKey::from_bytes([8; 32]), TIMEOUT);
         match forged.acquire("mallory") {
-            Err(_) => Ok(()),
+            Err(refused) => {
+                lgwks_std::trace::debug!(%refused, "the forged acquire was refused, as required");
+                Ok(())
+            }
             Ok(lease) => Err(format!("a forged acquire must not mint: {lease:?}").into()),
         }
     })?;
@@ -261,9 +278,11 @@ fn an_owner_ends_a_sized_serve_with_empty_connections() -> TestResult {
         // joins the server, so an early return here would park the test in
         // the very accept this pins.
         for _ in 0..2 {
-            drop(TcpStream::connect_timeout(&addr, TIMEOUT));
+            if let Err(cause) = TcpStream::connect_timeout(&addr, TIMEOUT) {
+                lgwks_std::trace::debug!(%cause, "unblock connect refused");
+            }
         }
-        let report = joined(serving);
+        let report = joined(serving)?;
         Ok((validated?, report))
     })?;
     assert!(validated, "the honest question is answered before the stop");
@@ -313,7 +332,7 @@ fn a_replayed_reply_is_refused() -> TestResult {
             let honest = channel.validate(&lease);
             let successor = authority.acquire("coord-b");
             let replayed = channel.validate(&lease);
-            let recorded = joined(relay)?;
+            let recorded = joined(relay)??;
             Ok((honest?, replayed, recorded.len(), successor.epoch()))
         })
     })?;

@@ -122,7 +122,10 @@ impl Observed {
 fn roster(tenants: u32) -> Result<usize, Box<dyn Error>> {
     match usize::try_from(tenants) {
         Ok(as_index) => Ok(as_index),
-        Err(refusal) => Err(format!("a roster of {tenants} is not addressable: {refusal}").into()),
+        Err(refusal) => {
+            lgwks_std::trace::debug!("roster: returns an error");
+            Err(format!("a roster of {tenants} is not addressable: {refusal}").into())
+        }
     }
 }
 

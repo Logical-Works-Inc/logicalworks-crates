@@ -382,6 +382,7 @@ impl WavePoll<'_> {
     /// source's slot holds, and a caller that had to wrap it would be the second
     /// place that shape is written.
     pub(super) fn stalled(&self, deadline: Duration) -> Result<Option<Erased>, EcsError> {
+        lgwks_std::trace::debug!(?deadline, "stalled: returns EcsError::PollStalled");
         Err(EcsError::PollStalled {
             chain: self.chain,
             deadline,

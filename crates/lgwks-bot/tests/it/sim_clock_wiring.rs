@@ -220,9 +220,12 @@ fn refusal(
 ) -> Result<lgwks_bot::script::FlowError, Defect> {
     match result {
         Err(error) => Ok(error),
-        Ok(()) => Err(Defect(format!(
-            "step {step:?} returned success; its budget was already spent"
-        ))),
+        Ok(()) => {
+            lgwks_std::trace::debug!("refusal: returns Defect");
+            Err(Defect(format!(
+                "step {step:?} returned success; its budget was already spent"
+            )))
+        }
     }
 }
 

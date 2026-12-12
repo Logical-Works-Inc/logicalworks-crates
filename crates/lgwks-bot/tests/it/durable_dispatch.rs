@@ -143,7 +143,10 @@ where
 fn expect_indeterminate(bot: &mut Bot, why: &str) -> TestResult {
     match bot.tick() {
         Err(EcsError::Kernel(KernelError::EffectIndeterminate { .. })) => Ok(()),
-        other => Err(format!("{why}; the tick returned {other:?}").into()),
+        other => {
+            lgwks_std::trace::debug!("expect_indeterminate: returns an error");
+            Err(format!("{why}; the tick returned {other:?}").into())
+        }
     }
 }
 

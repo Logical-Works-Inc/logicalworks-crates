@@ -78,7 +78,13 @@ impl core::error::Error for ErrorDeriveError {}
 
 /// Constructs a refusal error.
 pub(super) fn refuse<T>(span: Span, msg: impl Into<String>) -> Result<T, ErrorDeriveError> {
-    Err(ErrorDeriveError::new(span, msg))
+    let message = msg.into();
+    // The derive is built with no logger under `--no-default-features`; every
+    // feature that brings `tracing` signals the refusal before it becomes the
+    // caller's `compile_error!`.
+    #[cfg(any(feature = "script", feature = "legacy"))]
+    tracing::debug!(?span, %message, "error derive refuses its input");
+    Err(ErrorDeriveError::new(span, message))
 }
 
 /// Token stream cursor for zero-syn parsing.

@@ -2,7 +2,10 @@
 //! generated functions held to a model written from the rule's contract rather
 //! than from the detector (#699).
 //!
-//! The model is three statements. A `return Err(..)` is evidenced only by a log
+//! A failure the function makes is spelled three ways, `return Err(..)`,
+//! `Err(..)?` and a tail `Err(..)`, and all three are judged alike (#946); a
+//! propagation (`step()?`, `.map_err(..)?`) is the callee's failure and never a
+//! finding. The model is three statements. Such a failure is evidenced only by a log
 //! statement that runs on the way into it: in its own block before it, or in an
 //! enclosing block before the statement that encloses it; a log inside a sibling
 //! branch is on no path to the return, and a statement between a log and the
@@ -103,11 +106,37 @@ static OTHERS: [&str; 6] = [
     "catalog::emit!(\"x\");",
 ];
 
-/// The returns a generated function ends in, with the values each carries.
-static RETURNS: [(&str, &[&str]); 3] = [
-    ("return Err(e);", &["e"]),
-    ("return Err(E::Wrapped(e));", &["e"]),
-    ("return Err(E::Flat);", &[]),
+/// The failures a generated function makes, with the values each carries.
+static ERRORS: [(&str, &[&str]); 3] = [
+    ("Err(e)", &["e"]),
+    ("Err(E::Wrapped(e))", &["e"]),
+    ("Err(E::Flat)", &[]),
+];
+
+/// How a generated function hands a failure back (#946). The first three are
+/// one failure the function makes, spelled three ways, and the rule judges
+/// them alike; a propagation hands back a failure a callee made, which the
+/// callee's own scan judges, so it is never a finding here.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Shape {
+    /// `return Err(..);`
+    Return,
+    /// `Err(..)?;`
+    Try,
+    /// `Err(..)` as the value the function (or its tail `if`) ends in.
+    Tail,
+    /// `step()?;` or `step().map_err(E::Wrapped)?;`
+    Propagate,
+}
+
+/// Every shape, for the generator's draw.
+static SHAPES: [Shape; 4] = [Shape::Return, Shape::Try, Shape::Tail, Shape::Propagate];
+
+/// Propagations: a callee's failure, handed on with or without a conversion.
+static PROPAGATIONS: [&str; 3] = [
+    "step()?;",
+    "step().map_err(E::Wrapped)?;",
+    "let value = step()?;",
 ];
 
 /// One generated function: its text and the lines the model expects a finding on.
@@ -194,7 +223,17 @@ fn statement(
 fn generate(seed: u64) -> Result<Program, Box<dyn Error>> {
     let mut rng = Rng::new(seed);
     let mut out = Builder::default();
-    out.push(0, "fn f(flag: bool) -> Result<(), E> {");
+    // No log macro runs in const context, so a `const fn` cannot carry the
+    // evidence and the rule asks none of it.
+    let constant = rng.below(8) == 0;
+    out.push(
+        0,
+        if constant {
+            "const fn f(flag: bool) -> Result<(), E> {"
+        } else {
+            "fn f(flag: bool) -> Result<(), E> {"
+        },
+    );
     out.push(1, "let e = E::Flat;");
     let mut path: Vec<&'static Log> = Vec::new();
     for _ in 0..rng.between(0, 4) {
@@ -208,15 +247,34 @@ fn generate(seed: u64) -> Result<Program, Box<dyn Error>> {
             statement(&mut rng, &mut out, indent, &mut path)?;
         }
     }
-    let &(text, carried) = rng.pick_named("returns", &RETURNS)?;
-    let line = out.push(indent, text);
-    if nested {
-        out.push(1, "}");
+    let shape = *rng.pick_named("shapes", &SHAPES)?;
+    let &(error, carried) = rng.pick_named("errors", &ERRORS)?;
+    let line = match shape {
+        Shape::Return => out.push(indent, &format!("return {error};")),
+        Shape::Try => out.push(indent, &format!("{error}?;")),
+        Shape::Tail => out.push(indent, error),
+        Shape::Propagate => out.push(indent, rng.pick_named("propagations", &PROPAGATIONS)?),
+    };
+    match (nested, shape == Shape::Tail) {
+        // The tail `if` is the function's value, so its `else` is the other
+        // value and nothing follows it.
+        (true, true) => {
+            out.push(1, "} else {");
+            out.push(2, "Ok(())");
+            out.push(1, "}");
+        }
+        (true, false) => {
+            out.push(1, "}");
+            out.push(1, "Ok(())");
+        }
+        (false, true) => {}
+        (false, false) => {
+            out.push(1, "Ok(())");
+        }
     }
-    out.push(1, "Ok(())");
     out.push(0, "}");
     let had_logs = !path.is_empty();
-    let expected = if evidenced(&path, carried) {
+    let expected = if constant || shape == Shape::Propagate || evidenced(&path, carried) {
         Vec::new()
     } else {
         vec![line]
@@ -240,6 +298,7 @@ fn agree(seed: u64, program: &Program) -> Result<Vec<usize>, Box<dyn Error>> {
     if observed == program.expected {
         return Ok(observed);
     }
+    lgwks_std::trace::debug!(seed, "agree: the detector disagrees with the model");
     Err(format!(
         "seed {seed:#x}: the detector reported {observed:?}\nthe model expects {:?}\nsource:\n{}",
         program.expected, program.text

@@ -602,12 +602,8 @@ impl DomainRegistry {
     /// ```
     pub fn build_source(&self, domain_id: &str, target: &str) -> Result<Source, EcsError> {
         self.validate()?;
-        match self.source(domain_id) {
-            Some(ctor) => ctor(target),
-            None => Err(EcsError::UnregisteredDomain {
-                domain: domain_id.to_owned(),
-            }),
-        }
+        let ctor = self.source(domain_id).ok_or_else(|| missing(domain_id))?;
+        ctor(target)
     }
 
     /// Build the action a spec names, or refuse with the identifier.
@@ -622,12 +618,8 @@ impl DomainRegistry {
     /// ```
     pub fn build_action(&self, domain_id: &str, target: &str) -> Result<Action, EcsError> {
         self.validate()?;
-        match self.action(domain_id) {
-            Some(ctor) => ctor(target),
-            None => Err(EcsError::UnregisteredDomain {
-                domain: domain_id.to_owned(),
-            }),
-        }
+        let ctor = self.action(domain_id).ok_or_else(|| missing(domain_id))?;
+        ctor(target)
     }
 
     /// The source identifiers this registry knows, in declaration order.
@@ -639,6 +631,14 @@ impl DomainRegistry {
     pub fn action_ids(&self) -> impl Iterator<Item = &'static str> + '_ {
         self.actions.iter().map(|&(domain_id, _)| domain_id)
     }
+}
+
+/// The refusal for a spec naming a domain this registry does not hold.
+#[cfg(any(feature = "ecs", feature = "script", feature = "inspect"))]
+fn missing(domain_id: &str) -> EcsError {
+    lgwks_std::trace::debug!(%domain_id, "the spec names an unregistered domain");
+    let domain = domain_id.to_owned();
+    EcsError::UnregisteredDomain { domain }
 }
 
 #[cfg(feature = "script")]

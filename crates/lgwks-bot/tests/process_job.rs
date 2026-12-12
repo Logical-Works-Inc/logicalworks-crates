@@ -88,6 +88,7 @@ async fn marker(dir: &std::path::Path, name: &str) -> TestResult {
         }
         clock.sleep(POLL).await;
     }
+    lgwks_std::trace::debug!("marker: returns an error");
     Err(format!("the child never wrote {name}").into())
 }
 
