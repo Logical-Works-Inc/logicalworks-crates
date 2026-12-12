@@ -290,6 +290,41 @@ fn read_children_under(
     pid: i32,
     max_threads: usize,
 ) -> io::Result<Vec<i32>> {
+    read_children_with(
+        proc_root,
+        pid,
+        max_threads,
+        &mut |path: &std::path::Path| std::fs::read_to_string(path),
+    )
+}
+
+/// The pids one `children` file's `text` names, pushed onto `children`. The
+/// kernel writes pids only, so a token that is not one names no child.
+#[cfg(any(target_os = "linux", all(test, unix)))]
+pub(super) fn push_children(text: &str, pid: i32, children: &mut Vec<i32>) {
+    for token in text.split_ascii_whitespace() {
+        match token.parse::<i32>() {
+            Ok(child) => children.push(child),
+            Err(error) => {
+                #[cfg(feature = "trace")]
+                crate::trace::debug!(error = %error, pid, token, "read_proc_children: a token is not a pid");
+                #[cfg(not(feature = "trace"))]
+                let _named = (error, pid);
+            }
+        }
+    }
+}
+
+/// [`read_children_under`] with each thread's `children` file read through
+/// `read`, so a simulation can count and fault the reads
+/// (`capture::leader`, #1253).
+#[cfg(any(target_os = "linux", all(test, unix)))]
+pub(super) fn read_children_with(
+    proc_root: &std::path::Path,
+    pid: i32,
+    max_threads: usize,
+    read: &mut impl FnMut(&std::path::Path) -> io::Result<String>,
+) -> io::Result<Vec<i32>> {
     let task_dir = proc_root.join(pid.to_string()).join("task");
     let mut children = Vec::new();
     let mut threads = 0_usize;
@@ -305,21 +340,8 @@ fn read_children_under(
             return refusal;
         }
         let thread = entry.path();
-        match std::fs::read_to_string(thread.join("children")) {
-            Ok(text) => {
-                for token in text.split_ascii_whitespace() {
-                    match token.parse::<i32>() {
-                        Ok(child) => children.push(child),
-                        Err(error) => {
-                            // The kernel writes pids only; anything else names no child.
-                            #[cfg(feature = "trace")]
-                            crate::trace::debug!(error = %error, pid, token, "read_proc_children: a token is not a pid");
-                            #[cfg(not(feature = "trace"))]
-                            let _named = error;
-                        }
-                    }
-                }
-            }
+        match read(&thread.join("children")) {
+            Ok(text) => push_children(&text, pid, &mut children),
             Err(error) if error.kind() == io::ErrorKind::NotFound && !thread.exists() => {}
             Err(error) => {
                 // A live thread with no list is a kernel that keeps none, which

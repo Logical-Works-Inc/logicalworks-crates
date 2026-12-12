@@ -307,7 +307,9 @@ pub(super) fn unclaimed_children() -> Vec<i32> {
 /// Reap the unclaimed children of this process once, best effort.
 ///
 /// One nonblocking pass over the children no driver owns — not live leaders,
-/// not parked orphans — returning how many it collected. A refusal or an
+/// not parked orphans — returning how many it collected. The list is one read
+/// of the leader thread's child list (`own_children`, #1253), so a start costs
+/// the same whatever the runtime's thread count. A refusal or an
 /// unreadable child list waits for the next sweep rather than failing the
 /// caller; the confirming sweep below is the one that waits out the deaths.
 /// The whole pass holds the start-sweep lock, so it never interleaves a
