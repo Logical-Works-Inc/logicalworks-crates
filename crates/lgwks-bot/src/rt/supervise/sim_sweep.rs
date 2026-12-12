@@ -10,7 +10,7 @@
 //! sweep's list names the orphan, and the sweep collects it.
 
 use super::start::{sweep_adopted, unclaimed_children};
-use lgwks_std::process::{Command, enable_child_subreaper};
+use lgwks_std::process::{Command, enable_child_subreaper, kill_process};
 use lgwks_std::seeded::Seeded;
 use std::error::Error;
 use std::sync::mpsc::{RecvError, sync_channel};
@@ -55,12 +55,18 @@ fn sim_sweep_reaps_adoptee_among_idle_threads() -> SimResult {
             );
             gates.push(gate);
         }
+        // The sleeper outlives the middle shell, so it is adopted, never
+        // reaped by the shell: a bash `sh` reaps a background job that ends
+        // before the shell does, and `sleep 0` can end inside that window on a
+        // loaded host. It is named first, then killed, so the sweep collects a
+        // zombie that was adopted.
         let middle = Command::new("sh")
             .arg("-c")
-            .arg("sleep 0 >/dev/null 2>&1 & echo $!")
+            .arg("sleep 30 >/dev/null 2>&1 & echo $!")
             .output()?;
         let orphan: i32 = String::from_utf8(middle.stdout)?.trim().parse()?;
         let named = unclaimed_children().contains(&orphan);
+        kill_process(orphan)?;
         let mut collected = 0_usize;
         let mut sweeps = 0_u32;
         while sweeps < SWEEP_BUDGET && unclaimed_children().contains(&orphan) {
