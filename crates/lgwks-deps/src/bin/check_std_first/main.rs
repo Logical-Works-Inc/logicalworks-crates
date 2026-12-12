@@ -43,7 +43,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use lexer::{Kind, code_only, line_of, module_names, path_reaches, statements, use_tree};
+use lexer::{Kind, code_only, line_of, module_names, path_heads, reaches, statements, use_tree};
 use manifest::Record;
 use scans::{
     POLICY_ONLY, policy_only_findings, std_first_hits, storefront_consumers, storefront_only,
@@ -306,36 +306,56 @@ struct Audit {
     consumers: BTreeMap<String, BTreeSet<String>>,
 }
 
+/// One source file, read and lexed once for every scan that reads it.
+struct Lexed {
+    /// Where it was read from.
+    path: PathBuf,
+    /// Its text, as [`files::cleaned_text`] gives it.
+    text: String,
+    /// That text with every comment and literal blanked ([`code_only`]).
+    code: String,
+}
+
+impl Lexed {
+    /// Reads and lexes `path`.
+    fn read(path: &Path) -> Result<Self, AuditError> {
+        let text = files::cleaned_text(path)?;
+        let code = code_only(&text);
+        Ok(Self {
+            path: path.to_path_buf(),
+            text,
+            code,
+        })
+    }
+}
+
 /// Scans one crate's files, recording findings and reached edges.
 fn scan_crate(
     repo: &Path,
     crate_name: &str,
-    paths: &[PathBuf],
+    paths: &[&Lexed],
     members: &BTreeMap<String, Member>,
     foreign: &BTreeSet<String>,
     exempt: &BTreeSet<String>,
     audit: &mut Audit,
-) -> Result<(), AuditError> {
+) {
     let declared = match members.get(crate_name) {
         Some(member) => &member.declared,
-        None => return Ok(()),
+        None => return,
     };
     let mut modules = BTreeSet::new();
-    let mut sources = Vec::new();
-    for path in paths {
-        let text = files::cleaned_text(path)?;
-        modules.extend(module_names(&code_only(&text)));
-        sources.push((posix_relative(repo, path), text));
+    for file in paths {
+        modules.extend(module_names(&file.code));
     }
     let mut clean: BTreeSet<String> = CLEAN_ROOTS.iter().map(|root| (*root).to_owned()).collect();
     clean.extend(members.keys().cloned());
     clean.extend(modules);
     let mut seen = BTreeSet::new();
-    for source in &sources {
-        let relative = &source.0;
-        let text = &source.1;
-        let code = code_only(text);
-        let found = statements(&code);
+    for file in paths {
+        let relative = &posix_relative(repo, &file.path);
+        let text = &file.text;
+        let code = &file.code;
+        let found = statements(code);
         let mut bindings = BTreeSet::new();
         for statement in &found {
             if let Kind::Use { ref body } = statement.kind {
@@ -344,9 +364,10 @@ fn scan_crate(
         }
         let mut resolvable: BTreeSet<String> = clean.union(&bindings).cloned().collect();
         resolvable.extend(declared.iter().cloned());
+        let heads = path_heads(code);
         for name in foreign {
-            for offset in path_reaches(&code, name) {
-                let number = line_of(&code, offset);
+            for offset in reaches(&heads, name) {
+                let number = line_of(code, offset);
                 if declared.contains(name) {
                     audit
                         .reached
@@ -387,7 +408,7 @@ fn scan_crate(
                 audit.findings.push(format!(
                     "{relative}:{} — UNDECLARED: `{root}` is neither a clean root, nor a module \
                      `{crate_name}` declares, nor a name this file binds",
-                    line_of(&code, statement.start)
+                    line_of(code, statement.start)
                 ));
             }
         }
@@ -404,7 +425,6 @@ fn scan_crate(
             audit.findings.push(format!("{key} — STD-FIRST: {}", hit.1));
         }
     }
-    Ok(())
 }
 
 /// Judges every reached edge against the register, once per edge.
@@ -453,17 +473,21 @@ fn audit_repository(repo: &Path) -> Result<Audit, AuditError> {
         .iter()
         .map(|(name, member)| (member.directory_name.clone(), name.clone()))
         .collect();
-    let mut by_crate: BTreeMap<String, Vec<PathBuf>> = members
+    let lexed = source
+        .iter()
+        .map(|path| Lexed::read(path))
+        .collect::<Result<Vec<Lexed>, AuditError>>()?;
+    let mut by_crate: BTreeMap<String, Vec<&Lexed>> = members
         .keys()
         .map(|name| (name.clone(), Vec::new()))
         .collect();
     let mut findings = Vec::new();
-    for path in &source {
-        match files::owning_crate(repo, path, &by_directory) {
-            Some(name) => by_crate.entry(name.clone()).or_default().push(path.clone()),
+    for file in &lexed {
+        match files::owning_crate(repo, &file.path, &by_directory) {
+            Some(name) => by_crate.entry(name.clone()).or_default().push(file),
             None => findings.push(format!(
                 "{} — UNATTRIBUTED: no workspace member owns this path",
-                posix_relative(repo, path)
+                posix_relative(repo, &file.path)
             )),
         }
     }
@@ -495,10 +519,10 @@ fn audit_repository(repo: &Path) -> Result<Audit, AuditError> {
         consumers: BTreeMap::new(),
     };
     for (name, paths) in &by_crate {
-        scan_crate(repo, name, paths, &members, &foreign, &exempt, &mut audit)?;
+        scan_crate(repo, name, paths, &members, &foreign, &exempt, &mut audit);
     }
     register_findings(&mut audit, &members, &approved);
-    audit.consumers = storefront_consumers(repo, &source, &owned)?;
+    audit.consumers = storefront_consumers(repo, &lexed, &owned);
     let marker = policy_only_findings(&approved, &audit.consumers);
     audit.findings.extend(marker);
     let surface = surface::findings(repo, &source)?;

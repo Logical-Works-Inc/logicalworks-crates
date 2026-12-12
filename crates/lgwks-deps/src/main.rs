@@ -194,7 +194,7 @@ fn handle_invariants(
         Ok(root) => root,
         Err(error) => return refuse(&error.to_string(), err),
     };
-    match audit_invariant_root(&root, err)? {
+    match audit_invariant_root(&root, None, err)? {
         Ok(None) => {
             writeln!(
                 out,
@@ -371,9 +371,10 @@ pub(crate) fn warn_unresolved<T>(
 /// the human-facing command while retaining the structured library API.
 pub(crate) fn audit_invariant_root(
     root: &Path,
+    after: Option<&Verdict>,
     err: &mut impl io::Write,
 ) -> io::Result<Result<Option<(InvariantRegister, InvariantAudit)>, String>> {
-    match check_invariants(root) {
+    match check_invariants(root, after) {
         Ok(Some(collected)) => warn_unresolved(collected, err).map(|audit| Ok(Some(audit))),
         Ok(None) => Ok(Ok(None)),
         Err(error) => Ok(Err(error.to_string())),
@@ -471,7 +472,7 @@ pub(crate) fn run_check(
         }
     };
     let dependency = audit_root(&root, contract_override, err)?;
-    match audit_invariant_root(&root, err)? {
+    match audit_invariant_root(&root, dependency.as_ref().ok(), err)? {
         Ok(None) => report_check(
             &CheckOutcome {
                 root: Some(&root),

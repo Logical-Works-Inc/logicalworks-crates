@@ -2,6 +2,7 @@
 
 use super::analysis::comparison_operands;
 use super::compile_for_node;
+use crate::session::graph::EdgeIndex;
 use crate::session::{
     AnswerDomain, BTreeMap, BTreeSet, FlowSpec, NodeId, NodeKind, Predicate, ResourceAxis,
     ResourceLimits, SessionError, TemplatePart, ValueExpr, VarType, decode_integer,
@@ -21,46 +22,64 @@ fn validate_branch_node(
     check_edge_pair(&spec.nodes, node_id, then, otherwise)
 }
 
-/// Validates one `refer` node: its template and every edge it continues along.
-fn validate_refer_node(
-    spec: &FlowSpec,
-    node_id: &str,
-    text: &str,
+/// A node that speaks a template and continues along its explicit edges: the
+/// `say` and `refer` kinds, each read in one place against one flow.
+struct TextNode<'flow> {
+    spec: &'flow FlowSpec,
+    edges: &'flow EdgeIndex,
+    node_id: &'flow str,
+    text: &'flow str,
     limits: ResourceLimits,
-) -> Result<(), SessionError> {
-    validate_template(spec, node_id, text, "refer.text", limits)?;
-    for target in spec.edge_targets(node_id) {
-        check_target(&spec.nodes, node_id, &target)?;
-    }
-    Ok(())
 }
 
-/// Validates one `say` node: its template, and that it has exactly one way out.
-///
-/// A helper so every kind's arm in [`validate_node`] is one call. A `say` node
-/// that continues along two edges is ambiguous at run time -- which one the
-/// driver follows is not written down anywhere -- and a `say` node with no
-/// continuation and no terminal leaves the conversation with nowhere to go, so
-/// both are refused at load rather than at the moment a person is waiting.
-fn validate_say_node(
+impl<'flow> TextNode<'flow> {
+    /// Validates the template, naming `field` in a refusal.
+    fn template(&self, field: &'static str) -> Result<(), SessionError> {
+        validate_template(self.spec, self.node_id, self.text, field, self.limits)
+    }
+
+    /// Validates one `refer` node: its template and every edge it continues along.
+    fn refer(&self) -> Result<(), SessionError> {
+        self.template("refer.text")?;
+        let (spec, node_id): (&'flow FlowSpec, &'flow str) = (self.spec, self.node_id);
+        for target in self.edges.targets(spec, node_id) {
+            check_target(&spec.nodes, node_id, target)?;
+        }
+        Ok(())
+    }
+
+    /// Validates one `say` node: its template, and that it has exactly one way out.
+    ///
+    /// A `say` node that continues along two edges is ambiguous at run time --
+    /// which one the driver follows is not written down anywhere -- and a `say`
+    /// node with no continuation and no terminal leaves the conversation with
+    /// nowhere to go, so both are refused at load rather than at the moment a
+    /// person is waiting.
+    fn say(&self) -> Result<(), SessionError> {
+        self.template("say.text")?;
+        validate_say_continuations(self.spec, self.edges, self.node_id)
+    }
+}
+
+/// The `say` rule on its way out: exactly one continuation, or none and a terminal.
+fn validate_say_continuations(
     spec: &FlowSpec,
+    edges: &EdgeIndex,
     node_id: &str,
-    text: &str,
-    limits: ResourceLimits,
 ) -> Result<(), SessionError> {
-    validate_template(spec, node_id, text, "say.text", limits)?;
-    if spec.edge_targets(node_id).len() > 1 {
+    let continuations = edges.targets(spec, node_id).take(2).count();
+    if continuations > 1 {
         let refusal = Err(SessionError::MalformedFlow {
             cause: format!("say node {node_id:?} has multiple continuations"),
         });
-        lgwks_std::trace::debug!(error = ?refusal.as_ref().err(), "validate_say_node: returning an error to the caller");
+        lgwks_std::trace::debug!(error = ?refusal.as_ref().err(), "validate_say_continuations: returning an error to the caller");
         return refusal;
     }
-    if spec.edge_targets(node_id).is_empty() && !spec.terminals.contains_key(node_id) {
+    if continuations == 0 && !spec.terminals.contains_key(node_id) {
         let refusal = Err(SessionError::MissingTransition {
             node: node_id.to_owned(),
         });
-        lgwks_std::trace::debug!(error = ?refusal.as_ref().err(), "validate_say_node: returning an error to the caller");
+        lgwks_std::trace::debug!(error = ?refusal.as_ref().err(), "validate_say_continuations: returning an error to the caller");
         return refusal;
     }
     Ok(())
@@ -197,13 +216,21 @@ fn check_edge_pair(
 /// that reads the whole `match` as one statement.
 pub(super) fn validate_node(
     spec: &FlowSpec,
+    edges: &EdgeIndex,
     node_id: &str,
     kind: &NodeKind,
     limits: ResourceLimits,
     writers: &mut BTreeSet<String>,
 ) -> Result<(), SessionError> {
+    let text_node = |text| TextNode {
+        spec,
+        edges,
+        node_id,
+        text,
+        limits,
+    };
     match *kind {
-        NodeKind::Say { ref text } => validate_say_node(spec, node_id, text, limits),
+        NodeKind::Say { ref text } => text_node(text).say(),
         NodeKind::Ask {
             ref var,
             ref options,
@@ -215,7 +242,7 @@ pub(super) fn validate_node(
             ref then,
             ref otherwise,
         } => validate_branch_node(spec, node_id, var, when, then, otherwise),
-        NodeKind::Refer { ref text, .. } => validate_refer_node(spec, node_id, text, limits),
+        NodeKind::Refer { ref text, .. } => text_node(text).refer(),
         NodeKind::Route {
             ref dispatch,
             ref fallback,

@@ -36,6 +36,8 @@ mod sim_edges_parse;
 pub use self::capture::CleanupObligation;
 /// A complete collection and the cleanup that could not be confirmed after it.
 pub use self::collect::Collected;
+/// The edges and located members of one Cargo run, for `check` to share.
+pub(crate) use self::collect::read_with_located_members;
 #[doc(hidden)]
 pub use self::collect::{EdgesAndMembers, Member, read, read_with_members, workspace_members};
 #[doc(hidden)]

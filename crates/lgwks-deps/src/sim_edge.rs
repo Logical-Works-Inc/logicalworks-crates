@@ -381,3 +381,36 @@ fn sim_distinct_seeds_draw_different_verdicts() -> Outcome {
     );
     Ok(())
 }
+
+#[test]
+/// #723, #725, #728: an opt-in ledger whose file cannot be read or parsed is a
+/// refusal, never a ledger quietly treated as absent. Each seed draws a run of
+/// loads (held, absent, broken): a held value passes through, an absent ledger
+/// is `None` with no refusal, and a broken one is `None` with exactly its own
+/// refusal kept, in the order the loads came.
+fn sim_an_opt_in_ledger_keeps_its_value_or_the_refusal_its_file_earned() -> Outcome {
+    for seed in SEEDS {
+        let mut stream = Seeded::from_seed(seed);
+        let mut refusals = Vec::new();
+        let mut broken = Vec::new();
+        for draw in 0..DRAWS {
+            let (loaded, want) = match index(&mut stream, 3)? {
+                0 => (Ok(Some(draw)), Some(draw)),
+                1 => (Ok(None), None),
+                _ => {
+                    let refusal = crate::Refusal::LedgerUnreadable {
+                        file: format!("contract/LEDGER-{draw}.toml"),
+                        reason: "line 1: expected a table".to_owned(),
+                    };
+                    broken.push(refusal.clone());
+                    (Err(refusal), None)
+                }
+            };
+            let got = crate::opt_in_ledger(loaded, &mut refusals);
+            assert_eq!(got, want, "seed {seed:#x} draw {draw}");
+        }
+        assert_eq!(refusals, broken, "seed {seed:#x}");
+        assert!(!broken.is_empty(), "seed {seed:#x} drew no broken ledger");
+    }
+    Ok(())
+}

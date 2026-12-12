@@ -28,6 +28,8 @@ mod reader;
 mod writer;
 
 pub use self::model::{CopybookError, DateValue, FieldValue, LayoutField};
+use std::collections::HashMap;
+
 use super::ebcdic::CodePage;
 use super::limits::Limits;
 
@@ -210,16 +212,61 @@ pub struct RecordLayout {
     conditions: Vec<String>,
     /// The EBCDIC page display text is written in.
     page: CodePage,
+    /// Per field, the index of its name among the distinct field names.
+    name_ids: Vec<usize>,
+    /// Per field, the name index of its `DEPENDING ON` holder: `None` for a
+    /// fixed field, or a holder no field is named.
+    holder_ids: Vec<Option<usize>>,
+    /// How many distinct names the fields carry.
+    names: usize,
 }
 
 impl RecordLayout {
     /// Assembles a layout from laid-out fields and the record length.
     pub(crate) fn from_parts(fields: Vec<LayoutField>, record_len: usize) -> Self {
+        let mut ids: HashMap<&str, usize> = HashMap::new();
+        let name_ids: Vec<usize> = fields
+            .iter()
+            .map(|field| {
+                let next = ids.len();
+                *ids.entry(field.name()).or_insert(next)
+            })
+            .collect();
+        let holder_ids = fields
+            .iter()
+            .map(|field| field.holder().and_then(|holder| ids.get(holder).copied()))
+            .collect();
+        let names = ids.len();
         Self {
             fields,
             record_len,
             conditions: Vec::new(),
             page: CodePage::Cp037,
+            name_ids,
+            holder_ids,
+            names,
+        }
+    }
+
+    /// The count a dynamic field at `position` reads: the first number a field
+    /// of its holder's name carried, as `held` records them per name.
+    ///
+    /// Fields are walked in declaration order and a name's slot is filled by
+    /// its first number only, so the slot holds the first earlier holder-named
+    /// field that carried one, in one slot per name rather than one per field.
+    fn held_count(&self, position: usize, held: &[Option<i128>]) -> Option<i128> {
+        let id = self.holder_ids.get(position).copied().flatten()?;
+        held.get(id).copied().flatten()
+    }
+
+    /// Records the number the field at `position` carried, when it is the
+    /// first of its name to carry one.
+    fn hold(&self, position: usize, held: &mut [Option<i128>], number: i128) {
+        if let Some(&id) = self.name_ids.get(position)
+            && let Some(slot) = held.get_mut(id)
+            && slot.is_none()
+        {
+            *slot = Some(number);
         }
     }
 
@@ -373,11 +420,12 @@ impl RecordLayout {
             return refusal;
         }
         let mut values: Vec<FieldValue> = Vec::with_capacity(self.fields.len());
-        let mut numbers: Vec<(String, i128)> = Vec::new();
-        for field in self.fields.iter() {
-            let value = reader::decode_field(field, bytes, &numbers, limits, self.page)?;
+        let mut numbers: Vec<Option<i128>> = vec![None; self.names];
+        for (position, field) in self.fields.iter().enumerate() {
+            let held = self.held_count(position, &numbers);
+            let value = reader::decode_field(field, bytes, held, limits, self.page)?;
             if let FieldValue::Number(ref drawn) = value {
-                numbers.push((String::from(field.name()), drawn.coefficient()));
+                self.hold(position, &mut numbers, drawn.coefficient());
             }
             values.push(value);
         }
@@ -406,11 +454,12 @@ impl RecordLayout {
             return refusal;
         }
         let mut out = vec![EBCDIC_SPACE; self.record_len];
-        let mut numbers: Vec<(String, i128)> = Vec::new();
-        for (field, value) in self.fields.iter().zip(values.iter()) {
-            writer::encode_field(field, value, &mut out, &numbers, limits, self.page)?;
+        let mut numbers: Vec<Option<i128>> = vec![None; self.names];
+        for (position, (field, value)) in self.fields.iter().zip(values.iter()).enumerate() {
+            let held = self.held_count(position, &numbers);
+            writer::encode_field(field, value, &mut out, held, limits, self.page)?;
             if let FieldValue::Number(ref drawn) = *value {
-                numbers.push((String::from(field.name()), drawn.coefficient()));
+                self.hold(position, &mut numbers, drawn.coefficient());
             }
         }
         Ok(out)
@@ -419,8 +468,8 @@ impl RecordLayout {
 
 #[cfg(test)]
 mod tests {
-    use super::RecordLayout;
     use super::model::{CopybookError, FieldValue};
+    use super::{EBCDIC_SPACE, RecordLayout};
     use crate::legacy::decimal::{Decimal, encode_packed};
     use crate::legacy::ebcdic::CodePage;
     use crate::legacy::limits::Limits;
@@ -539,6 +588,60 @@ mod tests {
             names.first(),
             Some(&String::from("FLAG-OK")),
             "the 88 name must be kept"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn two_tables_read_one_holder_and_a_date_holder_reads_as_missing() -> UnitResult {
+        let text = "01 R.\n05 N PIC 9(1).\n05 B PIC X(1).\n05 TA OCCURS 0 TO 2 TIMES DEPENDING ON N PIC X(1).\n05 TB OCCURS 1 TO 3 TIMES DEPENDING ON N PIC 9(1).\n";
+        let layout = RecordLayout::parse(text, &BOUNDS)?;
+        let record = [0xF2, 0xC2, 0xC1, 0xC1, 0xF7, 0xF8, EBCDIC_SPACE];
+        let values = layout.decode(&record, &BOUNDS)?;
+        assert_eq!(
+            values,
+            vec![
+                FieldValue::Number(Decimal::new(2, 0)),
+                FieldValue::Text(String::from("B")),
+                FieldValue::Group(vec![
+                    FieldValue::Text(String::from("A")),
+                    FieldValue::Text(String::from("A")),
+                ]),
+                FieldValue::Group(vec![
+                    FieldValue::Number(Decimal::new(7, 0)),
+                    FieldValue::Number(Decimal::new(8, 0)),
+                ]),
+            ],
+            "both tables must read the one holder's count"
+        );
+        assert_eq!(
+            layout.encode(&values, &BOUNDS)?,
+            record,
+            "the decoded values must encode back to the same bytes"
+        );
+        let empty = [0xF0, 0xC2, 0xC1, 0xC1, 0xF7, 0xF8, 0xF0];
+        assert_eq!(
+            layout.decode(&empty, &BOUNDS),
+            Err(CopybookError::CountOutOfRange {
+                field: String::from("TB"),
+                count: 0,
+                min: 1,
+                max: 3,
+            }),
+            "a count under the second table's floor must name that table"
+        );
+        let dated =
+            "01 R.\n05 N-DATE PIC 9(8).\n05 T OCCURS 0 TO 2 TIMES DEPENDING ON N-DATE PIC X(1).\n";
+        let dated = RecordLayout::parse(dated, &BOUNDS)?;
+        let record = [0xF2, 0xF0, 0xF2, 0xF6, 0xF0, 0xF1, 0xF0, 0xF1, 0xC1, 0xC1];
+        assert_eq!(
+            dated.decode(&record, &BOUNDS),
+            Err(CopybookError::DependsOnMissing {
+                line: 0,
+                field: String::from("T"),
+                name: String::from("N-DATE"),
+            }),
+            "a holder that decodes as a date carries no count"
         );
         Ok(())
     }

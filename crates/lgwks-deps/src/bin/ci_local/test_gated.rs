@@ -20,25 +20,40 @@ const FORBIDDEN_CALL: &str = concat!(".unw", "rap()");
 /// read here, so it exempts nothing.
 fn test_gated_lines(source: &str) -> Vec<(usize, usize)> {
     let code: Vec<char> = code_only(source).chars().collect();
+    let gated: Vec<_> = attributes(&code)
+        .into_iter()
+        .filter(|attribute| gates_on_test(&attribute.body))
+        .collect();
+    if gated.is_empty() {
+        return Vec::new();
+    }
+    // One pass for the line starts; a line number is then a binary search.
+    let newlines: Vec<usize> = code
+        .iter()
+        .enumerate()
+        .filter(|&(_, &ch)| ch == '\n')
+        .map(|(index, _)| index)
+        .collect();
     let line_at = |index: usize| {
-        code.iter()
-            .take(index)
-            .filter(|&&ch| ch == '\n')
-            .count()
+        newlines
+            .partition_point(|&newline| newline < index)
             .saturating_add(1)
     };
-    let block_depth_at = |index: usize| {
-        let opened = code.iter().take(index).filter(|&&ch| ch == '{').count();
-        let closed = code.iter().take(index).filter(|&&ch| ch == '}').count();
-        opened.saturating_sub(closed)
-    };
+    // `attributes` yields in source order, so the brace counts before each
+    // start advance from the previous one instead of from the file's start.
+    let (mut counted, mut opened, mut closed) = (0_usize, 0_usize, 0_usize);
     let mut spans = Vec::new();
-    for attribute in attributes(&code) {
-        if !gates_on_test(&attribute.body) {
-            continue;
-        }
+    for attribute in gated {
         if attribute.inner {
-            if block_depth_at(attribute.start) == 0 {
+            for &ch in code.get(counted..attribute.start).into_iter().flatten() {
+                match ch {
+                    '{' => opened = opened.saturating_add(1),
+                    '}' => closed = closed.saturating_add(1),
+                    _ => {}
+                }
+            }
+            counted = counted.max(attribute.start);
+            if opened.saturating_sub(closed) == 0 {
                 spans.push((1, usize::MAX));
             }
             continue;
@@ -180,6 +195,31 @@ mod tests {
             "fn shipped() { x@; }",
         ]);
         assert_eq!(nested, vec![4]);
+    }
+
+    /// Spans read after one another keep their own lines and depths: a gated
+    /// module holding gated items, then an inner gate inside a later block and
+    /// one back at the top level, which gates the whole file.
+    #[test]
+    fn gates_read_in_sequence_keep_their_own_lines_and_depths() {
+        let nested = refused(&[
+            "fn first() { a@; }",
+            "#[cfg(test)]",
+            "mod tests {",
+            "    #[cfg(test)]",
+            "    fn inner() { b@; }",
+            "}",
+            "fn second() { c@; }",
+            "mod later {",
+            "    #![cfg(test)]",
+            "}",
+            "#[cfg(all(test, unix))]",
+            "fn third() { d@; }",
+            "fn fourth() { e@; }",
+        ]);
+        assert_eq!(nested, vec![1, 7, 13]);
+        let top = refused(&["mod a { fn f() {} }", "#![cfg(test)]", "fn g() { x@; }"]);
+        assert_eq!(top, Vec::<usize>::new());
     }
 
     /// #911 item 9b: a doc example is shipped surface, so a call in a doc

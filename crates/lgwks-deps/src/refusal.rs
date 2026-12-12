@@ -7,6 +7,22 @@ use std::path::PathBuf;
 
 use crate::{CONTRACT_PATH, contract, invariants, lock, metadata};
 
+/// One opt-in ledger as loaded (`contract/DEFERRAL.toml`, `PATCHES.toml`,
+/// `LIFECYCLE.toml`): what it holds, or `None` with the refusal its unreadable
+/// or malformed file earned kept in `refusals`, never a ledger read as absent.
+pub(crate) fn opt_in_ledger<T>(
+    loaded: Result<Option<T>, Refusal>,
+    refusals: &mut Vec<Refusal>,
+) -> Option<T> {
+    match loaded {
+        Ok(held) => held,
+        Err(refusal) => {
+            refusals.push(refusal);
+            None
+        }
+    }
+}
+
 /// One dependency the register does not admit.
 ///
 /// `#[non_exhaustive]`: the set of drift classes grows as the gate learns to

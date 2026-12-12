@@ -43,7 +43,7 @@ pub fn program_json(program: &CobolProgram, limits: &LegacyLimits) -> Result<Val
     let perform = perform_graph(program, limits)?;
     let calls = call_graph(program, limits)?;
     let flow = data_flow(program, limits)?;
-    let summary = summarize_program(program, limits)?;
+    let summary = summarize_program(program, &perform, &calls, &flow, limits)?;
     let paragraphs = array(&program.paragraphs, |paragraph| {
         object([
             ("name", Value::from(paragraph.name.as_str())),

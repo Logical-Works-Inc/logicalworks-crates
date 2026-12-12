@@ -473,6 +473,6 @@ pub fn refusals(register: &Contract, members: &[String], root: &Path, today: &st
             }
         }
     }
-    found.sort_by_key(|refusal| refusal.to_string());
+    found.sort_by_cached_key(|refusal| refusal.to_string());
     found
 }

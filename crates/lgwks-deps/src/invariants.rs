@@ -119,6 +119,8 @@ mod tests;
 mod verdict;
 
 pub use binding::EvidenceGap;
+/// The invariant audit over members `check` has already read.
+pub(crate) use resolve::check_against;
 pub use resolve::{audit, check};
 pub use verdict::{Audit, ErrorKind, InvariantError, Outcome, Refusal, SCOPE, Status};
 

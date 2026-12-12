@@ -220,7 +220,7 @@ pub fn audit(register: &Register, root: &Path, members: &[crate::metadata::Membe
             line: entry.line,
         });
     }
-    refusals.sort_by_key(ToString::to_string);
+    refusals.sort_by_cached_key(ToString::to_string);
     Audit { refusals, outcomes }
 }
 
@@ -637,6 +637,15 @@ fn is_ignore_marker(text: &str) -> bool {
 pub fn check(
     root: &Path,
 ) -> Result<Option<crate::metadata::Collected<(Register, Audit)>>, InvariantError> {
+    check_against(root, None)
+}
+
+/// [`check`], resolving scopes against `members` when the caller already read
+/// them from Cargo in this run, and reading them only when it did not.
+pub(crate) fn check_against(
+    root: &Path,
+    members: Option<&[crate::metadata::Member]>,
+) -> Result<Option<crate::metadata::Collected<(Register, Audit)>>, InvariantError> {
     let path = root.join(INVARIANTS_PATH);
     let text = match std::fs::read_to_string(&path) {
         Ok(text) => text,
@@ -648,7 +657,10 @@ pub fn check(
         }
     };
     let register = Register::parse(&text)?;
-    let members = crate::metadata::workspace_members(root).map_err(InvariantError::Metadata)?;
+    let members = match members {
+        Some(members) => crate::metadata::Collected::complete(members.to_vec()),
+        None => crate::metadata::workspace_members(root).map_err(InvariantError::Metadata)?,
+    };
     Ok(Some(members.map(|members| {
         let audit = audit(&register, root, &members);
         (register, audit)

@@ -264,24 +264,24 @@ enum Admission {
 /// the deeper one could not (#913 item 7), and depth strictly falls on each
 /// re-entry, so each directory is entered at most `max_depth + 1` times. A
 /// skipped directory that was cut makes the caller's walk cut too, so a later
-/// shallower path to the caller re-enters it. A path that cannot be
-/// canonicalised is treated as new rather than skipped; the caller reports any
-/// later failure to resolve or read it.
+/// shallower path to the caller re-enters it. A path that could not be
+/// canonicalised (`None`) is treated as new rather than skipped; the caller
+/// reports that failure, or any later failure to read it.
 fn track_canonical_visit(
-    dir: &Path,
+    canonical: Option<&PathBuf>,
     depth: usize,
     visited: &mut HashMap<PathBuf, Visit>,
 ) -> Admission {
-    let Ok(canonical) = dir.canonicalize() else {
+    let Some(canonical) = canonical else {
         return Admission::Enter(None);
     };
-    if let Some(seen) = visited.get(&canonical)
+    if let Some(seen) = visited.get(canonical)
         && !(seen.cut && depth < seen.depth)
     {
         return Admission::Skip(seen.cut);
     }
     visited.insert(canonical.clone(), Visit { depth, cut: false });
-    Admission::Enter(Some(canonical))
+    Admission::Enter(Some(canonical.clone()))
 }
 
 /// Reads a directory into a bounded working set and records item errors.
@@ -321,7 +321,7 @@ fn read_sorted_entries<E, P>(
         }
     }
     if sort_alphabetically {
-        entries.sort_by_key(|entry| entry.file_name());
+        entries.sort_by_cached_key(DirEntry::file_name);
     }
     Ok(entries)
 }
@@ -522,7 +522,12 @@ where
 /// path-based read is not bound to this pathname; the
 /// surrounding before/after checks are best-effort only.
 fn check_directory_path(dir: &Path, canonical_root: &Path) -> io::Result<PathBuf> {
-    let canon = dir.canonicalize()?;
+    require_within_root(dir, dir.canonicalize()?, canonical_root)
+}
+
+/// Refuses `canon`, the canonical path `dir` resolved to, when it lies
+/// outside the root; [`check_directory_path`] with the resolution done.
+fn require_within_root(dir: &Path, canon: PathBuf, canonical_root: &Path) -> io::Result<PathBuf> {
     if !canon.starts_with(canonical_root) {
         let refusal = Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
@@ -575,11 +580,14 @@ where
     if ctx.budget_exhausted || ctx.stopped {
         return Ok(false);
     }
-    let key = match track_canonical_visit(dir, current_depth, ctx.visited) {
+    // One resolution serves the visited set and the first canonical-path
+    // observation: nothing touches the filesystem between the two uses.
+    let observed = dir.canonicalize();
+    let key = match track_canonical_visit(observed.as_ref().ok(), current_depth, ctx.visited) {
         Admission::Enter(key) => key,
         Admission::Skip(cut) => return Ok(cut),
     };
-    let cut = walk_entered(dir, logical_dir, current_depth, ctx)?;
+    let cut = walk_entered(dir, logical_dir, current_depth, observed, ctx)?;
     if let Some(visit) = key.and_then(|key| ctx.visited.get_mut(&key)) {
         visit.cut = cut;
     }
@@ -587,18 +595,22 @@ where
 }
 
 /// Reads and records one directory [`walk_recursive`] has admitted, and
-/// says whether `max_depth` cut anything below it.
+/// says whether `max_depth` cut anything below it. `observed` is the
+/// canonicalization of `dir` taken just before admission: the first of the
+/// two canonical-path observations.
 fn walk_entered<E, P>(
     dir: &Path,
     logical_dir: &Path,
     current_depth: usize,
+    observed: io::Result<PathBuf>,
     ctx: &mut WalkContext<'_, E, P>,
 ) -> io::Result<bool>
 where
     E: Record,
     P: FnMut(&Path, FileKind) -> Descend,
 {
-    let canonical_path = match check_directory_path(dir, ctx.canonical_root) {
+    let checked = observed.and_then(|canon| require_within_root(dir, canon, ctx.canonical_root));
+    let canonical_path = match checked {
         Ok(canonical_path) => canonical_path,
         Err(error) => {
             omit(

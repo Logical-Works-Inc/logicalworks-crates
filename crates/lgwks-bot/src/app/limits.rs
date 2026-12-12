@@ -13,7 +13,7 @@
 //! and no per-tenant hook the gate keeps no state at all.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -241,6 +241,9 @@ struct Held {
     in_flight: AtomicU32,
     /// Milli-tokens banked, and the instant they were last refilled.
     bucket: Mutex<(u64, Duration)>,
+    /// The gate's count of permits that left their tenant with nothing in
+    /// flight, shared by every tenant of one gate.
+    releases: Arc<AtomicU64>,
 }
 
 impl Held {
@@ -264,17 +267,31 @@ impl Held {
             .div_ceil(u64::from(rate.per_second).max(1)))
     }
 
-    /// Whether nothing of this tenant is in flight and its bucket is full at `now`,
-    /// so dropping it loses nothing.
-    fn idle(&self, now: Duration) -> bool {
+    /// The instant from which this tenant is idle — nothing in flight and its
+    /// bucket full, so dropping it loses nothing — or `None` while it holds
+    /// requests, which only a released permit changes.
+    ///
+    /// It is idle at `now` exactly when the instant is at or before `now`: a
+    /// bucket `m` whole milliseconds short of full is full once `now` reads
+    /// `m` milliseconds past its last refill, and a full one is idle whatever
+    /// the clock reads.
+    fn idle_from(&self) -> Option<Duration> {
         if self.in_flight.load(Ordering::Acquire) > 0 {
-            return false;
+            return None;
         }
         let Some(rate) = self.limits.rate else {
-            return true;
+            return Some(Duration::ZERO);
         };
         let (tokens, last) = *lock(&self.bucket);
-        rate.refilled(tokens, last, now) >= rate.capacity()
+        let short = rate.capacity().saturating_sub(tokens);
+        if short == 0 {
+            return Some(Duration::ZERO);
+        }
+        let per_second = u64::from(rate.per_second);
+        if per_second == 0 {
+            return Some(Duration::MAX);
+        }
+        Some(last.saturating_add(Duration::from_millis(short.div_ceil(per_second))))
     }
 }
 
@@ -287,8 +304,10 @@ pub(super) struct Permit {
 
 impl Drop for Permit {
     fn drop(&mut self) {
-        if let Some(held) = self.held.take() {
-            held.in_flight.fetch_sub(1, Ordering::AcqRel);
+        if let Some(held) = self.held.take()
+            && held.in_flight.fetch_sub(1, Ordering::AcqRel) == 1
+        {
+            held.releases.fetch_add(1, Ordering::SeqCst);
         }
     }
 }
@@ -301,8 +320,25 @@ pub(super) struct Gate {
     per_tenant: Option<TenantLimits>,
     /// The clock rates are refilled on.
     clock: Clock,
-    /// Each tracked tenant, at most [`MAX_TENANTS`].
-    table: Mutex<HashMap<Box<str>, Arc<Held>>>,
+    /// Each tracked tenant, at most [`MAX_TENANTS`], and what the last sweep
+    /// of a full table learned.
+    table: Mutex<Table>,
+    /// Permits that left their tenant with nothing in flight, ever: a sweep
+    /// that found no idle tenant can find one again only after this moves or
+    /// a bucket refills.
+    releases: Arc<AtomicU64>,
+}
+
+/// The tracked tenants, and when a sweep of the full table can next free one.
+struct Table {
+    /// Each tracked tenant.
+    tenants: HashMap<Box<str>, Arc<Held>>,
+    /// After a sweep that left the table full: the release count it began at,
+    /// and the earliest instant a tenant with nothing in flight reads idle.
+    /// Until either moves a sweep finds nothing, so a full table of busy
+    /// tenants refuses each newcomer without walking every tenant under the
+    /// lock every request waits on.
+    fruitless: Option<(u64, Duration)>,
 }
 
 impl Gate {
@@ -316,7 +352,11 @@ impl Gate {
             defaults,
             per_tenant,
             clock,
-            table: Mutex::new(HashMap::new()),
+            table: Mutex::new(Table {
+                tenants: HashMap::new(),
+                fruitless: None,
+            }),
+            releases: Arc::new(AtomicU64::new(0)),
         }
     }
 
@@ -380,14 +420,33 @@ impl Gate {
         limits: EdgeLimits,
         now: Duration,
     ) -> Result<Arc<Held>, Box<HttpResponse>> {
-        let mut table = lock(&self.table);
-        if let Some(held) = table.get(tenant) {
+        let mut guard = lock(&self.table);
+        let table = &mut *guard;
+        if let Some(held) = table.tenants.get(tenant) {
             return Ok(Arc::clone(held));
         }
-        if table.len() >= MAX_TENANTS {
-            table.retain(|_, held| !held.idle(now));
+        if table.tenants.len() >= MAX_TENANTS {
+            // Read before the walk: a permit released during it moves the
+            // count, so the next newcomer walks again rather than trusting a
+            // sweep that may have read that tenant busy.
+            let released = self.releases.load(Ordering::SeqCst);
+            let unchanged = table
+                .fruitless
+                .is_some_and(|(seen, idle_at)| seen == released && now < idle_at);
+            if !unchanged {
+                let mut idle_at = Duration::MAX;
+                table.tenants.retain(|_, held| match held.idle_from() {
+                    Some(from) if from <= now => false,
+                    Some(from) => {
+                        idle_at = idle_at.min(from);
+                        true
+                    }
+                    None => true,
+                });
+                table.fruitless = Some((released, idle_at));
+            }
         }
-        if table.len() >= MAX_TENANTS {
+        if table.tenants.len() >= MAX_TENANTS {
             lgwks_std::trace::warn!(
                 tenant,
                 "app: the edge's tenant table is full of busy tenants"
@@ -406,8 +465,10 @@ impl Gate {
             limits,
             in_flight: AtomicU32::new(0),
             bucket: Mutex::new((start, now)),
+            releases: Arc::clone(&self.releases),
         });
-        table.insert(tenant.into(), Arc::clone(&held));
+        table.fruitless = None;
+        table.tenants.insert(tenant.into(), Arc::clone(&held));
         Ok(held)
     }
 }

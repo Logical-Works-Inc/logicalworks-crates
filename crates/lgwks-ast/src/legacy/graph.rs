@@ -10,7 +10,9 @@
 //! field, and a MOVE names its movement. A job graph runs job to step, step
 //! to program or procedure, and step to dataset, one edge per fact.
 
-use super::cobol::{CallTarget, CobolProgram, StatementKind};
+use std::collections::HashSet;
+
+use super::cobol::{CallTarget, CobolProgram, Statement, StatementKind};
 use super::error::LegacyError;
 use super::jcl::Job;
 use super::{LegacyLimits, LineRange};
@@ -145,37 +147,52 @@ pub(crate) fn perform_graph(
     program: &CobolProgram,
     limits: &LegacyLimits,
 ) -> Result<PerformGraph, LegacyError> {
-    let mut edges: Vec<PerformEdge> = Vec::new();
-    let mut holder = String::from("(mainline)");
+    let edges = holder_edges(program, limits, |holder, statement| match statement.kind {
+        StatementKind::Perform {
+            ref target,
+            ref thru,
+            conditional: _,
+        } => target.clone().map(|name| PerformEdge {
+            from: String::from(holder),
+            to: thru_name(name.as_str(), thru.clone()),
+            via: Transfer::Perform,
+            lines: statement.lines,
+        }),
+        StatementKind::GoTo { ref target } => Some(PerformEdge {
+            from: String::from(holder),
+            to: target.clone(),
+            via: Transfer::GoTo,
+            lines: statement.lines,
+        }),
+        _ => None,
+    })?;
+    Ok(PerformGraph { edges })
+}
+
+/// Walk `program`'s statements beside the paragraph holding each, keeping
+/// every edge `edge_of` names, in source order, under the edge ceiling.
+///
+/// # Errors
+///
+/// [`LegacyError::TooManyEdges`] past the edge ceiling.
+fn holder_edges<E>(
+    program: &CobolProgram,
+    limits: &LegacyLimits,
+    mut edge_of: impl FnMut(&str, &Statement) -> Option<E>,
+) -> Result<Vec<E>, LegacyError> {
+    let mut edges = Vec::new();
+    let names = paragraph_names(program);
+    let mut holder = "(mainline)";
     for statement in program.statements.iter() {
-        if is_paragraph_start(program, statement.text.as_str()) {
-            holder = paragraph_at(program, statement.text.as_str());
+        if let Some(opened) = paragraph_opened(&names, statement.text.as_str()) {
+            holder = opened;
         }
-        let edge = match statement.kind {
-            StatementKind::Perform {
-                ref target,
-                ref thru,
-                conditional: _,
-            } => target.clone().map(|name| PerformEdge {
-                from: holder.clone(),
-                to: thru_name(name.as_str(), thru.clone()),
-                via: Transfer::Perform,
-                lines: statement.lines,
-            }),
-            StatementKind::GoTo { ref target } => Some(PerformEdge {
-                from: holder.clone(),
-                to: target.clone(),
-                via: Transfer::GoTo,
-                lines: statement.lines,
-            }),
-            _ => None,
-        };
-        if let Some(edge) = edge {
+        if let Some(edge) = edge_of(holder, statement) {
             limits.check_edges(edges.len().saturating_add(1))?;
             edges.push(edge);
         }
     }
-    Ok(PerformGraph { edges })
+    Ok(edges)
 }
 
 /// The edge target of a PERFORM: the paragraph, with its THRU end beside it.
@@ -186,35 +203,26 @@ fn thru_name(target: &str, thru: Option<String>) -> String {
     }
 }
 
-/// Whether `text` opens a paragraph of `program`: the paragraph table owns
-/// the decision, so a statement that shares a name never moves the holder.
-fn is_paragraph_start(program: &CobolProgram, text: &str) -> bool {
-    let upper = super::uppercased(text);
-    let words: Vec<&str> = upper.split_whitespace().collect();
-    if words.len() > 2 {
-        return false;
-    }
-    let bare = match words.first() {
-        Some(word) => super::stripped(word),
-        None => return false,
-    };
-    program.paragraphs.iter().any(|held| held.name == bare)
+/// The paragraph names of `program`: the table that owns which statement
+/// opens a paragraph.
+fn paragraph_names(program: &CobolProgram) -> HashSet<&str> {
+    program
+        .paragraphs
+        .iter()
+        .map(|held| held.name.as_str())
+        .collect()
 }
 
-/// The paragraph `text` opens: its name, which the table holds.
-fn paragraph_at(program: &CobolProgram, text: &str) -> String {
-    let upper = super::uppercased(text);
-    let words: Vec<&str> = upper.split_whitespace().collect();
-    let bare = match words.first() {
-        Some(word) => super::stripped(word),
-        None => return String::from("(mainline)"),
-    };
-    for held in program.paragraphs.iter() {
-        if held.name == bare {
-            return held.name.clone();
-        }
+/// The paragraph `text` opens, when it is at most two words and the table
+/// holds its first: a statement that shares a name never moves the holder.
+fn paragraph_opened<'names>(names: &HashSet<&'names str>, text: &str) -> Option<&'names str> {
+    let mut words = text.split_whitespace();
+    let first = words.next()?;
+    if words.nth(1).is_some() {
+        return None;
     }
-    String::from("(mainline)")
+    let upper = super::uppercased(first);
+    names.get(super::stripped(upper.as_str())).copied()
 }
 
 /// Builds the CALL graph of `program`: CALL literals and dynamic gaps.
@@ -226,37 +234,26 @@ pub(crate) fn call_graph(
     program: &CobolProgram,
     limits: &LegacyLimits,
 ) -> Result<CallGraph, LegacyError> {
-    let mut edges: Vec<CallEdge> = Vec::new();
-    let mut holder = String::from("(mainline)");
-    for statement in program.statements.iter() {
-        if is_paragraph_start(program, statement.text.as_str()) {
-            holder = paragraph_at(program, statement.text.as_str());
-        }
-        let edge = match statement.kind {
-            StatementKind::Call { ref target } => match *target {
-                CallTarget::Literal(ref name) => Some(CallEdge {
-                    from: holder.clone(),
-                    to: Some(name.clone()),
-                    lines: statement.lines,
-                }),
-                CallTarget::Dynamic => Some(CallEdge {
-                    from: holder.clone(),
-                    to: None,
-                    lines: statement.lines,
-                }),
-            },
-            StatementKind::ExecCics { ref program, .. } => program.clone().map(|name| CallEdge {
-                from: holder.clone(),
-                to: Some(name),
+    let edges = holder_edges(program, limits, |holder, statement| match statement.kind {
+        StatementKind::Call { ref target } => match *target {
+            CallTarget::Literal(ref name) => Some(CallEdge {
+                from: String::from(holder),
+                to: Some(name.clone()),
                 lines: statement.lines,
             }),
-            _ => None,
-        };
-        if let Some(edge) = edge {
-            limits.check_edges(edges.len().saturating_add(1))?;
-            edges.push(edge);
-        }
-    }
+            CallTarget::Dynamic => Some(CallEdge {
+                from: String::from(holder),
+                to: None,
+                lines: statement.lines,
+            }),
+        },
+        StatementKind::ExecCics { ref program, .. } => program.clone().map(|name| CallEdge {
+            from: String::from(holder),
+            to: Some(name),
+            lines: statement.lines,
+        }),
+        _ => None,
+    })?;
     Ok(CallGraph { edges })
 }
 

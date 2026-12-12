@@ -498,9 +498,16 @@ impl Frontier {
 
         // Every gate above passed, so the fold starts at `Admit` and only a
         // saturated constraint's deferral replaces it.
+        // The keys `keys_for` names, in its order, borrowed rather than cloned:
+        // selection runs this for every host the run has resolved.
         let mut binding = Verdict::Admit;
-        for key in self.keys_for(host) {
-            if let Some(wait) = self.saturated(&key, at) {
+        let keys = [
+            Some(&host_key),
+            self.constraints.get(host),
+            Some(&self.egress),
+        ];
+        for key in keys.into_iter().flatten() {
+            if let Some(wait) = self.saturated(key, at) {
                 binding = later(binding, wait);
             }
         }
@@ -677,6 +684,11 @@ impl Frontier {
     /// lexicographically-first host starve every host behind it.
     #[must_use]
     pub fn next_admissible(&self, at: Duration) -> Option<String> {
+        // Every host's verdict folds the egress in last, so a saturated egress
+        // defers every host that reaches the fold and none is admissible.
+        if self.saturated(&self.egress, at).is_some() {
+            return None;
+        }
         self.resolutions
             .keys()
             .find(|host| matches!(self.decide(host, at), Verdict::Admit))

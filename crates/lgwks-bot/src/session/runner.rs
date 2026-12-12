@@ -3,6 +3,7 @@
 //! The cursor and its node steps live here; the answer path (`answer`) and the
 //! record-keeping every step shares (`record`) are the two children.
 
+use super::graph::EdgeIndex;
 use super::{
     FlowSpec, Journal, MemoryJournal, NodeId, NodeKind, Predicate, RecordedDecision, Resolver,
     ResourceLimits, SessionError, SessionId, Terminal, TranscriptEntry, VarScope, revision_of,
@@ -19,6 +20,9 @@ pub struct Session {
     pub(super) id: SessionId,
     /// Validated flow document owned by this session.
     pub(super) flow: FlowSpec,
+    /// The flow's explicit edges grouped by source, so a step finds its
+    /// continuation without a pass over every edge.
+    edges: EdgeIndex,
     /// Digest of the flow document, computed once at construction.
     flow_revision: String,
     /// Current node, or `None` after terminal completion.
@@ -128,6 +132,7 @@ impl Session {
         let mut session = Self {
             id: id.into(),
             current: Some(flow.entry.clone()),
+            edges: flow.edge_index(),
             flow,
             flow_revision,
             scope,
@@ -294,7 +299,12 @@ impl Session {
     /// leave the session on the node it was already on, not halfway to the next.
     fn speak_then_follow(&mut self, node_id: &str, text: &str) -> Result<(), SessionError> {
         self.speak(node_id, text)?;
-        let Some(target) = self.flow.edge_targets(node_id).into_iter().next() else {
+        let Some(target) = self
+            .edges
+            .targets(&self.flow, node_id)
+            .next()
+            .map(str::to_owned)
+        else {
             let refusal = Err(SessionError::MissingTransition {
                 node: node_id.to_owned(),
             });

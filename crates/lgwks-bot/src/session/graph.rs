@@ -619,14 +619,64 @@ impl FlowSpec {
         }
     }
 
-    /// Return all explicit edge destinations from one node.
-    pub(super) fn edge_targets(&self, from: &str) -> Vec<NodeId> {
-        self.edges
-            .iter()
-            .filter_map(|edge| {
-                let (source, target) = edge.endpoints();
-                (source == from).then(|| target.to_owned())
+    /// Group the explicit edges by source, once, for [`EdgeIndex::targets`].
+    pub(super) fn edge_index(&self) -> EdgeIndex {
+        EdgeIndex::of(&self.edges)
+    }
+}
+
+/// The explicit edges of one flow, grouped by source node.
+///
+/// A node's continuations are read per node at load and per step at run time,
+/// and a flow may carry tens of thousands of edges, so they are grouped once
+/// and found by binary search rather than by a pass over every edge per node.
+/// Holds positions rather than ids, so the grouping costs one word per edge and
+/// reads the ids from the flow it was built from.
+#[derive(Debug, Clone, Default)]
+pub(super) struct EdgeIndex {
+    /// Positions in the flow's edge list, ordered by source node and, within
+    /// one source, by position — the document order a node's edges are read in.
+    order: Vec<usize>,
+}
+
+impl EdgeIndex {
+    /// Group `edges` by source.
+    fn of(edges: &[FlowEdge]) -> Self {
+        let mut order: Vec<usize> = (0..edges.len()).collect();
+        // Stable, so the edges of one source keep their document order.
+        order.sort_by_key(|&at| source_at(edges, at));
+        Self { order }
+    }
+
+    /// Every explicit edge destination from `from`, in document order.
+    ///
+    /// `spec` is the flow this index was built from; another flow's edges
+    /// would be read through the wrong positions.
+    pub(super) fn targets<'flow>(
+        &'flow self,
+        spec: &'flow FlowSpec,
+        from: &'flow str,
+    ) -> impl Iterator<Item = &'flow str> {
+        let edges = spec.edges.as_slice();
+        let start = self
+            .order
+            .partition_point(|&at| source_at(edges, at) < from);
+        self.order
+            .get(start..)
+            .into_iter()
+            .flatten()
+            .map_while(move |&at| {
+                let (source, target) = edges.get(at)?.endpoints();
+                (source == from).then_some(target)
             })
-            .collect()
+    }
+}
+
+/// The source node of the edge at `at`; empty past the end, which no position
+/// an [`EdgeIndex`] holds is.
+fn source_at(edges: &[FlowEdge], at: usize) -> &str {
+    match edges.get(at) {
+        Some(edge) => edge.endpoints().0,
+        None => "",
     }
 }

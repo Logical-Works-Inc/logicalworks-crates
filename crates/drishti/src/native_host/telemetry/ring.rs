@@ -123,12 +123,19 @@ impl<T> RingBuffer<T> {
     where
         T: Clone,
     {
+        self.oldest_first().cloned().collect()
+    }
+
+    /// The current items in place, oldest first, newest last.
+    pub(super) fn oldest_first(&self) -> impl Iterator<Item = &T> {
         // The write head stays at slot zero until the ring first fills, so
         // the oldest item is always at the write head.
-        match self.storage.split_at_checked(self.write_head) {
-            Some((newer, oldest)) => oldest.iter().chain(newer).cloned().collect(),
-            None => self.storage.clone(),
-        }
+        // The head never passes the length; the clamp keeps both reads in range
+        // without a fallback value, so no item is ever dropped or invented.
+        let mid = self.write_head.min(self.storage.len());
+        let newer = self.storage.get(..mid).into_iter().flatten();
+        let oldest = self.storage.get(mid..).into_iter().flatten();
+        oldest.chain(newer)
     }
 }
 
@@ -285,15 +292,17 @@ impl LatencyTracker {
     /// ```
     #[must_use]
     pub fn p99_microseconds(&self) -> u64 {
-        let mut sorted = self.samples.snapshot();
-        sorted.sort_unstable();
-        let last = sorted.len().saturating_sub(1);
+        // The rank is order-free, so the ring's slot order serves, and only
+        // the one rank is placed rather than the whole copy sorted.
+        let mut samples = self.samples.storage.clone();
+        let last = samples.len().saturating_sub(1);
         let index = last.wrapping_mul(99).wrapping_div(100);
         // No sample at the index means the ring is empty: no latency.
-        match sorted.get(index) {
-            Some(sample) => sample.wrapping_div(1_000),
-            None => 0,
+        if index >= samples.len() {
+            return 0;
         }
+        let (_, sample, _) = samples.select_nth_unstable(index);
+        sample.wrapping_div(1_000)
     }
 }
 

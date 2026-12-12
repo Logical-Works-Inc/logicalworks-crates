@@ -57,6 +57,43 @@ struct SnapshotFile {
     cursors: BTreeMap<String, BTreeMap<String, u64>>,
 }
 
+/// [`SnapshotFile`] over borrowed maps, for the write: the same fields in the
+/// same order, so it encodes to the same bytes without copying every run the
+/// store holds under the exclusive lock.
+#[derive(Serialize)]
+#[serde(crate = "lgwks_std::json::serde")]
+struct SnapshotFileRef<'index> {
+    /// The snapshot format this file is written in.
+    format: u8,
+    /// The file length the maps account for.
+    committed: u64,
+    /// How many frames the maps fold.
+    frames: u64,
+    /// The chain head the next frame follows, as raw bytes.
+    tail: &'index [u8],
+    /// Per tenant: the immutable policy.
+    policies: &'index BTreeMap<String, StoredPolicy>,
+    /// Per run id: the run and its lanes.
+    runs: &'index BTreeMap<String, RunEntry>,
+    /// Per tenant, per consumer: how far that consumer has read.
+    cursors: &'index BTreeMap<String, BTreeMap<String, u64>>,
+}
+
+impl<'index> SnapshotFileRef<'index> {
+    /// The file the `index` implies, borrowed from it.
+    fn of(index: &'index Index) -> Self {
+        Self {
+            format: SNAPSHOT_FORMAT,
+            committed: index.committed,
+            frames: index.frames,
+            tail: index.tail.as_bytes(),
+            policies: &index.policies,
+            runs: &index.runs,
+            cursors: &index.cursors,
+        }
+    }
+}
+
 /// Read the snapshot beside the store in `dir`, or `None` where there is no
 /// usable one.
 ///
@@ -141,16 +178,7 @@ pub(super) fn read(dir: &Path) -> Result<Option<Snapshot>, TenantStoreError> {
 /// the device refusal rather than inventing a variant for it, and the store
 /// file it snapshots stays the truth either way.
 pub(super) fn write(dir: &Path, index: &Index) -> Result<(), TenantStoreError> {
-    let stored = SnapshotFile {
-        format: SNAPSHOT_FORMAT,
-        committed: index.committed,
-        frames: index.frames,
-        tail: index.tail.as_bytes().to_vec(),
-        policies: index.policies.clone(),
-        runs: index.runs.clone(),
-        cursors: index.cursors.clone(),
-    };
-    let bytes = crate::json::to_vec(&stored).map_err(|cause| {
+    let bytes = crate::json::to_vec(&SnapshotFileRef::of(index)).map_err(|cause| {
         lgwks_std::trace::warn!(
             %cause,
             "tenant_store: snapshot unarchivable; the store file stays the truth"
@@ -159,4 +187,86 @@ pub(super) fn write(dir: &Path, index: &Index) -> Result<(), TenantStoreError> {
     })?;
     crate::durable::replace_durably(&dir.join(SNAPSHOT_FILE), &bytes)
         .map_err(TenantStoreError::storage)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tenant_store::{LaneEntry, StoredClose};
+
+    /// The crate's test idiom: `Result` and `?`, real values in every assert.
+    type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    /// An index with every map populated, so each borrowed field is encoded.
+    fn populated() -> Index {
+        let mut index = Index {
+            policies: BTreeMap::new(),
+            runs: BTreeMap::new(),
+            cursors: BTreeMap::new(),
+            frames: 7,
+            committed: 4096,
+            tail: super::super::Digest::from_bytes([9; 32]),
+        };
+        index.policies.insert(
+            "acme".to_owned(),
+            StoredPolicy {
+                gates_json: "[\"fmt\"]".to_owned(),
+                hardness: 2,
+                created_at: "t-1".to_owned(),
+            },
+        );
+        index.runs.insert(
+            "run-1".to_owned(),
+            RunEntry {
+                tenant: "acme".to_owned(),
+                repo: "repo".to_owned(),
+                host: "host".to_owned(),
+                coordinator_pid: 42,
+                coordinator_lock: "lock".to_owned(),
+                started_at: "t-2".to_owned(),
+                close: Some(StoredClose::finished("t-3", "pass", "rec", "seal")),
+                lanes: vec![LaneEntry {
+                    id: "only".to_owned(),
+                    state: "ended".to_owned(),
+                    outcome: Some("ok".to_owned()),
+                    detail: None,
+                    tail: Some(vec![1, 2, 3]),
+                }],
+            },
+        );
+        index
+            .cursors
+            .entry("acme".to_owned())
+            .or_default()
+            .insert("reader".to_owned(), 3);
+        index
+    }
+
+    #[test]
+    fn the_borrowed_write_encodes_the_owned_file_byte_for_byte() -> TestResult {
+        let index = populated();
+        let owned = SnapshotFile {
+            format: SNAPSHOT_FORMAT,
+            committed: index.committed,
+            frames: index.frames,
+            tail: index.tail.as_bytes().to_vec(),
+            policies: index.policies.clone(),
+            runs: index.runs.clone(),
+            cursors: index.cursors.clone(),
+        };
+        let borrowed = crate::json::to_vec(&SnapshotFileRef::of(&index))?;
+        assert_eq!(
+            String::from_utf8(borrowed.clone())?,
+            String::from_utf8(crate::json::to_vec(&owned)?)?,
+            "the snapshot bytes must not depend on whether the maps are borrowed"
+        );
+        let read: SnapshotFile = crate::json::from_slice(&borrowed)?;
+        assert_eq!(
+            read.tail,
+            vec![9; 32],
+            "the head must read back as 32 bytes"
+        );
+        assert_eq!(read.runs.len(), 1, "the run must read back");
+        Ok(())
+    }
 }

@@ -4,16 +4,25 @@
 //! Font and driver RSS is not bounded by the pixel limit. Available only with
 //! the `desktop` feature.
 
+use std::num::NonZeroUsize;
+
 use lgwks_deps::cosmic_text::{Attrs, Buffer, Color, FontSystem, Metrics, Shaping, SwashCache};
 
 use super::Failure;
 use crate::canvas_scene::{Frame, View};
 
+/// Glyph images the raster cache holds before it starts over: a rasterized
+/// glyph depends only on its font, glyph, size and subpixel bin, so the cache
+/// outlives a scroll or resize, and this bound keeps its memory from growing
+/// with every glyph a long session has shown.
+const MAX_CACHED_GLYPHS: usize = 8_192;
+
 /// Reference painter: gradient material plus cached text sections.
 pub(crate) struct Painter {
     /// Font system for shaping.
     fonts: FontSystem,
-    /// Glyph raster cache, rebuilt when the text signature changes.
+    /// Glyph raster cache, kept across text signatures up to
+    /// [`MAX_CACHED_GLYPHS`].
     cache: SwashCache,
     /// Shaped buffers: title, three views, three nav labels.
     buffers: Vec<Buffer>,
@@ -59,7 +68,9 @@ impl Painter {
             return;
         }
         self.buffers.clear();
-        self.cache = SwashCache::new();
+        if self.cache.image_cache.len() > MAX_CACHED_GLYPHS {
+            self.cache = SwashCache::new();
+        }
         let title = format!(
             "CANVAS / READ-ONLY / {}\n{}",
             frame.status_label().to_uppercase(),
@@ -230,19 +241,25 @@ fn paint_background(
     width: usize,
     height_float: f64,
 ) -> Result<(), Failure> {
+    let Some(row_width) = NonZeroUsize::new(width) else {
+        return require_input(pixels.is_empty(), "zero-width surface");
+    };
     let width_float = f64_from_usize(width)?;
-    for (index, pixel) in pixels.iter_mut().enumerate() {
-        let column = index.checked_rem(width).ok_or("zero-width surface")?;
-        let row = index.checked_div(width).ok_or("zero-width surface")?;
-        let horizontal = f64_from_usize(column)? / width_float;
+    let anchor = 0.2 + frame.position().clamp(0.0, 2.0) * 0.3;
+    // The horizontal term depends on the column alone: computed once a frame.
+    let horizontal_falloff = (0..width)
+        .map(|column| Ok((f64_from_usize(column)? / width_float - anchor).abs() * 1.4))
+        .collect::<Result<Vec<f64>, Failure>>()?;
+    for (row, line) in pixels.chunks_mut(row_width.get()).enumerate() {
         let vertical = f64_from_usize(row)? / height_float;
-        let anchor = 0.2 + frame.position().clamp(0.0, 2.0) * 0.3;
-        let strength = (1.0 - (horizontal - anchor).abs() * 1.4 - (vertical - 0.5).abs() * 0.5)
-            .clamp(0.0, 1.0);
-        let red = pixel_channel(239.0 - strength * 25.0);
-        let green = pixel_channel(235.0 - strength * 9.0);
-        let blue = pixel_channel(223.0 + strength * 11.0);
-        *pixel = red.wrapping_shl(16) | green.wrapping_shl(8) | blue;
+        let vertical_falloff = (vertical - 0.5).abs() * 0.5;
+        for (pixel, horizontal) in line.iter_mut().zip(&horizontal_falloff) {
+            let strength = (1.0 - horizontal - vertical_falloff).clamp(0.0, 1.0);
+            let red = pixel_channel(239.0 - strength * 25.0);
+            let green = pixel_channel(235.0 - strength * 9.0);
+            let blue = pixel_channel(223.0 + strength * 11.0);
+            *pixel = red.wrapping_shl(16) | green.wrapping_shl(8) | blue;
+        }
     }
     Ok(())
 }
@@ -348,7 +365,74 @@ fn i32_from_f64_saturating(value: f64) -> i32 {
 
 #[cfg(test)]
 mod tests {
-    use super::{f32_from_u32, i32_from_f64_saturating, pixel_channel};
+    use super::{
+        Failure, f32_from_u32, f64_from_usize, i32_from_f64_saturating, paint_background,
+        pixel_channel,
+    };
+    use crate::canvas_protocol::SessionInvariant;
+    use crate::canvas_scene::{Action, Artifact, Canvas, Delta, Limits};
+
+    /// The background pixel at `index` as first written, every term per pixel.
+    fn model_pixel(index: usize, width: usize, height: f64, position: f64) -> Result<u32, Failure> {
+        let column = index.checked_rem(width).ok_or("zero-width surface")?;
+        let row = index.checked_div(width).ok_or("zero-width surface")?;
+        let horizontal = f64_from_usize(column)? / f64_from_usize(width)?;
+        let vertical = f64_from_usize(row)? / height;
+        let anchor = 0.2 + position.clamp(0.0, 2.0) * 0.3;
+        let strength = (1.0 - (horizontal - anchor).abs() * 1.4 - (vertical - 0.5).abs() * 0.5)
+            .clamp(0.0, 1.0);
+        let red = pixel_channel(239.0 - strength * 25.0);
+        let green = pixel_channel(235.0 - strength * 9.0);
+        let blue = pixel_channel(223.0 + strength * 11.0);
+        Ok(red.wrapping_shl(16) | green.wrapping_shl(8) | blue)
+    }
+
+    /// The background matches the per-pixel model bit for bit, at rest and
+    /// mid-motion, on odd and even surfaces.
+    #[test]
+    fn the_background_matches_the_per_pixel_model() -> Result<(), Failure> {
+        let id = "11111111-1111-1111-1111-111111111111";
+        let session =
+            SessionInvariant::new(id.into(), id.into(), id.into(), "t".into(), id.into())?;
+        let limits = Limits::default();
+        let artifact = Artifact::new(id, 1, "one\ntwo", None, None, limits)?;
+        let mut canvas = Canvas::new(session.clone(), 1, artifact, limits)?;
+        let base = canvas.next_base_revision()?;
+        canvas.enqueue(Delta::new(
+            session,
+            canvas.generation(),
+            base,
+            Action::Step(1),
+        ))?;
+        let mut last = None;
+        for (width, height, dt) in [(7_u32, 5_u32, 0.0), (64, 33, 0.05), (33, 64, 0.1)] {
+            let frame = canvas
+                .prepare(dt, width, height, true)?
+                .ok_or("a forced prepare owes a frame")?;
+            canvas.acknowledge_present(frame.token())?;
+            let columns = usize::try_from(width)?;
+            let rows = usize::try_from(height)?;
+            let mut pixels = vec![0_u32; columns.saturating_mul(rows)];
+            paint_background(&frame, &mut pixels, columns, f64::from(height))?;
+            for (index, pixel) in pixels.iter().enumerate() {
+                let want = model_pixel(index, columns, f64::from(height), frame.position())?;
+                if *pixel != want {
+                    return Err(format!(
+                        "{width}x{height} pixel {index}: {pixel:06x}, model {want:06x}"
+                    )
+                    .into());
+                }
+            }
+            last = Some(frame);
+        }
+        let frame = last.ok_or("no frame was painted")?;
+        if paint_background(&frame, &mut [], 0, 1.0).is_err()
+            || paint_background(&frame, &mut [0], 0, 1.0).is_ok()
+        {
+            return Err("a zero-width surface is refused only when it holds a pixel".into());
+        }
+        Ok(())
+    }
 
     /// Viewport extents convert exactly across the 16-bit half boundary.
     #[test]

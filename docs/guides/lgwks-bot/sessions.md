@@ -82,7 +82,7 @@ store: it returns `BotError::InvalidVariableValue` when the answer cannot be
 converted.
 
 The same decoder runs at load, over every candidate of every ask
-(`crates/lgwks-bot/src/session/validate/nodes.rs:112`). An ask whose options include one the
+(`crates/lgwks-bot/src/session/validate/nodes.rs:131`). An ask whose options include one the
 declared variable cannot hold is refused by `FlowSpec::validate` with
 `BotError::AskOptionNotAssignable`, which names the node, the variable, the
 option, the expected type and the cause. So a flow that loads is a flow whose

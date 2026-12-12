@@ -310,6 +310,67 @@ fn prefix_lookup_names_one_run_or_refuses() -> TestResult {
     }
 }
 
+/// A listing orders by moment then id, both newest first, over the tenant's
+/// own runs alone, whatever the limit cuts; a prefix another tenant shares
+/// still names one run.
+#[test]
+fn listings_break_moment_ties_by_id_and_skip_other_tenants() -> TestResult {
+    let scratch = Scratch::new("tenant-store-ties")?;
+    let store = TenantStore::open(scratch.path())?;
+    store.init_policy("globex", "[\"fmt\"]", 1, "2026-10-07T00:00:00Z")?;
+    for (run, tenant, at) in [
+        ("run-b", "acme", 2),
+        ("run-a", "acme", 2),
+        ("run-c", "globex", 9),
+        ("run-d", "acme", 1),
+        ("run-e", "acme", 3),
+        ("run-f", "globex", 2),
+        ("run-c2", "acme", 2),
+    ] {
+        store.begin_run(
+            &RunStart::new(run, tenant, "/repo", "host", 1, "lock", &moment(at)),
+            &["only"],
+        )?;
+    }
+    let ids = |rows: Vec<RunRow>| {
+        rows.iter()
+            .map(|row| row.run_id().to_owned())
+            .collect::<Vec<_>>()
+    };
+    let all = ["run-e", "run-c2", "run-b", "run-a", "run-d"];
+    assert_eq!(
+        ids(store.runs("acme", 200)?),
+        all,
+        "newest moment first, then id"
+    );
+    for limit in 0..=5_u32 {
+        let cut = all
+            .get(..usize::try_from(limit)?)
+            .ok_or("limit past the runs")?;
+        assert_eq!(
+            ids(store.runs("acme", limit)?),
+            cut,
+            "a limit keeps the head"
+        );
+    }
+    assert_eq!(
+        ids(store.runs("globex", 1)?),
+        ["run-c"],
+        "the other tenant's newest"
+    );
+    assert_eq!(
+        store.run("acme", "run-c")?.run_id(),
+        "run-c2",
+        "a prefix another tenant shares names the tenant's own run"
+    );
+    assert_eq!(
+        store.run("globex", "run-c")?.run_id(),
+        "run-c",
+        "and theirs"
+    );
+    Ok(())
+}
+
 /// A policy is written once: the second init is refused, the first stands,
 /// and a tenant that never ran init has no policy.
 #[test]

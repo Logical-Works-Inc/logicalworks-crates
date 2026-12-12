@@ -21,7 +21,7 @@
 //! barrier holds a ready node back behind a slow sibling.
 
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::future::Future;
 use std::num::NonZeroUsize;
 use std::pin::Pin;
@@ -31,6 +31,9 @@ use std::task::{Context, Poll, Waker};
 use super::each::{Wakes, slot_wakers};
 use super::trail::Site;
 use super::{FlowError, MAX_IN_FLIGHT, POLL_BUDGET, Scope, at_most};
+
+mod plan;
+use plan::{Plan, validate};
 
 /// The most nodes one [`graph`] call admits.
 ///
@@ -298,164 +301,6 @@ async fn run_graph<'a, T>(
     finished
 }
 
-/// Refuse a declaration that cannot run, naming what is wrong.
-///
-/// The check runs before any node starts and before the step is entered, so
-/// an unrunnable graph costs nothing and records nothing.
-fn validate<T>(nodes: &[GraphNode<'_, T>]) -> Result<(), FlowError> {
-    if let Some(reason) = refusal_reason(nodes) {
-        lgwks_std::trace::debug!(
-            reason = reason.as_str(),
-            "validate: refusing a declaration that cannot run"
-        );
-        return Err(FlowError::graph(reason));
-    }
-    Ok(())
-}
-
-/// The first reason `nodes` cannot run: an empty graph, a past-ceiling graph,
-/// an empty name, a duplicate name, an unknown or self need, or a cycle.
-fn refusal_reason<T>(nodes: &[GraphNode<'_, T>]) -> Option<String> {
-    if nodes.is_empty() {
-        return Some(String::from("a graph runs at least one node"));
-    }
-    if nodes.len() > MAX_GRAPH_NODES {
-        return Some(format!(
-            "a graph runs at most {MAX_GRAPH_NODES} nodes, got {}",
-            nodes.len()
-        ));
-    }
-    let mut seen: BTreeSet<Arc<str>> = BTreeSet::new();
-    for node in nodes {
-        if node.name.is_empty() {
-            return Some(String::from("a node is named the empty string"));
-        }
-        if !seen.insert(Arc::clone(&node.name)) {
-            return Some(format!("a node is declared twice: {}", node.name));
-        }
-    }
-    for node in nodes {
-        for need in node.needs.iter() {
-            if !seen.contains(need) {
-                return Some(format!(
-                    "{} needs {}, which no node declares",
-                    node.name, need
-                ));
-            }
-            if need == &node.name {
-                return Some(format!("{} needs itself", node.name));
-            }
-        }
-    }
-    // Kahn's pass over names: what never reaches zero waits on a cycle.
-    let mut outstanding: BTreeMap<Arc<str>, usize> = nodes
-        .iter()
-        .map(|node| (Arc::clone(&node.name), node.needs.len()))
-        .collect();
-    let mut ready: Vec<Arc<str>> = outstanding
-        .iter()
-        .filter(|item| *item.1 == 0)
-        .map(|item| Arc::clone(item.0))
-        .collect();
-    while let Some(name) = ready.pop() {
-        outstanding.remove(name.as_ref());
-        for node in nodes {
-            if node.needs.contains(&name)
-                && let Some(count) = outstanding.get_mut(&node.name)
-            {
-                *count = count.saturating_sub(1);
-                if *count == 0 {
-                    ready.push(Arc::clone(&node.name));
-                }
-            }
-        }
-    }
-    outstanding
-        .keys()
-        .next()
-        .map(|name| format!("the needs cycle through {name}: nothing can start it"))
-}
-
-/// A validated declaration as indices: each node's needs, its dependants, and
-/// its height, the longest chain of work from it to the end of the graph.
-struct Plan {
-    /// The names, in declaration order.
-    names: Vec<Arc<str>>,
-    /// Each node's needs, as declaration indices.
-    needs: Vec<Vec<usize>>,
-    /// The nodes that need each node, as declaration indices.
-    dependants: Vec<Vec<usize>>,
-    /// Each node's own work plus the heaviest chain of dependants below it.
-    height: Vec<u64>,
-}
-
-impl Plan {
-    /// The plan of a declaration [`validate`] accepted.
-    fn of<T>(nodes: &[GraphNode<'_, T>]) -> Result<Self, FlowError> {
-        let index: BTreeMap<Arc<str>, usize> = nodes
-            .iter()
-            .enumerate()
-            .map(|(at, node)| (Arc::clone(&node.name), at))
-            .collect();
-        let mut needs = Vec::with_capacity(nodes.len());
-        let mut dependants: Vec<Vec<usize>> = vec![Vec::new(); nodes.len()];
-        for (at, node) in nodes.iter().enumerate() {
-            let mut resolved = Vec::with_capacity(node.needs.len());
-            for need in node.needs.iter() {
-                let of = *index
-                    .get(need)
-                    .ok_or_else(|| FlowError::graph(format!("{need} is not a declared node")))?;
-                resolved.push(of);
-                if let Some(below) = dependants.get_mut(of) {
-                    below.push(at);
-                }
-            }
-            needs.push(resolved);
-        }
-        // A topological order, then heights from the leaves up.
-        let mut unmet: Vec<usize> = needs.iter().map(Vec::len).collect();
-        let mut queue: Vec<usize> = unmet
-            .iter()
-            .enumerate()
-            .filter(|entry| *entry.1 == 0)
-            .map(|entry| entry.0)
-            .collect();
-        let mut order = Vec::with_capacity(nodes.len());
-        while let Some(at) = queue.pop() {
-            order.push(at);
-            if let Some(below) = dependants.get(at) {
-                for &next in below {
-                    if let Some(count) = unmet.get_mut(next) {
-                        *count = count.saturating_sub(1);
-                        if *count == 0 {
-                            queue.push(next);
-                        }
-                    }
-                }
-            }
-        }
-        let mut height: Vec<u64> = nodes.iter().map(|node| node.work).collect();
-        for &at in order.iter().rev() {
-            let below = match dependants.get(at) {
-                Some(list) => list
-                    .iter()
-                    .filter_map(|next| height.get(*next))
-                    .fold(0_u64, |heaviest, chain| heaviest.max(*chain)),
-                None => 0,
-            };
-            if let Some(own) = height.get_mut(at) {
-                *own = own.saturating_add(below);
-            }
-        }
-        Ok(Self {
-            names: nodes.iter().map(|node| Arc::clone(&node.name)).collect(),
-            needs,
-            dependants,
-            height,
-        })
-    }
-}
-
 /// A node running in a slot.
 struct Running<'a, T> {
     /// The node's declaration index.
@@ -701,6 +546,16 @@ mod tests {
             ("unknown", vec![named("a", &["missing"])]),
             ("self-need", vec![named("a", &["a"])]),
             ("cycle", vec![named("a", &["b"]), named("b", &["a"])]),
+            (
+                "cycle behind a chain",
+                vec![
+                    named("root", &[]),
+                    named("x", &["root", "z"]),
+                    named("y", &["x"]),
+                    named("z", &["y"]),
+                    named("tail", &["z"]),
+                ],
+            ),
         ] {
             assert!(
                 validate(&nodes).is_err(),
@@ -711,6 +566,50 @@ mod tests {
             validate(&[named("a", &[]), named("b", &["a"])]).is_ok(),
             "a chain must validate"
         );
+    }
+
+    /// A cycle is named by the least name left waiting, whichever order the
+    /// pass finishes names in, and a need listed twice is released once.
+    #[test]
+    fn a_cycle_is_named_by_its_least_waiting_name() -> TestResult {
+        for (nodes, named_in) in [
+            (
+                vec![
+                    named("root", &[]),
+                    named("x", &["root", "z"]),
+                    named("y", &["x"]),
+                    named("z", &["y"]),
+                    named("tail", &["z"]),
+                ],
+                "tail",
+            ),
+            (
+                vec![
+                    named("a", &[]),
+                    named("m", &["a", "n"]),
+                    named("n", &["m"]),
+                    named("b", &["a"]),
+                ],
+                "m",
+            ),
+            (vec![named("a", &[]), named("b", &["a", "a"])], "b"),
+        ] {
+            let refusal = validate(&nodes).err().map(|error| error.to_string());
+            let expected = format!("the needs cycle through {named_in}: nothing can start it");
+            if !refusal
+                .as_deref()
+                .is_some_and(|text| text.contains(&expected))
+            {
+                return Err(format!("expected {expected:?}, got {refusal:?}"));
+            }
+        }
+        let wide: Vec<GraphNode<'static, &'static str>> = vec![
+            named("a", &[]),
+            named("b", &["a"]),
+            named("c", &["a", "b"]),
+            named("d", &["c", "b", "a"]),
+        ];
+        validate(&wide).map_err(|error| error.to_string())
     }
 
     /// Heights count the heaviest chain from a node to the end of the graph.

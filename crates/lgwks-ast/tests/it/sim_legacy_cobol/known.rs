@@ -12,6 +12,20 @@ use lgwks_std::json::Value;
 
 use super::{BOUNDS, TestResult, fixed, json_array, json_sentences, no_copy};
 
+/// `key` of a verdict object as text: its string, `-` where the verdict holds
+/// no value (a dynamic call's unknown target is `null`), and an error for any
+/// other shape, so a renamed or retyped field fails the test instead of
+/// reading as `-`.
+fn field<'v>(object: &'v Value, key: &str) -> Result<&'v str, String> {
+    match object.get(key) {
+        None => Ok("-"),
+        Some(value) if value.is_null() => Ok("-"),
+        Some(value) => value
+            .as_str()
+            .ok_or_else(|| format!("{key} is not text: {value}")),
+    }
+}
+
 /// The GnuCOBOL-style month-end program the known answers read.
 const MONTHEND: &str = "       IDENTIFICATION DIVISION.\n       PROGRAM-ID. MONTHEND.\n       ENVIRONMENT DIVISION.\n       INPUT-OUTPUT SECTION.\n       FILE-CONTROL.\n           SELECT CUST-FILE ASSIGN TO \"CUST.DAT\".\n       DATA DIVISION.\n       FILE SECTION.\n       FD CUST-FILE.\n       01 CUST-REC PIC X(80).\n       WORKING-STORAGE SECTION.\n       01 WS-TOTAL PIC 9(7)V99.\n       PROCEDURE DIVISION.\n       MAIN-PARA.\n           OPEN INPUT CUST-FILE.\n           PERFORM READ-LOOP UNTIL WS-EOF.\n           CALL \"CALC-TAX\" USING WS-TOTAL.\n           MOVE WS-TOTAL TO WS-REPORT.\n           CLOSE CUST-FILE.\n       READ-LOOP.\n           READ CUST-FILE INTO CUST-REC.\n           ADD 1 TO WS-COUNT.\n";
 
@@ -511,5 +525,168 @@ fn check_sentence(text: &str, ranges: &[Value], source: &str) -> TestResult {
             "the lines of {text} share no word with it"
         );
     }
+    Ok(())
+}
+
+/// Proves an EXEC block runs from its first line to the END-EXEC that closes
+/// it, in any case, whatever periods sit inside, and that the statements after
+/// it split on their own periods: the reader checks only each appended line
+/// for END-EXEC, so a block of any length assembles in one pass.
+#[test]
+fn sim_exec_blocks_close_at_their_end_exec_and_no_sooner() -> TestResult {
+    let lines = [
+        "PROCEDURE DIVISION.",
+        "MAIN-PARA.",
+        "exec sql",
+        "  select a into :b",
+        "  from t1.",
+        "  where c = 1",
+        "end-exec.",
+        "MOVE A TO B.",
+        "EXEC SQL SELECT X FROM T2 END-EXEC.",
+        "DISPLAY \"DONE\".",
+    ];
+    let source: Vec<String> = lines.iter().map(|line| fixed(line)).collect();
+    let verdict = verdict_of(source.join("\n").as_str())?;
+    let mut seen = Vec::new();
+    for statement in json_array(&verdict, &["statements"])? {
+        let kind = statement.get("kind").and_then(Value::as_str);
+        let text = statement.get("text").and_then(Value::as_str);
+        if let (Some(kind), Some(text)) = (kind, text) {
+            seen.push((String::from(kind), String::from(text)));
+        }
+    }
+    let tail: Vec<(&str, &str)> = seen
+        .iter()
+        .skip_while(|entry| entry.1.as_str() != "MAIN-PARA.")
+        .skip(1)
+        .map(|entry| (entry.0.as_str(), entry.1.as_str()))
+        .collect();
+    assert_eq!(
+        tail,
+        [
+            (
+                "exec-sql",
+                "exec sql select a into :b from t1. where c = 1 end-exec."
+            ),
+            ("move", "MOVE A TO B."),
+            ("exec-sql", "EXEC SQL SELECT X FROM T2 END-EXEC."),
+            ("other", "DISPLAY \"DONE\"."),
+        ],
+        "each EXEC block is one statement and the rest split on periods"
+    );
+    Ok(())
+}
+
+/// Proves each edge names the paragraph holding it and each summary sentence
+/// merges its file, record or field in first-appearance order with every line
+/// that names it: a three-word statement that opens with a paragraph name
+/// never moves the holder.
+#[test]
+fn sim_known_answers_pin_holders_and_merged_sentences() -> TestResult {
+    let lines = [
+        "PROCEDURE DIVISION.",
+        "MAIN-PARA.",
+        "OPEN INPUT IN-B IN-A.",
+        "PERFORM LOOP-PARA.",
+        "CALL \"X1\".",
+        "LOOP-PARA.",
+        "READ IN-A INTO WS-A.",
+        "MOVE 1 TO WS-A.",
+        "READ IN-B.",
+        "ADD 1 TO WS-C.",
+        "MOVE 2 TO WS-A.",
+        "CALL WS-DYN.",
+        "MAIN-PARA IS HERE.",
+        "GO TO END-PARA.",
+        "end-para.",
+        "WRITE OUT-R FROM WS-A.",
+        "REWRITE OUT-Q.",
+        "WRITE OUT-R.",
+        "COMPUTE WS-C = 3.",
+        "PERFORM LOOP-PARA THRU END-PARA.",
+        "STOP RUN.",
+    ];
+    let source: Vec<String> = lines.iter().map(|line| fixed(line)).collect();
+    let verdict = verdict_of(source.join("\n").as_str())?;
+    let mut edges = Vec::new();
+    for graph in ["perform", "call"] {
+        for edge in json_array(&verdict, &["graphs", graph])? {
+            let (from, to) = (field(edge, "from")?, field(edge, "to")?);
+            edges.push(format!("{graph} {from} -> {to}"));
+        }
+    }
+    let mut sentences = Vec::new();
+    for sentence in json_array(&verdict, &["sentences"])? {
+        let text = field(sentence, "text")?;
+        let mut spans = Vec::new();
+        for range in sentence
+            .get("lines")
+            .and_then(Value::as_array)
+            .ok_or("a sentence carries no lines")?
+        {
+            let start = range
+                .get("start")
+                .and_then(Value::as_u64)
+                .ok_or("a line range carries no start")?;
+            spans.push(start.to_string());
+        }
+        sentences.push(format!("{text} @{}", spans.join(",")));
+    }
+    assert_eq!(
+        edges,
+        [
+            "perform MAIN-PARA -> LOOP-PARA",
+            "perform LOOP-PARA -> END-PARA",
+            "perform END-PARA -> LOOP-PARA THRU END-PARA",
+            "call MAIN-PARA -> X1",
+            "call LOOP-PARA -> -",
+        ],
+        "each edge names the paragraph holding it"
+    );
+    assert_eq!(
+        sentences,
+        [
+            "Program UNNAMED reads file IN-B. @3,9",
+            "Program UNNAMED reads file IN-A. @7",
+            "The run writes OUT-R. @16,18",
+            "The run writes OUT-Q. @17",
+            "The run calls X1. @5",
+            "The run cannot tell what the dynamic call targets. @12",
+            "The run performs LOOP-PARA. @4",
+            "Control passes to END-PARA. @14",
+            "The run performs LOOP-PARA THRU END-PARA. @20",
+            "The run changes WS-A. @7,8,11",
+            "The run changes WS-C. @10,19",
+        ],
+        "each sentence merges its name in first-appearance order with every line naming it"
+    );
+    Ok(())
+}
+
+/// Proves symbol precedence: a repeated SET keeps its first value, an EXEC
+/// override beats a SET, and a spliced PROC step reads the outer EXEC, then
+/// its own EXEC, then the PROC default.
+#[test]
+fn sim_known_answers_pin_symbol_precedence() -> TestResult {
+    let source = "//J JOB X\n//A SET HLQ=FIRST\n//B SET HLQ=SECOND\n//C SET TAIL=T\n//S1 EXEC PGM=P&TAIL,TAIL=OWN\n//D1 DD DSN=&HLQ..&TAIL,DISP=SHR\n//S2 EXEC PROC=PR,LVL=OUTER\n//PR PROC LVL=DEFAULT,MID=DEFAULT,LOW=DEFAULT\n//PS EXEC PGM=Q&MID,MID=INNER,LVL=INNER\n//PD DD DSN=&LVL..&MID..&LOW..&HLQ,DISP=(NEW,CATLG)\n//  PEND\n";
+    let verdict = job_json(&parse_job(source, &BOUNDS)?, &BOUNDS)?;
+    let mut edges = Vec::new();
+    for edge in json_array(&verdict, &["edges"])? {
+        let (from, to) = (field(edge, "from")?, field(edge, "to")?);
+        edges.push(format!("{from} -> {to}"));
+    }
+    assert_eq!(
+        edges,
+        [
+            "J -> S1",
+            "S1 -> POWN",
+            "FIRST.T -> S1",
+            "J -> PS",
+            "PS -> QINNER",
+            "PS -> OUTERINNERDEFAULTFIRST",
+        ],
+        "each symbol reads its first supplier"
+    );
     Ok(())
 }

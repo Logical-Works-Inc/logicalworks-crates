@@ -3,11 +3,10 @@
 //! and the register's `policy-only:` marker.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-use super::AuditError;
-use super::files::cleaned_text;
-use super::lexer::{code_only, is_word, path_reaches};
+use super::Lexed;
+use super::lexer::{is_word, path_heads, reaches};
 use super::manifest::Record;
 
 /// The register `reason` prefix of an admitted-not-implemented edge (#418).
@@ -300,23 +299,24 @@ fn storefront_paths(code: &str) -> Vec<String> {
 /// gate sees the edge, not that anything ships with it.
 pub(super) fn storefront_consumers(
     repo: &Path,
-    files: &[PathBuf],
+    files: &[Lexed],
     owned: &BTreeSet<String>,
-) -> Result<BTreeMap<String, BTreeSet<String>>, AuditError> {
+) -> BTreeMap<String, BTreeSet<String>> {
     let own_src = "crates/lgwks-deps/src/";
     let mut consumers: BTreeMap<String, BTreeSet<String>> = owned
         .iter()
         .map(|name| (name.clone(), BTreeSet::new()))
         .collect();
-    for path in files {
-        let relative = super::posix_relative(repo, path);
-        let code = code_only(&cleaned_text(path)?);
+    for file in files {
+        let relative = super::posix_relative(repo, &file.path);
+        let code = &file.code;
         if relative.starts_with(own_src) {
             if relative == format!("{own_src}lib.rs") {
                 continue;
             }
+            let heads = path_heads(code);
             for name in owned {
-                if !path_reaches(&code, name).is_empty()
+                if !reaches(&heads, name).is_empty()
                     && let Some(users) = consumers.get_mut(name)
                 {
                     users.insert(relative.clone());
@@ -327,13 +327,13 @@ pub(super) fn storefront_consumers(
         if relative.starts_with("crates/lgwks-deps/") {
             continue;
         }
-        for name in storefront_paths(&code) {
+        for name in storefront_paths(code) {
             if let Some(users) = consumers.get_mut(&name) {
                 users.insert(relative.clone());
             }
         }
     }
-    Ok(consumers)
+    consumers
 }
 
 /// The edges the storefront owns and admits no other crate to.
@@ -383,12 +383,12 @@ mod tests {
     use super::{
         POLICY_ONLY, policy_only_findings, std_first_hits, storefront_consumers, storefront_only,
     };
+    use crate::Lexed;
     use crate::files::Scratch;
     use crate::manifest::Record;
     use std::collections::{BTreeMap, BTreeSet};
     use std::error::Error;
     use std::fs;
-    use std::path::PathBuf;
 
     type TestResult = Result<(), Box<dyn Error>>;
 
@@ -409,17 +409,17 @@ mod tests {
         owned: &[&str],
     ) -> Result<BTreeMap<String, BTreeSet<String>>, Box<dyn Error>> {
         let scratch = Scratch::new()?;
-        let mut files: Vec<PathBuf> = Vec::new();
+        let mut files: Vec<Lexed> = Vec::new();
         for &(relative, text) in sources {
             let path = scratch.root.join(relative);
             if let Some(parent) = path.parent() {
                 fs::create_dir_all(parent)?;
             }
             fs::write(&path, text)?;
-            files.push(path);
+            files.push(Lexed::read(&path)?);
         }
         let owned: BTreeSet<String> = owned.iter().map(|name| (*name).to_owned()).collect();
-        Ok(storefront_consumers(&scratch.root, &files, &owned)?)
+        Ok(storefront_consumers(&scratch.root, &files, &owned))
     }
 
     #[test]
