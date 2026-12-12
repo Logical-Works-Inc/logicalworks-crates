@@ -400,6 +400,7 @@ impl VerifyingKey {
         if ml_dsa & ecdsa {
             Ok(())
         } else {
+            lgwks_std::trace::debug!("verify_prehash_any: returns an error");
             Err(fail(AuthError::Verification))
         }
     }

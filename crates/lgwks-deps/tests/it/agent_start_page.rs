@@ -80,7 +80,10 @@ pub(super) fn identity(directory: &str) -> Result<(String, String), Box<dyn Erro
     let version = quoted_values(&text, "version").into_iter().next();
     match (name, version) {
         (Some(name), Some(version)) => Ok((name, version)),
-        _ => Err(format!("crates/{directory}/Cargo.toml names no package").into()),
+        _ => {
+            lgwks_std::trace::debug!("identity: returns an error");
+            Err(format!("crates/{directory}/Cargo.toml names no package").into())
+        }
     }
 }
 

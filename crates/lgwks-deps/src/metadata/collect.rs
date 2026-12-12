@@ -92,7 +92,10 @@ impl<T> Collected<T> {
                 value,
                 unresolved: self.unresolved,
             }),
-            Err(refusal) => Err(Self::attach(refusal, self.unresolved)),
+            Err(refusal) => {
+                lgwks_std::trace::debug!(?refusal, "try_map: returns an error");
+                Err(Self::attach(refusal, self.unresolved))
+            }
         }
     }
 

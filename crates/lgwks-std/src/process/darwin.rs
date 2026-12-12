@@ -234,6 +234,7 @@ fn read_bytes(
         buffer.truncate(filled);
         return Ok(buffer);
     }
+    crate::trace::debug!("read_bytes: returns an error");
     Err(io::Error::new(
         io::ErrorKind::OutOfMemory,
         format!("the process table outgrew its buffer on {MAX_ATTEMPTS} reads in a row"),

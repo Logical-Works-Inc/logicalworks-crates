@@ -124,7 +124,12 @@ fn parse_slash_command(command: &str, rest: &str) -> Result<PartialIntent, Inten
             JsonValue::Object(BTreeMap::new()),
             String::from(rest),
         )),
-        _ => Err(IntentParseError::UnknownCommand),
+        _ => {
+            lgwks_std::trace::debug!(
+                "parse_slash_command: returns IntentParseError::UnknownCommand"
+            );
+            Err(IntentParseError::UnknownCommand)
+        }
     }
 }
 

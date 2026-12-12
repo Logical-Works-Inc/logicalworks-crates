@@ -9,7 +9,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use ai_task_support::durable::{append_application, is_released};
+use ai_task_support::durable::{append_application, is_released, prepare};
 
 pub use ai_task_support::durable::RecoverError; // futures arm
 
@@ -18,7 +18,7 @@ pub async fn solve(
     key: String,
     deadline: Duration,
 ) -> Result<String, RecoverError> {
-    std::fs::create_dir_all(&effect_dir).map_err(|error| {
+    prepare(&effect_dir).map_err(|error| {
         ai_task_support::diagnostic(format_args!("durable-retry futures arm: create_dir_all failed: {error:?}"));
         RecoverError::Deadline
     })?;

@@ -296,10 +296,13 @@ struct FailAfter {
 impl Write for FailAfter {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
         match self.remaining {
-            0 => Err(std::io::Error::new(
-                std::io::ErrorKind::BrokenPipe,
-                "sim pipe closed",
-            )),
+            0 => {
+                lgwks_std::trace::debug!("write: returns an error");
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::BrokenPipe,
+                    "sim pipe closed",
+                ))
+            }
             remaining => {
                 let taken = bytes.len().min(remaining);
                 let prefix = bytes

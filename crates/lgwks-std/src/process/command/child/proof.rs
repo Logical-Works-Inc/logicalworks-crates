@@ -112,14 +112,21 @@ impl GroupHost for Host {
                 }
                 Ok(())
             }
-            Kill::Shielded => Err(os(rustix::io::Errno::PERM)),
+            Kill::Shielded => {
+                crate::trace::debug!("kill_group: returns an error");
+                Err(os(rustix::io::Errno::PERM))
+            }
             Kill::Gone => {
                 for slot in &mut self.slots {
                     slot.state = State::Gone;
                 }
+                crate::trace::debug!("kill_group: returns an error");
                 Err(os(rustix::io::Errno::SRCH))
             }
-            Kill::Refused => Err(os(rustix::io::Errno::ACCESS)),
+            Kill::Refused => {
+                crate::trace::debug!("kill_group: returns an error");
+                Err(os(rustix::io::Errno::ACCESS))
+            }
         }
     }
 

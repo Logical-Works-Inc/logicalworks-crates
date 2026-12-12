@@ -298,10 +298,16 @@ fn main() -> Result<(), PoolError> {
     // connection open and the server thread serving it would never join.
     let warm = lgwks_std::http::Client::new(lgwks_std::http::Options::default())
         .map_err(http("building the warm-up client"))?;
-    drop(
-        warm.get_with(&url, warm.options())
-            .map_err(http("the warm-up request"))?,
-    );
+    let warmed = warm
+        .get_with(&url, warm.options())
+        .map_err(http("the warm-up request"))?;
+    if warmed.status() != 200 {
+        lgwks_std::trace::error!(status = warmed.status(), "the warm-up request saw a failure");
+        return Err(PoolError::Status {
+            burst: "warm-up",
+            status: warmed.status().to_string(),
+        });
+    }
     drop(warm);
 
     // The pool under measurement, pinned to the values
@@ -323,11 +329,11 @@ fn main() -> Result<(), PoolError> {
             let response = client
                 .get_with(&url, client.options())
                 .map_err(http("a pooled request"))?;
-            if response.status != 200 {
-                lgwks_std::trace::error!(status = response.status, "pooled burst saw a failure");
+            if response.status() != 200 {
+                lgwks_std::trace::error!(status = response.status(), "pooled burst saw a failure");
                 return Err(PoolError::Status {
                     burst: "pooled",
-                    status: response.status.to_string(),
+                    status: response.status().to_string(),
                 });
             }
             latencies_us.push(started.elapsed().as_micros());
@@ -345,11 +351,11 @@ fn main() -> Result<(), PoolError> {
         for _ in 0..requests {
             let started = Instant::now();
             let response = lgwks_std::http::get(&url).map_err(http("a one-shot request"))?;
-            if response.status != 200 {
-                lgwks_std::trace::error!(status = response.status, "one-shot burst saw a failure");
+            if response.status() != 200 {
+                lgwks_std::trace::error!(status = response.status(), "one-shot burst saw a failure");
                 return Err(PoolError::Status {
                     burst: "one-shot",
-                    status: response.status.to_string(),
+                    status: response.status().to_string(),
                 });
             }
             latencies_us.push(started.elapsed().as_micros());

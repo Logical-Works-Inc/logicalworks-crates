@@ -17,24 +17,66 @@ fn argv(words: &[&str]) -> Vec<String> {
     words.iter().map(|word| (*word).to_owned()).collect()
 }
 
-/// The run `words` ask for, or a failure naming why they were refused.
+/// The index the `LGWKS_DEPS_INDEX` setting names in these tests.
+const CONFIGURED: &str = "http://127.0.0.1:7/";
+
+/// The parse of `words` with no index configured.
+fn bare(words: &[&str]) -> Result<Request, ArgsError> {
+    parse(&argv(words), None)
+}
+
+/// The run `words` ask for, with [`CONFIGURED`] set, or a failure naming why
+/// they were refused.
 fn run(words: &[&str]) -> Result<Args, SimError> {
-    match parse(&argv(words))? {
+    match parse(&argv(words), Some(CONFIGURED))? {
         Request::Run(args) => Ok(args),
         Request::Help => Err(SimError::Missing("a run, but help was asked for")),
     }
 }
 
 #[test]
-fn no_arguments_is_the_working_directory_at_the_defaults() -> TestResult {
+fn no_arguments_is_the_working_directory_at_the_configured_index() -> TestResult {
     let args = run(&[])?;
     assert_eq!(
         args.target, None,
         "an omitted path is the working directory"
     );
     assert!(!args.json, "the table is the default");
-    assert_eq!(args.index, DEFAULT_INDEX, "the crates.io sparse index");
+    assert_eq!(
+        args.index, "http://127.0.0.1:7",
+        "the configured index, trimmed"
+    );
     assert_eq!(args.jobs, DEFAULT_JOBS, "32 lookups in flight");
+    Ok(())
+}
+
+/// Requirement (Director 2026-12-11, #946: keep the crates.io default): an
+/// unnamed index is crates.io's sparse index, the one Cargo reads by default;
+/// the setting names another, and the flag wins over the setting.
+#[test]
+fn an_unnamed_index_is_crates_io_and_the_flag_wins_over_the_setting() -> TestResult {
+    for words in [&[][..], &["repo", "--json"][..]] {
+        let index = match bare(words)? {
+            Request::Run(args) => args.index,
+            Request::Help => return Err("a run, but help was asked for".into()),
+        };
+        assert_eq!(index, DEFAULT_INDEX, "{words:?}: neither flag nor setting");
+    }
+    let flagged = match parse(&argv(&["--index", "http://127.0.0.1:9"]), Some(CONFIGURED))? {
+        Request::Run(args) => args.index,
+        Request::Help => return Err("a run, but help was asked for".into()),
+    };
+    assert_eq!(
+        flagged, "http://127.0.0.1:9",
+        "--index wins over the setting"
+    );
+    assert!(
+        matches!(
+            parse(&argv(&[]), Some("ftp://index.test")),
+            Err(ArgsError::BadIndex { .. })
+        ),
+        "a configured index is validated like the flag"
+    );
     Ok(())
 }
 
@@ -66,7 +108,7 @@ fn every_option_has_both_spellings() -> TestResult {
 #[test]
 fn help_is_a_request_not_a_run() -> TestResult {
     for words in [["--help"], ["-h"]] {
-        assert_eq!(parse(&argv(&words))?, Request::Help, "{words:?}");
+        assert_eq!(bare(&words)?, Request::Help, "{words:?}");
     }
     Ok(())
 }
@@ -129,7 +171,7 @@ fn a_refused_invocation_names_the_token() {
         ),
     ];
     for (words, expected) in cases {
-        assert_eq!(parse(&argv(words)), Err(expected), "{words:?}");
+        assert_eq!(bare(words), Err(expected), "{words:?}");
     }
 }
 
@@ -155,10 +197,7 @@ fn the_job_bound_is_a_whole_number_from_one_to_the_ceiling() -> TestResult {
         over.as_str(),
     ] {
         assert!(
-            matches!(
-                parse(&argv(&["--jobs", text])),
-                Err(ArgsError::BadJobs { .. })
-            ),
+            matches!(bare(&["--jobs", text]), Err(ArgsError::BadJobs { .. })),
             "--jobs {text:?} must be refused"
         );
     }
@@ -180,10 +219,7 @@ fn an_index_url_cannot_break_out_of_its_argument() {
         "https://a.test/\u{7f}",
     ] {
         assert!(
-            matches!(
-                parse(&argv(&["--index", text])),
-                Err(ArgsError::BadIndex { .. })
-            ),
+            matches!(bare(&["--index", text]), Err(ArgsError::BadIndex { .. })),
             "--index {text:?} must be refused"
         );
     }

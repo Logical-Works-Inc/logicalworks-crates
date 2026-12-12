@@ -113,10 +113,16 @@ fn redirect_limit(options: &Options) -> Result<u32, Error> {
         RedirectPolicy::FollowAtMost(requested) if requested <= MAX_REDIRECT_HOPS => {
             Ok(u32::from(requested))
         }
-        RedirectPolicy::FollowAtMost(requested) => Err(Error::RedirectLimitTooLarge {
-            requested,
-            maximum: MAX_REDIRECT_HOPS,
-        }),
+        RedirectPolicy::FollowAtMost(requested) => {
+            crate::trace::debug!(
+                ?requested,
+                "redirect_limit: returns Error::RedirectLimitTooLarge"
+            );
+            Err(Error::RedirectLimitTooLarge {
+                requested,
+                maximum: MAX_REDIRECT_HOPS,
+            })
+        }
     }
 }
 
@@ -214,7 +220,10 @@ fn redirect_location(response: &ureq::http::Response<ureq::Body>) -> Result<Opti
     // module's no-echo policy holds — see `failure_unprintable_location`.
     match location.to_str() {
         Ok(text) => Ok(Some(text)),
-        Err(_not_visible_ascii) => Err(failure_unprintable_location(location.as_bytes())),
+        Err(_not_visible_ascii) => {
+            crate::trace::debug!(?location, "redirect_location: returns an error");
+            Err(failure_unprintable_location(location.as_bytes()))
+        }
     }
 }
 
@@ -254,11 +263,14 @@ fn next_method<'body>(
 ) -> Result<Method<'body>, Error> {
     let keeps_method = matches!(status.as_u16(), 307 | 308);
     match method {
-        Method::Post { .. } if keeps_method => Err(failure(
-            FailureStage::Redirect,
-            FailureKind::Transport,
-            Some("a 307/308 redirect would resend the request body; not followed".to_owned()),
-        )),
+        Method::Post { .. } if keeps_method => {
+            crate::trace::debug!("next_method: returns an error");
+            Err(failure(
+                FailureStage::Redirect,
+                FailureKind::Transport,
+                Some("a 307/308 redirect would resend the request body; not followed".to_owned()),
+            ))
+        }
         Method::Post { .. } | Method::Get => Ok(Method::Get),
     }
 }
@@ -363,11 +375,14 @@ pub(super) fn exchange_on(
     let answered = walk(routes, url, method, options)?;
     match answered {
         Answered::Buffered(response) => Ok(response),
-        Answered::Streamed(_) => Err(failure(
-            FailureStage::Request,
-            FailureKind::InvalidRequest,
-            Some("streamed answer on a buffered walk".to_owned()),
-        )),
+        Answered::Streamed(_) => {
+            crate::trace::debug!("exchange_on: returns an error");
+            Err(failure(
+                FailureStage::Request,
+                FailureKind::InvalidRequest,
+                Some("streamed answer on a buffered walk".to_owned()),
+            ))
+        }
     }
 }
 
@@ -386,11 +401,14 @@ pub(super) fn exchange_stream_on(
     let answered = walk_stream(routes, url, method, options)?;
     match answered {
         Answered::Streamed(response) => Ok(response),
-        Answered::Buffered(_) => Err(failure(
-            FailureStage::Request,
-            FailureKind::InvalidRequest,
-            Some("buffered answer on a streamed walk".to_owned()),
-        )),
+        Answered::Buffered(_) => {
+            crate::trace::debug!("exchange_stream_on: returns an error");
+            Err(failure(
+                FailureStage::Request,
+                FailureKind::InvalidRequest,
+                Some("buffered answer on a streamed walk".to_owned()),
+            ))
+        }
     }
 }
 

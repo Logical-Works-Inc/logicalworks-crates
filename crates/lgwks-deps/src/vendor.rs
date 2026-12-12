@@ -253,10 +253,13 @@ pub fn tree_for(repo: &Path) -> Result<PathBuf, VendorError> {
             Ok(canonical) => Ok(canonical),
             Err(_) => Ok(tree),
         },
-        None => Err(VendorError::NoTree {
-            config,
-            cause: None,
-        }),
+        None => {
+            lgwks_std::trace::debug!(?config, "tree_for: returns VendorError::NoTree");
+            Err(VendorError::NoTree {
+                config,
+                cause: None,
+            })
+        }
     }
 }
 

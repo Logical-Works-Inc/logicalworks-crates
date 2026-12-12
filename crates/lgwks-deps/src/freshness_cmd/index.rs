@@ -130,6 +130,7 @@ pub(super) fn parse(body: &str) -> Result<Vec<Entry>, IndexError> {
         entries.push(record);
     }
     if entries.is_empty() {
+        lgwks_std::trace::debug!("parse: returns IndexError::Empty");
         Err(IndexError::Empty)
     } else {
         Ok(entries)

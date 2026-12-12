@@ -111,6 +111,7 @@ impl From<[u8; 16]> for Uuid {
 /// the error's two fields self-describing for a machine consumer.
 fn check_uuid_length(len: usize) -> Result<(), ParseError> {
     if len != 36 {
+        crate::trace::debug!(?len, "check_uuid_length: returns ParseError::WrongLength");
         Err(ParseError::WrongLength { len, at: len })
     } else {
         Ok(())
@@ -124,6 +125,7 @@ fn check_uuid_length(len: usize) -> Result<(), ParseError> {
 /// the end.
 fn check_hyphen(bytes: &[u8], cursor: usize) -> Result<(), ParseError> {
     if bytes.get(cursor) != Some(&b'-') {
+        crate::trace::debug!(?cursor, "check_hyphen: returns ParseError::MissingHyphen");
         Err(ParseError::MissingHyphen { at: cursor })
     } else {
         Ok(())

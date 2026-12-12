@@ -48,7 +48,12 @@ pub enum Error {
 impl Error {
     /// Enforce a reducer precondition without adding an effect to the core.
     pub(crate) fn require(valid: bool, error: Self) -> Result<(), Self> {
-        if valid { Ok(()) } else { Err(error) }
+        if valid {
+            Ok(())
+        } else {
+            lgwks_std::trace::debug!(?error, "require: returns an error");
+            Err(error)
+        }
     }
 }
 

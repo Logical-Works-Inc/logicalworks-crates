@@ -89,7 +89,10 @@ impl PublicKey {
     pub fn from_bytes(bytes: [u8; 32]) -> Result<Self, KeyError> {
         match ed25519_dalek::VerifyingKey::from_bytes(&bytes) {
             Ok(key) => Ok(Self(key)),
-            Err(_) => Err(KeyError::InvalidPublicKey),
+            Err(_) => {
+                crate::trace::debug!("from_bytes: returns KeyError::InvalidPublicKey");
+                Err(KeyError::InvalidPublicKey)
+            }
         }
     }
 

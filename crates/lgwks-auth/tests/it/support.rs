@@ -61,6 +61,7 @@ pub(crate) fn check(holds: bool, what: impl FnOnce() -> String) -> Outcome {
     if holds {
         Ok(())
     } else {
+        lgwks_std::trace::debug!("check: returns TestError::Check");
         Err(TestError::Check(what()))
     }
 }
@@ -85,6 +86,7 @@ pub(crate) fn case<'doc>(doc: &'doc Value, id: &str) -> Result<&'doc Value, Test
         }
         index = index.saturating_add(1);
     }
+    lgwks_std::trace::debug!("case: returns TestError::Missing");
     Err(TestError::Missing("tcId"))
 }
 

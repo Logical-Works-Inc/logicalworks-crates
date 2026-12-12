@@ -235,6 +235,7 @@ impl TelemetryTap {
             }
             Err(error) => {
                 tap.running = false;
+                lgwks_std::trace::debug!(?error, "start: returns an error");
                 Err(error)
             }
         }

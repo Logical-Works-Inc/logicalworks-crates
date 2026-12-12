@@ -68,7 +68,10 @@ fn want_bool(document: &Value, path: &Path) -> Result<bool, String> {
     {
         "ok" => Ok(true),
         "err" => Ok(false),
-        _ => Err(format!("{} has unknown expectation", path.display())),
+        _ => {
+            lgwks_std::trace::debug!(?path, "want_bool: returns an error");
+            Err(format!("{} has unknown expectation", path.display()))
+        }
     }
 }
 

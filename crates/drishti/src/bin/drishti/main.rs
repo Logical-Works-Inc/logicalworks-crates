@@ -219,7 +219,10 @@ fn docs(page: Option<&String>) -> Result<Value, CliError> {
     };
     match PAGES.iter().find(|&&(name, _)| name == page.as_str()) {
         Some(&(name, text)) => Ok(json!({ "page": name, "markdown": text })),
-        None => Err(CliError::Page(page.clone())),
+        None => {
+            lgwks_std::trace::debug!(?page, "docs: returns CliError::Page");
+            Err(CliError::Page(page.clone()))
+        }
     }
 }
 
@@ -261,7 +264,10 @@ fn document(words: &[String]) -> Result<Value, CliError> {
                 parsed.frames,
             ))?)
         }
-        _ => Err(CliError::Usage),
+        _ => {
+            lgwks_std::trace::debug!("document: returns CliError::Usage");
+            Err(CliError::Usage)
+        }
     }
 }
 

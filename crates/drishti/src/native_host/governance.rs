@@ -110,7 +110,13 @@ impl AttributionSource {
             "user" | "user_intent" => Ok(Self::User),
             "widget" => Ok(Self::Widget),
             "system" => Ok(Self::System),
-            other => Err(GovernanceError::UnknownAttribution(String::from(other))),
+            other => {
+                lgwks_std::trace::debug!(
+                    ?other,
+                    "resolve: returns GovernanceError::UnknownAttribution"
+                );
+                Err(GovernanceError::UnknownAttribution(String::from(other)))
+            }
         }
     }
 
@@ -462,9 +468,16 @@ impl GovernanceStore {
             Err(rusqlite::Error::SqliteFailure(failure, _))
                 if failure.code == ErrorCode::ConstraintViolation =>
             {
+                lgwks_std::trace::debug!(
+                    ?entry,
+                    "append_with_policy: returns GovernanceError::Duplicate"
+                );
                 Err(GovernanceError::Duplicate(entry.signal_id().to_owned()))
             }
-            Err(error) => Err(GovernanceError::Store(format!("{error}"))),
+            Err(error) => {
+                lgwks_std::trace::debug!("append_with_policy: returns GovernanceError::Store");
+                Err(GovernanceError::Store(format!("{error}")))
+            }
         }
     }
 

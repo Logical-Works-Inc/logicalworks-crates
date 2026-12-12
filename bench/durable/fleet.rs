@@ -180,12 +180,12 @@ fn failed(ordinal: u32, report: &Report<u64>) -> BenchError {
 fn checked(ordinal: u32, report: &Report<u64>) -> Result<(), BenchError> {
     match report.output() {
         Some(got) if *got == expected(ordinal) => Ok(()),
-        Some(got) => Err(BenchError::WrongOutput {
+        Some(got) => { lgwks_std::trace::debug!(?ordinal, "checked: returns BenchError::WrongOutput"); Err(BenchError::WrongOutput {
             ordinal,
             want: expected(ordinal),
             got: *got,
-        }),
-        None => Err(failed(ordinal, report)),
+        }) },
+        None => { lgwks_std::trace::debug!(?ordinal, "checked: returns an error"); Err(failed(ordinal, report)) },
     }
 }
 
@@ -219,7 +219,7 @@ pub(crate) async fn start(rig: &Rig, ordinal: u32) -> Result<Started, BenchError
         (_, Some(FlowError::Exhausted { .. })) => {
             Ok(Started::Finished(Finish::Lost(Loss::Exhausted)))
         }
-        _ => Err(failed(ordinal, &report)),
+        _ => { lgwks_std::trace::debug!(?ordinal, "start: returns an error"); Err(failed(ordinal, &report)) },
     }
 }
 

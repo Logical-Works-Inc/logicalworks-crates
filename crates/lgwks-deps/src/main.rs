@@ -121,8 +121,8 @@ USAGE
               [--json]                  output a JSON array instead of a table
               [--jobs N]                lookups in flight at once, 1 to 256
                                         (default 32)
-              [--index URL]             the sparse index to ask (default
-                                        the crates.io sparse index)
+              [--index URL]             the sparse index to ask; else the
+                                        LGWKS_DEPS_INDEX setting, else crates.io's
   `freshness` ranks versions by SemVer 2.0 precedence, never offers a yanked
   version, offers a pre-release only to a lock already on one, and names the
   direct dependency each package comes through (`via`). It refuses an unknown

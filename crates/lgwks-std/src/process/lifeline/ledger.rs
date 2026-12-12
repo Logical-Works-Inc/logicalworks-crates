@@ -273,6 +273,7 @@ fn create(dir: &Path, boot: Option<&str>) -> io::Result<(File, PathBuf)> {
         durable(&file)?;
         return Ok((file, path));
     }
+    crate::trace::debug!(?dir, "create: returns an error");
     Err(refuse(
         io::ErrorKind::AlreadyExists,
         format!("ledger: no free record name in {}", dir.display()),
@@ -324,6 +325,7 @@ impl Record {
                 Err(error) => refused.push(format!("{}: {error}", dir.display())),
             }
         }
+        crate::trace::debug!(?refused, "open: returns an error");
         Err(refuse(
             io::ErrorKind::PermissionDenied,
             format!(

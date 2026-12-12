@@ -247,15 +247,21 @@ impl StreamedBody {
             }
             // A reader that reports more than its window held is refused: the
             // count would pass the ceiling and name bytes `buf` never received.
-            Ok(read) if read > allowed => Err(super::exchange::window_error()),
+            Ok(read) if read > allowed => {
+                crate::trace::debug!("read_chunk: returns an error");
+                Err(super::exchange::window_error())
+            }
             Ok(read) => {
                 self.remaining = self.remaining.saturating_sub(read);
                 Ok(Some(read))
             }
-            Err(read_error) => Err(super::exchange::map_read_error(
-                &read_error,
-                FailureStage::Body,
-            )),
+            Err(read_error) => {
+                crate::trace::debug!(?read_error, "read_chunk: returns an error");
+                Err(super::exchange::map_read_error(
+                    &read_error,
+                    FailureStage::Body,
+                ))
+            }
         }
     }
 
@@ -302,10 +308,13 @@ impl StreamedBody {
                 self.end = Some(super::Truncation::Cut);
                 Ok(None)
             }
-            Err(read_error) => Err(super::exchange::map_read_error(
-                &read_error,
-                FailureStage::EofProbe,
-            )),
+            Err(read_error) => {
+                crate::trace::debug!(?read_error, "probe_for_more: returns an error");
+                Err(super::exchange::map_read_error(
+                    &read_error,
+                    FailureStage::EofProbe,
+                ))
+            }
         }
     }
 }
@@ -319,7 +328,10 @@ impl Read for StreamedBody {
         match self.read_chunk(buf) {
             Ok(None) => Ok(0),
             Ok(Some(read)) => Ok(read),
-            Err(typed) => Err(io_error_of(&typed)),
+            Err(typed) => {
+                crate::trace::debug!(?typed, "read: returns an error");
+                Err(io_error_of(&typed))
+            }
         }
     }
 }

@@ -288,6 +288,7 @@ struct ClosedPipe;
 
 impl Write for ClosedPipe {
     fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+        lgwks_std::trace::debug!("write: returns an error");
         Err(io::Error::from(io::ErrorKind::BrokenPipe))
     }
 

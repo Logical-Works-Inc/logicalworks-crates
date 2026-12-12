@@ -63,7 +63,10 @@ fn encode(value: &CborValue) -> Result<Vec<u8>, String> {
             }
             Ok(out)
         }
-        _ => Err(String::from("a value the encoder does not know")),
+        _ => {
+            lgwks_std::trace::debug!("encode: returns an error");
+            Err(String::from("a value the encoder does not know"))
+        }
     }
 }
 

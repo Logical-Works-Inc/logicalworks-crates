@@ -194,7 +194,10 @@ fn proxy_named(
     };
     match ureq::Proxy::new(&value) {
         Ok(proxy) => Ok(Some(proxy)),
-        Err(source) => Err(refused(&name, &format!("is not a proxy URL ({source})"))),
+        Err(source) => {
+            crate::trace::debug!(?name, "proxy_named: returns an error");
+            Err(refused(&name, &format!("is not a proxy URL ({source})")))
+        }
     }
 }
 

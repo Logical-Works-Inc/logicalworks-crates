@@ -10,8 +10,13 @@ use std::fmt;
 use std::path::PathBuf;
 use std::slice::Iter;
 
-/// The sparse index crates.io serves, and the one Cargo reads by default.
+/// The sparse index crates.io serves, and the one Cargo reads by default: the
+/// index asked when neither `--index` nor [`INDEX_ENV`] names another.
 pub(super) const DEFAULT_INDEX: &str = "https://index.crates.io";
+
+/// The setting that names the sparse index when `--index` does not, for a
+/// mirror or a private registry.
+pub(super) const INDEX_ENV: &str = "LGWKS_DEPS_INDEX";
 
 /// How many lookups run at once when `--jobs` is not given.
 pub(super) const DEFAULT_JOBS: usize = 32;
@@ -122,7 +127,9 @@ impl std::error::Error for ArgsError {}
 /// in each place. `--json` may repeat, because repeating a mode changes
 /// nothing; `--jobs` and `--index` may not, because two values would make the
 /// run depend on argument order. Both accept `--flag VALUE` and `--flag=VALUE`.
-pub(super) fn parse(args: &[String]) -> Result<Request, ArgsError> {
+/// `configured` is [`INDEX_ENV`]'s value, read by the caller so the parse stays
+/// a function of its inputs; `--index` wins over it.
+pub(super) fn parse(args: &[String], configured: Option<&str>) -> Result<Request, ArgsError> {
     let mut target: Option<PathBuf> = None;
     let mut json = false;
     let mut index: Option<String> = None;
@@ -155,9 +162,10 @@ pub(super) fn parse(args: &[String]) -> Result<Request, ArgsError> {
             }
         }
     }
-    let index = match index {
-        Some(index) => index,
-        None => DEFAULT_INDEX.to_owned(),
+    let index = match (index, configured) {
+        (Some(index), _) => index,
+        (None, Some(setting)) => read_index(setting)?,
+        (None, None) => DEFAULT_INDEX.to_owned(),
     };
     let jobs = match jobs {
         Some(jobs) => jobs,
@@ -173,6 +181,7 @@ pub(super) fn parse(args: &[String]) -> Result<Request, ArgsError> {
 
 /// The refusal for an option this command does not define.
 fn unknown(argument: &str) -> Result<Request, ArgsError> {
+    lgwks_std::trace::debug!(?argument, "unknown: returns ArgsError::UnknownFlag");
     Err(ArgsError::UnknownFlag {
         flag: argument.to_owned(),
     })
@@ -180,6 +189,7 @@ fn unknown(argument: &str) -> Result<Request, ArgsError> {
 
 /// The refusal for a second repository.
 fn surplus(argument: &str) -> Result<Request, ArgsError> {
+    lgwks_std::trace::debug!(?argument, "surplus: returns ArgsError::SurplusTarget");
     Err(ArgsError::SurplusTarget {
         value: argument.to_owned(),
     })
@@ -193,14 +203,26 @@ fn value_of<'a>(
     seen: bool,
 ) -> Result<&'a str, ArgsError> {
     match (seen, inline) {
-        (true, _) => Err(ArgsError::DuplicateFlag { flag }),
+        (true, _) => {
+            lgwks_std::trace::debug!(?flag, "value_of: returns ArgsError::DuplicateFlag");
+            Err(ArgsError::DuplicateFlag { flag })
+        }
         (false, Some(value)) => Ok(value),
         (false, None) => match cursor.next() {
-            None => Err(ArgsError::MissingValue { flag }),
-            Some(next) if next.starts_with("--") => Err(ArgsError::ValueLooksLikeOption {
-                flag,
-                value: next.clone(),
-            }),
+            None => {
+                lgwks_std::trace::debug!(?flag, "value_of: returns ArgsError::MissingValue");
+                Err(ArgsError::MissingValue { flag })
+            }
+            Some(next) if next.starts_with("--") => {
+                lgwks_std::trace::debug!(
+                    ?flag,
+                    "value_of: returns ArgsError::ValueLooksLikeOption"
+                );
+                Err(ArgsError::ValueLooksLikeOption {
+                    flag,
+                    value: next.clone(),
+                })
+            }
             Some(next) => Ok(next.as_str()),
         },
     }
@@ -211,9 +233,12 @@ fn read_jobs(text: &str) -> Result<usize, ArgsError> {
     let digits = text.bytes().all(|byte| byte.is_ascii_digit());
     match text.parse::<usize>() {
         Ok(jobs) if digits && (1..=MAX_JOBS).contains(&jobs) => Ok(jobs),
-        _ => Err(ArgsError::BadJobs {
-            value: text.to_owned(),
-        }),
+        _ => {
+            lgwks_std::trace::debug!(?text, "read_jobs: returns ArgsError::BadJobs");
+            Err(ArgsError::BadJobs {
+                value: text.to_owned(),
+            })
+        }
     }
 }
 
@@ -230,9 +255,12 @@ fn read_index(text: &str) -> Result<String, ArgsError> {
     });
     match host {
         Some(host) if clean && !host.is_empty() => Ok(trimmed.to_owned()),
-        _ => Err(ArgsError::BadIndex {
-            value: text.to_owned(),
-        }),
+        _ => {
+            lgwks_std::trace::debug!(?text, "read_index: returns ArgsError::BadIndex");
+            Err(ArgsError::BadIndex {
+                value: text.to_owned(),
+            })
+        }
     }
 }
 

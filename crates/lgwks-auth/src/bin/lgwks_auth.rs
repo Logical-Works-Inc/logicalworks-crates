@@ -289,7 +289,10 @@ fn generate(kind: &str, entropy: &mut Entropy) -> Result<Pair, CliError> {
             let key = RootSigningKey::generate(entropy)?;
             Ok((key.to_bytes(), key.verifying_key().to_bytes()))
         }
-        _ => Err(usage("keygen takes sign, kem or root")),
+        _ => {
+            lgwks_std::trace::debug!("generate: returns an error");
+            Err(usage("keygen takes sign, kem or root"))
+        }
     }
 }
 
@@ -339,6 +342,7 @@ fn entropy(args: Vec<String>) -> Result<(Entropy, Vec<String>), CliError> {
     if seedable {
         Ok((Entropy::insecure_from_seed(seed), rest))
     } else {
+        lgwks_std::trace::debug!("lgwks-auth: --insecure-seed is refused for this command");
         Err(usage(
             "--insecure-seed is refused except for sign, root-sign, verify and root-verify: \
              a key, encapsulation, seal or random draw from a known seed is known",

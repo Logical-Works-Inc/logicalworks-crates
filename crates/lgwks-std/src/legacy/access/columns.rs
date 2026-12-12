@@ -35,7 +35,10 @@ pub(crate) fn read_cell(
             let trimmed = trim_padding(bytes, table, &column.name)?;
             match String::from_utf8(trimmed.to_vec()) {
                 Ok(text) => Ok((CellValue::Text(text), at.saturating_add(column.len))),
-                Err(_) => Err(bad(String::from("text is not UTF-8"))),
+                Err(_) => {
+                    crate::trace::debug!("read_cell: returns an error");
+                    Err(bad(String::from("text is not UTF-8")))
+                }
             }
         }
         super::ColumnTag::Integer => {
@@ -109,7 +112,10 @@ pub(crate) fn read_cell(
             };
             match String::from_utf8(bytes.to_vec()) {
                 Ok(text) => Ok((CellValue::Memo(text), body_at.saturating_add(len))),
-                Err(_) => Err(bad(String::from("memo is not UTF-8"))),
+                Err(_) => {
+                    crate::trace::debug!("read_cell: returns an error");
+                    Err(bad(String::from("memo is not UTF-8")))
+                }
             }
         }
     }

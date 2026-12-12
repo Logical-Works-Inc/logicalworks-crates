@@ -57,7 +57,7 @@ pub(crate) fn bot_version(manifest: &str) -> Result<String, BenchError> {
             return Ok(version.to_owned());
         }
     }
-    Err(BenchError::MalformedRecord {
+    lgwks_std::trace::debug!("bot_version: returns BenchError::MalformedRecord"); Err(BenchError::MalformedRecord {
         file: "lgwks-bot/Cargo.toml",
         line: "no [package] version".to_owned(),
     })

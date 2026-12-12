@@ -113,7 +113,10 @@ impl std::str::FromStr for Capability {
             "efface.shred" => Ok(Self::Shred),
             "efface.rtbf" => Ok(Self::Rtbf),
             "compute.remote" => Ok(Self::RemoteCompute),
-            _ => Err("unknown capability"),
+            _ => {
+                lgwks_std::trace::debug!("from_str: returns an error");
+                Err("unknown capability")
+            }
         }
     }
 }

@@ -35,7 +35,10 @@ fn assert_exact(actual: f64, expected: f64, reason: &str) {
 fn measured(verdict: &EvidenceVerdict, reason: &str) -> Result<f64, String> {
     match verdict.score() {
         Some(score) => Ok(score),
-        None => Err(format!("{reason}: the verdict withdrew its whole score")),
+        None => {
+            lgwks_std::trace::debug!("measured: returns an error");
+            Err(format!("{reason}: the verdict withdrew its whole score"))
+        }
     }
 }
 

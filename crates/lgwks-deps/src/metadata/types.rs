@@ -36,9 +36,12 @@ impl DependencyKind {
             None | Some("normal") => Ok(Self::Normal),
             Some("build") => Ok(Self::Build),
             Some("dev") => Ok(Self::Dev),
-            Some(other) => Err(MetadataError::Schema(format!(
-                "unknown Cargo dependency kind {other:?}"
-            ))),
+            Some(other) => {
+                lgwks_std::trace::debug!("from_cargo: returns MetadataError::Schema");
+                Err(MetadataError::Schema(format!(
+                    "unknown Cargo dependency kind {other:?}"
+                )))
+            }
         }
     }
 

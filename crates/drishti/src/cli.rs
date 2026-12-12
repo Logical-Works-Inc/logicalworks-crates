@@ -537,7 +537,10 @@ pub mod drive {
                 note(digest, what, &value)?;
                 Ok(value)
             }
-            Err(error) => Err(Failure::from(format!("{what} refused: {error}"))),
+            Err(error) => {
+                lgwks_std::trace::debug!("must: returns an error");
+                Err(Failure::from(format!("{what} refused: {error}")))
+            }
         }
     }
 

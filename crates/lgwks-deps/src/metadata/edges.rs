@@ -121,10 +121,16 @@ fn source(dependency: &CargoDependency) -> Result<DependencySource, MetadataErro
         }
         (Some(value), _) => Ok(DependencySource::Other(value.to_owned())),
         (None, Some(path)) => Ok(DependencySource::Path(path.to_owned())),
-        (None, None) => Err(MetadataError::Schema(format!(
-            "dependency {:?} has neither source nor path",
-            dependency.name
-        ))),
+        (None, None) => {
+            lgwks_std::trace::debug!(
+                ?dependency.name,
+                "source: the dependency has neither source nor path"
+            );
+            Err(MetadataError::Schema(format!(
+                "dependency {:?} has neither source nor path",
+                dependency.name
+            )))
+        }
     }
 }
 

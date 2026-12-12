@@ -43,7 +43,10 @@ pub fn has_application(dir: &Path, key: &str) -> std::io::Result<bool> {
     match std::fs::read_to_string(record_path(dir)) {
         Ok(text) => Ok(text.lines().any(|line| line == wanted)),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
-        Err(error) => Err(error),
+        Err(error) => {
+            lgwks_std::trace::debug!(?error, "has_application: returns an error");
+            Err(error)
+        }
     }
 }
 
@@ -59,6 +62,15 @@ pub fn append_application(dir: &Path, key: &str) -> std::io::Result<()> {
         .append(true)
         .open(record_path(dir))?;
     log.write_all(applied_line(key).as_bytes())
+}
+
+/// Create the effect directory and its parents when missing.
+///
+/// # Errors
+///
+/// The filesystem's own error when the directory cannot be created.
+pub fn prepare(dir: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(dir)
 }
 
 /// Whether the release file exists yet.

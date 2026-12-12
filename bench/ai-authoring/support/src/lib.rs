@@ -53,6 +53,11 @@ pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     }
 }
 
+/// The estate's tracing macros, so a reference solution logs each failure it
+/// makes where the scan's unlogged-err-return rule reads it (#946). A trial
+/// crate depends on this crate and `lgwks_bot` only, never on `lgwks_std`.
+pub use lgwks_std::trace;
+
 /// The `recovery` task's durable units and its effect ledger.
 ///
 /// A module of this crate rather than a second one, and a module rather than
@@ -305,6 +310,7 @@ impl Fetcher {
         if self.failures.contains(&id) {
             self.counters.failure_seen.store(true, Ordering::Release);
             self.counters.failed.fetch_add(1, Ordering::AcqRel);
+            lgwks_std::trace::debug!(?id, "fetch: returns FetchError::Failed");
             Err(FetchError::Failed { id })
         } else {
             self.counters.completed.fetch_add(1, Ordering::AcqRel);
@@ -654,6 +660,7 @@ impl Stage {
                             described(a),
                             described(b)
                         ));
+                        lgwks_std::trace::debug!(?name, "run: returns StageError::Stage");
                         Err(StageError::Stage { name })
                     }
                 }
@@ -665,6 +672,7 @@ impl Stage {
                         "publish ran with combined=none: combine must have produced a \
                          value first"
                     ));
+                    lgwks_std::trace::debug!(?name, "run: returns StageError::Stage");
                     Err(StageError::Stage { name })
                 }
             },

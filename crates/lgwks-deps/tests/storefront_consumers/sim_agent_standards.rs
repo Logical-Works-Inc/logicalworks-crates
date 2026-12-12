@@ -44,6 +44,7 @@ fn sim_trace(
             .map(str::to_owned)
             .ok_or_else(|| format!("{example} printed no trace:\n{}", output_text(&output)).into())
     } else {
+        lgwks_std::trace::debug!(?output, "sim_trace: returns an error");
         Err(format!(
             "{example} broke an invariant on seeds {first}+{count}:\n{}",
             output_text(&output)

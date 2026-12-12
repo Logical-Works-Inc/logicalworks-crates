@@ -167,13 +167,14 @@ impl Wire {
         want: &[u16],
     ) -> Result<(), RivalError> {
         let answer = self.exchange(what, url, body)?;
-        if want.contains(&answer.status) {
+        let status = answer.status();
+        if want.contains(&status) {
             return Ok(());
         }
-        lgwks_std::trace::debug!(what, status = answer.status, "an unwanted status");
+        lgwks_std::trace::debug!(what, status, "an unwanted status");
         Err(RivalError::Status {
             what,
-            status: answer.status,
+            status,
             body: kept(answer.body()),
         })
     }
@@ -200,8 +201,8 @@ impl Wire {
     pub(crate) fn healthy(&self) -> Result<bool, RivalError> {
         for (base, path) in [(&self.admin, "/health"), (&self.ingress, "/restate/health")] {
             let answer = self.exchange("reading health", &format!("{base}{path}"), None)?;
-            if answer.status != 200 {
-                lgwks_std::trace::debug!(base = base.as_str(), path, status = answer.status, "a door is not healthy yet");
+            if answer.status() != 200 {
+                lgwks_std::trace::debug!(base = base.as_str(), path, status = answer.status(), "a door is not healthy yet");
                 return Ok(false);
             }
         }
@@ -236,7 +237,7 @@ impl Wire {
     pub(crate) fn attach(&self, key: &str) -> Result<Attached, RivalError> {
         let url = format!("{}/restate/workflow/{WORKFLOW}/{key}/attach", self.ingress);
         let answer = self.exchange("attaching to a run", &url, None)?;
-        parse_attach(answer.status, answer.body())
+        parse_attach(answer.status(), answer.body())
     }
 }
 

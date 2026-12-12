@@ -556,51 +556,61 @@ mod unsupported {
     impl Dir {
         /// Always reports [`io::ErrorKind::Unsupported`].
         pub fn open(_path: impl AsRef<Path>) -> io::Result<Self> {
+            crate::trace::debug!("open: returns an error");
             Err(unsupported("Dir::open"))
         }
 
         /// Always reports [`io::ErrorKind::Unsupported`].
         pub fn open_subdir(&self, _name: &str) -> io::Result<Self> {
+            crate::trace::debug!("open_subdir: returns an error");
             Err(unsupported("Dir::open_subdir"))
         }
 
         /// Always reports [`io::ErrorKind::Unsupported`].
         pub fn open_entry(&self, _name: &str, _flags: OpenFlags) -> io::Result<std::fs::File> {
+            crate::trace::debug!("open_entry: returns an error");
             Err(unsupported("Dir::open_entry"))
         }
 
         /// Always reports [`io::ErrorKind::Unsupported`].
         pub fn kind(&self, _name: &str) -> io::Result<FileKind> {
+            crate::trace::debug!("kind: returns an error");
             Err(unsupported("Dir::kind"))
         }
 
         /// Always reports [`io::ErrorKind::Unsupported`].
         pub fn read_link(&self, _name: &str) -> io::Result<std::ffi::OsString> {
+            crate::trace::debug!("read_link: returns an error");
             Err(unsupported("Dir::read_link"))
         }
 
         /// Always reports [`io::ErrorKind::Unsupported`].
         pub fn create_new(&self, _name: &str) -> io::Result<std::fs::File> {
+            crate::trace::debug!("create_new: returns an error");
             Err(unsupported("Dir::create_new"))
         }
 
         /// Always reports [`io::ErrorKind::Unsupported`].
         pub fn create_dir(&self, _name: &str) -> io::Result<()> {
+            crate::trace::debug!("create_dir: returns an error");
             Err(unsupported("Dir::create_dir"))
         }
 
         /// Always reports [`io::ErrorKind::Unsupported`].
         pub fn remove_dir(&self, _name: &str) -> io::Result<()> {
+            crate::trace::debug!("remove_dir: returns an error");
             Err(unsupported("Dir::remove_dir"))
         }
 
         /// Always reports [`io::ErrorKind::Unsupported`].
         pub fn remove_file(&self, _name: &str) -> io::Result<()> {
+            crate::trace::debug!("remove_file: returns an error");
             Err(unsupported("Dir::remove_file"))
         }
 
         /// Always reports [`io::ErrorKind::Unsupported`].
         pub fn entry_names(&self, _limits: super::ListLimits) -> io::Result<super::Listing> {
+            crate::trace::debug!("entry_names: returns an error");
             Err(unsupported("Dir::entry_names"))
         }
     }

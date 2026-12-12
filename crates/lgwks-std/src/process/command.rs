@@ -331,6 +331,7 @@ impl Command {
                     trace_error(&unreaped, "a child that could not be held was not reaped");
                 }
                 trace_error(&error, "spawn: a child that could not be held was stopped");
+                crate::trace::debug!(?error, "start: returns an error");
                 Err(error)
             }
         }

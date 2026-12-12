@@ -308,6 +308,10 @@ fn validate_kind_fields(
 /// row, not two authorities.
 fn check_duplicate(entries: &[Pin], entry: &Pin, line: usize) -> Result<(), ContractError> {
     if entries.iter().any(|existing| existing.krate == entry.krate) {
+        lgwks_std::trace::debug!(
+            ?entry,
+            "check_duplicate: returns ContractError::DuplicateEntry"
+        );
         Err(ContractError::DuplicateEntry {
             krate: entry.krate.clone(),
             line,

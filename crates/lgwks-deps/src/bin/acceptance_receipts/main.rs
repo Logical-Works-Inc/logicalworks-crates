@@ -129,7 +129,10 @@ fn flag_value<'argument>(
 ) -> Result<String, Failure> {
     match remaining.next() {
         Some(found) => Ok(found.clone()),
-        None => Err(Failure(format!("{flag} needs a value"))),
+        None => {
+            lgwks_std::trace::debug!("flag_value: returns Failure");
+            Err(Failure(format!("{flag} needs a value")))
+        }
     }
 }
 
@@ -209,12 +212,18 @@ impl Args {
 
 /// What `program` prints for `arguments`, trimmed, if it succeeds.
 fn printed(program: &str, arguments: &[&str], root: &Path) -> Option<String> {
-    let output = Command::new(program)
+    let output = match Command::new(program)
         .args(arguments)
         .current_dir(root)
         .stdin(Stdio::null())
         .output()
-        .ok()?;
+    {
+        Ok(output) => output,
+        Err(cause) => {
+            lgwks_std::trace::debug!(program, %cause, "printed: the program did not start");
+            return None;
+        }
+    };
     if output.status.success() {
         Some(String::from_utf8_lossy(&output.stdout).trim().to_owned())
     } else {

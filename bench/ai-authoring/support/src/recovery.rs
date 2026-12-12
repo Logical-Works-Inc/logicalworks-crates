@@ -42,7 +42,8 @@ fn planned_delay(seed: u64, index: u32) -> Duration {
 
 /// Why a durable unit did not produce its value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum UnitError {    /// The unit at this index was configured to fail.
+pub enum UnitError {
+    /// The unit at this index was configured to fail.
     Unit {
         /// The unit's index, which is its identity.
         index: u32,
@@ -115,8 +116,13 @@ impl UnitStats {
     /// and replayed.
     #[must_use]
     pub fn runs(&self, index: u32) -> Option<u32> {
-        let index = usize::try_from(index).ok()?;
-        self.body_runs.get(index).copied()
+        match usize::try_from(index) {
+            Ok(slot) => self.body_runs.get(slot).copied(),
+            Err(overflow) => {
+                lgwks_std::trace::debug!(%overflow, index, "runs: an index past usize names no unit");
+                None
+            }
+        }
     }
 
     /// The per-index body-run counters, in index order.
@@ -191,11 +197,15 @@ impl UnitCounters {
                 }
                 None => false,
             },
-            Err(_overflow) => false,
+            Err(overflow) => {
+                lgwks_std::trace::debug!(%overflow, index, "count_body: an index past usize has no counter");
+                false
+            }
         };
         if counted {
             Ok(())
         } else {
+            lgwks_std::trace::debug!(?counters, index, "count_body: the unit has no counter");
             Err(FlowError::failed(format_args!(
                 "unit {index} has no counter in a world of {} units",
                 counters.len()
@@ -348,6 +358,7 @@ impl World {
         };
         lgwks_bot::rt::time::sleep(delay).await;
         if self.failures.contains(&index) {
+            lgwks_std::trace::debug!(?index, "unit: returns UnitError::Unit");
             Err(UnitError::Unit { index })
         } else {
             self.record_unit(scope, index).await

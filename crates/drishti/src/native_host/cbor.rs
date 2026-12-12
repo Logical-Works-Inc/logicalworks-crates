@@ -211,7 +211,13 @@ impl CborReader<'_> {
                 }
                 Ok(CborValue::Map(map))
             }
-            _ => Err(AppAttestError::UnsupportedMajorType(major)),
+            _ => {
+                lgwks_std::trace::debug!(
+                    ?major,
+                    "decode_value: returns AppAttestError::UnsupportedMajorType"
+                );
+                Err(AppAttestError::UnsupportedMajorType(major))
+            }
         }
     }
 
@@ -224,7 +230,13 @@ impl CborReader<'_> {
             25 => self.read_big_endian(2),
             26 => self.read_big_endian(4),
             27 => self.read_big_endian(8),
-            _ => Err(AppAttestError::UnsupportedAdditionalInfo(info)),
+            _ => {
+                lgwks_std::trace::debug!(
+                    ?info,
+                    "read_uint: returns AppAttestError::UnsupportedAdditionalInfo"
+                );
+                Err(AppAttestError::UnsupportedAdditionalInfo(info))
+            }
         }
     }
 

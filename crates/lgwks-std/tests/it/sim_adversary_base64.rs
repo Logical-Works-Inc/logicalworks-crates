@@ -69,16 +69,17 @@ fn reference_body(input: &[u8]) -> Result<&[u8], DecodeError> {
     let padding = input.iter().rev().take_while(|&&byte| byte == b'=').count();
     // The padding count is at most the length, so the split point is in range.
     let (body, _padding) = input.split_at(input.len().saturating_sub(padding));
-    if !input.len().is_multiple_of(4) {
-        Err(DecodeError::BadLength {
-            len: input.len(),
-            at: input.len(),
-        })
+    let len = input.len();
+    if !len.is_multiple_of(4) {
+        lgwks_std::trace::debug!(len, "reference: the length is off the quantum");
+        Err(DecodeError::BadLength { len, at: len })
     } else if padding > 2 {
+        lgwks_std::trace::debug!(padding, "reference: more than two pad characters");
         Err(DecodeError::MisplacedPadding {
             at: input.len().saturating_sub(padding),
         })
     } else if let Some(at) = body.iter().position(|&byte| byte == b'=') {
+        lgwks_std::trace::debug!(at, "reference: a pad character before the end");
         Err(DecodeError::MisplacedPadding { at })
     } else {
         Ok(body)
@@ -108,6 +109,7 @@ fn reference_decode(input: &[u8]) -> Result<Vec<u8>, DecodeError> {
     let whole = bits.len().div_euclid(8).saturating_mul(8);
     let (data, rest) = bits.split_at(whole);
     if rest.contains(&true) {
+        lgwks_std::trace::debug!(?body, "reference: the last character has spare bits");
         Err(DecodeError::MisplacedPadding { at: body.len() })
     } else {
         Ok(data

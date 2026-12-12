@@ -217,6 +217,10 @@ pub(super) fn handle_section_header(
         *section = Section::Retire;
         Ok(true)
     } else if line.starts_with('[') {
+        lgwks_std::trace::debug!(
+            ?line_no,
+            "handle_section_header: returns ContractError::Malformed"
+        );
         Err(ContractError::Malformed {
             line: line_no,
             text: line.to_owned(),
@@ -263,11 +267,17 @@ pub(super) fn decode_enforce(value: &str, line_no: usize) -> Result<bool, Contra
     match value {
         "true" => Ok(true),
         "false" => Ok(false),
-        _ => Err(ContractError::BadPolicyValue {
-            line: line_no,
-            key: "enforce".to_owned(),
-            value: value.to_owned(),
-        }),
+        _ => {
+            lgwks_std::trace::debug!(
+                ?line_no,
+                "decode_enforce: returns ContractError::BadPolicyValue"
+            );
+            Err(ContractError::BadPolicyValue {
+                line: line_no,
+                key: "enforce".to_owned(),
+                value: value.to_owned(),
+            })
+        }
     }
 }
 
@@ -393,6 +403,7 @@ pub(crate) fn decode_string(value: &str, key: &str, line: usize) -> Result<Strin
             }
         }
     }
+    lgwks_std::trace::debug!("decode_string: returns an error");
     Err(invalid("missing closing quote"))
 }
 
@@ -512,10 +523,13 @@ pub(super) fn process_pair(
     // `Section` is a fieldless enum, so matching the dereferenced value copies
     // nothing and needs no `ref` bindings.
     match reader.section {
-        Section::None => Err(ContractError::OrphanKey {
-            line: line_no,
-            key: key.to_owned(),
-        }),
+        Section::None => {
+            lgwks_std::trace::debug!(?line_no, "process_pair: returns ContractError::OrphanKey");
+            Err(ContractError::OrphanKey {
+                line: line_no,
+                key: key.to_owned(),
+            })
+        }
         Section::Policy => apply_policy_pair(key, value, line_no, reader),
         Section::Retire => {
             // The retire table only ever follows its approval's header, which
@@ -660,6 +674,10 @@ pub(super) fn check_duplicate_entry(
             && existing.capability == entry.capability
     });
     if duplicate {
+        lgwks_std::trace::debug!(
+            ?entry,
+            "check_duplicate_entry: returns ContractError::DuplicateEntry"
+        );
         Err(ContractError::DuplicateEntry {
             krate: entry.krate.clone(),
             line,

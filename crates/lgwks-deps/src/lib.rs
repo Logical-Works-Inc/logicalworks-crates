@@ -511,9 +511,9 @@ pub fn repository_root(start: &Path) -> Result<PathBuf, GateError> {
         }
         cursor = dir.parent();
     }
-    Err(GateError::LockNotFound {
-        from: start.to_path_buf(),
-    })
+    lgwks_std::trace::debug!(?start, "no Cargo.lock at or above the start");
+    let from = start.to_path_buf();
+    Err(GateError::LockNotFound { from })
 }
 
 /// Refuses when the register file is absent.
@@ -524,13 +524,12 @@ pub fn repository_root(start: &Path) -> Result<PathBuf, GateError> {
 /// audit runs, so a missing register is `GateError::ContractNotFound` rather
 /// than an empty refusal list.
 fn ensure_contract_file(path: &Path) -> Result<(), GateError> {
-    if !path.is_file() {
-        Err(GateError::ContractNotFound {
-            path: path.to_path_buf(),
-        })
-    } else {
-        Ok(())
+    if path.is_file() {
+        return Ok(());
     }
+    lgwks_std::trace::debug!(?path, "the dependency register is absent");
+    let path = path.to_path_buf();
+    Err(GateError::ContractNotFound { path })
 }
 
 /// The exact metadata subject an audit ran against.

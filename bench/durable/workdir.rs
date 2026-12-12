@@ -59,7 +59,7 @@ impl Workdir {
                 }
             }
         }
-        Err(unreadable(io::Error::new(
+        lgwks_std::trace::debug!("create: returns an error"); Err(unreadable(io::Error::new(
             io::ErrorKind::AlreadyExists,
             "every name this process would use is taken",
         )))

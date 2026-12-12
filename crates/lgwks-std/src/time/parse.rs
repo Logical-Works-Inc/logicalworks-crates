@@ -13,6 +13,7 @@ use super::format::from_unix_parts;
 /// Validates that the input buffer satisfies the minimum RFC 3339 length.
 fn check_min_len(bytes: &[u8]) -> Result<(), ParseError> {
     if bytes.len() < 19 {
+        crate::trace::debug!(?bytes, "check_min_len: returns ParseError::TooShort");
         Err(ParseError::TooShort {
             len: bytes.len(),
             at: bytes.len(),
@@ -26,11 +27,17 @@ fn check_min_len(bytes: &[u8]) -> Result<(), ParseError> {
 fn expect_byte(bytes: &[u8], at: usize, expected: u8) -> Result<(), ParseError> {
     match bytes.get(at) {
         Some(&actual) if actual == expected => Ok(()),
-        Some(&actual) => Err(ParseError::Malformed { at, byte: actual }),
-        None => Err(ParseError::TooShort {
-            len: bytes.len(),
-            at,
-        }),
+        Some(&actual) => {
+            crate::trace::debug!(?at, "expect_byte: returns ParseError::Malformed");
+            Err(ParseError::Malformed { at, byte: actual })
+        }
+        None => {
+            crate::trace::debug!(?bytes, "expect_byte: returns ParseError::TooShort");
+            Err(ParseError::TooShort {
+                len: bytes.len(),
+                at,
+            })
+        }
     }
 }
 
@@ -42,6 +49,7 @@ fn check_digit(byte: u8, target_field: Field, at: usize) -> Result<u32, ParseErr
     if byte.is_ascii_digit() {
         Ok(u32::from(byte.saturating_sub(b'0')))
     } else {
+        crate::trace::debug!(?target_field, "check_digit: returns ParseError::NonDigit");
         Err(ParseError::NonDigit {
             field: target_field,
             at,
@@ -79,6 +87,7 @@ fn parse_digit_field(
 /// Enforces that a parsed value falls within the valid inclusive range.
 fn check_range(field: Field, value: u32, min: u32, max: u32, at: usize) -> Result<(), ParseError> {
     if value < min || value > max {
+        crate::trace::debug!(?field, "check_range: returns ParseError::OutOfRange");
         Err(ParseError::OutOfRange {
             field,
             value,
@@ -141,11 +150,17 @@ fn check_time_separator(bytes: &[u8]) -> Result<(), ParseError> {
     // value and the byte patterns below read as written.
     match bytes.get(10).copied() {
         Some(b'T' | b't' | b' ') => Ok(()),
-        Some(byte) => Err(ParseError::Malformed { at: 10, byte }),
-        None => Err(ParseError::TooShort {
-            len: bytes.len(),
-            at: 10,
-        }),
+        Some(byte) => {
+            crate::trace::debug!(?byte, "check_time_separator: returns ParseError::Malformed");
+            Err(ParseError::Malformed { at: 10, byte })
+        }
+        None => {
+            crate::trace::debug!(?bytes, "check_time_separator: returns ParseError::TooShort");
+            Err(ParseError::TooShort {
+                len: bytes.len(),
+                at: 10,
+            })
+        }
     }
 }
 
@@ -274,12 +289,17 @@ fn parse_numeric_offset(
         .checked_add(6)
         .ok_or(ParseError::MissingOffset { at: cursor })?;
     if end > bytes.len() {
+        crate::trace::debug!(
+            ?cursor,
+            "parse_numeric_offset: returns ParseError::MissingOffset"
+        );
         Err(ParseError::MissingOffset { at: cursor })
     } else if end < bytes.len() {
         let byte = bytes
             .get(end)
             .copied()
             .ok_or(ParseError::MissingOffset { at: cursor })?;
+        crate::trace::debug!(?end, "parse_numeric_offset: returns ParseError::Malformed");
         Err(ParseError::Malformed { at: end, byte })
     } else {
         let magnitude = offset_magnitude(bytes, cursor)?;
@@ -329,18 +349,30 @@ fn parse_offset(bytes: &[u8], cursor: usize) -> Result<i64, ParseError> {
     // `copied()` puts the match on `u8` rather than `&u8`, so the byte patterns
     // below read as written instead of as `&b'Z'` alternatives.
     match bytes.get(cursor).copied() {
-        None => Err(ParseError::MissingOffset { at: cursor }),
+        None => {
+            crate::trace::debug!(?cursor, "parse_offset: returns ParseError::MissingOffset");
+            Err(ParseError::MissingOffset { at: cursor })
+        }
         Some(b'Z' | b'z') if cursor.saturating_add(1) == bytes.len() => Ok(0),
         Some(b'Z' | b'z') => {
             let at = cursor.saturating_add(1);
             match bytes.get(at).copied() {
-                Some(byte) => Err(ParseError::Malformed { at, byte }),
-                None => Err(ParseError::MissingOffset { at }),
+                Some(byte) => {
+                    crate::trace::debug!(?at, "parse_offset: returns ParseError::Malformed");
+                    Err(ParseError::Malformed { at, byte })
+                }
+                None => {
+                    crate::trace::debug!(?at, "parse_offset: returns ParseError::MissingOffset");
+                    Err(ParseError::MissingOffset { at })
+                }
             }
         }
         Some(b'+') => parse_numeric_offset(bytes, cursor, false),
         Some(b'-') => parse_numeric_offset(bytes, cursor, true),
-        Some(byte) => Err(ParseError::Malformed { at: cursor, byte }),
+        Some(byte) => {
+            crate::trace::debug!(?cursor, "parse_offset: returns ParseError::Malformed");
+            Err(ParseError::Malformed { at: cursor, byte })
+        }
     }
 }
 

@@ -89,6 +89,7 @@ mod probe {
                 return Ok(rest.trim().parse::<u64>()?);
             }
         }
+        lgwks_std::trace::debug!("value: returns an error");
         Err(format!("probe output is missing `{key}`:\n{stdout}").into())
     }
 
@@ -560,8 +561,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         // A connect refused by a full accept backlog is
                         // transient, not a client failure; retry it so the
                         // sweep measures the read path, not the listener's
-                        // backlog under a thread-start burst.
-                        std::thread::sleep(std::time::Duration::from_millis(2));
+                        // backlog under a thread-start burst. Yielding hands the
+                        // core to the pool's accept threads, which drain the
+                        // backlog; no timed sleep stands in for that event.
+                        std::thread::yield_now();
                     }
                     if !answered {
                         errors.fetch_add(1, Ordering::SeqCst);

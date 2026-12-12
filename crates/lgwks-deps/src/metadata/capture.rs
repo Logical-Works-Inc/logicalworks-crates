@@ -424,6 +424,7 @@ fn capture(stream: Stream, faults: &Faults) -> Result<(PathBuf, File), MetadataE
             Err(error) => return refuse(MetadataError::Spawn(error), "capture"),
         }
     }
+    lgwks_std::trace::debug!("capture: returns MetadataError::Spawn");
     Err(MetadataError::Spawn(std::io::Error::from(
         ErrorKind::AlreadyExists,
     )))

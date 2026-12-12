@@ -71,6 +71,7 @@ fn reference_parse(text: &str) -> Result<[u8; 16], ParseError> {
         }
         Ok(out)
     } else {
+        lgwks_std::trace::debug!(?bytes, "reference_parse: returns ParseError::WrongLength");
         Err(ParseError::WrongLength {
             len: bytes.len(),
             at: bytes.len(),
@@ -85,6 +86,7 @@ fn reference_digit(at: usize, byte: u8) -> Result<Option<u8>, ParseError> {
         if byte == b'-' {
             Ok(None)
         } else {
+            lgwks_std::trace::debug!(?at, "reference_digit: returns ParseError::MissingHyphen");
             Err(ParseError::MissingHyphen { at })
         }
     } else {

@@ -87,7 +87,10 @@ mod sim {
         match listener.accept() {
             Ok(_) => Ok(true),
             Err(error) if error.kind() == ErrorKind::WouldBlock => Ok(false),
-            Err(error) => Err(error),
+            Err(error) => {
+                lgwks_std::trace::debug!(?error, "was_reached: returns an error");
+                Err(error)
+            }
         }
     }
 
@@ -160,7 +163,10 @@ mod sim {
     ) -> Result<(String, IpAddr), Box<dyn std::error::Error>> {
         match answer {
             Err(Error::AddressRefused { host, address }) => Ok((host, address)),
-            other => Err(format!("expected an address refusal, got {other:?}").into()),
+            other => {
+                lgwks_std::trace::debug!("refused: returns an error");
+                Err(format!("expected an address refusal, got {other:?}").into())
+            }
         }
     }
 

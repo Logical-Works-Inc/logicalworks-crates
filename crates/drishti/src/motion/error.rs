@@ -158,6 +158,7 @@ impl MotionError {
         if valid {
             Ok(())
         } else {
+            lgwks_std::trace::debug!(?code, "require: returns an error");
             Err(Self::new(code).with_detail(detail))
         }
     }

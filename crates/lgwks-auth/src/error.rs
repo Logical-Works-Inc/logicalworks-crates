@@ -99,7 +99,12 @@ pub(crate) fn fail(error: AuthError) -> AuthError {
 
 /// Refuses with `error`, logged, unless `holds`.
 pub(crate) fn ensure(holds: bool, error: AuthError) -> Result<(), AuthError> {
-    if holds { Ok(()) } else { Err(fail(error)) }
+    if holds {
+        Ok(())
+    } else {
+        lgwks_std::trace::debug!(?error, "ensure: returns an error");
+        Err(fail(error))
+    }
 }
 
 /// Checks a field's width, refusing with [`AuthError::Length`].

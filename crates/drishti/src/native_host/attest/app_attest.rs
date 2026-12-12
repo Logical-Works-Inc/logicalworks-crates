@@ -274,5 +274,8 @@ pub fn produce_app_attest_evidence(
     ensure(app_attest_is_supported(), || {
         AppAttestProductionError::AppAttestUnavailable
     })?;
+    lgwks_std::trace::debug!(
+        "produce_app_attest_evidence: returns AppAttestProductionError::ProductionPathNotYetImplemented"
+    );
     Err(AppAttestProductionError::ProductionPathNotYetImplemented)
 }

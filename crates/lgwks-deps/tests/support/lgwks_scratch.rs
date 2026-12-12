@@ -29,7 +29,10 @@ impl Scratch {
     pub(crate) fn fresh(label: &str) -> std::io::Result<Self> {
         match scratch_dir(label) {
             Ok(dir) => Ok(Self { dir }),
-            Err(error) => Err(std::io::Error::other(error)),
+            Err(error) => {
+                lgwks_std::trace::debug!(?error, "fresh: returns an error");
+                Err(std::io::Error::other(error))
+            }
         }
     }
 
@@ -204,9 +207,12 @@ pub(crate) fn workspace_root() -> Result<PathBuf, String> {
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     match manifest.parent().and_then(Path::parent) {
         Some(root) => Ok(root.to_path_buf()),
-        None => Err(String::from(
-            "the workspace root is not above the manifest dir",
-        )),
+        None => {
+            lgwks_std::trace::debug!("workspace_root: returns an error");
+            Err(String::from(
+                "the workspace root is not above the manifest dir",
+            ))
+        }
     }
 }
 

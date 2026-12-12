@@ -165,7 +165,7 @@ pub(crate) fn run_debug(args: &[String]) -> Result<DebugReport, DebugError> {
     lgwks_std::trace::info!(
         service_name = service_name.as_str(),
         repository_root = root_text.as_str(),
-        otel_schema_url = lgwks_std::trace::OTEL_SCHEMA_URL,
+        otel_schema_version = lgwks_std::trace::OTEL_SCHEMA_VERSION,
         default_debugger = surface.passes(),
         "debug doctor completed"
     );
@@ -335,7 +335,7 @@ pub(crate) fn print_debug_human(
     writeln!(writer, "SERVICE  {}", report.service_name)?;
     writeln!(writer, "FILTER   {}", report.filter)?;
     writeln!(writer, "FORMAT   {}", report.format.as_str())?;
-    writeln!(writer, "SCHEMA   {}", lgwks_std::trace::OTEL_SCHEMA_URL)?;
+    writeln!(writer, "SCHEMA   {}", lgwks_std::trace::OTEL_SCHEMA_VERSION)?;
     debug_check_line(
         writer,
         report.surface.default_includes_trace,
@@ -383,7 +383,7 @@ pub(crate) fn print_debug_json(report: &DebugReport, out: &mut impl io::Write) -
         "filter": report.filter.as_str(),
         "format": report.format.as_str(),
         "otel": {
-            "schema_url": lgwks_std::trace::OTEL_SCHEMA_URL
+            "schema_version": lgwks_std::trace::OTEL_SCHEMA_VERSION
         },
         "checks": {
             "default_includes_trace": report.surface.default_includes_trace,
@@ -400,7 +400,45 @@ pub(crate) fn print_debug_json(report: &DebugReport, out: &mut impl io::Write) -
 /// The debugger doctor's own tests.
 #[cfg(test)]
 mod tests {
-    use super::default_reaches;
+    use super::{DebugReport, DebugSurface, default_reaches, print_debug_json};
+
+    /// `lgwks debug --json` names the OpenTelemetry schema by its version, the
+    /// field an operator's pipeline reads, and carries no compiled-in URL.
+    /// Source: OpenTelemetry names a schema by its semantic-convention version
+    /// (opentelemetry.io/docs/specs/otel/schemas); #946 dropped the URL.
+    #[test]
+    fn the_json_report_names_the_schema_by_its_version() -> std::io::Result<()> {
+        let report = DebugReport {
+            root: std::path::PathBuf::from("repo"),
+            service_name: "svc".to_owned(),
+            filter: "info".to_owned(),
+            format: lgwks_std::trace::DebugFormat::Json,
+            surface: DebugSurface {
+                default_includes_trace: true,
+                trace_includes_tracing: true,
+                install_includes_subscriber: true,
+                tracing_declared: true,
+                subscriber_declared: true,
+            },
+            json: true,
+        };
+        let mut out = Vec::new();
+        print_debug_json(&report, &mut out)?;
+        let text = String::from_utf8_lossy(&out);
+        let expected = format!(
+            "\"schema_version\": \"{}\"",
+            lgwks_std::trace::OTEL_SCHEMA_VERSION
+        );
+        assert!(
+            text.contains(&expected),
+            "the report names the version: {text}"
+        );
+        assert!(
+            !text.contains("schema_url"),
+            "the report carries no URL key: {text}"
+        );
+        Ok(())
+    }
 
     /// A `default` that names a feature which enables `trace` is default-on.
     ///

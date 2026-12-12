@@ -683,6 +683,7 @@ pub fn available_space(path: impl AsRef<Path>) -> io::Result<u64> {
 /// ```
 #[cfg(all(not(unix), feature = "fs-raw"))]
 pub fn available_space(_path: impl AsRef<Path>) -> io::Result<u64> {
+    crate::trace::debug!("available_space: returns an error");
     Err(io::Error::new(
         io::ErrorKind::Unsupported,
         "fs-raw available_space is Unix-only",

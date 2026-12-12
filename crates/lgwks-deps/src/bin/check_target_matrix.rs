@@ -159,6 +159,7 @@ fn ensure_target(target: &str) -> Result<bool, MatrixError> {
     if added.status.success() {
         return Ok(true);
     }
+    lgwks_std::trace::debug!(?target, "ensure_target: returns MatrixError::Unreachable");
     Err(MatrixError::Unreachable {
         target: target.to_owned(),
         cause: String::from_utf8_lossy(&added.stderr).trim().to_owned(),

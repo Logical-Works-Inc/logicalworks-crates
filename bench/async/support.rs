@@ -164,14 +164,37 @@ pub(crate) fn cpu_body_micros(rounds: u64, ns_per_round: f64) -> u64 {
         .max(1.0) as u64
 }
 
+/// A `--body-kind` that names neither door.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct BodyKindRefused {
+    /// The kind as typed.
+    given: String,
+}
+
+impl std::fmt::Display for BodyKindRefused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "body-kind must be timer or cpu, not {:?}: a mistyped kind that silently ran the \
+             timer door would report scheduler numbers as CPU numbers",
+            self.given
+        )
+    }
+}
+
+impl std::error::Error for BodyKindRefused {}
+
 /// Parse `--body-kind`: `timer` (the scheduler binds) or `cpu` (the cores do).
-pub(crate) fn parse_body_kind(text: &str) -> Result<BodyKind, String> {
+pub(crate) fn parse_body_kind(text: &str) -> Result<BodyKind, BodyKindRefused> {
     match text {
         "timer" => Ok(BodyKind::Timer),
         "cpu" => Ok(BodyKind::Cpu),
-        other => Err(format!(
-            "body-kind must be timer or cpu, not {other:?}: a mistyped kind that silently ran the timer door would report scheduler numbers as CPU numbers"
-        )),
+        other => {
+            lgwks_std::trace::debug!(other, "parse_body_kind: neither door");
+            Err(BodyKindRefused {
+                given: other.to_owned(),
+            })
+        }
     }
 }
 
@@ -318,7 +341,13 @@ pub(crate) async fn drain_two_supervisors(
 pub(crate) fn host_load_average() -> (Option<String>, &'static str) {
     #[cfg(target_os = "linux")]
     {
-        let read = std::fs::read_to_string("/proc/loadavg").ok();
+        let read = match std::fs::read_to_string("/proc/loadavg") {
+            Ok(line) => Some(line),
+            Err(cause) => {
+                lgwks_std::trace::debug!(%cause, "host load: /proc/loadavg is unreadable");
+                None
+            }
+        };
         let average = read
             .as_deref()
             .and_then(|line| line.split_whitespace().next())

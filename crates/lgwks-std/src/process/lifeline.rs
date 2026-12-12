@@ -431,10 +431,15 @@ fn checked(text: Option<&str>, what: &str) -> io::Result<String> {
         {
             Ok(plain.to_owned())
         }
-        other => Err(refuse(
-            io::ErrorKind::InvalidInput,
-            format!("lifeline: {what} {other:?} holds a character a lifeline line cannot carry"),
-        )),
+        other => {
+            crate::trace::debug!("checked: returns an error");
+            Err(refuse(
+                io::ErrorKind::InvalidInput,
+                format!(
+                    "lifeline: {what} {other:?} holds a character a lifeline line cannot carry"
+                ),
+            ))
+        }
     }
 }
 
@@ -495,10 +500,13 @@ pub fn hold_device(device: &str) -> io::Result<LifelineHold> {
         Some(digits) if !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit()) => {
             hold(Release::Device(device.to_owned()))
         }
-        _ => Err(refuse(
-            io::ErrorKind::InvalidInput,
-            format!("lifeline: {device:?} is not a /dev/diskN device"),
-        )),
+        _ => {
+            crate::trace::debug!("hold_device: returns an error");
+            Err(refuse(
+                io::ErrorKind::InvalidInput,
+                format!("lifeline: {device:?} is not a /dev/diskN device"),
+            ))
+        }
     }
 }
 

@@ -176,16 +176,15 @@ fn signal_every<Target: Copy + std::fmt::Debug>(
             }
         }
     }
-    match first_refusal {
-        Some(error) => {
-            #[cfg(feature = "trace")]
-            crate::trace::debug!(refusals, %error, "signal_every: returning the first refusal after the sweep");
-            #[cfg(not(feature = "trace"))]
-            let _counted = refusals;
-            Err(error)
-        }
-        None => Ok(()),
+    // The sweep succeeded only when no target refused.
+    if let Some(error) = first_refusal {
+        #[cfg(feature = "trace")]
+        crate::trace::debug!(refusals, %error, "signal_every: returning the first refusal after the sweep");
+        #[cfg(not(feature = "trace"))]
+        let _counted = refusals;
+        return Err(error);
     }
+    Ok(())
 }
 
 /// Send SIGKILL to every process in group `pgid`.
@@ -194,6 +193,7 @@ fn signal_every<Target: Copy + std::fmt::Debug>(
 /// [`std::io::ErrorKind::Unsupported`] rather than a fabricated success.
 #[cfg(all(not(any(unix, windows)), feature = "process"))]
 pub fn kill_process_group(pgid: i32) -> io::Result<()> {
+    crate::trace::debug!(?pgid, "kill_process_group: returns an error");
     Err(unsupported_for(
         "process kill_process_group is Unix-only",
         pgid,
@@ -222,7 +222,10 @@ pub fn process_group_exists(pgid: i32) -> io::Result<bool> {
     match rustix::process::test_kill_process_group(pid) {
         Ok(()) | Err(rustix::io::Errno::PERM) => Ok(true),
         Err(rustix::io::Errno::SRCH) => Ok(false),
-        Err(errno) => Err(errno_to_io(errno)),
+        Err(errno) => {
+            crate::trace::debug!(?errno, "process_group_exists: returns an error");
+            Err(errno_to_io(errno))
+        }
     }
 }
 
@@ -243,6 +246,7 @@ pub fn process_group_exists(pgid: i32) -> io::Result<bool> {
 /// [`std::io::ErrorKind::Unsupported`] rather than a fabricated answer.
 #[cfg(all(not(any(unix, windows)), feature = "process"))]
 pub fn process_group_exists(pgid: i32) -> io::Result<bool> {
+    crate::trace::debug!(?pgid, "process_group_exists: returns an error");
     Err(unsupported_for(
         "process process_group_exists is Unix-only",
         pgid,
@@ -315,6 +319,7 @@ pub fn child_has_exited_without_reaping(pid: i32) -> io::Result<bool> {
 /// [`std::io::ErrorKind::Unsupported`] rather than a fabricated success.
 #[cfg(all(not(any(unix, windows)), feature = "process"))]
 pub fn child_has_exited_without_reaping(pid: i32) -> io::Result<bool> {
+    crate::trace::debug!(?pid, "child_has_exited_without_reaping: returns an error");
     Err(unsupported_for(
         "process child_has_exited_without_reaping is Unix-only",
         pid,
@@ -344,6 +349,7 @@ pub fn child_stopped_without_reaping(pid: i32) -> io::Result<bool> {
 /// [`std::io::ErrorKind::Unsupported`] rather than a fabricated answer.
 #[cfg(all(not(unix), feature = "process"))]
 pub fn child_stopped_without_reaping(pid: i32) -> io::Result<bool> {
+    crate::trace::debug!(?pid, "child_stopped_without_reaping: returns an error");
     Err(unsupported_for(
         "process child_stopped_without_reaping is Unix-only",
         pid,

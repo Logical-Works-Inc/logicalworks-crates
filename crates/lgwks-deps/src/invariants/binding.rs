@@ -121,9 +121,16 @@ pub(super) fn bind(
         _ => return refuse(unverifiable(&ancestry)),
     }
 
-    let Some(enforcer) = enforcer else {
-        return Ok(());
-    };
+    // An entry that names an enforcer is bound to it too; one that names none
+    // has only its revision to bind, and that was checked above.
+    if let Some(enforcer) = enforcer {
+        return enforcer_unchanged(root, &commit, enforcer);
+    }
+    Ok(())
+}
+
+/// Whether `enforcer` reads the same at `commit` as in the tree under `root`.
+fn enforcer_unchanged(root: &Path, commit: &str, enforcer: &EnforcedBy) -> Result<(), EvidenceGap> {
     let changed = || EvidenceGap::EnforcerChanged {
         selector: enforcer.selector(),
     };
@@ -144,12 +151,18 @@ pub(super) fn bind(
             .map(|spec| (*spec).to_owned())
             .collect(),
     };
-    let mut arguments = vec!["diff", "--quiet", commit.as_str(), "--"];
+    let mut arguments = vec!["diff", "--quiet", commit, "--"];
     arguments.extend(pathspecs.iter().map(String::as_str));
     let difference = git(root, &arguments)?;
     match difference.status.code() {
         Some(0) => Ok(()),
-        Some(1) => Err(changed()),
-        _ => Err(unverifiable(&difference)),
+        Some(1) => {
+            lgwks_std::trace::debug!(commit, "enforcer_unchanged: the enforcer changed");
+            Err(changed())
+        }
+        _ => {
+            lgwks_std::trace::debug!(?difference, "enforcer_unchanged: git could not tell");
+            Err(unverifiable(&difference))
+        }
     }
 }

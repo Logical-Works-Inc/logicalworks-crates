@@ -142,9 +142,12 @@ fn parse_core(core: &str) -> Result<[u64; 3], VersionError> {
         (Some(major), Some(minor), Some(patch), None) => {
             Ok([number(major)?, number(minor)?, number(patch)?])
         }
-        _ => Err(VersionError::Core {
-            text: core.to_owned(),
-        }),
+        _ => {
+            lgwks_std::trace::debug!(?core, "parse_core: returns VersionError::Core");
+            Err(VersionError::Core {
+                text: core.to_owned(),
+            })
+        }
     }
 }
 
@@ -153,9 +156,12 @@ fn number(part: &str) -> Result<u64, VersionError> {
     let canonical = all_digits(part) && (part == "0" || !part.starts_with('0'));
     match part.parse::<u64>() {
         Ok(value) if canonical => Ok(value),
-        _ => Err(VersionError::Number {
-            part: part.to_owned(),
-        }),
+        _ => {
+            lgwks_std::trace::debug!(?part, "number: returns VersionError::Number");
+            Err(VersionError::Number {
+                part: part.to_owned(),
+            })
+        }
     }
 }
 
@@ -167,9 +173,12 @@ fn parse_pre(text: &str) -> Result<Vec<Identifier>, VersionError> {
 /// One pre-release identifier, numeric when it is all digits.
 fn identifier(part: &str) -> Result<Identifier, VersionError> {
     match (is_identifier(part), all_digits(part)) {
-        (false, _) => Err(VersionError::Identifier {
-            part: part.to_owned(),
-        }),
+        (false, _) => {
+            lgwks_std::trace::debug!(?part, "identifier: returns VersionError::Identifier");
+            Err(VersionError::Identifier {
+                part: part.to_owned(),
+            })
+        }
         (true, true) => number(part).map(Identifier::Numeric),
         (true, false) => Ok(Identifier::Alphanumeric(part.to_owned())),
     }
@@ -177,12 +186,14 @@ fn identifier(part: &str) -> Result<Identifier, VersionError> {
 
 /// Build identifiers: the same alphabet, and leading zeros are allowed.
 fn check_identifiers(text: &str) -> Result<(), VersionError> {
-    match text.split('.').find(|part| !is_identifier(part)) {
-        Some(part) => Err(VersionError::Identifier {
+    // Valid only when every part is an identifier: any one that is not refuses.
+    if let Some(part) = text.split('.').find(|part| !is_identifier(part)) {
+        lgwks_std::trace::debug!(?part, "check_identifiers: returns VersionError::Identifier");
+        return Err(VersionError::Identifier {
             part: part.to_owned(),
-        }),
-        None => Ok(()),
+        });
     }
+    Ok(())
 }
 
 /// A non-empty run of `[0-9A-Za-z-]`.

@@ -73,8 +73,17 @@ pub const LOG_FORMAT_ENV: &str = "LGWKS_LOG_FORMAT";
 /// Default filter when no filter environment variable is set.
 pub const DEFAULT_FILTER: &str = "info";
 
-/// Stable schema URL recorded by the debugger doctor and docs.
-pub const OTEL_SCHEMA_URL: &str = "https://opentelemetry.io/schemas/1.27.0";
+/// The OpenTelemetry semantic-convention version the debugger's fields follow,
+/// recorded on install. OpenTelemetry names a schema by this version; a reader
+/// that needs the schema document builds its URL from it.
+///
+/// # Examples
+///
+/// ```
+/// let parts: Vec<&str> = lgwks_std::trace::OTEL_SCHEMA_VERSION.split('.').collect();
+/// assert_eq!(parts.len(), 3, "MAJOR.MINOR.PATCH");
+/// ```
+pub const OTEL_SCHEMA_VERSION: &str = "1.27.0";
 
 /// Subscriber output format for the default debugger.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -254,7 +263,7 @@ impl DebugConfig {
             .map_err(|source| DebugInstallError::InstallFailed { source })?;
         info!(
             service_name = service_name.as_str(),
-            otel_schema_url = OTEL_SCHEMA_URL,
+            otel_schema_version = OTEL_SCHEMA_VERSION,
             debugger_format = format.as_str(),
             "debugger installed"
         );
@@ -356,7 +365,13 @@ fn env_string(variable: &'static str) -> Result<Option<String>, DebugInstallErro
         Ok(value) if value.trim().is_empty() => Ok(None),
         Ok(value) => Ok(Some(value)),
         Err(env::VarError::NotPresent) => Ok(None),
-        Err(source) => Err(DebugInstallError::InvalidEnvironment { variable, source }),
+        Err(source) => {
+            crate::trace::debug!(
+                ?variable,
+                "env_string: returns DebugInstallError::InvalidEnvironment"
+            );
+            Err(DebugInstallError::InvalidEnvironment { variable, source })
+        }
     }
 }
 

@@ -324,6 +324,7 @@ pub fn identify_process(pid: i32) -> io::Result<Option<ProcessIdentity>> {
 /// [`std::io::ErrorKind::Unsupported`].
 #[cfg(all(not(any(unix, windows)), feature = "process"))]
 pub fn identify_process(pid: i32) -> io::Result<Option<ProcessIdentity>> {
+    crate::trace::debug!(?pid, "identify_process: returns an error");
     Err(unsupported_for(
         "process identify_process is Unix-only",
         pid,
@@ -503,6 +504,7 @@ pub fn reap_orphaned_group(leader: &ProcessIdentity) -> io::Result<OrphanReap> {
 /// [`std::io::ErrorKind::Unsupported`].
 #[cfg(all(not(any(unix, windows)), feature = "process"))]
 pub fn reap_orphaned_group(leader: &ProcessIdentity) -> io::Result<OrphanReap> {
+    crate::trace::debug!(?leader, "reap_orphaned_group: returns an error");
     Err(unsupported_for(
         "process reap_orphaned_group is Unix-only",
         leader,

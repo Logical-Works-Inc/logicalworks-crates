@@ -130,6 +130,7 @@ impl<'bytes> Tlv<'bytes> {
 fn sec1_of_pkcs8(der: &[u8]) -> Result<Vec<u8>, String> {
     let (outer, _) = Tlv::read(der).ok_or("test PKI: PKCS#8 is not DER")?;
     if outer.tag != 0x30 {
+        lgwks_std::trace::debug!("sec1_of_pkcs8: returns an error");
         Err("test PKI: PKCS#8 is not a sequence".to_owned())
     } else {
         sec1_key_of(outer.body)
@@ -145,6 +146,7 @@ fn sec1_key_of(body: &[u8]) -> Result<Vec<u8>, String> {
     }
     let (key, _) = Tlv::read(rest).ok_or("test PKI: PKCS#8 has no key")?;
     if key.tag != 0x04 || key.body.is_empty() {
+        lgwks_std::trace::debug!("sec1_key_of: returns an error");
         Err("test PKI: PKCS#8 key is not an octet string".to_owned())
     } else {
         Ok(key.body.to_vec())
@@ -169,6 +171,7 @@ const P256_PARAMS_FIELD: &[u8] = &[
 fn sec1_with_params(sec1: &[u8]) -> Result<Vec<u8>, String> {
     let (outer, trailing) = Tlv::read(sec1).ok_or("test PKI: SEC1 is not DER")?;
     if outer.tag != 0x30 || !trailing.is_empty() {
+        lgwks_std::trace::debug!("sec1_with_params: returns an error");
         Err("test PKI: SEC1 is not one sequence".to_owned())
     } else {
         sec1_assembled(&child_spans(outer.body)?)
@@ -197,6 +200,7 @@ fn sec1_assembled(spans: &[&[u8]]) -> Result<Vec<u8>, String> {
         return Err("test PKI: SEC1 is not version, key and point".to_owned());
     };
     if version != [0x02, 0x01, 0x01] {
+        lgwks_std::trace::debug!("sec1_assembled: returns an error");
         Err("test PKI: SEC1 is not version, key and point".to_owned())
     } else {
         let mut body_len = P256_PARAMS_FIELD.len();
@@ -204,6 +208,7 @@ fn sec1_assembled(spans: &[&[u8]]) -> Result<Vec<u8>, String> {
             body_len = body_len.saturating_add(span.len());
         }
         if body_len >= 0x80 {
+            lgwks_std::trace::debug!("sec1_assembled: returns an error");
             Err("test PKI: SEC1 does not fit short-form length".to_owned())
         } else {
             let len_byte = u8::try_from(body_len)

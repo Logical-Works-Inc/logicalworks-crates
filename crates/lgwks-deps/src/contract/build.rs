@@ -51,6 +51,10 @@ pub(crate) fn check_field_present(
     {
         Ok(())
     } else {
+        lgwks_std::trace::debug!(
+            ?krate,
+            "check_field_present: returns ContractError::MissingField"
+        );
         Err(ContractError::MissingField {
             krate: krate.map(str::to_owned),
             field,
@@ -96,6 +100,7 @@ pub(super) fn validate_date(
     if is_iso_date(approved_on) {
         Ok(())
     } else {
+        lgwks_std::trace::debug!(?krate, "validate_date: returns ContractError::BadDate");
         Err(ContractError::BadDate {
             krate: krate.to_owned(),
             line,
@@ -111,6 +116,7 @@ pub(super) fn validate_reason(reason: &str, krate: &str) -> Result<(), ContractE
     if is_a_sentence(reason, krate) {
         Ok(())
     } else {
+        lgwks_std::trace::debug!(?krate, "validate_reason: returns ContractError::ThinReason");
         Err(ContractError::ThinReason {
             krate: krate.to_owned(),
         })
@@ -194,6 +200,10 @@ pub(super) fn validate_closed_value(
     if valid {
         Ok(())
     } else {
+        lgwks_std::trace::debug!(
+            ?krate,
+            "validate_closed_value: returns ContractError::InvalidField"
+        );
         Err(ContractError::InvalidField {
             krate: krate.to_owned(),
             field,
@@ -217,13 +227,16 @@ pub(super) fn optional_bool(
         None => Ok(None),
         Some("true") => Ok(Some(true)),
         Some("false") => Ok(Some(false)),
-        Some(value) => Err(ContractError::InvalidField {
-            krate: krate.to_owned(),
-            field: key,
-            line: field_position(draft, key),
-            value: value.to_owned(),
-            expected: "expected true or false",
-        }),
+        Some(value) => {
+            lgwks_std::trace::debug!(?krate, "optional_bool: returns ContractError::InvalidField");
+            Err(ContractError::InvalidField {
+                krate: krate.to_owned(),
+                field: key,
+                line: field_position(draft, key),
+                value: value.to_owned(),
+                expected: "expected true or false",
+            })
+        }
     }
 }
 

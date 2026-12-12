@@ -201,6 +201,7 @@ pub fn encode_u64(mut integer: u64, out: &mut Vec<u8>) {
 /// longer than ten bytes, which INV-LEB128-1 rejects as malleable.
 fn check_overflow_u64(shift: usize, chunk: u64, byte: u8, index: usize) -> Result<(), DecodeError> {
     if (shift == 63 && (chunk > 1 || (byte & 0x80) != 0)) || shift > 63 {
+        crate::trace::debug!(?index, "check_overflow_u64: returns DecodeError::Overflow");
         Err(DecodeError::Overflow { at: index })
     } else {
         Ok(())
@@ -215,6 +216,7 @@ fn check_overflow_u64(shift: usize, chunk: u64, byte: u8, index: usize) -> Resul
 /// byte representation unique.
 fn check_minimal_u64(index: usize, byte: u8) -> Result<(), DecodeError> {
     if index > 0 && byte == 0x00 {
+        crate::trace::debug!(?index, "check_minimal_u64: returns DecodeError::NonMinimal");
         Err(DecodeError::NonMinimal { at: index })
     } else {
         Ok(())
@@ -263,6 +265,7 @@ pub fn decode_u64(input: &[u8]) -> Result<(u64, usize), DecodeError> {
             return Ok((result, consumed));
         }
     }
+    crate::trace::debug!(?input, "decode_u64: returns DecodeError::UnexpectedEnd");
     Err(DecodeError::UnexpectedEnd { at: input.len() })
 }
 
@@ -278,6 +281,7 @@ pub fn encode_u32(mut integer: u32, out: &mut Vec<u8>) {
 /// longer run, mirroring [`check_overflow_u64`].
 fn check_overflow_u32(shift: usize, chunk: u32, byte: u8, index: usize) -> Result<(), DecodeError> {
     if (shift == 28 && (chunk > 0x0f || (byte & 0x80) != 0)) || shift > 28 {
+        crate::trace::debug!(?index, "check_overflow_u32: returns DecodeError::Overflow");
         Err(DecodeError::Overflow { at: index })
     } else {
         Ok(())
@@ -290,6 +294,7 @@ fn check_overflow_u32(shift: usize, chunk: u32, byte: u8, index: usize) -> Resul
 /// two distinct byte strings decode to the same integer.
 fn check_minimal_u32(index: usize, byte: u8) -> Result<(), DecodeError> {
     if index > 0 && byte == 0x00 {
+        crate::trace::debug!(?index, "check_minimal_u32: returns DecodeError::NonMinimal");
         Err(DecodeError::NonMinimal { at: index })
     } else {
         Ok(())
@@ -334,6 +339,7 @@ pub fn decode_u32(input: &[u8]) -> Result<(u32, usize), DecodeError> {
             return Ok((result, consumed));
         }
     }
+    crate::trace::debug!(?input, "decode_u32: returns DecodeError::UnexpectedEnd");
     Err(DecodeError::UnexpectedEnd { at: input.len() })
 }
 
@@ -350,6 +356,7 @@ pub fn encode_i64(mut integer: i64, out: &mut Vec<u8>) {
 /// rejects an over-long sequence.
 fn check_overflow_i64(shift: usize, chunk: u64, byte: u8, index: usize) -> Result<(), DecodeError> {
     if (shift == 63 && ((chunk != 0 && chunk != 0x7f) || (byte & 0x80) != 0)) || shift > 63 {
+        crate::trace::debug!(?index, "check_overflow_i64: returns DecodeError::Overflow");
         Err(DecodeError::Overflow { at: index })
     } else {
         Ok(())
@@ -367,6 +374,7 @@ fn check_minimal_i64(index: usize, byte: u8, prev_byte: u8) -> Result<(), Decode
     if index > 0 {
         let prev_sign = (prev_byte & 0x40) != 0;
         if (!prev_sign && byte == 0x00) || (prev_sign && byte == 0x7f) {
+            crate::trace::debug!(?index, "check_minimal_i64: returns DecodeError::NonMinimal");
             Err(DecodeError::NonMinimal { at: index })
         } else {
             Ok(())
@@ -439,6 +447,7 @@ pub fn decode_i64(input: &[u8]) -> Result<(i64, usize), DecodeError> {
         }
         prev_byte = byte;
     }
+    crate::trace::debug!(?input, "decode_i64: returns DecodeError::UnexpectedEnd");
     Err(DecodeError::UnexpectedEnd { at: input.len() })
 }
 
@@ -458,6 +467,7 @@ fn check_overflow_i32(shift: usize, chunk: u32, byte: u8, index: usize) -> Resul
         || (shift == 28
             && (((chunk & 0x78) != 0x00 && (chunk & 0x78) != 0x78) || (byte & 0x80) != 0))
     {
+        crate::trace::debug!(?index, "check_overflow_i32: returns DecodeError::Overflow");
         Err(DecodeError::Overflow { at: index })
     } else {
         Ok(())
@@ -472,6 +482,7 @@ fn check_minimal_i32(index: usize, byte: u8, prev_byte: u8) -> Result<(), Decode
     if index > 0 {
         let prev_sign = (prev_byte & 0x40) != 0;
         if (!prev_sign && byte == 0x00) || (prev_sign && byte == 0x7f) {
+            crate::trace::debug!(?index, "check_minimal_i32: returns DecodeError::NonMinimal");
             Err(DecodeError::NonMinimal { at: index })
         } else {
             Ok(())
@@ -541,6 +552,7 @@ pub fn decode_i32(input: &[u8]) -> Result<(i32, usize), DecodeError> {
         }
         prev_byte = byte;
     }
+    crate::trace::debug!(?input, "decode_i32: returns DecodeError::UnexpectedEnd");
     Err(DecodeError::UnexpectedEnd { at: input.len() })
 }
 

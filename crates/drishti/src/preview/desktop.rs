@@ -311,7 +311,10 @@ pub fn run_window(canvas: Canvas) -> Result<(), Failure> {
     };
     event_loop.run_app(&mut app)?;
     match app.failure {
-        Some(error) => Err(error),
+        Some(error) => {
+            lgwks_std::trace::debug!(?error, "run_window: returns an error");
+            Err(error)
+        }
         None => Ok(()),
     }
 }

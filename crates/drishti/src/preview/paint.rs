@@ -249,7 +249,12 @@ fn paint_background(
 
 /// Enforce a painter precondition without adding an effect.
 fn require_input(valid: bool, message: &'static str) -> Result<(), Failure> {
-    if valid { Ok(()) } else { Err(message.into()) }
+    if valid {
+        Ok(())
+    } else {
+        lgwks_std::trace::debug!(?message, "require_input: returns an error");
+        Err(message.into())
+    }
 }
 
 /// Truncate a painter channel in [128, 256) to `u32` without an `as` cast.
@@ -280,7 +285,10 @@ fn f32_from_u32(value: u32) -> f32 {
 fn f64_from_usize(value: usize) -> Result<f64, Failure> {
     match u32::try_from(value) {
         Ok(narrow) => Ok(f64::from(narrow)),
-        Err(_) => Err("pixel dimension overflow".into()),
+        Err(_) => {
+            lgwks_std::trace::debug!("f64_from_usize: returns an error");
+            Err("pixel dimension overflow".into())
+        }
     }
 }
 

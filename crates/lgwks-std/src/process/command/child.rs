@@ -420,7 +420,10 @@ fn joined(
 ) -> io::Result<Vec<u8>> {
     match outcome {
         Ok(read) => read,
-        Err(_payload) => Err(io::Error::other("a child output reader panicked")),
+        Err(_payload) => {
+            crate::trace::debug!("joined: returns an error");
+            Err(io::Error::other("a child output reader panicked"))
+        }
     }
 }
 

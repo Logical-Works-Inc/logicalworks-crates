@@ -157,6 +157,7 @@ pub mod base64 {
     /// that is not a multiple of four is malformed by construction.
     fn check_base64_quantum(len: usize) -> Result<(), DecodeError> {
         if !len.is_multiple_of(4) {
+            crate::trace::debug!(?len, "check_base64_quantum: returns DecodeError::BadLength");
             Err(DecodeError::BadLength { len, at: len })
         } else {
             Ok(())
@@ -172,6 +173,10 @@ pub mod base64 {
     fn inspect_padding(input: &[u8]) -> Result<usize, DecodeError> {
         let padding = input.iter().rev().take_while(|&&byte| byte == b'=').count();
         if padding > 2 {
+            crate::trace::debug!(
+                ?input,
+                "inspect_padding: returns DecodeError::MisplacedPadding"
+            );
             Err(DecodeError::MisplacedPadding {
                 at: input.len().saturating_sub(padding),
             })
@@ -187,6 +192,10 @@ pub mod base64 {
     /// INV-ENCODING-STRICT-DECODE refuses rather than silently skipping.
     fn check_interior_padding(body: &[u8]) -> Result<(), DecodeError> {
         if let Some(offset) = body.iter().position(|&byte| byte == b'=') {
+            crate::trace::debug!(
+                ?offset,
+                "check_interior_padding: returns DecodeError::MisplacedPadding"
+            );
             Err(DecodeError::MisplacedPadding { at: offset })
         } else {
             Ok(())
@@ -245,6 +254,10 @@ pub mod base64 {
         // minimum of one bit, so clearing that bit and subtracting one cannot
         // underflow.
         if filled > 0 && (accumulator & ((1u32 << filled).saturating_sub(1))) != 0 {
+            crate::trace::debug!(
+                ?body,
+                "decode_body_bytes: returns DecodeError::MisplacedPadding"
+            );
             Err(DecodeError::MisplacedPadding { at: body.len() })
         } else {
             Ok(())

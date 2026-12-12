@@ -46,6 +46,7 @@ fn await_ready(addr: SocketAddr) -> TestResult {
     }) {
         Ok(())
     } else {
+        lgwks_std::trace::debug!("await_ready: returns an error");
         Err("the app never accepted".into())
     }
 }

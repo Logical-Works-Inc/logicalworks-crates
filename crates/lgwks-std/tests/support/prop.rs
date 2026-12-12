@@ -64,11 +64,18 @@ where
     });
     match mutant_runner.run(strategy, property) {
         Err(TestError::Fail(reason, _)) if reason.message().starts_with(SETUP_FAILED) => {
+            lgwks_std::trace::debug!("shrunk: returns an error");
             Err(format!("the mutant was never reached: {reason}").into())
         }
         Err(TestError::Fail(_, minimal)) => Ok(minimal),
-        Err(TestError::Abort(reason)) => Err(format!("the mutant run aborted: {reason}").into()),
-        Ok(()) => Err("the property did not catch its mutant".into()),
+        Err(TestError::Abort(reason)) => {
+            lgwks_std::trace::debug!("shrunk: returns an error");
+            Err(format!("the mutant run aborted: {reason}").into())
+        }
+        Ok(()) => {
+            lgwks_std::trace::debug!("shrunk: returns an error");
+            Err("the property did not catch its mutant".into())
+        }
     }
 }
 
@@ -77,6 +84,7 @@ pub(crate) fn check(holds: bool, message: impl FnOnce() -> String) -> Result<(),
     if holds {
         Ok(())
     } else {
+        lgwks_std::trace::debug!("check: returns an error");
         Err(TestCaseError::fail(message()))
     }
 }

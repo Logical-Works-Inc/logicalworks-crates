@@ -103,7 +103,10 @@ fn take<'argument>(
             *slot = Some(value.clone());
             Ok(())
         }
-        Some(_) | None => Err(ReceiptError::MissingValue(flag)),
+        Some(_) | None => {
+            lgwks_std::trace::debug!(?flag, "take: returns ReceiptError::MissingValue");
+            Err(ReceiptError::MissingValue(flag))
+        }
     }
 }
 
@@ -118,6 +121,7 @@ fn parse_max(value: &OsStr) -> Result<usize, ReceiptError> {
     if (1..=MAX_CEILING).contains(&found) {
         Ok(found)
     } else {
+        lgwks_std::trace::debug!("parse_max: returns an error");
         Err(refused())
     }
 }

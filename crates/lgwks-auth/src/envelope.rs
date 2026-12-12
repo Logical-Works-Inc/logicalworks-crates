@@ -268,7 +268,10 @@ pub(crate) fn seconds(stamp: Option<&Timestamp>, field: &'static str) -> Result<
             lgwks_std::trace::debug!(target: "lgwks_auth", %cause, field, "timestamp sign");
             fail(AuthError::Encoding(field))
         }),
-        _ => Err(fail(AuthError::Encoding(field))),
+        _ => {
+            lgwks_std::trace::debug!(?field, "seconds: returns an error");
+            Err(fail(AuthError::Encoding(field)))
+        }
     }
 }
 

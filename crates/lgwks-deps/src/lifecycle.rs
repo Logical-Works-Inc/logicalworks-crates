@@ -96,7 +96,11 @@ impl Lifecycle {
         let mut entries: Vec<Mortgage> = Vec::new();
         for draft in &raw.entries {
             let entry = build(draft)?;
-            check_duplicate(&entries, &entry, draft.line())?;
+            check_duplicate(
+                entries.iter().map(|row| row.krate.as_str()),
+                &entry.krate,
+                draft.line(),
+            )?;
             entries.push(entry);
         }
         Ok(Self { entries })
@@ -244,16 +248,20 @@ pub(crate) fn field_line(draft: &RawEntry, field: &str) -> usize {
     }
 }
 
-/// Refuses a second row for the same crate: one crate has one mortgage, so a
-/// second row would split the exit path.
-fn check_duplicate(
-    entries: &[Mortgage],
-    entry: &Mortgage,
+/// Refuses a second row for the same crate: one crate has one row, so a second
+/// row would split its path (the mortgage's exit, the deferral's request).
+///
+/// Shared by every crate-keyed register (`lifecycle`, `deferral`): `seen` is
+/// the crates already read, `krate` the row being added.
+pub(crate) fn check_duplicate<'a>(
+    mut seen: impl Iterator<Item = &'a str>,
+    krate: &str,
     line: usize,
 ) -> Result<(), ContractError> {
-    if entries.iter().any(|existing| existing.krate == entry.krate) {
+    if seen.any(|existing| existing == krate) {
+        lgwks_std::trace::debug!(krate, line, "check_duplicate: a second row for one crate");
         Err(ContractError::DuplicateEntry {
-            krate: entry.krate.clone(),
+            krate: krate.to_owned(),
             line,
         })
     } else {

@@ -98,6 +98,7 @@ impl Error for DecodeError {}
 /// Returns [`DecodeError::OddLength`] for an odd `len`, otherwise `Ok(())`.
 fn check_even_length(len: usize) -> Result<(), DecodeError> {
     if !len.is_multiple_of(2) {
+        crate::trace::debug!(?len, "check_even_length: returns DecodeError::OddLength");
         Err(DecodeError::OddLength { len, at: len })
     } else {
         Ok(())

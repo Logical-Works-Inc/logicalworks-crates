@@ -73,7 +73,10 @@ fn work_for(work: usize) {
 fn drained(pool: &BlockingPool) -> TestResult {
     match pool.shutdown(DRAIN) {
         PoolShutdown::Drained { .. } => Ok(()),
-        left => Err(format!("the pool did not drain: {left:?}").into()),
+        left => {
+            lgwks_std::trace::debug!(?left, "drained: the pool did not drain");
+            Err(format!("the pool did not drain: {left:?}").into())
+        }
     }
 }
 

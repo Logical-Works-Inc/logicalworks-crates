@@ -70,6 +70,7 @@ fn peak_rss_bytes() -> Result<(u64, &'static str), Box<dyn std::error::Error>> {
             return Ok((value.saturating_mul(1_024), "linux VmHWM"));
         }
     }
+    lgwks_std::trace::debug!("peak_rss_bytes: returns an error");
     Err("linux VmHWM absent".into())
 }
 

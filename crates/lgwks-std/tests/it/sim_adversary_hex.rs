@@ -45,6 +45,7 @@ fn reference_decode(input: &[u8]) -> Result<Vec<u8>, DecodeError> {
 /// the first character that is not a hex digit.
 fn reference_digits(input: &[u8]) -> Result<Vec<u8>, DecodeError> {
     if !input.len().is_multiple_of(2) {
+        lgwks_std::trace::debug!(?input, "reference_digits: returns DecodeError::OddLength");
         Err(DecodeError::OddLength {
             len: input.len(),
             at: input.len(),

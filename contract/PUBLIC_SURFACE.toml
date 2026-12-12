@@ -675,6 +675,8 @@
 "crates/lgwks-std/src/id/v7.rs" = 4
 "crates/lgwks-std/src/task.rs" = 7
 "crates/lgwks-std/src/task/blocking.rs" = 1
+# #946: `OTEL_SCHEMA_VERSION` replaces a compiled-in schema URL; `lgwks_std` cannot run `script!` in its doctests.
+"crates/lgwks-std/src/trace.rs" = 1
 # #1199: a server raises its descriptor limit once at start, below `script!`, so the door shows its direct call.
 "crates/lgwks-std/src/process/open_files.rs" = 1
 "crates/lgwks-std/src/process/lifeline.rs" = 5

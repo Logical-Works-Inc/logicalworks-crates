@@ -75,6 +75,7 @@ fn check_line(output: &str, want: &str) -> Result<(), String> {
     if output.lines().any(|line| line == want) {
         return Ok(());
     }
+    lgwks_std::trace::debug!("check_line: returns an error");
     Err(format!("digest line missing or wrong: {want}"))
 }
 

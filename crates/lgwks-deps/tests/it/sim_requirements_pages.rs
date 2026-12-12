@@ -35,7 +35,10 @@ fn check(root: &Path, update: bool) -> Result<u8, String> {
     let mut err = Vec::new();
     match execute(root, update, &mut out, &mut err) {
         Ok(code) => Ok(code),
-        Err(error) => Err(error.to_string()),
+        Err(error) => {
+            lgwks_std::trace::debug!(?error, "check: returns an error");
+            Err(error.to_string())
+        }
     }
 }
 

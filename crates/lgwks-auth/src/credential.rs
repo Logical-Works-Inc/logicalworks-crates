@@ -68,7 +68,10 @@ fn confirmed_key(value: Value) -> Result<VerifyingKey, AuthError> {
     )?;
     match cose_key.params.first() {
         Some(&(Label::Int(KEY_PARAM), Value::Bytes(ref bytes))) => VerifyingKey::from_bytes(bytes),
-        _ => Err(fail(AuthError::Encoding("cnf key"))),
+        _ => {
+            lgwks_std::trace::debug!("confirmed_key: returns an error");
+            Err(fail(AuthError::Encoding("cnf key")))
+        }
     }
 }
 

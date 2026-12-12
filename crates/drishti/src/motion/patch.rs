@@ -381,8 +381,11 @@ fn apply_ops_to_node(mut node: MotionNode, patch: &MotionPatch) -> Result<Motion
             node.set_kind(NodeKind::Tween(updated));
             Ok(node)
         }
-        NodeKind::Accumulator(_) => Err(MotionError::new(MotionErrorCode::PatchInvalid)
-            .with_detail("accumulator field patching is refused")),
+        NodeKind::Accumulator(_) => {
+            lgwks_std::trace::debug!("apply_ops_to_node: returns an error");
+            Err(MotionError::new(MotionErrorCode::PatchInvalid)
+                .with_detail("accumulator field patching is refused"))
+        }
     }
 }
 
@@ -472,7 +475,10 @@ fn apply_tween_ops(tween: &TweenComponent, ops: &[PatchOp]) -> Result<TweenCompo
 fn extract_float(value: &PatchValue, field: &str) -> Result<f32, MotionError> {
     match *value {
         PatchValue::Float(number) => Ok(number),
-        _ => Err(MotionError::new(MotionErrorCode::PatchInvalid).with_detail(field)),
+        _ => {
+            lgwks_std::trace::debug!(?field, "extract_float: returns an error");
+            Err(MotionError::new(MotionErrorCode::PatchInvalid).with_detail(field))
+        }
     }
 }
 
@@ -480,8 +486,11 @@ fn extract_float(value: &PatchValue, field: &str) -> Result<f32, MotionError> {
 fn extract_easing(value: &PatchValue, _field: &str) -> Result<Easing, MotionError> {
     match *value {
         PatchValue::Easing(ref easing) => Ok(easing.clone()),
-        _ => Err(MotionError::new(MotionErrorCode::PatchInvalid)
-            .with_detail("easing patch requires PatchValue::Easing")),
+        _ => {
+            lgwks_std::trace::debug!("extract_easing: returns an error");
+            Err(MotionError::new(MotionErrorCode::PatchInvalid)
+                .with_detail("easing patch requires PatchValue::Easing"))
+        }
     }
 }
 

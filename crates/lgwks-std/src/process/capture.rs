@@ -305,6 +305,7 @@ pub fn capture_descendants(root: i32) -> io::Result<DescendantSet> {
 /// because an empty set and a tree nobody looked for are different facts.
 #[cfg(all(not(any(unix, windows)), feature = "process"))]
 pub fn capture_descendants(root: i32) -> io::Result<DescendantSet> {
+    crate::trace::debug!(?root, "capture_descendants: returns an error");
     Err(unsupported_for(
         "process capture_descendants is Unix-only",
         root,
@@ -348,6 +349,7 @@ pub fn kill_process(pid: i32) -> io::Result<()> {
 /// [`std::io::ErrorKind::Unsupported`].
 #[cfg(all(not(any(unix, windows)), feature = "process"))]
 pub fn kill_process(pid: i32) -> io::Result<()> {
+    crate::trace::debug!(?pid, "kill_process: returns an error");
     Err(unsupported_for("process kill_process is Unix-only", pid))
 }
 
@@ -382,6 +384,7 @@ pub fn continue_process(pid: i32) -> io::Result<()> {
 /// nothing.
 #[cfg(all(not(unix), feature = "process"))]
 pub fn continue_process(pid: i32) -> io::Result<()> {
+    crate::trace::debug!(?pid, "continue_process: returns an error");
     Err(unsupported_for(
         "process continue_process is Unix-only",
         pid,
@@ -416,7 +419,10 @@ pub fn process_exists(pid: i32) -> io::Result<bool> {
     match rustix::process::test_kill_process(target) {
         Ok(()) | Err(rustix::io::Errno::PERM) => Ok(true),
         Err(rustix::io::Errno::SRCH) => Ok(false),
-        Err(errno) => Err(errno_to_io(errno)),
+        Err(errno) => {
+            crate::trace::debug!(?errno, "process_exists: returns an error");
+            Err(errno_to_io(errno))
+        }
     }
 }
 
@@ -433,6 +439,7 @@ pub fn process_exists(pid: i32) -> io::Result<bool> {
 /// [`std::io::ErrorKind::Unsupported`].
 #[cfg(all(not(any(unix, windows)), feature = "process"))]
 pub fn process_exists(pid: i32) -> io::Result<bool> {
+    crate::trace::debug!(?pid, "process_exists: returns an error");
     Err(unsupported_for("process process_exists is Unix-only", pid))
 }
 
@@ -548,6 +555,7 @@ pub fn running_processes(pids: &[i32]) -> io::Result<BTreeSet<i32>> {
 /// [`std::io::ErrorKind::Unsupported`].
 #[cfg(all(not(any(unix, windows)), feature = "process"))]
 pub fn running_processes(pids: &[i32]) -> io::Result<BTreeSet<i32>> {
+    crate::trace::debug!(?pids, "running_processes: returns an error");
     Err(unsupported_for(
         "process running_processes is Unix-only",
         pids.len(),

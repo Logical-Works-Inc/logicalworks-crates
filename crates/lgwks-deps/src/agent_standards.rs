@@ -85,6 +85,7 @@ pub mod tls {
         if same {
             Ok(())
         } else {
+            lgwks_std::trace::debug!("install_ring: returns TlsError::OtherProviderInstalled");
             Err(TlsError::OtherProviderInstalled)
         }
     }

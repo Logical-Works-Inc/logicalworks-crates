@@ -57,8 +57,11 @@
 #[path = "../src/stats.rs"]
 mod async_stats;
 
+use std::fmt;
 use std::future::Future;
 use std::time::Duration;
+
+use crate::gate::GateError;
 
 use lgwks_bot::rt::runtime::{Builder as RuntimeBuilder, Runtime};
 pub(crate) use lgwks_std::trace::info;
@@ -128,6 +131,98 @@ pub(crate) use crate::saturation::{
     ladder_clamped, sweep_arrivals, sweep_ladder,
 };
 
+/// Why the bench refused to report: a flag, a gate, the host, or a mode.
+///
+/// `Debug` renders the same words as `Display`, because `main` returns this and
+/// the process prints it on exit: a reader sees the refusal, not a struct dump.
+enum BenchError {
+    /// A numeric flag's value is not a number of the kind it names.
+    Number {
+        /// What the flag expects, as printed.
+        expectation: &'static str,
+        /// The value as typed.
+        value: String,
+    },
+    /// `--body-kind` named no body kind.
+    BodyKind(crate::support::BodyKindRefused),
+    /// A flag this bench does not have.
+    NoSuchFlag {
+        /// The flag as typed, without its `--`.
+        flag: String,
+    },
+    /// `--cpu-rounds` was given without `--body-kind=cpu`.
+    CpuRoundsNeedCpu,
+    /// The trace subscriber could not be installed.
+    Tracing(lgwks_std::trace::DebugInstallError),
+    /// A gate refused the run.
+    Gate(GateError),
+    /// The host refused a runtime or a file.
+    Io(std::io::Error),
+    /// A mode whose module reports a boxed error refused the run.
+    Mode {
+        /// The mode's refusal.
+        source: Box<dyn std::error::Error>,
+    },
+}
+
+impl fmt::Display for BenchError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match *self {
+            Self::Number {
+                expectation,
+                ref value,
+            } => write!(f, "{expectation}, not `{value}`"),
+            Self::BodyKind(ref refused) => write!(f, "{refused}"),
+            Self::NoSuchFlag { ref flag } => write!(f, "unknown flag --{flag}"),
+            Self::CpuRoundsNeedCpu => f.write_str(
+                "--cpu-rounds needs --body-kind=cpu: timer bodies park, they burn no rounds",
+            ),
+            Self::Tracing(ref cause) => write!(f, "installing the trace subscriber: {cause}"),
+            Self::Gate(ref cause) => write!(f, "{cause}"),
+            Self::Io(ref cause) => write!(f, "{cause}"),
+            Self::Mode { ref source } => write!(f, "{source}"),
+        }
+    }
+}
+
+impl fmt::Debug for BenchError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(self, f)
+    }
+}
+
+impl std::error::Error for BenchError {}
+
+impl From<GateError> for BenchError {
+    fn from(cause: GateError) -> Self {
+        Self::Gate(cause)
+    }
+}
+
+impl From<std::io::Error> for BenchError {
+    fn from(cause: std::io::Error) -> Self {
+        Self::Io(cause)
+    }
+}
+
+impl From<lgwks_std::trace::DebugInstallError> for BenchError {
+    fn from(cause: lgwks_std::trace::DebugInstallError) -> Self {
+        Self::Tracing(cause)
+    }
+}
+
+impl From<Box<dyn std::error::Error>> for BenchError {
+    fn from(source: Box<dyn std::error::Error>) -> Self {
+        Self::Mode { source }
+    }
+}
+
+/// Refuse with `refusal`, logged where `main` decides it.
+fn refuse<T>(site: &'static str, refusal: BenchError) -> Result<T, BenchError> {
+    lgwks_std::trace::debug!(%refusal, site, "the bench refuses");
+    Err(refusal)
+}
+
 /// Run one open-loop mode on a runtime of its own.
 ///
 /// The open-loop modes drive a generator across every worker thread and are written
@@ -139,12 +234,15 @@ pub(crate) use crate::saturation::{
 /// `workers` pins the scheduler's thread count and `None` takes the discovered default.
 /// That is the closest this host comes to the estate's 1–2 vCPU profile, and the label
 /// is deliberately narrower than that profile: see [`build_runtime`].
-fn block_on_mode<F, Fut>(workers: Option<usize>, body: F) -> Result<(), Box<dyn std::error::Error>>
+fn block_on_mode<F, Fut, E>(workers: Option<usize>, body: F) -> Result<(), BenchError>
 where
     F: FnOnce() -> Fut,
-    Fut: Future<Output = Result<(), Box<dyn std::error::Error>>>,
+    Fut: Future<Output = Result<(), E>>,
+    BenchError: From<E>,
 {
-    build_runtime(workers)?.block_on(body())
+    build_runtime(workers)?
+        .block_on(body())
+        .map_err(BenchError::from)
 }
 
 /// The runtime this rig measures on, and what a pinned worker count does and does not mean.
@@ -187,7 +285,7 @@ fn build_runtime(workers: Option<usize>) -> std::io::Result<Runtime> {
 /// property `tests/it/sim_*` families assert in-process, checked here on the path a
 /// reader runs: a generator whose numbers cannot be reproduced from a seed are numbers
 /// with no provenance.
-fn open_loop_simulation() -> Result<(), Box<dyn std::error::Error>> {
+fn open_loop_simulation() -> Result<(), BenchError> {
     info!("seeded open-loop simulation — the model the live driver is checked against");
     info!("one seed drives arrival jitter and body length; every world is replayed\n");
     print_columns(&[
@@ -273,13 +371,12 @@ fn open_loop_simulation() -> Result<(), Box<dyn std::error::Error>> {
     info!("");
 
     if !failures.is_empty() {
-        let refusal = Err(refuse_failed(
+        let source = refuse_failed(
             "seeded open-loop model",
             "seeded world(s) did not replay",
             &failures,
-        ));
-        lgwks_std::trace::debug!(error = ?refusal.as_ref().err(), "open_loop_simulation: returning an error to the caller");
-        return refusal;
+        );
+        return refuse("open_loop_simulation", BenchError::Mode { source });
     }
     info!(
         "every seeded world replayed to the same trace hash; the p99-intended and \
@@ -290,16 +387,24 @@ fn open_loop_simulation() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 /// Parses one numeric flag value, naming what the flag expects on a refusal.
-fn number<T>(value: &str, expectation: &str) -> Result<T, String>
+fn number<T>(value: &str, expectation: &'static str) -> Result<T, BenchError>
 where
     T: std::str::FromStr,
     T::Err: std::fmt::Display,
 {
-    value
-        .parse()
-        .map_err(|error| format!("{expectation}: {error}"))
+    match value.parse() {
+        Ok(parsed) => Ok(parsed),
+        Err(cause) => {
+            lgwks_std::trace::debug!(%cause, value, expectation, "a flag value does not parse");
+            Err(BenchError::Number {
+                expectation,
+                value: value.to_owned(),
+            })
+        }
+    }
 }
-fn main() -> Result<(), Box<dyn std::error::Error>> {
+
+fn main() -> Result<(), BenchError> {
     // The report is this binary's output, and it goes through the estate's tracing
     // like every other line the workspace emits: levelled, filterable through
     // `LGWKS_LOG`, and written through a handle whose errors the subscriber owns
@@ -332,7 +437,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut workers: Option<usize> = None;
     // The first refusal is carried as a value and returned once after the loop,
     // so the loop is one decision per argument rather than one `?` per flag.
-    let mut parsed: Result<(), String> = Ok(());
+    let mut parsed: Result<(), BenchError> = Ok(());
     for arg in std::env::args().skip(1) {
         if parsed.is_err() {
             break;
@@ -361,7 +466,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         } else if let Some(value) = arg.strip_prefix("--body-micros=") {
             number(value, "body-micros must be a number").map(|micros| body_micros = micros)
         } else if let Some(value) = arg.strip_prefix("--body-kind=") {
-            parse_body_kind(value).map(|kind| body_kind = kind)
+            parse_body_kind(value)
+                .map(|kind| body_kind = kind)
+                .map_err(BenchError::BodyKind)
         } else if let Some(value) = arg.strip_prefix("--cpu-rounds=") {
             number(value, "cpu-rounds must be a number").map(|rounds| cpu_rounds = rounds)
         } else if let Some(value) = arg.strip_prefix("--capacity-target=") {
@@ -386,7 +493,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 // An unknown flag is refused rather than ignored: a mistyped
                 // `--saturaton` that silently ran the default suite would report a
                 // number for a run nobody asked for.
-                other => parsed = Err(format!("unknown flag --{other}")),
+                other => {
+                    parsed = Err(BenchError::NoSuchFlag {
+                        flag: other.to_owned(),
+                    });
+                }
             }
             parsed
         } else {
@@ -394,18 +505,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         };
     }
     if let Err(reason) = parsed {
-        let refusal = Err(reason.into());
-        lgwks_std::trace::debug!(error = ?refusal.as_ref().err(), "main: refusing an argument");
-        return refusal;
+        return refuse("main", reason);
     }
     // Rounds without the CPU door would silently run the timer door under the
     // name of a CPU run: the flags refuse together rather than apart.
     if cpu_rounds > 0 && body_kind == BodyKind::Timer {
-        let refusal: Result<(), Box<dyn std::error::Error>> = Err(
-            "--cpu-rounds needs --body-kind=cpu: timer bodies park, they burn no rounds".into(),
-        );
-        lgwks_std::trace::debug!(error = ?refusal.as_ref().err(), "main: refusing an argument");
-        return refusal;
+        return refuse("main", BenchError::CpuRoundsNeedCpu);
     }
 
     // The provenance every mode's numbers need, printed before the mode's own table so a
@@ -509,19 +614,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         // called *outside* a runtime rather than from inside one: nesting the
         // two is the documented way to deadlock a multi-thread scheduler.
         let outcome = workload_matrix(&build_runtime(workers)?, &dir, json.as_deref());
-        drop(std::fs::remove_dir_all(&dir));
-        return outcome;
+        if let Err(cause) = std::fs::remove_dir_all(&dir) {
+            lgwks_std::trace::debug!(%cause, dir = %dir.display(), "matrix: the scratch dir stays");
+        }
+        return outcome.map_err(BenchError::from);
     }
 
     if mutant {
         // The negative control runs alone and exits: a run that also produced a
         // table would leave a reader unable to tell which number the refusal
         // referred to.
-        return mutant_check(&build_runtime(workers)?);
+        return mutant_check(&build_runtime(workers)?).map_err(BenchError::from);
     }
 
     if tiers {
-        return tier_ladder(&build_runtime(workers)?, json.as_deref());
+        return tier_ladder(&build_runtime(workers)?, json.as_deref()).map_err(BenchError::from);
     }
 
     info!("lgwks_bot async matched-semantics comparison (facade vs raw tokio)");
@@ -550,13 +657,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             // up reporting its own overhead as a result.
             alloc_count::reset();
             alloc_count::start();
-            let _ = facade_side(1_024, 8).await;
+            let (facade_wall, _) = facade_side(1_024, 8).await;
+            lgwks_std::trace::debug!(facade_wall, "allocation report: the facade round ran");
             alloc_count::stop();
             let after_facade = alloc_count::snapshot();
 
             alloc_count::reset();
             alloc_count::start();
-            let _ = baseline_side(1_024, 8).await;
+            let (baseline_wall, _) = baseline_side(1_024, 8).await;
+            lgwks_std::trace::debug!(baseline_wall, "allocation report: the baseline round ran");
             alloc_count::stop();
             let after_baseline = alloc_count::snapshot();
 

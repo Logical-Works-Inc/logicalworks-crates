@@ -358,7 +358,10 @@ pub(crate) fn exposure(
             let seen = lock_recover(&heard).clone();
             Ok(Ok(seen))
         }
-        other => Err(format!("no driver for inspector {other:?}")),
+        other => {
+            lgwks_std::trace::debug!("exposure: returns an error");
+            Err(format!("no driver for inspector {other:?}"))
+        }
     }
 }
 

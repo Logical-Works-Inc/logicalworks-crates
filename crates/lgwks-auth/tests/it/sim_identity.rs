@@ -98,11 +98,15 @@ pub(crate) fn all_refused<T>(
 pub(crate) fn refused<T>(result: Result<T, AuthError>, wanted: AuthError, what: &str) -> Outcome {
     match result {
         Err(error) if error == wanted => Ok(()),
-        Err(error) => Err(TestError::Check(format!(
-            "{what}: {error}, wanted {wanted}"
-        ))),
+        Err(error) => {
+            lgwks_std::trace::debug!("refused: returns TestError::Check");
+            Err(TestError::Check(format!(
+                "{what}: {error}, wanted {wanted}"
+            )))
+        }
         Ok(accepted) => {
             drop(accepted);
+            lgwks_std::trace::debug!("refused: returns TestError::Check");
             Err(TestError::Check(format!(
                 "{what}: accepted, wanted {wanted}"
             )))

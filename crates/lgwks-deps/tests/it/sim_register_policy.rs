@@ -219,10 +219,12 @@ fn draw_block(rng: &mut Rng) -> Block {
         .coin()
         .then(|| draw_distinct(rng, &SURFACES, &[1, 2, 3, 4, 5, 6]));
     let (frozen, tier) = if rng.coin() {
-        let pool: Vec<&str> = surfaces.as_ref().map_or_else(
-            || SURFACES.to_vec(),
-            |declared| declared.iter().map(String::as_str).collect(),
-        );
+        // A block that declares its surfaces freezes from those; one that
+        // declares none freezes from the whole vocabulary.
+        let pool: Vec<&str> = match surfaces.as_ref() {
+            Some(declared) => declared.iter().map(String::as_str).collect(),
+            None => SURFACES.to_vec(),
+        };
         (
             Some(draw_distinct(rng, &pool, &[1, 2, 3])),
             rng.pick(&TIERS).map(|tier| (*tier).to_owned()),
@@ -272,7 +274,10 @@ fn observe(text: &str) -> Result<Verdict, Box<dyn Error>> {
         Err(ContractError::IncompletePolicy { present, missing }) => {
             Ok(Verdict::Incomplete { present, missing })
         }
-        Err(other) => Err(format!("a refusal the model has no arm for: {other}").into()),
+        Err(other) => {
+            lgwks_std::trace::debug!("observe: returns an error");
+            Err(format!("a refusal the model has no arm for: {other}").into())
+        }
     }
 }
 
@@ -422,12 +427,17 @@ fn sweep(
         fault(&mut rng, &mut block);
         let expected = model(seed, &block)?;
         check(seed, &block, &expected)?;
-        kinds.insert(
-            format!("{expected:?}")
-                .split([' ', '('])
-                .next()
-                .map_or_else(String::new, str::to_owned),
-        );
+        // The variant's name is the Debug text up to its first space or paren;
+        // `split` always yields a first piece, even of an empty string.
+        let shown = format!("{expected:?}");
+        let kind = match shown.split([' ', '(']).next() {
+            Some(name) => name.to_owned(),
+            None => {
+                lgwks_std::trace::debug!(seed, "sweep: an outcome printed nothing");
+                return Err(format!("seed {seed}: an outcome printed nothing").into());
+            }
+        };
+        kinds.insert(kind);
     }
     Ok(kinds)
 }

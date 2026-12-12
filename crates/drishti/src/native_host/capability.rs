@@ -82,6 +82,10 @@ pub fn assert_capability(have: &[Capability], need: Capability) -> Result<(), Ca
     if have.iter().any(|held| held == &need) {
         Ok(())
     } else {
+        lgwks_std::trace::debug!(
+            ?need,
+            "assert_capability: returns CapabilityError::NotGranted"
+        );
         Err(CapabilityError::NotGranted(need))
     }
 }

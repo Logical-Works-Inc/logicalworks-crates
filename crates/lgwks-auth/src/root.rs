@@ -371,6 +371,7 @@ impl RootVerifyingKey {
         if composite & slh {
             Ok(())
         } else {
+            lgwks_std::trace::debug!("verify_prehash_any: returns an error");
             Err(fail(AuthError::Verification))
         }
     }
@@ -462,7 +463,10 @@ fn held(verdict: Result<(), AuthError>) -> Result<bool, AuthError> {
     match verdict {
         Ok(()) => Ok(true),
         Err(AuthError::Verification) => Ok(false),
-        Err(other) => Err(other),
+        Err(other) => {
+            lgwks_std::trace::debug!(?other, "held: returns an error");
+            Err(other)
+        }
     }
 }
 

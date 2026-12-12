@@ -240,7 +240,9 @@ fn log_tail(log: &Path) -> String {
                 None => String::new(),
             }
         }
-        Err(_) => String::new(),
+        // A lane's log that cannot be read prints its cause as the tail, so the
+        // failed lane's report still says why nothing follows.
+        Err(cause) => format!("(the lane log {} is unreadable: {cause})", log.display()),
     }
 }
 
@@ -290,7 +292,10 @@ fn flag_value<'argument>(
 ) -> Result<String, GateError> {
     match remaining.next() {
         Some(found) => Ok(found.clone()),
-        None => Err(GateError::Usage(format!("ci-local: {flag} needs a value"))),
+        None => {
+            lgwks_std::trace::debug!("flag_value: returns GateError::Usage");
+            Err(GateError::Usage(format!("ci-local: {flag} needs a value")))
+        }
     }
 }
 
@@ -480,6 +485,7 @@ fn write_receipt(
             console.warn(&format!(
                 "ci-local: the receipt could not be written: {error}"
             ));
+            lgwks_std::trace::debug!("write_receipt: returns an error");
             Err(2)
         }
     }

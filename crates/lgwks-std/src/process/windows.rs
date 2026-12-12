@@ -277,6 +277,7 @@ fn open(api: &Api, pid: u32, access: u32) -> io::Result<Option<Owned<'_>>> {
     if error.raw_os_error() == Some(ERROR_INVALID_PARAMETER) {
         return Ok(None);
     }
+    crate::trace::debug!(?error, "open: returns an error");
     Err(error)
 }
 
@@ -306,7 +307,10 @@ pub(super) fn exists(api: &Api, pid: u32) -> io::Result<bool> {
     match open(api, pid, PROCESS_QUERY_LIMITED_INFORMATION) {
         Ok(found) => Ok(found.is_some()),
         Err(error) if error.raw_os_error() == Some(ERROR_ACCESS_DENIED) => Ok(true),
-        Err(error) => Err(error),
+        Err(error) => {
+            crate::trace::debug!(?error, "exists: returns an error");
+            Err(error)
+        }
     }
 }
 
@@ -318,7 +322,10 @@ pub(super) fn running(api: &Api, pid: u32) -> io::Result<bool> {
         Ok(Some(owned)) => Ok(!signalled(&owned)?),
         Ok(None) => Ok(false),
         Err(error) if error.raw_os_error() == Some(ERROR_ACCESS_DENIED) => Ok(true),
-        Err(error) => Err(error),
+        Err(error) => {
+            crate::trace::debug!(?error, "running: returns an error");
+            Err(error)
+        }
     }
 }
 
@@ -346,6 +353,7 @@ pub(super) fn terminate(api: &Api, pid: u32) -> io::Result<()> {
     if signalled(&owned)? {
         return Ok(());
     }
+    crate::trace::debug!(?error, "terminate: returns an error");
     Err(error)
 }
 
@@ -457,6 +465,7 @@ fn snapshot_rows(api: &Api) -> io::Result<Vec<(u32, u32)>> {
     if ended.raw_os_error() == Some(ERROR_NO_MORE_FILES) {
         return Ok(rows);
     }
+    crate::trace::debug!(?ended, "snapshot_rows: returns an error");
     Err(ended)
 }
 

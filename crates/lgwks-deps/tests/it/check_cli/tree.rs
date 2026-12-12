@@ -333,6 +333,7 @@ fn refresh_lock(root: &Path, lock: &Path) -> Result<(), Box<dyn Error>> {
         assert!(lock.exists(), "cargo did not write {}", lock.display());
         Ok(())
     } else {
+        lgwks_std::trace::debug!("refresh_lock: returns an error");
         Err(format!("regenerating the lock file failed: {stderr}").into())
     }
 }

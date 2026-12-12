@@ -167,6 +167,7 @@ fn decode_order(bytes: &[u8]) -> Result<Order, TiffError> {
     } else if magic == TIFF_BE {
         Ok(Order::Big)
     } else {
+        crate::trace::debug!("decode_order: returns TiffError::BadHeader");
         Err(TiffError::BadHeader)
     }
 }
@@ -538,11 +539,14 @@ pub(crate) fn encode_tiff(
 fn narrow_offset(offset: usize, page: usize) -> Result<u32, TiffError> {
     match u32::try_from(offset) {
         Ok(drawn) => Ok(drawn),
-        Err(_) => Err(TiffError::LengthMismatch {
-            page,
-            need: offset,
-            have: usize::MAX,
-        }),
+        Err(_) => {
+            crate::trace::debug!(?page, "narrow_offset: returns TiffError::LengthMismatch");
+            Err(TiffError::LengthMismatch {
+                page,
+                need: offset,
+                have: usize::MAX,
+            })
+        }
     }
 }
 

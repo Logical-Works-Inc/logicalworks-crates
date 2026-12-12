@@ -22,6 +22,7 @@ pub(crate) fn ensure(valid: bool, what: &str) -> Result<(), String> {
     if valid {
         Ok(())
     } else {
+        lgwks_std::trace::debug!(?what, "ensure: returns an error");
         Err(String::from(what))
     }
 }

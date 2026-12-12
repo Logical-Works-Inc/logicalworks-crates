@@ -51,7 +51,12 @@ impl Options {
 
 /// Enforce a CLI precondition.
 fn require_input(valid: bool, message: &'static str) -> Result<(), Failure> {
-    if valid { Ok(()) } else { Err(message.into()) }
+    if valid {
+        Ok(())
+    } else {
+        lgwks_std::trace::debug!(?message, "require_input: returns an error");
+        Err(message.into())
+    }
 }
 
 /// Parse `canvas-preview --source PATH [--proposal PATH] [--evidence PATH]

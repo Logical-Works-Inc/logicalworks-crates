@@ -69,11 +69,17 @@ fn hex_oracle(input: &[u8]) -> Result<Vec<u8>, hex::DecodeError> {
         .enumerate()
         .find(|&(_, byte)| !byte.is_ascii_hexdigit());
     match (input.len().is_multiple_of(2), first_alien) {
-        (false, _) => Err(hex::DecodeError::OddLength {
-            len: input.len(),
-            at: input.len(),
-        }),
-        (true, Some((at, &byte))) => Err(hex::DecodeError::NotHexDigit { at, byte }),
+        (false, _) => {
+            lgwks_std::trace::debug!(?input, "hex_oracle: returns hex::DecodeError::OddLength");
+            Err(hex::DecodeError::OddLength {
+                len: input.len(),
+                at: input.len(),
+            })
+        }
+        (true, Some((at, &byte))) => {
+            lgwks_std::trace::debug!(?at, "hex_oracle: returns hex::DecodeError::NotHexDigit");
+            Err(hex::DecodeError::NotHexDigit { at, byte })
+        }
         (true, None) => {
             let digits: Vec<u32> = input
                 .iter()
@@ -179,7 +185,10 @@ fn base64_property(decode: Base64Decode, input: &[u8]) -> Result<(), TestCaseErr
         ) => check(at <= input.len(), || {
             format!("{input:?}: offset {at} is outside")
         }),
-        Err(other) => Err(TestCaseError::fail(format!("unknown refusal {other:?}"))),
+        Err(other) => {
+            lgwks_std::trace::debug!("base64_property: returns an error");
+            Err(TestCaseError::fail(format!("unknown refusal {other:?}")))
+        }
     }
 }
 
@@ -282,10 +291,22 @@ fn percent_escape(
             // because a value above 0xff is not a byte this reference produced.
             match u8::try_from(high.saturating_mul(16).saturating_add(low)) {
                 Ok(packed) => Ok(packed),
-                Err(_) => Err(percent::DecodeError::NotHexDigit { at: high_at }),
+                Err(_) => {
+                    lgwks_std::trace::debug!(
+                        ?high_at,
+                        "percent_escape: returns percent::DecodeError::NotHexDigit"
+                    );
+                    Err(percent::DecodeError::NotHexDigit { at: high_at })
+                }
             }
         }
-        _ => Err(percent::DecodeError::TruncatedEscape { at }),
+        _ => {
+            lgwks_std::trace::debug!(
+                ?at,
+                "percent_escape: returns percent::DecodeError::TruncatedEscape"
+            );
+            Err(percent::DecodeError::TruncatedEscape { at })
+        }
     }
 }
 

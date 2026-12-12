@@ -100,7 +100,13 @@ fn reference_escape(bytes: &[u8], at: usize) -> Result<u8, DecodeError> {
             let low_value = digit_value(low).ok_or(DecodeError::NotHexDigit { at: low_at })?;
             Ok(high_value.wrapping_shl(4) | low_value)
         }
-        _ => Err(DecodeError::TruncatedEscape { at }),
+        _ => {
+            lgwks_std::trace::debug!(
+                ?at,
+                "reference_escape: returns DecodeError::TruncatedEscape"
+            );
+            Err(DecodeError::TruncatedEscape { at })
+        }
     }
 }
 

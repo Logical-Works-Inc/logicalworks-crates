@@ -179,7 +179,13 @@ impl V7State {
             Some((last_stamp, last_counter)) if now_ms <= last_stamp => {
                 step(last_stamp, last_counter, seed)
             }
-            _ if now_ms > MAX_UNIX_MS => Err(V7Error::TimestampOutOfRange { unix_ms: now_ms }),
+            _ if now_ms > MAX_UNIX_MS => {
+                crate::trace::debug!(
+                    ?now_ms,
+                    "next_position: returns V7Error::TimestampOutOfRange"
+                );
+                Err(V7Error::TimestampOutOfRange { unix_ms: now_ms })
+            }
             _ => Ok((now_ms, seed)),
         }
     }
@@ -205,9 +211,12 @@ fn step(stamp: u64, counter: u16, seed: u16) -> Result<(u64, u16), V7Error> {
         Some(next) if next <= COUNTER_MAX => Ok((stamp, next)),
         _ => match stamp.checked_add(1) {
             Some(borrowed) if borrowed <= MAX_UNIX_MS => Ok((borrowed, seed)),
-            _ => Err(V7Error::TimestampOutOfRange {
-                unix_ms: stamp.saturating_add(1),
-            }),
+            _ => {
+                crate::trace::debug!(?stamp, "step: returns V7Error::TimestampOutOfRange");
+                Err(V7Error::TimestampOutOfRange {
+                    unix_ms: stamp.saturating_add(1),
+                })
+            }
         },
     }
 }
@@ -245,9 +254,12 @@ fn wall_clock_ms() -> Result<u64, V7Error> {
             .as_secs()
             .saturating_mul(1000)
             .saturating_add(u64::from(since.subsec_millis()))),
-        Err(before) => Err(V7Error::ClockBeforeEpoch {
-            by: before.duration(),
-        }),
+        Err(before) => {
+            crate::trace::debug!(?before, "wall_clock_ms: returns V7Error::ClockBeforeEpoch");
+            Err(V7Error::ClockBeforeEpoch {
+                by: before.duration(),
+            })
+        }
     }
 }
 

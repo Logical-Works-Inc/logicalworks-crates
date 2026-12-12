@@ -248,7 +248,10 @@ impl fmt::Display for Value {
         };
         match rendered {
             Ok(text) => formatter.write_str(&text),
-            Err(_) => Err(fmt::Error),
+            Err(_) => {
+                crate::trace::debug!("fmt: returns fmt::Error");
+                Err(fmt::Error)
+            }
         }
     }
 }

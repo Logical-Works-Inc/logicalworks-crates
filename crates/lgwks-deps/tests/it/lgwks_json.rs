@@ -28,7 +28,10 @@ fn parse_stdout(stdout: &[u8], command: &str) -> Result<lgwks_std::json::Value, 
 fn verdict_ok(value: &lgwks_std::json::Value, command: &str) -> Result<bool, Box<dyn Error>> {
     match value.get("ok").and_then(lgwks_std::json::Value::as_bool) {
         Some(ok) => Ok(ok),
-        None => Err(format!("{command} --json carries no boolean ok").into()),
+        None => {
+            lgwks_std::trace::debug!("verdict_ok: returns an error");
+            Err(format!("{command} --json carries no boolean ok").into())
+        }
     }
 }
 

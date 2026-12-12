@@ -15,7 +15,7 @@ use lgwks_bot::rt::supervise::Supervisor;
 use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
 
-use crate::gate::fair;
+use crate::gate::{GateError, fair, refuse};
 use crate::support::{
     Drain, Tally, body_unit, completed_target, drain_supervisor, tokio_util_cancel, widen,
 };
@@ -130,7 +130,7 @@ pub(crate) async fn baseline_side(total: usize, bound: usize) -> (f64, Tally) {
         set.spawn(async move {
             let _held = permit;
             body_unit(counter).await;
-            let _ = child;
+            drop(child);
         });
         next = next.saturating_add(1);
     }
@@ -138,8 +138,11 @@ pub(crate) async fn baseline_side(total: usize, bound: usize) -> (f64, Tally) {
     while let Some(joined) = set.join_next().await {
         match joined {
             Ok(()) => tally.completed = tally.completed.saturating_add(1),
-            Err(error) if error.is_panic() => tally.aborted = tally.aborted.saturating_add(1),
-            Err(_) => tally.aborted = tally.aborted.saturating_add(1),
+            Err(failed) => {
+                let panicked = failed.is_panic();
+                lgwks_std::trace::debug!(%failed, panicked, "baseline side: a task ended unfinished");
+                tally.aborted = tally.aborted.saturating_add(1);
+            }
         }
         if next < total {
             let counter = Arc::clone(&counter);
@@ -149,11 +152,12 @@ pub(crate) async fn baseline_side(total: usize, bound: usize) -> (f64, Tally) {
                     set.spawn(async move {
                         let _held = permit;
                         body_unit(counter).await;
-                        let _ = child;
+                        drop(child);
                     });
                     next = next.saturating_add(1);
                 }
-                Err(_) => {
+                Err(full) => {
+                    lgwks_std::trace::debug!(%full, next, "baseline side: the bound is full");
                     // The bound is full because a task is still in flight; the
                     // JoinSet join above has already released one, so this arm
                     // is not expected. Counting it keeps a divergence visible
@@ -208,7 +212,7 @@ pub(crate) async fn measure(
     total: usize,
     bound: usize,
     rounds: usize,
-) -> Result<ScenarioResult, String> {
+) -> Result<ScenarioResult, GateError> {
     let mut facade = Vec::with_capacity(rounds);
     let mut baseline = Vec::with_capacity(rounds);
     let mut tally = Tally::default();
@@ -219,9 +223,8 @@ pub(crate) async fn measure(
     let (warm_facade, _) = facade_side(total, bound).await;
     let (warm_base, _) = baseline_side(total, bound).await;
     if warm_facade == 0.0 || warm_base == 0.0 {
-        let refusal = Err(format!("{name}: a warm-up round measured zero time"));
-        lgwks_std::trace::debug!(error = ?refusal.as_ref().err(), "measure: returning an error to the caller");
-        return refusal;
+        let scenario = name.to_owned();
+        return refuse("measure", GateError::ZeroWarmup { scenario });
     }
 
     // Paired within each round: facade then baseline, so drift that affects the
@@ -229,17 +232,21 @@ pub(crate) async fn measure(
     for round in 0..rounds {
         let (facade_time, facade_tally) = facade_side(total, bound).await;
         let (base_time, base_tally) = baseline_side(total, bound).await;
-        fair(&facade_tally, &base_tally)
-            .map_err(|reason| format!("{name} round {round}: {reason}"))?;
+        fair(&facade_tally, &base_tally).map_err(|cause| GateError::Labelled {
+            label: format!("{name} round {round}"),
+            cause: Box::new(cause),
+        })?;
         if round == 0 {
             tally = facade_tally;
         } else if tally != facade_tally {
-            let refusal = Err(format!(
-                "{name} round {round}: the facade's own tally changed between rounds \
-             ({tally:?} then {facade_tally:?}), so the rounds are not the same work"
-            ));
-            lgwks_std::trace::debug!(error = ?refusal.as_ref().err(), "measure: returning an error to the caller");
-            return refusal;
+            let scenario = name.to_owned();
+            let tallies = Box::new((tally, facade_tally));
+            let drift = GateError::Drifted {
+                scenario,
+                round,
+                tallies,
+            };
+            return refuse("measure", drift);
         }
         facade.push(facade_time);
         baseline.push(base_time);
@@ -297,7 +304,7 @@ async fn mutant_side(total: usize, bound: usize) -> (f64, Tally) {
 /// — the gate must be discriminating, so the reason is matched, not merely
 /// present. The refusal is printed verbatim, because "the gate refused" is a
 /// claim and "the gate said this" is evidence.
-pub(crate) fn mutant_check(runtime: &Runtime) -> Result<(), Box<dyn std::error::Error>> {
+pub(crate) fn mutant_check(runtime: &Runtime) -> Result<(), GateError> {
     const TASKS: usize = 512;
     const BOUND: usize = 8;
     info!("mutant baseline: a side that places every task and then stops draining");
@@ -308,31 +315,25 @@ pub(crate) fn mutant_check(runtime: &Runtime) -> Result<(), Box<dyn std::error::
 
     match fair(&mutant, &honest) {
         Ok(()) => {
-            let refusal = Err(format!(
-                "the fairness gate ACCEPTED a side that placed {} tasks but performed {} \
-             work units against an honest {} / {} — a gate that passes an unfair \
-             comparison is not a gate (mutant took {:.6}s)",
-                mutant.placed, mutant.work_units, honest.work_units, honest.placed, mutant_time
-            )
-            .into());
-            lgwks_std::trace::debug!(error = ?refusal.as_ref().err(), "mutant_check: returning an error to the caller");
-            return refusal;
+            let tallies = Box::new((mutant, honest));
+            let accepted = GateError::AcceptedMutant {
+                tallies,
+                seconds: mutant_time,
+            };
+            return refuse("mutant_check", accepted);
         }
         Err(reason) => {
             info!("refused, as required: {reason}");
-            let discriminates = reason.contains("work units")
-                || reason.contains("completed")
-                || reason.contains("cancelled")
-                || reason.contains("aborted");
+            let discriminates = matches!(
+                reason,
+                GateError::Unfair {
+                    field: "work units" | "completed" | "cancelled" | "aborted",
+                    ..
+                }
+            );
             if !discriminates {
-                let refusal = Err(format!(
-                    "the gate refused the mutant for {reason:?}, which is not a work-count \
-                 reason: a gate that refused for an unrelated cause would pass this check \
-                 without ever checking work"
-                )
-                .into());
-                lgwks_std::trace::debug!(error = ?refusal.as_ref().err(), "mutant_check: returning an error to the caller");
-                return refusal;
+                let cause = Box::new(reason);
+                return refuse("mutant_check", GateError::NotWorkCount { cause });
             }
             info!("the refusal names a work-count field, so the gate discriminates on work");
             info!(

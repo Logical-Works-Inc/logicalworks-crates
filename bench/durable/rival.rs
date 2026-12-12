@@ -430,16 +430,16 @@ fn finish_ok(rig: &Rig, key: &str, ordinal: u32) -> Result<(), BenchError> {
         .map_err(|source| BenchError::Rival { source })?
     {
         Attached::Done(value) if value == expected(ordinal) => Ok(()),
-        Attached::Done(got) => Err(BenchError::WrongOutput {
+        Attached::Done(got) => { lgwks_std::trace::debug!(?ordinal, "finish_ok: returns BenchError::WrongOutput"); Err(BenchError::WrongOutput {
             ordinal,
             want: expected(ordinal),
             got,
-        }),
-        Attached::Failed { message, .. } => Err(BenchError::RunFailed {
+        }) },
+        Attached::Failed { message, .. } => { lgwks_std::trace::debug!(?ordinal, "finish_ok: returns BenchError::RunFailed"); Err(BenchError::RunFailed {
             ordinal,
             disposition: "failed",
             detail: message,
-        }),
+        }) },
     }
 }
 

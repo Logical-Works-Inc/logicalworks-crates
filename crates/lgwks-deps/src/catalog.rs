@@ -225,10 +225,13 @@ impl Catalog {
 fn required(table: &Table, field: &'static str, row: &str) -> Result<String, CatalogError> {
     match text(table, field) {
         Some(value) => Ok(value.to_owned()),
-        None => Err(CatalogError::Missing {
-            row: row.to_owned(),
-            field,
-        }),
+        None => {
+            lgwks_std::trace::debug!(?row, "required: returns CatalogError::Missing");
+            Err(CatalogError::Missing {
+                row: row.to_owned(),
+                field,
+            })
+        }
     }
 }
 
@@ -479,7 +482,10 @@ pub fn document_is_current(root: &Path, catalog: &Catalog) -> Result<bool, Catal
     match fs::read_to_string(&path) {
         Ok(committed) => Ok(committed == render_document(catalog)?),
         Err(cause) if cause.kind() == io::ErrorKind::NotFound => Ok(false),
-        Err(cause) => Err(CatalogError::Io { path, cause }),
+        Err(cause) => {
+            lgwks_std::trace::debug!(?path, "document_is_current: returns CatalogError::Io");
+            Err(CatalogError::Io { path, cause })
+        }
     }
 }
 

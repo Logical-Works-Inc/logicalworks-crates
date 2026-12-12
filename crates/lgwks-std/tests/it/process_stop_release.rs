@@ -34,6 +34,7 @@ fn deadline(child: &mut Child) -> Result<Instant, Box<dyn std::error::Error>> {
         return Ok(at);
     }
     child.kill()?;
+    lgwks_std::trace::debug!("deadline: returns an error");
     Err("the deadline overflowed the clock".into())
 }
 

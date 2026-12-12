@@ -68,6 +68,7 @@ pub(crate) fn random_secret(draws: &mut Draws<'_>) -> Result<SecretKey, AuthErro
             return Ok(secret);
         }
     }
+    lgwks_std::trace::debug!("random_secret: returns an error");
     Err(fail(AuthError::Engine("p-384 scalar draw")))
 }
 

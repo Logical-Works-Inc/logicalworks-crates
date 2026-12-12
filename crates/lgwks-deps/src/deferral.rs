@@ -121,7 +121,12 @@ impl Catalog {
         let mut entries: Vec<Deferred> = Vec::new();
         for draft in &raw.entries {
             let entry = build(draft)?;
-            check_duplicate(&entries, &entry, draft.line())?;
+            // One crate has one deferral, one owner and one trigger.
+            lifecycle::check_duplicate(
+                entries.iter().map(|row| row.krate.as_str()),
+                &entry.krate,
+                draft.line(),
+            )?;
             entries.push(entry);
         }
         Ok(Self { entries })
@@ -186,23 +191,6 @@ fn build(draft: &RawEntry) -> Result<Deferred, ContractError> {
         deferred_on,
         krate,
     })
-}
-
-/// Refuses a second row for the same crate: one crate has one deferral, one
-/// owner and one trigger, so a second row would split the request path.
-fn check_duplicate(
-    entries: &[Deferred],
-    entry: &Deferred,
-    line: usize,
-) -> Result<(), ContractError> {
-    if entries.iter().any(|existing| existing.krate == entry.krate) {
-        Err(ContractError::DuplicateEntry {
-            krate: entry.krate.clone(),
-            line,
-        })
-    } else {
-        Ok(())
-    }
 }
 
 /// Loads the catalog beside `root`, or `Ok(None)` when the repository carries

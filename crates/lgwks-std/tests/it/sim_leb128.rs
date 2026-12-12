@@ -142,6 +142,10 @@ fn reference_decode_unsigned(bytes: &[u8], bits: u32) -> Result<(u64, usize), Re
             return Ok((value, offset.saturating_add(1)));
         }
     }
+    lgwks_std::trace::debug!(
+        ?bytes,
+        "reference_decode_unsigned: returns Refusal::UnexpectedEnd"
+    );
     Err(Refusal::UnexpectedEnd { at: bytes.len() })
 }
 
@@ -210,6 +214,10 @@ fn reference_decode_signed(bytes: &[u8], bits: u32) -> Result<(i64, usize), Refu
         }
         previous_negative = negative;
     }
+    lgwks_std::trace::debug!(
+        ?bytes,
+        "reference_decode_signed: returns Refusal::UnexpectedEnd"
+    );
     Err(Refusal::UnexpectedEnd { at: bytes.len() })
 }
 

@@ -92,8 +92,14 @@ fn judged<T>(
         (Ok(value), false) => Ok(Some(value)),
         (Err(error), true) if error == unaudited() => Ok(None),
         (Err(error), false) if !matches!(error, BrokerError::Unaudited(_)) => Ok(None),
-        (Ok(_), true) => Err(format!("{what} was admitted without a record")),
-        (Err(error), _) => Err(format!("{what} answered {error}")),
+        (Ok(_), true) => {
+            lgwks_std::trace::debug!(what, "judged: admitted without a record");
+            Err(format!("{what} was admitted without a record"))
+        }
+        (Err(error), _) => {
+            lgwks_std::trace::debug!(what, %error, "judged: an unexpected refusal");
+            Err(format!("{what} answered {error}"))
+        }
     }
 }
 
@@ -244,7 +250,10 @@ fn widget(
 ) -> Result<String, String> {
     let name = format!("widget.{index}");
     match register(harness, &name, TENANT, SESSION_ONE) {
-        Ok(_) if refusing => Err(String::from("a widget was admitted without a record")),
+        Ok(_) if refusing => {
+            lgwks_std::trace::debug!(index, "widget: admitted without a record");
+            Err(String::from("a widget was admitted without a record"))
+        }
         Ok(handle) => {
             model.widgets.push(handle);
             Ok(String::from("ok"))
@@ -261,6 +270,7 @@ fn widget(
             Ok(refusal)
         }
         Err(refusal) if refusal.contains("unaudited") => {
+            lgwks_std::trace::debug!(index, %refusal, "widget: a kept record still refused");
             Err(format!("a kept record still answered {refusal}"))
         }
         Err(refusal) => Ok(refusal),

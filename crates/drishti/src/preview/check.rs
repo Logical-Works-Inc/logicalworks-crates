@@ -146,7 +146,10 @@ fn phase_target(step: &str) -> Result<f64, TraceCheckError> {
         "toward-evidence" => Ok(2.0),
         "interrupt" => Ok(0.0),
         "settle" => Ok(1.0),
-        _ => Err(TraceCheckError::UnknownStep(String::from(step))),
+        _ => {
+            lgwks_std::trace::debug!(?step, "phase_target: returns TraceCheckError::UnknownStep");
+            Err(TraceCheckError::UnknownStep(String::from(step)))
+        }
     }
 }
 

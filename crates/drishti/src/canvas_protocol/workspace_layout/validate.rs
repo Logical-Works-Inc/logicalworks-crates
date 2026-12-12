@@ -20,6 +20,7 @@ pub(super) fn ensure(
     if condition {
         Ok(())
     } else {
+        lgwks_std::trace::debug!(?issue, "ensure: returns an error");
         Err(WorkspaceLayoutError::new(issue, at))
     }
 }

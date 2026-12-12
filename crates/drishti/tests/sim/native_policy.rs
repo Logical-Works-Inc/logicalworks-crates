@@ -247,7 +247,10 @@ fn reference_parse(input: &str) -> Result<Expected, IntentParseError> {
             text: String::from(rest),
             fields: BTreeMap::new(),
         }),
-        _ => Err(IntentParseError::UnknownCommand),
+        _ => {
+            lgwks_std::trace::debug!("reference_parse: returns IntentParseError::UnknownCommand");
+            Err(IntentParseError::UnknownCommand)
+        }
     }
 }
 

@@ -122,6 +122,7 @@ impl Refusal {
 /// The `Result` is returned directly, as `refuse_at` in the script reader
 /// is: the verdict is logged once where it is reported, in [`report`].
 pub(crate) fn refuse<T>(refusal: Refusal) -> Result<T, Refusal> {
+    lgwks_std::trace::debug!(?refusal, "refuse: returns an error");
     Err(refusal)
 }
 

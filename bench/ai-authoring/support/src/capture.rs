@@ -29,7 +29,11 @@ impl CaptureResult {
     /// The retained head bytes, never more than the declared ceiling.
     #[must_use]
     pub fn new(head: Vec<u8>, total_bytes: u64, truncated: bool) -> Self {
-        Self { head, total_bytes, truncated }
+        Self {
+            head,
+            total_bytes,
+            truncated,
+        }
     }
 
     /// The retained head bytes.

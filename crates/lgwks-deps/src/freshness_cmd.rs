@@ -56,7 +56,9 @@ pub(crate) fn handle_freshness(
     out: &mut impl io::Write,
     err: &mut impl io::Write,
 ) -> io::Result<ExitCode> {
-    let request = match args::parse(arguments) {
+    let configured = std::env::var_os(args::INDEX_ENV);
+    let configured = configured.as_deref().map(std::ffi::OsStr::to_string_lossy);
+    let request = match args::parse(arguments, configured.as_deref()) {
         Ok(request) => request,
         Err(error) => {
             writeln!(err, "lgwks-deps: {error}\n")?;

@@ -182,6 +182,7 @@ impl std::error::Error for InitError {
 /// one. The caller reports the returned error as a refusal.
 pub(crate) fn check_target_exists(target: &Path) -> Result<(), InitError> {
     if target.exists() {
+        lgwks_std::trace::debug!(?target, "check_target_exists: returns InitError::Exists");
         Err(InitError::Exists {
             path: target.to_path_buf(),
         })

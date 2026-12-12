@@ -237,6 +237,7 @@ fn assert_leg(document: &str, name: &str, verdict: &str, case: &str) -> TestResu
     if document.contains(&needle) {
         return Ok(());
     }
+    lgwks_std::trace::debug!("assert_leg: returns an error");
     Err(format!("{case}: expected {needle} in the gate document:\n{document}").into())
 }
 

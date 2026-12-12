@@ -204,7 +204,10 @@ fn read_up_to(source: impl Read, limit: usize) -> io::Result<Capped> {
 fn interpret(exit: Option<i32>, stdout: &[u8], stderr: &[u8]) -> Result<String, FetchError> {
     match exit {
         Some(0) => read_response(stdout),
-        _ => Err(transport_failure(exit, stderr)),
+        _ => {
+            lgwks_std::trace::debug!(?exit, "interpret: returns an error");
+            Err(transport_failure(exit, stderr))
+        }
     }
 }
 
@@ -235,11 +238,20 @@ fn read_response(stdout: &[u8]) -> Result<String, FetchError> {
         })?;
     match code.trim().parse::<u16>() {
         Ok(200) => Ok(body.to_owned()),
-        Ok(404 | 410) => Err(FetchError::Missing),
-        Ok(other) => Err(FetchError::Status { code: other }),
-        Err(error) => Err(FetchError::Malformed {
-            reason: format!("status {code:?}: {error}"),
-        }),
+        Ok(404 | 410) => {
+            lgwks_std::trace::debug!("read_response: returns FetchError::Missing");
+            Err(FetchError::Missing)
+        }
+        Ok(other) => {
+            lgwks_std::trace::debug!(?other, "read_response: returns FetchError::Status");
+            Err(FetchError::Status { code: other })
+        }
+        Err(error) => {
+            lgwks_std::trace::debug!("read_response: returns FetchError::Malformed");
+            Err(FetchError::Malformed {
+                reason: format!("status {code:?}: {error}"),
+            })
+        }
     }
 }
 

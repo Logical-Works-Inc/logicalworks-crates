@@ -389,6 +389,7 @@ pub const MAX_CANVAS: f64 = 16_384.0;
 fn within(value: Option<f64>, low: f64, high: f64, field: &'static str) -> Result<(), InkError> {
     match value {
         Some(number) if !(number.is_finite() && number >= low && number <= high) => {
+            lgwks_std::trace::debug!(?field, "within: returns InkError::InvalidOption");
             Err(InkError::InvalidOption(field))
         }
         Some(_) | None => Ok(()),

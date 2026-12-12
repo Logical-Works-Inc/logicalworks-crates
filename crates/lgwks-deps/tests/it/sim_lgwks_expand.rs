@@ -182,6 +182,7 @@ fn cargo_in(dir: &Path, args: &[&OsStr]) -> Result<(), Box<dyn Error>> {
     if output.status.code() == Some(0) {
         return Ok(());
     }
+    lgwks_std::trace::debug!(?args, "cargo_in: returns an error");
     Err(format!(
         "cargo {:?} refused the expansion: {}",
         args.first(),

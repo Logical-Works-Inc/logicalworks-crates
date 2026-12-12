@@ -28,7 +28,7 @@ use crate::seeded_sweep::{
 use lgwks_std::seeded::Seeded;
 use lgwks_std::trace::{
     DEFAULT_FILTER, DebugConfig, DebugFormat, DebugInstallError, LOG_FILTER_ENV, LOG_FORMAT_ENV,
-    Level, OTEL_SCHEMA_URL, RUST_LOG_FILTER_ENV, event_enabled, info_span,
+    Level, OTEL_SCHEMA_VERSION, RUST_LOG_FILTER_ENV, event_enabled, info_span,
 };
 
 /// The documented format names, each beside the variant it must parse to.
@@ -475,7 +475,7 @@ fn the_documented_environment_and_schema_names_are_the_ones_read() {
         RUST_LOG_FILTER_ENV,
         LOG_FORMAT_ENV,
         DEFAULT_FILTER,
-        OTEL_SCHEMA_URL,
+        OTEL_SCHEMA_VERSION,
     ] {
         fold_bytes(&mut trace, name.as_bytes());
         fold_usize(&mut trace, name.len());
@@ -485,9 +485,15 @@ fn the_documented_environment_and_schema_names_are_the_ones_read() {
         ("LGWKS_LOG", "RUST_LOG", "LGWKS_LOG_FORMAT"),
         "the filter and format variables are the documented ones"
     );
+    // OpenTelemetry names a schema by its semantic-convention version
+    // (`MAJOR.MINOR.PATCH`); the shipped code holds the version, not a URL.
+    let parts: Vec<&str> = OTEL_SCHEMA_VERSION.split('.').collect();
     assert!(
-        OTEL_SCHEMA_URL.starts_with("https://opentelemetry.io/schemas/"),
-        "the schema URL is an OpenTelemetry schema"
+        parts.len() == 3
+            && parts
+                .iter()
+                .all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit())),
+        "the schema version is MAJOR.MINOR.PATCH, got {OTEL_SCHEMA_VERSION:?}"
     );
     assert_ne!(trace, initial_trace(), "the names fold into a trace");
 }

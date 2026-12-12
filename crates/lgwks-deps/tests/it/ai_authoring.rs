@@ -114,6 +114,7 @@ fn git(dir: &Path, args: &[&str]) -> Result<String, Box<dyn Error>> {
     if output.status.success() {
         Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
     } else {
+        lgwks_std::trace::debug!(?output, "git: returns an error");
         Err(format!(
             "git {args:?} failed: {}",
             String::from_utf8_lossy(&output.stderr)
@@ -256,6 +257,7 @@ fn of_task<'found>(found: &'found [Value], task: &str) -> Result<&'found Value, 
             return Ok(record);
         }
     }
+    lgwks_std::trace::debug!("of_task: returns an error");
     Err(format!("the run has no record of task {task:?}").into())
 }
 
@@ -528,6 +530,7 @@ fn kill_nine(pid: u32) -> TestResult {
     if status.success() {
         Ok(())
     } else {
+        lgwks_std::trace::debug!("kill_nine: returns an error");
         Err(format!("kill -s KILL {pid} failed").into())
     }
 }

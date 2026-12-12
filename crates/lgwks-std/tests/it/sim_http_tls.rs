@@ -68,6 +68,7 @@ mod sim {
             certs.push(certificate.map_err(|error| error.to_string())?);
         }
         if certs.is_empty() {
+            lgwks_std::trace::debug!("parse_certs: returns an error");
             Err("test PKI holds no certificate".to_owned())
         } else {
             Ok(certs)
@@ -80,6 +81,7 @@ mod sim {
         if let Some(key) = rustls::pki_types::PrivateKeyDer::pem_slice_iter(pem).next() {
             return key.map_err(|error| error.to_string());
         }
+        lgwks_std::trace::debug!("parse_key: returns an error");
         Err("test PKI holds no private key".to_owned())
     }
 

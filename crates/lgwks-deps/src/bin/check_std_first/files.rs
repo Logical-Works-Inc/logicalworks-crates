@@ -194,7 +194,13 @@ pub(super) fn owning_crate<'a>(
     path: &Path,
     by_directory: &'a BTreeMap<String, String>,
 ) -> Option<&'a String> {
-    let relative = path.strip_prefix(repo).ok()?;
+    let relative = match path.strip_prefix(repo) {
+        Ok(relative) => relative,
+        Err(outside) => {
+            lgwks_std::trace::debug!(%outside, path = %path.display(), "owning_crate: outside the repo");
+            return None;
+        }
+    };
     let parts: Vec<String> = relative
         .components()
         .filter_map(|part| match part {
@@ -235,6 +241,7 @@ impl Scratch {
                 }
             }
         }
+        lgwks_std::trace::debug!("new: returns an error");
         Err("no free scratch directory".into())
     }
 }
