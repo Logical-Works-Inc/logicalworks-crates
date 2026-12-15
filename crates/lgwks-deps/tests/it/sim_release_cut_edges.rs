@@ -15,6 +15,7 @@ use std::fs;
 #[cfg(unix)]
 use std::os::unix::ffi::OsStringExt as _;
 use std::path::Path;
+use std::process::{Command, Stdio};
 
 use lgwks_deps::release_pins::{
     CutError, Kind, Site, cut, files_under, members_of, read_tree, write_tree,
@@ -281,6 +282,121 @@ fn sim_release_cut_binary_refuses_an_argument_that_is_not_utf8() -> TestResult {
     let loose = OsString::from_vec(vec![0x38, 0xff, 0x2e]);
     let arguments = [OsString::from("lgwks_std"), loose];
     refused_by_binary(&root, &arguments, 2, "an argument is not UTF-8")
+}
+
+/// A stream whose reader is gone, so a write to it fails.
+fn broken_pipe() -> Result<Stdio, Box<dyn Error>> {
+    let (reader, writer) = std::io::pipe()?;
+    drop(reader);
+    Ok(Stdio::from(writer))
+}
+
+/// Runs the binary at `root` with `arguments` and the given `stdout` and `stderr`.
+fn run_with(
+    root: &Path,
+    arguments: &[&str],
+    stdout: Stdio,
+    stderr: Stdio,
+) -> Result<std::process::Output, Box<dyn Error>> {
+    Ok(Command::new(env!("CARGO_BIN_EXE_release-pins"))
+        .current_dir(root)
+        .arg("--root")
+        .arg(root)
+        .args(arguments)
+        .stdout(stdout)
+        .stderr(stderr)
+        .output()?)
+}
+
+/// A cut whose stdout fails after the files are written exits 3, names the
+/// failure on stderr, and the files stay written.
+#[test]
+fn sim_release_cut_binary_exits_3_when_stdout_fails_after_the_write() -> TestResult {
+    let (_scratch, root) = mini_root("release-cut-stdout-gone")?;
+    let held = on_disk(&root)?;
+    let run = run_with(
+        &root,
+        &["lgwks_std", "8.1.0"],
+        broken_pipe()?,
+        Stdio::piped(),
+    )?;
+    let stderr = String::from_utf8(run.stderr)?;
+    assert_eq!(run.status.code(), Some(3), "{stderr}");
+    assert!(stderr.contains("cannot write to stdout"), "{stderr}");
+    assert_ne!(
+        on_disk(&root)?,
+        held,
+        "the files were written before stdout failed"
+    );
+    Ok(())
+}
+
+/// With stderr gone, a refused plan still exits 1 and bad arguments exit 2; the
+/// status follows the failure, never whether the report could be written.
+#[test]
+fn sim_release_cut_binary_exit_status_does_not_depend_on_stderr() -> TestResult {
+    let (_scratch, root) = mini_root("release-cut-stderr-gone")?;
+    let held = on_disk(&root)?;
+    let runs: [(&[&str], i32); 3] = [
+        (&["lgwks_std", "7.9.9"], 1),
+        (&["nope", "1.0.0"], 1),
+        (&["lgwks_std"], 2),
+    ];
+    for (arguments, code) in runs {
+        let run = run_with(&root, arguments, Stdio::piped(), broken_pipe()?)?;
+        assert_eq!(
+            run.status.code(),
+            Some(code),
+            "{arguments:?} with stderr gone"
+        );
+    }
+    assert_eq!(on_disk(&root)?, held, "a refused run moves nothing");
+    Ok(())
+}
+
+/// A dot-directory and a nested checkout (a `.git` file or a `.git` directory)
+/// that hold a lock pinning a member are neither read nor rewritten; the real
+/// locks still are.
+#[test]
+fn sim_release_cut_a_dot_directory_and_a_nested_checkout_are_not_walked() -> TestResult {
+    let (_scratch, root) = mini_root("release-cut-nested")?;
+    let lock = fs::read_to_string(root.join("Cargo.lock"))?;
+    let strays = [
+        ".claude/wt/Cargo.lock",
+        "nested/Cargo.lock",
+        "deep/nested/Cargo.lock",
+    ];
+    for stray in strays {
+        put(&root, stray, &lock)?;
+    }
+    put(&root, "nested/.git", "gitdir: ../.git/worktrees/nested\n")?;
+    put(&root, "deep/nested/.git/HEAD", "ref: refs/heads/main\n")?;
+    let labels: Vec<String> = read_tree(&root)?
+        .iter()
+        .map(|site| site.label().to_owned())
+        .collect();
+    for stray in strays {
+        assert!(
+            !labels.iter().any(|label| label == stray),
+            "{stray} was read"
+        );
+    }
+    assert!(
+        labels.iter().any(|label| label == "bench/Cargo.lock"),
+        "{labels:?}"
+    );
+    let run = run_binary(&root, &["lgwks_std", "8.1.0", "lgwks_bot", "13.1.0"])?;
+    assert!(run.status.success(), "{}", String::from_utf8(run.stderr)?);
+    for stray in strays {
+        assert_eq!(
+            fs::read_to_string(root.join(stray))?,
+            lock,
+            "{stray} was rewritten"
+        );
+    }
+    let real = fs::read_to_string(root.join("bench/Cargo.lock"))?;
+    assert_ne!(real, lock, "the real nested lock is cut");
+    Ok(())
 }
 
 /// `len` symbols of `alphabet`, drawn from `rng`.

@@ -18,9 +18,18 @@
 //! whole and durably, so the same plan run twice writes nothing the second time.
 //!
 //! Bounds: 64 pairs a run, and the library's own (8 MiB a file, 64 members, 256
-//! locks, 200,000 directory entries). Exit status 0 when the tree agrees with the
-//! plan, 1 when the plan or the tree is refused, 2 on bad arguments or a failed
-//! write to stdout.
+//! locks, 200,000 directory entries). The walk skips every dot-directory and
+//! every directory that holds a `.git` entry, so a nested checkout is never read
+//! or written.
+//!
+//! Exit status, whatever stderr can take:
+//!
+//! | Code | Meaning |
+//! |---|---|
+//! | 0 | the tree agrees with the plan |
+//! | 1 | the plan or the tree was refused |
+//! | 2 | bad arguments |
+//! | 3 | stdout failed after the files were written |
 
 use std::ffi::OsString;
 use std::fmt;
@@ -129,31 +138,45 @@ fn run(request: &Request, out: &mut impl Write) -> Result<(), Failure> {
     writeln!(out, "release-pins: {} file(s) written", written.len()).map_err(Failure::Output)
 }
 
-fn main() -> ExitCode {
-    let stderr = io::stderr();
-    let mut err = stderr.lock();
-    let request = match parse(std::env::args_os().skip(1)) {
-        Ok(request) => request,
-        Err(failure) => {
-            if writeln!(err, "error: {failure}\n{USAGE}").is_err() {
-                return ExitCode::from(2);
-            }
-            return ExitCode::from(2);
+impl Failure {
+    /// The exit status of a run this failure ended; it never depends on whether
+    /// stderr could take the report.
+    const fn code(&self) -> u8 {
+        match *self {
+            Self::Cut(_) => 1,
+            Self::NoPairs
+            | Self::OddPositionals
+            | Self::TooManyPairs
+            | Self::NotUtf8
+            | Self::RootMissing => 2,
+            Self::Output(_) => 3,
         }
+    }
+}
+
+/// Tells stderr why the run ended, with the usage after a bad command line. A
+/// stderr that cannot take it changes no exit status, so the cause is logged.
+fn report(err: &mut impl Write, failure: &Failure) {
+    let written = if failure.code() == 2 {
+        writeln!(err, "error: {failure}\n{USAGE}")
+    } else {
+        writeln!(err, "error: {failure}")
     };
-    let stdout = io::stdout();
-    let mut out = stdout.lock();
-    match run(&request, &mut out) {
+    if let Err(cause) = written {
+        lgwks_std::trace::debug!(error = %cause, "release-pins cannot write to stderr");
+    }
+}
+
+fn main() -> ExitCode {
+    let outcome = parse(std::env::args_os().skip(1)).and_then(|request| {
+        let stdout = io::stdout();
+        run(&request, &mut stdout.lock())
+    });
+    match outcome {
         Ok(()) => ExitCode::SUCCESS,
-        Err(Failure::Output(cause)) => {
-            lgwks_std::trace::debug!(error = %cause, "release-pins cannot write to stdout");
-            ExitCode::from(2)
-        }
         Err(failure) => {
-            if writeln!(err, "error: {failure}").is_err() {
-                return ExitCode::from(2);
-            }
-            ExitCode::from(1)
+            report(&mut io::stderr().lock(), &failure);
+            ExitCode::from(failure.code())
         }
     }
 }

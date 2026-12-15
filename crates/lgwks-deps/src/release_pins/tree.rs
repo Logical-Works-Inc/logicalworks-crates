@@ -19,8 +19,9 @@ const MAX_ENTRIES: usize = 200_000;
 /// How far below the root a lock is looked for.
 const LOCK_DEPTH: usize = 6;
 
-/// Directories a walk never enters: build output and other people's code.
-const NOT_WALKED: [&str; 4] = ["target", ".git", "vendor", "node_modules"];
+/// Directories a walk never enters, besides a dot-directory (`.git`, `.claude`)
+/// and a checkout of its own: build output and other people's code.
+const NOT_WALKED: [&str; 3] = ["target", "vendor", "node_modules"];
 
 /// The sites a tree names itself, relative to its root.
 const NAMED: [(&str, Kind); 4] = [
@@ -31,7 +32,8 @@ const NAMED: [(&str, Kind); 4] = [
 ];
 
 /// Every file named by `keep` under `dir`, at most `depth` levels down, sorted,
-/// never entering a build or vendor directory.
+/// never entering a build or vendor directory, a dot-directory or a directory
+/// below `dir` that holds a `.git` entry.
 ///
 /// ```
 /// use lgwks_deps::release_pins::files_under;
@@ -84,8 +86,8 @@ fn walk(
         if entry.file_type().map_err(io_at(&path))?.is_dir() {
             let walked = name
                 .to_str()
-                .is_some_and(|text| !NOT_WALKED.contains(&text));
-            if walked && depth > 0 {
+                .is_some_and(|text| !text.starts_with('.') && !NOT_WALKED.contains(&text));
+            if walked && depth > 0 && !holds_git(&path)? {
                 walk(&path, depth.saturating_sub(1), keep, limit, visited, out)?;
             }
         } else if name.to_str().is_some_and(keep) {
@@ -93,6 +95,17 @@ fn walk(
         }
     }
     Ok(())
+}
+
+/// Whether `dir` is a checkout of its own: it holds a `.git` entry, file or
+/// directory, as a worktree or a clone does.
+fn holds_git(dir: &Path) -> Result<bool, CutError> {
+    let git = dir.join(".git");
+    match fs::symlink_metadata(&git) {
+        Ok(_) => Ok(true),
+        Err(cause) if cause.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(cause) => Err(io_at(&git)(cause)),
+    }
 }
 
 /// The path `label` names under `root`, refused when it is not a plain relative
@@ -243,6 +256,20 @@ pub fn read_tree(root: &Path) -> Result<Vec<Site>, CutError> {
 /// `root`, found before the first write, and [`CutError::Io`] for a write that
 /// fails; files written before it stay written, and the same plan run again
 /// finishes the rest.
+///
+/// # Examples
+///
+/// ```
+/// use lgwks_deps::release_pins::{write_tree, CutError, Kind, Site};
+/// use std::path::Path;
+/// let same = Site::new("README.md", Kind::Readme, "| `a` | 1.0.0 |\n");
+/// let written = write_tree(Path::new("."), &[same.clone()], &[same])?;
+/// assert!(written.is_empty());
+/// let away = Site::new("../README.md", Kind::Readme, "");
+/// let refused = write_tree(Path::new("."), &[away.clone()], &[away]);
+/// assert!(matches!(refused, Err(CutError::Outside { .. })));
+/// # Ok::<(), CutError>(())
+/// ```
 pub fn write_tree(root: &Path, before: &[Site], after: &[Site]) -> Result<Vec<String>, CutError> {
     if before.len() != after.len() {
         return refuse(
