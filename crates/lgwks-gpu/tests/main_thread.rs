@@ -2,7 +2,8 @@
 //! opens windows. libtest runs each `#[test]` on a thread of its own, so this
 //! target has no harness: it answers nextest's protocol itself (`--list --format
 //! terse` names the one case, `--exact <name>` runs it) and runs the case on
-//! `main`. A host that builds no GPUI, or has no display, answers typed.
+//! `main` of a child of itself, which must print its last line to pass. A host
+//! that builds no GPUI, or has no display, answers typed.
 
 use std::error::Error;
 use std::io::Write as _;
@@ -105,5 +106,38 @@ fn main() -> Result<(), Box<dyn Error>> {
     if filtered_out {
         return Ok(());
     }
-    window_on_the_main_thread()
+    if std::env::var_os(CHILD).is_some() {
+        window_on_the_main_thread()?;
+        writeln!(std::io::stdout().lock(), "{DONE}")?;
+        return Ok(());
+    }
+    case_in_a_child()
+}
+
+/// Set in the child that runs the case.
+const CHILD: &str = "LGWKS_GPU_MAIN_THREAD_CHILD";
+
+/// The child's last line, printed only once the case returned.
+const DONE: &str = "main_thread: the case returned";
+
+/// Run the case in a child of this binary, on the child's main thread, and pass
+/// only on its last line. A process that a platform ends inside `open` with
+/// status 0, as AppKit's `terminate:` does, would read as a pass to nextest; it
+/// never prints that line, so here it fails.
+fn case_in_a_child() -> Result<(), Box<dyn Error>> {
+    let child = std::process::Command::new(std::env::current_exe()?)
+        .args(["--exact", CASE])
+        .env(CHILD, "1")
+        .output()?;
+    let printed = String::from_utf8_lossy(&child.stdout);
+    let mut out = std::io::stdout().lock();
+    write!(out, "{printed}")?;
+    match (child.status.success(), printed.lines().last()) {
+        (true, Some(DONE)) => Ok(()),
+        (succeeded, last) => Err(format!(
+            "the case ended before it returned: success {succeeded}, last line {last:?}, stderr {}",
+            String::from_utf8_lossy(&child.stderr)
+        )
+        .into()),
+    }
 }
