@@ -309,7 +309,7 @@ fn child_env_from(
 }
 
 /// Runs a builtin lane by name.
-fn run_builtin(name: &str, context: &Context<'_>) -> Result<Verdict, GateError> {
+pub(super) fn run_builtin(name: &str, context: &Context<'_>) -> Result<Verdict, GateError> {
     match name {
         "unwrap-scan" => builtins::unwrap_scan(context),
         "suppressions" => builtins::suppressions(context),

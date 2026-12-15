@@ -2,8 +2,8 @@
 //! `rust-version` at or above the release toolchain of the lane table, so a
 //! pin cannot drift below the newest stable by hand again.
 
-use super::builtins::{crate_directories, pass, refuse, relative};
-use super::toml_subset::{Table, raw, read_tables, text};
+use super::builtins::{pass, refuse};
+use super::toml_subset::{Table, list, raw, read_tables, text};
 use super::{Context, GateError, Verdict, read};
 
 /// The lane table, relative to the repository root.
@@ -84,8 +84,8 @@ fn stale(release: &str, root_manifest: &str, members: &[(&str, &str)]) -> Vec<St
     found
 }
 
-/// Runs the lane: reads the release toolchain and every member manifest under
-/// `context.root`.
+/// Runs the lane: reads the release toolchain and the manifest of every entry
+/// of the root's `[workspace] members`, wherever it lives.
 pub(super) fn toolchain_latest(context: &Context<'_>) -> Result<Verdict, GateError> {
     let lane_tables = read_tables(&read(&context.root.join(LANE_TABLE))?);
     let Some(release) = table(&lane_tables, "toolchain").and_then(|found| text(found, "release"))
@@ -93,12 +93,15 @@ pub(super) fn toolchain_latest(context: &Context<'_>) -> Result<Verdict, GateErr
         return Ok(refuse(format!("{LANE_TABLE} names no [toolchain] release")));
     };
     let root_manifest = read(&context.root.join("Cargo.toml"))?;
+    let root_tables = read_tables(&root_manifest);
+    let Some(listed) = table(&root_tables, "workspace").and_then(|found| list(found, "members"))
+    else {
+        return Ok(refuse("Cargo.toml lists no [workspace] members".to_owned()));
+    };
     let mut manifests = Vec::new();
-    for directory in crate_directories(context.root) {
-        let path = directory.join("Cargo.toml");
-        if path.is_file() {
-            manifests.push((relative(context.root, &path), read(&path)?));
-        }
+    for member in listed {
+        let path = context.root.join(member).join("Cargo.toml");
+        manifests.push((format!("{member}/Cargo.toml"), read(&path)?));
     }
     let members: Vec<(&str, &str)> = manifests
         .iter()
@@ -117,6 +120,7 @@ pub(super) fn toolchain_latest(context: &Context<'_>) -> Result<Verdict, GateErr
 #[cfg(test)]
 mod tests {
     use super::stale;
+    use crate::fixture::Fixture;
 
     const ROOT: &str = "[workspace]\nmembers = [\"crates/a\"]\n\n[workspace.package]\nrust-version = \"1.100.1\"\n";
 
@@ -173,5 +177,98 @@ mod tests {
         assert!(stale("1.100.1", ROOT, &[("a", equal), ("b", newer)]).is_empty());
         let garbage = "[package]\nname = \"c\"\nrust-version = \"one\"\n";
         assert_eq!(stale("1.100.1", ROOT, &[("c", garbage)]).len(), 1);
+    }
+
+    /// A release that is not a version refuses, rather than admitting every
+    /// member against no floor.
+    #[test]
+    fn a_release_that_is_not_a_version_refuses_every_member() {
+        let member = "[package]\nname = \"a\"\nrust-version = \"1.100.1\"\n";
+        let found = stale("one", ROOT, &[("crates/a/Cargo.toml", member)]);
+        assert!(
+            found
+                .first()
+                .is_some_and(|line| line.contains("is not a version")),
+            "{found:?}"
+        );
+    }
+
+    type Outcome = Result<(), Box<dyn std::error::Error>>;
+
+    /// A claimed root holding `lanes` as the lane table, `root` as Cargo.toml
+    /// and each `(member, manifest)` pair.
+    fn workspace(lanes: &str, root: &str, members: &[(&str, &str)]) -> std::io::Result<Fixture> {
+        let fixture = Fixture::claim(&std::env::temp_dir(), "toolchain-latest")?;
+        std::fs::create_dir_all(fixture.path().join("scripts"))?;
+        std::fs::write(fixture.path().join(super::LANE_TABLE), lanes)?;
+        std::fs::write(fixture.path().join("Cargo.toml"), root)?;
+        for &(member, manifest) in members {
+            std::fs::create_dir_all(fixture.path().join(member))?;
+            std::fs::write(fixture.path().join(member).join("Cargo.toml"), manifest)?;
+        }
+        Ok(fixture)
+    }
+
+    /// Runs the lane through the dispatch the gate uses, on `root`.
+    fn run(root: &std::path::Path) -> Result<super::Verdict, super::GateError> {
+        let env = std::collections::BTreeMap::new();
+        let children = crate::children::Children::new(false);
+        let context = super::Context {
+            root,
+            env: &env,
+            children: &children,
+            out: None,
+        };
+        crate::lanes::run_builtin("toolchain-latest", &context)
+    }
+
+    const LANES: &str = "[toolchain]\nrust = \"nightly-2026-11-12\"\nrelease = \"1.100.1\"\n";
+
+    /// "Every member" means the `[workspace] members` list, so a member outside
+    /// `crates/` is read and a stale pin there refuses the lane by its path.
+    #[test]
+    fn the_lane_reads_members_outside_crates_and_refuses_a_stale_one() -> Outcome {
+        let root = "[workspace]\nmembers = [\n    \"crates/a\",\n    \"tools/b\",\n]\n";
+        let fresh = "[package]\nname = \"a\"\nrust-version = \"1.100.1\"\n";
+        let stale_pin = "[package]\nname = \"b\"\nrust-version = \"1.98\"\n";
+        let fixture = workspace(LANES, root, &[("crates/a", fresh), ("tools/b", stale_pin)])?;
+        let verdict = run(fixture.path())?;
+        assert_ne!(verdict.code, 0, "{}", verdict.detail);
+        assert!(
+            verdict.detail.contains("tools/b/Cargo.toml"),
+            "{}",
+            verdict.detail
+        );
+        let fixed = workspace(LANES, root, &[("crates/a", fresh), ("tools/b", fresh)])?;
+        let verdict = run(fixed.path())?;
+        assert_eq!(verdict.code, 0, "{}", verdict.detail);
+        assert!(verdict.detail.contains("2 members"), "{}", verdict.detail);
+        Ok(())
+    }
+
+    /// A lane table with no `[toolchain] release` has no floor: refused.
+    #[test]
+    fn a_lane_table_with_no_release_is_refused() -> Outcome {
+        let root = "[workspace]\nmembers = [\"crates/a\"]\n";
+        let fresh = "[package]\nname = \"a\"\nrust-version = \"1.100.1\"\n";
+        let lanes = "[toolchain]\nrust = \"nightly-2026-11-12\"\n";
+        let fixture = workspace(lanes, root, &[("crates/a", fresh)])?;
+        let verdict = run(fixture.path())?;
+        assert_ne!(verdict.code, 0, "{}", verdict.detail);
+        assert!(
+            verdict.detail.contains("no [toolchain] release"),
+            "{}",
+            verdict.detail
+        );
+        Ok(())
+    }
+
+    /// The committed workspace holds the floor.
+    #[test]
+    fn the_committed_workspace_passes_the_lane() -> Outcome {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let verdict = run(&root)?;
+        assert_eq!(verdict.code, 0, "{}", verdict.detail);
+        Ok(())
     }
 }
