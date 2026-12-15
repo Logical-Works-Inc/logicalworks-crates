@@ -1,6 +1,6 @@
 # logicalworks-crates
 
-> **logicalworks-crates is the Rust crate estate behind Logical Works. It holds nine independently versioned crates: primitives with no async runtime required, automation that runs unattended, one AST across many languages, the `script!` proc macro, an audited dependency storefront, post-quantum signatures and sealing, web search behind a pay-once cache, on-device private retrieval, and the Drishti frontend.**
+> **logicalworks-crates is the Rust crate estate behind Logical Works. It holds nine independently versioned crates. They cover primitives with no async runtime required, automation that runs unattended, one AST across many languages, the `script!` proc macro, an audited dependency storefront, post-quantum signatures and sealing, web search behind a pay-once cache, on-device private retrieval, and the Drishti frontend.**
 
 Source: https://github.com/Logical-Works-Inc/logicalworks-crates
 
