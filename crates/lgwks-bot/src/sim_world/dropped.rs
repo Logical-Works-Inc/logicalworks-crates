@@ -31,7 +31,7 @@ fn print(world: &World) -> Result<Print, Failure> {
         tick: world.tick(),
         live: world.live(),
         bytes: world.bytes(),
-        changed: world.changed_since(0).count(),
+        changed: world.changed_since(0).collect::<Result<Vec<_>, _>>()?.len(),
     })
 }
 

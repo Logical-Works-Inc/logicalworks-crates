@@ -373,7 +373,7 @@ fn registration_and_writes_meet_their_own_variants() -> Result<(), Failure> {
         "raw past the columns"
     );
     assert_eq!(
-        mine.entity(&id).map(|entity| entity.generation),
+        mine.entity(&id)?.map(|entity| entity.generation),
         Some(0),
         "a first life"
     );
@@ -506,20 +506,22 @@ fn sim_world_refused_arm_of_advance_leaves_the_world_as_it_was() -> Result<(), F
         assert_eq!(bare.hash()?, before, "{op:?} moved the world");
         assert_eq!(bare.tick(), tick, "{op:?} moved the tick");
         assert_eq!(
-            bare.entity(&Uuid::from(live)).map(|held| held.index),
+            bare.entity(&Uuid::from(live))?.map(|held| held.index),
             Some(0),
             "{op:?} moved the live entity"
         );
     }
     assert_eq!(
-        bare.changed_since(0).count(),
+        bare.changed_since(0).collect::<Result<Vec<_>, _>>()?.len(),
         2,
         "a refusal grew the slot table"
     );
     let (reuse, fresh) = ([10_u8; 16], [11_u8; 16]);
     bare.advance(&[Op::Spawn { id: reuse }, Op::Spawn { id: fresh }], [4; 32])?;
-    let index = |id: [u8; 16]| bare.entity(&Uuid::from(id)).map(|held| held.index);
-    assert_eq!(index(reuse), Some(1), "a refusal took the free slot");
-    assert_eq!(index(fresh), Some(2), "a refusal grew the slot table");
+    let index = |id: [u8; 16]| -> Result<Option<_>, WorldError> {
+        Ok(bare.entity(&Uuid::from(id))?.map(|held| held.index))
+    };
+    assert_eq!(index(reuse)?, Some(1), "a refusal took the free slot");
+    assert_eq!(index(fresh)?, Some(2), "a refusal grew the slot table");
     Ok(())
 }
