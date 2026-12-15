@@ -9,7 +9,9 @@
 //! fork bomb that adopts a fresh child at every listing, which must end at the
 //! round cap; and a model that refuses to block, which catches a reap that
 //! waits on a child nobody killed; and a lifeline mid-release, whose group
-//! (its `rm`, its release programs) is stopped as one and never named.
+//! (its `rm`, its release programs) is stopped as one and never named, even
+//! when a member outlives the group kill and is adopted after its lifeline
+//! ended (#1337: `the test left 1 live processes: 81903 (sh)`).
 
 use crate::process::orphans::{Host, MAX_ROUNDS, Orphans, sweep};
 use crate::seeded::Seeded;
@@ -47,6 +49,9 @@ struct World {
     refuses: Option<i32>,
     /// Whether every listing finds a fresh adoptee.
     bomb: bool,
+    /// Whether a group kill ends the lifeline first and leaves its release
+    /// work running, to be adopted in a later round, as the kernel may.
+    lingers: bool,
     /// The next pid a fork takes.
     next: i32,
 }
@@ -104,6 +109,7 @@ impl World {
             procs,
             refuses,
             bomb: below(&mut draw, 16)? == 0,
+            lingers: below(&mut draw, 2)? == 0,
             next: 1_000,
         })
     }
@@ -183,11 +189,20 @@ impl Host for World {
         lifeline_group_of(&self.procs, proc)
     }
 
+    fn group(&mut self, pid: i32) -> Option<i32> {
+        self.procs.get(&pid).map(|proc| proc.group)
+    }
+
     fn kill_group(&mut self, group: i32) -> io::Result<()> {
+        // A lingering group ends its lifeline and what was already adopted;
+        // the members still under the lifeline outlive the kill.
+        let lingers = self.lingers;
         let members: Vec<i32> = self
             .procs
             .iter()
-            .filter(|&(_, proc)| proc.group == group)
+            .filter(|&(pid, proc)| {
+                proc.group == group && (!lingers || *pid == group || proc.parent == WRAPPER)
+            })
             .map(|(pid, _)| *pid)
             .collect();
         for pid in members {
@@ -319,6 +334,7 @@ fn a_census_verdict_counts_and_names_each_survivor() {
         ]),
         refuses: None,
         bomb: false,
+        lingers: false,
         next: 1_000,
     };
     let verdict = sweep(&mut world).to_string();

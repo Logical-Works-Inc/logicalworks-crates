@@ -26,6 +26,8 @@ pub(crate) trait Host {
     fn live_name(&mut self, pid: i32) -> Option<String>;
     /// The group `pid` is in, when a live lifeline leads it; `None` otherwise.
     fn lifeline_group(&mut self, pid: i32) -> Option<i32>;
+    /// The group `pid` is in, whoever leads it; `None` when it cannot be read.
+    fn group(&mut self, pid: i32) -> Option<i32>;
     /// Send `pid` SIGKILL.
     fn kill(&mut self, pid: i32) -> io::Result<()>;
     /// Send every process in group `group` SIGKILL.
@@ -122,6 +124,8 @@ impl fmt::Display for Orphans {
 /// listing is empty, a step is refused, or [`MAX_ROUNDS`] pass.
 pub(crate) fn sweep(host: &mut impl Host) -> Orphans {
     let mut found = Orphans::default();
+    // Each lifeline group this sweep stopped: at most one per child listed.
+    let mut released = std::collections::BTreeSet::new();
     for _ in 0..MAX_ROUNDS {
         let children = match host.children() {
             Ok(children) => children,
@@ -138,9 +142,20 @@ pub(crate) fn sweep(host: &mut impl Host) -> Orphans {
             // group is the release it owes the test: `rm`, `hdiutil`, a release
             // program. The group is stopped as one, so nothing the lifeline
             // started is adopted and named after it; what it had not yet
-            // released is the ledger's (ADR 0087, ADR 0090).
+            // released is the ledger's (ADR 0087, ADR 0090). A member the
+            // group kill had not yet ended is adopted in a later round, after
+            // its lifeline is gone, so its group is remembered here (#1337).
             let stopped = match host.lifeline_group(pid) {
-                Some(group) => host.kill_group(group),
+                Some(group) => {
+                    let _first = released.insert(group);
+                    host.kill_group(group)
+                }
+                None if host
+                    .group(pid)
+                    .is_some_and(|group| released.contains(&group)) =>
+                {
+                    host.kill(pid)
+                }
                 None => {
                     if let Some(name) = host.live_name(pid) {
                         found.survivors.push(Survivor { pid, name });
@@ -203,6 +218,21 @@ impl Host for Kernel {
             }
         };
         is_lifeline(group).then_some(group)
+    }
+
+    fn group(&mut self, pid: i32) -> Option<i32> {
+        match super::pid_from_raw(pid)
+            .and_then(|pid| rustix::process::getpgid(Some(pid)).map_err(super::errno_to_io))
+        {
+            Ok(group) => Some(group.as_raw_nonzero().get()),
+            Err(error) => {
+                #[cfg(feature = "trace")]
+                crate::trace::debug!(%error, pid, "census: no group; the process is judged by name");
+                #[cfg(not(feature = "trace"))]
+                drop(error);
+                None
+            }
+        }
     }
 
     fn kill(&mut self, pid: i32) -> io::Result<()> {
