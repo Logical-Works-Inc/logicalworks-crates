@@ -17,7 +17,7 @@ measurement of the same thing, with its run id.
 | Measure | Bound | Source |
 |---|---|---|
 | Wall clock of a run, warm or cold | ≤ 5 min | Director 2026-10-26 ("CI FAILING IF OVER 5 MINUTES") and 2026-11-03 (every gate under 5 min, cold and warm); held by the `ci-wall` step of the required row |
-| Wall clock of one job | ≤ 5 min | `timeout-minutes: 5` on every job |
+| Wall clock of one job | ≤ 5 min on a pull request, ≤ 15 min in the queue and on `main` (ADR 0127) | `timeout-minutes` on every job, held by `sim_every_wrong_job_limit_is_refused_by_name` |
 | Outcome | every lane passes | Director: "U CANNOT CLAIM SPEED OF CODE IF UR FUCKING CI DOESNT PASS" |
 
 *Wall clock* is the attempt's `run_started_at` to the required row's last step,

@@ -38,6 +38,11 @@ const WRONG: [&str; 6] = [
     "",
 ];
 
+/// The row of `docs/workflow/ci-layout.md` that states [`JOB_LIMIT`] to a reader,
+/// so the page and the workflow name the same two limits.
+const LAYOUT_ROW: &str =
+    "| Wall clock of one job | ≤ 5 min on a pull request, ≤ 15 min in the queue and on `main`";
+
 const SEEDS: u64 = 64;
 
 /// The step limits of `workflow` that do not leave the job time to save its
@@ -92,6 +97,12 @@ fn sim_every_wrong_job_limit_is_refused_by_name() -> Result<(), Failure> {
     let held = short_limits(&workflow);
     if !held.is_empty() {
         return refuse(format!("ci.yml holds jobs to another limit: {held:?}"));
+    }
+    let layout = fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/workflow/ci-layout.md"),
+    )?;
+    if !layout.contains(LAYOUT_ROW) {
+        return refuse("docs/workflow/ci-layout.md states another job limit than ci.yml holds");
     }
     let steps = bad_step_limits(&workflow);
     if !steps.is_empty() {
