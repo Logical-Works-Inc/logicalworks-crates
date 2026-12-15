@@ -27,7 +27,8 @@ overflow.
    each bounded to 10 s. Then the record is removed.
 4. A lifeline that releases removes its own record, so a release never runs twice.
 5. The directory is `LGWKS_LEASE_DIR`, else the user state dir (`$XDG_STATE_HOME` or `~/.local/state`, `lgwks/leases`),
-   else a per-user temp dir. A hold with no writable directory is refused and names `LGWKS_LEASE_DIR`.
+   else a private runtime dir (`$XDG_RUNTIME_DIR`, or the per-user `$TMPDIR` on macOS; never the shared `/tmp`, where
+   another user can plant the name first, #1266). A hold with no writable directory is refused and names `LGWKS_LEASE_DIR`.
 6. A sweep reads at most 4,096 records of at most 4 MiB each. A record past 4,096 lines is rewritten with only its open
    leases, under a fresh lock, and renamed over. The lifeline is then restarted on the new file.
 

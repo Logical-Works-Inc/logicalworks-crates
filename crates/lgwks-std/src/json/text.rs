@@ -95,7 +95,9 @@ impl Text {
         let src = text.as_bytes();
         let mut bytes = [0_u8; INLINE_CAPACITY];
         // `None` here is the answer "too long for inline": the caller boxes it.
-        bytes.get_mut(..src.len())?.copy_from_slice(src);
+        for (slot, byte) in bytes.get_mut(..src.len())?.iter_mut().zip(src) {
+            *slot = *byte;
+        }
         // The copy proved at most `INLINE_CAPACITY` (22) bytes, so the
         // saturating count is exact and no narrowing conversion is needed.
         let len = src.iter().fold(0_u8, |count, _| count.saturating_add(1));

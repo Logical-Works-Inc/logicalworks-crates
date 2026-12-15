@@ -195,10 +195,8 @@ eq_unsigned!(u8, u16, u32, u64);
 
 impl PartialEq<usize> for Value {
     fn eq(&self, other: &usize) -> bool {
-        match u64::try_from(*other) {
-            Ok(wide) => self.as_u64() == Some(wide),
-            Err(_) => false,
-        }
+        // A usize wider than u64 names no number a JSON value holds.
+        matches!(u64::try_from(*other), Ok(wide) if self.as_u64() == Some(wide))
     }
 }
 

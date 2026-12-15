@@ -83,16 +83,14 @@ fn pick_locks(rng: &mut Rng, tree: &SimTree) -> Vec<PathBuf> {
 fn reachable_locks(tree: &SimTree, locks: &[PathBuf]) -> Vec<PathBuf> {
     tree.preorder(32)
         .into_iter()
-        .filter(|path| match path.strip_prefix(&tree.root) {
-            Ok(rel) => {
-                locks.iter().any(|lock| lock == rel)
+        // The preorder joins every path onto the root; one outside it is not a
+        // directory of this tree, so it is no lock the walk reaches.
+        .filter(|path| {
+            matches!(path.strip_prefix(&tree.root), Ok(rel)
+                if locks.iter().any(|lock| lock == rel)
                     && !locks
                         .iter()
-                        .any(|other| other != rel && rel.starts_with(other))
-            }
-            // The preorder joins every path onto the root; one outside it is
-            // not a directory of this tree, so it is no lock the walk reaches.
-            Err(_) => false,
+                        .any(|other| other != rel && rel.starts_with(other)))
         })
         .collect()
 }

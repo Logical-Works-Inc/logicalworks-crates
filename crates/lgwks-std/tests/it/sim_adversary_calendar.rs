@@ -66,10 +66,10 @@ fn draw_second(attacker: &mut Attacker) -> i64 {
 /// Whether `text` names a date the calendar has: an instant the platform clock
 /// cannot hold still names a valid date.
 fn names_a_real_date(text: &str) -> bool {
-    match parse_rfc3339(text) {
-        Ok(_) | Err(ParseError::UnrepresentableInstant(_)) => true,
-        Err(_) => false,
-    }
+    matches!(
+        parse_rfc3339(text),
+        Ok(_) | Err(ParseError::UnrepresentableInstant(_))
+    )
 }
 
 /// One campaign: day counts across the whole `i64` range, folded into a trace.

@@ -178,7 +178,7 @@ pub(super) fn fold(text: &str) -> Folded {
 }
 
 /// The directories a ledger may live in, first choice first: `LGWKS_LEASE_DIR`
-/// alone when set, else the user state dir and then a per-user temp dir.
+/// alone when set, else the user state dir and then a private runtime dir.
 pub(super) fn dirs() -> Vec<PathBuf> {
     if let Some(dir) = std::env::var_os(DIR_VAR).filter(|dir| !dir.is_empty()) {
         return vec![PathBuf::from(dir)];
@@ -195,8 +195,22 @@ pub(super) fn dirs() -> Vec<PathBuf> {
     if let Some(state) = state {
         dirs.push(state.join("lgwks/leases"));
     }
-    let uid = rustix::process::getuid().as_raw();
-    dirs.push(std::env::temp_dir().join(format!("lgwks-leases-{uid}")));
+    // The last choice is a directory only this user reaches: `XDG_RUNTIME_DIR`
+    // (owned by the user, mode 0700, per the XDG spec) or, on macOS, the
+    // per-user `TMPDIR` launchd gives each login. Never the shared `/tmp`: a
+    // fixed name there can be planted by another user first (CWE-377), and a
+    // sweep that trusted its records would signal the groups they name.
+    let private = std::env::var_os("XDG_RUNTIME_DIR")
+        .filter(|dir| !dir.is_empty())
+        .or_else(|| {
+            cfg!(target_os = "macos")
+                .then(|| std::env::var_os("TMPDIR"))
+                .flatten()
+                .filter(|dir| !dir.is_empty())
+        });
+    if let Some(private) = private {
+        dirs.push(PathBuf::from(private).join("lgwks-leases"));
+    }
     dirs
 }
 
@@ -443,8 +457,13 @@ impl Host for Native {
     }
 
     fn detach(&self, device: &str) {
-        if bounded("/usr/bin/hdiutil", &["detach", device, "-force"]).is_none() {
-            note(&device, "a dead owner's device detach");
+        match super::system_tool("hdiutil") {
+            Ok(hdiutil) => {
+                if bounded(&hdiutil, &["detach", device, "-force"]).is_none() {
+                    note(&device, "a dead owner's device detach");
+                }
+            }
+            Err(error) => note(&error, "the hdiutil lookup for a device detach"),
         }
     }
 
@@ -457,13 +476,17 @@ impl Host for Native {
 
 /// Run `program args` in its own group with its stdout read, its whole group
 /// killed past [`RELEASE_BOUND`]. `None` when it did not end with status 0.
-fn bounded(program: &str, args: &[&str]) -> Option<String> {
+fn bounded(program: impl AsRef<std::ffi::OsStr>, args: &[&str]) -> Option<String> {
     bounded_within(program, args, RELEASE_BOUND)
 }
 
 /// [`bounded`] under a `bound` of the caller's, so a test reaches it in
 /// milliseconds.
-pub(super) fn bounded_within(program: &str, args: &[&str], bound: Duration) -> Option<String> {
+pub(super) fn bounded_within(
+    program: impl AsRef<std::ffi::OsStr>,
+    args: &[&str],
+    bound: Duration,
+) -> Option<String> {
     let spawned = Command::new(program)
         .args(args)
         .stdin(Stdio::null())
@@ -532,7 +555,14 @@ pub(super) fn image_of(device: &str) -> Option<String> {
     if !cfg!(target_os = "macos") {
         return None;
     }
-    let info = bounded("/usr/bin/hdiutil", &["info"])?;
+    let hdiutil = match super::system_tool("hdiutil") {
+        Ok(hdiutil) => hdiutil,
+        Err(error) => {
+            note(&error, "the hdiutil lookup for an image path");
+            return None;
+        }
+    };
+    let info = bounded(&hdiutil, &["info"])?;
     image_in(&info, device)
 }
 

@@ -194,9 +194,9 @@ impl Reader<'_> {
         for (base, chunk) in [0_u8, 8].into_iter().zip(chunks) {
             let word = u64::from_le_bytes(*chunk);
             let hit = swar_stop_mask(word);
-            let slot = buf.get_mut(usize::from(base)..usize::from(base.saturating_add(8)))?;
+            let slot = buf.get_mut(usize::from(base)..)?.first_chunk_mut::<8>()?;
             if hit == 0 {
-                slot.copy_from_slice(chunk);
+                *slot = *chunk;
                 continue;
             }
             let lane = first_lane(hit);
@@ -204,7 +204,7 @@ impl Reader<'_> {
             let end = start.saturating_add(usize::from(length));
             match chunk.get(usize::from(lane)).copied()? {
                 b'"' => {
-                    slot.copy_from_slice(&mask_low_bytes(word, lane).to_le_bytes());
+                    *slot = mask_low_bytes(word, lane).to_le_bytes();
                     self.at = end.saturating_add(1);
                     return Some(Text::from_raw_inline(length, buf));
                 }
