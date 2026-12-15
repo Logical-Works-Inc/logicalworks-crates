@@ -96,13 +96,30 @@ pub(crate) fn page(fields: &[Field], units: &[Vec<u8>], tiled: bool) -> Vec<u8> 
 /// A little-endian TIFF of `pages`, each next-IFD word naming the next page,
 /// so a file can hold pages of different shapes.
 pub(crate) fn chain(pages: &[Page<'_>]) -> Vec<u8> {
+    lay_out(pages).0
+}
+
+/// The file of [`chain`] and the byte each page's IFD starts at.
+fn lay_out(pages: &[Page<'_>]) -> (Vec<u8>, Vec<usize>) {
     let mut out: Vec<u8> = vec![0x49, 0x49, 42, 0, 8, 0, 0, 0];
+    let mut starts = Vec::new();
     for (index, &(fields, units, tiled)) in pages.iter().enumerate() {
         let more = index.saturating_add(1) < pages.len();
+        starts.push(out.len());
         let section = write_page((fields, units, tiled), out.len(), more);
         out.extend_from_slice(&section);
     }
-    out
+    (out, starts)
+}
+
+/// [`chain`] whose last page names the IFD of page `back` as its next: a
+/// cycle of every page from `back` on.
+pub(crate) fn cycle(pages: &[Page<'_>], back: usize) -> Vec<u8> {
+    let (file, starts) = lay_out(pages);
+    match (starts.last(), starts.get(back)) {
+        (Some(&last), Some(&to)) => link(file, last, to),
+        _ => file,
+    }
 }
 
 /// One page's IFD, out-of-line values and units, laid out from byte `at`;
@@ -110,9 +127,14 @@ pub(crate) fn chain(pages: &[Page<'_>]) -> Vec<u8> {
 /// page is padded to even.
 fn write_page((fields, units, tiled): Page<'_>, at: usize, more: bool) -> Vec<u8> {
     let (offsets_tag, counts_tag) = if tiled { (324, 325) } else { (273, 279) };
+    // Fields that already name the offsets are written as given, so a
+    // test can point many units at one range of bytes.
+    let explicit = fields.iter().any(|field| field.0 == offsets_tag);
     let mut all: Vec<Field> = fields.to_vec();
-    all.push((offsets_tag, LONG, vec![0; units.len()]));
-    all.push((counts_tag, LONG, vec![0; units.len()]));
+    if !explicit {
+        all.push((offsets_tag, LONG, vec![0; units.len()]));
+        all.push((counts_tag, LONG, vec![0; units.len()]));
+    }
     all.sort_by_key(|field| field.0);
     let ifd_len = 2_usize
         .saturating_add(all.len().saturating_mul(12))
@@ -148,9 +170,9 @@ fn write_page((fields, units, tiled): Page<'_>, at: usize, more: bool) -> Vec<u8
     ifd.extend_from_slice(&[count_low, count_high]);
     for entry in &all {
         let &(tag, kind, ref listed) = entry;
-        let values = if tag == offsets_tag {
+        let values = if tag == offsets_tag && !explicit {
             &offsets
-        } else if tag == counts_tag {
+        } else if tag == counts_tag && !explicit {
             &counts
         } else {
             listed
@@ -186,17 +208,44 @@ fn write_page((fields, units, tiled): Page<'_>, at: usize, more: bool) -> Vec<u8
     out
 }
 
+/// A one-page TIFF of `fields` whose `copies` strips all name the one range
+/// of bytes `unit`: the offset and byte-count arrays hold it `copies` times.
+pub(crate) fn aliased(fields: &[Field], unit: &[u8], copies: usize) -> Vec<u8> {
+    let build = |at: usize| {
+        let mut all = fields.to_vec();
+        all.push((273, LONG, vec![u32::from_le_bytes(word(at)); copies]));
+        all.push((
+            279,
+            LONG,
+            vec![u32::from_le_bytes(word(unit.len())); copies],
+        ));
+        page(&all, &[unit.to_vec()], false)
+    };
+    // The unit is the file's last bytes and the arrays do not change size
+    // with their values, so one build finds where the unit sits.
+    let at = build(0).len().saturating_sub(unit.len());
+    build(at)
+}
+
 /// `file` with the next-IFD word of its first page naming the first page
 /// again: a chain that loops. A file with no IFD at byte 8 is returned as it
 /// came.
-pub(crate) fn looped(mut file: Vec<u8>) -> Vec<u8> {
-    let entries = match file.get(8..10) {
+pub(crate) fn looped(file: Vec<u8>) -> Vec<u8> {
+    link(file, 8, 8)
+}
+
+/// `file` with the next-IFD word of the IFD at `ifd_at` set to `to`. A file
+/// with no IFD there is returned as it came.
+fn link(mut file: Vec<u8>, ifd_at: usize, to: usize) -> Vec<u8> {
+    let entries = match file.get(ifd_at..ifd_at.saturating_add(2)) {
         Some(&[low, high]) => usize::from(u16::from_le_bytes([low, high])),
         _ => return file,
     };
-    let next_at = 10_usize.saturating_add(entries.saturating_mul(12));
+    let next_at = ifd_at
+        .saturating_add(2)
+        .saturating_add(entries.saturating_mul(12));
     if let Some(next) = file.get_mut(next_at..next_at.saturating_add(4)) {
-        for (slot, byte) in next.iter_mut().zip(word(8)) {
+        for (slot, byte) in next.iter_mut().zip(word(to)) {
             *slot = byte;
         }
     }
@@ -400,9 +449,45 @@ pub(crate) fn planes(data: &[u8], samples: usize) -> Vec<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::{
-        LONG, SHORT, TILE_FILL, base, chain, difference, looped, lzw, lzw_codes, pack_codes,
-        packbits, page, planes, set, tiles,
+        LONG, SHORT, TILE_FILL, aliased, base, chain, cycle, difference, looped, lzw, lzw_codes,
+        pack_codes, packbits, page, planes, set, tiles,
     };
+
+    /// A two-page cycle: the second page's next-IFD word names the first.
+    #[test]
+    fn cycle_names_an_earlier_ifd_from_the_last_page() {
+        let fields = base((3, 1), (8, 1), 1, 1);
+        let unit = [vec![1, 2, 3]];
+        let pages = [
+            (fields.as_slice(), unit.as_slice(), false),
+            (fields.as_slice(), unit.as_slice(), false),
+        ];
+        let file = cycle(&pages, 0);
+        // The second IFD starts at 126; its nine entries put its link at 236.
+        assert_eq!(file.get(236..240), Some([8, 0, 0, 0].as_slice()));
+        assert_eq!(
+            file.get(118..122),
+            Some([126, 0, 0, 0].as_slice()),
+            "the first page still names the second"
+        );
+    }
+
+    /// Three strips of a 2 by 3 page that all name the same two bytes: the
+    /// arrays hold the one offset three times, and the file holds the bytes
+    /// once, at its end.
+    #[test]
+    fn aliased_points_every_strip_at_one_range() {
+        let mut fields = base((2, 3), (8, 1), 1, 1);
+        set(&mut fields, 278, LONG, vec![1]);
+        let file = aliased(&fields, &[7, 9], 3);
+        let unit_at = file.len().saturating_sub(2);
+        assert_eq!(file.get(unit_at..), Some([7, 9].as_slice()));
+        let words = u32::try_from(unit_at).map(|at| [at.to_le_bytes(); 3].concat());
+        assert!(
+            matches!(words, Ok(ref bytes) if file.windows(12).any(|held| held == bytes.as_slice())),
+            "the offset array holds the unit's offset three times"
+        );
+    }
 
     /// The second IFD sits after the first page's strip, word aligned, and
     /// the first page's next-IFD word names it; a looped file names byte 8.

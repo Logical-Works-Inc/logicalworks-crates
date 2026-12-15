@@ -53,15 +53,15 @@ pub(super) fn fax(call: &Invocation<'_>) -> Result<Fact, Refusal> {
         }
         "decode" => {
             let output = call.word(2, "an output PBM file")?;
-            let pages = decode(&input, call)?;
             let wanted = call.number("image", 0)?;
-            let Some(page) = pages.get(wanted) else {
+            let decoded = fax::decode_tiff_page(&input, &call.limits, wanted)
+                .map_err(|error: TiffError| codec_refusal(&error))?;
+            let Some(page) = decoded else {
                 return common::refuse(Refusal::whole(format!(
-                    "--image={wanted} is past the file's {} images",
-                    pages.len()
+                    "--image={wanted} is past the file's last image"
                 )));
             };
-            let pnm = to_pnm(page)?;
+            let pnm = to_pnm(&page)?;
             write_file(output, &pnm)?;
             Ok(wrote(output, pnm.len()))
         }

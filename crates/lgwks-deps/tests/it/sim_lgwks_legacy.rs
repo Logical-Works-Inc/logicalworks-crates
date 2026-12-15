@@ -99,7 +99,7 @@ pub(crate) fn legacy(dir: &Path, args: &[&str]) -> Result<Value, Box<dyn Error>>
 
 /// The kind of the first refusal of `lgwks legacy <args> --json`, which
 /// must exit 2.
-fn refused(dir: &Path, args: &[&str]) -> Result<String, Box<dyn Error>> {
+pub(crate) fn refused(dir: &Path, args: &[&str]) -> Result<String, Box<dyn Error>> {
     let (code, verdict, line) = invoke(dir, args)?;
     if code != Some(2) {
         return refuse(format!("lgwks {line} exited {code:?}, not 2: {verdict}"));

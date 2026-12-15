@@ -6,9 +6,11 @@
 //! by every strip. A code is checked against the table before it is read as
 //! a string, and the output is capped at the size the caller expects before
 //! each string is written, so neither a code past the table nor a table of
-//! long strings can reach past the bound. Each code costs the length of its
-//! string and the output is capped, so a strip decodes in time linear in
-//! what it expands to.
+//! long strings can reach past the bound. A code that emits nothing, a
+//! ClearCode, still costs a step, so a strip decodes in time linear in the
+//! stored bytes it reads plus what it expands to; the strips of one file may
+//! name the same bytes, and `page` caps the sum of the stored bytes it reads
+//! at the input ceiling.
 
 use super::t4::BitReader;
 use super::{Corrupt, cut};

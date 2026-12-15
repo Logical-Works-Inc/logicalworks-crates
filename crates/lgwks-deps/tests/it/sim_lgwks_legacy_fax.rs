@@ -9,11 +9,13 @@ use std::error::Error;
 use std::path::Path;
 
 use lgwks_std::json::Value;
+use lgwks_std::legacy::fax::{self, Compression, TiffImage};
+use lgwks_std::legacy::limits::Limits;
 use lgwks_std::seeded::Seeded;
 
 use crate::lgwks_scratch::Scratch;
 use crate::replay::refuse;
-use crate::sim_lgwks_legacy::{SEEDS, bytes, draw, invoke, legacy};
+use crate::sim_lgwks_legacy::{SEEDS, bytes, draw, invoke, legacy, refused};
 
 /// What this test returns.
 type TestResult = Result<(), Box<dyn Error>>;
@@ -267,12 +269,25 @@ fn sim_fax_info_names_the_layout_of_a_page_that_is_not_bilevel() -> TestResult {
     })
 }
 
+/// The kind and message of the first refusal in `verdict`.
+fn first_refusal(verdict: &Value) -> Option<(&str, &str)> {
+    let first = verdict
+        .get("refusals")
+        .and_then(Value::as_array)
+        .and_then(|refusals| refusals.first())?;
+    Some((
+        first.get("kind").and_then(Value::as_str)?,
+        first.get("message").and_then(Value::as_str)?,
+    ))
+}
+
 /// A 16 by 16 page whose one PackBits tile is 16 by 2,048 (32 KiB of zeros)
-/// holds 256 bytes, but its IFD names itself: under a 64 KiB ceiling the
-/// third pass is refused on the output ceiling, named at 65,792 bytes, and
+/// holds 256 bytes, but its IFD names itself: page 0 decodes, and any read
+/// that goes on to page 1 (`info`, or `decode --image=1`) is refused as a
+/// malformed file that names its IFD again, after one decode of the page,
 /// not on the page ceiling after 4,096 passes of 32 KiB each.
 #[test]
-fn fax_a_looping_tile_taller_than_its_page_is_refused_on_the_output_ceiling() -> TestResult {
+fn fax_a_looping_ifd_chain_is_refused_as_malformed() -> TestResult {
     let scratch = Scratch::fresh("legacy-fax-loop")?;
     let dir = scratch.dir();
     let mut entries = pixel_entries((16, 16), (8, 1), 1, PACKBITS);
@@ -280,24 +295,62 @@ fn fax_a_looping_tile_taller_than_its_page_is_refused_on_the_output_ceiling() ->
     entries.push((323, 4, vec![2048]));
     let runs = [0x81_u8, 0].repeat(256);
     std::fs::write(dir.join("loop.tif"), tiff(&entries, &runs, (true, true))?)?;
-    let (code, verdict, line) = invoke(
+    legacy(dir, &["fax", "decode", "loop.tif", "page0.pnm"])?;
+    for args in [
+        &["fax", "info", "loop.tif"][..],
+        &["fax", "decode", "loop.tif", "page1.pnm", "--image=1"][..],
+    ] {
+        let (code, verdict, line) = invoke(dir, args)?;
+        match first_refusal(&verdict) {
+            Some(("malformed", message))
+                if code == Some(2)
+                    && message.contains("names the IFD at 520 that was already read") => {}
+            _ => {
+                return refuse(format!(
+                    "lgwks {line} must refuse the loop as malformed, exit {code:?}: {verdict}"
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// 32 letter pages (2,550 by 3,300 bilevel, 1,052,700 bytes each) sum past
+/// the 32 MiB output ceiling that each page is far under: `info` names all 32,
+/// `decode --image=5` writes page 5's exact PBM, and a page past the end is
+/// refused as malformed.
+#[test]
+fn fax_a_long_fax_whose_pages_sum_past_the_output_ceiling_reads_page_by_page() -> TestResult {
+    let scratch = Scratch::fresh("legacy-fax-long")?;
+    let dir = scratch.dir();
+    let blank = TiffImage::from_bitmap(2550, 3300, &vec![0_u8; 319 * 3300])?;
+    let file = fax::encode_tiff(&vec![blank; 32], Compression::G4, &Limits::default())?;
+    std::fs::write(dir.join("long.tif"), &file)?;
+    let info = legacy(dir, &["fax", "info", "long.tif"])?;
+    let page = lgwks_std::json::json!({
+        "width": 2550,
+        "height": 3300,
+        "row_bytes": 319,
+        "black": 0,
+    });
+    if info.get("images") != Some(&Value::Array(vec![page; 32])) {
+        return refuse(format!("info must name all 32 blank pages: {info}"));
+    }
+    legacy(
         dir,
-        &["fax", "decode", "loop.tif", "out.pnm", "--max-output=65536"],
+        &["fax", "decode", "long.tif", "fifth.pbm", "--image=5"],
     )?;
-    let message = verdict
-        .get("refusals")
-        .and_then(Value::as_array)
-        .and_then(|refusals| refusals.first())
-        .and_then(|first| first.get("message"))
-        .and_then(Value::as_str);
-    if code != Some(2)
-        || !message.is_some_and(|text| {
-            text.contains("legacy output of 65792 bytes exceeds the 65536-byte ceiling")
-        })
+    let mut expected = b"P4\n2550 3300\n".to_vec();
+    expected.resize(expected.len().saturating_add(319 * 3300), 0);
+    if std::fs::read(dir.join("fifth.pbm"))? != expected {
+        return refuse("page 5 must decode to its exact blank PBM");
+    }
+    if refused(
+        dir,
+        &["fax", "decode", "long.tif", "none.pbm", "--image=32"],
+    )? != "malformed"
     {
-        return refuse(format!(
-            "lgwks {line} must refuse on the output ceiling, exit {code:?}: {verdict}"
-        ));
+        return refuse("a page past the 32nd must be refused as malformed");
     }
     Ok(())
 }

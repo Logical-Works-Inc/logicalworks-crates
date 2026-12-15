@@ -293,6 +293,14 @@ pub enum TiffError {
         /// Bytes supplied.
         have: usize,
     },
+    /// The IFD chain names an IFD it has already read, so it never ends:
+    /// the page that would have been read twice, and the IFD's offset.
+    IfdLoop {
+        /// Zero-based index the revisited IFD would have taken.
+        page: usize,
+        /// Byte offset of the IFD named twice.
+        offset: u32,
+    },
     /// The input or output passed a [`Limits`](super::limits::Limits) ceiling.
     Limit(LimitError),
 }
@@ -320,6 +328,10 @@ impl fmt::Display for TiffError {
                 formatter,
                 "TIFF page {page} bitmap holds {have} bytes for {need}"
             ),
+            Self::IfdLoop { page, offset } => write!(
+                formatter,
+                "TIFF page {page} names the IFD at {offset} that was already read"
+            ),
             Self::Limit(ref cause) => write!(formatter, "TIFF limits refused the input: {cause}"),
         }
     }
@@ -338,6 +350,36 @@ pub fn decode_tiff(
     limits: &super::limits::Limits,
 ) -> Result<Vec<TiffImage>, TiffError> {
     container::decode_tiff(bytes, limits)
+}
+
+/// Decodes the pages of a TIFF image up to `index` and returns that page
+/// alone, so one page of a long fax never holds the others in memory. The
+/// pages after it are not read. `None` when the file has no page `index`.
+///
+/// # Errors
+///
+/// [`TiffError`] as [`decode_tiff`] for the pages up to and including
+/// `index`.
+///
+/// # Examples
+///
+/// ```
+/// use lgwks_std::legacy::fax::{Compression, TiffImage, decode_tiff_page, encode_tiff};
+/// use lgwks_std::legacy::limits::Limits;
+///
+/// let first = TiffImage::from_bitmap(8, 1, &[0xf0])?;
+/// let second = TiffImage::from_bitmap(8, 1, &[0x0f])?;
+/// let file = encode_tiff(&[first, second.clone()], Compression::G4, &Limits::default())?;
+/// assert_eq!(decode_tiff_page(&file, &Limits::default(), 1)?, Some(second));
+/// assert_eq!(decode_tiff_page(&file, &Limits::default(), 2)?, None);
+/// # Ok::<(), lgwks_std::legacy::fax::TiffError>(())
+/// ```
+pub fn decode_tiff_page(
+    bytes: &[u8],
+    limits: &super::limits::Limits,
+    index: usize,
+) -> Result<Option<TiffImage>, TiffError> {
+    container::decode_tiff_page(bytes, limits, index)
 }
 
 /// Encodes images into one TIFF: headers, IFDs, strips and data.

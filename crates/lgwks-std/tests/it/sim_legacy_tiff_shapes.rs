@@ -14,7 +14,7 @@ use crate::seeded_sweep::{
     fold_usize, initial_trace, seeded_stream,
 };
 use crate::tiff_shapes::{
-    Field, LONG, SHORT, base, difference, looped, lzw, lzw_codes, pack_codes, packbits, page,
+    Field, LONG, SHORT, base, chain, cycle, difference, lzw, lzw_codes, pack_codes, packbits, page,
     planes, set, tiles,
 };
 
@@ -529,31 +529,17 @@ fn sim_hostile_sizes_are_refused_before_allocation() {
     }
 }
 
-/// The bytes at which a loop of passes crosses `ceiling`: the page's 256
-/// bytes are checked before it is allocated, then each pass charges `unit`
-/// bytes, so the crossing is the first sum past the ceiling of either.
-fn crossing(unit: usize, ceiling: usize) -> usize {
-    let mut spent = 0_usize;
-    for _ in 0..=ceiling {
-        if spent.saturating_add(256) > ceiling {
-            return spent.saturating_add(256);
-        }
-        if spent.saturating_add(unit) > ceiling {
-            return spent.saturating_add(unit);
-        }
-        spent = spent.saturating_add(unit);
-    }
-    spent
-}
-
-/// Looped 16 by 16 gray pages whose one tile is a drawn 16 by 16..1024 rows
-/// in a drawn codec, under a 64 KiB ceiling: the loop ends on the ceiling at
-/// the byte count the reference model names, never on the page count.
+/// Chains of 2 to 7 identical 16 by 16 gray pages, each one tile of a drawn
+/// 16 by 16..1024 rows in a drawn codec, under a 64 KiB per-page ceiling.
+/// Chained, the pages sum past the ceiling (up to 7 x 16 KiB) and decode:
+/// the ceiling is per page. Cycled back to the first IFD, the same chain is
+/// refused where its first IFD would be read again, after the last page.
 fn loop_trace(seed: u64) -> u64 {
     let mut state = seeded_stream(seed);
     let mut trace = initial_trace();
     let bounds = Limits::new(8_388_608, 1024, 1024, 4, 65_536);
     for _ in 0..8 {
+        let count = below(&mut state, 6).saturating_add(2);
         let rows = below(&mut state, 64).saturating_add(1).saturating_mul(16);
         let tile_bytes = rows.saturating_mul(16);
         let compression = pick(&[1, PACKBITS, LZW], below(&mut state, 3), 1);
@@ -566,26 +552,35 @@ fn loop_trace(seed: u64) -> u64 {
         let mut fields = base((16, 16), (8, 1), 1, compression);
         set(&mut fields, 322, LONG, vec![16]);
         set(&mut fields, 323, LONG, vec![narrow(rows)]);
-        let file = looped(page(&fields, &[unit], true));
-        let seen = crossing(tile_bytes, 65_536);
+        let units = [unit];
+        let pages = vec![(fields.as_slice(), units.as_slice(), true); count];
+        let what =
+            format!("seed {seed}: {count} pages of compression {compression}, tile 16x{rows}");
         assert_eq!(
-            decode_tiff(&file, &bounds),
-            Err(TiffError::Limit(LimitError::TooMuchOutput {
-                limit: 65_536,
-                seen
-            })),
-            "seed {seed}: compression {compression}, tile 16x{rows}: the loop must stop on the output ceiling"
+            decode_tiff(&chain(&pages), &bounds).map(|decoded| decoded.len()),
+            Ok(count),
+            "{what}: each page fits the ceiling, so all decode"
         );
-        fold_usize(&mut trace, seen);
+        assert_eq!(
+            decode_tiff(&cycle(&pages, 0), &bounds),
+            Err(TiffError::IfdLoop {
+                page: count,
+                offset: 8
+            }),
+            "{what}: the first IFD named again is refused"
+        );
+        fold_usize(&mut trace, count);
+        fold_usize(&mut trace, tile_bytes);
     }
     trace
 }
 
 #[test]
-/// A tile far taller than its page decodes whole each pass, so an IFD loop
-/// over it must be charged per pass: it stops on the output ceiling at the
-/// modelled byte count and replays to one trace per seed.
-fn sim_looping_tiles_larger_than_their_page_charge_the_shared_ceiling() {
+/// A tile far taller than its page decodes whole each pass, so a cycle of
+/// IFDs over it would multiply work: the cycle is refused at its revisit
+/// after one decode of each page, while the same pages unlooped decode under
+/// a per-page ceiling their sum passes; each seed replays to one trace.
+fn sim_looping_tiles_larger_than_their_page_are_refused_at_the_revisit() {
     for seed in SWEEP_SEEDS {
         assert_same_seed_replays(loop_trace, seed);
     }

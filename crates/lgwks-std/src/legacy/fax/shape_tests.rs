@@ -5,9 +5,11 @@
 #[path = "../../../tests/support/tiff_shapes.rs"]
 mod tiff_shapes;
 
+mod limit_tests;
+
 use self::tiff_shapes::{
-    Field, LONG, SHORT, base, chain, difference, looped, lzw, lzw_codes, pack_codes, packbits,
-    page, planes, set, tiles,
+    Field, LONG, SHORT, base, difference, lzw, lzw_codes, pack_codes, packbits, page, planes, set,
+    tiles,
 };
 use super::{PixelFormat, TiffError, TiffImage, decode_tiff, encode_tiff, t6};
 use crate::legacy::limits::{LimitError, Limits};
@@ -533,81 +535,6 @@ fn an_oversize_page_or_tile_is_refused_before_it_is_allocated() {
             Err(TiffError::Limit(LimitError::TooMuchOutput { .. }))
         ),
         "one 65,536 square tile on a 16 pixel page is refused on the output ceiling"
-    );
-}
-
-#[test]
-fn an_ifd_chain_that_loops_stops_at_the_output_ceiling() {
-    let fields = base((4, 1), (8, 1), 1, 1);
-    let looping = looped(page(&fields, &[vec![1, 2, 3, 4]], false));
-    assert!(
-        matches!(
-            decode_tiff(&looping, &BOUNDS),
-            Err(TiffError::Limit(LimitError::TooManyPages { .. }))
-        ),
-        "an IFD that names itself ends at the page ceiling"
-    );
-    let tight = Limits::new(1_048_576, 1024, 4096, 8, 10);
-    assert!(
-        matches!(
-            decode_tiff(&looping, &tight),
-            Err(TiffError::Limit(LimitError::TooMuchOutput { .. }))
-        ),
-        "and at the shared output ceiling when pages are cheap"
-    );
-}
-
-/// A 16 by 16 page whose one tile is 16 by 2,048: the page holds 256 bytes,
-/// each pass over the tile decodes 32 KiB. Looped, the passes share the
-/// 64 KiB ceiling: the third page is refused before it decodes, not the
-/// ninth on the page ceiling after 256 KiB of work.
-#[test]
-fn a_looped_tile_taller_than_its_page_charges_each_pass() {
-    let mut fields = base((16, 16), (8, 1), 1, LZW);
-    set(&mut fields, 322, LONG, vec![16]);
-    set(&mut fields, 323, LONG, vec![2048]);
-    let tile = lzw(&vec![0_u8; 16 * 2048]);
-    let looping = looped(page(&fields, &[tile], true));
-    let bounds = Limits::new(1_048_576, 1024, 8, 8, 65_536);
-    assert_eq!(
-        decode_tiff(&looping, &bounds),
-        Err(TiffError::Limit(LimitError::TooMuchOutput {
-            limit: 65_536,
-            seen: 65_792
-        })),
-        "two passes of 32 KiB fit; the third page's 256 bytes tip 64 KiB and it is refused"
-    );
-}
-
-/// Page one holds 4 bytes; page two is 16 bytes of four strips that are all
-/// empty, so decoding it would answer a corrupt strip. Under an 18-byte
-/// ceiling the page is refused on its own size added to page one's, before
-/// the page is allocated or any strip read.
-#[test]
-fn a_second_page_that_crosses_the_ceiling_is_refused_before_it_decodes() {
-    let first = base((4, 1), (8, 1), 1, 1);
-    let mut second = base((4, 4), (8, 1), 1, 1);
-    set(&mut second, 278, LONG, vec![1]);
-    let strips = [vec![1, 2, 3, 4]];
-    let empty = vec![Vec::new(); 4];
-    let file = chain(&[
-        (first.as_slice(), strips.as_slice(), false),
-        (second.as_slice(), empty.as_slice(), false),
-    ]);
-    let bounds = Limits::new(1_048_576, 1024, 8, 8, 18);
-    assert_eq!(
-        decode_tiff(&file, &bounds),
-        Err(TiffError::Limit(LimitError::TooMuchOutput {
-            limit: 18,
-            seen: 20
-        })),
-        "4 + 16 bytes cross an 18-byte ceiling before page two decodes"
-    );
-    let roomy = Limits::new(1_048_576, 1024, 8, 8, 20);
-    assert_eq!(
-        decode_tiff(&file, &roomy),
-        Err(TiffError::CorruptStrip { page: 1, row: 0 }),
-        "at 20 bytes the page is admitted and its empty strip is what fails"
     );
 }
 

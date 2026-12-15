@@ -1,10 +1,13 @@
 //! TIFF container: headers, IFDs, strips and pages (TIFF 6.0 Part 1).
 //!
-//! Single- and multi-page images. [`decode_tiff`] reads every page's IFD,
+//! Single- and multi-page images. [`decode_tiff`] reads every page's IFD once
+//! (an IFD the chain names again is a loop and is refused),
 //! reading only the tags a page needs and passing over the rest (resolution,
 //! software, dates), and hands each page to `page` to decode its strips or
 //! tiles. [`encode_tiff`] writes one bilevel WhiteIsZero strip per page, raw,
 //! G3 or G4, with word-aligned, chained IFDs.
+
+use std::collections::BTreeSet;
 
 use super::super::limits::Limits;
 use super::page::{PageTags, decode_page};
@@ -141,6 +144,36 @@ enum Order {
 /// [`TiffError`] for a bad header, truncation, tag, shape or corrupt strip,
 /// or [`TiffError::Limit`] past a ceiling.
 pub(crate) fn decode_tiff(bytes: &[u8], limits: &Limits) -> Result<Vec<TiffImage>, TiffError> {
+    decode_pages(bytes, limits, None)
+}
+
+/// Decodes the pages up to `index` and returns page `index` alone, or `None`
+/// when the chain ends before it.
+///
+/// # Errors
+///
+/// [`TiffError`] as [`decode_tiff`], for the pages up to `index`.
+pub(crate) fn decode_tiff_page(
+    bytes: &[u8],
+    limits: &Limits,
+    index: usize,
+) -> Result<Option<TiffImage>, TiffError> {
+    Ok(decode_pages(bytes, limits, Some(index))?.pop())
+}
+
+/// Walks the IFD chain, decoding each page, and keeps every page, or with
+/// `only` that page alone, stopping after it.
+///
+/// The output ceiling holds each page and unit alone. The chain's work is
+/// bounded otherwise: an IFD offset is read once, so a loop is refused, and
+/// the stored bytes the units name are summed against the input ceiling, so
+/// units that alias one range cannot be decoded more often than the file
+/// could hold them.
+fn decode_pages(
+    bytes: &[u8],
+    limits: &Limits,
+    only: Option<usize>,
+) -> Result<Vec<TiffImage>, TiffError> {
     limits.check_bytes(bytes.len())?;
     let order = decode_order(bytes)?;
     let Some(version) = read_u16(bytes, 2, order) else {
@@ -153,17 +186,24 @@ pub(crate) fn decode_tiff(bytes: &[u8], limits: &Limits) -> Result<Vec<TiffImage
         return crate::legacy::refuse(TiffError::Truncated { offset: 4, need: 8 });
     };
     let mut images: Vec<TiffImage> = Vec::new();
-    let mut decoded: usize = 0;
+    let mut visited: BTreeSet<u32> = BTreeSet::new();
+    let mut read: usize = 0;
+    let mut page: usize = 0;
     while next != 0 {
-        limits.check_pages(images.len().saturating_add(1))?;
-        let page = images.len();
+        limits.check_pages(page.saturating_add(1))?;
+        if !visited.insert(next) {
+            return crate::legacy::refuse(TiffError::IfdLoop { page, offset: next });
+        }
         let (tags, following) = read_ifd(bytes, next, order, page, limits)?;
-        // An IFD chain may loop back on itself: the pages it decodes share
-        // one output ceiling, charged before each is allocated or decoded,
-        // so a loop cannot decode past it.
-        let image = decode_page(bytes, &tags, page, limits, &mut decoded)?;
-        images.push(image);
+        let image = decode_page(bytes, &tags, page, limits, &mut read)?;
+        if only.is_none_or(|index| index == page) {
+            images.push(image);
+        }
+        if only == Some(page) {
+            break;
+        }
         next = following;
+        page = page.saturating_add(1);
     }
     Ok(images)
 }

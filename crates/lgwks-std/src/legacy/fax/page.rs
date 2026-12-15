@@ -54,25 +54,12 @@ fn unpack_indices(packed: &[u8], row_bytes: usize, width: usize, bits: u8, out: 
     }
 }
 
-/// Charges `bytes` of output to `spent`, what every unit decoded so far in
-/// the file has produced, refusing before any of it is allocated or decoded
-/// when the total would pass the ceiling.
-fn charge(limits: &Limits, spent: &mut usize, bytes: usize) -> Result<(), TiffError> {
-    let total = spent.saturating_add(bytes);
-    limits.check_decompressed(total)?;
-    *spent = total;
-    Ok(())
-}
-
 /// The reusable buffers and tables that decode one page's units.
 struct Decoder<'page> {
     /// The page's shape.
     shape: &'page Shape,
     /// The ceilings.
     limits: &'page Limits,
-    /// Output bytes the file's units have decoded so far, shared by every
-    /// page of the file.
-    spent: &'page mut usize,
     /// The row reference a CCITT strip decodes against.
     reference: t6::Reference,
     /// The LZW string table.
@@ -89,11 +76,8 @@ impl Decoder<'_> {
         let shape = self.shape;
         let row_bytes = shape.stored_row_bytes(unit.width);
         let expected = row_bytes.saturating_mul(unit.rows);
-        charge(
-            self.limits,
-            self.spent,
-            shape.unit_bytes(unit.width, unit.rows),
-        )?;
+        self.limits
+            .check_decompressed(shape.unit_bytes(unit.width, unit.rows))?;
         self.buffer.clear();
         let corrupt = TiffError::CorruptStrip {
             page: shape.page,
@@ -195,17 +179,18 @@ impl Decoder<'_> {
     }
 }
 
-/// Decodes one page from its strips or tiles. `spent` is the output the
-/// file's earlier pages decoded: the page's bitmap and every unit are
-/// checked against the ceiling with it before they are allocated or decoded,
-/// and each unit is added to it, so pages that share a file, or one page
-/// reached again through a looping IFD chain, share one ceiling.
+/// Decodes one page from its strips or tiles. The page's bitmap and each
+/// unit are checked against the output ceiling alone, before they are
+/// allocated or decoded. `read` is the stored bytes the file's units have
+/// named so far: units may name the same bytes, so each unit's stored length
+/// is added to it before the unit is decoded, and the sum is held to the
+/// input ceiling, which a file that names each byte once never passes.
 pub(super) fn decode_page(
     bytes: &[u8],
     tags: &PageTags,
     page: usize,
     limits: &Limits,
-    spent: &mut usize,
+    read: &mut usize,
 ) -> Result<TiffImage, TiffError> {
     let shape = Shape::new(tags, page, limits)?;
     let (offsets, counts) = if shape.tile.is_some() {
@@ -213,9 +198,7 @@ pub(super) fn decode_page(
     } else {
         (&tags.offsets, &tags.counts)
     };
-    let page_bytes = shape.height.saturating_mul(shape.row_bytes);
-    limits.check_decompressed(spent.saturating_add(page_bytes))?;
-    let mut page_bitmap = vec![0_u8; page_bytes];
+    let mut page_bitmap = vec![0_u8; shape.height.saturating_mul(shape.row_bytes)];
     let room = match (shape.codec, shape.tile) {
         (Codec::G3 | Codec::G4, tile) => {
             let unit_width = match tile {
@@ -231,7 +214,6 @@ pub(super) fn decode_page(
     let mut decoder = Decoder {
         shape: &shape,
         limits,
-        spent,
         reference: t6::Reference::new(room),
         lzw: Lzw::new(),
         buffer: Vec::new(),
@@ -251,6 +233,8 @@ pub(super) fn decode_page(
         let Some(stored) = bytes.get(start..start.saturating_add(len)) else {
             return crate::legacy::refuse(super::tiff::truncated(start, len));
         };
+        *read = read.saturating_add(len);
+        limits.check_bytes(*read)?;
         let reversed: Vec<u8>;
         let data = if tags.fill_order == 2 {
             reversed = stored.iter().map(|byte| byte.reverse_bits()).collect();
