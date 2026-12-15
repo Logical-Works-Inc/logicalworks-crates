@@ -10,13 +10,29 @@ use crate::error::refuse;
 /// The Qdrant REST client.
 mod qdrant;
 
-pub(crate) use qdrant::{Found, Passage, Qdrant};
+pub(crate) use qdrant::{Passage, Qdrant};
 
 /// The setting naming the engine: `qdrant:<base url>`.
+///
+/// # Examples
+///
+/// ```
+/// // LGWKS_RAG_ENGINE=qdrant:https://qdrant.example
+/// let chosen = std::env::var_os(lgwks_rag::ENGINE_VAR).is_some();
+/// # drop(chosen);
+/// ```
 pub const ENGINE_VAR: &str = "LGWKS_RAG_ENGINE";
 
 /// The setting naming the environment variable that holds the engine's API
 /// key, when it needs one.
+///
+/// # Examples
+///
+/// ```
+/// // LGWKS_RAG_ENGINE_KEY_ENV=QDRANT_API_KEY, and QDRANT_API_KEY holds the key.
+/// let keyed = std::env::var_os(lgwks_rag::ENGINE_KEY_VAR).is_some();
+/// # drop(keyed);
+/// ```
 pub const ENGINE_KEY_VAR: &str = "LGWKS_RAG_ENGINE_KEY_ENV";
 
 /// The longest tenant name, in bytes.
@@ -114,6 +130,15 @@ impl Engine {
     }
 
     /// The tenant whose shard this engine reads and writes.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lgwks_rag::Engine;
+    /// let engine = Engine::qdrant("https://qdrant.example", None, "alice")?;
+    /// assert_eq!(engine.tenant(), "alice");
+    /// # Ok::<(), lgwks_rag::RagError>(())
+    /// ```
     #[must_use]
     pub fn tenant(&self) -> &str {
         self.server.tenant()
@@ -137,12 +162,27 @@ fn checked_tenant(tenant: &str) -> Result<String, RagError> {
     }
 }
 
-/// The host of `rest`, the part of a lowercased URL after its scheme.
+/// The host of `rest`, the part of a lowercased URL after its scheme, when
+/// its authority is exactly a host and an optional port of digits.
 fn host_of(rest: &str) -> Option<&str> {
     let authority = rest.split('/').next()?;
-    match authority.strip_prefix('[') {
-        Some(v6) => v6.split(']').next(),
-        None => authority.split(':').next(),
+    let (host, port) = match authority.strip_prefix('[') {
+        Some(v6) => {
+            let (host, after) = v6.split_once(']')?;
+            match after.strip_prefix(':') {
+                Some(port) => (host, Some(port)),
+                None if after.is_empty() => (host, None),
+                None => return None,
+            }
+        }
+        None => match authority.split_once(':') {
+            Some((host, port)) => (host, Some(port)),
+            None => (authority, None),
+        },
+    };
+    match port {
+        Some(port) if port.is_empty() || !port.bytes().all(|byte| byte.is_ascii_digit()) => None,
+        Some(_) | None => Some(host),
     }
 }
 

@@ -5,7 +5,7 @@
 //! profile. Passages live in the engine. Embedding runs before any lock is
 //! taken, so a slow model never blocks another handle.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
 
@@ -18,9 +18,10 @@ use crate::profile::{Profile, SealKey};
 use crate::{RagError, passages};
 
 pub use doc::{Doc, Hit};
+pub(crate) use store::MIGRATIONS;
 #[cfg(test)]
 pub(crate) use store::profile_events;
-use store::{MIGRATIONS, load_profile, save_profile};
+use store::{load_profile, save_profile};
 
 /// What a caller hands the index and what a search hands back.
 mod doc;
@@ -117,7 +118,15 @@ impl<E: Embedder> Index<E> {
     /// ```
     pub fn open(path: &Path, engine: Engine, embedder: E) -> Result<Self, RagError> {
         let connection = lgwks_deps::sqlite::open(path).map_err(RagError::store)?;
-        lgwks_deps::sqlite::migrate(&connection, 2, MIGRATIONS).map_err(RagError::store)?;
+        let version: u32 = connection
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .map_err(RagError::store)?;
+        // A 0.1 file keeps its passages until they are in the engine; only then
+        // does version 2 drop them. A refused open changes nothing.
+        let carried = version < 2;
+        if carried {
+            lgwks_deps::sqlite::migrate(&connection, 1, MIGRATIONS).map_err(RagError::store)?;
+        }
         connection
             .execute(
                 "INSERT OR IGNORE INTO meta(key, value) VALUES ('model', ?1)",
@@ -137,6 +146,10 @@ impl<E: Embedder> Index<E> {
         }
         let mut server = engine.server;
         server.bind(embedder.id(), embedder.dim())?;
+        if carried {
+            carry(&connection, &server, embedder.dim())?;
+        }
+        lgwks_deps::sqlite::migrate(&connection, 2, MIGRATIONS).map_err(RagError::store)?;
         Ok(Self {
             embedder,
             engine: server,
@@ -195,10 +208,10 @@ impl<E: Embedder> Index<E> {
             format!("{}\0{}\0{}", doc.title.len(), doc.title, doc.text).as_bytes(),
         )
         .to_hex();
-        if self.engine.held_hash(&doc.id)?.as_deref() == Some(hash.as_str()) {
+        let parts = passages(&doc.text, PASSAGE_CHARS, OVERLAP_CHARS);
+        if finished(&self.engine.versions(&doc.id)?, &hash, parts.len()) {
             return Ok(0);
         }
-        let parts = passages(&doc.text, PASSAGE_CHARS, OVERLAP_CHARS);
         let contexts: Vec<String> = parts
             .iter()
             .map(|part| format!("{}\n{part}", doc.title))
@@ -222,10 +235,17 @@ impl<E: Embedder> Index<E> {
         let tx = store
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(RagError::store)?;
+        // Read again under the lock: these are the versions this add replaces.
+        let held = self.engine.versions(&doc.id)?;
+        let stale: Vec<&str> = held
+            .keys()
+            .map(String::as_str)
+            .filter(|version| *version != hash.as_str())
+            .collect();
         let after = self
             .engine
             .count(None)?
-            .saturating_sub(self.engine.count(Some(&doc.id))?)
+            .saturating_sub(held.values().sum())
             .saturating_add(parts.len());
         if after > self.max_passages {
             return refuse(RagError::input(format!(
@@ -233,7 +253,8 @@ impl<E: Embedder> Index<E> {
                 self.max_passages
             )));
         }
-        self.engine.replace(&doc.id, &doc.title, &hash, &stored)?;
+        self.engine
+            .replace(&doc.id, &doc.title, &hash, &stale, &stored)?;
         tx.commit().map_err(RagError::store)?;
         drop(store);
         Ok(parts.len())
@@ -484,6 +505,65 @@ impl<E: Embedder> Index<E> {
             .lock()
             .map_err(|poisoned| RagError::store(format!("store lock poisoned: {poisoned}")))
     }
+}
+
+/// Whether `held`, a document's versions, is exactly the finished version
+/// `hash` of `parts` passages: anything else, a half-written replace or two
+/// writers' versions, is written again.
+fn finished(held: &BTreeMap<String, usize>, hash: &str, parts: usize) -> bool {
+    held.len() == 1 && held.get(hash) == Some(&parts)
+}
+
+/// Move a 0.1 file's documents into the engine, before version 2 drops them.
+/// The vectors are the file's own, from the same model. Run again after a
+/// crash, it lands on the same points.
+fn carry(connection: &rusqlite::Connection, engine: &Qdrant, dim: usize) -> Result<(), RagError> {
+    let docs: Vec<(String, String, String)> = connection
+        .prepare("SELECT id, title, hash FROM docs ORDER BY id")
+        .and_then(|mut statement| {
+            statement
+                .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+                .collect()
+        })
+        .map_err(RagError::store)?;
+    let mut chunks = connection
+        .prepare("SELECT ord, text, vector FROM chunks WHERE doc_id = ?1 ORDER BY ord")
+        .map_err(RagError::store)?;
+    for (doc, title, hash) in &docs {
+        let rows: Vec<(i64, String, Vec<u8>)> = chunks
+            .query_map(params![doc], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+            })
+            .and_then(Iterator::collect)
+            .map_err(RagError::store)?;
+        let mut stored = Vec::with_capacity(rows.len());
+        for (ord, text, raw) in &rows {
+            let ord = usize::try_from(*ord).map_err(RagError::store)?;
+            let vector = crate::embed::le_floats(raw)
+                .filter(|vector| vector.len() == dim)
+                .ok_or_else(|| {
+                    RagError::store(format!("document {doc} holds a vector of another width"))
+                })?;
+            stored.push(Passage {
+                id: point_id(engine.tenant(), doc, hash, ord),
+                ord,
+                text,
+                vector,
+            });
+        }
+        let held = engine.versions(doc)?;
+        let stale: Vec<&str> = held
+            .keys()
+            .map(String::as_str)
+            .filter(|version| *version != hash.as_str())
+            .collect();
+        engine.replace(doc, title, hash, &stale, &stored)?;
+    }
+    lgwks_std::trace::info!(
+        documents = docs.len(),
+        "lgwks_rag: a 0.1 file's documents moved into the engine"
+    );
+    Ok(())
 }
 
 /// A point id for passage `ord` of `doc` at content `hash` in `tenant`: a

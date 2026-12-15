@@ -9,7 +9,7 @@ use crate::profile::Profile;
 /// Version 1 is the 0.1 file, which held passages too. Version 2 drops them:
 /// passages live in the engine now (ADR 0126), and the file keeps the model
 /// and the profile.
-pub(super) const MIGRATIONS: &[&str] = &[
+pub(crate) const MIGRATIONS: &[&str] = &[
     "
     CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;
     CREATE TABLE docs(id TEXT PRIMARY KEY, title TEXT NOT NULL, hash TEXT NOT NULL) WITHOUT ROWID;

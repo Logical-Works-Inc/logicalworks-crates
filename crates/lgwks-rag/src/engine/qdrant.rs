@@ -6,6 +6,7 @@
 //! a dense vector, a `bm25` sparse vector Qdrant computes from the text, and a
 //! payload naming its document.
 
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 use lgwks_std::http::{Options, RedirectPolicy, Response};
@@ -30,6 +31,13 @@ const MAX_REPLY_BYTES: usize = 67_108_864;
 
 /// Points sent in one upsert, bounding one request body.
 const UPSERT_BATCH: usize = 256;
+
+/// Points one scroll page reads.
+const SCROLL_PAGE: usize = 1_024;
+
+/// Scroll pages one document may take: its passages are bounded by the 4 MiB
+/// document limit, far under this many pages.
+const MAX_SCROLL_PAGES: usize = 4_096;
 
 /// The Qdrant server one tenant's passages live on.
 pub(crate) struct Qdrant {
@@ -150,7 +158,9 @@ impl Qdrant {
             })
             .collect();
         let digest = lgwks_std::hash::blake3(model.as_bytes()).to_hex();
-        let tag = digest.get(..16).ok_or_else(|| RagError::store("a short digest"))?;
+        let tag = digest
+            .get(..16)
+            .ok_or_else(|| RagError::store("a short digest"))?;
         self.collection = format!("lgwks_rag_{name}_{tag}");
         let path = format!("/collections/{}", self.collection);
         if !self.exists()? {
@@ -165,10 +175,10 @@ impl Qdrant {
                 }),
             );
             // Another opener may have created it first; only a missing one is an error.
-            if let Err(error) = created {
-                if !self.exists()? {
-                    return refuse(error);
-                }
+            if let Err(error) = created
+                && !self.exists()?
+            {
+                return refuse(error);
             }
         }
         let held = self.call(Verb::Get, &path, None)?;
@@ -185,46 +195,67 @@ impl Qdrant {
                 loaded: format!("{model} with dense width {dim}"),
             });
         }
-        self.send(
-            Verb::Put,
-            &format!("{path}/index?wait=true"),
-            &json!({"field_name": "doc", "field_schema": "keyword"}),
-        )?;
+        for field in ["doc", "hash"] {
+            self.send(
+                Verb::Put,
+                &format!("{path}/index?wait=true"),
+                &json!({"field_name": field, "field_schema": "keyword"}),
+            )?;
+        }
         if !self.has_shard()? {
             let created = self.send(
                 Verb::Put,
                 &format!("{path}/shards"),
                 &json!({"shard_key": self.tenant}),
             );
-            if let Err(error) = created {
-                if !self.has_shard()? {
-                    return refuse(error);
-                }
+            if let Err(error) = created
+                && !self.has_shard()?
+            {
+                return refuse(error);
             }
         }
         Ok(())
     }
 
-    /// The content hash stored with `doc`'s passages, when it has any.
-    pub(crate) fn held_hash(&self, doc: &str) -> Result<Option<String>, RagError> {
-        let found = self.post(
-            "points/scroll",
-            &json!({
-                "shard_key": self.tenant,
-                "filter": {"must": [{"key": "doc", "match": {"value": doc}}]},
-                "limit": 1,
-                "with_payload": ["hash"],
-                "with_vector": false,
-            }),
-        )?;
-        Ok(found
-            .get("points")
-            .and_then(Value::as_array)
-            .and_then(|points| points.first())
-            .and_then(|point| point.get("payload"))
-            .and_then(|payload| payload.get("hash"))
-            .and_then(Value::as_str)
-            .map(str::to_owned))
+    /// Each content hash `doc`'s passages carry, with how many carry it. One
+    /// hash whose count is the whole document is a finished version; more
+    /// than one is a replace that has not finished, or two writers at once.
+    pub(crate) fn versions(&self, doc: &str) -> Result<BTreeMap<String, usize>, RagError> {
+        let mut held: BTreeMap<String, usize> = BTreeMap::new();
+        let mut offset = Value::Null;
+        for _page in 0..MAX_SCROLL_PAGES {
+            let page = self.post(
+                "points/scroll",
+                &json!({
+                    "shard_key": self.tenant,
+                    "filter": {"must": [{"key": "doc", "match": {"value": doc}}]},
+                    "limit": SCROLL_PAGE,
+                    "offset": offset,
+                    "with_payload": ["hash"],
+                    "with_vector": false,
+                }),
+            )?;
+            let points = page
+                .get("points")
+                .and_then(Value::as_array)
+                .ok_or_else(|| RagError::store("qdrant's scroll reply has no points"))?;
+            for point in points {
+                let hash = point
+                    .get("payload")
+                    .and_then(|payload| payload.get("hash"))
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| RagError::store("a stored passage has no hash"))?;
+                let count = held.entry(hash.to_owned()).or_insert(0);
+                *count = count.saturating_add(1);
+            }
+            offset = match page.get("next_page_offset") {
+                Some(next) if !next.is_null() => next.clone(),
+                Some(_) | None => return Ok(held),
+            };
+        }
+        refuse(RagError::store(format!(
+            "document {doc} spans more than {MAX_SCROLL_PAGES} scroll pages"
+        )))
     }
 
     /// How many passages this tenant holds, or `doc` holds when named.
@@ -245,14 +276,17 @@ impl Qdrant {
         usize::try_from(count).map_err(RagError::store)
     }
 
-    /// Store `passages` of `doc` under `hash`, then drop its passages of any
-    /// other hash. Upsert first: a crash between the two leaves both versions,
-    /// which a search folds to one document, and the next add finishes it.
+    /// Store `passages` of `doc` under `hash`, then drop the versions in
+    /// `stale`, read before the upsert. Only those: a writer on another device
+    /// may have stored its own version meanwhile, and both stay, folded to one
+    /// document by a search, until the next add replaces them. Upsert first: a
+    /// crash between the two also leaves both, never none.
     pub(crate) fn replace(
         &self,
         doc: &str,
         title: &str,
         hash: &str,
+        stale: &[&str],
         passages: &[Passage<'_>],
     ) -> Result<(), RagError> {
         let path = format!("/collections/{}/points?wait=true", self.collection);
@@ -282,13 +316,18 @@ impl Qdrant {
                 &json!({"shard_key": self.tenant, "points": points}),
             )?;
         }
+        if stale.is_empty() {
+            return Ok(());
+        }
         self.post(
             "points/delete?wait=true",
             &json!({
                 "shard_key": self.tenant,
                 "filter": {
-                    "must": [{"key": "doc", "match": {"value": doc}}],
-                    "must_not": [{"key": "hash", "match": {"value": hash}}],
+                    "must": [
+                        {"key": "doc", "match": {"value": doc}},
+                        {"key": "hash", "match": {"any": stale}},
+                    ],
                 },
             }),
         )

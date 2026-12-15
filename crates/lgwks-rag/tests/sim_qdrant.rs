@@ -105,10 +105,6 @@ fn engine_settings_refuse_plain_http_bad_tenants_and_bad_key_names() {
             Err(RagError::Input { .. })
         )
     };
-    assert!(
-        refused("http://qdrant.example:6333", None, "t"),
-        "plain http off loopback"
-    );
     assert!(refused("ftp://127.0.0.1", None, "t"), "another scheme");
     assert!(
         refused("https://user:pw@qdrant.example", None, "t"),
@@ -116,6 +112,10 @@ fn engine_settings_refuse_plain_http_bad_tenants_and_bad_key_names() {
     );
     assert!(refused("https://qdrant.example/?a=b", None, "t"), "a query");
     assert!(refused("https://", None, "t"), "no host");
+    assert!(
+        refused("https://qdrant.example:x", None, "t"),
+        "a port of letters"
+    );
     assert!(
         refused("https://qdrant.example", None, ""),
         "an empty tenant"
@@ -141,46 +141,207 @@ fn engine_settings_refuse_plain_http_bad_tenants_and_bad_key_names() {
         matches!(unset, Err(ref error) if error.to_string().contains("LGWKS_RAG_SIM_KEY_NEVER_SET")),
         "an unset key names its variable: {unset:?}"
     );
-    for url in [
-        "http://127.0.0.1:6333/",
-        "http://localhost:6333",
-        "http://[::1]:6333",
-    ] {
-        assert!(
-            Engine::qdrant(url, None, "t").is_ok(),
-            "loopback http: {url}"
-        );
-    }
     let fits = Engine::qdrant("https://qdrant.example", None, &"t".repeat(64));
     assert!(fits.is_ok(), "64 bytes is the tenant bound: {fits:?}");
 }
 
-/// Set only in the child runs of `engine_from_env_reads_only_its_settings`.
+/// Plain http reaches only loopback: of a family of hosts that look like it,
+/// spell it another way, or wrap it, only the three exact loopback names pass,
+/// in any case, with no port or a port of digits (risk review of PR 1334,
+/// finding 7; RFC 3986 section 3.2 for the authority grammar).
+#[test]
+fn plain_http_passes_only_the_three_loopback_hosts() {
+    let loopback = ["127.0.0.1", "localhost", "[::1]"];
+    let hosts = [
+        "127.0.0.1",
+        "localhost",
+        "[::1]",
+        "LOCALHOST",
+        "127.0.0.2",
+        "127.1",
+        "0x7f.0.0.1",
+        "2130706433",
+        "[::ffff:127.0.0.1]",
+        "[0:0:0:0:0:0:0:1]",
+        "[fe80::1%25en0]",
+        "localhost.",
+        "localhost.example",
+        "127.0.0.1.nip.io",
+        "%6Cocalhost",
+        "[::1].example",
+        "qdrant.example",
+    ];
+    for host in hosts {
+        for port in ["", ":6333", ":", ":x6333"] {
+            let url = format!("http://{host}{port}/");
+            let passes = loopback.contains(&host.to_ascii_lowercase().as_str())
+                && (port.is_empty() || port == ":6333");
+            assert_eq!(
+                Engine::qdrant(&url, None, "t").is_ok(),
+                passes,
+                "{url} passes only when it is loopback with a port of digits"
+            );
+        }
+    }
+}
+
+/// Set a fault on `dir`'s Qdrant double: answer `status`, on every path or
+/// only those holding `only`.
+fn fault(
+    dir: &common::Scratch,
+    status: Option<&'static str>,
+    only: Option<&'static str>,
+) -> Result<(), RagError> {
+    let mut faults = dir
+        .qdrant
+        .faults
+        .lock()
+        .map_err(|poisoned| RagError::Store {
+            cause: poisoned.to_string(),
+        })?;
+    faults.status = status;
+    faults.only = only;
+    Ok(())
+}
+
+/// A refusal from Qdrant reaches the caller as a store error, and a replace
+/// cut between its upsert and its delete is finished by the retry, never
+/// skipped as unchanged (risk review of PR 1334, findings 2 and 4).
+#[test]
+fn engine_refusals_reach_the_caller_and_a_cut_replace_is_finished() -> Result<(), RagError> {
+    let unavailable = Some("503 Service Unavailable");
+    let dir = scratch("faults")?;
+    let index = open(&dir)?;
+    index.add(&Doc::new("trip", "Trip", "amber"))?;
+    fault(&dir, unavailable, Some("/points/delete"))?;
+    let cut = index.add(&Doc::new("trip", "Trip", "basalt"));
+    assert!(matches!(cut, Err(RagError::Store { .. })), "{cut:?}");
+    fault(&dir, None, None)?;
+    assert!(
+        index.add(&Doc::new("trip", "Trip", "basalt"))? > 0,
+        "two versions are never unchanged: the retry writes"
+    );
+    assert!(
+        index.search("amber", 5)?.is_empty(),
+        "the old version is gone"
+    );
+    assert_eq!(index.search("basalt", 5)?.len(), 1, "the new one is whole");
+    fault(&dir, unavailable, None)?;
+    let add = index.add(&Doc::new("next", "", "cedar"));
+    let search = index.search("basalt", 5);
+    let reopen = open(&dir);
+    fault(&dir, None, None)?;
+    assert!(matches!(add, Err(RagError::Store { .. })), "{add:?}");
+    assert!(matches!(search, Err(RagError::Store { .. })), "{search:?}");
+    assert!(matches!(reopen, Err(RagError::Store { .. })), "{reopen:?}");
+    Ok(())
+}
+
+/// Two openers race: the late one is told the collection and the shard are
+/// absent, its creates are refused because the first made them, and it takes
+/// what exists rather than failing (risk review of PR 1334, finding 4).
+#[test]
+fn an_opener_racing_another_takes_the_collection_and_shard_it_made() -> Result<(), RagError> {
+    let dir = scratch("race")?;
+    open(&dir)?.add(&Doc::new("keys", "Keys", "amber"))?;
+    {
+        let mut faults = dir
+            .qdrant
+            .faults
+            .lock()
+            .map_err(|poisoned| RagError::Store {
+                cause: poisoned.to_string(),
+            })?;
+        faults.hide_collection = true;
+        faults.hide_shard = true;
+    }
+    let late = open(&dir)?;
+    let hidden = dir
+        .qdrant
+        .faults
+        .lock()
+        .map(|faults| (faults.hide_collection, faults.hide_shard))
+        .map_err(|poisoned| RagError::Store {
+            cause: poisoned.to_string(),
+        })?;
+    assert_eq!(hidden, (false, false), "both checks answered absent");
+    assert_eq!(late.search("amber", 5)?.len(), 1, "and it reads the tenant");
+    Ok(())
+}
+
+/// Set only in the child runs of the tests below: `settings`, or the
+/// directory a keyed child indexes in.
 const CHILD: &str = "LGWKS_RAG_SIM_ENGINE_CHILD";
 
 /// The child: what `Engine::from_env` makes of the settings its parent set,
-/// one `engine:` line on stdout. Outside a parent run it has nothing to read.
+/// or a whole add and search through it, as one `engine:` line on stdout.
+/// Outside a parent run it has nothing to read.
 #[test]
-fn child_engine_from_env() -> std::io::Result<()> {
+fn child_engine_from_env() -> Result<(), RagError> {
     use std::io::Write;
-    if std::env::var_os(CHILD).is_some() {
-        let mut out = std::io::stdout().lock();
-        match Engine::from_env("alice") {
-            Ok(engine) => writeln!(out, "engine: ok {} {engine:?}", engine.tenant())?,
-            Err(error) => writeln!(out, "engine: refused {error}")?,
+    let Some(mode) = std::env::var_os(CHILD) else {
+        return Ok(());
+    };
+    let mut out = std::io::stdout().lock();
+    let said = match (mode.to_str(), Engine::from_env("alice")) {
+        (_, Err(error)) => writeln!(out, "engine: refused {error}"),
+        (Some("settings"), Ok(engine)) => {
+            writeln!(out, "engine: ok {} {engine:?}", engine.tenant())
         }
+        (_, Ok(engine)) => {
+            let dir = std::path::PathBuf::from(&mode);
+            let index = Index::open(
+                &dir.join("child.sqlite"),
+                engine,
+                WordHash::named("wordhash-v1"),
+            )?;
+            let stored = index.add(&Doc::new("k", "Keys", "amber"))?;
+            let found = index.search("amber", 5)?.len();
+            writeln!(out, "engine: indexed {stored} found {found} {index:?}")
+        }
+    };
+    said.map_err(io)
+}
+
+/// Run this binary's child test with `settings` and the engine variables
+/// removed first; its `engine:` line and whole stdout.
+fn child(mode: &str, settings: &[(&str, &str)]) -> Result<(Option<String>, String), RagError> {
+    let mut child = std::process::Command::new(std::env::current_exe().map_err(io)?);
+    child
+        .args([
+            "--exact",
+            "child_engine_from_env",
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .env(CHILD, mode)
+        .env_remove(ENGINE_VAR)
+        .env_remove(ENGINE_KEY_VAR);
+    for (name, value) in settings {
+        child.env(name, value);
     }
-    Ok(())
+    let output = child.output().map_err(io)?;
+    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+    assert!(output.status.success(), "{settings:?}: {stdout}");
+    let line = stdout
+        .lines()
+        .find(|line| line.starts_with("engine: "))
+        .map(str::to_owned);
+    Ok((line, stdout))
 }
 
 /// `Engine::from_env` reads `LGWKS_RAG_ENGINE` and `LGWKS_RAG_ENGINE_KEY_ENV`
 /// and nothing else: unset is refused with the choices, an unknown engine is
-/// refused, and a key is used but never printed (ADR 0126). Each case runs in
-/// a child process, so no test writes this process's environment.
+/// refused, an empty, blank or header-splitting key is refused, and a key is
+/// used but never printed (ADR 0126; risk review of PR 1334, finding 6). Each
+/// case runs in a child process, so no test writes this process's environment.
 #[test]
 fn engine_from_env_reads_only_its_settings() -> Result<(), RagError> {
     let secret = "s3cr3t-never-printed";
-    let cases: [(&[(&str, &str)], &str); 5] = [
+    let https = (ENGINE_VAR, "qdrant:https://qdrant.example");
+    let keyed = (ENGINE_KEY_VAR, "LGWKS_RAG_SIM_KEY");
+    let malformed = "engine: refused key variable LGWKS_RAG_SIM_KEY is empty or malformed";
+    let cases: [(&[(&str, &str)], &str); 8] = [
         (
             &[],
             "engine: refused no engine is chosen: set LGWKS_RAG_ENGINE",
@@ -194,46 +355,67 @@ fn engine_from_env_reads_only_its_settings() -> Result<(), RagError> {
             "engine: ok alice",
         ),
         (
-            &[
-                (ENGINE_VAR, "qdrant:https://qdrant.example"),
-                (ENGINE_KEY_VAR, "LGWKS_RAG_SIM_KEY"),
-                ("LGWKS_RAG_SIM_KEY", secret),
-            ],
+            &[https, keyed, ("LGWKS_RAG_SIM_KEY", secret)],
             "engine: ok alice",
         ),
         (
-            &[
-                (ENGINE_VAR, "qdrant:https://qdrant.example"),
-                (ENGINE_KEY_VAR, "LGWKS_RAG_SIM_KEY_NEVER_SET"),
-            ],
+            &[https, (ENGINE_KEY_VAR, "LGWKS_RAG_SIM_KEY_NEVER_SET")],
             "engine: refused key variable LGWKS_RAG_SIM_KEY_NEVER_SET is not set",
         ),
+        (&[https, keyed, ("LGWKS_RAG_SIM_KEY", "")], malformed),
+        (&[https, keyed, ("LGWKS_RAG_SIM_KEY", "   ")], malformed),
+        (
+            &[https, keyed, ("LGWKS_RAG_SIM_KEY", "key\r\nx-injected: 1")],
+            malformed,
+        ),
     ];
-    let me = std::env::current_exe().map_err(io)?;
     for (settings, want) in cases {
-        let mut child = std::process::Command::new(&me);
-        child
-            .args([
-                "--exact",
-                "child_engine_from_env",
-                "--nocapture",
-                "--test-threads=1",
-            ])
-            .env(CHILD, "1")
-            .env_remove(ENGINE_VAR)
-            .env_remove(ENGINE_KEY_VAR);
-        for (name, value) in settings {
-            child.env(name, value);
-        }
-        let output = child.output().map_err(io)?;
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        let line = stdout.lines().find(|line| line.starts_with("engine: "));
-        assert!(output.status.success(), "{settings:?}: {stdout}");
+        let (line, stdout) = child("settings", settings)?;
         assert!(
-            line.is_some_and(|line| line.starts_with(want)),
+            line.as_deref().is_some_and(|line| line.starts_with(want)),
             "{settings:?}: want {want:?}, got {line:?}"
         );
         assert!(!stdout.contains(secret), "the key never prints: {stdout}");
     }
+    Ok(())
+}
+
+/// A keyed engine sends its key as the `api-key` header on every call, and
+/// never prints it (risk review of PR 1334, finding 5).
+#[test]
+fn a_keyed_engine_sends_its_key_on_every_call() -> Result<(), RagError> {
+    let secret = "s3cr3t-never-printed";
+    let dir = scratch("keyed")?;
+    let engine = format!("qdrant:{}", dir.qdrant.url());
+    let mode = dir.to_str().ok_or_else(|| RagError::Store {
+        cause: "the scratch path is not UTF-8".to_owned(),
+    })?;
+    let (line, stdout) = child(
+        mode,
+        &[
+            (ENGINE_VAR, engine.as_str()),
+            (ENGINE_KEY_VAR, "LGWKS_RAG_SIM_KEY"),
+            ("LGWKS_RAG_SIM_KEY", secret),
+        ],
+    )?;
+    assert!(
+        line.as_deref()
+            .is_some_and(|line| line.starts_with("engine: indexed 1 found 1")),
+        "{stdout}"
+    );
+    assert!(!stdout.contains(secret), "the key never prints: {stdout}");
+    let keys = dir
+        .qdrant
+        .faults
+        .lock()
+        .map(|faults| faults.keys.clone())
+        .map_err(|poisoned| RagError::Store {
+            cause: poisoned.to_string(),
+        })?;
+    assert!(!keys.is_empty(), "the child called the engine");
+    assert!(
+        keys.iter().all(|key| key.as_deref() == Some(secret)),
+        "every call carried the key: {keys:?}"
+    );
     Ok(())
 }

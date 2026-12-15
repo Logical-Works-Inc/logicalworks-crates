@@ -512,8 +512,8 @@
 "crates/lgwks-std/src/fs/capability.rs" = 4
 # lgwks_search and lgwks_rag carry sentinel's examples, one per public item (ADR 0121).
 "crates/lgwks-rag/src/embed.rs" = 5
-# One example per door of the engine: Engine, qdrant and from_env (ADR 0126, #1325).
-"crates/lgwks-rag/src/engine.rs" = 3
+# One example per door of the engine: ENGINE_VAR, ENGINE_KEY_VAR, Engine, qdrant, from_env and tenant (ADR 0126, #1325).
+"crates/lgwks-rag/src/engine.rs" = 6
 "crates/lgwks-rag/src/error.rs" = 1
 "crates/lgwks-rag/src/index.rs" = 10
 "crates/lgwks-rag/src/index/doc.rs" = 7

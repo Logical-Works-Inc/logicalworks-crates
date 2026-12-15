@@ -39,6 +39,22 @@ struct Collection {
 /// Every collection, by name.
 type State = Arc<Mutex<BTreeMap<String, Collection>>>;
 
+/// What a test makes the double do, and what it saw.
+#[derive(Default)]
+pub(crate) struct Faults {
+    /// When set, every request is answered with this status line.
+    pub(crate) status: Option<&'static str>,
+    /// When set, only requests whose path holds it get `status`.
+    pub(crate) only: Option<&'static str>,
+    /// When set, the next `exists` check answers "absent", as it would to an
+    /// opener racing another.
+    pub(crate) hide_collection: bool,
+    /// When set, the next `cluster` check names no shard, the same way.
+    pub(crate) hide_shard: bool,
+    /// The `api-key` header of every request, in order.
+    pub(crate) keys: Vec<Option<String>>,
+}
+
 /// `PUT /collections/{name}`: only the dense width matters here.
 #[derive(Deserialize)]
 #[serde(crate = "lgwks_std::json::serde")]
@@ -160,6 +176,8 @@ pub(crate) struct FakeQdrant {
     stop: Arc<AtomicBool>,
     /// The serving thread.
     thread: Option<thread::JoinHandle<std::io::Result<()>>>,
+    /// What the test makes it do, and what it saw.
+    pub(crate) faults: Arc<Mutex<Faults>>,
 }
 
 impl FakeQdrant {
@@ -169,7 +187,9 @@ impl FakeQdrant {
         let address = listener.local_addr()?;
         let stop = Arc::new(AtomicBool::new(false));
         let state: State = Arc::default();
+        let faults: Arc<Mutex<Faults>> = Arc::default();
         let stopping = Arc::clone(&stop);
+        let seen = Arc::clone(&faults);
         let thread = thread::Builder::new()
             .name("lgwks-rag-fake-qdrant".to_owned())
             .spawn(move || -> std::io::Result<()> {
@@ -177,7 +197,7 @@ impl FakeQdrant {
                     if stopping.load(Ordering::Acquire) {
                         return Ok(());
                     }
-                    serve(&mut stream?, &state)?;
+                    serve(&mut stream?, &state, &seen)?;
                 }
                 Ok(())
             })?;
@@ -186,6 +206,7 @@ impl FakeQdrant {
             address,
             stop,
             thread: Some(thread),
+            faults,
         })
     }
 
@@ -222,7 +243,7 @@ fn filled(buffer: &[u8], read: usize) -> std::io::Result<&[u8]> {
 
 /// Read one request from `stream`, answer it, and close. A connection that
 /// closes before a request (the drop's wake-up) is answered with nothing.
-fn serve(stream: &mut TcpStream, state: &State) -> std::io::Result<()> {
+fn serve(stream: &mut TcpStream, state: &State, faults: &Mutex<Faults>) -> std::io::Result<()> {
     let mut received = Vec::new();
     let mut buffer = [0_u8; 65_536];
     let split = loop {
@@ -267,11 +288,40 @@ fn serve(stream: &mut TcpStream, state: &State) -> std::io::Result<()> {
         Some((path, _query)) => path,
         None => target,
     };
-    let answer = {
-        let mut held = state
+    let forced = {
+        let mut faults = faults
             .lock()
             .map_err(|poisoned| std::io::Error::other(poisoned.to_string()))?;
-        route(&mut held, verb, path, &body)
+        faults.keys.push(
+            head.lines()
+                .find_map(|line| line.strip_prefix("api-key: "))
+                .map(|key| key.trim().to_owned()),
+        );
+        let (status, only) = (faults.status, faults.only);
+        match status {
+            Some(status) if only.is_none_or(|part| path.contains(part)) => {
+                Some(Err((status, "a fault the test set".to_owned())))
+            }
+            Some(_) => None,
+            None if path.ends_with("/exists") && faults.hide_collection => {
+                faults.hide_collection = false;
+                Some(Ok(json!({"exists": false})))
+            }
+            None if path.ends_with("/cluster") && faults.hide_shard => {
+                faults.hide_shard = false;
+                Some(Ok(json!({"local_shards": [], "remote_shards": []})))
+            }
+            None => None,
+        }
+    };
+    let answer = match forced {
+        Some(answer) => answer,
+        None => {
+            let mut held = state
+                .lock()
+                .map_err(|poisoned| std::io::Error::other(poisoned.to_string()))?;
+            route(&mut held, verb, path, &body)
+        }
     };
     let (status, reply) = match answer {
         Ok(result) => (
@@ -421,13 +471,23 @@ fn points(
                 .and_then(Value::as_u64)
                 .and_then(|limit| usize::try_from(limit).ok())
                 .ok_or_else(|| ("400 Bad Request", "a scroll needs a limit".to_owned()))?;
-            let found: Vec<Value> = shard
+            let from = request.get("offset").and_then(Value::as_str);
+            let mut found: Vec<(&String, &Point)> = shard
                 .iter()
+                .filter(|&(id, _point)| from.is_none_or(|from| id.as_str() >= from))
                 .filter(|(_id, point)| passes(point, filter))
-                .take(limit)
+                .take(limit.saturating_add(1))
+                .collect();
+            let next = if found.len() > limit {
+                found.pop().map(|(id, _point)| id.clone())
+            } else {
+                None
+            };
+            let found: Vec<Value> = found
+                .into_iter()
                 .map(|(id, point)| json!({"id": id, "payload": point.payload}))
                 .collect();
-            Ok(json!({"points": found, "next_page_offset": null}))
+            Ok(json!({"points": found, "next_page_offset": next}))
         }
         ("post", ["delete"]) => {
             shard.retain(|_id, point| !passes(point, filter));
@@ -448,12 +508,15 @@ fn passes(point: &Point, filter: Option<&Value>) -> bool {
     };
     let holds = |condition: &Value| {
         let key = condition.get("key").and_then(Value::as_str);
-        let want = condition
-            .get("match")
-            .and_then(|matched| matched.get("value"));
-        match key {
-            Some(key) => point.payload.get(key) == want,
-            None => false,
+        let matched = condition.get("match");
+        let held = key.and_then(|key| point.payload.get(key));
+        match (held, matched.and_then(|matched| matched.get("value"))) {
+            (Some(held), Some(want)) => held == want,
+            (Some(held), None) => matched
+                .and_then(|matched| matched.get("any"))
+                .and_then(Value::as_array)
+                .is_some_and(|any| any.contains(held)),
+            (None, _) => false,
         }
     };
     let list = |name: &str| match filter.get(name).and_then(Value::as_array) {
