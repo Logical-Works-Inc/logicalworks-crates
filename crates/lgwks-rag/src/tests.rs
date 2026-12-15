@@ -1,6 +1,11 @@
 //! Crate-private cases: state the public API does not show.
 
-use crate::{Embedder, Index, RagError};
+use crate::{Embedder, Engine, Index, RagError};
+
+/// The loopback Qdrant double the simulations use, shared so this file runs
+/// the same HTTP path.
+#[path = "../tests/common/qdrant.rs"]
+mod fake_qdrant;
 
 /// A two-wide embedder that maps every text to one direction.
 struct Flat;
@@ -28,7 +33,12 @@ fn concurrent_learns_on_two_handles_lose_no_event() -> Result<(), RagError> {
     let tag = lgwks_std::random::bytes::<8>().map_err(RagError::store)?;
     let dir = std::env::temp_dir().join(format!("lgwks-rag-unit-{:016x}", u64::from_le_bytes(tag)));
     let path = dir.join("learn.sqlite");
-    let (app, daemon) = (Index::open(&path, Flat)?, Index::open(&path, Flat)?);
+    let qdrant = fake_qdrant::FakeQdrant::start().map_err(RagError::store)?;
+    let engine = || Engine::qdrant(qdrant.url(), None, "t");
+    let (app, daemon) = (
+        Index::open(&path, engine()?, Flat)?,
+        Index::open(&path, engine()?, Flat)?,
+    );
     std::thread::scope(|scope| {
         let left = scope.spawn(|| (0..200).try_for_each(|_turn| app.learn("a")));
         let right = scope.spawn(|| (0..200).try_for_each(|_turn| daemon.learn("b")));

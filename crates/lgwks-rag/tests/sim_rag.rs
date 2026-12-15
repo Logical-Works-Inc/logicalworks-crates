@@ -1,4 +1,4 @@
-//! Simulations of the on-device index through its public API.
+//! Simulations of the index through its public API, on a loopback Qdrant double.
 //!
 //! Requirement (ADR 0001): hybrid retrieval finds a passage by exact word
 //! (BM25) and by meaning (dense), fused by reciprocal rank (Cormack, Clarke and
@@ -7,11 +7,13 @@
 //! refused rather than read.
 
 mod common;
+mod model;
 
-use common::{WordHash, io, open, scratch, tiny_model};
+use common::{WordHash, engine, io, open, scratch};
 use lgwks_rag::{
     DEFAULT_MODEL, Doc, Embedder, Hit, Index, RagError, SealKey, StaticEmbedder, passages,
 };
+use model::tiny_model;
 
 #[test]
 fn sim_rag_hybrid_finds_exact_and_paraphrase() -> Result<(), RagError> {
@@ -117,11 +119,33 @@ fn sim_rag_reopen_persists_and_refuses_another_model() -> Result<(), RagError> {
     ))?;
     let again = open(&dir)?;
     assert_eq!(again.search("spare key", 1)?.len(), 1, "survives a restart");
-    let other = Index::open(&dir.join("me.sqlite"), WordHash::named("other-model"));
+    let other = Index::open(
+        &dir.join("me.sqlite"),
+        engine(&dir)?,
+        WordHash::named("other-model"),
+    );
     assert!(
         matches!(other, Err(RagError::ModelMismatch { .. })),
         "vectors from another model are refused"
     );
+    // Another device file may hold another model: it gets its own collection,
+    // even when its id differs from the last only by a mapped character.
+    for (file, model) in [
+        ("other", "other-model"),
+        ("under", "wordhash_v1"),
+        ("slash", "wordhash/v1"),
+    ] {
+        let elsewhere = Index::open(
+            &dir.join(format!("{file}.sqlite")),
+            engine(&dir)?,
+            WordHash::named(model),
+        )?;
+        assert!(
+            elsewhere.search("spare key", 5)?.is_empty(),
+            "{model} reads its own collection, never another model's"
+        );
+        elsewhere.add(&Doc::new(model, "Keys", "The spare key is in the car."))?;
+    }
     Ok(())
 }
 

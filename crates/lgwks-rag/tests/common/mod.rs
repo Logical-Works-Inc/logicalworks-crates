@@ -1,9 +1,12 @@
 //! Fixtures shared by the rag simulations: a word-hash embedder, a scratch
-//! directory, an index over it, and a tiny Model2Vec layout on disk.
+//! directory with its own loopback Qdrant double, and an index over both.
+
+pub(crate) mod qdrant;
 
 use std::path::{Path, PathBuf};
 
-use lgwks_rag::{Embedder, Index, RagError};
+use lgwks_rag::{Embedder, Engine, Index, RagError};
+use qdrant::FakeQdrant;
 
 /// Width of the fixture's vectors: wide enough that two distinct words of
 /// these fixtures do not share a slot, so only the synonym table links words.
@@ -72,21 +75,27 @@ impl Embedder for WordHash {
     }
 }
 
-/// A directory for one case, removed when it drops, so a test leaves
-/// nothing in its `TMPDIR` (logicalworks-crates INV-CI-RESIDUE-1).
-pub(crate) struct Scratch(PathBuf);
+/// A directory for one case and the Qdrant double its indexes share, both
+/// gone when it drops, so a test leaves nothing in its `TMPDIR`
+/// (logicalworks-crates INV-CI-RESIDUE-1) and no thread behind it.
+pub(crate) struct Scratch {
+    /// The directory.
+    dir: PathBuf,
+    /// The server every index opened over this scratch talks to.
+    pub(crate) qdrant: FakeQdrant,
+}
 
 impl std::ops::Deref for Scratch {
     type Target = Path;
 
     fn deref(&self) -> &Path {
-        &self.0
+        &self.dir
     }
 }
 
 impl Drop for Scratch {
     fn drop(&mut self) {
-        let removed = std::fs::remove_dir_all(&self.0);
+        let removed = std::fs::remove_dir_all(&self.dir);
         // A second panic while one unwinds aborts the run and hides the first.
         if !std::thread::panicking() {
             assert!(
@@ -105,14 +114,24 @@ pub(crate) fn scratch(name: &str) -> Result<Scratch, RagError> {
         cause: error.to_string(),
     })?;
     let tag = u64::from_le_bytes(tag);
-    Ok(Scratch(
-        std::env::temp_dir().join(format!("lgwks-rag-sim-{tag:016x}-{name}")),
-    ))
+    Ok(Scratch {
+        dir: std::env::temp_dir().join(format!("lgwks-rag-sim-{tag:016x}-{name}")),
+        qdrant: FakeQdrant::start().map_err(io)?,
+    })
 }
 
-/// An index over `dir` with the fixture embedder.
-pub(crate) fn open(dir: &Path) -> Result<Index<WordHash>, RagError> {
-    Index::open(&dir.join("me.sqlite"), WordHash::named("wordhash-v1"))
+/// The engine for tenant `t` on `scratch`'s Qdrant double.
+pub(crate) fn engine(scratch: &Scratch) -> Result<Engine, RagError> {
+    Engine::qdrant(scratch.qdrant.url(), None, "t")
+}
+
+/// An index over `scratch` with the fixture embedder.
+pub(crate) fn open(scratch: &Scratch) -> Result<Index<WordHash>, RagError> {
+    Index::open(
+        &scratch.dir.join("me.sqlite"),
+        engine(scratch)?,
+        WordHash::named("wordhash-v1"),
+    )
 }
 
 /// A model error from an I/O failure while building a fixture.
@@ -121,46 +140,4 @@ pub(crate) fn io(error: std::io::Error) -> RagError {
     RagError::Model {
         cause: boxed.to_string(),
     }
-}
-
-/// Write a Model2Vec layout into `dir`: a WordLevel tokenizer (`[UNK]`,
-/// `hello`, `world`, then `[CLS]` and `[SEP]`) with the BERT post-processor
-/// the real potion tokenizer carries, a 5x2 F32 table whose first three rows
-/// are `rows` and whose special rows are loud (5, -5) and (-7, 3), and a
-/// config with `normalize` on.
-pub(crate) fn tiny_model(dir: &Path, rows: [f32; 6]) -> Result<(), RagError> {
-    let data: Vec<u8> = rows
-        .iter()
-        .chain(&[5.0, -5.0, -7.0, 3.0])
-        .flat_map(|value| value.to_le_bytes())
-        .collect();
-    model_files(dir, "[5,2]", &data)
-}
-
-/// The tiny model's tokenizer and config, with an F32 table of `shape`
-/// (JSON, e.g. `[5,2]`) holding `data`, in `dir`.
-pub(crate) fn model_files(dir: &Path, shape: &str, data: &[u8]) -> Result<(), RagError> {
-    std::fs::create_dir_all(dir).map_err(io)?;
-    let tokenizer = r#"{"version":"1.0","truncation":null,"padding":null,"added_tokens":[],
-        "normalizer":{"type":"Lowercase"},"pre_tokenizer":{"type":"Whitespace"},
-        "post_processor":{"type":"BertProcessing","sep":["[SEP]",4],"cls":["[CLS]",3]},
-        "decoder":null,"model":{"type":"WordLevel",
-        "vocab":{"[UNK]":0,"hello":1,"world":2,"[CLS]":3,"[SEP]":4},"unk_token":"[UNK]"}}"#;
-    let header = format!(
-        r#"{{"embeddings":{{"dtype":"F32","shape":{shape},"data_offsets":[0,{}]}}}}"#,
-        data.len()
-    );
-    let length = u64::try_from(header.len()).map_err(|error| RagError::Model {
-        cause: error.to_string(),
-    })?;
-    let mut file = length.to_le_bytes().to_vec();
-    file.extend_from_slice(header.as_bytes());
-    file.extend_from_slice(data);
-    std::fs::write(dir.join("tokenizer.json"), tokenizer).map_err(io)?;
-    std::fs::write(dir.join("model.safetensors"), &file).map_err(io)?;
-    std::fs::write(
-        dir.join("config.json"),
-        r#"{"model_type":"model2vec","normalize":true}"#,
-    )
-    .map_err(io)
 }
