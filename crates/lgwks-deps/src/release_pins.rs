@@ -10,24 +10,24 @@
 //! so what it writes is what the reader reads back and no other byte moves.
 //!
 //! The state is a plan of `(package, version)` pairs over the sites read from a
-//! tree: read, [`cut`] in memory (checked, never lower, every site agreeing with
-//! the manifests afterwards), then [`write_tree`] writes only the files that
+//! tree: read, [`cut`](crate::release_pins::cut) in memory (checked, never
+//! lower, every site agreeing with the manifests afterwards), then
+//! [`write_tree`](crate::release_pins::write_tree) writes only the files that
 //! changed, so a second run of the same plan writes nothing.
 //!
-//! Bounds, each refused with a typed [`CutError`] and never truncated: 8 MiB a
-//! file, 64 members, 256 locks and 200,000 directory entries a walk.
+//! Bounds, each refused with a typed [`CutError`](crate::release_pins::CutError)
+//! and never truncated: 8 MiB a file, 64 members, 256 locks and 200,000
+//! directory entries a walk.
 
 use std::collections::BTreeSet;
-use std::fmt;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
+mod site;
 mod tree;
 
+pub use site::{CutError, Kind, Release, Site};
 pub use tree::{files_under, read_tree, write_tree};
-
-/// A crate name and a version: a member and its manifest version, or a pin of one.
-pub type Release = (String, String);
 
 /// The most member manifests a tree holds.
 const MAX_MEMBERS: usize = 64;
@@ -38,210 +38,6 @@ const SCAFFOLD_PINS: [(&str, &str); 2] =
 
 /// The `[[package]]` heading of a lock.
 const LOCK_BLOCK: &str = "[[package]]";
-
-/// How a site writes its pins.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum Kind {
-    /// A member's own `Cargo.toml`: the `version` of its `[package]` table.
-    Manifest,
-    /// `name = { version = "v", path = ... }` rows of the root manifest.
-    Workspace,
-    /// `` | `name` | v | `` rows of the README table.
-    Readme,
-    /// `"tag": "name-vV"` entries of `context7.json`.
-    Context7,
-    /// `const NAME: &str = "v";` lines of the `lgwks new` scaffold.
-    Scaffold,
-    /// `[[package]]` blocks of a lock with no `source`.
-    Lock,
-}
-
-/// One pin site: where it is, how it writes a pin, and its text.
-///
-/// ```
-/// use lgwks_deps::release_pins::{Kind, Site};
-/// let site = Site::new("README.md", Kind::Readme, "| `a` | 1.0.0 |\n");
-/// assert_eq!(site.kind(), Kind::Readme);
-/// assert_eq!(site.with_text(String::new()).text(), "");
-/// ```
-#[derive(Clone, Debug)]
-pub struct Site {
-    /// The path from the tree's root, spelled with `/`.
-    label: String,
-    /// How the text writes a pin.
-    kind: Kind,
-    /// The whole text.
-    text: String,
-}
-
-impl Site {
-    /// A site at `label` of `kind` holding `text`; a label that leaves the
-    /// tree's root is refused when the site is written.
-    #[must_use]
-    pub fn new(label: impl Into<String>, kind: Kind, text: impl Into<String>) -> Self {
-        Self {
-            label: label.into(),
-            kind,
-            text: text.into(),
-        }
-    }
-
-    /// The path from the tree's root, spelled with `/`.
-    #[must_use]
-    pub fn label(&self) -> &str {
-        &self.label
-    }
-
-    /// How the text writes a pin.
-    #[must_use]
-    pub const fn kind(&self) -> Kind {
-        self.kind
-    }
-
-    /// Every byte of the site's file, pins included, as a write would store it.
-    #[must_use]
-    pub fn text(&self) -> &str {
-        &self.text
-    }
-
-    /// This site with `text` in place of its own.
-    #[must_use]
-    pub fn with_text(&self, text: String) -> Self {
-        Self {
-            label: self.label.clone(),
-            kind: self.kind,
-            text,
-        }
-    }
-}
-
-/// Why a read, a plan or a write was refused.
-#[derive(Debug)]
-#[non_exhaustive]
-pub enum CutError {
-    /// A file or directory could not be read, or a file written.
-    Io {
-        /// What was being accessed.
-        path: PathBuf,
-        /// What the operating system said.
-        cause: io::Error,
-    },
-    /// A site is bigger than the read bound.
-    TooLarge {
-        /// The site.
-        path: PathBuf,
-        /// The bound, in bytes.
-        limit: u64,
-    },
-    /// A tree holds more than a bound allows.
-    TooMany {
-        /// What was counted.
-        what: &'static str,
-        /// The bound.
-        limit: usize,
-    },
-    /// A manifest has no `[package]` name and version of its own.
-    NoPackage {
-        /// The manifest.
-        label: String,
-    },
-    /// The plan names a package that no manifest of the tree carries.
-    NotMember {
-        /// The package.
-        package: String,
-    },
-    /// A package is named twice, in the plan or by two manifests.
-    Twice {
-        /// The package.
-        package: String,
-    },
-    /// A version is not `MAJOR.MINOR.PATCH` in plain digits.
-    BadVersion {
-        /// The text as given.
-        text: String,
-    },
-    /// The plan moves a package below its manifest version.
-    Downgrade {
-        /// The package.
-        package: String,
-        /// Its manifest version.
-        from: String,
-        /// The version asked for.
-        to: String,
-    },
-    /// A site would still disagree with the manifests after the cut: a pin the
-    /// tool cannot write, or a tag it cannot remove.
-    Drift {
-        /// Each disagreement, as [`drift`] words it.
-        problems: Vec<String>,
-    },
-    /// A label leaves the tree's root, or two trees do not line up.
-    Outside {
-        /// The label.
-        label: String,
-    },
-}
-
-impl fmt::Display for CutError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match *self {
-            Self::Io {
-                ref path,
-                ref cause,
-            } => {
-                write!(formatter, "cannot access {}: {cause}", path.display())
-            }
-            Self::TooLarge { ref path, limit } => {
-                write!(formatter, "{} is over {limit} bytes", path.display())
-            }
-            Self::TooMany { what, limit } => write!(formatter, "more than {limit} {what}"),
-            Self::NoPackage { ref label } => {
-                write!(formatter, "{label} has no [package] name and version")
-            }
-            Self::NotMember { ref package } => write!(formatter, "{package} is not a member"),
-            Self::Twice { ref package } => write!(formatter, "{package} is named twice"),
-            Self::BadVersion { ref text } => {
-                write!(
-                    formatter,
-                    "{text:?} is not MAJOR.MINOR.PATCH in plain digits"
-                )
-            }
-            Self::Downgrade {
-                ref package,
-                ref from,
-                ref to,
-            } => write!(formatter, "{package} is {from}, and {to} is lower"),
-            Self::Drift { ref problems } => {
-                write!(
-                    formatter,
-                    "the cut would leave drift:\n{}",
-                    problems.join("\n")
-                )
-            }
-            Self::Outside { ref label } => {
-                write!(formatter, "{label} is not a path inside the tree")
-            }
-        }
-    }
-}
-
-impl std::error::Error for CutError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match *self {
-            Self::Io { ref cause, .. } => Some(cause),
-            Self::TooLarge { .. }
-            | Self::TooMany { .. }
-            | Self::NoPackage { .. }
-            | Self::NotMember { .. }
-            | Self::Twice { .. }
-            | Self::BadVersion { .. }
-            | Self::Downgrade { .. }
-            | Self::Drift { .. }
-            | Self::Outside { .. } => None,
-        }
-    }
-}
 
 /// Logs `error` where it arose, then hands it back as the `Err`.
 fn refuse<T>(error: CutError, site: &'static str) -> Result<T, CutError> {
