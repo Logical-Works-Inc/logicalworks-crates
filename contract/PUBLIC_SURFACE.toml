@@ -391,10 +391,13 @@
 "crates/lgwks-gpu/src/window.rs" = 2
 "crates/lgwks-rag/src/chunk.rs" = 1
 "crates/lgwks-rag/src/embed.rs" = 5
+# The engine a setting chooses: ENGINE_VAR, ENGINE_KEY_VAR, Engine, qdrant, from_env, tenant (ADR 0126, #1325).
+"crates/lgwks-rag/src/engine.rs" = 6
 "crates/lgwks-rag/src/error.rs" = 1
 "crates/lgwks-rag/src/index.rs" = 11
 "crates/lgwks-rag/src/index/doc.rs" = 7
-"crates/lgwks-rag/src/lib.rs" = 5
+# +1: the re-export of the engine items (ADR 0126, #1325).
+"crates/lgwks-rag/src/lib.rs" = 6
 "crates/lgwks-rag/src/profile.rs" = 3
 "crates/lgwks-search/src/answer.rs" = 8
 "crates/lgwks-search/src/cache.rs" = 6
@@ -422,7 +425,8 @@
 "crates/lgwks-std/src/hash.rs" = 21
 "crates/lgwks-std/src/hex.rs" = 4
 # +2: `Options::proxy` and the `Proxy` re-export; the default proxy choice is ADR 0110 (#1169).
-"crates/lgwks-std/src/http.rs" = 33
+# +1: `put_with`, the verb Qdrant creates collections and shard keys with (ADR 0126, #1325).
+"crates/lgwks-std/src/http.rs" = 34
 "crates/lgwks-std/src/http/address.rs" = 2
 "crates/lgwks-std/src/http/exchange.rs" = 1
 "crates/lgwks-std/src/http/pool.rs" = 12
@@ -510,6 +514,8 @@
 "crates/lgwks-std/src/process/command/child.rs" = 8
 # One example per digest door (#1184).
 "crates/lgwks-std/src/sign.rs" = 2
+# One example for the door whose bound changed: `RequestFeed::new` (`S: PartialEq`, #1270).
+"crates/lgwks-bot/src/ecs/requests.rs" = 1
 # One example per new door: the OpenFlags constructors and setters (ADR 0122).
 "crates/lgwks-std/src/fs/capability.rs" = 4
 # lgwks_search and lgwks_rag carry sentinel's examples, one per public item (ADR 0121).
@@ -520,6 +526,8 @@
 "crates/lgwks-gpu/src/timing.rs" = 8
 "crates/lgwks-gpu/src/window.rs" = 2
 "crates/lgwks-rag/src/embed.rs" = 5
+# One example per door of the engine: ENGINE_VAR, ENGINE_KEY_VAR, Engine, qdrant, from_env and tenant (ADR 0126, #1325).
+"crates/lgwks-rag/src/engine.rs" = 6
 "crates/lgwks-rag/src/error.rs" = 1
 "crates/lgwks-rag/src/index.rs" = 10
 "crates/lgwks-rag/src/index/doc.rs" = 7
@@ -734,7 +742,8 @@
 # The replace, its error and both syncs show their direct call (#1141).
 "crates/lgwks-std/src/fs/replace.rs" = 4
 # #1169: the proxy opt-in sits on an egress builder, below `script!`, so its doors show their direct call.
-"crates/lgwks-std/src/http.rs" = 1
+# #1325: `put_with` has no `script!` word, so its door shows its direct call (ADR 0126).
+"crates/lgwks-std/src/http.rs" = 2
 "crates/lgwks-std/src/http/pool.rs" = 1
 "crates/lgwks-std/src/http/proxy.rs" = 1
 "crates/lgwks-std/src/http/response.rs" = 9

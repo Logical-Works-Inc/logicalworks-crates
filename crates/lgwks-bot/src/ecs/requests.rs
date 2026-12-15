@@ -8,8 +8,11 @@
 //! request that panicked. Tenancy is the feed's, not the handler's: the host
 //! keeps one state per tenant and hands a request only its own tenant's, so no
 //! handler can read a neighbour's state however it is written. The tenants a
-//! feed holds are bounded ([`MAX_TENANTS`]); a request for one more is
-//! answered `503` without reaching the handler.
+//! feed holds are bounded ([`MAX_TENANTS`], split evenly among its workers, a
+//! tenant's worker fixed by its name): a request for a tenant its worker has
+//! no room for replaces the oldest tenant that holds nothing (a state equal to
+//! `S::default()`, no command out) and is answered `503` without reaching the
+//! handler only when there is none. A tenant with state is never dropped.
 //!
 //! A handler is synchronous and runs only on the worker that owns its tenant,
 //! holding no lock: a request waits at most for the requests already queued
@@ -188,6 +191,12 @@ pub struct RequestCounts {
     /// Requests refused before the handler: the feed closed, the tenant
     /// ceiling reached, a full mailbox, or a spent step budget.
     pub refused: u64,
+    /// Tenants dropped at the ceiling because they held nothing; one that
+    /// holds state is never dropped.
+    pub evicted: u64,
+    /// Looks at the tenants parked behind a command out, after a reply settled
+    /// without its answer reaching the tenant's worker.
+    pub swept: u64,
     /// Tenants the feed holds state for.
     pub tenants: usize,
     /// Handler panics the host contained and rebuilt the tenant from its log.
@@ -243,7 +252,7 @@ struct ServeCell<F, S> {
 impl<F, S> Cell for ServeCell<F, S>
 where
     F: Fn(&Request<'_>, &mut S) -> Response + Send + Sync + 'static,
-    S: Clone + Default + Send + 'static,
+    S: Clone + Default + PartialEq + Send + 'static,
 {
     type State = S;
     /// Shared, so keeping a request in the tail is a reference count, not a
@@ -301,9 +310,25 @@ impl RequestFeed {
     /// A feed answering every request with `serve`, given the state of the
     /// request's own tenant, created by `S::default()` on that tenant's first
     /// request. `S` is `Clone` because each tenant's log checkpoints its state
-    /// by cloning it, which is what lets a panic rebuild the state exactly.
+    /// by cloning it, which is what lets a panic rebuild the state exactly, and
+    /// `PartialEq` so a full feed can tell a tenant still at `S::default()`,
+    /// which it may drop for a newcomer, from one that holds state.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # #[cfg(feature = "edge")] {
+    /// use lgwks_bot::ecs::{RequestFeed, Response};
+    ///
+    /// let feed = RequestFeed::new(|_request, count: &mut u64| {
+    ///     *count = count.saturating_add(1);
+    ///     Response::new(200, count.to_string().into_bytes())
+    /// });
+    /// assert_eq!(feed.counts().evicted, 0);
+    /// # }
+    /// ```
     #[must_use]
-    pub fn new<S: Clone + Default + Send + 'static>(
+    pub fn new<S: Clone + Default + PartialEq + Send + 'static>(
         serve: impl Fn(&Request<'_>, &mut S) -> Response + Send + Sync + 'static,
     ) -> Self {
         Self::with_mailbox_bound(serve, DEFAULT_MAILBOX_BOUND)
@@ -315,7 +340,7 @@ impl RequestFeed {
     /// Crate-private until a caller outside the crate sizes its own mailbox;
     /// the edge's backpressure test is the caller today.
     #[must_use]
-    pub(crate) fn with_mailbox_bound<S: Clone + Default + Send + 'static>(
+    pub(crate) fn with_mailbox_bound<S: Clone + Default + PartialEq + Send + 'static>(
         serve: impl Fn(&Request<'_>, &mut S) -> Response + Send + Sync + 'static,
         mailbox_bound: usize,
     ) -> Self {
@@ -418,12 +443,16 @@ impl RequestFeed {
         let HostCounts {
             settled,
             refused,
+            evicted,
+            swept,
             tenants,
             panicked,
         } = self.host.counts();
         RequestCounts {
             settled,
             refused,
+            evicted,
+            swept,
             tenants,
             panicked,
             probes: self.probes.load(Ordering::Relaxed),

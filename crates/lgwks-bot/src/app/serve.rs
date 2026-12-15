@@ -25,7 +25,7 @@ use crate::rt::edge::{
 use crate::rt::sync::CancellationToken;
 
 /// What every request of one serve reads.
-pub(super) struct Edge<S: Clone + Default + Send + 'static> {
+pub(super) struct Edge<S: Clone + Default + PartialEq + Send + 'static> {
     /// The tenants.
     host: Arc<CellHost<AppCell<S>>>,
     /// Who decides who a request is, when the app names one.
@@ -62,7 +62,7 @@ impl Wire {
 
 impl<S> Edge<S>
 where
-    S: Clone + Default + Send + 'static,
+    S: Clone + Default + PartialEq + Send + 'static,
 {
     /// The edge over `host`.
     pub(super) fn new(
@@ -98,7 +98,7 @@ pub(super) fn serve_host<S>(
     stop: &EdgeStop,
 ) -> Result<(), AppError>
 where
-    S: Clone + Default + Send + 'static,
+    S: Clone + Default + PartialEq + Send + 'static,
 {
     let host = Arc::clone(&edge.host);
     let served = serve_http(edge, wire, stop);
@@ -111,7 +111,7 @@ where
 /// has drained.
 fn serve_http<S>(edge: Edge<S>, wire: Wire, stop: &EdgeStop) -> Result<(), AppError>
 where
-    S: Clone + Default + Send + 'static,
+    S: Clone + Default + PartialEq + Send + 'static,
 {
     // Blocking a thread a runtime already drives panics in the driver and
     // stalls every task parked on it; refuse before the driver is taken.
@@ -201,7 +201,7 @@ pub(super) async fn ingress<S>(
     request: HttpRequest,
 ) -> HttpResponse
 where
-    S: Clone + Default + Send + 'static,
+    S: Clone + Default + PartialEq + Send + 'static,
 {
     let (parts, body) = request.into_parts();
     let Some(recorder) = edge.recorder.as_deref() else {
@@ -222,7 +222,7 @@ async fn respond<S>(
     arrival: Option<&mut Arrival>,
 ) -> HttpResponse
 where
-    S: Clone + Default + Send + 'static,
+    S: Clone + Default + PartialEq + Send + 'static,
 {
     if let Some(probe) = liveness(parts.method.as_str(), parts.uri.path(), &edge.stop) {
         if let Some(arrival) = arrival {

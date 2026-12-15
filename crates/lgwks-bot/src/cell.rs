@@ -43,10 +43,13 @@ use std::sync::Arc;
 mod host;
 mod mailbox;
 mod reply;
+mod shard;
 #[cfg(test)]
 mod sim_cell;
 
 pub(crate) use host::{CellHost, DynHost, HostCounts};
+#[cfg(test)]
+pub(crate) use host::{shard_capacity, shard_of, worker_count};
 pub(crate) use mailbox::{Mailbox, PushRefused};
 pub(crate) use reply::{PendingReply, ReplySlot};
 
@@ -540,7 +543,9 @@ impl EffectRunner for ReplyRunner {
 /// rebuilds the same state.
 pub(crate) trait Cell: Send + Sync + 'static {
     /// The tenant's state: the fold of its log, cloned into each checkpoint.
-    type State: Clone + Default + Send + 'static;
+    /// `PartialEq` lets a full host tell a tenant that holds nothing (its
+    /// state is the default) from one that must keep its place.
+    type State: Clone + Default + PartialEq + Send + 'static;
     /// One logged command, kept in the tail until the next checkpoint.
     type Message: Clone + Send + 'static;
 

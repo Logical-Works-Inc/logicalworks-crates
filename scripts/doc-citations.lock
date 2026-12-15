@@ -21,8 +21,8 @@ crates/lgwks-bot/src/cap.rs:207	pub struct Deficit {
 crates/lgwks-bot/src/cap.rs:293	pub fn to_grant_set(&self) -> GrantSet {
 crates/lgwks-bot/src/cap.rs:457	pub(crate) fn new(mut caps: Vec<Cap>, blocking: BlockingPool) -> Self {
 crates/lgwks-bot/src/cap.rs:596	pub fn check(&self, required: &[Cap]) -> Result<(), KernelError> {
-crates/lgwks-bot/src/cell.rs:543	type State: Clone + Default + Send + 'static;
-crates/lgwks-bot/src/cell/host.rs:16	use std::panic::{AssertUnwindSafe, catch_unwind};
+crates/lgwks-bot/src/cell.rs:548	type State: Clone + Default + PartialEq + Send + 'static;
+crates/lgwks-bot/src/cell/host.rs:27	use std::panic::{AssertUnwindSafe, catch_unwind};
 crates/lgwks-bot/src/domain/cas.rs:147	fn effect_lifetime(&self) -> verb::EffectLifetime {
 crates/lgwks-bot/src/domain/sys.rs:47	/// rest is drained and counted, never retained.
 crates/lgwks-bot/src/ecs.rs:219	pub(crate) use crate::cell::SubmitRefused;
@@ -37,7 +37,7 @@ crates/lgwks-bot/src/ecs/fold.rs:96	if !inspect_polled(&mut state.error, state.b
 crates/lgwks-bot/src/ecs/fold.rs:257	first_error = std::mem::replace(result, Ok(None)).err();
 crates/lgwks-bot/src/ecs/fold.rs:473	plan_chain(
 crates/lgwks-bot/src/ecs/fold.rs:716	*failure = Some(error);
-crates/lgwks-bot/src/ecs/requests.rs:290	fn auto_workers() -> usize {
+crates/lgwks-bot/src/ecs/requests.rs:299	fn auto_workers() -> usize {
 crates/lgwks-bot/src/ecs/state.rs:40	pub(super) error: Option<EcsError>,
 crates/lgwks-bot/src/ecs/state.rs:163	observe_fold(self);
 crates/lgwks-bot/src/ecs/watchdog.rs:36	pub(super) const MAX_IN_FLIGHT_POLLS: usize = 32;

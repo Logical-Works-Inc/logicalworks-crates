@@ -178,7 +178,7 @@ pub(super) type TenantLimits = Arc<dyn Fn(&str) -> EdgeLimits + Send + Sync>;
 
 impl<S> super::App<S>
 where
-    S: Clone + Default + Send + 'static,
+    S: Clone + Default + PartialEq + Send + 'static,
 {
     /// Hold every tenant to `limits` at the edge, rates refilled on `clock`.
     ///

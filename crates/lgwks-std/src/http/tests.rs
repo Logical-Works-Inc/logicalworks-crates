@@ -747,5 +747,6 @@ fn a_see_other_redirect_turns_a_post_into_a_bodiless_get() -> Result<(), Box<dyn
 }
 
 mod pool;
+mod put;
 mod redirects_and_ceilings;
 mod streaming;

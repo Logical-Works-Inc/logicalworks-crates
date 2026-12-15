@@ -103,6 +103,7 @@ mod sim_http;
 mod sim_http_address;
 mod sim_http_pool;
 mod sim_http_proxy;
+mod sim_http_put;
 mod sim_http_stream;
 mod sim_http_tls;
 mod sim_id;

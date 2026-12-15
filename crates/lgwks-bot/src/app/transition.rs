@@ -257,7 +257,7 @@ fn bounded(mut effects: Vec<Effect>) -> Vec<Effect> {
 
 impl<S> Cell for AppCell<S>
 where
-    S: Clone + Default + Send + 'static,
+    S: Clone + Default + PartialEq + Send + 'static,
 {
     type State = S;
     type Message = AppMessage;
@@ -349,14 +349,14 @@ where
 }
 
 /// Where answers re-enter: the tenant's own mailbox, as `on` messages.
-pub(super) struct Answers<S: Clone + Default + Send + 'static> {
+pub(super) struct Answers<S: Clone + Default + PartialEq + Send + 'static> {
     /// The host answers re-enter through.
     host: HostSlot<S>,
 }
 
 impl<S> Answers<S>
 where
-    S: Clone + Default + Send + 'static,
+    S: Clone + Default + PartialEq + Send + 'static,
 {
     /// Answers with no host yet.
     pub(super) fn new() -> Self {
@@ -375,7 +375,7 @@ fn settle(slot: Option<&Arc<ReplySlot>>, status: u16, body: &[u8]) {
 
 impl<S> Feedback for Answers<S>
 where
-    S: Clone + Default + Send + 'static,
+    S: Clone + Default + PartialEq + Send + 'static,
 {
     fn feed(
         &self,
@@ -422,7 +422,7 @@ where
 /// The app's runner: the first `Reply` answers the request; every other
 /// effect is checked against the grants and served by the provider, a command
 /// on a pool of its own, and its answer fed back through the tenant's mailbox.
-pub(super) struct AppRunner<S: Clone + Default + Send + 'static> {
+pub(super) struct AppRunner<S: Clone + Default + PartialEq + Send + 'static> {
     /// The caps dispatch may run under.
     grants: GrantSet,
     /// Who serves the granted effects.
@@ -440,7 +440,7 @@ pub(super) struct AppRunner<S: Clone + Default + Send + 'static> {
 
 impl<S> AppRunner<S>
 where
-    S: Clone + Default + Send + 'static,
+    S: Clone + Default + PartialEq + Send + 'static,
 {
     /// A runner over `grants` and `provider`, bound to its host later.
     pub(super) fn new(
@@ -597,7 +597,7 @@ where
 
 impl<S> EffectRunner for AppRunner<S>
 where
-    S: Clone + Default + Send + 'static,
+    S: Clone + Default + PartialEq + Send + 'static,
 {
     fn run(
         &self,

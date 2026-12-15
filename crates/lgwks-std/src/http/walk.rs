@@ -30,6 +30,13 @@ pub(super) enum Method<'body> {
         /// The request body.
         body: &'body [u8],
     },
+    /// A PUT of `body` labelled `content_type`.
+    Put {
+        /// The `Content-Type` sent with the body.
+        content_type: &'body str,
+        /// The request body.
+        body: &'body [u8],
+    },
 }
 
 /// Headers never forwarded past the first hop, whatever the target's origin.
@@ -248,6 +255,8 @@ fn failure_unprintable_location(header: &[u8]) -> Error {
 /// ureq's rule, kept: 307 and 308 keep the method, so a POST under them would
 /// replay its body at a target the caller never named, and is refused; every
 /// other redirect turns a POST into a bodiless GET, as curl and browsers do.
+/// A PUT is never followed: replayed it writes where the caller never named,
+/// and turned into a GET it reports a write that never happened.
 fn next_method<'body>(
     status: ureq::http::StatusCode,
     method: Method<'body>,
@@ -258,6 +267,11 @@ fn next_method<'body>(
             FailureStage::Redirect,
             FailureKind::Transport,
             Some("a 307/308 redirect would resend the request body; not followed".to_owned()),
+        )),
+        Method::Put { .. } => Err(failure(
+            FailureStage::Redirect,
+            FailureKind::Transport,
+            Some("a redirect of a PUT would drop or resend its body; not followed".to_owned()),
         )),
         Method::Post { .. } | Method::Get => Ok(Method::Get),
     }
@@ -326,6 +340,21 @@ fn send_hop<'headers>(
                 with_user_agent(
                     agent
                         .post(target)
+                        .config()
+                        .timeout_global(remaining)
+                        .timeout_resolve(resolve)
+                        .build(),
+                    user_agent,
+                )
+                .header("Content-Type", content_type),
+                |call, header| call.header(header.0.as_str(), header.1.as_str()),
+            )
+            .send(body),
+        Method::Put { content_type, body } => headers
+            .fold(
+                with_user_agent(
+                    agent
+                        .put(target)
                         .config()
                         .timeout_global(remaining)
                         .timeout_resolve(resolve)

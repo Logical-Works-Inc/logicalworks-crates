@@ -14,7 +14,8 @@ use core::pin::Pin;
 use core::task::{Context, Poll, Waker};
 #[cfg(test)]
 use std::sync::Condvar;
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 use super::CellError;
 use crate::ecs::Response;
@@ -28,6 +29,8 @@ struct ReplyInner {
     done: bool,
     /// The async waiter to wake, if it polled pending.
     waker: Option<Waker>,
+    /// The shard flag a completion no worker applied raises.
+    watcher: Option<Arc<AtomicBool>>,
 }
 
 /// One answer, awaited by at most one submitter and completed by one worker.
@@ -57,6 +60,7 @@ impl ReplySlot {
                 settled: None,
                 done: false,
                 waker: None,
+                watcher: None,
             }),
             #[cfg(test)]
             bell: Condvar::new(),
@@ -85,13 +89,41 @@ impl ReplySlot {
     pub(crate) fn is_settled(&self) -> bool {
         match self.lock() {
             Ok(guard) => guard.done,
-            Err(_) => false,
+            Err(error) => {
+                lgwks_std::trace::debug!(%error, "cell: an unreadable reply slot reads as unsettled");
+                false
+            }
         }
     }
 
-    /// Set the answer and wake the waiter, unless one is already set.
+    /// Raise `flag` when this slot settles by any completion but
+    /// [`ReplySlot::complete_applied`], or at once when it already has.
+    pub(crate) fn watch(&self, flag: &Arc<AtomicBool>) {
+        match self.lock() {
+            Ok(mut guard) if !guard.done => guard.watcher = Some(Arc::clone(flag)),
+            Ok(_) => flag.store(true, Ordering::Release),
+            Err(error) => {
+                lgwks_std::trace::debug!(%error, "cell: an unreadable reply slot raises its watcher");
+                flag.store(true, Ordering::Release);
+            }
+        }
+    }
+
+    /// Set the answer and wake the waiter, unless one is already set. The
+    /// slot's watcher, if any, is raised: no worker applied this answer.
     pub(crate) fn complete(&self, response: Response) {
-        let waker = match self.lock() {
+        self.finish(response, true);
+    }
+
+    /// Set the answer a worker applied to the slot's own tenant, which the
+    /// worker files itself, so the watcher is not raised.
+    pub(crate) fn complete_applied(&self, response: Response) {
+        self.finish(response, false);
+    }
+
+    /// Set the answer, wake the waiter and, when `raise`, the watcher.
+    fn finish(&self, response: Response, raise: bool) {
+        let (waker, watcher) = match self.lock() {
             Ok(mut guard) => {
                 if guard.done {
                     lgwks_std::trace::debug!("cell: a second completion for one reply is dropped");
@@ -99,10 +131,16 @@ impl ReplySlot {
                 }
                 guard.settled = Some(response);
                 guard.done = true;
-                guard.waker.take()
+                (guard.waker.take(), guard.watcher.take())
             }
-            Err(_) => return,
+            Err(error) => {
+                lgwks_std::trace::debug!(%error, "cell: a completion for an unreadable reply slot is dropped");
+                return;
+            }
         };
+        if let Some(flag) = watcher.filter(|_| raise) {
+            flag.store(true, Ordering::Release);
+        }
         if let Some(waker) = waker {
             waker.wake();
         }

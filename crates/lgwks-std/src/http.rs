@@ -671,6 +671,33 @@ pub fn post_with(
     exchange(url, Method::Post { content_type, body }, options)
 }
 
+/// PUT `body` to `url` with `content_type` and `options`.
+///
+/// A redirect of a PUT is never followed: it fails at
+/// [`FailureStage::Redirect`], whatever the redirect policy.
+///
+/// ```no_run
+/// use lgwks_std::http::{Options, put_with};
+/// # fn run() -> Result<(), lgwks_std::http::Error> {
+/// let body = br#"{"vectors":{"size":512,"distance":"Cosine"}}"#;
+/// let created = put_with(
+///     "http://127.0.0.1:6333/collections/notes",
+///     "application/json",
+///     body,
+///     &Options::default(),
+/// )?;
+/// assert_eq!(created.status(), 200);
+/// # Ok(()) }
+/// ```
+pub fn put_with(
+    url: &str,
+    content_type: &str,
+    body: &[u8],
+    options: &Options,
+) -> Result<Response, Error> {
+    exchange(url, Method::Put { content_type, body }, options)
+}
+
 // The exchange itself: URL validation, the one-shot agent, the bounded body
 // read, and ureq's errors folded into this module's. The redirect walk that
 // decides which caller headers each hop carries lives in `walk` so the hop
