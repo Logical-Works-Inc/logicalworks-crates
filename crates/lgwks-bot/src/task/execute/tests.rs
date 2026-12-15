@@ -61,3 +61,19 @@ fn execute_grants_and_the_repair_delta_cover_together() -> TestResult {
     );
     Ok(())
 }
+
+/// #1270: a refused mint is no identity, so `storeless` refuses the run with
+/// its reason; the refusal is logged where it happens, never dropped.
+#[cfg(feature = "ephemeral")]
+#[test]
+fn the_run_store_refusal_still_names_no_identity() -> TestResult {
+    let run = RunId::from_hex(&format!("2{}", "0".repeat(31)))?;
+    assert_eq!(super::minted(Err(crate::effect::MintError::Zero)), None);
+    assert_eq!(super::minted(Ok(run)), Some(run));
+    let store_kept = host(GrantSet::empty())?;
+    assert!(
+        store_kept.storeless(None, Some(run)).is_none(),
+        "a minted identity lets a fresh run through"
+    );
+    Ok(())
+}
