@@ -253,7 +253,8 @@
 "crates/lgwks-bot/src/rt/process.rs" = 31
 "crates/lgwks-bot/src/rt/process/confine.rs" = 25
 "crates/lgwks-bot/src/rt/process/frames.rs" = 17
-"crates/lgwks-bot/src/rt/runtime.rs" = 17
+# +1: try_block_on, the fallible twin of block_on (#1279).
+"crates/lgwks-bot/src/rt/runtime.rs" = 18
 "crates/lgwks-bot/src/rt/serve.rs" = 19
 "crates/lgwks-bot/src/rt/serve/openapi.rs" = 9
 "crates/lgwks-bot/src/rt/serve/route.rs" = 6
@@ -272,7 +273,8 @@
 "crates/lgwks-bot/src/rt/task.rs" = 13
 "crates/lgwks-bot/src/rt/tenancy.rs" = 33
 "crates/lgwks-bot/src/rt/time.rs" = 20
-"crates/lgwks-bot/src/script.rs" = 33
+# +1: the re-export of try_block_on (#1279).
+"crates/lgwks-bot/src/script.rs" = 34
 "crates/lgwks-bot/src/script/admit.rs" = 21
 "crates/lgwks-bot/src/script/approval.rs" = 10
 "crates/lgwks-bot/src/script/approval_policy.rs" = 4

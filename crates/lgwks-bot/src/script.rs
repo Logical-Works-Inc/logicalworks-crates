@@ -155,6 +155,9 @@ use crate::rt::clock as rt_clock;
 /// surface drives a flow from synchronous code, since the crate root re-exports
 /// only `script!`, `try_join!`, `script`, `kernel` and `app` (#1016).
 pub use crate::rt::runtime::block_on;
+/// Run a flow to completion on the crate-owned driver, or get the OS's refusal
+/// of the driver as an error (#1279).
+pub use crate::rt::runtime::try_block_on;
 pub use admit::{
     Gate, RefusalRecord, admit, admit_at, intervention_of, provenance_of, read_refusal, refusal_of,
     refusal_record,

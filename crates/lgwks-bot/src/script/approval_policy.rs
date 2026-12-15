@@ -53,7 +53,7 @@ pub trait EffectPolicy: Send + Sync {
 ///
 /// [`EffectLifetime::Local`] actions are [`EffectDisposition::Reversible`];
 /// everything else is [`EffectDisposition::NeedsConfirmation`]. A test that
-/// drives an external stub installs its own policy explicitly, so the suite
+/// drives a scripted external service installs its own policy explicitly, so the suite
 /// never leans on a default to run an effect.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
@@ -83,7 +83,7 @@ impl EffectPolicy for DefaultPolicy {
 ///
 /// The door tests use to name the policy an external action runs under, with
 /// the reason beside it: the default ([`DefaultPolicy`]) gates every external
-/// action, and a test that drives a stub installs its own explicitly rather
+/// action, and a test that drives a scripted service installs its own explicitly rather
 /// than leaning on the default to run an effect.
 pub async fn with_effect_policy<P, R>(policy: P, body: impl Future<Output = R>) -> R
 where
