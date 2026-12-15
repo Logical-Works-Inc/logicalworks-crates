@@ -804,3 +804,33 @@ feature = "always"
 default = "on"
 words = ["personalization", "user profile", "private rerank", "sealed sync", "on-device profile"]
 replaces = ["a server-side interest profile", "plaintext profile sync"]
+
+[[capability]]
+name = "GPU window"
+path = "lgwks_gpu::open"
+file = "crates/lgwks-gpu/src/window.rs"
+crate = "lgwks_gpu"
+feature = "always"
+default = "on"
+words = ["gpu window", "gpui", "metal window", "draw a scene", "gpu rendering", "native window"]
+replaces = ["a hand-rolled wgpu surface", "a windowing loop with no frame budget"]
+
+[[capability]]
+name = "GPU backend check"
+path = "lgwks_gpu::probe"
+file = "crates/lgwks-gpu/src/probe.rs"
+crate = "lgwks_gpu"
+feature = "always"
+default = "on"
+words = ["gpu available", "headless check", "backend probe", "has a display", "software renderer"]
+replaces = ["a window call that aborts on a host with no display"]
+
+[[capability]]
+name = "frame timings"
+path = "lgwks_gpu::FrameTimings"
+file = "crates/lgwks-gpu/src/timing.rs"
+crate = "lgwks_gpu"
+feature = "always"
+default = "on"
+words = ["frame timings", "frame time percentiles", "p99 frame", "frame ring", "frame clock"]
+replaces = ["an unbounded list of frame times", "a frame timer that reads the system clock"]

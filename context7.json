@@ -1,7 +1,7 @@
 {
   "$schema": "https://context7.com/schema/context7.json",
   "projectTitle": "Logical Works Crates",
-  "description": "Nine Rust crates for orchestration & dependency discipline: lgwks_bot script! for bounded, tenant-keyed async flows; lgwks_std primitives; lgwks_ast parsers; lgwks_deps audited dependency storefront; lgwks_auth post-quantum signatures and sealing; lgwks_search web search behind a pay-once cache; lgwks_rag on-device private retrieval; drishti frontend core.",
+  "description": "Ten Rust crates for orchestration & dependency discipline: lgwks_bot script! for bounded, tenant-keyed async flows; lgwks_std primitives; lgwks_ast parsers; lgwks_deps audited dependency storefront; lgwks_auth post-quantum signatures and sealing; lgwks_search web search behind a pay-once cache; lgwks_rag on-device private retrieval; lgwks_gpu a GPU window with frame timings and a headless backend check; drishti frontend core.",
   "folders": [
     "crates"
   ],
@@ -81,6 +81,9 @@
     },
     {
       "tag": "lgwks_rag-v0.1.0"
+    },
+    {
+      "tag": "lgwks_gpu-v0.1.0"
     }
   ]
 }

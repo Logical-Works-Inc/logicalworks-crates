@@ -9,6 +9,7 @@ members = [
     "crates/lgwks-auth",
     "crates/lgwks-search",
     "crates/lgwks-rag",
+    "crates/lgwks-gpu",
 ]
 resolver = "2"
 
@@ -34,6 +35,7 @@ lgwks_macros = { version = "2.2.2", path = "crates/lgwks-macros" }
 # The storefront's default selection is empty; dependents opt into storefront
 # features such as `tokio` explicitly.
 lgwks_deps = { version = "9.3.3", path = "crates/lgwks-deps", default-features = false }
+lgwks_gpu = { version = "0.1.0", path = "crates/lgwks-gpu" }
 
 [profile.release]
 opt-level = 3

@@ -1,11 +1,9 @@
 # Should I use logicalworks-crates?
 
-`logicalworks-crates` is the Rust repository of Logical Works Incorporated: nine
-independently versioned crates, each usable alone (`lgwks_std`, `lgwks_bot`,
-`lgwks_ast`, `lgwks_macros`, `lgwks_deps`, `lgwks_auth`, `lgwks_search`, `lgwks_rag` and `drishti`, at the versions the
+`logicalworks-crates` is the Rust repository of Logical Works Incorporated: ten independently versioned crates, each usable alone (`lgwks_std`, `lgwks_bot`,
+`lgwks_ast`, `lgwks_macros`, `lgwks_deps`, `lgwks_auth`, `lgwks_search`, `lgwks_rag`, `lgwks_gpu` and `drishti`, at the versions the
 [root README](../README.md#crates) lists). It is not a framework and not a rewrite of the
-ecosystem: it is the layer where a program's authority, its dependency graph and
-its code reading are decided once instead of in every project.
+ecosystem: it is the layer where a program's authority, its dependency graph and its code reading are decided once instead of in every project.
 
 For `lgwks_bot` against Temporal and raw tokio, see [the comparison](comparison-vs-temporal-tokio.md).
 
@@ -41,6 +39,7 @@ ecosystem, a support contract, or a package whose bus factor you can ignore.
   with cited AI answers. → `lgwks_search` (`Search`, `ProviderSpec`).
 - You want search over a person's own data on their device, with a profile that
   leaves it only sealed. → `lgwks_rag` (`Index`, `SealKey`).
+- You want a GPU window with typed errors, frame timings and a check that is safe on a host with no display. → `lgwks_gpu` (`open`, `probe`).
 - You want the Logical Works brand as data (tokens with WCAG grades, the eleven
   seeded ink effects) or a GPU residency model whose every frame replays by seed.
   → `drishti` (`drishti tokens`, `drishti ink`, `drishti present`).
@@ -62,7 +61,7 @@ ecosystem, a support contract, or a package whose bus factor you can ignore.
 - **You want a distributed system.** These crates refuse a network path rather
   than pretend; read [distributed boundaries](distributed-boundaries.md) first.
 - **`MPL-2.0` is a problem for you.** `lgwks_bot` is file-level copyleft;
-  `lgwks_std`, `lgwks_ast`, `lgwks_deps`, `lgwks_macros`, `lgwks_auth`, `lgwks_search`, `lgwks_rag` and `drishti` are Apache-2.0. The rule and the
+  `lgwks_std`, `lgwks_ast`, `lgwks_deps`, `lgwks_macros`, `lgwks_auth`, `lgwks_search`, `lgwks_rag`, `lgwks_gpu` and `drishti` are Apache-2.0. The rule and the
   commercial licence are in [`LICENSING.md`](../LICENSING.md).
 - **You need breadth.** One crate here does not replace a stack: adopting
   `lgwks_ast` does not ask you to drop tokio or serde, and adopting `lgwks_bot`
@@ -80,6 +79,7 @@ ecosystem, a support contract, or a package whose bus factor you can ignore.
 | `lgwks_auth` | A key must stay safe past 2030: release signing, identity records, data sealed to a recipient | You need FIPS 140-3 validated modules or a TLS stack; it is neither |
 | `lgwks_search` | An app or an agent searches the web, and a repeat query or an outage must not cost a paid call | You need your own crawler or index of the web; it calls a provider |
 | `lgwks_rag` | Search runs over a person's own notes, mail or files, on their device, with private ranking | You need a shared vector database for many users' data |
+| `lgwks_gpu` | A tool opens a GPU window and must learn, without crashing, that a server has none | You need widgets, text input or a Linux window today: GPUI builds on macOS and Windows only here |
 | `drishti` | You want the brand's tokens, ink effects or residency model as deterministic, replayable code, or its design publication | You need a usable UI framework today: its proof gates G01–G15 are blocked and no browser host exists |
 
 ## What you are not buying

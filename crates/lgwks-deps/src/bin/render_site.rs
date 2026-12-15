@@ -143,7 +143,7 @@ struct Crate {
 }
 
 /// The crates this repository publishes.
-const CRATES: [Crate; 9] = [
+const CRATES: [Crate; 10] = [
     Crate {
         name: "lgwks_std",
         summary: "JSON, RON and wire codecs, blocking HTTP, retry policies, time, ids, hashing, globs and structured logging — no async runtime required",
@@ -175,6 +175,10 @@ const CRATES: [Crate; 9] = [
     Crate {
         name: "lgwks_rag",
         summary: "On-device hybrid retrieval: SQLite FTS5 BM25 and Model2Vec static embeddings fused by reciprocal rank, with a private profile that reranks locally and syncs only sealed",
+    },
+    Crate {
+        name: "lgwks_gpu",
+        summary: "A GPU-rendered window on GPUI: a bounded scene, frame timings read against a clock you pass in, and a backend check that is safe on a host with no display",
     },
     Crate {
         name: "drishti",

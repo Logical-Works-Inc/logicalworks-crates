@@ -1,0 +1,31 @@
+[package]
+name = "lgwks_gpu"
+description = "A GPU-rendered window for the estate: open it, draw a scene, read frame timings, with typed errors and a headless-safe backend check, on GPUI."
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100.1"
+license = "Apache-2.0"
+repository = "https://github.com/Logical-Works-Inc/logicalworks-crates"
+documentation = "https://docs.rs/lgwks_gpu"
+readme = "README.md"
+homepage = "https://github.com/Logical-Works-Inc/logicalworks-crates/tree/main/crates/lgwks-gpu"
+categories = ["gui", "rendering"]
+keywords = ["gpu", "window", "gpui", "wgpu", "metal"]
+autobins = false
+
+[dependencies]
+# The trace a refusal logs through.
+lgwks_std = { workspace = true, default-features = false, features = ["trace"] }
+
+# gpui and gpui_platform 0.3.0 from crates.io, with no git pin (ADR 0123): this crate is their one owner.
+# Metal on macOS and DirectX 12 on Windows. The Linux backend needs system fontconfig, xkbcommon and
+# Wayland or X11 development files the Linux gate host lacks, so Linux builds the portable part only.
+[target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
+gpui = "0.3.0"
+gpui_platform = { version = "0.3.0", features = ["font-kit"] }
+
+[lints]
+workspace = true
+
+# docs.rs builds the default set; the docs.rs lane of CI documents this crate the same way.
+[package.metadata.docs.rs]
