@@ -29,7 +29,7 @@ at that commit (`git show 37fbb264:<path>`), not in today's tree.
   and answers `Changed<Revision>` with change stamps, and no shipped build compiles `bevy_ecs`.
 - The cell host checkpoints by cloning a tenant's state (`crates/lgwks-bot/src/cell.rs:548`). A bevy `World` is not
   `Clone` and has no wire form, so it cannot be that state.
-- The cell host catches panics today (`crates/lgwks-bot/src/cell/host.rs:26`).
+- The cell host catches panics today (`crates/lgwks-bot/src/cell/host.rs:27`).
 - `cargo tree --locked -p lgwks_bot -i bevy_ecs -e normal --depth 0` printed `bevy_ecs v0.20.1`. ADR 0005 named 0.19.
 
 ## Decision

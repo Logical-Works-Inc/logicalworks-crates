@@ -111,7 +111,7 @@ fn a_reply_settled_outside_the_worker_frees_its_tenant_for_the_next_newcomer()
     let counts = host.counts();
     require(
         &host,
-        counts.refused == 1 && counts.evicted == 4,
-        "one refusal, then one eviction for each settled reply",
+        counts.refused == 1 && counts.evicted == 4 && counts.swept == 4,
+        "one refusal, then one eviction and one look for each settled reply",
     )
 }
