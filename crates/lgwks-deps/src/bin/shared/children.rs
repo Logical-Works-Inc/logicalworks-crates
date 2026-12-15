@@ -600,18 +600,19 @@ mod tests {
     }
 
     /// A grandchild that survived the group stop would hold the output pipe open
-    /// for its whole 30 s, so the capture would return after 30 s, not after the
-    /// half-second bound and the stop that follows it.
+    /// until it printed `late` and left, so the capture would carry that line.
+    /// The stop at the half-second bound comes long before the grandchild's
+    /// 5 s sleep ends, so a captured `late` is a survivor, whatever the load.
     #[test]
     fn a_stopped_group_takes_its_grandchildren_with_it() {
         let children = Children::new(false);
-        let (parts, env) = (argv(&["sh", "-c", "sleep 30 & wait"]), env());
-        let started = Instant::now();
+        let (parts, env) = (argv(&["sh", "-c", "(sleep 5; echo late) & wait"]), env());
         let done = children.capture(&launch(&parts, &env, SHORT));
         assert_eq!(done.code, TIMED_OUT, "the bound reads as 124");
         assert!(
-            started.elapsed() < Duration::from_secs(20),
-            "the grandchild held the pipe open past the group stop"
+            !done.stdout.contains("late"),
+            "the grandchild outlived the group stop and printed: {:?}",
+            done.stdout
         );
     }
 

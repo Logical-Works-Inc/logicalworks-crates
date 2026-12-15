@@ -67,6 +67,7 @@ mod skill_hygiene;
 mod test_gated;
 #[path = "../shared/toml_subset.rs"]
 mod toml_subset;
+mod toolchain_latest;
 #[path = "../shared/utc.rs"]
 mod utc;
 mod workspace_defaults;

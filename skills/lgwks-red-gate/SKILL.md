@@ -29,6 +29,8 @@ To read one failed job, run `gh run view <run-id> --log-failed`.
 | `examples`, `examples-held` | A new `pub` item with no fenced example | Add one in the item's doc |
 | `invariants` | An `INVARIANTS.md` line that breaks the register or names a test that is gone | Fix the line or the test |
 | `contract-drift` | A dependency missing from the `lgwks_std` README, or a crate README without its publisher block | Restore the bullet or the block (INV-DOC-4) |
+| `toolchain-latest` | A member whose `rust-version` is missing or below `[toolchain] release` of `scripts/gate-lanes.toml` | Set it to the release toolchain (ADR 0125) |
+| `package` | `cargo package` cannot build a published crate, such as a dependency crates.io does not hold | Fix the manifest the refusal names before merge, not at release (ADR 0125) |
 | `requirements` | A changed sentence of `REQUIREMENTS.md` | Supersede it in the log. Never edit it |
 | `simulation-evidence` | Simulations below half of the tests | Add real `sim_` tests, in a change that adds tests |
 | `tests`, `tests-bot-full`, `tests-std-full`, `tests-linux` | A failing test | Reproduce with `cargo nextest run --locked -p <crate> -E 'test(<name>)'` |

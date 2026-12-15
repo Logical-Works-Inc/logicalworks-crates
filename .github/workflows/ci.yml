@@ -863,6 +863,11 @@ jobs:
         run: cargo run --locked -p lgwks_deps --bin ci-local -- --lane unwrap-scan
       - name: Validate the dependency contract alignment
         run: cargo run --locked -p lgwks_deps --bin ci-local -- --lane contract-drift
+      - name: Every member declares the release toolchain
+        run: cargo run --locked -p lgwks_deps --bin ci-local -- --lane toolchain-latest
+      - name: Package every published crate
+        # ADR 0125: a dependency crates.io does not hold fails here, before merge.
+        run: cargo package --locked --no-verify --allow-dirty --workspace
       - name: Requirements sentences unedited without supersession
         run: cargo run --locked -p lgwks_deps --bin check-requirements && cargo run --locked -p lgwks_deps --bin check-spec-owners
       - name: llms.txt matches the documentation index

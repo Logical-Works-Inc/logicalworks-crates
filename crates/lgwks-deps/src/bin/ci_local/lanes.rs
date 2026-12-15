@@ -16,7 +16,7 @@ use super::toml_subset::{Table, list, raw, read_tables, text};
 use super::utc::stamp;
 use super::{
     Context, GateError, LaneResult, Status, Verdict, builtins, fail, invariants, prove, read,
-    runners, skill_hygiene,
+    runners, skill_hygiene, toolchain_latest,
 };
 
 /// The lane table, relative to the repository root.
@@ -317,6 +317,7 @@ fn run_builtin(name: &str, context: &Context<'_>) -> Result<Verdict, GateError> 
         "invariants" => invariants::invariants(context),
         "prove" => prove::prove(context),
         "contract-drift" => builtins::contract_drift(context),
+        "toolchain-latest" => toolchain_latest::toolchain_latest(context),
         "docsrs-metadata" => runners::docsrs_metadata(context),
         "readme-quickstart" => builtins::readme_quickstart(context),
         "skill-hygiene" => skill_hygiene::skill_hygiene(context),
