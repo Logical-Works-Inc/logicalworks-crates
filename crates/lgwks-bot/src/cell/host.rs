@@ -528,32 +528,30 @@ impl<C: Cell> Worker<C> {
         }
         let Shard {
             ref mut table,
-            ref mut index,
+            ref mut filing,
             ..
         } = self.shard;
         let cell = match admitted {
             Admission::Refused => None,
             Admission::Present | Admission::Room | Admission::Replaced => table.get_mut(tenant),
         };
-        let answer = match cell {
-            Some(cell) => {
-                let answer = apply_logged(&self.core, cell, message, &job.reply);
-                if answer.is_none() {
-                    cell.hold(Arc::clone(&job.reply));
-                }
-                let empty = holds_nothing::<C>(cell);
-                Shard::file(index, cell, empty);
-                answer
-            }
-            None => {
-                self.core.refused.fetch_add(1, Ordering::Relaxed);
-                Some(Response::new(503, b"tenant ceiling reached".to_vec()))
-            }
+        let Some(cell) = cell else {
+            self.core.refused.fetch_add(1, Ordering::Relaxed);
+            job.reply
+                .complete(Response::new(503, b"tenant ceiling reached".to_vec()));
+            return;
         };
-        match answer {
+        // The answer settles its reply before the tenant is filed, so a tenant
+        // whose last command was just answered is filed as one with none out.
+        match apply_logged(&self.core, cell, message, &job.reply) {
             Some(answer) => job.reply.complete(answer),
-            None => job.held = true,
+            None => {
+                cell.hold(Arc::clone(&job.reply));
+                job.held = true;
+            }
         }
+        let empty = holds_nothing::<C>(cell);
+        filing.file(cell, empty);
     }
 }
 
