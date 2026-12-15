@@ -163,6 +163,11 @@ pub mod patches;
 /// The variables that send `git` to another repository; the `churn-slot`
 /// wrapper and the test fixtures load the same file by path.
 mod redirecting_env;
+/// Every place a release pins a version, read and written by one grammar: the
+/// `release-pins` binary cuts a release from it, and the tests read the same
+/// sites to hold the tree to its manifests.
+#[doc(hidden)]
+pub mod release_pins;
 /// The requirements check's one implementation (#695): `lgwks_deps` owns the
 /// rule, the `check-requirements` binary is a thin shim over the shared
 /// entry, and `logical_ci`'s `governance` gate is its designated library

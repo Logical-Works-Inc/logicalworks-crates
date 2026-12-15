@@ -26,14 +26,14 @@ resolver = "2"
 # Every member selects its own features explicitly, so workspace entries declare
 # `default-features = false`: Cargo 1.98 (the MSRV until ADR 0122, #1249) rejects a
 # member's `default-features = false` overriding an inherited default-on entry.
-lgwks_std = { version = "8.0.1", path = "crates/lgwks-std", default-features = false }
+lgwks_std = { version = "8.1.0", path = "crates/lgwks-std", default-features = false }
 # Drishti's command orchestrates through `script!`; members opt into features.
-lgwks_bot = { version = "13.0.1", path = "crates/lgwks-bot", default-features = false }
+lgwks_bot = { version = "13.1.0", path = "crates/lgwks-bot", default-features = false }
 lgwks_ast = { version = "6.3.2", path = "crates/lgwks-ast", default-features = false }
 lgwks_macros = { version = "2.2.2", path = "crates/lgwks-macros" }
 # The storefront's default selection is empty; dependents opt into storefront
 # features such as `tokio` explicitly.
-lgwks_deps = { version = "9.3.3", path = "crates/lgwks-deps", default-features = false }
+lgwks_deps = { version = "9.4.0", path = "crates/lgwks-deps", default-features = false }
 
 [profile.release]
 opt-level = 3

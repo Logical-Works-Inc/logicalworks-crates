@@ -26,17 +26,15 @@ cargo publish -p drishti      --locked   # needs lgwks_bot
 cargo publish -p lgwks_rag    --locked   # needs lgwks_std, lgwks_deps
 cargo publish -p lgwks_search --locked   # needs lgwks_std, lgwks_deps
 ```
-`cargo publish --workspace --dry-run --locked` packages and verifies the whole
-chain in dependency order before any of it is on the registry, which a per-crate
-`--dry-run` cannot do for a crate whose dependency's new version is not
-uploaded yet. A crate published before its dependency fails with
+`cargo publish --workspace --dry-run --locked` verifies the whole chain in dependency order
+before any of it is on the registry, which a per-crate `--dry-run` cannot do for a crate whose
+dependency is not uploaded yet. A crate published before its dependency fails with
 `candidate versions found which didn't match: <older versions>`.
 
-`cargo publish --dry-run` reaches the upload stage without a token and stops
-there, so it says nothing about authentication: confirm credentials first
-(`ls ~/.cargo/credentials.toml`, or `test -n "$CARGO_REGISTRY_TOKEN"`), or the
-train stops mid-chain. A partially published chain is recoverable (finish the
-rest once the token is available), but uploaded versions cannot be withdrawn.
+`cargo publish --dry-run` reaches the upload stage without a token and stops there, so it
+says nothing about authentication: confirm credentials first (`ls ~/.cargo/credentials.toml`,
+or `test -n "$CARGO_REGISTRY_TOKEN"`), or the train stops mid-chain. Uploaded versions
+cannot be withdrawn; a chain that stops halfway is finished later.
 
 Check the keychain with a bound, and never wait on its dialog:
 `gtimeout 20 security find-generic-password -s 'cargo-registry:https://github.com/rust-lang/crates.io-index' -w >/dev/null`.
@@ -69,18 +67,20 @@ without a bullet fails it.
 
 ## 3. Cut the release commit
 
-All version bumps land in a single commit:
+All version bumps land in a single commit, and one command writes them:
 
-- the `[package] version` fields, and their `[workspace.dependencies]`
-  requirements in the root `Cargo.toml`;
-- the version table in the root `README.md`;
-- `BOT_VERSION` and `STD_VERSION` in `crates/lgwks-deps/src/bin/lgwks/new.rs`, and
-  the tags in `context7.json`;
-- `Cargo.lock` (`cargo update --workspace`), and the `Cargo.lock` of each nested
-  workspace under `bench/` and `crates/lgwks-deps/tests/fixtures/`.
-
-Each nested lock pins the moved crates by path, and CI checks it `--locked`, so
-prove it with `cargo metadata --locked --offline --manifest-path <dir>/Cargo.toml`.
+```sh
+cargo run --locked -p lgwks_deps --bin release-pins -- lgwks_std 8.1.0 lgwks_bot 13.1.0
+```
+It moves each `[package] version`, the root `[workspace.dependencies]` and README
+rows, the `context7.json` tag, `BOT_VERSION` and `STD_VERSION` in
+`crates/lgwks-deps/src/bin/lgwks/new.rs`, and the path members of every `Cargo.lock`
+(root, `bench/`, `crates/lgwks-deps/tests/fixtures/`). It refuses a non-member, a
+version that is not plain `MAJOR.MINOR.PATCH` and a lower one. A second run writes
+nothing. Never edit those lines by hand. A cut that stops part way (an `Io` error)
+leaves a lock behind, so `cargo run --locked` refuses the tree: run the same plan
+again with the built `target/debug/release-pins`. CI checks each nested lock
+`--locked`, so prove it with `cargo metadata --locked --offline --manifest-path <dir>/Cargo.toml`.
 A page under `docs/changelog/` and a row in `CHANGELOG.md` follow, per crate, and
 record the behavioural changes a consumer will encounter, not only the signatures.
 

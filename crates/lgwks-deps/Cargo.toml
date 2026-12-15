@@ -1,7 +1,7 @@
 [package]
 name = "lgwks_deps"
 description = "Dependency admission, supply-chain policy, and debugger-doctor CLI for a Rust workspace: every external edge and default trace install is verified."
-version = "9.3.3"
+version = "9.4.0"
 edition = "2024"
 rust-version = "1.100.1"
 license = "Apache-2.0"
@@ -452,6 +452,13 @@ path = "src/bin/linux_container_tests/main.rs"
 [[bin]]
 name = "published-consumer"
 path = "src/bin/published_consumer/main.rs"
+
+# A release cut in one command: every manifest, row, tag, scaffold pin and
+# lock pin a release moves, written from `<package> <version>` pairs through
+# `lgwks_deps::release_pins`, the one reader the tests hold the tree to.
+[[bin]]
+name = "release-pins"
+path = "src/bin/release_pins.rs"
 
 [[bin]]
 name = "ai-authoring"
