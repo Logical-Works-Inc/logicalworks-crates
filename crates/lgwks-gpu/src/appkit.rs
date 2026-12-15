@@ -10,7 +10,8 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use objc2::MainThreadMarker;
-use objc2_app_kit::{NSApplication, NSEvent, NSEventModifierFlags, NSEventType, NSScreen};
+use objc2_app_kit::{NSApplication, NSEvent, NSEventModifierFlags, NSEventType};
+use objc2_core_graphics::{CGDisplayIsActive, CGMainDisplayID};
 use objc2_foundation::NSPoint;
 use objc2_metal::{MTLCopyAllDevices, MTLCreateSystemDefaultDevice, MTLDevice as _};
 
@@ -38,11 +39,15 @@ pub(crate) fn claim_run() -> Result<(), GpuError> {
 
 /// What a window would draw on, with no window and no run loop.
 ///
-/// No screen answers `Headless`. Otherwise the device is the one GPUI's Metal
+/// No active display answers `Headless`, read where GPUI reads it: GPUI lists
+/// CoreGraphics' active displays, and that list is empty exactly when the main
+/// display is inactive. AppKit's screen list is not that list: in an SSH session
+/// on a Mac it named a screen while GPUI saw none, so `probe` said `Ready` and
+/// `open` said `NoDisplay`. Otherwise the device is the one GPUI's Metal
 /// renderer picks: of every device, a fixed one before a removable one and a
 /// low-power one before a high-power one, else the system default.
-pub(crate) fn probe(marker: MainThreadMarker) -> Availability {
-    if NSScreen::screens(marker).is_empty() {
+pub(crate) fn probe(_marker: MainThreadMarker) -> Availability {
+    if !CGDisplayIsActive(CGMainDisplayID()) {
         return Availability::Headless;
     }
     let device = MTLCopyAllDevices()

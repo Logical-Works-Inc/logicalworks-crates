@@ -84,6 +84,11 @@ fn window_on_the_main_thread() -> Result<(), Box<dyn Error>> {
         (_, Ok(timings)) => {
             Err(format!("{} of {FRAMES} frames drew: {timings:?}", timings.frames).into())
         }
+        // An SSH session on a Mac: AppKit listed a screen, GPUI found no display.
+        (Availability::Ready(device), Err(GpuError::NoDisplay)) => Err(format!(
+            "probe answered Ready on {device:?} but open found no display: the two must read one display list"
+        )
+        .into()),
         (_, Err(error)) => Err(error.into()),
     }
 }

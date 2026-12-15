@@ -1852,7 +1852,7 @@ source = "registry"
 allowed_consumers = "lgwks_gpu"
 allowed_kinds = "normal"
 uses_default_features = "false"
-features = "std, NSApplication, NSEvent, NSGraphicsContext, NSResponder, NSScreen"
+features = "std, NSApplication, NSEvent, NSGraphicsContext, NSResponder"
 reason = "GPUI's quit ends a macOS process through AppKit's terminate, so a window call returns only when AppKit's run loop is stopped and woken, and the screens are read, through AppKit itself."
 approved_by = "Director"
 approved_on = "2026-12-15"
@@ -1905,6 +1905,28 @@ review = "docs/adr/0123-gpu-acceleration-returns-as-the-lgwks-gpu-crate.md"
 replacement = "drishti::preview"
 blocker = "A first-party Metal device layer does not exist in the estate."
 cost = { cold_build_s = 162.0, crates = 357, binary_bytes = 237214400, measured = "2026-12-15", command = "shared measurement with the gpui edge: objc2-metal 0.3.2 is already in gpui_platform_apple's closure, and the Cargo.lock diff of this edge adds no package (cargo metadata, 2026-12-15)" }
+review = "2027-03-15"
+
+[[approved]]
+crate = "objc2-core-graphics"
+tier = "boundary"
+version = "^0.3.2"
+license = "Zlib OR Apache-2.0 OR MIT"
+owner = "lgwks_gpu"
+capability = "gpu.display"
+source = "registry"
+allowed_consumers = "lgwks_gpu"
+allowed_kinds = "normal"
+uses_default_features = "false"
+features = "std, CGDirectDisplay, CGDisplayConfiguration, libc"
+reason = "The backend check must see the active displays GPUI sees, and CoreGraphics' display state is reachable safely from Rust only through this crate."
+approved_by = "Director"
+approved_on = "2026-12-15"
+review = "docs/adr/0123-gpu-acceleration-returns-as-the-lgwks-gpu-crate.md"
+[approved.retire]
+replacement = "drishti::preview"
+blocker = "A first-party macOS display layer does not exist in the estate."
+cost = { cold_build_s = 162.0, crates = 357, binary_bytes = 237214400, measured = "2026-12-15", command = "shared measurement with the gpui edge: objc2-core-graphics 0.3.2 and libc are already in gpui_platform_macos's closure, and the Cargo.lock diff of this edge adds no package (cargo metadata, 2026-12-15)" }
 review = "2027-03-15"
 
 [[approved]]

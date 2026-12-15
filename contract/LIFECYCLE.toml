@@ -564,6 +564,13 @@ last_reviewed = "2026-12-15"
 review = "docs/adr/0123-gpu-acceleration-returns-as-the-lgwks-gpu-crate.md"
 
 [[lifecycle]]
+crate = "objc2-core-graphics"
+replacement = "A first-party macOS display layer in the drishti native seat."
+removal_trigger = "gpui leaves lgwks_gpu, or GPUI exposes its display list without an application run."
+last_reviewed = "2026-12-15"
+review = "docs/adr/0123-gpu-acceleration-returns-as-the-lgwks-gpu-crate.md"
+
+[[lifecycle]]
 crate = "cosmic-text"
 replacement = "A text shaping module in the drishti native seat covering the preview's glyph layout."
 removal_trigger = "The preview shapes text through an estate engine with equal goldens and no consumer remains."
