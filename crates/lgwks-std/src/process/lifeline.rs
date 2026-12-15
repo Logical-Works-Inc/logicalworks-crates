@@ -272,6 +272,25 @@ fn system_tool_in(search: &std::ffi::OsStr, name: &str) -> io::Result<std::path:
 /// [`system_tool`], so the script never resolves it through `PATH`.
 const HDIUTIL_VAR: &str = "LGWKS_HDIUTIL";
 
+/// Hand the lifeline `command` the `hdiutil` a lookup found, and nothing else:
+/// an inherited [`HDIUTIL_VAR`] is removed first, so a value the caller's
+/// environment carried never runs. `None` off macOS, where nothing detaches.
+fn hand_hdiutil(command: &mut Command, hdiutil: Option<io::Result<std::path::PathBuf>>) {
+    command.env_remove(HDIUTIL_VAR);
+    match hdiutil {
+        Some(Ok(hdiutil)) => {
+            command.env(HDIUTIL_VAR, hdiutil);
+        }
+        Some(Err(error)) => {
+            #[cfg(feature = "trace")]
+            crate::trace::debug!(%error, "lifeline: no hdiutil, so a held device is not detached");
+            #[cfg(not(feature = "trace"))]
+            let _unreported = error;
+        }
+        None => {}
+    }
+}
+
 /// Start a lifeline: `sh` as the leader of its own group, so a signal to this
 /// process's group never reaches it, reading a pipe. It holds none of this
 /// process's output: a lifeline on an inherited stderr kept nextest's capture
@@ -285,20 +304,10 @@ fn spawn(record: Option<&ledger::Record>) -> io::Result<Line> {
     // neither. The `PATH` itself stays the caller's: a release program the
     // lifeline runs finds its tools as it would have in its owner.
     let mut command = Command::new(system_tool("sh")?);
-    command.env_remove(HDIUTIL_VAR);
-    if cfg!(target_os = "macos") {
-        match system_tool("hdiutil") {
-            Ok(hdiutil) => {
-                command.env(HDIUTIL_VAR, hdiutil);
-            }
-            Err(error) => {
-                #[cfg(feature = "trace")]
-                crate::trace::debug!(%error, "lifeline: no hdiutil, so a held device is not detached");
-                #[cfg(not(feature = "trace"))]
-                let _unreported = error;
-            }
-        }
-    }
+    hand_hdiutil(
+        &mut command,
+        cfg!(target_os = "macos").then(|| system_tool("hdiutil")),
+    );
     command
         .arg0(LIFELINE_NAME)
         .args(["-c", SCRIPT])

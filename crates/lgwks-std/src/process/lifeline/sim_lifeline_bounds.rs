@@ -173,3 +173,29 @@ fn sim_lifeline_system_tools_resolve_only_in_the_given_directories() -> io::Resu
     );
     Ok(())
 }
+
+/// The lifeline's `hdiutil` is only the one a lookup found (#1266): an
+/// inherited `LGWKS_HDIUTIL` is removed whether the lookup found one, found
+/// none, or was not made off macOS, so a caller's value never runs.
+#[test]
+fn sim_lifeline_an_inherited_hdiutil_never_reaches_the_lifeline() {
+    let handed = |hdiutil: Option<io::Result<std::path::PathBuf>>| {
+        let mut command = Command::new("sh");
+        super::hand_hdiutil(&mut command, hdiutil);
+        command
+            .get_envs()
+            .filter(|&(name, _)| name == super::HDIUTIL_VAR)
+            .map(|(_, value)| value.map(std::ffi::OsStr::to_owned))
+            .collect::<Vec<_>>()
+    };
+    let found = std::path::PathBuf::from("/usr/bin/hdiutil");
+    assert_eq!(
+        handed(Some(Ok(found.clone()))),
+        [Some(found.into_os_string())]
+    );
+    assert_eq!(
+        handed(Some(Err(io::Error::from(io::ErrorKind::NotFound)))),
+        [None]
+    );
+    assert_eq!(handed(None), [None]);
+}

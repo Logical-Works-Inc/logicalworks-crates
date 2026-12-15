@@ -19,9 +19,10 @@
 //! release runs twice.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs::{self, File, OpenOptions};
+use std::ffi::{OsStr, OsString};
+use std::fs::{self, File};
 use std::io::{self, Read as _, Write as _};
-use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _, OpenOptionsExt as _};
+use std::os::unix::fs::DirBuilderExt as _;
 use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -212,20 +213,16 @@ fn create(dir: &Path, boot: Option<&str>) -> io::Result<(File, PathBuf)> {
         .recursive(true)
         .mode(0o700)
         .create(dir)?;
-    place::trusted(dir)?;
+    let pinned = place::Pinned::open(dir)?;
     let nanos = match SystemTime::now().duration_since(SystemTime::UNIX_EPOCH) {
         Ok(since) => since.as_nanos(),
         Err(before) => before.duration().as_nanos(),
     };
     for attempt in 0..16_u32 {
         let pid = std::process::id();
-        let path = dir.join(format!("{pid}-{nanos}-{attempt}{SUFFIX}"));
-        let opened = OpenOptions::new()
-            .append(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&path);
-        let mut file = match opened {
+        let name = format!("{pid}-{nanos}-{attempt}{SUFFIX}");
+        let path = dir.join(&name);
+        let mut file = match pinned.create(OsStr::new(&name)) {
             Ok(file) => file,
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
             Err(error) => {
@@ -421,14 +418,7 @@ impl Host for Native {
     }
 
     fn detach(&self, device: &str) {
-        match super::system_tool("hdiutil") {
-            Ok(hdiutil) => {
-                if bounded(&hdiutil, &["detach", device, "-force"]).is_none() {
-                    note(&device, "a dead owner's device detach");
-                }
-            }
-            Err(error) => note(&error, "the hdiutil lookup for a device detach"),
-        }
+        let _detached = detach_with(super::system_tool("hdiutil"), device);
     }
 
     fn run(&self, program: &str, argument: &str) {
@@ -519,7 +509,13 @@ pub(super) fn image_of(device: &str) -> Option<String> {
     if !cfg!(target_os = "macos") {
         return None;
     }
-    let hdiutil = match super::system_tool("hdiutil") {
+    image_with(super::system_tool("hdiutil"), device)
+}
+
+/// [`image_of`] through `hdiutil`, the lookup's answer: a lookup that found
+/// none is named and answers `None`, so no device is taken for an image.
+pub(super) fn image_with(hdiutil: io::Result<PathBuf>, device: &str) -> Option<String> {
+    let hdiutil = match hdiutil {
         Ok(hdiutil) => hdiutil,
         Err(error) => {
             note(&error, "the hdiutil lookup for an image path");
@@ -528,6 +524,24 @@ pub(super) fn image_of(device: &str) -> Option<String> {
     };
     let info = bounded(&hdiutil, &["info"])?;
     image_in(&info, device)
+}
+
+/// Detach `device` through `hdiutil`, the lookup's answer; whether it was. A
+/// lookup that found none is named and detaches nothing.
+pub(super) fn detach_with(hdiutil: io::Result<PathBuf>, device: &str) -> bool {
+    match hdiutil {
+        Ok(hdiutil) => {
+            let done = bounded(&hdiutil, &["detach", device, "-force"]).is_some();
+            if !done {
+                note(&device, "a dead owner's device detach");
+            }
+            done
+        }
+        Err(error) => {
+            note(&error, "the hdiutil lookup for a device detach");
+            false
+        }
+    }
 }
 
 /// [`image_of`] over `hdiutil info`'s text: blocks split by `=` rules, each
@@ -555,82 +569,34 @@ pub(super) fn image_in(info: &str, device: &str) -> Option<String> {
 struct Dead {
     /// The open, locked file, held until the record is removed.
     _file: File,
-    /// Where it lives.
-    path: PathBuf,
+    /// Its name in the pinned ledger directory.
+    name: OsString,
     /// What it still held.
     folded: Folded,
 }
 
-/// The text of the record at `path`, at most [`MAX_RECORD_BYTES`].
-fn read(path: &Path) -> io::Result<String> {
+/// The text of the open record `file`, at most [`MAX_RECORD_BYTES`]. It is
+/// read through the descriptor that was checked, never reopened by name.
+fn read(file: &File) -> io::Result<String> {
     let mut bytes = Vec::new();
-    File::open(path)?
-        .take(MAX_RECORD_BYTES)
-        .read_to_end(&mut bytes)?;
+    io::Read::take(file, MAX_RECORD_BYTES).read_to_end(&mut bytes)?;
     Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
-/// Whether the open `file` is still the one `path` names: a record rewritten
-/// meanwhile was renamed over, and the old file is not the record.
-pub(super) fn still_named(file: &File, path: &Path) -> bool {
-    match (file.metadata(), fs::metadata(path)) {
-        (Ok(open), Ok(named)) => open.ino() == named.ino() && open.dev() == named.dev(),
-        _ => false,
-    }
-}
-
-/// The record files in `dir`, sorted, at most [`MAX_RECORDS`].
-fn records(dir: &Path) -> Vec<PathBuf> {
-    let entries = match fs::read_dir(dir) {
-        Ok(entries) => entries,
-        Err(error) => {
-            note(&error, "a ledger directory read");
-            return Vec::new();
-        }
-    };
-    let mut names: Vec<PathBuf> = entries
-        .filter_map(|entry| match entry {
-            Ok(entry) => Some(entry.path()),
-            Err(error) => {
-                note(&error, "a ledger entry read");
-                None
-            }
-        })
-        .filter(|path| path.to_string_lossy().ends_with(SUFFIX))
-        .collect();
-    names.sort();
-    names.truncate(MAX_RECORDS);
-    names
-}
-
-/// The record at `path` when its owner and lifeline are dead, locked; else
-/// `None`, with every device a live record holds added to `live`.
-fn claim(path: PathBuf, live: &mut BTreeSet<String>) -> Option<Dead> {
-    let file = match File::open(&path) {
+/// The record `name` in `pinned` when its owner and lifeline are dead, locked;
+/// else `None`, with every device a live record holds added to `live`. A
+/// record another user could write names groups and programs this user never
+/// held: it is left unread, live or dead.
+fn claim(pinned: &place::Pinned, name: OsString, live: &mut BTreeSet<String>) -> Option<Dead> {
+    let file = match pinned.record(&name) {
         Ok(file) => file,
         Err(error) => {
             note(&error, "a record open");
             return None;
         }
     };
-    // A record another user could write names groups and programs this user
-    // never held: it is left unread, live or dead.
-    match file.metadata() {
-        Ok(meta) if meta.is_file() && place::private(&meta, place::euid()) => {}
-        Ok(_) => {
-            note(
-                &path.display(),
-                "a record another user can write, left unread",
-            );
-            return None;
-        }
-        Err(error) => {
-            note(&error, "a record's owner read");
-            return None;
-        }
-    }
-    if file.try_lock().is_err() || !still_named(&file, &path) {
-        match read(&path) {
+    if file.try_lock().is_err() || !pinned.names_file(&file, &name) {
+        match read(&file) {
             Ok(text) => live.extend(fold(&text).leases.into_values().filter_map(
                 |lease| match lease {
                     Lease::Device { device, .. } => Some(device),
@@ -642,10 +608,10 @@ fn claim(path: PathBuf, live: &mut BTreeSet<String>) -> Option<Dead> {
         return None;
     }
     // Read under the lock, so no write of the dead owner is still to come.
-    match read(&path) {
+    match read(&file) {
         Ok(text) => Some(Dead {
             _file: file,
-            path,
+            name,
             folded: fold(&text),
         }),
         Err(error) => {
@@ -707,20 +673,22 @@ fn release(
 /// remove the record. `boot` is this host's boot token. A record that cannot
 /// be read is left for the next start and named.
 pub(super) fn sweep(dir: &Path, boot: Option<&str>, host: &impl Host) -> Swept {
-    // A directory another user could write holds nothing this sweep trusts.
-    let Ok(()) = place::trusted(dir) else {
+    // A directory another user could write holds nothing this sweep trusts,
+    // and every record below is named through the one descriptor checked.
+    let Ok(pinned) = place::Pinned::open(dir) else {
         return Swept::default();
     };
     let mut live = BTreeSet::new();
-    let dead: Vec<Dead> = records(dir)
+    let dead: Vec<Dead> = pinned
+        .names(SUFFIX, MAX_RECORDS)
         .into_iter()
-        .filter_map(|path| claim(path, &mut live))
+        .filter_map(|name| claim(&pinned, name, &mut live))
         .collect();
     let mut swept = Swept::default();
     for record in dead {
         let released = release(&record.folded, boot, &live, host);
         swept.released = swept.released.saturating_add(released);
-        match fs::remove_file(&record.path) {
+        match pinned.remove(&record.name) {
             Ok(()) => swept.records = swept.records.saturating_add(1),
             Err(error) => note(&error, "a swept record's removal"),
         }

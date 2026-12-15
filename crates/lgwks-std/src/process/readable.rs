@@ -60,7 +60,14 @@ pub fn readable_within(fd: BorrowedFd<'_>, timeout: Duration) -> io::Result<bool
         return Ok(false);
     }
     let [ref entry] = watched;
-    let seen = entry.revents();
+    answer(entry.revents())
+}
+
+/// What a descriptor that `poll(2)` answered with `seen` means: readable on
+/// data, end of stream or an error a read reports, and a refusal when the
+/// descriptor is not open.
+#[cfg(unix)]
+fn answer(seen: PollFlags) -> io::Result<bool> {
     if seen.contains(PollFlags::NVAL) {
         let refusal = io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -71,4 +78,26 @@ pub fn readable_within(fd: BorrowedFd<'_>, timeout: Duration) -> io::Result<bool
         return Err(refusal);
     }
     Ok(seen.intersects(PollFlags::IN | PollFlags::HUP | PollFlags::ERR))
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::io;
+
+    use rustix::event::PollFlags;
+
+    use super::answer;
+
+    /// `poll(2)` answers NVAL for a descriptor that is not open, which a safe
+    /// `BorrowedFd` cannot name, so the answer is checked on the flags alone.
+    #[test]
+    fn a_descriptor_poll_calls_not_open_is_refused() {
+        assert!(matches!(
+            answer(PollFlags::NVAL | PollFlags::IN),
+            Err(ref error) if error.kind() == io::ErrorKind::InvalidInput
+        ));
+        assert!(matches!(answer(PollFlags::HUP), Ok(true)));
+        assert!(matches!(answer(PollFlags::ERR), Ok(true)));
+        assert!(matches!(answer(PollFlags::empty()), Ok(false)));
+    }
 }

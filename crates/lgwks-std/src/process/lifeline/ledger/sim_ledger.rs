@@ -356,21 +356,98 @@ fn one_shared_seed(seed: u64, dir_mode: u32, file_mode: u32) -> io::Result<()> {
     Ok(())
 }
 
-/// Seeds per shared-ledger shape: four shapes each, so the four together cost
-/// half of [`SEEDS`].
-const SHARED_SEEDS: u64 = 32;
-
 /// A directory or a record another user can write is never read (#1266): a
-/// planted ledger reaps no group and runs no program.
+/// planted ledger reaps no group and runs no program. Every group and other
+/// mode that carries either write bit is swept once on the directory and once
+/// on the records, so a check that missed one bit fails here.
 #[test]
 fn sim_ledger_a_shared_directory_or_record_is_never_read() -> io::Result<()> {
-    for seed in 0..SHARED_SEEDS {
-        one_shared_seed(seed, 0o777, 0o600)?;
-        one_shared_seed(seed, 0o770, 0o600)?;
-        one_shared_seed(seed, 0o700, 0o666)?;
-        one_shared_seed(seed, 0o700, 0o620)?;
+    let shared = (0..0o100_u32).filter(|bits| bits & 0o022 != 0);
+    for (seed, bits) in (0_u64..).zip(shared) {
+        one_shared_seed(seed, 0o700 | bits, 0o600)?;
+        one_shared_seed(seed, 0o700, 0o600 | bits)?;
     }
     Ok(())
+}
+
+/// A ledger directory `name` under the temp dir, private to this user.
+fn private_dir(name: &str) -> io::Result<Scratch> {
+    use std::os::unix::fs::DirBuilderExt as _;
+    let dir = Scratch(std::env::temp_dir().join(format!("{name}-{}", std::process::id())));
+    fs::DirBuilder::new().mode(0o700).create(&dir.0)?;
+    Ok(dir)
+}
+
+/// A dead record that runs a release, private to this user.
+const DEAD_RECORD: &str = "lgwks-lease 1\n+ 1 r /nonexistent-lgwks-sim/rm,/tmp/x\n";
+
+/// A link stands for nothing in a ledger (#1266): a directory reached through
+/// a symlink, and a record that is a symlink to a private dead record, are
+/// both left unread, and a record is never created through a shared directory.
+#[test]
+fn sim_ledger_a_link_or_a_shared_directory_is_never_followed() -> io::Result<()> {
+    use std::os::unix::fs::{PermissionsExt as _, symlink};
+    let host = Model {
+        calls: RefCell::new(Vec::new()),
+        images: BTreeMap::new(),
+    };
+    let real = private_dir("lgwks-ledger-real")?;
+    fs::write(real.0.join("0-0-0.lease"), DEAD_RECORD)?;
+    fs::set_permissions(
+        real.0.join("0-0-0.lease"),
+        fs::Permissions::from_mode(0o600),
+    )?;
+    let linked = Scratch(real.0.with_extension("link"));
+    symlink(&real.0, &linked.0)?;
+    assert_eq!(sweep(&linked.0, Some(BOOT), &host), super::Swept::default());
+    assert!(
+        real.0.join("0-0-0.lease").exists(),
+        "a linked directory was swept"
+    );
+
+    let holder = private_dir("lgwks-ledger-holder")?;
+    symlink(real.0.join("0-0-0.lease"), holder.0.join("1-0-0.lease"))?;
+    assert_eq!(sweep(&holder.0, Some(BOOT), &host), super::Swept::default());
+    assert!(host.calls.borrow().is_empty(), "a linked record was read");
+
+    let shared = private_dir("lgwks-ledger-open")?;
+    fs::set_permissions(&shared.0, fs::Permissions::from_mode(0o777))?;
+    assert!(matches!(
+        super::create(&shared.0, Some(BOOT)),
+        Err(ref error) if error.kind() == io::ErrorKind::PermissionDenied
+    ));
+    assert_eq!(
+        fs::read_dir(&shared.0)?.count(),
+        0,
+        "a record was made in a shared directory"
+    );
+    Ok(())
+}
+
+/// A FIFO named like a record opens without blocking and is left unread, so a
+/// planted pipe never stalls the first hold (#1266).
+#[cfg(not(target_vendor = "apple"))]
+#[test]
+fn sim_ledger_a_fifo_record_never_blocks_the_sweep() -> io::Result<()> {
+    use rustix::fs::{CWD, Mode};
+    let dir = private_dir("lgwks-ledger-fifo")?;
+    rustix::fs::mkfifoat(CWD, dir.0.join("0-0-0.lease"), Mode::RUSR | Mode::WUSR)?;
+    let host = Model {
+        calls: RefCell::new(Vec::new()),
+        images: BTreeMap::new(),
+    };
+    assert_eq!(sweep(&dir.0, Some(BOOT), &host), super::Swept::default());
+    assert!(host.calls.into_inner().is_empty());
+    Ok(())
+}
+
+/// No `hdiutil` found: no image is read and no device is detached, and the
+/// lookup's refusal is all either does.
+#[test]
+fn sim_ledger_a_missing_hdiutil_reads_and_detaches_nothing() {
+    let missing = || Err(io::Error::from(io::ErrorKind::NotFound));
+    assert_eq!(super::image_with(missing(), "/dev/disk6"), None);
+    assert!(!super::detach_with(missing(), "/dev/disk6"));
 }
 
 /// The hostile directory, seed by seed, each seed replayed to one trace.
@@ -430,20 +507,20 @@ fn sim_ledger_fold_keeps_only_whole_open_leases() {
 /// remove the fresh record its live owner just wrote.
 #[test]
 fn sim_ledger_a_renamed_over_record_is_not_the_one_its_path_names() -> io::Result<()> {
-    let old =
-        Scratch(std::env::temp_dir().join(format!("lgwks-ledger-old-{}", std::process::id())));
-    let fresh = Scratch(old.0.with_extension("fresh"));
-    fs::write(&old.0, "old")?;
-    let open = File::open(&old.0)?;
+    let dir = private_dir("lgwks-ledger-renamed")?;
+    let pinned = super::place::Pinned::open(&dir.0)?;
+    let name = std::ffi::OsStr::new("old.lease");
+    fs::write(dir.0.join(name), "old")?;
+    let open = File::open(dir.0.join(name))?;
     assert!(
-        super::still_named(&open, &old.0),
-        "an untouched record is the one its path names"
+        pinned.names_file(&open, name),
+        "an untouched record is the one its name names"
     );
-    fs::write(&fresh.0, "fresh")?;
-    fs::rename(&fresh.0, &old.0)?;
+    fs::write(dir.0.join("fresh"), "fresh")?;
+    fs::rename(dir.0.join("fresh"), dir.0.join(name))?;
     assert!(
-        !super::still_named(&open, &old.0),
-        "a same-device rename over the path was taken for the open record"
+        !pinned.names_file(&open, name),
+        "a same-device rename over the name was taken for the open record"
     );
     Ok(())
 }
