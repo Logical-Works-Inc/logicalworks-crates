@@ -36,6 +36,7 @@ fn nullable(value: Option<&str>) -> String {
 }
 
 /// One authored dependency declaration, as Cargo reports it.
+#[derive(Clone)]
 struct Dep {
     /// Upstream package name.
     name: String,
@@ -113,6 +114,7 @@ impl Dep {
 }
 
 /// One package record.
+#[derive(Clone)]
 struct Pkg {
     /// Opaque package id.
     id: String,
@@ -153,10 +155,16 @@ impl Pkg {
     /// The record as the JSON object Cargo would emit.
     fn json(&self) -> String {
         let deps: Vec<String> = self.deps.iter().map(Dep::json).collect();
+        // Cargo writes the version the id ends in.
+        let version = match self.id.rsplit_once('@') {
+            Some((_, version)) => version,
+            None => "",
+        };
         format!(
-            "{{\"id\":{},\"name\":{},\"repository\":{},\"manifest_path\":{},\"license\":{},\"license_file\":null,\"dependencies\":[{}]}}",
+            "{{\"id\":{},\"name\":{},\"version\":{},\"repository\":{},\"manifest_path\":{},\"license\":{},\"license_file\":null,\"dependencies\":[{}]}}",
             quoted(&self.id),
             quoted(&self.name),
+            quoted(version),
             nullable(self.repository.as_deref()),
             nullable(self.manifest.as_deref()),
             nullable(self.license.as_deref()),
@@ -672,25 +680,39 @@ fn sim_parse_carries_the_licence_of_the_package_cargo_resolved() -> TestResult {
     Ok(())
 }
 
+/// Two versions of one name under two licences: the edge takes the terms of the
+/// version its requirement admits, in either document order, and a requirement
+/// admitting both leaves the terms unknown (run 49659834411 judged
+/// `objc2-app-kit` ^0.3.2 under 0.2.2's licence).
 #[test]
-fn sim_parse_binds_a_shared_name_to_the_first_record_in_the_document() -> TestResult {
+fn sim_parse_binds_a_shared_name_to_the_version_its_requirement_admits() -> TestResult {
     for seed in 0..SEEDS {
         let mut stream = Seeded::from_seed(seed);
         let target = ident(&mut stream, 0)?;
-        let mut first = Pkg::external(&target);
-        first.license = Some("MIT".to_owned());
-        let mut second = Pkg::external(&target);
-        second.id = format!("registry+x#{target}@2.0.0");
-        second.license = Some("GPL-3.0".to_owned());
-        let mut member = Pkg::member("m");
-        member.deps = vec![Dep::registry(&target)];
-        let id = member.id.clone();
-        let edge = single_edge(&document(&[member, first, second], &[&id]))?;
-        assert_eq!(
-            edge.license(),
-            Some("MIT"),
-            "seed {seed}: a shared name took the later record's licence"
-        );
+        let mut older = Pkg::external(&target);
+        older.license = Some("MIT".to_owned());
+        let mut newer = Pkg::external(&target);
+        newer.id = format!("registry+x#{target}@2.0.0");
+        newer.license = Some("GPL-3.0".to_owned());
+        let newer_first = stream.below(2)? == 1;
+        for (requirement, wanted) in [("^1", Some("MIT")), ("^2", Some("GPL-3.0")), (">=1", None)] {
+            let mut member = Pkg::member("m");
+            let mut dep = Dep::registry(&target);
+            dep.req = requirement.to_owned();
+            member.deps = vec![dep];
+            let id = member.id.clone();
+            let records = if newer_first {
+                [member, newer.clone(), older.clone()]
+            } else {
+                [member, older.clone(), newer.clone()]
+            };
+            let edge = single_edge(&document(&records, &[&id]))?;
+            assert_eq!(
+                edge.license(),
+                wanted,
+                "seed {seed}: {requirement} with the newer record first {newer_first}"
+            );
+        }
     }
     Ok(())
 }

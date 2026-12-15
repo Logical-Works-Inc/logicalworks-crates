@@ -85,11 +85,14 @@ fn errors_name_the_bound_they_broke() {
 
 /// A window closed part-way, as by its close button, ends the loop and answers
 /// `Stopped` with the frames it drew; it never waits on a window that is gone.
-/// Windows runs a window on any thread, so libtest drives it there; macOS takes
-/// the same close through `launch`'s window-closed observer.
+/// Windows runs a window on any thread, so libtest drives it there. On a host
+/// whose probe answers `Ready`, as the `gpu-native` row's does, only `Stopped`
+/// passes. macOS ends its loop only through `launch`'s window-closed observer,
+/// for a window closed by its last frame or by the user alike, so
+/// `window_on_the_main_thread` returning on macOS holds that path.
 #[cfg(target_os = "windows")]
 #[test]
-fn a_window_closed_part_way_answers_stopped() {
+fn a_window_closed_part_way_answers_stopped() -> Result<(), GpuError> {
     struct Ticking(std::sync::atomic::AtomicU64);
     impl Clock for Ticking {
         fn now_ns(&self) -> u64 {
@@ -97,18 +100,23 @@ fn a_window_closed_part_way_answers_stopped() {
                 .fetch_add(16_666_667, std::sync::atomic::Ordering::SeqCst)
         }
     }
-    let scene = Scene::new(vec![Rect::new(8.0, 8.0, 64.0, 32.0, 0x00ee_5522)]);
-    let closed = scene.and_then(|scene| {
-        crate::gpu::run_until(scene, 10, 3, Ticking(std::sync::atomic::AtomicU64::new(0)))
+    let ready = matches!(crate::probe::probe()?, crate::probe::Availability::Ready(_));
+    let scene = Scene::new(vec![Rect::new(8.0, 8.0, 64.0, 32.0, 0x00ee_5522)])?;
+    let closed = crate::gpu::run_until(scene, 10, 3, Ticking(std::sync::atomic::AtomicU64::new(0)));
+    let stopped: Result<crate::timing::Timings, GpuError> = Err(GpuError::Stopped {
+        drawn: 3,
+        wanted: 10,
     });
-    assert!(
-        matches!(
-            closed,
-            Err(GpuError::Stopped {
-                drawn: 3,
-                wanted: 10
-            }) | Err(GpuError::NoDisplay | GpuError::Window { .. })
-        ),
-        "{closed:?}"
-    );
+    if ready {
+        assert_eq!(
+            closed, stopped,
+            "a host that opens windows must stop at frame 3"
+        );
+    } else {
+        assert!(
+            matches!(closed, Err(GpuError::NoDisplay | GpuError::Window { .. })),
+            "{closed:?}"
+        );
+    }
+    Ok(())
 }
