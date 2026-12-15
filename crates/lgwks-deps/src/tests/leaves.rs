@@ -68,6 +68,7 @@ const STOREFRONT_EDGES: &[&str] = &[
     "sha2",
     "sha3",
     "shake",
+    "subtle",
     "zeroize",
     "prettyplease",
     "syn",

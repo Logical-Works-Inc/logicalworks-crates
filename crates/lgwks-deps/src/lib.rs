@@ -413,7 +413,7 @@ pub use chacha20poly1305;
 /// crate that builds constructions on them. Reached only through `pqc`.
 #[cfg(feature = "pqc")]
 #[doc(hidden)]
-pub use {aes_gcm, ml_dsa, ml_kem, p384, sha2, sha3, shake, slh_dsa, zeroize};
+pub use {aes_gcm, ml_dsa, ml_kem, p384, sha2, sha3, shake, slh_dsa, subtle, zeroize};
 
 /// Offline RustSec advisory evaluation: lockfiles against a local database
 /// checkout (#799, #942). `advisories::audit` is the library entry

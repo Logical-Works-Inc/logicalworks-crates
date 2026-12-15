@@ -3443,6 +3443,7 @@ dependencies = [
  "slh-dsa",
  "softbuffer",
  "stats_alloc",
+ "subtle",
  "syn 3.0.10",
  "tokenizers",
  "tokio",
