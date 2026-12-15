@@ -182,7 +182,10 @@ fn every_node_a_record_decides_is_a_candidate_architecture_row() -> TestResult {
         let cited = rows.iter().any(|row| {
             row.get(1) == Some(&node.trim()) && row.iter().rev().nth(1) == Some(&number)
         });
-        assert!(cited, "{record} decides node {node}, which no row citing {number} draws");
+        assert!(
+            cited,
+            "{record} decides node {node}, which no row citing {number} draws"
+        );
         checked = checked.saturating_add(1);
     }
     assert!(checked >= 5, "the Node records were not found: {checked}");
