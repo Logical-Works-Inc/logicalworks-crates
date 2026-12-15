@@ -23,7 +23,7 @@ use crate::replay::refuse;
 type TestResult = Result<(), Box<dyn Error>>;
 
 /// The seeds every sweep replays, named so a failure names its seed.
-const SEEDS: [u64; 4] = [
+pub(crate) const SEEDS: [u64; 4] = [
     0x5EED_0000_0000_0001,
     0x5EED_0000_0000_0002,
     0x5EED_0000_FFFF_FFFF,
@@ -44,12 +44,12 @@ fn fold(trace: u64, bytes: &[u8]) -> u64 {
 }
 
 /// One draw below `bound`.
-fn draw(rng: &mut Seeded, bound: u64) -> Result<u64, Box<dyn Error>> {
+pub(crate) fn draw(rng: &mut Seeded, bound: u64) -> Result<u64, Box<dyn Error>> {
     Ok(rng.below(bound)?)
 }
 
 /// `len` seeded bytes.
-fn bytes(rng: &mut Seeded, len: usize) -> Result<Vec<u8>, Box<dyn Error>> {
+pub(crate) fn bytes(rng: &mut Seeded, len: usize) -> Result<Vec<u8>, Box<dyn Error>> {
     let mut out = Vec::with_capacity(len);
     for _ in 0..len {
         out.push(u8::try_from(draw(rng, 256)?)?);
@@ -70,7 +70,10 @@ fn letters(rng: &mut Seeded, len: usize) -> Result<String, Box<dyn Error>> {
 
 /// Runs `lgwks legacy <args> --json` in `dir` and returns its exit code and
 /// the verdict it printed.
-fn invoke(dir: &Path, args: &[&str]) -> Result<(Option<i32>, Value, String), Box<dyn Error>> {
+pub(crate) fn invoke(
+    dir: &Path,
+    args: &[&str],
+) -> Result<(Option<i32>, Value, String), Box<dyn Error>> {
     let mut argv = vec!["legacy"];
     argv.extend_from_slice(args);
     argv.push("--json");
@@ -86,7 +89,7 @@ fn invoke(dir: &Path, args: &[&str]) -> Result<(Option<i32>, Value, String), Box
 }
 
 /// The verdict of `lgwks legacy <args> --json`, refusing a non-zero exit.
-fn legacy(dir: &Path, args: &[&str]) -> Result<Value, Box<dyn Error>> {
+pub(crate) fn legacy(dir: &Path, args: &[&str]) -> Result<Value, Box<dyn Error>> {
     let (code, verdict, line) = invoke(dir, args)?;
     if code != Some(0) {
         return refuse(format!("lgwks {line} exited {code:?}: {verdict}"));
@@ -96,7 +99,7 @@ fn legacy(dir: &Path, args: &[&str]) -> Result<Value, Box<dyn Error>> {
 
 /// The kind of the first refusal of `lgwks legacy <args> --json`, which
 /// must exit 2.
-fn refused(dir: &Path, args: &[&str]) -> Result<String, Box<dyn Error>> {
+pub(crate) fn refused(dir: &Path, args: &[&str]) -> Result<String, Box<dyn Error>> {
     let (code, verdict, line) = invoke(dir, args)?;
     if code != Some(2) {
         return refuse(format!("lgwks {line} exited {code:?}, not 2: {verdict}"));

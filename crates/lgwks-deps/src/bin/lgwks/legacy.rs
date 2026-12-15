@@ -82,6 +82,8 @@ struct Invocation<'args> {
     options: BTreeMap<&'args str, &'args str>,
     /// The input ceiling, also the read cap on every file.
     max_bytes: usize,
+    /// The output ceiling, which also holds what a codec builds after its decode.
+    max_output: usize,
     /// The ceilings every codec call runs under.
     limits: Limits,
 }
@@ -234,6 +236,11 @@ fn invocation(args: &[String]) -> Result<Invocation<'_>, Refusal> {
         "max-bytes",
         DEFAULT_MAX_BYTES,
     )?;
+    let max_output = whole_number(
+        options.get("max-output").copied(),
+        "max-output",
+        DEFAULT_MAX_OUTPUT,
+    )?;
     let limits = Limits::new(
         max_bytes,
         whole_number(
@@ -247,17 +254,14 @@ fn invocation(args: &[String]) -> Result<Invocation<'_>, Refusal> {
             DEFAULT_MAX_PAGES,
         )?,
         MAX_NESTING,
-        whole_number(
-            options.get("max-output").copied(),
-            "max-output",
-            DEFAULT_MAX_OUTPUT,
-        )?,
+        max_output,
     );
     Ok(Invocation {
         codec,
         positional: positional.to_vec(),
         options,
         max_bytes,
+        max_output,
         limits,
     })
 }

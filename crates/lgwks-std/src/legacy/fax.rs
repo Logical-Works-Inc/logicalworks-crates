@@ -1,12 +1,23 @@
-//! `fax` reads and writes bilevel TIFF images with CCITT fax compression.
+//! `fax` reads TIFF images and reads and writes bilevel ones with CCITT fax
+//! compression.
 //!
-//! The TIFF baseline reader and writer (TIFF 6.0 Part 1, single- and
-//! multi-page) carries 1-bit images whose strips hold raw bit-packed rows,
-//! CCITT T.4 1D Huffman runs (G3, compression 3) or T.6 2D references (G4,
-//! compression 4). Decoding yields a 1-bit MSB-first bitmap; encoding
-//! writes the same bytes back, so `decode` then `encode` returns the same
-//! bytes. Corrupt strips name the page and row; every other failure is a
-//! typed error with its offset.
+//! The TIFF reader and writer (TIFF 6.0 Part 1, single- and multi-page)
+//! carries 1-bit images whose strips hold raw bit-packed rows, CCITT T.4 1D
+//! Huffman runs (G3, compression 3) or T.6 2D references (G4, compression
+//! 4). Decoding yields a 1-bit MSB-first bitmap; encoding writes the same
+//! bytes back, so `decode` then `encode` returns the same bytes. Corrupt
+//! strips name the page and row; every other failure is a typed error with
+//! its offset.
+//!
+//! The reader also decodes (gap #1280), into the [`PixelFormat`](crate::legacy::fax::PixelFormat) each names:
+//! PackBits (32773) and LZW (5, with and without Predictor 2) strips, 8-bit
+//! grayscale, 8-bit RGB and 1, 2, 4 or 8-bit palette pages, tiled pages
+//! (`TileWidth` and `TileOffsets`) and planar configuration 2. Every
+//! decoded size is checked against the [`Limits`](crate::legacy::limits::Limits)
+//! before it is allocated. JPEG (6 and 7), 16-bit and floating point
+//! samples, gray at 2 or 4 bits, CMYK, YCbCr, extra samples and encoding of
+//! a page that is not bilevel are refused as [`TiffError::Unsupported`](crate::legacy::fax::TiffError::Unsupported),
+//! each naming its shape.
 //!
 //! The run tables live in `tables`, transcribed from ITU-T T.4 Tables 2, 3a
 //! and 3b and T.6 Table 1. The unit tests prove each colour's code set
@@ -21,6 +32,16 @@
 
 /// The packed page bitmap: pixels, changing elements, span fills, strips.
 mod bitmap;
+/// TIFF LZW (Compression 5).
+mod lzw;
+/// PackBits byte runs (Compression 32773).
+mod packbits;
+/// Page decode: each strip or tile into the page bitmap.
+mod page;
+/// The shape a page's tags describe.
+mod shape;
+/// The pages of a TIFF image, one at a time.
+mod stream;
 /// T.4 1D run coding (G3).
 mod t4;
 /// T.6 2D reference coding (G4).
@@ -30,11 +51,16 @@ mod tables;
 /// TIFF container: headers, IFDs, strips and pages.
 mod tiff;
 
+/// Known-answer tests of the PackBits, LZW, palette, tile and planar shapes.
+#[cfg(test)]
+mod shape_tests;
+
 use std::fmt;
 
 use super::limits::LimitError;
 
 use self::bitmap::{Corrupt, RowAt, Strip, cut, pixel_at, row_changes, set_span};
+pub use self::stream::{TiffPages, pages};
 use self::tiff as container;
 
 /// The compression a page carries.
@@ -49,10 +75,34 @@ pub enum Compression {
     G4,
 }
 
-/// One bilevel image: width, height and an MSB-first 1-bit bitmap.
+/// How a page's pixels sit in [`TiffImage::bitmap`].
 ///
-/// A set bit is a black mark. Rows pack left to right, each row padded to a
-/// whole byte.
+/// # Examples
+///
+/// ```
+/// use lgwks_std::legacy::fax::PixelFormat;
+///
+/// assert_ne!(PixelFormat::Gray8, PixelFormat::Rgb8);
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum PixelFormat {
+    /// One bit a pixel, most significant bit first, a set bit black; each row
+    /// padded to a whole byte.
+    Bilevel,
+    /// One byte a pixel, 0 black and 255 white.
+    Gray8,
+    /// Three bytes a pixel: red, green, blue.
+    Rgb8,
+    /// One byte a pixel: an index into [`TiffImage::palette`].
+    Palette,
+}
+
+/// One image: width, height and its rows of pixels.
+///
+/// A bilevel image is an MSB-first 1-bit bitmap where a set bit is a black
+/// mark, each row padded to a whole byte. Any other [`PixelFormat`] holds
+/// its samples as bytes, `width` times the samples per pixel to a row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct TiffImage {
@@ -64,6 +114,11 @@ pub struct TiffImage {
     row_bytes: usize,
     /// The packed bitmap, row after row.
     bitmap: Vec<u8>,
+    /// How the bitmap packs a pixel.
+    format: PixelFormat,
+    /// The colour of each index, 16 bits a channel as the file stores it;
+    /// empty unless the format is [`PixelFormat::Palette`].
+    palette: Vec<[u16; 3]>,
 }
 
 impl TiffImage {
@@ -105,13 +160,51 @@ impl TiffImage {
             });
         }
         let mut canonical = bitmap.to_vec();
-        tiff::clear_padding(&mut canonical, row_bytes, width_bits);
+        bitmap::clear_padding(&mut canonical, row_bytes, width_bits);
         Ok(Self {
             width,
             height,
             row_bytes,
             bitmap: canonical,
+            format: PixelFormat::Bilevel,
+            palette: Vec::new(),
         })
+    }
+
+    /// How [`Self::bitmap`] packs a pixel. A decoded grayscale page is
+    /// black at 0 whichever way the file stored it (`WhiteIsZero` pages are
+    /// inverted).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lgwks_std::legacy::fax::{PixelFormat, TiffImage};
+    ///
+    /// let image = TiffImage::from_bitmap(8, 1, &[0xf0])?;
+    /// assert_eq!(image.format(), PixelFormat::Bilevel);
+    /// # Ok::<(), lgwks_std::legacy::fax::TiffError>(())
+    /// ```
+    #[must_use]
+    pub const fn format(&self) -> PixelFormat {
+        self.format
+    }
+
+    /// The colour of each palette index as red, green, blue, 16 bits a
+    /// channel as the file stores them. Empty unless [`Self::format`] is
+    /// [`PixelFormat::Palette`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lgwks_std::legacy::fax::TiffImage;
+    ///
+    /// let image = TiffImage::from_bitmap(8, 1, &[0xf0])?;
+    /// assert!(image.palette().is_empty());
+    /// # Ok::<(), lgwks_std::legacy::fax::TiffError>(())
+    /// ```
+    #[must_use]
+    pub fn palette(&self) -> &[[u16; 3]] {
+        &self.palette
     }
 
     /// Image width in pixels.
@@ -126,14 +219,15 @@ impl TiffImage {
         self.height
     }
 
-    /// The stride between rows in [`Self::bitmap`]: `width` rounded up to
-    /// whole bytes, most significant bit first.
+    /// The stride between rows in [`Self::bitmap`]: for a bilevel image
+    /// `width` rounded up to whole bytes, most significant bit first; else
+    /// `width` times the bytes a pixel takes.
     #[must_use]
     pub const fn row_bytes(&self) -> usize {
         self.row_bytes
     }
 
-    /// The packed bitmap, row after row.
+    /// The pixels as [`Self::format`] packs them, row after row.
     #[must_use]
     pub fn bitmap(&self) -> &[u8] {
         &self.bitmap
@@ -177,11 +271,13 @@ pub enum TiffError {
         /// The tag number.
         tag: u16,
     },
-    /// A shape outside this codec's bilevel G3/G4 scope (gap #1280 lists them).
+    /// A shape this codec refuses by name: JPEG, samples past 8 bits, CMYK,
+    /// YCbCr, a floating point predictor, encoding a page that is not
+    /// bilevel (gap #1280).
     Unsupported {
         /// Zero-based page index.
         page: usize,
-        /// The refused shape: its compression, bit depth or layout.
+        /// The refused shape: its compression, bit depth, predictor or layout.
         what: String,
     },
     /// A strip that does not decode: names its page and row.
@@ -199,6 +295,14 @@ pub enum TiffError {
         need: usize,
         /// Bytes supplied.
         have: usize,
+    },
+    /// The IFD chain names an IFD it has already read, so it never ends:
+    /// the page that would have been read twice, and the IFD's offset.
+    IfdLoop {
+        /// Zero-based index the revisited IFD would have taken.
+        page: usize,
+        /// Byte offset of the IFD named twice.
+        offset: u32,
     },
     /// The input or output passed a [`Limits`](super::limits::Limits) ceiling.
     Limit(LimitError),
@@ -227,6 +331,10 @@ impl fmt::Display for TiffError {
                 formatter,
                 "TIFF page {page} bitmap holds {have} bytes for {need}"
             ),
+            Self::IfdLoop { page, offset } => write!(
+                formatter,
+                "TIFF page {page} names the IFD at {offset} that was already read"
+            ),
             Self::Limit(ref cause) => write!(formatter, "TIFF limits refused the input: {cause}"),
         }
     }
@@ -234,7 +342,9 @@ impl fmt::Display for TiffError {
 
 crate::legacy::limits::limit_carrying_error!(TiffError);
 
-/// Decodes every page of a TIFF image.
+/// Decodes every page of a TIFF image and holds them all: the bytes of the
+/// pages together stay under the limits' retained ceiling, and the page that
+/// would cross it is refused before it is allocated. [`pages`] holds one.
 ///
 /// # Errors
 ///
@@ -245,6 +355,36 @@ pub fn decode_tiff(
     limits: &super::limits::Limits,
 ) -> Result<Vec<TiffImage>, TiffError> {
     container::decode_tiff(bytes, limits)
+}
+
+/// Decodes the pages of a TIFF image up to `index` and returns that page
+/// alone, so one page of a long fax never holds the others in memory. The
+/// pages after it are not read. `None` when the file has no page `index`.
+///
+/// # Errors
+///
+/// [`TiffError`] as [`decode_tiff`] for the pages up to and including
+/// `index`.
+///
+/// # Examples
+///
+/// ```
+/// use lgwks_std::legacy::fax::{Compression, TiffImage, decode_tiff_page, encode_tiff};
+/// use lgwks_std::legacy::limits::Limits;
+///
+/// let first = TiffImage::from_bitmap(8, 1, &[0xf0])?;
+/// let second = TiffImage::from_bitmap(8, 1, &[0x0f])?;
+/// let file = encode_tiff(&[first, second.clone()], Compression::G4, &Limits::default())?;
+/// assert_eq!(decode_tiff_page(&file, &Limits::default(), 1)?, Some(second));
+/// assert_eq!(decode_tiff_page(&file, &Limits::default(), 2)?, None);
+/// # Ok::<(), lgwks_std::legacy::fax::TiffError>(())
+/// ```
+pub fn decode_tiff_page(
+    bytes: &[u8],
+    limits: &super::limits::Limits,
+    index: usize,
+) -> Result<Option<TiffImage>, TiffError> {
+    container::decode_tiff_page(bytes, limits, index)
 }
 
 /// Encodes images into one TIFF: headers, IFDs, strips and data.

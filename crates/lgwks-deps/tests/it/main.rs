@@ -135,6 +135,8 @@ mod sim_lgwks_expand;
 mod sim_lgwks_id;
 #[cfg(feature = "lgwks")]
 mod sim_lgwks_legacy;
+#[cfg(feature = "lgwks")]
+mod sim_lgwks_legacy_fax;
 mod sim_license_policy;
 mod sim_lock_dependencies;
 mod sim_lock_spellings;

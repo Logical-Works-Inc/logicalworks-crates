@@ -1,13 +1,18 @@
 //! TIFF container: headers, IFDs, strips and pages (TIFF 6.0 Part 1).
 //!
-//! Single- and multi-page bilevel images whose strips hold raw, G3 or G4
-//! bytes. [`decode_tiff`] reads every page, reading only the tags a bilevel
-//! page needs and passing over the rest (resolution, software, dates), with
-//! FillOrder, `T4Options` and `T6Options` honoured. [`encode_tiff`] writes
-//! one WhiteIsZero strip per page with word-aligned, chained IFDs.
+//! Single- and multi-page images. [`decode_tiff`] reads every page's IFD once
+//! (an IFD the chain names again is a loop and is refused),
+//! reading only the tags a page needs and passing over the rest (resolution,
+//! software, dates), and hands each page to `page` to decode its strips or
+//! tiles. [`encode_tiff`] writes one bilevel WhiteIsZero strip per page, raw,
+//! G3 or G4, with word-aligned, chained IFDs.
+
+use std::collections::BTreeSet;
 
 use super::super::limits::Limits;
-use super::{Compression, Strip, TiffError, TiffImage, t4, t6};
+use super::page::{PageTags, decode_page};
+use super::shape::unsupported;
+use super::{Compression, PixelFormat, TiffError, TiffImage, t4, t6};
 use crate::legacy::{get_u16_be, get_u16_le, get_u32_be, get_u32_le, push_u16_le, push_u32_le};
 
 /// TIFF little-endian magic `II`.
@@ -29,18 +34,19 @@ const TYPE_SHORT: u16 = 3;
 const TYPE_LONG: u16 = 4;
 
 /// The ImageWidth tag (TIFF 6.0 §2).
-const TAG_WIDTH: u16 = 256;
+pub(super) const TAG_WIDTH: u16 = 256;
 
 /// The ImageLength tag.
 const TAG_HEIGHT: u16 = 257;
 
-/// The BitsPerSample tag: must be `[1]` for bilevel.
+/// The BitsPerSample tag: one value, or one per sample, all alike.
 const TAG_BPS: u16 = 258;
 
-/// The Compression tag: 1 raw, 3 G3, 4 G4.
+/// The Compression tag: 1 raw, 3 G3, 4 G4, 5 LZW, 32773 PackBits.
 const TAG_COMPRESSION: u16 = 259;
 
-/// The PhotometricInterpretation tag: 0 WhiteIsZero, 1 BlackIsZero.
+/// The PhotometricInterpretation tag: 0 WhiteIsZero, 1 BlackIsZero, 2 RGB,
+/// 3 palette.
 const TAG_PHOTOMETRIC: u16 = 262;
 
 /// The FillOrder tag: 1 most significant bit first, 2 least.
@@ -49,11 +55,17 @@ const TAG_FILL_ORDER: u16 = 266;
 /// The StripOffsets tag.
 const TAG_STRIP_OFFSETS: u16 = 273;
 
+/// The SamplesPerPixel tag.
+const TAG_SAMPLES: u16 = 277;
+
 /// The RowsPerStrip tag.
 const TAG_ROWS_PER_STRIP: u16 = 278;
 
 /// The StripByteCounts tag.
-const TAG_STRIP_COUNTS: u16 = 279;
+pub(super) const TAG_STRIP_COUNTS: u16 = 279;
+
+/// The PlanarConfiguration tag: 1 chunky, 2 one plane per sample.
+pub(super) const TAG_PLANAR: u16 = 284;
 
 /// The T4Options tag (TIFF 6.0 §11): bit 0 2D rows, bit 1 uncompressed
 /// mode, bit 2 fill bits before EOLs.
@@ -62,8 +74,29 @@ const TAG_T4_OPTIONS: u16 = 292;
 /// The T6Options tag (TIFF 6.0 §11): bit 1 uncompressed mode.
 const TAG_T6_OPTIONS: u16 = 293;
 
-/// The tags a bilevel page reads; every other tag is passed over.
-const READ_TAGS: [u16; 11] = [
+/// The Predictor tag (TIFF 6.0 §14): 1 none, 2 horizontal differencing.
+pub(super) const TAG_PREDICTOR: u16 = 317;
+
+/// The ColorMap tag (TIFF 6.0 §5): `3 * 2^bits` SHORTs of a palette page.
+pub(super) const TAG_COLOR_MAP: u16 = 320;
+
+/// The TileWidth tag (TIFF 6.0 §15).
+pub(super) const TAG_TILE_WIDTH: u16 = 322;
+
+/// The TileLength tag.
+const TAG_TILE_LENGTH: u16 = 323;
+
+/// The TileOffsets tag.
+pub(super) const TAG_TILE_OFFSETS: u16 = 324;
+
+/// The TileByteCounts tag.
+const TAG_TILE_COUNTS: u16 = 325;
+
+/// The SampleFormat tag (TIFF 6.0 §19): 1 unsigned integer.
+const TAG_SAMPLE_FORMAT: u16 = 339;
+
+/// The tags a page reads; every other tag is passed over.
+const READ_TAGS: [u16; 20] = [
     TAG_WIDTH,
     TAG_HEIGHT,
     TAG_BPS,
@@ -71,17 +104,20 @@ const READ_TAGS: [u16; 11] = [
     TAG_PHOTOMETRIC,
     TAG_FILL_ORDER,
     TAG_STRIP_OFFSETS,
+    TAG_SAMPLES,
     TAG_ROWS_PER_STRIP,
     TAG_STRIP_COUNTS,
+    TAG_PLANAR,
     TAG_T4_OPTIONS,
     TAG_T6_OPTIONS,
+    TAG_PREDICTOR,
+    TAG_COLOR_MAP,
+    TAG_TILE_WIDTH,
+    TAG_TILE_LENGTH,
+    TAG_TILE_OFFSETS,
+    TAG_TILE_COUNTS,
+    TAG_SAMPLE_FORMAT,
 ];
-
-/// The `T4Options` bit for 2D rows.
-const T4_TWO_D: u32 = 1;
-
-/// The uncompressed-mode bit both option tags share.
-const UNCOMPRESSED_MODE: u32 = 2;
 
 /// Raw bit-packed compression (TIFF Compression = 1).
 const RAW: u32 = 1;
@@ -101,40 +137,144 @@ enum Order {
     Big,
 }
 
-/// One decoded IFD: the fields a page needs.
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct PageTags {
-    /// Image width in pixels.
-    width: u32,
-    /// Image height in rows.
-    height: u32,
-    /// Bits per sample; must be 1.
-    bits: u32,
-    /// Compression: 1, 3 or 4.
-    compression: u32,
-    /// Photometric: 0 WhiteIsZero, 1 BlackIsZero.
-    photometric: u32,
-    /// Fill order: 1 most significant bit first, 2 least.
-    fill_order: u32,
-    /// Rows per strip.
-    rows_per_strip: u32,
-    /// `T4Options` bits.
-    t4_options: u32,
-    /// `T6Options` bits.
-    t6_options: u32,
-    /// Strip byte offsets.
-    offsets: Vec<u32>,
-    /// Strip byte counts.
-    counts: Vec<u32>,
-}
-
-/// Decodes every page of a TIFF image.
+/// Decodes every page of a TIFF image, holding all of them. The bytes the
+/// pages keep are summed against the retained ceiling, and a page that would
+/// cross it is refused before its bitmap is allocated.
 ///
 /// # Errors
 ///
 /// [`TiffError`] for a bad header, truncation, tag, shape or corrupt strip,
 /// or [`TiffError::Limit`] past a ceiling.
 pub(crate) fn decode_tiff(bytes: &[u8], limits: &Limits) -> Result<Vec<TiffImage>, TiffError> {
+    PageReader::new(bytes, limits, true).collect()
+}
+
+/// Decodes the pages up to `index` and returns page `index` alone, or `None`
+/// when the chain ends before it. Each earlier page is dropped as the next is
+/// read, so one page is held at a time.
+///
+/// # Errors
+///
+/// [`TiffError`] as [`decode_tiff`], for the pages up to `index`.
+pub(crate) fn decode_tiff_page(
+    bytes: &[u8],
+    limits: &Limits,
+    index: usize,
+) -> Result<Option<TiffImage>, TiffError> {
+    for (at, item) in PageReader::new(bytes, limits, false).enumerate() {
+        let image = item?;
+        if at == index {
+            return Ok(Some(image));
+        }
+    }
+    Ok(None)
+}
+
+/// The IFD chain of one TIFF, walked a page at a time.
+///
+/// Memory is the page being decoded, plus with `retain` the pages already
+/// answered: the sum of those is held to the retained ceiling before the next
+/// bitmap is allocated. The chain's work is bounded: an IFD offset is read
+/// once, so a loop is refused; the pages are capped; and the stored bytes the
+/// units name are summed against the input ceiling, so units that alias one
+/// range cannot be decoded more often than the file could hold them. The
+/// input ceiling bounds those stored bytes and never a decoded page: the
+/// output ceiling alone holds each decoded page and unit. A refusal ends the
+/// walk.
+#[derive(Debug)]
+pub(super) struct PageReader<'a> {
+    /// The file.
+    bytes: &'a [u8],
+    /// The ceilings.
+    limits: Limits,
+    /// The byte order of the header.
+    order: Order,
+    /// The offset of the next IFD, or 0 at the end of the chain or after a
+    /// refusal.
+    next: u32,
+    /// The IFD offsets already read.
+    visited: BTreeSet<u32>,
+    /// The stored bytes the units read so far have named.
+    read: usize,
+    /// The pages answered so far.
+    page: usize,
+    /// The bytes of the pages the caller keeps.
+    kept: usize,
+    /// Whether the caller keeps the pages it is given.
+    retain: bool,
+    /// The refusal of the header, answered by the first call.
+    pending: Option<TiffError>,
+}
+
+impl<'a> PageReader<'a> {
+    /// A walk over `bytes`; a bad header is answered as the first item.
+    pub(super) fn new(bytes: &'a [u8], limits: &Limits, retain: bool) -> Self {
+        let (order, next, pending) = match read_header(bytes, limits) {
+            Ok((order, next)) => (order, next, None),
+            Err(error) => (Order::Little, 0, Some(error)),
+        };
+        Self {
+            bytes,
+            limits: *limits,
+            order,
+            next,
+            visited: BTreeSet::new(),
+            read: 0,
+            page: 0,
+            kept: 0,
+            retain,
+            pending,
+        }
+    }
+
+    /// Reads the IFD at `next` and decodes its page.
+    fn read_page(&mut self) -> Result<TiffImage, TiffError> {
+        self.limits.check_pages(self.page.saturating_add(1))?;
+        if !self.visited.insert(self.next) {
+            return crate::legacy::refuse(TiffError::IfdLoop {
+                page: self.page,
+                offset: self.next,
+            });
+        }
+        let (tags, following) =
+            read_ifd(self.bytes, self.next, self.order, self.page, &self.limits)?;
+        let image = decode_page(
+            self.bytes,
+            &tags,
+            self.page,
+            &self.limits,
+            self.kept,
+            &mut self.read,
+        )?;
+        if self.retain {
+            self.kept = self.kept.saturating_add(image.bitmap().len());
+        }
+        self.next = following;
+        self.page = self.page.saturating_add(1);
+        Ok(image)
+    }
+}
+
+impl Iterator for PageReader<'_> {
+    type Item = Result<TiffImage, TiffError>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if let Some(error) = self.pending.take() {
+            return Some(Err(error));
+        }
+        if self.next == 0 {
+            return None;
+        }
+        let item = self.read_page();
+        if item.is_err() {
+            self.next = 0;
+        }
+        Some(item)
+    }
+}
+
+/// The byte order and first IFD offset of the header.
+fn read_header(bytes: &[u8], limits: &Limits) -> Result<(Order, u32), TiffError> {
     limits.check_bytes(bytes.len())?;
     let order = decode_order(bytes)?;
     let Some(version) = read_u16(bytes, 2, order) else {
@@ -143,18 +283,10 @@ pub(crate) fn decode_tiff(bytes: &[u8], limits: &Limits) -> Result<Vec<TiffImage
     if version != TIFF_VERSION {
         return crate::legacy::refuse(TiffError::BadHeader);
     }
-    let Some(mut next) = read_u32(bytes, 4, order) else {
+    let Some(first) = read_u32(bytes, 4, order) else {
         return crate::legacy::refuse(TiffError::Truncated { offset: 4, need: 8 });
     };
-    let mut images: Vec<TiffImage> = Vec::new();
-    while next != 0 {
-        limits.check_pages(images.len().saturating_add(1))?;
-        let page = images.len();
-        let (tags, following) = read_ifd(bytes, next, order, page, limits)?;
-        images.push(decode_page(bytes, &tags, page, limits)?);
-        next = following;
-    }
-    Ok(images)
+    Ok((order, first))
 }
 
 /// Reads the byte order from the header magic.
@@ -188,7 +320,7 @@ fn read_u32(bytes: &[u8], at: usize, order: Order) -> Option<u32> {
 }
 
 /// The truncation refusal for `need` bytes at `offset`.
-const fn truncated(offset: usize, need: usize) -> TiffError {
+pub(super) const fn truncated(offset: usize, need: usize) -> TiffError {
     TiffError::Truncated {
         offset,
         need: offset.saturating_add(need),
@@ -210,19 +342,8 @@ fn read_ifd(
         return crate::legacy::refuse(truncated(offset, 2));
     };
     limits.check_records(usize::from(count))?;
-    let mut tags = PageTags {
-        width: 0,
-        height: 0,
-        bits: 1,
-        compression: RAW,
-        photometric: 0,
-        fill_order: 1,
-        rows_per_strip: u32::MAX,
-        t4_options: 0,
-        t6_options: 0,
-        offsets: Vec::new(),
-        counts: Vec::new(),
-    };
+    let mut tags = PageTags::new();
+    let mut seen: Vec<u16> = Vec::with_capacity(READ_TAGS.len());
     for index in 0..count {
         let entry_at = offset
             .saturating_add(2)
@@ -237,6 +358,12 @@ fn read_ifd(
         if !READ_TAGS.contains(&tag) {
             continue;
         }
+        // TIFF 6.0 Section 2: a tag appears once. A repeat would make each
+        // read of a large array cost again, once per entry.
+        if seen.contains(&tag) {
+            return crate::legacy::refuse(TiffError::BadTag { page, tag });
+        }
+        seen.push(tag);
         let values = read_entry_values(
             bytes,
             entry_at.saturating_add(8),
@@ -246,7 +373,6 @@ fn read_ifd(
         )?;
         store_tag(&mut tags, tag, values, page)?;
     }
-    check_tags(&tags, page)?;
     let next_at = offset
         .saturating_add(2)
         .saturating_add(usize::from(count).saturating_mul(IFD_ENTRY_LEN));
@@ -266,58 +392,41 @@ fn store_tag(
     match tag {
         TAG_STRIP_OFFSETS => tags.offsets = values,
         TAG_STRIP_COUNTS => tags.counts = values,
+        TAG_TILE_OFFSETS => tags.tile_offsets = values,
+        TAG_TILE_COUNTS => tags.tile_counts = values,
+        TAG_COLOR_MAP => tags.color_map = values,
         _ => {
             let Some(&first) = values.first() else {
                 return crate::legacy::refuse(TiffError::BadTag { page, tag });
             };
+            if matches!(tag, TAG_BPS | TAG_SAMPLE_FORMAT)
+                && values.iter().any(|&each| each != first)
+            {
+                return crate::legacy::refuse(unsupported(
+                    page,
+                    "samples that differ in bit depth or format",
+                ));
+            }
             let slot = match tag {
                 TAG_WIDTH => &mut tags.width,
                 TAG_HEIGHT => &mut tags.height,
                 TAG_BPS => &mut tags.bits,
+                TAG_SAMPLES => &mut tags.samples,
+                TAG_SAMPLE_FORMAT => &mut tags.sample_format,
                 TAG_COMPRESSION => &mut tags.compression,
                 TAG_PHOTOMETRIC => &mut tags.photometric,
                 TAG_FILL_ORDER => &mut tags.fill_order,
+                TAG_PLANAR => &mut tags.planar,
+                TAG_PREDICTOR => &mut tags.predictor,
                 TAG_ROWS_PER_STRIP => &mut tags.rows_per_strip,
                 TAG_T4_OPTIONS => &mut tags.t4_options,
-                _ => &mut tags.t6_options,
+                TAG_T6_OPTIONS => &mut tags.t6_options,
+                TAG_TILE_WIDTH => &mut tags.tile_width,
+                TAG_TILE_LENGTH => &mut tags.tile_length,
+                _ => return crate::legacy::refuse(TiffError::BadTag { page, tag }),
             };
             *slot = first;
         }
-    }
-    Ok(())
-}
-
-/// Refuses a page whose tags a bilevel reader cannot honour, naming why.
-fn check_tags(tags: &PageTags, page: usize) -> Result<(), TiffError> {
-    let unsupported = |what: &str| {
-        Err(TiffError::Unsupported {
-            page,
-            what: String::from(what),
-        })
-    };
-    if tags.width == 0 || tags.height == 0 {
-        return crate::legacy::refuse(TiffError::BadTag {
-            page,
-            tag: TAG_WIDTH,
-        });
-    }
-    if tags.offsets.is_empty() || tags.offsets.len() != tags.counts.len() {
-        return crate::legacy::refuse(TiffError::BadTag {
-            page,
-            tag: TAG_STRIP_COUNTS,
-        });
-    }
-    if tags.bits != 1 {
-        return unsupported("bits per sample past 1");
-    }
-    if tags.photometric > 1 {
-        return unsupported("photometric past WhiteIsZero and BlackIsZero");
-    }
-    if tags.fill_order != 1 && tags.fill_order != 2 {
-        return unsupported("fill order past 1 and 2");
-    }
-    if (tags.t4_options | tags.t6_options) & UNCOMPRESSED_MODE != 0 {
-        return unsupported("CCITT uncompressed mode");
     }
     Ok(())
 }
@@ -371,131 +480,6 @@ fn read_entry_values(
     Ok(out)
 }
 
-/// Decodes one page from its strips.
-fn decode_page(
-    bytes: &[u8],
-    tags: &PageTags,
-    page: usize,
-    limits: &Limits,
-) -> Result<TiffImage, TiffError> {
-    let compression = match tags.compression {
-        RAW => Compression::Raw,
-        G3 => Compression::G3,
-        G4 => Compression::G4,
-        _ => {
-            return crate::legacy::refuse(TiffError::Unsupported {
-                page,
-                what: String::from("compression past raw, G3 and G4"),
-            });
-        }
-    };
-    let (Ok(width), Ok(height)) = (usize::try_from(tags.width), usize::try_from(tags.height))
-    else {
-        return crate::legacy::refuse(TiffError::BadTag {
-            page,
-            tag: TAG_WIDTH,
-        });
-    };
-    limits.check_records(height)?;
-    let row_bytes = width.div_ceil(8);
-    limits.check_bytes(height.saturating_mul(row_bytes))?;
-    let mut bitmap = vec![0_u8; height.saturating_mul(row_bytes)];
-    let rows_per_strip = match usize::try_from(tags.rows_per_strip) {
-        Ok(drawn) => drawn.max(1),
-        Err(_) => height,
-    };
-    // One reference for the page's strips: a row has at most `width`
-    // changing elements and no more than the file has bits.
-    let room = match compression {
-        Compression::Raw => 0,
-        _ => width.min(bytes.len().saturating_mul(8)).saturating_add(1),
-    };
-    let mut reference = t6::Reference::new(room);
-    let mut row: usize = 0;
-    for (&offset, &count) in tags.offsets.iter().zip(tags.counts.iter()) {
-        let (Ok(start), Ok(len)) = (usize::try_from(offset), usize::try_from(count)) else {
-            return crate::legacy::refuse(truncated(0, 1));
-        };
-        let Some(stored) = bytes.get(start..start.saturating_add(len)) else {
-            return crate::legacy::refuse(truncated(start, len));
-        };
-        let reversed: Vec<u8>;
-        let data = if tags.fill_order == 2 {
-            reversed = stored.iter().map(|byte| byte.reverse_bits()).collect();
-            reversed.as_slice()
-        } else {
-            stored
-        };
-        let strip_rows = rows_per_strip.min(height.saturating_sub(row));
-        let span = row..row.saturating_add(strip_rows);
-        if compression == Compression::Raw {
-            if copy_raw(data, &mut bitmap, row_bytes, row, strip_rows).is_none() {
-                return crate::legacy::refuse(TiffError::CorruptStrip { page, row });
-            }
-        } else {
-            let mut strip = Strip::new(&mut bitmap, (row_bytes, width), span, page);
-            if compression == Compression::G3 {
-                let two_d = tags.t4_options & T4_TWO_D != 0;
-                t4::decode_g3_strip(data, &mut strip, &mut reference, two_d, limits)?;
-            } else {
-                t6::decode_g4_strip(data, &mut strip, &mut reference, limits)?;
-            }
-        }
-        row = row.saturating_add(strip_rows);
-    }
-    if row != height {
-        return crate::legacy::refuse(TiffError::CorruptStrip { page, row });
-    }
-    if tags.photometric == 1 {
-        for byte in bitmap.iter_mut() {
-            *byte = !*byte;
-        }
-    }
-    clear_padding(&mut bitmap, row_bytes, width);
-    // The bitmap is already height rows of row_bytes with its padding
-    // cleared, so it moves into the image instead of a second page copy.
-    Ok(TiffImage {
-        width: tags.width,
-        height: tags.height,
-        row_bytes,
-        bitmap,
-    })
-}
-
-/// The bits a row's last byte keeps, by how many pixels it holds (zero
-/// meaning a full byte).
-const KEEP_MASK: [u8; 8] = [0xff, 0x80, 0xc0, 0xe0, 0xf0, 0xf8, 0xfc, 0xfe];
-
-/// Zeroes the bits past `width` in each row's last byte, so the bitmap is
-/// canonical whatever the file stored there.
-pub(super) fn clear_padding(bitmap: &mut [u8], row_bytes: usize, width: usize) {
-    let Some(&keep) = KEEP_MASK.get(width.rem_euclid(8)) else {
-        return;
-    };
-    if row_bytes == 0 {
-        return;
-    }
-    for chunk in bitmap.chunks_mut(row_bytes) {
-        if let Some(last) = chunk.last_mut() {
-            *last &= keep;
-        }
-    }
-}
-
-/// Copies a raw strip's rows into the bitmap, or `None` when the strip is
-/// short or the rows run past the page.
-fn copy_raw(
-    data: &[u8],
-    bitmap: &mut [u8],
-    row_bytes: usize,
-    row: usize,
-    rows: usize,
-) -> Option<()> {
-    let need = rows.saturating_mul(row_bytes);
-    let window = data.get(..need)?;
-    crate::legacy::put_at(bitmap, row.saturating_mul(row_bytes), window)
-}
-
 /// Encodes images into one TIFF: headers, IFDs, strips and data.
 ///
 /// # Errors
@@ -513,6 +497,12 @@ pub(crate) fn encode_tiff(
     let mut link_slot = out.len();
     push_u32_le(&mut out, 0);
     for (page, image) in images.iter().enumerate() {
+        if image.format() != PixelFormat::Bilevel {
+            return crate::legacy::refuse(unsupported(
+                page,
+                "encoding of a page that is not bilevel",
+            ));
+        }
         if !out.len().is_multiple_of(2) {
             out.push(0);
         }

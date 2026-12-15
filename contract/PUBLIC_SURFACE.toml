@@ -442,8 +442,13 @@
 "crates/lgwks-std/src/legacy/copybook/model.rs" = 17
 "crates/lgwks-std/src/legacy/decimal.rs" = 5
 "crates/lgwks-std/src/legacy/ebcdic.rs" = 4
-"crates/lgwks-std/src/legacy/fax.rs" = 11
-"crates/lgwks-std/src/legacy/limits.rs" = 3
+# +3: `PixelFormat`, `TiffImage::format` and `TiffImage::palette`, the pixel layouts past bilevel (#1280).
+# +1: `decode_tiff_page`, one page of a long fax read without holding the rest (#1280).
+# +2: `TiffPages` and `pages`, the pages of a long fax one at a time (#1280).
+"crates/lgwks-std/src/legacy/fax.rs" = 16
+"crates/lgwks-std/src/legacy/fax/stream.rs" = 2
+# +1: `with_max_retained_bytes`, the ceiling on the decoded bytes a decode keeps (#1280).
+"crates/lgwks-std/src/legacy/limits.rs" = 4
 "crates/lgwks-std/src/online.rs" = 3
 "crates/lgwks-std/src/pattern.rs" = 29
 # +1: the `raise_open_files` re-export, which every HTTP edge sizes its connection cap from (ADR 0111, #1199).
@@ -486,6 +491,10 @@
 # The doc-example ceiling (#526): per documentation file, how many fenced Rust
 # blocks name a workspace crate by path and hold no `script!`. Exact, like the one above.
 [examples]
+# One example per new door: `PixelFormat`, `TiffImage::format`, `TiffImage::palette`, `decode_tiff_page`, `TiffPages`, `pages` and `with_max_retained_bytes` (#1280).
+"crates/lgwks-std/src/legacy/fax.rs" = 4
+"crates/lgwks-std/src/legacy/fax/stream.rs" = 2
+"crates/lgwks-std/src/legacy/limits.rs" = 1
 "crates/lgwks-std/src/process/command.rs" = 17
 "crates/lgwks-std/src/process/command/child.rs" = 8
 # One example per digest door (#1184).
