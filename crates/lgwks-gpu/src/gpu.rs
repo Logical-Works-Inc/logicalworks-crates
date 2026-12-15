@@ -5,8 +5,8 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use gpui::{
-    App, Bounds, Context, Empty, Entity, IntoElement, ParentElement as _, QuitMode, Render,
-    Styled as _, Window, WindowBounds, WindowOptions, div, px, rgb, size,
+    App, AppContext as _, Bounds, Context, Empty, Entity, IntoElement, ParentElement as _,
+    QuitMode, Render, Styled as _, Window, WindowBounds, WindowOptions, div, px, rgb, size,
 };
 
 use crate::error::{GpuError, refuse};
@@ -71,7 +71,7 @@ fn paint(rect: &Rect) -> impl IntoElement + use<> {
 
 impl Render for SceneView {
     /// Draw the scene, then ask for the next frame until the budget is spent.
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         if self.record_frame() {
             cx.quit();
         } else {
