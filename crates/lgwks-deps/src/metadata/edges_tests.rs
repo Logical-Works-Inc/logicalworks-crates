@@ -353,3 +353,59 @@ fn a_path_edge_whose_declarer_has_no_manifest_is_refused() {
         "a member without a manifest must be refused, not classified"
     );
 }
+
+/// The lock holds `objc2-app-kit` 0.2.2 under MIT, through another crate, and
+/// 0.3.2 under `Zlib OR Apache-2.0 OR MIT`, which `lgwks_gpu` requires. The edge
+/// is under 0.3.2's terms whichever record Cargo lists first (run 49659834411
+/// read 0.2.2's). Two admitted versions that disagree, or none admitted, leave
+/// the terms unknown, which the licence audit refuses.
+#[test]
+fn an_edge_takes_the_licence_of_the_version_its_requirement_admits() -> TestResult {
+    let metadata = |requirement: &str, newer: &str| {
+        format!(
+            r#"{{
+      "packages": [
+        {{"id":"path+file:///repo#app@0.1.0","name":"app","version":"0.1.0","repository":null,
+         "manifest_path":"/repo/Cargo.toml",
+         "dependencies":[
+           {{"name":"objc2-app-kit","source":"registry+https://github.com/rust-lang/crates.io-index",
+            "req":"{requirement}","kind":null,"optional":false,"path":null}}
+         ]}},
+        {{"id":"registry+x#objc2-app-kit@0.2.2","name":"objc2-app-kit","version":"0.2.2",
+         "license":"MIT","repository":null,"dependencies":[]}},
+        {{"id":"registry+x#objc2-app-kit@0.3.2","name":"objc2-app-kit","version":"0.3.2",
+         "license":"{newer}","repository":null,"dependencies":[]}}
+      ],
+      "workspace_members": ["path+file:///repo#app@0.1.0"]
+    }}"#
+        )
+    };
+    let licence = |requirement: &str, newer: &str| -> Result<Option<String>, MetadataError> {
+        Ok(parse(&metadata(requirement, newer))?
+            .first()
+            .and_then(|edge| edge.license().map(str::to_owned)))
+    };
+    let triple = "Zlib OR Apache-2.0 OR MIT";
+    assert_eq!(
+        licence("^0.3.2", triple)?.as_deref(),
+        Some(triple),
+        "the 0.3 line"
+    );
+    assert_eq!(
+        licence("^0.2", triple)?.as_deref(),
+        Some("MIT"),
+        "the 0.2 line"
+    );
+    assert_eq!(
+        licence(">=0.2", triple)?,
+        None,
+        "two admitted versions, two licences"
+    );
+    assert_eq!(
+        licence(">=0.2", "MIT")?.as_deref(),
+        Some("MIT"),
+        "two admitted, one licence"
+    );
+    assert_eq!(licence("^1", triple)?, None, "no admitted version");
+    Ok(())
+}

@@ -613,13 +613,38 @@ mod tests {
         let mut offenders: Vec<&str> = register
             .approvals()
             .map(|entry| entry.owner())
-            .filter(|owner| !["lgwks_deps", "lgwks_std", "lgwks_ast"].contains(owner))
+            // lgwks_gpu owns gpui by ADR 0123: a storefront feature would make
+            // every lgwks_deps release wait on gpui's 579 packages.
+            .filter(|owner| !["lgwks_deps", "lgwks_std", "lgwks_ast", "lgwks_gpu"].contains(owner))
             .collect();
         offenders.sort_unstable();
         offenders.dedup();
         assert!(
             offenders.is_empty(),
             "zero direct external edges: these owners are product crates, not the storefront: {offenders:?}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn the_committed_register_carries_no_placeholder_size() -> TestResult {
+        // The smallest measured edge adds 4298 bytes of .rlib; under 1 KiB is a
+        // number typed in place of a measurement. `lgwks-deps request` scaffolds
+        // zero seconds and zero crates, which no measured edge reads.
+        let register = Contract::parse(&committed("APPROVED.toml")?)?;
+        let offenders: Vec<&str> = register
+            .approvals()
+            .filter(|entry| {
+                entry.retire().is_some_and(|retire| {
+                    let cost = retire.cost();
+                    cost.binary_bytes < 1024 || cost.crates == 0 || cost.cold_build_s <= 0.0
+                })
+            })
+            .map(|entry| entry.krate())
+            .collect();
+        assert!(
+            offenders.is_empty(),
+            "retire.cost holds a scaffold or placeholder number; measure the cold build, crates and .rlib bytes for {offenders:?}"
         );
         Ok(())
     }

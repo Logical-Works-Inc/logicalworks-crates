@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to the nine crates are recorded here. Versions move
+All notable changes to the ten crates are recorded here. Versions move
 independently; each release lists per-crate deltas. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versioning is
 semantic from 1.0.0: a major bump breaks, a minor adds, a patch fixes
@@ -9,6 +9,7 @@ breaks are listed explicitly under the crate.
 
 ## Releases, newest first
 
+- lgwks_gpu 0.1.0 - 2026-12-15: [notes](docs/governance/ledger-2026-12-10.md)
 - lgwks_std 8.1.0 / lgwks_deps 9.4.0 / lgwks_auth 0.3.6 / lgwks_bot 13.1.0 - 2026-12-15: [notes](docs/governance/ledger-2026-12-10.md)
 - lgwks_std 8.0.1 / lgwks_ast 6.3.2 / lgwks_deps 9.3.3 / lgwks_auth 0.3.5 / lgwks_bot 13.0.1 - 2026-12-15: [notes](docs/governance/ledger-2026-12-10.md)
 - lgwks_search 0.1.1 - 2026-12-15: [notes](docs/governance/ledger-2026-12-10.md)

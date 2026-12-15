@@ -171,6 +171,7 @@ jobs:
               crates/lgwks-auth/*) kind=other ;;
               crates/lgwks-search/*) kind=other ;;
               crates/lgwks-rag/*) kind=other ;;
+              crates/lgwks-gpu/*) kind=other ;;
               crates/lgwks-std/tests/*|crates/lgwks-std/examples/*|crates/lgwks-std/benches/*) kind=other ;;
               crates/lgwks-ast/tests/*|crates/lgwks-ast/examples/*|crates/lgwks-ast/benches/*) kind=other ;;
               crates/lgwks-deps/tests/*|crates/lgwks-deps/examples/*|crates/lgwks-deps/benches/*) kind=other ;;
@@ -1540,6 +1541,56 @@ jobs:
         if: ${{ always() }}
         uses: ./.github/actions/kache-report
 
+  # ADR 0123: lgwks_gpu compiles gpui only on macOS and Windows, so only these
+  # hosts build, lint and test its window path. A queue row: gpui's closure is
+  # 357 crates on macOS and 317 on Windows, too slow for every pull request.
+  # The first step's wall time is the cold build ADR 0123 bounds at 180 s.
+  gpu-native:
+    name: GPU window (${{ matrix.os }})
+    needs: changes
+    if: needs.changes.outputs.code == 'true' && github.event_name != 'pull_request'
+    # mac-specific: gpui's Metal backend builds only for Apple targets; Linux compiles a stub (lib.rs cfg).
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 5 || 15 }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, windows-latest]
+    env:
+      RUSTC_WORKSPACE_WRAPPER: ""
+    steps:
+      - uses: actions/checkout@v7
+      - name: Pin Rust nightly
+        uses: ./.github/actions/hosted-rust
+        with:
+          toolchain: "nightly-2026-11-12"
+          cache-key: gpu-native
+          components: clippy
+          nextest: "true"
+          # A cold build through kache paid an upload per unit: a row built in
+          # 229 s through it and 63 s without (ADR 0127), and gpui is 357 units.
+          kache: "false"
+      # Unnamed, as the hosted AppCUI job's steps: a platform row no local lane runs.
+      # Cargo's timing report is uploaded beside the wall time, so the next cut is measured.
+      - shell: bash
+        run: |
+          start=${SECONDS}
+          cargo build --locked -p lgwks_gpu --all-targets --timings
+          echo "lgwks_gpu build: $((SECONDS - start)) s (ADR 0123 bound: 180 s cold)"
+          # The register's binary_bytes: the .rlib bytes the gpui closure adds, workspace crates
+          # excluded. This nightly keeps them under its build-dir, so every rlib below target/debug.
+          find target/debug -name '*.rlib' ! -name 'liblgwks_*' -print0 | xargs -0 wc -c \
+            | awk '$2 != "total" { sum += $1 } END { print "gpui closure rlibs: " sum " bytes" }'
+      - uses: actions/upload-artifact@v7
+        with:
+          name: gpu-build-timings-${{ matrix.os }}
+          path: target/cargo-timings/cargo-timing.html
+          retention-days: 7
+      - run: cargo clippy --locked -p lgwks_gpu --all-targets -- -D warnings
+      # The dev profile reuses the timed build above; the test profile rebuilt every
+      # dependency at opt-level 3 (392 s macOS, 593 s Windows, run 49616998679).
+      - run: cargo nextest run --locked -p lgwks_gpu --cargo-profile dev --no-fail-fast
+
   # The repository's ruleset requires a check named exactly "Clippy and scan".
   # The lint job is a matrix whose legs report under their own names; this row
   # carries the required name, and `needs.clippy.result` is `success` only when
@@ -1574,7 +1625,7 @@ jobs:
   # jobs already wrote, with the receipts binary the evidence job built.
   build_verdict:
     name: Build and workspace tests
-    needs: [changes, workspace_all_targets, workspace_build, tests_linux, tests_macos, workspace_tail, doc_tests, package_smoke, gate, advisories, simulation_evidence, debug_e2e, tests_std_full, tests_nodefault, clippy, docs, storefront-matrix, target-matrix, timing_gates, timing_async, feature-matrix-bot-ast, appcui-native, appcui-native-hosted, process-windows, clippy_verdict, miri_unsafe]
+    needs: [changes, workspace_all_targets, workspace_build, tests_linux, tests_macos, workspace_tail, doc_tests, package_smoke, gate, advisories, simulation_evidence, debug_e2e, tests_std_full, tests_nodefault, clippy, docs, storefront-matrix, target-matrix, timing_gates, timing_async, feature-matrix-bot-ast, appcui-native, appcui-native-hosted, process-windows, gpu-native, clippy_verdict, miri_unsafe]
     if: ${{ always() }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: ${{ github.event_name == 'pull_request' && 5 || 15 }}
@@ -1606,7 +1657,7 @@ jobs:
         env:
           NEEDS: ${{ toJSON(needs) }}
           BOT: ${{ needs.changes.outputs.bot }}
-          QUEUE_ONLY: workspace_all_targets workspace_build simulation_evidence tests_macos doc_tests package_smoke tests_nodefault docs storefront-matrix target-matrix timing_gates timing_async feature-matrix-bot-ast appcui-native appcui-native-hosted process-windows miri_unsafe
+          QUEUE_ONLY: workspace_all_targets workspace_build simulation_evidence tests_macos doc_tests package_smoke tests_nodefault docs storefront-matrix target-matrix timing_gates timing_async feature-matrix-bot-ast appcui-native appcui-native-hosted process-windows gpu-native miri_unsafe
           BOT_ONLY: tests_nodefault
         run: |
           set -euo pipefail

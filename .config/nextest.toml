@@ -93,6 +93,13 @@ filter = 'package(lgwks_bot) & binary(it) & test(/^journal_scale::/)'
 threads-required = 'num-test-threads'
 priority = 100
 
+# ADR 0123: the window case prints what the host drew (the device, the frames,
+# the second open's answer) on success too: a typed headless answer and a drawn
+# window both pass, and only this line tells the two apart.
+[[profile.default.overrides]]
+filter = 'package(lgwks_gpu) & binary(main_thread)'
+success-output = 'immediate'
+
 # #263: the fire test supervises a thousand process trees at 100 and at 1,000 in
 # flight, which is three thousand processes at its peak, so it runs with every
 # test slot to itself and no sibling competes for the process cap it reports.

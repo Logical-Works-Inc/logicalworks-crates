@@ -40,4 +40,5 @@ graph LR
 | ci | yield and owner rows with the full suite in the merge queue, about 72 runner-minutes; postsubmit with auto-revert, 17 of 19 main runs red; crate-graph selection, 7% fewer rows; the layout tuned, about 95 runner-minutes | yield and owner rows with the full suite in the merge queue | a `queue` row evicts more than 1 in 10 queued pull requests in a week | 0127 |
 
 The profile reranks web hits on the device, and the server never sees it.
+`lgwks_gpu` builds GPUI on macOS and Windows. Linux builds its plain parts, because gpui's Linux backend needs system fontconfig, xkbcommon and Wayland or X11 headers that the Linux gate host lacks.
 The rules and their tests are in [`crates/lgwks-search/INVARIANTS.md`](../crates/lgwks-search/INVARIANTS.md) and [`crates/lgwks-rag/INVARIANTS.md`](../crates/lgwks-rag/INVARIANTS.md).

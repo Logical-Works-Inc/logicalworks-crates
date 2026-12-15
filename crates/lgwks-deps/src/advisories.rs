@@ -11,7 +11,7 @@
 
 mod db;
 mod parse;
-mod semver;
+pub(crate) mod semver;
 #[cfg(test)]
 mod sim_names;
 mod types;

@@ -15,7 +15,7 @@ use std::process::Command;
 type TestResult = Result<(), Box<dyn Error>>;
 
 /// The crate directories this repository publishes.
-pub(super) const CRATES: [&str; 9] = [
+pub(super) const CRATES: [&str; 10] = [
     "lgwks-std",
     "lgwks-ast",
     "lgwks-deps",
@@ -24,6 +24,7 @@ pub(super) const CRATES: [&str; 9] = [
     "lgwks-auth",
     "lgwks-search",
     "lgwks-rag",
+    "lgwks-gpu",
     "drishti",
 ];
 

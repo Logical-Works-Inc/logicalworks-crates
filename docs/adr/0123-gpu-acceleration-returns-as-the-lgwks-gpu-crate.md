@@ -40,6 +40,10 @@ DirectX 12, WebGPU) and needs Rust 1.100 (ADR 0125). The Director chose a new cr
 
 - `lgwks_gpu` is a new package name. It publishes only after this record is accepted and its gate lanes are green.
 - The `package` lane of ADR 0125 refuses a pull request that names a crate crates.io does not hold, before merge.
+- Measured on 2026-12-15, cold and with no compiler cache, on GitHub-hosted runners: 116 to 162 s on Windows and
+  138 to 153 s on macOS, under the 180 s bound. Through the kache compiler wrapper the same build took 215 to 310 s.
+  The `gpu-native` row builds once and tests that build, so a job takes about 4 minutes. The register records the worst
+  sample and the closure's `.rlib` bytes.
 
 ## Correspondence
 

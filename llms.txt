@@ -1,6 +1,6 @@
 # logicalworks-crates
 
-> **logicalworks-crates is the Rust crate estate behind Logical Works. It holds nine independently versioned crates. They cover primitives with no async runtime required, automation that runs unattended, one AST across many languages, the `script!` proc macro, an audited dependency storefront, post-quantum signatures and sealing, web search behind a pay-once cache, on-device private retrieval, and the Drishti frontend.**
+> **logicalworks-crates is the Rust crate estate behind Logical Works. It holds ten independently versioned crates. They cover primitives with no async runtime required, automation that runs unattended, one AST across many languages, the `script!` proc macro, an audited dependency storefront, post-quantum signatures and sealing, web search behind a pay-once cache, on-device private retrieval, a GPU window, and the Drishti frontend.**
 
 Source: https://github.com/Logical-Works-Inc/logicalworks-crates
 
@@ -16,6 +16,7 @@ Development index. Every link below resolves against `main` as it stood when thi
 - [lgwks_auth](https://docs.rs/lgwks_auth) — Level 5 post-quantum signatures, key establishment and sealing, byte-exact to the IETF LAMPS composite drafts: ML-DSA-87 + ECDSA-P384, ML-KEM-1024 + ECDH-P384, SLH-DSA-SHAKE-256s root keys, AES-256-GCM sealing, fresh OS entropy per operation; COSE/CWT credentials, revocation lists that fail closed, and challenge sign-in
 - [lgwks_search](https://docs.rs/lgwks_search) — Web search through any pluggable provider behind a shared, identity-free SQLite cache, with cited AI answers over any OpenAI-compatible model.
 - [lgwks_rag](https://docs.rs/lgwks_rag) — Hybrid retrieval on Qdrant: dense and BM25 lists fused by reciprocal rank in a shard per tenant, with a private profile that reranks locally and syncs only sealed.
+- [lgwks_gpu](https://docs.rs/lgwks_gpu) — A GPU-rendered window on GPUI 0.3.0: draw a bounded scene, read frame timings, and ask a host headless whether it has a GPU backend. macOS and Windows build the window; Linux builds the plain parts.
 - [drishti](https://docs.rs/drishti) — The Drishti frontend's design publication and reference core: Logical Works brand tokens, the eleven seeded ink effects, the GPU residency model, the Logic OS Canvas protocol, scene, motion and native host broker, a desktop preview window (feature `desktop`), and the `drishti` command over all of them. Its proof gates G01 to G15 stay blocked
 
 ## Documentation
@@ -121,7 +122,7 @@ Development index. Every link below resolves against `main` as it stood when thi
 - [Governance §5: completion and decision ledger 2026-09-23 and 2026-09-27](https://github.com/Logical-Works-Inc/logicalworks-crates/blob/HEAD/docs/governance/ledger-2026-09-23.md) — Governance §5 ledger, 2026-09-23 and 2026-09-27.
 - [Governance §5: completion and decision ledger 2026-09-21 and 2026-09-22](https://github.com/Logical-Works-Inc/logicalworks-crates/blob/HEAD/docs/governance/ledger-2026-09-21.md) — Governance §5 ledger, 2026-09-21 and 2026-09-22.
 - [Governance §5: completion and decision ledger 2026-09-21 campaigns and the standing doctrine of 2026-09-12](https://github.com/Logical-Works-Inc/logicalworks-crates/blob/HEAD/docs/governance/ledger-2026-09-12.md) — Governance §5 ledger: the 2026-09-21 campaigns and the standing doctrine of 2026-09-12.
-- [Changelog](https://github.com/Logical-Works-Inc/logicalworks-crates/blob/HEAD/CHANGELOG.md) — Per-release changes across all nine crates.
+- [Changelog](https://github.com/Logical-Works-Inc/logicalworks-crates/blob/HEAD/CHANGELOG.md) — Per-release changes across all ten crates.
 - [2026-09-21 cut, never published; ships as lgwks_std 0.7.0 / lgwks_bot 0.5.0 / lgwks_deps 0.1.13 above (1/13)](https://github.com/Logical-Works-Inc/logicalworks-crates/blob/HEAD/docs/changelog/12-2026-09-21-cut-never-published-p1.md) — The unpublished 2026-09-21 cut, page 1, linking its other twelve pages.
 - [Security policy](https://github.com/Logical-Works-Inc/logicalworks-crates/blob/HEAD/SECURITY.md) — Attack surface, reporting process, and advisories assessed.
 - [Product requirements](https://github.com/Logical-Works-Inc/logicalworks-crates/blob/HEAD/REQUIREMENTS.md) — The immutable product requirements, linking their six pages under `docs/requirements/`.

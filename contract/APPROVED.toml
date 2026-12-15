@@ -45,7 +45,9 @@ accepted_licenses = "0BSD, Apache-2.0, Apache-2.0 WITH LLVM-exception, BSD-3-Cla
 # and `lgwks_rag` joined on ADR 0121 (the Director's answer of 2026-12-14): they
 # own no approval and reach SQLite, the AEAD seal and the tokenizer through the
 # storefront's `sqlite`, `sealed-aead` and `ml-tokenizers` features.
-surfaces = "lgwks_std, lgwks_bot, lgwks_deps, lgwks_ast, lgwks_macros, drishti, lgwks_auth, lgwks_search, lgwks_rag"
+# `lgwks_gpu` joined on ADR 0123 (the Director's answer of 2026-12-15): it is the one owner of
+# `gpui` and `gpui_platform`, the two approvals below, and reaches `lgwks_std` for its trace.
+surfaces = "lgwks_std, lgwks_bot, lgwks_deps, lgwks_ast, lgwks_macros, drishti, lgwks_auth, lgwks_search, lgwks_rag, lgwks_gpu"
 # `frozen_surfaces` / `frozen_tier`: the standalone lgwks_ast's approvals stay
 # boundary (INV-DEP-1). Its edge set grows only on the Director's word: the
 # `script!` parser moved in on the SL-2 direction of 2026-10-08 (#383), reaching
@@ -1777,6 +1779,133 @@ replacement = "drishti::preview"
 blocker = "Presenting a pixel buffer to a window surface needs a platform layer the estate does not own yet."
 cost = { cold_build_s = 6.00, crates = 65, binary_bytes = 93704256, measured = "2026-11-14", command = "shared measurement with the winit edge: cargo tree --locked -e normal -p lgwks_deps --no-default-features --features desktop-preview --prefix none (87 distinct, 65 over the 22-crate base); CARGO_TARGET_DIR=<scratch> cargo build --locked -j 4 -p lgwks_deps --lib --no-default-features --features desktop-preview (14s vs 8s base); rlib bytes summed under <scratch>/debug/deps (130974336 vs 37270080 base)" }
 review = "2027-02-01"
+
+[[approved]]
+crate = "gpui"
+tier = "boundary"
+version = "^0.3.0"
+license = "Apache-2.0"
+owner = "lgwks_gpu"
+capability = "gpu.window"
+source = "registry"
+allowed_consumers = "lgwks_gpu"
+allowed_kinds = "normal"
+reason = "A GPU-rendered window with layout, text and input needs a UI framework over Metal and DirectX 12, which the standard library lacks and wgpu alone does not give."
+approved_by = "Director"
+approved_on = "2026-12-15"
+review = "docs/adr/0123-gpu-acceleration-returns-as-the-lgwks-gpu-crate.md"
+[approved.retire]
+replacement = "drishti::preview"
+blocker = "A first-party GPU window needs a text, layout and input stack the estate does not own yet."
+cost = { cold_build_s = 162.0, crates = 357, binary_bytes = 237214400, measured = "2026-12-15", command = "cargo build --locked -p lgwks_gpu --all-targets, cold, no compiler cache, in the gpu-native CI row on GitHub-hosted macos-15 and windows-latest: 153, 140, 138 s and 116, 162, 131 s (runs 49613551683, 49616998679, 49620547178; the worst is recorded); binary_bytes sums every non-workspace .rlib below target/debug on macOS (Windows: 333194444); cargo tree --locked -p lgwks_gpu -e normal --target aarch64-apple-darwin --prefix none | sort -u | wc -l (357)" }
+review = "2027-03-15"
+
+[[approved]]
+crate = "gpui_platform"
+tier = "boundary"
+version = "^0.3.0"
+license = "Apache-2.0"
+owner = "lgwks_gpu"
+capability = "gpu.platform"
+source = "registry"
+allowed_consumers = "lgwks_gpu"
+allowed_kinds = "normal"
+features = "font-kit"
+reason = "GPUI picks no backend by itself, and this crate selects the Metal and DirectX 12 platform layers that open the window and its GPU surface."
+approved_by = "Director"
+approved_on = "2026-12-15"
+review = "docs/adr/0123-gpu-acceleration-returns-as-the-lgwks-gpu-crate.md"
+[approved.retire]
+replacement = "drishti::preview"
+blocker = "A first-party platform layer for windows and GPU surfaces does not exist in the estate."
+cost = { cold_build_s = 162.0, crates = 357, binary_bytes = 237214400, measured = "2026-12-15", command = "shared measurement with the gpui edge: one cold build of lgwks_gpu in the gpu-native CI row, worst of six macOS and Windows samples, and the closure rlib bytes on macOS" }
+review = "2027-03-15"
+
+[[approved]]
+crate = "objc2"
+tier = "boundary"
+version = "^0.6"
+license = "MIT"
+owner = "lgwks_gpu"
+capability = "gpu.main-thread"
+source = "registry"
+allowed_consumers = "lgwks_gpu"
+allowed_kinds = "normal"
+reason = "AppKit opens windows on the process's main thread only, and its main-thread marker is the one safe proof of that thread; the standard library knows thread names, which any thread can take."
+approved_by = "Director"
+approved_on = "2026-12-15"
+review = "docs/adr/0123-gpu-acceleration-returns-as-the-lgwks-gpu-crate.md"
+[approved.retire]
+replacement = "drishti::preview"
+blocker = "A first-party macOS platform layer that owns the main thread does not exist in the estate."
+cost = { cold_build_s = 162.0, crates = 357, binary_bytes = 237214400, measured = "2026-12-15", command = "shared measurement with the gpui edge: objc2 0.6.5 is already in gpui_platform_macos's closure, and the Cargo.lock diff of this edge adds no package (cargo metadata, 2026-12-15)" }
+review = "2027-03-15"
+
+[[approved]]
+crate = "objc2-app-kit"
+tier = "boundary"
+version = "^0.3.2"
+license = "Zlib OR Apache-2.0 OR MIT"
+owner = "lgwks_gpu"
+capability = "gpu.run-loop"
+source = "registry"
+allowed_consumers = "lgwks_gpu"
+allowed_kinds = "normal"
+uses_default_features = "false"
+features = "std, NSApplication, NSEvent, NSGraphicsContext, NSResponder, NSScreen"
+reason = "GPUI's quit ends a macOS process through AppKit's terminate, so a window call returns only when AppKit's run loop is stopped and woken, and the screens are read, through AppKit itself."
+approved_by = "Director"
+approved_on = "2026-12-15"
+review = "docs/adr/0123-gpu-acceleration-returns-as-the-lgwks-gpu-crate.md"
+[approved.retire]
+replacement = "drishti::preview"
+blocker = "A first-party macOS platform layer that owns the run loop does not exist in the estate."
+cost = { cold_build_s = 162.0, crates = 357, binary_bytes = 237214400, measured = "2026-12-15", command = "shared measurement with the gpui edge: objc2-app-kit 0.3.2 is already in gpui_platform_macos's closure, and the Cargo.lock diff of this edge adds no package (cargo metadata, 2026-12-15)" }
+review = "2027-03-15"
+
+[[approved]]
+crate = "objc2-foundation"
+tier = "boundary"
+version = "^0.3.2"
+license = "MIT"
+owner = "lgwks_gpu"
+capability = "gpu.foundation"
+source = "registry"
+allowed_consumers = "lgwks_gpu"
+allowed_kinds = "normal"
+uses_default_features = "false"
+features = "std, NSArray, NSGeometry, NSString"
+reason = "The screen and device lists, the device name and the wake event's location are Foundation types, which only this crate reads safely from Rust."
+approved_by = "Director"
+approved_on = "2026-12-15"
+review = "docs/adr/0123-gpu-acceleration-returns-as-the-lgwks-gpu-crate.md"
+[approved.retire]
+replacement = "drishti::preview"
+blocker = "A first-party macOS platform layer that reads Foundation types does not exist in the estate."
+cost = { cold_build_s = 162.0, crates = 357, binary_bytes = 237214400, measured = "2026-12-15", command = "shared measurement with the gpui edge: objc2-foundation 0.3.2 is already in gpui_platform_macos's closure, and the Cargo.lock diff of this edge adds no package (cargo metadata, 2026-12-15)" }
+review = "2027-03-15"
+
+[[approved]]
+crate = "objc2-metal"
+tier = "boundary"
+version = "^0.3.2"
+license = "Zlib OR Apache-2.0 OR MIT"
+owner = "lgwks_gpu"
+capability = "gpu.device"
+source = "registry"
+allowed_consumers = "lgwks_gpu"
+allowed_kinds = "normal"
+uses_default_features = "false"
+features = "std, MTLDevice"
+reason = "The backend check names the Metal device a window would draw on without opening one, and Metal's device list is reachable from Rust only through this crate."
+approved_by = "Director"
+approved_on = "2026-12-15"
+review = "docs/adr/0123-gpu-acceleration-returns-as-the-lgwks-gpu-crate.md"
+[approved.retire]
+replacement = "drishti::preview"
+blocker = "A first-party Metal device layer does not exist in the estate."
+cost = { cold_build_s = 162.0, crates = 357, binary_bytes = 237214400, measured = "2026-12-15", command = "shared measurement with the gpui edge: objc2-metal 0.3.2 is already in gpui_platform_apple's closure, and the Cargo.lock diff of this edge adds no package (cargo metadata, 2026-12-15)" }
+review = "2027-03-15"
 
 [[approved]]
 crate = "cosmic-text"

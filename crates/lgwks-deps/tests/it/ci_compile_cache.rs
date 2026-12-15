@@ -184,7 +184,10 @@ fn problems(action: &str, report: &str, workflow: &str) -> Vec<String> {
 fn job_problems(workflow: &str) -> Vec<String> {
     let mut found = Vec::new();
     for (id, body) in jobs(workflow) {
-        if !body.contains("uses: ./.github/actions/hosted-rust") {
+        // A job that turns kache off starts no daemon, so it has no cache to report.
+        if !body.contains("uses: ./.github/actions/hosted-rust")
+            || body.contains("kache: \"false\"")
+        {
             continue;
         }
         if !body.contains(
@@ -201,7 +204,7 @@ fn job_problems(workflow: &str) -> Vec<String> {
 
 /// Each way of losing decisions 1 to 3: the file, the text a careless edit
 /// replaces, what it leaves, and the problem [`problems`] must name.
-const CONTROLS: [(&str, &str, &str, &str); 17] = [
+const CONTROLS: [(&str, &str, &str, &str); 18] = [
     (
         "report",
         "grep -iE 'warn|error'",
@@ -304,6 +307,12 @@ const CONTROLS: [(&str, &str, &str, &str); 17] = [
         "",
         "job workspace_all_targets compiles but never reports its cache",
     ),
+    (
+        "workflow",
+        "          kache: \"false\"\n",
+        "",
+        "job gpu-native compiles but never reports its cache",
+    ),
 ];
 
 #[test]
@@ -332,5 +341,35 @@ fn every_compiling_job_compiles_through_kache() -> TestResult {
             "{named}: {said:?}"
         );
     }
+    Ok(())
+}
+
+/// Each job that builds every target and then runs nextest in another profile,
+/// which compiles its whole closure a second time.
+fn twice_compiled(workflow: &str) -> Vec<&str> {
+    jobs(workflow)
+        .into_iter()
+        .filter(|job| {
+            let body = &job.1;
+            body.lines()
+                .any(|line| line.contains("cargo build") && line.contains("--all-targets"))
+                && body.lines().any(|line| {
+                    line.contains("cargo nextest run") && !line.contains("--cargo-profile dev")
+                })
+        })
+        .map(|job| job.0)
+        .collect()
+}
+
+#[test]
+fn a_job_that_builds_then_tests_compiles_its_closure_once() -> TestResult {
+    // Run 49616998679: gpu-native built gpui in 140 s, then nextest rebuilt the
+    // closure at the test profile's opt-level 3 for 392 s on macOS, 593 s on Windows.
+    let workflow = fs::read_to_string(repo().join(".github/workflows/ci.yml"))?;
+    assert_eq!(twice_compiled(&workflow), Vec::<&str>::new());
+    let reused = "cargo nextest run --locked -p lgwks_gpu --cargo-profile dev";
+    let broken = workflow.replacen(reused, "cargo nextest run --locked -p lgwks_gpu", 1);
+    assert_ne!(broken, workflow, "the control must find: {reused}");
+    assert_eq!(twice_compiled(&broken), ["gpu-native"]);
     Ok(())
 }

@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use super::capture::{METADATA_STREAM_CAP, METADATA_TIMEOUT, Unresolved, run_bounded};
 use super::edges::{
-    CargoMetadata, CargoPackage, direct_edges, license_targets, validated_workspace,
+    CargoMetadata, CargoPackage, direct_edges, license_for, license_targets, validated_workspace,
 };
 use super::faults::Faults;
 use super::{DirectEdge, MetadataError};
@@ -122,7 +122,7 @@ impl<T> Collected<T> {
 /// The manifest Cargo must read, resolved before the child can reinterpret it.
 ///
 /// Cargo resolves `--manifest-path` against *its own* working directory, which
-/// the call above sets to `root`. A path built from a relative `root` therefore
+/// `run_bounded` sets to `root`. A path built from a relative `root` therefore
 /// has its components applied twice — once here, once in the child — and names
 /// a manifest that does not exist: a repository the operator named is reported
 /// as missing, and any fallback that guessed instead would audit a tree nobody
@@ -178,7 +178,7 @@ pub(crate) fn read_with_located_members(
         if let Some(resolved) = read_resolved_packages(root) {
             let declared = license_targets(&resolved);
             for edge in &mut edges {
-                if let Some(licence) = declared.get(edge.package.as_str()).copied() {
+                if let Some(licence) = license_for(&declared, &edge.package, &edge.requirement) {
                     edge.license = licence.license.map(str::to_owned);
                     edge.license_file = licence.license_file.map(str::to_owned);
                 }
