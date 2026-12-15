@@ -1517,7 +1517,7 @@ jobs:
       - name: Build and test lgwks_gpu cold on its target
         if: hashFiles('crates/lgwks-gpu/Cargo.toml') != ''
         shell: bash
-        run: start=$(date +%s) && cargo test --locked -p lgwks_gpu --all-targets --no-run && echo "lgwks_gpu cold build: $(( $(date +%s) - start )) s, ADR 0123 bound 180 s" && cargo test --locked -p lgwks_gpu --all-targets
+        run: start=$(date +%s) && cargo test --locked -p lgwks_gpu --all-targets --no-run && echo "lgwks_gpu cold build took $(( $(date +%s) - start )) s, ADR 0123 bound 180 s" && cargo test --locked -p lgwks_gpu --all-targets
       - name: Upload the compile cache
         if: ${{ always() }}
         uses: ./.github/actions/kache-report

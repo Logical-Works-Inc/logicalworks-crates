@@ -1025,7 +1025,7 @@ reason = "the job object is the Windows kernel's; every other host reports the l
 id = "gpu-targets"
 surfaces = "ci"
 required = false
-command = "start=$(date +%s) && cargo test --locked -p lgwks_gpu --all-targets --no-run && echo \"lgwks_gpu cold build: $(( $(date +%s) - start )) s, ADR 0123 bound 180 s\" && cargo test --locked -p lgwks_gpu --all-targets"
+command = "start=$(date +%s) && cargo test --locked -p lgwks_gpu --all-targets --no-run && echo \"lgwks_gpu cold build took $(( $(date +%s) - start )) s, ADR 0123 bound 180 s\" && cargo test --locked -p lgwks_gpu --all-targets"
 ci_step = "Build and test lgwks_gpu cold on its target"
 platforms = ["darwin", "win32"]
 reason = "gpui compiles only for macOS and Windows; Linux builds 6 of its crates"
