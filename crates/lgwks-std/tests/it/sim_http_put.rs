@@ -45,7 +45,10 @@ fn filled(buffer: &[u8], read: usize) -> std::io::Result<&[u8]> {
 
 /// The `Content-Length` a lowercased head declares, or 0 when it declares none.
 fn declared_length(head: &str) -> std::io::Result<usize> {
-    match head.lines().find_map(|line| line.strip_prefix("content-length: ")) {
+    match head
+        .lines()
+        .find_map(|line| line.strip_prefix("content-length: "))
+    {
         Some(value) => value.trim().parse::<usize>().map_err(std::io::Error::other),
         None => Ok(0),
     }
@@ -58,11 +61,14 @@ fn read_request(stream: &mut TcpStream) -> std::io::Result<Seen> {
     let split = loop {
         let read = stream.read(&mut buffer)?;
         if read == 0 {
-            return Err(std::io::Error::other("the client closed before its head ended"));
+            lgwks_std::trace::debug!("sim_http_put: the client closed before its head ended");
+            return Err(std::io::Error::other(
+                "the client closed before its head ended",
+            ));
         }
         received.extend_from_slice(filled(&buffer, read)?);
         if let Some(at) = received.windows(4).position(|window| window == b"\r\n\r\n") {
-            break at + 4;
+            break at.saturating_add(4);
         }
     };
     let (head, rest) = received.split_at(split);
@@ -72,7 +78,10 @@ fn read_request(stream: &mut TcpStream) -> std::io::Result<Seen> {
     while body.len() < length {
         let read = stream.read(&mut buffer)?;
         if read == 0 {
-            return Err(std::io::Error::other("the client closed before its body ended"));
+            lgwks_std::trace::debug!("sim_http_put: the client closed before its body ended");
+            return Err(std::io::Error::other(
+                "the client closed before its body ended",
+            ));
         }
         body.extend_from_slice(filled(&buffer, read)?);
     }
@@ -140,12 +149,24 @@ fn sim_http_put_matches_the_model() -> Result<(), Box<dyn std::error::Error>> {
                 return Err(format!("seed {seed}: the fixture panicked: {cause}").into());
             }
         };
-        assert!(head.starts_with(&format!("put /collections/c{seed} ")), "seed {seed}: {head}");
-        assert!(head.contains(&format!("content-type: {content_type}")), "seed {seed}: {head}");
+        assert!(
+            head.starts_with(&format!("put /collections/c{seed} ")),
+            "seed {seed}: {head}"
+        );
+        assert!(
+            head.contains(&format!("content-type: {content_type}")),
+            "seed {seed}: {head}"
+        );
         assert_eq!(received, body, "seed {seed}: the server got the exact body");
         if status.starts_with('3') {
             assert!(
-                matches!(result, Err(Error::Failure { stage: FailureStage::Redirect, .. })),
+                matches!(
+                    result,
+                    Err(Error::Failure {
+                        stage: FailureStage::Redirect,
+                        ..
+                    })
+                ),
                 "seed {seed} {status}: {result:?}"
             );
         } else {
