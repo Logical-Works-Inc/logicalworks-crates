@@ -14,8 +14,6 @@ use std::ffi::OsString;
 use std::fs;
 #[cfg(unix)]
 use std::os::unix::ffi::OsStringExt as _;
-#[cfg(unix)]
-use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
@@ -435,20 +433,51 @@ fn sim_release_cut_a_scaffold_that_lost_a_pin_is_drift_and_refuses_the_cut() -> 
     Ok(())
 }
 
-/// A cut torn by a directory that cannot be written exits 1 and names the
+/// Runs the binary at `root` under a file-size limit of `blocks` 512-byte
+/// blocks. The limit binds every user, root too, and with SIGXFSZ ignored (the
+/// ignore survives `exec`) a write past it fails with `EFBIG`.
+#[cfg(unix)]
+fn run_size_limited(
+    root: &Path,
+    blocks: u64,
+    arguments: &[&str],
+) -> Result<std::process::Output, Box<dyn Error>> {
+    let script = format!("trap '' XFSZ; ulimit -f {blocks}; exec \"$0\" \"$@\"");
+    Ok(Command::new("sh")
+        .current_dir(root)
+        .arg("-c")
+        .arg(script)
+        .arg(env!("CARGO_BIN_EXE_release-pins"))
+        .arg("--root")
+        .arg(root)
+        .args(arguments)
+        .output()?)
+}
+
+/// A cut torn by a write past the file-size limit exits 1 and names the
 /// recovery on stderr (the built binary, as `cargo run --locked` refuses the
 /// half-cut tree); the same plan run again finishes it to a tree with no drift.
+/// The limit sits above every small file and below a padded `bench/Cargo.lock`,
+/// so the manifests are written and that lock fails, whoever runs the test.
 #[cfg(unix)]
 #[test]
 fn sim_release_cut_binary_names_the_recovery_of_a_torn_cut() -> TestResult {
     let (_scratch, root) = mini_root("release-cut-torn-binary")?;
-    let sealed = root.join("bench");
+    let padded = root.join("bench/Cargo.lock");
+    let largest = on_disk(&root)?
+        .iter()
+        .map(|file| file.1.len())
+        .max()
+        .ok_or("the mini tree holds no file")?;
+    let blocks = u64::try_from(largest.div_ceil(512))?.saturating_add(1);
+    let mut lock = fs::read_to_string(&padded)?;
+    while u64::try_from(lock.len())? <= blocks.saturating_mul(1024) {
+        lock.push_str("# padding that carries no pin, so the cut writes a lock past the limit\n");
+    }
+    fs::write(&padded, lock)?;
     let held = on_disk(&root)?;
     let arguments = ["lgwks_std", "8.1.0", "lgwks_bot", "13.1.0"];
-    fs::set_permissions(&sealed, fs::Permissions::from_mode(0o555))?;
-    let torn = run_binary(&root, &arguments);
-    fs::set_permissions(&sealed, fs::Permissions::from_mode(0o755))?;
-    let torn = torn?;
+    let torn = run_size_limited(&root, blocks, &arguments)?;
     let stderr = String::from_utf8(torn.stderr)?;
     assert_eq!(torn.status.code(), Some(1), "{stderr}");
     assert!(stderr.contains("cannot access"), "{stderr}");
