@@ -13,8 +13,9 @@
 use std::collections::BTreeSet;
 use std::error::Error;
 
+use lgwks_deps::release_pins::context7_tags;
+
 use super::agent_start_page::{CRATES, identity, page};
-use super::changelog_rows::context7_tags;
 use crate::seed::{Rng, Trace};
 
 /// A test's result type.
