@@ -1229,7 +1229,7 @@ uses_default_features = "false"
 allowed_consumers = "lgwks_deps"
 allowed_kinds = "normal"
 reason = "A shared secret compares equal in time that does not depend on where two secrets differ, and a hand-written XOR fold has no barrier the compiler must respect; subtle is the vetted RustCrypto primitive every engine above already links, with default features off."
-approved_by = "Director"
+approved_by = "maintainer"
 approved_on = "2026-12-15"
 review = "https://github.com/Logical-Works-Inc/logicalworks-crates/issues/1270"
 [approved.retire]
