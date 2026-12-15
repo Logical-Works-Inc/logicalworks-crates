@@ -453,6 +453,13 @@ path = "src/bin/linux_container_tests/main.rs"
 name = "published-consumer"
 path = "src/bin/published_consumer/main.rs"
 
+# A release cut in one command: every manifest, row, tag, scaffold pin and
+# lock pin a release moves, written from `<package> <version>` pairs through
+# `lgwks_deps::release_pins`, the one reader the tests hold the tree to.
+[[bin]]
+name = "release-pins"
+path = "src/bin/release_pins.rs"
+
 [[bin]]
 name = "ai-authoring"
 path = "src/bin/ai_authoring/main.rs"
