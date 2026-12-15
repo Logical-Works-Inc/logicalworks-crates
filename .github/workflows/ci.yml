@@ -1530,7 +1530,7 @@ jobs:
     if: needs.changes.outputs.code == 'true' && github.event_name != 'pull_request'
     # mac-specific: gpui's Metal backend builds only for Apple targets; Linux compiles a stub (lib.rs cfg).
     runs-on: ${{ matrix.os }}
-    timeout-minutes: ${{ github.event_name == 'pull_request' && 5 || 20 }}
+    timeout-minutes: ${{ github.event_name == 'push' && 15 || 5 }}
     strategy:
       fail-fast: false
       matrix:
