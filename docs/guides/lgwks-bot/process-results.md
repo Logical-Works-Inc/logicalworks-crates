@@ -76,7 +76,7 @@ outcome is unknown.
 
 The shipped `domain::sys::Process` is written on this: `Process::new(command)`
 applies a finite default capture ceiling and deadline
-(`crates/lgwks-bot/src/domain/sys.rs:46`), and `Execute` runs it through a
+(`crates/lgwks-bot/src/domain/sys.rs:47`), and `Execute` runs it through a
 supervisor and folds the `ProcessRun` into a `ProcessState`. The dispatch
 certainty follows the same split: a pre-fork refusal is `Refused`, and a
 post-start failure is `Indeterminate`.
