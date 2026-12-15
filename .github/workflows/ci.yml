@@ -1556,19 +1556,19 @@ jobs:
           start=${SECONDS}
           cargo build --locked -p lgwks_gpu --all-targets --timings
           echo "lgwks_gpu build: $((SECONDS - start)) s (ADR 0123 bound: 180 s cold)"
-          # The register's binary_bytes: the .rlib bytes the gpui closure adds, workspace crates excluded.
-          total=0
-          for rlib in target/debug/deps/*.rlib; do
-            case "${rlib##*/}" in liblgwks_*) ;; *) total=$((total + $(wc -c < "${rlib}"))) ;; esac
-          done
-          echo "gpui closure rlibs: ${total} bytes"
+          # The register's binary_bytes: the .rlib bytes the gpui closure adds, workspace crates
+          # excluded. This nightly keeps them under its build-dir, so every rlib below target/debug.
+          find target/debug -name '*.rlib' ! -name 'liblgwks_*' -print0 | xargs -0 wc -c \
+            | awk '$2 != "total" { sum += $1 } END { print "gpui closure rlibs: " sum " bytes" }'
       - uses: actions/upload-artifact@v7
         with:
           name: gpu-build-timings-${{ matrix.os }}
           path: target/cargo-timings/cargo-timing.html
           retention-days: 7
       - run: cargo clippy --locked -p lgwks_gpu --all-targets -- -D warnings
-      - run: cargo nextest run --locked -p lgwks_gpu --no-fail-fast
+      # The dev profile reuses the timed build above; the test profile rebuilt every
+      # dependency at opt-level 3 (392 s macOS, 593 s Windows, run 49616998679).
+      - run: cargo nextest run --locked -p lgwks_gpu --cargo-profile dev --no-fail-fast
 
   # The repository's ruleset requires a check named exactly "Clippy and scan".
   # The lint job is a matrix whose legs report under their own names; this row

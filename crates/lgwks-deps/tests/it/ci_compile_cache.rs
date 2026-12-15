@@ -334,3 +334,32 @@ fn every_compiling_job_compiles_through_kache() -> TestResult {
     }
     Ok(())
 }
+
+/// Each job that builds every target and then runs nextest in another profile,
+/// which compiles its whole closure a second time.
+fn twice_compiled(workflow: &str) -> Vec<&str> {
+    jobs(workflow)
+        .into_iter()
+        .filter(|(_, body)| {
+            body.lines()
+                .any(|line| line.contains("cargo build") && line.contains("--all-targets"))
+                && body.lines().any(|line| {
+                    line.contains("cargo nextest run") && !line.contains("--cargo-profile dev")
+                })
+        })
+        .map(|(id, _)| id)
+        .collect()
+}
+
+#[test]
+fn a_job_that_builds_then_tests_compiles_its_closure_once() -> TestResult {
+    // Run 49616998679: gpu-native built gpui in 140 s, then nextest rebuilt the
+    // closure at the test profile's opt-level 3 for 392 s on macOS, 593 s on Windows.
+    let workflow = fs::read_to_string(repo().join(".github/workflows/ci.yml"))?;
+    assert_eq!(twice_compiled(&workflow), Vec::<&str>::new());
+    let reused = "cargo nextest run --locked -p lgwks_gpu --cargo-profile dev";
+    let broken = workflow.replacen(reused, "cargo nextest run --locked -p lgwks_gpu", 1);
+    assert_ne!(broken, workflow, "the control must find: {reused}");
+    assert_eq!(twice_compiled(&broken), ["gpu-native"]);
+    Ok(())
+}
