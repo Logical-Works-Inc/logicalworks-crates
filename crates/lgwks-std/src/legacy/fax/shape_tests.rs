@@ -6,8 +6,8 @@
 mod tiff_shapes;
 
 use self::tiff_shapes::{
-    Field, LONG, SHORT, base, difference, lzw, lzw_codes, pack_codes, packbits, page, planes, set,
-    tiles,
+    Field, LONG, SHORT, base, chain, difference, looped, lzw, lzw_codes, pack_codes, packbits,
+    page, planes, set, tiles,
 };
 use super::{PixelFormat, TiffError, TiffImage, decode_tiff, encode_tiff, t6};
 use crate::legacy::limits::{LimitError, Limits};
@@ -539,17 +539,10 @@ fn an_oversize_page_or_tile_is_refused_before_it_is_allocated() {
 #[test]
 fn an_ifd_chain_that_loops_stops_at_the_output_ceiling() {
     let fields = base((4, 1), (8, 1), 1, 1);
-    let mut looped = page(&fields, &[vec![1, 2, 3, 4]], false);
-    // The next-IFD word follows the 9 entries (7 tags, offsets and counts).
-    let next_at = 2_usize.saturating_add(8).saturating_add(9 * 12);
-    if let Some(next) = looped.get_mut(next_at..next_at.saturating_add(4)) {
-        for (slot, byte) in next.iter_mut().zip([8_u8, 0, 0, 0]) {
-            *slot = byte;
-        }
-    }
+    let looping = looped(page(&fields, &[vec![1, 2, 3, 4]], false));
     assert!(
         matches!(
-            decode_tiff(&looped, &BOUNDS),
+            decode_tiff(&looping, &BOUNDS),
             Err(TiffError::Limit(LimitError::TooManyPages { .. }))
         ),
         "an IFD that names itself ends at the page ceiling"
@@ -557,11 +550,125 @@ fn an_ifd_chain_that_loops_stops_at_the_output_ceiling() {
     let tight = Limits::new(1_048_576, 1024, 4096, 8, 10);
     assert!(
         matches!(
-            decode_tiff(&looped, &tight),
+            decode_tiff(&looping, &tight),
             Err(TiffError::Limit(LimitError::TooMuchOutput { .. }))
         ),
         "and at the shared output ceiling when pages are cheap"
     );
+}
+
+/// A 16 by 16 page whose one tile is 16 by 2,048: the page holds 256 bytes,
+/// each pass over the tile decodes 32 KiB. Looped, the passes share the
+/// 64 KiB ceiling: the third page is refused before it decodes, not the
+/// ninth on the page ceiling after 256 KiB of work.
+#[test]
+fn a_looped_tile_taller_than_its_page_charges_each_pass() {
+    let mut fields = base((16, 16), (8, 1), 1, LZW);
+    set(&mut fields, 322, LONG, vec![16]);
+    set(&mut fields, 323, LONG, vec![2048]);
+    let tile = lzw(&vec![0_u8; 16 * 2048]);
+    let looping = looped(page(&fields, &[tile], true));
+    let bounds = Limits::new(1_048_576, 1024, 8, 8, 65_536);
+    assert_eq!(
+        decode_tiff(&looping, &bounds),
+        Err(TiffError::Limit(LimitError::TooMuchOutput {
+            limit: 65_536,
+            seen: 65_792
+        })),
+        "two passes of 32 KiB fit; the third page's 256 bytes tip 64 KiB and it is refused"
+    );
+}
+
+/// Page one holds 4 bytes; page two is 16 bytes of four strips that are all
+/// empty, so decoding it would answer a corrupt strip. Under an 18-byte
+/// ceiling the page is refused on its own size added to page one's, before
+/// the page is allocated or any strip read.
+#[test]
+fn a_second_page_that_crosses_the_ceiling_is_refused_before_it_decodes() {
+    let first = base((4, 1), (8, 1), 1, 1);
+    let mut second = base((4, 4), (8, 1), 1, 1);
+    set(&mut second, 278, LONG, vec![1]);
+    let strips = [vec![1, 2, 3, 4]];
+    let empty = vec![Vec::new(); 4];
+    let file = chain(&[
+        (first.as_slice(), strips.as_slice(), false),
+        (second.as_slice(), empty.as_slice(), false),
+    ]);
+    let bounds = Limits::new(1_048_576, 1024, 8, 8, 18);
+    assert_eq!(
+        decode_tiff(&file, &bounds),
+        Err(TiffError::Limit(LimitError::TooMuchOutput {
+            limit: 18,
+            seen: 20
+        })),
+        "4 + 16 bytes cross an 18-byte ceiling before page two decodes"
+    );
+    let roomy = Limits::new(1_048_576, 1024, 8, 8, 20);
+    assert_eq!(
+        decode_tiff(&file, &roomy),
+        Err(TiffError::CorruptStrip { page: 1, row: 0 }),
+        "at 20 bytes the page is admitted and its empty strip is what fails"
+    );
+}
+
+/// A 512 by 512 tile at 1 or 2 bits holds 32 KiB or 64 KiB packed, under
+/// the 64 KiB ceiling, but 256 KiB once each index takes a byte: the tile
+/// is refused on what it holds at once, before it is read.
+#[test]
+fn a_tiled_palette_tile_is_charged_for_its_spread_indices() {
+    for (bits, packed, held) in [(1_u32, 32_768_usize, 294_912_usize), (2, 65_536, 327_680)] {
+        let mut fields = base((16, 16), (bits, 1), 3, 1);
+        set(&mut fields, 320, SHORT, vec![0; 3_usize.wrapping_shl(bits)]);
+        set(&mut fields, 322, LONG, vec![512]);
+        set(&mut fields, 323, LONG, vec![512]);
+        let file = page(&fields, &[vec![0; packed]], true);
+        let bounds = Limits::new(1_048_576, 1024, 8, 8, 65_536);
+        assert_eq!(
+            decode_tiff(&file, &bounds),
+            Err(TiffError::Limit(LimitError::TooMuchOutput {
+                limit: 65_536,
+                seen: held
+            })),
+            "{bits}-bit tile: {packed} bytes packed, {held} with its indices spread"
+        );
+    }
+}
+
+#[test]
+fn ccitt_compression_on_a_page_that_is_not_bilevel_is_refused() {
+    let cases = [
+        (base((4, 1), (8, 1), 1, 3), "G3 on gray"),
+        (base((4, 1), (8, 1), 3, 4), "G4 on a palette"),
+        (base((4, 1), (8, 3), 2, 4), "G4 on RGB"),
+    ];
+    for (fields, named) in cases {
+        let what = refusal_naming(&page(&fields, &[vec![0; 4]], false));
+        assert!(
+            what.contains("CCITT fax compression on a page that is not bilevel"),
+            "{named} is refused by name, got: {what}"
+        );
+    }
+}
+
+#[test]
+fn samples_that_differ_in_depth_or_format_are_refused() {
+    let mut depths = base((4, 1), (8, 3), 2, 1);
+    set(&mut depths, 258, SHORT, vec![8, 8, 16]);
+    let mut leading = base((4, 1), (8, 3), 2, 1);
+    set(&mut leading, 258, SHORT, vec![16, 8, 8]);
+    let mut formats = base((4, 1), (8, 3), 2, 1);
+    set(&mut formats, 339, SHORT, vec![1, 1, 3]);
+    for (fields, named) in [
+        (depths, "bits per sample 8, 8, 16"),
+        (leading, "bits per sample 16, 8, 8"),
+        (formats, "sample formats 1, 1, 3"),
+    ] {
+        let what = refusal_naming(&page(&fields, &[vec![0; 12]], false));
+        assert!(
+            what.contains("samples that differ in bit depth or format"),
+            "{named} is refused by name, got: {what}"
+        );
+    }
 }
 
 #[test]

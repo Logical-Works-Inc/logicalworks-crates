@@ -422,10 +422,7 @@ impl Shape {
             Some((tile_width, _)) => tile_width,
             None => self.width,
         };
-        limits.check_decompressed(
-            self.stored_row_bytes(unit_width)
-                .saturating_mul(self.rows_per_strip),
-        )?;
+        limits.check_decompressed(self.unit_bytes(unit_width, self.rows_per_strip))?;
         let needed = self.units();
         if tiled && offsets.len() != needed {
             return crate::legacy::refuse(TiffError::BadTag {
@@ -487,6 +484,24 @@ impl Shape {
             .saturating_mul(usize::from(self.bits))
             .saturating_mul(self.plane_samples())
             .div_ceil(8)
+    }
+
+    /// Bytes decoding a unit of `rows` rows `width` pixels wide holds at
+    /// once: its stored rows, and for a palette page under 8 bits also its
+    /// indices spread one to a byte.
+    pub(super) fn unit_bytes(&self, width: usize, rows: usize) -> usize {
+        let stored = self.stored_row_bytes(width).saturating_mul(rows);
+        if self.spreads() {
+            stored.saturating_add(width.saturating_mul(rows))
+        } else {
+            stored
+        }
+    }
+
+    /// Whether the palette indices are packed under 8 bits, so each unit's
+    /// are spread one to a byte.
+    pub(super) fn spreads(&self) -> bool {
+        self.format == PixelFormat::Palette && self.bits < 8
     }
 
     /// The unit at `index`: planes in order, each plane's units left to
