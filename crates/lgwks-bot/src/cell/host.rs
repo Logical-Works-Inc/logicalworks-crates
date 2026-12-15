@@ -1,18 +1,29 @@
 //! The per-tenant execution host: one thread per core, one mailbox per worker.
 //!
-//! A [`CellHost`] owns `workers` threads started with [`Builder`] and joined
-//! on shutdown, never detached. Each worker owns its tenants outright (their
+//! A [`CellHost`] owns `workers` threads started with [`Builder`], each joined
+//! by `close` or by the drop. Each worker owns its tenants outright (their
 //! states, checkpoints and tails) and its mailbox's receiving end, so no lock
 //! sits between a message and its tenant. A tenant is routed by FNV-1a,
 //! masked to the worker count, which is a power of two.
 //!
-//! Liveness rests on two rules. Shutdown closes every mailbox, the workers
-//! answer every queued job and exit, and only then are the threads joined.
-//! And a [`Job`] that is dropped unanswered on any path, a panic in the host
-//! itself included, answers its submitter `503` from its own `Drop`, so no
-//! edge future waits on a reply that will never come.
+//! Liveness rests on three rules. Shutdown closes every mailbox, the workers
+//! answer every queued job and exit, and only then are the threads joined. A
+//! drop on a runtime thread closes the mailboxes and hands the join to one
+//! `cell-join` thread, so the runtime never parks on a busy worker. And a
+//! [`Job`] that is dropped unanswered on any path, a panic in the host itself
+//! included, answers its submitter `503` from its own `Drop`, so no edge
+//! future waits on a reply that will never come.
+//!
+//! A host holds at most [`MAX_TENANTS`] tenants, split among its workers: each
+//! worker's shard owns `MAX_TENANTS / workers` slots (the remainder to the low
+//! shards) and the tenant's hash fixes its shard. A newcomer to a full shard
+//! replaces that shard's oldest tenant that holds nothing (live state and
+//! checkpoint equal the default) and has no command out, and is refused only
+//! when the shard has none. A tenant with state is never dropped
+//! (`a_full_host_never_evicts_a_tenant_with_state`): a `Cell`'s state has no
+//! codec, so there is nowhere to put it.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::VecDeque;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -20,6 +31,7 @@ use std::thread::{Builder, JoinHandle};
 
 use super::mailbox::{Mailbox, PushRefused};
 use super::reply::ReplySlot;
+use super::shard::{Admission, Shard, TenantCell};
 use super::{
     CHECKPOINT_BYTES, CHECKPOINT_EVERY, Cell, CellError, CellRefused, Delivery, EffectRunner,
     MAX_MESSAGE_BYTES, MAX_STEPS_PER_MESSAGE, MAX_WORKERS, RETRY_AFTER_MS, Steps, SubmitRefused,
@@ -27,11 +39,48 @@ use super::{
 use crate::ecs::{MAX_TENANTS, Response};
 use crate::journal::frame::SaturatingFrom;
 
+#[cfg(test)]
+mod sim_host;
+#[cfg(test)]
+mod sim_shard;
+
 /// FNV-1a offset basis over bytes.
 const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
 
 /// FNV-1a prime.
 const FNV_PRIME: u64 = 0x0100_0000_01b3;
+
+/// The workers a request for `workers` starts: at least one, at most
+/// [`MAX_WORKERS`], a power of two so the route is a mask.
+pub(crate) fn worker_count(workers: usize) -> usize {
+    workers.clamp(1, MAX_WORKERS).next_power_of_two()
+}
+
+/// FNV-1a over the tenant's bytes: the route hash.
+fn route_hash(tenant: &str) -> u64 {
+    let mut hash = FNV_OFFSET;
+    for byte in tenant.bytes() {
+        hash = (hash ^ u64::from(byte)).wrapping_mul(FNV_PRIME);
+    }
+    hash
+}
+
+/// The shard `tenant` lives in on a host of `workers` workers: the simulations'
+/// model of the route.
+#[cfg(test)]
+pub(crate) fn shard_of(tenant: &str, workers: usize) -> usize {
+    let mask = u64::saturating_from(worker_count(workers).saturating_sub(1));
+    usize::saturating_from(route_hash(tenant) & mask)
+}
+
+/// The tenants shard number `shard` of `workers` owns out of `ceiling`: an even
+/// split, the remainder to the low shards, so the shards sum to `ceiling`.
+pub(crate) fn shard_capacity(ceiling: usize, workers: usize, shard: usize) -> usize {
+    let count = worker_count(workers);
+    ceiling
+        .div_euclid(count)
+        .saturating_add(usize::from(shard < ceiling.rem_euclid(count)))
+}
 
 /// What a slot held open across a deferral hears when its message is refused. An
 /// edge answering a fresh request answers from the refusal and never reads this.
@@ -45,6 +94,12 @@ pub(crate) struct HostCounts {
     /// Submissions refused before the cell: closed, full, or past the tenant
     /// ceiling.
     pub(crate) refused: u64,
+    /// Tenants dropped at the ceiling because they held nothing: default state
+    /// and default checkpoint. A tenant with state is never counted here.
+    pub(crate) evicted: u64,
+    /// Looks at the tenants parked behind a command out, after a reply settled
+    /// without its answer reaching the shard.
+    pub(crate) swept: u64,
     /// Tenants the host holds state for.
     pub(crate) tenants: usize,
     /// Panics the host contained and rebuilt from.
@@ -112,18 +167,6 @@ pub(crate) trait DynHost<M>: Send + Sync {
     fn close(&self);
 }
 
-/// One tenant's cell: its state and the command log it is the fold of.
-struct TenantCell<S, M> {
-    /// The live state: `checkpoint` folded with `tail`.
-    state: S,
-    /// The state as of the last checkpoint.
-    checkpoint: S,
-    /// Messages applied since the checkpoint, in order.
-    tail: Vec<M>,
-    /// The tail's total weight.
-    tail_bytes: usize,
-}
-
 /// What every worker of one host shares: the cell, the runner and the
 /// counters. No mailbox or join handle is here, so a worker never keeps its
 /// host alive.
@@ -138,17 +181,23 @@ struct HostCore<C> {
     settled: AtomicU64,
     /// Submissions refused before the cell.
     refused: AtomicU64,
+    /// Empty tenants dropped to make room in a full shard.
+    evicted: AtomicU64,
+    /// Looks at parked tenants.
+    swept: AtomicU64,
     /// Contained panics rebuilt from the log.
     panicked: AtomicU64,
-    /// Tenants held across every worker, charged before a tenant is made.
+    /// Tenants held across every shard: a gauge each worker moves for its own
+    /// admissions and evictions. No decision reads it.
     tenants: AtomicU64,
 }
 
 /// The per-tenant execution host for one [`Cell`].
 ///
 /// The host owns the mailboxes and the join handles; the workers own their
-/// tenants. Dropping the host shuts the workers down and joins them, so no
-/// thread outlives its host.
+/// tenants. Dropping the host closes the mailboxes and joins the workers: on
+/// the dropping thread, or, when that is a runtime thread, on one detached
+/// `cell-join` thread that outlives the host until the last worker leaves.
 pub(crate) struct CellHost<C: Cell> {
     /// The cell, runner and counters the workers serve under.
     core: Arc<HostCore<C>>,
@@ -156,8 +205,9 @@ pub(crate) struct CellHost<C: Cell> {
     boxes: Vec<Arc<Mailbox<Job<C::Message>>>>,
     /// Workers minus one: the route mask.
     mask: u64,
-    /// Worker threads, taken and joined on shutdown.
-    workers: Mutex<Vec<JoinHandle<()>>>,
+    /// Worker threads, taken and joined on shutdown. Shared so a `cell-join`
+    /// thread can take them when the drop is on a runtime thread.
+    workers: Arc<Mutex<Vec<JoinHandle<()>>>>,
 }
 
 impl<C: Cell> CellHost<C> {
@@ -175,19 +225,30 @@ impl<C: Cell> CellHost<C> {
         workers: usize,
         mailbox_bound: usize,
     ) -> Result<Self, CellError> {
-        let count = workers.clamp(1, MAX_WORKERS).next_power_of_two();
+        Self::start_under(cell, runner, workers, mailbox_bound, MAX_TENANTS)
+    }
+
+    /// [`CellHost::start`] with `ceiling` tenants shared among the shards.
+    fn start_under(
+        cell: C,
+        runner: Arc<dyn EffectRunner>,
+        workers: usize,
+        mailbox_bound: usize,
+        ceiling: usize,
+    ) -> Result<Self, CellError> {
+        let count = worker_count(workers);
         let host = Self::with_boxes(cell, runner, count, mailbox_bound, false);
         for (worker, mailbox) in host.boxes.iter().enumerate() {
             let driver = Worker {
                 core: Arc::clone(&host.core),
                 mailbox: Arc::clone(mailbox),
-                table: BTreeMap::new(),
+                shard: Shard::new(shard_capacity(ceiling, count, worker)),
             };
             let spawned = Builder::new()
                 .name(format!("lgwks-cell-{worker:02}"))
                 .spawn(move || driver.serve());
             match spawned {
-                Ok(handle) => host.held_workers()?.push(handle),
+                Ok(handle) => held(&host.workers)?.push(handle),
                 Err(error) => {
                     lgwks_std::trace::warn!(%error, worker, "cell: a worker thread could not start");
                     host.shutdown();
@@ -220,6 +281,8 @@ impl<C: Cell> CellHost<C> {
                 closed: AtomicBool::new(closed),
                 settled: AtomicU64::new(0),
                 refused: AtomicU64::new(0),
+                evicted: AtomicU64::new(0),
+                swept: AtomicU64::new(0),
                 panicked: AtomicU64::new(0),
                 tenants: AtomicU64::new(0),
             }),
@@ -227,30 +290,14 @@ impl<C: Cell> CellHost<C> {
                 .map(|_| Arc::new(Mailbox::new(mailbox_bound)))
                 .collect(),
             mask: u64::saturating_from(count.saturating_sub(1)),
-            workers: Mutex::new(Vec::with_capacity(count)),
-        }
-    }
-
-    /// The join handles, or a typed refusal when their lock is poisoned.
-    fn held_workers(&self) -> Result<std::sync::MutexGuard<'_, Vec<JoinHandle<()>>>, CellError> {
-        match self.workers.lock() {
-            Ok(held) => Ok(held),
-            Err(_) => {
-                lgwks_std::trace::warn!("cell: the worker table lock is poisoned");
-                Err(CellError::Poisoned {
-                    what: "worker table",
-                })
-            }
+            workers: Arc::new(Mutex::new(Vec::with_capacity(count))),
         }
     }
 
     /// The mailbox `tenant` routes to: FNV-1a over its bytes, masked.
     fn mailbox_of(&self, tenant: &str) -> Option<&Arc<Mailbox<Job<C::Message>>>> {
-        let mut hash = FNV_OFFSET;
-        for byte in tenant.bytes() {
-            hash = (hash ^ u64::from(byte)).wrapping_mul(FNV_PRIME);
-        }
-        self.boxes.get(usize::saturating_from(hash & self.mask))
+        self.boxes
+            .get(usize::saturating_from(route_hash(tenant) & self.mask))
     }
 
     /// Refuse the submission, logged and counted.
@@ -271,24 +318,74 @@ impl<C: Cell> CellHost<C> {
         }
     }
 
-    /// Refuse later submissions, answer every queued job and join every
-    /// worker. Idempotent: a second call finds no handle left to join.
-    fn shutdown(&self) {
+    /// Refuse later submissions and close every mailbox, so each worker
+    /// answers what is queued and leaves. Does not wait for any of them.
+    fn signal(&self) {
         self.core.closed.store(true, Ordering::Release);
         for mailbox in &self.boxes {
             mailbox.close();
         }
-        let handles = match self.held_workers() {
-            Ok(mut held) => core::mem::take(&mut *held),
-            Err(_) => Vec::new(),
-        };
-        for handle in handles {
-            if handle.join().is_err() {
-                lgwks_std::trace::warn!("cell: a worker panicked on the way out");
+    }
+
+    /// Signal, then join every worker on this thread. Idempotent: a second
+    /// call finds no handle left to join.
+    fn shutdown(&self) {
+        self.signal();
+        join_workers(&self.workers, &self.core);
+    }
+
+    /// Hand the join to `start`, which runs it off this thread. When `start`
+    /// refuses, the join runs here: a blocked thread beats a worker nobody
+    /// joins.
+    fn join_elsewhere(&self, start: impl FnOnce(Box<dyn FnOnce() + Send>) -> std::io::Result<()>) {
+        let workers = Arc::clone(&self.workers);
+        let core = Arc::clone(&self.core);
+        if let Err(error) = start(Box::new(move || join_workers(&workers, &core))) {
+            lgwks_std::trace::warn!(%error, "cell: the join thread could not start; joining here");
+            join_workers(&self.workers, &self.core);
+        }
+    }
+
+    /// Whether any worker handle is left to join.
+    fn has_workers(&self) -> bool {
+        match held(&self.workers) {
+            Ok(handles) => !handles.is_empty(),
+            Err(error) => {
+                lgwks_std::trace::warn!(%error, "cell: the drop cannot count its workers");
+                false
             }
         }
-        self.core.runner.close();
     }
+}
+
+/// The join handles, or a typed refusal when their lock is poisoned.
+fn held(
+    workers: &Mutex<Vec<JoinHandle<()>>>,
+) -> Result<std::sync::MutexGuard<'_, Vec<JoinHandle<()>>>, CellError> {
+    match workers.lock() {
+        Ok(handles) => Ok(handles),
+        Err(_) => {
+            lgwks_std::trace::warn!("cell: the worker table lock is poisoned");
+            Err(CellError::Poisoned {
+                what: "worker table",
+            })
+        }
+    }
+}
+
+/// Take every worker handle, join each, then close the runner. A worker that
+/// panicked is logged.
+fn join_workers<C: Cell>(workers: &Mutex<Vec<JoinHandle<()>>>, core: &HostCore<C>) {
+    let handles = match held(workers) {
+        Ok(mut handles) => core::mem::take(&mut *handles),
+        Err(_) => Vec::new(),
+    };
+    for handle in handles {
+        if handle.join().is_err() {
+            lgwks_std::trace::warn!("cell: a worker panicked on the way out");
+        }
+    }
+    core.runner.close();
 }
 
 impl<C: Cell> DynHost<C::Message> for CellHost<C> {
@@ -359,6 +456,8 @@ impl<C: Cell> DynHost<C::Message> for CellHost<C> {
         HostCounts {
             settled: self.core.settled.load(Ordering::Relaxed),
             refused: self.core.refused.load(Ordering::Relaxed),
+            evicted: self.core.evicted.load(Ordering::Relaxed),
+            swept: self.core.swept.load(Ordering::Relaxed),
             tenants: usize::saturating_from(self.core.tenants.load(Ordering::Acquire)),
             panicked: self.core.panicked.load(Ordering::Relaxed),
         }
@@ -370,8 +469,22 @@ impl<C: Cell> DynHost<C::Message> for CellHost<C> {
 }
 
 impl<C: Cell> Drop for CellHost<C> {
+    /// Closes the mailboxes, then joins the workers. On a runtime thread the
+    /// join moves to a `cell-join` thread, which a busy worker can hold for as
+    /// long as its handler runs; if that thread cannot start, or this is not a
+    /// runtime thread, the join runs here.
     fn drop(&mut self) {
-        self.shutdown();
+        self.signal();
+        if !crate::rt::runtime::inside_runtime() || !self.has_workers() {
+            join_workers(&self.workers, &self.core);
+            return;
+        }
+        self.join_elsewhere(|work| {
+            Builder::new()
+                .name("cell-join".to_owned())
+                .spawn(work)
+                .map(|_detached| ())
+        });
     }
 }
 
@@ -382,7 +495,7 @@ struct Worker<C: Cell> {
     /// This worker's mailbox.
     mailbox: Arc<Mailbox<Job<C::Message>>>,
     /// This worker's tenants, owned outright.
-    table: BTreeMap<Box<str>, TenantCell<C::State, C::Message>>,
+    shard: Shard<C::State, C::Message>,
 }
 
 impl<C: Cell> Worker<C> {
@@ -410,45 +523,66 @@ impl<C: Cell> Worker<C> {
         let Some(message) = job.message.take() else {
             return;
         };
-        let answer = match cell_of::<C>(&self.core, &mut self.table, C::tenant(&message)) {
-            Some(cell) => apply_logged(&self.core, cell, message, &job.reply),
-            None => {
-                self.core.refused.fetch_add(1, Ordering::Relaxed);
-                Some(Response::new(503, b"tenant ceiling reached".to_vec()))
-            }
-        };
-        match answer {
-            Some(answer) => job.reply.complete(answer),
-            None => job.held = true,
+        let tenant = C::tenant(&message);
+        let admitted = self.shard.admit(tenant);
+        let swept = self.shard.take_swept();
+        if swept > 0 {
+            self.core.swept.fetch_add(swept, Ordering::Relaxed);
         }
+        match admitted {
+            Admission::Room => {
+                self.core.tenants.fetch_add(1, Ordering::AcqRel);
+            }
+            Admission::Replaced => {
+                self.core.evicted.fetch_add(1, Ordering::Relaxed);
+            }
+            Admission::Present | Admission::Refused => {}
+        }
+        let Shard {
+            ref mut table,
+            ref mut filing,
+            ..
+        } = self.shard;
+        let cell = match admitted {
+            Admission::Refused => None,
+            Admission::Present | Admission::Room | Admission::Replaced => table.get_mut(tenant),
+        };
+        let Some(cell) = cell else {
+            self.core.refused.fetch_add(1, Ordering::Relaxed);
+            job.reply
+                .complete(Response::new(503, b"tenant ceiling reached".to_vec()));
+            return;
+        };
+        // The answer settles its reply before the tenant is filed, so a tenant
+        // whose last command was just answered is filed as one with none out.
+        match apply_logged(&self.core, cell, message, &job.reply) {
+            Some(answer) => job.reply.complete_applied(answer),
+            None => {
+                filing.hold(cell, Arc::clone(&job.reply));
+                job.held = true;
+            }
+        }
+        let empty = holds_nothing::<C>(cell);
+        filing.file(cell, empty);
     }
 }
 
-/// The tenant's cell in `table`, made on its first message while the host is
-/// under [`MAX_TENANTS`]; `None` past the ceiling.
-fn cell_of<'table, C: Cell>(
-    core: &HostCore<C>,
-    table: &'table mut BTreeMap<Box<str>, TenantCell<C::State, C::Message>>,
-    tenant: &str,
-) -> Option<&'table mut TenantCell<C::State, C::Message>> {
-    if !table.contains_key(tenant) {
-        let held = core.tenants.fetch_add(1, Ordering::AcqRel);
-        if held >= u64::saturating_from(MAX_TENANTS) {
-            core.tenants.fetch_sub(1, Ordering::AcqRel);
-            lgwks_std::trace::warn!(tenant, "cell: the tenant ceiling refused a tenant");
-            return None;
+/// Whether `cell` holds nothing a fresh tenant would not: its live state and
+/// its checkpoint are the default, so the tail folds to the default too and
+/// dropping it loses no answer. An `eq` or `default` that panics holds: the
+/// tenant stays.
+fn holds_nothing<C: Cell>(cell: &TenantCell<C::State, C::Message>) -> bool {
+    let checked = catch_unwind(AssertUnwindSafe(|| {
+        let nothing = C::State::default();
+        cell.state == nothing && cell.checkpoint == nothing
+    }));
+    match checked {
+        Ok(empty) => empty,
+        Err(_) => {
+            lgwks_std::trace::debug!("cell: a state comparison panicked; the tenant stays");
+            false
         }
-        table.insert(
-            tenant.into(),
-            TenantCell {
-                state: C::State::default(),
-                checkpoint: C::State::default(),
-                tail: Vec::new(),
-                tail_bytes: 0,
-            },
-        );
     }
-    table.get_mut(tenant)
 }
 
 /// Append `message` to the tenant's log, apply it, and settle its answer; `None`

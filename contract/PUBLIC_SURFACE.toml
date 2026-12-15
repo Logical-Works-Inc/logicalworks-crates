@@ -504,6 +504,8 @@
 "crates/lgwks-std/src/process/command/child.rs" = 8
 # One example per digest door (#1184).
 "crates/lgwks-std/src/sign.rs" = 2
+# One example for the door whose bound changed: `RequestFeed::new` (`S: PartialEq`, #1270).
+"crates/lgwks-bot/src/ecs/requests.rs" = 1
 # One example per new door: the OpenFlags constructors and setters (ADR 0122).
 "crates/lgwks-std/src/fs/capability.rs" = 4
 # lgwks_search and lgwks_rag carry sentinel's examples, one per public item (ADR 0121).

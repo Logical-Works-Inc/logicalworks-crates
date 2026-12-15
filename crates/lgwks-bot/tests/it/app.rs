@@ -89,7 +89,7 @@ struct Note {
 }
 
 /// One tenant's notes and the summaries the model answered for them.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct Notes {
     /// Notes in the order they were posted.
     items: Vec<String>,
@@ -237,7 +237,7 @@ pub(crate) fn serve_app<S>(
     journey: impl FnOnce(Client) -> Result<(), JourneyFailed> + Send,
 ) -> Result<(), Box<dyn std::error::Error>>
 where
-    S: Clone + Default + Send + 'static,
+    S: Clone + Default + PartialEq + Send + 'static,
 {
     let listener = TcpListener::bind("127.0.0.1:0")?;
     let client = Client(listener.local_addr()?);

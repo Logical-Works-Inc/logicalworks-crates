@@ -10,7 +10,11 @@ use std::collections::BTreeMap;
 
 use lgwks_std::seeded::Seeded;
 
-use super::{MAX_TENANTS, Request, RequestCounts, RequestFeed, RequestRefused, Response};
+use super::{
+    MAX_TENANTS, Request, RequestCounts, RequestFeed, RequestRefused, Response, auto_workers,
+};
+use crate::cell::{shard_capacity, shard_of, worker_count};
+use crate::journal::frame::SaturatingFrom;
 
 /// Seeds each simulation runs.
 const SEEDS: u64 = 1_000;
@@ -49,6 +53,19 @@ enum SeedFailed {
     Counts(RequestCounts, u64, u64),
     /// The feed holds a different number of tenants than were served.
     Tenants(usize, usize),
+    /// An answer the shard model forbids: a refusal with room or an
+    /// evictable tenant, or the wrong count.
+    Diverged(String),
+    /// The ceiling did not behave as the run requires.
+    Ceiling(RequestCounts),
+    /// Two runs of one seed traced different hashes.
+    Replay(u64, u64),
+}
+
+impl From<RequestRefused> for SeedFailed {
+    fn from(refusal: RequestRefused) -> Self {
+        Self::Refused(refusal)
+    }
 }
 
 impl std::fmt::Display for SeedFailed {
@@ -62,6 +79,11 @@ impl std::fmt::Display for SeedFailed {
                 write!(f, "counts {counts:?} against {settled}/{refused}")
             }
             Self::Tenants(held, served) => write!(f, "{held} tenants held, {served} served"),
+            Self::Diverged(ref tenant) => {
+                write!(f, "{tenant} was answered against the shard model")
+            }
+            Self::Ceiling(counts) => write!(f, "the ceiling misbehaved: {counts:?}"),
+            Self::Replay(first, again) => write!(f, "trace {first:x} then {again:x}"),
         }
     }
 }
@@ -259,31 +281,254 @@ fn sim_a_panicking_handler_is_contained_and_the_tenant_serves_again() -> Result<
 }
 
 #[test]
-fn sim_a_tenant_past_the_ceiling_is_answered_503_and_the_rest_still_serve() -> Result<(), String> {
+fn sim_a_tenant_past_its_shard_is_answered_503_and_the_rest_still_serve() -> Result<(), SeedFailed>
+{
     let feed = counter();
+    let mut shards = Shards::new();
+    let (landed, refused) = fill_stateful(&feed, &mut shards)?;
+    // Some shard is full, or the fill would have landed every tenant.
+    let Some(late) = (0..MAX_TENANTS)
+        .map(|at| format!("late-{at}"))
+        .find(|name| !shards.has_room(name))
+    else {
+        return failed(0, SeedFailed::Ceiling(feed.counts()));
+    };
+    let answer = ask(&feed, &late, "POST")?;
+    let counts = feed.counts();
+    if answer.status() != 503 || counts.refused != refused.saturating_add(1) {
+        return failed(0, SeedFailed::Ceiling(counts));
+    }
+    let Some(known) = landed.first() else {
+        return failed(0, SeedFailed::Ceiling(counts));
+    };
+    let name = format!("t{known}");
+    if ask(&feed, &name, "GET")?.into_body() != b"1" || counts.tenants != landed.len() {
+        return failed(0, SeedFailed::ReadAnother(name));
+    }
+    Ok(())
+}
+
+/// Answer one request of `method` for `tenant` on `feed`.
+fn ask(feed: &RequestFeed, tenant: &str, method: &str) -> Result<Response, RequestRefused> {
+    let request = Request::new(tenant, method, "/count", b"")?;
+    feed.answer(&request)
+}
+
+/// How many tenants each shard of the feed's host holds, by the host's own
+/// route and split.
+struct Shards {
+    /// The workers the feed started.
+    workers: usize,
+    /// Tenants landed per shard.
+    held: Vec<usize>,
+}
+
+impl Shards {
+    /// Shards of a host started the way `counter` starts one, all empty.
+    fn new() -> Self {
+        let workers = auto_workers();
+        Self {
+            workers,
+            held: vec![0; worker_count(workers)],
+        }
+    }
+
+    /// Whether `tenant`'s shard has a slot left.
+    fn has_room(&self, tenant: &str) -> bool {
+        let shard = shard_of(tenant, self.workers);
+        match self.held.get(shard) {
+            Some(&held) => held < shard_capacity(MAX_TENANTS, self.workers, shard),
+            None => false,
+        }
+    }
+
+    /// Record that `tenant` landed.
+    fn land(&mut self, tenant: &str) {
+        if let Some(held) = self.held.get_mut(shard_of(tenant, self.workers)) {
+            *held = held.saturating_add(1);
+        }
+    }
+}
+
+/// Post once to each of [`MAX_TENANTS`] tenants `t0`, `t1`, ...: a tenant lands
+/// exactly when its shard has room, and is refused `503` when the shard is full
+/// of tenants with state. Returns the tenants that landed and the refusals.
+fn fill_stateful(feed: &RequestFeed, shards: &mut Shards) -> Result<(Vec<usize>, u64), SeedFailed> {
+    let mut landed = Vec::new();
+    let mut refused = 0_u64;
     for tenant in 0..MAX_TENANTS {
         let name = format!("t{tenant}");
-        let request =
-            Request::new(&name, "POST", "/count", b"").map_err(|error| error.to_string())?;
-        feed.answer(&request).map_err(|error| error.to_string())?;
+        let room = shards.has_room(&name);
+        match (room, ask(feed, &name, "POST")?.status()) {
+            (true, 200) => {
+                shards.land(&name);
+                landed.push(tenant);
+            }
+            (false, 503) => refused = refused.saturating_add(1),
+            _ => return failed(0, SeedFailed::Diverged(name)),
+        }
     }
-    let late =
-        Request::new("one-more", "POST", "/count", b"").map_err(|error| error.to_string())?;
-    let refused = feed.answer(&late).map_err(|error| error.to_string())?;
-    if refused.status() != 503 || feed.counts().refused != 1 {
-        return Err(format!(
-            "the tenant past the ceiling got {} ({:?})",
-            refused.status(),
-            feed.counts()
-        ));
+    Ok((landed, refused))
+}
+
+#[test]
+fn a_full_host_evicts_empty_tenants_and_admits_a_new_one() -> Result<(), SeedFailed> {
+    let feed = counter();
+    // A GET leaves the count at its default, so every one of these tenants
+    // holds nothing; the last thousand names find some shard full.
+    let names = MAX_TENANTS.saturating_add(1_000);
+    for tenant in 0..names {
+        if ask(&feed, &format!("t{tenant}"), "GET")?.status() != 200 {
+            return failed(0, SeedFailed::Diverged(format!("t{tenant}")));
+        }
     }
-    let known = Request::new("t0", "GET", "/count", b"").map_err(|error| error.to_string())?;
-    let served = feed
-        .answer(&known)
-        .map_err(|error| error.to_string())?
-        .into_body();
-    if served != b"1" || feed.counts().tenants != MAX_TENANTS {
-        return Err(format!("t0 read {served:?} at the ceiling"));
+    let served = ask(&feed, "one-more", "POST")?;
+    let counts = feed.counts();
+    if served.status() != 200 || served.into_body() != b"1" {
+        return failed(0, SeedFailed::Ceiling(counts));
+    }
+    // Every name was admitted: it is held, or it was dropped for a newer one.
+    let admitted = counts
+        .tenants
+        .saturating_add(usize::saturating_from(counts.evicted));
+    if counts.evicted < 1_000 || counts.refused != 0 || admitted != names.saturating_add(1) {
+        return failed(0, SeedFailed::Ceiling(counts));
+    }
+    Ok(())
+}
+
+#[test]
+fn a_full_host_never_evicts_a_tenant_with_state() -> Result<(), SeedFailed> {
+    let feed = counter();
+    let mut shards = Shards::new();
+    let (landed, refused) = fill_stateful(&feed, &mut shards)?;
+    let counts = feed.counts();
+    if counts.refused != refused || counts.evicted != 0 || counts.tenants != landed.len() {
+        return failed(0, SeedFailed::Ceiling(counts));
+    }
+    for tenant in &landed {
+        let name = format!("t{tenant}");
+        if ask(&feed, &name, "GET")?.into_body() != b"1" {
+            return failed(0, SeedFailed::ReadAnother(name));
+        }
+    }
+    Ok(())
+}
+
+/// Ids the eviction simulation draws from: more than [`MAX_TENANTS`], so the
+/// table fills and then holds a stream of newcomers.
+const EVICT_IDS: u64 = 150_000;
+
+/// Requests one eviction run sends; about one id in five of the space is new
+/// past the ceiling.
+const EVICT_OPS: u64 = 120_000;
+
+/// One shard of the reference model: the host's admission contract restated
+/// over counts. A newcomer to a full shard replaces the oldest-admitted tenant
+/// whose count is zero, and is refused when there is none.
+struct ModelShard {
+    /// The most tenants the shard holds.
+    cap: usize,
+    /// The admission number the next tenant takes.
+    next: u64,
+    /// Tenants by id: their admission number and count.
+    live: BTreeMap<u64, (u64, u64)>,
+    /// The tenants whose count is zero, by admission number.
+    empty: BTreeMap<u64, u64>,
+}
+
+impl ModelShard {
+    /// An empty shard of `cap` tenants.
+    fn new(cap: usize) -> Self {
+        Self {
+            cap,
+            next: 0,
+            live: BTreeMap::new(),
+            empty: BTreeMap::new(),
+        }
+    }
+
+    /// The count `id` reads after the request, or `None` when it is refused.
+    /// `evicted` counts the tenants dropped.
+    fn serve(&mut self, id: u64, post: bool, evicted: &mut u64) -> Option<u64> {
+        if !self.live.contains_key(&id) {
+            if self.live.len() >= self.cap {
+                let (_, victim) = self.empty.pop_first()?;
+                self.live.remove(&victim);
+                *evicted = evicted.saturating_add(1);
+            }
+            let seq = self.next;
+            self.next = seq.saturating_add(1);
+            self.live.insert(id, (seq, 0));
+        }
+        let entry = self.live.get_mut(&id)?;
+        if post {
+            entry.1 = entry.1.saturating_add(1);
+        }
+        let (seq, count) = *entry;
+        if count == 0 {
+            self.empty.insert(seq, id);
+        } else {
+            self.empty.remove(&seq);
+        }
+        Some(count)
+    }
+}
+
+/// One seeded run at and past the ceiling: three requests in ten post, the rest
+/// read. Every answer is the shard model's: a refusal exactly when the tenant's
+/// shard is full of tenants with state, and the count otherwise. Returns the
+/// trace hash and the evictions the host counted.
+fn evicting_run(seed: u64) -> Result<(u64, u64), SeedFailed> {
+    let mut stream = Seeded::from_seed(seed);
+    let feed = counter();
+    let workers = auto_workers();
+    let mut shards: Vec<ModelShard> = (0..worker_count(workers))
+        .map(|shard| ModelShard::new(shard_capacity(MAX_TENANTS, workers, shard)))
+        .collect();
+    let (mut evicted, mut refused) = (0_u64, 0_u64);
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut draw = |bound: u64| {
+        stream
+            .below(bound)
+            .map_err(|error| SeedFailed::Draw(error.to_string()))
+    };
+    for _ in 0..EVICT_OPS {
+        let id = draw(EVICT_IDS)?;
+        let post = draw(10)? < 3;
+        let name = format!("t{id}");
+        let answer = ask(&feed, &name, if post { "POST" } else { "GET" })?;
+        let Some(shard) = shards.get_mut(shard_of(&name, workers)) else {
+            return failed(seed, SeedFailed::Diverged(name));
+        };
+        let status = answer.status();
+        let body = answer.into_body();
+        match shard.serve(id, post, &mut evicted) {
+            Some(count) if status == 200 && body == count.to_string().into_bytes() => {}
+            None if status == 503 => refused = refused.saturating_add(1),
+            _ => return failed(seed, SeedFailed::Diverged(name)),
+        }
+        hash = fold(fold(hash, &status.to_be_bytes()), &body);
+    }
+    let held: usize = shards.iter().map(|shard| shard.live.len()).sum();
+    let counts = feed.counts();
+    if counts.evicted != evicted || counts.refused != refused || counts.tenants != held {
+        return failed(seed, SeedFailed::Ceiling(counts));
+    }
+    Ok((hash, counts.evicted))
+}
+
+#[test]
+fn sim_eviction_never_loses_state_and_replays_by_seed() -> Result<(), SeedFailed> {
+    for seed in 0..2_u64 {
+        let (first, evicted) = evicting_run(seed)?;
+        let (again, _) = evicting_run(seed)?;
+        if first != again {
+            return failed(seed, SeedFailed::Replay(first, again));
+        }
+        if evicted == 0 {
+            return failed(seed, SeedFailed::Ceiling(RequestCounts::default()));
+        }
     }
     Ok(())
 }

@@ -292,7 +292,7 @@ impl App<()> {
 
 impl<S> App<S>
 where
-    S: Clone + Default + Send + 'static,
+    S: Clone + Default + PartialEq + Send + 'static,
 {
     /// Answer `method` `path` with `handler`, given the body decoded as JSON `T`.
     ///
