@@ -27,8 +27,41 @@ use lgwks_std::json::Value;
 
 /// The page title: the exact name, then what it is.
 const TITLE: &str = "logicalworks-crates — the Rust crates behind Logical Works";
-/// The description a result snippet uses, under 160 characters.
-const DESCRIPTION: &str = "logicalworks-crates is the Rust repository of Logical Works: lgwks_std, lgwks_bot, lgwks_ast, lgwks_macros, lgwks_deps, lgwks_auth and drishti, seven independently versioned crates, each usable alone.";
+/// Count words the page uses, indexed by number; past the last, digits.
+const COUNT_WORDS: [&str; 13] = [
+    "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
+    "eleven", "twelve",
+];
+
+/// How many crates `CRATES` holds, as the page's prose states it.
+fn count_word() -> String {
+    match COUNT_WORDS.get(CRATES.len()) {
+        Some(word) => (*word).to_owned(),
+        None => CRATES.len().to_string(),
+    }
+}
+
+/// `word` with its first letter in capitals, to open a sentence.
+fn capitalized(word: &str) -> String {
+    let mut letters = word.chars();
+    match letters.next() {
+        Some(first) => first.to_uppercase().chain(letters).collect(),
+        None => String::new(),
+    }
+}
+
+/// The description a result snippet uses: every crate in `CRATES`, by name and count.
+fn description() -> String {
+    let names: Vec<&str> = CRATES.iter().map(|item| item.name).collect();
+    let listed = match names.split_last() {
+        Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
+        _ => names.concat(),
+    };
+    format!(
+        "logicalworks-crates is the Rust repository of Logical Works: {listed}, {} independently versioned crates, each usable alone.",
+        count_word()
+    )
+}
 /// The register of the page's addresses, beside `contract/CATALOG.toml`.
 const SITE_FILE: &str = "contract/SITE.json";
 
@@ -278,6 +311,12 @@ fn entity_graph(links: &Links) -> String {
         .map(|item| format!("\"{registry}{}\"", item.name))
         .collect();
     let trimmed = addresses.join(", ");
+    let quoted: Vec<String> = CRATES
+        .iter()
+        .map(|item| format!("\"{}\"", item.name))
+        .collect();
+    let names = quoted.join(", ");
+    let description = description();
     let Links {
         ref site,
         ref repository,
@@ -300,8 +339,8 @@ fn entity_graph(links: &Links) -> String {
       "@type": "SoftwareSourceCode",
       "@id": "{site}#project",
       "name": "logicalworks-crates",
-      "alternateName": ["logicalworks crates", "lgwks", "lgwks_std", "lgwks_bot", "lgwks_ast", "lgwks_macros", "lgwks_deps", "lgwks_auth", "drishti"],
-      "description": "{DESCRIPTION}",
+      "alternateName": ["logicalworks crates", "lgwks", {names}],
+      "description": "{description}",
       "codeRepository": "{repository}",
       "url": "{site}",
       "programmingLanguage": "Rust",
@@ -323,7 +362,8 @@ fn render_index(abilities: &catalog::Catalog, links: &Links) -> Result<String, E
     writeln!(html, "<title>{TITLE}</title>").map_err(|cause| Error::Render { cause })?;
     writeln!(
         html,
-        "<meta name=\"description\" content=\"{DESCRIPTION}\">"
+        "<meta name=\"description\" content=\"{}\">",
+        description()
     )
     .map_err(|cause| Error::Render { cause })?;
     writeln!(html, "<link rel=\"canonical\" href=\"{}\">", links.site)
@@ -332,9 +372,19 @@ fn render_index(abilities: &catalog::Catalog, links: &Links) -> Result<String, E
     html.push_str("<script type=\"application/ld+json\">\n");
     html.push_str(&entity_graph(links));
     html.push_str("\n</script>\n</head>\n<body>\n<h1>logicalworks-crates</h1>\n");
-    html.push_str("<p class=\"lede\">The Rust crate estate behind Logical Works. Seven independently versioned crates, each usable on its own.</p>\n");
+    let word = count_word();
+    writeln!(
+        html,
+        "<p class=\"lede\">The Rust crate estate behind Logical Works. {} independently versioned crates, each usable on its own.</p>",
+        capitalized(&word)
+    )
+    .map_err(|cause| Error::Render { cause })?;
     html.push_str("<p><strong>logicalworks-crates</strong> is the Rust repository of Logical Works Incorporated. It is not a framework and not a rewrite of the ecosystem: it is the layer where a program's authority, its dependency graph and its reading of source code are decided once, and enforced by a compiler and a gate rather than by review.</p>\n");
-    html.push_str("<h2>The seven crates</h2>\n<table>\n<thead><tr><th>Crate</th><th>What it gives you</th></tr></thead>\n<tbody>\n");
+    writeln!(
+        html,
+        "<h2>The {word} crates</h2>\n<table>\n<thead><tr><th>Crate</th><th>What it gives you</th></tr></thead>\n<tbody>"
+    )
+    .map_err(|cause| Error::Render { cause })?;
     crate_rows(&mut html, links)?;
     html.push_str("</tbody>\n</table>\n");
     html.push_str("<h2>What you can reach, and whether you have to ask</h2>\n");
@@ -516,177 +566,5 @@ fn main() -> ExitCode {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{
-        CRATES, DESCRIPTION, Error as SiteError, Links, TITLE, read_sources, render_index,
-        render_robots, render_sitemap,
-    };
-    use lgwks_deps::catalog;
-    use std::error::Error;
-    use std::fs;
-    use std::path::Path;
-
-    type TestResult = Result<(), Box<dyn Error>>;
-
-    /// Every crate directory is on the page and in `CRATES`, so a new crate cannot ship
-    /// without appearing here.
-    #[test]
-    fn every_crate_directory_is_on_the_page() -> TestResult {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let (abilities, links) = read_sources()?;
-        let rendered = render_index(&abilities, &links)?;
-        for entry in fs::read_dir(root.join("crates"))? {
-            let name = entry?.file_name().to_string_lossy().into_owned();
-            let package = name.replace('-', "_");
-            assert!(
-                CRATES.iter().any(|item| item.name == package),
-                "the CRATES table names no crate for crates/{name}"
-            );
-            assert!(
-                rendered.contains(&package),
-                "the page names no crate for crates/{name}"
-            );
-        }
-        Ok(())
-    }
-
-    /// Every capability in the register is on the page with its owner, so the
-    /// page cannot list one the code does not own or miss one it does (#732).
-    #[test]
-    fn every_catalog_row_is_on_the_page() -> TestResult {
-        let (abilities, links) = read_sources()?;
-        let rendered = render_index(&abilities, &links)?;
-        let section =
-            catalog::render_site_section(&abilities).map_err(|error| error.to_string())?;
-        assert!(
-            abilities.capabilities() >= 30,
-            "the register must cover the estate"
-        );
-        assert_eq!(
-            section.lines().count(),
-            abilities.capabilities(),
-            "the page carries one row per capability"
-        );
-        for row in section.lines() {
-            assert!(
-                rendered.contains(row),
-                "the page does not carry this register row: {row}"
-            );
-            assert_eq!(
-                row.split("<td>").count(),
-                5,
-                "a row is a capability, an owner, a crate and a default: {row}"
-            );
-        }
-        Ok(())
-    }
-
-    /// The title, description and canonical address are the ones a crawler and
-    /// an answer engine read.
-    #[test]
-    fn the_head_names_the_page_and_its_entity() -> TestResult {
-        let (abilities, links) = read_sources()?;
-        let rendered = render_index(&abilities, &links)?;
-        assert!(rendered.contains(TITLE), "the title is missing");
-        assert!(rendered.contains(DESCRIPTION), "the description is missing");
-        let canonical = format!("<link rel=\"canonical\" href=\"{}\">", links.site);
-        assert!(
-            rendered.contains(&canonical),
-            "the canonical link is missing"
-        );
-        assert!(
-            rendered.contains("SoftwareSourceCode"),
-            "the entity graph is missing"
-        );
-        assert!(
-            rendered.contains("Logical Works Incorporated"),
-            "the publisher is missing"
-        );
-        for item in &CRATES {
-            assert!(
-                rendered.contains(item.name),
-                "the page does not name {}",
-                item.name
-            );
-        }
-        Ok(())
-    }
-
-    /// The crawl files point at the same address as the page.
-    #[test]
-    fn the_crawl_files_name_the_site() -> TestResult {
-        let (_, links) = read_sources()?;
-        let sitemap_line = format!("Sitemap: {}sitemap.xml", links.site);
-        assert!(render_robots(&links).contains(&sitemap_line));
-        let sitemap = render_sitemap(&links);
-        assert!(sitemap.contains(&links.site));
-        assert!(sitemap.contains(&links.sitemap_namespace));
-        Ok(())
-    }
-
-    /// The addresses are data: a register missing a field, holding a site
-    /// without its trailing slash, or not JSON at all renders no page, and the
-    /// refusal names the field.
-    #[test]
-    fn a_broken_address_register_renders_no_page() -> TestResult {
-        let bits = lgwks_std::random::bytes::<8>().map_err(|error| error.to_string())?;
-        let root = std::env::temp_dir().join(format!(
-            "lgwks-render-site-links-{:016x}",
-            u64::from_le_bytes(bits)
-        ));
-        fs::create_dir_all(root.join("contract"))?;
-        let good = fs::read_to_string(
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../contract/SITE.json"),
-        )?;
-        let cases = [
-            (good.replace("\"license\"", "\"licence\""), "`license`"),
-            (good.replacen("crates/\",", "crates\",", 1), "`site`"),
-            ("{".to_owned(), "is not JSON"),
-        ];
-        for (text, named) in cases {
-            fs::write(root.join("contract/SITE.json"), &text)?;
-            match Links::read(&root) {
-                Err(error @ (SiteError::SiteField { .. } | SiteError::SiteParse { .. })) => {
-                    assert!(error.to_string().contains(named), "{error}");
-                }
-                Err(other) => return Err(format!("wrong refusal: {other}").into()),
-                Ok(_) => return Err(format!("a broken register rendered: {named}").into()),
-            }
-        }
-        if fs::remove_dir_all(&root).is_err() {
-            // Left for the operating system: a test must not fail on cleanup.
-        }
-        Ok(())
-    }
-
-    /// The agent index is served at the site root: the file the site serves
-    /// is the generated `llms.txt` itself, so the root never drifts from it.
-    #[test]
-    fn the_site_root_serves_the_agent_index() -> TestResult {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        // Random bits, not the process id: pids are reused by the OS, so two
-        // runs share no identity through them (the `id` row of the catalog).
-        let bits = lgwks_std::random::bytes::<8>().map_err(|error| error.to_string())?;
-        let dir = std::env::temp_dir().join(format!(
-            "lgwks-render-site-{:016x}",
-            u64::from_le_bytes(bits)
-        ));
-        let (abilities, links) = read_sources()?;
-        let mut out = Vec::new();
-        super::run(&dir, &abilities, &links, &mut out)?;
-        let served = fs::read_to_string(dir.join("llms.txt"))?;
-        let generated = fs::read_to_string(root.join("llms.txt"))?;
-        assert_eq!(
-            served, generated,
-            "the site root must serve the generated index, not a copy"
-        );
-        assert!(
-            String::from_utf8_lossy(&out).contains("llms.txt"),
-            "the render receipt names the index it served"
-        );
-        if fs::remove_dir_all(&dir).is_err() {
-            // Left for the operating system: a test must not fail on cleanup.
-        }
-        Ok(())
-    }
-}
+#[path = "render_site/tests.rs"]
+mod tests;
