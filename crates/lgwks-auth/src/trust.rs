@@ -480,6 +480,47 @@ impl Trust {
         Ok(())
     }
 
+    /// Forgets each admitted issuer whose credential expired by `now`, with
+    /// its revocation list, and answers how many, so a verifier that rotates
+    /// issuers frees the slots [`Trust::admit`] counts (#1270).
+    ///
+    /// A pruned issuer changes no check at `now` or later: [`Trust::check`]
+    /// already refuses its credentials. One is kept while the root's held list
+    /// names it or a live issuer shares its key, because revoking one serial
+    /// revokes the key under every serial the root certified it.
+    ///
+    /// ```
+    /// # fn main() -> Result<(), lgwks_auth::AuthError> {
+    /// # let mut entropy = lgwks_auth::Entropy::insecure_from_seed([5; 32]);
+    /// # let root = lgwks_auth::RootSigningKey::generate(&mut entropy)?;
+    /// # let key = lgwks_auth::SigningKey::generate(&mut entropy)?;
+    /// let year = lgwks_auth::Window::new(1_800_000_000, 1_831_536_000)?;
+    /// let certified = root.certify("billing", &key.verifying_key(), year, &mut entropy)?;
+    /// let mut trust = lgwks_auth::Trust::new(root.verifying_key());
+    /// trust.admit(&certified)?;
+    /// assert_eq!(trust.prune(1_800_000_100), 0);
+    /// assert_eq!(trust.prune(year.expires()), 1);
+    /// # Ok(()) }
+    /// ```
+    pub fn prune(&mut self, now: u64) -> usize {
+        let live_keys: BTreeSet<[u8; 32]> = self
+            .issuers
+            .values()
+            .filter(|issuer| now < issuer.window.expires())
+            .map(|issuer| issuer.key_digest)
+            .collect();
+        let root_named = self.root_list.as_ref().map(|held| &held.serials);
+        let before = self.issuers.len();
+        self.issuers.retain(|serial, issuer| {
+            now < issuer.window.expires()
+                || live_keys.contains(&issuer.key_digest)
+                || root_named.is_some_and(|serials| serials.contains(serial))
+        });
+        let issuers = &self.issuers;
+        self.lists.retain(|serial, _| issuers.contains_key(serial));
+        before.saturating_sub(self.issuers.len())
+    }
+
     /// Loads a revocation list from the root or an admitted issuer, in place
     /// of the one held from that signer.
     ///

@@ -311,3 +311,25 @@ fn sim_one_seed_replays_one_sign_in() -> Outcome {
         "one seed issued two byte forms".to_owned()
     })
 }
+
+/// Source: #1270 (a verifier wedged for good at 1,024 issuers). Proves: a
+/// prune while the issuer's credential holds keeps it and its holder signs
+/// in; a prune at its expiry frees the slot, and its holder's credential then
+/// names an issuer this verifier no longer knows.
+#[test]
+fn sim_a_pruned_issuer_is_gone_only_once_it_expired() -> Outcome {
+    let mut w = world(0)?;
+    let expiry = year()?.expires();
+    check(w.trust.prune(T0 + DAY) == 0, || {
+        "a live issuer was pruned".to_owned()
+    })?;
+    w.trust.check(&w.credential, T0 + DAY)?;
+    check(w.trust.prune(expiry) == 1, || {
+        "an expired issuer stayed".to_owned()
+    })?;
+    refused(
+        w.trust.check(&w.credential, T0 + DAY),
+        AuthError::UnknownIssuer,
+        "a pruned issuer's holder",
+    )
+}
