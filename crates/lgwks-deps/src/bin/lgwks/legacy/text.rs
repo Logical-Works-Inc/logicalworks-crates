@@ -12,7 +12,7 @@ use lgwks_std::legacy::decimal::{self, Decimal, DecimalError};
 use lgwks_std::legacy::ebcdic::{self, CodePage};
 
 use super::super::common::{self, Refusal};
-use super::{Fact, Invocation, codec_refusal, human, unknown_action, write_file, wrote};
+use super::{Fact, Invocation, codec_refusal, human, printable, unknown_action, write_file, wrote};
 
 /// The EBCDIC page `--page` names, CP037 when it is absent.
 fn code_page(call: &Invocation<'_>) -> Result<CodePage, Refusal> {
@@ -44,9 +44,10 @@ pub(super) fn ebcdic(call: &Invocation<'_>) -> Result<Fact, Refusal> {
             let bytes = call.read(input)?;
             let decoded = ebcdic::decode(page, &bytes, &call.limits)
                 .map_err(|error| codec_refusal(&error))?;
+            let shown: Vec<String> = decoded.split('\n').map(printable).collect();
             Ok(Fact {
                 value: lgwks_std::json::json!({ "text": decoded.as_str(), "bytes": bytes.len() }),
-                human: decoded,
+                human: shown.join("\n"),
             })
         }
         "encode" => {

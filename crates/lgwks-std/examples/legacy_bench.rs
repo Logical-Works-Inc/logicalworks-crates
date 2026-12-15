@@ -261,9 +261,8 @@ fn readable_rows(db: &AccessDb) -> BenchResult<usize> {
     let mut count: usize = 0;
     for name in db.tables() {
         match db.rows(&name) {
-            Ok(rows) => count = count.saturating_add(rows.len()),
             Err(AccessError::UnsupportedType { .. }) => {}
-            Err(other) => return Err(other.into()),
+            found => count = count.saturating_add(found?.len()),
         }
     }
     Ok(count)

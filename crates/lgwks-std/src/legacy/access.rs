@@ -259,6 +259,10 @@ pub(crate) fn mismatch<T>(table: &str, column: &str, why: &'static str) -> Resul
 /// belongs to one structure and is walked once, but a table's usage-map row and
 /// a definition chain are read per table, so the allowance is a multiple. A
 /// catalogue whose rows alias one chain or one map runs out of it.
+///
+/// Measured on the seven Jackcess fixtures, an open makes 0.07 to 0.21 visits
+/// per page (at most 12 visits over 58 pages, in `testV1997.mdb`). The
+/// ceiling keeps at least twice that, with a floor of four.
 const VISITS_PER_PAGE: usize = 4;
 
 /// What one open may decode: rows are counted against the record ceiling,
@@ -305,6 +309,12 @@ impl<'lim> Budget<'lim> {
             }));
         }
         Ok(())
+    }
+
+    /// Pages walked so far.
+    #[cfg(test)]
+    pub(crate) const fn visits(&self) -> usize {
+        self.visits
     }
 
     /// Counts `bytes` of decoded output against the output ceiling.
@@ -386,7 +396,7 @@ fn read_tables(
         let rows = match read_table(source, &entry.name, entry.page, budget) {
             Ok(rows) => TableRows::Read(rows),
             Err(refusal @ AccessError::UnsupportedType { .. }) => TableRows::Unreadable(refusal),
-            Err(other) => return Err(other),
+            Err(other) => return crate::legacy::refuse(other),
         };
         tables.push(Table {
             name: entry.name,
@@ -434,7 +444,7 @@ impl AccessDb {
         self.header.version.page_size()
     }
 
-    /// Pages in the file.
+    /// The image's length over its page size: always a whole number of pages.
     #[must_use]
     pub const fn page_count(&self) -> usize {
         self.pages

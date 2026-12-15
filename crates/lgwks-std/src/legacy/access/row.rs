@@ -33,6 +33,11 @@ impl std::fmt::Display for Malformed {
 
 impl std::error::Error for Malformed {}
 
+/// Refuses a row whose tables run outside it, logging the refusal.
+fn malformed<T>() -> Result<T, Malformed> {
+    crate::legacy::refuse(Malformed)
+}
+
 /// A row cracked far enough to read any column from it.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct RowView<'row> {
@@ -70,7 +75,7 @@ impl<'row> RowView<'row> {
         let mask_at = len.checked_sub(cols.div_ceil(8)).ok_or(Malformed)?;
         if var_cols == 0 {
             if mask_at < fixed_start {
-                return Err(Malformed);
+                return malformed();
             }
             return Ok(Self {
                 row,
@@ -99,7 +104,7 @@ impl<'row> RowView<'row> {
                 planned
             };
             if limit < fixed_start {
-                return Err(Malformed);
+                return malformed();
             }
             Ok(Self {
                 row,
@@ -121,7 +126,7 @@ impl<'row> RowView<'row> {
                 .checked_sub(var_len.saturating_mul(2))
                 .ok_or(Malformed)?;
             if limit < fixed_start {
-                return Err(Malformed);
+                return malformed();
             }
             Ok(Self {
                 row,
@@ -158,7 +163,7 @@ impl<'row> RowView<'row> {
         let start = self.fixed_start.saturating_add(usize::from(offset));
         let end = start.saturating_add(size);
         if end > self.limit {
-            return Err(Malformed);
+            return malformed();
         }
         self.row.get(start..end).ok_or(Malformed)
     }
@@ -192,10 +197,10 @@ impl<'row> RowView<'row> {
         }
         let (Some(start), Some(end)) = (self.offset(index), self.offset(index.saturating_add(1)))
         else {
-            return Err(Malformed);
+            return malformed();
         };
         if start < self.fixed_start || start > end || end > self.limit {
-            return Err(Malformed);
+            return malformed();
         }
         self.row.get(start..end).map(Some).ok_or(Malformed)
     }

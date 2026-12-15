@@ -306,11 +306,15 @@ fn chain(
 
 /// One column header from the joined buffer.
 fn raw_column(buffer: &[u8], at: usize, layout: &Layout) -> Option<RawColumn> {
+    let code = *buffer.get(at)?;
+    let number = get_u16_le(buffer, at.saturating_add(layout.number))?;
+    let var_index = get_u16_le(buffer, at.saturating_add(layout.var_index))?;
+    let fixed_offset = get_u16_le(buffer, at.saturating_add(layout.fixed_offset))?;
     Some(RawColumn {
-        code: *buffer.get(at)?,
-        number: get_u16_le(buffer, at.saturating_add(layout.number))?,
-        var_index: get_u16_le(buffer, at.saturating_add(layout.var_index))?,
-        fixed_offset: get_u16_le(buffer, at.saturating_add(layout.fixed_offset))?,
+        code,
+        number,
+        var_index,
+        fixed_offset,
     })
 }
 
