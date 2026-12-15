@@ -2,6 +2,7 @@
 
 This page draws the search and retrieval part of the workspace: `lgwks_search` answers web queries from any pluggable provider through a shared, identity-free cache, and `lgwks_rag` retrieves over the user's own data on the user's device.
 Moving them in brought the workspace lint floor, which reshaped `lgwks_std`'s file-open flags, so that node is drawn too. The other crates are recorded in their own ADRs, and both crates here build only on `lgwks_std` and the `lgwks_deps` storefront.
+The GPU window, the dependency storefront and the toolchain pins are drawn as well, because three open records (ADR 0123 to 0125) decide them.
 
 ```mermaid
 graph LR
@@ -12,6 +13,8 @@ graph LR
   rag --> profile[Sealed profile]
   profile --> search
   floor[Workspace lint floor] --> flags[lgwks_std::fs::OpenFlags]
+  search --> storefront[lgwks_storefront]
+  gpu[lgwks_gpu: gpui 0.3.0] --> toolchain[rust-version 1.100.1]
 ```
 
 | Node | Candidates | Chosen | Reverses when | ADR |
@@ -25,6 +28,9 @@ graph LR
 | profile | a server-side profile; an on-device centroid sealed with ChaCha20-Poly1305 | an on-device sealed centroid | a rerank lifts no labelled question | 0121 |
 | floor | the 2026-12-12 floor in some crates; the whole floor in the workspace | the whole floor in the workspace | a floor lint fires on a shape no refactor can remove | 0122 |
 | flags | four public bool fields under a guard exception; private fields behind constructors, as `std::fs::OpenOptions` | private fields behind constructors | an estate repo sets the fields and cannot move to the constructors | 0122 |
+| gpu | a `gpui` feature on `lgwks_deps`; wgpu alone; a new crate `lgwks_gpu` | a new crate `lgwks_gpu` | a cold build of `lgwks_gpu` > 180 s on the gate host | 0123 |
+| storefront | one crate; a crate per capability; gate, storefront and gates | gate, storefront and gates | releases per month rise after the split | 0124 |
+| toolchain | bump once with no lane; a low MSRV; the newest stable held by two lanes | the newest stable held by two lanes | the newest stable fails the workspace gate | 0125 |
 
 The profile reranks web hits on the device, and the server never sees it.
 The rules and their tests are in [`crates/lgwks-search/INVARIANTS.md`](../crates/lgwks-search/INVARIANTS.md) and [`crates/lgwks-rag/INVARIANTS.md`](../crates/lgwks-rag/INVARIANTS.md).

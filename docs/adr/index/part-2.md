@@ -76,3 +76,6 @@ The second part of the record index. The fields each record holds, and records 0
 | [0120](../0120-a-blocking-join-handle-resolves-to-a-result.md) | A blocking JoinHandle resolves to a Result, and nothing unwinds across the pool |
 | [0121](../0121-lgwks-search-and-lgwks-rag-join-the-workspace.md) | lgwks_search and lgwks_rag join the workspace |
 | [0122](../0122-the-workspace-carries-the-whole-lint-floor.md) | lgwks_std 8.0.0 carries the whole lint floor, and the crates on it follow |
+| [0123](../0123-gpu-acceleration-returns-as-the-lgwks-gpu-crate.md) | GPU acceleration returns as the lgwks_gpu crate on gpui 0.3.0 (proposed) |
+| [0124](../0124-lgwks-deps-splits-into-the-gate-lgwks-storefront-and-lgwks-gates.md) | lgwks_deps splits into the gate, lgwks_storefront and lgwks_gates (proposed) |
+| [0125](../0125-every-crate-builds-on-the-newest-rust-and-a-pull-request-packages-it.md) | Every crate builds on the newest Rust, and a pull request packages what it publishes (proposed) |
