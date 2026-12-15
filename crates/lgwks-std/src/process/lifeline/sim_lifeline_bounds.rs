@@ -147,3 +147,55 @@ fn sim_lifeline_killed_from_outside_is_seen_as_gone_and_replaced() -> io::Result
     );
     Ok(())
 }
+
+/// The lifeline's tools resolve only in the directories given (#1266): a tool
+/// there is found, one anywhere else is not, and a missing one is `NotFound`.
+#[test]
+fn sim_lifeline_system_tools_resolve_only_in_the_given_directories() -> io::Result<()> {
+    let dir = std::env::temp_dir().join(format!("lgwks-lifeline-tools-{}", std::process::id()));
+    std::fs::create_dir_all(&dir)?;
+    let planted = dir.join("sh");
+    std::fs::write(&planted, "")?;
+    let found = super::system_tool_in(dir.as_os_str(), "sh");
+    let absent = super::system_tool_in(dir.as_os_str(), "hdiutil");
+    let elsewhere = super::system_tool_in(std::ffi::OsStr::new("/nonexistent-lgwks-tools"), "sh");
+    std::fs::remove_dir_all(&dir)?;
+    assert_eq!(found?, planted, "a tool in the given directory is found");
+    assert_eq!(
+        absent.err().map(|error| error.kind()),
+        Some(io::ErrorKind::NotFound),
+        "a tool the directory lacks is NotFound"
+    );
+    assert_eq!(
+        elsewhere.err().map(|error| error.kind()),
+        Some(io::ErrorKind::NotFound),
+        "a tool outside the given directories is never found"
+    );
+    Ok(())
+}
+
+/// The lifeline's `hdiutil` is only the one a lookup found (#1266): an
+/// inherited `LGWKS_HDIUTIL` is removed whether the lookup found one, found
+/// none, or was not made off macOS, so a caller's value never runs.
+#[test]
+fn sim_lifeline_an_inherited_hdiutil_never_reaches_the_lifeline() {
+    let handed = |hdiutil: Option<io::Result<std::path::PathBuf>>| {
+        let mut command = Command::new("sh");
+        super::hand_hdiutil(&mut command, hdiutil);
+        command
+            .get_envs()
+            .filter(|&(name, _)| name == super::HDIUTIL_VAR)
+            .map(|(_, value)| value.map(std::ffi::OsStr::to_owned))
+            .collect::<Vec<_>>()
+    };
+    let found = std::path::PathBuf::from("/usr/bin/hdiutil");
+    assert_eq!(
+        handed(Some(Ok(found.clone()))),
+        [Some(found.into_os_string())]
+    );
+    assert_eq!(
+        handed(Some(Err(io::Error::from(io::ErrorKind::NotFound)))),
+        [None]
+    );
+    assert_eq!(handed(None), [None]);
+}

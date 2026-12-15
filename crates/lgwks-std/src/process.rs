@@ -47,6 +47,9 @@ mod open_files;
 
 #[cfg(any(all(target_os = "linux", feature = "process"), test))]
 mod orphans;
+/// Whether a descriptor turns readable before a deadline, with no runtime (#1285).
+#[cfg(all(unix, feature = "process"))]
+mod readable;
 /// What a zero-timeout wait on a Windows process handle answers: pure, so
 /// every host's tests judge it, not only a Windows runner's.
 #[cfg(any(windows, test))]
@@ -96,6 +99,8 @@ pub use open_files::raise_open_files;
 pub use orphans::Orphans;
 #[cfg(all(target_os = "linux", feature = "process"))]
 pub use orphans::{reap_until, stop_orphans};
+#[cfg(all(unix, feature = "process"))]
+pub use readable::readable_within;
 #[cfg(windows)]
 pub use windows::ProcessJob;
 

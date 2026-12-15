@@ -54,7 +54,9 @@
 //!   `process::kill_process_group` (signal a whole group) and
 //!   `process::child_has_exited_without_reaping` (observe an exit *without*
 //!   releasing the pid, which is what stops the OS reissuing a group id under a
-//!   supervisor that still owes signals to it). Unix adds `rustix/process`;
+//!   supervisor that still owes signals to it). Unix also has
+//!   `process::readable_within`, a descriptor wait with a deadline and no
+//!   runtime (#1285). Unix adds `rustix/process` and `rustix/event`;
 //!   Windows reaches `kernel32` directly (`process::ProcessJob` is its job
 //!   object) and adds no dependency.
 //!

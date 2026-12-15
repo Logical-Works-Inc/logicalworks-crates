@@ -445,7 +445,8 @@
 "crates/lgwks-std/src/online.rs" = 3
 "crates/lgwks-std/src/pattern.rs" = 29
 # +1: the `raise_open_files` re-export, which every HTTP edge sizes its connection cap from (ADR 0111, #1199).
-"crates/lgwks-std/src/process.rs" = 20
+# +1: the `readable_within` re-export, a test child's stdin wait with a deadline (#1285).
+"crates/lgwks-std/src/process.rs" = 21
 "crates/lgwks-std/src/process/capture.rs" = 26
 "crates/lgwks-std/src/process/cgroup.rs" = 10
 # `raise_open_files`: the soft descriptor limit raised within the hard one (ADR 0111, #1199).
@@ -456,6 +457,7 @@
 "crates/lgwks-std/src/process/identity.rs" = 13
 "crates/lgwks-std/src/process/lifeline.rs" = 5
 "crates/lgwks-std/src/process/orphans.rs" = 3
+"crates/lgwks-std/src/process/readable.rs" = 1
 "crates/lgwks-std/src/process/windows.rs" = 5
 "crates/lgwks-std/src/random.rs" = 8
 "crates/lgwks-std/src/retry.rs" = 6
@@ -714,6 +716,7 @@
 "crates/lgwks-std/src/process/open_files.rs" = 1
 "crates/lgwks-std/src/process/lifeline.rs" = 5
 "crates/lgwks-std/src/process/orphans.rs" = 3
+"crates/lgwks-std/src/process/readable.rs" = 1
 "docs/guides/lgwks-ast/custom-and-diagnostics.md" = 1
 "docs/guides/lgwks-std/details.md" = 1
 "crates/lgwks-rag/README.md" = 1

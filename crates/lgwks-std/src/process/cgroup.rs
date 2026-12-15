@@ -212,7 +212,7 @@ impl CgroupScope {
                             #[cfg(feature = "trace")]
                             crate::trace::debug!(error = %error, row, "CgroupScope::members: a row is not a pid");
                             #[cfg(not(feature = "trace"))]
-                            drop(error);
+                            let _unreported = error;
                         }
                     }
                 }
