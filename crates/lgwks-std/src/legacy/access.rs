@@ -9,7 +9,8 @@
 //! (`catalog`). Text, byte, integer, long, boolean, floating point, money,
 //! date and inline memo columns decode; other column types, and memo values
 //! kept on long-value pages, are typed errors naming the table and column.
-//! An ACE file with a database key is refused as [`AccessError::Encrypted`].
+//! An ACE file with a database key is refused as
+//! [`AccessError::Encrypted`](crate::legacy::access::AccessError::Encrypted).
 
 /// The `MSysObjects` catalogue: which tables a file holds.
 mod catalog;
@@ -441,18 +442,60 @@ impl AccessDb {
     }
 
     /// Bytes of one page: 2048 on Jet 3, 4096 otherwise.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use lgwks_std::legacy::access::AccessDb;
+    /// # use lgwks_std::legacy::limits::Limits;
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// # let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+    /// #     .join("tests/fixtures/access/testV1997.mdb");
+    /// let db = AccessDb::open(&std::fs::read(path)?, &Limits::default())?;
+    /// assert_eq!(db.page_size(), 2048);
+    /// # Ok(())
+    /// # }
+    /// ```
     #[must_use]
     pub const fn page_size(&self) -> usize {
         self.header.version.page_size()
     }
 
     /// The image's length over its page size: always a whole number of pages.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use lgwks_std::legacy::access::AccessDb;
+    /// # use lgwks_std::legacy::limits::Limits;
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// # let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+    /// #     .join("tests/fixtures/access/testV1997.mdb");
+    /// let db = AccessDb::open(&std::fs::read(path)?, &Limits::default())?;
+    /// assert_eq!(db.page_count(), 58);
+    /// # Ok(())
+    /// # }
+    /// ```
     #[must_use]
     pub const fn page_count(&self) -> usize {
         self.pages
     }
 
     /// The Windows code page the header names: 1252 when it names none.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use lgwks_std::legacy::access::AccessDb;
+    /// # use lgwks_std::legacy::limits::Limits;
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// # let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+    /// #     .join("tests/fixtures/access/testV1997.mdb");
+    /// let db = AccessDb::open(&std::fs::read(path)?, &Limits::default())?;
+    /// assert_eq!(db.code_page(), 1252);
+    /// # Ok(())
+    /// # }
+    /// ```
     #[must_use]
     pub const fn code_page(&self) -> u16 {
         self.header.code_page
