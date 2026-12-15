@@ -398,8 +398,10 @@ fn the_lock_property_catches_a_reader_that_keeps_the_last_assignment() -> Outcom
                         repeated.push(index);
                     }
                 }
-                for index in repeated.into_iter().rev() {
-                    drop(kept.splice(index..=index, []));
+                // `repeated` holds descending indices, so each removal leaves
+                // the next index where it was.
+                for index in repeated {
+                    kept.remove(index);
                 }
             }
             kept.push(line);
