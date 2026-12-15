@@ -237,7 +237,7 @@ fn sim_rag_profile_reranks_locally_and_syncs_only_sealed() -> Result<(), RagErro
 fn sim_rag_concurrent_readers_beside_a_writer() -> Result<(), RagError> {
     let dir_concurrent = scratch("concurrent")?;
     let index = open(&dir_concurrent)?;
-    index.add(&Doc::new("seed", "Seed", "seed passage about rivers"))?;
+    index.add(&Doc::new("seed", "Seed", "seed passage about a river"))?;
     std::thread::scope(|scope| {
         let writer = scope.spawn(|| {
             (0..50).try_for_each(|step| {
