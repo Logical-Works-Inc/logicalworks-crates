@@ -360,7 +360,6 @@ impl Shape {
         };
         let page_bytes = height.saturating_mul(row_bytes);
         limits.check_records(height)?;
-        limits.check_bytes(page_bytes)?;
         limits.check_decompressed(page_bytes)?;
         let palette = if format == PixelFormat::Palette {
             color_table(tags, bits, page)?

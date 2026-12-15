@@ -4,7 +4,7 @@
 //! the reader admits decode.
 
 use super::tiff_shapes::{
-    LONG, SHORT, aliased, base, chain, cycle, looped, lzw, pack_codes, page, set,
+    LONG, SHORT, aliased, base, chain, cycle, looped, lzw, pack_codes, packbits, page, set,
 };
 use super::{BOUNDS, LZW, PACKBITS, PixelFormat, TiffError, TiffImage, UnitResult, decode_tiff};
 use crate::legacy::fax::{Compression, decode_tiff_page, encode_tiff, pages};
@@ -206,6 +206,35 @@ fn pages_are_decoded_one_at_a_time() {
     let mut garbage = pages(&[0_u8; 3], &BOUNDS);
     assert!(matches!(garbage.next(), Some(Err(_))), "no TIFF header");
     assert!(garbage.next().is_none());
+}
+
+/// A 300-dpi letter gray page (8,415,000 bytes), an A4 gray page at 300 dpi
+/// and a 200-dpi letter RGB page (11,220,000 bytes) are each over the 8 MiB
+/// input ceiling and under the 32 MiB output ceiling: the default limits
+/// decode them, since a page's size is held to the output ceiling alone.
+#[test]
+fn default_limits_decode_letter_and_a4_scans_past_the_input_ceiling()
+-> Result<(), Box<dyn std::error::Error>> {
+    let bounds = Limits::default();
+    for (width, height, samples, photometric) in [
+        (2550_u32, 3300_u32, 1_u32, 1_u32),
+        (2480, 3508, 1, 1),
+        (1700, 2200, 3, 2),
+    ] {
+        let bytes = usize::try_from(width)?
+            .saturating_mul(usize::try_from(height)?)
+            .saturating_mul(usize::try_from(samples)?);
+        let strip = packbits(&vec![0xff_u8; bytes]);
+        let fields = base((width, height), (8, samples), photometric, PACKBITS);
+        let file = page(&fields, &[strip], false);
+        let decoded = decode_tiff(&file, &bounds)?;
+        assert_eq!(
+            decoded.first().map(|image| image.bitmap().len()),
+            Some(bytes),
+            "{width}x{height}x{samples} is {bytes} bytes and fits the output ceiling"
+        );
+    }
+    Ok(())
 }
 
 /// 2,000 one-row strips that all name one run of stored bytes sum to far

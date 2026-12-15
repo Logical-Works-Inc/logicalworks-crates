@@ -315,6 +315,54 @@ fn fax_a_looping_ifd_chain_is_refused_as_malformed() -> TestResult {
     Ok(())
 }
 
+/// A 16 by 16 4-bit palette page holds 256 index bytes but leaves as a `P6`
+/// of 768: a ceiling between them admits the page and refuses its PNM as
+/// `bound-exceeded` before the output is built, and the exact size writes it.
+#[test]
+fn fax_a_palette_page_is_refused_when_its_ppm_passes_the_output_ceiling() -> TestResult {
+    let scratch = Scratch::fresh("legacy-fax-palette-out")?;
+    let dir = scratch.dir();
+    let mut entries = pixel_entries((16, 16), (4, 1), 3, 1);
+    entries.push((320, 3, vec![0; 48]));
+    let indices = vec![0_u8; 256];
+    std::fs::write(
+        dir.join("palette.tif"),
+        tiff(&entries, &nibbles(&indices, 16), (false, false))?,
+    )?;
+    let kind = refused(
+        dir,
+        &[
+            "fax",
+            "decode",
+            "palette.tif",
+            "out.pnm",
+            "--max-output=500",
+        ],
+    )?;
+    if kind != "bound-exceeded" {
+        return refuse(format!(
+            "a 768-byte PPM past a 500-byte ceiling gave {kind}"
+        ));
+    }
+    if dir.join("out.pnm").exists() {
+        return refuse("a refused page must write nothing");
+    }
+    legacy(
+        dir,
+        &[
+            "fax",
+            "decode",
+            "palette.tif",
+            "out.pnm",
+            "--max-output=768",
+        ],
+    )?;
+    if std::fs::metadata(dir.join("out.pnm"))?.len() != 781 {
+        return refuse("the exact ceiling must write the 13-byte header and 768 bytes");
+    }
+    Ok(())
+}
+
 /// 32 letter pages (2,550 by 3,300 bilevel, 1,052,700 bytes each) sum past
 /// the 32 MiB output ceiling that each page is far under: `info` names all 32,
 /// `decode --image=5` writes page 5's exact PBM, and a page past the end is

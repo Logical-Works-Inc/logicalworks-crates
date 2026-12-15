@@ -178,7 +178,8 @@ pub(crate) fn decode_tiff_page(
 /// once, so a loop is refused; the pages are capped; and the stored bytes the
 /// units name are summed against the input ceiling, so units that alias one
 /// range cannot be decoded more often than the file could hold them. The
-/// per-page output ceiling holds each page and unit alone. A refusal ends the
+/// input ceiling bounds those stored bytes and never a decoded page: the
+/// output ceiling alone holds each decoded page and unit. A refusal ends the
 /// walk.
 #[derive(Debug)]
 pub(super) struct PageReader<'a> {

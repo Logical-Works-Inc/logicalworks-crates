@@ -521,9 +521,9 @@ fn an_oversize_page_or_tile_is_refused_before_it_is_allocated() {
     assert!(
         matches!(
             decode_tiff(&wide, &BOUNDS),
-            Err(TiffError::Limit(LimitError::TooManyBytes { .. }))
+            Err(TiffError::Limit(LimitError::TooMuchOutput { .. }))
         ),
-        "four gigabytes of gray are refused on the byte ceiling"
+        "four gigabytes of gray are refused on the output ceiling"
     );
     let mut fields = base((16, 16), (8, 1), 1, LZW);
     set(&mut fields, 322, LONG, vec![65_536]);

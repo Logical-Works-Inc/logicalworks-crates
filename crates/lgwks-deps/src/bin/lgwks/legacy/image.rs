@@ -61,7 +61,7 @@ pub(super) fn fax(call: &Invocation<'_>) -> Result<Fact, Refusal> {
                     "--image={wanted} is past the file's last image"
                 )));
             };
-            let pnm = to_pnm(&page)?;
+            let pnm = to_pnm(&page, call.max_output)?;
             write_file(output, &pnm)?;
             Ok(wrote(output, pnm.len()))
         }
@@ -90,7 +90,7 @@ pub(super) fn fax(call: &Invocation<'_>) -> Result<Fact, Refusal> {
 /// One page as a PNM: a `P4` PBM for a bilevel page, a `P5` PGM for a gray
 /// one, else a `P6` PPM (a palette page with its colours looked up and cut
 /// to 8 bits a channel). The header, then each row.
-fn to_pnm(page: &TiffImage) -> Result<Vec<u8>, Refusal> {
+fn to_pnm(page: &TiffImage, max_output: usize) -> Result<Vec<u8>, Refusal> {
     let (magic, maxval) = match page.format() {
         PixelFormat::Bilevel => ("P4", ""),
         PixelFormat::Gray8 => ("P5", "255\n"),
@@ -100,6 +100,15 @@ fn to_pnm(page: &TiffImage) -> Result<Vec<u8>, Refusal> {
         }
     };
     let mut pnm = format!("{magic}\n{} {}\n{maxval}", page.width(), page.height()).into_bytes();
+    if page.format() == PixelFormat::Palette {
+        let body = page.bitmap().len().saturating_mul(3);
+        if body > max_output {
+            return common::refuse(Refusal::bound(format!(
+                "a palette page leaves as {body} PPM bytes, past the {max_output}-byte output ceiling; raise it with --max-output"
+            )));
+        }
+        pnm.reserve(body);
+    }
     for at in 0..page.height() {
         let Some(row) = page.row(at) else {
             continue;
