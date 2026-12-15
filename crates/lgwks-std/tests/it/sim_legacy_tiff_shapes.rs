@@ -11,11 +11,11 @@
 use crate::seeded_bytes::{below, fold_bytes, next_byte, pick};
 use crate::seeded_sweep::{
     SWEEP_SEEDS, assert_distinct_seeds_diverge, assert_same_seed_replays, assert_verdict_replays,
-    initial_trace, seeded_stream,
+    fold_usize, initial_trace, seeded_stream,
 };
 use crate::tiff_shapes::{
-    Field, LONG, SHORT, base, difference, lzw, lzw_codes, pack_codes, packbits, page, planes, set,
-    tiles,
+    Field, LONG, SHORT, base, difference, looped, lzw, lzw_codes, pack_codes, packbits, page,
+    planes, set, tiles,
 };
 
 use lgwks_std::legacy::fax::{PixelFormat, TiffError, TiffImage, decode_tiff};
@@ -222,13 +222,22 @@ fn build(state: &mut Seeded, kind: Kind) -> Result<Built, TiffError> {
         width.saturating_mul(height).saturating_mul(samples)
     };
     let pixels = draw(state, long, symbols);
-    let drawn = Drawn {
-        width,
-        height,
-        rows,
-        samples,
-        pixels,
-    };
+    assemble(
+        kind,
+        &Drawn {
+            width,
+            height,
+            rows,
+            samples,
+            pixels,
+        },
+    )
+}
+
+/// The file of `kind` that holds `drawn`.
+fn assemble(kind: Kind, drawn: &Drawn) -> Result<Built, TiffError> {
+    let (width, height, samples) = (drawn.width, drawn.height, drawn.samples);
+    let colour = samples == 3;
     let row_bytes = drawn.row_bytes();
     let pixels = drawn.pixels.as_slice();
     Ok(match kind {
@@ -518,6 +527,123 @@ fn sim_hostile_sizes_are_refused_before_allocation() {
             }
         }
     }
+}
+
+/// The bytes at which a loop of passes crosses `ceiling`: the page's 256
+/// bytes are checked before it is allocated, then each pass charges `unit`
+/// bytes, so the crossing is the first sum past the ceiling of either.
+fn crossing(unit: usize, ceiling: usize) -> usize {
+    let mut spent = 0_usize;
+    for _ in 0..=ceiling {
+        if spent.saturating_add(256) > ceiling {
+            return spent.saturating_add(256);
+        }
+        if spent.saturating_add(unit) > ceiling {
+            return spent.saturating_add(unit);
+        }
+        spent = spent.saturating_add(unit);
+    }
+    spent
+}
+
+/// Looped 16 by 16 gray pages whose one tile is a drawn 16 by 16..1024 rows
+/// in a drawn codec, under a 64 KiB ceiling: the loop ends on the ceiling at
+/// the byte count the reference model names, never on the page count.
+fn loop_trace(seed: u64) -> u64 {
+    let mut state = seeded_stream(seed);
+    let mut trace = initial_trace();
+    let bounds = Limits::new(8_388_608, 1024, 1024, 4, 65_536);
+    for _ in 0..8 {
+        let rows = below(&mut state, 64).saturating_add(1).saturating_mul(16);
+        let tile_bytes = rows.saturating_mul(16);
+        let compression = pick(&[1, PACKBITS, LZW], below(&mut state, 3), 1);
+        let zeros = vec![0_u8; tile_bytes];
+        let unit = match compression {
+            PACKBITS => packbits(&zeros),
+            LZW => lzw(&zeros),
+            _ => zeros,
+        };
+        let mut fields = base((16, 16), (8, 1), 1, compression);
+        set(&mut fields, 322, LONG, vec![16]);
+        set(&mut fields, 323, LONG, vec![narrow(rows)]);
+        let file = looped(page(&fields, &[unit], true));
+        let seen = crossing(tile_bytes, 65_536);
+        assert_eq!(
+            decode_tiff(&file, &bounds),
+            Err(TiffError::Limit(LimitError::TooMuchOutput {
+                limit: 65_536,
+                seen
+            })),
+            "seed {seed}: compression {compression}, tile 16x{rows}: the loop must stop on the output ceiling"
+        );
+        fold_usize(&mut trace, seen);
+    }
+    trace
+}
+
+#[test]
+/// A tile far taller than its page decodes whole each pass, so an IFD loop
+/// over it must be charged per pass: it stops on the output ceiling at the
+/// modelled byte count and replays to one trace per seed.
+fn sim_looping_tiles_larger_than_their_page_charge_the_shared_ceiling() {
+    for seed in SWEEP_SEEDS {
+        assert_same_seed_replays(loop_trace, seed);
+    }
+    assert_distinct_seeds_diverge(loop_trace, SWEEP_SEEDS[0], SWEEP_SEEDS[1]);
+}
+
+/// 1, 2 and 4 bit palette pages in drawn 16..1024 pixel tiles under a
+/// 64 KiB ceiling: the tile holds its packed rows and one index byte a
+/// pixel at once, and is refused exactly when their sum passes the ceiling.
+fn spread_trace(seed: u64) -> u64 {
+    let mut state = seeded_stream(seed);
+    let mut trace = initial_trace();
+    let bounds = Limits::new(8_388_608, 1024, 4, 4, 65_536);
+    for _ in 0..24 {
+        let bits = pick(&[1_usize, 2, 4], below(&mut state, 3), 1);
+        let across = below(&mut state, 64).saturating_add(1).saturating_mul(16);
+        let down = below(&mut state, 64).saturating_add(1).saturating_mul(16);
+        let pixels = across.saturating_mul(down);
+        let packed = pixels.saturating_mul(bits).div_ceil(8);
+        let held = packed.saturating_add(pixels);
+        let entries = 1_usize.wrapping_shl(narrow(bits));
+        let mut fields = base((16, 16), (narrow(bits), 1), 3, 1);
+        set(&mut fields, 320, SHORT, vec![0; entries.saturating_mul(3)]);
+        set(&mut fields, 322, LONG, vec![narrow(across)]);
+        set(&mut fields, 323, LONG, vec![narrow(down)]);
+        let file = page(&fields, &[vec![0; packed]], true);
+        let verdict = decode_tiff(&file, &bounds);
+        if held > 65_536 {
+            assert_eq!(
+                verdict,
+                Err(TiffError::Limit(LimitError::TooMuchOutput {
+                    limit: 65_536,
+                    seen: held
+                })),
+                "seed {seed}: {bits}-bit tile {across}x{down} holds {held} bytes at once"
+            );
+        } else {
+            assert_eq!(
+                verdict.as_ref().map(|pages| pages
+                    .first()
+                    .map(|image| (image.format(), image.bitmap().len()))),
+                Ok(Some((PixelFormat::Palette, 256))),
+                "seed {seed}: {bits}-bit tile {across}x{down} holds {held} bytes and fits"
+            );
+        }
+        fold_usize(&mut trace, held);
+    }
+    trace
+}
+
+#[test]
+/// A sub-byte palette tile is refused on its packed rows plus its spread
+/// indices, at the exact boundary, and replays to one trace per seed.
+fn sim_a_sub_byte_palette_tile_is_charged_for_its_spread_indices() {
+    for seed in SWEEP_SEEDS {
+        assert_same_seed_replays(spread_trace, seed);
+    }
+    assert_distinct_seeds_diverge(spread_trace, SWEEP_SEEDS[0], SWEEP_SEEDS[1]);
 }
 
 #[test]

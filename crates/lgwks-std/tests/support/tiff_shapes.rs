@@ -82,10 +82,33 @@ const fn size_of(kind: u16, count: usize) -> usize {
     count.saturating_mul(if kind == SHORT { 2 } else { 4 })
 }
 
+/// One page to write: its fields, its units (strips, or tiles when the flag
+/// is set).
+pub(crate) type Page<'a> = (&'a [Field], &'a [Vec<u8>], bool);
+
 /// A one-page little-endian TIFF: `fields` plus the offsets and byte counts
 /// of `units` (strips, or tiles when `tiled`), the IFD at byte 8, values
 /// that do not fit four bytes after it, then each unit's bytes.
 pub(crate) fn page(fields: &[Field], units: &[Vec<u8>], tiled: bool) -> Vec<u8> {
+    chain(&[(fields, units, tiled)])
+}
+
+/// A little-endian TIFF of `pages`, each next-IFD word naming the next page,
+/// so a file can hold pages of different shapes.
+pub(crate) fn chain(pages: &[Page<'_>]) -> Vec<u8> {
+    let mut out: Vec<u8> = vec![0x49, 0x49, 42, 0, 8, 0, 0, 0];
+    for (index, &(fields, units, tiled)) in pages.iter().enumerate() {
+        let more = index.saturating_add(1) < pages.len();
+        let section = write_page((fields, units, tiled), out.len(), more);
+        out.extend_from_slice(&section);
+    }
+    out
+}
+
+/// One page's IFD, out-of-line values and units, laid out from byte `at`;
+/// with `more` the next-IFD word names the byte after the page, which the
+/// page is padded to even.
+fn write_page((fields, units, tiled): Page<'_>, at: usize, more: bool) -> Vec<u8> {
     let (offsets_tag, counts_tag) = if tiled { (324, 325) } else { (273, 279) };
     let mut all: Vec<Field> = fields.to_vec();
     all.push((offsets_tag, LONG, vec![0; units.len()]));
@@ -105,7 +128,7 @@ pub(crate) fn page(fields: &[Field], units: &[Vec<u8>], tiled: bool) -> Vec<u8> 
             }
         })
         .sum();
-    let mut unit_at = 8_usize.saturating_add(ifd_len).saturating_add(out_of_line);
+    let mut unit_at = at.saturating_add(ifd_len).saturating_add(out_of_line);
     let mut offsets = Vec::new();
     let mut counts = Vec::new();
     for unit in units {
@@ -113,7 +136,12 @@ pub(crate) fn page(fields: &[Field], units: &[Vec<u8>], tiled: bool) -> Vec<u8> 
         counts.push(u32::from_le_bytes(word(unit.len())));
         unit_at = unit_at.saturating_add(unit.len());
     }
-    let blob_at = 8_usize.saturating_add(ifd_len);
+    let next = if more {
+        unit_at.saturating_add(unit_at.rem_euclid(2))
+    } else {
+        0
+    };
+    let blob_at = at.saturating_add(ifd_len);
     let mut ifd: Vec<u8> = Vec::new();
     let mut blob: Vec<u8> = Vec::new();
     let [count_low, count_high, ..] = all.len().to_le_bytes();
@@ -146,14 +174,33 @@ pub(crate) fn page(fields: &[Field], units: &[Vec<u8>], tiled: bool) -> Vec<u8> 
             }
         }
     }
-    ifd.extend_from_slice(&[0; 4]);
-    let mut out: Vec<u8> = vec![0x49, 0x49, 42, 0, 8, 0, 0, 0];
-    out.extend_from_slice(&ifd);
+    ifd.extend_from_slice(&word(next));
+    let mut out = ifd;
     out.extend_from_slice(&blob);
     for unit in units {
         out.extend_from_slice(unit);
     }
+    if more && !out.len().is_multiple_of(2) {
+        out.push(0);
+    }
     out
+}
+
+/// `file` with the next-IFD word of its first page naming the first page
+/// again: a chain that loops. A file with no IFD at byte 8 is returned as it
+/// came.
+pub(crate) fn looped(mut file: Vec<u8>) -> Vec<u8> {
+    let entries = match file.get(8..10) {
+        Some(&[low, high]) => usize::from(u16::from_le_bytes([low, high])),
+        _ => return file,
+    };
+    let next_at = 10_usize.saturating_add(entries.saturating_mul(12));
+    if let Some(next) = file.get_mut(next_at..next_at.saturating_add(4)) {
+        for (slot, byte) in next.iter_mut().zip(word(8)) {
+            *slot = byte;
+        }
+    }
+    file
 }
 
 /// How many bytes from `at` repeat `byte`, counting no more than `most`.
@@ -353,9 +400,37 @@ pub(crate) fn planes(data: &[u8], samples: usize) -> Vec<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::{
-        LONG, SHORT, TILE_FILL, base, difference, lzw, lzw_codes, pack_codes, packbits, page,
-        planes, set, tiles,
+        LONG, SHORT, TILE_FILL, base, chain, difference, looped, lzw, lzw_codes, pack_codes,
+        packbits, page, planes, set, tiles,
     };
+
+    /// The second IFD sits after the first page's strip, word aligned, and
+    /// the first page's next-IFD word names it; a looped file names byte 8.
+    #[test]
+    fn chain_links_each_page_to_the_next_and_looped_names_the_first() {
+        let fields = base((3, 1), (8, 1), 1, 1);
+        let first = vec![1, 2, 3];
+        let second = vec![4, 5, 6];
+        let file = chain(&[
+            (fields.as_slice(), std::slice::from_ref(&first), false),
+            (fields.as_slice(), std::slice::from_ref(&second), false),
+        ]);
+        let one = page(&fields, std::slice::from_ref(&first), false);
+        // Nine entries from byte 10, 12 bytes each, then the next-IFD word.
+        let next_at = 10 + 9 * 12;
+        // The one-page file ends at the odd byte 125; the second IFD is at 126.
+        assert_eq!(one.len(), 125, "header, nine entries, link, three pixels");
+        assert_eq!(
+            file.get(next_at..next_at + 4),
+            Some([126, 0, 0, 0].as_slice()),
+            "the first page's next-IFD word names the second IFD"
+        );
+        assert_eq!(file.get(126..128), Some([9, 0].as_slice()));
+        assert_eq!(
+            looped(one).get(next_at..next_at + 4),
+            Some([8, 0, 0, 0].as_slice())
+        );
+    }
 
     /// TIFF 6.0 Section 9's PackBits example, byte for byte.
     #[test]

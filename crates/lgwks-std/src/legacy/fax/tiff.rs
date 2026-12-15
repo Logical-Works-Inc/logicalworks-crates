@@ -158,11 +158,10 @@ pub(crate) fn decode_tiff(bytes: &[u8], limits: &Limits) -> Result<Vec<TiffImage
         limits.check_pages(images.len().saturating_add(1))?;
         let page = images.len();
         let (tags, following) = read_ifd(bytes, next, order, page, limits)?;
-        let image = decode_page(bytes, &tags, page, limits)?;
         // An IFD chain may loop back on itself: the pages it decodes share
-        // one output ceiling, so a loop cannot decode past it.
-        decoded = decoded.saturating_add(image.bitmap().len());
-        limits.check_decompressed(decoded)?;
+        // one output ceiling, charged before each is allocated or decoded,
+        // so a loop cannot decode past it.
+        let image = decode_page(bytes, &tags, page, limits, &mut decoded)?;
         images.push(image);
         next = following;
     }
