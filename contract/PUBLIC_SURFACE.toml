@@ -377,11 +377,13 @@
 "crates/lgwks-rag/src/chunk.rs" = 1
 "crates/lgwks-rag/src/embed.rs" = 5
 "crates/lgwks-rag/src/error.rs" = 1
-"crates/lgwks-rag/src/index.rs" = 17
+"crates/lgwks-rag/src/index.rs" = 11
+"crates/lgwks-rag/src/index/doc.rs" = 7
 "crates/lgwks-rag/src/lib.rs" = 5
 "crates/lgwks-rag/src/profile.rs" = 3
 "crates/lgwks-search/src/answer.rs" = 8
-"crates/lgwks-search/src/cache.rs" = 21
+"crates/lgwks-search/src/cache.rs" = 6
+"crates/lgwks-search/src/cache/policy.rs" = 16
 "crates/lgwks-search/src/error.rs" = 1
 "crates/lgwks-search/src/lib.rs" = 5
 "crates/lgwks-search/src/provider.rs" = 6
@@ -481,6 +483,20 @@
 "crates/lgwks-std/src/process/command/child.rs" = 8
 # One example per digest door (#1184).
 "crates/lgwks-std/src/sign.rs" = 2
+# One example per new door: the OpenFlags constructors and setters (ADR 0122).
+"crates/lgwks-std/src/fs/capability.rs" = 4
+# lgwks_search and lgwks_rag carry sentinel's examples, one per public item (ADR 0121).
+"crates/lgwks-rag/src/embed.rs" = 5
+"crates/lgwks-rag/src/error.rs" = 1
+"crates/lgwks-rag/src/index.rs" = 10
+"crates/lgwks-rag/src/index/doc.rs" = 7
+"crates/lgwks-rag/src/profile.rs" = 3
+"crates/lgwks-search/src/answer.rs" = 8
+"crates/lgwks-search/src/cache.rs" = 5
+"crates/lgwks-search/src/cache/policy.rs" = 16
+"crates/lgwks-search/src/error.rs" = 1
+"crates/lgwks-search/src/provider.rs" = 6
+"crates/lgwks-search/src/spec.rs" = 6
 "crates/drishti/src/canvas_protocol.rs" = 11
 "crates/drishti/src/canvas_protocol/vocabulary.rs" = 9
 "crates/drishti/src/canvas_protocol/workspace_layout.rs" = 19
