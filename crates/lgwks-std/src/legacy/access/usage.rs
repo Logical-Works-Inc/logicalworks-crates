@@ -61,7 +61,7 @@ pub(crate) fn owned_pages(
     at: RowRef,
     budget: &mut Budget<'_>,
 ) -> Result<Vec<u32>, AccessError> {
-    budget.visit(source)?;
+    budget.visit(source, at.page)?;
     with_row(source, at, None, |row| {
         let mut pages = Vec::new();
         match row.first().copied() {
@@ -87,7 +87,7 @@ pub(crate) fn owned_pages(
                     if map == 0 {
                         continue;
                     }
-                    budget.visit(source)?;
+                    budget.visit(source, map)?;
                     let page = source.page(map)?;
                     let bitmap = page.get(MAP_HEADER..);
                     let (Some(MAP_PAGE), Some(bitmap)) = (page.first().copied(), bitmap) else {
@@ -171,6 +171,27 @@ mod tests {
                 Err(AccessError::BadPage { page: 7, .. })
             ),
             "bit 24 of a 16-page file"
+        );
+        Ok(())
+    }
+
+    /// A reference map row of `entries` copies of map page 7.
+    fn aliased_row(entries: usize) -> Vec<u8> {
+        let mut row = vec![1_u8];
+        for _ in 0..entries {
+            row.extend_from_slice(&7_u32.to_le_bytes());
+        }
+        row
+    }
+
+    #[test]
+    fn a_reference_map_that_lists_one_empty_map_page_again_and_again_is_refused() -> TestResult {
+        assert!(
+            matches!(
+                pages_of(&aliased_row(1_000), &map_page(&[])?)?,
+                Err(AccessError::BadPage { why, .. }) if why.contains("re-reads")
+            ),
+            "1,000 reads of one map page in a 16-page file"
         );
         Ok(())
     }
