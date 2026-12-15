@@ -18,7 +18,7 @@ use crate::tiff_shapes::{
     planes, set, tiles,
 };
 
-use lgwks_std::legacy::fax::{PixelFormat, TiffError, TiffImage, decode_tiff};
+use lgwks_std::legacy::fax::{PixelFormat, TiffError, TiffImage, decode_tiff, pages};
 use lgwks_std::legacy::limits::{LimitError, Limits};
 use lgwks_std::seeded::Seeded;
 
@@ -639,6 +639,79 @@ fn sim_a_sub_byte_palette_tile_is_charged_for_its_spread_indices() {
         assert_same_seed_replays(spread_trace, seed);
     }
     assert_distinct_seeds_diverge(spread_trace, SWEEP_SEEDS[0], SWEEP_SEEDS[1]);
+}
+
+/// Chains of 2 to 8 raw 8-wide bilevel pages of drawn heights (8..64 rows,
+/// one byte a row) under a retained ceiling drawn from the tallest page up
+/// to the sum. A reference model walks the heights: the first page whose
+/// height would take the kept bytes past the ceiling is refused with that
+/// sum, and a ceiling at or past the sum refuses nothing. The same file
+/// streamed page by page holds one page at a time, so every page decodes.
+fn retained_trace(seed: u64) -> u64 {
+    let mut state = seeded_stream(seed);
+    let mut trace = initial_trace();
+    for _ in 0..16 {
+        let count = below(&mut state, 7).saturating_add(2);
+        let heights: Vec<usize> = (0..count)
+            .map(|_| below(&mut state, 8).saturating_add(1).saturating_mul(8))
+            .collect();
+        let tallest = heights
+            .iter()
+            .fold(0_usize, |most, &height| most.max(height));
+        let sum = heights
+            .iter()
+            .fold(0_usize, |sum, &height| sum.saturating_add(height));
+        let ceiling = tallest.saturating_add(below(&mut state, sum));
+        let bounds = Limits::new(8_388_608, 1024, 16, 4, 65_536).with_max_retained_bytes(ceiling);
+        let fields: Vec<Vec<Field>> = heights
+            .iter()
+            .map(|&height| base((8, narrow(height)), (1, 1), 0, 1))
+            .collect();
+        let strips: Vec<[Vec<u8>; 1]> = heights.iter().map(|&height| [vec![0; height]]).collect();
+        let layout: Vec<_> = fields
+            .iter()
+            .zip(&strips)
+            .map(|(field, strip)| (field.as_slice(), strip.as_slice(), false))
+            .collect();
+        let file = chain(&layout);
+        let mut kept = 0_usize;
+        let mut expected = Ok(count);
+        for &height in &heights {
+            let seen = kept.saturating_add(height);
+            if seen > ceiling {
+                expected = Err(TiffError::Limit(LimitError::TooMuchOutput {
+                    limit: ceiling,
+                    seen,
+                }));
+                break;
+            }
+            kept = seen;
+        }
+        assert_eq!(
+            decode_tiff(&file, &bounds).map(|decoded| decoded.len()),
+            expected,
+            "seed {seed}: heights {heights:?} under a retained ceiling of {ceiling}"
+        );
+        let streamed = pages(&file, &bounds).filter(Result::is_ok).count();
+        assert_eq!(
+            streamed, count,
+            "seed {seed}: streamed pages are held alone"
+        );
+        fold_usize(&mut trace, ceiling);
+        fold_usize(&mut trace, kept);
+    }
+    trace
+}
+
+#[test]
+/// A ceiling on the bytes `decode_tiff` returns refuses the first page that
+/// takes the kept sum past it, at the exact reference sum, while `pages`
+/// reads every page of the same file; each seed replays to one trace.
+fn sim_retained_pages_are_refused_at_the_first_crossing_and_streaming_holds_one() {
+    for seed in SWEEP_SEEDS {
+        assert_same_seed_replays(retained_trace, seed);
+    }
+    assert_distinct_seeds_diverge(retained_trace, SWEEP_SEEDS[0], SWEEP_SEEDS[1]);
 }
 
 #[test]

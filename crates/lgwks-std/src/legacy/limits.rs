@@ -122,10 +122,19 @@ pub struct Limits {
     max_nesting: usize,
     /// The most decompressed bytes a reader admits.
     max_decompressed_bytes: usize,
+    /// The most decoded bytes a reader keeps at once across the pages it
+    /// returns together.
+    max_retained_bytes: usize,
 }
+
+/// The default for [`Limits::with_max_retained_bytes`]: 1 GiB, a thousand
+/// 300-dpi letter pages at about 1 MB each.
+const DEFAULT_MAX_RETAINED_BYTES: usize = 1_073_741_824;
 
 impl Limits {
     /// The bounds in one place: bytes, records, pages, nesting, output bytes.
+    /// The bytes kept across pages are 1 GiB until
+    /// [`Self::with_max_retained_bytes`] says otherwise.
     #[must_use]
     pub const fn new(
         max_bytes: usize,
@@ -140,6 +149,28 @@ impl Limits {
             max_pages,
             max_nesting,
             max_decompressed_bytes,
+            max_retained_bytes: DEFAULT_MAX_RETAINED_BYTES,
+        }
+    }
+
+    /// These bounds with the decoded bytes a reader keeps at once across the
+    /// pages it returns together set to `max_retained_bytes`. Each page is
+    /// still held to the output ceiling alone; this bounds their sum, and a
+    /// reader that yields one page at a time keeps one.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lgwks_std::legacy::limits::Limits;
+    ///
+    /// let small = Limits::default().with_max_retained_bytes(64 * 1024 * 1024);
+    /// assert_ne!(small, Limits::default());
+    /// ```
+    #[must_use]
+    pub const fn with_max_retained_bytes(self, max_retained_bytes: usize) -> Self {
+        Self {
+            max_retained_bytes,
+            ..self
         }
     }
 
@@ -252,18 +283,42 @@ impl Limits {
         }
         Ok(())
     }
+
+    /// Refuses `seen` kept bytes past the retained ceiling.
+    ///
+    /// # Errors
+    ///
+    /// [`LimitError::TooMuchOutput`], carrying the retained ceiling, when
+    /// `seen` exceeds it.
+    pub(crate) fn check_retained(&self, seen: usize) -> Result<(), LimitError> {
+        if seen > self.max_retained_bytes {
+            let refusal = Err(LimitError::TooMuchOutput {
+                limit: self.max_retained_bytes,
+                seen,
+            });
+            #[cfg(feature = "trace")]
+            crate::trace::debug!(
+                limit = self.max_retained_bytes,
+                seen,
+                "limits: refusing to keep that many decoded bytes"
+            );
+            return refusal;
+        }
+        Ok(())
+    }
 }
 
 impl Default for Limits {
-    /// The default ceilings: 8 MiB in, 100k records, 4k pages, 64 deep, 32 MiB out.
+    /// The default ceilings: 8 MiB in, 100k records, 4k pages, 64 deep, 32 MiB
+    /// out, 1 GiB kept across pages.
     fn default() -> Self {
-        Self {
-            max_bytes: 8_usize.saturating_mul(1024).saturating_mul(1024),
-            max_records: 100_000,
-            max_pages: 4_096,
-            max_nesting: 64,
-            max_decompressed_bytes: 32_usize.saturating_mul(1024).saturating_mul(1024),
-        }
+        Self::new(
+            8_usize.saturating_mul(1024).saturating_mul(1024),
+            100_000,
+            4_096,
+            64,
+            32_usize.saturating_mul(1024).saturating_mul(1024),
+        )
     }
 }
 
@@ -317,6 +372,35 @@ mod tests {
             }),
             "seventeen output bytes past a sixteen-byte ceiling must be refused"
         );
+    }
+
+    #[test]
+    fn kept_bytes_are_refused_past_the_retained_ceiling() -> CheckResult {
+        let bounds = BOUNDS.with_max_retained_bytes(100);
+        bounds.check_retained(100)?;
+        assert_eq!(
+            bounds.check_retained(101),
+            Err(LimitError::TooMuchOutput {
+                limit: 100,
+                seen: 101
+            }),
+            "101 kept bytes past a 100-byte retained ceiling must be refused"
+        );
+        let gibibyte = Limits::default();
+        gibibyte.check_retained(1_073_741_824)?;
+        assert!(
+            gibibyte.check_retained(1_073_741_825).is_err(),
+            "the default keeps at most one gibibyte"
+        );
+        assert_eq!(
+            BOUNDS.check_decompressed(17),
+            Err(LimitError::TooMuchOutput {
+                limit: 16,
+                seen: 17
+            }),
+            "a retained ceiling leaves the per-output ceiling alone"
+        );
+        Ok(())
     }
 
     #[test]

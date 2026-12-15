@@ -7,7 +7,7 @@ use super::tiff_shapes::{
     LONG, SHORT, aliased, base, chain, cycle, looped, lzw, pack_codes, page, set,
 };
 use super::{BOUNDS, LZW, PACKBITS, PixelFormat, TiffError, TiffImage, UnitResult, decode_tiff};
-use crate::legacy::fax::{Compression, decode_tiff_page, encode_tiff};
+use crate::legacy::fax::{Compression, decode_tiff_page, encode_tiff, pages};
 use crate::legacy::limits::{LimitError, Limits};
 
 /// An IFD the chain names twice is read once: a self-pointing IFD is refused
@@ -129,6 +129,83 @@ fn decoding_one_page_stops_after_it() -> UnitResult {
     ]);
     assert_eq!(decode_tiff_page(&two, &BOUNDS, 2), Ok(None));
     Ok(())
+}
+
+/// Ten distinct 64 by 64 bilevel pages of 512 bytes each, under a 2,000-byte
+/// retained ceiling. Returned together they sum to 5,120: the fourth page
+/// would make 2,048, so it is refused on that sum before its bitmap is
+/// allocated, though its strip is empty and decoding it would answer a
+/// corrupt strip. Streamed, each page is held alone, so all ten are read.
+#[test]
+fn a_run_of_pages_whose_retained_sum_passes_the_ceiling_is_refused_before_the_crossing_page() {
+    let fields = base((64, 64), (1, 1), 0, PACKBITS);
+    let blank = [[0x81_u8, 0].repeat(4)];
+    let empty = [Vec::new()];
+    let good = (fields.as_slice(), blank.as_slice(), false);
+    let bad = (fields.as_slice(), empty.as_slice(), false);
+    let bounds = Limits::new(1_048_576, 1024, 64, 8, 4_194_304).with_max_retained_bytes(2000);
+    let refused = Err(TiffError::Limit(LimitError::TooMuchOutput {
+        limit: 2000,
+        seen: 2048,
+    }));
+    assert_eq!(
+        decode_tiff(&chain(&[good, good, good, bad, good, good]), &bounds),
+        refused,
+        "the crossing page is refused on the retained sum, not on its strip"
+    );
+    let all = chain(&[good; 10]);
+    assert_eq!(
+        decode_tiff(&all, &bounds),
+        refused,
+        "ten good pages cross it too"
+    );
+    let streamed: Result<Vec<usize>, TiffError> = pages(&all, &bounds)
+        .map(|page| page.map(|image| image.bitmap().len()))
+        .collect();
+    assert_eq!(streamed, Ok(vec![512; 10]), "streamed, no page is kept");
+    let exact = bounds.with_max_retained_bytes(5120);
+    assert_eq!(
+        decode_tiff(&all, &exact).map(|kept| kept.len()),
+        Ok(10),
+        "a ceiling at the sum keeps every page"
+    );
+    assert_eq!(
+        decode_tiff(&all, &exact.with_max_retained_bytes(5119)),
+        Err(TiffError::Limit(LimitError::TooMuchOutput {
+            limit: 5119,
+            seen: 5120
+        })),
+        "one byte under the sum refuses the last page"
+    );
+}
+
+/// Pages 0 and 1 are good and page 2 holds an empty strip: the iterator
+/// yields the two good pages before it reaches the bad one, answers its
+/// refusal, and ends. Bytes that are no TIFF answer one refusal and end.
+#[test]
+fn pages_are_decoded_one_at_a_time() {
+    let fields = base((2, 1), (8, 1), 1, 1);
+    let good = [vec![9, 10]];
+    let empty = [Vec::new()];
+    let file = chain(&[
+        (fields.as_slice(), good.as_slice(), false),
+        (fields.as_slice(), good.as_slice(), false),
+        (fields.as_slice(), empty.as_slice(), false),
+    ]);
+    let mut walk = pages(&file, &BOUNDS);
+    assert!(matches!(walk.next(), Some(Ok(_))), "page 0");
+    assert!(matches!(walk.next(), Some(Ok(_))), "page 1");
+    assert!(
+        matches!(
+            walk.next(),
+            Some(Err(TiffError::CorruptStrip { page: 2, row: 0 }))
+        ),
+        "page 2 is refused when it is reached"
+    );
+    assert!(walk.next().is_none(), "the walk ends after a refusal");
+    let mut garbage = pages(&[0_u8; 3], &BOUNDS);
+    assert!(matches!(garbage.next(), Some(Err(_))), "no TIFF header");
+    assert!(garbage.next().is_none());
 }
 
 /// 2,000 one-row strips that all name one run of stored bytes sum to far

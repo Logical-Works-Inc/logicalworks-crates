@@ -184,21 +184,26 @@ impl Decoder<'_> {
 /// allocated or decoded. `read` is the stored bytes the file's units have
 /// named so far: units may name the same bytes, so each unit's stored length
 /// is added to it before the unit is decoded, and the sum is held to the
-/// input ceiling, which a file that names each byte once never passes.
+/// input ceiling, which a file that names each byte once never passes. `kept`
+/// is the bytes of the pages the caller already holds: the page's bitmap on
+/// top of them is held to the retained ceiling before it is allocated.
 pub(super) fn decode_page(
     bytes: &[u8],
     tags: &PageTags,
     page: usize,
     limits: &Limits,
+    kept: usize,
     read: &mut usize,
 ) -> Result<TiffImage, TiffError> {
     let shape = Shape::new(tags, page, limits)?;
+    let page_bytes = shape.height.saturating_mul(shape.row_bytes);
+    limits.check_retained(kept.saturating_add(page_bytes))?;
     let (offsets, counts) = if shape.tile.is_some() {
         (&tags.tile_offsets, &tags.tile_counts)
     } else {
         (&tags.offsets, &tags.counts)
     };
-    let mut page_bitmap = vec![0_u8; shape.height.saturating_mul(shape.row_bytes)];
+    let mut page_bitmap = vec![0_u8; page_bytes];
     let room = match (shape.codec, shape.tile) {
         (Codec::G3 | Codec::G4, tile) => {
             let unit_width = match tile {

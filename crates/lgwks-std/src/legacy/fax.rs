@@ -40,6 +40,8 @@ mod packbits;
 mod page;
 /// The shape a page's tags describe.
 mod shape;
+/// The pages of a TIFF image, one at a time.
+mod stream;
 /// T.4 1D run coding (G3).
 mod t4;
 /// T.6 2D reference coding (G4).
@@ -58,6 +60,7 @@ use std::fmt;
 use super::limits::LimitError;
 
 use self::bitmap::{Corrupt, RowAt, Strip, cut, pixel_at, row_changes, set_span};
+pub use self::stream::{TiffPages, pages};
 use self::tiff as container;
 
 /// The compression a page carries.
@@ -339,7 +342,9 @@ impl fmt::Display for TiffError {
 
 crate::legacy::limits::limit_carrying_error!(TiffError);
 
-/// Decodes every page of a TIFF image.
+/// Decodes every page of a TIFF image and holds them all: the bytes of the
+/// pages together stay under the limits' retained ceiling, and the page that
+/// would cross it is refused before it is allocated. [`pages`] holds one.
 ///
 /// # Errors
 ///

@@ -18,7 +18,10 @@ const FIRST_REPEAT: u8 = 0x81;
 /// first, or a run that would pass `expected`, is corrupt.
 ///
 /// Every header consumes at least one input byte, so the loop is linear in
-/// `data`.
+/// `data`. A no-op header (-128) still costs that step and emits nothing, so
+/// a strip of them costs time in its stored bytes, not in `expected`; the
+/// strips of one file may name the same bytes, and `page` caps the sum of the
+/// stored bytes it reads at the input ceiling.
 pub(crate) fn decode(data: &[u8], expected: usize, out: &mut Vec<u8>) -> Result<(), Corrupt> {
     let target = out.len().saturating_add(expected);
     let mut at: usize = 0;

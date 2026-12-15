@@ -137,18 +137,21 @@ enum Order {
     Big,
 }
 
-/// Decodes every page of a TIFF image.
+/// Decodes every page of a TIFF image, holding all of them. The bytes the
+/// pages keep are summed against the retained ceiling, and a page that would
+/// cross it is refused before its bitmap is allocated.
 ///
 /// # Errors
 ///
 /// [`TiffError`] for a bad header, truncation, tag, shape or corrupt strip,
 /// or [`TiffError::Limit`] past a ceiling.
 pub(crate) fn decode_tiff(bytes: &[u8], limits: &Limits) -> Result<Vec<TiffImage>, TiffError> {
-    decode_pages(bytes, limits, None)
+    PageReader::new(bytes, limits, true).collect()
 }
 
 /// Decodes the pages up to `index` and returns page `index` alone, or `None`
-/// when the chain ends before it.
+/// when the chain ends before it. Each earlier page is dropped as the next is
+/// read, so one page is held at a time.
 ///
 /// # Errors
 ///
@@ -158,22 +161,119 @@ pub(crate) fn decode_tiff_page(
     limits: &Limits,
     index: usize,
 ) -> Result<Option<TiffImage>, TiffError> {
-    Ok(decode_pages(bytes, limits, Some(index))?.pop())
+    for (at, item) in PageReader::new(bytes, limits, false).enumerate() {
+        let image = item?;
+        if at == index {
+            return Ok(Some(image));
+        }
+    }
+    Ok(None)
 }
 
-/// Walks the IFD chain, decoding each page, and keeps every page, or with
-/// `only` that page alone, stopping after it.
+/// The IFD chain of one TIFF, walked a page at a time.
 ///
-/// The output ceiling holds each page and unit alone. The chain's work is
-/// bounded otherwise: an IFD offset is read once, so a loop is refused, and
-/// the stored bytes the units name are summed against the input ceiling, so
-/// units that alias one range cannot be decoded more often than the file
-/// could hold them.
-fn decode_pages(
-    bytes: &[u8],
-    limits: &Limits,
-    only: Option<usize>,
-) -> Result<Vec<TiffImage>, TiffError> {
+/// Memory is the page being decoded, plus with `retain` the pages already
+/// answered: the sum of those is held to the retained ceiling before the next
+/// bitmap is allocated. The chain's work is bounded: an IFD offset is read
+/// once, so a loop is refused; the pages are capped; and the stored bytes the
+/// units name are summed against the input ceiling, so units that alias one
+/// range cannot be decoded more often than the file could hold them. The
+/// per-page output ceiling holds each page and unit alone. A refusal ends the
+/// walk.
+#[derive(Debug)]
+pub(super) struct PageReader<'a> {
+    /// The file.
+    bytes: &'a [u8],
+    /// The ceilings.
+    limits: Limits,
+    /// The byte order of the header.
+    order: Order,
+    /// The offset of the next IFD, or 0 at the end of the chain or after a
+    /// refusal.
+    next: u32,
+    /// The IFD offsets already read.
+    visited: BTreeSet<u32>,
+    /// The stored bytes the units read so far have named.
+    read: usize,
+    /// The pages answered so far.
+    page: usize,
+    /// The bytes of the pages the caller keeps.
+    kept: usize,
+    /// Whether the caller keeps the pages it is given.
+    retain: bool,
+    /// The refusal of the header, answered by the first call.
+    pending: Option<TiffError>,
+}
+
+impl<'a> PageReader<'a> {
+    /// A walk over `bytes`; a bad header is answered as the first item.
+    pub(super) fn new(bytes: &'a [u8], limits: &Limits, retain: bool) -> Self {
+        let (order, next, pending) = match read_header(bytes, limits) {
+            Ok((order, next)) => (order, next, None),
+            Err(error) => (Order::Little, 0, Some(error)),
+        };
+        Self {
+            bytes,
+            limits: *limits,
+            order,
+            next,
+            visited: BTreeSet::new(),
+            read: 0,
+            page: 0,
+            kept: 0,
+            retain,
+            pending,
+        }
+    }
+
+    /// Reads the IFD at `next` and decodes its page.
+    fn read_page(&mut self) -> Result<TiffImage, TiffError> {
+        self.limits.check_pages(self.page.saturating_add(1))?;
+        if !self.visited.insert(self.next) {
+            return crate::legacy::refuse(TiffError::IfdLoop {
+                page: self.page,
+                offset: self.next,
+            });
+        }
+        let (tags, following) =
+            read_ifd(self.bytes, self.next, self.order, self.page, &self.limits)?;
+        let image = decode_page(
+            self.bytes,
+            &tags,
+            self.page,
+            &self.limits,
+            self.kept,
+            &mut self.read,
+        )?;
+        if self.retain {
+            self.kept = self.kept.saturating_add(image.bitmap().len());
+        }
+        self.next = following;
+        self.page = self.page.saturating_add(1);
+        Ok(image)
+    }
+}
+
+impl Iterator for PageReader<'_> {
+    type Item = Result<TiffImage, TiffError>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if let Some(error) = self.pending.take() {
+            return Some(Err(error));
+        }
+        if self.next == 0 {
+            return None;
+        }
+        let item = self.read_page();
+        if item.is_err() {
+            self.next = 0;
+        }
+        Some(item)
+    }
+}
+
+/// The byte order and first IFD offset of the header.
+fn read_header(bytes: &[u8], limits: &Limits) -> Result<(Order, u32), TiffError> {
     limits.check_bytes(bytes.len())?;
     let order = decode_order(bytes)?;
     let Some(version) = read_u16(bytes, 2, order) else {
@@ -182,30 +282,10 @@ fn decode_pages(
     if version != TIFF_VERSION {
         return crate::legacy::refuse(TiffError::BadHeader);
     }
-    let Some(mut next) = read_u32(bytes, 4, order) else {
+    let Some(first) = read_u32(bytes, 4, order) else {
         return crate::legacy::refuse(TiffError::Truncated { offset: 4, need: 8 });
     };
-    let mut images: Vec<TiffImage> = Vec::new();
-    let mut visited: BTreeSet<u32> = BTreeSet::new();
-    let mut read: usize = 0;
-    let mut page: usize = 0;
-    while next != 0 {
-        limits.check_pages(page.saturating_add(1))?;
-        if !visited.insert(next) {
-            return crate::legacy::refuse(TiffError::IfdLoop { page, offset: next });
-        }
-        let (tags, following) = read_ifd(bytes, next, order, page, limits)?;
-        let image = decode_page(bytes, &tags, page, limits, &mut read)?;
-        if only.is_none_or(|index| index == page) {
-            images.push(image);
-        }
-        if only == Some(page) {
-            break;
-        }
-        next = following;
-        page = page.saturating_add(1);
-    }
-    Ok(images)
+    Ok((order, first))
 }
 
 /// Reads the byte order from the header magic.

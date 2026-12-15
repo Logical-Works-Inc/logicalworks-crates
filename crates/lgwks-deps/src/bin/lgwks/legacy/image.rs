@@ -17,10 +17,10 @@ pub(super) fn fax(call: &Invocation<'_>) -> Result<Fact, Refusal> {
     let input = call.read(call.word(1, "an input file")?)?;
     match action {
         "info" => {
-            let pages = decode(&input, call)?;
             let mut lines = Vec::new();
             let mut facts = Vec::new();
-            for (index, page) in pages.iter().enumerate() {
+            for (index, decoded) in fax::pages(&input, &call.limits).enumerate() {
+                let page = decoded.map_err(|error: TiffError| codec_refusal(&error))?;
                 let (width, height, row_bytes) = (page.width(), page.height(), page.row_bytes());
                 if page.format() == PixelFormat::Bilevel {
                     let black: u32 = page.bitmap().iter().map(|byte| byte.count_ones()).sum();
@@ -85,11 +85,6 @@ pub(super) fn fax(call: &Invocation<'_>) -> Result<Fact, Refusal> {
         }
         other => unknown_action(call, other, "info, decode or encode"),
     }
-}
-
-/// Every page of the TIFF in `bytes`, under the call's ceilings.
-fn decode(bytes: &[u8], call: &Invocation<'_>) -> Result<Vec<TiffImage>, Refusal> {
-    fax::decode_tiff(bytes, &call.limits).map_err(|error: TiffError| codec_refusal(&error))
 }
 
 /// One page as a PNM: a `P4` PBM for a bilevel page, a `P5` PGM for a gray
