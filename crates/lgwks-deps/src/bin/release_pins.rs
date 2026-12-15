@@ -46,6 +46,11 @@ const MAX_PAIRS: usize = 64;
 const USAGE: &str =
     "usage: release-pins [--root DIR] <package> <version> [<package> <version> ...]";
 
+/// What to do after an I/O error: files written before it stay written, and
+/// cargo refuses `--locked` on the half-cut tree.
+const RECOVERY: &str = "files written before the error stay written; run the same plan again with \
+                        the built target/debug/release-pins, as `cargo run --locked` refuses a half-cut tree";
+
 /// Why a run did not complete.
 #[derive(Debug)]
 enum Failure {
@@ -73,6 +78,9 @@ impl fmt::Display for Failure {
             Self::TooManyPairs => write!(formatter, "more than {MAX_PAIRS} pairs given"),
             Self::NotUtf8 => write!(formatter, "an argument is not UTF-8"),
             Self::RootMissing => write!(formatter, "--root has no directory after it"),
+            Self::Cut(ref error @ CutError::Io { .. }) => {
+                write!(formatter, "{error}\n{RECOVERY}")
+            }
             Self::Cut(ref error) => write!(formatter, "{error}"),
             Self::Output(ref cause) => write!(formatter, "cannot write to stdout: {cause}"),
         }

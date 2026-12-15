@@ -255,7 +255,8 @@ pub fn read_tree(root: &Path) -> Result<Vec<Site>, CutError> {
 /// [`CutError::Outside`] for trees that do not line up or a label that leaves
 /// `root`, found before the first write, and [`CutError::Io`] for a write that
 /// fails; files written before it stay written, and the same plan run again
-/// finishes the rest.
+/// finishes the rest. `cargo run --locked` refuses a half-cut tree, so run the
+/// built `target/debug/release-pins` again.
 ///
 /// # Examples
 ///

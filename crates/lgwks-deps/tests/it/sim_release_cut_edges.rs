@@ -14,11 +14,13 @@ use std::ffi::OsString;
 use std::fs;
 #[cfg(unix)]
 use std::os::unix::ffi::OsStringExt as _;
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
 use lgwks_deps::release_pins::{
-    CutError, Kind, Site, cut, files_under, members_of, read_tree, write_tree,
+    CutError, Kind, Site, cut, drift, files_under, members_of, read_tree, write_tree,
 };
 
 use super::sim_release_cut::{lay_down, on_disk, put, replays, run_binary};
@@ -396,6 +398,75 @@ fn sim_release_cut_a_dot_directory_and_a_nested_checkout_are_not_walked() -> Tes
     }
     let real = fs::read_to_string(root.join("bench/Cargo.lock"))?;
     assert_ne!(real, lock, "the real nested lock is cut");
+    Ok(())
+}
+
+/// A scaffold site that lost a pin, whole or by a rename, is drift naming the
+/// missing member, and a cut over it is refused with the same words.
+#[test]
+fn sim_release_cut_a_scaffold_that_lost_a_pin_is_drift_and_refuses_the_cut() -> TestResult {
+    let manifest = |name: &str, version: &str| {
+        let text = format!("[package]\nname = \"{name}\"\nversion = \"{version}\"\n");
+        Site::new(format!("crates/{name}/Cargo.toml"), Kind::Manifest, text)
+    };
+    let label = "crates/lgwks-deps/src/bin/lgwks/new.rs";
+    let cases = [
+        ("const STD_VERSION: &str = \"8.0.1\";\n", "lgwks_bot"),
+        (
+            "const BOT_VERSION: &str = \"13.0.1\";\nconst STD_VERSIONS: &str = \"8.0.1\";\n",
+            "lgwks_std",
+        ),
+    ];
+    for (text, missing) in cases {
+        let sites = [
+            manifest("lgwks_bot", "13.0.1"),
+            manifest("lgwks_std", "8.0.1"),
+            Site::new(label, Kind::Scaffold, text),
+        ];
+        let want = [format!("{label}: no pin of {missing}")];
+        let found: Vec<String> = drift(&sites, &members_of(&sites)?).into_iter().collect();
+        assert_eq!(found, want, "the drift of {text:?}");
+        let refused = cut(&sites, &[("lgwks_bot".to_owned(), "13.1.0".to_owned())]);
+        assert!(
+            matches!(&refused, Err(CutError::Drift { problems }) if *problems == want),
+            "{text:?}: {refused:?}"
+        );
+    }
+    Ok(())
+}
+
+/// A cut torn by a directory that cannot be written exits 1 and names the
+/// recovery on stderr (the built binary, as `cargo run --locked` refuses the
+/// half-cut tree); the same plan run again finishes it to a tree with no drift.
+#[cfg(unix)]
+#[test]
+fn sim_release_cut_binary_names_the_recovery_of_a_torn_cut() -> TestResult {
+    let (_scratch, root) = mini_root("release-cut-torn-binary")?;
+    let sealed = root.join("bench");
+    let held = on_disk(&root)?;
+    let arguments = ["lgwks_std", "8.1.0", "lgwks_bot", "13.1.0"];
+    fs::set_permissions(&sealed, fs::Permissions::from_mode(0o555))?;
+    let torn = run_binary(&root, &arguments);
+    fs::set_permissions(&sealed, fs::Permissions::from_mode(0o755))?;
+    let torn = torn?;
+    let stderr = String::from_utf8(torn.stderr)?;
+    assert_eq!(torn.status.code(), Some(1), "{stderr}");
+    assert!(stderr.contains("cannot access"), "{stderr}");
+    assert!(stderr.contains("target/debug/release-pins"), "{stderr}");
+    assert_ne!(
+        on_disk(&root)?,
+        held,
+        "the files before the failure stay written"
+    );
+    let again = run_binary(&root, &arguments)?;
+    assert!(
+        again.status.success(),
+        "{}",
+        String::from_utf8(again.stderr)?
+    );
+    let sites = read_tree(&root)?;
+    let left = drift(&sites, &members_of(&sites)?);
+    assert!(left.is_empty(), "the finished cut leaves {left:?}");
     Ok(())
 }
 

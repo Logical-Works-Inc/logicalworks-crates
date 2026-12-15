@@ -156,7 +156,10 @@ impl Site {
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum CutError {
-    /// A file or directory could not be read, or a file written.
+    /// A file or directory could not be read, or a file written. A write that
+    /// fails midway leaves the files before it written, and `cargo run --locked`
+    /// then refuses the tree: run the same plan with the built
+    /// `target/debug/release-pins`.
     Io {
         /// What was being accessed.
         path: PathBuf,

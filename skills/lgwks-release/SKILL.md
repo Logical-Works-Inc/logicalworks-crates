@@ -31,7 +31,7 @@ cargo run --locked -p lgwks_deps --bin release-pins -- <package> <version> [<pac
 - `BOT_VERSION` and `STD_VERSION` in `crates/lgwks-deps/src/bin/lgwks/new.rs`, the versions a scaffold pins.
 - The path members of every `Cargo.lock`: the root, `bench/*` and every one under `crates/lgwks-deps/tests/fixtures/`.
 
-It refuses a package that is no member, a version that is not plain `MAJOR.MINOR.PATCH` and a version below the manifest's. A second run writes nothing. Still by hand: a page in `docs/changelog/` or an entry in the newest ledger part, and a row at the top of `CHANGELOG.md`, stating what a consumer will notice.
+It refuses a package that is no member, a version that is not plain `MAJOR.MINOR.PATCH` and a version below the manifest's. A second run writes nothing. A cut that stops part way (an `Io` error) leaves a lock behind, so `cargo run --locked` refuses the tree: run the same plan again with the built `target/debug/release-pins`. Still by hand: a page in `docs/changelog/` or an entry in the newest ledger part, and a row at the top of `CHANGELOG.md`, stating what a consumer will notice.
 
 Prove each nested lock with `cargo metadata --locked --offline --manifest-path <dir>/Cargo.toml`.
 
