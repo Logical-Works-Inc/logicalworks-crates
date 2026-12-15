@@ -81,6 +81,12 @@ the crate is the decision. An `off` row states why in ADR 0003.
 | app authentication | `lgwks_bot::app::Principal` | `lgwks_bot` | `edge` | on | bearer key, authenticate request, api key, 401 at the edge, authorization header |
 | recorded instant | `lgwks_bot::kernel::clock::RecordedInstant` | `lgwks_bot` | `wire` | on | epoch timestamp, record a time, seeded clock, replay a timestamp, unix nanos |
 | kernel surface | `lgwks_bot::kernel` | `lgwks_bot` | `wire` | on | supported runtime parts, host flows, journal broker lease, compatibility promise, build a runtime |
+| cached web search | `lgwks_search::Search` | `lgwks_search` | `always` | on | web search, search api, search cache, serp, pay once per query, single flight, search budget |
+| pluggable search provider | `lgwks_search::ProviderSpec` | `lgwks_search` | `always` | on | searxng, brave search, search provider, json search api, provider spec, bing replacement |
+| cited AI answers | `lgwks_search::Search::answer` | `lgwks_search` | `always` | on | ai web search, answer engine, grounded answer, citations, openai compatible, perplexity |
+| on-device hybrid retrieval | `lgwks_rag::Index` | `lgwks_rag` | `always` | on | rag, retrieval, bm25, fts5, hybrid search, reciprocal rank fusion, semantic search, local search |
+| static embeddings | `lgwks_rag::StaticEmbedder` | `lgwks_rag` | `always` | on | embeddings, model2vec, potion, sentence embeddings, embed text on cpu |
+| sealed personal profile | `lgwks_rag::SealKey` | `lgwks_rag` | `always` | on | personalization, user profile, private rerank, sealed sync, on-device profile |
 
 ## When the gate refuses your code
 

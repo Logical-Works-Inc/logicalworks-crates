@@ -316,7 +316,7 @@ fn drive_hit_and_hit_keyed_meet_a_keyed_tenant() -> Outcome {
             client("drive", &addr, &["2", "5", "3", "0", "7"])?,
         ])
     })();
-    drop(server.stdin.take());
+    server.stdin = None;
     server.wait()?;
     let [plain, keyed, driven] = met?;
     assert_eq!(
@@ -346,7 +346,7 @@ fn drive_hit_and_hit_keyed_meet_a_keyed_tenant() -> Outcome {
 fn one_store_per_tenant_past_the_pool_ceiling_still_answers_each_batch() -> Outcome {
     let (mut server, _lines, addr) = serving("serve")?;
     let driven = client("drive", &addr, &["1", "600", "600", "0", "7"]);
-    drop(server.stdin.take());
+    server.stdin = None;
     server.wait()?;
     let driven = driven?;
     assert_eq!(
@@ -368,7 +368,7 @@ fn drive_counts_land_on_serve_and_axum() -> Outcome {
             client("drive", &addr, &["1", "2", "1", "1000", "12"])?;
             count_at(&addr, "tenant-0", "rig-count-check")
         })();
-        drop(server.stdin.take());
+        server.stdin = None;
         server.wait()?;
         assert_eq!(counted?, "3", "{mode}: three posts, two reads");
     }
@@ -408,7 +408,7 @@ fn drive_replays_its_seeded_mix_against_the_worlds_edge() -> Outcome {
         }
         Ok(seen)
     })();
-    drop(server.stdin.take());
+    server.stdin = None;
     let mut record = String::new();
     lines.read_line(&mut record)?;
     server.wait()?;

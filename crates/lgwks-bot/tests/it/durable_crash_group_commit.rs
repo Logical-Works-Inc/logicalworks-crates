@@ -391,7 +391,7 @@ fn kill_when(
         }
         pause(1);
     }
-    drop(sigkill(&mut child, test_name));
+    sigkill(&mut child, test_name)?;
     Err(format!("the probe child for {test_name} never reached the moment it was killed at").into())
 }
 

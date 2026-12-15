@@ -44,13 +44,15 @@ const GATE_SOURCES: [&str; 3] = [
 ];
 
 /// The publishing crates, plus the repository itself for a documentation row.
-const CRATES: [&str; 7] = [
+const CRATES: [&str; 9] = [
     "lgwks_std",
     "lgwks_bot",
     "lgwks_ast",
     "lgwks_deps",
     "lgwks_macros",
     "lgwks_auth",
+    "lgwks_search",
+    "lgwks_rag",
     "repository",
 ];
 

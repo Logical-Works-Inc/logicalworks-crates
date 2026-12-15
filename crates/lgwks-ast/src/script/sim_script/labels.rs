@@ -147,8 +147,54 @@ fn call_labels(call: &Call, out: &mut Vec<String>) {
     code_labels(call.arguments(), out);
 }
 
+/// Why the label family failed.
+#[derive(Debug)]
+pub(super) enum LabelError {
+    /// A draw, a render or a parse underneath the family failed.
+    Family(String),
+    /// An unrelated line inserted above a step changed the labels.
+    Moved {
+        seed: u64,
+        before: Vec<String>,
+        after: Vec<String>,
+        edited: String,
+    },
+    /// No script in the band entered a labelled scope.
+    NothingLabelled,
+}
+
+impl std::fmt::Display for LabelError {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Family(message) => write!(out, "{message}"),
+            Self::Moved {
+                seed,
+                before,
+                after,
+                edited,
+            } => write!(
+                out,
+                "seed {seed:#x}: an unrelated line moved the labels {before:?} to \
+                 {after:?}:\n{edited}"
+            ),
+            Self::NothingLabelled => write!(
+                out,
+                "no script in the band entered a labelled scope, so nothing was tested"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for LabelError {}
+
+impl From<String> for LabelError {
+    fn from(message: String) -> Self {
+        Self::Family(message)
+    }
+}
+
 /// A line inserted above a step changes none of the script's step labels.
-pub(super) fn label_family(first: u64, count: u64) -> Result<u64, String> {
+pub(super) fn label_family(first: u64, count: u64) -> Result<u64, LabelError> {
     let mut trace = Trace::default();
     let mut seen = 0_usize;
     for offset in 0..count {
@@ -163,12 +209,12 @@ pub(super) fn label_family(first: u64, count: u64) -> Result<u64, String> {
         let (edited, _) = script.render();
         let after = labels(&accepted(seed, &edited)?);
         if before != after {
-            let refusal = format!(
-                "seed {seed:#x}: an unrelated line moved the labels {before:?} to \
-                 {after:?}:\n{edited}"
-            );
-            tracing::debug!(error = %refusal, "label_family: returning an error to the caller");
-            return Err(refusal);
+            return Err(LabelError::Moved {
+                seed,
+                before,
+                after,
+                edited,
+            });
         }
         seen = seen.saturating_add(before.len());
         for label in &before {
@@ -176,10 +222,7 @@ pub(super) fn label_family(first: u64, count: u64) -> Result<u64, String> {
         }
     }
     if seen == 0 {
-        let refusal =
-            "no script in the band entered a labelled scope, so nothing was tested".to_owned();
-        tracing::debug!(error = %refusal, "label_family: returning an error to the caller");
-        return Err(refusal);
+        return Err(LabelError::NothingLabelled);
     }
     Ok(trace.0)
 }

@@ -113,6 +113,16 @@ fn serve_http<S>(edge: Edge<S>, wire: Wire, stop: &EdgeStop) -> Result<(), AppEr
 where
     S: Clone + Default + Send + 'static,
 {
+    // Blocking a thread a runtime already drives panics in the driver and
+    // stalls every task parked on it; refuse before the driver is taken.
+    if crate::rt::runtime::inside_runtime() {
+        return refused(AppError::ServeIo {
+            cause: std::io::Error::new(
+                std::io::ErrorKind::WouldBlock,
+                "serve was called on a thread a runtime already drives",
+            ),
+        });
+    }
     let ready = wire
         .tcp()
         .set_nonblocking(true)

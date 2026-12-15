@@ -427,8 +427,8 @@ pub(crate) fn register_listen(
 /// Collector listener appending every delivery.
 pub(crate) fn collector(slot: &Arc<Mutex<Vec<SignalEnvelope>>>) -> SignalListener {
     let slot = Arc::clone(slot);
-    Arc::new(move |envelope: SignalEnvelope| {
-        lock_vec(&slot).push(envelope);
+    Arc::new(move |envelope: &SignalEnvelope| {
+        lock_vec(&slot).push(envelope.clone());
     })
 }
 

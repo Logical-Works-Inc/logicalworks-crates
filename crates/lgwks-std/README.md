@@ -102,8 +102,8 @@ Cargo metadata; Cargo.lock preserves the exact transitive provenance.
 
 ## Minimum supported Rust version
 
-Rust **1.98**, the `rust-version` in the manifest. The MSRV moves forward only
-when code or dependency requirements demand it.
+Rust **1.100.1**, the `rust-version` in the manifest. The MSRV moves forward only
+when code, a dependency or the estate guard demands it (ADR 0122).
 
 ## The other crates
 
@@ -116,5 +116,5 @@ when code or dependency requirements demand it.
 | [`lgwks_ast`](https://docs.rs/lgwks_ast) | Parse many languages into one AST type, with bounded traversal and typed diagnostics |
 | [`lgwks_deps`](https://docs.rs/lgwks_deps) | The audited storefront for third-party stacks, plus `lgwks-deps check` and `lgwks-deps debug` to prove dependency and debugger wiring |
 
-Logical Works Incorporated publishes `lgwks_std` as one of seven independently versioned crates in [logicalworks-crates](https://github.com/Logical-Works-Inc/logicalworks-crates#readme): `lgwks_std`, `lgwks_bot`, `lgwks_ast`, `lgwks_macros`, `lgwks_deps`, `lgwks_auth` and `drishti`.
+Logical Works Incorporated publishes `lgwks_std` as one of nine independently versioned crates in [logicalworks-crates](https://github.com/Logical-Works-Inc/logicalworks-crates#readme): `lgwks_std`, `lgwks_bot`, `lgwks_ast`, `lgwks_macros`, `lgwks_deps`, `lgwks_auth`, `lgwks_search`, `lgwks_rag` and `drishti`.
 [Should I use logicalworks-crates?](https://github.com/Logical-Works-Inc/logicalworks-crates/blob/HEAD/docs/should-i-use.md) says when to use each one and when to skip it. License: Apache-2.0, Copyright 2026 Logical Works Incorporated.

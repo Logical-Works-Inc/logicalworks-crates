@@ -399,7 +399,9 @@ impl Drop for LockGuard {
     /// close the kernel already ran — and the wake only hurries waiters in
     /// this process; a waiter in another process notices on its next attempt.
     fn drop(&mut self) {
-        drop(self._file.unlock());
+        if let Err(error) = self._file.unlock() {
+            lgwks_std::trace::debug!(%error, "tenant store: the lock file did not unlock; closing it releases the lock");
+        }
         let mut generation = lock(&RELEASES.generation);
         *generation = generation.wrapping_add(1);
         RELEASES.released.notify_all();

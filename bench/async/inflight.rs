@@ -34,6 +34,8 @@ pub(crate) struct Gate {
     pub(crate) entered: AtomicU64,
     pub(crate) open: AtomicBool,
     pub(crate) notify: tokio::sync::Notify,
+    /// Woken on every arrival, so a tier waits on arrivals rather than polling the count.
+    pub(crate) arrived: tokio::sync::Notify,
 }
 
 impl Gate {
@@ -43,12 +45,14 @@ impl Gate {
             entered: AtomicU64::new(0),
             open: AtomicBool::new(false),
             notify: tokio::sync::Notify::new(),
+            arrived: tokio::sync::Notify::new(),
         }
     }
 
     /// Record one arrival at the gate and wait for it to open.
     async fn enter(&self) {
         self.entered.fetch_add(1, Ordering::SeqCst);
+        self.arrived.notify_waiters();
         loop {
             // The future is created before the flag is read, so an open landing
             // between the two cannot be missed — the lost-wakeup window a
@@ -68,12 +72,18 @@ impl Gate {
     /// waiting for ever (INV-BOT-16's rule — requested, reached and ceiling together,
     /// so no reader is told a concurrency number nobody ran).
     async fn await_tier(&self, tier: u64) -> u64 {
-        let started = Instant::now();
-        while self.entered() < tier {
-            if started.elapsed() > TIER_ADMIT_LIMIT {
-                break;
+        let admitted = async {
+            loop {
+                // Armed before the count is read, so an arrival between the two still wakes it.
+                let arrived = self.arrived.notified();
+                if self.entered() >= tier {
+                    return;
+                }
+                arrived.await;
             }
-            tokio::time::sleep(Duration::from_millis(1)).await;
+        };
+        if let Err(elapsed) = tokio::time::timeout(TIER_ADMIT_LIMIT, admitted).await {
+            lgwks_std::trace::debug!(%elapsed, tier, reached = self.entered(), "await_tier: the tier did not fill");
         }
         self.entered()
     }
@@ -408,7 +418,7 @@ pub(crate) async fn in_flight_tiers(
     only: Option<usize>,
     workers: Option<usize>,
     json: Option<&str>,
-) -> Result<(), Box<dyn std::error::Error>> {
+) -> Result<Option<crate::Report>, Box<dyn std::error::Error>> {
     info!("in-flight tiers — that many tasks CONCURRENTLY ADMITTED, each tier its own ceiling");
     info!("every body parks on a gate until the whole tier is admitted, so the peak");
     info!("in-flight count is what the bodies saw and not a counter's opinion\n");
@@ -449,8 +459,7 @@ pub(crate) async fn in_flight_tiers(
             cores,
             json_rows.join(",\n")
         );
-        std::fs::write(path, body)?;
-        info!("wrote {path}");
+        return Ok(Some(crate::Report::new(path, body)));
     }
-    Ok(())
+    Ok(None)
 }

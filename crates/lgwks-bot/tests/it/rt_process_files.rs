@@ -43,7 +43,9 @@ impl Scratch {
 
 impl Drop for Scratch {
     fn drop(&mut self) {
-        drop(std::fs::remove_dir_all(&self.0));
+        if let Err(error) = std::fs::remove_dir_all(&self.0) {
+            lgwks_std::trace::debug!(%error, dir = %self.0.display(), "scratch: the directory was left behind");
+        }
     }
 }
 

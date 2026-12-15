@@ -195,7 +195,7 @@ impl BaselineEngine {
         self.set.spawn(async move {
             let _held = permit;
             recorded_body_unit(arrival).await;
-            let _ = child;
+            drop(child);
         });
     }
 

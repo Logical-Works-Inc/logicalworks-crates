@@ -58,17 +58,44 @@ struct Spec {
     doc: bool,
 }
 
-/// How carelessly a graph is written.
-#[derive(Clone, Copy)]
-struct Fools {
+/// One way a graph is written carelessly.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Fool {
     /// Doubles each doc step and the first need.
-    double_clicker: bool,
+    DoubleClicker,
     /// Writes `needs:` quoted, spaced, commented or as a block list.
-    fat_finger: bool,
+    FatFinger,
     /// Writes `needs:` after the steps.
-    wrong_order: bool,
+    WrongOrder,
     /// Adds job-shaped lines above `jobs:`, comments and quoted doc steps.
-    saboteur: bool,
+    Saboteur,
+}
+
+/// Every fool, in the order a seed draws them.
+const ALL_FOOLS: [Fool; 4] = [
+    Fool::DoubleClicker,
+    Fool::FatFinger,
+    Fool::WrongOrder,
+    Fool::Saboteur,
+];
+
+/// How carelessly a graph is written.
+#[derive(Clone)]
+struct Fools {
+    /// The fools at work.
+    on: Vec<Fool>,
+}
+
+impl Fools {
+    /// Exactly the fools in `on`.
+    fn of(on: &[Fool]) -> Self {
+        Self { on: on.to_vec() }
+    }
+
+    /// Whether `fool` is at work.
+    fn has(&self, fool: Fool) -> bool {
+        self.on.contains(&fool)
+    }
 }
 
 /// `true` one time in `odds`.
@@ -111,14 +138,14 @@ fn draw(stream: &mut Seeded, most: usize) -> Result<Vec<Spec>, DrawError> {
 }
 
 /// `needs` as `fools` write it.
-fn render_needs(needs: &[&str], fools: Fools, stream: &mut Seeded) -> Result<String, DrawError> {
+fn render_needs(needs: &[&str], fools: &Fools, stream: &mut Seeded) -> Result<String, DrawError> {
     let mut shown: Vec<String> = needs.iter().map(|id| (*id).to_owned()).collect();
-    if fools.double_clicker
+    if fools.has(Fool::DoubleClicker)
         && let Some(&first) = needs.first()
     {
         shown.push(first.to_owned());
     }
-    if !fools.fat_finger || chance(stream, 3)? {
+    if !fools.has(Fool::FatFinger) || chance(stream, 3)? {
         if shown.len() == 1 {
             return Ok(format!("    needs: {}\n", shown.join("")));
         }
@@ -136,21 +163,21 @@ fn render_needs(needs: &[&str], fools: Fools, stream: &mut Seeded) -> Result<Str
 }
 
 /// The workflow text of `specs`, written by `fools`.
-fn render(specs: &[Spec], fools: Fools, stream: &mut Seeded) -> Result<String, DrawError> {
+fn render(specs: &[Spec], fools: &Fools, stream: &mut Seeded) -> Result<String, DrawError> {
     let mut text = String::from("name: CI\non:\n  push:\n    branches: [main]\n");
-    if fools.saboteur {
+    if fools.has(Fool::Saboteur) {
         text.push_str(
             "  doc_tests:\n    needs: [debug_e2e]\n    steps:\n      - name: Doc tests\n",
         );
     }
     text.push_str("jobs:\n");
     for spec in specs {
-        if fools.saboteur {
+        if fools.has(Fool::Saboteur) {
             text.push_str("  # debug_e2e:\n      # - name: Doc tests\n");
         }
         text.extend(["  ", spec.id, ":\n    name: Job ", spec.id, "\n"]);
         let needs = render_needs(&spec.needs, fools, stream)?;
-        if !fools.wrong_order {
+        if !fools.has(Fool::WrongOrder) {
             text.push_str(&needs);
         }
         text.push_str(
@@ -167,14 +194,14 @@ fn render(specs: &[Spec], fools: Fools, stream: &mut Seeded) -> Result<String, D
             text.push_str(
                 "      - name: Doc tests\n        run: cargo test --workspace --doc --locked\n",
             );
-            if fools.double_clicker {
+            if fools.has(Fool::DoubleClicker) {
                 text.push_str("      - name: Doc tests\n        run: cargo test --doc\n");
             }
         }
-        if fools.saboteur {
+        if fools.has(Fool::Saboteur) {
             text.push_str("      - name: Echo\n        run: echo \"- name: Doc tests\"\n");
         }
-        if fools.wrong_order {
+        if fools.has(Fool::WrongOrder) {
             text.push_str(&needs);
         }
     }
@@ -221,15 +248,18 @@ fn trial(seed: u64, forced: Option<Fools>) -> Result<(Vec<String>, Vec<String>),
     let mut stream = Seeded::from_seed(seed);
     let fools = match forced {
         Some(fools) => fools,
-        None => Fools {
-            double_clicker: chance(&mut stream, 2)?,
-            fat_finger: chance(&mut stream, 2)?,
-            wrong_order: chance(&mut stream, 2)?,
-            saboteur: chance(&mut stream, 2)?,
-        },
+        None => {
+            let mut drawn = Vec::new();
+            for fool in ALL_FOOLS {
+                if chance(&mut stream, 2)? {
+                    drawn.push(fool);
+                }
+            }
+            Fools::of(&drawn)
+        }
     };
     let specs = draw(&mut stream, IDS.len())?;
-    let text = render(&specs, fools, &mut stream)?;
+    let text = render(&specs, &fools, &mut stream)?;
     let mut got = problems(&text);
     got.sort();
     Ok((got, expected(&specs)))
@@ -250,14 +280,9 @@ fn sim_doc_path_monkey_any_drawn_graph_matches_the_reference_model() -> TestResu
 /// each waiting pair is reported once, never twice.
 #[test]
 fn sim_doc_path_double_clicker_doubled_steps_and_needs_report_each_pair_once() -> TestResult {
-    let fools = Fools {
-        double_clicker: true,
-        fat_finger: true,
-        wrong_order: false,
-        saboteur: false,
-    };
+    let fools = Fools::of(&[Fool::DoubleClicker, Fool::FatFinger]);
     for seed in 0..SEEDS {
-        let (got, want) = trial(seed, Some(fools))?;
+        let (got, want) = trial(seed, Some(fools.clone()))?;
         let mut unique = got.clone();
         unique.dedup();
         assert_eq!(
@@ -274,15 +299,10 @@ fn sim_doc_path_double_clicker_doubled_steps_and_needs_report_each_pair_once() -
 /// steps: a job that waits on the doc tests is never missed (fail closed).
 #[test]
 fn sim_doc_path_fat_finger_block_and_quoted_needs_are_never_missed() -> TestResult {
-    let fools = Fools {
-        double_clicker: false,
-        fat_finger: true,
-        wrong_order: true,
-        saboteur: false,
-    };
+    let fools = Fools::of(&[Fool::FatFinger, Fool::WrongOrder]);
     let mut waiters = 0_u64;
     for seed in 0..SEEDS {
-        let (got, want) = trial(seed, Some(fools))?;
+        let (got, want) = trial(seed, Some(fools.clone()))?;
         for line in want.iter().filter(|line| line.contains(" waits on ")) {
             assert!(got.contains(line), "seed {seed}: missed {line}: {got:?}");
             waiters = waiters.saturating_add(1);
@@ -301,14 +321,9 @@ fn sim_doc_path_fat_finger_block_and_quoted_needs_are_never_missed() -> TestResu
 /// one real waiter in the chain is the only one named.
 #[test]
 fn sim_doc_path_saboteur_noise_and_giant_or_empty_text_invent_nothing() -> TestResult {
-    let fools = Fools {
-        double_clicker: false,
-        fat_finger: false,
-        wrong_order: false,
-        saboteur: true,
-    };
+    let fools = Fools::of(&[Fool::Saboteur]);
     for seed in 0..SEEDS {
-        let (got, want) = trial(seed, Some(fools))?;
+        let (got, want) = trial(seed, Some(fools.clone()))?;
         assert_eq!(got, want, "seed {seed}");
     }
     let mut stream = Seeded::from_seed(SEEDS);

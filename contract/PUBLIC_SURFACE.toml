@@ -161,13 +161,16 @@
 "crates/lgwks-bot/src/domain/gh/error.rs" = 4
 "crates/lgwks-bot/src/domain/gh/ids.rs" = 8
 "crates/lgwks-bot/src/domain/gh/issue.rs" = 15
-"crates/lgwks-bot/src/domain/gh/payload.rs" = 31
+# -6: the stream fields and their accessors moved to `sys::capture::StreamCapture` (ADR 0122).
+"crates/lgwks-bot/src/domain/gh/payload.rs" = 25
 "crates/lgwks-bot/src/domain/gh/record.rs" = 37
 "crates/lgwks-bot/src/domain/gh/verbs.rs" = 4
 "crates/lgwks-bot/src/domain/inspect.rs" = 16
 "crates/lgwks-bot/src/domain/net.rs" = 9
 "crates/lgwks-bot/src/domain/notify.rs" = 6
-"crates/lgwks-bot/src/domain/sys.rs" = 15
+# -2: the stream fields grouped as `StreamCapture`, which `sys/capture.rs` holds (ADR 0122).
+"crates/lgwks-bot/src/domain/sys.rs" = 13
+"crates/lgwks-bot/src/domain/sys/capture.rs" = 6
 "crates/lgwks-bot/src/ecs.rs" = 23
 "crates/lgwks-bot/src/ecs/bot.rs" = 13
 "crates/lgwks-bot/src/ecs/bot_run.rs" = 2
@@ -371,10 +374,23 @@
 "crates/lgwks-deps/src/storefront.rs" = 29
 "crates/lgwks-deps/src/vendor.rs" = 11
 "crates/lgwks-macros/src/lib.rs" = 2
+"crates/lgwks-rag/src/chunk.rs" = 1
+"crates/lgwks-rag/src/embed.rs" = 5
+"crates/lgwks-rag/src/error.rs" = 1
+"crates/lgwks-rag/src/index.rs" = 17
+"crates/lgwks-rag/src/lib.rs" = 5
+"crates/lgwks-rag/src/profile.rs" = 3
+"crates/lgwks-search/src/answer.rs" = 8
+"crates/lgwks-search/src/cache.rs" = 21
+"crates/lgwks-search/src/error.rs" = 1
+"crates/lgwks-search/src/lib.rs" = 5
+"crates/lgwks-search/src/provider.rs" = 6
+"crates/lgwks-search/src/spec.rs" = 7
 "crates/lgwks-std/src/encoding.rs" = 8
 # +1: the `pub use` of the durable replace below (#1141).
 "crates/lgwks-std/src/fs.rs" = 38
-"crates/lgwks-std/src/fs/capability.rs" = 37
+# +4: `Access` and the `with_access`, `with_truncate` and `with_symlinks` setters; the fields went private (ADR 0122).
+"crates/lgwks-std/src/fs/capability.rs" = 41
 # #1171: `entry_names` moved here from capability.rs, one body for every Unix (ADR 0106).
 "crates/lgwks-std/src/fs/capability/list.rs" = 1
 # #1171: `Dir::publish_new`, the no-replace publish larry#613 needs (ADR 0106).
@@ -679,3 +695,8 @@
 "crates/lgwks-std/src/process/orphans.rs" = 3
 "docs/guides/lgwks-ast/custom-and-diagnostics.md" = 1
 "docs/guides/lgwks-std/details.md" = 1
+"crates/lgwks-rag/README.md" = 1
+"crates/lgwks-rag/src/chunk.rs" = 1
+"crates/lgwks-rag/src/lib.rs" = 1
+"crates/lgwks-search/README.md" = 1
+"crates/lgwks-search/src/lib.rs" = 1

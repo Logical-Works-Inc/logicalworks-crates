@@ -1,7 +1,7 @@
 //! The supervisor's unit tests: the shared seams and helpers, and one module per concern.
 
 #[cfg(all(unix, feature = "process"))]
-use super::group::ProcessGroup;
+use super::group::{Leader, ProcessGroup};
 #[cfg(all(unix, feature = "process"))]
 use super::lease::Lease;
 #[cfg(all(unix, feature = "process"))]
@@ -281,8 +281,11 @@ fn armed_group<'ops>(
         permit,
         owners,
         armed: true,
-        leader_reaped,
-        leader_exited: false,
+        leader: if leader_reaped {
+            Leader::Reaped
+        } else {
+            Leader::Unreaped
+        },
         group_absent: false,
         containment: Containment::default(),
         signalled_pids: std::collections::BTreeSet::new(),
@@ -540,6 +543,8 @@ async fn spawn_heartbeat(supervisor: &mut Supervisor, beats: &Arc<AtomicU64>) {
 }
 
 mod admission;
+#[cfg(all(target_os = "linux", feature = "process"))]
+mod adoption;
 #[cfg(all(unix, feature = "process"))]
 mod cleanup;
 mod repeat;

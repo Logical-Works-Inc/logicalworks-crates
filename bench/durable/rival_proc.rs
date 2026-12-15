@@ -220,7 +220,7 @@ impl Owned {
     ///
     /// [`BenchError::Io`] when the signal or the wait fails.
     pub(crate) fn kill_and_reap(&mut self) -> Result<(), BenchError> {
-        drop(self.stdin.take());
+        self.stdin = None;
         let Some(mut child) = self.child.take() else {
             return Ok(());
         };

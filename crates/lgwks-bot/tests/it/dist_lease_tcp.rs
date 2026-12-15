@@ -59,13 +59,16 @@ pub(crate) fn loopback() -> TestResult<(TcpListener, SocketAddr)> {
     Ok((listener, addr))
 }
 
-/// The value a scoped thread returned; a thread that panicked re-raises its
-/// panic here, so the test fails with the thread's own message.
-fn joined<T>(handle: thread::ScopedJoinHandle<'_, T>) -> T {
-    match handle.join() {
-        Ok(value) => value,
-        Err(panic) => std::panic::resume_unwind(panic),
-    }
+/// The value a scoped thread returned; a thread that panicked fails the test
+/// with the thread's own message as a typed error.
+fn joined<T>(handle: thread::ScopedJoinHandle<'_, T>) -> TestResult<T> {
+    handle.join().map_err(|panic| {
+        match (panic.downcast_ref::<&str>(), panic.downcast_ref::<String>()) {
+            (Some(text), _) => format!("a scoped thread panicked: {text}").into(),
+            (None, Some(text)) => format!("a scoped thread panicked: {text}").into(),
+            (None, None) => "a scoped thread panicked with a payload that is not text".into(),
+        }
+    })
 }
 
 /// Serve exactly `connections` for `authority` while `client` runs, and
@@ -86,10 +89,12 @@ pub(crate) fn with_server<T>(
         let outcome = client(addr);
         if outcome.is_err() {
             for _ in 0..connections {
-                drop(TcpStream::connect(addr));
+                if let Err(error) = TcpStream::connect(addr) {
+                    lgwks_std::trace::debug!(%error, "a wake connect found the server already gone");
+                }
             }
         }
-        let report = joined(serving);
+        let report = joined(serving)?;
         Ok((outcome?, report))
     })
 }
@@ -106,7 +111,7 @@ pub(crate) fn captured_acquire(holder: &str) -> TestResult<Vec<u8>> {
         let mut frame = vec![0u8; HEADER.saturating_add(holder.len()).saturating_add(32)];
         stream.read_exact(&mut frame)?;
         drop(stream);
-        assert!(joined(asking), "an unanswered acquire must fail closed");
+        assert!(joined(asking)?, "an unanswered acquire must fail closed");
         Ok(frame)
     })
 }
@@ -188,7 +193,10 @@ fn a_forged_key_mints_nothing() -> TestResult {
     let ((), report) = with_server(&authority, 1, |addr| {
         let forged = TcpGrantChannel::new(addr, WireKey::from_bytes([8; 32]), TIMEOUT);
         match forged.acquire("mallory") {
-            Err(_) => Ok(()),
+            Err(error) => {
+                lgwks_std::trace::debug!(%error, "the forged acquire was refused");
+                Ok(())
+            }
             Ok(lease) => Err(format!("a forged acquire must not mint: {lease:?}").into()),
         }
     })?;
@@ -261,9 +269,11 @@ fn an_owner_ends_a_sized_serve_with_empty_connections() -> TestResult {
         // joins the server, so an early return here would park the test in
         // the very accept this pins.
         for _ in 0..2 {
-            drop(TcpStream::connect_timeout(&addr, TIMEOUT));
+            if let Err(error) = TcpStream::connect_timeout(&addr, TIMEOUT) {
+                lgwks_std::trace::debug!(%error, "a stop connect found the server already gone");
+            }
         }
-        let report = joined(serving);
+        let report = joined(serving)?;
         Ok((validated?, report))
     })?;
     assert!(validated, "the honest question is answered before the stop");
@@ -313,7 +323,7 @@ fn a_replayed_reply_is_refused() -> TestResult {
             let honest = channel.validate(&lease);
             let successor = authority.acquire("coord-b");
             let replayed = channel.validate(&lease);
-            let recorded = joined(relay)?;
+            let recorded = joined(relay)??;
             Ok((honest?, replayed, recorded.len(), successor.epoch()))
         })
     })?;

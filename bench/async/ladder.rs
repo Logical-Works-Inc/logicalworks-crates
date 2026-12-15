@@ -79,8 +79,11 @@ async fn measure_tier(tasks: usize) -> Result<TierResult, String> {
     // A warm-up per side, discarded: the first-touch page faults and thread
     // start are one-time costs a measured round would otherwise charge to the
     // code under test.
-    let _ = facade_side(tasks, TIER_BOUND).await;
-    let _ = baseline_side(tasks, TIER_BOUND).await;
+    let warm = (
+        facade_side(tasks, TIER_BOUND).await,
+        baseline_side(tasks, TIER_BOUND).await,
+    );
+    lgwks_std::trace::debug!(?warm, "tier_ladder: the warm-up rounds, not counted");
 
     for round in 0..TIER_ROUNDS {
         let (facade_time, facade_tally) = facade_side(tasks, TIER_BOUND).await;

@@ -1,9 +1,9 @@
 [package]
 name = "lgwks_bot"
 description = "Resilient workflow orchestration & durable execution on one ECS world: script! flows with bounded fan-out, deadlines, retry budgets, sagas, and agent plan admission."
-version = "12.0.0"
+version = "13.0.0"
 edition = "2024"
-rust-version = "1.98"
+rust-version = "1.100.1"
 # Deliberately not the workspace's Apache-2.0: the bot is the artefact the whole
 # estate embeds, so it carries file-level copyleft while its siblings stay
 # permissive. A proprietary consumer is still permitted — MPL-2.0 §3.3 — and

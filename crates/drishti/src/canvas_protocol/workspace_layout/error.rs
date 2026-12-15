@@ -162,12 +162,13 @@ impl std::error::Error for WorkspaceLayoutError {}
 /// let refused = load_validated(b"not json").err();
 /// assert!(matches!(refused, Some(WorkspaceLoadError::Decode(_))));
 /// ```
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug)]
 #[non_exhaustive]
 pub enum WorkspaceLoadError {
     /// Bytes do not decode: not JSON, wrong types (including bool/int
-    /// confusion), unknown fields, or unknown enum variants.
-    Decode(String),
+    /// confusion), unknown fields, or unknown enum variants. The decoder's
+    /// own error, so its line and column survive as the source.
+    Decode(lgwks_std::json::Error),
     /// Decoded but invalid, with the validation failure attached.
     Invalid(WorkspaceLayoutError),
 }
@@ -175,10 +176,17 @@ pub enum WorkspaceLoadError {
 impl core::fmt::Display for WorkspaceLoadError {
     fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match *self {
-            Self::Decode(ref message) => write!(formatter, "workspace decode failed: {message}"),
+            Self::Decode(ref error) => write!(formatter, "workspace decode failed: {error}"),
             Self::Invalid(ref error) => write!(formatter, "workspace invalid: {error}"),
         }
     }
 }
 
-impl std::error::Error for WorkspaceLoadError {}
+impl std::error::Error for WorkspaceLoadError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match *self {
+            Self::Decode(ref error) => Some(error),
+            Self::Invalid(ref error) => Some(error),
+        }
+    }
+}

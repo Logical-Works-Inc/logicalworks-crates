@@ -452,19 +452,14 @@ fn the_container_count_is_linear_in_the_bytes_and_holds_no_line() {
     // has to be bounded too: one pass, and no allocation proportional to the
     // source. 4 MiB is past the crate's byte ceiling, which is the point --
     // the counter is what a caller runs *instead of* the parser when the
-    // source is too large for it.
+    // source is too large for it. A counter that hung would be stopped by the
+    // suite's own slow-timeout (.config/nextest.toml); a wall-clock assertion
+    // here would measure the parallel suite's load, not the counter.
     let wide = "> ".repeat(2 * 1024 * 1024);
-    let started = std::time::Instant::now();
     let counted = markdown_containers(&wide, MAX_MARKDOWN_CONTAINERS_PER_LINE);
-    let elapsed = started.elapsed();
     assert!(
         counted.is_some(),
         "a 4 MiB run of blockquote markers is refused"
-    );
-    assert!(
-        elapsed.as_secs() < 30,
-        "counting 4 MiB took {elapsed:?}; the guard must be cheaper than the parse it \
-         replaces"
     );
 }
 

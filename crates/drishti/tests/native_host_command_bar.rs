@@ -51,9 +51,9 @@ fn submits_fan_out_with_shapes() -> Result<(), String> {
     let listener = {
         let got = Arc::clone(&got);
         Arc::new(
-            move |envelope: drishti::native_host::protocol::SignalEnvelope| match got.lock() {
-                Ok(mut guard) => guard.push(envelope),
-                Err(poisoned) => poisoned.into_inner().push(envelope),
+            move |envelope: &drishti::native_host::protocol::SignalEnvelope| match got.lock() {
+                Ok(mut guard) => guard.push(envelope.clone()),
+                Err(poisoned) => poisoned.into_inner().push(envelope.clone()),
             },
         )
     };
@@ -149,9 +149,9 @@ fn intents_stamp_user_origin_and_fan_out() -> Result<(), String> {
     let got = Arc::new(Mutex::new(Vec::new()));
     let listener: SignalListener = {
         let got = Arc::clone(&got);
-        Arc::new(move |envelope: SignalEnvelope| match got.lock() {
-            Ok(mut guard) => guard.push(envelope),
-            Err(poisoned) => poisoned.into_inner().push(envelope),
+        Arc::new(move |envelope: &SignalEnvelope| match got.lock() {
+            Ok(mut guard) => guard.push(envelope.clone()),
+            Err(poisoned) => poisoned.into_inner().push(envelope.clone()),
         })
     };
     harness

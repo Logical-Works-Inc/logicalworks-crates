@@ -20,6 +20,9 @@
 //!   started is [`KernelError::EffectIndeterminate`] — it ran and the outcome is
 //!   unknown.
 
+pub(crate) mod capture;
+
+use self::capture::{StreamCapture, stream_accessors};
 use crate::cap::{Auth, Cap};
 use crate::ecs::EcsError;
 use crate::error::{DispatchCertainty, KernelError};
@@ -124,24 +127,18 @@ pub struct ProcessState {
     running: bool,
     /// Exit code if the process exited normally.
     exit_code: Option<i32>,
-    /// Standard output, lossily decoded from the retained bytes.
+    /// Standard output, lossily decoded from the retained bytes, with its
+    /// truncation accounting.
     ///
     /// Private with an accessor because it is mutable state behind the
     /// invariant that it is exactly what the process wrote: a caller reads it,
     /// never edits it in place.
-    stdout: String,
-    /// Standard error, lossily decoded from the retained bytes. See [`stdout`].
+    stdout: StreamCapture,
+    /// Standard error, lossily decoded from the retained bytes, with its
+    /// truncation accounting. See [`stdout`].
     ///
     /// [`stdout`]: ProcessState::stdout
-    stderr: String,
-    /// Whether stdout held more than the retained ceiling.
-    stdout_truncated: bool,
-    /// Whether stderr held more than the retained ceiling.
-    stderr_truncated: bool,
-    /// Every byte the child wrote to stdout, retained or not.
-    stdout_total_bytes: u64,
-    /// Every byte the child wrote to stderr, retained or not.
-    stderr_total_bytes: u64,
+    stderr: StreamCapture,
     /// Whether the supervisor stopped the process because its deadline elapsed.
     deadline_fired: bool,
     /// The terminating signal, when the process was killed by one.
@@ -171,31 +168,13 @@ impl ProcessState {
         running: bool;
         /// The exit code, if the process exited normally.
         exit_code: Option<i32>;
-        /// Whether stdout held more than the retained ceiling.
-        stdout_truncated: bool;
-        /// Whether stderr held more than the retained ceiling.
-        stderr_truncated: bool;
-        /// Every byte the child wrote to stdout, retained or not.
-        stdout_total_bytes: u64;
-        /// Every byte the child wrote to stderr, retained or not.
-        stderr_total_bytes: u64;
         /// Whether the supervisor stopped the process at its deadline.
         deadline_fired: bool;
         /// The terminating signal, when the process was killed by one.
         signal: Option<i32>;
     }
 
-    /// Standard output, lossily decoded from the retained bytes.
-    #[must_use]
-    pub fn stdout(&self) -> &str {
-        &self.stdout
-    }
-
-    /// Standard error, lossily decoded from the retained bytes.
-    #[must_use]
-    pub fn stderr(&self) -> &str {
-        &self.stderr
-    }
+    stream_accessors!();
 
     /// The child's stdout read as length-framed records, when the domain was
     /// built with [`Process::frame_stdout`].
@@ -340,12 +319,8 @@ impl ProcessState {
         Self {
             running: false,
             exit_code: run.exit_code(),
-            stdout: String::from_utf8_lossy(stdout.bytes()).into_owned(),
-            stderr: String::from_utf8_lossy(stderr.bytes()).into_owned(),
-            stdout_truncated: stdout.truncated(),
-            stderr_truncated: stderr.truncated(),
-            stdout_total_bytes: stdout.total_bytes(),
-            stderr_total_bytes: stderr.total_bytes(),
+            stdout: StreamCapture::of(stdout),
+            stderr: StreamCapture::of(stderr),
             deadline_fired: run.deadline_fired(),
             signal,
             stdout_frames: frame_stdout.map(|ceiling| stdout.frames(ceiling.get())),

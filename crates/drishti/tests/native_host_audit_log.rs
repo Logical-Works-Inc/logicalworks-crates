@@ -313,9 +313,9 @@ fn a_subscription_awaiting_its_record_hears_and_shows_nothing() -> Outcome {
     let emitter = broker.register(widget_with("widget.mouth", caps), session()?)?;
     let heard: Arc<Mutex<Vec<SignalEnvelope>>> = Arc::new(Mutex::new(Vec::new()));
     let slot = Arc::clone(&heard);
-    let collect: SignalListener = Arc::new(move |envelope: SignalEnvelope| match slot.lock() {
-        Ok(mut held) => held.push(envelope),
-        Err(poisoned) => poisoned.into_inner().push(envelope),
+    let collect: SignalListener = Arc::new(move |envelope: &SignalEnvelope| match slot.lock() {
+        Ok(mut held) => held.push(envelope.clone()),
+        Err(poisoned) => poisoned.into_inner().push(envelope.clone()),
     });
     let count = |heard: &Arc<Mutex<Vec<SignalEnvelope>>>| match heard.lock() {
         Ok(held) => held.len(),
