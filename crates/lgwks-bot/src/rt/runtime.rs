@@ -462,6 +462,27 @@ pub fn block_on<F: Future>(future: F) -> F::Output {
 /// # Panics
 ///
 /// When called from within an async context, like [`block_on`].
+///
+/// # Examples
+///
+/// A synchronous caller runs a flow and keeps a refused driver as its own
+/// error, beside the flow's.
+///
+/// ```
+/// # use lgwks_bot::script::{Scope, Tenant};
+/// lgwks_bot::script! {
+///     flow double(value: u32) -> u32:
+///         step multiply:
+///             value.saturating_mul(2)
+/// }
+///
+/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+/// let scope = Scope::root(Tenant::new("acme")?);
+/// let doubled = lgwks_bot::script::try_block_on(double(&scope, 21))??;
+/// assert_eq!(doubled, 42);
+/// # Ok(())
+/// # }
+/// ```
 pub fn try_block_on<F: Future>(future: F) -> io::Result<F::Output> {
     refusable::block_on(driver(), future)
 }

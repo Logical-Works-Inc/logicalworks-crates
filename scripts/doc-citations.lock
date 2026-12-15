@@ -69,7 +69,7 @@ crates/lgwks-bot/src/rt/process/run_result.rs:138	pub struct ProcessRun {
 crates/lgwks-bot/src/rt/process/run_result.rs:262	pub enum ProcessRunError {
 crates/lgwks-bot/src/rt/runtime.rs:212	let mut builder = lgwks_deps::tokio::runtime::Builder::new_current_thread();
 crates/lgwks-bot/src/rt/runtime.rs:215	if self.worker_threads.is_some() && workers.get() > MAX_WORKER_THREADS {
-crates/lgwks-bot/src/rt/runtime.rs:461	use crate::rt::estate::Estate;
+crates/lgwks-bot/src/rt/runtime.rs:537	use crate::rt::estate::Estate;
 crates/lgwks-bot/src/rt/supervise.rs:9	//! # Why a task cannot leak
 crates/lgwks-bot/src/rt/supervise.rs:58	//! cannot be written without a [`Budget`]. Every iteration races the
 crates/lgwks-bot/src/rt/supervise.rs:80	//! permits inside a task this supervisor owns can deadlock with itself. The

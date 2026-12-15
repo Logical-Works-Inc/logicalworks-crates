@@ -56,6 +56,7 @@ fn the_runtime_is_entered_through_block_on() -> TestResult {
 }
 
 /// #1279: a synchronous library drives a flow and gets the driver's refusal as an error.
+#[cfg(feature = "script")]
 #[test]
 fn a_flow_runs_through_try_block_on_and_returns_its_output() -> TestResult {
     let total = lgwks_bot::script::try_block_on(async { 2 + 3 })?;
