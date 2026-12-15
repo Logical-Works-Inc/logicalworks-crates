@@ -127,7 +127,7 @@ where
         let mut missing = Missing::default();
         for (index, route) in self.routes.iter().enumerate() {
             for body in ROUTE_PROBES {
-                let effects = probe(|state: &mut S| (route.handler)(state, Some(&who), body));
+                let effects = probe(|state: &mut S| route.handler.call(state, Some(&who), body));
                 missing.note(ungranted(&self.grants, &effects), index, true);
             }
         }
@@ -139,7 +139,7 @@ where
             ];
             for result in results {
                 let input = OnInput::new(entry.tag.clone(), result);
-                let effects = probe(|state: &mut S| (entry.handler)(state, &input));
+                let effects = probe(|state: &mut S| entry.handler.call(state, &input));
                 missing.note(ungranted(&self.grants, &effects), index, false);
             }
         }

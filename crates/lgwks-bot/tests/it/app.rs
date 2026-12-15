@@ -13,7 +13,7 @@ use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use lgwks_bot::app::{App, AppError, Effect, EffectResult, Method, Provider, ReplyTag};
+use lgwks_bot::app::{App, AppError, Effect, EffectResult, Method, OnInput, Provider, ReplyTag};
 use lgwks_bot::cap::Cap;
 use lgwks_bot::rt::edge::EdgeStop;
 use lgwks_std::json::Value;
@@ -417,4 +417,48 @@ fn serving_on_a_runtime_thread_is_refused_not_blocked() -> Result<(), Box<dyn st
         "serve on a runtime thread must refuse with WouldBlock, got {served:?}"
     );
     Ok(())
+}
+
+/// A handler whose effect needs `net`, which no app here is granted.
+fn fetches() -> Vec<Effect> {
+    vec![Effect::Fetch {
+        url: "https://x.example".into(),
+        reply_to: ReplyTag::new("fetched"),
+    }]
+}
+
+/// #1270: a route written on `App<()>` still belongs to the app once it names
+/// its state type, so `check` still probes it.
+#[test]
+fn a_route_registered_before_state_still_answers() {
+    let app = App::new("early")
+        .route(Method::POST, "/early", |_: &mut (), _: Value| fetches())
+        .state::<u64>()
+        .route(Method::POST, "/late", |_: &mut u64, _: Value| Vec::new());
+    let verdict = app.check();
+    assert!(
+        matches!(
+            verdict,
+            Err(AppError::MissingCaps { ref routes, ref caps, .. })
+                if *routes == [0] && *caps == [Cap::net()]
+        ),
+        "the route written before state() is still probed: {verdict:?}"
+    );
+}
+
+/// #1270: an `on` handler written before `state` is kept the same way.
+#[test]
+fn an_on_handler_registered_before_state_still_answers() {
+    let app = App::new("early")
+        .on(ReplyTag::new("asked"), |_: &mut (), _: &OnInput| fetches())
+        .state::<u64>();
+    let verdict = app.check();
+    assert!(
+        matches!(
+            verdict,
+            Err(AppError::MissingCaps { ref handlers, ref caps, .. })
+                if *handlers == [0] && *caps == [Cap::net()]
+        ),
+        "the on handler written before state() is still probed: {verdict:?}"
+    );
 }

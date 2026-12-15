@@ -262,6 +262,9 @@ impl App<()> {
 
     /// Fix the per-tenant state type this app folds: each tenant starts from
     /// `S::default()`.
+    ///
+    /// A route or `on` handler registered before this call keeps answering:
+    /// it folded no state before, and it folds none after (#1270).
     #[must_use]
     pub fn state<S>(self) -> App<S> {
         App {
@@ -277,8 +280,12 @@ impl App<()> {
             limits: self.limits,
             limits_clock: self.limits_clock,
             tenant_limits: self.tenant_limits,
-            routes: Vec::new(),
-            ons: Vec::new(),
+            routes: self
+                .routes
+                .into_iter()
+                .map(RouteEntry::into_state)
+                .collect(),
+            ons: self.ons.into_iter().map(OnEntry::into_state).collect(),
         }
     }
 }
