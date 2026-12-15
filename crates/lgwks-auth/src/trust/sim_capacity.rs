@@ -227,7 +227,10 @@ fn an_expired_issuer_from_another_root_is_never_retired() -> Result<(), AuthErro
         Err(AuthError::Verification)
     );
     assert!(trust.retired.is_empty(), "no forged pair is retired");
-    assert!(trust.retired_serials.is_empty(), "no forged serial is retired");
+    assert!(
+        trust.retired_serials.is_empty(),
+        "no forged serial is retired"
+    );
     Ok(())
 }
 
