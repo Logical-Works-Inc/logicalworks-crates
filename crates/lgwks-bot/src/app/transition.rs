@@ -23,11 +23,78 @@ use crate::task::RunStore;
 /// approval.
 const APP_APPROVAL_TTL: Duration = Duration::from_secs(15 * 60);
 
-/// A route transition over the raw body: decode, then fold.
-type RouteFn<S> = Arc<dyn Fn(&mut S, Option<&Principal>, &[u8]) -> Vec<Effect> + Send + Sync>;
+/// A route handler over state `S`: decode the raw body, then fold.
+type RouteOver<S> = Arc<dyn Fn(&mut S, Option<&Principal>, &[u8]) -> Vec<Effect> + Send + Sync>;
 
-/// An `on` transition: fold a provider's answer.
-type OnFn<S> = Arc<dyn Fn(&mut S, &OnInput) -> Vec<Effect> + Send + Sync>;
+/// An `on` handler over state `S`: fold a provider's answer.
+type OnOver<S> = Arc<dyn Fn(&mut S, &OnInput) -> Vec<Effect> + Send + Sync>;
+
+/// A route transition: one over the tenant's state, or one registered before
+/// the app named its state type, which folds nothing into it (#1270).
+pub(super) enum RouteFn<S> {
+    /// Folds into the tenant's state.
+    Folds(RouteOver<S>),
+    /// Registered on `App<()>` before `state`: it reads and writes no state.
+    Stateless(RouteOver<()>),
+}
+
+impl<S> RouteFn<S> {
+    /// Run the transition on `state`.
+    pub(super) fn call(&self, state: &mut S, who: Option<&Principal>, body: &[u8]) -> Vec<Effect> {
+        match *self {
+            Self::Folds(ref handler) => handler(state, who, body),
+            Self::Stateless(ref handler) => handler(&mut (), who, body),
+        }
+    }
+}
+
+/// An `on` transition, in the two shapes [`RouteFn`] has.
+pub(super) enum OnFn<S> {
+    /// Folds into the tenant's state.
+    Folds(OnOver<S>),
+    /// Registered on `App<()>` before `state`: it reads and writes no state.
+    Stateless(OnOver<()>),
+}
+
+impl<S> OnFn<S> {
+    /// Run the transition on `state`.
+    pub(super) fn call(&self, state: &mut S, input: &OnInput) -> Vec<Effect> {
+        match *self {
+            Self::Folds(ref handler) => handler(state, input),
+            Self::Stateless(ref handler) => handler(&mut (), input),
+        }
+    }
+}
+
+impl RouteEntry<()> {
+    /// This route on an app whose state is `S`: it folded nothing before the
+    /// app named `S`, and it folds nothing after (#1270).
+    pub(super) fn into_state<S>(self) -> RouteEntry<S> {
+        let handler = match self.handler {
+            RouteFn::Folds(handler) | RouteFn::Stateless(handler) => handler,
+        };
+        RouteEntry {
+            method: self.method,
+            path: self.path,
+            handler: RouteFn::Stateless(handler),
+            needs_principal: self.needs_principal,
+        }
+    }
+}
+
+impl OnEntry<()> {
+    /// This `on` handler on an app whose state is `S`, as
+    /// [`RouteEntry::into_state`] carries a route.
+    pub(super) fn into_state<S>(self) -> OnEntry<S> {
+        let handler = match self.handler {
+            OnFn::Folds(handler) | OnFn::Stateless(handler) => handler,
+        };
+        OnEntry {
+            tag: self.tag,
+            handler: OnFn::Stateless(handler),
+        }
+    }
+}
 
 /// One route: a verb, a path and its transition.
 pub(super) struct RouteEntry<S> {
@@ -74,7 +141,7 @@ impl<S> RouteEntry<S> {
         Self {
             method,
             path,
-            handler: Arc::new(folded),
+            handler: RouteFn::Folds(Arc::new(folded)),
             needs_principal: false,
         }
     }
@@ -99,7 +166,7 @@ impl<S> RouteEntry<S> {
         Self {
             method,
             path,
-            handler: Arc::new(folded),
+            handler: RouteFn::Folds(Arc::new(folded)),
             needs_principal: true,
         }
     }
@@ -121,7 +188,7 @@ impl<S> OnEntry<S> {
     {
         Self {
             tag,
-            handler: Arc::new(handler),
+            handler: OnFn::Folds(Arc::new(handler)),
         }
     }
 }
@@ -258,12 +325,16 @@ where
                 .iter()
                 .find(|route| route.method == method && route.path == path)
             {
-                Some(route) => Ok(bounded((route.handler)(state, principal.as_ref(), &body))),
+                Some(route) => Ok(bounded(route.handler.call(
+                    state,
+                    principal.as_ref(),
+                    &body,
+                ))),
                 None => Ok(vec![Effect::reply(404, b"no such route".to_vec())]),
             },
             AppMessage::On { input, .. } => {
                 match self.ons.iter().find(|entry| entry.tag == *input.tag()) {
-                    Some(entry) => Ok(bounded((entry.handler)(state, &input))),
+                    Some(entry) => Ok(bounded(entry.handler.call(state, &input))),
                     None => {
                         lgwks_std::trace::debug!(
                             tag = input.tag().as_str(),
