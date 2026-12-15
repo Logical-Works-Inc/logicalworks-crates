@@ -6,6 +6,7 @@
 use std::sync::Arc;
 
 use crate::cell::DynHost;
+use crate::ecs::Response;
 
 use super::{FLOOD, Kind, ReplySlot, ShardFailed, ask, host, post, require};
 
@@ -46,5 +47,37 @@ fn sim_a_flood_at_a_shard_of_busy_tenants_looks_at_them_once_per_that_many_refus
         &host,
         ask(&host, "late-last", Kind::Touch)?.status() == 200 && host.counts().evicted == 1,
         "a newcomer replaced the one tenant whose command was answered",
+    )
+}
+
+#[test]
+fn a_reply_settled_outside_the_worker_frees_its_tenant_for_the_next_newcomer()
+-> Result<(), ShardFailed> {
+    // The pool settles a reply itself when it cuts an answer or refuses a
+    // command (app/transition.rs); no message reaches the shard.
+    let host = host(4)?;
+    let slots: Vec<Arc<ReplySlot>> = (0..4).map(|_| Arc::new(ReplySlot::new())).collect();
+    for (at, slot) in slots.iter().enumerate() {
+        post(&host, &format!("out-{at}"), Kind::Hold, slot)?;
+    }
+    require(
+        &host,
+        ask(&host, "first", Kind::Touch)?.status() == 503,
+        "a newcomer was refused while every tenant had a command out",
+    )?;
+    for (round, at) in [2_usize, 0, 3, 1].into_iter().enumerate() {
+        let slot = slots.get(at).ok_or(ShardFailed::Empty)?;
+        slot.complete(Response::new(502, b"cut".to_vec()));
+        require(
+            &host,
+            ask(&host, &format!("next-{round}"), Kind::Bump)?.status() == 200,
+            "a newcomer was refused though a tenant's reply had settled",
+        )?;
+    }
+    let counts = host.counts();
+    require(
+        &host,
+        counts.refused == 1 && counts.evicted == 4,
+        "one refusal, then one eviction for each settled reply",
     )
 }

@@ -2,7 +2,7 @@
 //! index of the tenants it may drop to make room.
 //!
 //! A shard is owned by one worker thread, so admission, eviction and the index
-//! take no lock and read no shared atomic. A tenant is evictable while it holds
+//! take no lock, and read one atomic flag only when about to refuse. A tenant is evictable while it holds
 //! nothing (the host decides that after each apply and files the tenant here)
 //! and no command of it is out. The index holds exactly the evictable tenants,
 //! ordered by admission, so a full shard drops the first entry of the index, its
@@ -10,12 +10,16 @@
 //! A newcomer costs `O(log n)` however many tenants the shard holds.
 //!
 //! A tenant that holds nothing but has a command out is parked, outside the
-//! index, and filed again when the answer applies. The replies a tenant holds
-//! are kept once each, so they number at most the commands the pool lets one
-//! tenant have out (256 by default, 65,536 at most).
+//! index, and filed again when the answer applies. A reply settled without its
+//! answer reaching the shard raises a flag, and a shard that would refuse looks
+//! at its parked tenants once for each raising, so it refuses only when none is
+//! free. A tenant keeps each reply it has out once, and forgets the settled ones
+//! at every hold, so its list is at most the requests it has out plus one: the
+//! pool's per-tenant command limit (256 by default, 65,536 at most) bounds it.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::reply::ReplySlot;
 
@@ -39,8 +43,9 @@ pub(super) struct Filing {
     index: ByAdmission,
     /// The tenants that hold nothing and have a command out.
     parked: ByAdmission,
-    /// Refused admissions since the parked tenants were last looked at.
-    credit: usize,
+    /// Raised by a held reply settled without the worker applying its answer
+    /// (the pool refusing or cutting a command): a parked tenant may be free.
+    settled: Arc<AtomicBool>,
 }
 
 impl Filing {
@@ -49,8 +54,15 @@ impl Filing {
         Self {
             index: BTreeMap::new(),
             parked: BTreeMap::new(),
-            credit: 0,
+            settled: Arc::new(AtomicBool::new(false)),
         }
+    }
+
+    /// Record that the runner took `slot` for a command of `cell`, and watch
+    /// the slot for a settling no worker applies.
+    pub(super) fn hold<S, M>(&self, cell: &mut TenantCell<S, M>, slot: Arc<ReplySlot>) {
+        slot.watch(&self.settled);
+        cell.hold(slot);
     }
 
     /// File `cell` where it belongs once `empty` is known: nowhere when it holds
@@ -126,10 +138,12 @@ impl<S, M> TenantCell<S, M> {
         !self.held.is_empty()
     }
 
-    /// Record that the runner took `slot` for a command. Every command of one
-    /// request's chain holds the same slot, so a slot already held is not
-    /// recorded again: the list is as long as the tenant has requests out.
-    pub(super) fn hold(&mut self, slot: Arc<ReplySlot>) {
+    /// Record that the runner took `slot` for a command, after forgetting the
+    /// replies already settled, so a tenant of any state holds no more than the
+    /// requests it has out, and one more. Every command of one request's chain
+    /// holds the same slot, so a slot already held is not recorded again.
+    fn hold(&mut self, slot: Arc<ReplySlot>) {
+        self.held.retain(|held| !held.is_settled());
         if self.held.iter().any(|held| Arc::ptr_eq(held, &slot)) {
             return;
         }
@@ -199,11 +213,11 @@ impl<S: Default, M> Shard<S, M> {
     }
 
     /// Drop the oldest evictable tenant. When the index is empty the parked
-    /// tenants are looked at first, in case an answer settled a reply without
-    /// reaching the shard; that look costs the parked tenants, and is made once
-    /// per as many refusals, so a flood of newcomers pays `O(1)` each.
+    /// tenants are looked at, but only if a held reply settled without its
+    /// answer reaching the shard since the last look: a refusal costs one
+    /// atomic swap, and the look costs the parked tenants once per such settling.
     fn evict_one(&mut self) -> bool {
-        if self.filing.index.is_empty() {
+        if self.filing.index.is_empty() && self.filing.settled.swap(false, Ordering::AcqRel) {
             self.release_settled();
         }
         while let Some((_, name)) = self.filing.index.pop_first() {
@@ -220,16 +234,92 @@ impl<S: Default, M> Shard<S, M> {
 
     /// File again the parked tenants whose replies have all settled.
     fn release_settled(&mut self) {
-        self.filing.credit = self.filing.credit.saturating_add(1);
-        if self.filing.credit < self.filing.parked.len() {
-            return;
-        }
-        self.filing.credit = 0;
         let names: Vec<Box<str>> = self.filing.parked.values().cloned().collect();
         for name in names {
             if let Some(cell) = self.table.get_mut(&name) {
                 self.filing.file(cell, true);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ecs::Response;
+
+    /// A tenant of a state that is never the default after its first message.
+    fn stateful() -> TenantCell<u8, ()> {
+        TenantCell::new("t".into(), 0)
+    }
+
+    fn reply() -> Arc<ReplySlot> {
+        Arc::new(ReplySlot::new())
+    }
+
+    fn answer(slot: &ReplySlot) {
+        slot.complete(Response::new(200, Vec::new()));
+    }
+
+    #[test]
+    fn a_stateful_tenant_forgets_each_reply_once_answered() {
+        let mut filing = Filing::new();
+        let mut cell = stateful();
+        for _ in 0..1_000 {
+            let slot = reply();
+            cell.hold(Arc::clone(&slot));
+            filing.file(&mut cell, false);
+            assert!(cell.held.len() <= 1, "answered replies were kept");
+            answer(&slot);
+        }
+        let out: Vec<Arc<ReplySlot>> = (0..1_000).map(|_| reply()).collect();
+        for (at, slot) in out.iter().enumerate() {
+            cell.hold(Arc::clone(slot));
+            filing.file(&mut cell, false);
+            assert_eq!(cell.held.len(), at + 1, "more replies than requests out");
+        }
+        for slot in &out {
+            answer(slot);
+        }
+        cell.hold(reply());
+        assert_eq!(cell.held.len(), 1, "answered replies were kept");
+    }
+
+    #[test]
+    fn a_chain_of_commands_on_one_reply_holds_it_once() {
+        let mut cell = stateful();
+        let slot = reply();
+        for _ in 0..50 {
+            cell.hold(Arc::clone(&slot));
+        }
+        assert_eq!(cell.held.len(), 1, "one reply was held more than once");
+    }
+
+    #[test]
+    fn only_a_completion_no_worker_applied_raises_the_shard_flag() {
+        let filing = Filing::new();
+        let mut cell = stateful();
+        let applied = reply();
+        filing.hold(&mut cell, Arc::clone(&applied));
+        applied.complete_applied(Response::new(200, Vec::new()));
+        assert!(
+            !filing.settled.load(Ordering::Acquire),
+            "an applied answer raised it"
+        );
+        let cut = reply();
+        filing.hold(&mut cell, Arc::clone(&cut));
+        answer(&cut);
+        assert!(
+            filing.settled.load(Ordering::Acquire),
+            "an unapplied settling did not"
+        );
+        filing.settled.store(false, Ordering::Release);
+        let late = reply();
+        answer(&late);
+        filing.hold(&mut cell, late);
+        assert!(
+            filing.settled.load(Ordering::Acquire),
+            "a reply settled before its hold did not"
+        );
     }
 }

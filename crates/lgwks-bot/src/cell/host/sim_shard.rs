@@ -1,13 +1,12 @@
 //! Simulations of one shard's admission and eviction (issue #1270).
 //!
-//! The fools are the newcomer that only reads, the flood of newcomers at a
-//! full shard, the tenant with a command out (one, a chain of them on one
-//! reply, or many at once), the many such tenants ahead of one evictable
-//! tenant, and the state whose comparison panics. The oracle is exact: the
-//! host's own counters, and the number of state comparisons a message costs,
-//! against the shard's contract (a newcomer to a full shard replaces the oldest
-//! tenant that holds nothing and has no command out, and is refused only when
-//! there is none), written once more as a model that keeps no index.
+//! The fools: the newcomer that only reads, the flood at a full shard, the
+//! tenant with commands out (a chain on one reply, or many at once) ahead of an
+//! evictable one, and the state whose comparison panics. The oracle is exact:
+//! the host's counters and the comparisons a message costs, against the
+//! contract (a newcomer replaces the oldest tenant that holds nothing and has
+//! no command out, and is refused only when there is none), as a model with no
+//! index.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
@@ -393,6 +392,9 @@ enum Act {
     Hold,
     /// Answer one of the tenant's commands.
     Answer,
+    /// Settle one of the tenant's replies outside the worker, as the pool does
+    /// when it cuts an answer or refuses a command.
+    Settle,
 }
 
 /// What the model says a message gets.
@@ -413,6 +415,8 @@ struct Seen {
     count: u64,
     /// Commands out.
     out: usize,
+    /// Its last reply settled outside the worker, which has not looked since.
+    unlisted: bool,
 }
 
 /// The shard's contract, written without an index: a full shard drops the
@@ -426,6 +430,8 @@ struct Model {
     evicted: u64,
     /// Newcomers refused.
     refused: u64,
+    /// A reply settled outside the worker since a full shard last looked.
+    flag: bool,
 }
 
 impl Model {
@@ -436,12 +442,14 @@ impl Model {
             return true;
         }
         if self.live.len() >= MODEL_CEILING {
-            let oldest = self
-                .live
-                .iter()
-                .filter(|&(_, seen)| seen.count == 0 && seen.out == 0)
-                .min_by_key(|&(_, seen)| seen.seq)
-                .map(|(name, _)| name.clone());
+            let mut oldest = self.oldest();
+            if oldest.is_none() && self.flag {
+                self.flag = false;
+                self.live
+                    .values_mut()
+                    .for_each(|seen| seen.unlisted = false);
+                oldest = self.oldest();
+            }
             let Some(oldest) = oldest else {
                 self.refused = self.refused.saturating_add(1);
                 return false;
@@ -457,9 +465,20 @@ impl Model {
                 seq,
                 count: 0,
                 out: 0,
+                unlisted: false,
             },
         );
         true
+    }
+
+    /// The oldest tenant the worker lists as evictable: no state, no command
+    /// out, and not waiting for a look at a settled reply.
+    fn oldest(&self) -> Option<String> {
+        self.live
+            .iter()
+            .filter(|&(_, seen)| seen.count == 0 && seen.out == 0 && !seen.unlisted)
+            .min_by_key(|&(_, seen)| seen.seq)
+            .map(|(name, _)| name.clone())
     }
 
     /// What `act` on `name` gets, and the tenant's new state.
@@ -470,8 +489,16 @@ impl Model {
         let Some(seen) = self.live.get_mut(name) else {
             return Expect::Refused;
         };
+        if matches!(act, Act::Settle) {
+            seen.out = seen.out.saturating_sub(1);
+            seen.unlisted = seen.out == 0;
+            self.flag = true;
+            return Expect::Held;
+        }
+        // The worker files a tenant after each message it applies.
+        seen.unlisted = false;
         match act {
-            Act::Touch => {}
+            Act::Touch | Act::Settle => {}
             Act::Bump => seen.count = seen.count.saturating_add(1),
             Act::Hold => {
                 seen.out = seen.out.saturating_add(1);
@@ -485,13 +512,11 @@ impl Model {
         Expect::Body(seen.count.to_string().into_bytes())
     }
 
-    /// Tenants holding state.
     fn stateful(&self) -> usize {
         self.live.values().filter(|seen| seen.count > 0).count()
     }
 }
 
-/// Fold an answer into the trace hash.
 fn fold(hash: u64, status: u16, body: &[u8]) -> u64 {
     body.iter()
         .chain(&status.to_le_bytes())
@@ -519,6 +544,7 @@ fn model_run(seed: u64) -> Result<u64, ShardFailed> {
         next: 0,
         evicted: 0,
         refused: 0,
+        flag: false,
     };
     let mut pending: BTreeMap<String, VecDeque<Arc<ReplySlot>>> = BTreeMap::new();
     let mut trace = 0xcbf2_9ce4_8422_2325_u64;
@@ -536,7 +562,8 @@ fn model_run(seed: u64) -> Result<u64, ShardFailed> {
         let act = match stream.below(8)? {
             0 if model.stateful() < MODEL_STATEFUL => Act::Bump,
             1..=2 => Act::Hold,
-            3..=6 if waiting > 0 => Act::Answer,
+            3..=5 if waiting > 0 => Act::Answer,
+            6 if waiting > 0 => Act::Settle,
             _ => Act::Touch,
         };
         let newest = stream.below(2)? == 1;
@@ -570,7 +597,7 @@ fn model_run(seed: u64) -> Result<u64, ShardFailed> {
                     }
                 }
             }
-            Act::Answer => {
+            Act::Answer | Act::Settle => {
                 let slots = pending.entry(name.clone()).or_default();
                 let taken = if newest {
                     slots.pop_back()
@@ -578,9 +605,14 @@ fn model_run(seed: u64) -> Result<u64, ShardFailed> {
                     slots.pop_front()
                 };
                 let slot = taken.ok_or(ShardFailed::Empty)?;
-                post(&host, &name, Kind::Answer, &slot)?;
-                let response = slot.wait_blocking()?;
-                Some((response.status(), response.into_body()))
+                if matches!(act, Act::Settle) {
+                    slot.complete(Response::new(502, b"cut".to_vec()));
+                    None
+                } else {
+                    post(&host, &name, Kind::Answer, &slot)?;
+                    let response = slot.wait_blocking()?;
+                    Some((response.status(), response.into_body()))
+                }
             }
         };
         if let Some((status, body)) = answered {

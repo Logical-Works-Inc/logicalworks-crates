@@ -544,9 +544,9 @@ impl<C: Cell> Worker<C> {
         // The answer settles its reply before the tenant is filed, so a tenant
         // whose last command was just answered is filed as one with none out.
         match apply_logged(&self.core, cell, message, &job.reply) {
-            Some(answer) => job.reply.complete(answer),
+            Some(answer) => job.reply.complete_applied(answer),
             None => {
-                cell.hold(Arc::clone(&job.reply));
+                filing.hold(cell, Arc::clone(&job.reply));
                 job.held = true;
             }
         }
