@@ -26,10 +26,6 @@ const SEEDS: u64 = 1_024;
 /// One seed's drifted members, drifted index and the problems the model expects.
 type Drift = (Vec<Member>, String, BTreeSet<String>);
 
-/// Members the docs.rs lane cannot document yet, each with its issue: every
-/// example block of lgwks_auth holds only a comment, which rustdoc refuses (#1292).
-const PENDING: [&str; 1] = ["lgwks_auth"];
-
 /// The table a manifest declares for docs.rs and the docs.rs lane.
 const DOCS_TABLE: &str = "[package.metadata.docs.rs]";
 
@@ -69,7 +65,7 @@ fn undocumented(members: &[Member], index: &str) -> BTreeSet<String> {
             .manifest
             .lines()
             .any(|line| line.trim() == DOCS_TABLE);
-        if !declared && !PENDING.contains(&member.name.as_str()) {
+        if !declared {
             found.insert(format!("{}: no {DOCS_TABLE}", member.name));
         }
     }
@@ -103,7 +99,7 @@ fn mutate(members: &[Member], index: &str, rng: &mut Rng) -> Result<Drift, Box<d
                 "{}: no tag {}-v{}",
                 member.name, member.name, member.version
             ));
-        } else if !PENDING.contains(&member.name.as_str()) {
+        } else {
             let kept: Vec<&str> = member
                 .manifest
                 .lines()

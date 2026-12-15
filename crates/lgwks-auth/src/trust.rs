@@ -28,6 +28,10 @@ use std::fmt;
 #[cfg(test)]
 mod sim_capacity;
 
+/// Who a checked credential names.
+mod identity;
+pub use identity::Identity;
+
 /// The composite signature context of a revocation list.
 const REVOCATIONS_CONTEXT: &[u8] = b"lgwks-auth revocations v1";
 /// The private-use CWT claim that lists the revoked serials.
@@ -148,7 +152,13 @@ impl Revocations {
     /// The envelope's bytes: a tagged COSE_Sign1 (CBOR tag 18).
     ///
     /// ```
-    /// // Shown on `Revocations`.
+    /// # fn main() -> Result<(), lgwks_auth::AuthError> {
+    /// # let mut entropy = lgwks_auth::Entropy::insecure_from_seed([5; 32]);
+    /// # let root = lgwks_auth::RootSigningKey::generate(&mut entropy)?;
+    /// # let week = lgwks_auth::Window::new(1_800_000_000, 1_800_604_800)?;
+    /// let list = root.revoke(&[], week, &mut entropy)?;
+    /// assert!(!list.to_bytes().is_empty());
+    /// # Ok(()) }
     /// ```
     #[must_use]
     pub fn to_bytes(&self) -> Vec<u8> {
@@ -158,7 +168,13 @@ impl Revocations {
     /// When the list is valid; a verifier refuses after it expires.
     ///
     /// ```
-    /// // Shown on `Revocations`.
+    /// # fn main() -> Result<(), lgwks_auth::AuthError> {
+    /// # let mut entropy = lgwks_auth::Entropy::insecure_from_seed([5; 32]);
+    /// # let root = lgwks_auth::RootSigningKey::generate(&mut entropy)?;
+    /// # let week = lgwks_auth::Window::new(1_800_000_000, 1_800_604_800)?;
+    /// let list = root.revoke(&[], week, &mut entropy)?;
+    /// assert_eq!(list.window(), week);
+    /// # Ok(()) }
     /// ```
     #[must_use]
     pub const fn window(&self) -> Window {
@@ -168,7 +184,13 @@ impl Revocations {
     /// Whether the list names `serial`.
     ///
     /// ```
-    /// // Shown on `Revocations`.
+    /// # fn main() -> Result<(), lgwks_auth::AuthError> {
+    /// # let mut entropy = lgwks_auth::Entropy::insecure_from_seed([5; 32]);
+    /// # let root = lgwks_auth::RootSigningKey::generate(&mut entropy)?;
+    /// # let week = lgwks_auth::Window::new(1_800_000_000, 1_800_604_800)?;
+    /// let list = root.revoke(&[[7; 16]], week, &mut entropy)?;
+    /// assert!(list.names([7; 16]) && !list.names([8; 16]));
+    /// # Ok(()) }
     /// ```
     #[must_use]
     pub fn names(&self, serial: [u8; SERIAL_BYTES]) -> bool {
@@ -253,7 +275,13 @@ impl RootSigningKey {
     /// when the OS refuses.
     ///
     /// ```
-    /// // Shown on `Revocations`.
+    /// # fn main() -> Result<(), lgwks_auth::AuthError> {
+    /// # let mut entropy = lgwks_auth::Entropy::insecure_from_seed([5; 32]);
+    /// # let root = lgwks_auth::RootSigningKey::generate(&mut entropy)?;
+    /// # let week = lgwks_auth::Window::new(1_800_000_000, 1_800_604_800)?;
+    /// let list = root.revoke(&[[7; 16]], week, &mut entropy)?;
+    /// assert!(list.names([7; 16]));
+    /// # Ok(()) }
     /// ```
     pub fn revoke(
         &self,
@@ -308,91 +336,6 @@ impl Issuer {
             window,
             entropy,
         )
-    }
-}
-
-/// Who a checked credential names.
-///
-/// ```
-/// // Shown on `Trust`.
-/// ```
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Identity {
-    /// The issuer's name.
-    issuer: String,
-    /// The issuer credential's serial, which tells apart two issuers the
-    /// root gave one name.
-    issuer_serial: Serial,
-    /// The holder's name.
-    subject: String,
-    /// The credential's serial.
-    serial: Serial,
-    /// The credential's window.
-    window: Window,
-    /// The holder's key.
-    key: VerifyingKey,
-}
-
-impl Identity {
-    /// The issuer that vouched for the holder.
-    ///
-    /// ```
-    /// // Shown on `Trust`.
-    /// ```
-    #[must_use]
-    pub fn issuer(&self) -> &str {
-        &self.issuer
-    }
-
-    /// The serial of the issuer credential that vouched; names can repeat,
-    /// serials do not.
-    ///
-    /// ```
-    /// // Shown on `Trust`.
-    /// ```
-    #[must_use]
-    pub const fn issuer_serial(&self) -> [u8; SERIAL_BYTES] {
-        self.issuer_serial
-    }
-
-    /// The holder's name.
-    ///
-    /// ```
-    /// // Shown on `Trust`.
-    /// ```
-    #[must_use]
-    pub fn subject(&self) -> &str {
-        &self.subject
-    }
-
-    /// The credential's serial.
-    ///
-    /// ```
-    /// // Shown on `Trust`.
-    /// ```
-    #[must_use]
-    pub const fn serial(&self) -> [u8; SERIAL_BYTES] {
-        self.serial
-    }
-
-    /// When the credential is valid.
-    ///
-    /// ```
-    /// // Shown on `Trust`.
-    /// ```
-    #[must_use]
-    pub const fn window(&self) -> Window {
-        self.window
-    }
-
-    /// The holder's public key.
-    ///
-    /// ```
-    /// // Shown on `Trust`.
-    /// ```
-    #[must_use]
-    pub const fn key(&self) -> &VerifyingKey {
-        &self.key
     }
 }
 
@@ -463,7 +406,19 @@ impl Trust {
     /// A verifier that trusts `root` and nothing else yet.
     ///
     /// ```
-    /// // Shown on `Trust`.
+    /// # fn main() -> Result<(), lgwks_auth::AuthError> {
+    /// # let mut entropy = lgwks_auth::Entropy::insecure_from_seed([5; 32]);
+    /// # let root = lgwks_auth::RootSigningKey::generate(&mut entropy)?;
+    /// # let key = lgwks_auth::SigningKey::generate(&mut entropy)?;
+    /// # let year = lgwks_auth::Window::new(1_800_000_000, 1_831_536_000)?;
+    /// # let week = lgwks_auth::Window::new(1_800_000_000, 1_800_604_800)?;
+    /// # let certified = root.certify("billing", &key.verifying_key(), year, &mut entropy)?;
+    /// # let issuer = lgwks_auth::Issuer::new(key, &certified)?;
+    /// # let alice = lgwks_auth::SigningKey::generate(&mut entropy)?;
+    /// # let credential = issuer.issue("alice", &alice.verifying_key(), year, &mut entropy)?;
+    /// let trust = lgwks_auth::Trust::new(root.verifying_key());
+    /// assert!(trust.check(&credential, 1_800_000_100).is_err());
+    /// # Ok(()) }
     /// ```
     #[must_use]
     pub const fn new(root: RootVerifyingKey) -> Self {
@@ -484,7 +439,20 @@ impl Trust {
     /// [`AuthError::TooLarge`] past 1,024 issuers.
     ///
     /// ```
-    /// // Shown on `Trust`.
+    /// # fn main() -> Result<(), lgwks_auth::AuthError> {
+    /// # let mut entropy = lgwks_auth::Entropy::insecure_from_seed([5; 32]);
+    /// # let root = lgwks_auth::RootSigningKey::generate(&mut entropy)?;
+    /// # let key = lgwks_auth::SigningKey::generate(&mut entropy)?;
+    /// # let year = lgwks_auth::Window::new(1_800_000_000, 1_831_536_000)?;
+    /// # let week = lgwks_auth::Window::new(1_800_000_000, 1_800_604_800)?;
+    /// # let certified = root.certify("billing", &key.verifying_key(), year, &mut entropy)?;
+    /// # let issuer = lgwks_auth::Issuer::new(key, &certified)?;
+    /// # let alice = lgwks_auth::SigningKey::generate(&mut entropy)?;
+    /// # let credential = issuer.issue("alice", &alice.verifying_key(), year, &mut entropy)?;
+    /// let mut trust = lgwks_auth::Trust::new(root.verifying_key());
+    /// trust.admit(&certified)?;
+    /// assert!(trust.admit(&credential).is_err());
+    /// # Ok(()) }
     /// ```
     pub fn admit(&mut self, credential: &Credential) -> Result<(), AuthError> {
         ensure(
@@ -525,7 +493,22 @@ impl Trust {
     /// list of the same instant.
     ///
     /// ```
-    /// // Shown on `Trust`.
+    /// # fn main() -> Result<(), lgwks_auth::AuthError> {
+    /// # let mut entropy = lgwks_auth::Entropy::insecure_from_seed([5; 32]);
+    /// # let root = lgwks_auth::RootSigningKey::generate(&mut entropy)?;
+    /// # let key = lgwks_auth::SigningKey::generate(&mut entropy)?;
+    /// # let year = lgwks_auth::Window::new(1_800_000_000, 1_831_536_000)?;
+    /// # let week = lgwks_auth::Window::new(1_800_000_000, 1_800_604_800)?;
+    /// # let certified = root.certify("billing", &key.verifying_key(), year, &mut entropy)?;
+    /// # let issuer = lgwks_auth::Issuer::new(key, &certified)?;
+    /// # let alice = lgwks_auth::SigningKey::generate(&mut entropy)?;
+    /// # let credential = issuer.issue("alice", &alice.verifying_key(), year, &mut entropy)?;
+    /// let mut trust = lgwks_auth::Trust::new(root.verifying_key());
+    /// trust.admit(&certified)?;
+    /// trust.update(&root.revoke(&[], week, &mut entropy)?, 1_800_000_100)?;
+    /// trust.update(&issuer.revoke(&[], week, &mut entropy)?, 1_800_000_100)?;
+    /// assert!(trust.check(&credential, 1_800_000_100).is_ok());
+    /// # Ok(()) }
     /// ```
     pub fn update(&mut self, list: &Revocations, now: u64) -> Result<(), AuthError> {
         ensure(
@@ -570,7 +553,23 @@ impl Trust {
     /// order of checking.
     ///
     /// ```
-    /// // Shown on `Trust`.
+    /// # fn main() -> Result<(), lgwks_auth::AuthError> {
+    /// # let mut entropy = lgwks_auth::Entropy::insecure_from_seed([5; 32]);
+    /// # let root = lgwks_auth::RootSigningKey::generate(&mut entropy)?;
+    /// # let key = lgwks_auth::SigningKey::generate(&mut entropy)?;
+    /// # let year = lgwks_auth::Window::new(1_800_000_000, 1_831_536_000)?;
+    /// # let week = lgwks_auth::Window::new(1_800_000_000, 1_800_604_800)?;
+    /// # let certified = root.certify("billing", &key.verifying_key(), year, &mut entropy)?;
+    /// # let issuer = lgwks_auth::Issuer::new(key, &certified)?;
+    /// # let alice = lgwks_auth::SigningKey::generate(&mut entropy)?;
+    /// # let credential = issuer.issue("alice", &alice.verifying_key(), year, &mut entropy)?;
+    /// # let mut trust = lgwks_auth::Trust::new(root.verifying_key());
+    /// # trust.admit(&certified)?;
+    /// # let now = 1_800_000_100;
+    /// # trust.update(&root.revoke(&[], week, &mut entropy)?, now)?;
+    /// # trust.update(&issuer.revoke(&[], week, &mut entropy)?, now)?;
+    /// assert_eq!(trust.check(&credential, now)?.subject(), "alice");
+    /// # Ok(()) }
     /// ```
     pub fn check(&self, credential: &Credential, now: u64) -> Result<Identity, AuthError> {
         let serial = match Serial::try_from(credential.issuer_serial()) {

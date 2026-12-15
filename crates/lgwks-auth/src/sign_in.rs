@@ -62,7 +62,12 @@ impl Challenge {
     /// [`AuthError::Entropy`] when the OS refuses.
     ///
     /// ```
-    /// // Shown on `Challenge`.
+    /// # fn main() -> Result<(), lgwks_auth::AuthError> {
+    /// # let mut entropy = lgwks_auth::Entropy::insecure_from_seed([5; 32]);
+    /// let window = lgwks_auth::Window::new(1_800_000_100, 1_800_000_400)?;
+    /// let challenge = lgwks_auth::Challenge::new("forge", window, &mut entropy)?;
+    /// assert_eq!(challenge.audience(), "forge");
+    /// # Ok(()) }
     /// ```
     pub fn new(audience: &str, window: Window, entropy: &mut Entropy) -> Result<Self, AuthError> {
         let audience = envelope::name("audience", audience)?;
@@ -122,7 +127,13 @@ impl Challenge {
     /// The CWT bytes the holder signs.
     ///
     /// ```
-    /// // Shown on `Challenge`.
+    /// # fn main() -> Result<(), lgwks_auth::AuthError> {
+    /// # let mut entropy = lgwks_auth::Entropy::insecure_from_seed([5; 32]);
+    /// # let five_minutes = lgwks_auth::Window::new(1_800_000_100, 1_800_000_400)?;
+    /// # let challenge = lgwks_auth::Challenge::new("forge", five_minutes, &mut entropy)?;
+    /// let stored = lgwks_auth::Challenge::from_bytes(&challenge.to_bytes())?;
+    /// assert_eq!(stored.audience(), challenge.audience());
+    /// # Ok(()) }
     /// ```
     #[must_use]
     pub fn to_bytes(&self) -> Vec<u8> {
@@ -132,7 +143,12 @@ impl Challenge {
     /// Who is asking. A holder answers only an audience it means to sign in to.
     ///
     /// ```
-    /// // Shown on `Challenge`.
+    /// # fn main() -> Result<(), lgwks_auth::AuthError> {
+    /// # let mut entropy = lgwks_auth::Entropy::insecure_from_seed([5; 32]);
+    /// # let five_minutes = lgwks_auth::Window::new(1_800_000_100, 1_800_000_400)?;
+    /// # let challenge = lgwks_auth::Challenge::new("forge", five_minutes, &mut entropy)?;
+    /// assert_eq!(challenge.audience(), "forge");
+    /// # Ok(()) }
     /// ```
     #[must_use]
     pub fn audience(&self) -> &str {
@@ -142,7 +158,12 @@ impl Challenge {
     /// When an answer counts.
     ///
     /// ```
-    /// // Shown on `Challenge`.
+    /// # fn main() -> Result<(), lgwks_auth::AuthError> {
+    /// # let mut entropy = lgwks_auth::Entropy::insecure_from_seed([5; 32]);
+    /// # let five_minutes = lgwks_auth::Window::new(1_800_000_100, 1_800_000_400)?;
+    /// # let challenge = lgwks_auth::Challenge::new("forge", five_minutes, &mut entropy)?;
+    /// assert_eq!(challenge.window(), five_minutes);
+    /// # Ok(()) }
     /// ```
     #[must_use]
     pub const fn window(&self) -> Window {
@@ -162,7 +183,27 @@ impl fmt::Debug for Challenge {
 /// A holder's signed answer to one challenge, carrying its credential.
 ///
 /// ```
-/// // Shown on `Trust::sign_in`.
+/// # fn main() -> Result<(), lgwks_auth::AuthError> {
+/// # let mut entropy = lgwks_auth::Entropy::insecure_from_seed([5; 32]);
+/// # let root = lgwks_auth::RootSigningKey::generate(&mut entropy)?;
+/// # let key = lgwks_auth::SigningKey::generate(&mut entropy)?;
+/// # let year = lgwks_auth::Window::new(1_800_000_000, 1_831_536_000)?;
+/// # let week = lgwks_auth::Window::new(1_800_000_000, 1_800_604_800)?;
+/// # let certified = root.certify("billing", &key.verifying_key(), year, &mut entropy)?;
+/// # let issuer = lgwks_auth::Issuer::new(key, &certified)?;
+/// # let alice = lgwks_auth::SigningKey::generate(&mut entropy)?;
+/// # let credential = issuer.issue("alice", &alice.verifying_key(), year, &mut entropy)?;
+/// # let mut trust = lgwks_auth::Trust::new(root.verifying_key());
+/// # trust.admit(&certified)?;
+/// # let now = 1_800_000_100;
+/// # trust.update(&root.revoke(&[], week, &mut entropy)?, now)?;
+/// # trust.update(&issuer.revoke(&[], week, &mut entropy)?, now)?;
+/// # let five_minutes = lgwks_auth::Window::new(now, now + 300)?;
+/// # let challenge = lgwks_auth::Challenge::new("forge", five_minutes, &mut entropy)?;
+/// # let proof = lgwks_auth::Proof::create(&alice, &credential, &challenge, "forge", now, &mut entropy)?;
+/// let sent = lgwks_auth::Proof::from_bytes(&proof.to_bytes())?;
+/// assert_eq!(trust.sign_in(challenge, &sent, now + 1)?.subject(), "alice");
+/// # Ok(()) }
 /// ```
 #[derive(Clone)]
 pub struct Proof {
@@ -189,7 +230,26 @@ impl Proof {
     /// challenge's window; [`AuthError::Entropy`] when the OS refuses.
     ///
     /// ```
-    /// // Shown on `Trust::sign_in`.
+    /// # fn main() -> Result<(), lgwks_auth::AuthError> {
+    /// # let mut entropy = lgwks_auth::Entropy::insecure_from_seed([5; 32]);
+    /// # let root = lgwks_auth::RootSigningKey::generate(&mut entropy)?;
+    /// # let key = lgwks_auth::SigningKey::generate(&mut entropy)?;
+    /// # let year = lgwks_auth::Window::new(1_800_000_000, 1_831_536_000)?;
+    /// # let week = lgwks_auth::Window::new(1_800_000_000, 1_800_604_800)?;
+    /// # let certified = root.certify("billing", &key.verifying_key(), year, &mut entropy)?;
+    /// # let issuer = lgwks_auth::Issuer::new(key, &certified)?;
+    /// # let alice = lgwks_auth::SigningKey::generate(&mut entropy)?;
+    /// # let credential = issuer.issue("alice", &alice.verifying_key(), year, &mut entropy)?;
+    /// # let mut trust = lgwks_auth::Trust::new(root.verifying_key());
+    /// # trust.admit(&certified)?;
+    /// # let now = 1_800_000_100;
+    /// # trust.update(&root.revoke(&[], week, &mut entropy)?, now)?;
+    /// # trust.update(&issuer.revoke(&[], week, &mut entropy)?, now)?;
+    /// # let five_minutes = lgwks_auth::Window::new(now, now + 300)?;
+    /// # let challenge = lgwks_auth::Challenge::new("forge", five_minutes, &mut entropy)?;
+    /// let proof = lgwks_auth::Proof::create(&alice, &credential, &challenge, "forge", now, &mut entropy)?;
+    /// assert_eq!(trust.sign_in(challenge, &proof, now + 1)?.subject(), "alice");
+    /// # Ok(()) }
     /// ```
     pub fn create(
         key: &SigningKey,
@@ -267,7 +327,27 @@ impl Proof {
     /// The envelope's bytes: a tagged COSE_Sign1 (CBOR tag 18).
     ///
     /// ```
-    /// // Shown on `Trust::sign_in`.
+    /// # fn main() -> Result<(), lgwks_auth::AuthError> {
+    /// # let mut entropy = lgwks_auth::Entropy::insecure_from_seed([5; 32]);
+    /// # let root = lgwks_auth::RootSigningKey::generate(&mut entropy)?;
+    /// # let key = lgwks_auth::SigningKey::generate(&mut entropy)?;
+    /// # let year = lgwks_auth::Window::new(1_800_000_000, 1_831_536_000)?;
+    /// # let week = lgwks_auth::Window::new(1_800_000_000, 1_800_604_800)?;
+    /// # let certified = root.certify("billing", &key.verifying_key(), year, &mut entropy)?;
+    /// # let issuer = lgwks_auth::Issuer::new(key, &certified)?;
+    /// # let alice = lgwks_auth::SigningKey::generate(&mut entropy)?;
+    /// # let credential = issuer.issue("alice", &alice.verifying_key(), year, &mut entropy)?;
+    /// # let mut trust = lgwks_auth::Trust::new(root.verifying_key());
+    /// # trust.admit(&certified)?;
+    /// # let now = 1_800_000_100;
+    /// # trust.update(&root.revoke(&[], week, &mut entropy)?, now)?;
+    /// # trust.update(&issuer.revoke(&[], week, &mut entropy)?, now)?;
+    /// # let five_minutes = lgwks_auth::Window::new(now, now + 300)?;
+    /// # let challenge = lgwks_auth::Challenge::new("forge", five_minutes, &mut entropy)?;
+    /// # let proof = lgwks_auth::Proof::create(&alice, &credential, &challenge, "forge", now, &mut entropy)?;
+    /// let sent = lgwks_auth::Proof::from_bytes(&proof.to_bytes())?;
+    /// assert_eq!(sent.to_bytes(), proof.to_bytes());
+    /// # Ok(()) }
     /// ```
     #[must_use]
     pub fn to_bytes(&self) -> Vec<u8> {
