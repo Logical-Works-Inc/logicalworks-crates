@@ -42,7 +42,7 @@ pub(crate) fn claim_run() -> Result<(), GpuError> {
 /// renderer picks: of every device, a fixed one before a removable one and a
 /// low-power one before a high-power one, else the system default.
 pub(crate) fn probe(marker: MainThreadMarker) -> Availability {
-    if NSScreen::screens(marker).len() == 0 {
+    if NSScreen::screens(marker).is_empty() {
         return Availability::Headless;
     }
     let device = MTLCopyAllDevices()
@@ -81,6 +81,8 @@ pub(crate) fn stop(marker: MainThreadMarker) {
     );
     match wake {
         Some(event) => app.postEvent_atStart(&event, true),
-        None => lgwks_std::trace::warn!("lgwks_gpu: AppKit made no wake event; the loop stops at the next input"),
+        None => lgwks_std::trace::warn!(
+            "lgwks_gpu: AppKit made no wake event; the loop stops at the next input"
+        ),
     }
 }

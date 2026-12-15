@@ -40,11 +40,11 @@ fn named_main_is_not_main() -> Result<(), Box<dyn Error>> {
         .name("main".to_owned())
         .spawn(lgwks_gpu::probe)?
         .join()
-        .map_err(|_| "the probe thread panicked")?;
-    if answer != Err(GpuError::NotMainThread) {
-        return Err(format!("a thread named main got {answer:?}").into());
+        .map_err(|panic| format!("the probe thread panicked: {panic:?}"))?;
+    match answer {
+        Err(GpuError::NotMainThread) => Ok(()),
+        other => Err(format!("a thread named main got {other:?}").into()),
     }
-    Ok(())
 }
 
 /// macOS runs one window per process, so a second `open` after one that drew

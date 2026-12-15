@@ -82,3 +82,33 @@ fn errors_name_the_bound_they_broke() {
     };
     assert!(frames.to_string().contains("36000"), "{frames}");
 }
+
+/// A window closed part-way, as by its close button, ends the loop and answers
+/// `Stopped` with the frames it drew; it never waits on a window that is gone.
+/// Windows runs a window on any thread, so libtest drives it there; macOS takes
+/// the same close through `launch`'s window-closed observer.
+#[cfg(target_os = "windows")]
+#[test]
+fn a_window_closed_part_way_answers_stopped() {
+    struct Ticking(std::sync::atomic::AtomicU64);
+    impl Clock for Ticking {
+        fn now_ns(&self) -> u64 {
+            self.0
+                .fetch_add(16_666_667, std::sync::atomic::Ordering::SeqCst)
+        }
+    }
+    let scene = Scene::new(vec![Rect::new(8.0, 8.0, 64.0, 32.0, 0x00ee_5522)]);
+    let closed = scene.and_then(|scene| {
+        crate::gpu::run_until(scene, 10, 3, Ticking(std::sync::atomic::AtomicU64::new(0)))
+    });
+    assert!(
+        matches!(
+            closed,
+            Err(GpuError::Stopped {
+                drawn: 3,
+                wanted: 10
+            }) | Err(GpuError::NoDisplay | GpuError::Window { .. })
+        ),
+        "{closed:?}"
+    );
+}

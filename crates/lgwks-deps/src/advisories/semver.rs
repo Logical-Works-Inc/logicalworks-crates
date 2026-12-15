@@ -82,7 +82,7 @@ impl PartialOrd for Prerelease {
 /// A resolved package version: a full triple, an optional pre-release, and
 /// build metadata read and dropped, as matching never reads it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct Version {
+pub(crate) struct Version {
     /// Major component.
     major: u64,
     /// Minor component.
@@ -182,7 +182,7 @@ fn version(text: &str) -> Option<Version> {
 }
 
 /// Parses a resolved version as `semver::Version::parse` does.
-pub(super) fn parse_version(text: &str) -> Result<Version, AdvisoryError> {
+pub(crate) fn parse_version(text: &str) -> Result<Version, AdvisoryError> {
     match version(text) {
         Some(parsed) => Ok(parsed),
         None => err_semver(text),
@@ -423,7 +423,7 @@ impl Comparator {
 /// A comma-separated requirement: every comparator holds, and a pre-release
 /// passes only through a comparator of its own triple. No comparator is `*`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct Requirement {
+pub(crate) struct Requirement {
     /// The comparators, in the order written.
     comparators: Vec<Comparator>,
 }
@@ -455,7 +455,7 @@ impl Shape {
 
 impl Requirement {
     /// Whether `version` satisfies the requirement, as `VersionReq::matches`.
-    pub(super) fn matches(&self, version: &Version) -> bool {
+    pub(crate) fn matches(&self, version: &Version) -> bool {
         if !self
             .comparators
             .iter()
@@ -545,7 +545,7 @@ fn requirement(text: &str) -> Option<Requirement> {
 }
 
 /// Parses a requirement as `semver::VersionReq::parse` does.
-pub(super) fn parse_requirement(text: &str) -> Result<Requirement, AdvisoryError> {
+pub(crate) fn parse_requirement(text: &str) -> Result<Requirement, AdvisoryError> {
     match requirement(text) {
         Some(parsed) => Ok(parsed),
         None => err_semver(text),

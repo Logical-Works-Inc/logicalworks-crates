@@ -31,6 +31,10 @@ pub(super) struct CargoPackage {
     pub(super) id: String,
     /// Package name as published. This is the name the register approves.
     pub(super) name: String,
+    /// Resolved version, which tells two packages of one name apart when their
+    /// licences differ. A record without one reads empty and matches no requirement.
+    #[serde(default)]
+    pub(super) version: String,
     /// Declared repository URL, when the manifest has one. Read only for
     /// workspace members, where it proves the member is ours.
     repository: Option<String>,
@@ -226,7 +230,7 @@ pub(super) fn direct_edges(metadata: &CargoMetadata) -> Result<Vec<DirectEdge>, 
             // audit can tell them apart — by refusing an edge whose terms are
             // unknown. Writing the record unconditionally made the two read as
             // one.
-            let declared = licence_targets.get(dependency.name.as_str()).copied();
+            let declared = license_for(&licence_targets, &dependency.name, &dependency.req);
             let (license, license_file) = match declared {
                 Some(declared) => (declared.license, declared.license_file),
                 None => (None, None),
@@ -277,7 +281,7 @@ pub(super) fn direct_edges(metadata: &CargoMetadata) -> Result<Vec<DirectEdge>, 
 }
 
 /// The licence a package's own manifest declares.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) struct DeclaredLicense<'a> {
     /// SPDX expression Cargo reported, when the manifest has a `license` key.
     pub(super) license: Option<&'a str>,
@@ -285,29 +289,64 @@ pub(super) struct DeclaredLicense<'a> {
     pub(super) license_file: Option<&'a str>,
 }
 
-/// Indexes declared licences by package name.
+/// Every resolved version of each package name, with the terms it declares.
+pub(super) type LicenseTargets<'a> =
+    std::collections::BTreeMap<&'a str, Vec<(&'a str, DeclaredLicense<'a>)>>;
+
+/// Indexes declared licences by package name, keeping every resolved version.
 ///
-/// A name is bound to one licence, or to none: Cargo's own resolution can
-/// produce two versions of the same package name, and taking whichever record
-/// sorted last would make an edge's licence depend on enumeration order. The
-/// registry is keyed by name because that is the identity the register
-/// approves, and a name two *different* packages share is already refused as a
-/// schema error by [`direct_edges`]'s membership check for workspace targets.
-/// A name that no resolved package carries is absent here, and
-/// [`DirectEdge::license`] answers `None` — an absence, not a licence.
-pub(super) fn license_targets(
-    packages: &[CargoPackage],
-) -> std::collections::BTreeMap<&str, DeclaredLicense<'_>> {
-    let mut targets = std::collections::BTreeMap::new();
+/// Cargo's resolution can hold two versions of one name, under different
+/// terms, and an edge is under the terms of the version its requirement
+/// resolves to: [`license_for`] picks it. A name that no resolved package
+/// carries is absent here, and [`DirectEdge::license`] answers `None`: an
+/// absence, not a licence.
+pub(super) fn license_targets(packages: &[CargoPackage]) -> LicenseTargets<'_> {
+    let mut targets = LicenseTargets::new();
     for package in packages {
-        targets
-            .entry(package.name.as_str())
-            .or_insert_with(|| DeclaredLicense {
+        targets.entry(package.name.as_str()).or_default().push((
+            package.version.as_str(),
+            DeclaredLicense {
                 license: package.license.as_deref(),
                 license_file: package.license_file.as_deref(),
-            });
+            },
+        ));
     }
     targets
+}
+
+/// The terms of the package an edge resolves to.
+///
+/// One version of the name is that version. Among several, it is the versions
+/// `requirement` admits, when they all declare the same terms. No admitted
+/// version, an unreadable requirement, or admitted versions that disagree
+/// answer `None`, which the licence audit refuses as unknown terms. Test:
+/// `an_edge_takes_the_licence_of_the_version_its_requirement_admits`.
+pub(super) fn license_for<'a>(
+    targets: &LicenseTargets<'a>,
+    name: &str,
+    requirement: &str,
+) -> Option<DeclaredLicense<'a>> {
+    let versions = targets.get(name)?;
+    if let &[(_, only)] = versions.as_slice() {
+        return Some(only);
+    }
+    let Ok(wanted) = crate::advisories::semver::parse_requirement(requirement) else {
+        return None;
+    };
+    let mut admitted = versions
+        .iter()
+        .filter(
+            |&&(version, _)| match crate::advisories::semver::parse_version(version) {
+                Ok(parsed) => wanted.matches(&parsed),
+                Err(error) => {
+                    lgwks_std::trace::debug!(error = ?error, version, "license_for: an unreadable version admits no edge");
+                    false
+                }
+            },
+        )
+        .map(|&(_, declared)| declared);
+    let first = admitted.next()?;
+    admitted.all(|declared| declared == first).then_some(first)
 }
 
 /// Validated view shared by edge extraction and workspace inventory.

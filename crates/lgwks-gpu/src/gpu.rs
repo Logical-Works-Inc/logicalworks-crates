@@ -44,8 +44,9 @@ struct Run {
 struct SceneView {
     /// What to draw.
     scene: Scene,
-    /// Frames to draw before the window closes.
-    frames: u32,
+    /// Frames drawn when the window closes: the budget, or fewer for a window
+    /// closed part-way.
+    close_at: u32,
     /// Where each frame's time is read.
     clock: Box<dyn Clock>,
     /// The record the caller reads when the window closes.
@@ -53,13 +54,13 @@ struct SceneView {
 }
 
 impl SceneView {
-    /// Record this frame, and report whether the frame budget is spent.
+    /// Record this frame, and report whether the window closes now.
     fn record_frame(&self) -> bool {
         let now = self.clock.now_ns();
         let mut run = self.run.borrow_mut();
         run.timings.record(now);
         run.drawn = run.drawn.saturating_add(1);
-        run.drawn >= self.frames
+        run.drawn >= self.close_at
     }
 }
 
@@ -75,13 +76,13 @@ fn paint(rect: &Rect) -> impl IntoElement + use<> {
 }
 
 impl Render for SceneView {
-    /// Draw the scene, then ask for the next frame until the budget is spent.
-    fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+    /// Draw the scene, then ask for the next frame until the window closes.
+    ///
+    /// Closing ends the loop the way a user's close does: Windows quits on its
+    /// last window, and on macOS `launch`'s window-closed observer calls `end`.
+    fn render(&mut self, window: &mut Window, _cx: &mut Context<'_, Self>) -> impl IntoElement {
         if self.record_frame() {
-            // macOS keeps running after the loop stops, so the window goes first.
-            #[cfg(target_os = "macos")]
             window.remove_window();
-            end(cx);
         } else {
             window.request_animation_frame();
         }
@@ -148,6 +149,11 @@ fn launch<V: Render + 'static>(
         end(cx);
         return;
     }
+    // macOS quits on no window closing (QUIT_MODE), so a window closed by its
+    // last frame or by the user's close button ends the loop here; without it
+    // `open` would wait forever on a window that is gone.
+    #[cfg(target_os = "macos")]
+    cx.on_window_closed(|cx, _| end(cx)).detach();
     let bounds = Bounds::centered(None, size(px(WIDTH), px(HEIGHT)), cx);
     let opening = cx.open_window(
         WindowOptions {
@@ -160,12 +166,12 @@ fn launch<V: Render + 'static>(
     // The task ends when the platform answers the open, so it holds nothing past that.
     cx.spawn(async move |cx| match opening.await {
         Ok(_) if !quit_when_open => {}
-        Ok(_) => cx.update(|cx| end(cx)),
+        Ok(_) => cx.update(end),
         Err(error) => {
             *failure.borrow_mut() = Some(GpuError::Window {
                 cause: error.to_string(),
             });
-            cx.update(|cx| end(cx));
+            cx.update(end);
         }
     })
     .detach();
@@ -180,6 +186,17 @@ pub(crate) fn run_scene(
     frames: u32,
     clock: impl Clock + 'static,
 ) -> Result<Timings, GpuError> {
+    run_until(scene, frames, frames, clock)
+}
+
+/// [`run_scene`], with the window closing once `close_at` frames have drawn,
+/// as a user's close would, so a window closed part-way answers `Stopped`.
+pub(crate) fn run_until(
+    scene: Scene,
+    frames: u32,
+    close_at: u32,
+    clock: impl Clock + 'static,
+) -> Result<Timings, GpuError> {
     #[cfg(target_os = "macos")]
     {
         let _marker = crate::appkit::main_thread()?;
@@ -187,22 +204,20 @@ pub(crate) fn run_scene(
     }
     let run = Rc::new(RefCell::new(Run::default()));
     let failure: Failure = Rc::new(RefCell::new(None));
-    gpui_platform::application()
-        .with_quit_mode(QUIT_MODE)
-        .run({
-            let run = Rc::clone(&run);
-            let failure = Rc::clone(&failure);
-            move |cx: &mut App| {
-                launch(cx, true, false, failure, move |_, cx| {
-                    cx.new(|_| SceneView {
-                        scene,
-                        frames,
-                        clock: Box::new(clock),
-                        run,
-                    })
-                });
-            }
-        });
+    gpui_platform::application().with_quit_mode(QUIT_MODE).run({
+        let run = Rc::clone(&run);
+        let failure = Rc::clone(&failure);
+        move |cx: &mut App| {
+            launch(cx, true, false, failure, move |_, cx| {
+                cx.new(|_| SceneView {
+                    scene,
+                    close_at,
+                    clock: Box::new(clock),
+                    run,
+                })
+            });
+        }
+    });
     if let Some(error) = failure.take() {
         return refuse(error);
     }
@@ -228,18 +243,16 @@ pub(crate) fn probe() -> Result<Availability, GpuError> {
 pub(crate) fn probe() -> Result<Availability, GpuError> {
     let failure: Failure = Rc::new(RefCell::new(None));
     let device: Rc<RefCell<Option<Device>>> = Rc::new(RefCell::new(None));
-    gpui_platform::application()
-        .with_quit_mode(QUIT_MODE)
-        .run({
-            let failure = Rc::clone(&failure);
-            let device = Rc::clone(&device);
-            move |cx: &mut App| {
-                launch(cx, false, true, failure, move |window, cx| {
-                    *device.borrow_mut() = Some(Device::of(window));
-                    cx.new(|_| Empty)
-                });
-            }
-        });
+    gpui_platform::application().with_quit_mode(QUIT_MODE).run({
+        let failure = Rc::clone(&failure);
+        let device = Rc::clone(&device);
+        move |cx: &mut App| {
+            launch(cx, false, true, failure, move |window, cx| {
+                *device.borrow_mut() = Some(Device::of(window));
+                cx.new(|_| Empty)
+            });
+        }
+    });
     match (failure.take(), device.take()) {
         (Some(GpuError::NoDisplay), _) => Ok(Availability::Headless),
         (Some(GpuError::Window { cause }), _) => Ok(Availability::NoBackend { cause }),
