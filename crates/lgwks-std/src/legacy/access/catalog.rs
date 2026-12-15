@@ -55,7 +55,7 @@ pub(crate) fn user_tables(
     budget: &mut Budget<'_>,
 ) -> Result<Vec<Entry>, AccessError> {
     const NAME: &str = "MSysObjects";
-    let def = tdef::read(source, CATALOGUE_PAGE, NAME)?;
+    let def = tdef::read(source, CATALOGUE_PAGE, NAME, budget)?;
     let id = column(&def.columns, "Id")?;
     let name = column(&def.columns, "Name")?;
     let kind = column(&def.columns, "Type")?;

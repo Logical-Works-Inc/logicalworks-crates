@@ -124,6 +124,9 @@ impl<'page> DataPage<'page> {
 
     /// What entry `row` says: deleted, a row or an overflow pointer.
     fn slot(&self, row: usize) -> Result<Slot, AccessError> {
+        if row >= self.count {
+            return bad_page(self.number, "a row number is past the page's row count");
+        }
         let at = self.table.saturating_add(row.saturating_mul(2));
         let Some(entry) = get_u16_le(self.bytes, at) else {
             return bad_page(self.number, "a row number is past the offset table");
@@ -322,6 +325,46 @@ mod tests {
                 Err(AccessError::BadPage { page: 5, .. })
             ),
             "a row that starts past its end"
+        );
+        Ok(())
+    }
+
+    /// A data page of two rows whose row count is cut to one: entry 1 still
+    /// holds a valid-looking offset, as payload bytes can.
+    fn page_with_a_stale_entry() -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+        let mut page = data_page(
+            4096,
+            2,
+            false,
+            &[(0, b"counted".to_vec()), (0, b"beyond".to_vec())],
+        )?;
+        let count = page.get_mut(12..14).ok_or("count")?;
+        for (slot, byte) in count.iter_mut().zip(1_u16.to_le_bytes()) {
+            *slot = byte;
+        }
+        Ok(page)
+    }
+
+    #[test]
+    fn a_row_number_at_or_past_the_page_count_is_refused() -> TestResult {
+        let image = image_with(&page_with_a_stale_entry()?, &page_with_a_stale_entry()?)?;
+        let source = PageSource::new(&image, &Header::parse(&image)?, &BOUNDS)?;
+        assert!(
+            matches!(
+                with_row(&source, RowRef { row: 1, page: 5 }, Some(2), |_| Ok(())),
+                Err(AccessError::BadPage { page: 5, .. })
+            ),
+            "a reference to row 1 of a one-row page"
+        );
+        let pointer = data_page(4096, 2, false, &[(OVERFLOW, vec![1, 6, 0, 0])])?;
+        let image = image_with(&pointer, &page_with_a_stale_entry()?)?;
+        let source = PageSource::new(&image, &Header::parse(&image)?, &BOUNDS)?;
+        assert!(
+            matches!(
+                seen(&source, 5, 2),
+                Err(AccessError::BadPage { page: 6, .. })
+            ),
+            "an overflow pointer to row == count"
         );
         Ok(())
     }

@@ -366,6 +366,62 @@ fn sim_a_real_jet_file_lists_and_reads_through_the_binary() -> TestResult {
     Ok(())
 }
 
+/// A table named with an escape byte must not reach a terminal as one: the
+/// human listing prints it as `\u{1b}`, and the JSON keeps the real name.
+#[test]
+fn sim_a_hostile_table_name_is_escaped_in_the_human_listing() -> TestResult {
+    let scratch = Scratch::fresh("legacy-access-escape")?;
+    let dir = scratch.dir();
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("lgwks-std")
+        .join("tests")
+        .join("fixtures")
+        .join("access")
+        .join("testV1997.mdb");
+    let mut image = std::fs::read(&fixture)?;
+    let name = b"Table1";
+    let mut hits = 0_usize;
+    for at in 0..image.len().saturating_sub(name.len()) {
+        if image.get(at..at.saturating_add(name.len())) == Some(name.as_slice())
+            && let Some(first) = image.get_mut(at)
+        {
+            *first = 0x1B;
+            hits = hits.saturating_add(1);
+        }
+    }
+    if hits == 0 {
+        return refuse(String::from("the fixture no longer names Table1"));
+    }
+    std::fs::write(dir.join("hostile.mdb"), &image)?;
+    let outcome = run_lgwks(dir, &["legacy", "access", "list", "hostile.mdb"])?;
+    if outcome.code != Some(0) {
+        return refuse(format!(
+            "list exited {:?}: {}",
+            outcome.code, outcome.stderr
+        ));
+    }
+    if outcome.stdout.contains(&0x1B) {
+        return refuse(String::from("the listing carries a raw escape byte"));
+    }
+    let shown = String::from_utf8(outcome.stdout)?;
+    if !shown.contains("\\u{1b}able1: ") {
+        return refuse(format!("the escaped name is not listed: {shown}"));
+    }
+    let listed = legacy(dir, &["access", "list", "hostile.mdb"])?;
+    let kept = listed
+        .get("tables")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|table| table.get("name").and_then(Value::as_str))
+        .any(|found| found == "\u{1b}able1");
+    if !kept {
+        return refuse(format!("the JSON lost the real name: {listed}"));
+    }
+    Ok(())
+}
+
 /// A seeded bilevel page, padding bits clear, crosses PBM to TIFF and back
 /// without a bit moved under every compression, with its black count named.
 #[test]

@@ -10,7 +10,7 @@
 use super::data::with_row;
 use super::source::PageSource;
 use super::tdef::RowRef;
-use super::{AccessError, bad_page};
+use super::{AccessError, Budget, bad_page};
 use crate::legacy::get_u32_le;
 
 /// The page type byte of a usage-map page.
@@ -54,8 +54,14 @@ fn push_pages(
     Ok(())
 }
 
-/// Every page the usage map in row `at` marks, in ascending order.
-pub(crate) fn owned_pages(source: &PageSource<'_>, at: RowRef) -> Result<Vec<u32>, AccessError> {
+/// Every page the usage map in row `at` marks, in ascending order. The row's
+/// page and each map page are charged to the budget.
+pub(crate) fn owned_pages(
+    source: &PageSource<'_>,
+    at: RowRef,
+    budget: &mut Budget<'_>,
+) -> Result<Vec<u32>, AccessError> {
+    budget.visit(source)?;
     with_row(source, at, None, |row| {
         let mut pages = Vec::new();
         match row.first().copied() {
@@ -81,6 +87,7 @@ pub(crate) fn owned_pages(source: &PageSource<'_>, at: RowRef) -> Result<Vec<u32
                     if map == 0 {
                         continue;
                     }
+                    budget.visit(source)?;
                     let page = source.page(map)?;
                     let bitmap = page.get(MAP_HEADER..);
                     let (Some(MAP_PAGE), Some(bitmap)) = (page.first().copied(), bitmap) else {
@@ -98,11 +105,11 @@ pub(crate) fn owned_pages(source: &PageSource<'_>, at: RowRef) -> Result<Vec<u32
 #[cfg(test)]
 mod tests {
     use super::owned_pages;
-    use crate::legacy::access::AccessError;
     use crate::legacy::access::header::Header;
     use crate::legacy::access::source::PageSource;
     use crate::legacy::access::tdef::{self, RowRef};
     use crate::legacy::access::testkit::{data_page, fixture, put_page};
+    use crate::legacy::access::{AccessError, Budget};
     use crate::legacy::limits::Limits;
     use crate::legacy::put_at;
 
@@ -122,7 +129,11 @@ mod tests {
         let page = data_page(4096, 2, false, &[(0, row.to_vec())])?;
         let image = put_page(&put_page(&image, 5, &page)?, 7, map)?;
         let source = PageSource::new(&image, &Header::parse(&image)?, &BOUNDS)?;
-        Ok(owned_pages(&source, RowRef { row: 0, page: 5 }))
+        Ok(owned_pages(
+            &source,
+            RowRef { row: 0, page: 5 },
+            &mut Budget::new(&BOUNDS),
+        ))
     }
 
     /// A usage-map page with `bitmap` bytes from offset 4.
@@ -203,8 +214,8 @@ mod tests {
         ] {
             let image = fixture(name)?;
             let source = PageSource::new(&image, &Header::parse(&image)?, &BOUNDS)?;
-            let def = tdef::read(&source, 2, "MSysObjects")?;
-            let pages = owned_pages(&source, def.used_pages)?;
+            let def = tdef::read(&source, 2, "MSysObjects", &mut Budget::new(&BOUNDS))?;
+            let pages = owned_pages(&source, def.used_pages, &mut Budget::new(&BOUNDS))?;
             assert!(!pages.is_empty(), "{name}: MSysObjects owns a page");
             assert!(
                 pages.windows(2).all(|pair| pair.first() < pair.get(1)),

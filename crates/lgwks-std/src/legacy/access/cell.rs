@@ -4,7 +4,9 @@
 //! an exact decimal of scale 4; a datetime is an IEEE double of days since
 //! 1899-12-30 whose fraction is the time of day, taken apart in integers so
 //! no float arithmetic decides a millisecond. A memo is read only when its
-//! value sits in the row (flag 0x80 on the 12-byte long-value header).
+//! value sits in the row (flag 0x80 on the 12-byte long-value header); one on
+//! long-value pages is an [`AccessError::UnsupportedType`], so its table alone
+//! is unreadable.
 
 use super::row::{Malformed, RowView};
 use super::tdef::{Column, ColumnKind, Storage};
@@ -55,10 +57,14 @@ fn date(bits: u64) -> Option<(i32, u32)> {
         let Ok(down) = u32::try_from(1075_u64.checked_sub(exponent)?) else {
             return None;
         };
-        let part = mantissa & 1_u128.checked_shl(down)?.checked_sub(1)?;
-        let scaled = part.checked_mul(MILLIS_PER_DAY)?;
-        let half = 1_u128.checked_shl(down.checked_sub(1)?)?;
-        (shr(mantissa, down), shr(scaled.checked_add(half)?, down))
+        if down >= u128::BITS {
+            (0, 0)
+        } else {
+            let part = mantissa & 1_u128.checked_shl(down)?.checked_sub(1)?;
+            let scaled = part.checked_mul(MILLIS_PER_DAY)?;
+            let half = 1_u128.checked_shl(down.checked_sub(1)?)?;
+            (shr(mantissa, down), shr(scaled.checked_add(half)?, down))
+        }
     };
     if millis >= MILLIS_PER_DAY {
         whole = whole.checked_add(1)?;
@@ -103,11 +109,11 @@ fn memo(
         return mismatch(table, column, "a memo is shorter than its header");
     };
     if flags & INLINE == 0 {
-        return mismatch(
-            table,
-            column,
-            "a memo stored on long-value pages is not read yet",
-        );
+        return crate::legacy::refuse(AccessError::UnsupportedType {
+            table: String::from(table),
+            column: String::from(column),
+            tag: ColumnKind::Memo.code(),
+        });
     }
     let length = usize::from(low)
         .saturating_add(usize::from(middle).saturating_mul(256))
@@ -244,5 +250,22 @@ mod tests {
             Some((0, 0)),
             "a subnormal is the epoch"
         );
+    }
+
+    #[test]
+    fn a_normal_double_far_below_one_millisecond_is_the_epoch() {
+        for exponent in [947_u64, 900, 1] {
+            let bits = (exponent << 52) | 0x000F_FFFF_FFFF_FFFF;
+            assert_eq!(
+                date(bits),
+                Some((0, 0)),
+                "biased exponent {exponent}: a positive value below 2^-128"
+            );
+            assert_eq!(
+                date(bits | (1 << 63)),
+                Some((0, 0)),
+                "biased exponent {exponent}, negative"
+            );
+        }
     }
 }

@@ -7,7 +7,9 @@
 //! offset past 255 is its byte plus 255 for every jump entry at or below its
 //! index (Jackcess `TableImpl.readJumpTableVarColOffsets`). The null mask has
 //! one bit per column number, low bit first, and a set bit means the value is
-//! present.
+//! present. A table with no variable-length columns writes none of the
+//! variable part: its row is the fixed area and the null mask (Jackcess
+//! `createRow` guards the trailer with `_maxVarColumnCount > 0`).
 
 use super::data::rows_on_page;
 use super::source::PageSource;
@@ -55,8 +57,9 @@ pub(crate) struct RowView<'row> {
 }
 
 impl<'row> RowView<'row> {
-    /// Cracks one row, refusing tables that run outside it.
-    pub(crate) fn new(row: &'row [u8], jet3: bool) -> Result<Self, Malformed> {
+    /// Cracks one row of a table with `var_cols` variable-length columns,
+    /// refusing tables that run outside it.
+    pub(crate) fn new(row: &'row [u8], jet3: bool, var_cols: u16) -> Result<Self, Malformed> {
         let len = row.len();
         let (cols, fixed_start) = if jet3 {
             (row.first().copied().map(usize::from), 1)
@@ -65,6 +68,22 @@ impl<'row> RowView<'row> {
         };
         let cols = cols.ok_or(Malformed)?;
         let mask_at = len.checked_sub(cols.div_ceil(8)).ok_or(Malformed)?;
+        if var_cols == 0 {
+            if mask_at < fixed_start {
+                return Err(Malformed);
+            }
+            return Ok(Self {
+                row,
+                jet3,
+                cols,
+                mask_at,
+                var_len: 0,
+                jumps: 0,
+                top: mask_at,
+                limit: mask_at,
+                fixed_start,
+            });
+        }
         if jet3 {
             let var_len_at = mask_at.checked_sub(1).ok_or(Malformed)?;
             let var_len = usize::from(*row.get(var_len_at).ok_or(Malformed)?);
@@ -193,10 +212,11 @@ pub(crate) fn for_each(
     mut visit: impl FnMut(&RowView<'_>, &mut Budget<'_>) -> Result<(), AccessError>,
 ) -> Result<(), AccessError> {
     let jet3 = source.version() == DbVersion::Jet3;
-    for page in owned_pages(source, def.used_pages)? {
+    for page in owned_pages(source, def.used_pages, budget)? {
+        budget.visit(source)?;
         rows_on_page(source, page, def.page, &mut |bytes| {
             budget.row()?;
-            let Ok(view) = RowView::new(bytes, jet3) else {
+            let Ok(view) = RowView::new(bytes, jet3, def.var_cols) else {
                 return mismatch(table, "<row>", "a row's tables run outside the row");
             };
             visit(&view, budget)
@@ -233,7 +253,7 @@ mod tests {
     #[test]
     fn a_jet4_row_gives_its_fixed_variable_and_null_mask_cells() -> TestResult {
         let bytes = jet4_row(0b111);
-        let view = RowView::new(&bytes, false)?;
+        let view = RowView::new(&bytes, false, 2)?;
         assert_eq!(view.fixed(0, 4), Ok([1, 0, 0, 0].as_slice()), "the long");
         assert_eq!(view.var(0), Ok(Some(b"ab".as_slice())), "first variable");
         assert_eq!(view.var(1), Ok(Some(b"cde".as_slice())), "second variable");
@@ -241,7 +261,7 @@ mod tests {
         assert!(view.present(0) && view.present(2), "mask bits set");
         assert!(!view.present(3), "a column past the row's count is null");
         let bytes = jet4_row(0b101);
-        let view = RowView::new(&bytes, false)?;
+        let view = RowView::new(&bytes, false, 2)?;
         assert!(!view.present(1), "a cleared bit is null");
         assert_eq!(
             view.fixed(40, 4),
@@ -255,7 +275,7 @@ mod tests {
     fn a_jet3_row_past_255_bytes_applies_its_jump_table() -> TestResult {
         let bytes = jet3_row();
         assert_eq!(bytes.len(), 317, "the row is as long as planned");
-        let view = RowView::new(&bytes, true)?;
+        let view = RowView::new(&bytes, true, 2)?;
         assert_eq!(
             view.var(0).map(|cell| cell.map(<[u8]>::len)),
             Ok(Some(300)),
@@ -270,14 +290,38 @@ mod tests {
     }
 
     #[test]
+    fn a_row_of_a_table_without_variable_columns_is_its_fixed_area_and_mask() -> TestResult {
+        let jet4 = [2, 0, 9, 0, 0, 0, 0b11];
+        let view = RowView::new(&jet4, false, 0)?;
+        assert_eq!(view.fixed(0, 4), Ok([9, 0, 0, 0].as_slice()), "Jet 4 long");
+        assert_eq!(view.var(0), Ok(None), "no variable slot");
+        assert!(view.present(1), "the mask is the last byte");
+        let jet3 = [2, 9, 0, 0, 0, 0b11];
+        let view = RowView::new(&jet3, true, 0)?;
+        assert_eq!(view.fixed(0, 4), Ok([9, 0, 0, 0].as_slice()), "Jet 3 long");
+        let trailer = RowView::new(&jet4, false, 1)?;
+        assert_eq!(
+            trailer.fixed(0, 4),
+            Err(Malformed),
+            "the same bytes read with a variable trailer run outside the row"
+        );
+        assert_eq!(
+            RowView::new(&[5, 0], false, 0).err(),
+            Some(Malformed),
+            "a mask that starts inside the column count"
+        );
+        Ok(())
+    }
+
+    #[test]
     fn rows_whose_tables_run_outside_them_are_malformed() {
         assert_eq!(
-            RowView::new(&[], true).err(),
+            RowView::new(&[], true, 1).err(),
             Some(Malformed),
             "empty Jet 3"
         );
         assert_eq!(
-            RowView::new(&[1], false).err(),
+            RowView::new(&[1], false, 1).err(),
             Some(Malformed),
             "short Jet 4"
         );
@@ -287,7 +331,7 @@ mod tests {
             *count = 200;
         }
         assert_eq!(
-            RowView::new(&bytes, false).err(),
+            RowView::new(&bytes, false, 2).err(),
             Some(Malformed),
             "200 variable slots"
         );
@@ -295,7 +339,7 @@ mod tests {
         if let Some(end) = bytes.get_mut(11) {
             *end = 90;
         }
-        let view = RowView::new(&bytes, false);
+        let view = RowView::new(&bytes, false, 2);
         assert_eq!(
             view.and_then(|crack| crack.var(1)),
             Err(Malformed),
