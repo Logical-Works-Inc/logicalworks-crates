@@ -517,7 +517,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         // The overload run names its own bound, so the body cost is resolved here rather
         // than derived by the sweep: the same `body_for_bound` arithmetic, applied once.
         let at_body = body_for_bound(at_bound, capacity_target, body_micros);
-        return block_on_mode(workers, || {
+        return block_on_report(workers, || {
             overload_and_recovery(
                 OverloadShape {
                     bound: at_bound,
