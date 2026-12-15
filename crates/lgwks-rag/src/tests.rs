@@ -121,6 +121,40 @@ fn a_replace_deletes_only_the_versions_it_read() -> Result<(), RagError> {
     Ok(())
 }
 
+/// A device file a newer build wrote is refused, never read against a schema
+/// this build does not know, and left as it was (risk review of PR 1334,
+/// round 4, finding 3).
+#[test]
+fn a_device_file_from_a_newer_build_is_refused_untouched() -> Result<(), RagError> {
+    let dir = unit_dir()?;
+    let path = dir.join("newer.sqlite");
+    let qdrant = fake_qdrant::FakeQdrant::start().map_err(RagError::store)?;
+    let version = |store: &lgwks_deps::storefront::rusqlite::Connection| {
+        store.pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))
+    };
+    {
+        let store = lgwks_deps::sqlite::open(&path).map_err(RagError::store)?;
+        store
+            .pragma_update(None, "user_version", 3)
+            .map_err(RagError::store)?;
+    }
+    let refused = Index::open(
+        &path,
+        Engine::qdrant(qdrant.url(), None, "t")?,
+        Flat("flat"),
+    );
+    let store = lgwks_deps::sqlite::open(&path).map_err(RagError::store)?;
+    let left = version(&store).map_err(RagError::store)?;
+    drop(store);
+    std::fs::remove_dir_all(&dir).map_err(RagError::store)?;
+    assert!(
+        matches!(refused, Err(RagError::Store { .. })),
+        "{refused:?}"
+    );
+    assert_eq!(left, 3, "the newer file is left as it was");
+    Ok(())
+}
+
 /// A 0.1 device file holds its passages; opening it with 0.2 moves them into
 /// the engine, then drops the tables. An open the model check or the engine
 /// refuses changes nothing, and the next open finishes the move. A version

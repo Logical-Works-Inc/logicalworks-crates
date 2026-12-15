@@ -118,10 +118,20 @@ impl<E: Embedder> Index<E> {
     /// ```
     pub fn open(path: &Path, engine: Engine, embedder: E) -> Result<Self, RagError> {
         let mut connection = lgwks_deps::sqlite::open(path).map_err(RagError::store)?;
-        match lgwks_deps::sqlite::migrate(&connection, 1, MIGRATIONS) {
-            // Version 2 is a carried file, which this open reads as it is.
-            Ok(_) | Err(lgwks_deps::sqlite::SqliteError::Downgrade { found: 2, .. }) => {}
-            Err(error) => return refuse(RagError::store(error)),
+        let version: u32 = connection
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .map_err(RagError::store)?;
+        if version > 2 {
+            return refuse(RagError::store(format!(
+                "the device file is at version {version}, newer than this build reads"
+            )));
+        }
+        if version < 1 {
+            match lgwks_deps::sqlite::migrate(&connection, 1, MIGRATIONS) {
+                // Another opener carried the file to version 2 meanwhile.
+                Ok(_) | Err(lgwks_deps::sqlite::SqliteError::Downgrade { found: 2, .. }) => {}
+                Err(error) => return refuse(RagError::store(error)),
+            }
         }
         connection
             .execute(
@@ -538,7 +548,7 @@ fn carry(
     let mut chunks = tx
         .prepare("SELECT ord, text, vector FROM chunks WHERE doc_id = ?1 ORDER BY ord")
         .map_err(RagError::store)?;
-    for (doc, title, hash) in &docs {
+    for &(ref doc, ref title, ref hash) in &docs {
         let rows: Vec<(i64, String, Vec<u8>)> = chunks
             .query_map(params![doc], |row| {
                 Ok((row.get(0)?, row.get(1)?, row.get(2)?))
@@ -546,8 +556,8 @@ fn carry(
             .and_then(Iterator::collect)
             .map_err(RagError::store)?;
         let mut stored = Vec::with_capacity(rows.len());
-        for (ord, text, raw) in &rows {
-            let ord = usize::try_from(*ord).map_err(RagError::store)?;
+        for &(ord, ref text, ref raw) in &rows {
+            let ord = usize::try_from(ord).map_err(RagError::store)?;
             let vector = crate::embed::le_floats(raw)
                 .filter(|vector| vector.len() == dim)
                 .ok_or_else(|| {
