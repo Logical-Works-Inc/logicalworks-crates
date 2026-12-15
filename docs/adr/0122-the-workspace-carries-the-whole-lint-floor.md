@@ -1,4 +1,4 @@
-# ADR 0122: lgwks_std 8.0.0 carries the whole lint floor; lgwks_ast 6.3.1, lgwks_deps 9.3.2, lgwks_auth 0.3.4, lgwks_macros 2.2.2, lgwks_bot 13.0.0 and drishti 0.5.0 follow
+# ADR 0122: lgwks_std 8.0.0 carries the whole lint floor; lgwks_ast 6.3.1, lgwks_deps 9.3.2, lgwks_auth 0.3.4, lgwks_macros 2.2.2, lgwks_bot 13.0.0 and drishti 0.5.0 follow; lgwks_search 0.1.0 and lgwks_rag 0.1.0 publish with them
 
 Status: **accepted**, 2026-12-14.
 Approved-By: AskUserQuestion e79bb984-b98c-56fd-98fd-a297b5fec20d/toolu_01QAxxEcTistKFY9fCus2zVR
@@ -46,6 +46,7 @@ fired: on 14 structs. Thirteen were internal. The fourteenth, `OpenFlags`, had f
 - `lgwks new` scaffolds `lgwks_bot` 13.0.0 and `lgwks_std` 8.0.0.
 - Every crate declares `rust-version = "1.100.1"`, the newest stable, as the estate guard holds. A consumer on an
   older Rust keeps the previous release through Cargo's MSRV-aware resolver (resolver 3, the edition 2024 default).
+- `lgwks_search` 0.1.0 and `lgwks_rag` 0.1.0 (ADR 0121) publish in this cut, built on `lgwks_std` 8.0.0.
 - `serve_http` in `lgwks_bot` refuses on a thread a runtime already drives, where `block_on` panicked.
 
 ## Correspondence
