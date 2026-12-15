@@ -10,12 +10,15 @@
 //! on macOS, `/usr/bin/time -v` on Linux): this crate forbids the `unsafe`
 //! that `getrusage` would need, and a guessed figure is worse than none.
 //!
+//! `--access FILE` also times opening a real Jet or ACE file and reading every
+//! table it can; without it that case is left out.
+//!
 //! `--out DIR` also writes the EBCDIC text and the G3 and G4 fax pages, so a
 //! system reader (`iconv -f IBM037`, libtiff's `tiffcp -c none`) decodes the
 //! same bytes for a matched comparison.
 //!
 //! ```sh
-//! cargo run --locked --release -p lgwks_std --features legacy --example legacy_bench -- --out /tmp/legacy
+//! cargo run --locked --release -p lgwks_std --features legacy --example legacy_bench -- --out /tmp/legacy --access tests/fixtures/access/testPromotionV2007.accdb
 //! ```
 
 use std::error::Error;
@@ -23,7 +26,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use lgwks_std::legacy::access::{AccessDb, CellValue, ColumnDef, ColumnTag, DbVersion, rows};
+use lgwks_std::legacy::access::{AccessDb, AccessError};
 use lgwks_std::legacy::cfb::{CfbFile, build_image, vba};
 use lgwks_std::legacy::copybook::{FieldValue, RecordLayout};
 use lgwks_std::legacy::decimal::{Decimal, decode_packed, encode_packed};
@@ -57,9 +60,6 @@ const PACKED_WIDTH: usize = 8;
 
 /// Records in the copybook case.
 const RECORDS: usize = 10_000;
-
-/// Rows in the database case.
-const DB_ROWS: usize = 5_000;
 
 /// One codec's input and its checked decode.
 struct Case<'input> {
@@ -191,20 +191,36 @@ fn run(out: &mut impl Write, case: &mut Case<'_>) -> BenchResult<()> {
     Ok(())
 }
 
-/// Reads `--out DIR`, the one flag.
-fn fixtures_dir() -> BenchResult<Option<PathBuf>> {
+/// The two flags: `--out DIR` and `--access FILE`.
+struct Flags {
+    /// Where the fixtures are written.
+    out: Option<PathBuf>,
+    /// A Jet or ACE file to time.
+    access: Option<PathBuf>,
+}
+
+/// Reads the flags.
+fn flags() -> BenchResult<Flags> {
     let mut args = std::env::args().skip(1);
-    let mut dir: Option<PathBuf> = None;
+    let mut found = Flags {
+        out: None,
+        access: None,
+    };
     while let Some(arg) = args.next() {
-        if arg != "--out" {
-            let refusal = format!("unknown argument {arg:?}; the one flag is --out DIR");
-            #[cfg(feature = "trace")]
-            lgwks_std::trace::error!(%refusal, "legacy-bench: refusing an argument");
-            return Err(refusal.into());
-        }
-        dir = Some(PathBuf::from(args.next().ok_or("--out needs a directory")?));
+        let slot = match arg.as_str() {
+            "--out" => &mut found.out,
+            "--access" => &mut found.access,
+            _ => {
+                let refusal =
+                    format!("unknown argument {arg:?}; the flags are --out DIR and --access FILE");
+                #[cfg(feature = "trace")]
+                lgwks_std::trace::error!(%refusal, "legacy-bench: refusing an argument");
+                return Err(refusal.into());
+            }
+        };
+        *slot = Some(PathBuf::from(args.next().ok_or("a flag needs its value")?));
     }
-    Ok(dir)
+    Ok(found)
 }
 
 /// `PACKED_VALUES` packed decimals, back to back.
@@ -239,26 +255,18 @@ fn pay_layout() -> BenchResult<(RecordLayout, Vec<u8>)> {
     Ok((layout, record))
 }
 
-/// A `Pay` table of `DB_ROWS` rows, built into a Jet 4 image.
-fn access_image() -> BenchResult<Vec<u8>> {
-    let defs = vec![
-        ColumnDef::new("Id", ColumnTag::Integer, 0),
-        ColumnDef::new("Name", ColumnTag::Text, 40),
-        ColumnDef::new("Net", ColumnTag::Currency, 0),
-    ];
-    let mut table: Vec<Vec<CellValue>> = Vec::with_capacity(DB_ROWS);
-    for index in 0..i32::try_from(DB_ROWS)? {
-        table.push(vec![
-            CellValue::Integer(index),
-            CellValue::Text(format!("EMPLOYEE {index:05}")),
-            CellValue::Currency(Decimal::new(i128::from(index).saturating_mul(12_345), 4)),
-        ]);
+/// The rows of every readable table of `db`; a table with a column type the
+/// reader does not decode counts none.
+fn readable_rows(db: &AccessDb) -> BenchResult<usize> {
+    let mut count: usize = 0;
+    for name in db.tables() {
+        match db.rows(&name) {
+            Ok(rows) => count = count.saturating_add(rows.len()),
+            Err(AccessError::UnsupportedType { .. }) => {}
+            Err(other) => return Err(other.into()),
+        }
     }
-    Ok(rows::build_image(
-        DbVersion::Jet4,
-        &[("Pay", &defs, &table)],
-        &BOUNDS,
-    )?)
+    Ok(count)
 }
 
 /// The G3 and G4 encodings of one drawn page, each checked to round-trip, and
@@ -286,7 +294,8 @@ fn fax_pair(
 }
 
 fn main() -> BenchResult<()> {
-    let fixtures = fixtures_dir()?;
+    let given = flags()?;
+    let fixtures = given.out;
     let mut stream = Stream(0x9e37_79b9_7f4a_7c15);
 
     let text = "PAYROLL 2026-11 DEPT 0042 EMPLOYEE 0001234 NET 0004567.89 ".repeat(18_000);
@@ -303,11 +312,18 @@ fn main() -> BenchResult<()> {
     let source = "Sub Total()\r\n    Range(\"A1\").Value = Sum(1, 2)\r\nEnd Sub\r\n".repeat(1_000);
     let vba_coded = vba::compress(source.as_bytes(), &BOUNDS)?;
 
-    let database = access_image()?;
+    let database = match given.access {
+        Some(ref path) => Some(std::fs::read(path)?),
+        None => None,
+    };
+    let database_rows = match database {
+        Some(ref bytes) => readable_rows(&AccessDb::open(bytes, &BOUNDS)?)?,
+        None => 0,
+    };
     let (g3, g4) = fax_pair(&mut stream, fixtures.as_deref(), &ebcdic)?;
 
     let record_len = record.len();
-    let mut cases = [
+    let mut cases = vec![
         Case {
             name: "ebcdic",
             bytes: ebcdic.len(),
@@ -354,12 +370,6 @@ fn main() -> BenchResult<()> {
             decode: Box::new(|| Ok(vba::decompress(&vba_coded, &BOUNDS)?.len())),
         },
         Case {
-            name: "access",
-            bytes: database.len(),
-            want: DB_ROWS,
-            decode: Box::new(|| Ok(AccessDb::open(&database, &BOUNDS)?.rows("Pay")?.len())),
-        },
-        Case {
             name: "fax-g3",
             bytes: g3.len(),
             want: 1,
@@ -372,6 +382,14 @@ fn main() -> BenchResult<()> {
             decode: Box::new(|| Ok(decode_tiff(&g4, &BOUNDS)?.len())),
         },
     ];
+    if let Some(ref bytes) = database {
+        cases.push(Case {
+            name: "access",
+            bytes: bytes.len(),
+            want: database_rows,
+            decode: Box::new(|| readable_rows(&AccessDb::open(bytes, &BOUNDS)?)),
+        });
+    }
     let stdout = std::io::stdout();
     let mut out = stdout.lock();
     for case in &mut cases {

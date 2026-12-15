@@ -319,62 +319,49 @@ fn sim_vba_modules_round_trip() -> TestResult {
     Ok(())
 }
 
-/// Seeded rows of every packable kind build a database on each engine that
-/// lists its table and reads every cell back exactly.
+/// A real Jackcess Jet 3 file lists its engine, page facts and tables, and
+/// `rows` reads the first table's cells exactly as Jackcess's own tests expect.
 #[test]
-fn sim_access_tables_pack_and_read_back() -> TestResult {
+fn sim_a_real_jet_file_lists_and_reads_through_the_binary() -> TestResult {
     let scratch = Scratch::fresh("legacy-access")?;
     let dir = scratch.dir();
-    let schema = "name:text:100,qty:integer,price:currency,day:date,notes:memo";
-    for seed in SEEDS {
-        for engine in ["--engine=jet3", "--engine=jet4", "--engine=ace"] {
-            let mut rng = Seeded::from_seed(seed);
-            let count = usize::try_from(draw(&mut rng, 40)?)?.saturating_add(1);
-            let mut lines = Vec::new();
-            let mut expected = Vec::new();
-            for _ in 0..count {
-                let name_len = usize::try_from(draw(&mut rng, 20)?)?.saturating_add(1);
-                let name = letters(&mut rng, name_len)?;
-                let qty =
-                    i32::try_from(draw(&mut rng, 2_000_000_000)?)?.saturating_sub(1_000_000_000);
-                let whole = draw(&mut rng, 1_000_000)?;
-                let cents = draw(&mut rng, 10_000)?;
-                let days = i32::try_from(draw(&mut rng, 60_000)?)?;
-                let millis = u32::try_from(draw(&mut rng, 86_400_000)?)?;
-                let notes_len = usize::try_from(draw(&mut rng, 40)?)?;
-                let notes = letters(&mut rng, notes_len)?;
-                let price = format!("{whole}.{cents:04}");
-                lines.push(format!("{name}\t{qty}\t{price}\t{days}:{millis}\t{notes}"));
-                let note = if notes.is_empty() {
-                    Value::Null
-                } else {
-                    Value::from(notes)
-                };
-                expected.push(lgwks_std::json::json!([
-                    name,
-                    qty,
-                    price,
-                    { "days": days, "millis": millis },
-                    note,
-                ]));
-            }
-            std::fs::write(dir.join("rows.tsv"), lines.join("\n"))?;
-            legacy(
-                dir,
-                &[
-                    "access", "pack", "out.mdb", "Orders", schema, "rows.tsv", engine,
-                ],
-            )?;
-            let listed = legacy(dir, &["access", "list", "out.mdb"])?;
-            let tables = lgwks_std::json::json!([{ "name": "Orders", "rows": count }]);
-            if listed.get("tables") != Some(&tables) {
-                return refuse(format!("seed {seed:#x} {engine}: listed {listed}"));
-            }
-            let read = legacy(dir, &["access", "rows", "out.mdb", "Orders"])?;
-            if read.get("rows") != Some(&Value::Array(expected)) {
-                return refuse(format!("seed {seed:#x} {engine}: rows read back as {read}"));
-            }
-        }
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("lgwks-std")
+        .join("tests")
+        .join("fixtures")
+        .join("access")
+        .join("testV1997.mdb");
+    std::fs::copy(&fixture, dir.join("real.mdb"))?;
+    let listed = legacy(dir, &["access", "list", "real.mdb"])?;
+    if text_at(&listed, "engine")? != "Jet3" || listed.get("page_size") != Some(&Value::from(2048))
+    {
+        return refuse(format!("the header facts are wrong: {listed}"));
+    }
+    let tables = listed.get("tables").and_then(Value::as_array);
+    if !tables
+        .into_iter()
+        .flatten()
+        .filter_map(|table| table.get("name").and_then(Value::as_str))
+        .any(|name| name == "Table1")
+    {
+        return refuse(format!("Table1 is not listed: {listed}"));
+    }
+    let read = legacy(dir, &["access", "rows", "real.mdb", "Table1"])?;
+    let rows = read.get("rows").and_then(Value::as_array);
+    let Some(row) = rows
+        .into_iter()
+        .flatten()
+        .find(|row| row.get(0).and_then(Value::as_str) == Some("abcdefg"))
+    else {
+        return refuse(format!("no abcdefg row: {read}"));
+    };
+    let day = lgwks_std::json::json!({ "days": 27_293, "millis": 0 });
+    if row.get(1).and_then(Value::as_str) != Some("hijklmnop")
+        || row.get(4) != Some(&Value::from(333_333_333))
+        || row.get(6) != Some(&day)
+    {
+        return refuse(format!("the row reads wrong: {row}"));
     }
     Ok(())
 }

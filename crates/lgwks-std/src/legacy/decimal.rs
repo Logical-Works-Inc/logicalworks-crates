@@ -48,12 +48,6 @@ impl Decimal {
         self.coefficient
     }
 
-    /// Decimal places the picture implies.
-    #[must_use]
-    pub(crate) const fn scale(self) -> u32 {
-        self.scale
-    }
-
     /// Whether the coefficient is below zero.
     #[must_use]
     pub(crate) const fn is_negative(self) -> bool {

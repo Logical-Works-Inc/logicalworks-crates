@@ -1,149 +1,134 @@
-//! The table catalogue: names, pages and column descriptors.
+//! The `MSysObjects` catalogue: which tables a file holds.
 //!
-//! [`read_catalog`] parses the catalogue page into table names, data pages
-//! and columns; unknown column tags are refused as
-//! [`AccessError::UnsupportedType`] naming the table and column.
-//!
-//! [`AccessError::UnsupportedType`]: super::AccessError::UnsupportedType
+//! `MSysObjects` is the table whose definition is page 2. Its rows name every
+//! object: `Type` 1 is a local table, `Flags` with 0x8000_0002 set is a
+//! system object, and a table's definition page is its `Id` masked to 24 bits
+//! (Jackcess `DefaultTableFinder`).
 
-use super::super::limits::Limits;
-use super::{AccessError, ColumnTag};
-use crate::legacy::access::page::page_window;
-use crate::legacy::{get_u16_le, get_u32_le};
+use super::source::PageSource;
+use super::tdef::{self, Column};
+use super::{AccessError, Budget, CellValue, bad_page, cell, row};
 
-/// One catalogue column: name, storage and text width.
+/// The page of the `MSysObjects` definition.
+const CATALOGUE_PAGE: u32 = 2;
+
+/// The `Type` of a local table.
+const LOCAL_TABLE: i32 = 1;
+
+/// The `Flags` bits of a system object.
+const SYSTEM: u32 = 0x8000_0002;
+
+/// The mask that turns an `Id` into its definition page.
+const PAGE_MASK: u32 = 0x00FF_FFFF;
+
+/// One user table: its name and the page its definition starts on.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Column {
-    /// The column name.
+pub(crate) struct Entry {
+    /// The table name.
     pub(crate) name: String,
-    /// The column storage.
-    pub(crate) tag: ColumnTag,
-    /// The text width; zero for fixed types.
-    pub(crate) len: usize,
+    /// The first definition page.
+    pub(crate) page: u32,
 }
 
-/// One catalogued table: its name, columns and data pages.
-pub(crate) type CatalogTable = (String, Vec<Column>, Vec<u32>);
-
-/// One parsed catalogue entry: name, table page, columns, data pages and the
-/// cursor just past it.
-type CatalogEntry = (String, u32, Vec<Column>, Vec<u32>, usize);
-
-/// Reads the catalogue page: table names, pages and column descriptors.
-pub(crate) fn read_catalog(
-    bytes: &[u8],
-    catalog_page: u32,
-    page_size: usize,
-    limits: &Limits,
-) -> Result<Vec<CatalogTable>, AccessError> {
-    let window = page_window(bytes, catalog_page, page_size)?;
-    let Some(kind) = window.first().copied() else {
-        return crate::legacy::refuse(AccessError::BadPage {
-            page: catalog_page,
-            why: String::from("catalogue page is empty"),
-        });
-    };
-    if kind != super::PAGE_CATALOG {
-        return crate::legacy::refuse(AccessError::BadPage {
-            page: catalog_page,
-            why: String::from("catalogue page has the wrong kind"),
-        });
-    }
-    let Some(count) = get_u16_le(window, 1) else {
-        return crate::legacy::refuse(AccessError::BadPage {
-            page: catalog_page,
-            why: String::from("catalogue page has no count"),
-        });
-    };
-    limits.check_records(usize::from(count))?;
-    let mut cursor: usize = 3;
-    let mut tables = Vec::with_capacity(usize::from(count));
-    for _ in 0..count {
-        let (name, _table_page, columns, pages, next) =
-            read_catalog_entry(window, cursor, catalog_page)?;
-        cursor = next;
-        tables.push((name, columns, pages));
-    }
-    Ok(tables)
+/// Whether the name is Access's own: `MSys` and a table such as `MSysCompactError`
+/// carry no system flag but belong to the engine.
+fn is_system_name(name: &str) -> bool {
+    name.get(..4)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("MSys"))
 }
 
-/// Reads one catalogue entry: name, table page, columns and data pages.
-fn read_catalog_entry(
-    window: &[u8],
-    cursor: usize,
-    catalog_page: u32,
-) -> Result<CatalogEntry, AccessError> {
-    let bad = |why: &str| AccessError::BadPage {
-        page: catalog_page,
-        why: String::from(why),
-    };
-    let Some(&name_len) = window.get(cursor) else {
-        return crate::legacy::refuse(bad("catalogue entry has no name length"));
-    };
-    let name_end = cursor
-        .saturating_add(1)
-        .saturating_add(usize::from(name_len));
-    let Some(name_window) = window.get(cursor.saturating_add(1)..name_end) else {
-        return crate::legacy::refuse(bad("catalogue entry has no name"));
-    };
-    let name = match String::from_utf8(name_window.to_vec()) {
-        Ok(drawn) => drawn,
-        Err(_) => return crate::legacy::refuse(bad("catalogue table name is not UTF-8")),
-    };
-    let Some(table_page) = get_u32_le(window, name_end) else {
-        return crate::legacy::refuse(bad("catalogue entry has no table page"));
-    };
-    let col_at = name_end.saturating_add(4);
-    let Some(col_count) = get_u16_le(window, col_at) else {
-        return crate::legacy::refuse(bad("catalogue entry has no column count"));
-    };
-    let mut at = col_at.saturating_add(2);
-    let mut columns = Vec::with_capacity(usize::from(col_count));
-    for _ in 0..col_count {
-        let Some(&tag) = window.get(at) else {
-            return crate::legacy::refuse(bad("catalogue column has no tag"));
-        };
-        let Some(len) = get_u16_le(window, at.saturating_add(1)) else {
-            return crate::legacy::refuse(bad("catalogue column has no width"));
-        };
-        let Some(&column_name_len) = window.get(at.saturating_add(3)) else {
-            return crate::legacy::refuse(bad("catalogue column has no name length"));
-        };
-        let column_end = at
-            .saturating_add(4)
-            .saturating_add(usize::from(column_name_len));
-        let Some(column_window) = window.get(at.saturating_add(4)..column_end) else {
-            return crate::legacy::refuse(bad("catalogue column has no name"));
-        };
-        let column_name = match String::from_utf8(column_window.to_vec()) {
-            Ok(drawn) => drawn,
-            Err(_) => return crate::legacy::refuse(bad("catalogue column name is not UTF-8")),
-        };
-        let Some(storage) = ColumnTag::from_tag(tag) else {
-            return crate::legacy::refuse(AccessError::UnsupportedType {
-                table: name,
-                column: column_name,
-                tag,
+/// The catalogue column called `wanted`, case-insensitively.
+fn column<'def>(columns: &'def [Column], wanted: &str) -> Result<&'def Column, AccessError> {
+    match columns
+        .iter()
+        .find(|column| column.name.eq_ignore_ascii_case(wanted))
+    {
+        Some(found) => Ok(found),
+        None => bad_page(CATALOGUE_PAGE, "the catalogue lacks a column it needs"),
+    }
+}
+
+/// The user tables of the file, in catalogue order: local tables that are not
+/// system objects.
+pub(crate) fn user_tables(
+    source: &PageSource<'_>,
+    budget: &mut Budget<'_>,
+) -> Result<Vec<Entry>, AccessError> {
+    const NAME: &str = "MSysObjects";
+    let def = tdef::read(source, CATALOGUE_PAGE, NAME)?;
+    let id = column(&def.columns, "Id")?;
+    let name = column(&def.columns, "Name")?;
+    let kind = column(&def.columns, "Type")?;
+    let flags = column(&def.columns, "Flags")?;
+    let jet3 = source.version() == super::DbVersion::Jet3;
+    let mut entries = Vec::new();
+    row::for_each(source, &def, NAME, budget, |view, budget| {
+        let mut read = |wanted: &Column| cell::decode(NAME, wanted, view, jet3, budget);
+        let (id, name, kind, flags) = (read(id)?, read(name)?, read(kind)?, read(flags)?);
+        if let (
+            CellValue::Integer(id),
+            CellValue::Text(name),
+            CellValue::Integer(kind),
+            CellValue::Integer(flags),
+        ) = (id, name, kind, flags)
+            && kind == LOCAL_TABLE
+            && flags.cast_unsigned() & SYSTEM == 0
+            && !is_system_name(&name)
+        {
+            entries.push(Entry {
+                name,
+                page: id.cast_unsigned() & PAGE_MASK,
             });
-        };
-        columns.push(Column {
-            name: column_name,
-            tag: storage,
-            len: usize::from(len),
-        });
-        at = column_end;
+        }
+        Ok(())
+    })?;
+    Ok(entries)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::user_tables;
+    use crate::legacy::access::Budget;
+    use crate::legacy::access::header::Header;
+    use crate::legacy::access::source::PageSource;
+    use crate::legacy::access::testkit::fixture;
+    use crate::legacy::limits::Limits;
+
+    /// The bounds the tests run under.
+    const BOUNDS: Limits = Limits::new(8_388_608, 100_000, 4096, 8, 8_388_608);
+
+    /// What every test here returns.
+    type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    /// The user table names of one fixture.
+    fn names(file: &str) -> Result<Vec<String>, Box<dyn std::error::Error>> {
+        let image = fixture(file)?;
+        let source = PageSource::new(&image, &Header::parse(&image)?, &BOUNDS)?;
+        let mut budget = Budget::new(&BOUNDS);
+        Ok(user_tables(&source, &mut budget)?
+            .into_iter()
+            .map(|entry| entry.name)
+            .collect())
     }
-    let Some(&page_total) = window.get(at) else {
-        return crate::legacy::refuse(bad("catalogue entry has no page total"));
-    };
-    at = at.saturating_add(1);
-    let mut pages = Vec::with_capacity(usize::from(page_total));
-    for _ in 0..page_total {
-        let Some(page) = get_u32_le(window, at) else {
-            return crate::legacy::refuse(bad("catalogue entry has no data page"));
-        };
-        pages.push(page);
-        at = at.saturating_add(4);
+
+    #[test]
+    fn the_catalogue_of_a_real_file_lists_its_user_tables_and_no_system_ones() -> TestResult {
+        let listed = names("testV1997.mdb")?;
+        for wanted in ["Table1", "Table2", "Table3"] {
+            assert!(
+                listed.iter().any(|name| name == wanted),
+                "{wanted} in {listed:?}"
+            );
+        }
+        assert!(
+            listed.iter().all(|name| !name.starts_with("MSys")),
+            "no system table in {listed:?}"
+        );
+        assert_eq!(
+            names("adox_jet4.mdb")?,
+            Vec::<String>::new(),
+            "no user tables"
+        );
+        Ok(())
     }
-    Ok((name, table_page, columns, pages, at))
 }

@@ -5,13 +5,11 @@
 //! of ISO-8859-1), copybook text follows the layout's page and a zero-count
 //! `OCCURS DEPENDING ON` table round-trips (Enterprise COBOL Language
 //! Reference), MS-CFB §2.6.1 sibling names compare uppercased, fax bitmaps
-//! clear the bits past the width (ITU-T T.4/T.6 rows are `width` pixels),
-//! and Access tables never lose a row to a full page.
+//! clear the bits past the width (ITU-T T.4/T.6 rows are `width` pixels).
 
 use crate::seeded_bytes;
 use crate::seeded_sweep;
 
-use lgwks_std::legacy::access::{AccessDb, CellValue, ColumnDef, ColumnTag, DbVersion, rows};
 use lgwks_std::legacy::cfb::{CfbError, CfbFile, build_image};
 use lgwks_std::legacy::copybook::{CopybookError, FieldValue, RecordLayout};
 use lgwks_std::legacy::decimal::{Decimal, decode_packed, encode_packed};
@@ -256,41 +254,6 @@ fn sim_case_folded_sibling_names_are_refused() {
         assert!(
             matches!(build_image(&streams, &BOUNDS), Err(CfbError::BadName { ref name, .. }) if *name == upper),
             "seed {seed}: {upper:?} must be refused beside {lower:?}"
-        );
-    }
-}
-
-#[test]
-/// Seeded integer rows across many pages read back in order.
-fn sim_integer_rows_across_pages_read_back_in_order() {
-    let defs = vec![ColumnDef::new("V", ColumnTag::Integer, 0)];
-    for seed in SWEEP_SEEDS {
-        let mut state = seeded_stream(seed);
-        let count = below(&mut state, 3000).saturating_add(1500);
-        let mut made = Vec::with_capacity(count);
-        for _ in 0..count {
-            let drawn = i32::from_be_bytes([
-                next_byte(&mut state),
-                next_byte(&mut state),
-                next_byte(&mut state),
-                next_byte(&mut state),
-            ]);
-            made.push(vec![CellValue::Integer(drawn)]);
-        }
-        let tables = vec![("NUMS", defs.as_slice(), made.as_slice())];
-        let got = rows::build_image(DbVersion::Jet4, &tables, &BOUNDS)
-            .and_then(|image| AccessDb::open(&image, &BOUNDS))
-            .and_then(|db| {
-                Ok(db
-                    .rows("NUMS")?
-                    .iter()
-                    .map(|row| row.cells().to_vec())
-                    .collect::<Vec<_>>())
-            });
-        assert_eq!(
-            got,
-            Ok(made),
-            "seed {seed}: {count} integer rows must read back in order"
         );
     }
 }

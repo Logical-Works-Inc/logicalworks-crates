@@ -430,8 +430,7 @@
 "crates/lgwks-std/src/json/value.rs" = 16
 "crates/lgwks-std/src/leb128.rs" = 9
 "crates/lgwks-std/src/legacy.rs" = 7
-"crates/lgwks-std/src/legacy/access.rs" = 14
-"crates/lgwks-std/src/legacy/access/rows.rs" = 2
+"crates/lgwks-std/src/legacy/access.rs" = 13
 "crates/lgwks-std/src/legacy/cfb.rs" = 4
 "crates/lgwks-std/src/legacy/cfb/header.rs" = 1
 "crates/lgwks-std/src/legacy/cfb/stream.rs" = 3
