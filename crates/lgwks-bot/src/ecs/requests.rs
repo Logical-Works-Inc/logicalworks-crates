@@ -310,6 +310,20 @@ impl RequestFeed {
     /// by cloning it, which is what lets a panic rebuild the state exactly, and
     /// `PartialEq` so a full feed can tell a tenant still at `S::default()`,
     /// which it may drop for a newcomer, from one that holds state.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # #[cfg(feature = "edge")] {
+    /// use lgwks_bot::ecs::{RequestFeed, Response};
+    ///
+    /// let feed = RequestFeed::new(|_request, count: &mut u64| {
+    ///     *count = count.saturating_add(1);
+    ///     Response::new(200, count.to_string().into_bytes())
+    /// });
+    /// assert_eq!(feed.counts().evicted, 0);
+    /// # }
+    /// ```
     #[must_use]
     pub fn new<S: Clone + Default + PartialEq + Send + 'static>(
         serve: impl Fn(&Request<'_>, &mut S) -> Response + Send + Sync + 'static,

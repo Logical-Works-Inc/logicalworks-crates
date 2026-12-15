@@ -4,25 +4,82 @@
 //! A shard is owned by one worker thread, so admission, eviction and the index
 //! take no lock and read no shared atomic. A tenant is evictable while it holds
 //! nothing (the host decides that after each apply and files the tenant here)
-//! and no command of it is out. The index is ordered by admission, so a full
-//! shard drops its oldest evictable tenant, and the same history always drops
-//! the same one. Admission looks at no more than [`EVICT_PROBES`] index entries,
-//! so a newcomer costs `O(log n)` however many tenants the shard holds.
+//! and no command of it is out. The index holds exactly the evictable tenants,
+//! ordered by admission, so a full shard drops the first entry of the index, its
+//! oldest evictable tenant, and the same history always drops the same one.
+//! A newcomer costs `O(log n)` however many tenants the shard holds.
+//!
+//! A tenant that holds nothing but has a command out is parked, outside the
+//! index, and filed again when the answer applies. The replies a tenant holds
+//! are kept once each, so they number at most the commands the pool lets one
+//! tenant have out (256 by default, 65,536 at most).
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use super::reply::ReplySlot;
 
-/// Commands one tenant may have out before it is pinned.
-const MAX_HELD: usize = 16;
+/// Tenant names by admission number.
+type ByAdmission = BTreeMap<u64, Box<str>>;
 
-/// Index entries one admission inspects before it refuses. A tenant with a
-/// command out is skipped, moved to the back, and counts as one probe.
-const EVICT_PROBES: usize = 8;
+/// Where a tenant is filed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Filed {
+    /// Nowhere: it holds something.
+    No,
+    /// In the index: it holds nothing and no command is out.
+    Index,
+    /// Parked: it holds nothing but a command is out.
+    Parked,
+}
 
-/// The tenants of a shard, keyed by name, and the evictable ones by admission.
-pub(super) type Index = BTreeMap<u64, Box<str>>;
+/// The evictable tenants, and the ones that would be but for a command out.
+pub(super) struct Filing {
+    /// The evictable tenants.
+    index: ByAdmission,
+    /// The tenants that hold nothing and have a command out.
+    parked: ByAdmission,
+    /// Refused admissions since the parked tenants were last looked at.
+    credit: usize,
+}
+
+impl Filing {
+    /// No tenant filed.
+    fn new() -> Self {
+        Self {
+            index: BTreeMap::new(),
+            parked: BTreeMap::new(),
+            credit: 0,
+        }
+    }
+
+    /// File `cell` where it belongs once `empty` is known: nowhere when it holds
+    /// something, parked when a command is out, in the index otherwise. Called
+    /// after each apply, and after the runner holds a reply.
+    pub(super) fn file<S, M>(&mut self, cell: &mut TenantCell<S, M>, empty: bool) {
+        let want = if !empty {
+            Filed::No
+        } else if cell.in_flight() {
+            Filed::Parked
+        } else {
+            Filed::Index
+        };
+        if want == cell.filed {
+            return;
+        }
+        match cell.filed {
+            Filed::Index => self.index.remove(&cell.seq),
+            Filed::Parked => self.parked.remove(&cell.seq),
+            Filed::No => None,
+        };
+        match want {
+            Filed::Index => self.index.insert(cell.seq, cell.name.clone()),
+            Filed::Parked => self.parked.insert(cell.seq, cell.name.clone()),
+            Filed::No => None,
+        };
+        cell.filed = want;
+    }
+}
 
 /// One tenant's cell: its state and the command log it is the fold of.
 pub(super) struct TenantCell<S, M> {
@@ -36,16 +93,13 @@ pub(super) struct TenantCell<S, M> {
     pub(super) tail_bytes: usize,
     /// The tenant's name, its key in the table.
     name: Box<str>,
-    /// Admission order, renewed when a probe skips the tenant; its key in the
-    /// index.
+    /// Admission order, its key in the index.
     seq: u64,
-    /// Whether the tenant is filed in the index under `seq`.
-    filed: bool,
-    /// Replies the runner holds for commands this tenant has out, until their
-    /// answers settle them. At most [`MAX_HELD`].
+    /// Where the tenant is filed under `seq`.
+    filed: Filed,
+    /// Replies the runner holds for commands this tenant has out, one entry per
+    /// reply, until their answers settle them.
     held: Vec<Arc<ReplySlot>>,
-    /// Set when `held` overflowed: the tenant is never evictable again.
-    pinned: bool,
 }
 
 impl<S: Default, M> TenantCell<S, M> {
@@ -58,9 +112,8 @@ impl<S: Default, M> TenantCell<S, M> {
             tail_bytes: 0,
             name,
             seq,
-            filed: false,
+            filed: Filed::No,
             held: Vec::new(),
-            pinned: false,
         }
     }
 }
@@ -73,15 +126,11 @@ impl<S, M> TenantCell<S, M> {
         !self.held.is_empty()
     }
 
-    /// Record that the runner took `slot` for a command. Past [`MAX_HELD`] the
-    /// tenant is pinned instead, so no answer can find it gone.
+    /// Record that the runner took `slot` for a command. Every command of one
+    /// request's chain holds the same slot, so a slot already held is not
+    /// recorded again: the list is as long as the tenant has requests out.
     pub(super) fn hold(&mut self, slot: Arc<ReplySlot>) {
-        if self.in_flight() && self.held.len() >= MAX_HELD {
-            lgwks_std::trace::warn!(
-                tenant = &*self.name,
-                "cell: too many commands are out; the tenant is pinned"
-            );
-            self.pinned = true;
+        if self.held.iter().any(|held| Arc::ptr_eq(held, &slot)) {
             return;
         }
         self.held.push(slot);
@@ -105,8 +154,8 @@ pub(super) enum Admission {
 pub(super) struct Shard<S, M> {
     /// The tenants by name.
     pub(super) table: BTreeMap<Box<str>, TenantCell<S, M>>,
-    /// The evictable tenants by admission order.
-    pub(super) index: Index,
+    /// The evictable and the parked tenants.
+    pub(super) filing: Filing,
     /// The most tenants the shard holds.
     capacity: usize,
     /// The admission number the next tenant takes.
@@ -118,17 +167,10 @@ impl<S: Default, M> Shard<S, M> {
     pub(super) fn new(capacity: usize) -> Self {
         Self {
             table: BTreeMap::new(),
-            index: BTreeMap::new(),
+            filing: Filing::new(),
             capacity,
             next_seq: 0,
         }
-    }
-
-    /// The next admission number.
-    fn take_seq(&mut self) -> u64 {
-        let seq = self.next_seq;
-        self.next_seq = seq.saturating_add(1);
-        seq
     }
 
     /// Make room for `tenant` if it is new, dropping the oldest evictable
@@ -145,7 +187,8 @@ impl<S: Default, M> Shard<S, M> {
             );
             return Admission::Refused;
         }
-        let seq = self.take_seq();
+        let seq = self.next_seq;
+        self.next_seq = seq.saturating_add(1);
         self.table
             .insert(tenant.into(), TenantCell::new(tenant.into(), seq));
         if full {
@@ -155,56 +198,38 @@ impl<S: Default, M> Shard<S, M> {
         }
     }
 
-    /// Drop the oldest evictable tenant that has no command out, looking at no
-    /// more than [`EVICT_PROBES`] of them. A skipped tenant goes to the back of
-    /// the index, so the probes of the next admission reach past it.
+    /// Drop the oldest evictable tenant. When the index is empty the parked
+    /// tenants are looked at first, in case an answer settled a reply without
+    /// reaching the shard; that look costs the parked tenants, and is made once
+    /// per as many refusals, so a flood of newcomers pays `O(1)` each.
     fn evict_one(&mut self) -> bool {
-        let mut skipped: Vec<Box<str>> = Vec::new();
-        let mut dropped = false;
-        for _ in 0..EVICT_PROBES {
-            let Some((_, name)) = self.index.pop_first() else {
-                break;
-            };
-            let Some(cell) = self.table.get_mut(&name) else {
-                lgwks_std::trace::warn!(
-                    tenant = &*name,
-                    "cell: the index named a tenant the table lacks"
-                );
-                continue;
-            };
-            cell.filed = false;
-            if cell.in_flight() {
-                skipped.push(name);
-                continue;
-            }
-            self.table.remove(&name);
-            dropped = true;
-            break;
+        if self.filing.index.is_empty() {
+            self.release_settled();
         }
-        for name in skipped {
-            let seq = self.take_seq();
-            if let Some(cell) = self.table.get_mut(&name) {
-                cell.seq = seq;
-                cell.filed = true;
-                self.index.insert(seq, name);
+        while let Some((_, name)) = self.filing.index.pop_first() {
+            if self.table.remove(&name).is_some() {
+                return true;
             }
+            lgwks_std::trace::warn!(
+                tenant = &*name,
+                "cell: the index named a tenant the table lacks"
+            );
         }
-        dropped
+        false
     }
 
-    /// File `cell` in `index` when it `empty` and may be dropped, and take it
-    /// out when it no longer is. Called after each apply.
-    pub(super) fn file(index: &mut Index, cell: &mut TenantCell<S, M>, empty: bool) {
-        match (empty && !cell.pinned, cell.filed) {
-            (true, false) => {
-                index.insert(cell.seq, cell.name.clone());
-                cell.filed = true;
+    /// File again the parked tenants whose replies have all settled.
+    fn release_settled(&mut self) {
+        self.filing.credit = self.filing.credit.saturating_add(1);
+        if self.filing.credit < self.filing.parked.len() {
+            return;
+        }
+        self.filing.credit = 0;
+        let names: Vec<Box<str>> = self.filing.parked.values().cloned().collect();
+        for name in names {
+            if let Some(cell) = self.table.get_mut(&name) {
+                self.filing.file(cell, true);
             }
-            (false, true) => {
-                index.remove(&cell.seq);
-                cell.filed = false;
-            }
-            (true, true) | (false, false) => {}
         }
     }
 }

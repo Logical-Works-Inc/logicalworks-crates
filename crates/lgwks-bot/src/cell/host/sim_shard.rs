@@ -1,17 +1,23 @@
 //! Simulations of one shard's admission and eviction (issue #1270).
 //!
 //! The fools are the newcomer that only reads, the flood of newcomers at a
-//! full shard, the tenant with a command out, the state whose comparison
-//! panics, and the tenant with more commands out than the host will count. The
-//! oracle is exact: the host's own counters, and the number of state
-//! comparisons a message costs, against the shard's contract (a newcomer to a
-//! full shard replaces the oldest tenant that holds nothing and has no command
-//! out, and is refused only when there is none).
+//! full shard, the tenant with a command out (one, a chain of them on one
+//! reply, or many at once), the many such tenants ahead of one evictable
+//! tenant, and the state whose comparison panics. The oracle is exact: the
+//! host's own counters, and the number of state comparisons a message costs,
+//! against the shard's contract (a newcomer to a full shard replaces the oldest
+//! tenant that holds nothing and has no command out, and is refused only when
+//! there is none), written once more as a model that keeps no index.
 
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use lgwks_std::seeded::{DrawError, Seeded};
+
 use super::CellHost;
+
+mod sim_busy;
 use crate::app::Principal;
 use crate::cell::{
     Cell, CellError, CellRefused, Delivery, DynHost, Effect, EffectRunner, HostCounts, ReplyRunner,
@@ -146,6 +152,12 @@ enum ShardFailed {
     Cell(CellError),
     /// A property did not hold; the host's counts at that moment.
     Broke(&'static str, HostCounts),
+    /// The seeded stream refused a draw.
+    Draw(DrawError),
+    /// A run left the model: the seed and what differed.
+    Diverged(u64, &'static str),
+    /// A run had no reply to send.
+    Empty,
 }
 
 impl std::fmt::Display for ShardFailed {
@@ -154,7 +166,16 @@ impl std::fmt::Display for ShardFailed {
             Self::Submit(ref refusal) => write!(f, "the host refused a submission: {refusal}"),
             Self::Cell(ref cause) => write!(f, "the host failed: {cause}"),
             Self::Broke(what, counts) => write!(f, "{what} ({counts:?})"),
+            Self::Draw(ref cause) => write!(f, "the seeded stream refused a draw: {cause}"),
+            Self::Diverged(seed, what) => write!(f, "seed {seed} left the model: {what}"),
+            Self::Empty => write!(f, "a run had no reply to send"),
         }
+    }
+}
+
+impl From<DrawError> for ShardFailed {
+    fn from(cause: DrawError) -> Self {
+        Self::Draw(cause)
     }
 }
 
@@ -249,35 +270,350 @@ fn a_default_tenant_with_a_command_out_is_not_evicted_and_its_answer_arrives()
     )
 }
 
-#[test]
-fn a_tenant_with_more_commands_out_than_the_host_counts_is_pinned() -> Result<(), ShardFailed> {
+/// A shard of two: a tenant with state, and `busy`, which holds nothing but
+/// has `commands` out, `chained` on one reply or each on its own. While they
+/// are out a newcomer is refused; once answered, the newcomer replaces `busy`.
+fn busy_tenant_turns_over(commands: usize, chained: bool) -> Result<(), ShardFailed> {
     let host = host(2)?;
-    let slots: Vec<Arc<ReplySlot>> = (0..20).map(|_| Arc::new(ReplySlot::new())).collect();
+    require(
+        &host,
+        ask(&host, "keep", Kind::Bump)?.status() == 200,
+        "a stateful tenant was admitted",
+    )?;
+    let slots: Vec<Arc<ReplySlot>> = (0..commands).map(|_| Arc::new(ReplySlot::new())).collect();
+    let first = slots.first().ok_or(ShardFailed::Empty)?;
     for slot in &slots {
-        post(&host, "busy", Kind::Hold, slot)?;
-    }
-    for slot in &slots {
-        post(&host, "busy", Kind::Answer, slot)?;
-        require(
+        post(
             &host,
-            slot.wait_blocking()?.status() == 200,
-            "every command's answer was served",
-        )?;
-    }
-    // Every command is answered, yet `busy` stays: it was pinned.
-    ask(&host, "a", Kind::Touch)?;
-    for newcomer in ["n1", "n2", "n3"] {
-        require(
-            &host,
-            ask(&host, newcomer, Kind::Touch)?.status() == 200,
-            "a newcomer replaced a tenant that holds nothing",
+            "busy",
+            Kind::Hold,
+            if chained { first } else { slot },
         )?;
     }
     require(
         &host,
-        ask(&host, "busy", Kind::Touch)?.status() == 200 && host.counts().evicted == 3,
-        "the pinned tenant stayed while the others turned over",
+        ask(&host, "n1", Kind::Touch)?.status() == 503,
+        "a newcomer took the place of a tenant with commands out",
+    )?;
+    for slot in &slots {
+        if chained && !Arc::ptr_eq(slot, first) {
+            continue;
+        }
+        post(&host, "busy", Kind::Answer, slot)?;
+        require(
+            &host,
+            slot.wait_blocking()?.status() == 200,
+            "every answer was served",
+        )?;
+    }
+    require(
+        &host,
+        ask(&host, "n1", Kind::Touch)?.status() == 200,
+        "a newcomer replaced the tenant whose commands were all answered",
+    )?;
+    let counts = host.counts();
+    require(
+        &host,
+        counts.evicted == 1 && counts.refused == 1 && counts.tenants == 2,
+        "one refusal while the commands were out, one eviction after",
     )
+}
+
+#[test]
+fn a_chain_of_seventeen_commands_on_one_reply_leaves_the_tenant_evictable_once_answered()
+-> Result<(), ShardFailed> {
+    busy_tenant_turns_over(17, true)
+}
+
+#[test]
+fn seventeen_concurrent_commands_leave_the_tenant_evictable_once_all_are_answered()
+-> Result<(), ShardFailed> {
+    busy_tenant_turns_over(17, false)
+}
+
+#[test]
+fn a_newcomer_replaces_the_one_evictable_tenant_behind_ten_with_commands_out()
+-> Result<(), ShardFailed> {
+    let host = host(12)?;
+    let slots: Vec<Arc<ReplySlot>> = (0..10).map(|_| Arc::new(ReplySlot::new())).collect();
+    for (at, slot) in slots.iter().enumerate() {
+        post(&host, &format!("out-{at}"), Kind::Hold, slot)?;
+    }
+    require(
+        &host,
+        ask(&host, "idle", Kind::Touch)?.status() == 200,
+        "an evictable tenant was admitted behind the busy ones",
+    )?;
+    require(
+        &host,
+        ask(&host, "keep", Kind::Bump)?.status() == 200,
+        "a stateful tenant was admitted",
+    )?;
+    require(
+        &host,
+        ask(&host, "n1", Kind::Touch)?.status() == 200,
+        "a newcomer was admitted in place of the evictable tenant",
+    )?;
+    let counts = host.counts();
+    require(
+        &host,
+        counts.evicted == 1 && counts.refused == 0 && counts.tenants == 12,
+        "the idle tenant was the one dropped, though ten were older",
+    )?;
+    for (at, slot) in slots.iter().enumerate() {
+        post(&host, &format!("out-{at}"), Kind::Answer, slot)?;
+        require(
+            &host,
+            slot.wait_blocking()?.into_body() == b"done",
+            "a busy tenant's answer reached its request",
+        )?;
+    }
+    Ok(())
+}
+
+/// Tenants a model run draws from.
+const MODEL_IDS: u64 = 40;
+/// The shard's capacity in a model run: one slot is the sentinel's.
+const MODEL_CEILING: usize = 12;
+/// Messages a model run sends.
+const MODEL_STEPS: u64 = 3_000;
+/// Stateful tenants a model run allows, so the shard keeps turning over.
+const MODEL_STATEFUL: usize = 4;
+/// Seeds a model test runs.
+const MODEL_SEEDS: u64 = 3;
+
+/// What a message asks in a model run.
+#[derive(Clone, Copy)]
+enum Act {
+    /// Read the count.
+    Touch,
+    /// Add one to the count.
+    Bump,
+    /// Send a command out.
+    Hold,
+    /// Answer one of the tenant's commands.
+    Answer,
+}
+
+/// What the model says a message gets.
+enum Expect {
+    /// The shard was full of tenants to keep.
+    Refused,
+    /// The reply body.
+    Body(Vec<u8>),
+    /// The runner holds the reply.
+    Held,
+}
+
+/// The model's tenant.
+struct Seen {
+    /// Admission order.
+    seq: u64,
+    /// Bumps.
+    count: u64,
+    /// Commands out.
+    out: usize,
+}
+
+/// The shard's contract, written without an index: a full shard drops the
+/// oldest tenant with no state and no command out.
+struct Model {
+    /// The tenants held.
+    live: BTreeMap<String, Seen>,
+    /// The admission number the next tenant takes.
+    next: u64,
+    /// Tenants dropped.
+    evicted: u64,
+    /// Newcomers refused.
+    refused: u64,
+}
+
+impl Model {
+    /// Admit `name`, dropping the oldest evictable tenant when full; whether
+    /// it is now held.
+    fn admit(&mut self, name: &str) -> bool {
+        if self.live.contains_key(name) {
+            return true;
+        }
+        if self.live.len() >= MODEL_CEILING {
+            let oldest = self
+                .live
+                .iter()
+                .filter(|&(_, seen)| seen.count == 0 && seen.out == 0)
+                .min_by_key(|&(_, seen)| seen.seq)
+                .map(|(name, _)| name.clone());
+            let Some(oldest) = oldest else {
+                self.refused = self.refused.saturating_add(1);
+                return false;
+            };
+            self.live.remove(&oldest);
+            self.evicted = self.evicted.saturating_add(1);
+        }
+        let seq = self.next;
+        self.next = seq.saturating_add(1);
+        self.live.insert(
+            name.to_owned(),
+            Seen {
+                seq,
+                count: 0,
+                out: 0,
+            },
+        );
+        true
+    }
+
+    /// What `act` on `name` gets, and the tenant's new state.
+    fn serve(&mut self, name: &str, act: Act) -> Expect {
+        if !self.admit(name) {
+            return Expect::Refused;
+        }
+        let Some(seen) = self.live.get_mut(name) else {
+            return Expect::Refused;
+        };
+        match act {
+            Act::Touch => {}
+            Act::Bump => seen.count = seen.count.saturating_add(1),
+            Act::Hold => {
+                seen.out = seen.out.saturating_add(1);
+                return Expect::Held;
+            }
+            Act::Answer => {
+                seen.out = seen.out.saturating_sub(1);
+                return Expect::Body(b"done".to_vec());
+            }
+        }
+        Expect::Body(seen.count.to_string().into_bytes())
+    }
+
+    /// Tenants holding state.
+    fn stateful(&self) -> usize {
+        self.live.values().filter(|seen| seen.count > 0).count()
+    }
+}
+
+/// Fold an answer into the trace hash.
+fn fold(hash: u64, status: u16, body: &[u8]) -> u64 {
+    body.iter()
+        .chain(&status.to_le_bytes())
+        .fold(hash, |hash, byte| {
+            (hash ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3)
+        })
+}
+
+/// Whether a settled answer is what the model expects.
+fn agrees(expect: &Expect, status: u16, body: &[u8]) -> bool {
+    match *expect {
+        Expect::Refused => status == 503,
+        Expect::Body(ref want) => status == 200 && body == want.as_slice(),
+        Expect::Held => false,
+    }
+}
+
+/// One seeded run: tenants with commands out, answered in either order, against
+/// the model; the trace hash of every answer.
+fn model_run(seed: u64) -> Result<u64, ShardFailed> {
+    let mut stream = Seeded::from_seed(seed);
+    let host = host(MODEL_CEILING)?;
+    let mut model = Model {
+        live: BTreeMap::new(),
+        next: 0,
+        evicted: 0,
+        refused: 0,
+    };
+    let mut pending: BTreeMap<String, VecDeque<Arc<ReplySlot>>> = BTreeMap::new();
+    let mut trace = 0xcbf2_9ce4_8422_2325_u64;
+    // A stateful tenant no draw touches: asking it waits out every earlier
+    // message, so a held message's fate is settled by then.
+    model.serve("sync", Act::Bump);
+    ask(&host, "sync", Kind::Bump)?;
+    for _ in 0..MODEL_STEPS {
+        let name = format!("t{}", stream.below(MODEL_IDS)?);
+        let waiting = pending
+            .get(&name)
+            .into_iter()
+            .map(VecDeque::len)
+            .sum::<usize>();
+        let act = match stream.below(8)? {
+            0 if model.stateful() < MODEL_STATEFUL => Act::Bump,
+            1..=2 => Act::Hold,
+            3..=6 if waiting > 0 => Act::Answer,
+            _ => Act::Touch,
+        };
+        let newest = stream.below(2)? == 1;
+        let expect = model.serve(&name, act);
+        let answered = match act {
+            Act::Touch | Act::Bump => {
+                let kind = if matches!(act, Act::Bump) {
+                    Kind::Bump
+                } else {
+                    Kind::Touch
+                };
+                let response = ask(&host, &name, kind)?;
+                Some((response.status(), response.into_body()))
+            }
+            Act::Hold => {
+                let slot = Arc::new(ReplySlot::new());
+                post(&host, &name, Kind::Hold, &slot)?;
+                ask(&host, "sync", Kind::Touch)?;
+                match expect {
+                    Expect::Held if !slot.is_settled() => {
+                        pending.entry(name.clone()).or_default().push_back(slot);
+                        None
+                    }
+                    Expect::Refused if slot.is_settled() => {
+                        let response = slot.wait_blocking()?;
+                        Some((response.status(), response.into_body()))
+                    }
+                    Expect::Held | Expect::Refused | Expect::Body(_) => {
+                        lgwks_std::trace::warn!(seed, "sim_shard: a held message left the model");
+                        return Err(ShardFailed::Diverged(seed, "a held message's fate"));
+                    }
+                }
+            }
+            Act::Answer => {
+                let slots = pending.entry(name.clone()).or_default();
+                let taken = if newest {
+                    slots.pop_back()
+                } else {
+                    slots.pop_front()
+                };
+                let slot = taken.ok_or(ShardFailed::Empty)?;
+                post(&host, &name, Kind::Answer, &slot)?;
+                let response = slot.wait_blocking()?;
+                Some((response.status(), response.into_body()))
+            }
+        };
+        if let Some((status, body)) = answered {
+            if !agrees(&expect, status, &body) {
+                lgwks_std::trace::warn!(seed, status, "sim_shard: the host left the model");
+                return Err(ShardFailed::Diverged(seed, "an answer"));
+            }
+            trace = fold(trace, status, &body);
+        }
+    }
+    let counts = host.counts();
+    let same = counts.evicted == model.evicted
+        && counts.refused == model.refused
+        && counts.tenants == model.live.len();
+    if !same {
+        lgwks_std::trace::warn!(seed, ?counts, "sim_shard: the counts left the model");
+        return Err(ShardFailed::Diverged(seed, "the counts"));
+    }
+    Ok(fold(trace, 0, &counts.evicted.to_le_bytes()))
+}
+
+#[test]
+fn sim_a_shard_with_commands_out_follows_the_model_and_replays_by_seed() -> Result<(), ShardFailed>
+{
+    for seed in 0..MODEL_SEEDS {
+        let first = model_run(seed)?;
+        let again = model_run(seed)?;
+        if first != again {
+            lgwks_std::trace::warn!(seed, first, again, "sim_shard: a seed replayed differently");
+            return Err(ShardFailed::Diverged(seed, "the replay"));
+        }
+    }
+    Ok(())
 }
 
 #[test]
@@ -342,14 +678,21 @@ fn sim_a_flood_of_newcomers_at_a_full_shard_costs_one_comparison_each() -> Resul
     for tenant in 0..ceiling {
         ask(&readers, &format!("t{tenant}"), Kind::Probe)?;
     }
+    // A worker answers, then compares the tenant's state and files it: a
+    // message of a tenant whose comparisons are not counted waits that out. It
+    // replaces one tenant, before the flood and once more after it.
+    ask(&readers, "before", Kind::Touch)?;
     let before = COMPARES.load(Ordering::Relaxed);
     for newcomer in 0..FLOOD {
         ask(&readers, &format!("late-{newcomer}"), Kind::Probe)?;
     }
+    ask(&readers, "after", Kind::Touch)?;
     let counts = readers.counts();
     require(
         &readers,
-        compared_since(before) == FLOOD && counts.evicted == FLOOD && counts.refused == 0,
+        compared_since(before) == FLOOD
+            && counts.evicted == FLOOD.saturating_add(2)
+            && counts.refused == 0,
         "each reading newcomer cost one comparison and replaced one tenant",
     )?;
     // Stateful tenants only: nothing may go, and a refused newcomer costs no
@@ -358,6 +701,8 @@ fn sim_a_flood_of_newcomers_at_a_full_shard_costs_one_comparison_each() -> Resul
     for tenant in 0..ceiling {
         ask(&hot, &format!("t{tenant}"), Kind::Hot)?;
     }
+    // The refused newcomer that waits out the last fill's comparison.
+    ask(&hot, "before", Kind::Hot)?;
     let before = COMPARES.load(Ordering::Relaxed);
     for newcomer in 0..FLOOD {
         ask(&hot, &format!("late-{newcomer}"), Kind::Hot)?;
@@ -365,7 +710,9 @@ fn sim_a_flood_of_newcomers_at_a_full_shard_costs_one_comparison_each() -> Resul
     let counts = hot.counts();
     require(
         &hot,
-        compared_since(before) == 0 && counts.refused == FLOOD && counts.evicted == 0,
+        compared_since(before) == 0
+            && counts.refused == FLOOD.saturating_add(1)
+            && counts.evicted == 0,
         "a refused newcomer cost no comparison",
     )
 }
