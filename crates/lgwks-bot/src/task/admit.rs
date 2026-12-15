@@ -4,14 +4,16 @@
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use crate::cap::{Cap, Deficit, Shortage, uncovered};
 use crate::effect::RunId;
 use crate::gate::GrantSet;
 use crate::registry::DomainRegistry;
+use crate::rt::clock::{Clock, TimeSource};
 use crate::rt::runtime::Handle;
 use crate::rt::sync::{OwnedSemaphorePermit, Semaphore};
+use crate::rt::time;
 use crate::script::run_store::AuthorityCheck;
 use crate::script::{FlowError, Scope, TrailEntry};
 
@@ -70,7 +72,7 @@ impl Host {
     /// holds the last permit while waiting, because it never waits for one.
     pub(super) async fn admit(
         &self,
-        started: Instant,
+        started_at: Duration,
         task: &TaskName,
     ) -> Result<Permit, AdmissionFailure> {
         // Both refusals here are distinct facts and both are reported as
@@ -95,18 +97,19 @@ impl Host {
             lgwks_std::trace::debug!(error = ?refusal.as_ref().err(), "admit: returning an error to the caller");
             return refusal;
         }
-        // The wait for a permit is bounded in real time, charged to the run's
-        // deadline. It is a wait on other runs releasing capacity — a real
-        // event no logical clock can hurry — so the host's declared clock
-        // governs the body's `within`, not this queue.
+        // The wait for a permit is bounded on the host's declared clock, charged
+        // to the run's deadline: the same timeline the body's `within` reads, so
+        // a simulation that advances the clock expires a queued run exactly and
+        // two runs of one seed see one admission time. Boxed, so a nested run's
+        // frame pays a pointer for the race rather than the race.
         let deadline = self.inner.limits.default_deadline();
-        let remaining = deadline.saturating_sub(started.elapsed());
+        let remaining = deadline.saturating_sub(self.inner.clock.now().saturating_sub(started_at));
         let waiting = self
             .inner
             .token
             .run_until_cancelled(Semaphore::acquire_owned(Arc::clone(&self.inner.admission)));
-        match crate::rt::time::timeout(remaining, waiting).await {
-            Ok(Some(Ok(permit))) if !self.inner.token.is_cancelled() => Ok(Permit::Held(permit)),
+        match Box::pin(within_budget(&self.inner.clock, remaining, waiting)).await {
+            Some(Some(Ok(permit))) if !self.inner.token.is_cancelled() => Ok(Permit::Held(permit)),
             // A permit acquired after the stop is not an admission. The stop
             // ends the runs in flight, their permits go to the queued waiters in
             // release order, and a waiter polled before it observes the stop
@@ -117,20 +120,20 @@ impl Host {
             // which the channel under the token does not fix, so the same
             // schedule could report the same run either way. Dropping the permit
             // hands it back and the run is `Refused`, whatever that order was.
-            Ok(Some(Ok(_after_the_stop))) => Err(AdmissionFailure::Refused(Refused {
+            Some(Some(Ok(_after_the_stop))) => Err(AdmissionFailure::Refused(Refused {
                 at: Arc::from(task.as_str()),
             })),
             // The semaphore is closed only if a `Host` closed it, and it never
             // does. Typed rather than panicked because the invariant that makes
             // this unreachable is a claim, not a proof, and a budget that is
             // closed is a fact the caller needs rather than a panic.
-            Ok(Some(Err(_closed))) => Err(AdmissionFailure::Failed(FlowError::failed(
+            Some(Some(Err(_closed))) => Err(AdmissionFailure::Failed(FlowError::failed(
                 "the host's admission budget is closed",
             ))),
-            Ok(None) => Err(AdmissionFailure::Refused(Refused {
+            Some(None) => Err(AdmissionFailure::Refused(Refused {
                 at: Arc::from(task.as_str()),
             })),
-            Err(_elapsed) => Err(AdmissionFailure::DeadlineExceeded(FlowError::TimedOut {
+            None => Err(AdmissionFailure::DeadlineExceeded(FlowError::TimedOut {
                 at: Arc::from(BODY_STEP),
                 after: deadline,
             })),
@@ -232,6 +235,39 @@ impl Host {
             installation: &self.inner,
             permit,
             held,
+        }
+    }
+}
+
+/// Run `work` for at most `budget` on `clock`: `Some` with its output, or `None`
+/// when the budget ran out first.
+///
+/// A wall clock's budget is the engine's timer. A virtual clock's is parked on
+/// the clock until a caller advances it, which no engine timer can see, and a
+/// real timer of the same length beside it is the watchdog `within` also arms,
+/// so a virtual clock nobody advances still cannot hold a queued run forever.
+/// The work is polled first, so a permit that is free is taken at a zero budget.
+async fn within_budget<T>(
+    clock: &Clock,
+    budget: Duration,
+    work: impl Future<Output = T>,
+) -> Option<T> {
+    match clock.source() {
+        TimeSource::Wall => match time::timeout(budget, work).await {
+            Ok(done) => Some(done),
+            Err(elapsed) => {
+                lgwks_std::trace::debug!(%elapsed, "admit: the wait for a permit outlived its budget");
+                None
+            }
+        },
+        TimeSource::Virtual => {
+            let mut work = std::pin::pin!(work);
+            lgwks_deps::tokio::select! {
+                biased;
+                done = &mut work => Some(done),
+                () = clock.sleep(budget) => None,
+                () = time::sleep(budget) => None,
+            }
         }
     }
 }
