@@ -9,7 +9,7 @@ breaks are listed explicitly under the crate.
 
 ## Releases, newest first
 
-- lgwks_std 8.1.0 / lgwks_bot 13.1.0 / lgwks_auth 0.3.6 - 2026-12-15: [notes](docs/governance/ledger-2026-12-10.md)
+- lgwks_std 8.1.0 / lgwks_deps 9.4.0 / lgwks_auth 0.3.6 / lgwks_bot 13.1.0 - 2026-12-15: [notes](docs/governance/ledger-2026-12-10.md)
 - lgwks_std 8.0.1 / lgwks_ast 6.3.2 / lgwks_deps 9.3.3 / lgwks_auth 0.3.5 / lgwks_bot 13.0.1 - 2026-12-15: [notes](docs/governance/ledger-2026-12-10.md)
 - lgwks_search 0.1.1 - 2026-12-15: [notes](docs/governance/ledger-2026-12-10.md)
 - lgwks_std 8.0.0 / lgwks_ast 6.3.1 / lgwks_deps 9.3.2 / lgwks_auth 0.3.4 / lgwks_macros 2.2.2 / lgwks_bot 13.0.0 / drishti 0.5.0 / lgwks_search 0.1.0 / lgwks_rag 0.1.0 - 2026-12-14: [notes](docs/adr/0122-the-workspace-carries-the-whole-lint-floor.md)

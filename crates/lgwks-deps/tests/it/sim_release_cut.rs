@@ -15,6 +15,7 @@
 
 use std::collections::BTreeSet;
 use std::error::Error;
+use std::ffi::OsStr;
 use std::fmt::Write as _;
 use std::fs;
 use std::path::Path;
@@ -43,15 +44,20 @@ enum Step {
     Patch,
 }
 
-/// `version` raised by `step`, the lower parts reset.
-fn raised(version: &str, step: Step) -> Result<String, Box<dyn Error>> {
+/// The three numbers of `version`, refused when it holds another count.
+fn parts(version: &str) -> Result<[u64; 3], Box<dyn Error>> {
     let numbers = version
         .split('.')
         .map(str::parse::<u64>)
         .collect::<Result<Vec<_>, _>>()?;
-    let &[major, minor, patch] = numbers.as_slice() else {
-        return Err(format!("{version} is not three numbers").into());
-    };
+    let three = <[u64; 3]>::try_from(numbers)
+        .map_err(|numbers| format!("{version} holds {} numbers, not 3", numbers.len()))?;
+    Ok(three)
+}
+
+/// `version` raised by `step`, the lower parts reset.
+fn raised(version: &str, step: Step) -> Result<String, Box<dyn Error>> {
+    let [major, minor, patch] = parts(version)?;
     Ok(match step {
         Step::Major => format!("{}.0.0", major.saturating_add(1)),
         Step::Minor => format!("{major}.{}.0", minor.saturating_add(1)),
@@ -182,7 +188,12 @@ fn one(sites: &[Site], members: &[Release], seed: u64) -> Result<u64, Box<dyn Er
             .zip(now.lines())
             .filter(|pair| pair.0 != pair.1)
             .count();
-        assert_eq!(changed, touched, "seed {seed}: {} moves only pins", old.label());
+        assert_eq!(
+            changed,
+            touched,
+            "seed {seed}: {} moves only pins",
+            old.label()
+        );
         if touched == 0 {
             assert_eq!(was, now, "seed {seed}: {} is untouched", old.label());
         } else {
@@ -192,13 +203,18 @@ fn one(sites: &[Site], members: &[Release], seed: u64) -> Result<u64, Box<dyn Er
     // A second run of the same plan moves nothing.
     let again = cut(&after, &plan)?;
     for (first, second) in after.iter().zip(&again) {
-        assert_eq!(first.text(), second.text(), "seed {seed}: {}", first.label());
+        assert_eq!(
+            first.text(),
+            second.text(),
+            "seed {seed}: {}",
+            first.label()
+        );
     }
     Ok(trace.hash())
 }
 
 /// Every seed judged twice, each replay to the same trace.
-fn replays(judge: impl Fn(u64) -> Result<u64, Box<dyn Error>>) -> TestResult {
+pub(crate) fn replays(judge: impl Fn(u64) -> Result<u64, Box<dyn Error>>) -> TestResult {
     for seed in 0..SEEDS {
         assert_eq!(
             judge(seed)?,
@@ -245,13 +261,7 @@ const BAD_NAMES: [&str; 5] = ["lgwks_kernel", "tokio", "", "lgwks_std ", "LGWKS_
 
 /// A version below `version`, or `None` for `0.0.0`.
 fn lowered(version: &str) -> Result<Option<String>, Box<dyn Error>> {
-    let numbers = version
-        .split('.')
-        .map(str::parse::<u64>)
-        .collect::<Result<Vec<_>, _>>()?;
-    let &[major, minor, patch] = numbers.as_slice() else {
-        return Err(format!("{version} is not three numbers").into());
-    };
+    let [major, minor, patch] = parts(version)?;
     Ok(if patch > 0 {
         Some(format!("{major}.{minor}.{}", patch.saturating_sub(1)))
     } else if minor > 0 {
@@ -381,23 +391,31 @@ fn mini_files() -> Vec<(&'static str, String)> {
     ]
 }
 
+/// Writes `text` at `relative` under `root`, making the directories above it.
+pub(crate) fn put(root: &Path, relative: &str, text: &str) -> TestResult {
+    let path = root.join(relative);
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    Ok(fs::write(path, text)?)
+}
+
 /// Writes the mini tree under `root`.
-fn lay_down(root: &Path) -> TestResult {
+pub(crate) fn lay_down(root: &Path) -> TestResult {
     for (relative, text) in mini_files() {
-        let path = root.join(relative);
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        fs::write(path, text)?;
+        put(root, relative, &text)?;
     }
     Ok(())
 }
 
 /// Every file of the mini tree as it is on disk now.
-fn on_disk(root: &Path) -> Result<Vec<(String, String)>, Box<dyn Error>> {
+pub(crate) fn on_disk(root: &Path) -> Result<Vec<(String, String)>, Box<dyn Error>> {
     let mut held = Vec::new();
     for (relative, _) in mini_files() {
-        held.push((relative.to_owned(), fs::read_to_string(root.join(relative))?));
+        held.push((
+            relative.to_owned(),
+            fs::read_to_string(root.join(relative))?,
+        ));
     }
     Ok(held)
 }
@@ -522,7 +540,11 @@ fn mini_sites() -> Vec<Site> {
             Kind::Manifest,
             "[package]\nname = \"b\"\nversion = \"4.5.6\"\n",
         ),
-        site("README.md", Kind::Readme, "| `a` | 1.2.3 |\n| `b` | 4.5.6 |\n"),
+        site(
+            "README.md",
+            Kind::Readme,
+            "| `a` | 1.2.3 |\n| `b` | 4.5.6 |\n",
+        ),
     ]
 }
 
@@ -551,7 +573,11 @@ fn release_cut_refuses_a_tree_it_cannot_make_agree() -> TestResult {
             "context7.json: tag gone-v1.0.0 names no member",
         ]
     );
-    let bare = [Site::new("crates/a/Cargo.toml", Kind::Manifest, "[lib]\nname = \"a\"\n")];
+    let bare = [Site::new(
+        "crates/a/Cargo.toml",
+        Kind::Manifest,
+        "[lib]\nname = \"a\"\n",
+    )];
     assert!(matches!(
         members_of(&bare),
         Err(CutError::NoPackage { ref label }) if label == "crates/a/Cargo.toml"
@@ -581,12 +607,18 @@ fn release_cut_bounds_refuse_and_recover() -> TestResult {
     fs::write(&big, "#".repeat(8_388_609))?;
     assert!(matches!(
         read_tree(&root),
-        Err(CutError::TooLarge { limit: 8_388_608, .. })
+        Err(CutError::TooLarge {
+            limit: 8_388_608,
+            ..
+        })
     ));
     fs::write(&big, small)?;
     assert_eq!(read_tree(&root)?.len(), 8);
     let refused = files_under(&root, 6, |name| name == "Cargo.lock", 3);
-    assert!(matches!(refused, Err(CutError::TooMany { limit: 3, .. })), "{refused:?}");
+    assert!(
+        matches!(refused, Err(CutError::TooMany { limit: 3, .. })),
+        "{refused:?}"
+    );
     let found = files_under(&root, 6, |name| name == "Cargo.lock", 1_000)?;
     let names: Vec<_> = found
         .iter()
@@ -597,9 +629,14 @@ fn release_cut_bounds_refuse_and_recover() -> TestResult {
     Ok(())
 }
 
-/// Runs the shipped binary at `root` with `arguments`.
-fn run_binary(root: &Path, arguments: &[&str]) -> Result<std::process::Output, Box<dyn Error>> {
+/// Runs the shipped binary at `root` with `arguments`, from `root` itself, so a
+/// run that lost its `--root` could reach nothing of the repository.
+pub(crate) fn run_binary<S: AsRef<OsStr>>(
+    root: &Path,
+    arguments: &[S],
+) -> Result<std::process::Output, Box<dyn Error>> {
     Ok(Command::new(env!("CARGO_BIN_EXE_release-pins"))
+        .current_dir(root)
         .arg("--root")
         .arg(root)
         .args(arguments)
@@ -618,7 +655,10 @@ fn release_pins_binary_cuts_a_tree_in_one_command() -> TestResult {
     let cut_run = run_binary(&root, &["lgwks_std", "8.1.0", "lgwks_bot", "13.1.0"])?;
     let stdout = String::from_utf8(cut_run.stdout)?;
     assert!(cut_run.status.success(), "{stdout}");
-    assert!(stdout.ends_with("release-pins: 8 file(s) written\n"), "{stdout}");
+    assert!(
+        stdout.ends_with("release-pins: 8 file(s) written\n"),
+        "{stdout}"
+    );
     let cut_tree = on_disk(&root)?;
     for (was, now) in untouched.iter().zip(&cut_tree) {
         let moves = !was.0.starts_with("target/");
@@ -639,7 +679,10 @@ fn release_pins_binary_cuts_a_tree_in_one_command() -> TestResult {
     assert_eq!(drift(&sites, &members_of(&sites)?), BTreeSet::new());
     let again = run_binary(&root, &["lgwks_std", "8.1.0", "lgwks_bot", "13.1.0"])?;
     assert!(again.status.success());
-    assert_eq!(String::from_utf8(again.stdout)?, "release-pins: 0 file(s) written\n");
+    assert_eq!(
+        String::from_utf8(again.stdout)?,
+        "release-pins: 0 file(s) written\n"
+    );
     for arguments in [
         &["lgwks_std", "8.0.9"][..],
         &["lgwks_std", "8.2.0", "nope", "1.0.0"][..],
@@ -666,7 +709,8 @@ const LARGE_LOCK: usize = 20_000;
 /// entry would take 4 x 10^8 comparisons.
 #[test]
 fn release_cut_a_lock_of_twenty_thousand_packages_is_cut_linearly() -> TestResult {
-    let mut lock = String::from("version = 4\n\n[[package]]\nname = \"core\"\nversion = \"1.0.0\"\n");
+    let mut lock =
+        String::from("version = 4\n\n[[package]]\nname = \"core\"\nversion = \"1.0.0\"\n");
     for index in 0..LARGE_LOCK {
         write!(
             lock,

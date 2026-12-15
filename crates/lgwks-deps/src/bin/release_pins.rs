@@ -34,7 +34,8 @@ use lgwks_deps::release_pins::{CutError, Release, cut, read_tree, write_tree};
 const MAX_PAIRS: usize = 64;
 
 /// How to call the binary, printed with an argument error.
-const USAGE: &str = "usage: release-pins [--root DIR] <package> <version> [<package> <version> ...]";
+const USAGE: &str =
+    "usage: release-pins [--root DIR] <package> <version> [<package> <version> ...]";
 
 /// Why a run did not complete.
 #[derive(Debug)]

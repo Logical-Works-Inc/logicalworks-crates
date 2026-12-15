@@ -151,6 +151,8 @@ mod sim_receipt_temp;
 mod sim_register_policy;
 /// The release cut, driven whole: one plan moves every pin, and only the pins.
 mod sim_release_cut;
+/// The release cut's bounds, refusals and grammars, each driven on its own branch.
+mod sim_release_cut_edges;
 /// Every release pin site held to the member manifests under seeded drift.
 mod sim_release_pins;
 mod sim_requirements_pages;
