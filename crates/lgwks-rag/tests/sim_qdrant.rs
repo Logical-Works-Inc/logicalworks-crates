@@ -379,7 +379,7 @@ fn child_engine_from_env() -> Result<(), RagError> {
 }
 
 /// Run this binary's child test with `settings` and the engine variables
-/// removed first; its `engine:` line and whole stdout.
+/// removed first; its `engine:` report and whole stdout.
 fn child(mode: &str, settings: &[(&str, &str)]) -> Result<(Option<String>, String), RagError> {
     let mut child = std::process::Command::new(std::env::current_exe().map_err(io)?);
     child
@@ -398,9 +398,11 @@ fn child(mode: &str, settings: &[(&str, &str)]) -> Result<(Option<String>, Strin
     let output = child.output().map_err(io)?;
     let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
     assert!(output.status.success(), "{settings:?}: {stdout}");
+    // libtest prints `test child_engine_from_env ... ` on the line the child
+    // then writes to, so the `engine:` report may start mid-line.
     let line = stdout
         .lines()
-        .find(|line| line.starts_with("engine: "))
+        .find_map(|line| line.find("engine: ").and_then(|at| line.get(at..)))
         .map(str::to_owned);
     Ok((line, stdout))
 }
