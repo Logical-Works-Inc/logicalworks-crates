@@ -53,6 +53,21 @@ pub(crate) struct Faults {
     pub(crate) hide_shard: bool,
     /// The `api-key` header of every request, in order.
     pub(crate) keys: Vec<Option<String>>,
+    /// How the points routes answer while set.
+    pub(crate) shape: Shape,
+}
+
+/// How the points routes answer: the shapes a real server may take that a
+/// client must still handle.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Shape {
+    /// The most points one scroll page returns, below what the client asked.
+    pub(crate) page_cap: Option<usize>,
+    /// A scroll that always names a next page and never ends.
+    pub(crate) endless_scroll: bool,
+    /// An upsert that stores only its first point, then fails, as a server
+    /// dying mid-batch would.
+    pub(crate) cut_upsert: bool,
 }
 
 /// `PUT /collections/{name}`: only the dense width matters here.
@@ -288,7 +303,7 @@ fn serve(stream: &mut TcpStream, state: &State, faults: &Mutex<Faults>) -> std::
         Some((path, _query)) => path,
         None => target,
     };
-    let forced = {
+    let (forced, shape) = {
         let mut faults = faults
             .lock()
             .map_err(|poisoned| std::io::Error::other(poisoned.to_string()))?;
@@ -297,8 +312,8 @@ fn serve(stream: &mut TcpStream, state: &State, faults: &Mutex<Faults>) -> std::
                 .find_map(|line| line.strip_prefix("api-key: "))
                 .map(|key| key.trim().to_owned()),
         );
-        let (status, only) = (faults.status, faults.only);
-        match status {
+        let (status, only, shape) = (faults.status, faults.only, faults.shape);
+        let forced = match status {
             Some(status) if only.is_none_or(|part| path.contains(part)) => {
                 Some(Err((status, "a fault the test set".to_owned())))
             }
@@ -312,7 +327,8 @@ fn serve(stream: &mut TcpStream, state: &State, faults: &Mutex<Faults>) -> std::
                 Some(Ok(json!({"local_shards": [], "remote_shards": []})))
             }
             None => None,
-        }
+        };
+        (forced, shape)
     };
     let answer = match forced {
         Some(answer) => answer,
@@ -320,7 +336,7 @@ fn serve(stream: &mut TcpStream, state: &State, faults: &Mutex<Faults>) -> std::
             let mut held = state
                 .lock()
                 .map_err(|poisoned| std::io::Error::other(poisoned.to_string()))?;
-            route(&mut held, verb, path, &body)
+            route(&mut held, verb, path, &body, shape)
         }
     };
     let (status, reply) = match answer {
@@ -349,6 +365,7 @@ fn route(
     verb: &str,
     path: &str,
     body: &[u8],
+    shape: Shape,
 ) -> Result<Value, Refusal> {
     let parts: Vec<&str> = path.trim_matches('/').split('/').collect();
     let missing = || ("404 Not Found", "no collection".to_owned());
@@ -406,7 +423,7 @@ fn route(
                 .shards
                 .get_mut(&key)
                 .ok_or_else(|| ("400 Bad Request", "shard key not found".to_owned()))?;
-            points(shard, verb, rest, body, &request)
+            points(shard, verb, rest, body, &request, shape)
         }
         _ => Err((
             "404 Not Found",
@@ -444,12 +461,18 @@ fn points(
     rest: &[&str],
     body: &[u8],
     request: &Value,
+    shape: Shape,
 ) -> Result<Value, Refusal> {
     let filter = request.get("filter");
     match (verb, rest) {
         ("put", []) => {
             let upsert: Upsert = parsed(body)?;
-            for point in upsert.points {
+            let kept = if shape.cut_upsert {
+                1
+            } else {
+                upsert.points.len()
+            };
+            for point in upsert.points.into_iter().take(kept) {
                 shard.insert(
                     point.id,
                     Point {
@@ -458,6 +481,10 @@ fn points(
                         payload: point.payload,
                     },
                 );
+            }
+            if shape.cut_upsert {
+                lgwks_std::trace::debug!("fake qdrant: the upsert was cut after one point");
+                return Err(("503 Service Unavailable", "the upsert was cut".to_owned()));
             }
             Ok(json!({"status": "completed"}))
         }
@@ -471,6 +498,14 @@ fn points(
                 .and_then(Value::as_u64)
                 .and_then(|limit| usize::try_from(limit).ok())
                 .ok_or_else(|| ("400 Bad Request", "a scroll needs a limit".to_owned()))?;
+            if shape.endless_scroll {
+                let next = "00000000-0000-0000-0000-000000000000";
+                return Ok(json!({"points": [], "next_page_offset": next}));
+            }
+            let limit = match shape.page_cap {
+                Some(cap) => limit.min(cap),
+                None => limit,
+            };
             let from = request.get("offset").and_then(Value::as_str);
             let mut found: Vec<(&String, &Point)> = shard
                 .iter()

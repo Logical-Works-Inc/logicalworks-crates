@@ -117,16 +117,8 @@ impl<E: Embedder> Index<E> {
     /// # drop(index); Ok(()) }
     /// ```
     pub fn open(path: &Path, engine: Engine, embedder: E) -> Result<Self, RagError> {
-        let connection = lgwks_deps::sqlite::open(path).map_err(RagError::store)?;
-        let version: u32 = connection
-            .query_row("PRAGMA user_version", [], |row| row.get(0))
-            .map_err(RagError::store)?;
-        // A 0.1 file keeps its passages until they are in the engine; only then
-        // does version 2 drop them. A refused open changes nothing.
-        let carried = version < 2;
-        if carried {
-            lgwks_deps::sqlite::migrate(&connection, 1, MIGRATIONS).map_err(RagError::store)?;
-        }
+        let mut connection = lgwks_deps::sqlite::open(path).map_err(RagError::store)?;
+        lgwks_deps::sqlite::migrate(&connection, 2, MIGRATIONS).map_err(RagError::store)?;
         connection
             .execute(
                 "INSERT OR IGNORE INTO meta(key, value) VALUES ('model', ?1)",
@@ -146,10 +138,7 @@ impl<E: Embedder> Index<E> {
         }
         let mut server = engine.server;
         server.bind(embedder.id(), embedder.dim())?;
-        if carried {
-            carry(&connection, &server, embedder.dim())?;
-        }
-        lgwks_deps::sqlite::migrate(&connection, 2, MIGRATIONS).map_err(RagError::store)?;
+        carry(&mut connection, &server, embedder.dim())?;
         Ok(Self {
             embedder,
             engine: server,
@@ -514,11 +503,31 @@ fn finished(held: &BTreeMap<String, usize>, hash: &str, parts: usize) -> bool {
     held.len() == 1 && held.get(hash) == Some(&parts)
 }
 
-/// Move a 0.1 file's documents into the engine, before version 2 drops them.
-/// The vectors are the file's own, from the same model. Run again after a
-/// crash, it lands on the same points.
-fn carry(connection: &rusqlite::Connection, engine: &Qdrant, dim: usize) -> Result<(), RagError> {
-    let docs: Vec<(String, String, String)> = connection
+/// Move a 0.1 file's documents into the engine, then drop its passage tables,
+/// under one write lock: a second opener waits, then finds nothing to move. A
+/// refused carry rolls back and keeps the tables for the next open. The
+/// vectors are the file's own, from the same model; no engine version is
+/// deleted, since another device may have written a newer one, and the next
+/// add of the document folds them.
+fn carry(
+    connection: &mut rusqlite::Connection,
+    engine: &Qdrant,
+    dim: usize,
+) -> Result<(), RagError> {
+    let tx = connection
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(RagError::store)?;
+    let tables: i64 = tx
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('docs', 'chunks')",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(RagError::store)?;
+    if tables == 0 {
+        return Ok(());
+    }
+    let docs: Vec<(String, String, String)> = tx
         .prepare("SELECT id, title, hash FROM docs ORDER BY id")
         .and_then(|mut statement| {
             statement
@@ -526,7 +535,7 @@ fn carry(connection: &rusqlite::Connection, engine: &Qdrant, dim: usize) -> Resu
                 .collect()
         })
         .map_err(RagError::store)?;
-    let mut chunks = connection
+    let mut chunks = tx
         .prepare("SELECT ord, text, vector FROM chunks WHERE doc_id = ?1 ORDER BY ord")
         .map_err(RagError::store)?;
     for (doc, title, hash) in &docs {
@@ -551,18 +560,18 @@ fn carry(connection: &rusqlite::Connection, engine: &Qdrant, dim: usize) -> Resu
                 vector,
             });
         }
-        let held = engine.versions(doc)?;
-        let stale: Vec<&str> = held
-            .keys()
-            .map(String::as_str)
-            .filter(|version| *version != hash.as_str())
-            .collect();
-        engine.replace(doc, title, hash, &stale, &stored)?;
+        engine.replace(doc, title, hash, &[], &stored)?;
     }
-    lgwks_std::trace::info!(
-        documents = docs.len(),
-        "lgwks_rag: a 0.1 file's documents moved into the engine"
-    );
+    drop(chunks);
+    tx.execute_batch("DROP TABLE chunks; DROP TABLE docs;")
+        .map_err(RagError::store)?;
+    tx.commit().map_err(RagError::store)?;
+    if !docs.is_empty() {
+        lgwks_std::trace::info!(
+            documents = docs.len(),
+            "lgwks_rag: a 0.1 file's documents moved into the engine"
+        );
+    }
     Ok(())
 }
 

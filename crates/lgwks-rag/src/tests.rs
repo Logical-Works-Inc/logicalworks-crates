@@ -122,8 +122,10 @@ fn a_replace_deletes_only_the_versions_it_read() -> Result<(), RagError> {
 }
 
 /// A 0.1 device file holds its passages; opening it with 0.2 moves them into
-/// the engine before version 2 drops the tables, and an open the model check
-/// refuses changes nothing (risk review of PR 1334, finding 3).
+/// the engine, then drops the tables. An open the model check or the engine
+/// refuses changes nothing, and the next open finishes the move. A version
+/// another device already wrote stays (risk review of PR 1334, round 2,
+/// findings 1 and 5).
 #[test]
 fn a_0_1_file_moves_its_documents_into_the_engine_before_dropping_them() -> Result<(), RagError> {
     let dir = unit_dir()?;
@@ -158,19 +160,39 @@ fn a_0_1_file_moves_its_documents_into_the_engine_before_dropping_them() -> Resu
             )
             .map_err(RagError::store)?;
     }
+    let mut other_device = engine()?.server;
+    other_device.bind("flat", 2)?;
+    other_device.replace(
+        "note",
+        "Trip",
+        "h0",
+        &[],
+        &[passage("00000000-0000-0000-0000-0000000000c0")],
+    )?;
     let refused = Index::open(&path, engine()?, Flat("other"));
     assert!(
         matches!(refused, Err(RagError::ModelMismatch { .. })),
         "{refused:?}"
     );
-    let store = lgwks_deps::sqlite::open(&path).map_err(RagError::store)?;
-    assert_eq!(
-        tables(&store).map_err(RagError::store)?,
-        2,
-        "a refused open drops nothing"
-    );
-    drop(store);
+    let left_by = |cause: &str| -> Result<(), RagError> {
+        let store = lgwks_deps::sqlite::open(&path).map_err(RagError::store)?;
+        let held = tables(&store).map_err(RagError::store)?;
+        assert_eq!(held, 2, "an open {cause} refuses drops nothing");
+        Ok(())
+    };
+    left_by("the model check")?;
+    if let Ok(mut faults) = qdrant.faults.lock() {
+        faults.status = Some("503 Service Unavailable");
+        faults.only = Some("/points");
+    }
+    let cut = Index::open(&path, engine()?, Flat("flat"));
+    assert!(matches!(cut, Err(RagError::Store { .. })), "{cut:?}");
+    left_by("the engine")?;
+    if let Ok(mut faults) = qdrant.faults.lock() {
+        faults.status = None;
+    }
     let index = Index::open(&path, engine()?, Flat("flat"))?;
+    let versions = other_device.versions("note")?;
     let hits = index.search("flights", 5)?;
     let found: Vec<(&str, &str)> = hits.iter().map(|hit| (hit.doc_id(), hit.title())).collect();
     let store = lgwks_deps::sqlite::open(&path).map_err(RagError::store)?;
@@ -183,5 +205,7 @@ fn a_0_1_file_moves_its_documents_into_the_engine_before_dropping_them() -> Resu
         "the 0.1 document is in the engine"
     );
     assert_eq!(left, 0, "and only then are the 0.1 tables gone");
+    let both = BTreeMap::from([("h0".to_owned(), 1), ("h1".to_owned(), 1)]);
+    assert_eq!(versions, both, "the carry deleted no engine version");
     Ok(())
 }

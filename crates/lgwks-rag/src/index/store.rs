@@ -6,9 +6,9 @@ use lgwks_deps::storefront::rusqlite::{self, OptionalExtension, params};
 use crate::RagError;
 use crate::profile::Profile;
 
-/// Version 1 is the 0.1 file, which held passages too. Version 2 drops them:
-/// passages live in the engine now (ADR 0126), and the file keeps the model
-/// and the profile.
+/// Version 1 is the 0.1 file, which held passages too. Version 2 drops its
+/// full-text index: passages live in the engine now (ADR 0126). Its `docs` and
+/// `chunks` tables stay until `carry` has moved them into the engine.
 pub(crate) const MIGRATIONS: &[&str] = &[
     "
     CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;
@@ -36,8 +36,6 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     DROP TRIGGER chunks_ai;
     DROP TRIGGER chunks_ad;
     DROP TABLE chunks_fts;
-    DROP TABLE chunks;
-    DROP TABLE docs;
 ",
 ];
 

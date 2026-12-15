@@ -6,6 +6,7 @@ mod common;
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use common::qdrant::Shape;
 use common::{WordHash, io, open, scratch};
 use lgwks_rag::{Doc, ENGINE_KEY_VAR, ENGINE_VAR, Engine, Hit, Index, RagError};
 
@@ -234,6 +235,80 @@ fn engine_refusals_reach_the_caller_and_a_cut_replace_is_finished() -> Result<()
     assert!(matches!(add, Err(RagError::Store { .. })), "{add:?}");
     assert!(matches!(search, Err(RagError::Store { .. })), "{search:?}");
     assert!(matches!(reopen, Err(RagError::Store { .. })), "{reopen:?}");
+    Ok(())
+}
+
+/// Set how the double's points routes answer.
+fn shape(dir: &common::Scratch, shape: Shape) -> Result<(), RagError> {
+    dir.qdrant
+        .faults
+        .lock()
+        .map_err(|poisoned| RagError::Store {
+            cause: poisoned.to_string(),
+        })?
+        .shape = shape;
+    Ok(())
+}
+
+/// A document of several passages, opening on `word`.
+fn long(word: &str) -> Doc {
+    let filler: Vec<String> = (0..600).map(|n| format!("f{n}")).collect();
+    Doc::new("long", "Long", &format!("{word} {}", filler.join(" ")))
+}
+
+/// A server that pages a scroll below the asked limit still has every
+/// passage read: the unchanged check and the limit count them all. A scroll
+/// that never ends is refused, never followed forever (risk review of PR 1334,
+/// round 2, finding 3).
+#[test]
+fn a_paged_scroll_reads_every_passage_and_an_endless_one_is_refused() -> Result<(), RagError> {
+    let dir = scratch("paging")?;
+    let first = open(&dir)?.add(&long("amber"))?;
+    assert!(first > 1, "the document spans {first} passages");
+    let index = open(&dir)?.max_passages(first);
+    let paged = Shape {
+        page_cap: Some(1),
+        ..Shape::default()
+    };
+    shape(&dir, paged)?;
+    assert_eq!(index.add(&long("amber"))?, 0, "unchanged across pages");
+    assert_eq!(
+        index.add(&long("cedar"))?,
+        first,
+        "every old passage is counted and replaced, so the limit holds"
+    );
+    let endless = Shape {
+        endless_scroll: true,
+        ..Shape::default()
+    };
+    shape(&dir, endless)?;
+    let refused = index.add(&long("amber"));
+    shape(&dir, Shape::default())?;
+    assert!(
+        matches!(refused, Err(RagError::Store { .. })),
+        "{refused:?}"
+    );
+    Ok(())
+}
+
+/// An upsert the server cuts after its first point leaves one passage of the
+/// version; the retry sees a short version, not a finished one, and writes it
+/// whole (risk review of PR 1334, round 2, finding 4).
+#[test]
+fn an_upsert_cut_after_its_first_point_is_written_whole_by_the_retry() -> Result<(), RagError> {
+    let dir = scratch("cut-upsert")?;
+    let index = open(&dir)?;
+    let cut_upsert = Shape {
+        cut_upsert: true,
+        ..Shape::default()
+    };
+    shape(&dir, cut_upsert)?;
+    let cut = index.add(&long("amber"));
+    shape(&dir, Shape::default())?;
+    assert!(matches!(cut, Err(RagError::Store { .. })), "{cut:?}");
+    let written = index.add(&long("amber"))?;
+    assert!(written > 1, "the retry writes all {written} passages");
+    assert_eq!(index.add(&long("amber"))?, 0, "and then it is finished");
     Ok(())
 }
 
