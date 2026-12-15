@@ -62,31 +62,61 @@ fn sim_a_real_jet_file_lists_and_reads_through_the_binary() -> TestResult {
     Ok(())
 }
 
-/// Writes `hostile.mdb` into `dir`: the Jet 3 fixture with an escape byte
-/// as the first letter of its table `Table1`.
-fn hostile_jet(dir: &Path) -> TestResult {
-    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+/// The bytes of one Jackcess fixture under `lgwks-std/tests/fixtures/access`.
+fn fixture_bytes(name: &str) -> Result<Vec<u8>, Box<dyn Error>> {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("..")
         .join("lgwks-std")
         .join("tests")
         .join("fixtures")
         .join("access")
-        .join("testV1997.mdb");
-    let mut image = std::fs::read(&fixture)?;
-    let name = b"Table1";
+        .join(name);
+    Ok(std::fs::read(path)?)
+}
+
+/// Lays `first` over the start of every place `image` spells `name`, which
+/// is how a table name's first letter is overwritten. Refuses an image that
+/// does not spell the name.
+fn overwrite_first(image: &mut [u8], name: &[u8], first: &[u8]) -> Result<(), Box<dyn Error>> {
     let mut hits = 0_usize;
     for at in 0..image.len().saturating_sub(name.len()) {
-        if image.get(at..at.saturating_add(name.len())) == Some(name.as_slice())
-            && let Some(first) = image.get_mut(at)
+        if image.get(at..at.saturating_add(name.len())) == Some(name)
+            && let Some(slot) = image.get_mut(at..at.saturating_add(first.len()))
         {
-            *first = 0x1B;
+            for (byte, new) in slot.iter_mut().zip(first) {
+                *byte = *new;
+            }
             hits = hits.saturating_add(1);
         }
     }
     if hits == 0 {
-        return refuse(String::from("the fixture no longer names Table1"));
+        return refuse(String::from("the fixture no longer spells the name"));
     }
-    std::fs::write(dir.join("hostile.mdb"), &image)?;
+    Ok(())
+}
+
+/// Writes `file` into `dir`: the Jet 3 fixture with `byte` as the first
+/// letter of its table `Table1`.
+fn hostile_jet_as(dir: &Path, file: &str, byte: u8) -> TestResult {
+    let mut image = fixture_bytes("testV1997.mdb")?;
+    overwrite_first(&mut image, b"Table1", &[byte])?;
+    std::fs::write(dir.join(file), &image)?;
+    Ok(())
+}
+
+/// Writes `hostile.mdb` into `dir`: the Jet 3 fixture with an escape byte
+/// as the first letter of its table `Table1`.
+fn hostile_jet(dir: &Path) -> TestResult {
+    hostile_jet_as(dir, "hostile.mdb", 0x1B)
+}
+
+/// Writes `file` into `dir`: the Jet 4 fixture whose table `test` is stored
+/// in UTF-16, with `unit` as the first letter of its name.
+fn hostile_jet4_as(dir: &Path, file: &str, unit: u16) -> TestResult {
+    let mut image = fixture_bytes("fixedNumericTestV2000.mdb")?;
+    let spelled: Vec<u8> = "test".encode_utf16().flat_map(u16::to_le_bytes).collect();
+    overwrite_first(&mut image, &spelled, &unit.to_le_bytes())?;
+    std::fs::write(dir.join(file), &image)?;
     Ok(())
 }
 
@@ -205,6 +235,152 @@ fn sim_no_legacy_printer_sends_a_raw_control_character_to_a_terminal() -> TestRe
     let exact = legacy(dir, &["ebcdic", "decode", "esc.ebc"])?;
     if text_at(&exact, "text")? != "A\u{1b}B" {
         return refuse(format!("the JSON text is not exact: {exact}"));
+    }
+    Ok(())
+}
+
+/// Every codepoint a terminal acts on but the tab: C0, DEL and C1.
+fn control_codepoints() -> Vec<char> {
+    (0x00_u32..=0x1F)
+        .chain(0x7F..=0x9F)
+        .filter(|&unit| unit != 0x09)
+        .filter_map(char::from_u32)
+        .collect()
+}
+
+/// One run of the binary over text that holds `found`: it must exit 0 or 2,
+/// pass no raw control character, and, when `escaped` is wanted, spell the
+/// text with `found` as `\u{..}`. Answers whether it exited 0.
+fn runs_clean(
+    dir: &Path,
+    argv: &[&str],
+    found: char,
+    escaped: Option<&str>,
+) -> Result<bool, Box<dyn Error>> {
+    let outcome = run_lgwks(dir, argv)?;
+    if outcome.code != Some(0) && outcome.code != Some(2) {
+        return refuse(format!(
+            "{argv:?} with U+{:04X} exited {:?}: {}",
+            u32::from(found),
+            outcome.code,
+            outcome.stderr
+        ));
+    }
+    if raw_control(&outcome.stdout) || raw_control(outcome.stderr.as_bytes()) {
+        return refuse(format!(
+            "{argv:?} with U+{:04X} printed a raw control character: {:?} {:?}",
+            u32::from(found),
+            String::from_utf8_lossy(&outcome.stdout),
+            outcome.stderr
+        ));
+    }
+    if let Some(wanted) = escaped {
+        let shown = format!(
+            "{}{}",
+            String::from_utf8_lossy(&outcome.stdout),
+            outcome.stderr
+        );
+        if !shown.contains(wanted) {
+            return refuse(format!(
+                "{argv:?} with U+{:04X} does not show {wanted}: {shown}",
+                u32::from(found)
+            ));
+        }
+    }
+    Ok(outcome.code == Some(0))
+}
+
+/// Every C0, DEL and C1 codepoint, taken from a file or from an argument,
+/// through every printer that shows file text and through the refusals that
+/// echo it: none reaches the terminal raw and each is spelled `\u{..}`.
+/// Known CSI (U+009B) and OSC (U+009D) among them, and CR, which rewrites a
+/// line.
+#[test]
+fn sim_every_control_codepoint_is_escaped_by_every_printer_and_refusal() -> TestResult {
+    let scratch = Scratch::fresh("legacy-controls")?;
+    let dir = scratch.dir();
+    let every = control_codepoints();
+    if every.len() != 64 || !every.contains(&'\r') || !every.contains(&'\u{9b}') {
+        return refuse(format!("the codepoint family is wrong: {}", every.len()));
+    }
+    std::fs::write(dir.join("all.ebc"), (0..=255_u8).collect::<Vec<u8>>())?;
+    for page in ["--page=037", "--page=500", "--page=1047", "--page=273"] {
+        let outcome = run_lgwks(dir, &["legacy", "ebcdic", "decode", "all.ebc", page])?;
+        if outcome.code != Some(0) || raw_control(&outcome.stdout) {
+            return refuse(format!(
+                "{page}: exit {:?}, raw {}",
+                outcome.code, outcome.stderr
+            ));
+        }
+        let shown = String::from_utf8(outcome.stdout)?;
+        // `decode` prints the text's own lines, so a newline stays one.
+        if let Some(missing) = every
+            .iter()
+            .filter(|&&found| found != '\n')
+            .find(|found| !shown.contains(&found.escape_unicode().to_string()))
+        {
+            return refuse(format!(
+                "{page}: U+{:04X} is not shown escaped",
+                u32::from(*missing)
+            ));
+        }
+    }
+    let mut answered = [0_usize; 3];
+    for found in every {
+        let spelled = found.escape_unicode().to_string();
+        let name = format!("a{found}b");
+        std::fs::write(
+            dir.join("job.jcl"),
+            format!("//ESC{found}J JOB (ACCT),'X'\n//STEP1 EXEC PGM=IEFBR14\n"),
+        )?;
+        std::fs::write(
+            dir.join("prog.cbl"),
+            format!(
+                "       IDENTIFICATION DIVISION.\n       PROGRAM-ID. PAY{found}.\n       PROCEDURE DIVISION.\n           STOP RUN.\n"
+            ),
+        )?;
+        runs_clean(dir, &["legacy", "explain", "job.jcl"], found, None)?;
+        runs_clean(dir, &["legacy", "explain", "prog.cbl"], found, None)?;
+        if let Ok(byte) = u8::try_from(u32::from(found))
+            && byte < 0x80
+        {
+            hostile_jet_as(dir, "j3.mdb", byte)?;
+            let wanted = format!("{spelled}able1");
+            let shown = runs_clean(
+                dir,
+                &["legacy", "access", "list", "j3.mdb"],
+                found,
+                Some(&wanted),
+            )?;
+            answered[0] = answered[0].saturating_add(usize::from(shown));
+        }
+        if let Ok(unit) = u16::try_from(u32::from(found)) {
+            hostile_jet4_as(dir, "j4.mdb", unit)?;
+            let wanted = format!("{spelled}est");
+            let shown = runs_clean(
+                dir,
+                &["legacy", "access", "list", "j4.mdb"],
+                found,
+                Some(&wanted),
+            )?;
+            answered[1] = answered[1].saturating_add(usize::from(shown));
+        }
+        if found != '\0' {
+            let wanted = format!("a{spelled}b");
+            runs_clean(dir, &["legacy", "cfb", &name], found, Some(&wanted))?;
+            runs_clean(
+                dir,
+                &["legacy", "access", "rows", "j4.mdb", &name],
+                found,
+                None,
+            )?;
+            answered[2] = answered[2].saturating_add(1);
+        }
+    }
+    if answered[0] < 20 || answered[1] < 50 || answered[2] < 60 {
+        return refuse(format!(
+            "too few runs answered to prove the rest: {answered:?}"
+        ));
     }
     Ok(())
 }

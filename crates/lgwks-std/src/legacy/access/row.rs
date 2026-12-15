@@ -4,22 +4,24 @@
 //! Jet 4 row: `[num_cols u16][fixed][variable][eod u16][offsets reversed]
 //! [var_len u16][null mask]`. Jet 3 row: `[num_cols u8][fixed][variable]
 //! [eod u8][offsets reversed][jump table][var_len u8][null mask]`, where an
-//! offset past 255 is its byte plus 255 for every jump entry at or below its
-//! index (Jackcess `TableImpl.readJumpTableVarColOffsets`). The null mask has
+//! offset stores the low byte of its position and adds 256 for every jump
+//! entry at or below its index, and a row of `n` bytes holds `(n - 1) / 256`
+//! entries (Jackcess `TableImpl.readJumpTableVarColOffsets`, whose
+//! `MAX_BYTE` is 256; mdbtools `mdb_crack_row3`). The null mask has
 //! one bit per column number, low bit first, and a set bit means the value is
 //! present. A table with no variable-length columns writes none of the
 //! variable part: its row is the fixed area and the null mask (Jackcess
 //! `createRow` guards the trailer with `_maxVarColumnCount > 0`).
 
-use super::data::rows_on_page;
+use super::data::{is_table_data, rows_on_page};
 use super::source::PageSource;
 use super::tdef::TableDef;
 use super::usage::owned_pages;
 use super::{AccessError, Budget, DbVersion, mismatch};
 use crate::legacy::get_u16_le;
 
-/// The step of a Jet 3 offset: one byte holds 0 to 255.
-const JUMP: usize = 255;
+/// The step of a Jet 3 offset: it keeps one byte and a jump entry adds 256.
+const JUMP: usize = 256;
 
 /// A row whose own tables contradict its length.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -208,7 +210,9 @@ impl<'row> RowView<'row> {
 
 /// Hands every live row of the table to `visit`, in page order.
 ///
-/// Rows are counted against the record ceiling as they are met.
+/// Rows are counted against the record ceiling as they are met. Every page
+/// the usage map marks is a charged visit, and one that is not a data page of
+/// this table is passed by.
 pub(crate) fn for_each(
     source: &PageSource<'_>,
     def: &TableDef,
@@ -219,7 +223,11 @@ pub(crate) fn for_each(
     let jet3 = source.version() == DbVersion::Jet3;
     for page in owned_pages(source, def.used_pages, budget)? {
         budget.visit(source, page)?;
-        rows_on_page(source, page, def.page, &mut |bytes| {
+        let image = source.page(page)?;
+        if !is_table_data(&image, def.page) {
+            continue;
+        }
+        rows_on_page(source, (page, &image), def.page, &mut |bytes| {
             budget.row()?;
             let Ok(view) = RowView::new(bytes, jet3, def.var_cols) else {
                 return mismatch(table, "<row>", "a row's tables run outside the row");
@@ -233,6 +241,7 @@ pub(crate) fn for_each(
 #[cfg(test)]
 mod tests {
     use super::{Malformed, RowView};
+    use crate::seeded::Seeded;
 
     /// What every test here returns.
     type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -245,14 +254,68 @@ mod tests {
         row
     }
 
-    /// A Jet 3 row of 317 bytes: variable values of 300 and 10 bytes, so the
-    /// second offset and the end offset need one jump.
+    /// A Jet 3 row of 317 bytes as Jet writes it: variable values of 300 and
+    /// 10 bytes, so the second offset (301) and the end offset (311) sit past
+    /// byte 255. Each offset keeps its low byte (45 and 55) and the one jump
+    /// entry, the index of the first offset it lifts, adds 256 to both.
     fn jet3_row() -> Vec<u8> {
         let mut row = vec![2];
         row.extend(std::iter::repeat_n(b'x', 300));
         row.extend(std::iter::repeat_n(b'y', 10));
-        row.extend_from_slice(&[56, 46, 1, 1, 2, 0b11]);
+        row.extend_from_slice(&[55, 45, 1, 1, 2, 0b11]);
         row
+    }
+
+    /// A Jet 3 row with one column per value (at most eight) and no fixed
+    /// area, as Jet lays it out: every offset is the low byte of its position
+    /// and a row holds one jump entry for each 256 bytes of its length. An
+    /// entry names the first offset at or past its boundary, and a boundary
+    /// only the trailer reaches gets the end index, a dummy the reader drops.
+    fn jet3_row_of(values: &[Vec<u8>]) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+        let mut end = 1_usize;
+        let mut starts = vec![end];
+        for value in values {
+            end = end.saturating_add(value.len());
+            starts.push(end);
+        }
+        let trailer = values.len().saturating_add(3);
+        let mut jumps = 0_usize;
+        for _ in 0..4 {
+            let len = end.saturating_add(trailer).saturating_add(jumps);
+            jumps = len.saturating_sub(1).div_euclid(256);
+        }
+        let mut row = vec![u8::try_from(values.len())?];
+        for value in values {
+            row.extend_from_slice(value);
+        }
+        for &start in starts.iter().rev() {
+            row.push(u8::try_from(start.checked_rem(256).ok_or("rem")?)?);
+        }
+        for boundary in (1..=jumps).rev() {
+            let wanted = boundary.saturating_mul(256);
+            let at = match starts.iter().position(|&start| start >= wanted) {
+                Some(index) => index,
+                None => values.len(),
+            };
+            row.push(u8::try_from(at)?);
+        }
+        row.push(u8::try_from(values.len())?);
+        let all = 1_u16
+            .checked_shl(u32::try_from(values.len())?)
+            .ok_or("shift")?;
+        row.push(u8::try_from(all.saturating_sub(1))?);
+        Ok(row)
+    }
+
+    /// Every variable value of `row` read back, one `Vec` per column.
+    fn read_back(row: &[u8], columns: usize) -> Result<Vec<Vec<u8>>, Box<dyn std::error::Error>> {
+        let view = RowView::new(row, true, u16::try_from(columns)?)?;
+        let mut cells = Vec::new();
+        for index in 0..columns {
+            let cell = view.var(u16::try_from(index)?)?.ok_or("a missing slot")?;
+            cells.push(cell.to_vec());
+        }
+        Ok(cells)
     }
 
     #[test]
@@ -291,6 +354,59 @@ mod tests {
             Ok(Some(vec![b'y'; 10].as_slice())),
             "second, past the jump"
         );
+        let values = [vec![b'x'; 300], vec![b'y'; 10]];
+        assert_eq!(
+            jet3_row_of(&values)?,
+            bytes,
+            "the test encoder writes the hand-made row"
+        );
+        Ok(())
+    }
+
+    /// Mdbtools `mdb_crack_row3` and Jackcess `readJumpTableVarColOffsets`
+    /// count `(row length - 1) / 256` jump entries; a divisor of 255 counts
+    /// one too many at these lengths.
+    #[test]
+    fn jet3_rows_of_256_511_and_512_bytes_keep_their_values() -> TestResult {
+        for (length, jumps) in [(256_usize, 0_usize), (511, 1), (512, 1)] {
+            let fill = length.saturating_sub(6).saturating_sub(jumps);
+            let first = fill.div_euclid(2);
+            let values = [vec![b'a'; first], vec![b'b'; fill.saturating_sub(first)]];
+            let row = jet3_row_of(&values)?;
+            assert_eq!(row.len(), length, "the row is {length} bytes");
+            assert_eq!(
+                read_back(&row, 2)?,
+                values.to_vec(),
+                "both values of a {length}-byte row"
+            );
+        }
+        Ok(())
+    }
+
+    /// Seeded Jet 3 rows of one to eight variable values of 0 to 700 bytes,
+    /// so offsets land before, on and after byte 255, 256, 511 and 512, two
+    /// boundaries fall inside one value, and a boundary only the trailer
+    /// reaches leaves a dummy jump. Every value reads back whole.
+    #[test]
+    fn sim_jet3_rows_across_every_jump_boundary() -> TestResult {
+        let mut longest = 0_usize;
+        for seed in 0..2_000_u64 {
+            let mut stream = Seeded::from_seed(seed);
+            let columns = usize::try_from(stream.below(8)?.saturating_add(1))?;
+            let mut values = Vec::new();
+            for index in 0..columns {
+                let size = usize::try_from(stream.below(701)?)?;
+                values.push(vec![u8::try_from(index.saturating_add(1))?; size]);
+            }
+            let row = jet3_row_of(&values)?;
+            longest = longest.max(row.len());
+            assert!(
+                read_back(&row, columns)? == values,
+                "seed {seed}: {columns} values in {} bytes",
+                row.len()
+            );
+        }
+        assert!(longest > 1_024, "the sweep reached long rows: {longest}");
         Ok(())
     }
 

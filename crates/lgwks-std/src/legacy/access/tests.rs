@@ -162,6 +162,44 @@ fn a_table_with_no_variable_columns_has_no_variable_trailer_in_its_rows() -> Tes
     Ok(())
 }
 
+/// The table at page 8 read once: its rows and the page visits it cost.
+fn read_eight_counted(image: &[u8]) -> Result<(Rows, usize), Box<dyn std::error::Error>> {
+    let source = PageSource::new(image, &Header::parse(image)?, &BOUNDS)?;
+    let mut budget = Budget::new(&BOUNDS);
+    let rows = read_table(&source, "t", 8, &mut budget);
+    Ok((rows, budget.visits()))
+}
+
+/// Mdbtools `mdb_read_next_dpg` reads on past a mapped page that is not a
+/// data page of the table, and Jackcess counts no rows on a page that is not
+/// a data page. The map here marks the definition page, the data page, the
+/// data page of table 99 and a page of zeros.
+#[test]
+fn a_usage_map_that_lists_the_definition_page_and_a_foreign_page_still_reads_every_row()
+-> TestResult {
+    let mut pages = table_pages(8, 0, &fixed_columns(), &fixed_rows())?;
+    let plain = image_with(&pages)?;
+    let (plain_rows, plain_visits) = read_eight_counted(&plain)?;
+    let map = vec![0, 8, 0, 0, 0, 0b0001_1101];
+    pages.push((9, data_page(4096, 8, false, &[(0, map)])?));
+    let foreign = fixed_row(99, [0; 8], 0b111);
+    pages.push((11, data_page(4096, 99, false, &[(0, foreign)])?));
+    pages.push((12, vec![0; 4096]));
+    let (rows, visits) = read_eight_counted(&image_with(&pages)?)?;
+    assert_eq!(
+        rows.as_ref().map(Vec::len),
+        Ok(2),
+        "both rows of the table read: {rows:?}"
+    );
+    assert_eq!(rows, plain_rows, "the same rows as the map of one page");
+    assert_eq!(
+        visits,
+        plain_visits.saturating_add(3),
+        "a skipped page is still a charged visit"
+    );
+    Ok(())
+}
+
 #[test]
 fn a_memo_on_long_value_pages_makes_its_table_unreadable_not_the_file() -> TestResult {
     let memo = [column("note", 0x0C, 0)];

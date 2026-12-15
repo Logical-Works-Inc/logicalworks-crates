@@ -36,7 +36,8 @@ fn shr(value: u128, by: u32) -> u128 {
 /// day, or `None` when it is not a finite date within `i32` days.
 ///
 /// A negative value keeps its fraction as time forward from midnight, as
-/// Access stores it.
+/// Access stores it (Jackcess `fromLocalDateDouble`), so a fraction that
+/// rounds up to a whole day lifts the day count by one, toward zero.
 fn date(bits: u64) -> Option<(i32, u32)> {
     let negative = bits >> 63 == 1;
     let exponent = (bits >> 52) & 0x7FF;
@@ -44,7 +45,7 @@ fn date(bits: u64) -> Option<(i32, u32)> {
         return None;
     }
     let mantissa = u128::from((bits & 0x000F_FFFF_FFFF_FFFF) | 0x0010_0000_0000_0000);
-    let (mut whole, mut millis) = if exponent == 0 {
+    let (whole, mut millis) = if exponent == 0 {
         (0_u128, 0_u128)
     } else if exponent >= 1075 {
         let Ok(up) = u32::try_from(exponent.checked_sub(1075)?) else {
@@ -67,14 +68,21 @@ fn date(bits: u64) -> Option<(i32, u32)> {
             (shr(mantissa, down), shr(scaled.checked_add(half)?, down))
         }
     };
-    if millis >= MILLIS_PER_DAY {
-        whole = whole.checked_add(1)?;
-        millis = 0;
-    }
-    let (Ok(days), Ok(millis)) = (i32::try_from(whole), u32::try_from(millis)) else {
+    let Ok(whole) = i32::try_from(whole) else {
         return None;
     };
-    let days = if negative { days.checked_neg()? } else { days };
+    let mut days = if negative {
+        whole.checked_neg()?
+    } else {
+        whole
+    };
+    if millis >= MILLIS_PER_DAY {
+        days = days.checked_add(1)?;
+        millis = 0;
+    }
+    let Ok(millis) = u32::try_from(millis) else {
+        return None;
+    };
     Some((days, millis))
 }
 
@@ -243,6 +251,11 @@ mod tests {
             Some((36_527, 0)),
             "a fraction that rounds up to the next day carries"
         );
+        assert_eq!(
+            date(days(-1.999_999_999_99)),
+            Some((0, 0)),
+            "a negative fraction that rounds up to a whole day carries toward zero"
+        );
         assert_eq!(date(days(f64::NAN)), None, "NaN is not a date");
         assert_eq!(date(days(f64::INFINITY)), None, "infinity is not a date");
         assert_eq!(date(days(1.0e12)), None, "past i32 days");
@@ -250,6 +263,26 @@ mod tests {
             date(days(5.0e-324)),
             Some((0, 0)),
             "a subnormal is the epoch"
+        );
+    }
+
+    /// Jackcess `fromLocalDateDouble` adds the rounded time of day to the
+    /// day count truncated toward zero, so a full day of time lifts a
+    /// negative date by a day, never drops it by one.
+    #[test]
+    fn a_negative_datetime_that_rounds_up_to_midnight_carries_toward_zero() {
+        for (value, expected) in [
+            (-0.999_999_999_99, (1, 0)),
+            (-1.999_999_999_99, (0, 0)),
+            (-36_526.999_999_999_99, (-36_525, 0)),
+            (-1.5, (-1, 43_200_000)),
+        ] {
+            assert_eq!(date(days(value)), Some(expected), "{value}");
+        }
+        assert_eq!(
+            date(days(-f64::from(i32::MAX))),
+            Some((i32::MIN.saturating_add(1), 0)),
+            "the largest negative whole day still fits"
         );
     }
 

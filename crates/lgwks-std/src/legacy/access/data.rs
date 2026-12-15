@@ -161,19 +161,27 @@ impl<'page> DataPage<'page> {
     }
 }
 
-/// Hands every live row of data page `number` to `visit`, in row order.
+/// Whether `bytes` are a data page of the table whose definition page is
+/// `owner`. A usage map may mark other pages, such as the definition page
+/// itself, and a reader walking the map passes those by (mdbtools
+/// `mdb_read_next_dpg`).
+pub(crate) fn is_table_data(bytes: &[u8], owner: u32) -> bool {
+    bytes.get(..2) == Some(DATA_PAGE.as_slice()) && get_u32_le(bytes, 4) == Some(owner)
+}
+
+/// Hands every live row of data page `number`, whose bytes are `bytes`, to
+/// `visit`, in row order.
 ///
 /// A deleted row is skipped. An overflow row is followed once, to a live
 /// row on a page of the same table: a pointer to a deleted row or to another
 /// pointer is refused. `owner` is the definition page the page must name.
 pub(crate) fn rows_on_page(
     source: &PageSource<'_>,
-    number: u32,
+    (number, bytes): (u32, &[u8]),
     owner: u32,
     visit: &mut impl FnMut(&[u8]) -> Result<(), AccessError>,
 ) -> Result<(), AccessError> {
-    let bytes = source.page(number)?;
-    let page = DataPage::open(number, &bytes, source.version(), Some(owner))?;
+    let page = DataPage::open(number, bytes, source.version(), Some(owner))?;
     for row in 0..page.count {
         match page.slot(row)? {
             Slot::Deleted => {}
@@ -216,7 +224,7 @@ pub(crate) fn with_row<T>(
 
 #[cfg(test)]
 mod tests {
-    use super::{DELETED, OVERFLOW, rows_on_page, with_row};
+    use super::{DELETED, OVERFLOW, is_table_data, rows_on_page, with_row};
     use crate::legacy::access::AccessError;
     use crate::legacy::access::header::Header;
     use crate::legacy::access::source::PageSource;
@@ -233,11 +241,27 @@ mod tests {
     /// The rows `rows_on_page` hands over, copied out.
     fn seen(source: &PageSource<'_>, page: u32, owner: u32) -> Result<Vec<Vec<u8>>, AccessError> {
         let mut rows = Vec::new();
-        rows_on_page(source, page, owner, &mut |row| {
+        let bytes = source.page(page)?;
+        rows_on_page(source, (page, &bytes), owner, &mut |row| {
             rows.push(row.to_vec());
             Ok(())
         })?;
         Ok(rows)
+    }
+
+    #[test]
+    fn only_a_data_page_that_names_the_table_is_the_tables_data() -> TestResult {
+        let own = data_page(4096, 2, false, &[(0, b"row".to_vec())])?;
+        let other = data_page(4096, 3, false, &[(0, b"row".to_vec())])?;
+        let mut definition = vec![2, 1];
+        definition.extend_from_slice(own.get(2..).ok_or("the page body")?);
+        let zeros = vec![0_u8; 4096];
+        assert!(is_table_data(&own, 2), "a data page of table 2");
+        assert!(!is_table_data(&other, 2), "a data page of table 3");
+        assert!(!is_table_data(&definition, 2), "a definition page");
+        assert!(!is_table_data(&zeros, 0), "a page of zeros is no data page");
+        assert!(!is_table_data(&[1, 1, 0], 2), "a page cut before its owner");
+        Ok(())
     }
 
     /// A Jet 4 image whose pages 5 and 6 are the given data pages.
