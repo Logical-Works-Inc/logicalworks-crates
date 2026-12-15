@@ -1231,7 +1231,7 @@ allowed_kinds = "normal"
 reason = "A shared secret compares equal in time that does not depend on where two secrets differ, and a hand-written XOR fold has no barrier the compiler must respect; subtle is the vetted RustCrypto primitive every engine above already links, with default features off."
 approved_by = "Director"
 approved_on = "2026-12-15"
-review = "https://github.com/Logical-Works-Inc/logicalworks-crates/issues/1270"
+review = "https://github.com/Logical-Works-Inc/logicalworks-crates/pull/1301#issuecomment-7736266742"
 [approved.retire]
 replacement = "lgwks_std::hash"
 blocker = "lgwks_std::hash::Digest::ct_eq compares BLAKE3 digests only, and lgwks_std cannot route through lgwks_deps."
