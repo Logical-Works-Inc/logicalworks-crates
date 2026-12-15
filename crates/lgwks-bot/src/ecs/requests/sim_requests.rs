@@ -49,6 +49,18 @@ enum SeedFailed {
     Counts(RequestCounts, u64, u64),
     /// The feed holds a different number of tenants than were served.
     Tenants(usize, usize),
+    /// A tenant holding state was refused.
+    Refused503(String),
+    /// The ceiling did not behave as the run requires.
+    Ceiling(RequestCounts),
+    /// Two runs of one seed traced different hashes.
+    Replay(u64, u64),
+}
+
+impl From<RequestRefused> for SeedFailed {
+    fn from(refusal: RequestRefused) -> Self {
+        Self::Refused(refusal)
+    }
 }
 
 impl std::fmt::Display for SeedFailed {
@@ -62,6 +74,9 @@ impl std::fmt::Display for SeedFailed {
                 write!(f, "counts {counts:?} against {settled}/{refused}")
             }
             Self::Tenants(held, served) => write!(f, "{held} tenants held, {served} served"),
+            Self::Refused503(ref tenant) => write!(f, "{tenant} held state and was refused"),
+            Self::Ceiling(counts) => write!(f, "the ceiling misbehaved: {counts:?}"),
+            Self::Replay(first, again) => write!(f, "trace {first:x} then {again:x}"),
         }
     }
 }
@@ -284,6 +299,128 @@ fn sim_a_tenant_past_the_ceiling_is_answered_503_and_the_rest_still_serve() -> R
         .into_body();
     if served != b"1" || feed.counts().tenants != MAX_TENANTS {
         return Err(format!("t0 read {served:?} at the ceiling"));
+    }
+    Ok(())
+}
+
+/// Answer one request of `method` for `tenant` on `feed`.
+fn ask(feed: &RequestFeed, tenant: &str, method: &str) -> Result<Response, RequestRefused> {
+    let request = Request::new(tenant, method, "/count", b"")?;
+    feed.answer(&request)
+}
+
+#[test]
+fn a_full_host_evicts_empty_tenants_and_admits_a_new_one() -> Result<(), SeedFailed> {
+    let feed = counter();
+    // A GET leaves the count at its default, so every one of these tenants holds nothing.
+    for tenant in 0..MAX_TENANTS {
+        ask(&feed, &format!("t{tenant}"), "GET")?;
+    }
+    if feed.counts().tenants != MAX_TENANTS {
+        return failed(0, SeedFailed::Ceiling(feed.counts()));
+    }
+    let served = ask(&feed, "one-more", "POST")?;
+    let counts = feed.counts();
+    if served.status() != 200 || served.into_body() != b"1" {
+        return failed(0, SeedFailed::Ceiling(counts));
+    }
+    if counts.evicted == 0 || counts.refused != 0 || counts.tenants >= MAX_TENANTS {
+        return failed(0, SeedFailed::Ceiling(counts));
+    }
+    Ok(())
+}
+
+#[test]
+fn a_full_host_never_evicts_a_tenant_with_state() -> Result<(), SeedFailed> {
+    let feed = counter();
+    for tenant in 0..MAX_TENANTS {
+        ask(&feed, &format!("t{tenant}"), "POST")?;
+    }
+    let refused = ask(&feed, "one-more", "POST")?;
+    let counts = feed.counts();
+    if refused.status() != 503 || counts.refused != 1 || counts.evicted != 0 {
+        return failed(0, SeedFailed::Ceiling(counts));
+    }
+    for tenant in 0..MAX_TENANTS {
+        let name = format!("t{tenant}");
+        if ask(&feed, &name, "GET")?.into_body() != b"1" {
+            return failed(0, SeedFailed::ReadAnother(name));
+        }
+    }
+    if feed.counts().tenants != MAX_TENANTS {
+        return failed(0, SeedFailed::Ceiling(feed.counts()));
+    }
+    Ok(())
+}
+
+/// Ids the eviction simulation draws from: more than [`MAX_TENANTS`], so the
+/// table fills and then holds a stream of newcomers.
+const EVICT_IDS: u64 = 150_000;
+
+/// Requests one eviction run sends; about one id in five of the space is new
+/// past the ceiling.
+const EVICT_OPS: u64 = 120_000;
+
+/// One seeded run at and past the ceiling: three requests in ten post, the rest
+/// read. A refusal is allowed only for a tenant the model holds nothing for;
+/// every tenant with a count reads it back at the end. Returns the trace hash
+/// and the evictions the host counted.
+fn evicting_run(seed: u64) -> Result<(u64, u64), SeedFailed> {
+    let mut stream = Seeded::from_seed(seed);
+    let feed = counter();
+    let mut model: BTreeMap<u64, u64> = BTreeMap::new();
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut draw = |bound: u64| {
+        stream
+            .below(bound)
+            .map_err(|error| SeedFailed::Draw(error.to_string()))
+    };
+    for _ in 0..EVICT_OPS {
+        let id = draw(EVICT_IDS)?;
+        let post = draw(10)? < 3;
+        let name = format!("t{id}");
+        let answer = ask(&feed, &name, if post { "POST" } else { "GET" })?;
+        let held = match model.get(&id) {
+            Some(&count) => count,
+            None => 0,
+        };
+        if answer.status() == 503 {
+            if held > 0 {
+                return failed(seed, SeedFailed::Refused503(name));
+            }
+            hash = fold(hash, b"503");
+            continue;
+        }
+        let expected = if post { held.saturating_add(1) } else { held };
+        let body = answer.into_body();
+        if body != expected.to_string().into_bytes() {
+            return failed(seed, SeedFailed::ReadAnother(name));
+        }
+        if post {
+            model.insert(id, expected);
+        }
+        hash = fold(hash, &body);
+    }
+    for (&id, &count) in &model {
+        let name = format!("t{id}");
+        if ask(&feed, &name, "GET")?.into_body() != count.to_string().into_bytes() {
+            return failed(seed, SeedFailed::ReadAnother(name));
+        }
+    }
+    Ok((hash, feed.counts().evicted))
+}
+
+#[test]
+fn sim_eviction_never_loses_state_and_replays_by_seed() -> Result<(), SeedFailed> {
+    for seed in 0..2_u64 {
+        let (first, evicted) = evicting_run(seed)?;
+        let (again, _) = evicting_run(seed)?;
+        if first != again {
+            return failed(seed, SeedFailed::Replay(first, again));
+        }
+        if evicted == 0 {
+            return failed(seed, SeedFailed::Ceiling(RequestCounts::default()));
+        }
     }
     Ok(())
 }

@@ -85,7 +85,10 @@ impl ReplySlot {
     pub(crate) fn is_settled(&self) -> bool {
         match self.lock() {
             Ok(guard) => guard.done,
-            Err(_) => false,
+            Err(error) => {
+                lgwks_std::trace::debug!(%error, "cell: an unreadable reply slot reads as unsettled");
+                false
+            }
         }
     }
 
@@ -101,7 +104,10 @@ impl ReplySlot {
                 guard.done = true;
                 guard.waker.take()
             }
-            Err(_) => return,
+            Err(error) => {
+                lgwks_std::trace::debug!(%error, "cell: a completion for an unreadable reply slot is dropped");
+                return;
+            }
         };
         if let Some(waker) = waker {
             waker.wake();

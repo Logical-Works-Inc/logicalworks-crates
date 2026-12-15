@@ -25,7 +25,7 @@ use crate::{LoadError, drive, refused};
 pub(super) fn serve(chain: &str, key: &str) -> Result<(), LoadError> {
     let tls = match Tls::from_pem(&std::fs::read(chain)?, &std::fs::read(key)?) {
         Ok(tls) => tls,
-        Err(cause) => return refused(LoadError::Tls(cause.to_string())),
+        Err(cause) => return refused(LoadError::Tls(cause.into())),
     };
     crate::serve_app_by(crate::counter_app(), |app: App<u64>, listener, stop| {
         app.serve_tls(listener, &tls, stop)
@@ -42,10 +42,10 @@ pub(super) fn hit(addr: &str, root: &str, counts: [&str; 3]) -> Result<(), LoadE
     for parsed in CertificateDer::pem_slice_iter(&pem) {
         let added = match parsed {
             Ok(certificate) => roots.add(certificate),
-            Err(cause) => return refused(LoadError::Tls(cause.to_string())),
+            Err(cause) => return refused(LoadError::Tls(cause.into())),
         };
         if let Err(cause) = added {
-            return refused(LoadError::Tls(cause.to_string()));
+            return refused(LoadError::Tls(cause.into()));
         }
     }
     let provider = Arc::new(rustls::crypto::ring::default_provider());
@@ -53,7 +53,7 @@ pub(super) fn hit(addr: &str, root: &str, counts: [&str; 3]) -> Result<(), LoadE
         .with_safe_default_protocol_versions()
     {
         Ok(builder) => builder.with_root_certificates(roots).with_no_client_auth(),
-        Err(cause) => return refused(LoadError::Tls(cause.to_string())),
+        Err(cause) => return refused(LoadError::Tls(cause.into())),
     };
     let connector = TlsConnector::from(Arc::new(config));
     drive::drive_with(addr, mix, move |to| {
@@ -62,7 +62,7 @@ pub(super) fn hit(addr: &str, root: &str, counts: [&str; 3]) -> Result<(), LoadE
             let tcp = TcpStream::connect(to).await?;
             let name = match ServerName::try_from("localhost") {
                 Ok(name) => name,
-                Err(cause) => return refused(LoadError::Tls(cause.to_string())),
+                Err(cause) => return refused(LoadError::Tls(cause.into())),
             };
             Ok(connector.connect(name, tcp).await?)
         }

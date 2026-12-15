@@ -87,7 +87,7 @@ enum LoadError {
     /// The world's edge failed.
     Edge(EdgeError),
     /// The world could not be built.
-    World(String),
+    World(Box<dyn std::error::Error + Send + Sync>),
     /// The server or the driver answered something this binary cannot read.
     Malformed(&'static str),
     /// The seeded stream refused a draw.
@@ -95,10 +95,10 @@ enum LoadError {
     /// A full rig was asked of a debug build, whose numbers mean nothing.
     DebugBuild,
     /// The `sqlite3` program is missing or refused the rows.
-    Store(String),
+    Store(Box<dyn std::error::Error + Send + Sync>),
     /// A certificate, key or TLS session was refused.
     #[cfg(feature = "tls")]
-    Tls(String),
+    Tls(Box<dyn std::error::Error + Send + Sync>),
 }
 
 impl fmt::Display for LoadError {
@@ -258,7 +258,7 @@ impl Provider for EchoTenant {
 }
 
 /// One tenant's counts in `app-ask`: posts, and the asks answered back.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct Asked {
     /// Posts counted.
     posts: u64,
@@ -344,17 +344,17 @@ fn plan(path: &str) -> Result<(), LoadError> {
     )?;
     match App::<()>::from_plan(&bytes) {
         Ok(app) => serve_app(app),
-        Err(cause) => refused(LoadError::World(cause.to_string())),
+        Err(cause) => refused(LoadError::World(cause.to_string().into())),
     }
 }
 
 /// Serve `app` on a fresh loopback port until stdin closes.
-fn serve_app<S: Clone + Default + Send + 'static>(app: App<S>) -> Result<(), LoadError> {
+fn serve_app<S: Clone + Default + PartialEq + Send + 'static>(app: App<S>) -> Result<(), LoadError> {
     serve_app_by(app, App::serve)
 }
 
 /// [`serve_app`] through `serve`, plain or TLS.
-fn serve_app_by<S: Clone + Default + Send + 'static>(
+fn serve_app_by<S: Clone + Default + PartialEq + Send + 'static>(
     app: App<S>,
     serve: impl FnOnce(App<S>, TcpListener, &EdgeStop) -> Result<(), lgwks_bot::app::AppError>,
 ) -> Result<(), LoadError> {
@@ -363,7 +363,7 @@ fn serve_app_by<S: Clone + Default + Send + 'static>(
     let watcher = stop.clone();
     until_stdin_then(
         move || watcher.stop(),
-        || serve(app, listener, &stop).map_err(|cause| LoadError::World(cause.to_string())),
+        || serve(app, listener, &stop).map_err(|cause| LoadError::World(cause.into())),
     )
 }
 
@@ -376,7 +376,7 @@ fn serve_counter(store: Option<&str>) -> Result<(), LoadError> {
         Some(dir) => ServeOptions::new(0, IN_FLIGHT, PathBuf::from(dir)),
         None => ServeOptions::new_ephemeral(0, IN_FLIGHT),
     }
-    .map_err(|cause| LoadError::World(cause.to_string()))?;
+    .map_err(|cause| LoadError::World(cause.into()))?;
     let counts: Counts = Arc::new(Mutex::new(HashMap::new()));
     let routes = [(RouteMethod::Post, true), (RouteMethod::Get, false)].map(|(method, adds)| {
         let counts = Arc::clone(&counts);
@@ -394,7 +394,7 @@ fn serve_counter(store: Option<&str>) -> Result<(), LoadError> {
         move || watcher.stop(),
         || {
             lgwks_bot::rt::serve::serve(&options, Vec::from(routes), listener, &stop)
-                .map_err(|cause| LoadError::World(cause.to_string()))?;
+                .map_err(|cause| LoadError::World(cause.into()))?;
             Ok(())
         },
     )
@@ -478,7 +478,7 @@ impl Observe for Traffic {
 /// the world itself samples the traffic and reads every rejection.
 fn world() -> Result<(), LoadError> {
     let listener = listen()?;
-    let scope = EffectScope::ephemeral().map_err(|cause| LoadError::World(cause.to_string()))?;
+    let scope = EffectScope::ephemeral().map_err(|cause| LoadError::World(cause.into()))?;
     let served = Arc::new(OnceLock::new());
     let rejected = Arc::new(AtomicU64::new(0));
     let (samples, reads) = (Arc::new(AtomicU64::new(0)), Arc::new(AtomicU64::new(0)));
@@ -497,11 +497,9 @@ fn world() -> Result<(), LoadError> {
             polls: Arc::clone(&reads),
         })
         .build(&GrantSet::empty())
-        .map_err(|cause| LoadError::World(cause.to_string()))?;
+        .map_err(|cause| LoadError::World(cause.into()))?;
     let Some(wake) = WakeHandle::for_source(&bot, 1) else {
-        return refused(LoadError::World(String::from(
-            "the rejection source has no wake",
-        )));
+        return refused(LoadError::World("the rejection source has no wake".into()));
     };
     let reject = move |status: u16, body: Vec<u8>| {
         rejected.fetch_add(1, Ordering::AcqRel);
@@ -522,7 +520,7 @@ fn world() -> Result<(), LoadError> {
         Response::new(200, count.to_string().into_bytes())
     });
     if served.set(feed.clone()).is_err() {
-        return refused(LoadError::World(String::from("the feed was set twice")));
+        return refused(LoadError::World("the feed was set twice".into()));
     }
     let stop = EdgeStop::new();
     let watcher = stop.clone();
