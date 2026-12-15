@@ -140,7 +140,13 @@ fn trust(dir: &str, now: u64) -> Result<Trust, CliError> {
         let path = entry.map_err(|cause| super::io_error(dir, cause))?.path();
         match kind(&path)? {
             Some("issuer") => {
-                trust.admit(&Credential::from_bytes(&read_bounded(&path, KEY_LIMIT)?)?)?;
+                // An issuer expired at `now` is retired, and a full table
+                // retires its expired ones, so file order never matters. The
+                // bound is proven in `trust/sim_capacity.rs`: a directory of
+                // 1,025 issuers costs 1,025 SLH-DSA-SHAKE-256s signatures, 15 s
+                // each on the gate host, too slow for a CLI test.
+                let issuer = Credential::from_bytes(&read_bounded(&path, KEY_LIMIT)?)?;
+                trust.admit_at(&issuer, now)?;
             }
             Some(_) => {
                 let bytes = read_bounded(&path, LIST_LIMIT)?;

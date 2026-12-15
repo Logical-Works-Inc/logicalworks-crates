@@ -30,6 +30,8 @@ mod sim_capacity;
 
 /// Who a checked credential names.
 mod identity;
+/// Retiring expired issuers (#1270).
+mod retire;
 pub use identity::Identity;
 
 /// The composite signature context of a revocation list.
@@ -43,6 +45,8 @@ pub(crate) const MAX_REVOKED: usize = 65_536;
 pub(crate) const MAX_REVOCATIONS_BYTES: usize = 1_280 * 1024;
 /// The most issuers one verifier admits.
 pub(crate) const MAX_ISSUERS: usize = 1_024;
+/// The most pruned issuers one verifier remembers, as many as one list names.
+pub(crate) const MAX_RETIRED: usize = MAX_REVOKED;
 /// The longest an issuer's list lives: a withheld newer list can hide a
 /// revocation for at most this long (RFC 5280 §5.1.2.5 nextUpdate).
 const MAX_ISSUER_LIST_SECONDS: u64 = 31 * 86_400;
@@ -400,6 +404,12 @@ pub struct Trust {
     root_list: Option<Held>,
     /// Each issuer's newest list, by its credential's serial.
     lists: BTreeMap<Serial, Held>,
+    /// The key digest and serial of each pruned issuer, so a root list that
+    /// names the serial still revokes the key. At most [`MAX_RETIRED`].
+    retired: BTreeSet<([u8; 32], Serial)>,
+    /// The serials in `retired`, so a retired issuer's list is known by its
+    /// key id alone.
+    retired_serials: BTreeSet<Serial>,
 }
 
 impl Trust {
@@ -427,6 +437,8 @@ impl Trust {
             issuers: BTreeMap::new(),
             root_list: None,
             lists: BTreeMap::new(),
+            retired: BTreeSet::new(),
+            retired_serials: BTreeSet::new(),
         }
     }
 
@@ -526,6 +538,11 @@ impl Trust {
         }
         let kid = Some(list.envelope.protected.header.key_id.as_slice());
         let serial = envelope::fixed::<SERIAL_BYTES>(kid, "revocation key id")?;
+        if !self.issuers.contains_key(&serial) && self.retired_serials.contains(&serial) {
+            // A retired issuer's list can name no credential a check accepts.
+            lgwks_std::trace::debug!(target: "lgwks_auth", "a retired issuer's list is ignored");
+            return Ok(());
+        }
         let admitted = self
             .issuers
             .get(&serial)
@@ -600,7 +617,13 @@ impl Trust {
         let key_revoked = self.issuers.iter().any(|(revoked, other)| {
             other.key_digest == issuer.key_digest && root_list.serials.contains(revoked)
         });
-        ensure(!key_revoked, AuthError::Revoked)?;
+        // A pruned serial of the same key revokes it too.
+        let digest = issuer.key_digest;
+        let retired_revoked = self
+            .retired
+            .range((digest, [0; SERIAL_BYTES])..=(digest, [u8::MAX; SERIAL_BYTES]))
+            .any(|pruned| root_list.serials.contains(&pruned.1));
+        ensure(!key_revoked && !retired_revoked, AuthError::Revoked)?;
         let list = fresh(self.lists.get(&serial), now)?;
         ensure(
             !list.serials.contains(&credential.serial()),

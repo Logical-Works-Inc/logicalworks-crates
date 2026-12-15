@@ -311,3 +311,52 @@ fn sim_one_seed_replays_one_sign_in() -> Outcome {
         "one seed issued two byte forms".to_owned()
     })
 }
+
+/// Source: #1270 and its risk reviews. Proves, on the public path: an issuer
+/// expired at `now` is retired, its list is ignored rather than failing the
+/// load, and its key certified again as a live issuer signs alice's peer in
+/// until the root lists the retired serial, which then revokes that key. The
+/// full table is driven in `trust::sim_capacity`, which fills it without
+/// 1,024 root signatures.
+#[test]
+fn sim_admit_at_retires_an_expired_issuer_and_keeps_its_key_revocable() -> Outcome {
+    let mut w = world(0)?;
+    let now = T0 + DAY;
+    let key = SigningKey::generate(&mut w.stream)?;
+    let public = key.verifying_key();
+    let old = Window::new(T0 - 30 * DAY, T0 - DAY)?;
+    let retired = w.root.certify("payroll", &public, old, &mut w.stream)?;
+    let live = w.root.certify("payroll", &public, year()?, &mut w.stream)?;
+    let expired_issuer = Issuer::new(SigningKey::from_bytes(&key.to_bytes())?, &retired)?;
+    let week = Window::new(T0, T0 + 7 * DAY)?;
+    let stale_list = expired_issuer.revoke(&[], week, &mut w.stream)?;
+
+    let pruned = w.trust.admit_at(&retired, now)?;
+    check(pruned == 0, || {
+        format!("{pruned} live issuers were retired")
+    })?;
+    w.trust.update(&stale_list, now)?;
+    check(
+        w.trust.check(&w.credential, now)?.subject() == "alice",
+        || "a retired issuer disturbed another issuer's holder".to_owned(),
+    )?;
+    let payroll = Issuer::new(key, &live)?;
+    let bob = SigningKey::generate(&mut w.stream)?;
+    let bobs = payroll.issue("bob", &bob.verifying_key(), year()?, &mut w.stream)?;
+    w.trust.admit_at(&live, now)?;
+    w.trust
+        .update(&payroll.revoke(&[], week, &mut w.stream)?, now)?;
+    check(w.trust.check(&bobs, now)?.subject() == "bob", || {
+        "the live issuer's holder does not check".to_owned()
+    })?;
+    let later = Window::new(T0 + 1, T0 + 7 * DAY)?;
+    w.trust.update(
+        &w.root.revoke(&[retired.serial()], later, &mut w.stream)?,
+        now,
+    )?;
+    refused(
+        w.trust.check(&bobs, now),
+        AuthError::Revoked,
+        "a root list naming the retired serial",
+    )
+}

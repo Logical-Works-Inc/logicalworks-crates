@@ -166,3 +166,35 @@ fn sim_cli_identity_certifies_issues_signs_in_and_revokes() -> Outcome {
     )?;
     ended(&seeded, 2, "a seeded certify")
 }
+
+/// Writes `bytes` to `name` under `dir`.
+fn put(dir: &Path, name: &str, bytes: &[u8]) -> Outcome {
+    fs::write(dir.join(name), bytes).map_err(|cause| harness(name, &cause))
+}
+
+/// Source: #1270's risk review (the binary must admit through `admit_at`, or
+/// a trust directory at 1,024 issuers fails by read order). Proves: an issuer
+/// already expired at `now` is retired as the binary loads it, so `check`
+/// names an unknown issuer; an issuer admitted by `admit` would refuse on
+/// its window instead. Three signatures, so the wiring is proven below the
+/// bound that `trust/sim_capacity.rs` proves at it.
+#[test]
+fn sim_cli_check_retires_an_issuer_expired_before_now() -> Outcome {
+    let dir = scratch("expired-issuer")?;
+    fs::create_dir(dir.join("trust")).map_err(|cause| harness("trust", &cause))?;
+    let mut draws = lgwks_auth::Entropy::insecure_from_seed([0x51; 32]);
+    let root = lgwks_auth::RootSigningKey::generate(&mut draws)?;
+    let key = lgwks_auth::SigningKey::generate(&mut draws)?;
+    let holder = lgwks_auth::SigningKey::generate(&mut draws)?;
+    let old = lgwks_auth::Window::new(1_000_000_000, 1_000_086_400)?;
+    let certified = root.certify("archive", &key.verifying_key(), old, &mut draws)?;
+    let issuer = lgwks_auth::Issuer::new(key, &certified)?;
+    let held = issuer.issue("alice", &holder.verifying_key(), old, &mut draws)?;
+    put(&dir, "trust/root.public", &root.verifying_key().to_bytes())?;
+    put(&dir, "trust/archive.issuer", &certified.to_bytes())?;
+    put(&dir, "alice.cred", &held.to_bytes())?;
+    let refused = step(&dir, "check trust alice.cred", 1)?;
+    check(refused.err.contains("the issuer is not admitted"), || {
+        format!("check refused with {:?}", refused.err)
+    })
+}
