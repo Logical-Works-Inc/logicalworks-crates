@@ -446,6 +446,61 @@ pub fn block_on<F: Future>(future: F) -> F::Output {
     }
 }
 
+/// Run one future to completion on the process driver, or return the OS's
+/// refusal of the driver.
+///
+/// The fallible twin of [`block_on`] for a synchronous library that must
+/// report a refused driver as its own typed error (#1279): it drives the
+/// future on the same process driver, and it never falls back to polling
+/// without a reactor.
+///
+/// # Errors
+///
+/// The OS refusing the driver's worker threads or I/O resources. The refusal
+/// is kept, so every later call returns it again.
+///
+/// # Panics
+///
+/// When called from within an async context, like [`block_on`].
+pub fn try_block_on<F: Future>(future: F) -> io::Result<F::Output> {
+    refusable::block_on(driver(), future)
+}
+
+/// The refusable door of [`try_block_on`]: the driver it is handed, or its
+/// refusal, never a poll without a reactor.
+mod refusable {
+    use super::Handle;
+    use std::future::Future;
+    use std::io;
+
+    /// Drives `future` on `driver`, or hands back the driver's refusal.
+    pub(super) fn block_on<F: Future>(
+        driver: io::Result<Handle>,
+        future: F,
+    ) -> io::Result<F::Output> {
+        driver.map(|handle| handle.block_on(future))
+    }
+
+    /// #1279: a refused driver is the caller's error, not a later panic.
+    #[cfg(test)]
+    mod tests {
+        use super::block_on;
+        use std::io;
+
+        #[test]
+        fn a_refused_driver_is_an_error_not_a_panic() {
+            let refused = block_on(Err(io::Error::other("refused")), async { 1 });
+            assert!(matches!(refused, Err(ref error) if error.to_string() == "refused"));
+        }
+
+        #[test]
+        fn try_block_on_returns_the_future_output() -> io::Result<()> {
+            assert_eq!(super::super::try_block_on(async { 7 })?, 7);
+            Ok(())
+        }
+    }
+}
+
 /// ADR 0006 R2 falsifier: a process that builds an estate, runs a host, ticks a bot and blocks on
 /// a future holds exactly one runtime.
 #[cfg(all(test, feature = "script"))]

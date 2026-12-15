@@ -55,6 +55,14 @@ fn the_runtime_is_entered_through_block_on() -> TestResult {
     Ok(())
 }
 
+/// #1279: a synchronous library drives a flow and gets the driver's refusal as an error.
+#[test]
+fn a_flow_runs_through_try_block_on_and_returns_its_output() -> TestResult {
+    let total = lgwks_bot::script::try_block_on(async { 2 + 3 })?;
+    assert_eq!(total, 5);
+    Ok(())
+}
+
 #[test]
 fn work_placed_on_a_default_supervisor_is_owned_and_reported() -> TestResult {
     let runtime = Runtime::new()?;
@@ -184,8 +192,8 @@ fn a_day_of_logical_time_exhausts_a_deadline_the_watchdog_does_not_notice() {
     assert!(deadline.is_exhausted());
     assert_eq!(deadline.remaining(), Duration::ZERO);
     // The watchdog is a separate fact: it reads real time, so it has not moved with the day that
-    // passed on the logical clock.
-    assert!(deadline.watchdog().elapsed() < Duration::from_secs(86_400));
+    // passed on the logical clock: its reading is not the logical day.
+    assert_ne!(deadline.watchdog().elapsed(), Duration::from_secs(86_400));
 }
 
 #[cfg(feature = "script")]

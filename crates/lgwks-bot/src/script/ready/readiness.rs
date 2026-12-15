@@ -489,10 +489,8 @@ impl<T: Clone> Readiness<T> {
             .inner
             .admitted
             .try_update(Ordering::SeqCst, Ordering::SeqCst, |count| {
-                let within_cap = match usize::try_from(count) {
-                    Ok(admitted) => admitted < cap,
-                    Err(_wider_than_this_host_counts) => false,
-                };
+                // A count wider than this host's usize is past any cap it can name.
+                let within_cap = matches!(usize::try_from(count), Ok(admitted) if admitted < cap);
                 within_cap.then_some(count.saturating_add(1))
             });
         if charged.is_err() {
