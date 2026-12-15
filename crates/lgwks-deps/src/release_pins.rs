@@ -99,7 +99,7 @@ impl Site {
         self.kind
     }
 
-    /// The whole text.
+    /// Every byte of the site's file, pins included, as a write would store it.
     #[must_use]
     pub fn text(&self) -> &str {
         &self.text
@@ -186,7 +186,10 @@ pub enum CutError {
 impl fmt::Display for CutError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match *self {
-            Self::Io { ref path, ref cause } => {
+            Self::Io {
+                ref path,
+                ref cause,
+            } => {
                 write!(formatter, "cannot access {}: {cause}", path.display())
             }
             Self::TooLarge { ref path, limit } => {
@@ -199,7 +202,10 @@ impl fmt::Display for CutError {
             Self::NotMember { ref package } => write!(formatter, "{package} is not a member"),
             Self::Twice { ref package } => write!(formatter, "{package} is named twice"),
             Self::BadVersion { ref text } => {
-                write!(formatter, "{text:?} is not MAJOR.MINOR.PATCH in plain digits")
+                write!(
+                    formatter,
+                    "{text:?} is not MAJOR.MINOR.PATCH in plain digits"
+                )
             }
             Self::Downgrade {
                 ref package,
@@ -207,7 +213,11 @@ impl fmt::Display for CutError {
                 ref to,
             } => write!(formatter, "{package} is {from}, and {to} is lower"),
             Self::Drift { ref problems } => {
-                write!(formatter, "the cut would leave drift:\n{}", problems.join("\n"))
+                write!(
+                    formatter,
+                    "the cut would leave drift:\n{}",
+                    problems.join("\n")
+                )
             }
             Self::Outside { ref label } => {
                 write!(formatter, "{label} is not a path inside the tree")
@@ -641,10 +651,20 @@ fn bump(members: &[Release], plan: &[Release]) -> Result<Vec<Release>, CutError>
     for step in plan {
         let (name, to) = (&step.0, &step.1);
         if !seen.insert(name.as_str()) {
-            return refuse(CutError::Twice { package: name.clone() }, "bump");
+            return refuse(
+                CutError::Twice {
+                    package: name.clone(),
+                },
+                "bump",
+            );
         }
         let Some(member) = moved.iter_mut().find(|member| member.0 == *name) else {
-            return refuse(CutError::NotMember { package: name.clone() }, "bump");
+            return refuse(
+                CutError::NotMember {
+                    package: name.clone(),
+                },
+                "bump",
+            );
         };
         if triple(to)? < triple(&member.1)? {
             return refuse(

@@ -240,8 +240,9 @@ pub fn read_tree(root: &Path) -> Result<Vec<Site>, CutError> {
 /// # Errors
 ///
 /// [`CutError::Outside`] for trees that do not line up or a label that leaves
-/// `root`, and [`CutError::Io`] for a write that fails; files written before it
-/// stay written, and the same plan run again finishes the rest.
+/// `root`, found before the first write, and [`CutError::Io`] for a write that
+/// fails; files written before it stay written, and the same plan run again
+/// finishes the rest.
 pub fn write_tree(root: &Path, before: &[Site], after: &[Site]) -> Result<Vec<String>, CutError> {
     if before.len() != after.len() {
         return refuse(
@@ -251,7 +252,7 @@ pub fn write_tree(root: &Path, before: &[Site], after: &[Site]) -> Result<Vec<St
             "write_tree",
         );
     }
-    let mut written = Vec::new();
+    let mut changed = Vec::new();
     for (old, new) in before.iter().zip(after) {
         if old.label != new.label {
             return refuse(
@@ -261,13 +262,16 @@ pub fn write_tree(root: &Path, before: &[Site], after: &[Site]) -> Result<Vec<St
                 "write_tree",
             );
         }
-        if old.text == new.text {
-            continue;
-        }
         let path = target(root, &new.label)?;
-        lgwks_std::fs::replace(&path, new.text.as_bytes())
+        if old.text != new.text {
+            changed.push((path, new));
+        }
+    }
+    let mut written = Vec::with_capacity(changed.len());
+    for (path, site) in changed {
+        lgwks_std::fs::replace(&path, site.text.as_bytes())
             .map_err(|cause| io_at(&path)(io::Error::from(cause)))?;
-        written.push(new.label.clone());
+        written.push(site.label.clone());
     }
     Ok(written)
 }
