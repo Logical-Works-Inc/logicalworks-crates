@@ -127,7 +127,6 @@ mod sim_docs_index;
 mod sim_freshness_cli;
 mod sim_invariant_register;
 mod sim_job_limits;
-mod sim_pr_routing;
 #[cfg(feature = "lgwks")]
 mod sim_lgwks_access;
 #[cfg(feature = "lgwks")]
@@ -149,6 +148,7 @@ mod sim_origin;
 /// The crates ADR 0052 plans, held to CODEBOOK.md and the workspace members.
 mod sim_planned_crates;
 mod sim_policy_properties;
+mod sim_pr_routing;
 /// The `ci-receipt` write against a neighbour that holds its temporary names.
 mod sim_receipt_temp;
 mod sim_register_policy;
