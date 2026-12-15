@@ -1550,14 +1550,17 @@ jobs:
           # 229 s through it and 63 s without (ADR 0127), and gpui is 357 units.
           kache: "false"
       # Unnamed, as the hosted AppCUI job's steps: a platform row no local lane runs.
-      # The ten slowest units print beside the wall time, so the next cut is measured.
+      # Cargo's timing report is uploaded beside the wall time, so the next cut is measured.
       - shell: bash
         run: |
-          set -o pipefail
           start=${SECONDS}
-          cargo build --locked -p lgwks_gpu --all-targets -Z unstable-options --timings=json --message-format=json-render-diagnostics > "${RUNNER_TEMP}/gpu-build.jsonl"
+          cargo build --locked -p lgwks_gpu --all-targets --timings
           echo "lgwks_gpu build: $((SECONDS - start)) s (ADR 0123 bound: 180 s cold)"
-          jq -r 'select(.reason == "timing-info") | "\(.duration | floor) s \(.target.name) (\(.mode))"' "${RUNNER_TEMP}/gpu-build.jsonl" | sort -rn | head -10
+      - uses: actions/upload-artifact@v7
+        with:
+          name: gpu-build-timings-${{ matrix.os }}
+          path: target/cargo-timings/cargo-timing.html
+          retention-days: 7
       - run: cargo clippy --locked -p lgwks_gpu --all-targets -- -D warnings
       - run: cargo nextest run --locked -p lgwks_gpu --no-fail-fast
 
