@@ -48,6 +48,10 @@ mod seeded_bytes;
 #[path = "../support/seeded_sweep.rs"]
 mod seeded_sweep;
 
+#[cfg(feature = "legacy")]
+#[path = "../support/tiff_shapes.rs"]
+mod tiff_shapes;
+
 #[path = "../support/wire_record.rs"]
 mod wire_record;
 
@@ -122,6 +126,8 @@ mod sim_legacy_ebcdic;
 mod sim_legacy_edges;
 #[cfg(feature = "legacy")]
 mod sim_legacy_fax;
+#[cfg(feature = "legacy")]
+mod sim_legacy_tiff_shapes;
 mod sim_lifeline;
 mod sim_locale;
 #[cfg(all(unix, feature = "process"))]
