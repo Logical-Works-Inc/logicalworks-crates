@@ -6,10 +6,18 @@ use lgwks_deps::storefront::rusqlite::{self, OptionalExtension, params};
 use crate::RagError;
 use crate::profile::Profile;
 
-/// Version 1 is the 0.1 file, which held passages too. Passages live in the
-/// engine now (ADR 0126), so version 2 is [`CARRIED`], which `carry` commits
-/// with the move itself: until the passages are in the engine the file stays
-/// a 0.1 file.
+/// A new device file, at version 2: the model, the tenant and the profile.
+/// Passages live in the engine (ADR 0126).
+pub(super) const FRESH: &str = "
+    CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;
+    CREATE TABLE profile(id INTEGER PRIMARY KEY CHECK (id = 1), record BLOB NOT NULL);
+";
+
+/// Version 1, the 0.1 file, which held passages too: the tests build one to
+/// prove the upgrade. [`CARRIED`] takes it to version 2, which `carry`
+/// commits with the move itself, so until the passages are in the engine the
+/// file stays a 0.1 file.
+#[cfg(test)]
 pub(crate) const MIGRATIONS: &[&str] = &["
     CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;
     CREATE TABLE docs(id TEXT PRIMARY KEY, title TEXT NOT NULL, hash TEXT NOT NULL) WITHOUT ROWID;

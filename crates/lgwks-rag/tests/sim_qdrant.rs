@@ -312,6 +312,33 @@ fn an_upsert_cut_after_its_first_point_is_written_whole_by_the_retry() -> Result
     Ok(())
 }
 
+/// A remove deletes under the device file's write lock, the lock an add holds
+/// across its batches, so it never lands between them and leaves half a
+/// document (risk review of PR 1334, round 7, finding 1).
+#[test]
+fn a_remove_deletes_under_the_device_files_write_lock() -> Result<(), RagError> {
+    let dir = scratch("remove-lock")?;
+    let index = open(&dir)?;
+    index.add(&Doc::new("keys", "Keys", "amber"))?;
+    let probe = |device: Option<std::path::PathBuf>| -> Result<Vec<bool>, RagError> {
+        let mut faults = dir
+            .qdrant
+            .faults
+            .lock()
+            .map_err(|poisoned| RagError::Store {
+                cause: poisoned.to_string(),
+            })?;
+        faults.lock_probe = device;
+        Ok(std::mem::take(&mut faults.locked))
+    };
+    probe(Some(dir.join("me.sqlite")))?;
+    let removed = index.remove("keys")?;
+    let locked = probe(None)?;
+    assert!(removed, "the document was held");
+    assert_eq!(locked, [true], "its delete ran under the write lock");
+    Ok(())
+}
+
 /// Two openers race: the late one is told the collection and the shard are
 /// absent, its creates are refused because the first made them, and it takes
 /// what exists rather than failing (risk review of PR 1334, finding 4).
@@ -380,7 +407,11 @@ fn child_engine_from_env() -> Result<(), RagError> {
 
 /// Run this binary's child test with `settings` and the engine variables
 /// removed first; its `engine:` report and whole stdout.
-fn child(mode: &str, settings: &[(&str, &str)]) -> Result<(Option<String>, String), RagError> {
+fn child(
+    mode: &str,
+    settings: &[(&str, &str)],
+    raw: &[(&str, &std::ffi::OsStr)],
+) -> Result<(Option<String>, String), RagError> {
     let mut child = std::process::Command::new(std::env::current_exe().map_err(io)?);
     child
         .args([
@@ -393,6 +424,9 @@ fn child(mode: &str, settings: &[(&str, &str)]) -> Result<(Option<String>, Strin
         .env_remove(ENGINE_VAR)
         .env_remove(ENGINE_KEY_VAR);
     for &(name, value) in settings {
+        child.env(name, value);
+    }
+    for &(name, value) in raw {
         child.env(name, value);
     }
     let output = child.output().map_err(io)?;
@@ -447,7 +481,7 @@ fn engine_from_env_reads_only_its_settings() -> Result<(), RagError> {
         ),
     ];
     for (settings, want) in cases {
-        let (line, stdout) = child("settings", settings)?;
+        let (line, stdout) = child("settings", settings, &[])?;
         // A refusal prints the error's Display, which names its kind before
         // the reason; the reason is what each case pins.
         let reported =
@@ -458,6 +492,37 @@ fn engine_from_env_reads_only_its_settings() -> Result<(), RagError> {
                 });
         assert!(reported, "{settings:?}: want {want:?}, got {line:?}");
         assert!(!stdout.contains(secret), "the key never prints: {stdout}");
+    }
+    Ok(())
+}
+
+/// A setting that is not UTF-8 is refused by its variable's name, never read
+/// as something else (risk review of PR 1334, round 7, finding 6).
+#[cfg(unix)]
+#[test]
+fn engine_settings_that_are_not_utf8_are_refused_by_name() -> Result<(), RagError> {
+    use std::os::unix::ffi::OsStrExt;
+    let bad = std::ffi::OsStr::from_bytes(b"qdrant:\xff");
+    let https = (ENGINE_VAR, "qdrant:https://qdrant.example");
+    let keyed = (ENGINE_KEY_VAR, "LGWKS_RAG_SIM_KEY");
+    let engine_reason = format!("{ENGINE_VAR} is not UTF-8");
+    let key_env_reason = format!("{ENGINE_KEY_VAR} is not UTF-8");
+    let cases: [(&[(&str, &str)], (&str, &std::ffi::OsStr), &str); 3] = [
+        (&[], (ENGINE_VAR, bad), &engine_reason),
+        (&[https], (ENGINE_KEY_VAR, bad), &key_env_reason),
+        (
+            &[https, keyed],
+            ("LGWKS_RAG_SIM_KEY", bad),
+            "key variable LGWKS_RAG_SIM_KEY is not UTF-8",
+        ),
+    ];
+    for (settings, raw, reason) in cases {
+        let (line, stdout) = child("settings", settings, &[raw])?;
+        assert!(
+            line.as_deref()
+                .is_some_and(|line| line.starts_with("engine: refused ") && line.contains(reason)),
+            "{settings:?} {raw:?}: want {reason:?}, got {line:?}: {stdout}"
+        );
     }
     Ok(())
 }
@@ -479,6 +544,7 @@ fn a_keyed_engine_sends_its_key_on_every_call() -> Result<(), RagError> {
             (ENGINE_KEY_VAR, "LGWKS_RAG_SIM_KEY"),
             ("LGWKS_RAG_SIM_KEY", secret),
         ],
+        &[],
     )?;
     assert!(
         line.as_deref()

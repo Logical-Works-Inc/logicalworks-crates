@@ -47,6 +47,7 @@ text in the clear: run it where you would keep the data itself.
 - Each tenant is one shard key of the model's collection. A search reads only that shard.
 - One collection holds one model. Its name is `lgwks_rag_`, the model id and a digest of the id.
 - Two devices of one tenant see the same passages.
+- A device file belongs to one tenant. Opening it for another tenant gives `RagError::TenantMismatch`. Give each tenant its own file.
 
 ## The private profile
 

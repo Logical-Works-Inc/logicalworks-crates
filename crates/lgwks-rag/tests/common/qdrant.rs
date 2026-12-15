@@ -55,6 +55,27 @@ pub(crate) struct Faults {
     pub(crate) keys: Vec<Option<String>>,
     /// How the points routes answer while set.
     pub(crate) shape: Shape,
+    /// A device file to test, on each points delete, for a held write lock.
+    pub(crate) lock_probe: Option<std::path::PathBuf>,
+    /// For each probed delete, whether the file's write lock was held.
+    pub(crate) locked: Vec<bool>,
+}
+
+/// Whether another connection holds `device`'s write lock: a writer that
+/// asks for it with no wait finds it busy.
+fn write_lock_held(device: &std::path::Path) -> std::io::Result<bool> {
+    use lgwks_deps::storefront::rusqlite::{Connection, Error, ErrorCode};
+    let connection = Connection::open(device).map_err(std::io::Error::other)?;
+    connection
+        .busy_timeout(std::time::Duration::ZERO)
+        .map_err(std::io::Error::other)?;
+    match connection.execute_batch("BEGIN IMMEDIATE; ROLLBACK;") {
+        Ok(()) => Ok(false),
+        Err(Error::SqliteFailure(failure, _)) if failure.code == ErrorCode::DatabaseBusy => {
+            Ok(true)
+        }
+        Err(error) => Err(std::io::Error::other(error)),
+    }
 }
 
 /// How the points routes answer: the shapes a real server may take that a
@@ -333,6 +354,12 @@ fn serve(stream: &mut TcpStream, state: &State, faults: &Mutex<Faults>) -> std::
                 .find_map(|line| line.strip_prefix("api-key: "))
                 .map(|key| key.trim().to_owned()),
         );
+        if path.ends_with("/points/delete")
+            && let Some(device) = faults.lock_probe.clone()
+        {
+            let held = write_lock_held(&device)?;
+            faults.locked.push(held);
+        }
         let (status, only, shape) = (faults.status, faults.only, faults.shape);
         let forced = match status {
             Some(status) if only.is_none_or(|part| path.contains(part)) => {

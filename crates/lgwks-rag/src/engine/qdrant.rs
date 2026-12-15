@@ -356,29 +356,24 @@ impl Qdrant {
         pool: usize,
     ) -> Result<Vec<Found>, RagError> {
         let fetch = ["doc", "title", "text"];
-        let body = if text.chars().any(char::is_alphanumeric) {
-            json!({
-                "shard_key": self.tenant,
-                "prefetch": [
-                    {"query": probe, "using": "dense", "limit": pool, "score_threshold": DENSE_FLOOR},
-                    {"query": {"text": text, "model": BM25}, "using": "bm25", "limit": pool},
-                ],
-                "query": {"rrf": {"k": RRF_K}},
-                "limit": pool,
-                "with_payload": fetch,
-                "with_vector": ["dense"],
-            })
-        } else {
-            json!({
-                "shard_key": self.tenant,
-                "query": probe,
-                "using": "dense",
-                "limit": pool,
-                "score_threshold": DENSE_FLOOR,
-                "with_payload": fetch,
-                "with_vector": ["dense"],
-            })
-        };
+        let mut lists = vec![
+            json!({"query": probe, "using": "dense", "limit": pool, "score_threshold": DENSE_FLOOR}),
+        ];
+        // A query with no word has no BM25 list; the dense list alone is still
+        // fused by RRF, so every score means the same thing (INV-RAG-1).
+        if text.chars().any(char::is_alphanumeric) {
+            lists.push(
+                json!({"query": {"text": text, "model": BM25}, "using": "bm25", "limit": pool}),
+            );
+        }
+        let body = json!({
+            "shard_key": self.tenant,
+            "prefetch": lists,
+            "query": {"rrf": {"k": RRF_K}},
+            "limit": pool,
+            "with_payload": fetch,
+            "with_vector": ["dense"],
+        });
         let path = format!("/collections/{}/points/query", self.collection);
         let response = self.exchange(Verb::Post, &path, Some(&body))?;
         let reply: QueryReply = json::from_slice(response.body())

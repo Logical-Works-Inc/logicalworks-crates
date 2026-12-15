@@ -121,6 +121,73 @@ fn a_replace_deletes_only_the_versions_it_read() -> Result<(), RagError> {
     Ok(())
 }
 
+/// A collection made for one model id at one width refuses the same id at
+/// another width, so vectors of two shapes never share it (risk review of PR
+/// 1334, round 7, finding 4).
+#[test]
+fn a_collection_of_another_width_is_refused() -> Result<(), RagError> {
+    let qdrant = fake_qdrant::FakeQdrant::start().map_err(RagError::store)?;
+    let mut made = Engine::qdrant(qdrant.url(), None, "t")?.server;
+    made.bind("flat", 2)?;
+    let mut wider = Engine::qdrant(qdrant.url(), None, "u")?.server;
+    let refused = wider.bind("flat", 3);
+    assert!(
+        matches!(refused, Err(RagError::ModelMismatch { .. })),
+        "{refused:?}"
+    );
+    Ok(())
+}
+
+/// A query with no word has only the dense list, and it is still fused by RRF:
+/// the best hit scores 1/61, never a raw cosine of 1 (risk review of PR 1334,
+/// round 7, finding 3).
+#[test]
+fn a_query_with_no_word_is_scored_by_rrf() -> Result<(), RagError> {
+    let dir = unit_dir()?;
+    let qdrant = fake_qdrant::FakeQdrant::start().map_err(RagError::store)?;
+    let index = Index::open(
+        &dir.join("me.sqlite"),
+        Engine::qdrant(qdrant.url(), None, "t")?,
+        Flat("flat"),
+    )?;
+    index.add(&crate::Doc::new("note", "Trip", "flights leave at nine"))?;
+    let best = index.search("?!", 5)?.first().map(crate::Hit::score);
+    drop(index);
+    std::fs::remove_dir_all(&dir).map_err(RagError::store)?;
+    assert!(
+        best.is_some_and(|score| (score - 1.0 / 61.0).abs() < 1e-6),
+        "the lone dense list is fused: {best:?}"
+    );
+    Ok(())
+}
+
+/// A device file serves the tenant it was first opened for: its profile and
+/// its 0.1 documents are that tenant's, so another tenant is refused (risk
+/// review of PR 1334, round 7, finding 2).
+#[test]
+fn a_device_file_serves_one_tenant() -> Result<(), RagError> {
+    let dir = unit_dir()?;
+    let path = dir.join("me.sqlite");
+    let qdrant = fake_qdrant::FakeQdrant::start().map_err(RagError::store)?;
+    let open_for = |tenant: &str| {
+        Index::open(
+            &path,
+            Engine::qdrant(qdrant.url(), None, tenant)?,
+            Flat("flat"),
+        )
+    };
+    drop(open_for("alice")?);
+    let other = open_for("bob");
+    let again = open_for("alice").map(drop);
+    std::fs::remove_dir_all(&dir).map_err(RagError::store)?;
+    assert!(
+        matches!(other, Err(RagError::TenantMismatch { .. })),
+        "{other:?}"
+    );
+    assert_eq!(again, Ok(()), "its own tenant still opens it");
+    Ok(())
+}
+
 /// A device file a newer build wrote is refused, never read against a schema
 /// this build does not know, and left as it was (risk review of PR 1334,
 /// round 4, finding 3).

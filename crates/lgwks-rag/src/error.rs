@@ -42,6 +42,14 @@ pub enum RagError {
         /// The model the caller opened it with.
         loaded: String,
     },
+    /// The device file belongs to another tenant: its profile and its 0.1
+    /// documents are that tenant's.
+    TenantMismatch {
+        /// The tenant the file was opened for first.
+        stored: String,
+        /// The tenant the caller opened it for.
+        loaded: String,
+    },
     /// A sealed profile failed authentication: wrong key, or altered bytes.
     Sealed,
     /// A sealed profile opened, but fewer events shaped it than the one held:
@@ -73,6 +81,13 @@ impl fmt::Display for RagError {
             } => write!(
                 formatter,
                 "index was built with {stored} and opened with {loaded}; open it with {stored} or rebuild it"
+            ),
+            Self::TenantMismatch {
+                ref stored,
+                ref loaded,
+            } => write!(
+                formatter,
+                "device file belongs to tenant {stored} and was opened for {loaded}; give each tenant its own file"
             ),
             Self::Sealed => write!(
                 formatter,

@@ -18,10 +18,11 @@ use crate::profile::{Profile, SealKey};
 use crate::{RagError, passages};
 
 pub use doc::{Doc, Hit};
+#[cfg(test)]
 pub(crate) use store::MIGRATIONS;
 #[cfg(test)]
 pub(crate) use store::profile_events;
-use store::{CARRIED, load_profile, save_profile};
+use store::{CARRIED, FRESH, load_profile, save_profile};
 
 /// What a caller hands the index and what a search hands back.
 mod doc;
@@ -105,8 +106,9 @@ impl<E: Embedder> Index<E> {
     /// # Errors
     ///
     /// [`RagError::ModelMismatch`] when the file or the engine's collection was
-    /// built by another model; [`RagError::Store`] when SQLite or the engine
-    /// refuses.
+    /// built by another model; [`RagError::TenantMismatch`] when the file was
+    /// opened for another tenant; [`RagError::Store`] when SQLite or the engine
+    /// refuses, or the file is newer than this build reads.
     ///
     /// # Examples
     ///
@@ -118,36 +120,34 @@ impl<E: Embedder> Index<E> {
     /// ```
     pub fn open(path: &Path, engine: Engine, embedder: E) -> Result<Self, RagError> {
         let mut connection = lgwks_deps::sqlite::open(path).map_err(RagError::store)?;
-        let version: u32 = connection
-            .pragma_query_value(None, "user_version", |row| row.get(0))
-            .map_err(RagError::store)?;
-        if version > 2 {
-            return refuse(RagError::store(format!(
-                "the device file is at version {version}, newer than this build reads"
-            )));
-        }
-        if version < 1 {
-            match lgwks_deps::sqlite::migrate(&connection, 1, MIGRATIONS) {
-                // Another opener carried the file to version 2 meanwhile.
-                Ok(_) | Err(lgwks_deps::sqlite::SqliteError::Downgrade { found: 2, .. }) => {}
-                Err(error) => return refuse(RagError::store(error)),
-            }
-        }
-        connection
-            .execute(
-                "INSERT OR IGNORE INTO meta(key, value) VALUES ('model', ?1)",
-                params![embedder.id()],
-            )
-            .map_err(RagError::store)?;
-        let stored: String = connection
-            .query_row("SELECT value FROM meta WHERE key = 'model'", [], |row| {
-                row.get(0)
-            })
-            .map_err(RagError::store)?;
+        prepare(&mut connection)?;
+        let claim = |key: &str, value: &str| -> Result<String, RagError> {
+            connection
+                .execute(
+                    "INSERT OR IGNORE INTO meta(key, value) VALUES (?1, ?2)",
+                    params![key, value],
+                )
+                .and_then(|_inserted| {
+                    connection.query_row(
+                        "SELECT value FROM meta WHERE key = ?1",
+                        params![key],
+                        |row| row.get(0),
+                    )
+                })
+                .map_err(RagError::store)
+        };
+        let stored = claim("model", embedder.id())?;
         if stored != embedder.id() {
             return refuse(RagError::ModelMismatch {
                 stored,
                 loaded: embedder.id().to_owned(),
+            });
+        }
+        let owner = claim("tenant", engine.tenant())?;
+        if owner != engine.tenant() {
+            return refuse(RagError::TenantMismatch {
+                stored: owner,
+                loaded: engine.tenant().to_owned(),
             });
         }
         let mut server = engine.server;
@@ -280,10 +280,17 @@ impl<E: Embedder> Index<E> {
     /// # Ok(()) }
     /// ```
     pub fn remove(&self, id: &str) -> Result<bool, RagError> {
+        let mut store = self.store()?;
+        // The write lock `add` holds, so a remove never lands between the
+        // batches of an add and leaves half a document.
+        let tx = store
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(RagError::store)?;
         let held = self.engine.count(Some(id))?;
         if held > 0 {
             self.engine.remove(id)?;
         }
+        tx.commit().map_err(RagError::store)?;
         Ok(held > 0)
     }
 
@@ -517,6 +524,39 @@ fn finished(held: &BTreeMap<String, usize>, hash: &str, parts: usize) -> bool {
     held.len() == 1 && held.get(hash) == Some(&parts)
 }
 
+/// The device file's write lock, as an IMMEDIATE transaction, and the
+/// schema version read under it.
+fn locked(
+    connection: &mut rusqlite::Connection,
+) -> Result<(rusqlite::Transaction<'_>, u32), RagError> {
+    let tx = connection
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(RagError::store)?;
+    let version = tx
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .map_err(RagError::store)?;
+    Ok((tx, version))
+}
+
+/// Bring the device file to a schema this build reads, under its write lock so
+/// two first openers create it once: a new file is made at version 2, a 0.1
+/// file is left for `carry`, and a file a newer build wrote is refused.
+fn prepare(connection: &mut rusqlite::Connection) -> Result<(), RagError> {
+    let (tx, version) = locked(connection)?;
+    match version {
+        0 => {
+            tx.execute_batch(FRESH).map_err(RagError::store)?;
+            tx.pragma_update(None, "user_version", 2)
+                .map_err(RagError::store)?;
+            tx.commit().map_err(RagError::store)
+        }
+        1 | 2 => Ok(()),
+        newer => refuse(RagError::store(format!(
+            "the device file is at version {newer}, newer than this build reads"
+        ))),
+    }
+}
+
 /// Move a 0.1 file's documents into the engine, then drop its passage tables
 /// and mark it version 2, under one write lock: a second opener waits, then
 /// finds the file carried. A refused carry rolls back and leaves a 0.1 file. The
@@ -528,12 +568,7 @@ fn carry(
     engine: &Qdrant,
     dim: usize,
 ) -> Result<(), RagError> {
-    let tx = connection
-        .transaction_with_behavior(TransactionBehavior::Immediate)
-        .map_err(RagError::store)?;
-    let version: u32 = tx
-        .pragma_query_value(None, "user_version", |row| row.get(0))
-        .map_err(RagError::store)?;
+    let (tx, version) = locked(connection)?;
     if version >= 2 {
         return Ok(());
     }
