@@ -43,10 +43,13 @@ use std::sync::Arc;
 mod host;
 mod mailbox;
 mod reply;
+mod shard;
 #[cfg(test)]
 mod sim_cell;
 
 pub(crate) use host::{CellHost, DynHost, HostCounts};
+#[cfg(test)]
+pub(crate) use host::{shard_capacity, shard_of, worker_count};
 pub(crate) use mailbox::{Mailbox, PushRefused};
 pub(crate) use reply::{PendingReply, ReplySlot};
 

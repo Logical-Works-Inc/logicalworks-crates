@@ -1,24 +1,23 @@
-//! Simulations of the host's shutdown on a runtime thread and its tenant
-//! ceiling (issue #1270).
+//! Simulations of the host's shutdown (issue #1270).
 //!
 //! The fool is the last owner of a host who drops it from async code while a
 //! worker is busy: a drop that joins there parks a thread the runtime needs.
 //! The oracle is the worker itself, which waits on a gate for as long as the
 //! test keeps it shut: if the drop returned only after the worker gave up, the
-//! drop joined it.
+//! drop joined it. Two more fools: a system that cannot start the join thread,
+//! and a worker table poisoned by a panic.
 
-use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{RecvTimeoutError, SyncSender, sync_channel};
 use std::sync::{Arc, Condvar, Mutex};
+use std::thread::Builder;
 use std::time::Duration;
 
 use lgwks_std::seeded::Seeded;
 
-use super::{HostCore, MAX_TENANTS, Table, cell_of, rearm};
-use crate::cell::{Cell, CellRefused, Effect, ReplyRunner, Steps, SubmitRefused};
+use super::sim_shard::HeldCell;
+use super::{CellHost, held};
+use crate::cell::{CellError, ReplyRunner, SubmitRefused};
 use crate::ecs::{Request, RequestFeed, Response};
-use crate::journal::frame::SaturatingFrom;
 
 /// How long a busy worker waits for its gate before it gives up. A test that
 /// passes never waits this long; one that fails does, once.
@@ -44,10 +43,7 @@ impl Gate {
                 return false;
             }
         };
-        match self
-            .opened
-            .wait_timeout_while(guard, SAFETY, |open| !*open)
-        {
+        match self.opened.wait_timeout_while(guard, SAFETY, |open| !*open) {
             Ok((open, _)) => *open,
             Err(error) => {
                 lgwks_std::trace::warn!(%error, "sim_host: the gate lock is poisoned");
@@ -77,7 +73,7 @@ enum Event {
     },
 }
 
-/// How a drop simulation broke.
+/// How a shutdown simulation broke.
 #[derive(Debug)]
 enum DropFailed {
     /// The seeded stream refused a draw.
@@ -92,6 +88,12 @@ enum DropFailed {
     Waited,
     /// A worker never finished after the drop returned.
     Lost(RecvTimeoutError),
+    /// The host would not start.
+    Start(CellError),
+    /// A worker handle was left after the join.
+    Unjoined(&'static str),
+    /// The poisoned table did not read as poisoned.
+    NotPoisoned,
 }
 
 impl std::fmt::Display for DropFailed {
@@ -103,6 +105,9 @@ impl std::fmt::Display for DropFailed {
             Self::NotStarted(cause) => write!(f, "no handler started: {cause}"),
             Self::Waited => f.write_str("the drop waited for a busy worker"),
             Self::Lost(cause) => write!(f, "a worker never finished: {cause}"),
+            Self::Start(ref cause) => write!(f, "the host did not start: {cause}"),
+            Self::Unjoined(how) => write!(f, "a worker was left unjoined after {how}"),
+            Self::NotPoisoned => f.write_str("the worker table did not read as poisoned"),
         }
     }
 }
@@ -119,9 +124,15 @@ impl From<std::io::Error> for DropFailed {
     }
 }
 
+impl From<CellError> for DropFailed {
+    fn from(error: CellError) -> Self {
+        Self::Start(error)
+    }
+}
+
 /// Log `failure` and hand it back.
 fn broke<T>(failure: DropFailed) -> Result<T, DropFailed> {
-    lgwks_std::trace::warn!(?failure, "sim_host: a property broke");
+    lgwks_std::trace::warn!(%failure, "sim_host: a property broke");
     Err(failure)
 }
 
@@ -195,151 +206,55 @@ fn sim_a_drop_on_a_runtime_thread_never_waits_for_any_number_of_busy_workers()
     Ok(())
 }
 
-thread_local! {
-    /// State comparisons the host has made on this thread.
-    static COMPARES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+/// A host of `workers` idle workers over the reply runner.
+fn idle_host(workers: usize) -> Result<CellHost<HeldCell>, DropFailed> {
+    Ok(CellHost::start(
+        HeldCell,
+        Arc::new(ReplyRunner),
+        workers,
+        8,
+    )?)
 }
 
-/// A state that counts each comparison, so a walk of the table is a number.
-#[derive(Clone, Default)]
-struct Probe(u64);
-
-impl PartialEq for Probe {
-    fn eq(&self, other: &Self) -> bool {
-        COMPARES.with(|seen| seen.set(seen.get().saturating_add(1)));
-        self.0 == other.0
-    }
-}
-
-/// A cell whose message is its tenant's name and whose state counts messages.
-struct ProbeCell;
-
-impl Cell for ProbeCell {
-    type State = Probe;
-    type Message = String;
-
-    fn tenant(message: &String) -> &str {
-        message
-    }
-
-    fn weight(message: &String) -> usize {
-        message.len()
-    }
-
-    fn apply(
-        &self,
-        state: &mut Probe,
-        _message: String,
-        _budget: &mut Steps,
-    ) -> Result<Vec<Effect>, CellRefused> {
-        state.0 = state.0.saturating_add(1);
-        Ok(Vec::new())
-    }
-}
-
-/// How the ceiling simulation broke.
-#[derive(Debug)]
-enum CeilingFailed {
-    /// A tenant under the ceiling was refused.
-    Filling(usize),
-    /// A newcomer was admitted to a table of tenants that all hold state.
-    Admitted(usize),
-    /// The flood walked the table more than once, or not at all.
-    Walks(u64),
-    /// The newcomer was refused although one tenant held nothing.
-    NotAdmitted,
-    /// The host's counts are not those of one eviction.
-    Counts {
-        /// Tenants the host says it holds.
-        tenants: u64,
-        /// Tenants the host says it dropped.
-        evicted: u64,
-    },
-    /// A tenant with state was dropped.
-    Lost,
-}
-
-impl std::fmt::Display for CeilingFailed {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match *self {
-            Self::Filling(at) => write!(f, "tenant {at} under the ceiling was refused"),
-            Self::Admitted(at) => write!(f, "newcomer {at} was admitted to a full table"),
-            Self::Walks(compares) => write!(f, "the flood made {compares} comparisons"),
-            Self::NotAdmitted => f.write_str("the newcomer was refused despite an empty tenant"),
-            Self::Counts { tenants, evicted } => {
-                write!(f, "{tenants} tenants held, {evicted} dropped")
-            }
-            Self::Lost => f.write_str("a tenant with state was dropped"),
-        }
-    }
-}
-
-/// Log `failure` and hand it back.
-fn lost<T>(failure: CeilingFailed) -> Result<T, CeilingFailed> {
-    lgwks_std::trace::warn!(?failure, "sim_host: the ceiling broke");
-    Err(failure)
-}
-
-/// A host core over [`ProbeCell`] with nothing held.
-fn probe_core() -> HostCore<ProbeCell> {
-    HostCore {
-        cell: ProbeCell,
-        runner: Arc::new(ReplyRunner),
-        closed: AtomicBool::new(false),
-        settled: AtomicU64::new(0),
-        refused: AtomicU64::new(0),
-        evicted: AtomicU64::new(0),
-        panicked: AtomicU64::new(0),
-        tenants: AtomicU64::new(0),
-    }
-}
-
-/// Newcomers a flood sends at a full table.
-const FLOOD: usize = 20_000;
-
-/// The largest table the host admits holds state in every tenant; a flood of
-/// newcomers walks it once, and the walk's cost is one comparison per tenant.
-/// The memo resets only when an applied tenant holds nothing again, and then
-/// one newcomer is admitted by dropping exactly that tenant.
 #[test]
-fn sim_a_flood_of_newcomers_at_a_full_table_walks_it_once() -> Result<(), CeilingFailed> {
-    let core = probe_core();
-    let ceiling = u64::saturating_from(MAX_TENANTS);
-    let mut table: Table<ProbeCell> = BTreeMap::new();
-    let mut saturated = false;
-    for id in 0..MAX_TENANTS {
-        let name = format!("t{id}");
-        match cell_of::<ProbeCell>(&core, &mut table, &mut saturated, &name) {
-            Some(cell) => cell.state = Probe(1),
-            None => return lost(CeilingFailed::Filling(id)),
+fn sim_a_join_thread_that_cannot_start_leaves_the_join_to_the_dropping_thread()
+-> Result<(), DropFailed> {
+    for workers in [1_usize, 2, 4, 8] {
+        let refused = idle_host(workers)?;
+        refused.signal();
+        refused.join_elsewhere(|_work| Err(std::io::Error::other("no thread for the join")));
+        if refused.has_workers() {
+            return broke(DropFailed::Unjoined("a refused start"));
+        }
+        let ran = idle_host(workers)?;
+        ran.signal();
+        ran.join_elsewhere(|work| {
+            work();
+            Ok(())
+        });
+        if ran.has_workers() {
+            return broke(DropFailed::Unjoined("a started join"));
         }
     }
-    COMPARES.with(|seen| seen.set(0));
-    for id in 0..FLOOD {
-        let name = format!("late-{id}");
-        if cell_of::<ProbeCell>(&core, &mut table, &mut saturated, &name).is_some() {
-            return lost(CeilingFailed::Admitted(id));
-        }
+    Ok(())
+}
+
+#[test]
+fn a_poisoned_worker_table_reads_as_poisoned_and_a_drop_still_returns() -> Result<(), DropFailed> {
+    let host = idle_host(2)?;
+    let table = Arc::clone(&host.workers);
+    let poisoner = Builder::new()
+        .name("sim-poison".to_owned())
+        .spawn(move || {
+            let guard = table.lock();
+            assert!(guard.is_err(), "the table lock is held until it panics");
+        })?;
+    if poisoner.join().is_ok() {
+        return broke(DropFailed::NotPoisoned);
     }
-    let walked = COMPARES.with(std::cell::Cell::get);
-    if walked != ceiling {
-        return lost(CeilingFailed::Walks(walked));
+    if !matches!(held(&host.workers), Err(CellError::Poisoned { .. })) || host.has_workers() {
+        return broke(DropFailed::NotPoisoned);
     }
-    if let Some(cell) = table.get_mut("t7") {
-        cell.state = Probe(0);
-        rearm::<ProbeCell>(&mut saturated, cell);
-    }
-    if cell_of::<ProbeCell>(&core, &mut table, &mut saturated, "late-admitted").is_none() {
-        return lost(CeilingFailed::NotAdmitted);
-    }
-    let tenants = core.tenants.load(Ordering::Acquire);
-    let evicted = core.evicted.load(Ordering::Acquire);
-    if tenants != ceiling || evicted != 1 {
-        return lost(CeilingFailed::Counts { tenants, evicted });
-    }
-    if table.contains_key("t7") || !table.contains_key("t8") || !table.contains_key("late-admitted")
-    {
-        return lost(CeilingFailed::Lost);
-    }
+    drop(host);
     Ok(())
 }

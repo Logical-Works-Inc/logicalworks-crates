@@ -671,10 +671,9 @@ pub(super) fn run(args: &[&str]) -> Result<(), LoadError> {
     let shape = if options.short { SHORT } else { FULL };
     lgwks_std::process::raise_open_files()?;
     let binary = std::env::current_exe()?;
-    let unique = lgwks_std::random::bytes::<6>()
-        .map_err(|error| {
-            LoadError::Store(format!("the run id's entropy is refused: {error}").into())
-        })?;
+    let unique = lgwks_std::random::bytes::<6>().map_err(|error| {
+        LoadError::Store(format!("the run id's entropy is refused: {error}").into())
+    })?;
     let run: String = unique.iter().map(|byte| format!("{byte:02x}")).collect();
     let mut rows = Vec::new();
     for surface in &SURFACES {
