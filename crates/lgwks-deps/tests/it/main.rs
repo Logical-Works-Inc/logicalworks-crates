@@ -149,6 +149,8 @@ mod sim_policy_properties;
 /// The `ci-receipt` write against a neighbour that holds its temporary names.
 mod sim_receipt_temp;
 mod sim_register_policy;
+/// The release cut, driven whole: one plan moves every pin, and only the pins.
+mod sim_release_cut;
 /// Every release pin site held to the member manifests under seeded drift.
 mod sim_release_pins;
 mod sim_requirements_pages;

@@ -374,6 +374,9 @@
 "crates/lgwks-deps/src/metadata/types.rs" = 21
 "crates/lgwks-deps/src/patches.rs" = 6
 "crates/lgwks-deps/src/refusal.rs" = 4
+# The release cut's one reader and writer, and its disk half; `release-pins` and the tests call them.
+"crates/lgwks-deps/src/release_pins.rs" = 17
+"crates/lgwks-deps/src/release_pins/tree.rs" = 3
 "crates/lgwks-deps/src/retire.rs" = 4
 "crates/lgwks-deps/src/sqlite.rs" = 12
 "crates/lgwks-deps/src/storefront.rs" = 29
@@ -704,6 +707,9 @@
 "crates/lgwks-deps/src/lock.rs" = 1
 "crates/lgwks-deps/src/metadata/collect.rs" = 1
 "crates/lgwks-deps/src/metadata/types.rs" = 5
+# The release cut is repository tooling below `script!`, so each door shows its direct call.
+"crates/lgwks-deps/src/release_pins.rs" = 8
+"crates/lgwks-deps/src/release_pins/tree.rs" = 2
 "crates/lgwks-std/src/fs.rs" = 1
 # #1171: `Dir` is a core primitive below `script!`; its listing and publish show their direct use.
 "crates/lgwks-std/src/fs/capability/list.rs" = 1
