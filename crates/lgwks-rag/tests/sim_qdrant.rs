@@ -252,7 +252,7 @@ fn shape(dir: &common::Scratch, shape: Shape) -> Result<(), RagError> {
 
 /// A document of several passages, opening on `word`.
 fn long(word: &str) -> Doc {
-    let filler: Vec<String> = (0..600).map(|n| format!("f{n}")).collect();
+    let filler: Vec<String> = (0..600).map(|number| format!("f{number}")).collect();
     Doc::new("long", "Long", &format!("{word} {}", filler.join(" ")))
 }
 
@@ -392,7 +392,7 @@ fn child(mode: &str, settings: &[(&str, &str)]) -> Result<(Option<String>, Strin
         .env(CHILD, mode)
         .env_remove(ENGINE_VAR)
         .env_remove(ENGINE_KEY_VAR);
-    for (name, value) in settings {
+    for &(name, value) in settings {
         child.env(name, value);
     }
     let output = child.output().map_err(io)?;

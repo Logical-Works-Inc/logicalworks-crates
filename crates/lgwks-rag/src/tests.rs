@@ -134,6 +134,11 @@ fn a_device_file_from_a_newer_build_is_refused_untouched() -> Result<(), RagErro
     };
     {
         let store = lgwks_deps::sqlite::open(&path).map_err(RagError::store)?;
+        lgwks_deps::sqlite::migrate(&store, 1, crate::index::MIGRATIONS)
+            .map_err(RagError::store)?;
+        store
+            .execute_batch("INSERT INTO meta(key, value) VALUES ('model', 'flat');")
+            .map_err(RagError::store)?;
         store
             .pragma_update(None, "user_version", 3)
             .map_err(RagError::store)?;

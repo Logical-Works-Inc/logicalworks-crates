@@ -173,12 +173,23 @@ enum Scoring {
     },
 }
 
+impl Scoring {
+    /// The fusion's parameters, when this scores by RRF.
+    fn rrf(&self) -> Option<&RrfParameters> {
+        match *self {
+            Self::Rrf { ref rrf } => Some(rrf),
+            Self::Dense(_) | Self::Text(_) => None,
+        }
+    }
+}
+
 /// RRF's constant.
 #[derive(Deserialize)]
 #[serde(crate = "lgwks_std::json::serde")]
 struct RrfParameters {
     /// `k` in 1/(k + rank).
-    k: f32,
+    #[serde(rename = "k")]
+    offset: f32,
 }
 
 /// A running double; dropping it stops and joins its thread.
@@ -239,6 +250,16 @@ impl Drop for FakeQdrant {
         if let Some(thread) = self.thread.take() {
             let joined = thread.join();
             if !std::thread::panicking() {
+                let cleared = self.faults.lock().map(|faults| {
+                    faults.status.is_none()
+                        && faults.shape.page_cap.is_none()
+                        && !faults.shape.endless_scroll
+                        && !faults.shape.cut_upsert
+                });
+                assert!(
+                    matches!(cleared, Ok(true)),
+                    "a test left a fault set on the fake qdrant"
+                );
                 assert!(woke.is_ok(), "the fake qdrant could not be woken: {woke:?}");
                 assert!(
                     matches!(joined, Ok(Ok(()))),
@@ -260,7 +281,7 @@ fn filled(buffer: &[u8], read: usize) -> std::io::Result<&[u8]> {
 /// closes before a request (the drop's wake-up) is answered with nothing.
 fn serve(stream: &mut TcpStream, state: &State, faults: &Mutex<Faults>) -> std::io::Result<()> {
     let mut received = Vec::new();
-    let mut buffer = [0_u8; 65_536];
+    let mut buffer = vec![0_u8; 65_536];
     let split = loop {
         let read = stream.read(&mut buffer)?;
         if read == 0 {
@@ -370,17 +391,17 @@ fn route(
     let parts: Vec<&str> = path.trim_matches('/').split('/').collect();
     let missing = || ("404 Not Found", "no collection".to_owned());
     match (verb, parts.as_slice()) {
-        ("get", ["collections", name, "exists"]) => {
-            Ok(json!({"exists": state.contains_key(*name)}))
+        ("get", &["collections", name, "exists"]) => {
+            Ok(json!({"exists": state.contains_key(name)}))
         }
-        ("put", ["collections", name]) => {
-            if state.contains_key(*name) {
+        ("put", &["collections", name]) => {
+            if state.contains_key(name) {
                 lgwks_std::trace::debug!("fake qdrant: collection already exists");
                 return Err(("409 Conflict", "collection already exists".to_owned()));
             }
             let create: Create = parsed(body)?;
             state.insert(
-                (*name).to_owned(),
+                name.to_owned(),
                 Collection {
                     dim: create.vectors.dense.size,
                     shards: BTreeMap::new(),
@@ -388,16 +409,16 @@ fn route(
             );
             Ok(json!(true))
         }
-        ("get", ["collections", name]) => {
-            let held = state.get(*name).ok_or_else(missing)?;
+        ("get", &["collections", name]) => {
+            let held = state.get(name).ok_or_else(missing)?;
             Ok(json!({"config": {"params": {"vectors": {"dense": {"size": held.dim}}}}}))
         }
-        ("put", ["collections", name, "index"]) => {
-            state.get(*name).ok_or_else(missing)?;
+        ("put", &["collections", name, "index"]) => {
+            state.get(name).ok_or_else(missing)?;
             Ok(json!(true))
         }
-        ("get", ["collections", name, "cluster"]) => {
-            let held = state.get(*name).ok_or_else(missing)?;
+        ("get", &["collections", name, "cluster"]) => {
+            let held = state.get(name).ok_or_else(missing)?;
             let shards: Vec<Value> = held
                 .shards
                 .keys()
@@ -405,8 +426,8 @@ fn route(
                 .collect();
             Ok(json!({"local_shards": shards, "remote_shards": []}))
         }
-        ("put", ["collections", name, "shards"]) => {
-            let held = state.get_mut(*name).ok_or_else(missing)?;
+        ("put", &["collections", name, "shards"]) => {
+            let held = state.get_mut(name).ok_or_else(missing)?;
             let key = shard_key(&parsed::<Value>(body)?)?;
             if held.shards.contains_key(&key) {
                 lgwks_std::trace::debug!("fake qdrant: shard key exists");
@@ -415,8 +436,8 @@ fn route(
             held.shards.insert(key, BTreeMap::new());
             Ok(json!(true))
         }
-        (_, ["collections", name, "points", rest @ ..]) => {
-            let held = state.get_mut(*name).ok_or_else(missing)?;
+        (_, &["collections", name, "points", ref rest @ ..]) => {
+            let held = state.get_mut(name).ok_or_else(missing)?;
             let request: Value = parsed(body)?;
             let key = shard_key(&request)?;
             let shard = held
@@ -465,7 +486,7 @@ fn points(
 ) -> Result<Value, Refusal> {
     let filter = request.get("filter");
     match (verb, rest) {
-        ("put", []) => {
+        ("put", &[]) => {
             let upsert: Upsert = parsed(body)?;
             let kept = if shape.cut_upsert {
                 1
@@ -488,11 +509,11 @@ fn points(
             }
             Ok(json!({"status": "completed"}))
         }
-        ("post", ["count"]) => {
+        ("post", &["count"]) => {
             let count = shard.values().filter(|point| passes(point, filter)).count();
             Ok(json!({"count": count}))
         }
-        ("post", ["scroll"]) => {
+        ("post", &["scroll"]) => {
             let limit = request
                 .get("limit")
                 .and_then(Value::as_u64)
@@ -510,7 +531,7 @@ fn points(
             let mut found: Vec<(&String, &Point)> = shard
                 .iter()
                 .filter(|&(id, _point)| from.is_none_or(|from| id.as_str() >= from))
-                .filter(|(_id, point)| passes(point, filter))
+                .filter(|&(_id, point)| passes(point, filter))
                 .take(limit.saturating_add(1))
                 .collect();
             let next = if found.len() > limit {
@@ -524,11 +545,11 @@ fn points(
                 .collect();
             Ok(json!({"points": found, "next_page_offset": next}))
         }
-        ("post", ["delete"]) => {
+        ("post", &["delete"]) => {
             shard.retain(|_id, point| !passes(point, filter));
             Ok(json!({"status": "completed"}))
         }
-        ("post", ["query"]) => Ok(json!({"points": query(shard, &parsed(body)?)?})),
+        ("post", &["query"]) => Ok(json!({"points": query(shard, &parsed(body)?)?})),
         _ => Err((
             "404 Not Found",
             "no such points route in the fake".to_owned(),
@@ -563,7 +584,10 @@ fn passes(point: &Point, filter: Option<&Value>) -> bool {
 
 /// The dot product of two vectors.
 fn dot(left: &[f32], right: &[f32]) -> f32 {
-    left.iter().zip(right).map(|(a, b)| a * b).sum()
+    left.iter()
+        .zip(right)
+        .map(|(mine, theirs)| mine * theirs)
+        .sum()
 }
 
 /// `count` as an `f32`, exact for the small counts a fixture holds.
@@ -617,15 +641,15 @@ fn list(
 
 /// A query: one ranked list, or prefetches fused by RRF.
 fn query(shard: &BTreeMap<String, Point>, request: &Query) -> Result<Vec<Value>, Refusal> {
-    let scored = match (&request.prefetch, &request.query) {
-        (None, scoring) => list(shard, scoring, request.score_threshold)?,
-        (Some(prefetches), &Scoring::Rrf { ref rrf }) => {
+    let scored = match (request.prefetch.as_ref(), request.query.rrf()) {
+        (None, _) => list(shard, &request.query, request.score_threshold)?,
+        (Some(prefetches), Some(rrf)) => {
             let mut fused: BTreeMap<String, f32> = BTreeMap::new();
             for prefetch in prefetches {
                 let ranked_list = list(shard, &prefetch.query, prefetch.score_threshold)?;
                 for (rank, (_score, id)) in ranked_list.into_iter().take(prefetch.limit).enumerate()
                 {
-                    *fused.entry(id).or_insert(0.0) += (rrf.k + small(rank)?).recip();
+                    *fused.entry(id).or_insert(0.0) += (rrf.offset + small(rank)?).recip();
                 }
             }
             let mut out: Vec<(f32, String)> =
@@ -633,7 +657,7 @@ fn query(shard: &BTreeMap<String, Point>, request: &Query) -> Result<Vec<Value>,
             out.sort_by(|left, right| right.0.total_cmp(&left.0).then(left.1.cmp(&right.1)));
             out
         }
-        (Some(_), _) => {
+        (Some(_), None) => {
             lgwks_std::trace::debug!("fake qdrant: prefetches need a fusion");
             return Err(("400 Bad Request", "prefetches need a fusion".to_owned()));
         }

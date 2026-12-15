@@ -548,7 +548,8 @@ fn carry(
     let mut chunks = tx
         .prepare("SELECT ord, text, vector FROM chunks WHERE doc_id = ?1 ORDER BY ord")
         .map_err(RagError::store)?;
-    for &(ref doc, ref title, ref hash) in &docs {
+    let documents = docs.len();
+    for (doc, title, hash) in docs {
         let rows: Vec<(i64, String, Vec<u8>)> = chunks
             .query_map(params![doc], |row| {
                 Ok((row.get(0)?, row.get(1)?, row.get(2)?))
@@ -564,22 +565,22 @@ fn carry(
                     RagError::store(format!("document {doc} holds a vector of another width"))
                 })?;
             stored.push(Passage {
-                id: point_id(engine.tenant(), doc, hash, ord),
+                id: point_id(engine.tenant(), &doc, &hash, ord),
                 ord,
                 text,
                 vector,
             });
         }
-        engine.replace(doc, title, hash, &[], &stored)?;
+        engine.replace(&doc, &title, &hash, &[], &stored)?;
     }
     drop(chunks);
     tx.execute_batch(CARRIED).map_err(RagError::store)?;
     tx.pragma_update(None, "user_version", 2)
         .map_err(RagError::store)?;
     tx.commit().map_err(RagError::store)?;
-    if !docs.is_empty() {
+    if documents > 0 {
         lgwks_std::trace::info!(
-            documents = docs.len(),
+            documents,
             "lgwks_rag: a 0.1 file's documents moved into the engine"
         );
     }
