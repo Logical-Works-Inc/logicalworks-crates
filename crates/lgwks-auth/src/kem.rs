@@ -94,6 +94,7 @@ impl DecapsulationKey {
         )?;
         let (seed, ecdh) = split("composite decapsulation key", bytes, SEED_BYTES)?;
         let Some(array) = seed.first_chunk::<SEED_BYTES>() else {
+            lgwks_std::trace::debug!(target: "lgwks_auth", width = seed.len(), "ml-kem seed width");
             return Err(fail(AuthError::Length {
                 field: "composite decapsulation key",
                 expected: SEED_BYTES,
