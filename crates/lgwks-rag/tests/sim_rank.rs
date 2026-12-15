@@ -7,11 +7,13 @@
 //! one past its limit and accepts the limit itself.
 
 mod common;
+mod model;
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use common::{model_files, open, scratch, tiny_model};
+use common::{open, scratch};
 use lgwks_rag::{Doc, Embedder, Hit, RagError, StaticEmbedder, passages};
+use model::{model_files, tiny_model};
 
 /// Equal within float rounding.
 fn close(left: f32, right: f32) -> bool {
@@ -159,8 +161,8 @@ fn static_embedder_ids_and_empty_tables() -> Result<(), RagError> {
 
 #[test]
 fn sim_rank_two_handles_share_one_limit_and_one_view() -> Result<(), RagError> {
-    // An app and a sync daemon open one file at once: the passage limit is
-    // the file's, and each handle's dense search sees the other's commits.
+    // An app and a sync daemon open one tenant at once: the passage limit
+    // counts the tenant's passages, and each handle sees the other's writes.
     let dir = scratch("two-handles")?;
     let app = open(&dir)?.max_passages(2);
     let daemon = open(&dir)?.max_passages(2);
@@ -171,10 +173,10 @@ fn sim_rank_two_handles_share_one_limit_and_one_view() -> Result<(), RagError> {
             app.add(&Doc::new("three", "Three", "charlie")),
             Err(RagError::Input { .. })
         ),
-        "the file holds its two passages, whichever handle wrote them"
+        "the tenant holds its two passages, whichever handle wrote them"
     );
-    // "plane" shares no word with the passage, so only the dense list, and
-    // so only a fresh snapshot, can find it.
+    // "plane" shares no word with the passage, so only the dense list can
+    // find it.
     let ids: Vec<String> = app
         .search("plane", 5)?
         .iter()
@@ -195,52 +197,55 @@ fn sim_rank_two_handles_share_one_limit_and_one_view() -> Result<(), RagError> {
 }
 
 #[test]
-fn sim_rank_a_handle_never_loads_past_its_own_limit() -> Result<(), RagError> {
-    // A small device's handle bounds its memory even when a bigger handle
-    // filled the file: it refuses to load the third passage, not crash.
+fn sim_rank_a_small_handle_refuses_to_add_past_its_own_limit() -> Result<(), RagError> {
+    // A bigger handle filled the tenant: the small one still searches it all,
+    // and refuses any add that would leave the tenant past the small limit.
     let dir = scratch("small-handle")?;
     let big = open(&dir)?.max_passages(3);
-    let small = open(&dir)?.max_passages(2);
     big.add(&Doc::new("one", "", "alpha"))?;
     big.add(&Doc::new("two", "", "alpha two"))?;
-    assert_eq!(
-        small.search("alpha", 5)?.len(),
-        2,
-        "two passages fit its limit"
-    );
     big.add(&Doc::new("three", "", "alpha three"))?;
+    let small = open(&dir)?.max_passages(2);
+    assert_eq!(small.search("alpha", 5)?.len(), 3, "it reads every passage");
     assert!(
-        matches!(small.search("alpha", 5), Err(RagError::Store { .. })),
-        "three passages are past the small handle's limit"
+        matches!(
+            small.add(&Doc::new("four", "", "alpha four")),
+            Err(RagError::Input { .. })
+        ),
+        "a fourth passage is past the small handle's limit"
+    );
+    assert!(
+        matches!(
+            small.add(&Doc::new("one", "", "alpha again")),
+            Err(RagError::Input { .. })
+        ),
+        "a replacement that leaves three passages is past it too"
+    );
+    assert!(small.remove("three")?, "removing is always allowed");
+    assert!(small.remove("two")?, "down to one passage");
+    assert!(
+        small.add(&Doc::new("four", "", "alpha four"))? > 0,
+        "two passages fit its limit"
     );
     Ok(())
 }
 
 #[test]
-fn sim_rank_titles_are_capped_and_a_late_small_handle_refuses_a_full_file() -> Result<(), RagError>
-{
+fn sim_rank_titles_are_capped_at_256_characters() -> Result<(), RagError> {
     // A title is prefixed to every passage before embedding: past 256
     // characters it would crowd out the body and multiply memory per passage.
-    let dir = scratch("late-small")?;
-    let big = open(&dir)?;
+    let dir = scratch("title-cap")?;
+    let index = open(&dir)?;
     assert!(
-        big.add(&Doc::new("t256", &"é".repeat(256), "alpha"))? > 0,
+        index.add(&Doc::new("t256", &"é".repeat(256), "alpha"))? > 0,
         "256 characters fit"
     );
     assert!(
         matches!(
-            big.add(&Doc::new("t257", &"t".repeat(257), "alpha")),
+            index.add(&Doc::new("t257", &"t".repeat(257), "alpha")),
             Err(RagError::Input { .. })
         ),
         "a 257-character title is refused"
-    );
-    big.add(&Doc::new("two", "", "alpha two"))?;
-    big.add(&Doc::new("three", "", "alpha three"))?;
-    // Opened after the file filled: its limit must hold from the first call.
-    let small = open(&dir)?.max_passages(2);
-    assert!(
-        matches!(small.search("alpha", 5), Err(RagError::Store { .. })),
-        "a handle never holds more passages than its limit"
     );
     Ok(())
 }
