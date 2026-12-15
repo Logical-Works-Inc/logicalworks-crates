@@ -30,6 +30,8 @@ mod sim_capacity;
 
 /// Who a checked credential names.
 mod identity;
+/// Retiring expired issuers (#1270).
+mod retire;
 pub use identity::Identity;
 
 /// The composite signature context of a revocation list.
@@ -405,6 +407,9 @@ pub struct Trust {
     /// The key digest and serial of each pruned issuer, so a root list that
     /// names the serial still revokes the key. At most [`MAX_RETIRED`].
     retired: BTreeSet<([u8; 32], Serial)>,
+    /// The serials in `retired`, so a retired issuer's list is known by its
+    /// key id alone.
+    retired_serials: BTreeSet<Serial>,
 }
 
 impl Trust {
@@ -433,6 +438,7 @@ impl Trust {
             root_list: None,
             lists: BTreeMap::new(),
             retired: BTreeSet::new(),
+            retired_serials: BTreeSet::new(),
         }
     }
 
@@ -486,64 +492,6 @@ impl Trust {
         Ok(())
     }
 
-    /// Admits the issuer `credential` names as [`Trust::admit`] does, and when
-    /// the 1,024 slots are full, first forgets each issuer whose credential
-    /// expired by `now`. Answers how many it forgot, so a verifier that
-    /// rotates issuers is never wedged (#1270).
-    ///
-    /// A forgotten issuer's credentials are refused at `now` or later, as they
-    /// were. Its serial and key digest stay behind, at most 65,536 of them,
-    /// so a root list naming that serial still revokes the key under every
-    /// serial the root certified it, an issuer admitted later included.
-    ///
-    /// # Errors
-    ///
-    /// As [`Trust::admit`]; [`AuthError::TooLarge`] when no issuer had
-    /// expired by `now`, or 65,536 are already forgotten.
-    ///
-    /// ```
-    /// # fn main() -> Result<(), lgwks_auth::AuthError> {
-    /// # let mut entropy = lgwks_auth::Entropy::insecure_from_seed([5; 32]);
-    /// # let root = lgwks_auth::RootSigningKey::generate(&mut entropy)?;
-    /// # let key = lgwks_auth::SigningKey::generate(&mut entropy)?;
-    /// let year = lgwks_auth::Window::new(1_800_000_000, 1_831_536_000)?;
-    /// let certified = root.certify("billing", &key.verifying_key(), year, &mut entropy)?;
-    /// let mut trust = lgwks_auth::Trust::new(root.verifying_key());
-    /// assert_eq!(trust.admit_at(&certified, 1_800_000_100)?, 0);
-    /// # Ok(()) }
-    /// ```
-    pub fn admit_at(&mut self, credential: &Credential, now: u64) -> Result<usize, AuthError> {
-        match self.admit(credential) {
-            Err(AuthError::TooLarge { .. }) => {
-                let pruned = self.prune(now);
-                self.admit(credential)?;
-                Ok(pruned)
-            }
-            admitted => admitted.map(|()| 0),
-        }
-    }
-
-    /// Forgets each admitted issuer whose credential expired by `now`, with
-    /// its revocation list, keeping its serial and key digest in `retired`
-    /// while there is room; answers how many.
-    fn prune(&mut self, now: u64) -> usize {
-        let room = MAX_RETIRED.saturating_sub(self.retired.len());
-        let expired: Vec<Serial> = self
-            .issuers
-            .iter()
-            .filter(|entry| entry.1.window.expires() <= now)
-            .map(|entry| *entry.0)
-            .take(room)
-            .collect();
-        for serial in &expired {
-            if let Some(issuer) = self.issuers.remove(serial) {
-                self.retired.insert((issuer.key_digest, *serial));
-            }
-            self.lists.remove(serial);
-        }
-        expired.len()
-    }
-
     /// Loads a revocation list from the root or an admitted issuer, in place
     /// of the one held from that signer.
     ///
@@ -590,6 +538,11 @@ impl Trust {
         }
         let kid = Some(list.envelope.protected.header.key_id.as_slice());
         let serial = envelope::fixed::<SERIAL_BYTES>(kid, "revocation key id")?;
+        if !self.issuers.contains_key(&serial) && self.retired_serials.contains(&serial) {
+            // A retired issuer's list can name no credential a check accepts.
+            lgwks_std::trace::debug!(target: "lgwks_auth", "a retired issuer's list is ignored");
+            return Ok(());
+        }
         let admitted = self
             .issuers
             .get(&serial)

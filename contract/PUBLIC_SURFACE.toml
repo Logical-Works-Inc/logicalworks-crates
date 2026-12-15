@@ -124,9 +124,10 @@
 "crates/lgwks-auth/src/seal.rs" = 4
 "crates/lgwks-auth/src/sign.rs" = 18
 "crates/lgwks-auth/src/sign_in.rs" = 11
-# Trust::admit_at frees the slots of expired issuers, so a full verifier is never wedged (#1270).
-"crates/lgwks-auth/src/trust.rs" = 14
+"crates/lgwks-auth/src/trust.rs" = 13
 "crates/lgwks-auth/src/trust/identity.rs" = 7
+# Trust::admit_at retires expired issuers, so a full verifier is never wedged (#1270).
+"crates/lgwks-auth/src/trust/retire.rs" = 1
 # +2: the re-exports of the edge limits and the TLS config (#1042, ADR 0107).
 "crates/lgwks-bot/src/app.rs" = 25
 "crates/lgwks-bot/src/app/auth.rs" = 6
@@ -614,9 +615,10 @@
 "crates/lgwks-auth/src/seal.rs" = 4
 "crates/lgwks-auth/src/sign.rs" = 18
 "crates/lgwks-auth/src/sign_in.rs" = 11
-# Trust::admit_at carries its runnable example (#1270).
-"crates/lgwks-auth/src/trust.rs" = 13
+"crates/lgwks-auth/src/trust.rs" = 12
 "crates/lgwks-auth/src/trust/identity.rs" = 7
+# Trust::admit_at carries its runnable example (#1270).
+"crates/lgwks-auth/src/trust/retire.rs" = 1
 "crates/lgwks-bot/src/app.rs" = 8
 "crates/lgwks-bot/src/app/auth.rs" = 6
 "crates/lgwks-bot/src/app/budget.rs" = 2

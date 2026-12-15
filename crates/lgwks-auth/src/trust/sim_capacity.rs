@@ -180,3 +180,31 @@ fn a_full_retired_record_keeps_an_expired_issuer_admitted() -> Result<(), AuthEr
     assert_eq!(trust.prune(3_000), 0, "a full record prunes nothing");
     Ok(())
 }
+
+/// Source: #1270's third risk review (a trust directory read in another order
+/// must load the same). Proves: with the table full of live issuers, an
+/// issuer already expired at `now` is retired rather than refused, so it
+/// costs no slot and the load does not fail.
+#[test]
+fn an_expired_issuer_arriving_last_at_the_bound_is_retired() -> Result<(), AuthError> {
+    let mut draws = Entropy::insecure_from_seed([0xCD; 32]);
+    let root = RootSigningKey::generate(&mut draws)?;
+    let key = SigningKey::generate(&mut draws)?.verifying_key();
+    let year = Window::new(1_800_000_000, 1_831_536_000)?;
+    let old = Window::new(1_000, 2_000)?;
+    let expired = root.certify("archive", &key, old, &mut draws)?;
+    let mut trust = Trust::new(root.verifying_key());
+    for index in (0..=u16::MAX).take(MAX_ISSUERS) {
+        trust
+            .issuers
+            .insert(serial(index), filler(&key, year, numbered(index)));
+    }
+    assert_eq!(trust.admit_at(&expired, 1_800_000_100)?, 0);
+    assert_eq!(
+        trust.issuers.len(),
+        MAX_ISSUERS,
+        "no live issuer was retired"
+    );
+    assert!(trust.retired_serials.contains(&expired.serial()));
+    Ok(())
+}
