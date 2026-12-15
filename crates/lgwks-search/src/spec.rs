@@ -15,7 +15,7 @@ use std::time::Duration;
 use lgwks_std::http::{Options, RedirectPolicy};
 use lgwks_std::json::Value;
 
-use crate::error::Kind;
+use crate::error::{Kind, refuse};
 use crate::{Provider, SearchError, WebHit};
 
 /// Results read from one reply at most.
@@ -153,7 +153,7 @@ impl ProviderSpec {
             None | Some("get" | "GET") => Method::Get,
             Some("post" | "POST") => Method::Post,
             Some(other) => {
-                return Err(Kind::Config.of(format!("method {other:?} is not get or post")));
+                return refuse(Kind::Config.of(format!("method {other:?} is not get or post")));
             }
         };
         let mut params = Vec::new();
@@ -171,23 +171,30 @@ impl ProviderSpec {
         };
         let results = field("results")?;
         if !results.is_empty() && !results.starts_with('/') {
-            return Err(Kind::Config.of("`results` must be a JSON Pointer such as /results"));
+            return refuse(Kind::Config.of("`results` must be a JSON Pointer such as /results"));
         }
+        let id = name(&field("id")?)?;
+        let endpoint = check_endpoint(&field("endpoint")?)?;
+        let query_field = name(&field("query_field")?)?;
+        let count_field = optional("count_field").map(|key| name(&key)).transpose()?;
+        let title = name(&field("title")?)?;
+        let url = name(&field("url")?)?;
+        let snippet = match optional("snippet") {
+            Some(key) => name(&key)?,
+            None => String::new(),
+        };
         Ok(Self {
-            id: name(&field("id")?)?,
-            endpoint: check_endpoint(&field("endpoint")?)?,
+            id,
+            endpoint,
             method,
-            query_field: name(&field("query_field")?)?,
-            count_field: optional("count_field").map(|key| name(&key)).transpose()?,
+            query_field,
+            count_field,
             params,
             auth,
             results,
-            title: name(&field("title")?)?,
-            url: name(&field("url")?)?,
-            snippet: match optional("snippet") {
-                Some(key) => name(&key)?,
-                None => String::new(),
-            },
+            title,
+            url,
+            snippet,
         })
     }
 
@@ -238,7 +245,7 @@ fn auth_of(auth: &Value) -> Result<Auth, SearchError> {
     let env = part("env").ok_or_else(|| Kind::Config.of("auth.env is missing"))?;
     let prefix = match part("prefix") {
         Some(prefix) if !prefix.contains(['\r', '\n']) => prefix.to_owned(),
-        Some(_) => return Err(Kind::Config.of("auth.prefix may not hold a line break")),
+        Some(_) => return refuse(Kind::Config.of("auth.prefix may not hold a line break")),
         None => String::new(),
     };
     Ok(Auth {
@@ -365,14 +372,14 @@ pub(crate) fn read_key(env: &str) -> Result<String, SearchError> {
     let key = match std::env::var(&env) {
         Ok(key) => key,
         Err(std::env::VarError::NotPresent) => {
-            return Err(Kind::Config.of(format!("key variable {env} is not set")));
+            return refuse(Kind::Config.of(format!("key variable {env} is not set")));
         }
         Err(std::env::VarError::NotUnicode(_)) => {
-            return Err(Kind::Config.of(format!("key variable {env} is not UTF-8")));
+            return refuse(Kind::Config.of(format!("key variable {env} is not UTF-8")));
         }
     };
     if key.trim().is_empty() || key.contains(['\r', '\n']) {
-        return Err(Kind::Config.of(format!("key variable {env} is empty or malformed")));
+        return refuse(Kind::Config.of(format!("key variable {env} is empty or malformed")));
     }
     Ok(key)
 }
@@ -386,7 +393,7 @@ pub(crate) fn check_endpoint(url: &str) -> Result<String, SearchError> {
         .any(|ch| ch.is_whitespace() || ch.is_control())
         || trimmed.contains(['@', '#'])
     {
-        return Err(
+        return refuse(
             Kind::Config.of("an endpoint may not hold whitespace, credentials or a fragment")
         );
     }
@@ -399,7 +406,7 @@ pub(crate) fn check_endpoint(url: &str) -> Result<String, SearchError> {
         };
     }
     let Some(rest) = lower.strip_prefix("http://") else {
-        return Err(Kind::Config.of("an endpoint must be https"));
+        return refuse(Kind::Config.of("an endpoint must be https"));
     };
     match host(rest) {
         Some("127.0.0.1" | "localhost" | "[::1]") => Ok(trimmed.to_owned()),
@@ -509,7 +516,7 @@ fn header_name(text: &str) -> Result<String, SearchError> {
         .iter()
         .any(|word| checked.eq_ignore_ascii_case(word))
     {
-        return Err(Kind::Config.of(format!("header {checked} is reserved")));
+        return refuse(Kind::Config.of(format!("header {checked} is reserved")));
     }
     Ok(checked)
 }

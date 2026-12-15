@@ -4,7 +4,7 @@ use std::fmt::Write as _;
 use std::sync::Arc;
 
 use crate::SearchError;
-use crate::error::Kind;
+use crate::error::{Kind, refuse};
 
 /// The longest title kept, in characters.
 const MAX_TITLE_CHARS: usize = 300;
@@ -57,11 +57,11 @@ impl WebHit {
                 .chars()
                 .any(|ch| ch.is_whitespace() || ch.is_control() || is_hidden(ch))
         {
-            return Err(Kind::Input.of("a result URL must be a plain http(s) URL"));
+            return refuse(Kind::Input.of("a result URL must be a plain http(s) URL"));
         }
         let url = percent_encode_non_ascii(url)?;
         if url.len() > MAX_URL_BYTES {
-            return Err(Kind::Input.of("a result URL is over 2,048 bytes"));
+            return refuse(Kind::Input.of("a result URL is over 2,048 bytes"));
         }
         Ok(Self {
             title: clean(title, MAX_TITLE_CHARS),
@@ -70,19 +70,22 @@ impl WebHit {
         })
     }
 
-    /// The page title.
+    /// The headline the provider gave, with control and hidden characters
+    /// turned to spaces and cut to 300 characters.
     #[must_use]
     pub fn title(&self) -> &str {
         &self.title
     }
 
-    /// The page URL.
+    /// Where the result points: a plain http(s) URL with an ASCII host and no
+    /// credentials, non-ASCII bytes percent-encoded, at most 2,048 bytes.
     #[must_use]
     pub fn url(&self) -> &str {
         &self.url
     }
 
-    /// The provider's snippet.
+    /// The excerpt the provider gave, cleaned like the title and cut to 1,000
+    /// characters; empty when the provider sent none.
     #[must_use]
     pub fn snippet(&self) -> &str {
         &self.snippet

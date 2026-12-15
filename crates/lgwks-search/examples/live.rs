@@ -34,6 +34,7 @@ fn provider() -> Result<HttpProvider, SearchError> {
         Ok(base) => ProviderSpec::searxng(&base)?,
         Err(std::env::VarError::NotPresent) => ProviderSpec::from_json(HN_SPEC)?,
         Err(error) => {
+            lgwks_std::trace::warn!(%error, "live: LIVE_SEARXNG is not readable");
             return Err(SearchError::Config {
                 cause: format!("LIVE_SEARXNG: {error}"),
             });
@@ -251,7 +252,10 @@ fn corpus() -> Result<Vec<(String, String)>, Box<dyn Error>> {
                         error.kind(),
                         std::io::ErrorKind::NotFound | std::io::ErrorKind::InvalidData
                     ) => {}
-                Err(error) => return Err(error.into()),
+                Err(error) => {
+                    lgwks_std::trace::warn!(%error, "live: a README could not be read");
+                    return Err(error.into());
+                }
             }
         }
     }
@@ -341,7 +345,8 @@ fn rag(dir: &Path, hub: &str) -> Run {
 }
 
 fn main() -> Run {
-    let dir = std::env::temp_dir().join(format!("lgwks-search-live-{}", std::process::id()));
+    let tag = u64::from_le_bytes(lgwks_std::random::bytes::<8>()?);
+    let dir = std::env::temp_dir().join(format!("lgwks-search-live-{tag:016x}"));
     std::fs::create_dir_all(&dir)?;
     let args: Vec<String> = std::env::args().skip(1).collect();
     let words: Vec<&str> = args.iter().map(String::as_str).collect();

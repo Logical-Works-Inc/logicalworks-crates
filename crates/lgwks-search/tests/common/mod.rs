@@ -77,9 +77,11 @@ impl Provider for FakeProvider {
             "simulated provider crash"
         );
         if self.down.load(Ordering::SeqCst) > 0 {
-            return Err(SearchError::Provider {
+            let error = SearchError::Provider {
                 cause: "simulated outage".to_owned(),
-            });
+            };
+            lgwks_std::trace::debug!(%error, "sim provider: down");
+            return Err(error);
         }
         if self.empty.load(Ordering::SeqCst) > 0 {
             return Ok(Vec::new());
@@ -132,9 +134,11 @@ impl Model for FakeModel {
             "simulated model crash"
         );
         if self.down.load(Ordering::SeqCst) > 0 {
-            return Err(SearchError::Model {
+            let error = SearchError::Model {
                 cause: "simulated model outage".to_owned(),
-            });
+            };
+            lgwks_std::trace::debug!(%error, "sim model: down");
+            return Err(error);
         }
         if self.blank.load(Ordering::SeqCst) > 0 {
             return Ok("\n   \n\t\n".to_owned());
@@ -169,7 +173,7 @@ pub(crate) struct Rig {
 pub(crate) fn rig(name: &str, policy: Policy) -> Result<Rig, SearchError> {
     let provider = FakeProvider::new();
     let clock = ManualClock::new();
-    let held = store(name);
+    let held = store(name)?;
     let search = Search::open_with_clock(&held, Arc::clone(&provider), policy, Arc::clone(&clock))?;
     Ok(Rig {
         provider,
@@ -209,17 +213,15 @@ impl Drop for Store {
     }
 }
 
-/// A fresh store under the test's own temp directory.
-pub(crate) fn store(name: &str) -> Store {
-    let dir = std::env::temp_dir().join(format!("lgwks-search-sim-{}-{name}", std::process::id()));
-    if let Err(error) = std::fs::remove_dir_all(&dir) {
-        assert_eq!(
-            error.kind(),
-            std::io::ErrorKind::NotFound,
-            "a stale store from an earlier run must be removable: {error}"
-        );
-    }
-    Store(dir.join("search.sqlite"))
+/// A fresh store under the test's own temp directory, named by a random tag so
+/// no other run or process can already hold it.
+pub(crate) fn store(name: &str) -> Result<Store, SearchError> {
+    let tag = lgwks_std::random::bytes::<8>().map_err(|error| SearchError::Store {
+        cause: error.to_string(),
+    })?;
+    let tag = u64::from_le_bytes(tag);
+    let dir = std::env::temp_dir().join(format!("lgwks-search-sim-{tag:016x}-{name}"));
+    Ok(Store(dir.join("search.sqlite")))
 }
 
 /// The hidden ranges, read from verbatim Unicode 16.0 data lines (Cf, Co,
@@ -239,12 +241,17 @@ pub(crate) fn hidden_ranges() -> Result<Vec<(u32, u32)>, SearchError> {
         .filter(|line| !line.starts_with('#') && !line.trim().is_empty())
         .map(|line| {
             let Some((span, _property)) = line.split_once(';') else {
-                return Err(bad(line));
+                let error = bad(line);
+                lgwks_std::trace::debug!(%error, "hidden_ranges: a fixture line has no span");
+                return Err(error);
             };
-            match span.split_once("..") {
-                Some((low, high)) => Ok((hex(low, line)?, hex(high, line)?)),
-                None => Ok((hex(span, line)?, hex(span, line)?)),
-            }
+            let (low, high) = match span.split_once("..") {
+                Some(pair) => pair,
+                None => (span, span),
+            };
+            let low = hex(low, line)?;
+            let high = hex(high, line)?;
+            Ok((low, high))
         })
         .collect()
 }

@@ -5,13 +5,16 @@
 //! only as ChaCha20-Poly1305 ciphertext (RFC 8439) under a [`SealKey`] the
 //! person's devices hold, with a fresh 96-bit nonce from the OS entropy source
 //! per seal, so a sync server stores bytes it can neither read nor alter
-//! undetected.
+//! undetected. The event count sealed inside is the profile's version: an
+//! import offering fewer events than the device holds is refused, so a server
+//! that replays an older blob cannot roll the profile back.
 
 use lgwks_deps::chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use lgwks_deps::chacha20poly1305::{ChaCha20Poly1305, Key, Nonce};
 
 use crate::RagError;
 use crate::embed::unit;
+use crate::error::refuse;
 
 /// Leading bytes of a sealed profile, version 1.
 const SEALED_MAGIC: &[u8; 5] = b"LGRS1";
@@ -119,7 +122,7 @@ impl Profile {
         let (width, rest) = rest.split_first_chunk::<4>().ok_or_else(corrupt)?;
         let width = usize::try_from(u32::from_le_bytes(*width)).map_err(RagError::store)?;
         if rest.len() != width.saturating_mul(4) {
-            return Err(corrupt());
+            return refuse(corrupt());
         }
         let centroid = crate::embed::le_floats(rest).ok_or_else(corrupt)?;
         Ok(Self {

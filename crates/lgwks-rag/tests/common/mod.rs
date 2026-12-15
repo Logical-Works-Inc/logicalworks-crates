@@ -98,17 +98,16 @@ impl Drop for Scratch {
     }
 }
 
-/// A fresh directory for one case.
-pub(crate) fn scratch(name: &str) -> Scratch {
-    let dir = std::env::temp_dir().join(format!("lgwks-rag-sim-{}-{name}", std::process::id()));
-    if let Err(error) = std::fs::remove_dir_all(&dir) {
-        assert_eq!(
-            error.kind(),
-            std::io::ErrorKind::NotFound,
-            "stale dir: {error}"
-        );
-    }
-    Scratch(dir)
+/// A fresh directory for one case, named by a random tag so no other run or
+/// process can already hold it.
+pub(crate) fn scratch(name: &str) -> Result<Scratch, RagError> {
+    let tag = lgwks_std::random::bytes::<8>().map_err(|error| RagError::Store {
+        cause: error.to_string(),
+    })?;
+    let tag = u64::from_le_bytes(tag);
+    Ok(Scratch(
+        std::env::temp_dir().join(format!("lgwks-rag-sim-{tag:016x}-{name}")),
+    ))
 }
 
 /// An index over `dir` with the fixture embedder.

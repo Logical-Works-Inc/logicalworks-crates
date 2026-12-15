@@ -17,7 +17,7 @@ use lgwks_std::http::{Options, RedirectPolicy};
 use lgwks_std::json::Value;
 
 use crate::cache::{Failed, decode_hits, encode_hits};
-use crate::error::Kind;
+use crate::error::{Kind, refuse};
 use crate::spec::{check_endpoint, pointer, read_key};
 use crate::{Provider, Search, SearchError, Source, WebHit};
 
@@ -84,7 +84,7 @@ impl ChatModel {
         let endpoint = format!("{}/chat/completions", check_endpoint(base_url)?);
         let model = model.trim();
         if model.is_empty() || model.len() > 256 || model.chars().any(char::is_control) {
-            return Err(Kind::Config.of("the model name is blank, too long or malformed"));
+            return refuse(Kind::Config.of("the model name is blank, too long or malformed"));
         }
         let key = match key_env {
             None => None,
@@ -129,7 +129,7 @@ impl Model for ChatModel {
         )
         .map_err(Kind::Model.wrap())?;
         if !(200..=299).contains(&response.status()) {
-            return Err(Kind::Model.of(format!("{} answered {}", self.model, response.status())));
+            return refuse(Kind::Model.of(format!("{} answered {}", self.model, response.status())));
         }
         let root: Value =
             lgwks_std::json::from_slice(response.body()).map_err(Kind::Model.wrap())?;
@@ -286,13 +286,13 @@ impl<P: Provider> Search<P> {
     /// model call, spending one unit of the daily budget.
     fn rewrite<M: Model + ?Sized>(&self, model: &M, question: &str) -> Result<String, SearchError> {
         if !self.spend()? {
-            return Err(SearchError::Budget {
+            return refuse(SearchError::Budget {
                 limit: self.daily_budget(),
             });
         }
         let reply = model.complete(REWRITE, &crate::provider::clean(question, 512))?;
         let Some(line) = reply.lines().map(str::trim).find(|line| !line.is_empty()) else {
-            return Err(Kind::Model.of("the model wrote no search terms"));
+            return refuse(Kind::Model.of("the model wrote no search terms"));
         };
         Ok(crate::provider::clean(
             line.trim_matches(['"', '\'', '`']),

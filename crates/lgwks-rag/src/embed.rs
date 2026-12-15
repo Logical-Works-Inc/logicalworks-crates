@@ -13,6 +13,7 @@ use lgwks_deps::storefront::tokenizers::Tokenizer;
 use lgwks_std::json::Value;
 
 use crate::RagError;
+use crate::error::refuse;
 
 /// The default model: Minish Lab's retrieval-tuned static model (MIT, 512 dims,
 /// MTEB retrieval 35.06 per its model card).
@@ -138,7 +139,7 @@ impl StaticEmbedder {
             .is_some_and(|scheme| scheme.eq_ignore_ascii_case("https://"));
         // A bare "https://" trims to "https:", which already fails the scheme check.
         if !scheme_ok || base.contains(['@', '?', '#', ' ']) {
-            return Err(RagError::input(format!(
+            return refuse(RagError::input(format!(
                 "hub {hub:?} is not a plain https URL"
             )));
         }
@@ -252,12 +253,12 @@ fn admit(url: &str, status: u16, chain: &[String], last: &str) -> Result<(), Rag
             .is_some_and(|scheme| scheme.eq_ignore_ascii_case("https://"))
     };
     if !(chain.iter().all(|hop| secure(hop)) && secure(last)) {
-        return Err(RagError::fetch(format!(
+        return refuse(RagError::fetch(format!(
             "{url} redirected off https; the download is refused"
         )));
     }
     if status != 200 {
-        return Err(RagError::fetch(format!("{url} answered {status}")));
+        return refuse(RagError::fetch(format!("{url} answered {status}")));
     }
     Ok(())
 }
@@ -284,8 +285,7 @@ fn download(url: &str, target: &Path) -> Result<(), RagError> {
     let tag = lgwks_std::random::bytes::<8>().map_err(RagError::fetch)?;
     let mut partial = target.as_os_str().to_owned();
     partial.push(format!(
-        ".{}-{:016x}.partial",
-        std::process::id(),
+        ".{:016x}.partial",
         u64::from_le_bytes(tag)
     ));
     let written = std::fs::File::create(&partial).and_then(|mut file| {
@@ -297,7 +297,7 @@ fn download(url: &str, target: &Path) -> Result<(), RagError> {
         if let Err(cleanup) = std::fs::remove_file(&partial) {
             lgwks_std::trace::warn!(%cleanup, "a partial download was left behind");
         }
-        return Err(RagError::fetch(error));
+        return refuse(RagError::fetch(error));
     }
     if let Some(parent) = target.parent() {
         std::fs::File::open(parent)
@@ -312,10 +312,10 @@ fn read_bounded(path: &Path) -> Result<Vec<u8>, RagError> {
     let size = std::fs::metadata(path).map_err(RagError::model)?.len();
     let within = match usize::try_from(size) {
         Ok(bytes) => bytes <= MAX_MODEL_BYTES,
-        Err(error) => return Err(RagError::model(error)),
+        Err(error) => return refuse(RagError::model(error)),
     };
     if !within {
-        return Err(RagError::model(format!("{} is over 1 GiB", path.display())));
+        return refuse(RagError::model(format!("{} is over 1 GiB", path.display())));
     }
     std::fs::read(path).map_err(RagError::model)
 }
@@ -355,17 +355,17 @@ fn parse_safetensors(bytes: &[u8]) -> Result<(Vec<f32>, usize), RagError> {
         .get("embeddings")
         .ok_or_else(|| RagError::model("no `embeddings` tensor"))?;
     if tensor.get("dtype").and_then(Value::as_str) != Some("F32") {
-        return Err(RagError::model("only F32 Model2Vec weights are supported"));
+        return refuse(RagError::model("only F32 Model2Vec weights are supported"));
     }
     let shape = indices(tensor, "shape")?;
     let offsets = indices(tensor, "data_offsets")?;
     let (&[rows, dim], &[start, end]) = (shape.as_slice(), offsets.as_slice()) else {
-        return Err(RagError::model(
+        return refuse(RagError::model(
             "embeddings must be two-dimensional with two offsets",
         ));
     };
     if rows == 0 || dim == 0 {
-        return Err(RagError::model("the embedding table is empty"));
+        return refuse(RagError::model("the embedding table is empty"));
     }
     let expected = rows
         .checked_mul(dim)

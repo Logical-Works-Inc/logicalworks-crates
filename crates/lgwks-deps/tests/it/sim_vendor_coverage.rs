@@ -253,7 +253,10 @@ impl Tree {
                         return refuse(format!("{ATTEMPTS} vendor tree names were all taken"));
                     }
                 }
-                Err(error) => return Err(error.into()),
+                Err(error) => {
+                    lgwks_std::trace::debug!(%error, candidate = %candidate.display(), "sim_vendor_coverage: the tree root was not made");
+                    return Err(error.into());
+                }
             }
         };
         let tree = Self { root };

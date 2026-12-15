@@ -30,6 +30,15 @@ pub enum RagError {
     },
     /// A sealed profile failed authentication: wrong key, or altered bytes.
     Sealed,
+    /// A sealed profile opened, but fewer events shaped it than the one held:
+    /// an older blob, which a sync server can replay. Importing it would lose
+    /// what was learned since.
+    Stale {
+        /// Events that shaped the profile on this device.
+        held: u64,
+        /// Events that shaped the offered profile.
+        offered: u64,
+    },
     /// The caller's input was out of bounds.
     Input {
         /// Which bound it broke.
@@ -54,6 +63,10 @@ impl fmt::Display for RagError {
             Self::Sealed => write!(
                 formatter,
                 "sealed profile failed authentication: wrong key or altered bytes"
+            ),
+            Self::Stale { held, offered } => write!(
+                formatter,
+                "sealed profile is older than the one held: {offered} events against {held}"
             ),
             Self::Input { ref cause } => write!(formatter, "rag input refused: {cause}"),
         }
@@ -90,4 +103,12 @@ impl RagError {
             cause: cause.to_string(),
         }
     }
+}
+
+/// A refusal as a `Result`, logged at `debug` with the error it carries, so a
+/// refused call leaves a record. The error text names a bound or a path, never
+/// a document's or a profile's content.
+pub(crate) fn refuse<T>(error: RagError) -> Result<T, RagError> {
+    lgwks_std::trace::debug!(%error, "lgwks_rag: refused");
+    Err(error)
 }

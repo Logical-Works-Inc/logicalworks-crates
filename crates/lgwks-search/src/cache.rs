@@ -16,7 +16,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use lgwks_deps::storefront::rusqlite::{self, OptionalExtension, params};
 use lgwks_std::json::Value;
 
-use crate::error::Kind;
+use crate::error::{Kind, refuse};
 use crate::provider::clean;
 use crate::{Provider, SearchError, WebHit};
 
@@ -418,14 +418,14 @@ impl<P: Provider> Search<P> {
     /// lowercase, single-spaced.
     pub(crate) fn normalize(&self, query: &str) -> Result<String, SearchError> {
         if query.chars().count() > self.policy.max_query_chars {
-            return Err(Kind::Input.of(format_args!(
+            return refuse(Kind::Input.of(format_args!(
                 "query is over {} characters",
                 self.policy.max_query_chars
             )));
         }
         let normalized = clean(query, self.policy.max_query_chars).to_lowercase();
         if normalized.is_empty() {
-            return Err(Kind::Input.of("query is blank"));
+            return refuse(Kind::Input.of("query is blank"));
         }
         Ok(normalized)
     }
@@ -552,7 +552,7 @@ impl<P: Provider> Search<P> {
         }
         let day = match self.clock.now_secs().checked_div(DAY_SECS) {
             Some(day) => i64::try_from(day).map_err(Kind::Store.wrap())?,
-            None => return Err(Kind::Store.of("the budget period is zero")),
+            None => return refuse(Kind::Store.of("the budget period is zero")),
         };
         let changed = self
             .store()?
@@ -657,12 +657,11 @@ impl<P: Provider> Search<P> {
         let row = self
             .store()?
             .query_row(sql, params![key.as_slice()], |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, i64>(2)?,
-                    row.get::<_, i64>(3)?,
-                ))
+                let body: String = row.get(0)?;
+                let extra: String = row.get(1)?;
+                let at: i64 = row.get(2)?;
+                let ttl: i64 = row.get(3)?;
+                Ok((body, extra, at, ttl))
             })
             .optional()
             .map_err(Kind::Store.wrap())?;

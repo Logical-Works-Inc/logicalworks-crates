@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use lgwks_deps::storefront::rusqlite::{self, OptionalExtension, TransactionBehavior, params};
 
 use crate::embed::{Embedder, unit};
+use crate::error::refuse;
 use crate::profile::{Profile, SealKey};
 use crate::{RagError, passages};
 
@@ -120,19 +121,22 @@ pub struct Hit {
 }
 
 impl Hit {
-    /// The document's id.
+    /// The id the caller added the document under, so a hit maps back to the
+    /// caller's own record.
     #[must_use]
     pub fn doc_id(&self) -> &str {
         &self.doc_id
     }
 
-    /// The document's title.
+    /// The title the document was added with, at most 256 characters; empty
+    /// when it was added without one.
     #[must_use]
     pub fn title(&self) -> &str {
         &self.title
     }
 
-    /// The matching passage.
+    /// The chunk of the body that ranked, as it was stored: one chunk, never
+    /// the whole document.
     #[must_use]
     pub fn passage(&self) -> &str {
         &self.passage
@@ -204,7 +208,7 @@ impl<E: Embedder> Index<E> {
             })
             .map_err(RagError::store)?;
         if stored != embedder.id() {
-            return Err(RagError::ModelMismatch {
+            return refuse(RagError::ModelMismatch {
                 stored,
                 loaded: embedder.id().to_owned(),
             });
@@ -237,13 +241,13 @@ impl<E: Embedder> Index<E> {
     /// the index is full; [`RagError::Model`] or [`RagError::Store`] otherwise.
     pub fn add(&self, doc: &Doc) -> Result<usize, RagError> {
         if doc.id.is_empty() || doc.id.len() > MAX_ID_BYTES {
-            return Err(RagError::input("document id must be 1 to 512 bytes"));
+            return refuse(RagError::input("document id must be 1 to 512 bytes"));
         }
         if doc.title.chars().count() > MAX_TITLE_CHARS {
-            return Err(RagError::input("a title is over 256 characters"));
+            return refuse(RagError::input("a title is over 256 characters"));
         }
         if doc.title.len().saturating_add(doc.text.len()) > MAX_DOC_BYTES {
-            return Err(RagError::input("document is over 4 MiB"));
+            return refuse(RagError::input("document is over 4 MiB"));
         }
         let hash = lgwks_std::hash::blake3(
             format!("{}\0{}\0{}", doc.title.len(), doc.title, doc.text).as_bytes(),
@@ -285,7 +289,7 @@ impl<E: Embedder> Index<E> {
             .saturating_sub(replaced)
             .saturating_add(parts.len());
         if after > self.max_passages {
-            return Err(RagError::input(format!(
+            return refuse(RagError::input(format!(
                 "the index holds its {}-passage limit",
                 self.max_passages
             )));
@@ -362,10 +366,10 @@ impl<E: Embedder> Index<E> {
     /// 4,096 characters; [`RagError::Model`] or [`RagError::Store`] otherwise.
     pub fn search(&self, query: &str, top: usize) -> Result<Vec<Hit>, RagError> {
         if top == 0 || top > MAX_K {
-            return Err(RagError::input("top must be 1 to 100"));
+            return refuse(RagError::input("top must be 1 to 100"));
         }
         if query.chars().count() > MAX_QUERY_CHARS {
-            return Err(RagError::input("query is over 4,096 characters"));
+            return refuse(RagError::input("query is over 4,096 characters"));
         }
         let pool = top.saturating_mul(4).max(64);
         let dense = self.dense(query, pool)?;
@@ -391,12 +395,11 @@ impl<E: Embedder> Index<E> {
         for (chunk, rrf) in fused {
             let found = detail
                 .query_row(params![chunk], |row| {
-                    Ok((
-                        row.get::<_, String>(0)?,
-                        row.get(1)?,
-                        row.get(2)?,
-                        row.get::<_, Vec<u8>>(3)?,
-                    ))
+                    let doc_id: String = row.get(0)?;
+                    let title: String = row.get(1)?;
+                    let passage: String = row.get(2)?;
+                    let raw: Vec<u8> = row.get(3)?;
+                    Ok((doc_id, title, passage, raw))
                 })
                 .optional()
                 .map_err(RagError::store)?;
@@ -453,7 +456,7 @@ impl<E: Embedder> Index<E> {
     /// [`RagError::Store`] otherwise.
     pub fn rank<T>(&self, items: Vec<T>, text: impl Fn(&T) -> String) -> Result<Vec<T>, RagError> {
         if items.len() > MAX_RANKED {
-            return Err(RagError::input("rank takes at most 1,000 items"));
+            return refuse(RagError::input("rank takes at most 1,000 items"));
         }
         let profile = {
             let store = self.store()?;
@@ -494,24 +497,39 @@ impl<E: Embedder> Index<E> {
     ///
     /// # Errors
     ///
-    /// [`RagError::Sealed`] when `blob` fails authentication under `key`.
+    /// [`RagError::Sealed`] when `blob` fails authentication under `key`;
+    /// [`RagError::Stale`] when fewer events shaped it than the profile held,
+    /// so a replayed older blob never overwrites what was learned since.
     pub fn import_profile(&self, blob: &[u8], key: &SealKey) -> Result<(), RagError> {
-        let profile = Profile::open(blob, key)?;
-        let store = self.store()?;
-        save_profile(&store, &profile)
+        let offered = Profile::open(blob, key)?;
+        let mut store = self.store()?;
+        // Compare and write under the file's write lock, as `learn` does: a
+        // learn between them would otherwise be overwritten and lost.
+        let tx = store
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(RagError::store)?;
+        let held = load_profile(&tx)?;
+        if offered.events() < held.events() {
+            return refuse(RagError::Stale {
+                held: held.events(),
+                offered: offered.events(),
+            });
+        }
+        save_profile(&tx, &offered)?;
+        tx.commit().map_err(RagError::store)
     }
 
     /// Unit vectors of `texts`, checked against the model's declared width.
     fn vectors_of(&self, texts: &[&str]) -> Result<Vec<Vec<f32>>, RagError> {
         let mut vectors = self.embedder.embed(texts)?;
         if vectors.len() != texts.len() {
-            return Err(RagError::model(
+            return refuse(RagError::model(
                 "the model returned the wrong number of vectors",
             ));
         }
         for vector in &mut vectors {
             if vector.len() != self.embedder.dim() {
-                return Err(RagError::model(
+                return refuse(RagError::model(
                     "the model returned a vector of the wrong width",
                 ));
             }
@@ -646,7 +664,7 @@ fn load_rows(
 ) -> Result<Vec<Arc<Row>>, RagError> {
     let held = count(store, "SELECT COUNT(*) FROM chunks", [])?;
     if held > limit {
-        return Err(RagError::store(format!(
+        return refuse(RagError::store(format!(
             "the file holds {held} passages, past the {limit} this index loads"
         )));
     }
@@ -668,7 +686,7 @@ fn load_rows(
         let (chunk, doc, raw) = row.map_err(RagError::store)?;
         let vector = floats(&raw)?;
         if vector.len() != dim {
-            return Err(RagError::store(format!(
+            return refuse(RagError::store(format!(
                 "passage {chunk} holds a vector of the wrong width"
             )));
         }

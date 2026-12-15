@@ -20,7 +20,7 @@ fn close(left: f32, right: f32) -> bool {
 
 #[test]
 fn sim_rank_scores_follow_reciprocal_rank_fusion() -> Result<(), RagError> {
-    let dir_rrf = scratch("rrf");
+    let dir_rrf = scratch("rrf")?;
     let index = open(&dir_rrf)?;
     index.add(&Doc::new("a", "Alpha title", "alpha beta"))?;
     let hits = index.search("alpha beta", 5)?;
@@ -46,7 +46,7 @@ fn sim_rank_scores_follow_reciprocal_rank_fusion() -> Result<(), RagError> {
 
 #[test]
 fn sim_rank_dense_pool_holds_only_related_passages_up_to_its_size() -> Result<(), RagError> {
-    let dir_dense_pool = scratch("dense-pool");
+    let dir_dense_pool = scratch("dense-pool")?;
     let index = open(&dir_dense_pool)?;
     index.add(&Doc::new("z", "Zulu", "zulu"))?;
     index.add(&Doc::new("a", "Alpha", "alpha"))?;
@@ -79,7 +79,7 @@ fn sim_rank_dense_pool_holds_only_related_passages_up_to_its_size() -> Result<()
 
 #[test]
 fn sim_rank_bounds_hold_at_their_edges() -> Result<(), RagError> {
-    let dir = scratch("rank-edges");
+    let dir = scratch("rank-edges")?;
     let index = open(&dir)?.max_passages(1);
     assert!(format!("{index:?}").contains("wordhash-v1"), "{index:?}");
     let limit = 4_194_304;
@@ -114,7 +114,7 @@ fn sim_rank_bounds_hold_at_their_edges() -> Result<(), RagError> {
 
 #[test]
 fn sim_rank_rerank_skips_work_without_a_profile_and_keeps_order() -> Result<(), RagError> {
-    let dir_rerank = scratch("rerank");
+    let dir_rerank = scratch("rerank")?;
     let index = open(&dir_rerank)?;
     let items = || vec!["zulu one", "zulu two", "alpha"];
     let calls = AtomicUsize::new(0);
@@ -139,7 +139,7 @@ fn sim_rank_rerank_skips_work_without_a_profile_and_keeps_order() -> Result<(), 
 
 #[test]
 fn static_embedder_ids_and_empty_tables() -> Result<(), RagError> {
-    let dir = scratch("m2v-ids");
+    let dir = scratch("m2v-ids")?;
     let (left, right) = (dir.join("left"), dir.join("right"));
     tiny_model(&left, [9.0, 9.0, 1.0, 0.0, 0.0, 1.0])?;
     tiny_model(&right, [9.0, 9.0, 0.0, 1.0, 1.0, 0.0])?;
@@ -161,7 +161,7 @@ fn static_embedder_ids_and_empty_tables() -> Result<(), RagError> {
 fn sim_rank_two_handles_share_one_limit_and_one_view() -> Result<(), RagError> {
     // An app and a sync daemon open one file at once: the passage limit is
     // the file's, and each handle's dense search sees the other's commits.
-    let dir = scratch("two-handles");
+    let dir = scratch("two-handles")?;
     let app = open(&dir)?.max_passages(2);
     let daemon = open(&dir)?.max_passages(2);
     app.add(&Doc::new("one", "One", "alpha"))?;
@@ -198,7 +198,7 @@ fn sim_rank_two_handles_share_one_limit_and_one_view() -> Result<(), RagError> {
 fn sim_rank_a_handle_never_loads_past_its_own_limit() -> Result<(), RagError> {
     // A small device's handle bounds its memory even when a bigger handle
     // filled the file: it refuses to load the third passage, not crash.
-    let dir = scratch("small-handle");
+    let dir = scratch("small-handle")?;
     let big = open(&dir)?.max_passages(3);
     let small = open(&dir)?.max_passages(2);
     big.add(&Doc::new("one", "", "alpha"))?;
@@ -221,7 +221,7 @@ fn sim_rank_titles_are_capped_and_a_late_small_handle_refuses_a_full_file() -> R
 {
     // A title is prefixed to every passage before embedding: past 256
     // characters it would crowd out the body and multiply memory per passage.
-    let dir = scratch("late-small");
+    let dir = scratch("late-small")?;
     let big = open(&dir)?;
     assert!(
         big.add(&Doc::new("t256", &"é".repeat(256), "alpha"))? > 0,
@@ -251,7 +251,7 @@ fn sim_rank_titles_are_capped_and_a_late_small_handle_refuses_a_full_file() -> R
 /// risk review round 6 of PR 13).
 #[test]
 fn sim_rank_a_nul_never_makes_two_documents_look_unchanged() -> Result<(), RagError> {
-    let dir = scratch("nul-hash");
+    let dir = scratch("nul-hash")?;
     let index = open(&dir)?;
     assert!(
         index.add(&Doc::new("doc", "a\0b", "c"))? > 0,

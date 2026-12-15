@@ -30,7 +30,13 @@ fn system_clock_reads_the_wall_clock() {
 /// progress keeps its flight, so a later caller still joins that call.
 #[test]
 fn shedding_at_the_bound_keeps_busy_flights() -> Result<(), SearchError> {
-    let dir = std::env::temp_dir().join(format!("lgwks-search-unit-{}", std::process::id()));
+    let tag = lgwks_std::random::bytes::<8>().map_err(|error| SearchError::Store {
+        cause: error.to_string(),
+    })?;
+    let dir = std::env::temp_dir().join(format!(
+        "lgwks-search-unit-{:016x}",
+        u64::from_le_bytes(tag)
+    ));
     let search = Search::open(&dir.join("flights.sqlite"), Idle, Policy::default())?;
     let busy = search.flight(&[0; 32])?;
     for index in 0..MAX_FLIGHTS {

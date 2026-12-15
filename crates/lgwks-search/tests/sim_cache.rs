@@ -35,7 +35,7 @@ impl Lcg {
 #[test]
 fn sim_cache_repeat_queries_never_repay_provider() -> Result<(), SearchError> {
     let provider = FakeProvider::new();
-    let store_repeat = store("repeat");
+    let store_repeat = store("repeat")?;
     let search = Search::open_with_clock(
         &store_repeat,
         Arc::clone(&provider),
@@ -69,7 +69,7 @@ fn sim_cache_repeat_queries_never_repay_provider() -> Result<(), SearchError> {
 #[test]
 fn sim_cache_concurrent_misses_make_one_provider_call() -> Result<(), SearchError> {
     let provider = FakeProvider::new();
-    let store_herd = store("herd");
+    let store_herd = store("herd")?;
     let search = Search::open_with_clock(
         &store_herd,
         Arc::clone(&provider),
@@ -99,7 +99,7 @@ fn sim_cache_expiry_outage_and_budget() -> Result<(), SearchError> {
     let provider = FakeProvider::new();
     let clock = ManualClock::new();
     let policy = Policy::default().daily_budget(3);
-    let path = store("expiry");
+    let path = store("expiry")?;
     first_process(&path, &provider, &clock, &policy)?;
 
     // Next UTC day: the budget resets, and the store survives a reopen.
@@ -184,7 +184,7 @@ fn first_process(
 #[test]
 fn sim_cache_refuses_hostile_input_and_isolates_namespaces() -> Result<(), SearchError> {
     let provider = FakeProvider::new();
-    let path = store("hostile");
+    let path = store("hostile")?;
     let en = Search::open_with_clock(
         &path,
         Arc::clone(&provider),
@@ -246,7 +246,7 @@ fn sim_cache_refuses_hostile_input_and_isolates_namespaces() -> Result<(), Searc
 #[test]
 fn sim_answer_cites_only_real_sources_and_is_cached() -> Result<(), SearchError> {
     let provider = FakeProvider::new();
-    let store_answer = store("answer");
+    let store_answer = store("answer")?;
     let search = Search::open_with_clock(
         &store_answer,
         Arc::clone(&provider),

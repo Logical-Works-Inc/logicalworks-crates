@@ -322,10 +322,7 @@ impl Tx<'_> {
         if trust == Trust::Wire && !(def.canonical)(&value) {
             return refuse(WorldError::Malformed(Defect::NotCanonical));
         }
-        let before = match self.cell_len(usize::from(column), &id)? {
-            Some(len) => len,
-            None => 0,
-        };
+        let before: usize = self.cell_len(usize::from(column), &id)?.into_iter().sum();
         let after = self
             .bytes
             .saturating_sub(before)

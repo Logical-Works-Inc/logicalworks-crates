@@ -39,13 +39,13 @@ pub(super) enum PassthroughError {
 
 impl std::fmt::Display for PassthroughError {
     fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Family(message) => write!(out, "{message}"),
+        match *self {
+            Self::Family(ref message) => write!(out, "{message}"),
             Self::Mismatch {
-                seed,
-                expected,
-                read,
-                source,
+                ref seed,
+                ref expected,
+                ref read,
+                ref source,
             } => write!(
                 out,
                 "seed {seed:#x}: the generator wrote {expected:?} as plain Rust and the \
@@ -88,12 +88,14 @@ pub(super) fn passthrough_family(first: u64, count: u64) -> Result<u64, Passthro
             .map(|passed| (passed.line(), squeezed(passed.text())))
             .collect();
         if read != expected {
-            return Err(PassthroughError::Mismatch {
+            let refusal = PassthroughError::Mismatch {
                 seed,
                 expected,
                 read,
                 source,
-            });
+            };
+            tracing::debug!(error = %refusal, "passthrough_family: returning an error to the caller");
+            return Err(refusal);
         }
         seen = seen.saturating_add(read.len());
         for &(line, ref text) in &read {
@@ -102,7 +104,9 @@ pub(super) fn passthrough_family(first: u64, count: u64) -> Result<u64, Passthro
         }
     }
     if seen == 0 {
-        return Err(PassthroughError::NothingPlain);
+        let refusal = PassthroughError::NothingPlain;
+        tracing::debug!(error = %refusal, "passthrough_family: returning an error to the caller");
+        return Err(refusal);
     }
     Ok(trace.0)
 }

@@ -92,3 +92,11 @@ impl Kind {
         move |cause| self.of(cause)
     }
 }
+
+/// A refusal as a `Result`, logged at `debug` with the error it carries, so a
+/// refused call leaves a record. The error text names a variable or a bound,
+/// never a key's value.
+pub(crate) fn refuse<T>(error: SearchError) -> Result<T, SearchError> {
+    lgwks_std::trace::debug!(%error, "lgwks_search: refused");
+    Err(error)
+}

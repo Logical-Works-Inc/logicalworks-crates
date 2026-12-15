@@ -220,15 +220,6 @@ fn check(case: Case) -> Result<(), Broken> {
         listings: 0,
     };
     let outcome = end_group_on(&mut host, PGID, ROUNDS);
-    if host.misfired {
-        return Err(Broken::Misfired);
-    }
-    if outcome.is_ok() && host.slots.iter().any(|slot| slot.state == State::Live) {
-        return Err(Broken::LiveAfterEnd);
-    }
-    if kill != Kill::Shielded && host.listings != 0 {
-        return Err(Broken::ListedUnshielded);
-    }
     let refuses = |slot: Slot| slot.state == State::Live && !slot.races && slot.refuses;
     let held = match kill {
         Kill::Kills | Kill::Gone => outcome.is_ok(),
@@ -237,14 +228,25 @@ fn check(case: Case) -> Result<(), Broken> {
         // which [`ROUNDS`] holds.
         Kill::Shielded => outcome.is_ok() == !(refuses(first) || refuses(second)),
     };
-    if held {
-        return Ok(());
-    }
-    Err(match kill {
+    let ended = match kill {
         Kill::Kills | Kill::Gone => Broken::EndRefused,
         Kill::Refused => Broken::RefusalCalledEnd,
         Kill::Shielded => Broken::ShieldWrong,
-    })
+    };
+    // The properties in the order the doc names them; the first one broken is
+    // the answer.
+    let properties = [
+        (!host.misfired, Broken::Misfired),
+        (
+            outcome.is_err() || host.slots.iter().all(|slot| slot.state != State::Live),
+            Broken::LiveAfterEnd,
+        ),
+        (kill == Kill::Shielded || host.listings == 0, Broken::ListedUnshielded),
+        (held, ended),
+    ];
+    properties
+        .into_iter()
+        .try_for_each(|(holds, broken)| if holds { Ok(()) } else { Err(broken) })
 }
 
 /// Whether `case` is one the proof covers: at most one fork, so it has a slot

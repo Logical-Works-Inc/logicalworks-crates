@@ -32,16 +32,16 @@ enum BandError {
 
 impl std::fmt::Display for BandError {
     fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Family(message) => write!(out, "{message}"),
-            Self::Label(error) => write!(out, "{error}"),
-            Self::Passthrough(error) => write!(out, "{error}"),
-            Self::Unsaid(words) => write!(out, "no script in the band says {words:?}"),
-            Self::Unplanted(lines) => write!(out, "the band never planted {lines:?}"),
-            Self::Replay { once, again } => {
+        match *self {
+            Self::Family(ref message) => write!(out, "{message}"),
+            Self::Label(ref error) => write!(out, "{error}"),
+            Self::Passthrough(ref error) => write!(out, "{error}"),
+            Self::Unsaid(ref words) => write!(out, "no script in the band says {words:?}"),
+            Self::Unplanted(ref lines) => write!(out, "the band never planted {lines:?}"),
+            Self::Replay { ref once, ref again } => {
                 write!(out, "one seed range traced {once:x?} and then {again:x?}")
             }
-            Self::Identical(families) => write!(
+            Self::Identical(ref families) => write!(
                 out,
                 "families {families:?} traced two seed ranges identically"
             ),

@@ -25,7 +25,11 @@ impl Embedder for Flat {
 /// Levels", SIGMOD 1995).
 #[test]
 fn concurrent_learns_on_two_handles_lose_no_event() -> Result<(), RagError> {
-    let dir = std::env::temp_dir().join(format!("lgwks-rag-unit-{}", std::process::id()));
+    let tag = lgwks_std::random::bytes::<8>().map_err(RagError::store)?;
+    let dir = std::env::temp_dir().join(format!(
+        "lgwks-rag-unit-{:016x}",
+        u64::from_le_bytes(tag)
+    ));
     let path = dir.join("learn.sqlite");
     let (app, daemon) = (Index::open(&path, Flat)?, Index::open(&path, Flat)?);
     std::thread::scope(|scope| {

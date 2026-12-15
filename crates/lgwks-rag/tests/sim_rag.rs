@@ -15,7 +15,7 @@ use lgwks_rag::{
 
 #[test]
 fn sim_rag_hybrid_finds_exact_and_paraphrase() -> Result<(), RagError> {
-    let dir_hybrid = scratch("hybrid");
+    let dir_hybrid = scratch("hybrid")?;
     let index = open(&dir_hybrid)?;
     index.add(&Doc::new(
         "trip",
@@ -75,7 +75,7 @@ fn sim_rag_hybrid_finds_exact_and_paraphrase() -> Result<(), RagError> {
 
 #[test]
 fn sim_rag_add_is_idempotent_replace_and_remove_hold() -> Result<(), RagError> {
-    let dir_idem = scratch("idem");
+    let dir_idem = scratch("idem")?;
     let index = open(&dir_idem)?;
     let doc = Doc::new("n1", "Note", "alpha beta gamma");
     assert!(index.add(&doc)? > 0, "first add stores passages");
@@ -109,7 +109,7 @@ fn sim_rag_add_is_idempotent_replace_and_remove_hold() -> Result<(), RagError> {
 
 #[test]
 fn sim_rag_reopen_persists_and_refuses_another_model() -> Result<(), RagError> {
-    let dir = scratch("reopen");
+    let dir = scratch("reopen")?;
     open(&dir)?.add(&Doc::new(
         "k",
         "Keys",
@@ -127,7 +127,7 @@ fn sim_rag_reopen_persists_and_refuses_another_model() -> Result<(), RagError> {
 
 #[test]
 fn sim_rag_profile_reranks_locally_and_syncs_only_sealed() -> Result<(), RagError> {
-    let dir_profile = scratch("profile");
+    let dir_profile = scratch("profile")?;
     let index = open(&dir_profile)?;
     let web = vec![
         "Stock market news today",
@@ -152,7 +152,7 @@ fn sim_rag_profile_reranks_locally_and_syncs_only_sealed() -> Result<(), RagErro
         !blob.windows(4).any(|window| window == b"food"),
         "no plaintext in the blob"
     );
-    let dir_profile_import = scratch("profile-import");
+    let dir_profile_import = scratch("profile-import")?;
     let fresh = open(&dir_profile_import)?;
     fresh.import_profile(&blob, &key)?;
     assert_eq!(
@@ -178,6 +178,14 @@ fn sim_rag_profile_reranks_locally_and_syncs_only_sealed() -> Result<(), RagErro
         sealed,
         "each seal takes a fresh nonce, so equal profiles never seal alike"
     );
+    // A sync server replaying the five-event blob after the device learned a
+    // sixth event is refused, and the profile keeps the sixth.
+    fresh.learn("cooking recipe dinner food")?;
+    let replayed = fresh.import_profile(&blob, &key);
+    assert!(
+        matches!(replayed, Err(RagError::Stale { held: 6, offered: 5 })),
+        "a replayed older blob is refused, got {replayed:?}"
+    );
     for position in [0, blob.len().midpoint(0), blob.len().saturating_sub(1)] {
         let mut tampered = blob.clone();
         if let Some(byte) = tampered.get_mut(position) {
@@ -197,7 +205,7 @@ fn sim_rag_profile_reranks_locally_and_syncs_only_sealed() -> Result<(), RagErro
 
 #[test]
 fn sim_rag_concurrent_readers_beside_a_writer() -> Result<(), RagError> {
-    let dir_concurrent = scratch("concurrent");
+    let dir_concurrent = scratch("concurrent")?;
     let index = open(&dir_concurrent)?;
     index.add(&Doc::new("seed", "Seed", "seed passage about rivers"))?;
     std::thread::scope(|scope| {
@@ -250,7 +258,7 @@ fn passages_break_on_whitespace_with_overlap() {
 
 #[test]
 fn static_embedder_runs_a_real_model2vec_layout() -> Result<(), RagError> {
-    let cache = scratch("m2v");
+    let cache = scratch("m2v")?;
     // `fetch` keeps `owner/name` under `owner/name`; files already there are
     // loaded without touching the network.
     let dir = cache.join("test").join("tiny");
@@ -340,7 +348,7 @@ fn static_embedder_runs_a_real_model2vec_layout() -> Result<(), RagError> {
 
 #[test]
 fn sim_rag_bounds_and_removal_hold_at_the_edges() -> Result<(), RagError> {
-    let dir_edges = scratch("edges");
+    let dir_edges = scratch("edges")?;
     let index = open(&dir_edges)?;
     // Ids are 1 to 512 bytes: both ends exactly.
     assert!(
@@ -397,7 +405,7 @@ fn sim_rag_bounds_and_removal_hold_at_the_edges() -> Result<(), RagError> {
 
 #[test]
 fn static_embedder_config_and_header_edges() -> Result<(), RagError> {
-    let dir = scratch("m2v-edges");
+    let dir = scratch("m2v-edges")?;
     tiny_model(&dir, [0.0, 0.0, 1.0, 0.0, 0.0, 1.0])?;
     let close = |left: f32, right: f32| (left - right).abs() < 1e-5;
     let half = std::f32::consts::FRAC_1_SQRT_2;
@@ -446,7 +454,7 @@ fn static_embedder_config_and_header_edges() -> Result<(), RagError> {
 #[test]
 fn sim_rag_passage_and_rank_limits_refuse_cleanly() -> Result<(), RagError> {
     // A small device bounds its index: three one-passage docs fill it.
-    let dir_limits = scratch("limits");
+    let dir_limits = scratch("limits")?;
     let index = open(&dir_limits)?.max_passages(3);
     for id in ["a", "b", "c"] {
         index.add(&Doc::new(id, "Note", "one short passage"))?;
@@ -488,7 +496,7 @@ fn sim_rag_passage_and_rank_limits_refuse_cleanly() -> Result<(), RagError> {
 
 #[test]
 fn sim_rag_refuses_an_oversized_query() -> Result<(), RagError> {
-    let dir_long_query = scratch("long-query");
+    let dir_long_query = scratch("long-query")?;
     let index = open(&dir_long_query)?;
     index.add(&Doc::new("a", "Note", "a short note"))?;
     assert!(

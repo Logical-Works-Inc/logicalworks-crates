@@ -165,13 +165,13 @@ pub(super) enum LabelError {
 
 impl std::fmt::Display for LabelError {
     fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Family(message) => write!(out, "{message}"),
+        match *self {
+            Self::Family(ref message) => write!(out, "{message}"),
             Self::Moved {
-                seed,
-                before,
-                after,
-                edited,
+                ref seed,
+                ref before,
+                ref after,
+                ref edited,
             } => write!(
                 out,
                 "seed {seed:#x}: an unrelated line moved the labels {before:?} to \
@@ -209,12 +209,14 @@ pub(super) fn label_family(first: u64, count: u64) -> Result<u64, LabelError> {
         let (edited, _) = script.render();
         let after = labels(&accepted(seed, &edited)?);
         if before != after {
-            return Err(LabelError::Moved {
+            let refusal = LabelError::Moved {
                 seed,
                 before,
                 after,
                 edited,
-            });
+            };
+            tracing::debug!(error = %refusal, "label_family: returning an error to the caller");
+            return Err(refusal);
         }
         seen = seen.saturating_add(before.len());
         for label in &before {
@@ -222,7 +224,9 @@ pub(super) fn label_family(first: u64, count: u64) -> Result<u64, LabelError> {
         }
     }
     if seen == 0 {
-        return Err(LabelError::NothingLabelled);
+        let refusal = LabelError::NothingLabelled;
+        tracing::debug!(error = %refusal, "label_family: returning an error to the caller");
+        return Err(refusal);
     }
     Ok(trace.0)
 }

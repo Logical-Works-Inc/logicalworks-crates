@@ -86,7 +86,7 @@ fn sim_outage_answer_failures_are_not_repaid() -> Result<(), SearchError> {
 fn sim_budget_is_per_namespace_and_zero_spends_nothing() -> Result<(), SearchError> {
     let provider = FakeProvider::new();
     let clock = ManualClock::new();
-    let path = store("budget-tenants");
+    let path = store("budget-tenants")?;
     let open = |namespace: &str, budget: u32| {
         Search::open_with_clock(
             &path,
@@ -145,7 +145,7 @@ fn sim_answers_are_bounded_like_results() -> Result<(), SearchError> {
 fn sim_eviction_never_crosses_namespaces() -> Result<(), SearchError> {
     let provider = FakeProvider::new();
     let clock = ManualClock::new();
-    let path = store("evict-tenants");
+    let path = store("evict-tenants")?;
     let open = |namespace: &str, max: u64| {
         Search::open_with_clock(
             &path,
@@ -440,7 +440,7 @@ fn spec_refuses_framing_headers_crlf_and_malformed_fields() {
 fn sim_stats_count_only_their_own_namespace() -> Result<(), SearchError> {
     let provider = FakeProvider::new();
     let clock = ManualClock::new();
-    let path = store("stats-tenants");
+    let path = store("stats-tenants")?;
     let open = |namespace: &str| {
         Search::open_with_clock(
             &path,
@@ -594,7 +594,7 @@ fn debug_and_display_name_the_parts_and_never_a_secret() -> Result<(), SearchErr
     let shown = format!("{search:?}");
     assert!(shown.contains("fake") && shown.contains("en"), "{shown}");
     let boxed: Box<dyn Provider> = Box::new(FakeProvider::new());
-    let store_debug_boxed = store("debug-boxed");
+    let store_debug_boxed = store("debug-boxed")?;
     let boxed = Search::open_with_clock(
         &store_debug_boxed,
         boxed,
@@ -611,7 +611,7 @@ fn debug_and_display_name_the_parts_and_never_a_secret() -> Result<(), SearchErr
         "a boxed provider searches, asked for count(1) hits"
     );
     let http = HttpProvider::new(ProviderSpec::searxng("http://127.0.0.1:9")?)?;
-    let store_debug_http = store("debug-http");
+    let store_debug_http = store("debug-http")?;
     let http = Search::open_with_clock(
         &store_debug_http,
         http,
@@ -670,7 +670,7 @@ fn namespaces_never_fold_into_one_partition() -> Result<(), SearchError> {
         assert!(
             matches!(
                 Search::open(
-                    &store("ns-refused"),
+                    &store("ns-refused")?,
                     FakeProvider::new(),
                     Policy::default().namespace(namespace)
                 ),
@@ -681,7 +681,7 @@ fn namespaces_never_fold_into_one_partition() -> Result<(), SearchError> {
     }
     for namespace in ["en-CA", "app_1.v2", &*long] {
         Search::open(
-            &store("ns-ok"),
+            &store("ns-ok")?,
             FakeProvider::new(),
             Policy::default().namespace(namespace),
         )?;
