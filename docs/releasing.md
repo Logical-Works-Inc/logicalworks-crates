@@ -1,7 +1,6 @@
 # Releasing
 
-A version of these crates reaches crates.io by the steps below, and only when
-their conditions hold. `skills/lgwks-release/SKILL.md` is the checklist form.
+A version of these crates reaches crates.io by the steps below, and only when their conditions hold. `skills/lgwks-release/SKILL.md` is the checklist form.
 
 ## 1. Publish order
 
@@ -13,7 +12,7 @@ lgwks_std ──► lgwks_ast ──► lgwks_deps ──► lgwks_macros ──
 ```
 `lgwks_ast` needs only `lgwks_std`. `lgwks_deps` needs both (#787), `lgwks_macros`
 all three, `lgwks_bot` those and `lgwks_macros`, and `drishti` `lgwks_bot`. `lgwks_auth`,
-`lgwks_rag` and `lgwks_search` each need `lgwks_std` and `lgwks_deps`.
+`lgwks_rag` and `lgwks_search` each need `lgwks_std` and `lgwks_deps`; `lgwks_gpu` needs `lgwks_std`.
 `the_publish_order_is_the_dependency_order` reads it against the manifests; skip a crate that did not move:
 ```sh
 cargo publish -p lgwks_std    --locked
@@ -25,6 +24,7 @@ cargo publish -p lgwks_bot    --locked   # needs all of the above
 cargo publish -p drishti      --locked   # needs lgwks_bot
 cargo publish -p lgwks_rag    --locked   # needs lgwks_std, lgwks_deps
 cargo publish -p lgwks_search --locked   # needs lgwks_std, lgwks_deps
+cargo publish -p lgwks_gpu    --locked   # needs lgwks_std
 ```
 `cargo publish --workspace --dry-run --locked` verifies the whole chain in dependency order
 before any of it is on the registry, which a per-crate `--dry-run` cannot do for a crate whose

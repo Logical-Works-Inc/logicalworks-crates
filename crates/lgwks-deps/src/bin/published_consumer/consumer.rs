@@ -67,12 +67,26 @@ pub(crate) struct Row {
     pub(crate) minimal: &'static str,
 }
 
+impl Row {
+    /// A default-feature consumer whose `README.md` holds no runnable block: it links the crate.
+    const fn linked(name: &'static str, dir: &'static str) -> Self {
+        Self {
+            name,
+            dir,
+            label: "default",
+            spec: "default-features = true",
+            page: "README.md",
+            minimal: LINKS,
+        }
+    }
+}
+
 /// Every consumer, in receipt order. `lgwks_bot`'s runnable flow is on its
 /// script page, and its `README.md` opens with the same block by a test.
 /// `lgwks_macros` is linked on its own, so a version that resolves only
 /// through `lgwks_bot` is still caught. `lgwks_auth`'s README opens with a
 /// whole program that signs and verifies, so a stranger's first run is that.
-pub(crate) const ROWS: [Row; 13] = [
+pub(crate) const ROWS: [Row; 14] = [
     Row {
         name: "lgwks_std",
         dir: "crates/lgwks-std",
@@ -169,6 +183,7 @@ pub(crate) const ROWS: [Row; 13] = [
         page: "README.md",
         minimal: LINKS,
     },
+    Row::linked("lgwks_gpu", "crates/lgwks-gpu"),
     Row {
         name: "drishti",
         dir: "crates/drishti",

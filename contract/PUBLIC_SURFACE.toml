@@ -383,6 +383,12 @@
 "crates/lgwks-deps/src/storefront.rs" = 29
 "crates/lgwks-deps/src/vendor.rs" = 11
 "crates/lgwks-macros/src/lib.rs" = 2
+"crates/lgwks-gpu/src/error.rs" = 1
+"crates/lgwks-gpu/src/lib.rs" = 5
+"crates/lgwks-gpu/src/probe.rs" = 3
+"crates/lgwks-gpu/src/scene.rs" = 6
+"crates/lgwks-gpu/src/timing.rs" = 8
+"crates/lgwks-gpu/src/window.rs" = 2
 "crates/lgwks-rag/src/chunk.rs" = 1
 "crates/lgwks-rag/src/embed.rs" = 5
 "crates/lgwks-rag/src/error.rs" = 1
@@ -507,6 +513,12 @@
 # One example per new door: the OpenFlags constructors and setters (ADR 0122).
 "crates/lgwks-std/src/fs/capability.rs" = 4
 # lgwks_search and lgwks_rag carry sentinel's examples, one per public item (ADR 0121).
+# lgwks_gpu shows one example per public item (ADR 0123).
+"crates/lgwks-gpu/src/error.rs" = 1
+"crates/lgwks-gpu/src/probe.rs" = 3
+"crates/lgwks-gpu/src/scene.rs" = 6
+"crates/lgwks-gpu/src/timing.rs" = 8
+"crates/lgwks-gpu/src/window.rs" = 2
 "crates/lgwks-rag/src/embed.rs" = 5
 "crates/lgwks-rag/src/error.rs" = 1
 "crates/lgwks-rag/src/index.rs" = 10
@@ -741,6 +753,8 @@
 "crates/lgwks-std/src/process/readable.rs" = 1
 "docs/guides/lgwks-ast/custom-and-diagnostics.md" = 1
 "docs/guides/lgwks-std/details.md" = 1
+"crates/lgwks-gpu/README.md" = 1
+"crates/lgwks-gpu/src/lib.rs" = 1
 "crates/lgwks-rag/README.md" = 1
 "crates/lgwks-rag/src/chunk.rs" = 1
 "crates/lgwks-rag/src/lib.rs" = 1

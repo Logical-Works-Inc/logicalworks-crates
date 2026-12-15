@@ -14,6 +14,7 @@ public licence does not cover.
 | `lgwks_auth` | Apache-2.0 | [`crates/lgwks-auth/LICENSE`](crates/lgwks-auth/LICENSE) |
 | `lgwks_search` | Apache-2.0 | [`crates/lgwks-search/LICENSE`](crates/lgwks-search/LICENSE) |
 | `lgwks_rag` | Apache-2.0 | [`crates/lgwks-rag/LICENSE`](crates/lgwks-rag/LICENSE) |
+| `lgwks_gpu` | Apache-2.0 | [`crates/lgwks-gpu/LICENSE`](crates/lgwks-gpu/LICENSE) |
 | `drishti` | Apache-2.0 | [`crates/drishti/LICENSE`](crates/drishti/LICENSE) |
 | `lgwks_bot` | **MPL-2.0** | [`crates/lgwks-bot/LICENSE`](crates/lgwks-bot/LICENSE) |
 

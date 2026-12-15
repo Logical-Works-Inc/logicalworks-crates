@@ -45,6 +45,7 @@ A test reads this page and every skill against the tree, so a path, lane, binary
 | `lgwks_auth` | `crates/lgwks-auth` | `lgwks-auth` | Post-quantum signatures, sealing, credentials, revocation and sign-in |
 | `lgwks_search` | `crates/lgwks-search` | none | Web search behind a pay-once cache, cited AI answers |
 | `lgwks_rag` | `crates/lgwks-rag` | none | On-device hybrid retrieval and a sealed personal profile |
+| `lgwks_gpu` | `crates/lgwks-gpu` | none | A GPU window on GPUI, frame timings and a headless backend check |
 | `drishti` | `crates/drishti` | `drishti` | The frontend's tokens, ink effects and residency model |
 
 A package is `lgwks_std` with an underscore, its directory is `crates/lgwks-std` with a hyphen, and a binary is `lgwks-deps` with a hyphen.

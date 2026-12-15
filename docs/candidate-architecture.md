@@ -33,4 +33,5 @@ graph LR
 | toolchain | bump once with no lane; a low MSRV; the newest stable held by two lanes | the newest stable held by two lanes | the newest stable fails the workspace gate | 0125 |
 
 The profile reranks web hits on the device, and the server never sees it.
+`lgwks_gpu` builds GPUI on macOS and Windows. Linux builds its plain parts, because gpui's Linux backend needs system fontconfig, xkbcommon and Wayland or X11 headers that the Linux gate host lacks.
 The rules and their tests are in [`crates/lgwks-search/INVARIANTS.md`](../crates/lgwks-search/INVARIANTS.md) and [`crates/lgwks-rag/INVARIANTS.md`](../crates/lgwks-rag/INVARIANTS.md).

@@ -87,6 +87,9 @@ the crate is the decision. An `off` row states why in ADR 0003.
 | on-device hybrid retrieval | `lgwks_rag::Index` | `lgwks_rag` | `always` | on | rag, retrieval, bm25, fts5, hybrid search, reciprocal rank fusion, semantic search, local search |
 | static embeddings | `lgwks_rag::StaticEmbedder` | `lgwks_rag` | `always` | on | embeddings, model2vec, potion, sentence embeddings, embed text on cpu |
 | sealed personal profile | `lgwks_rag::SealKey` | `lgwks_rag` | `always` | on | personalization, user profile, private rerank, sealed sync, on-device profile |
+| GPU window | `lgwks_gpu::open` | `lgwks_gpu` | `always` | on | gpu window, gpui, metal window, draw a scene, gpu rendering, native window |
+| GPU backend check | `lgwks_gpu::probe` | `lgwks_gpu` | `always` | on | gpu available, headless check, backend probe, has a display, software renderer |
+| frame timings | `lgwks_gpu::FrameTimings` | `lgwks_gpu` | `always` | on | frame timings, frame time percentiles, p99 frame, frame ring, frame clock |
 
 ## When the gate refuses your code
 
