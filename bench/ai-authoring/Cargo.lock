@@ -246,7 +246,7 @@ dependencies = [
 
 [[package]]
 name = "lgwks_bot"
-version = "13.0.1"
+version = "13.1.0"
 dependencies = [
  "lgwks_ast",
  "lgwks_deps",
@@ -275,7 +275,7 @@ dependencies = [
 
 [[package]]
 name = "lgwks_std"
-version = "8.0.1"
+version = "8.1.0"
 dependencies = [
  "blake3",
  "getrandom",

@@ -9,7 +9,12 @@
 use std::error::Error;
 use std::fs;
 
+use lgwks_deps::release_pins::{context7_tags, files_under, path_pins};
+
 use super::agent_start_page::{CRATES, identity, page};
+
+/// The most directory entries a file walk over this repository may visit.
+const WALK_LIMIT: usize = 200_000;
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -134,14 +139,6 @@ fn the_newest_changelog_row_is_the_manifests() -> TestResult {
         );
     }
     Ok(())
-}
-
-/// Every `previousVersions` tag of `context7.json`, as written.
-pub(super) fn context7_tags(json: &str) -> Vec<&str> {
-    json.lines()
-        .filter_map(|line| line.trim().strip_prefix("\"tag\": \""))
-        .filter_map(|rest| rest.strip_suffix('"'))
-        .collect()
 }
 
 /// The newest release row's crates are the tags `context7.json` lists: the
@@ -293,12 +290,11 @@ fn the_newest_ledger_part_names_the_newest_release() -> TestResult {
     // A receipt names a test that exists: the 2026-12-10 entry listed tests by
     // hand, and nothing held a renamed or never-written one to the tree.
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let mut sources = Vec::new();
-    files_under(
+    let sources = files_under(
         &root.join("crates"),
         8,
         |name| name.ends_with(".rs"),
-        &mut sources,
+        WALK_LIMIT,
     )?;
     let texts = sources
         .iter()
@@ -348,62 +344,6 @@ fn a_receipt_is_read_from_the_newest_entry_alone() {
     assert_eq!(newest_receipts("# L\n\n## new\n\n- no receipts\n"), None);
 }
 
-/// Directories a file walk never enters: build output and other people's code.
-const NOT_WALKED: [&str; 4] = ["target", ".git", "vendor", "node_modules"];
-
-/// Every committed `Cargo.lock` under `dir`, at most `depth` levels down.
-pub(super) fn locks_under(
-    dir: &std::path::Path,
-    depth: usize,
-    out: &mut Vec<std::path::PathBuf>,
-) -> TestResult {
-    files_under(dir, depth, |name| name == "Cargo.lock", out)
-}
-
-/// Every file under `dir` whose name `keep` accepts, at most `depth` levels down.
-fn files_under(
-    dir: &std::path::Path,
-    depth: usize,
-    keep: fn(&str) -> bool,
-    out: &mut Vec<std::path::PathBuf>,
-) -> TestResult {
-    for entry in fs::read_dir(dir)? {
-        let entry = entry?;
-        let path = entry.path();
-        let name = entry.file_name();
-        if entry.file_type()?.is_dir() {
-            let walked = name
-                .to_str()
-                .is_some_and(|text| !NOT_WALKED.contains(&text));
-            if walked && depth > 0 {
-                files_under(&path, depth.saturating_sub(1), keep, out)?;
-            }
-        } else if name.to_str().is_some_and(keep) {
-            out.push(path);
-        }
-    }
-    Ok(())
-}
-
-/// The path pins of a lock: each `[[package]]` with no `source`, by name and
-/// version.
-pub(super) fn path_pins(lock: &str) -> Vec<Release> {
-    lock.split("[[package]]")
-        .skip(1)
-        .filter(|block| !block.contains("\nsource = "))
-        .filter_map(|block| {
-            let field = |key: &str| {
-                block.lines().find_map(|line| {
-                    line.strip_prefix(key)
-                        .and_then(|rest| rest.strip_prefix(" = \""))
-                        .and_then(|rest| rest.strip_suffix('"'))
-                })
-            };
-            Some((field("name")?.to_owned(), field("version")?.to_owned()))
-        })
-        .collect()
-}
-
 /// A release moves every lock that pins a member by path: the bench and
 /// fixture locks are resolved alone, so a cut that missed one still built the
 /// workspace and published, and the stale lock surfaced later (#953 moved nine
@@ -415,8 +355,7 @@ fn every_lock_pins_each_member_at_its_manifest_version() -> TestResult {
         .map(|directory| identity(directory))
         .collect::<Result<Vec<Release>, _>>()?;
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let mut locks = Vec::new();
-    locks_under(&root, 6, &mut locks)?;
+    let locks = files_under(&root, 6, |name| name == "Cargo.lock", WALK_LIMIT)?;
     assert!(
         locks.len() > 1,
         "found {} locks under the repository",

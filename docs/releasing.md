@@ -69,17 +69,17 @@ without a bullet fails it.
 
 ## 3. Cut the release commit
 
-All version bumps land in a single commit:
+All version bumps land in a single commit, and one command writes them:
 
-- the `[package] version` fields, and their `[workspace.dependencies]`
-  requirements in the root `Cargo.toml`;
-- the version table in the root `README.md`;
-- `BOT_VERSION` and `STD_VERSION` in `crates/lgwks-deps/src/bin/lgwks/new.rs`, and
-  the tags in `context7.json`;
-- `Cargo.lock` (`cargo update --workspace`), and the `Cargo.lock` of each nested
-  workspace under `bench/` and `crates/lgwks-deps/tests/fixtures/`.
-
-Each nested lock pins the moved crates by path, and CI checks it `--locked`, so
+```sh
+cargo run --locked -p lgwks_deps --bin release-pins -- lgwks_std 8.1.0 lgwks_bot 13.1.0
+```
+It moves each `[package] version`, the root `[workspace.dependencies]` and README
+rows, the `context7.json` tag, `BOT_VERSION` and `STD_VERSION` in
+`crates/lgwks-deps/src/bin/lgwks/new.rs`, and the path members of every `Cargo.lock`
+(root, `bench/`, `crates/lgwks-deps/tests/fixtures/`). It refuses a non-member, a
+version that is not plain `MAJOR.MINOR.PATCH` and a lower one. A second run writes
+nothing. Never edit those lines by hand. CI checks each nested lock `--locked`, so
 prove it with `cargo metadata --locked --offline --manifest-path <dir>/Cargo.toml`.
 A page under `docs/changelog/` and a row in `CHANGELOG.md` follow, per crate, and
 record the behavioural changes a consumer will encounter, not only the signatures.
