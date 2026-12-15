@@ -263,7 +263,12 @@ fn relative(root: &Path, path: &Path) -> String {
             .map(|part| part.as_os_str().to_string_lossy().into_owned())
             .collect::<Vec<_>>()
             .join("/"),
-        Err(_) => path.to_string_lossy().into_owned(),
+        // A path outside the root is named whole: the walk only reaches files
+        // under `root`, so this is the honest spelling, not a stand-in.
+        Err(error) => {
+            lgwks_std::trace::debug!(%error, path = %path.display(), "a scanned path is outside the root");
+            path.to_string_lossy().into_owned()
+        }
     }
 }
 
@@ -282,7 +287,11 @@ fn cited_lines(root: &Path, path: &str) -> Option<Vec<String>> {
 fn line_at(lines: &[String], number: u64) -> Option<&String> {
     match usize::try_from(number) {
         Ok(wide) => lines.get(wide.checked_sub(1)?),
-        Err(_) => None,
+        // A line number past the address width names no line any file holds.
+        Err(error) => {
+            lgwks_std::trace::debug!(%error, number, "a cited line number past the address width");
+            None
+        }
     }
 }
 

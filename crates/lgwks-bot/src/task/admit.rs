@@ -4,7 +4,7 @@
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use crate::cap::{Cap, Deficit, Shortage, uncovered};
 use crate::effect::RunId;
@@ -146,7 +146,7 @@ impl Host {
     /// is the one thing a caller cannot detect from the type.
     pub(super) fn report<O>(&self, terminal: Terminal<O>) -> Report<O> {
         let Terminal {
-            started,
+            started_at,
             task,
             disposition,
             output,
@@ -195,7 +195,9 @@ impl Host {
             disposition,
             output,
             error,
-            elapsed: started.elapsed(),
+            // Read on this host's clock: real time on a wall clock, the driven
+            // counter on a virtual one, so a simulation owns the reported time.
+            elapsed: self.inner.clock.now().saturating_sub(started_at),
             steps,
             trail,
             dropped_steps,
@@ -541,8 +543,9 @@ pub(super) fn disposition_of(error: &FlowError) -> Disposition {
 /// the ones a hand-written positional call gets wrong, and a report that
 /// disagrees with itself is the one thing a caller cannot detect from the type.
 pub(super) struct Terminal<O> {
-    /// When the run started, for the elapsed measurement.
-    pub(super) started: Instant,
+    /// A reading of this host's clock from when the run started, for the
+    /// report's elapsed time.
+    pub(super) started_at: Duration,
     /// The task that ran.
     pub(super) task: TaskName,
     /// How it ended.

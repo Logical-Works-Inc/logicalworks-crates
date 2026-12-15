@@ -167,13 +167,13 @@ impl Wire {
         want: &[u16],
     ) -> Result<(), RivalError> {
         let answer = self.exchange(what, url, body)?;
-        if want.contains(&answer.status) {
+        if want.contains(&answer.status()) {
             return Ok(());
         }
-        lgwks_std::trace::debug!(what, status = answer.status, "an unwanted status");
+        lgwks_std::trace::debug!(what, status = answer.status(), "an unwanted status");
         Err(RivalError::Status {
             what,
-            status: answer.status,
+            status: answer.status(),
             body: kept(answer.body()),
         })
     }
@@ -200,8 +200,13 @@ impl Wire {
     pub(crate) fn healthy(&self) -> Result<bool, RivalError> {
         for (base, path) in [(&self.admin, "/health"), (&self.ingress, "/restate/health")] {
             let answer = self.exchange("reading health", &format!("{base}{path}"), None)?;
-            if answer.status != 200 {
-                lgwks_std::trace::debug!(base = base.as_str(), path, status = answer.status, "a door is not healthy yet");
+            if answer.status() != 200 {
+                lgwks_std::trace::debug!(
+                    base = base.as_str(),
+                    path,
+                    status = answer.status(),
+                    "a door is not healthy yet"
+                );
                 return Ok(false);
             }
         }
@@ -215,7 +220,12 @@ impl Wire {
     /// [`RivalError::Http`] and [`RivalError::Status`].
     pub(crate) fn submit(&self, key: &str, ordinal: u32) -> Result<(), RivalError> {
         let url = format!("{}/{WORKFLOW}/{key}/run/send", self.ingress);
-        self.demand("submitting a run", &url, Some(&ordinal.to_string()), &[200, 202])
+        self.demand(
+            "submitting a run",
+            &url,
+            Some(&ordinal.to_string()),
+            &[200, 202],
+        )
     }
 
     /// Grant the approval of workflow `key`, with the run's number as the payload.
@@ -225,7 +235,12 @@ impl Wire {
     /// [`RivalError::Http`] and [`RivalError::Status`].
     pub(crate) fn approve(&self, key: &str, payload: u32) -> Result<(), RivalError> {
         let url = format!("{}/{WORKFLOW}/{key}/approve", self.ingress);
-        self.demand("granting an approval", &url, Some(&payload.to_string()), &[200])
+        self.demand(
+            "granting an approval",
+            &url,
+            Some(&payload.to_string()),
+            &[200],
+        )
     }
 
     /// Wait for workflow `key` to end, and read how.
@@ -236,7 +251,7 @@ impl Wire {
     pub(crate) fn attach(&self, key: &str) -> Result<Attached, RivalError> {
         let url = format!("{}/restate/workflow/{WORKFLOW}/{key}/attach", self.ingress);
         let answer = self.exchange("attaching to a run", &url, None)?;
-        parse_attach(answer.status, answer.body())
+        parse_attach(answer.status(), answer.body())
     }
 }
 

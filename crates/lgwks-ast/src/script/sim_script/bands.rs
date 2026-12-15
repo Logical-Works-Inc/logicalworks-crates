@@ -6,6 +6,7 @@ use crate::script::lexicon::{Kind, LEXICON};
 
 use super::labels::{LabelError, label_family};
 use super::passthrough::{PassthroughError, passthrough_family};
+use super::sim_plants::PlantBroke;
 use super::{
     PLANTS, SCRIPT_BASE, SEEDS_PER_BAND, Script, expansion_family, misalignment_family,
     nested_plant_family, plant_family, planting, tree_family,
@@ -20,6 +21,8 @@ enum BandError {
     Label(LabelError),
     /// The passthrough family failed.
     Passthrough(PassthroughError),
+    /// A planting family refused or broke a property.
+    Plant(PlantBroke),
     /// Words of the lexicon no script in the band says.
     Unsaid(Vec<String>),
     /// Refusal lines the band never planted.
@@ -36,6 +39,7 @@ impl std::fmt::Display for BandError {
             Self::Family(ref message) => write!(out, "{message}"),
             Self::Label(ref error) => write!(out, "{error}"),
             Self::Passthrough(ref error) => write!(out, "{error}"),
+            Self::Plant(ref broke) => write!(out, "{broke:?}"),
             Self::Unsaid(ref words) => write!(out, "no script in the band says {words:?}"),
             Self::Unplanted(ref lines) => write!(out, "the band never planted {lines:?}"),
             Self::Replay {
@@ -63,6 +67,12 @@ impl From<LabelError> for BandError {
 impl From<PassthroughError> for BandError {
     fn from(error: PassthroughError) -> Self {
         Self::Passthrough(error)
+    }
+}
+
+impl From<PlantBroke> for BandError {
+    fn from(broke: PlantBroke) -> Self {
+        Self::Plant(broke)
     }
 }
 

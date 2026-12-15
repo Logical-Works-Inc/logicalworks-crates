@@ -36,7 +36,7 @@
 //! Adoption mode is a posture, not an off switch. It is supported over a tree
 //! this gate admits, and a clean tree still passes under it. It cannot stand a
 //! violating tree down: `enforce = false` over refusals adds a named
-//! `Refusal::AdoptionModeRefusals` reporting how many violations the posture
+//! [`Refusal::AdoptionModeRefusals`] reporting how many violations the posture
 //! stood down, so `check` exits non-zero identically under `enforce = true` and
 //! `enforce = false`. The verdict is a function of the refusals alone, which is
 //! what makes the reviewable one-token diff that adoption mode depends on
@@ -67,35 +67,20 @@
 //!
 //! `lgwks_deps` is also the install-and-select surface for third-party
 //! engines: enable a storefront feature and import its engine through this
-//! crate. The re-exports are `#[doc(hidden)]`: reachable and audited, but
-//! outside the supported interface (#526). For example, `bevy-app` exposes `lgwks_deps::bevy_app::App`,
-//! `bevy-time` exposes `lgwks_deps::bevy_time::Time`, and `bevy-state`
-//! exposes Bevy's state API.
-//! `tokio` is the async engine behind `lgwks_bot::rt` (`use
-//! lgwks_deps::tokio::...` only when bypassing the bot facade), and `gpui` is
-//! the GPU desktop UI. The default selection is empty, and that is a decision
-//! rather than an omission (ADR 0003): this crate's no-flag build is a required
-//! portability claim for every declared target, `wasm32-wasip1` among them, and
-//! every storefront group is either native (`gpui`, `appcui`) or a driver with
-//! no wasm surface (`tokio-net`, `tokio-process`, `tokio-signal`). A default
-//! that cannot build on a declared target is not a default, so selection is one
-//! flag away and `lgwks-deps catalog` prints every group with its feature, its
-//! owner and its measured cost, so nothing is hidden behind a guess. The
-//! zero-gate source scan lives in `lgwks_ast` (feature `scan`, `lgwks-ast scan`;
-//! ADR 0002), so a consumer takes exactly the engine it needs and no Rust
-//! grammar rides along with a runtime edge.
-//!
-//! Do NOT `cargo add tokio` / `cargo add gpui` directly: the gate refuses any
-//! second edge, and the facade (`lgwks_bot::rt`, `lgwks_deps::tokio`) is the
-//! single entry this workspace audits.
+//! crate (`bevy-app` exposes `lgwks_deps::bevy_app::App`). The re-exports are
+//! `#[doc(hidden)]`: reachable and audited, but outside the supported
+//! interface (#526). `tokio` is the engine behind `lgwks_bot::rt`; do NOT
+//! `cargo add tokio` directly, since the gate refuses a second edge.
 //!
 //! ## Feature table
 //!
-//! The default selection is empty (ADR 0003, #732) because the no-flag build is
-//! a required portability claim on every declared target; each group below is
-//! one flag away, and `lgwks-deps catalog --json` prints the whole table with
-//! each group's default state and its recorded reason. `docs.rs` builds this
-//! page with `tokio-full`, `appcui`, `bevy-app`, `bevy-time` and `bevy-state`.
+//! The default selection is empty (ADR 0003, #732): the no-flag build is a
+//! portability claim on every declared target, `wasm32-wasip1` among them, and
+//! each group is native (`appcui`) or a driver with no wasm surface
+//! (`tokio-net`). `lgwks-deps catalog --json` prints every group with its
+//! owner, default state and measured cost. The source scan lives in
+//! `lgwks_ast` (feature `scan`, ADR 0002). `docs.rs` builds this page with
+//! `tokio-full`, `appcui`, `bevy-app`, `bevy-time` and `bevy-state`.
 //!
 //! | Feature | Enables |
 //! |---|---|
@@ -109,7 +94,6 @@
 //! | `tokio-full` | every `tokio-*` driver above |
 //! | `bevy-ecs` | Bevy's ECS, the state substrate |
 //! | `bevy-app`, `bevy-time`, `bevy-state` | one Bevy runtime crate each, on top of `bevy-ecs` |
-//! | `gpui` | Zed's GPU desktop UI framework (Apple targets only) |
 //! | `appcui` | the AppCUI terminal UI framework |
 //! | `axum` | day-0 HTTP routing for the revenue slice (#721) |
 //! | `tower-http` | day-0 HTTP middleware: cors, trace, compression (#721) |

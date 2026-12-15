@@ -4,7 +4,6 @@
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::atomic::AtomicU64;
-use std::time::Instant;
 
 use lgwks_std::hash::{Digest, Hasher};
 
@@ -517,9 +516,9 @@ impl Host {
         F: Fn(Scope, I) -> Fut,
         Fut: Future<Output = Result<O, FlowError>>,
     {
-        let started = Instant::now();
+        let started_at = self.inner.clock.now();
         let report = self.run_plan(task, input, Plan::Resume(run)).await;
-        self.settle_request(run, task.name_owned(), started, report)
+        self.settle_request(run, task.name_owned(), started_at, report)
             .await
     }
 
@@ -548,11 +547,11 @@ impl Host {
         F: Fn(Scope, I) -> Fut,
         Fut: Future<Output = Result<O, FlowError>>,
     {
-        let started = Instant::now();
+        let started_at = self.inner.clock.now();
         let report = self
             .run_plan(task, input, Plan::ResumeUnder(run, definition.clone()))
             .await;
-        self.settle_request(run, task.name_owned(), started, report)
+        self.settle_request(run, task.name_owned(), started_at, report)
             .await
     }
 

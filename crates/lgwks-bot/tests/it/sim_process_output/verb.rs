@@ -51,6 +51,11 @@ fn verb_framed_reads_agree_with_the_model(band: Band) -> TestResult {
             !state.stdout_truncated(),
             "the whole framed stream fits the capture ceiling"
         );
+        assert!(
+            !state.stderr_truncated()
+                && state.stderr_total_bytes() >= u64::try_from(state.stderr().len())?,
+            "stderr is reported whole, and its total covers what was retained"
+        );
         let frames = state
             .stdout_frames()
             .ok_or("a domain built with frame_stdout must report frames")?;

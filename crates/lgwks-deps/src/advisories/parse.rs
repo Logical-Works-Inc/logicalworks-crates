@@ -24,12 +24,20 @@ pub(super) fn unquote(input_str: &str) -> String {
 }
 
 /// Strips comments (`#`) from a TOML line outside quoted strings.
+///
+/// A backslash inside a double-quoted basic string escapes the next character,
+/// so an escaped quote does not end the string and a `#` after it stays data.
 pub(super) fn strip_comment(line: &str) -> &str {
     let mut in_quote = false;
     let mut quote_char = ' ';
+    let mut escaped = false;
     for (idx, ch) in line.char_indices() {
         if in_quote {
-            if ch == quote_char {
+            if escaped {
+                escaped = false;
+            } else if quote_char == '"' && ch == '\\' {
+                escaped = true;
+            } else if ch == quote_char {
                 in_quote = false;
             }
         } else if ch == '"' || ch == '\'' {
@@ -145,28 +153,62 @@ fn parse_items(source: &str, out: &mut Vec<String>) {
             out.push(cleaned);
         }
     };
-    let mut open_quote: Option<char> = None;
+    let mut quotes = Quotes::default();
     let mut start = 0_usize;
     for (idx, ch) in source.char_indices() {
-        match open_quote {
-            Some(quote) => {
-                if ch == quote {
-                    open_quote = None;
-                }
+        if quotes.outside(ch) && ch == ',' {
+            if let Some(item) = source.get(start..idx) {
+                push_item(item);
             }
-            None if ch == '"' || ch == '\'' => open_quote = Some(ch),
-            None if ch == ',' => {
-                if let Some(item) = source.get(start..idx) {
-                    push_item(item);
-                }
-                start = idx.saturating_add(1);
-            }
-            None => {}
+            start = idx.saturating_add(1);
         }
     }
     if let Some(item) = source.get(start..) {
         push_item(item);
     }
+}
+
+/// Tracks TOML strings one character at a time: a `"` basic string, where a
+/// backslash escapes the next character, or a `'` literal string, which has no
+/// escapes.
+#[derive(Default)]
+struct Quotes {
+    open: Option<char>,
+    escaped: bool,
+}
+
+impl Quotes {
+    /// Feeds `ch`; true when it sits outside every string and opens none.
+    fn outside(&mut self, ch: char) -> bool {
+        if let Some(quote) = self.open {
+            if self.escaped {
+                self.escaped = false;
+            } else if quote == '"' && ch == '\\' {
+                self.escaped = true;
+            } else if ch == quote {
+                self.open = None;
+            }
+            return false;
+        }
+        let opens = ch == '"' || ch == '\'';
+        if opens {
+            self.open = Some(ch);
+        }
+        !opens
+    }
+}
+
+/// Byte offset of the first `]` outside quoted strings, or `None`.
+///
+/// A backslash inside a double-quoted basic string escapes the next character,
+/// so an escaped quote does not end the string and a `]` inside a quoted item
+/// does not end the array.
+fn find_array_end(source: &str) -> Option<usize> {
+    let mut quotes = Quotes::default();
+    source
+        .char_indices()
+        .find(|&(_, ch)| quotes.outside(ch) && ch == ']')
+        .map(|(idx, _)| idx)
 }
 
 /// Parses an inline or multi-line TOML array syntax value.
@@ -176,7 +218,7 @@ fn process_array_syntax(
     target: &mut Vec<String>,
 ) -> Option<(&'static str, Vec<String>)> {
     if let Some(stripped) = val.strip_prefix('[') {
-        if let Some(pos) = stripped.find(']') {
+        if let Some(pos) = find_array_end(stripped) {
             let mut inside = "";
             if let Some(sub_str) = stripped.get(..pos) {
                 inside = sub_str;
@@ -250,10 +292,14 @@ impl Scanned {
     /// line carries its closing bracket.
     fn continue_array(&mut self, pending: PendingArray, line: &str) -> Option<PendingArray> {
         let (target, mut items) = pending;
-        let Some((inside, _)) = line.split_once(']') else {
+        let Some(pos) = find_array_end(line) else {
             parse_items(line, &mut items);
             return Some((target, items));
         };
+        let mut inside = "";
+        if let Some(sub_str) = line.get(..pos) {
+            inside = sub_str;
+        }
         parse_items(inside, &mut items);
         match target {
             "patched" => self.patched.extend(items),

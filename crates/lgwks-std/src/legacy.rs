@@ -45,51 +45,58 @@ pub(crate) fn refuse<T, E: core::fmt::Display>(error: E) -> Result<T, E> {
 /// Bounds-checked through [`slice::get`], so a short input is `None` rather
 /// than a panic; every legacy header reader builds on this.
 pub(crate) fn get_u16_le(bytes: &[u8], offset: usize) -> Option<u16> {
-    let window = bytes.get(offset..offset.saturating_add(2))?;
-    let (&low, rest) = window.split_first()?;
-    let (&high, _) = rest.split_first()?;
-    Some(u16::from(low).saturating_add(u16::from(high).saturating_mul(256)))
+    bytes
+        .get(offset..)?
+        .first_chunk::<2>()
+        .copied()
+        .map(u16::from_le_bytes)
 }
 
 /// Reads a little-endian `u32` at `offset`, or `None` past the end.
 ///
-/// Four byte reads through [`slice::get`], folded without a shift that can
-/// overflow: each place value multiplies before it adds.
+/// Bounds-checked four-byte window through [`slice::get`], decoded with
+/// [`u32::from_le_bytes`] so a short input is `None` rather than a panic.
 pub(crate) fn get_u32_le(bytes: &[u8], offset: usize) -> Option<u32> {
-    let window = bytes.get(offset..offset.saturating_add(4))?;
-    let mut value: u32 = 0;
-    let mut place: u32 = 1;
-    for byte in window.iter() {
-        value = value.saturating_add(u32::from(*byte).saturating_mul(place));
-        place = place.saturating_mul(256);
-    }
-    Some(value)
+    bytes
+        .get(offset..)?
+        .first_chunk::<4>()
+        .copied()
+        .map(u32::from_le_bytes)
 }
 
 /// Reads a big-endian `u16` at `offset`, or `None` past the end.
 ///
 /// The TIFF and binary-numeric twin of [`get_u16_le`].
 pub(crate) fn get_u16_be(bytes: &[u8], offset: usize) -> Option<u16> {
-    let window = bytes.get(offset..offset.saturating_add(2))?;
-    let (&high, rest) = window.split_first()?;
-    let (&low, _) = rest.split_first()?;
-    Some(
-        u16::from(high)
-            .saturating_mul(256)
-            .saturating_add(u16::from(low)),
-    )
+    bytes
+        .get(offset..)?
+        .first_chunk::<2>()
+        .copied()
+        .map(u16::from_be_bytes)
 }
 
 /// Reads a big-endian `u32` at `offset`, or `None` past the end.
 ///
 /// The TIFF and binary-numeric twin of [`get_u32_le`].
 pub(crate) fn get_u32_be(bytes: &[u8], offset: usize) -> Option<u32> {
-    let window = bytes.get(offset..offset.saturating_add(4))?;
-    let mut value: u32 = 0;
-    for byte in window.iter() {
-        value = value.saturating_mul(256).saturating_add(u32::from(*byte));
+    bytes
+        .get(offset..)?
+        .first_chunk::<4>()
+        .copied()
+        .map(u32::from_be_bytes)
+}
+
+/// Writes `src` over `dst` at `offset`, or `None` when it would run past the end.
+///
+/// The window is cut to `src`'s own length through [`slice::get_mut`], so the
+/// two lengths always agree and no write can panic on a mismatch.
+pub(crate) fn put_at(dst: &mut [u8], offset: usize, src: &[u8]) -> Option<()> {
+    let end = offset.checked_add(src.len())?;
+    let window = dst.get_mut(offset..end)?;
+    for (slot, byte) in window.iter_mut().zip(src) {
+        *slot = *byte;
     }
-    Some(value)
+    Some(())
 }
 
 /// Appends a little-endian `u16` to `out`.

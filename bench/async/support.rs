@@ -165,13 +165,14 @@ pub(crate) fn cpu_body_micros(rounds: u64, ns_per_round: f64) -> u64 {
 }
 
 /// Parse `--body-kind`: `timer` (the scheduler binds) or `cpu` (the cores do).
-pub(crate) fn parse_body_kind(text: &str) -> Result<BodyKind, String> {
+///
+/// Any other text is `None`: the caller refuses it, because a mistyped kind that
+/// silently ran the timer door would report scheduler numbers as CPU numbers.
+pub(crate) fn parse_body_kind(text: &str) -> Option<BodyKind> {
     match text {
-        "timer" => Ok(BodyKind::Timer),
-        "cpu" => Ok(BodyKind::Cpu),
-        other => Err(format!(
-            "body-kind must be timer or cpu, not {other:?}: a mistyped kind that silently ran the timer door would report scheduler numbers as CPU numbers"
-        )),
+        "timer" => Some(BodyKind::Timer),
+        "cpu" => Some(BodyKind::Cpu),
+        _ => None,
     }
 }
 
@@ -236,26 +237,6 @@ pub(crate) mod tokio_util_cancel {
     pub fn token() -> Token {
         Token::new()
     }
-}
-
-/// Refuse a mode that recorded failures, naming every one of them.
-///
-/// One refusal for every mode that accumulates a failure list rather than one per mode.
-/// The shape was identical three times over in the original — build the message, log the
-/// typed error, hand it back — and a third copy is where the next mode's version drifts
-/// from this one without anyone noticing, because a drift in a refusal path is invisible
-/// until the refusal is the thing a reader is relying on.
-pub(crate) fn refuse_failed(
-    tool: &str,
-    what: &str,
-    failures: &[String],
-) -> Box<dyn std::error::Error> {
-    let refusal: Box<dyn std::error::Error> =
-        format!("{tool}: {} {what}: {}", failures.len(), failures.join("; ")).into();
-    // The message *is* the error and there is no cause beneath it, so the log carries the
-    // rendered form rather than a `.err()` on a `Box<dyn Error>` that is already the answer.
-    lgwks_std::trace::debug!(error = %refusal, "refuse_failed: refusing a mode that recorded failures");
-    refusal
 }
 
 /// How many completed tasks a supervisor must reach before a drain returns.
@@ -347,7 +328,7 @@ pub(crate) fn host_load_average() -> (Option<String>, &'static str) {
         // reading it as a number would publish a brace. Linux's `/proc/loadavg` has no
         // braces, which is why the two arms are separate rather than one parser with a
         // flag.
-        let sample = std::process::Command::new("/usr/sbin/sysctl")
+        let sample = std::process::Command::new("sysctl")
             .args(["-n", "vm.loadavg"])
             .output();
         let read = match sample {
@@ -358,8 +339,8 @@ pub(crate) fn host_load_average() -> (Option<String>, &'static str) {
             _ => None,
         };
         match read {
-            Some(average) => (Some(average), "/usr/sbin/sysctl -n vm.loadavg"),
-            None => (None, "/usr/sbin/sysctl -n vm.loadavg unreadable"),
+            Some(average) => (Some(average), "sysctl -n vm.loadavg"),
+            None => (None, "sysctl -n vm.loadavg unreadable"),
         }
     }
 }
@@ -486,13 +467,17 @@ mod cpu_body_tests {
         // refusal.
         assert_eq!(
             parse_body_kind("timer"),
-            Ok(BodyKind::Timer),
+            Some(BodyKind::Timer),
             "timer must parse"
         );
-        assert_eq!(parse_body_kind("cpu"), Ok(BodyKind::Cpu), "cpu must parse");
+        assert_eq!(
+            parse_body_kind("cpu"),
+            Some(BodyKind::Cpu),
+            "cpu must parse"
+        );
         for text in ["", "CPU", "timer ", "sleep", "timer,cpu"] {
             assert!(
-                parse_body_kind(text).is_err(),
+                parse_body_kind(text).is_none(),
                 "{text:?} parsed as a body kind: the door would run under the wrong name"
             );
         }

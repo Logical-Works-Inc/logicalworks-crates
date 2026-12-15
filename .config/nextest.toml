@@ -302,6 +302,23 @@ priority = 50
 [test-groups]
 file-churn = { max-threads = 3 }
 storefront-cargo = { max-threads = 1 }
+serial-budget = { max-threads = 1 }
+
+# A test that asserts a wall-clock budget runs alone in its group, so its bound
+# measures the code and not its neighbours' load (larry#224: 0.96 s alone, 6.56 s
+# under the parallel suite). The noise-tail repair search is bounded at 5 s, the
+# trickled-body deadline at 1.5 s, and the redirect chain at seven and a half
+# per-hop units.
+[[profile.default.overrides]]
+filter = 'test(a_ceiling_sized_noise_tail_is_trimmed_in_bounded_time) | test(a_deadline_bounds_a_trickled_body) | test(a_deadline_bounds_the_whole_redirect_chain)'
+test-group = 'serial-budget'
+
+# The markdown container count over 4 MiB holds no clock of its own (a clock
+# measured the suite's load): the harness stops it at 30 s instead, so a
+# super-linear counter fails here rather than inside the default 300 s.
+[[profile.default.overrides]]
+filter = 'test(the_container_count_is_linear_in_the_bytes_and_holds_no_line)'
+slow-timeout = { period = "10s", terminate-after = 3 }
 
 [[profile.default.overrides]]
 filter = '(package(lgwks_bot) & binary(it) & test(/^(sim_cas_disk|sim_cas_corrupt|sim_cas_execute|sim_cas|sim_journal|sim_tenant_store)::/)) | (package(lgwks_deps) & binary(it) & test(/^sim_vendor_coverage::/)) | (package(lgwks_std) & binary(it) & test(/^sim_fs_walk(_prune)?::/))'

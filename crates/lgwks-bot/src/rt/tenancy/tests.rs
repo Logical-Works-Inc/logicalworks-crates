@@ -1,7 +1,7 @@
 #[cfg(test)]
 use super::{
     Arrival, DeficitRoundRobin, GrantOutcome, MAX_QUEUE_PER_TENANT, MAX_TENANT_WEIGHT,
-    TenancyError, TenancyPolicy,
+    TenancyError, TenancyPolicy, TryArrival,
 };
 use crate::script::Tenant;
 use std::error::Error;
@@ -323,6 +323,101 @@ fn an_abandoned_waiter_is_skipped_and_stops_spending_the_bound() -> Result<(), B
 }
 
 #[test]
+fn try_arrive_admits_to_the_ceiling_and_never_jumps_a_queue() -> Result<(), Box<dyn Error>> {
+    let mut core: Core = DeficitRoundRobin::new(TenancyPolicy::new(3, 4));
+    let t0 = tenant("t-0")?;
+    // The ring is empty, the tenant is under its ceiling and the pool answers:
+    // three immediate admissions, then the ceiling refuses the fourth.
+    for admitted in 1_usize..=3 {
+        assert_eq!(
+            core.try_arrive(&t0, || Some(7_u32)),
+            TryArrival::Immediate(7),
+            "admission {admitted} of 3 is immediate"
+        );
+        assert_eq!(
+            core.in_flight_of(&t0),
+            admitted,
+            "each immediate admission is charged to the tenant"
+        );
+    }
+    assert_eq!(
+        core.try_arrive(&t0, || Some(7_u32)),
+        TryArrival::Contended,
+        "the fourth arrival is past the per-tenant ceiling"
+    );
+    assert_eq!(
+        core.in_flight_of(&t0),
+        3,
+        "a contended arrival charges nothing"
+    );
+    // A queued waiter parks its tenant on the ring: a fresh tenant with a live
+    // pool still refuses rather than jumping it.
+    let t1 = tenant("t-1")?;
+    let queued: Arrival<u32> = Arrival::Queued;
+    assert_eq!(
+        core.arrive(&t1, 1, || None),
+        queued,
+        "a spent pool parks the waiter on the ring"
+    );
+    assert!(core.has_eligible(), "the parked waiter holds the ring");
+    let t2 = tenant("t-2")?;
+    assert_eq!(
+        core.try_arrive(&t2, || Some(9_u32)),
+        TryArrival::Contended,
+        "a fresh tenant never jumps a waiting ring"
+    );
+    assert_eq!(
+        core.in_flight_of(&t2),
+        0,
+        "a contended arrival leaves no entry behind"
+    );
+    Ok(())
+}
+
+#[test]
+fn abandoned_compaction_that_empties_a_queue_retires_the_tenant() -> Result<(), Box<dyn Error>> {
+    let mut core: Core = DeficitRoundRobin::new(TenancyPolicy::new(2, 2));
+    let t0 = tenant("t-0")?;
+    let queued: Arrival<u32> = Arrival::Queued;
+    assert_eq!(
+        core.arrive(&t0, 7, || None),
+        queued,
+        "a spent pool parks the waiter and arms the ring"
+    );
+    assert!(core.has_eligible(), "the parked waiter holds the ring");
+    // Every waiter walked away: the abandonment outnumbers the live, so the
+    // queue is compacted to nothing rather than left for a grant to skip.
+    let mut gone = |_: &u32| false;
+    core.note_abandoned(&t0, &mut gone);
+    assert!(
+        !core.has_eligible(),
+        "compaction that empties the queue clears the ring"
+    );
+    assert_eq!(
+        core.in_flight_of(&t0),
+        0,
+        "nothing was ever admitted for the tenant"
+    );
+    assert_eq!(core.queued_of(&t0), 0, "no waiter survives the compaction");
+    assert_eq!(
+        core.retained_of(&t0),
+        0,
+        "the compacted waiter is returned, not retained"
+    );
+    assert_eq!(
+        core.retained_total(),
+        0,
+        "the supervisor holds nothing for the retired tenant"
+    );
+    assert_eq!(
+        core.tenants_with_queues(),
+        0,
+        "the idle tenant's entry is evicted"
+    );
+    Ok(())
+}
+
+#[test]
 fn an_idle_tenant_costs_nothing_after_it_drains() -> Result<(), Box<dyn Error>> {
     let mut core: Core = DeficitRoundRobin::new(TenancyPolicy::new(2, 2));
     let t0 = tenant("t-0")?;
@@ -396,6 +491,51 @@ fn a_weight_past_its_bound_is_refused_naming_both_numbers() -> Result<(), Box<dy
             limit: MAX_TENANT_WEIGHT,
         }),
         "a weight above the ceiling is refused with the weight and the bound"
+    );
+    Ok(())
+}
+
+/// A compaction that empties a queue mid-turn closes the turn the way a
+/// drained grant does: the tenant's next turn starts from its full weight, not
+/// from the deficit its abandoned waiters left behind.
+#[test]
+fn compaction_mid_turn_gives_the_next_turn_its_full_weight() -> Result<(), Box<dyn Error>> {
+    let heavy = tenant("heavy")?;
+    let light = tenant("light")?;
+    let three: NonZeroU32 = 3_u32.try_into()?;
+    let policy = TenancyPolicy::new(8, 16).with_weight(&heavy, three)?;
+    let mut core: Core = DeficitRoundRobin::new(policy);
+    for waiter in 1..4_u32 {
+        let _parked = core.arrive(&heavy, waiter, || None::<u32>);
+    }
+    let mut live = all_live;
+    let GrantOutcome::Granted(first) = core.grant(0_u32, &mut live) else {
+        return Err("the backlogged tenant takes the permit".into());
+    };
+    assert_eq!(first.tenant, heavy, "one permit into heavy's weight-3 turn");
+    // Both remaining waiters walk away mid-turn; the second abandonment
+    // outnumbers the live and compacts the queue to nothing.
+    let mut gone = |_: &u32| false;
+    core.note_abandoned(&heavy, &mut gone);
+    core.note_abandoned(&heavy, &mut gone);
+    assert!(!core.has_eligible(), "the emptied tenant gave up its seat");
+    for waiter in 10..12_u32 {
+        let _parked = core.arrive(&light, waiter, || None::<u32>);
+    }
+    for waiter in 4..7_u32 {
+        let _parked = core.arrive(&heavy, waiter, || None::<u32>);
+    }
+    let mut served = Vec::new();
+    for permit in 1..5_u32 {
+        let GrantOutcome::Granted(grant) = core.grant(permit, &mut live) else {
+            return Err("a backlogged ring takes every permit".into());
+        };
+        served.push(grant.tenant == heavy);
+    }
+    assert_eq!(
+        served,
+        [false, true, true, true],
+        "light's turn, then a fresh weight-3 turn for heavy, not the 2 left over"
     );
     Ok(())
 }

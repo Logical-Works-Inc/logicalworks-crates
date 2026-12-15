@@ -302,6 +302,9 @@ pub(crate) struct Scenario {
     pub(crate) fail_reads: u32,
     /// How long a call hangs, for the deadline probe. `0` hangs not at all.
     pub(crate) hang_seconds: u32,
+    /// How long a review read-back hangs once a create has landed, for the
+    /// verify-timeout probe. `0` hangs not at all.
+    pub(crate) hang_review_reads: u32,
     /// How many padding lines a call writes to stdout before its answer, for
     /// the bounded-capture probe.
     pub(crate) flood_bytes: u32,
@@ -360,6 +363,7 @@ impl Scenario {
             created_state: "COMMENTED",
             fail_reads: 0,
             hang_seconds: 0,
+            hang_review_reads: 0,
             flood_bytes: 0,
             filler_reviews: 0,
             review_page: 0,
@@ -419,7 +423,6 @@ impl Scenario {
         self.hang_seconds = seconds;
         self
     }
-
     /// A call writes `bytes` padding lines before its answer.
     #[must_use]
     pub(crate) fn floods(mut self, bytes: u32) -> Self {
@@ -565,7 +568,8 @@ impl Scenario {
             "{{{after}\"head_sha\":\"{head}\",\"base_sha\":\"{base}\",\
              \"create\":\"{create}\",\"next_review_id\":9001,\
              \"created_body\":\"{body}\",\"created_state\":\"{state}\",\
-             \"fail_reads\":{fail_reads},\"hang_seconds\":{hang},\"flood_bytes\":{flood},\
+             \"fail_reads\":{fail_reads},\"hang_seconds\":{hang},\
+             \"hang_review_reads\":{hang_reads},\"flood_bytes\":{flood},\
              \"filler_reviews\":{filler},\"review_page\":{page},\"reviews_shape\":\"{shape}\",\
              \"snapshot_shape\":\"{snapshot}\",\"files_shape\":\"{files}\",\
              \"filler_files\":{filler_files},\"diff_bytes\":{diff_bytes},\
@@ -577,6 +581,7 @@ impl Scenario {
             state = self.created_state,
             fail_reads = self.fail_reads,
             hang = self.hang_seconds,
+            hang_reads = self.hang_review_reads,
             flood = self.flood_bytes,
             filler = self.filler_reviews,
             page = self.review_page,

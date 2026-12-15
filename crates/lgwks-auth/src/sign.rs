@@ -110,8 +110,15 @@ impl SigningKey {
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, AuthError> {
         need("composite signing key", SIGNING_KEY_BYTES, bytes.len())?;
         let (seed, ecdsa) = split("composite signing key", bytes, SEED_BYTES)?;
-        let mut array = Zeroizing::new([0_u8; SEED_BYTES]);
-        array.copy_from_slice(seed);
+        // A checked conversion, so a seed of the wrong width is a typed refusal, never a panic.
+        let array = Zeroizing::new(<[u8; SEED_BYTES]>::try_from(seed).map_err(|cause| {
+            lgwks_std::trace::debug!(target: "lgwks_auth", %cause, "signing key seed width");
+            fail(AuthError::Length {
+                field: "composite signing key seed",
+                expected: SEED_BYTES,
+                actual: seed.len(),
+            })
+        })?);
         Ok(Self::assemble(&array, ecc::decode_secret(ecdsa)?))
     }
 
@@ -440,11 +447,16 @@ impl Signature {
     /// ```
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, AuthError> {
         let shortest = ML_DSA_SIGNATURE_BYTES.saturating_add(MIN_ECDSA_BYTES);
+        let expected = if bytes.len() < shortest {
+            shortest
+        } else {
+            MAX_SIGNATURE_BYTES
+        };
         ensure(
             bytes.len() >= shortest && bytes.len() <= MAX_SIGNATURE_BYTES,
             AuthError::Length {
                 field: "composite signature",
-                expected: ML_DSA_SIGNATURE_BYTES,
+                expected,
                 actual: bytes.len(),
             },
         )?;

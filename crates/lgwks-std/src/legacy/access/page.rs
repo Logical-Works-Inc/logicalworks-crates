@@ -73,14 +73,12 @@ pub(crate) fn write_u16_at(page: &mut [u8], at: usize, value: usize) -> Result<(
             why: String::from("count past 16 bits"),
         });
     };
-    let bytes = narrow.to_le_bytes();
-    let Some(window) = page.get_mut(at..at.saturating_add(2)) else {
+    if crate::legacy::put_at(page, at, &narrow.to_le_bytes()).is_none() {
         return crate::legacy::refuse(AccessError::BadPage {
             page: 0,
             why: String::from("count past the page"),
         });
-    };
-    window.copy_from_slice(&bytes);
+    }
     Ok(())
 }
 
@@ -94,28 +92,26 @@ pub(crate) fn write_header_counts(
     page_total: usize,
     limits: &Limits,
 ) -> Result<(), AccessError> {
-    if let Some(window) = image.get_mut(20..22) {
-        let bytes = match u16::try_from(version.page_size()) {
-            Ok(drawn) => drawn,
-            Err(_) => {
-                return crate::legacy::refuse(AccessError::BadPage {
-                    page: 0,
-                    why: String::from("page size past 16 bits"),
-                });
-            }
-        }
-        .to_le_bytes();
-        window.copy_from_slice(&bytes);
-    }
-    if let Some(slot) = image.get_mut(21) {
-        *slot = version.version_byte();
-    }
-    if image.get(22).is_none() {
+    // Page 0 holds every field below, through byte 31: a shorter image is refused before any write.
+    if image.get(31).is_none() {
         return crate::legacy::refuse(AccessError::Truncated {
-            offset: 22,
-            need: 23,
+            offset: image.len(),
+            need: 32,
         });
     }
+    let Ok(page_size) = u16::try_from(version.page_size()) else {
+        return crate::legacy::refuse(AccessError::BadPage {
+            page: 0,
+            why: String::from("page size past 16 bits"),
+        });
+    };
+    let have = image.len();
+    let short = || AccessError::Truncated {
+        offset: have,
+        need: 32,
+    };
+    crate::legacy::put_at(image, 20, &page_size.to_le_bytes()).ok_or_else(short)?;
+    crate::legacy::put_at(image, 21, &[version.version_byte()]).ok_or_else(short)?;
     let page_count = match u32::try_from(page_total) {
         Ok(drawn) => drawn,
         Err(_) => {
@@ -125,14 +121,8 @@ pub(crate) fn write_header_counts(
             });
         }
     };
-    let bytes = page_count.to_le_bytes();
-    if let Some(window) = image.get_mut(24..28) {
-        window.copy_from_slice(&bytes);
-    }
-    let catalog_bytes = 1_u32.to_le_bytes();
-    if let Some(window) = image.get_mut(28..32) {
-        window.copy_from_slice(&catalog_bytes);
-    }
+    crate::legacy::put_at(image, 24, &page_count.to_le_bytes()).ok_or_else(short)?;
+    crate::legacy::put_at(image, 28, &1_u32.to_le_bytes()).ok_or_else(short)?;
     limits.check_bytes(image.len())?;
     Ok(())
 }

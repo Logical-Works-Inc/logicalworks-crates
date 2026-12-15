@@ -35,3 +35,72 @@ unaffected = ['< 0.5, >= 0.1']
     );
     Ok(())
 }
+
+/// An escaped quote does not end a basic string, so the comma after it stays
+/// inside the same requirement.
+#[test]
+fn sim_parse_an_escaped_quote_does_not_split_the_item() -> Result<(), AdvisoryError> {
+    let content = r#"```toml
+[advisory]
+id = "RUSTSEC-2026-0004"
+package = "vuln"
+
+[versions]
+patched = ["a\"b, c", "d"]
+```
+"#;
+    let path = Path::new("crates/vuln/RUSTSEC-2026-0004.md");
+    let advisory = parse_advisory(path, content)?;
+    assert_eq!(
+        advisory.patched(),
+        &["a\\\"b, c".to_owned(), "d".to_owned()],
+        "the escaped quote keeps one item"
+    );
+    Ok(())
+}
+
+/// A hash inside a quoted string starts no comment, so the requirement keeps
+/// its trailing half.
+#[test]
+fn sim_parse_a_hash_inside_quotes_is_not_a_comment() -> Result<(), AdvisoryError> {
+    let content = r#"```toml
+[advisory]
+id = "RUSTSEC-2026-0005"
+package = "vuln"
+
+[versions]
+patched = [">= 1.0 # not a comment, still one req"]
+```
+"#;
+    let path = Path::new("crates/vuln/RUSTSEC-2026-0005.md");
+    let advisory = parse_advisory(path, content)?;
+    assert_eq!(
+        advisory.patched(),
+        &[">= 1.0 # not a comment, still one req".to_owned()],
+        "the hash stays data"
+    );
+    Ok(())
+}
+
+/// A closing bracket inside a quoted item ends no array, so the items after it
+/// still parse as items.
+#[test]
+fn sim_parse_a_bracket_inside_quotes_does_not_end_the_array() -> Result<(), AdvisoryError> {
+    let content = r#"```toml
+[advisory]
+id = "RUSTSEC-2026-0006"
+package = "vuln"
+
+[versions]
+patched = ["a]b", "c"]
+```
+"#;
+    let path = Path::new("crates/vuln/RUSTSEC-2026-0006.md");
+    let advisory = parse_advisory(path, content)?;
+    assert_eq!(
+        advisory.patched(),
+        &["a]b".to_owned(), "c".to_owned()],
+        "the bracket stays data"
+    );
+    Ok(())
+}

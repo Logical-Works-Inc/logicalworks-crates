@@ -60,7 +60,6 @@ mod async_stats;
 use std::future::Future;
 use std::time::Duration;
 
-use lgwks_bot::rt::runtime::{Builder as RuntimeBuilder, Runtime};
 pub(crate) use lgwks_std::trace::info;
 // ── Allocation counting ─────────────────────────────────────────────────────
 
@@ -96,6 +95,7 @@ mod inflight;
 mod ladder;
 mod matrix;
 mod overload;
+mod rig;
 mod saturation;
 mod sides;
 mod support;
@@ -105,17 +105,20 @@ mod sim_openloop;
 
 use crate::allocation::allocation_attribution;
 use crate::engine::Admission;
+use crate::gate::GateRefusal;
 use crate::inflight::in_flight_tiers;
 use crate::ladder::tier_ladder;
 use crate::matrix::workload_matrix;
 use crate::openloop::{SimSpec, simulate};
 use crate::overload::{OverloadShape, overload_and_recovery};
+pub(crate) use crate::rig::Report;
+use crate::rig::{BenchError, build_runtime, number, scratch_dir};
 use crate::saturation::{DEFAULT_CAPACITY_TARGET, SweepRun, body_for_bound, saturation_sweep};
 use crate::sides::{ScenarioResult, bare_floor, baseline_side, facade_side, measure, mutant_check};
 pub(crate) use crate::support::widen;
 use crate::support::{
     BodyKind, OVERLOAD_DEFAULT_BOUND, RecoveryLength, host_load_average, micros, parse_body_kind,
-    print_columns, print_row, refuse_failed,
+    print_columns, print_row,
 };
 
 // The seeded simulation family names these at the crate root, exactly as it did
@@ -139,80 +142,34 @@ pub(crate) use crate::saturation::{
 /// `workers` pins the scheduler's thread count and `None` takes the discovered default.
 /// That is the closest this host comes to the estate's 1–2 vCPU profile, and the label
 /// is deliberately narrower than that profile: see [`build_runtime`].
-fn block_on_mode<F, Fut>(workers: Option<usize>, body: F) -> Result<(), Box<dyn std::error::Error>>
+fn block_on_mode<F, Fut, E>(workers: Option<usize>, body: F) -> Result<(), BenchError>
 where
     F: FnOnce() -> Fut,
-    Fut: Future<Output = Result<(), Box<dyn std::error::Error>>>,
+    Fut: Future<Output = Result<(), E>>,
+    E: Into<Box<dyn std::error::Error>>,
 {
-    build_runtime(workers)?.block_on(body())
+    block_on(workers, body())?.map_err(|refusal| BenchError::Mode(refusal.into()))
 }
 
-/// A results file a mode built on the runtime. It is written after the runtime has
-/// stopped, so no executor thread blocks on the disk inside a measured mode.
-pub(crate) struct Report {
-    /// Where the `--json` flag asked for the file.
-    path: String,
-    /// The JSON document itself.
-    body: String,
-}
-
-impl Report {
-    /// A report for `path`, holding `body`.
-    pub(crate) fn new(path: &str, body: String) -> Self {
-        Self {
-            path: path.to_owned(),
-            body,
-        }
-    }
+/// The one place the rig blocks on a future: a fresh runtime of `workers` threads, driven
+/// from `main`'s synchronous thread and never from inside a runtime.
+fn block_on<T>(workers: Option<usize>, future: impl Future<Output = T>) -> Result<T, BenchError> {
+    Ok(build_runtime(workers)?.block_on(future))
 }
 
 /// [`block_on_mode`] for a mode that may produce a [`Report`]: the mode runs on the
 /// runtime, and its report is written once `block_on` has returned.
-fn block_on_report<F, Fut>(
-    workers: Option<usize>,
-    body: F,
-) -> Result<(), Box<dyn std::error::Error>>
+fn block_on_report<F, Fut, E>(workers: Option<usize>, body: F) -> Result<(), BenchError>
 where
     F: FnOnce() -> Fut,
-    Fut: Future<Output = Result<Option<Report>, Box<dyn std::error::Error>>>,
+    Fut: Future<Output = Result<Option<Report>, E>>,
+    E: Into<Box<dyn std::error::Error>>,
 {
-    if let Some(report) = build_runtime(workers)?.block_on(body())? {
-        std::fs::write(&report.path, report.body)?;
-        info!("wrote {}", report.path);
+    let outcome = block_on(workers, body())?;
+    if let Some(report) = outcome.map_err(|refusal| BenchError::Mode(refusal.into()))? {
+        report.write()?;
     }
     Ok(())
-}
-
-/// The runtime this rig measures on, and what a pinned worker count does and does not mean.
-///
-/// **What it is:** the scheduler pinned to `workers` threads, which bounds the parallelism
-/// the *work* under test can reach — the generator, every arrival's body, the drain, and
-/// Tokio's timer wheel all run on those threads and nowhere else.
-///
-/// **What it is not, and the reason the label matters:** this is not the estate's
-/// 1–2 vCPU / 1–2 GB VPS profile. A thread count bounds how much of this host runs at
-/// once; a vCPU count is a property of a machine whose cores, cache, memory bandwidth and
-/// scheduler are all smaller. macOS exposes no cgroup, no `taskset`, no `taskpolicy` CPU
-/// set and no `cpulimit` — all four were checked on the reference host and all four are
-/// absent — so no run on this host can be presented as that profile's numbers. A run with
-/// `workers = 2` is reported as *two worker threads on an Apple M5 Pro*, and the README
-/// says so where the figure is published.
-fn build_runtime(workers: Option<usize>) -> std::io::Result<Runtime> {
-    match workers {
-        Some(count) => {
-            let Some(count) = std::num::NonZeroUsize::new(count) else {
-                let refusal = Err(std::io::Error::new(
-                    std::io::ErrorKind::InvalidInput,
-                    "lgwks-bench-async: --workers=0 would build a runtime with no worker, \
-                     which cannot make progress",
-                ));
-                lgwks_std::trace::debug!(error = ?refusal.as_ref().err(), "build_runtime: refusing a zero worker count");
-                return refusal;
-            };
-            RuntimeBuilder::new().worker_threads(Some(count)).build()
-        }
-        None => Runtime::new(),
-    }
 }
 
 /// The seeded open-loop model, run over the same bounds the sweep uses at every bound
@@ -223,7 +180,7 @@ fn build_runtime(workers: Option<usize>) -> std::io::Result<Runtime> {
 /// property `tests/it/sim_*` families assert in-process, checked here on the path a
 /// reader runs: a generator whose numbers cannot be reproduced from a seed are numbers
 /// with no provenance.
-fn open_loop_simulation() -> Result<(), Box<dyn std::error::Error>> {
+fn open_loop_simulation() -> Result<(), BenchError> {
     info!("seeded open-loop simulation — the model the live driver is checked against");
     info!("one seed drives arrival jitter and body length; every world is replayed\n");
     print_columns(&[
@@ -309,11 +266,7 @@ fn open_loop_simulation() -> Result<(), Box<dyn std::error::Error>> {
     info!("");
 
     if !failures.is_empty() {
-        let refusal = Err(refuse_failed(
-            "seeded open-loop model",
-            "seeded world(s) did not replay",
-            &failures,
-        ));
+        let refusal = Err(BenchError::NotReplayed(failures));
         lgwks_std::trace::debug!(error = ?refusal.as_ref().err(), "open_loop_simulation: returning an error to the caller");
         return refusal;
     }
@@ -325,17 +278,7 @@ fn open_loop_simulation() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-/// Parses one numeric flag value, naming what the flag expects on a refusal.
-fn number<T>(value: &str, expectation: &str) -> Result<T, String>
-where
-    T: std::str::FromStr,
-    T::Err: std::fmt::Display,
-{
-    value
-        .parse()
-        .map_err(|error| format!("{expectation}: {error}"))
-}
-fn main() -> Result<(), Box<dyn std::error::Error>> {
+fn main() -> Result<(), BenchError> {
     // The report is this binary's output, and it goes through the estate's tracing
     // like every other line the workspace emits: levelled, filterable through
     // `LGWKS_LOG`, and written through a handle whose errors the subscriber owns
@@ -368,7 +311,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut workers: Option<usize> = None;
     // The first refusal is carried as a value and returned once after the loop,
     // so the loop is one decision per argument rather than one `?` per flag.
-    let mut parsed: Result<(), String> = Ok(());
+    let mut parsed: Result<(), BenchError> = Ok(());
     for arg in std::env::args().skip(1) {
         if parsed.is_err() {
             break;
@@ -397,7 +340,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         } else if let Some(value) = arg.strip_prefix("--body-micros=") {
             number(value, "body-micros must be a number").map(|micros| body_micros = micros)
         } else if let Some(value) = arg.strip_prefix("--body-kind=") {
-            parse_body_kind(value).map(|kind| body_kind = kind)
+            parse_body_kind(value)
+                .map(|kind| body_kind = kind)
+                .ok_or_else(|| BenchError::BodyKind(value.to_owned()))
         } else if let Some(value) = arg.strip_prefix("--cpu-rounds=") {
             number(value, "cpu-rounds must be a number").map(|rounds| cpu_rounds = rounds)
         } else if let Some(value) = arg.strip_prefix("--capacity-target=") {
@@ -422,24 +367,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 // An unknown flag is refused rather than ignored: a mistyped
                 // `--saturaton` that silently ran the default suite would report a
                 // number for a run nobody asked for.
-                other => parsed = Err(format!("unknown flag --{other}")),
+                other => parsed = Err(BenchError::UnknownFlag(other.to_owned())),
             }
             parsed
         } else {
             Ok(())
         };
     }
-    if let Err(reason) = parsed {
-        let refusal = Err(reason.into());
-        lgwks_std::trace::debug!(error = ?refusal.as_ref().err(), "main: refusing an argument");
-        return refusal;
+    if parsed.is_err() {
+        lgwks_std::trace::debug!(error = ?parsed.as_ref().err(), "main: refusing an argument");
+        return parsed;
     }
     // Rounds without the CPU door would silently run the timer door under the
     // name of a CPU run: the flags refuse together rather than apart.
     if cpu_rounds > 0 && body_kind == BodyKind::Timer {
-        let refusal: Result<(), Box<dyn std::error::Error>> = Err(
-            "--cpu-rounds needs --body-kind=cpu: timer bodies park, they burn no rounds".into(),
-        );
+        let refusal = Err(BenchError::CpuRoundsNeedCpuBody);
         lgwks_std::trace::debug!(error = ?refusal.as_ref().err(), "main: refusing an argument");
         return refusal;
     }
@@ -540,26 +482,37 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         // The matrix runs against a scratch directory of its own, under the
         // host's own temp root rather than a path baked into the source, so it
         // is portable and leaves nothing in the working tree.
-        let dir = std::env::temp_dir().join(format!("lgwks-matrix-{}", std::process::id()));
-        // `workload_matrix` drives each row with its own `block_on`, so it is
-        // called *outside* a runtime rather than from inside one: nesting the
-        // two is the documented way to deadlock a multi-thread scheduler.
-        let outcome = workload_matrix(&build_runtime(workers)?, &dir, json.as_deref());
+        let dir = scratch_dir("lgwks-matrix")?;
+        // The async rows run on the runtime; the durable rows drive the blocking file
+        // journal, so they run once that runtime has stopped.
+        let mut matrix = block_on(workers, workload_matrix())?;
+        matrix.durable_rows(&dir);
         if let Err(error) = std::fs::remove_dir_all(&dir) {
             lgwks_std::trace::debug!(%error, dir = %dir.display(), "workload_matrix: the scratch directory was left behind");
         }
-        return outcome;
+        // The rows that passed stay on the record even when one refused.
+        let (report, refusal) = match matrix.finish(json.as_deref()) {
+            Ok(report) => (report, None),
+            Err(mut refusal) => (refusal.report.take(), Some(refusal)),
+        };
+        if let Some(report) = report {
+            report.write()?;
+        }
+        return match refusal {
+            Some(refusal) => Err(BenchError::Mode(Box::new(refusal))),
+            None => Ok(()),
+        };
     }
 
     if mutant {
         // The negative control runs alone and exits: a run that also produced a
         // table would leave a reader unable to tell which number the refusal
         // referred to.
-        return mutant_check(&build_runtime(workers)?);
+        return block_on_mode(workers, mutant_check);
     }
 
     if tiers {
-        return tier_ladder(&build_runtime(workers)?, json.as_deref());
+        return block_on_report(workers, || tier_ladder(json.as_deref()));
     }
 
     info!("lgwks_bot async matched-semantics comparison (facade vs raw tokio)");
@@ -576,10 +529,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // genuinely the same counter bump with no scheduler underneath it.
     let (floor_time, floor_units) = bare_floor(4096);
 
-    let mut results: Vec<ScenarioResult> = Vec::new();
     if alloc_report {
-        let runtime = build_runtime(workers)?;
-        runtime.block_on(async {
+        block_on(workers, async {
             // Counting runs in its own process-wide window, taken strictly
             // around one round of each side and never mixed with a timed round.
             // The counter itself is a relaxed atomic add on the allocation path,
@@ -618,15 +569,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                      (facade {facade_tally:?}, baseline {baseline_tally:?})"
                 );
             }
-        });
+        })?;
         info!("");
     }
 
-    let runtime = build_runtime(workers)?;
-    for (name, total, bound) in scenarios {
-        let result = runtime.block_on(measure(name, total, bound, rounds))?;
-        results.push(result);
-    }
+    // One runtime for every scenario, as before: the rounds of all four share its
+    // warmed workers.
+    let results: Vec<ScenarioResult> = block_on(workers, async {
+        let mut results = Vec::new();
+        for (name, total, bound) in scenarios {
+            results.push(measure(name, total, bound, rounds).await?);
+        }
+        Ok::<_, GateRefusal>(results)
+    })?
+    .map_err(|refusal| BenchError::Mode(Box::new(refusal)))?;
 
     // The report.
     info!(

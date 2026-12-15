@@ -79,15 +79,16 @@ struct Exemption {
     expected: &'static str,
 }
 
-/// The audit's record of what a reader looked at and decided. A script line
-/// planted to prove the `script!` parser refuses an unowned spawn; it is parsed
-/// as data and never compiled, so it spawns nothing.
+/// The audit's record of what a reader looked at and decided. A script line in
+/// the refusal sims' plant table, planted to prove the `script!` parser refuses
+/// an unowned spawn; it is parsed as data and never compiled, so it spawns
+/// nothing.
 ///
 /// The expected text is spelled in two pieces so this file does not contain the
 /// pattern it exempts.
 const EXEMPT: [Exemption; 1] = [Exemption {
-    file: "crates/lgwks-ast/src/script/sim_script.rs",
-    line: 719,
+    file: "crates/lgwks-ast/src/script/sim_script/sim_plants.rs",
+    line: 68,
     expected: concat!("line: \"let planted = std::thr", "ead::spawn(work)\","),
 }];
 

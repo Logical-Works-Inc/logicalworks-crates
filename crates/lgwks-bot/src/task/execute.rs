@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use crate::cap::{Cap, Deficit, Demand, uncovered};
 use crate::ecs::{RunFeed, RunFeedError, RunOutcome, RunTicket};
@@ -55,6 +55,11 @@ impl Host {
         Fut: Future<Output = Result<O, FlowError>>,
     {
         let started = Instant::now();
+        // The report's elapsed time, read on this host's clock rather than the
+        // wall: on a wall clock this is the same real interval `started` bounds
+        // for admission, and on a virtual clock it is the driven counter, so a
+        // simulation owns the reported time exactly.
+        let started_at = self.inner.clock.now();
         let task_name = task.name_owned();
         let resume = plan.run();
         // The definition this run records under. A run that declared none gets a
@@ -89,7 +94,7 @@ impl Host {
         if let Some(run) = resume
             && let Some(reason) = self.foreign_resume(run)
         {
-            return self.refuse(started, task_name, reason);
+            return self.refuse(started_at, task_name, reason);
         }
         // One resumer per run on this host (#1055). Reading the owner above does
         // not take the run: every concurrent resume of one decided run found its
@@ -105,7 +110,7 @@ impl Host {
                 .claim(self.inner.tenant.as_str(), adopted)
             {
                 Ok(claim) => Some(claim),
-                Err(refusal) => return self.claim_refused(started, task_name, adopted, refusal),
+                Err(refusal) => return self.claim_refused(started_at, task_name, adopted, refusal),
             },
             None => None,
         };
@@ -133,14 +138,14 @@ impl Host {
         // against it would agree by construction and fence nothing.
         if let Some(located) = self.drifted(resume, declared.as_ref(), &task_name) {
             self.inner.refused.fetch_add(1, Ordering::Relaxed);
-            return self.unrun(started, task_name, Disposition::Refused, located, resume);
+            return self.unrun(started_at, task_name, Disposition::Refused, located, resume);
         }
         // The run identity, decided before admission so a refused run still has
         // the identity a caller can ask about — a run refused at admission ran
         // nothing, and a run id attached to it names a run with no records.
         let run = self.adopt_run(resume);
         if let Some(reason) = self.storeless(resume, run) {
-            return self.refuse(started, task_name, reason);
+            return self.refuse(started_at, task_name, reason);
         }
 
         // The authority check, at the admission boundary and as one complete pass.
@@ -159,7 +164,7 @@ impl Host {
             // nothing executed, and the report names *every* unmet need plus the
             // repair ticket that closes exactly those. Both come from this one
             // `deficit`, so they cannot disagree about what the run was missing.
-            return self.blocked(started, task_name, run, deficit);
+            return self.blocked(started_at, task_name, run, deficit);
         }
 
         // Admission first, so a run that never starts is never counted as one
@@ -171,7 +176,13 @@ impl Host {
                 if disposition == Disposition::Refused {
                     self.inner.refused.fetch_add(1, Ordering::Relaxed);
                 }
-                return self.unrun(started, task_name, disposition, failure.into_error(), run);
+                return self.unrun(
+                    started_at,
+                    task_name,
+                    disposition,
+                    failure.into_error(),
+                    run,
+                );
             }
         };
         // Dropped on every exit path from here on, including a future the caller
@@ -185,7 +196,7 @@ impl Host {
             Ok(world) => world,
             Err(error) => {
                 return self.refuse(
-                    started,
+                    started_at,
                     task_name,
                     format!("the world's run feed refused this run: {error}"),
                 );
@@ -203,7 +214,7 @@ impl Host {
             let error = FlowError::failed(format_args!(
                 "the run's root budget refused this attempt: {refusal}"
             ));
-            return self.unrun(started, task_name, Disposition::Refused, error, run);
+            return self.unrun(started_at, task_name, Disposition::Refused, error, run);
         }
 
         let trail = Trail::new(self.inner.limits.progress_capacity());
@@ -217,11 +228,11 @@ impl Host {
             Err(error) => {
                 let disposition = disposition_of(&error);
                 world.settle(disposition);
-                return self.unrun(started, task_name, disposition, error, run);
+                return self.unrun(started_at, task_name, disposition, error, run);
             }
         };
         let entry = Entry {
-            started,
+            started_at,
             task: task_name,
             run,
             trail,
@@ -246,7 +257,7 @@ impl Host {
         Fut: Future<Output = Result<O, FlowError>>,
     {
         let Entry {
-            started,
+            started_at,
             task: task_name,
             run,
             trail,
@@ -312,7 +323,7 @@ impl Host {
         };
         world.settle(disposition);
         self.report(Terminal {
-            started,
+            started_at,
             task: task_name,
             disposition,
             output,
@@ -335,7 +346,7 @@ impl Host {
     /// authority rides along.
     pub(super) fn not_admitted<O>(
         &self,
-        started: Instant,
+        started_at: Duration,
         task: TaskName,
         declined: Declined,
     ) -> Report<O> {
@@ -348,7 +359,7 @@ impl Host {
         } = declined;
         let at = Arc::from(task.as_str());
         self.report(Terminal {
-            started,
+            started_at,
             task,
             disposition,
             output: None,
@@ -365,7 +376,7 @@ impl Host {
     /// run it was asked for so a caller can try it again.
     fn claim_refused<O>(
         &self,
-        started: Instant,
+        started_at: Duration,
         task: TaskName,
         run: RunId,
         refusal: ClaimRefused,
@@ -378,7 +389,7 @@ impl Host {
         );
         self.inner.refused.fetch_add(1, Ordering::Relaxed);
         self.report(Terminal {
-            started,
+            started_at,
             task,
             disposition: Disposition::Refused,
             output: None,
@@ -394,14 +405,14 @@ impl Host {
     /// entered, no trail, and no need or repair ticket riding along.
     fn unrun<O>(
         &self,
-        started: Instant,
+        started_at: Duration,
         task: TaskName,
         disposition: Disposition,
         error: FlowError,
         run: Option<RunId>,
     ) -> Report<O> {
         self.report(Terminal {
-            started,
+            started_at,
             task,
             disposition,
             output: None,
@@ -566,9 +577,18 @@ impl Host {
 
     /// A run refused before admission: `Refused`, no body, no step, no run id,
     /// and the reason located at the task.
-    pub(super) fn refuse<O>(&self, started: Instant, task: TaskName, reason: String) -> Report<O> {
+    pub(super) fn refuse<O>(
+        &self,
+        started_at: Duration,
+        task: TaskName,
+        reason: String,
+    ) -> Report<O> {
         self.inner.refused.fetch_add(1, Ordering::Relaxed);
-        self.not_admitted(started, task, Declined::plain(Disposition::Refused, reason))
+        self.not_admitted(
+            started_at,
+            task,
+            Declined::plain(Disposition::Refused, reason),
+        )
     }
 
     /// A run blocked on unmet authority: `Blocked`, no body, no step, every unmet
@@ -580,7 +600,7 @@ impl Host {
     /// needs and its ticket would be the one thing a caller could not detect.
     pub(super) fn blocked<O>(
         &self,
-        started: Instant,
+        started_at: Duration,
         task: TaskName,
         run: Option<RunId>,
         deficit: Deficit,
@@ -592,7 +612,7 @@ impl Host {
         // repair by asking again.
         let repair = self.ticket_for(run, &deficit);
         self.not_admitted(
-            started,
+            started_at,
             task,
             Declined {
                 disposition: Disposition::Blocked,
@@ -719,8 +739,9 @@ impl Drop for WorldRun {
 
 /// What an entered run carries from admission to its report.
 struct Entry {
-    /// When the call began, for the report's elapsed time.
-    started: Instant,
+    /// A reading of the host's clock from when the call began, for the
+    /// report's elapsed time.
+    started_at: Duration,
     /// The task's name.
     task: TaskName,
     /// The run's identity, when the host keeps one.
@@ -793,66 +814,4 @@ fn admits_definition(
 }
 
 #[cfg(test)]
-mod tests {
-    use crate::cap::Cap;
-    use crate::effect::RunId;
-    use crate::gate::GrantSet;
-    use crate::task::{Host, name::TaskName};
-
-    /// What this module's tests report.
-    type TestResult = Result<(), Box<dyn std::error::Error>>;
-
-    /// A storeless host for `acme` holding `grants`.
-    fn host(grants: GrantSet) -> Result<Host, Box<dyn std::error::Error>> {
-        Ok(Host::builder("acme")?.grants(grants).build()?)
-    }
-
-    /// A storeless host refuses a resume, since it has nothing to replay, and
-    /// lets a fresh run through whether or not it minted an identity.
-    #[test]
-    fn execute_a_storeless_host_refuses_only_a_resume() -> TestResult {
-        let host = host(GrantSet::empty())?;
-        let run = RunId::from_hex(&format!("1{}", "0".repeat(31)))?;
-        assert!(
-            host.storeless(Some(run), Some(run)).is_some(),
-            "a resume with no store is refused"
-        );
-        assert!(
-            host.storeless(None, None).is_none(),
-            "a fresh run with no store and no identity proceeds"
-        );
-        assert!(
-            host.storeless(None, Some(run)).is_none(),
-            "a fresh run with no store proceeds"
-        );
-        Ok(())
-    }
-
-    /// The host's grants and the run's repair delta cover a need together;
-    /// either alone covers what it grants, and a need neither grants is short.
-    #[test]
-    fn execute_grants_and_the_repair_delta_cover_together() -> TestResult {
-        let host = host(GrantSet::empty().grant(Cap::net()))?;
-        let task = TaskName::new("probe")?;
-        let empty = GrantSet::empty();
-        let fs = GrantSet::empty().grant(Cap::fs());
-        assert!(
-            host.shortfall(&[Cap::net()], &task, &empty).is_none(),
-            "the host's own grant covers its need"
-        );
-        assert!(
-            host.shortfall(&[Cap::fs()], &task, &fs).is_none(),
-            "the repair delta covers its need"
-        );
-        assert!(
-            host.shortfall(&[Cap::net(), Cap::fs()], &task, &fs)
-                .is_none(),
-            "the two together cover both needs"
-        );
-        assert!(
-            host.shortfall(&[Cap::fs()], &task, &empty).is_some(),
-            "a need neither grants is short"
-        );
-        Ok(())
-    }
-}
+mod tests;

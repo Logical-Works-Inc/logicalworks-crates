@@ -1,0 +1,10 @@
+{
+  "site": "https://logical-works-inc.github.io/logicalworks-crates/",
+  "repository": "https://github.com/Logical-Works-Inc/logicalworks-crates",
+  "publisher": "https://github.com/srinji-kaggss",
+  "crate_docs": "https://docs.rs/",
+  "crate_registry": "https://crates.io/crates/",
+  "schema_context": "https://schema.org",
+  "license": "https://www.apache.org/licenses/LICENSE-2.0",
+  "sitemap_namespace": "http://www.sitemaps.org/schemas/sitemap/0.9"
+}

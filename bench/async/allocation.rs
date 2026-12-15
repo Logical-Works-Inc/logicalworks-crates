@@ -135,7 +135,7 @@ where
 /// slot.
 pub(crate) async fn allocation_attribution(
     json: Option<&str>,
-) -> Result<Option<crate::Report>, Box<dyn std::error::Error>> {
+) -> Result<Option<crate::Report>, std::convert::Infallible> {
     const TASKS: u64 = 1_024;
     const UNCONTENDED: usize = 4_096;
     const CONTENDED: usize = 8;

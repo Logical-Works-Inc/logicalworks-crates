@@ -294,7 +294,7 @@ pub(crate) fn resident_bytes() -> (Option<u64>, &'static str) {
     {
         // `ps` rather than `getrusage`: the first is a system utility this instrument
         // may run, the second is a C edge no crate here may author.
-        let sample = std::process::Command::new("/bin/ps")
+        let sample = std::process::Command::new("ps")
             .args(["-o", "rss=", "-p"])
             .arg(std::process::id().to_string())
             .output();
@@ -310,8 +310,8 @@ pub(crate) fn resident_bytes() -> (Option<u64>, &'static str) {
             }
         };
         match read {
-            Some(bytes) => (Some(bytes), "/bin/ps -o rss= (current, at peak)"),
-            None => (None, "/bin/ps -o rss= unreadable"),
+            Some(bytes) => (Some(bytes), "ps -o rss= (current, at peak)"),
+            None => (None, "ps -o rss= unreadable"),
         }
     }
 }
@@ -327,7 +327,7 @@ async fn open_loop_run<E: Engine>(
     side: Side,
     admission: Admission,
     spec: &OpenLoopSpec,
-) -> Result<SideRun, String> {
+) -> SideRun {
     let work = Arc::new(AtomicU64::new(0));
     let recorders = RecorderSet::new();
     let period = period_nanos(spec.offered_rate);
@@ -389,7 +389,7 @@ async fn open_loop_run<E: Engine>(
     engine.drain().await;
     let drain = drain_started.elapsed();
     let (completed, cancelled, aborted) = engine.terminals();
-    Ok(SideRun {
+    SideRun {
         side,
         bound: spec.bound,
         offered_rate: spec.offered_rate,
@@ -410,7 +410,7 @@ async fn open_loop_run<E: Engine>(
         drain,
         rss_bytes,
         rss_source,
-    })
+    }
 }
 
 /// Build the engine for one side at one door and run the generator against it.
@@ -418,7 +418,7 @@ pub(crate) async fn open_loop_side(
     side: Side,
     admission: Admission,
     spec: &OpenLoopSpec,
-) -> Result<SideRun, String> {
+) -> SideRun {
     match side {
         Side::Facade => {
             let mut engine = FacadeEngine::new(spec.bound, admission);

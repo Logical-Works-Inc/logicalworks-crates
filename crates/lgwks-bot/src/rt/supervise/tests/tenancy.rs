@@ -532,7 +532,7 @@ fn a_spawn_waiting_on_a_cleanup_owned_permit_is_admitted_once_the_owner_settles(
         };
         // A group id above any pid limit: the native probe reports it absent,
         // so the owner settles on the first reap that drives it — which only
-        // the waiting spawn's recheck performs.
+        // the waiting spawn's second admission pass performs.
         let task = TaskId(u64::MAX);
         supervisor.cleanup_owners.register(
             task,

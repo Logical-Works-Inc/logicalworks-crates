@@ -102,20 +102,168 @@ fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
     Ok(())
 }
 
-/// The spellings that open `unsafe` code: a block, a function, an extern
-/// block, an impl, or a trait.
-const UNSAFE_OPENERS: [&str; 5] = [
-    "unsafe {",
-    "unsafe fn",
-    "unsafe extern",
-    "unsafe impl",
-    "unsafe trait",
-];
+/// Whether a character can continue a Rust identifier.
+fn is_ident_char(value: char) -> bool {
+    value.is_ascii_alphanumeric() || value == '_'
+}
 
-/// The attribute that makes the compiler refuse `unsafe` code in a file, so a
-/// file carrying it may hold the word only as text (the allocation probes
-/// write `unsafe` into a downstream package they build separately).
-const FORBIDS_UNSAFE: &str = "#![forbid(unsafe_code)]";
+/// Whether `word` appears exactly at `pos` in `chars`.
+fn matches_at(chars: &[char], pos: usize, word: &str) -> bool {
+    for (offset, wanted) in word.chars().enumerate() {
+        let at = pos.saturating_add(offset);
+        let Some(&got) = chars.get(at) else {
+            return false;
+        };
+        if got != wanted {
+            return false;
+        }
+    }
+    true
+}
+
+/// Whether the `word` at `pos` stands alone, not inside a longer identifier.
+fn stands_alone(chars: &[char], pos: usize, word: &str) -> bool {
+    if !matches_at(chars, pos, word) {
+        return false;
+    }
+    let word_len = word.chars().count();
+    if let Some(prev) = pos.checked_sub(1).and_then(|at| chars.get(at))
+        && is_ident_char(*prev)
+    {
+        return false;
+    }
+    let after = pos.saturating_add(word_len);
+    if let Some(&next) = chars.get(after)
+        && is_ident_char(next)
+    {
+        return false;
+    }
+    true
+}
+
+/// The first position at or past `cursor` that is neither whitespace nor a
+/// comment: the compiler reads `unsafe /* */ {` as `unsafe {`, so the scanner
+/// does too.
+fn past_gap(chars: &[char], mut cursor: usize) -> usize {
+    loop {
+        match (
+            chars.get(cursor).copied(),
+            chars.get(cursor.saturating_add(1)).copied(),
+        ) {
+            (Some(gap), _) if gap.is_whitespace() => cursor = cursor.saturating_add(1),
+            (Some('/'), Some('/')) => {
+                while chars.get(cursor).is_some_and(|&ch| ch != '\n') {
+                    cursor = cursor.saturating_add(1);
+                }
+            }
+            (Some('/'), Some('*')) => {
+                cursor = cursor.saturating_add(2);
+                while chars.get(cursor).is_some()
+                    && !(chars.get(cursor) == Some(&'*')
+                        && chars.get(cursor.saturating_add(1)) == Some(&'/'))
+                {
+                    cursor = cursor.saturating_add(1);
+                }
+                cursor = cursor.saturating_add(2);
+            }
+            _ => return cursor,
+        }
+    }
+}
+
+/// Whether `text` holds `unsafe` followed by an opener, with any whitespace or
+/// comment between, or by a macro fragment (`unsafe $body`) that expands into
+/// one.
+fn has_unsafe_keyword(text: &str) -> bool {
+    let chars: Vec<char> = text.chars().collect();
+    let mut pos: usize = 0;
+    while chars.get(pos).is_some() {
+        if stands_alone(&chars, pos, "unsafe") {
+            let cursor = past_gap(&chars, pos.saturating_add("unsafe".chars().count()));
+            if let Some(&opener) = chars.get(cursor) {
+                if opener == '{' || opener == '$' {
+                    return true;
+                }
+                for word in ["fn", "extern", "impl", "trait"] {
+                    if stands_alone(&chars, cursor, word) {
+                        return true;
+                    }
+                }
+            }
+        }
+        pos = pos.saturating_add(1);
+    }
+    false
+}
+
+/// Whether `text` holds a Rust 2024 unsafe attribute, spelled `#[unsafe(`
+/// with optional whitespace between its parts.
+fn has_unsafe_attribute(text: &str) -> bool {
+    let chars: Vec<char> = text.chars().collect();
+    let mut pos: usize = 0;
+    while let Some(&hash) = chars.get(pos) {
+        if hash != '#' {
+            pos = pos.saturating_add(1);
+            continue;
+        }
+        let mut cursor = pos.saturating_add(1);
+        while let Some(&gap) = chars.get(cursor) {
+            if gap == ' ' || gap == '\t' || gap == '\n' || gap == '\r' {
+                cursor = cursor.saturating_add(1);
+            } else {
+                break;
+            }
+        }
+        if chars.get(cursor) != Some(&'[') {
+            pos = pos.saturating_add(1);
+            continue;
+        }
+        cursor = cursor.saturating_add(1);
+        while let Some(&gap) = chars.get(cursor) {
+            if gap == ' ' || gap == '\t' || gap == '\n' || gap == '\r' {
+                cursor = cursor.saturating_add(1);
+            } else {
+                break;
+            }
+        }
+        if !stands_alone(&chars, cursor, "unsafe") {
+            pos = pos.saturating_add(1);
+            continue;
+        }
+        cursor = cursor.saturating_add("unsafe".chars().count());
+        while let Some(&gap) = chars.get(cursor) {
+            if gap == ' ' || gap == '\t' || gap == '\n' || gap == '\r' {
+                cursor = cursor.saturating_add(1);
+            } else {
+                break;
+            }
+        }
+        if chars.get(cursor) == Some(&'(') {
+            return true;
+        }
+        pos = pos.saturating_add(1);
+    }
+    false
+}
+
+/// Whether `text` opens `unsafe` code: a keyword opener or an attribute.
+fn contains_unsafe_opener(text: &str) -> bool {
+    has_unsafe_keyword(text) || has_unsafe_attribute(text)
+}
+
+/// Whether `text` carries the compiler refusal as a real line.
+///
+/// Only a trimmed line that starts with the attribute counts: the same text
+/// inside a `//` comment names the refusal without asking the compiler for it.
+fn forbids_unsafe(text: &str) -> bool {
+    text.lines().any(|line| {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("//") {
+            return false;
+        }
+        trimmed.starts_with("#![forbid(unsafe_code)]")
+    })
+}
 
 /// No source or test file of this crate writes `unsafe` except the darwin and
 /// windows syscall modules and their own tests, and a file that forbids
@@ -145,9 +293,7 @@ fn only_the_darwin_and_windows_syscall_modules_use_unsafe() -> Result<(), Box<dy
             continue;
         }
         let text = std::fs::read_to_string(file)?;
-        if !text.contains(FORBIDS_UNSAFE)
-            && UNSAFE_OPENERS.iter().any(|opener| text.contains(opener))
-        {
+        if !forbids_unsafe(&text) && contains_unsafe_opener(&text) {
             offenders.push(file.display().to_string());
         }
     }
@@ -166,4 +312,73 @@ fn only_the_darwin_and_windows_syscall_modules_use_unsafe() -> Result<(), Box<dy
         "the admitted Windows module is the one that declares kernel32"
     );
     Ok(())
+}
+
+/// A newline between the keyword and its opener hides no block.
+#[test]
+fn unsafe_across_a_newline_still_opens_a_block() {
+    assert!(
+        contains_unsafe_opener("unsafe\n{ }"),
+        "a newline is still whitespace"
+    );
+}
+
+/// Repeated spaces and tabs between the keyword and its opener hide no function.
+#[test]
+fn unsafe_across_spaces_still_opens_a_function() {
+    assert!(
+        contains_unsafe_opener("unsafe  fn f() {}"),
+        "two spaces still separate the keyword"
+    );
+    assert!(
+        contains_unsafe_opener("unsafe\tfn f() {}"),
+        "a tab still separates the keyword"
+    );
+}
+
+/// A Rust 2024 unsafe attribute opens unsafe code even with no keyword.
+#[test]
+fn an_unsafe_attribute_opens_unsafe_code() {
+    assert!(
+        contains_unsafe_opener("#[unsafe(no_mangle)]"),
+        "the attribute is an opener"
+    );
+}
+
+/// A refusal inside a line comment asks the compiler for nothing.
+#[test]
+fn a_commented_refusal_grants_no_cover() {
+    assert!(
+        !forbids_unsafe("// #![forbid(unsafe_code)]\nunsafe { }"),
+        "a comment is not a refusal"
+    );
+    assert!(
+        forbids_unsafe("#![forbid(unsafe_code)]\nunsafe { }"),
+        "a real line is a refusal"
+    );
+    assert!(
+        contains_unsafe_opener("// #![forbid(unsafe_code)]\nunsafe { }"),
+        "the block after the comment is still caught"
+    );
+}
+
+/// A comment between the keyword and its opener hides no block, and a macro
+/// arm that expands its fragment after `unsafe` is an opener.
+#[test]
+fn a_comment_or_a_macro_fragment_after_unsafe_still_opens_a_block() {
+    for (text, why) in [
+        ("unsafe /* hidden */ { }", "a block comment is a gap"),
+        ("unsafe // hidden\n{ }", "a line comment is a gap"),
+        ("unsafe /* a */ /* b */\nfn f() {}", "comments chain"),
+        (
+            "($body:block) => { unsafe $body }",
+            "a macro fragment expands into a block",
+        ),
+    ] {
+        assert!(contains_unsafe_opener(text), "{why}: {text}");
+    }
+    assert!(
+        !contains_unsafe_opener("/// Callers stay in safe code; unsafe /* x */ is refused."),
+        "the word before a plain word opens nothing"
+    );
 }

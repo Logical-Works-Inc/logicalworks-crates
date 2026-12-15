@@ -222,6 +222,15 @@ for arg in "$@"; do
 done
 
 if [ "$is_reviews" -eq 1 ]; then
+    # A read-back that hangs once a create has landed, for the verify-timeout
+    # probe: the snapshot and the create answer, and only the verification
+    # read outlives its step deadline.
+    field hang_review_reads; hang_reads=$val
+    if [ -f "$dir/creates" ] && [ -n "${hang_reads:-}" ] && [ "$hang_reads" -gt 0 ] 2>/dev/null; then
+      ( sleep "$hang_reads" ) &
+      sleep "$hang_reads"
+      exit 0
+    fi
     field fail_reads; fail=$val
     if [ -n "${fail:-}" ] && [ "$fail" -gt 0 ] 2>/dev/null; then
       printf 'read refused by scenario\n' >&2

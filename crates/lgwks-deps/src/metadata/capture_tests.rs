@@ -126,9 +126,33 @@ fn small_answer() -> (&'static str, Vec<OsString>) {
 /// A hung Cargo must be killed by the deadline, not waited out, and the
 /// refusal must name the deadline rather than decoding a partial graph
 /// (issue #143 R14).
+///
+/// "Killed, not waited out" is proven without a clock (SD-4): on Unix the
+/// sleeping shell writes a marker only after its `wait` returns, so a call
+/// that waited the sleeper out leaves the marker and a call that killed it
+/// at the deadline never does, however loaded the host is.
 #[test]
 fn a_hung_subprocess_is_killed_by_the_deadline() -> TestResult {
+    #[cfg(unix)]
+    let marker = std::env::temp_dir().join(format!(
+        "lgwks-deps-deadline-marker-{:016x}",
+        u64::from_le_bytes(lgwks_std::random::bytes::<8>()?)
+    ));
+    #[cfg(unix)]
+    let (program, args) = (
+        "sh",
+        vec![
+            OsString::from("-c"),
+            OsString::from(format!("sleep 10 & wait; : > '{}'", marker.display())),
+        ],
+    );
+    #[cfg(not(unix))]
     let (program, args) = sleeper();
+    // A name is 64 random bits (INV-RANDOM-1), so no earlier run left this one.
+    #[cfg(unix)]
+    if let Err(error) = std::fs::remove_file(&marker) {
+        lgwks_std::trace::debug!(%error, "deadline test: no stale marker to clear");
+    }
     let timeout = Duration::from_millis(500);
     let refused = run_bounded(
         program,
@@ -180,7 +204,7 @@ fn a_descendant_holding_a_capture_neither_blocks_collection_nor_keeps_its_name()
     let signalled = Command::new("kill").args(["-9", &pid]).status()?;
     assert!(
         grandchild_was_alive,
-        "the grandchild must still hold its descriptor when collection returns"
+        "collection must return while the grandchild still holds its descriptor"
     );
     assert!(
         signalled.success(),

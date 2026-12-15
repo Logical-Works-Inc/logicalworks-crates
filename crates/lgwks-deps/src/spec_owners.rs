@@ -70,14 +70,21 @@ const EXEMPT: [(&str, &str); 7] = [
     ),
 ];
 
-/// Why the check could not run.
+/// Why the check could not run: [`execute`]'s typed error, one arm per failure.
 #[derive(Debug)]
-enum SpecError {
+#[non_exhaustive]
+#[doc(hidden)]
+pub enum SpecError {
     /// A file or directory could not be read.
     Io {
         /// What was being read.
         path: PathBuf,
         /// What the operating system said.
+        cause: io::Error,
+    },
+    /// The verdict could not be written to the caller's handle.
+    Report {
+        /// What the handle's writer said.
         cause: io::Error,
     },
 }
@@ -91,11 +98,25 @@ impl fmt::Display for SpecError {
             } => {
                 write!(formatter, "cannot read {}: {cause}", path.display())
             }
+            Self::Report { ref cause } => write!(formatter, "writing the verdict: {cause}"),
         }
     }
 }
 
-impl std::error::Error for SpecError {}
+impl std::error::Error for SpecError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match *self {
+            Self::Io { ref cause, .. } | Self::Report { ref cause } => Some(cause),
+        }
+    }
+}
+
+/// A verdict line that could not reach the caller's handle keeps its cause.
+impl From<io::Error> for SpecError {
+    fn from(cause: io::Error) -> Self {
+        Self::Report { cause }
+    }
+}
 
 /// Logs `error` at the site that produced it, then hands it back as the `Err`.
 fn fail<T>(error: SpecError, site: &'static str) -> Result<T, SpecError> {
@@ -125,8 +146,8 @@ fn family_of(id: &str) -> &str {
     }
 }
 
-/// A requirement id read from the front of `text`: `XX-NN` or `XXX-NN`, and the
-/// length it took.
+/// A requirement id read from the front of `text` (two or three capitals, a
+/// dash, two digits: `DX-07`, `ABC-12`) and the length it took.
 fn id_prefix(text: &str) -> Option<(String, usize)> {
     let letters = text
         .chars()
@@ -282,11 +303,7 @@ fn defined_in_docs(root: &Path) -> Result<Definitions, SpecError> {
 
 /// Runs the check over `root`, writing its verdict to the two handles.
 #[doc(hidden)]
-pub fn execute(
-    root: &Path,
-    out: &mut impl Write,
-    err: &mut impl Write,
-) -> Result<u8, Box<dyn std::error::Error>> {
+pub fn execute(root: &Path, out: &mut impl Write, err: &mut impl Write) -> Result<u8, SpecError> {
     let found = defined_in_docs(root)?;
     let rows = read(&root.join("docs/acceptance/t-rows.toml"))?;
     let owned: BTreeSet<String> = rows

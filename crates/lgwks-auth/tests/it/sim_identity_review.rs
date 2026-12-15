@@ -7,8 +7,13 @@ use lgwks_auth::{AuthError, Challenge, Credential, Proof, Revocations, Trust, Wi
 use lgwks_deps::coset::cbor::value::Value;
 use lgwks_deps::coset::cwt::ClaimsSet;
 use lgwks_deps::coset::{
-    CborSerializable as _, CoseError, CoseSign1, Label, TaggedCborSerializable as _,
+    CborSerializable as _, CoseError, CoseSign1, CoseSignature, Label, RegisteredLabel,
+    RegisteredLabelWithPrivate, TaggedCborSerializable as _,
+    iana::{Algorithm, CoapContentFormat},
 };
+
+/// One smuggling edit: what it plants, and the plant.
+type Smuggle = (&'static str, fn(&mut CoseSign1));
 
 /// The header label a proof carries its credential under.
 const CREDENTIAL_LABEL: i64 = -65_601;
@@ -239,5 +244,70 @@ fn sim_lists_are_short_lived_and_revoke_the_key() -> Outcome {
         verdict,
         AuthError::Revoked,
         "a key revoked under its other serial",
+    )
+}
+
+/// Source: RFC 9052 section 4.4 (only the protected header is signed) and
+/// INV-AUTH-13 (unsigned header bytes refuse). Proves: a proof that smuggles
+/// any field of the COSE header into the unprotected bucket (alg, content
+/// type, key id, iv, partial iv, counter signature) refuses as an encoding
+/// error, so unauthenticated bytes cannot ride beside the credential.
+#[test]
+fn sim_a_proof_with_smuggled_unprotected_header_refuses() -> Outcome {
+    let mut w = world(6)?;
+    let at = T0.saturating_add(DAY);
+    let asked = challenge(&mut w.stream, "forge", at)?;
+    let honest = Proof::create(&w.holder, &w.credential, &asked, "forge", at, &mut w.stream)?;
+    let smuggles: [Smuggle; 6] = [
+        ("a smuggled alg", |envelope| {
+            envelope.unprotected.alg = Some(RegisteredLabelWithPrivate::Assigned(Algorithm::EdDSA));
+        }),
+        ("a smuggled content type", |envelope| {
+            // An assigned format: coset's parser refuses a free-text type that is
+            // not `type/subtype` before the proof's own check is reached.
+            envelope.unprotected.content_type =
+                Some(RegisteredLabel::Assigned(CoapContentFormat::Cbor));
+        }),
+        ("a smuggled key id", |envelope| {
+            envelope.unprotected.key_id = vec![1; 8];
+        }),
+        ("a smuggled iv", |envelope| {
+            envelope.unprotected.iv = vec![2; 12];
+        }),
+        ("a smuggled partial iv", |envelope| {
+            envelope.unprotected.partial_iv = vec![3; 4];
+        }),
+        ("a smuggled counter signature", |envelope| {
+            envelope.unprotected.counter_signatures = vec![CoseSignature::default()];
+        }),
+    ];
+    for (what, smuggle) in smuggles {
+        let forged = reshaped(&honest.to_bytes(), smuggle)?;
+        refused(
+            Proof::from_bytes(&forged),
+            AuthError::Encoding("proof unprotected header"),
+            what,
+        )?;
+    }
+    // The two fields judged elsewhere: `crit` when the envelope opens, and a
+    // second `rest` label beside the credential by the lone-credential check.
+    let with_crit = reshaped(&honest.to_bytes(), |envelope| {
+        envelope.unprotected.crit = vec![RegisteredLabelWithPrivate::PrivateUse(-65_602)];
+    })?;
+    refused(
+        Proof::from_bytes(&with_crit),
+        AuthError::Encoding("proof"),
+        "a smuggled crit",
+    )?;
+    let with_label = reshaped(&honest.to_bytes(), |envelope| {
+        envelope
+            .unprotected
+            .rest
+            .push((Label::Int(-65_700), Value::Bytes(vec![4; 4])));
+    })?;
+    refused(
+        Proof::from_bytes(&with_label),
+        AuthError::Encoding("proof credential"),
+        "a second unprotected label",
     )
 }

@@ -63,12 +63,11 @@ fn fill_ones(bytes: &mut [u8]) {
     /// Writes ones over the first and last `K` bytes, which cover a span
     /// of `K..=2K` bytes.
     fn ends<const K: usize>(bytes: &mut [u8]) {
-        let len = bytes.len();
-        if let Some(head) = bytes.get_mut(..K) {
-            head.copy_from_slice(&[0xff; K]);
+        if let Some(head) = bytes.first_chunk_mut::<K>() {
+            *head = [0xff; K];
         }
-        if let Some(tail) = bytes.get_mut(len.saturating_sub(K)..) {
-            tail.copy_from_slice(&[0xff; K]);
+        if let Some(tail) = bytes.last_chunk_mut::<K>() {
+            *tail = [0xff; K];
         }
     }
     match bytes.len() {
