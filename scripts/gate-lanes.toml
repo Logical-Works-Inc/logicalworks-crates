@@ -50,7 +50,7 @@
 # release build on it, as a consumer does (ADR 0066).
 [toolchain]
 rust = "nightly-2026-11-12"
-release = "1.100.0"
+release = "1.100.1"
 
 # ── shared: one command, both surfaces ──────────────────────────────────────
 

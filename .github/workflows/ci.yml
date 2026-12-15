@@ -134,7 +134,7 @@ jobs:
           set -euo pipefail
           sum="$(sha256sum .github/ci-image/Dockerfile)"
           baked="ghcr.io/logical-works-inc/lgwks-ci:${sum:0:16}"
-          image="rust:1.100.0-trixie@sha256:e84068000361bf3d4a5ba2b7647f62893528b1eb9f847d7a23b493f5ce8ea254"
+          image="rust:1.100.1-trixie@sha256:df62ac7989cb1de3fe91497ed50fdb5148534baafcb75bdabef0a5f7b965f7a2"
           is_baked=false
           # The package is private until an org owner sets it public, and a
           # private package answers an anonymous pull 401 (run 48148744040). The
@@ -807,7 +807,7 @@ jobs:
       - name: Pin Rust stable for the release
         uses: ./.github/actions/hosted-rust
         with:
-          toolchain: "1.100.0"
+          toolchain: "1.100.1"
           cache-key: workspace-stable
       - name: Run package smoke test
         run: ./scripts/lgwks-std-package-smoke.sh
@@ -1143,7 +1143,7 @@ jobs:
       - name: Pin Rust stable for the release
         uses: ./.github/actions/hosted-rust
         with:
-          toolchain: "1.100.0"
+          toolchain: "1.100.1"
           cache-key: docs
           save-cache: "false"
           components: clippy

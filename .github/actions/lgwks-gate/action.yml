@@ -17,7 +17,7 @@ inputs:
     default: origin/main
   toolchain:
     description: Rust toolchain the clippy leg runs under; a consumer builds on stable.
-    default: 1.100.0
+    default: 1.100.1
   lgwks-deps-version:
     description: >-
       lgwks_deps version to install; empty means the newest on crates.io.

@@ -35,7 +35,7 @@ fork's pull request on the Director's Mac.
 
 | Runner | Jobs |
 |---|---|
-| `ubuntu-24.04-arm` (4 vCPU) | the Linux shards (in the baked `lgwks-ci` image on `rust:1.100.0-trixie`, ADR 0115; util-linux 2.41 `setpriv` applies Landlock, #337), the workspace build and simulation evidence, the evidence job, gate, advisories, std-full, no-default, docs, feature matrix, target matrix, portable storefront legs, the timing gates, Pages, both check rows |
+| `ubuntu-24.04-arm` (4 vCPU) | the Linux shards (in the baked `lgwks-ci` image on `rust:1.100.1-trixie`, ADR 0115; util-linux 2.41 `setpriv` applies Landlock, #337), the workspace build and simulation evidence, the evidence job, gate, advisories, std-full, no-default, docs, feature matrix, target matrix, portable storefront legs, the timing gates, Pages, both check rows |
 | `macos-15` (3 vCPU) | the platform gates alone, 11 jobs a run (ADR 0042): lgwks_std's Darwin seams and lgwks_bot's process binaries (through `churn-slot`, INV-CI-SLOT-1), the `_tNN` rows of the Darwin receipt, the Metal storefront, AppCUI; `ld64.lld` is the toolchain's `rust-lld` |
 | `windows-latest` | the platform gates alone: process containment and the `_tNN` rows of the Windows receipt, AppCUI Windows |
 
@@ -97,7 +97,7 @@ The app journeys (lane `app-builds`) have rows of their own, `apps run e2e`,
 
 Tools arrive prebuilt and pinned: baked into the `lgwks-ci` image for the Linux
 rows (tag = first 16 hex of the Dockerfile's SHA-256, built by `ci-image.yml`,
-`rust:1.100.0-trixie` when the tag cannot be pulled, ADR 0115) and through
+`rust:1.100.1-trixie` when the tag cannot be pulled, ADR 0115) and through
 `taiki-e/install-action` elsewhere (`nextest@0.9.149`, `cargo-audit@0.22.2`),
 never `cargo install`.
 
