@@ -650,7 +650,7 @@ impl Host {
     /// `lgwks_std::random`'s invariant exists to refuse.
     #[cfg(feature = "ephemeral")]
     pub(super) fn mint_run(&self) -> Option<RunId> {
-        RunId::mint().ok()
+        minted(RunId::mint())
     }
 
     /// Without the entropy feature there is no source to mint from.
@@ -811,6 +811,23 @@ fn admits_definition(
         return refusal;
     }
     Ok(())
+}
+
+/// The identity a mint produced, or `None` with the refusal logged: the run is
+/// then refused by `storeless` with its reason, and the log keeps the OS's
+/// cause rather than dropping it (#1270).
+#[cfg(feature = "ephemeral")]
+pub(super) fn minted(result: Result<RunId, crate::effect::MintError>) -> Option<RunId> {
+    match result {
+        Ok(run) => Some(run),
+        Err(error) => {
+            lgwks_std::trace::warn!(
+                ?error,
+                "execute: no run identity could be minted, so the run is refused"
+            );
+            None
+        }
+    }
 }
 
 #[cfg(test)]
