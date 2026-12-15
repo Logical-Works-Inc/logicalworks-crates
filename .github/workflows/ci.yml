@@ -54,8 +54,8 @@ on:
 # with `.github/actions/kache-report`, which drains its uploads and prints its
 # hit rate.
 #
-# The job timeout is the budget, 5 minutes: a job that passes its tests and ends
-# past it is cancelled. Hung tests are bounded inside the suite by nextest's
+# The job timeout is the budget: 5 minutes on a pull request, 15 in the merge
+# queue and on `main` (ADR 0127). A job that passes its tests and ends past it is cancelled. Hung tests are bounded inside the suite by nextest's
 # `slow-timeout` with `terminate-after`. The run's own wall is held to 300 s by
 # the required row (`ci-wall`).
 
