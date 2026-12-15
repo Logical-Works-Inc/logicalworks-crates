@@ -1,211 +1,123 @@
-//! `access` reads Jet (`.mdb`) and ACE (`.accdb`) database pages.
+//! `access` reads Jet (`.mdb`) and ACE (`.accdb`) databases as Microsoft
+//! lays them out.
 //!
-//! The page headers, the table catalogue and the rows of plain tables are
-//! validated per the Jet/ACE on-disk notes: the `STANDARD JET DB` and
-//! `STANDARD ACE DB` magics, the 2048/4096-byte pages, a catalogue page of
-//! table and column descriptors, and data pages of fixed rows. Text,
-//! integer, currency (exact `Decimal`), date and memo columns decode;
-//! encrypted files and unsupported column types are typed errors naming
-//! the table and column. Pages live in `page`, the catalogue in `catalog`,
-//! cells in `columns`; `rows` reads rows and builds the test images.
+//! The reader follows the on-disk format as Jackcess and mdbtools document
+//! it: the masked page-0 header (`header`), RC4 page decryption (`source`),
+//! table definition pages (`tdef`), usage maps (`usage`), data pages and
+//! their row-offset tables (`data`), row cracking with the Jet 3 jump table
+//! (`row`), cell decoding (`cell`, `text`) and the `MSysObjects` catalogue
+//! (`catalog`). Text, byte, integer, long, boolean, floating point, money,
+//! date and inline memo columns decode; other column types, and memo values
+//! kept on long-value pages, are typed errors naming the table and column.
+//! An ACE file with a database key is refused as
+//! [`AccessError::Encrypted`](crate::legacy::access::AccessError::Encrypted).
 
-/// The table catalogue: names, pages and column descriptors.
+/// The `MSysObjects` catalogue: which tables a file holds.
 mod catalog;
-/// Table columns: cell decoding and encoding.
-mod columns;
-/// Database pages: windows, detection and header writes.
-mod page;
-/// Table rows: reading data pages and building images.
-pub mod rows;
+/// Cells: one column of one row, decoded.
+mod cell;
+/// Data pages: the row-offset table, deleted rows and overflow pointers.
+mod data;
+/// The page-0 header: magic, version, code page and key.
+mod header;
+/// RC4, the cipher behind the header mask and encrypted pages.
+mod rc4;
+/// Rows: fixed area, variable offsets, jump table and null mask.
+mod row;
+/// The page source: bounds-checked, decrypting page reads.
+mod source;
+/// Table definition pages: columns, types and the owned-pages pointer.
+mod tdef;
+/// Text: code page 1252, UCS-2 and Jet 4 Unicode compression.
+mod text;
+/// Usage maps: which pages a table owns.
+mod usage;
+
+#[cfg(test)]
+mod testkit;
+
+#[cfg(test)]
+mod tests;
 
 use std::fmt;
 
 use super::decimal::Decimal;
 use super::limits::{LimitError, Limits};
+use header::Header;
+use source::PageSource;
 
-/// The Jet magic: `STANDARD JET DB\0` at offset zero.
-pub(crate) const JET_MAGIC: &[u8; 20] = b"STANDARD JET DB\0\0\0\0\0";
-
-/// The ACE magic: `STANDARD ACE DB\0` at offset zero.
-pub(crate) const ACE_MAGIC: &[u8; 20] = b"STANDARD ACE DB\0\0\0\0\0";
-
-/// Bytes of one page-0 header this codec writes and reads.
-const HEADER_LEN: usize = 64;
-
-/// The page kind of a catalogue page.
-pub(crate) const PAGE_CATALOG: u8 = 1;
-
-/// The page kind of a data page.
-pub(crate) const PAGE_DATA: u8 = 2;
-
-/// The header flag bit marking an encrypted file.
-const FLAG_ENCRYPTED: u8 = 0x01;
-
-/// The text column tag.
-const TAG_TEXT: u8 = 1;
-
-/// The integer column tag.
-const TAG_INTEGER: u8 = 2;
-
-/// The currency column tag.
-const TAG_CURRENCY: u8 = 3;
-
-/// The date column tag.
-const TAG_DATE: u8 = 4;
-
-/// The memo column tag.
-const TAG_MEMO: u8 = 5;
-
-/// Milliseconds in one civil day.
-pub(crate) const MILLIS_PER_DAY: u32 = 86_400_000;
-
-/// The database engine a file or image uses.
+/// The database engine a file declares in its header.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum DbVersion {
-    /// Jet 3: 2048-byte pages, `.mdb`.
+    /// Jet 3 (Access 97): 2048-byte pages, `.mdb`.
     Jet3,
-    /// Jet 4: 4096-byte pages, `.mdb`.
+    /// Jet 4 (Access 2000 to 2003): 4096-byte pages, `.mdb`.
     Jet4,
-    /// ACE: 4096-byte pages, `.accdb`.
-    Ace,
+    /// ACE 2007: 4096-byte pages, `.accdb`.
+    Ace2007,
+    /// ACE 2010: 4096-byte pages, `.accdb`.
+    Ace2010,
+    /// ACE 2016: 4096-byte pages, `.accdb`.
+    Ace2016,
+    /// ACE 2019: 4096-byte pages, `.accdb`.
+    Ace2019,
 }
 
 impl DbVersion {
-    /// The magic at offset zero.
-    pub(crate) fn magic(self) -> &'static [u8; 20] {
-        match self {
-            Self::Jet3 | Self::Jet4 => JET_MAGIC,
-            Self::Ace => ACE_MAGIC,
-        }
-    }
-
     /// Bytes of one page.
-    pub(crate) fn page_size(self) -> usize {
+    pub(crate) const fn page_size(self) -> usize {
         match self {
             Self::Jet3 => 2048,
-            Self::Jet4 | Self::Ace => 4096,
+            Self::Jet4 | Self::Ace2007 | Self::Ace2010 | Self::Ace2016 | Self::Ace2019 => 4096,
         }
     }
 
-    /// The version byte the header carries.
-    pub(crate) fn version_byte(self) -> u8 {
-        match self {
-            Self::Jet3 => 3,
-            Self::Jet4 => 4,
-            Self::Ace => 12,
-        }
-    }
-
-    /// Reads the engine back from a version byte.
-    pub(crate) fn from_byte(byte: u8) -> Option<Self> {
-        match byte {
-            3 => Some(Self::Jet3),
-            4 => Some(Self::Jet4),
-            12 => Some(Self::Ace),
-            _ => None,
-        }
-    }
-}
-
-/// The column storage a definition names.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum ColumnTag {
-    /// Fixed-width text, space-padded.
-    Text,
-    /// A 4-byte big-endian integer.
-    Integer,
-    /// An 8-byte big-endian ten-thousandths count.
-    Currency,
-    /// Days and milliseconds: a 4-byte day count plus millisecond part.
-    Date,
-    /// A length-prefixed UTF-8 value.
-    Memo,
-}
-
-impl ColumnTag {
-    /// The tag byte the catalogue carries.
-    pub(crate) fn tag(self) -> u8 {
-        match self {
-            Self::Text => TAG_TEXT,
-            Self::Integer => TAG_INTEGER,
-            Self::Currency => TAG_CURRENCY,
-            Self::Date => TAG_DATE,
-            Self::Memo => TAG_MEMO,
-        }
-    }
-
-    /// Reads the tag back, or `None` for an unsupported column type.
-    pub(crate) fn from_tag(tag: u8) -> Option<Self> {
-        match tag {
-            TAG_TEXT => Some(Self::Text),
-            TAG_INTEGER => Some(Self::Integer),
-            TAG_CURRENCY => Some(Self::Currency),
-            TAG_DATE => Some(Self::Date),
-            TAG_MEMO => Some(Self::Memo),
-            _ => None,
-        }
-    }
-}
-
-/// One column definition for [`rows::build_image`].
-#[derive(Debug, Clone, PartialEq, Eq)]
-#[non_exhaustive]
-pub struct ColumnDef {
-    /// The column name.
-    name: String,
-    /// The column storage.
-    tag: ColumnTag,
-    /// The text width; zero for fixed types.
-    len: u16,
-}
-
-impl ColumnDef {
-    /// One column: its name, storage and text width.
-    #[must_use]
-    pub fn new(name: &str, tag: ColumnTag, len: u16) -> Self {
-        Self {
-            name: String::from(name),
-            tag,
-            len,
-        }
+    /// Whether the file is `.accdb`.
+    pub(crate) const fn is_ace(self) -> bool {
+        !matches!(self, Self::Jet3 | Self::Jet4)
     }
 }
 
 /// One decoded cell.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub enum CellValue {
-    /// A text column, padding trimmed.
-    Text(String),
-    /// An integer column.
+    /// A yes/no column.
+    Bool(bool),
+    /// A byte, 16-bit or 32-bit integer column.
     Integer(i32),
+    /// A single or double precision column.
+    Float(f64),
     /// A currency column as an exact decimal of scale 4.
     Currency(Decimal),
-    /// A date column: days and the millisecond part of the day.
+    /// A date column: whole days since 1899-12-30 and the milliseconds into
+    /// the day. A date before that epoch has a negative day count and counts
+    /// its time forward from midnight.
     Date {
-        /// Days since the epoch the file uses.
+        /// Days since 1899-12-30.
         days: i32,
         /// Milliseconds into the day, below 86,400,000.
         millis: u32,
     },
-    /// A memo column.
+    /// A text column.
+    Text(String),
+    /// A memo column whose text is stored in the row.
     Memo(String),
-    /// An empty memo: no bytes stored.
+    /// A column with no value.
     Null,
 }
 
-/// One decoded row: one cell per catalogue column, in order.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// One decoded row: one cell per column, in column order.
+#[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct Row {
-    /// The cells in catalogue column order.
+    /// The cells in column order.
     cells: Vec<CellValue>,
 }
 
 impl Row {
-    /// The cells in catalogue column order.
+    /// The cells in column order.
     #[must_use]
     pub fn cells(&self) -> &[CellValue] {
         &self.cells
@@ -216,42 +128,49 @@ impl Row {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum AccessError {
-    /// The first twenty bytes are neither magic.
+    /// The file does not start `00 01 00 00` and `Standard Jet DB` or
+    /// `Standard ACE DB`.
     BadMagic,
-    /// A version byte outside 3, 4 and 12.
+    /// A version byte outside 0, 1, 2, 3, 5 and 6.
     UnknownVersion {
         /// The observed version byte.
         version: u8,
     },
     /// The input ends before the structure does.
     Truncated {
-        /// Byte offset where the input ended.
+        /// Bytes the input holds.
         offset: usize,
         /// Bytes the structure needed.
         need: usize,
     },
-    /// A page header or body breaks the layout.
+    /// A page or structure breaks the layout.
     BadPage {
-        /// The page index.
+        /// The page number the structure sits on.
         page: u32,
         /// What broke.
-        why: String,
+        why: &'static str,
     },
     /// No table carries the name.
     TableMissing {
         /// The requested table.
         table: String,
     },
-    /// A column type this codec does not implement.
+    /// A column type this reader does not decode: an unknown code, or a
+    /// known type a later release reads.
     UnsupportedType {
         /// The table holding the column.
         table: String,
         /// The column name.
         column: String,
-        /// The observed tag byte.
+        /// The type code the column declares.
         tag: u8,
     },
-    /// The header flag marks an encrypted file.
+    /// A Jet 3 file whose text is stored in a code page other than 1252.
+    UnsupportedCodePage {
+        /// The code page the header names.
+        code_page: u16,
+    },
+    /// An ACE file with a database key.
     Encrypted,
     /// A value outside what its column stores.
     ValueMismatch {
@@ -260,7 +179,7 @@ pub enum AccessError {
         /// The column name.
         column: String,
         /// What did not hold.
-        why: String,
+        why: &'static str,
     },
     /// The input or output passed a [`Limits`] ceiling.
     Limit(LimitError),
@@ -273,13 +192,13 @@ impl fmt::Display for AccessError {
             Self::UnknownVersion { version } => {
                 write!(
                     formatter,
-                    "database version {version} is not Jet 3, Jet 4 or ACE"
+                    "database version byte {version:#04x} is not Jet or ACE"
                 )
             }
             Self::Truncated { offset, need } => {
                 write!(formatter, "database ends at {offset} short of {need} bytes")
             }
-            Self::BadPage { page, ref why } => {
+            Self::BadPage { page, why } => {
                 write!(formatter, "database page {page} is broken: {why}")
             }
             Self::TableMissing { ref table } => {
@@ -291,13 +210,19 @@ impl fmt::Display for AccessError {
                 tag,
             } => write!(
                 formatter,
-                "table {table:?} column {column:?} type {tag} is outside the five this codec reads: text, integer, currency, date, memo"
+                "table {table:?} column {column:?} has type {tag:#04x}, which this reader does not decode"
             ),
+            Self::UnsupportedCodePage { code_page } => {
+                write!(
+                    formatter,
+                    "database text is in code page {code_page}, not 1252"
+                )
+            }
             Self::Encrypted => formatter.write_str("database is encrypted"),
             Self::ValueMismatch {
                 ref table,
                 ref column,
-                ref why,
+                why,
             } => write!(
                 formatter,
                 "table {table:?} column {column:?} value refused: {why}"
@@ -311,143 +236,273 @@ impl fmt::Display for AccessError {
 
 crate::legacy::limits::limit_carrying_error!(AccessError);
 
-/// One table: its catalogue entry and its decoded rows.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Refuses with a truncation: the input held `offset` bytes and the
+/// structure needed `need`.
+pub(crate) fn truncated<T>(offset: usize, need: usize) -> Result<T, AccessError> {
+    crate::legacy::refuse(AccessError::Truncated { offset, need })
+}
+
+/// Refuses with a broken structure on `page`.
+pub(crate) fn bad_page<T>(page: u32, why: &'static str) -> Result<T, AccessError> {
+    crate::legacy::refuse(AccessError::BadPage { page, why })
+}
+
+/// Refuses with a value its column cannot hold.
+pub(crate) fn mismatch<T>(table: &str, column: &str, why: &'static str) -> Result<T, AccessError> {
+    crate::legacy::refuse(AccessError::ValueMismatch {
+        table: String::from(table),
+        column: String::from(column),
+        why,
+    })
+}
+
+/// Page visits one open may make for each page the file holds. Every page
+/// belongs to one structure and is walked once, but a table's usage-map row and
+/// a definition chain are read per table, so the allowance is a multiple. A
+/// catalogue whose rows alias one chain or one map runs out of it.
+///
+/// Measured on the seven Jackcess fixtures, an open makes 0.07 to 0.21 visits
+/// per page (at most 12 visits over 58 pages, in `testV1997.mdb`). The
+/// ceiling keeps at least twice that, with a floor of four.
+const VISITS_PER_PAGE: usize = 4;
+
+/// What one open may decode: rows are counted against the record ceiling,
+/// every decoded cell and text byte against the output ceiling, and every
+/// definition, usage-map and data page walked against [`VISITS_PER_PAGE`], so
+/// a hostile file cannot grow the heap or the work past [`Limits`].
+#[derive(Debug)]
+pub(crate) struct Budget<'lim> {
+    /// The ceilings.
+    limits: &'lim Limits,
+    /// Rows read so far.
+    rows: usize,
+    /// Output bytes decoded so far.
+    output: usize,
+    /// Definition, usage-map and data pages walked so far.
+    visits: usize,
+}
+
+impl<'lim> Budget<'lim> {
+    /// A fresh budget under `limits`.
+    pub(crate) const fn new(limits: &'lim Limits) -> Self {
+        Self {
+            limits,
+            rows: 0,
+            output: 0,
+            visits: 0,
+        }
+    }
+
+    /// Counts one row against the record ceiling.
+    pub(crate) fn row(&mut self) -> Result<(), AccessError> {
+        self.rows = self.rows.saturating_add(1);
+        Ok(self.limits.check_records(self.rows)?)
+    }
+
+    /// Counts page `page` walked against the allowance for `source`'s file.
+    ///
+    /// The allowance is no ceiling a flag raises, so past it the file is
+    /// malformed, never a bound the caller could lift.
+    pub(crate) fn visit(&mut self, source: &PageSource<'_>, page: u32) -> Result<(), AccessError> {
+        self.visits = self.visits.saturating_add(1);
+        if self.visits > source.pages().saturating_mul(VISITS_PER_PAGE) {
+            return bad_page(
+                page,
+                "the file re-reads its structures past its page-visit allowance",
+            );
+        }
+        Ok(())
+    }
+
+    /// Pages walked so far.
+    #[cfg(test)]
+    pub(crate) const fn visits(&self) -> usize {
+        self.visits
+    }
+
+    /// Counts `bytes` of decoded output against the output ceiling.
+    pub(crate) fn output(&mut self, bytes: usize) -> Result<(), AccessError> {
+        self.output = self.output.saturating_add(bytes);
+        Ok(self.limits.check_decompressed(self.output)?)
+    }
+}
+
+/// How a table's rows came out.
+#[derive(Debug, Clone, PartialEq)]
+enum TableRows {
+    /// Every row, decoded.
+    Read(Vec<Row>),
+    /// A column type or memo storage this reader does not decode.
+    Unreadable(AccessError),
+}
+
+/// One table: its catalogue name and its rows.
+#[derive(Debug, Clone, PartialEq)]
 struct Table {
     /// The table name.
     name: String,
-    /// The catalogue columns in order.
-    columns: Vec<catalog::Column>,
-    /// The decoded rows in file order.
-    rows: Vec<Row>,
+    /// The decoded rows, or why they were not decoded.
+    rows: TableRows,
 }
 
-/// An opened database: the catalogue and the rows of every plain table.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// An opened database: its header facts, the user tables and their rows.
+#[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct AccessDb {
-    /// The engine the file declares.
-    version: DbVersion,
-    /// The tables in catalogue order.
+    /// What page 0 declares.
+    header: Header,
+    /// Pages the file holds.
+    pages: usize,
+    /// The user tables in catalogue order.
     tables: Vec<Table>,
 }
 
+/// Reads one table's rows: its definition, the pages it owns and every live
+/// row on them.
+fn read_table(
+    source: &PageSource<'_>,
+    name: &str,
+    page: u32,
+    budget: &mut Budget<'_>,
+) -> Result<Vec<Row>, AccessError> {
+    let def = tdef::read(source, page, name, budget)?;
+    if let Some(column) = def.columns.iter().find(|column| !column.kind.readable()) {
+        return crate::legacy::refuse(AccessError::UnsupportedType {
+            table: String::from(name),
+            column: column.name.clone(),
+            tag: column.kind.code(),
+        });
+    }
+    let jet3 = source.version() == DbVersion::Jet3;
+    let mut rows = Vec::new();
+    row::for_each(source, &def, name, budget, |view, budget| {
+        let mut cells = Vec::with_capacity(def.columns.len());
+        for column in &def.columns {
+            cells.push(cell::decode(name, column, view, jet3, budget)?);
+        }
+        rows.push(Row { cells });
+        Ok(())
+    })?;
+    Ok(rows)
+}
+
+/// Reads every catalogue entry's table. A table the reader cannot decode is
+/// kept unreadable, so one such table never refuses the file; any other fault
+/// does.
+fn read_tables(
+    source: &PageSource<'_>,
+    entries: Vec<catalog::Entry>,
+    budget: &mut Budget<'_>,
+) -> Result<Vec<Table>, AccessError> {
+    let mut tables = Vec::with_capacity(entries.len());
+    for entry in entries {
+        let rows = match read_table(source, &entry.name, entry.page, budget) {
+            Ok(rows) => TableRows::Read(rows),
+            Err(refusal @ AccessError::UnsupportedType { .. }) => TableRows::Unreadable(refusal),
+            Err(other) => return crate::legacy::refuse(other),
+        };
+        tables.push(Table {
+            name: entry.name,
+            rows,
+        });
+    }
+    Ok(tables)
+}
+
 impl AccessDb {
-    /// Opens and validates a database image.
+    /// Opens a database image and reads every user table.
+    ///
+    /// A table with a column type this reader does not decode, or a memo on
+    /// long-value pages, opens, and answers [`AccessError::UnsupportedType`]
+    /// from [`AccessDb::rows`]; every other fault refuses the whole file.
     ///
     /// # Errors
     ///
-    /// [`AccessError`] for a bad magic, version, truncation, broken page,
-    /// unsupported type or encrypted file, or [`AccessError::Limit`] past a
-    /// ceiling.
+    /// [`AccessError`] for a bad magic, version, truncation, broken page, an
+    /// ACE file with a key, or a Jet 3 code page other than 1252, and
+    /// [`AccessError::Limit`] past a ceiling.
     pub fn open(bytes: &[u8], limits: &Limits) -> Result<Self, AccessError> {
         limits.check_bytes(bytes.len())?;
-        if bytes.len() < HEADER_LEN {
-            let refusal = Err(AccessError::Truncated {
-                offset: bytes.len(),
-                need: HEADER_LEN,
-            });
-            #[cfg(feature = "trace")]
-            crate::trace::debug!("access: refusing a file shorter than its header");
-            return refusal;
-        }
-        let version = page::detect_version(bytes)?;
-        let page_size = version.page_size();
-        let Some(flags) = bytes.get(22).copied() else {
-            let refusal = Err(AccessError::Truncated {
-                offset: 22,
-                need: 23,
-            });
-            #[cfg(feature = "trace")]
-            crate::trace::debug!("access: refusing a header with no flags");
-            return refusal;
-        };
-        if flags & FLAG_ENCRYPTED != 0 {
-            let refusal = Err(AccessError::Encrypted);
-            #[cfg(feature = "trace")]
-            crate::trace::debug!("access: refusing an encrypted file");
-            return refusal;
-        }
-        let Some(page_count) = crate::legacy::get_u32_le(bytes, 24) else {
-            let refusal = Err(AccessError::Truncated {
-                offset: 24,
-                need: 28,
-            });
-            #[cfg(feature = "trace")]
-            crate::trace::debug!("access: refusing a header with no page count");
-            return refusal;
-        };
-        let Some(catalog_page) = crate::legacy::get_u32_le(bytes, 28) else {
-            let refusal = Err(AccessError::Truncated {
-                offset: 28,
-                need: 32,
-            });
-            #[cfg(feature = "trace")]
-            crate::trace::debug!("access: refusing a header with no catalogue page");
-            return refusal;
-        };
-        let page_total = match usize::try_from(page_count) {
-            Ok(drawn) => drawn,
-            Err(_) => {
-                let refusal = Err(AccessError::Truncated {
-                    offset: 24,
-                    need: 28,
-                });
-                #[cfg(feature = "trace")]
-                crate::trace::debug!("access: refusing a page count past the address width");
-                return refusal;
-            }
-        };
-        limits.check_pages(page_total)?;
-        if bytes.len() < page_total.saturating_mul(page_size) {
-            let refusal = Err(AccessError::Truncated {
-                offset: bytes.len(),
-                need: page_total.saturating_mul(page_size),
-            });
-            #[cfg(feature = "trace")]
-            crate::trace::debug!("access: refusing a file shorter than its page count");
-            return refusal;
-        }
-        let tables = catalog::read_catalog(bytes, catalog_page, page_size, limits)?;
-        let mut decoded: Vec<Table> = Vec::with_capacity(tables.len());
-        for (index, (name, columns, pages)) in tables.into_iter().enumerate() {
-            let Ok(table_index) = u32::try_from(index) else {
-                let refusal = Err(AccessError::BadPage {
-                    page: 0,
-                    why: String::from("table ordinal past 32 bits"),
-                });
-                #[cfg(feature = "trace")]
-                crate::trace::debug!("access: refusing a table ordinal past 32 bits");
-                return refusal;
-            };
-            let rows = rows::read_table_rows(
-                bytes,
-                &name,
-                &columns,
-                &pages,
-                page_size,
-                table_index,
-                limits,
-            )?;
-            decoded.push(Table {
-                name,
-                columns,
-                rows,
-            });
-        }
+        let header = Header::parse(bytes)?;
+        let source = PageSource::new(bytes, &header, limits)?;
+        let mut budget = Budget::new(limits);
+        let entries = catalog::user_tables(&source, &mut budget)?;
+        let tables = read_tables(&source, entries, &mut budget)?;
         Ok(Self {
-            version,
-            tables: decoded,
+            header,
+            pages: source.pages(),
+            tables,
         })
     }
 
-    /// The engine the file declares.
+    /// The engine the header declares.
     #[must_use]
     pub const fn version(&self) -> DbVersion {
-        self.version
+        self.header.version
     }
 
-    /// The table names in catalogue order.
+    /// Bytes of one page: 2048 on Jet 3, 4096 otherwise.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use lgwks_std::legacy::access::AccessDb;
+    /// # use lgwks_std::legacy::limits::Limits;
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// # let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+    /// #     .join("tests/fixtures/access/testV1997.mdb");
+    /// let db = AccessDb::open(&std::fs::read(path)?, &Limits::default())?;
+    /// assert_eq!(db.page_size(), 2048);
+    /// # Ok(())
+    /// # }
+    /// ```
+    #[must_use]
+    pub const fn page_size(&self) -> usize {
+        self.header.version.page_size()
+    }
+
+    /// The image's length over its page size: always a whole number of pages.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use lgwks_std::legacy::access::AccessDb;
+    /// # use lgwks_std::legacy::limits::Limits;
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// # let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+    /// #     .join("tests/fixtures/access/testV1997.mdb");
+    /// let db = AccessDb::open(&std::fs::read(path)?, &Limits::default())?;
+    /// assert_eq!(db.page_count(), 58);
+    /// # Ok(())
+    /// # }
+    /// ```
+    #[must_use]
+    pub const fn page_count(&self) -> usize {
+        self.pages
+    }
+
+    /// The Windows code page the header names: 1252 when it names none.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use lgwks_std::legacy::access::AccessDb;
+    /// # use lgwks_std::legacy::limits::Limits;
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// # let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+    /// #     .join("tests/fixtures/access/testV1997.mdb");
+    /// let db = AccessDb::open(&std::fs::read(path)?, &Limits::default())?;
+    /// assert_eq!(db.code_page(), 1252);
+    /// # Ok(())
+    /// # }
+    /// ```
+    #[must_use]
+    pub const fn code_page(&self) -> u16 {
+        self.header.code_page
+    }
+
+    /// The user table names in catalogue order: local tables that are not
+    /// system objects.
     #[must_use]
     pub fn tables(&self) -> Vec<String> {
         self.tables.iter().map(|table| table.name.clone()).collect()
@@ -457,106 +512,18 @@ impl AccessDb {
     ///
     /// # Errors
     ///
-    /// [`AccessError::TableMissing`] for an unknown table.
+    /// [`AccessError::TableMissing`] for an unknown table, and
+    /// [`AccessError::UnsupportedType`] when the table has a column or a memo
+    /// value this reader does not decode.
     pub fn rows(&self, table: &str) -> Result<&[Row], AccessError> {
         let Some(found) = self.tables.iter().find(|entry| entry.name == table) else {
-            let refusal = Err(AccessError::TableMissing {
+            return crate::legacy::refuse(AccessError::TableMissing {
                 table: String::from(table),
             });
-            #[cfg(feature = "trace")]
-            crate::trace::debug!("access: refusing a missing table");
-            return refusal;
         };
-        Ok(&found.rows)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{AccessDb, CellValue, ColumnDef, ColumnTag, DbVersion, rows};
-    use crate::legacy::decimal::Decimal;
-    use crate::legacy::limits::Limits;
-
-    /// The bounds the unit tests run under.
-    const BOUNDS: Limits = Limits::new(1_048_576, 1024, 4096, 8, 4_194_304);
-
-    /// What every fallible unit test returns.
-    type UnitResult = Result<(), super::AccessError>;
-
-    /// The small customer table the unit tests build.
-    const COLUMNS: [(&str, ColumnTag, u16); 4] = [
-        ("NAME", ColumnTag::Text, 10),
-        ("AGE", ColumnTag::Integer, 0),
-        ("BAL", ColumnTag::Currency, 0),
-        ("NOTE", ColumnTag::Memo, 0),
-    ];
-
-    #[test]
-    fn a_plain_table_round_trips() -> UnitResult {
-        let defs: Vec<ColumnDef> = COLUMNS
-            .iter()
-            .map(|&(name, tag, len)| ColumnDef::new(name, tag, len))
-            .collect();
-        let rows = vec![vec![
-            CellValue::Text(String::from("ADA")),
-            CellValue::Integer(36),
-            CellValue::Currency(Decimal::new(123_400, 4)),
-            CellValue::Memo(String::from("hi")),
-        ]];
-        let image = rows::build_image(DbVersion::Jet4, &[("CUSTOMER", &defs, &rows)], &BOUNDS)?;
-        let db = AccessDb::open(&image, &BOUNDS)?;
-        assert_eq!(
-            db.tables(),
-            vec![String::from("CUSTOMER")],
-            "the catalogue must list the table"
-        );
-        let read = db.rows("CUSTOMER")?;
-        assert_eq!(read.len(), 1, "one row must read back");
-        let Some(first) = read.first() else {
-            return Err(super::AccessError::TableMissing {
-                table: String::from("CUSTOMER"),
-            });
-        };
-        assert_eq!(
-            first.cells(),
-            &[
-                CellValue::Text(String::from("ADA")),
-                CellValue::Integer(36),
-                CellValue::Currency(Decimal::new(123_400, 4)),
-                CellValue::Memo(String::from("hi")),
-            ],
-            "the row must read back exactly"
-        );
-        Ok(())
-    }
-
-    #[test]
-    fn an_unknown_table_names_itself() -> UnitResult {
-        let image = rows::build_image(DbVersion::Ace, &[], &BOUNDS)?;
-        let db = AccessDb::open(&image, &BOUNDS)?;
-        assert!(
-            matches!(
-                db.rows("MISSING"),
-                Err(super::AccessError::TableMissing { .. })
-            ),
-            "a missing table must name itself"
-        );
-        Ok(())
-    }
-
-    #[test]
-    fn an_encrypted_flag_is_refused() -> UnitResult {
-        let mut image = rows::build_image(DbVersion::Jet3, &[], &BOUNDS)?;
-        if let Some(slot) = image.get_mut(22) {
-            *slot = 0x01;
+        match found.rows {
+            TableRows::Read(ref rows) => Ok(rows),
+            TableRows::Unreadable(ref refusal) => crate::legacy::refuse(refusal.clone()),
         }
-        assert!(
-            matches!(
-                AccessDb::open(&image, &BOUNDS),
-                Err(super::AccessError::Encrypted)
-            ),
-            "the encrypted flag must refuse the file"
-        );
-        Ok(())
     }
 }

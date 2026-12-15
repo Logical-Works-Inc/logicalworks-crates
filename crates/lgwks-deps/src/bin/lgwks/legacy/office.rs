@@ -1,25 +1,14 @@
 //! The Office codecs: compound files, VBA modules and Jet/ACE databases.
 //!
-//! `access pack` builds a database from a schema and a tab-separated rows
-//! file, the way a migration hands rows back to an estate still reading
-//! `.mdb`; a currency cell is written at the engine's four decimal places,
-//! so `12.5` is stored as `12.5000` and never rounded.
+//! `access list` and `access rows` read a real Jet or ACE database: the engine,
+//! its page facts and its tables, then one table's rows.
 
 use lgwks_std::json::Value;
-use lgwks_std::legacy::access::{
-    AccessDb, AccessError, CellValue, ColumnDef, ColumnTag, DbVersion, rows::TableSpec,
-};
+use lgwks_std::legacy::access::{AccessDb, AccessError, CellValue, DbVersion};
 use lgwks_std::legacy::cfb::{self, CfbError, CfbFile, vba};
-use lgwks_std::legacy::decimal::{Decimal, DecimalError};
 
 use super::super::common::{self, Refusal};
 use super::{Fact, Invocation, codec_refusal, human, unknown_action, write_file, wrote};
-
-/// The decimal places a Jet currency cell holds.
-const CURRENCY_PLACES: usize = 4;
-
-/// The length a text column takes when its schema names none: Jet's ceiling.
-const TEXT_LEN: u16 = 255;
 
 /// `cfb list <in>`, `cfb read <in> <stream> <out>` and `cfb pack <out> ...`.
 pub(super) fn cfb(call: &Invocation<'_>) -> Result<Fact, Refusal> {
@@ -96,25 +85,43 @@ pub(super) fn vba(call: &Invocation<'_>) -> Result<Fact, Refusal> {
     Ok(wrote(output, converted.len()))
 }
 
-/// `access list <in>`, `access rows <in> <table>` and `access pack ...`.
+/// `access list <in>` and `access rows <in> <table>`.
 pub(super) fn access(call: &Invocation<'_>) -> Result<Fact, Refusal> {
-    call.allow(&["engine"])?;
-    match call.word(0, "an action: list, rows or pack")? {
+    call.allow(&[])?;
+    match call.word(0, "an action: list or rows")? {
         "list" => {
             let db = open_access(call)?;
             let engine: DbVersion = db.version();
-            let mut lines = vec![format!("engine {engine:?}")];
+            let mut lines = vec![format!(
+                "engine {engine:?}, {} pages of {} bytes, code page {}",
+                db.page_count(),
+                db.page_size(),
+                db.code_page()
+            )];
             let mut tables = Vec::new();
             for name in db.tables() {
-                let count = db
-                    .rows(&name)
-                    .map_err(|error: AccessError| codec_refusal(&error))?
-                    .len();
-                lines.push(format!("{name}: {count} rows"));
-                tables.push(lgwks_std::json::json!({ "name": name, "rows": count }));
+                match db.rows(&name) {
+                    Ok(rows) => {
+                        lines.push(format!("{name}: {} rows", rows.len()));
+                        tables.push(lgwks_std::json::json!({ "name": name, "rows": rows.len() }));
+                    }
+                    Err(unread @ AccessError::UnsupportedType { .. }) => {
+                        lines.push(format!("{name}: unread, {unread}"));
+                        tables.push(
+                            lgwks_std::json::json!({ "name": name, "unread": unread.to_string() }),
+                        );
+                    }
+                    Err(other) => return common::refuse(codec_refusal(&other)),
+                }
             }
             Ok(Fact {
-                value: lgwks_std::json::json!({ "engine": format!("{engine:?}"), "tables": tables }),
+                value: lgwks_std::json::json!({
+                    "engine": format!("{engine:?}"),
+                    "page_size": db.page_size(),
+                    "pages": db.page_count(),
+                    "code_page": db.code_page(),
+                    "tables": tables,
+                }),
                 human: human(&lines),
             })
         }
@@ -137,8 +144,7 @@ pub(super) fn access(call: &Invocation<'_>) -> Result<Fact, Refusal> {
                 human: human(&lines),
             })
         }
-        "pack" => pack_access(call),
-        other => unknown_action(call, other, "list, rows or pack"),
+        other => unknown_action(call, other, "list or rows"),
     }
 }
 
@@ -150,11 +156,13 @@ fn open_access(call: &Invocation<'_>) -> Result<AccessDb, Refusal> {
 }
 
 /// One cell as JSON: currency in exact plain notation, a date as its days
-/// and milliseconds.
+/// and milliseconds, a float as its shortest decimal text.
 fn cell_json(cell: &CellValue) -> Value {
     match *cell {
         CellValue::Text(ref text) | CellValue::Memo(ref text) => Value::from(text.as_str()),
         CellValue::Integer(number) => Value::from(number),
+        CellValue::Bool(flag) => Value::from(flag),
+        CellValue::Float(number) => Value::from(number.to_string()),
         CellValue::Currency(amount) => Value::from(amount.to_string()),
         CellValue::Date { days, millis } => {
             lgwks_std::json::json!({ "days": days, "millis": millis })
@@ -162,139 +170,4 @@ fn cell_json(cell: &CellValue) -> Value {
         CellValue::Null => Value::Null,
         ref other => Value::from(format!("{other:?}")),
     }
-}
-
-/// `access pack <out> <table> <schema> <rows.tsv>`: one table, written
-/// under `--engine` (Jet4 when absent).
-fn pack_access(call: &Invocation<'_>) -> Result<Fact, Refusal> {
-    let output = call.word(1, "an output file")?;
-    let table = call.word(2, "a table name")?;
-    let (columns, tags) = schema(call.word(3, "a schema: name:kind[:len],...")?)?;
-    let rows_path = call.word(4, "a rows file")?;
-    let text = String::from_utf8(call.read(rows_path)?)
-        .map_err(|error| Refusal::whole(format!("{rows_path} is not UTF-8 text: {error}")))?;
-    let mut rows = Vec::new();
-    for (index, line) in text.lines().enumerate() {
-        if !line.is_empty() {
-            rows.push(row(&tags, line, index.saturating_add(1))?);
-        }
-    }
-    let engine = match call.option("engine") {
-        Some("jet3") => DbVersion::Jet3,
-        None | Some("jet4") => DbVersion::Jet4,
-        Some("ace") => DbVersion::Ace,
-        Some(other) => {
-            return common::refuse(Refusal::whole(format!(
-                "--engine={other} is not one of jet3, jet4 or ace"
-            )));
-        }
-    };
-    let tables: [TableSpec<'_>; 1] = [(table, columns.as_slice(), rows.as_slice())];
-    let image = lgwks_std::legacy::access::rows::build_image(engine, &tables, &call.limits)
-        .map_err(|error: AccessError| codec_refusal(&error))?;
-    write_file(output, &image)?;
-    Ok(wrote(output, image.len()))
-}
-
-/// The columns a `name:kind[:len]` list names, beside each one's kind.
-fn schema(spelled: &str) -> Result<(Vec<ColumnDef>, Vec<ColumnTag>), Refusal> {
-    let mut columns = Vec::new();
-    let mut tags = Vec::new();
-    for column in spelled.split(',') {
-        let mut parts = column.split(':');
-        let (Some(name), Some(kind)) = (parts.next(), parts.next()) else {
-            return common::refuse(Refusal::whole(format!(
-                "column {column} is not name:kind[:len]"
-            )));
-        };
-        let tag = match kind {
-            "text" => ColumnTag::Text,
-            "integer" => ColumnTag::Integer,
-            "currency" => ColumnTag::Currency,
-            "date" => ColumnTag::Date,
-            "memo" => ColumnTag::Memo,
-            other => {
-                return common::refuse(Refusal::whole(format!(
-                    "column {name} has kind {other}: one of text, integer, currency, date or memo"
-                )));
-            }
-        };
-        let len = match parts.next() {
-            None => TEXT_LEN,
-            Some(width) => width.parse::<u16>().map_err(|error| {
-                Refusal::whole(format!("column {name} has length {width}: {error}"))
-            })?,
-        };
-        columns.push(ColumnDef::new(name, tag, len));
-        tags.push(tag);
-    }
-    Ok((columns, tags))
-}
-
-/// One rows-file line as cells, each read as its column's kind.
-fn row(tags: &[ColumnTag], line: &str, number: usize) -> Result<Vec<CellValue>, Refusal> {
-    let cells: Vec<&str> = line.split('\t').collect();
-    if cells.len() != tags.len() {
-        return common::refuse(Refusal::whole(format!(
-            "line {number} holds {} cells for {} columns",
-            cells.len(),
-            tags.len()
-        )));
-    }
-    let mut row = Vec::with_capacity(tags.len());
-    for (&tag, cell) in tags.iter().zip(cells) {
-        row.push(
-            cell_of(tag, cell)
-                .map_err(|why| Refusal::whole(format!("line {number}: {}", why.message())))?,
-        );
-    }
-    Ok(row)
-}
-
-/// One cell read as `tag`: an empty memo is null, a date is `days[:millis]`.
-fn cell_of(tag: ColumnTag, cell: &str) -> Result<CellValue, Refusal> {
-    match tag {
-        ColumnTag::Text => Ok(CellValue::Text(String::from(cell))),
-        ColumnTag::Memo if cell.is_empty() => Ok(CellValue::Null),
-        ColumnTag::Memo => Ok(CellValue::Memo(String::from(cell))),
-        ColumnTag::Integer => cell
-            .parse::<i32>()
-            .map(CellValue::Integer)
-            .map_err(|error| Refusal::whole(format!("{cell} is not a 32-bit integer: {error}"))),
-        ColumnTag::Currency => currency(cell).map(CellValue::Currency),
-        ColumnTag::Date => {
-            let (days, millis) = match cell.split_once(':') {
-                Some(pair) => pair,
-                None => (cell, "0"),
-            };
-            let days = days
-                .parse::<i32>()
-                .map_err(|error| Refusal::whole(format!("{cell} names no day: {error}")))?;
-            let millis = millis
-                .parse::<u32>()
-                .map_err(|error| Refusal::whole(format!("{cell} names no millisecond: {error}")))?;
-            Ok(CellValue::Date { days, millis })
-        }
-        other => common::refuse(Refusal::whole(format!(
-            "a {other:?} column cannot be packed from text"
-        ))),
-    }
-}
-
-/// A currency cell at Jet's four places: `12.5` is coefficient 125000.
-fn currency(cell: &str) -> Result<Decimal, Refusal> {
-    let places = match cell.split_once('.') {
-        Some((_, fraction)) => fraction.len(),
-        None => 0,
-    };
-    if places > CURRENCY_PLACES {
-        return common::refuse(Refusal::whole(format!(
-            "{cell} has {places} decimal places; currency holds {CURRENCY_PLACES}"
-        )));
-    }
-    let point = if cell.contains('.') { "" } else { "." };
-    let zeros = "0".repeat(CURRENCY_PLACES.saturating_sub(places));
-    format!("{cell}{point}{zeros}")
-        .parse::<Decimal>()
-        .map_err(|error: DecimalError| codec_refusal(&error))
 }

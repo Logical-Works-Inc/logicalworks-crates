@@ -436,8 +436,7 @@
 "crates/lgwks-std/src/json/value.rs" = 16
 "crates/lgwks-std/src/leb128.rs" = 9
 "crates/lgwks-std/src/legacy.rs" = 7
-"crates/lgwks-std/src/legacy/access.rs" = 14
-"crates/lgwks-std/src/legacy/access/rows.rs" = 2
+"crates/lgwks-std/src/legacy/access.rs" = 13
 "crates/lgwks-std/src/legacy/cfb.rs" = 4
 "crates/lgwks-std/src/legacy/cfb/header.rs" = 1
 "crates/lgwks-std/src/legacy/cfb/stream.rs" = 3
@@ -495,6 +494,8 @@
 # The doc-example ceiling (#526): per documentation file, how many fenced Rust
 # blocks name a workspace crate by path and hold no `script!`. Exact, like the one above.
 [examples]
+# One example per new door: `AccessDb::page_size`, `page_count` and `code_page` (#1280).
+"crates/lgwks-std/src/legacy/access.rs" = 3
 # One example per new door: `PixelFormat`, `TiffImage::format`, `TiffImage::palette`, `decode_tiff_page`, `TiffPages`, `pages` and `with_max_retained_bytes` (#1280).
 "crates/lgwks-std/src/legacy/fax.rs" = 4
 "crates/lgwks-std/src/legacy/fax/stream.rs" = 2

@@ -117,7 +117,10 @@ pub(crate) fn refused(dir: &Path, args: &[&str]) -> Result<String, Box<dyn Error
 }
 
 /// The string `verdict` holds at `key`.
-fn text_at<'value>(verdict: &'value Value, key: &str) -> Result<&'value str, Box<dyn Error>> {
+pub(crate) fn text_at<'value>(
+    verdict: &'value Value,
+    key: &str,
+) -> Result<&'value str, Box<dyn Error>> {
     match verdict.get(key).and_then(Value::as_str) {
         Some(text) => Ok(text),
         None => refuse(format!("the verdict carries no string {key}: {verdict}")),
@@ -317,66 +320,6 @@ fn sim_vba_modules_round_trip() -> TestResult {
         legacy(dir, &["vba", "decompress", "module.bin", "back.bas"])?;
         if std::fs::read(dir.join("back.bas"))? != source.as_bytes() {
             return refuse(format!("seed {seed:#x}: the module did not round-trip"));
-        }
-    }
-    Ok(())
-}
-
-/// Seeded rows of every packable kind build a database on each engine that
-/// lists its table and reads every cell back exactly.
-#[test]
-fn sim_access_tables_pack_and_read_back() -> TestResult {
-    let scratch = Scratch::fresh("legacy-access")?;
-    let dir = scratch.dir();
-    let schema = "name:text:100,qty:integer,price:currency,day:date,notes:memo";
-    for seed in SEEDS {
-        for engine in ["--engine=jet3", "--engine=jet4", "--engine=ace"] {
-            let mut rng = Seeded::from_seed(seed);
-            let count = usize::try_from(draw(&mut rng, 40)?)?.saturating_add(1);
-            let mut lines = Vec::new();
-            let mut expected = Vec::new();
-            for _ in 0..count {
-                let name_len = usize::try_from(draw(&mut rng, 20)?)?.saturating_add(1);
-                let name = letters(&mut rng, name_len)?;
-                let qty =
-                    i32::try_from(draw(&mut rng, 2_000_000_000)?)?.saturating_sub(1_000_000_000);
-                let whole = draw(&mut rng, 1_000_000)?;
-                let cents = draw(&mut rng, 10_000)?;
-                let days = i32::try_from(draw(&mut rng, 60_000)?)?;
-                let millis = u32::try_from(draw(&mut rng, 86_400_000)?)?;
-                let notes_len = usize::try_from(draw(&mut rng, 40)?)?;
-                let notes = letters(&mut rng, notes_len)?;
-                let price = format!("{whole}.{cents:04}");
-                lines.push(format!("{name}\t{qty}\t{price}\t{days}:{millis}\t{notes}"));
-                let note = if notes.is_empty() {
-                    Value::Null
-                } else {
-                    Value::from(notes)
-                };
-                expected.push(lgwks_std::json::json!([
-                    name,
-                    qty,
-                    price,
-                    { "days": days, "millis": millis },
-                    note,
-                ]));
-            }
-            std::fs::write(dir.join("rows.tsv"), lines.join("\n"))?;
-            legacy(
-                dir,
-                &[
-                    "access", "pack", "out.mdb", "Orders", schema, "rows.tsv", engine,
-                ],
-            )?;
-            let listed = legacy(dir, &["access", "list", "out.mdb"])?;
-            let tables = lgwks_std::json::json!([{ "name": "Orders", "rows": count }]);
-            if listed.get("tables") != Some(&tables) {
-                return refuse(format!("seed {seed:#x} {engine}: listed {listed}"));
-            }
-            let read = legacy(dir, &["access", "rows", "out.mdb", "Orders"])?;
-            if read.get("rows") != Some(&Value::Array(expected)) {
-                return refuse(format!("seed {seed:#x} {engine}: rows read back as {read}"));
-            }
         }
     }
     Ok(())
