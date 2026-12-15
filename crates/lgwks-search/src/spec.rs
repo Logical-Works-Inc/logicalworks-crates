@@ -48,6 +48,16 @@ struct Auth {
 }
 
 /// A JSON search API described as data.
+///
+/// # Examples
+///
+/// ```
+/// use lgwks_search::{HttpProvider, Provider, ProviderSpec};
+/// let spec = ProviderSpec::searxng("http://127.0.0.1:8888")?;
+/// let provider = HttpProvider::new(spec)?;
+/// assert_eq!(provider.id(), "searxng");
+/// # Ok::<(), lgwks_search::SearchError>(())
+/// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct ProviderSpec {
@@ -81,6 +91,16 @@ impl ProviderSpec {
     /// # Errors
     ///
     /// [`SearchError::Config`] when `base` is not HTTPS or loopback HTTP.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lgwks_search::{HttpProvider, Provider, ProviderSpec};
+    /// let spec = ProviderSpec::searxng("http://127.0.0.1:8888")?;
+    /// let provider = HttpProvider::new(spec)?;
+    /// assert_eq!(provider.id(), "searxng");
+    /// # Ok::<(), lgwks_search::SearchError>(())
+    /// ```
     pub fn searxng(base: &str) -> Result<Self, SearchError> {
         Ok(Self {
             id: "searxng".to_owned(),
@@ -102,6 +122,17 @@ impl ProviderSpec {
     /// # Errors
     ///
     /// [`SearchError::Config`] for an unsafe endpoint or a malformed env name.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use lgwks_search::{HttpProvider, ProviderSpec};
+    /// # fn run() -> Result<(), lgwks_search::SearchError> {
+    /// let spec = ProviderSpec::brave("https://search.example/res/v1/web/search", "BRAVE_KEY")?;
+    /// // Reads BRAVE_KEY now, so a missing key fails here and not on the first search.
+    /// let provider = HttpProvider::new(spec)?;
+    /// # drop(provider); Ok(()) }
+    /// ```
     pub fn brave(endpoint: &str, key_env: &str) -> Result<Self, SearchError> {
         Ok(Self {
             id: "brave".to_owned(),
@@ -205,6 +236,17 @@ impl ProviderSpec {
     ///
     /// [`SearchError::Provider`] when the body is not JSON or has no result
     /// array where the spec points.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lgwks_search::ProviderSpec;
+    /// let spec = ProviderSpec::searxng("http://127.0.0.1:8888")?;
+    /// let body = br#"{"results": [{"title": "FTS5", "url": "https://sqlite.org/fts5.html", "content": "Full-text search."}]}"#;
+    /// let hits = spec.extract(body)?;
+    /// assert_eq!(hits.first().map(|hit| hit.url()), Some("https://sqlite.org/fts5.html"));
+    /// # Ok::<(), lgwks_search::SearchError>(())
+    /// ```
     pub fn extract(&self, body: &[u8]) -> Result<Vec<WebHit>, SearchError> {
         let root: Value = lgwks_std::json::from_slice(body).map_err(Kind::Provider.wrap())?;
         let list = pointer(&root, &self.results)
@@ -256,6 +298,16 @@ fn auth_of(auth: &Value) -> Result<Auth, SearchError> {
 }
 
 /// Runs any [`ProviderSpec`] over HTTPS.
+///
+/// # Examples
+///
+/// ```
+/// use lgwks_search::{HttpProvider, Provider, ProviderSpec};
+/// let spec = ProviderSpec::searxng("http://127.0.0.1:8888")?;
+/// let provider = HttpProvider::new(spec)?;
+/// assert_eq!(provider.id(), "searxng");
+/// # Ok::<(), lgwks_search::SearchError>(())
+/// ```
 pub struct HttpProvider {
     /// What to call and how to read it.
     spec: ProviderSpec,
@@ -282,6 +334,16 @@ impl HttpProvider {
     ///
     /// [`SearchError::Config`] when the spec names a key variable that is
     /// unset, empty, or holds a line break.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lgwks_search::{HttpProvider, Provider, ProviderSpec};
+    /// let spec = ProviderSpec::searxng("http://127.0.0.1:8888")?;
+    /// let provider = HttpProvider::new(spec)?;
+    /// assert_eq!(provider.id(), "searxng");
+    /// # Ok::<(), lgwks_search::SearchError>(())
+    /// ```
     pub fn new(spec: ProviderSpec) -> Result<Self, SearchError> {
         let key = match spec.auth {
             None => None,
@@ -394,7 +456,7 @@ pub(crate) fn check_endpoint(url: &str) -> Result<String, SearchError> {
         || trimmed.contains(['@', '#'])
     {
         return refuse(
-            Kind::Config.of("an endpoint may not hold whitespace, credentials or a fragment")
+            Kind::Config.of("an endpoint may not hold whitespace, credentials or a fragment"),
         );
     }
     lgwks_std::http::validate_url(trimmed).map_err(Kind::Config.wrap())?;

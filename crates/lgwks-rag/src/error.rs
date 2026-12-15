@@ -3,6 +3,20 @@
 use std::fmt;
 
 /// Why a retrieval call was refused.
+///
+/// # Examples
+///
+/// ```no_run
+/// use lgwks_rag::{Index, RagError, SealKey, StaticEmbedder};
+/// # fn run(index: &Index<StaticEmbedder>, blob: &[u8], key: &SealKey) {
+/// match index.import_profile(blob, key) {
+///     Ok(()) => println!("profile synced"),
+///     Err(RagError::Sealed) => println!("wrong key or altered bytes"),
+///     Err(RagError::Stale { held, offered }) => println!("kept {held} events over {offered}"),
+///     Err(other) => println!("{other}"),
+/// }
+/// # }
+/// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum RagError {

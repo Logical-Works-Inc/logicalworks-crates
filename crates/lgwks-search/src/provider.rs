@@ -17,6 +17,18 @@ const MAX_URL_BYTES: usize = 2_048;
 
 /// One web result. It can only be built through [`WebHit::new`], so every hit
 /// in the program has an http(s) URL and bounded, control-free text.
+///
+/// # Examples
+///
+/// ```
+/// use lgwks_search::WebHit;
+/// let hit = WebHit::new("SQLite FTS5", "https://sqlite.org/fts5.html", "Full-text search.")?;
+/// assert_eq!(hit.title(), "SQLite FTS5");
+/// assert_eq!(hit.url(), "https://sqlite.org/fts5.html");
+/// assert_eq!(hit.snippet(), "Full-text search.");
+/// assert!(WebHit::new("x", "javascript:alert(1)", "").is_err());
+/// # Ok::<(), lgwks_search::SearchError>(())
+/// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct WebHit {
@@ -36,6 +48,18 @@ impl WebHit {
     /// [`SearchError::Input`] for a `javascript:`, `data:`, `file:` or other
     /// non-web URL, one with credentials, whitespace or control characters, or one over
     /// 2,048 bytes.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lgwks_search::WebHit;
+    /// let hit = WebHit::new("SQLite FTS5", "https://sqlite.org/fts5.html", "Full-text search.")?;
+    /// assert_eq!(hit.title(), "SQLite FTS5");
+    /// assert_eq!(hit.url(), "https://sqlite.org/fts5.html");
+    /// assert_eq!(hit.snippet(), "Full-text search.");
+    /// assert!(WebHit::new("x", "javascript:alert(1)", "").is_err());
+    /// # Ok::<(), lgwks_search::SearchError>(())
+    /// ```
     pub fn new(title: &str, url: &str, snippet: &str) -> Result<Self, SearchError> {
         let url = url.trim();
         let lower = url.get(..8).map(str::to_ascii_lowercase);
@@ -72,6 +96,14 @@ impl WebHit {
 
     /// The headline the provider gave, with control and hidden characters
     /// turned to spaces and cut to 300 characters.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # fn run(value: &lgwks_search::WebHit) {
+    /// println!("{:?}", value.title());
+    /// # }
+    /// ```
     #[must_use]
     pub fn title(&self) -> &str {
         &self.title
@@ -79,6 +111,14 @@ impl WebHit {
 
     /// Where the result points: a plain http(s) URL with an ASCII host and no
     /// credentials, non-ASCII bytes percent-encoded, at most 2,048 bytes.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # fn run(value: &lgwks_search::WebHit) {
+    /// println!("{:?}", value.url());
+    /// # }
+    /// ```
     #[must_use]
     pub fn url(&self) -> &str {
         &self.url
@@ -86,6 +126,14 @@ impl WebHit {
 
     /// The excerpt the provider gave, cleaned like the title and cut to 1,000
     /// characters; empty when the provider sent none.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # fn run(value: &lgwks_search::WebHit) {
+    /// println!("{:?}", value.snippet());
+    /// # }
+    /// ```
     #[must_use]
     pub fn snippet(&self) -> &str {
         &self.snippet
@@ -96,6 +144,28 @@ impl WebHit {
 ///
 /// Implement this for a backend a [`crate::ProviderSpec`] cannot describe.
 /// A provider is called only on a cache miss, under the daily budget.
+///
+/// # Examples
+///
+/// ```
+/// use lgwks_search::{Provider, SearchError, WebHit};
+///
+/// /// A fixed index: one page per query.
+/// struct Fixed;
+///
+/// impl Provider for Fixed {
+///     fn id(&self) -> &str {
+///         "fixed"
+///     }
+///
+///     fn search(&self, query: &str, _count: usize) -> Result<Vec<WebHit>, SearchError> {
+///         Ok(vec![WebHit::new(query, "https://docs.example/", "")?])
+///     }
+/// }
+///
+/// assert_eq!(Fixed.search("rust", 10)?.len(), 1);
+/// # Ok::<(), SearchError>(())
+/// ```
 pub trait Provider: Send + Sync {
     /// A stable name, recorded with what it returned.
     fn id(&self) -> &str;

@@ -3,6 +3,20 @@
 use std::fmt;
 
 /// Why a search call was refused.
+///
+/// # Examples
+///
+/// ```no_run
+/// use lgwks_search::{HttpProvider, Search};
+/// # fn run(search: &Search<HttpProvider>) -> Result<(), lgwks_search::SearchError> {
+/// use lgwks_search::SearchError;
+/// match search.web("rust sqlite fts5") {
+///     Ok(outcome) => println!("{} results", outcome.hits().len()),
+///     Err(SearchError::Budget { limit, .. }) => println!("today's {limit} provider calls are spent"),
+///     Err(other) => return Err(other),
+/// }
+/// # Ok(()) }
+/// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum SearchError {

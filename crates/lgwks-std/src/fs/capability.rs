@@ -177,6 +177,15 @@ impl Listing {
 pub use super::FileKind;
 
 /// The access an open asks for.
+///
+/// # Examples
+///
+/// ```
+/// use lgwks_std::fs::capability::{Access, OpenFlags};
+/// let flags = OpenFlags::read().with_access(Access::ReadWrite);
+/// assert!(flags.validate().is_ok());
+/// assert!(OpenFlags::read().with_access(Access::Neither).validate().is_err());
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub enum Access {
@@ -235,6 +244,14 @@ impl OpenFlags {
     }
 
     /// These flags with `access` instead.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lgwks_std::fs::capability::{Access, OpenFlags};
+    /// let flags = OpenFlags::create_truncate().with_access(Access::ReadWrite);
+    /// assert!(flags.validate().is_ok());
+    /// ```
     #[must_use]
     pub const fn with_access(mut self, access: Access) -> Self {
         self.access = access;
@@ -242,6 +259,15 @@ impl OpenFlags {
     }
 
     /// These flags with truncation of an existing regular file on or off.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lgwks_std::fs::capability::OpenFlags;
+    /// // Truncation needs write access: a read-only open that truncates is refused.
+    /// assert!(OpenFlags::read().with_truncate(true).validate().is_err());
+    /// assert!(OpenFlags::create_truncate().with_truncate(false).validate().is_ok());
+    /// ```
     #[must_use]
     pub const fn with_truncate(mut self, truncate: bool) -> Self {
         self.truncate = truncate;
@@ -249,6 +275,14 @@ impl OpenFlags {
     }
 
     /// These flags with `symlinks` as the policy for a final symlink.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lgwks_std::fs::capability::{OpenFlags, SymlinkPolicy};
+    /// let flags = OpenFlags::read().with_symlinks(SymlinkPolicy::FollowFinal);
+    /// assert!(flags.validate().is_ok());
+    /// ```
     #[must_use]
     pub const fn with_symlinks(mut self, symlinks: SymlinkPolicy) -> Self {
         self.symlinks = symlinks;

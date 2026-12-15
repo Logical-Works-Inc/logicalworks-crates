@@ -37,6 +37,27 @@ const MAX_ANSWER_CHARS: usize = 16_384;
 const MAX_REPLY_BYTES: usize = 4_194_304;
 
 /// A language model that completes a prompt.
+///
+/// # Examples
+///
+/// ```
+/// use lgwks_search::{Model, SearchError};
+///
+/// struct Echo;
+///
+/// impl Model for Echo {
+///     fn id(&self) -> &str {
+///         "echo-v1"
+///     }
+///
+///     fn complete(&self, _system: &str, prompt: &str) -> Result<String, SearchError> {
+///         Ok(prompt.to_owned())
+///     }
+/// }
+///
+/// assert_eq!(Echo.complete("be brief", "hello")?, "hello");
+/// # Ok::<(), SearchError>(())
+/// ```
 pub trait Model: Send + Sync {
     /// A stable name; it is part of the answer cache key.
     fn id(&self) -> &str;
@@ -51,6 +72,20 @@ pub trait Model: Send + Sync {
 
 /// Any OpenAI-compatible `/chat/completions` endpoint: a hosted API, or a
 /// local server such as llama.cpp or vLLM on loopback.
+///
+/// # Examples
+///
+/// ```no_run
+/// use lgwks_search::{ChatModel, HttpProvider, Search};
+/// # fn run(search: &Search<HttpProvider>) -> Result<(), lgwks_search::SearchError> {
+/// let model = ChatModel::new("https://llm.example", "local-model", Some("LLM_KEY"))?;
+/// let answer = search.answer(&model, "what is fts5")?;
+/// println!("{} ({:?})", answer.text(), answer.source());
+/// for cited in answer.citations() {
+///     println!("- {}", cited.url());
+/// }
+/// # Ok(()) }
+/// ```
 pub struct ChatModel {
     /// The checked `/chat/completions` URL.
     endpoint: String,
@@ -80,6 +115,15 @@ impl ChatModel {
     ///
     /// [`SearchError::Config`] for an insecure endpoint, a blank model name, or
     /// a named key variable that is unset or malformed.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lgwks_search::{ChatModel, Model};
+    /// let model = ChatModel::new("http://127.0.0.1:11434/v1", "qwen3", None)?;
+    /// assert_eq!(model.id(), "qwen3");
+    /// # Ok::<(), lgwks_search::SearchError>(())
+    /// ```
     pub fn new(base_url: &str, model: &str, key_env: Option<&str>) -> Result<Self, SearchError> {
         let endpoint = format!("{}/chat/completions", check_endpoint(base_url)?);
         let model = model.trim();
@@ -129,7 +173,11 @@ impl Model for ChatModel {
         )
         .map_err(Kind::Model.wrap())?;
         if !(200..=299).contains(&response.status()) {
-            return refuse(Kind::Model.of(format!("{} answered {}", self.model, response.status())));
+            return refuse(Kind::Model.of(format!(
+                "{} answered {}",
+                self.model,
+                response.status()
+            )));
         }
         let root: Value =
             lgwks_std::json::from_slice(response.body()).map_err(Kind::Model.wrap())?;
@@ -141,6 +189,20 @@ impl Model for ChatModel {
 }
 
 /// A written answer and the results it cites.
+///
+/// # Examples
+///
+/// ```no_run
+/// use lgwks_search::{ChatModel, HttpProvider, Search};
+/// # fn run(search: &Search<HttpProvider>) -> Result<(), lgwks_search::SearchError> {
+/// let model = ChatModel::new("https://llm.example", "local-model", Some("LLM_KEY"))?;
+/// let answer = search.answer(&model, "what is fts5")?;
+/// println!("{} ({:?})", answer.text(), answer.source());
+/// for cited in answer.citations() {
+///     println!("- {}", cited.url());
+/// }
+/// # Ok(()) }
+/// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Answer {
@@ -154,12 +216,28 @@ pub struct Answer {
 
 impl Answer {
     /// The model's text, with `[n]` markers.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # fn run(value: &lgwks_search::Answer) {
+    /// println!("{:?}", value.text());
+    /// # }
+    /// ```
     #[must_use]
     pub fn text(&self) -> &str {
         &self.text
     }
 
     /// The cited results, in order of first citation.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # fn run(value: &lgwks_search::Answer) {
+    /// println!("{:?}", value.citations());
+    /// # }
+    /// ```
     #[must_use]
     pub fn citations(&self) -> &[WebHit] {
         &self.citations
@@ -167,6 +245,14 @@ impl Answer {
 
     /// [`Source::Cache`], [`Source::Provider`] (written just now) or
     /// [`Source::Stale`] (the model failed; an older answer stands in).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # fn run(value: &lgwks_search::Answer) {
+    /// println!("{:?}", value.source());
+    /// # }
+    /// ```
     #[must_use]
     pub const fn source(&self) -> Source {
         self.source
@@ -182,6 +268,20 @@ impl<P: Provider> Search<P> {
     /// Every error of [`Search::web`]; [`SearchError::Provider`] when there
     /// are no results to answer from; [`SearchError::Budget`] or the model's
     /// error when no cached answer can stand in.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use lgwks_search::{ChatModel, HttpProvider, Search};
+    /// # fn run(search: &Search<HttpProvider>) -> Result<(), lgwks_search::SearchError> {
+    /// let model = ChatModel::new("https://llm.example", "local-model", Some("LLM_KEY"))?;
+    /// let answer = search.answer(&model, "what is fts5")?;
+    /// println!("{} ({:?})", answer.text(), answer.source());
+    /// for cited in answer.citations() {
+    ///     println!("- {}", cited.url());
+    /// }
+    /// # Ok(()) }
+    /// ```
     pub fn answer<M: Model + ?Sized>(&self, model: &M, query: &str) -> Result<Answer, SearchError> {
         let normalized = self.normalize(query)?;
         let key = self.key("answers", &[model.id(), &normalized]);

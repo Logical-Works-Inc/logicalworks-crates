@@ -17,6 +17,16 @@ use crate::error::refuse;
 use crate::profile::{Profile, SealKey};
 use crate::{RagError, passages};
 
+pub use doc::{Doc, Hit};
+#[cfg(test)]
+pub(crate) use store::profile_events;
+use store::{blob, count, data_version, floats, lexical, load_profile, load_rows, save_profile};
+
+/// What a caller hands the index and what a search hands back.
+mod doc;
+/// The SQL beside the index: the BM25 query, the snapshot reload, the profile row.
+mod store;
+
 /// Schema version 1. FTS5 indexes the passage text through external-content
 /// triggers, so the passage is stored once. Chunk rowids are AUTOINCREMENT, so
 /// another handle's stale snapshot can never name a reused rowid's passage.
@@ -82,73 +92,6 @@ const RRF_K: f32 = 60.0;
 /// a first place, so interest reorders neighbours without burying relevance.
 const PROFILE_WEIGHT: f32 = 0.01;
 
-/// One document to index, keyed by a caller-chosen id.
-#[derive(Debug, Clone, PartialEq, Eq)]
-#[non_exhaustive]
-pub struct Doc {
-    /// The caller's key; adding the same id again replaces the document.
-    id: String,
-    /// Prefixed to every passage before embedding, as passage context.
-    title: String,
-    /// The full text.
-    text: String,
-}
-
-impl Doc {
-    /// A document under `id`.
-    #[must_use]
-    pub fn new(id: &str, title: &str, text: &str) -> Self {
-        Self {
-            id: id.to_owned(),
-            title: title.to_owned(),
-            text: text.to_owned(),
-        }
-    }
-}
-
-/// One search result: the best passage of one document.
-#[derive(Debug, Clone, PartialEq)]
-#[non_exhaustive]
-pub struct Hit {
-    /// The document's id.
-    doc_id: String,
-    /// The document's title.
-    title: String,
-    /// The matching passage.
-    passage: String,
-    /// Fused score: RRF plus the profile lift; higher is better.
-    score: f32,
-}
-
-impl Hit {
-    /// The id the caller added the document under, so a hit maps back to the
-    /// caller's own record.
-    #[must_use]
-    pub fn doc_id(&self) -> &str {
-        &self.doc_id
-    }
-
-    /// The title the document was added with, at most 256 characters; empty
-    /// when it was added without one.
-    #[must_use]
-    pub fn title(&self) -> &str {
-        &self.title
-    }
-
-    /// The chunk of the body that ranked, as it was stored: one chunk, never
-    /// the whole document.
-    #[must_use]
-    pub fn passage(&self) -> &str {
-        &self.passage
-    }
-
-    /// Fused score; higher is better.
-    #[must_use]
-    pub const fn score(&self) -> f32 {
-        self.score
-    }
-}
-
 /// One stored passage vector in the dense snapshot.
 #[derive(Debug)]
 struct Row {
@@ -161,6 +104,16 @@ struct Row {
 }
 
 /// A person's searchable data in one SQLite file.
+///
+/// # Examples
+///
+/// ```no_run
+/// use lgwks_rag::{Index, StaticEmbedder};
+/// # fn run() -> Result<(), lgwks_rag::RagError> {
+/// let embedder = StaticEmbedder::load("models/potion-retrieval-32M".as_ref())?;
+/// let index = Index::open("me.sqlite".as_ref(), embedder)?.max_passages(100_000);
+/// # drop(index); Ok(()) }
+/// ```
 pub struct Index<E> {
     /// Turns passages and queries into vectors.
     embedder: E,
@@ -193,6 +146,15 @@ impl<E: Embedder> Index<E> {
     /// [`RagError::ModelMismatch`] when the file was built by another model;
     /// [`RagError::Store`] when SQLite refuses. Passages load on the first call
     /// that needs them, under the limit set by [`Index::max_passages`].
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use lgwks_rag::{Index, RagError, StaticEmbedder};
+    /// # fn run(embedder: StaticEmbedder) -> Result<(), RagError> {
+    /// let index = Index::open("me.sqlite".as_ref(), embedder)?;
+    /// # drop(index); Ok(()) }
+    /// ```
     pub fn open(path: &Path, embedder: E) -> Result<Self, RagError> {
         let connection = lgwks_deps::sqlite::open(path).map_err(RagError::store)?;
         lgwks_deps::sqlite::migrate(&connection, 1, MIGRATIONS).map_err(RagError::store)?;
@@ -226,6 +188,15 @@ impl<E: Embedder> Index<E> {
     /// Hold at most `limit` passages (default and ceiling 2,000,000), so a
     /// small device bounds the index's memory and disk. A reload refuses a file
     /// another handle filled past this limit.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use lgwks_rag::{Index, RagError, StaticEmbedder};
+    /// # fn run(embedder: StaticEmbedder) -> Result<(), RagError> {
+    /// let index = Index::open("me.sqlite".as_ref(), embedder)?.max_passages(100_000);
+    /// # drop(index); Ok(()) }
+    /// ```
     #[must_use]
     pub fn max_passages(mut self, limit: usize) -> Self {
         self.max_passages = limit.clamp(1, MAX_PASSAGES);
@@ -239,6 +210,18 @@ impl<E: Embedder> Index<E> {
     ///
     /// [`RagError::Input`] for an empty or oversized id, title or document, or when
     /// the index is full; [`RagError::Model`] or [`RagError::Store`] otherwise.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use lgwks_rag::{Index, StaticEmbedder};
+    /// # fn run(index: &Index<StaticEmbedder>) -> Result<(), lgwks_rag::RagError> {
+    /// use lgwks_rag::Doc;
+    /// let stored = index.add(&Doc::new("note-1", "Trip", "Flights to Lisbon leave at 9."))?;
+    /// assert_eq!(index.add(&Doc::new("note-1", "Trip", "Flights to Lisbon leave at 9."))?, 0);
+    /// # drop(stored);
+    /// # Ok(()) }
+    /// ```
     pub fn add(&self, doc: &Doc) -> Result<usize, RagError> {
         if doc.id.is_empty() || doc.id.len() > MAX_ID_BYTES {
             return refuse(RagError::input("document id must be 1 to 512 bytes"));
@@ -339,6 +322,17 @@ impl<E: Embedder> Index<E> {
     /// # Errors
     ///
     /// [`RagError::Store`] when SQLite refuses.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use lgwks_rag::{Index, StaticEmbedder};
+    /// # fn run(index: &Index<StaticEmbedder>) -> Result<(), lgwks_rag::RagError> {
+    /// if index.remove("note-1")? {
+    ///     println!("note-1 and its passages are gone");
+    /// }
+    /// # Ok(()) }
+    /// ```
     pub fn remove(&self, id: &str) -> Result<bool, RagError> {
         let mut store = self.store()?;
         let tx = store
@@ -364,6 +358,17 @@ impl<E: Embedder> Index<E> {
     ///
     /// [`RagError::Input`] when `top` is 0 or over 100, or the query is over
     /// 4,096 characters; [`RagError::Model`] or [`RagError::Store`] otherwise.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use lgwks_rag::{Index, StaticEmbedder};
+    /// # fn run(index: &Index<StaticEmbedder>) -> Result<(), lgwks_rag::RagError> {
+    /// for hit in index.search("when does my plane go", 5)? {
+    ///     println!("{} {} {:.3}: {}", hit.doc_id(), hit.title(), hit.score(), hit.passage());
+    /// }
+    /// # Ok(()) }
+    /// ```
     pub fn search(&self, query: &str, top: usize) -> Result<Vec<Hit>, RagError> {
         if top == 0 || top > MAX_K {
             return refuse(RagError::input("top must be 1 to 100"));
@@ -428,6 +433,16 @@ impl<E: Embedder> Index<E> {
     /// # Errors
     ///
     /// [`RagError::Model`] or [`RagError::Store`].
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use lgwks_rag::{Index, StaticEmbedder};
+    /// # fn run(index: &Index<StaticEmbedder>) -> Result<(), lgwks_rag::RagError> {
+    /// // The person opened this result, so the profile leans toward it.
+    /// index.learn("Flights to Lisbon leave at 9.")?;
+    /// # Ok(()) }
+    /// ```
     pub fn learn(&self, text: &str) -> Result<(), RagError> {
         let vector = self
             .vectors_of(&[text])?
@@ -454,6 +469,17 @@ impl<E: Embedder> Index<E> {
     ///
     /// [`RagError::Input`] for more than 1,000 items; [`RagError::Model`] or
     /// [`RagError::Store`] otherwise.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use lgwks_rag::{Index, StaticEmbedder};
+    /// # fn run(index: &Index<StaticEmbedder>) -> Result<(), lgwks_rag::RagError> {
+    /// let web = vec!["Best pasta recipes", "Lisbon flight times"];
+    /// let ordered = index.rank(web, |item| (*item).to_owned())?;
+    /// assert_eq!(ordered.len(), 2);
+    /// # Ok(()) }
+    /// ```
     pub fn rank<T>(&self, items: Vec<T>, text: impl Fn(&T) -> String) -> Result<Vec<T>, RagError> {
         if items.len() > MAX_RANKED {
             return refuse(RagError::input("rank takes at most 1,000 items"));
@@ -488,6 +514,17 @@ impl<E: Embedder> Index<E> {
     /// # Errors
     ///
     /// [`RagError::Store`] when the profile cannot be read or sealed.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use lgwks_rag::{Index, SealKey, StaticEmbedder};
+    /// # fn run(phone: &Index<StaticEmbedder>, laptop: &Index<StaticEmbedder>) -> Result<(), lgwks_rag::RagError> {
+    /// let key = SealKey::generate()?;
+    /// let blob = phone.export_profile(&key)?;
+    /// laptop.import_profile(&blob, &key)?;
+    /// # Ok(()) }
+    /// ```
     pub fn export_profile(&self, key: &SealKey) -> Result<Vec<u8>, RagError> {
         let store = self.store()?;
         load_profile(&store)?.seal(key)
@@ -500,6 +537,17 @@ impl<E: Embedder> Index<E> {
     /// [`RagError::Sealed`] when `blob` fails authentication under `key`;
     /// [`RagError::Stale`] when fewer events shaped it than the profile held,
     /// so a replayed older blob never overwrites what was learned since.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use lgwks_rag::{Index, SealKey, StaticEmbedder};
+    /// # fn run(phone: &Index<StaticEmbedder>, laptop: &Index<StaticEmbedder>) -> Result<(), lgwks_rag::RagError> {
+    /// let key = SealKey::generate()?;
+    /// let blob = phone.export_profile(&key)?;
+    /// laptop.import_profile(&blob, &key)?;
+    /// # Ok(()) }
+    /// ```
     pub fn import_profile(&self, blob: &[u8], key: &SealKey) -> Result<(), RagError> {
         let offered = Profile::open(blob, key)?;
         let mut store = self.store()?;
@@ -607,145 +655,4 @@ impl<E: Embedder> Index<E> {
         *held = Arc::from(next);
         Ok(())
     }
-}
-
-/// Passage rowids ranked by BM25 for `query`. Every term is quoted, so query
-/// text is always FTS5 data and never operator syntax.
-fn lexical(store: &rusqlite::Connection, query: &str, pool: usize) -> Result<Vec<i64>, RagError> {
-    let terms: Vec<String> = query
-        .split(|ch: char| !ch.is_alphanumeric())
-        .filter(|term| !term.is_empty())
-        .take(MAX_TERMS)
-        .map(|term| format!("\"{term}\""))
-        .collect();
-    if terms.is_empty() {
-        return Ok(Vec::new());
-    }
-    let limit = i64::try_from(pool).map_err(RagError::input)?;
-    let mut statement = store
-        .prepare("SELECT rowid FROM chunks_fts WHERE chunks_fts MATCH ?1 ORDER BY rank LIMIT ?2")
-        .map_err(RagError::store)?;
-    let rows = statement
-        .query_map(params![terms.join(" OR "), limit], |row| {
-            row.get::<_, i64>(0)
-        })
-        .map_err(RagError::store)?;
-    rows.collect::<Result<Vec<i64>, _>>()
-        .map_err(RagError::store)
-}
-
-/// The count `sql` returns.
-fn count(
-    store: &rusqlite::Connection,
-    sql: &str,
-    args: impl rusqlite::Params,
-) -> Result<usize, RagError> {
-    let held: i64 = store
-        .query_row(sql, args, |row| row.get(0))
-        .map_err(RagError::store)?;
-    usize::try_from(held).map_err(RagError::store)
-}
-
-/// SQLite's `data_version`: it moves when another connection commits to the
-/// file (sqlite.org/pragma.html#pragma_data_version).
-fn data_version(store: &rusqlite::Connection) -> Result<i64, RagError> {
-    store
-        .query_row("PRAGMA data_version", [], |row| row.get(0))
-        .map_err(RagError::store)
-}
-
-/// Every stored passage vector, checked against the model's width. A file
-/// past `limit` (filled by a handle with a larger limit, or another writer)
-/// is refused rather than loaded, so this handle's memory stays bounded.
-fn load_rows(
-    store: &rusqlite::Connection,
-    dim: usize,
-    limit: usize,
-) -> Result<Vec<Arc<Row>>, RagError> {
-    let held = count(store, "SELECT COUNT(*) FROM chunks", [])?;
-    if held > limit {
-        return refuse(RagError::store(format!(
-            "the file holds {held} passages, past the {limit} this index loads"
-        )));
-    }
-    let mut statement = store
-        .prepare("SELECT rowid, doc_id, vector FROM chunks ORDER BY rowid")
-        .map_err(RagError::store)?;
-    let rows = statement
-        .query_map([], |row| {
-            Ok((
-                row.get::<_, i64>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, Vec<u8>>(2)?,
-            ))
-        })
-        .map_err(RagError::store)?;
-    let mut owners: BTreeMap<String, Arc<str>> = BTreeMap::new();
-    let mut out = Vec::new();
-    for row in rows {
-        let (chunk, doc, raw) = row.map_err(RagError::store)?;
-        let vector = floats(&raw)?;
-        if vector.len() != dim {
-            return refuse(RagError::store(format!(
-                "passage {chunk} holds a vector of the wrong width"
-            )));
-        }
-        let owner = Arc::clone(
-            owners
-                .entry(doc)
-                .or_insert_with_key(|key| Arc::from(key.as_str())),
-        );
-        out.push(Arc::new(Row {
-            chunk,
-            doc: owner,
-            vector,
-        }));
-    }
-    Ok(out)
-}
-
-/// How many events shaped the stored profile.
-#[cfg(test)]
-pub(crate) fn profile_events(store: &rusqlite::Connection) -> Result<u64, RagError> {
-    Ok(load_profile(store)?.events())
-}
-
-/// The stored profile, or an empty one.
-fn load_profile(store: &rusqlite::Connection) -> Result<Profile, RagError> {
-    let record: Option<Vec<u8>> = store
-        .query_row("SELECT record FROM profile WHERE id = 1", [], |row| {
-            row.get(0)
-        })
-        .optional()
-        .map_err(RagError::store)?;
-    match record {
-        Some(bytes) => Profile::from_bytes(&bytes),
-        None => Ok(Profile::empty()),
-    }
-}
-
-/// Store `profile` as the one profile row.
-fn save_profile(store: &rusqlite::Connection, profile: &Profile) -> Result<(), RagError> {
-    store
-        .execute(
-            "INSERT INTO profile(id, record) VALUES (1, ?1)
-             ON CONFLICT(id) DO UPDATE SET record = excluded.record",
-            params![profile.to_bytes()?],
-        )
-        .map(|_changed| ())
-        .map_err(RagError::store)
-}
-
-/// A vector as little-endian bytes.
-fn blob(vector: &[f32]) -> Vec<u8> {
-    vector
-        .iter()
-        .flat_map(|value| value.to_le_bytes())
-        .collect()
-}
-
-/// Little-endian bytes back to a vector.
-fn floats(raw: &[u8]) -> Result<Vec<f32>, RagError> {
-    crate::embed::le_floats(raw)
-        .ok_or_else(|| RagError::store("a stored vector is not whole floats"))
 }

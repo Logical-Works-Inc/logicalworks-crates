@@ -241,7 +241,10 @@ fn check(case: Case) -> Result<(), Broken> {
             outcome.is_err() || host.slots.iter().all(|slot| slot.state != State::Live),
             Broken::LiveAfterEnd,
         ),
-        (kill == Kill::Shielded || host.listings == 0, Broken::ListedUnshielded),
+        (
+            kill == Kill::Shielded || host.listings == 0,
+            Broken::ListedUnshielded,
+        ),
         (held, ended),
     ];
     properties

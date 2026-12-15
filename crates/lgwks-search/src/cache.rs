@@ -20,6 +20,12 @@ use crate::error::{Kind, refuse};
 use crate::provider::clean;
 use crate::{Provider, SearchError, WebHit};
 
+pub(crate) use policy::SystemClock;
+pub use policy::{Clock, Outcome, Policy, Source, Stats};
+
+/// What the cache is told and what it reports: the policy, the clock, the outcome.
+mod policy;
+
 /// Schema version 1.
 const MIGRATIONS: &[&str] = &["
     CREATE TABLE results(
@@ -37,26 +43,6 @@ const MIGRATIONS: &[&str] = &["
         PRIMARY KEY(namespace, day)
     ) WITHOUT ROWID;
 "];
-
-/// Words that mark a query as time-sensitive, so its results expire sooner.
-const FRESH_WORDS: [&str; 16] = [
-    "news",
-    "latest",
-    "today",
-    "tonight",
-    "now",
-    "live",
-    "breaking",
-    "current",
-    "score",
-    "scores",
-    "price",
-    "prices",
-    "stock",
-    "stocks",
-    "weather",
-    "yesterday",
-];
 
 /// Seconds in a day, the budget's period (UTC days).
 const DAY_SECS: u64 = 86_400;
@@ -93,203 +79,6 @@ pub(crate) fn slot(flight: &Flight) -> MutexGuard<'_, Option<Failed>> {
     }
 }
 
-/// How long the cache serves results, and how much the provider may cost.
-#[derive(Debug, Clone, PartialEq, Eq)]
-#[non_exhaustive]
-pub struct Policy {
-    /// The cache partition: an app or a locale. Never a person.
-    namespace: String,
-    /// Results asked of the provider per query.
-    count: usize,
-    /// Seconds an ordinary result stays fresh.
-    fresh_secs: u64,
-    /// Seconds a time-sensitive result stays fresh.
-    news_secs: u64,
-    /// Seconds an expired result may still stand in during an outage.
-    stale_secs: u64,
-    /// Provider calls allowed per UTC day, across every process on the file.
-    daily_budget: u32,
-    /// Rows kept per namespace in each cache table; the oldest go past it.
-    max_entries: u64,
-    /// The longest query accepted, in characters.
-    max_query_chars: usize,
-}
-
-impl Default for Policy {
-    /// Seven days fresh, one hour for news, thirty days stale, 10,000 calls a
-    /// day, a million cached queries, 8 results, 512-character queries.
-    fn default() -> Self {
-        Self {
-            namespace: "default".to_owned(),
-            count: 8,
-            fresh_secs: 604_800,
-            news_secs: 3_600,
-            stale_secs: 2_592_000,
-            daily_budget: 10_000,
-            max_entries: 1_000_000,
-            max_query_chars: 512,
-        }
-    }
-}
-
-impl Policy {
-    /// Partition the cache by `namespace` (an app or a locale, never a
-    /// person): 1 to 64 of `[A-Za-z0-9_.-]`, checked by [`Search::open`] so two
-    /// names can never fold into one partition.
-    #[must_use]
-    pub fn namespace(mut self, namespace: &str) -> Self {
-        namespace.clone_into(&mut self.namespace);
-        self
-    }
-
-    /// Allow `calls` provider calls per UTC day.
-    #[must_use]
-    pub const fn daily_budget(mut self, calls: u32) -> Self {
-        self.daily_budget = calls;
-        self
-    }
-
-    /// Keep ordinary results fresh for `secs`, at most the 30-day stale
-    /// window: eviction runs on that window, so a longer freshness would drop
-    /// fresh rows and pay for them again.
-    #[must_use]
-    pub fn fresh_secs(mut self, secs: u64) -> Self {
-        self.fresh_secs = secs.min(self.stale_secs);
-        self
-    }
-
-    /// Ask the provider for `count` results per query (1 to 50).
-    #[must_use]
-    pub fn count(mut self, count: usize) -> Self {
-        self.count = count.clamp(1, 50);
-        self
-    }
-
-    /// Keep at most `entries` cached results, and as many answers, for this
-    /// namespace; other namespaces on the file keep their own.
-    #[must_use]
-    pub fn max_entries(mut self, entries: u64) -> Self {
-        self.max_entries = entries.max(1);
-        self
-    }
-
-    /// Seconds a result of `query` stays fresh.
-    fn ttl(&self, query: &str) -> u64 {
-        if query.split(' ').any(|word| FRESH_WORDS.contains(&word)) {
-            self.news_secs
-        } else {
-            self.fresh_secs
-        }
-    }
-}
-
-/// Seconds since the Unix epoch. Injected so tests and simulations never read
-/// the wall clock.
-pub trait Clock: Send + Sync {
-    /// Now, in seconds since the Unix epoch.
-    fn now_secs(&self) -> u64;
-}
-
-impl<C: Clock + ?Sized> Clock for Arc<C> {
-    fn now_secs(&self) -> u64 {
-        (**self).now_secs()
-    }
-}
-
-/// The system clock, behind [`Search::open`].
-#[derive(Debug, Clone, Copy, Default)]
-pub(crate) struct SystemClock;
-
-impl Clock for SystemClock {
-    fn now_secs(&self) -> u64 {
-        match std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
-            Ok(since) => since.as_secs(),
-            Err(error) => {
-                lgwks_std::trace::warn!(%error, "system clock is before 1970; reading it as the epoch");
-                0
-            }
-        }
-    }
-}
-
-/// Where a result came from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum Source {
-    /// A fresh cached copy: no provider call.
-    Cache,
-    /// The provider (or the model), just now.
-    Provider,
-    /// An expired copy, served because the provider failed or the budget is spent.
-    Stale,
-}
-
-/// The results of one query and where they came from.
-#[derive(Debug, Clone, PartialEq, Eq)]
-#[non_exhaustive]
-pub struct Outcome {
-    /// The results, in provider order.
-    hits: Vec<WebHit>,
-    /// Where they came from.
-    source: Source,
-}
-
-impl Outcome {
-    /// The results, in provider order.
-    #[must_use]
-    pub fn hits(&self) -> &[WebHit] {
-        &self.hits
-    }
-
-    /// Where they came from.
-    #[must_use]
-    pub const fn source(&self) -> Source {
-        self.source
-    }
-}
-
-/// Cache counters. Entries are read from the shared file; the request
-/// counters are this [`Search`]'s own since it opened, kept in memory so a
-/// cache hit never writes to disk.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[non_exhaustive]
-pub struct Stats {
-    /// Cached queries this namespace holds in the file.
-    entries: u64,
-    /// Requests answered from the cache, fresh or stale, results and answers.
-    served: u64,
-    /// Paid calls made: provider and model.
-    provider_calls: u64,
-}
-
-impl Stats {
-    /// Cached queries this namespace holds in the file.
-    #[must_use]
-    pub const fn entries(&self) -> u64 {
-        self.entries
-    }
-
-    /// Requests answered from the cache since this [`Search`] opened.
-    #[must_use]
-    pub const fn served(&self) -> u64 {
-        self.served
-    }
-
-    /// Paid calls (provider and model) since this [`Search`] opened.
-    #[must_use]
-    pub const fn provider_calls(&self) -> u64 {
-        self.provider_calls
-    }
-
-    /// Cache hit rate in thousandths: served over served plus calls; `None`
-    /// before any request, when there is no rate.
-    #[must_use]
-    pub fn hit_permille(&self) -> Option<u64> {
-        let total = self.served.saturating_add(self.provider_calls);
-        self.served.saturating_mul(1_000).checked_div(total)
-    }
-}
-
 /// One row read back from the cache.
 #[derive(Debug)]
 pub(crate) struct Cached {
@@ -304,6 +93,18 @@ pub(crate) struct Cached {
 }
 
 /// Web search through one provider behind the shared cache.
+///
+/// # Examples
+///
+/// ```no_run
+/// use std::sync::Arc;
+/// use lgwks_search::{HttpProvider, Policy, ProviderSpec, Search};
+/// # fn run() -> Result<(), lgwks_search::SearchError> {
+/// let provider = HttpProvider::new(ProviderSpec::searxng("http://127.0.0.1:8888")?)?;
+/// let search = Search::open("search.db".as_ref(), Arc::new(provider), Policy::default())?;
+/// let outcome = search.web("rust sqlite fts5")?;
+/// # drop(outcome); Ok(()) }
+/// ```
 pub struct Search<P> {
     /// The backend called on a miss.
     provider: P,
@@ -340,6 +141,15 @@ impl<P: Provider> Search<P> {
     ///
     /// [`SearchError::Config`] for a namespace outside `[A-Za-z0-9_.-]{1,64}`;
     /// [`SearchError::Store`] when SQLite refuses the file or its migration.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use lgwks_search::{HttpProvider, Policy, Search, SearchError};
+    /// # fn run(provider: HttpProvider) -> Result<(), SearchError> {
+    /// let search = Search::open("search.db".as_ref(), provider, Policy::default())?;
+    /// # drop(search); Ok(()) }
+    /// ```
     pub fn open(path: &Path, provider: P, policy: Policy) -> Result<Self, SearchError> {
         Self::open_with_clock(path, provider, policy, Arc::new(SystemClock))
     }
@@ -350,6 +160,16 @@ impl<P: Provider> Search<P> {
     ///
     /// [`SearchError::Config`] for a namespace outside `[A-Za-z0-9_.-]{1,64}`;
     /// [`SearchError::Store`] when SQLite refuses the file or its migration.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use std::sync::Arc;
+    /// use lgwks_search::{Clock, HttpProvider, Policy, Search, SearchError};
+    /// # fn run<C: Clock + 'static>(provider: HttpProvider, clock: Arc<C>) -> Result<(), SearchError> {
+    /// let search = Search::open_with_clock("search.db".as_ref(), provider, Policy::default(), clock)?;
+    /// # drop(search); Ok(()) }
+    /// ```
     pub fn open_with_clock<C: Clock + 'static>(
         path: &Path,
         provider: P,
@@ -378,6 +198,22 @@ impl<P: Provider> Search<P> {
     /// [`SearchError::Input`] for a blank or oversized query;
     /// [`SearchError::Budget`] or the provider's error when there is no
     /// cached copy to stand in; [`SearchError::Store`] when SQLite refuses.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use lgwks_search::{HttpProvider, Search};
+    /// # fn run(search: &Search<HttpProvider>) -> Result<(), lgwks_search::SearchError> {
+    /// use lgwks_search::Source;
+    /// let outcome = search.web("rust sqlite fts5")?;
+    /// if outcome.source() == Source::Cache {
+    ///     println!("served from the cache: no provider call");
+    /// }
+    /// for hit in outcome.hits() {
+    ///     println!("{} {}", hit.title(), hit.url());
+    /// }
+    /// # Ok(()) }
+    /// ```
     pub fn web(&self, query: &str) -> Result<Outcome, SearchError> {
         let normalized = self.normalize(query)?;
         let key = self.key("results", &[&normalized]);
@@ -398,6 +234,22 @@ impl<P: Provider> Search<P> {
     /// # Errors
     ///
     /// [`SearchError::Store`] when SQLite refuses.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use lgwks_search::{HttpProvider, Search};
+    /// # fn run(search: &Search<HttpProvider>) -> Result<(), lgwks_search::SearchError> {
+    /// let stats = search.stats()?;
+    /// println!(
+    ///     "{} entries, {} served, {} provider calls, {:?} per mille from the cache",
+    ///     stats.entries(),
+    ///     stats.served(),
+    ///     stats.provider_calls(),
+    ///     stats.hit_permille()
+    /// );
+    /// # Ok(()) }
+    /// ```
     pub fn stats(&self) -> Result<Stats, SearchError> {
         let entries: i64 = self
             .store()?

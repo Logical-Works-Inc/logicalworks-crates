@@ -17,6 +17,16 @@ use crate::error::refuse;
 
 /// The default model: Minish Lab's retrieval-tuned static model (MIT, 512 dims,
 /// MTEB retrieval 35.06 per its model card).
+///
+/// # Examples
+///
+/// ```no_run
+/// use lgwks_rag::{DEFAULT_MODEL, StaticEmbedder};
+/// # fn run(hub: &str) -> Result<(), lgwks_rag::RagError> {
+/// // `hub`: the HTTPS base of a Hugging Face-layout model hub or mirror.
+/// let embedder = StaticEmbedder::fetch(hub, DEFAULT_MODEL, "models".as_ref())?;
+/// # drop(embedder); Ok(()) }
+/// ```
 pub const DEFAULT_MODEL: &str = "minishlab/potion-retrieval-32M";
 
 /// Token ids kept per text, the Model2Vec default `max_length`.
@@ -39,6 +49,33 @@ const FILES: [&str; 3] = ["config.json", "tokenizer.json", "model.safetensors"];
 ///
 /// An index records [`Embedder::id`] and refuses to reopen under another, so
 /// two models' vectors never mix in one file.
+///
+/// # Examples
+///
+/// ```
+/// use lgwks_rag::{Embedder, RagError};
+///
+/// /// Two dimensions: one for a phrase, one for a single word.
+/// struct Shape;
+///
+/// impl Embedder for Shape {
+///     fn id(&self) -> &str {
+///         "shape-v1"
+///     }
+///
+///     fn dim(&self) -> usize {
+///         2
+///     }
+///
+///     fn embed(&self, texts: &[&str]) -> Result<Vec<Vec<f32>>, RagError> {
+///         let shape = |text: &&str| if text.contains(' ') { vec![1.0, 0.0] } else { vec![0.0, 1.0] };
+///         Ok(texts.iter().map(shape).collect())
+///     }
+/// }
+///
+/// assert_eq!(Shape.embed(&["one two", "one"])?, vec![vec![1.0, 0.0], vec![0.0, 1.0]]);
+/// # Ok::<(), RagError>(())
+/// ```
 pub trait Embedder: Send + Sync {
     /// A stable name for this model's vector space.
     fn id(&self) -> &str;
@@ -55,6 +92,17 @@ pub trait Embedder: Send + Sync {
 }
 
 /// A Model2Vec static embedding model loaded from disk.
+///
+/// # Examples
+///
+/// ```no_run
+/// use lgwks_rag::{Embedder, StaticEmbedder};
+/// # fn run() -> Result<(), lgwks_rag::RagError> {
+/// let embedder = StaticEmbedder::load("models/potion-retrieval-32M".as_ref())?;
+/// let vectors = embedder.embed(&["flights to Lisbon"])?;
+/// assert_eq!(vectors.first().map(Vec::len), Some(embedder.dim()));
+/// # Ok(()) }
+/// ```
 pub struct StaticEmbedder {
     /// `model2vec:` and the first 16 hex digits of the weights' BLAKE3 digest.
     id: String,
@@ -89,6 +137,17 @@ impl StaticEmbedder {
     /// # Errors
     ///
     /// [`RagError::Model`] when a file is missing, too large, or not that layout.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use lgwks_rag::{Embedder, StaticEmbedder};
+    /// # fn run() -> Result<(), lgwks_rag::RagError> {
+    /// let embedder = StaticEmbedder::load("models/potion-retrieval-32M".as_ref())?;
+    /// let vectors = embedder.embed(&["flights to Lisbon"])?;
+    /// assert_eq!(vectors.first().map(Vec::len), Some(embedder.dim()));
+    /// # Ok(()) }
+    /// ```
     pub fn load(dir: &Path) -> Result<Self, RagError> {
         let config: Value = read_json(&dir.join("config.json"))?;
         // Model2Vec writes `normalize` in every config; a config without it
@@ -132,6 +191,16 @@ impl StaticEmbedder {
     /// [`RagError::Input`] for a malformed id or a hub that is not HTTPS,
     /// [`RagError::Fetch`] when a download fails, then whatever
     /// [`StaticEmbedder::load`] refuses.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use lgwks_rag::{DEFAULT_MODEL, StaticEmbedder};
+    /// # fn run(hub: &str) -> Result<(), lgwks_rag::RagError> {
+    /// // `hub`: the HTTPS base of a Hugging Face-layout model hub or mirror.
+    /// let embedder = StaticEmbedder::fetch(hub, DEFAULT_MODEL, "models".as_ref())?;
+    /// # drop(embedder); Ok(()) }
+    /// ```
     pub fn fetch(hub: &str, model: &str, cache: &Path) -> Result<Self, RagError> {
         let base = hub.trim_end_matches('/');
         let scheme_ok = base
@@ -284,10 +353,7 @@ fn download(url: &str, target: &Path) -> Result<(), RagError> {
     )?;
     let tag = lgwks_std::random::bytes::<8>().map_err(RagError::fetch)?;
     let mut partial = target.as_os_str().to_owned();
-    partial.push(format!(
-        ".{:016x}.partial",
-        u64::from_le_bytes(tag)
-    ));
+    partial.push(format!(".{:016x}.partial", u64::from_le_bytes(tag)));
     let written = std::fs::File::create(&partial).and_then(|mut file| {
         std::io::Write::write_all(&mut file, response.body())?;
         file.sync_all()

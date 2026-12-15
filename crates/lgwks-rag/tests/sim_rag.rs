@@ -183,7 +183,13 @@ fn sim_rag_profile_reranks_locally_and_syncs_only_sealed() -> Result<(), RagErro
     fresh.learn("cooking recipe dinner food")?;
     let replayed = fresh.import_profile(&blob, &key);
     assert!(
-        matches!(replayed, Err(RagError::Stale { held: 6, offered: 5 })),
+        matches!(
+            replayed,
+            Err(RagError::Stale {
+                held: 6,
+                offered: 5
+            })
+        ),
         "a replayed older blob is refused, got {replayed:?}"
     );
     for position in [0, blob.len().midpoint(0), blob.len().saturating_sub(1)] {

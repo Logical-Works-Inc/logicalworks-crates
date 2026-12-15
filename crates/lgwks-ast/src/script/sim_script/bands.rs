@@ -38,7 +38,10 @@ impl std::fmt::Display for BandError {
             Self::Passthrough(ref error) => write!(out, "{error}"),
             Self::Unsaid(ref words) => write!(out, "no script in the band says {words:?}"),
             Self::Unplanted(ref lines) => write!(out, "the band never planted {lines:?}"),
-            Self::Replay { ref once, ref again } => {
+            Self::Replay {
+                ref once,
+                ref again,
+            } => {
                 write!(out, "one seed range traced {once:x?} and then {again:x?}")
             }
             Self::Identical(ref families) => write!(

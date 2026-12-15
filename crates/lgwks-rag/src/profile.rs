@@ -52,8 +52,8 @@ impl Profile {
         }
     }
 
-    /// How many events shaped it.
-    #[cfg(test)]
+    /// How many events shaped it: the profile's version, which an import
+    /// compares so a replayed older blob is refused.
     pub(crate) const fn events(&self) -> u64 {
         self.events
     }
@@ -180,6 +180,14 @@ impl Profile {
 ///
 /// Move-only and redacted: no `Clone`, a `Debug` that prints nothing secret,
 /// and its bytes overwritten on drop.
+///
+/// # Examples
+///
+/// ```
+/// use lgwks_rag::SealKey;
+/// let key = SealKey::from_bytes([7; 32]);
+/// assert!(format!("{key:?}").contains("redacted"));
+/// ```
 pub struct SealKey {
     /// The secret bytes, never printed.
     bytes: [u8; 32],
@@ -187,6 +195,15 @@ pub struct SealKey {
 
 impl SealKey {
     /// Hold `bytes` as a key, e.g. one read from the platform keychain.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lgwks_rag::SealKey;
+    /// // The 32 bytes come from the person's own key store, never from a constant.
+    /// let key = SealKey::from_bytes([7; 32]);
+    /// # drop(key);
+    /// ```
     #[must_use]
     pub const fn from_bytes(bytes: [u8; 32]) -> Self {
         Self { bytes }
@@ -197,6 +214,15 @@ impl SealKey {
     /// # Errors
     ///
     /// [`RagError::Store`] when the entropy source is unavailable.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lgwks_rag::SealKey;
+    /// let key = SealKey::generate()?;
+    /// # drop(key);
+    /// # Ok::<(), lgwks_rag::RagError>(())
+    /// ```
     pub fn generate() -> Result<Self, RagError> {
         lgwks_std::random::bytes::<32>()
             .map(Self::from_bytes)
