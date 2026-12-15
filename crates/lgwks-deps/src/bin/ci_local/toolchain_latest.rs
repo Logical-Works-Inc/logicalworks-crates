@@ -263,6 +263,21 @@ mod tests {
         Ok(())
     }
 
+    /// A root whose `[workspace]` lists no members is refused, never passed as
+    /// "0 members".
+    #[test]
+    fn a_root_with_no_members_list_is_refused() -> Outcome {
+        let fixture = workspace(LANES, "[workspace]\nresolver = \"3\"\n", &[])?;
+        let verdict = run(fixture.path())?;
+        assert_ne!(verdict.code, 0, "{}", verdict.detail);
+        assert!(
+            verdict.detail.contains("lists no [workspace] members"),
+            "{}",
+            verdict.detail
+        );
+        Ok(())
+    }
+
     /// The committed workspace holds the floor.
     #[test]
     fn the_committed_workspace_passes_the_lane() -> Outcome {
