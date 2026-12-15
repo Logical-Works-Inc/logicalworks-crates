@@ -613,7 +613,9 @@ mod tests {
         let mut offenders: Vec<&str> = register
             .approvals()
             .map(|entry| entry.owner())
-            .filter(|owner| !["lgwks_deps", "lgwks_std", "lgwks_ast"].contains(owner))
+            // lgwks_gpu owns gpui by ADR 0123: a storefront feature would make
+            // every lgwks_deps release wait on gpui's 579 packages.
+            .filter(|owner| !["lgwks_deps", "lgwks_std", "lgwks_ast", "lgwks_gpu"].contains(owner))
             .collect();
         offenders.sort_unstable();
         offenders.dedup();

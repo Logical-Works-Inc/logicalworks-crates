@@ -168,6 +168,7 @@ jobs:
               crates/lgwks-auth/*) kind=other ;;
               crates/lgwks-search/*) kind=other ;;
               crates/lgwks-rag/*) kind=other ;;
+              crates/lgwks-gpu/*) kind=other ;;
               crates/lgwks-std/tests/*|crates/lgwks-std/examples/*|crates/lgwks-std/benches/*) kind=other ;;
               crates/lgwks-ast/tests/*|crates/lgwks-ast/examples/*|crates/lgwks-ast/benches/*) kind=other ;;
               crates/lgwks-deps/tests/*|crates/lgwks-deps/examples/*|crates/lgwks-deps/benches/*) kind=other ;;

@@ -28,7 +28,16 @@ fn every_published_crate_has_a_consumer() -> Result<(), Box<dyn Error>> {
     let rows = repo_file("crates/lgwks-deps/src/bin/published_consumer/consumer.rs")?;
     let consumed: BTreeSet<&str> = rows
         .lines()
-        .filter_map(|line| line.trim().strip_prefix("name: \"")?.strip_suffix("\","))
+        .map(str::trim)
+        .filter_map(|line| {
+            line.strip_prefix("name: \"")
+                .and_then(|rest| rest.strip_suffix("\","))
+                .or_else(|| {
+                    line.strip_prefix("Row::linked(\"")?
+                        .split_once('"')
+                        .map(|(name, _)| name)
+                })
+        })
         .collect();
     assert!(
         published.len() >= 6,
