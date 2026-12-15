@@ -122,6 +122,8 @@ mod sim_check_report;
 #[cfg(unix)]
 mod sim_churn_slot;
 mod sim_dependency_policy;
+/// Every indexed member held to the docs.rs lane under seeded drift.
+mod sim_docs_index;
 mod sim_freshness_cli;
 mod sim_invariant_register;
 mod sim_job_limits;
@@ -145,8 +147,6 @@ mod sim_policy_properties;
 /// The `ci-receipt` write against a neighbour that holds its temporary names.
 mod sim_receipt_temp;
 mod sim_register_policy;
-/// Every indexed member held to the docs.rs lane under seeded drift.
-mod sim_docs_index;
 /// Every release pin site held to the member manifests under seeded drift.
 mod sim_release_pins;
 mod sim_requirements_pages;

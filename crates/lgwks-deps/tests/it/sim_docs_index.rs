@@ -23,6 +23,9 @@ type TestResult = Result<(), Box<dyn Error>>;
 /// How many drifted trees each run judges; each is text in memory, no disk.
 const SEEDS: u64 = 1_024;
 
+/// One seed's drifted members, drifted index and the problems the model expects.
+type Drift = (Vec<Member>, String, BTreeSet<String>);
+
 /// The table a manifest declares for docs.rs and the docs.rs lane.
 const DOCS_TABLE: &str = "[package.metadata.docs.rs]";
 
@@ -70,11 +73,7 @@ fn undocumented(members: &[Member], index: &str) -> BTreeSet<String> {
 }
 
 /// One seed's drifted members and index, and the problems the model expects.
-fn mutate(
-    members: &[Member],
-    index: &str,
-    rng: &mut Rng,
-) -> Result<(Vec<Member>, String, BTreeSet<String>), Box<dyn Error>> {
+fn mutate(members: &[Member], index: &str, rng: &mut Rng) -> Result<Drift, Box<dyn Error>> {
     let mut drifted = members.to_vec();
     let mut text = index.to_owned();
     let mut expected = BTreeSet::new();
