@@ -479,30 +479,43 @@ fn bump(members: &[Release], plan: &[Release]) -> Result<Vec<Release>, CutError>
 
 /// `site`'s text with every pin of a member written at that member's version.
 fn rewrite(site: &Site, members: &[Release]) -> Result<String, CutError> {
-    let outside = || CutError::Outside {
-        label: site.label.clone(),
-    };
-    let mut text = String::with_capacity(site.text.len());
-    let mut cursor = 0_usize;
+    let mut edits = Vec::new();
     for pin in locate(site.kind, &site.text, members) {
         let Some(member) = members.iter().find(|member| member.0 == pin.name) else {
             continue;
         };
-        if pin.value == member.1 {
-            continue;
+        if pin.value != member.1 {
+            edits.push((
+                pin.at,
+                pin.at.saturating_add(pin.value.len()),
+                member.1.as_str(),
+            ));
         }
-        let Some(kept) = site.text.get(cursor..pin.at) else {
-            return refuse(outside(), "rewrite");
-        };
-        text.push_str(kept);
-        text.push_str(&member.1);
-        cursor = pin.at.saturating_add(pin.value.len());
     }
-    let Some(rest) = site.text.get(cursor..) else {
-        return refuse(outside(), "rewrite");
+    splice(&site.label, &site.text, &edits)
+}
+
+/// `text` with each `(start, end, new)` edit put in place of `start..end`; the
+/// edits must lie in order, apart and inside `text`, or the site `label` is refused.
+fn splice(label: &str, text: &str, edits: &[(usize, usize, &str)]) -> Result<String, CutError> {
+    let outside = || CutError::Outside {
+        label: label.to_owned(),
     };
-    text.push_str(rest);
-    Ok(text)
+    let mut spliced = String::with_capacity(text.len());
+    let mut cursor = 0_usize;
+    for &(start, end, new) in edits {
+        let Some(kept) = text.get(cursor..start) else {
+            return refuse(outside(), "splice");
+        };
+        spliced.push_str(kept);
+        spliced.push_str(new);
+        cursor = end;
+    }
+    let Some(rest) = text.get(cursor..) else {
+        return refuse(outside(), "splice");
+    };
+    spliced.push_str(rest);
+    Ok(spliced)
 }
 
 /// Every site of `sites` with the versions `plan` asks for written at each of
@@ -544,4 +557,35 @@ pub fn cut(sites: &[Site], plan: &[Release]) -> Result<Vec<Site>, CutError> {
         );
     }
     Ok(after)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CutError, splice};
+
+    /// Whether `spliced` is the refusal of the site `label`.
+    fn refuses(spliced: &Result<String, CutError>, label: &str) -> bool {
+        matches!(spliced, Err(CutError::Outside { label: held }) if held == label)
+    }
+
+    #[test]
+    fn splice_puts_each_edit_in_place_and_keeps_every_other_byte() {
+        let spliced = splice("a", "one two three", &[(0, 3, "1"), (8, 13, "3")]);
+        assert!(
+            matches!(&spliced, Ok(text) if text == "1 two 3"),
+            "two edits: {spliced:?}"
+        );
+    }
+
+    #[test]
+    fn splice_refuses_edits_that_overlap() {
+        let spliced = splice("site", "abcdef", &[(0, 3, "x"), (1, 2, "y")]);
+        assert!(refuses(&spliced, "site"), "{spliced:?}");
+    }
+
+    #[test]
+    fn splice_refuses_an_edit_past_the_end_of_the_text() {
+        let spliced = splice("site", "abc", &[(0, 99, "x")]);
+        assert!(refuses(&spliced, "site"), "{spliced:?}");
+    }
 }

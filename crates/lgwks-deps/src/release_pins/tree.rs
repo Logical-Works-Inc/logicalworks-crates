@@ -253,8 +253,11 @@ pub fn read_tree(root: &Path) -> Result<Vec<Site>, CutError> {
 /// # Errors
 ///
 /// [`CutError::Outside`] for trees that do not line up or a label that leaves
-/// `root`, found before the first write, and [`CutError::Io`] for a write that
-/// fails; files written before it stay written, and the same plan run again
+/// `root`, found before the first write, [`CutError::Locked`] when another
+/// writer holds the tree's lock file (`.release-pins.lock`, taken for the writes
+/// only), [`CutError::Changed`] when a file no longer holds the text it was read
+/// with (it is left as the other writer left it, and nothing after it is
+/// written), and [`CutError::Io`] for a write that fails; files written before it stay written, and the same plan run again
 /// finishes the rest. `cargo run --locked` refuses a half-cut tree, so run the
 /// built `target/debug/release-pins` again.
 ///
@@ -292,14 +295,88 @@ pub fn write_tree(root: &Path, before: &[Site], after: &[Site]) -> Result<Vec<St
         }
         let path = target(root, &new.label)?;
         if old.text != new.text {
-            changed.push((path, new));
+            changed.push((path, old, new));
         }
     }
+    if changed.is_empty() {
+        return Ok(Vec::new());
+    }
+    let _held = lock_tree(root)?;
     let mut written = Vec::with_capacity(changed.len());
-    for (path, site) in changed {
-        lgwks_std::fs::replace(&path, site.text.as_bytes())
+    for (path, old, new) in changed {
+        if read_text(&path)? != old.text {
+            return refuse(
+                CutError::Changed {
+                    label: new.label.clone(),
+                },
+                "write_tree",
+            );
+        }
+        lgwks_std::fs::replace(&path, new.text.as_bytes())
             .map_err(|cause| io_at(&path)(io::Error::from(cause)))?;
-        written.push(site.label.clone());
+        written.push(new.label.clone());
     }
     Ok(written)
+}
+
+/// The lock file of a tree, beside its manifests; it stays after a run, ignored by git.
+const LOCK_NAME: &str = ".release-pins.lock";
+
+/// The exclusive lock on the tree at `root`, held until the file drops, so two
+/// writers never replace one path at once (`lgwks_std::fs::replace` takes one
+/// writer per path).
+fn lock_tree(root: &Path) -> Result<fs::File, CutError> {
+    let path = root.join(LOCK_NAME);
+    let file = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&path)
+        .map_err(io_at(&path))?;
+    match file.try_lock() {
+        Ok(()) => Ok(file),
+        Err(fs::TryLockError::WouldBlock) => refuse(CutError::Locked { path }, "lock_tree"),
+        Err(fs::TryLockError::Error(cause)) => Err(io_at(&path)(cause)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CutError, Path, label_of};
+
+    /// Whether `label` is the refusal of `path`.
+    fn refused(label: &Result<String, CutError>) -> bool {
+        matches!(label, Err(CutError::Outside { .. }))
+    }
+
+    #[test]
+    fn label_of_joins_the_parts_below_the_root() {
+        let label = label_of(Path::new("/root"), Path::new("/root/crates/a/Cargo.toml"));
+        assert!(
+            matches!(&label, Ok(text) if text == "crates/a/Cargo.toml"),
+            "{label:?}"
+        );
+    }
+
+    #[test]
+    fn label_of_refuses_a_path_that_is_not_below_the_root() {
+        let label = label_of(Path::new("/root"), Path::new("/elsewhere/Cargo.toml"));
+        assert!(refused(&label), "{label:?}");
+    }
+
+    #[test]
+    fn label_of_refuses_a_parent_step_below_the_root() {
+        let label = label_of(Path::new("/root"), Path::new("/root/../Cargo.toml"));
+        assert!(refused(&label), "{label:?}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn label_of_refuses_a_part_that_is_not_utf8() {
+        use std::ffi::OsString;
+        use std::os::unix::ffi::OsStringExt as _;
+        let bytes = OsString::from_vec(vec![b'a', 0xff]);
+        let label = label_of(Path::new("/root"), &Path::new("/root").join(bytes));
+        assert!(refused(&label), "{label:?}");
+    }
 }

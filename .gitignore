@@ -48,3 +48,6 @@ __pycache__/
 evidence/
 acceptance-artifact/
 target/nextest/
+
+# release-pins holds this lock file under the repository root while it writes.
+/.release-pins.lock

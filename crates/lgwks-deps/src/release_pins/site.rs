@@ -220,6 +220,17 @@ pub enum CutError {
         /// The label.
         label: String,
     },
+    /// Another writer holds the lock file of the tree.
+    Locked {
+        /// The lock file.
+        path: PathBuf,
+    },
+    /// A file no longer holds the text the cut was made over, so another
+    /// writer changed it after it was read and it is left as that writer left it.
+    Changed {
+        /// The site.
+        label: String,
+    },
 }
 
 impl fmt::Display for CutError {
@@ -261,6 +272,15 @@ impl fmt::Display for CutError {
             Self::Outside { ref label } => {
                 write!(formatter, "{label} is not a path inside the tree")
             }
+            Self::Locked { ref path } => {
+                write!(formatter, "{} is held by another writer", path.display())
+            }
+            Self::Changed { ref label } => {
+                write!(
+                    formatter,
+                    "{label} changed after it was read; run the plan again"
+                )
+            }
         }
     }
 }
@@ -277,7 +297,9 @@ impl std::error::Error for CutError {
             | Self::BadVersion { .. }
             | Self::Downgrade { .. }
             | Self::Drift { .. }
-            | Self::Outside { .. } => None,
+            | Self::Outside { .. }
+            | Self::Locked { .. }
+            | Self::Changed { .. } => None,
         }
     }
 }
