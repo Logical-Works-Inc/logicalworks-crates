@@ -507,7 +507,13 @@ fn engine_settings_that_are_not_utf8_are_refused_by_name() -> Result<(), RagErro
     let keyed = (ENGINE_KEY_VAR, "LGWKS_RAG_SIM_KEY");
     let engine_reason = format!("{ENGINE_VAR} is not UTF-8");
     let key_env_reason = format!("{ENGINE_KEY_VAR} is not UTF-8");
-    let cases: [(&[(&str, &str)], (&str, &std::ffi::OsStr), &str); 3] = [
+    /// The UTF-8 settings, the one raw setting, and the reason the refusal names.
+    type Case<'case> = (
+        &'case [(&'case str, &'case str)],
+        (&'case str, &'case std::ffi::OsStr),
+        &'case str,
+    );
+    let cases: [Case<'_>; 3] = [
         (&[], (ENGINE_VAR, bad), &engine_reason),
         (&[https], (ENGINE_KEY_VAR, bad), &key_env_reason),
         (
