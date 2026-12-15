@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use crate::cap::{Cap, Deficit, Demand, uncovered};
 use crate::ecs::{RunFeed, RunFeedError, RunOutcome, RunTicket};
@@ -54,11 +54,10 @@ impl Host {
         F: Fn(Scope, I) -> Fut,
         Fut: Future<Output = Result<O, FlowError>>,
     {
-        let started = Instant::now();
-        // The report's elapsed time, read on this host's clock rather than the
-        // wall: on a wall clock this is the same real interval `started` bounds
-        // for admission, and on a virtual clock it is the driven counter, so a
-        // simulation owns the reported time exactly.
+        // Read once on this host's clock, and the origin of both the admission
+        // wait and the report's elapsed time: on a wall clock that is real time,
+        // on a virtual one the driven counter, so a simulation owns every timing
+        // this call reads and one seed gives one trace.
         let started_at = self.inner.clock.now();
         let task_name = task.name_owned();
         let resume = plan.run();
@@ -169,7 +168,7 @@ impl Host {
 
         // Admission first, so a run that never starts is never counted as one
         // and never leaves a step in the trail.
-        let permit = match self.admit(started, &task_name).await {
+        let permit = match self.admit(started_at, &task_name).await {
             Ok(permit) => permit,
             Err(failure) => {
                 let disposition = failure.disposition();
