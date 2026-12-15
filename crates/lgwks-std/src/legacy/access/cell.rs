@@ -1,11 +1,12 @@
 //! Cells: one column of one cracked row, decoded.
 //!
-//! Byte, 16-bit and 32-bit integers become [`CellValue::Integer`]; money is
+//! Byte, 16-bit and 32-bit integers become [`CellValue::Integer`](crate::legacy::access::CellValue::Integer); money is
 //! an exact decimal of scale 4; a datetime is an IEEE double of days since
 //! 1899-12-30 whose fraction is the time of day, taken apart in integers so
 //! no float arithmetic decides a millisecond. A memo is read only when its
 //! value sits in the row (flag 0x80 on the 12-byte long-value header); one on
-//! long-value pages is an [`AccessError::UnsupportedType`], so its table alone
+//! long-value pages is an
+//! [`AccessError::UnsupportedType`](crate::legacy::access::AccessError::UnsupportedType), so its table alone
 //! is unreadable.
 
 use super::row::{Malformed, RowView};
@@ -176,7 +177,7 @@ fn unsupported<T>(table: &str, column: &Column, kind: ColumnKind) -> Result<T, A
     })
 }
 
-/// Decodes `column` from `view`; an absent value is [`CellValue::Null`].
+/// Decodes `column` from `view`; an absent value is [`CellValue::Null`](crate::legacy::access::CellValue::Null).
 ///
 /// Every cell is charged to the output budget, and every text byte after it.
 pub(crate) fn decode(
