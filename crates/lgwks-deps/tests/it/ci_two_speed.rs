@@ -219,8 +219,8 @@ fn the_queue_runs_what_a_pull_request_skips() -> TestResult {
 /// Source: ADR 0127, the 71 pull request runs of 2026-12-12 to 2026-12-15. The workspace slices,
 /// bot-rest, bot-it-g3 and bot-it-g4 failed pull requests (22, 10, 3 and 1 times); the rows marked
 /// `queue` failed none. Requirement proved: every row that caught a defect runs on every pull
-/// request, a `queue` row names a crate of the tree, and a pull request runs it, and the
-/// no-default suite, when it changes that crate.
+/// request, a `queue` row names a crate of the tree, and a pull request runs it when it changes
+/// that crate.
 #[test]
 fn a_row_that_caught_a_defect_runs_on_every_pull_request() -> TestResult {
     let text = workflow()?;
@@ -244,12 +244,115 @@ fn a_row_that_caught_a_defect_runs_on_every_pull_request() -> TestResult {
         text.contains("      own: ${{ steps.classify.outputs.own }}\n"),
         "the changes job hands the touched crates to its dependents"
     );
-    let nodefault = job_conditions(&text)
+    Ok(())
+}
+
+/// The no-default suite's job `if`; `nodefault_runs` reads it for a pull request.
+const NODEFAULT: &str = "needs.changes.outputs.code == 'true' && needs.changes.outputs.bot != 'false' && (github.event_name != 'pull_request' || contains(needs.changes.outputs.own, ' all ') || contains(needs.changes.outputs.own, ' lgwks-bot '))";
+
+/// Whether `NODEFAULT` holds on a pull request with the `changes` outputs `written`.
+fn nodefault_runs(
+    written: &std::collections::BTreeMap<String, String>,
+) -> Result<bool, Box<dyn Error>> {
+    let read = |key: &str| written.get(key).map(String::as_str);
+    let own = read("own").ok_or("the step wrote no `own`")?;
+    Ok(read("code") == Some("true")
+        && read("bot") != Some("false")
+        && (own.contains(" all ") || own.contains(" lgwks-bot ")))
+}
+
+/// Source: the risk review of PR 1335 (ci.yml, `tests_nodefault`): the test held only the
+/// `lgwks-bot` arm, so a change that dropped the ` all ` arm passed. Requirement proved: the job's
+/// `if` is `NODEFAULT`, and driven by the `changes` step's real outputs it runs on a pull request
+/// that changes `lgwks_bot`, a workspace build input or has no listing, and skips one that leaves
+/// the bot suite's inputs alone.
+#[test]
+fn the_no_default_suite_runs_when_the_bot_suite_or_the_workspace_changes() -> TestResult {
+    let text = workflow()?;
+    let held = job_conditions(&text)
         .into_iter()
         .find_map(|(id, held)| (id == "tests_nodefault").then_some(held))
         .flatten()
         .ok_or("tests_nodefault has no `if`")?;
-    assert!(nodefault.contains("contains(needs.changes.outputs.own, ' lgwks-bot ')"));
+    assert_eq!(held, NODEFAULT);
+    let fixture = crate::ci_changes::Fixture::new("nodefault", &[("Cargo.toml", "[workspace]\n")])?;
+    let cases = [
+        ("failed-listing", "", 1, true),
+        ("bot-source", "crates/lgwks-bot/src/lib.rs", 0, true),
+        ("std-source", "crates/lgwks-std/src/fs.rs", 0, true),
+        ("lock", "Cargo.lock", 0, true),
+        ("std-test", "crates/lgwks-std/tests/fs.rs", 0, false),
+        ("auth", "crates/lgwks-auth/src/kem.rs", 0, false),
+        ("reader-page", "docs/guide.md", 0, false),
+    ];
+    for (case, listing, exit, runs) in cases {
+        let (_, written) = fixture.classify(listing, exit)?;
+        assert_eq!(nodefault_runs(&written)?, runs, "{case}: {written:?}");
+    }
+    fixture.finish()
+}
+
+/// Each step of job `id`, its lines joined.
+fn job_steps(text: &str, id: &str) -> Vec<String> {
+    let header = format!("  {id}:");
+    let mut inside = false;
+    let mut steps: Vec<String> = Vec::new();
+    for line in text.lines() {
+        if line == header {
+            inside = true;
+            continue;
+        }
+        if !inside {
+            continue;
+        }
+        let next_job = line.starts_with("  ") && !line.starts_with("   ");
+        if next_job || (!line.is_empty() && !line.starts_with(' ')) {
+            break;
+        }
+        if line.starts_with("      - ") {
+            steps.push(String::new());
+        }
+        if let Some(step) = steps.last_mut() {
+            step.push_str(line);
+            step.push('\n');
+        }
+    }
+    steps
+}
+
+/// Source: the risk review of PR 1335 (ci.yml, the workspace and app run steps): a step of
+/// `tests_linux` that does not read `ROUTED` runs on a row a pull request routed off. Requirement
+/// proved: every step after the checkout reads `env.ROUTED == 'true'` first, except the last, the
+/// kache drain, which runs `always()` (INV-CI-KACHE-1).
+#[test]
+fn every_linux_row_step_after_the_checkout_reads_routed() -> TestResult {
+    let text = workflow()?;
+    let steps = job_steps(&text, "tests_linux");
+    let checkout = steps
+        .iter()
+        .position(|step| step.starts_with("      - uses: actions/checkout@"))
+        .ok_or("tests_linux has no checkout")?;
+    let after = steps
+        .get(checkout.saturating_add(1)..)
+        .ok_or("no step follows the checkout")?;
+    let (drain, routed) = after.split_last().ok_or("no step follows the checkout")?;
+    assert!(
+        routed.len() >= 9,
+        "the row's steps are read: {}",
+        routed.len()
+    );
+    assert!(
+        drain.contains(
+            "        if: ${{ always() }}\n        uses: ./.github/actions/kache-report\n"
+        ),
+        "the last step drains kache: {drain}"
+    );
+    for step in routed {
+        assert!(
+            step.contains("\n        if: env.ROUTED == 'true'"),
+            "a step runs on a routed-off row: {step}"
+        );
+    }
     Ok(())
 }
 

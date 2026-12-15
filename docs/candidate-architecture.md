@@ -18,7 +18,7 @@ graph LR
   floor[Workspace lint floor] --> flags[lgwks_std::fs::OpenFlags]
   search --> storefront[lgwks_storefront]
   gpu[lgwks_gpu: gpui 0.3.0] --> toolchain[rust-version 1.100.1]
-  ci[CI gate: pull request rows, then the merge queue] --> gpu
+  ci[CI gate: pull request rows, then the merge queue] --> toolchain
 ```
 
 | Node | Candidates | Chosen | Reverses when | ADR |

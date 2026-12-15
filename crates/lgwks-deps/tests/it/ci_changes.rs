@@ -243,8 +243,9 @@ fn a_failed_listing_is_code_and_a_docs_listing_is_not() -> TestResult {
 
 /// Source: ADR 0127, PR runs 2026-12-12 to 2026-12-15: 14 Linux rows failed no pull request in
 /// 71 runs and cost about 45 runner-minutes of each one. Requirement proved: `own` names each
-/// crate a changed path lies in, once; a workspace build input, a workflow or a failed listing is
-/// ` all `, so every QUEUE row runs; a reader page, a contract or a bench names no crate.
+/// crate a changed path lies in, once, `lgwks_bot`'s among them for every path its suite reads
+/// (another crate's source or test support, `contract/`, a bench); each workspace build input and
+/// a failed listing is ` all `, so every QUEUE row runs; a reader page names no crate.
 #[test]
 fn a_queue_row_runs_on_a_pull_request_that_touches_its_crate() -> TestResult {
     let fixture = Fixture::new("own", &[("Cargo.toml", "[workspace]\n")])?;
@@ -258,6 +259,19 @@ fn a_queue_row_runs_on_a_pull_request_that_touches_its_crate() -> TestResult {
             " lgwks-bot lgwks-std ",
         ),
         (
+            "std-source",
+            "crates/lgwks-std/src/a.rs",
+            0,
+            " lgwks-std lgwks-bot ",
+        ),
+        (
+            "std-test-support",
+            "crates/lgwks-std/tests/support/prop.rs",
+            0,
+            " lgwks-std lgwks-bot ",
+        ),
+        ("std-test", "crates/lgwks-std/tests/fs.rs", 0, " lgwks-std "),
+        (
             "auth-test",
             "crates/lgwks-auth/tests/kem.rs",
             0,
@@ -267,24 +281,36 @@ fn a_queue_row_runs_on_a_pull_request_that_touches_its_crate() -> TestResult {
             "lock",
             "crates/lgwks-auth/src/a.rs\nCargo.lock",
             0,
-            " lgwks-auth all ",
+            " lgwks-auth all lgwks-bot ",
         ),
-        ("workflow", ".github/workflows/ci.yml", 0, " all "),
-        ("toolchain", "rust-toolchain.toml", 0, " all "),
-        ("nextest", ".config/nextest.toml", 0, " all "),
-        ("lane-table", "scripts/gate-lanes.toml", 0, " all "),
-        (
-            "no-crate",
-            "docs/guide.md\ncontract/PUBLIC_SURFACE.toml\nbench/async/main.rs",
-            0,
-            " ",
-        ),
+        ("contract", "contract/PUBLIC_SURFACE.toml", 0, " lgwks-bot "),
+        ("bench", "bench/async/main.rs", 0, " lgwks-bot "),
+        ("reader-page", "docs/guide.md", 0, " "),
     ];
     for (case, listing, exit, own) in cases {
         let (status, written) = fixture.classify(listing, exit)?;
         assert_eq!(status, Some(0), "{case}: the step must not fail the run");
         assert_eq!(written.get("own").map(String::as_str), Some(own), "{case}");
     }
+    // Each workspace build input, listed here and not drawn from the step's patterns.
+    for input in [
+        "Cargo.toml",
+        "Cargo.lock",
+        "rust-toolchain.toml",
+        ".cargo/config.toml",
+        ".config/nextest.toml",
+        ".github/workflows/ci.yml",
+        ".github/actions/hosted-rust/action.yml",
+        "scripts/gate-lanes.toml",
+    ] {
+        let (_, written) = fixture.classify(input, 0)?;
+        let own = written.get("own").ok_or("the step wrote no `own`")?;
+        assert!(own.contains(" all "), "{input} is a build input: {own:?}");
+    }
+    // A crate with no route of its own is still named, so its job can select on it.
+    let (_, written) = fixture.classify("crates/lgwks-gpu/src/window.rs", 0)?;
+    let own = written.get("own").ok_or("the step wrote no `own`")?;
+    assert!(own.contains(" lgwks-gpu "), "lgwks-gpu: {own:?}");
     fixture.finish()
 }
 
@@ -621,6 +647,11 @@ fn every_file_lgwks_bot_includes_routes_the_bot_rows_on() -> TestResult {
             written.get("bot").map(String::as_str),
             Some("true"),
             "lgwks_bot includes {path}, so a change to it runs the bot rows"
+        );
+        let own = written.get("own").ok_or("the step wrote no `own`")?;
+        assert!(
+            own.contains(" lgwks-bot "),
+            "lgwks_bot includes {path}, so a change to it runs its `queue` rows: {own:?}"
         );
     }
     fixture.finish()

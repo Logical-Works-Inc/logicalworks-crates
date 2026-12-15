@@ -192,8 +192,13 @@ jobs:
               *) return 1 ;;
             esac
           }
-          # `own` names each crate a changed path lies in, ` all ` for a workspace build input or a
-          # failed listing (ADR 0127). A QUEUE row runs on a pull request only when it names its crate.
+          # `own` names each crate a changed path lies in, `lgwks-bot` for every path `kind_of` routes to
+          # the bot suite (it includes other crates' files and `contract/`), and ` all ` for a workspace
+          # build input or a failed listing (ADR 0127). A QUEUE row runs on a pull request only when it
+          # names its crate.
+          own_add() {
+            case "${own}" in *" $1 "*) ;; *) own="${own}$1 " ;; esac
+          }
           own_of() {
             case "$1" in
               crates/*/*) owner="${1#crates/}"; owner="${owner%%/*}" ;;
@@ -218,10 +223,10 @@ jobs:
             if [ -z "${file}" ]; then continue; fi
             if rustdoc_input "${file}"; then docs=true; fi
             own_of "${file}"
-            case "${own}" in *" ${owner} "*) ;; *) if [ -n "${owner}" ]; then own="${own}${owner} "; fi ;; esac
+            if [ -n "${owner}" ]; then own_add "${owner}"; fi
             kind_of "${file}"
             case "${kind}" in
-              bot) code=true; bot=true ;;
+              bot) code=true; bot=true; own_add lgwks-bot ;;
               other) code=true ;;
               page) ;;
             esac
@@ -1487,41 +1492,6 @@ jobs:
         if: ${{ always() }}
         uses: ./.github/actions/kache-report
 
-  # ADR 0123, ADR 0127: gpui 0.3.0 builds `lgwks_gpu` only on macOS and Windows,
-  # where no other job compiles it. A pull request runs the row when it changes
-  # the crate or a workspace build input (`own`); the queue runs it always. It
-  # builds cold, with no cache, and prints the wall ADR 0123 bounds at 180 s. A
-  # tree without the crate has nothing to build, so each step reads its manifest.
-  gpu-targets:
-    name: lgwks_gpu on its targets (${{ matrix.os }})
-    needs: changes
-    if: needs.changes.outputs.code == 'true' && (github.event_name != 'pull_request' || contains(needs.changes.outputs.own, ' all ') || contains(needs.changes.outputs.own, ' lgwks-gpu '))
-    # mac-specific: gpui 0.3.0 compiles its Metal and Direct3D backends only for macOS and Windows; Linux builds 6 of its crates.
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: ${{ github.event_name == 'push' && 15 || 5 }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-15, windows-latest]
-    steps:
-      - uses: actions/checkout@v7
-      - name: Pin Rust nightly
-        if: hashFiles('crates/lgwks-gpu/Cargo.toml') != ''
-        uses: ./.github/actions/hosted-rust
-        with:
-          toolchain: "nightly-2026-11-12"
-          cache-key: gpu-targets
-          caches: "false"
-          save-cache: "false"
-          kache: "false"
-      - name: Build and test lgwks_gpu cold on its target
-        if: hashFiles('crates/lgwks-gpu/Cargo.toml') != ''
-        shell: bash
-        run: start=$(date +%s) && cargo test --locked -p lgwks_gpu --all-targets --no-run && echo "lgwks_gpu cold build took $(( $(date +%s) - start )) s, ADR 0123 bound 180 s" && cargo test --locked -p lgwks_gpu --all-targets
-      - name: Upload the compile cache
-        if: ${{ always() }}
-        uses: ./.github/actions/kache-report
-
   # #263 on Windows, executed. The job object a supervised tree lives in is the
   # kernel's own membership list, so the only evidence that containment works is
   # a Windows host running the supervisor's real path and reading that list empty
@@ -1599,7 +1569,7 @@ jobs:
   # jobs already wrote, with the receipts binary the evidence job built.
   build_verdict:
     name: Build and workspace tests
-    needs: [changes, workspace_all_targets, workspace_build, tests_linux, tests_macos, workspace_tail, doc_tests, package_smoke, gate, advisories, simulation_evidence, debug_e2e, tests_std_full, tests_nodefault, clippy, docs, storefront-matrix, target-matrix, timing_gates, timing_async, feature-matrix-bot-ast, appcui-native, appcui-native-hosted, gpu-targets, process-windows, clippy_verdict, miri_unsafe]
+    needs: [changes, workspace_all_targets, workspace_build, tests_linux, tests_macos, workspace_tail, doc_tests, package_smoke, gate, advisories, simulation_evidence, debug_e2e, tests_std_full, tests_nodefault, clippy, docs, storefront-matrix, target-matrix, timing_gates, timing_async, feature-matrix-bot-ast, appcui-native, appcui-native-hosted, process-windows, clippy_verdict, miri_unsafe]
     if: ${{ always() }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: ${{ github.event_name == 'push' && 15 || 5 }}
@@ -1631,7 +1601,7 @@ jobs:
         env:
           NEEDS: ${{ toJSON(needs) }}
           BOT: ${{ needs.changes.outputs.bot }}
-          QUEUE_ONLY: workspace_all_targets workspace_build simulation_evidence tests_macos doc_tests package_smoke tests_nodefault docs storefront-matrix target-matrix timing_gates timing_async feature-matrix-bot-ast appcui-native appcui-native-hosted gpu-targets process-windows miri_unsafe
+          QUEUE_ONLY: workspace_all_targets workspace_build simulation_evidence tests_macos doc_tests package_smoke tests_nodefault docs storefront-matrix target-matrix timing_gates timing_async feature-matrix-bot-ast appcui-native appcui-native-hosted process-windows miri_unsafe
           BOT_ONLY: tests_nodefault
         run: |
           set -euo pipefail

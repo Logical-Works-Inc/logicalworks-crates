@@ -1,8 +1,10 @@
 # ADR 0127: a pull request runs what has caught defects, and the merge queue runs the rest
 
-Status: **proposed**, 2026-12-15.
+Status: **accepted**, 2026-12-15.
+Approved-By: AskUserQuestion 0d5e2702-6de6-5611-b6bc-30888fd12afb/toolu_01PXSYVyCgTcp4pLmxSqHmmo
+Director answer: "Accept ADR 0127 (Recommended)"
 Node: ci
-Decision: a pull request runs the gate, the lints and the rows that failed a pull request, plus the `queue` rows of each crate it changes; the merge queue runs every job; the slices that only rebuilt one suite are merged.
+Decision: a pull request runs the gate, the lints, the rows that failed a pull request and the `queue` rows of each crate it changes; the merge queue runs every job; slices that rebuilt one suite are merged.
 Candidates: yield and owner presubmit with the full suite in the merge queue (about 68 runner-minutes a pull request); postsubmit with auto-revert (17 of 19 main runs red today); crate-graph selection alone (7% fewer rows); the layout tuned (about 95 runner-minutes, main still red).
 Reverses when: a `queue` row evicts more than 1 in 10 queued pull requests in a week, or the required rows end past 300 s at p50.
 
@@ -60,8 +62,8 @@ Ours beats Rust's PR loop by 10x on wall (236 s against about 40 min) and keeps 
 
 ## Decision
 
-1. The `changes` job writes `own`: each crate a changed path lies in, or ` all ` for a workspace build input, a
-   workflow, `scripts/` or a failed listing.
+1. The `changes` job writes `own`: each crate a changed path lies in, `lgwks-bot` for every path the bot suite
+   reads, or ` all ` for a workspace build input, a workflow, `scripts/` or a failed listing.
 2. A `tests_linux` row that failed no pull request in the 71 runs carries `queue: <crate>`. A pull request runs it only
    when `own` names that crate or ` all `. The no-default suite runs on a pull request only when `own` names `lgwks-bot`.
 3. The doc tests and the simulation evidence join QUEUE_ONLY. The Linux receipt is recorded where every bot row runs.
@@ -69,9 +71,8 @@ Ours beats Rust's PR loop by 10x on wall (236 s against about 40 min) and keeps 
 5. The `main` ruleset requires the merge queue, so every QUEUE_ONLY job and `queue` row passes before a commit lands.
 6. The Linux rows compile through kache only on a `main` push. Through it a slice built in 229 s against 63 s
    without (run 49572501339), and 50 `main` rows ran past 280 s, so a queue run would pass its 5-minute limit.
-7. The `gpu-targets` job builds and tests `lgwks_gpu` cold on hosted macOS and Windows, where gpui 0.3.0 builds 357
-   and 317 crates against 6 on Linux. A pull request runs it when `own` names `lgwks-gpu` or ` all `; it prints the
-   cold build wall that ADR 0123 bounds at 180 s.
+7. `own` names `lgwks-gpu` for `crates/lgwks-gpu`, as for any crate, so the job that builds that crate on macOS and
+   Windows (ADR 0123) can select on it.
 
 ## Alternatives rejected
 
@@ -85,7 +86,8 @@ Ours beats Rust's PR loop by 10x on wall (236 s against about 40 min) and keeps 
 - A pull request that changes no `queue` crate spends about 53 runner-minutes, one that changes `lgwks_bot` about 88.
   These are estimates from the measured row costs; the run of this change measures them.
 - A defect only a `queue` row catches evicts its pull request from the queue, one queue run later.
-- Point 5 is a ruleset change only the Director makes. Until it lands, `queue` rows run after merge, as today.
+- Point 5 is a ruleset change the Director approved after #1333. This change merges only through the queue: merged
+  before it, a pull request would skip the `queue` rows and QUEUE_ONLY jobs with nothing to run them before `main`.
 - `main` must be green first: the queue fails every batch while the `wasm32-wasip1` break stands.
 
 ## Correspondence
@@ -95,4 +97,6 @@ Refines ADR 0086. Keeps ADR 0011 (docs-only) and ADR 0042 (platform rows).
 ## Verification
 
 `a_queue_row_runs_on_a_pull_request_that_touches_its_crate`, `a_row_that_caught_a_defect_runs_on_every_pull_request`,
-`the_queue_runs_what_a_pull_request_skips`, the `gate-parity` lane.
+`the_queue_runs_what_a_pull_request_skips`, `the_no_default_suite_runs_when_the_bot_suite_or_the_workspace_changes`,
+`every_linux_row_step_after_the_checkout_reads_routed`, `sim_a_pull_request_runs_its_crates_rows_and_every_slice_once`,
+the `gate-parity` lane.

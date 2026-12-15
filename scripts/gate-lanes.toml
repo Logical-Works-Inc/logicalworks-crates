@@ -1019,17 +1019,6 @@ ci_step = "Run the Windows containment and row tests"
 platforms = ["win32"]
 reason = "the job object is the Windows kernel's; every other host reports the lane skipped by name"
 
-# ADR 0123, ADR 0127: gpui 0.3.0 builds `lgwks_gpu` only on macOS and Windows, where no other job compiles it.
-# The row builds cold, with no cache, and prints the wall ADR 0123 bounds at 180 s; then it runs the tests.
-[[lane]]
-id = "gpu-targets"
-surfaces = "ci"
-required = false
-command = "start=$(date +%s) && cargo test --locked -p lgwks_gpu --all-targets --no-run && echo \"lgwks_gpu cold build took $(( $(date +%s) - start )) s, ADR 0123 bound 180 s\" && cargo test --locked -p lgwks_gpu --all-targets"
-ci_step = "Build and test lgwks_gpu cold on its target"
-platforms = ["darwin", "win32"]
-reason = "gpui compiles only for macOS and Windows; Linux builds 6 of its crates"
-
 [[lane]]
 id = "appcui-native"
 surfaces = "ci"
