@@ -11,6 +11,20 @@ members = [
     "crates/lgwks-rag",
     "crates/lgwks-gpu",
 ]
+# ADR 0123: a plain `cargo build` or `cargo test` at the root leaves lgwks_gpu out,
+# so a macOS or Windows host compiles gpui's closure only when it is selected
+# (`-p lgwks_gpu` or `--workspace`).
+default-members = [
+    "crates/lgwks-std",
+    "crates/lgwks-bot",
+    "crates/lgwks-ast",
+    "crates/lgwks-deps",
+    "crates/lgwks-macros",
+    "crates/drishti",
+    "crates/lgwks-auth",
+    "crates/lgwks-search",
+    "crates/lgwks-rag",
+]
 resolver = "2"
 
 # ─────────────────────────────────────────────────────────────────────────────

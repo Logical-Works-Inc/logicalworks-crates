@@ -50,6 +50,24 @@ fn scene_extent_is_inclusive() {
     );
 }
 
+/// A width under one f32 step past the extent still ends past it: the corner
+/// sums in f64, so the rounding of `x + width` back onto 16384 does not admit it.
+#[test]
+fn a_far_corner_one_rounding_step_past_the_extent_is_refused() {
+    let sliver = Rect::new(16_384.0, 0.0, 0.0009, 1.0, 0);
+    assert_eq!(
+        Scene::new(vec![sliver]),
+        Err(GpuError::Rect { index: 0 }),
+        "16384 + 0.0009 ends past the extent"
+    );
+    let tall = Rect::new(0.0, 16_384.0, 1.0, 0.0009, 0);
+    assert_eq!(
+        Scene::new(vec![tall]),
+        Err(GpuError::Rect { index: 0 }),
+        "the same on the vertical edge"
+    );
+}
+
 /// Both messages name the bound a caller broke.
 #[test]
 fn errors_name_the_bound_they_broke() {

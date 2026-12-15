@@ -289,13 +289,17 @@ fn sim_scene_accepts_exactly_the_drawable_rects() {
             edge(&mut rng),
         );
         let rgb = rng.bits() & 0x01ff_ffff;
+        // The reference sums the far corner in f64, independent of the code's
+        // arithmetic, so a rounded f32 sum that lands on the extent is caught.
         let inside = |value: f32| value.is_finite() && (0.0..=16_384.0).contains(&value);
+        let ends_inside =
+            |start: f32, length: f32| f64::from(start) + f64::from(length) <= 16_384.0;
         let expected = inside(x)
             && inside(y)
             && inside(width)
             && inside(height)
-            && inside(x + width)
-            && inside(y + height)
+            && ends_inside(x, width)
+            && ends_inside(y, height)
             && rgb <= 0x00ff_ffff;
         let scene = Scene::new(vec![Rect::new(x, y, width, height, rgb)]);
         assert_eq!(

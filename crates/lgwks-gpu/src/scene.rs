@@ -56,12 +56,16 @@ impl Rect {
     /// the extent and the colour fits 24 bits.
     fn is_drawable(&self) -> bool {
         let edge = |value: f32| value.is_finite() && (0.0..=MAX_EXTENT).contains(&value);
+        // The far corner sums in f64: an f32 sum rounds a width under one ulp of
+        // the extent back onto it, and the rectangle would pass the bound.
+        let corner =
+            |start: f32, length: f32| f64::from(start) + f64::from(length) <= f64::from(MAX_EXTENT);
         edge(self.x)
             && edge(self.y)
             && edge(self.width)
             && edge(self.height)
-            && edge(self.x + self.width)
-            && edge(self.y + self.height)
+            && corner(self.x, self.width)
+            && corner(self.y, self.height)
             && self.rgb <= 0x00ff_ffff
     }
 }
