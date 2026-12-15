@@ -1,10 +1,11 @@
-//! The fax codec: bilevel TIFF pages to and from PBM bitmaps.
+//! The fax codec: TIFF pages to PNM images, and bilevel pages from PBM.
 //!
-//! PBM `P4` packs rows exactly as a TIFF page does here, most significant
-//! bit first, a set bit black, each row padded to a whole byte, so a page
-//! crosses between the two formats without one bit moved.
+//! PBM `P4` packs rows exactly as a bilevel TIFF page does here, most
+//! significant bit first, a set bit black, each row padded to a whole byte,
+//! so a page crosses between the two formats without one bit moved. A
+//! grayscale page leaves as `P5`, and an RGB or palette page as `P6`.
 
-use lgwks_std::legacy::fax::{self, Compression, TiffError, TiffImage};
+use lgwks_std::legacy::fax::{self, Compression, PixelFormat, TiffError, TiffImage};
 
 use super::super::common::{self, Refusal};
 use super::{Fact, Invocation, codec_refusal, human, unknown_action, write_file, wrote};
@@ -20,19 +21,30 @@ pub(super) fn fax(call: &Invocation<'_>) -> Result<Fact, Refusal> {
             let mut lines = Vec::new();
             let mut facts = Vec::new();
             for (index, page) in pages.iter().enumerate() {
-                let black: u32 = page.bitmap().iter().map(|byte| byte.count_ones()).sum();
-                lines.push(format!(
-                    "image {index}: {} x {}, {} bytes a row, {black} black",
-                    page.width(),
-                    page.height(),
-                    page.row_bytes()
-                ));
-                facts.push(lgwks_std::json::json!({
-                    "width": page.width(),
-                    "height": page.height(),
-                    "row_bytes": page.row_bytes(),
-                    "black": black,
-                }));
+                let (width, height, row_bytes) = (page.width(), page.height(), page.row_bytes());
+                if page.format() == PixelFormat::Bilevel {
+                    let black: u32 = page.bitmap().iter().map(|byte| byte.count_ones()).sum();
+                    lines.push(format!(
+                        "image {index}: {width} x {height}, {row_bytes} bytes a row, {black} black"
+                    ));
+                    facts.push(lgwks_std::json::json!({
+                        "width": width,
+                        "height": height,
+                        "row_bytes": row_bytes,
+                        "black": black,
+                    }));
+                } else {
+                    let format = format!("{:?}", page.format());
+                    lines.push(format!(
+                        "image {index}: {width} x {height}, {row_bytes} bytes a row, {format}"
+                    ));
+                    facts.push(lgwks_std::json::json!({
+                        "width": width,
+                        "height": height,
+                        "row_bytes": row_bytes,
+                        "format": format,
+                    }));
+                }
             }
             Ok(Fact {
                 value: lgwks_std::json::json!({ "images": facts }),
@@ -49,9 +61,9 @@ pub(super) fn fax(call: &Invocation<'_>) -> Result<Fact, Refusal> {
                     pages.len()
                 )));
             };
-            let pbm = to_pbm(page);
-            write_file(output, &pbm)?;
-            Ok(wrote(output, pbm.len()))
+            let pnm = to_pnm(page)?;
+            write_file(output, &pnm)?;
+            Ok(wrote(output, pnm.len()))
         }
         "encode" => {
             let output = call.word(2, "an output TIFF file")?;
@@ -80,15 +92,40 @@ fn decode(bytes: &[u8], call: &Invocation<'_>) -> Result<Vec<TiffImage>, Refusal
     fax::decode_tiff(bytes, &call.limits).map_err(|error: TiffError| codec_refusal(&error))
 }
 
-/// One page as a `P4` PBM: the header, then each packed row.
-fn to_pbm(page: &TiffImage) -> Vec<u8> {
-    let mut pbm = format!("P4\n{} {}\n", page.width(), page.height()).into_bytes();
+/// One page as a PNM: a `P4` PBM for a bilevel page, a `P5` PGM for a gray
+/// one, else a `P6` PPM (a palette page with its colours looked up and cut
+/// to 8 bits a channel). The header, then each row.
+fn to_pnm(page: &TiffImage) -> Result<Vec<u8>, Refusal> {
+    let (magic, maxval) = match page.format() {
+        PixelFormat::Bilevel => ("P4", ""),
+        PixelFormat::Gray8 => ("P5", "255\n"),
+        PixelFormat::Rgb8 | PixelFormat::Palette => ("P6", "255\n"),
+        other => {
+            return common::refuse(Refusal::whole(format!("a {other:?} page has no PNM form")));
+        }
+    };
+    let mut pnm = format!("{magic}\n{} {}\n{maxval}", page.width(), page.height()).into_bytes();
     for at in 0..page.height() {
-        if let Some(row) = page.row(at) {
-            pbm.extend_from_slice(row);
+        let Some(row) = page.row(at) else {
+            continue;
+        };
+        if page.format() != PixelFormat::Palette {
+            pnm.extend_from_slice(row);
+            continue;
+        }
+        for &index in row {
+            let Some(&[red, green, blue]) = page.palette().get(usize::from(index)) else {
+                return common::refuse(Refusal::whole(format!(
+                    "palette index {index} is past the file's colour map"
+                )));
+            };
+            for channel in [red, green, blue] {
+                let [high, _] = channel.to_be_bytes();
+                pnm.push(high);
+            }
         }
     }
-    pbm
+    Ok(pnm)
 }
 
 /// The next PBM header token at or after `at`, past whitespace and `#`

@@ -110,6 +110,26 @@ pub(crate) fn set_span(window: &mut [u8], from: usize, to: usize) {
     }
 }
 
+/// The bits a row's last byte keeps, by how many pixels it holds (zero
+/// meaning a full byte).
+const KEEP_MASK: [u8; 8] = [0xff, 0x80, 0xc0, 0xe0, 0xf0, 0xf8, 0xfc, 0xfe];
+
+/// Zeroes the bits past `width` in each row's last byte, so the bitmap is
+/// canonical whatever the file stored there.
+pub(crate) fn clear_padding(bitmap: &mut [u8], row_bytes: usize, width: usize) {
+    let Some(&keep) = KEEP_MASK.get(width.rem_euclid(8)) else {
+        return;
+    };
+    if row_bytes == 0 {
+        return;
+    }
+    for chunk in bitmap.chunks_mut(row_bytes) {
+        if let Some(last) = chunk.last_mut() {
+            *last &= keep;
+        }
+    }
+}
+
 /// The page rows one strip decodes into: the bitmap, its geometry, and the
 /// span of rows the strip covers.
 pub(crate) struct Strip<'page> {
