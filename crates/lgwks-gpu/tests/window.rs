@@ -24,6 +24,13 @@ const fn builds_gpui() -> bool {
     cfg!(any(target_os = "macos", target_os = "windows"))
 }
 
+/// Whether a window call from this thread is refused before GPUI starts: macOS
+/// opens windows on the process's main thread only, and the test harness runs
+/// each case on a thread of its own. `tests/main_thread.rs` covers the main thread.
+fn refused_off_main() -> bool {
+    cfg!(target_os = "macos") && std::thread::current().name() != Some("main")
+}
+
 /// A scene of one rectangle.
 fn scene() -> Result<Scene, GpuError> {
     Scene::new(vec![Rect::new(8.0, 8.0, 64.0, 32.0, 0x00ee_5522)])
@@ -51,6 +58,14 @@ fn open_refuses_a_bad_frame_budget_before_any_platform_call() -> Result<(), GpuE
 /// `Unsupported` rather than an error or a crash.
 #[test]
 fn probe_answers_typed_on_this_host() -> Result<(), GpuError> {
+    if refused_off_main() {
+        assert_eq!(
+            lgwks_gpu::probe(),
+            Err(GpuError::NotMainThread),
+            "a refusal, not GPUI's panic"
+        );
+        return Ok(());
+    }
     let availability = lgwks_gpu::probe()?;
     if !builds_gpui() {
         assert_eq!(
@@ -69,6 +84,14 @@ fn open_draws_every_frame_or_refuses_typed() -> Result<(), GpuError> {
     let opened = lgwks_gpu::open_with_clock(scene()?, 4, Ticking(AtomicU64::new(0)));
     if !builds_gpui() {
         assert_eq!(opened, Err(GpuError::Unsupported), "no GPUI, no window");
+        return Ok(());
+    }
+    if refused_off_main() {
+        assert_eq!(
+            opened,
+            Err(GpuError::NotMainThread),
+            "a refusal, not GPUI's panic"
+        );
         return Ok(());
     }
     match opened {

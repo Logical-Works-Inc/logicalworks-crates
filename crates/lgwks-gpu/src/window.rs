@@ -20,8 +20,10 @@ const MAX_FRAMES: u32 = 36_000;
 /// [`GpuError::FrameBudget`] for a count of 0 or more than 36,000,
 /// [`GpuError::Unsupported`] on a target with no window,
 /// [`GpuError::NoDisplay`] on a host with no display, [`GpuError::Window`] when the
-/// platform or its GPU backend refuses, and [`GpuError::Stopped`] when the window
-/// closes before the last frame.
+/// platform or its GPU backend refuses, [`GpuError::Stopped`] when the window
+/// closes before the last frame, and [`GpuError::NotMainThread`] on macOS when
+/// called off the process's main thread. Tests: `open_draws_every_frame_or_refuses_typed`
+/// and `window_on_the_main_thread_draws_every_frame_or_answers_typed`.
 ///
 /// # Examples
 ///

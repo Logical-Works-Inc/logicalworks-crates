@@ -61,7 +61,8 @@ pub enum Availability {
 ///
 /// # Errors
 ///
-/// [`GpuError::Stopped`] when the platform loop ends before it answers.
+/// [`GpuError::Stopped`] when the platform loop ends before it answers, and
+/// [`GpuError::NotMainThread`] on macOS when called off the process's main thread.
 ///
 /// # Examples
 ///

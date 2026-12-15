@@ -27,5 +27,11 @@ gpui_platform = { version = "0.3.0", features = ["font-kit"] }
 [lints]
 workspace = true
 
+# macOS opens a window on the main thread only, and libtest runs each case on its
+# own thread: this target runs its one case on `main` and answers nextest itself.
+[[test]]
+name = "main_thread"
+harness = false
+
 # docs.rs builds the default set; the docs.rs lane of CI documents this crate the same way.
 [package.metadata.docs.rs]

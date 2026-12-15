@@ -140,12 +140,23 @@ fn launch<V: Render + 'static>(
     .detach();
 }
 
+/// Refuse a call off the process's main thread on macOS, where GPUI's platform
+/// panics outside it. The Rust runtime names the thread that runs `main` "main";
+/// a thread it did not start answers no name and is refused, never panicked on.
+fn on_main_thread() -> Result<(), GpuError> {
+    if cfg!(target_os = "macos") && std::thread::current().name() != Some("main") {
+        return refuse(GpuError::NotMainThread);
+    }
+    Ok(())
+}
+
 /// Draw `scene` for `frames` frames in one window, then report the frame timings.
 pub(crate) fn run_scene(
     scene: Scene,
     frames: u32,
     clock: impl Clock + 'static,
 ) -> Result<Timings, GpuError> {
+    on_main_thread()?;
     let run = Rc::new(RefCell::new(Run::default()));
     let failure: Failure = Rc::new(RefCell::new(None));
     gpui_platform::application()
@@ -179,6 +190,7 @@ pub(crate) fn run_scene(
 
 /// Open a hidden window and report what backed it.
 pub(crate) fn probe() -> Result<Availability, GpuError> {
+    on_main_thread()?;
     let failure: Failure = Rc::new(RefCell::new(None));
     let device: Rc<RefCell<Option<Device>>> = Rc::new(RefCell::new(None));
     gpui_platform::application()

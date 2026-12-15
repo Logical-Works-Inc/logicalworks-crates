@@ -40,6 +40,9 @@ pub enum GpuError {
     NoDisplay,
     /// This target builds no window: only macOS and Windows carry GPUI in this release.
     Unsupported,
+    /// macOS runs a window on the process's main thread only, and this call came
+    /// from another thread. Call `open` or `probe` from `main`.
+    NotMainThread,
     /// The platform refused to open the window or to start its GPU backend.
     Window {
         /// What the platform said.
@@ -73,6 +76,10 @@ impl fmt::Display for GpuError {
             }
             Self::NoDisplay => write!(formatter, "the host has no display"),
             Self::Unsupported => write!(formatter, "this target builds no GPU window"),
+            Self::NotMainThread => write!(
+                formatter,
+                "a macOS window opens on the process's main thread only"
+            ),
             Self::Window { ref cause } => write!(formatter, "the platform refused: {cause}"),
             Self::Stopped { drawn, wanted } => {
                 write!(
