@@ -298,15 +298,17 @@ impl<'lim> Budget<'lim> {
         Ok(self.limits.check_records(self.rows)?)
     }
 
-    /// Counts one page walked against the allowance for `source`'s file.
-    pub(crate) fn visit(&mut self, source: &PageSource<'_>) -> Result<(), AccessError> {
+    /// Counts page `page` walked against the allowance for `source`'s file.
+    ///
+    /// The allowance is no ceiling a flag raises, so past it the file is
+    /// malformed, never a bound the caller could lift.
+    pub(crate) fn visit(&mut self, source: &PageSource<'_>, page: u32) -> Result<(), AccessError> {
         self.visits = self.visits.saturating_add(1);
-        let limit = source.pages().saturating_mul(VISITS_PER_PAGE);
-        if self.visits > limit {
-            return crate::legacy::refuse(AccessError::Limit(LimitError::TooManyPages {
-                limit,
-                seen: self.visits,
-            }));
+        if self.visits > source.pages().saturating_mul(VISITS_PER_PAGE) {
+            return bad_page(
+                page,
+                "the file re-reads its structures past its page-visit allowance",
+            );
         }
         Ok(())
     }

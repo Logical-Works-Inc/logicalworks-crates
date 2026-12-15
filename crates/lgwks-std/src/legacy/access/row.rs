@@ -218,7 +218,7 @@ pub(crate) fn for_each(
 ) -> Result<(), AccessError> {
     let jet3 = source.version() == DbVersion::Jet3;
     for page in owned_pages(source, def.used_pages, budget)? {
-        budget.visit(source)?;
+        budget.visit(source, page)?;
         rows_on_page(source, page, def.page, &mut |bytes| {
             budget.row()?;
             let Ok(view) = RowView::new(bytes, jet3, def.var_cols) else {

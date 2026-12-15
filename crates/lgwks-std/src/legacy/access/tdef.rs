@@ -279,7 +279,7 @@ fn chain(
     let mut joined: Vec<u8> = Vec::new();
     let mut next = first;
     for hop in 0..=source.pages() {
-        budget.visit(source)?;
+        budget.visit(source, next)?;
         let page = source.page(next)?;
         if page.first() != Some(&TDEF_PAGE) || page.get(1) != Some(&0x01) {
             return bad_page(next, "not a table definition page");

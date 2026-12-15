@@ -10,7 +10,7 @@ use lgwks_std::json::Value;
 
 use crate::lgwks_scratch::{Scratch, run_lgwks};
 use crate::replay::refuse;
-use crate::sim_lgwks_legacy::{legacy, text_at};
+use crate::sim_lgwks_legacy::{legacy, refused, text_at};
 
 /// What this test returns.
 type TestResult = Result<(), Box<dyn Error>>;
@@ -205,6 +205,92 @@ fn sim_no_legacy_printer_sends_a_raw_control_character_to_a_terminal() -> TestRe
     let exact = legacy(dir, &["ebcdic", "decode", "esc.ebc"])?;
     if text_at(&exact, "text")? != "A\u{1b}B" {
         return refuse(format!("the JSON text is not exact: {exact}"));
+    }
+    Ok(())
+}
+
+/// Copies `bytes` into `image` at `at`.
+fn lay(image: &mut [u8], at: usize, bytes: &[u8]) -> TestResult {
+    let window = image
+        .get_mut(at..at.saturating_add(bytes.len()))
+        .ok_or("a write past the image")?;
+    for (slot, byte) in window.iter_mut().zip(bytes) {
+        *slot = *byte;
+    }
+    Ok(())
+}
+
+/// Writes `aliased.mdb` into `dir`: the catalogue's usage map is a reference
+/// map that lists one empty map page a hundred times, so reading it takes
+/// more page visits than the 16-page file allows.
+fn aliased_jet(dir: &Path) -> TestResult {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("lgwks-std")
+        .join("tests")
+        .join("fixtures")
+        .join("access")
+        .join("adox_jet4.mdb");
+    let mut image = std::fs::read(&fixture)?;
+    let Some(&[row_no, low, middle, high]) = image
+        .get(8192_usize.saturating_add(55)..)
+        .and_then(|rest| rest.first_chunk::<4>())
+    else {
+        return refuse(String::from("page 2 has no usage map pointer"));
+    };
+    let holder = usize::try_from(u32::from_le_bytes([low, middle, high, 0]))?;
+    let mut empty_map = vec![0_u8; 4096];
+    lay(&mut empty_map, 0, &[5, 1])?;
+    lay(&mut image, 15 * 4096, &empty_map)?;
+    let mut row = vec![1_u8];
+    for _ in 0..100 {
+        row.extend_from_slice(&15_u32.to_le_bytes());
+    }
+    let mut page = vec![0_u8; 4096];
+    lay(&mut page, 0, &[1, 1])?;
+    lay(
+        &mut page,
+        12,
+        &u16::from(row_no).saturating_add(1).to_le_bytes(),
+    )?;
+    for index in 0..=usize::from(row_no) {
+        let start = if index < usize::from(row_no) {
+            4096
+        } else {
+            4096_usize.saturating_sub(row.len())
+        };
+        lay(
+            &mut page,
+            14_usize.saturating_add(index.saturating_mul(2)),
+            &u16::try_from(start)?.to_le_bytes(),
+        )?;
+    }
+    lay(&mut page, 4096_usize.saturating_sub(row.len()), &row)?;
+    lay(&mut image, holder.saturating_mul(4096), &page)?;
+    std::fs::write(dir.join("aliased.mdb"), &image)?;
+    Ok(())
+}
+
+/// The page-visit allowance is not a ceiling any flag raises: a file that
+/// outruns it is malformed, and the refusal gives no `--max-pages` advice.
+#[test]
+fn sim_a_file_that_rereads_its_pages_is_malformed_and_gives_no_raise_advice() -> TestResult {
+    let scratch = Scratch::fresh("legacy-access-visits")?;
+    let dir = scratch.dir();
+    aliased_jet(dir)?;
+    let kind = refused(dir, &["access", "list", "aliased.mdb"])?;
+    if kind != "malformed" {
+        return refuse(format!("the refusal kind is {kind}, not malformed"));
+    }
+    let outcome = run_lgwks(dir, &["legacy", "access", "list", "aliased.mdb"])?;
+    if outcome.code != Some(2) {
+        return refuse(format!("exit {:?}: {}", outcome.code, outcome.stderr));
+    }
+    if !outcome.stderr.contains("re-reads its structures") {
+        return refuse(format!("the refusal does not say why: {}", outcome.stderr));
+    }
+    if outcome.stderr.contains("raise it") || outcome.stderr.contains("--max-pages") {
+        return refuse(format!("the refusal advises a flag: {}", outcome.stderr));
     }
     Ok(())
 }

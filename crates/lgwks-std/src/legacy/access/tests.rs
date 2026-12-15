@@ -9,7 +9,7 @@ use super::{
     AccessError, Budget, CellValue, Row, TableRows, VISITS_PER_PAGE, read_table, read_tables,
 };
 use crate::legacy::decimal::Decimal;
-use crate::legacy::limits::{LimitError, Limits};
+use crate::legacy::limits::Limits;
 
 /// The bounds the tests run under.
 const BOUNDS: Limits = Limits::new(8_388_608, 100_000, 4096, 8, 8_388_608);
@@ -218,7 +218,7 @@ fn many_reads_of_one_long_definition_chain_are_refused_on_the_page_ceiling() -> 
     assert!(
         matches!(
             stopped,
-            Some((1.., AccessError::Limit(LimitError::TooManyPages { .. })))
+            Some((1.., AccessError::BadPage { why, .. })) if why.contains("re-reads")
         ),
         "a six-page chain read fifty times: {stopped:?}"
     );
@@ -242,7 +242,7 @@ fn a_usage_map_of_many_empty_pages_read_again_and_again_is_refused_on_the_page_c
     assert!(
         matches!(
             stopped,
-            Some((1.., AccessError::Limit(LimitError::TooManyPages { .. })))
+            Some((1.., AccessError::BadPage { why, .. })) if why.contains("re-reads")
         ),
         "six empty data pages walked fifty times: {stopped:?}"
     );
