@@ -208,3 +208,87 @@ fn an_expired_issuer_arriving_last_at_the_bound_is_retired() -> Result<(), AuthE
     assert!(trust.retired_serials.contains(&expired.serial()));
     Ok(())
 }
+
+/// Source: #1270's fourth risk review (a forged expired issuer must not reach
+/// the retired record). Proves: an expired credential certified by another
+/// root is refused by `admit_at` and leaves both retired sets unchanged, so
+/// no one can link a live key to a chosen serial or fill the record.
+#[test]
+fn an_expired_issuer_from_another_root_is_never_retired() -> Result<(), AuthError> {
+    let mut draws = Entropy::insecure_from_seed([0xCE; 32]);
+    let root = RootSigningKey::generate(&mut draws)?;
+    let stranger = RootSigningKey::generate(&mut draws)?;
+    let key = SigningKey::generate(&mut draws)?.verifying_key();
+    let old = Window::new(1_000, 2_000)?;
+    let forged = stranger.certify("archive", &key, old, &mut draws)?;
+    let mut trust = Trust::new(root.verifying_key());
+    assert_eq!(
+        trust.admit_at(&forged, 1_800_000_100),
+        Err(AuthError::Verification)
+    );
+    assert!(trust.retired.is_empty(), "no forged pair is retired");
+    assert!(trust.retired_serials.is_empty(), "no forged serial is retired");
+    Ok(())
+}
+
+/// Source: #1270's fourth risk review (every table a verifier keeps is
+/// bounded). Proves: with 65,536 issuers retired, a new expired serial is
+/// refused with the record's own bound, and one already retired is accepted
+/// again without growing it.
+#[test]
+fn a_full_retired_record_refuses_a_new_expired_serial() -> Result<(), AuthError> {
+    use lgwks_deps::sha3::{Digest as _, Sha3_256};
+    let mut draws = Entropy::insecure_from_seed([0xCF; 32]);
+    let root = RootSigningKey::generate(&mut draws)?;
+    let key = SigningKey::generate(&mut draws)?.verifying_key();
+    let old = Window::new(1_000, 2_000)?;
+    let known = root.certify("archive", &key, old, &mut draws)?;
+    let fresh = root.certify("ledger", &key, old, &mut draws)?;
+    let mut trust = Trust::new(root.verifying_key());
+    let digest: [u8; 32] = Sha3_256::digest(key.to_bytes()).into();
+    trust.retired = (0..=u32::MAX)
+        .take(super::MAX_RETIRED.saturating_sub(1))
+        .map(|index| ([0xEE; 32], u128::from(index).to_be_bytes()))
+        .chain([(digest, known.serial())])
+        .collect();
+    trust.retired_serials = trust.retired.iter().map(|pair| pair.1).collect();
+    assert_eq!(
+        trust.admit_at(&fresh, 1_800_000_100),
+        Err(AuthError::TooLarge {
+            field: "retired issuers",
+            limit: super::MAX_RETIRED,
+        })
+    );
+    assert_eq!(trust.admit_at(&known, 1_800_000_100)?, 0);
+    assert_eq!(trust.retired.len(), super::MAX_RETIRED, "nothing grew");
+    assert_eq!(trust.retired_serials.len(), super::MAX_RETIRED);
+    Ok(())
+}
+
+/// Source: #1270's fourth risk review (a refused issuer must say why).
+/// Proves: a table full of live issuers refuses a live 1,025th through
+/// `admit_at` with the issuer bound, and retires no live issuer.
+#[test]
+fn a_full_live_table_refuses_a_live_issuer_through_admit_at() -> Result<(), AuthError> {
+    let mut draws = Entropy::insecure_from_seed([0xD0; 32]);
+    let root = RootSigningKey::generate(&mut draws)?;
+    let key = SigningKey::generate(&mut draws)?.verifying_key();
+    let year = Window::new(1_800_000_000, 1_831_536_000)?;
+    let live = root.certify("billing", &key, year, &mut draws)?;
+    let mut trust = Trust::new(root.verifying_key());
+    for index in (0..=u16::MAX).take(MAX_ISSUERS) {
+        trust
+            .issuers
+            .insert(serial(index), filler(&key, year, numbered(index)));
+    }
+    assert_eq!(
+        trust.admit_at(&live, 1_800_000_100),
+        Err(AuthError::TooLarge {
+            field: "admitted issuers",
+            limit: MAX_ISSUERS,
+        })
+    );
+    assert_eq!(trust.issuers.len(), MAX_ISSUERS);
+    assert!(trust.retired.is_empty(), "no live issuer was retired");
+    Ok(())
+}
