@@ -515,8 +515,14 @@ fn write_dir_entry(
     out.extend_from_slice(&[0_u8; 16]);
     push_u32_le(out, start);
     // MS-CFB 2.6.1: the stream size is one little-endian u64, low dword first.
-    let wide: [u8; 8] = size.to_le_bytes();
-    out.extend_from_slice(&wide);
+    // `usize` is 4 bytes on a 32-bit target, so it widens to u64 first (#1333).
+    let Ok(size) = u64::try_from(size) else {
+        let refusal = Err(CfbError::Truncated { offset: 0, need: 8 });
+        #[cfg(feature = "trace")]
+        crate::trace::debug!("cfb: refusing a stream size past 64 bits");
+        return refusal;
+    };
+    out.extend_from_slice(&size.to_le_bytes());
     while out.len().rem_euclid(super::DIR_ENTRY_LEN) != 0 {
         out.push(0);
     }
