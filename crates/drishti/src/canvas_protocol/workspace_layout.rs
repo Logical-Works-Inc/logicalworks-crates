@@ -454,8 +454,8 @@ impl WorkspaceLayout {
 /// assert!(matches!(refused, Err(WorkspaceLoadError::Decode(_))));
 /// ```
 pub fn load_validated(bytes: &[u8]) -> Result<WorkspaceLayout, WorkspaceLoadError> {
-    let layout: WorkspaceLayout = lgwks_std::json::from_slice(bytes)
-        .map_err(|error| WorkspaceLoadError::Decode(format!("{error}")))?;
+    let layout: WorkspaceLayout =
+        lgwks_std::json::from_slice(bytes).map_err(WorkspaceLoadError::Decode)?;
     layout.validate().map_err(WorkspaceLoadError::Invalid)?;
     Ok(layout)
 }

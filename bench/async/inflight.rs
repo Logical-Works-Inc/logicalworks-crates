@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use lgwks_bot::rt::supervise::Supervisor;
+use lgwks_bot::rt::time::Clock;
 use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
 
@@ -69,11 +70,12 @@ impl Gate {
     /// so no reader is told a concurrency number nobody ran).
     async fn await_tier(&self, tier: u64) -> u64 {
         let started = Instant::now();
+        let clock = Clock::wall();
         while self.entered() < tier {
             if started.elapsed() > TIER_ADMIT_LIMIT {
                 break;
             }
-            tokio::time::sleep(Duration::from_millis(1)).await;
+            clock.sleep(Duration::from_millis(1)).await;
         }
         self.entered()
     }
@@ -150,6 +152,7 @@ async fn gated_body_unit(body: TierBody) {
         intended,
         body_micros: 0,
         cpu_rounds: 0,
+        clock: Clock::wall(),
     })
     .await;
 }
@@ -449,7 +452,7 @@ pub(crate) async fn in_flight_tiers(
             cores,
             json_rows.join(",\n")
         );
-        std::fs::write(path, body)?;
+        crate::write_report(path, body).await?;
         info!("wrote {path}");
     }
     Ok(())

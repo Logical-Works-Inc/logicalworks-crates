@@ -126,11 +126,34 @@ fn small_answer() -> (&'static str, Vec<OsString>) {
 /// A hung Cargo must be killed by the deadline, not waited out, and the
 /// refusal must name the deadline rather than decoding a partial graph
 /// (issue #143 R14).
+///
+/// "Killed, not waited out" is proven without a clock (SD-4): on Unix the
+/// sleeping shell writes a marker only after its `wait` returns, so a call
+/// that waited the sleeper out leaves the marker and a call that killed it
+/// at the deadline never does, however loaded the host is.
 #[test]
 fn a_hung_subprocess_is_killed_by_the_deadline() -> TestResult {
+    #[cfg(unix)]
+    let marker = std::env::temp_dir().join(format!(
+        "lgwks-deps-deadline-marker-{:016x}",
+        u64::from_le_bytes(lgwks_std::random::bytes::<8>()?)
+    ));
+    #[cfg(unix)]
+    let (program, args) = (
+        "sh",
+        vec![
+            OsString::from("-c"),
+            OsString::from(format!("sleep 10 & wait; : > '{}'", marker.display())),
+        ],
+    );
+    #[cfg(not(unix))]
     let (program, args) = sleeper();
+    // A name is 64 random bits (INV-RANDOM-1), so no earlier run left this one.
+    #[cfg(unix)]
+    if let Err(error) = std::fs::remove_file(&marker) {
+        lgwks_std::trace::debug!(%error, "deadline test: no stale marker to clear");
+    }
     let timeout = Duration::from_millis(500);
-    let started = std::time::Instant::now();
     let refused = run_bounded(
         program,
         &args,
@@ -139,19 +162,16 @@ fn a_hung_subprocess_is_killed_by_the_deadline() -> TestResult {
         1024 * 1024,
         &Faults::default(),
     );
-    let elapsed = started.elapsed();
     match refused {
         Err(MetadataError::Timeout { after }) => assert_eq!(after, timeout),
         Err(other) => return Err(format!("expected a timeout refusal, got {other}").into()),
         Ok(_) => return Err("a hung child must not report success".into()),
     }
-    // Overshoot is observed, not assumed: the deadline is checked every
-    // 5 ms poll quantum and the kill and reap follow at once, so anything
-    // near a second past the deadline is a defect, not scheduling noise.
-    let overshoot = elapsed.saturating_sub(timeout);
+    #[cfg(unix)]
     assert!(
-        overshoot < Duration::from_millis(1500),
-        "the deadline must kill the 10s sleeper promptly: {overshoot:?} past a {timeout:?} deadline"
+        !marker.exists(),
+        "the deadline must kill the sleeper, not wait it out: {} was written",
+        marker.display()
     );
     Ok(())
 }
@@ -168,7 +188,6 @@ fn a_hung_subprocess_is_killed_by_the_deadline() -> TestResult {
 #[test]
 fn a_descendant_holding_a_capture_neither_blocks_collection_nor_keeps_its_name() -> TestResult {
     let faults = Faults::armed(&[]);
-    let started = std::time::Instant::now();
     let output = run_bounded(
         "sh",
         &[OsString::from("-c"), OsString::from("sleep 30 & echo $!")],
@@ -177,7 +196,6 @@ fn a_descendant_holding_a_capture_neither_blocks_collection_nor_keeps_its_name()
         32 * 1024,
         &faults,
     )?;
-    let elapsed = started.elapsed();
     let pid = String::from_utf8_lossy(&output.stdout).trim().to_owned();
     assert!(
         !pid.is_empty() && pid.bytes().all(|byte| byte.is_ascii_digit()),
@@ -188,13 +206,12 @@ fn a_descendant_holding_a_capture_neither_blocks_collection_nor_keeps_its_name()
     };
     let grandchild_was_alive = alive(&pid)?;
     let signalled = Command::new("kill").args(["-9", &pid]).status()?;
-    assert!(
-        elapsed < Duration::from_secs(5),
-        "collection must not wait for a descendant holding the capture: {elapsed:?}"
-    );
+    // Clock-free (SD-4): the grandchild sleeps 30 s past a 10 s deadline, so
+    // finding it alive after a successful return proves collection neither
+    // waited for it nor hit the deadline.
     assert!(
         grandchild_was_alive,
-        "the grandchild must still hold its descriptor when collection returns"
+        "collection must return while the grandchild still holds its descriptor"
     );
     assert!(
         signalled.success(),

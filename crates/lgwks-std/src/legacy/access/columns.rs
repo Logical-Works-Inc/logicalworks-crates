@@ -75,15 +75,9 @@ pub(crate) fn read_cell(
             let Ok(fixed) = <[u8; 8]>::try_from(bytes) else {
                 return crate::legacy::refuse(bad(String::from("date past its window")));
             };
-            let (Some(day_window), Some(millis_window)) = (fixed.get(..4), fixed.get(4..)) else {
-                return crate::legacy::refuse(bad(String::from("date past its window")));
-            };
-            let mut day_bytes = [0_u8; 4];
-            let mut millis_bytes = [0_u8; 4];
-            day_bytes.copy_from_slice(day_window);
-            millis_bytes.copy_from_slice(millis_window);
-            let days = i32::from_be_bytes(day_bytes);
-            let millis = u32::from_be_bytes(millis_bytes);
+            let [d0, d1, d2, d3, m0, m1, m2, m3] = fixed;
+            let days = i32::from_be_bytes([d0, d1, d2, d3]);
+            let millis = u32::from_be_bytes([m0, m1, m2, m3]);
             if millis >= MILLIS_PER_DAY {
                 return crate::legacy::refuse(bad(String::from("date milliseconds past one day")));
             }
@@ -146,14 +140,13 @@ fn place_bytes(
     table: &str,
     column: &str,
 ) -> Result<(), AccessError> {
-    let Some(window) = page.get_mut(at..at.saturating_add(bytes.len())) else {
+    if crate::legacy::put_at(page, at, bytes).is_none() {
         return crate::legacy::refuse(AccessError::ValueMismatch {
             table: String::from(table),
             column: String::from(column),
             why: String::from("cell runs past the page"),
         });
-    };
-    window.copy_from_slice(bytes);
+    }
     Ok(())
 }
 

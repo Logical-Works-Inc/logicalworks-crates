@@ -134,11 +134,18 @@ pub struct DebugConfig {
     format: DebugFormat,
     /// Whether ANSI colour escapes are allowed.
     ansi: bool,
-    /// Whether event targets are printed.
+    /// Which event fields each line prints.
+    printed: Printed,
+}
+
+/// Which event fields a debugger line prints beside the message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Printed {
+    /// The event target.
     targets: bool,
-    /// Whether thread names are printed.
+    /// The thread name.
     thread_names: bool,
-    /// Whether thread ids are printed.
+    /// The thread id.
     thread_ids: bool,
 }
 
@@ -151,9 +158,11 @@ impl DebugConfig {
             filter: DEFAULT_FILTER.to_owned(),
             format: DebugFormat::Compact,
             ansi: true,
-            targets: true,
-            thread_names: true,
-            thread_ids: false,
+            printed: Printed {
+                targets: true,
+                thread_names: true,
+                thread_ids: false,
+            },
         }
     }
 
@@ -190,21 +199,21 @@ impl DebugConfig {
     /// Enables or disables target rendering.
     #[must_use]
     pub const fn with_targets(mut self, targets: bool) -> Self {
-        self.targets = targets;
+        self.printed.targets = targets;
         self
     }
 
     /// Enables or disables thread-name rendering.
     #[must_use]
     pub const fn with_thread_names(mut self, thread_names: bool) -> Self {
-        self.thread_names = thread_names;
+        self.printed.thread_names = thread_names;
         self
     }
 
     /// Enables or disables thread-id rendering.
     #[must_use]
     pub const fn with_thread_ids(mut self, thread_ids: bool) -> Self {
-        self.thread_ids = thread_ids;
+        self.printed.thread_ids = thread_ids;
         self
     }
 
@@ -242,9 +251,9 @@ impl DebugConfig {
             .with_writer(std::io::stderr)
             .with_env_filter(filter)
             .with_ansi(self.ansi)
-            .with_target(self.targets)
-            .with_thread_names(self.thread_names)
-            .with_thread_ids(self.thread_ids);
+            .with_target(self.printed.targets)
+            .with_thread_names(self.printed.thread_names)
+            .with_thread_ids(self.printed.thread_ids);
         let subscriber: Box<dyn tracing::Subscriber + Send + Sync> = match format {
             DebugFormat::Compact => Box::new(builder.compact().finish()),
             DebugFormat::Pretty => Box::new(builder.pretty().finish()),

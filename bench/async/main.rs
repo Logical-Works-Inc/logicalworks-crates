@@ -62,6 +62,7 @@ use std::time::Duration;
 
 use lgwks_bot::rt::runtime::{Builder as RuntimeBuilder, Runtime};
 pub(crate) use lgwks_std::trace::info;
+use lgwks_std::trace::{debug, warn};
 // ── Allocation counting ─────────────────────────────────────────────────────
 
 // The allocation counter, shared with `bench/` by path inclusion.
@@ -102,6 +103,8 @@ mod support;
 
 #[cfg(test)]
 mod sim_openloop;
+#[cfg(test)]
+mod sim_recorder;
 
 use crate::allocation::allocation_attribution;
 use crate::engine::Admission;
@@ -177,6 +180,24 @@ fn build_runtime(workers: Option<usize>) -> std::io::Result<Runtime> {
         }
         None => Runtime::new(),
     }
+}
+
+/// The one synchronous file write every report goes through.
+fn write_file(path: &str, body: &str) -> std::io::Result<()> {
+    std::fs::write(path, body)
+}
+
+/// Write a JSON report from async code without blocking an executor thread: the
+/// write runs on a blocking task the caller's own `JoinSet` owns and awaits.
+pub(crate) async fn write_report(path: &str, body: String) -> std::io::Result<()> {
+    let target = path.to_owned();
+    let mut writer: tokio::task::JoinSet<std::io::Result<()>> = tokio::task::JoinSet::new();
+    writer.spawn_blocking(move || write_file(&target, &body));
+    let written = writer
+        .join_next()
+        .await
+        .ok_or_else(|| std::io::Error::other("the report writer was never spawned"))?;
+    written.map_err(std::io::Error::other)?
 }
 
 /// The seeded open-loop model, run over the same bounds the sweep uses at every bound
@@ -509,7 +530,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         // called *outside* a runtime rather than from inside one: nesting the
         // two is the documented way to deadlock a multi-thread scheduler.
         let outcome = workload_matrix(&build_runtime(workers)?, &dir, json.as_deref());
-        drop(std::fs::remove_dir_all(&dir));
+        // A scratch directory the matrix never made, or already removed, is not a
+        // failure; any other removal error is reported, never dropped.
+        if let Err(cause) = std::fs::remove_dir_all(&dir) {
+            if cause.kind() == std::io::ErrorKind::NotFound {
+                debug!(dir = %dir.display(), "the matrix scratch directory was already gone");
+            } else {
+                warn!(dir = %dir.display(), error = %cause, "the matrix scratch directory was left behind");
+            }
+        }
         return outcome;
     }
 
@@ -550,15 +579,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             // up reporting its own overhead as a result.
             alloc_count::reset();
             alloc_count::start();
-            let _ = facade_side(1_024, 8).await;
+            let (facade_secs, _) = facade_side(1_024, 8).await;
             alloc_count::stop();
             let after_facade = alloc_count::snapshot();
 
             alloc_count::reset();
             alloc_count::start();
-            let _ = baseline_side(1_024, 8).await;
+            let (baseline_secs, _) = baseline_side(1_024, 8).await;
             alloc_count::stop();
             let after_baseline = alloc_count::snapshot();
+            info!("  counted round: facade {facade_secs:.3}s, baseline {baseline_secs:.3}s (not a timing result)");
 
             // Each window was reset immediately before it was counted, so the
             // snapshot after it *is* the window's total; nothing is subtracted.

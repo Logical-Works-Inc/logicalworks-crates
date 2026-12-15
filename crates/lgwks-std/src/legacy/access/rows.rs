@@ -97,13 +97,10 @@ fn read_row(
 
 /// An empty data page for table `ordinal`: kind, table index, zero counts.
 fn empty_data_page(ordinal: u32, page_size: usize) -> Vec<u8> {
-    let mut page = vec![0_u8; page_size];
-    if let Some(slot) = page.first_mut() {
-        *slot = super::PAGE_DATA;
-    }
-    if let Some(window) = page.get_mut(1..5) {
-        window.copy_from_slice(&ordinal.to_le_bytes());
-    }
+    let mut page = Vec::with_capacity(page_size);
+    page.push(super::PAGE_DATA);
+    page.extend_from_slice(&ordinal.to_le_bytes());
+    page.resize(page_size, 0);
     page
 }
 
@@ -155,11 +152,8 @@ fn write_data_pages(
             cursor = FIRST_ROW;
             on_page = 0;
         }
-        let row_end = cursor.saturating_add(encoded.len());
-        page.get_mut(cursor..row_end)
-            .ok_or_else(overflow)?
-            .copy_from_slice(encoded);
-        cursor = row_end;
+        crate::legacy::put_at(&mut page, cursor, encoded).ok_or_else(overflow)?;
+        cursor = cursor.saturating_add(encoded.len());
         on_page = on_page.saturating_add(1);
     }
     write_u16_at(&mut page, 5, columns.len())?;
@@ -241,13 +235,10 @@ pub fn build_image(
 ) -> Result<Vec<u8>, AccessError> {
     let page_size = version.page_size();
     limits.check_records(tables.len())?;
-    let mut header = vec![0_u8; page_size];
-    if let Some(window) = header.get_mut(..20) {
-        window.copy_from_slice(version.magic());
-    }
-    if let Some(slot) = header.get_mut(20) {
-        *slot = version.version_byte();
-    }
+    let mut header = Vec::with_capacity(page_size);
+    header.extend_from_slice(version.magic());
+    header.push(version.version_byte());
+    header.resize(page_size, 0);
     let mut catalog_body: Vec<u8> = Vec::new();
     let mut data_pages: Vec<Vec<u8>> = Vec::new();
     let mut page_index: u32 = 2;
@@ -293,10 +284,6 @@ pub fn build_image(
             why: String::from("table total past 16 bits"),
         });
     };
-    let mut catalog_page = vec![0_u8; page_size];
-    if let Some(slot) = catalog_page.first_mut() {
-        *slot = super::PAGE_CATALOG;
-    }
     let mut head: Vec<u8> = Vec::new();
     push_u16_le(&mut head, table_total);
     head.extend_from_slice(&catalog_body);
@@ -307,9 +294,11 @@ pub fn build_image(
             why: String::from("catalogue past one page"),
         });
     }
-    if let Some(window) = catalog_page.get_mut(1..1_usize.saturating_add(body_len)) {
-        window.copy_from_slice(&head);
-    }
+    // The check above proved the kind byte and the body fit one page.
+    let mut catalog_page = Vec::with_capacity(page_size);
+    catalog_page.push(super::PAGE_CATALOG);
+    catalog_page.extend_from_slice(&head);
+    catalog_page.resize(page_size, 0);
     let mut image: Vec<u8> = Vec::new();
     image.extend_from_slice(&header);
     image.extend_from_slice(&catalog_page);

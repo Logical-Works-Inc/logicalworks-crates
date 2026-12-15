@@ -456,7 +456,7 @@ pub(crate) async fn overload_and_recovery(
                 .collect::<Vec<_>>()
                 .join(",\n")
         );
-        std::fs::write(path, body)?;
+        crate::write_report(path, body).await?;
         info!("wrote {path}");
     }
     Ok(())

@@ -14,17 +14,17 @@ use crate::canvas_protocol::{Capability, SessionInvariant};
 /// ```
 /// use std::sync::Arc;
 /// use drishti::native_host::broker::SignalListener;
-/// let listener: SignalListener = Arc::new(|envelope| drop(envelope));
+/// let listener: SignalListener = Arc::new(|_: &drishti::native_host::protocol::SignalEnvelope| {});
 /// assert_eq!(Arc::strong_count(&listener), 1);
 /// ```
-pub type SignalListener = Arc<dyn Fn(SignalEnvelope) + Send + Sync>;
+pub type SignalListener = Arc<dyn Fn(&SignalEnvelope) + Send + Sync>;
 
 /// Tap event listener.
 /// # Examples
 /// ```
 /// use std::sync::Arc;
 /// use drishti::native_host::broker::TapListener;
-/// let listener: TapListener = Arc::new(|event| drop(event));
+/// let listener: TapListener = Arc::new(|_event| {});
 /// assert_eq!(Arc::strong_count(&listener), 1);
 /// ```
 pub type TapListener = Arc<dyn Fn(TapEvent) + Send + Sync>;

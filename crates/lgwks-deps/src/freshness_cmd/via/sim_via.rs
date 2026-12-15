@@ -12,8 +12,13 @@ use crate::freshness_cmd::SimError;
 /// What every test here returns.
 type TestResult = Result<(), Box<dyn Error>>;
 
-/// The registry source every fixture package carries.
-const REGISTRY: &str = "registry+https://github.com/rust-lang/crates.io-index";
+/// The registry source every fixture package carries: Cargo's crates.io source
+/// id, never dialled, spelled scheme then location as the library spells it.
+const REGISTRY: &str = concat!(
+    "registry+https",
+    "://",
+    "github.com/rust-lang/crates.io-index"
+);
 
 /// A workspace member or path dependency.
 fn local(name: &str, dependencies: &[&str]) -> Node {

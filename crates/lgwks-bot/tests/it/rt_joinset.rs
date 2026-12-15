@@ -35,7 +35,7 @@ struct DropSignal(Option<oneshot::Sender<()>>);
 impl Drop for DropSignal {
     fn drop(&mut self) {
         // Dropping the sender is the signal; the receiver reads `Err` either way.
-        drop(self.0.take());
+        self.0 = None;
     }
 }
 

@@ -108,6 +108,73 @@ pub struct Process {
     caps: Vec<Cap>,
 }
 
+/// One captured stream as a report carries it: lossy text plus its ceiling
+/// accounting.
+#[derive(PartialEq, Eq, Debug, Clone)]
+pub(crate) struct StreamText {
+    /// The retained bytes, lossily decoded.
+    pub(crate) text: String,
+    /// Whether the child wrote more than the retained ceiling.
+    pub(crate) truncated: bool,
+    /// Every byte the child wrote to the stream, retained or not.
+    pub(crate) total_bytes: u64,
+}
+
+#[cfg(feature = "process")]
+impl StreamText {
+    /// Decode one capture for a report.
+    pub(crate) fn of(stream: &crate::rt::process::CapturedStream) -> Self {
+        Self {
+            text: String::from_utf8_lossy(stream.bytes()).into_owned(),
+            truncated: stream.truncated(),
+            total_bytes: stream.total_bytes(),
+        }
+    }
+}
+
+/// The six stream accessors a report with `stdout` and `stderr`
+/// [`StreamText`] fields carries, written once for every such report.
+macro_rules! stream_facts {
+    () => {
+        /// Whether stdout held more than the retained ceiling.
+        #[must_use]
+        pub const fn stdout_truncated(&self) -> bool {
+            self.stdout.truncated
+        }
+
+        /// Whether stderr held more than the retained ceiling.
+        #[must_use]
+        pub const fn stderr_truncated(&self) -> bool {
+            self.stderr.truncated
+        }
+
+        /// Every byte the child wrote to stdout, retained or not.
+        #[must_use]
+        pub const fn stdout_total_bytes(&self) -> u64 {
+            self.stdout.total_bytes
+        }
+
+        /// Every byte the child wrote to stderr, retained or not.
+        #[must_use]
+        pub const fn stderr_total_bytes(&self) -> u64 {
+            self.stderr.total_bytes
+        }
+
+        /// Standard output, lossily decoded from the retained bytes.
+        #[must_use]
+        pub fn stdout(&self) -> &str {
+            &self.stdout.text
+        }
+
+        /// Standard error, lossily decoded from the retained bytes.
+        #[must_use]
+        pub fn stderr(&self) -> &str {
+            &self.stderr.text
+        }
+    };
+}
+pub(crate) use stream_facts;
+
 /// Process state returned by observation, execution, or query.
 ///
 /// `#[non_exhaustive]`: the reported shape grows with the domain, and a
@@ -129,19 +196,11 @@ pub struct ProcessState {
     /// Private with an accessor because it is mutable state behind the
     /// invariant that it is exactly what the process wrote: a caller reads it,
     /// never edits it in place.
-    stdout: String,
-    /// Standard error, lossily decoded from the retained bytes. See [`stdout`].
+    stdout: StreamText,
+    /// Standard error, as [`stdout`].
     ///
     /// [`stdout`]: ProcessState::stdout
-    stderr: String,
-    /// Whether stdout held more than the retained ceiling.
-    stdout_truncated: bool,
-    /// Whether stderr held more than the retained ceiling.
-    stderr_truncated: bool,
-    /// Every byte the child wrote to stdout, retained or not.
-    stdout_total_bytes: u64,
-    /// Every byte the child wrote to stderr, retained or not.
-    stderr_total_bytes: u64,
+    stderr: StreamText,
     /// Whether the supervisor stopped the process because its deadline elapsed.
     deadline_fired: bool,
     /// The terminating signal, when the process was killed by one.
@@ -171,31 +230,13 @@ impl ProcessState {
         running: bool;
         /// The exit code, if the process exited normally.
         exit_code: Option<i32>;
-        /// Whether stdout held more than the retained ceiling.
-        stdout_truncated: bool;
-        /// Whether stderr held more than the retained ceiling.
-        stderr_truncated: bool;
-        /// Every byte the child wrote to stdout, retained or not.
-        stdout_total_bytes: u64;
-        /// Every byte the child wrote to stderr, retained or not.
-        stderr_total_bytes: u64;
         /// Whether the supervisor stopped the process at its deadline.
         deadline_fired: bool;
         /// The terminating signal, when the process was killed by one.
         signal: Option<i32>;
     }
 
-    /// Standard output, lossily decoded from the retained bytes.
-    #[must_use]
-    pub fn stdout(&self) -> &str {
-        &self.stdout
-    }
-
-    /// Standard error, lossily decoded from the retained bytes.
-    #[must_use]
-    pub fn stderr(&self) -> &str {
-        &self.stderr
-    }
+    stream_facts!();
 
     /// The child's stdout read as length-framed records, when the domain was
     /// built with [`Process::frame_stdout`].
@@ -340,12 +381,8 @@ impl ProcessState {
         Self {
             running: false,
             exit_code: run.exit_code(),
-            stdout: String::from_utf8_lossy(stdout.bytes()).into_owned(),
-            stderr: String::from_utf8_lossy(stderr.bytes()).into_owned(),
-            stdout_truncated: stdout.truncated(),
-            stderr_truncated: stderr.truncated(),
-            stdout_total_bytes: stdout.total_bytes(),
-            stderr_total_bytes: stderr.total_bytes(),
+            stdout: StreamText::of(stdout),
+            stderr: StreamText::of(stderr),
             deadline_fired: run.deadline_fired(),
             signal,
             stdout_frames: frame_stdout.map(|ceiling| stdout.frames(ceiling.get())),

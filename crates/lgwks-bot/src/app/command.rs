@@ -236,7 +236,7 @@ struct Ticket {
 
 impl Drop for Ticket {
     fn drop(&mut self) {
-        drop(self.permit.take());
+        self.permit = None;
         if let Some(slot) = self.slot.take()
             && !slot.is_settled()
         {
@@ -307,7 +307,7 @@ impl PoolCore {
                 }
             }
         };
-        drop(ticket.permit.take());
+        ticket.permit = None;
         let (asker, slot) = (ticket.asker.take(), ticket.slot.take());
         self.feed
             .feed(&ticket.tenant, asker, ticket.reply_to.clone(), result, slot);

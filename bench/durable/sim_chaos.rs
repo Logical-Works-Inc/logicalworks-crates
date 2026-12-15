@@ -6,8 +6,8 @@
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 
-use lgwks_bot::rt::runtime::block_on;
 use lgwks_bot::effect::RunId;
+use lgwks_bot::rt::runtime::block_on;
 use lgwks_bot::script::ApprovalDecision;
 
 use crate::args::{self, DEFAULT_ROUNDS, DEFAULT_RUNS, MAX_RECOVER_RUNS, MAX_ROUNDS, MAX_RUNS};
@@ -308,7 +308,10 @@ fn monkey(seed: u64) -> Result<u64, String> {
     for _ in 0..1_000 {
         let op = dice.roll(100)?;
         if op >= 97 {
-            drop(slot.take());
+            // Close the open store before the reopen, as a crash would.
+            {
+                let _closed = slot.take();
+            }
             slot = Some(bench.open()?);
             trace.note("restart");
             continue;

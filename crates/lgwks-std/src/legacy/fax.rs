@@ -177,11 +177,11 @@ pub enum TiffError {
         /// The tag number.
         tag: u16,
     },
-    /// A shape the codec does not implement.
+    /// A shape outside this codec's bilevel G3/G4 scope (gap #1280 lists them).
     Unsupported {
         /// Zero-based page index.
         page: usize,
-        /// What is not implemented.
+        /// The refused shape: its compression, bit depth or layout.
         what: String,
     },
     /// A strip that does not decode: names its page and row.

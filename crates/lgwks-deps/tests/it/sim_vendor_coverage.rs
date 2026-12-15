@@ -20,7 +20,6 @@
 use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use lgwks_deps::vendor::{self, Report, VendorError};
 
@@ -66,40 +65,73 @@ struct Package {
     dir: String,
 }
 
-/// How one `.cargo-checksum.json` is spelled.
+/// One way a `.cargo-checksum.json` may differ from cargo's own spelling.
 #[derive(Debug, Clone, Copy)]
-struct Spelling {
-    /// One line, as cargo writes it, or indented across lines.
-    pretty: bool,
+enum Trick {
+    /// Indented across lines instead of one line, as cargo writes it.
+    Pretty,
     /// `"package"` before `"files"` instead of after.
-    package_first: bool,
+    PackageFirst,
     /// Spaces around the colon.
-    spaced: bool,
+    Spaced,
     /// A file name carrying escaped quotes that spell `"package"`.
-    escaped_name: bool,
+    EscapedName,
     /// A crate-root file literally named `package`.
-    root_package_file: bool,
+    RootPackageFile,
 }
+
+impl Trick {
+    /// Every trick, in the order a draw decides them.
+    const ALL: [Self; 5] = [
+        Self::Pretty,
+        Self::PackageFirst,
+        Self::Spaced,
+        Self::EscapedName,
+        Self::RootPackageFile,
+    ];
+
+    /// The trick's bit in a [`Spelling`].
+    const fn bit(self) -> u8 {
+        match self {
+            Self::Pretty => 1,
+            Self::PackageFirst => 2,
+            Self::Spaced => 4,
+            Self::EscapedName => 8,
+            Self::RootPackageFile => 16,
+        }
+    }
+}
+
+/// How one `.cargo-checksum.json` is spelled: the [`Trick`]s it plays, one bit
+/// each.
+#[derive(Debug, Clone, Copy)]
+struct Spelling(u8);
 
 impl Spelling {
     /// Cargo's own spelling: compact, sorted keys, no tricks.
-    const CANONICAL: Self = Self {
-        pretty: false,
-        package_first: false,
-        spaced: false,
-        escaped_name: false,
-        root_package_file: false,
-    };
+    const CANONICAL: Self = Self(0);
 
     /// Any spelling JSON allows (RFC 8259 §2, §4, §7).
     fn draw(rng: &mut Rng) -> Self {
-        Self {
-            pretty: rng.coin(),
-            package_first: rng.coin(),
-            spaced: rng.coin(),
-            escaped_name: rng.coin(),
-            root_package_file: rng.coin(),
+        Trick::ALL
+            .into_iter()
+            .fold(Self::CANONICAL, |spelling, trick| {
+                spelling.with(trick, rng.coin())
+            })
+    }
+
+    /// This spelling with `trick` played or not.
+    const fn with(self, trick: Trick, played: bool) -> Self {
+        if played {
+            Self(self.0 | trick.bit())
+        } else {
+            Self(self.0 & !trick.bit())
         }
+    }
+
+    /// Whether this spelling plays `trick`.
+    const fn plays(self, trick: Trick) -> bool {
+        self.0 & trick.bit() != 0
     }
 }
 
@@ -166,13 +198,21 @@ fn lock_text(packages: &[Package]) -> Result<String, Failure> {
 
 /// A `.cargo-checksum.json` carrying `package_hash`, spelled as `spelling`.
 fn checksum_json(rng: &mut Rng, package_hash: &str, spelling: Spelling) -> Result<String, Failure> {
-    let colon = if spelling.spaced { " : " } else { ":" };
-    let gap = if spelling.pretty { "\n  " } else { "" };
+    let colon = if spelling.plays(Trick::Spaced) {
+        " : "
+    } else {
+        ":"
+    };
+    let gap = if spelling.plays(Trick::Pretty) {
+        "\n  "
+    } else {
+        ""
+    };
     let mut names = vec!["Cargo.toml".to_owned(), "src/lib.rs".to_owned()];
-    if spelling.escaped_name {
+    if spelling.plays(Trick::EscapedName) {
         names.push("docs/\\\"package\\\"".to_owned());
     }
-    if spelling.root_package_file {
+    if spelling.plays(Trick::RootPackageFile) {
         names.push("package".to_owned());
     }
     let mut files = String::new();
@@ -184,12 +224,16 @@ fn checksum_json(rng: &mut Rng, package_hash: &str, spelling: Spelling) -> Resul
     }
     let files = format!("\"files\"{colon}{{{files}{gap}}}");
     let package = format!("\"package\"{colon}\"{package_hash}\"");
-    let (first, second) = if spelling.package_first {
+    let (first, second) = if spelling.plays(Trick::PackageFirst) {
         (package, files)
     } else {
         (files, package)
     };
-    let close = if spelling.pretty { "\n" } else { "" };
+    let close = if spelling.plays(Trick::Pretty) {
+        "\n"
+    } else {
+        ""
+    };
     Ok(format!("{{{gap}{first},{gap}{second}{close}}}\n"))
 }
 
@@ -202,7 +246,7 @@ struct Tree {
 impl Tree {
     /// Writes the tree that vendors every non-local package in `packages`.
     ///
-    /// The root is named from the clock's nanoseconds, a process-wide counter
+    /// The root is named from 64 bits of OS entropy (INV-RANDOM-1), a process-wide counter
     /// and a seed draw, never from a process id (the OS reuses them), so no two
     /// trees share one: not two test processes, and not the two runs of one
     /// seed, which each remove their own tree when dropped.
@@ -214,9 +258,9 @@ impl Tree {
     ) -> Result<Self, Failure> {
         static TREES: AtomicU64 = AtomicU64::new(0);
         let unique = TREES.fetch_add(1, Ordering::Relaxed);
-        let nanos = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
+        let entropy = u64::from_le_bytes(lgwks_std::random::bytes::<8>()?);
         let root = std::env::temp_dir().join(format!(
-            "lgwks-deps-sim-vendor-{label}-{nanos}-{unique}-{:016x}",
+            "lgwks-deps-sim-vendor-{label}-{entropy:016x}-{unique}-{:016x}",
             rng.next_u64()
         ));
         std::fs::create_dir_all(&root)?;
@@ -419,10 +463,11 @@ fn a_git_package_needs_its_manifest_identity() -> TestResult {
 fn a_file_named_package_does_not_shadow_the_crate_hash() -> TestResult {
     sweep("root_package_file", |rng, trace| {
         let packages = draw_packages(rng, false)?;
-        let tree = Tree::write(rng, "shadow", &packages, |rng| Spelling {
-            root_package_file: true,
-            escaped_name: rng.coin(),
-            ..Spelling::draw(rng)
+        let tree = Tree::write(rng, "shadow", &packages, |rng| {
+            let escaped = rng.coin();
+            Spelling::draw(rng)
+                .with(Trick::RootPackageFile, true)
+                .with(Trick::EscapedName, escaped)
         })?;
         let report = vendor::check_coverage(&lock_text(&packages)?, &tree.root)?;
         verify(&report, &Expected::of(&packages, &[]), trace)
@@ -433,10 +478,10 @@ fn a_file_named_package_does_not_shadow_the_crate_hash() -> TestResult {
 fn an_escaped_file_name_spelling_package_does_not_shadow_the_hash() -> TestResult {
     sweep("escaped_name", |rng, trace| {
         let packages = draw_packages(rng, false)?;
-        let tree = Tree::write(rng, "escaped", &packages, |rng| Spelling {
-            escaped_name: true,
-            root_package_file: false,
-            ..Spelling::draw(rng)
+        let tree = Tree::write(rng, "escaped", &packages, |rng| {
+            Spelling::draw(rng)
+                .with(Trick::EscapedName, true)
+                .with(Trick::RootPackageFile, false)
         })?;
         let report = vendor::check_coverage(&lock_text(&packages)?, &tree.root)?;
         verify(&report, &Expected::of(&packages, &[]), trace)

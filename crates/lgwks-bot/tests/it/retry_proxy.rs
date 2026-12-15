@@ -312,7 +312,7 @@ fn an_upstream_401_on_the_proxy_path_is_a_typed_repair() -> TestResult {
         .name("retry-proxy-401".to_owned())
         .spawn(move || {
             let (mut stream, _) = listener.accept().map_err(|error| error.to_string())?;
-            drop(read_request(&mut stream));
+            read_request(&mut stream)?;
             stream
                 .write_all(
                     b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",

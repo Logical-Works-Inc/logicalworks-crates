@@ -9,6 +9,7 @@ breaks are listed explicitly under the crate.
 
 ## Releases, newest first
 
+- lgwks_std 8.0.0 / lgwks_ast 6.4.0 / lgwks_deps 9.4.0 / lgwks_auth 0.3.4 / lgwks_bot 12.1.0 - 2026-12-14: [notes](docs/guide/whats-new.md)
 - lgwks_std 7.0.0 / lgwks_ast 6.3.0 / lgwks_deps 9.3.1 / lgwks_auth 0.3.3 / lgwks_macros 2.2.1 / lgwks_bot 12.0.0 / drishti 0.4.0 - 2026-12-10: [notes](docs/changelog/39-the-caller-owns-the-pool-2026-12-10.md)
 - lgwks_bot 11.1.0 - 2026-12-10: [notes](docs/changelog/38-a-fifo-read-on-readiness-2026-12-10.md)
 - lgwks_std 6.1.0 / lgwks_ast 6.2.0 / lgwks_deps 9.3.0 / lgwks_auth 0.3.2 / lgwks_macros 2.2.0 / lgwks_bot 11.0.1 / drishti 0.3.2 - 2026-12-08: [notes](docs/changelog/37-licence-grammar-and-declared-lengths-2026-12-08.md)

@@ -176,6 +176,30 @@ impl Listing {
 /// safe to descend into with [`self::Dir::open_subdir`].
 pub use super::FileKind;
 
+/// The access an [`OpenFlags`] asks for: the `openat(2)` access word.
+///
+/// Three cases, because a descriptor that can neither read nor write does
+/// nothing, so that request has no spelling.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
+pub enum OpenAccess {
+    /// `O_RDONLY`.
+    #[default]
+    Read,
+    /// `O_WRONLY`.
+    Write,
+    /// `O_RDWR`.
+    ReadWrite,
+}
+
+impl OpenAccess {
+    /// Whether this access can write.
+    #[must_use]
+    pub const fn writes(self) -> bool {
+        matches!(self, Self::Write | Self::ReadWrite)
+    }
+}
+
 /// Flags for [`Dir::open_entry`], mirroring the subset of `openat(2)` this
 /// crate exposes.
 ///
@@ -185,10 +209,8 @@ pub use super::FileKind;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub struct OpenFlags {
-    /// Read access.
-    pub read: bool,
-    /// Write access.
-    pub write: bool,
+    /// Read, write, or both.
+    pub access: OpenAccess,
     /// Create the file if absent.
     pub create: bool,
     /// Truncate an existing regular file to zero length.
@@ -202,7 +224,7 @@ impl OpenFlags {
     #[must_use]
     pub fn read() -> Self {
         Self {
-            read: true,
+            access: OpenAccess::Read,
             ..Self::default()
         }
     }
@@ -211,7 +233,7 @@ impl OpenFlags {
     #[must_use]
     pub fn create_truncate() -> Self {
         Self {
-            write: true,
+            access: OpenAccess::Write,
             create: true,
             truncate: true,
             ..Self::default()
@@ -219,19 +241,12 @@ impl OpenFlags {
     }
 
     /// The access word, which `O_RDONLY` is `0` rather than a named flag.
-    ///
-    /// Exhaustive rather than defaulted, so adding a fourth case is a compile
-    /// error instead of a silent fallthrough. The `(false, false)` case is
-    /// refused by [`OpenFlags::validate`] and so is unreachable here.
     #[cfg(unix)]
-    fn access(self) -> rustix::fs::OFlags {
-        match (self.read, self.write) {
-            (true, true) => rustix::fs::OFlags::RDWR,
-            (false, true) => rustix::fs::OFlags::WRONLY,
-            (true, false) => rustix::fs::OFlags::RDONLY,
-            // Refused by `validate`; returning RDONLY here would turn a refused
-            // request into a read, and with `truncate` set into data loss.
-            (false, false) => rustix::fs::OFlags::RDONLY,
+    const fn access_word(self) -> rustix::fs::OFlags {
+        match self.access {
+            OpenAccess::ReadWrite => rustix::fs::OFlags::RDWR,
+            OpenAccess::Write => rustix::fs::OFlags::WRONLY,
+            OpenAccess::Read => rustix::fs::OFlags::RDONLY,
         }
     }
 }
@@ -245,9 +260,7 @@ impl OpenFlags {
     /// platforms disagree: Linux refuses it with `EACCES`, while macOS and the
     /// BSDs honour the truncate and empty the file. A caller that got this
     /// wrong on Linux would ship believing the file is intact, and it would not
-    /// be. The same applies to `truncate` without `write` in any form, and to a
-    /// request for neither read nor write, which asks for a descriptor that can
-    /// do nothing.
+    /// be. The same applies to `truncate` without write access in any form.
     ///
     /// The fields stay public because they are data, and a struct literal is
     /// how a caller reads them; this is the one call that must precede the
@@ -259,21 +272,11 @@ impl OpenFlags {
     /// [`io::ErrorKind::InvalidInput`] when the combination cannot be honoured
     /// on every supported platform.
     pub fn validate(&self) -> io::Result<()> {
-        if self.truncate && !self.write {
+        if self.truncate && !self.access.writes() {
             let refusal = Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "truncate requires write access: a read-only O_TRUNC empties the \
              file on macOS and the BSDs, and Linux merely refuses it",
-            ));
-            #[cfg(feature = "trace")]
-            crate::trace::debug!(error = ?refusal.as_ref().err(), "validate: returning an error to the caller");
-            return refusal;
-        }
-        if !self.read && !self.write {
-            let refusal = Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "open needs read, write, or both; neither asks for a descriptor \
-             that can do nothing",
             ));
             #[cfg(feature = "trace")]
             crate::trace::debug!(error = ?refusal.as_ref().err(), "validate: returning an error to the caller");
@@ -366,7 +369,7 @@ impl Dir {
     pub fn open_entry(&self, name: &str, flags: OpenFlags) -> io::Result<std::fs::File> {
         let component = single_component(name)?;
         flags.validate()?;
-        let mut oflags = flags.access()
+        let mut oflags = flags.access_word()
             | rustix::fs::OFlags::CLOEXEC
             | rustix::fs::OFlags::NONBLOCK
             | rustix::fs::OFlags::NOCTTY;

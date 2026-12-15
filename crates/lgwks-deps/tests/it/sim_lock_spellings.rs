@@ -66,47 +66,60 @@ impl Package {
     }
 }
 
-/// Which spellings a lockfile's blocks may take.
+/// One spelling TOML allows for a lockfile block.
 #[derive(Debug, Clone, Copy)]
-struct Spellings {
+enum Trick {
     /// Whitespace or quotes inside the header brackets.
-    header_space: bool,
+    HeaderSpace,
     /// A comment after the header.
-    header_comment: bool,
+    HeaderComment,
     /// Single-quoted literal values.
-    literal_values: bool,
+    LiteralValues,
     /// A comment after a value.
-    value_comment: bool,
+    ValueComment,
     /// Quoted keys.
-    quoted_keys: bool,
+    QuotedKeys,
     /// Blank lines, comment lines, unknown keys and dependency arrays.
-    noise: bool,
+    Noise,
     /// Keys in a seeded order.
-    shuffled: bool,
+    Shuffled,
 }
+
+impl Trick {
+    /// The trick's bit in a [`Spellings`].
+    const fn bit(self) -> u8 {
+        match self {
+            Self::HeaderSpace => 1,
+            Self::HeaderComment => 2,
+            Self::LiteralValues => 4,
+            Self::ValueComment => 8,
+            Self::QuotedKeys => 16,
+            Self::Noise => 32,
+            Self::Shuffled => 64,
+        }
+    }
+}
+
+/// Which [`Trick`]s a lockfile's blocks may play, one bit each.
+#[derive(Debug, Clone, Copy)]
+struct Spellings(u8);
 
 impl Spellings {
     /// Cargo's own spelling, with nothing else.
-    const CANONICAL: Self = Self {
-        header_space: false,
-        header_comment: false,
-        literal_values: false,
-        value_comment: false,
-        quoted_keys: false,
-        noise: false,
-        shuffled: false,
-    };
+    const CANONICAL: Self = Self(0);
 
     /// Every spelling TOML allows.
-    const ALL: Self = Self {
-        header_space: true,
-        header_comment: true,
-        literal_values: true,
-        value_comment: true,
-        quoted_keys: true,
-        noise: true,
-        shuffled: true,
-    };
+    const ALL: Self = Self(127);
+
+    /// Cargo's own spelling plus `trick` alone.
+    const fn only(trick: Trick) -> Self {
+        Self(trick.bit())
+    }
+
+    /// Whether these spellings allow `trick`.
+    const fn plays(self, trick: Trick) -> bool {
+        self.0 & trick.bit() != 0
+    }
 }
 
 /// One seeded byte of `alphabet`, or nothing when the draw falls outside it.
@@ -163,7 +176,7 @@ fn draw_packages(rng: &mut Rng) -> Vec<Package> {
 
 /// A key as one spelling writes it.
 fn key(rng: &mut Rng, spellings: Spellings, name: &str) -> String {
-    if !spellings.quoted_keys {
+    if !spellings.plays(Trick::QuotedKeys) {
         return name.to_owned();
     }
     match rng.below(3) {
@@ -176,12 +189,12 @@ fn key(rng: &mut Rng, spellings: Spellings, name: &str) -> String {
 /// One `key = value` line in a seeded spelling.
 fn assignment(rng: &mut Rng, spellings: Spellings, name: &str, value: &str) -> String {
     let key = key(rng, spellings, name);
-    let quoted = if spellings.literal_values && rng.chance(500) {
+    let quoted = if spellings.plays(Trick::LiteralValues) && rng.chance(500) {
         format!("'{value}'")
     } else {
         format!("\"{value}\"")
     };
-    let spacing = if spellings.noise {
+    let spacing = if spellings.plays(Trick::Noise) {
         match rng.below(4) {
             0 => format!("{key}={quoted}"),
             1 => format!("{key}  =  {quoted}"),
@@ -191,7 +204,7 @@ fn assignment(rng: &mut Rng, spellings: Spellings, name: &str, value: &str) -> S
     } else {
         format!("{key} = {quoted}")
     };
-    if spellings.value_comment && rng.chance(500) {
+    if spellings.plays(Trick::ValueComment) && rng.chance(500) {
         format!("{spacing} # pinned = \"by hand\"")
     } else {
         spacing
@@ -200,7 +213,7 @@ fn assignment(rng: &mut Rng, spellings: Spellings, name: &str, value: &str) -> S
 
 /// A `[[package]]` header in a seeded spelling.
 fn header(rng: &mut Rng, spellings: Spellings) -> String {
-    let mut line = if spellings.header_space {
+    let mut line = if spellings.plays(Trick::HeaderSpace) {
         match rng.below(5) {
             0 => String::from("[[ package ]]"),
             1 => String::from("[[package ]]"),
@@ -211,7 +224,7 @@ fn header(rng: &mut Rng, spellings: Spellings) -> String {
     } else {
         String::from("[[package]]")
     };
-    if spellings.header_comment && rng.chance(500) {
+    if spellings.plays(Trick::HeaderComment) && rng.chance(500) {
         line.push_str(" # a [[package]] note");
     }
     line
@@ -259,15 +272,15 @@ fn render(rng: &mut Rng, packages: &[Package], spellings: Spellings) -> (String,
             }
             Kind::Git(ref source) => fields.push(assignment(rng, spellings, "source", source)),
         }
-        if spellings.noise && rng.chance(400) {
+        if spellings.plays(Trick::Noise) && rng.chance(400) {
             fields.push(String::from(
                 "dependencies = [\n \"serde\",\n \"lgwks_std 0.1.0\",\n]",
             ));
         }
-        if spellings.noise && rng.chance(200) {
+        if spellings.plays(Trick::Noise) && rng.chance(200) {
             fields.push(String::from("# a note inside the block"));
         }
-        if spellings.shuffled {
+        if spellings.plays(Trick::Shuffled) {
             shuffle(rng, &mut fields);
         }
         for field in fields {
@@ -275,11 +288,11 @@ fn render(rng: &mut Rng, packages: &[Package], spellings: Spellings) -> (String,
                 lines.push(line.to_owned());
             }
         }
-        if spellings.noise && rng.chance(200) {
+        if spellings.plays(Trick::Noise) && rng.chance(200) {
             lines.push(String::new());
         }
     }
-    if spellings.noise && rng.chance(300) {
+    if spellings.plays(Trick::Noise) && rng.chance(300) {
         lines.push(String::new());
         lines.push(String::from("[metadata]"));
         lines.push(String::from(
@@ -287,7 +300,7 @@ fn render(rng: &mut Rng, packages: &[Package], spellings: Spellings) -> (String,
         ));
     }
     lines.push(String::new());
-    let ending = if spellings.noise && rng.chance(500) {
+    let ending = if spellings.plays(Trick::Noise) && rng.chance(500) {
         "\r\n"
     } else {
         "\n"
@@ -343,37 +356,19 @@ fn a_canonical_lockfile_reads_back_as_its_model() -> TestResult {
 /// table, spacing and CRLF change nothing the audit reads.
 #[test]
 fn line_noise_changes_nothing_the_audit_reads() -> TestResult {
-    sweep(
-        "noise",
-        spelled(Spellings {
-            noise: true,
-            ..Spellings::CANONICAL
-        }),
-    )
+    sweep("noise", spelled(Spellings::only(Trick::Noise)))
 }
 
 /// Keys in any order within a block are the same package.
 #[test]
 fn key_order_within_a_block_is_the_same_package() -> TestResult {
-    sweep(
-        "order",
-        spelled(Spellings {
-            shuffled: true,
-            ..Spellings::CANONICAL
-        }),
-    )
+    sweep("order", spelled(Spellings::only(Trick::Shuffled)))
 }
 
 /// `[[ package ]]` and its other TOML spellings open a package block.
 #[test]
 fn a_header_spelled_with_toml_whitespace_opens_a_package() -> TestResult {
-    sweep(
-        "header-space",
-        spelled(Spellings {
-            header_space: true,
-            ..Spellings::CANONICAL
-        }),
-    )
+    sweep("header-space", spelled(Spellings::only(Trick::HeaderSpace)))
 }
 
 /// A comment after the header does not hide the package.
@@ -381,10 +376,7 @@ fn a_header_spelled_with_toml_whitespace_opens_a_package() -> TestResult {
 fn a_header_followed_by_a_comment_opens_a_package() -> TestResult {
     sweep(
         "header-comment",
-        spelled(Spellings {
-            header_comment: true,
-            ..Spellings::CANONICAL
-        }),
+        spelled(Spellings::only(Trick::HeaderComment)),
     )
 }
 
@@ -392,13 +384,7 @@ fn a_header_followed_by_a_comment_opens_a_package() -> TestResult {
 /// mistaken for a local package.
 #[test]
 fn a_literal_quoted_value_is_read() -> TestResult {
-    sweep(
-        "literal",
-        spelled(Spellings {
-            literal_values: true,
-            ..Spellings::CANONICAL
-        }),
-    )
+    sweep("literal", spelled(Spellings::only(Trick::LiteralValues)))
 }
 
 /// A comment after a value keeps the value, even when the comment holds an
@@ -407,23 +393,14 @@ fn a_literal_quoted_value_is_read() -> TestResult {
 fn a_comment_after_a_value_keeps_the_value() -> TestResult {
     sweep(
         "value-comment",
-        spelled(Spellings {
-            value_comment: true,
-            ..Spellings::CANONICAL
-        }),
+        spelled(Spellings::only(Trick::ValueComment)),
     )
 }
 
 /// A quoted key names the same field as the bare key.
 #[test]
 fn a_quoted_key_names_the_same_field() -> TestResult {
-    sweep(
-        "quoted-key",
-        spelled(Spellings {
-            quoted_keys: true,
-            ..Spellings::CANONICAL
-        }),
-    )
+    sweep("quoted-key", spelled(Spellings::only(Trick::QuotedKeys)))
 }
 
 /// Every spelling at once, block by block.

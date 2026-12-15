@@ -21,10 +21,55 @@ fn squeezed(text: &str) -> String {
     text.split_whitespace().collect()
 }
 
+/// How the passthrough family broke.
+#[derive(Debug)]
+pub(super) enum PassthroughBroke {
+    /// A draw, a render or a parse the family needs was refused.
+    Drawn(String),
+    /// The map lists other lines than the generator wrote as plain Rust.
+    Listed {
+        /// The seed that drew the script.
+        seed: u64,
+        /// The plain Rust lines the generator wrote.
+        expected: Vec<(usize, String)>,
+        /// The passthrough lines the map lists.
+        read: Vec<(usize, String)>,
+        /// The script.
+        source: String,
+    },
+    /// No script in the band wrote a plain Rust line.
+    NoPlainLine,
+}
+
+impl From<String> for PassthroughBroke {
+    fn from(why: String) -> Self {
+        Self::Drawn(why)
+    }
+}
+
+impl From<PassthroughBroke> for String {
+    fn from(broke: PassthroughBroke) -> Self {
+        match broke {
+            PassthroughBroke::Drawn(why) => why,
+            PassthroughBroke::Listed {
+                seed,
+                expected,
+                read,
+                source,
+            } => format!(
+                "seed {seed:#x}: the generator wrote {expected:?} as plain Rust and the map lists {read:?}:\n{source}"
+            ),
+            PassthroughBroke::NoPlainLine => {
+                "no script in the band wrote a plain Rust line".to_owned()
+            }
+        }
+    }
+}
+
 /// The map lists as passthrough exactly the lines the generator wrote as
 /// plain Rust, each at its source line and as written, and no line that says
 /// a word, at any depth (#389).
-pub(super) fn passthrough_family(first: u64, count: u64) -> Result<u64, String> {
+pub(super) fn passthrough_family(first: u64, count: u64) -> Result<u64, PassthroughBroke> {
     let mut trace = Trace::default();
     let mut seen = 0_usize;
     for offset in 0..count {
@@ -45,12 +90,13 @@ pub(super) fn passthrough_family(first: u64, count: u64) -> Result<u64, String> 
             .map(|passed| (passed.line(), squeezed(passed.text())))
             .collect();
         if read != expected {
-            let refusal = format!(
-                "seed {seed:#x}: the generator wrote {expected:?} as plain Rust and the \
-                 map lists {read:?}:\n{source}"
-            );
-            tracing::debug!(error = %refusal, "passthrough_family: returning an error to the caller");
-            return Err(refusal);
+            tracing::debug!(seed, "passthrough_family: the map lists other lines");
+            return Err(PassthroughBroke::Listed {
+                seed,
+                expected,
+                read,
+                source,
+            });
         }
         seen = seen.saturating_add(read.len());
         for &(line, ref text) in &read {
@@ -59,9 +105,8 @@ pub(super) fn passthrough_family(first: u64, count: u64) -> Result<u64, String> 
         }
     }
     if seen == 0 {
-        let refusal = "no script in the band wrote a plain Rust line".to_owned();
-        tracing::debug!(error = %refusal, "passthrough_family: returning an error to the caller");
-        return Err(refusal);
+        tracing::debug!("passthrough_family: no plain Rust line was drawn");
+        return Err(PassthroughBroke::NoPlainLine);
     }
     Ok(trace.0)
 }

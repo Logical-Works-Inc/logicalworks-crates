@@ -28,7 +28,7 @@ fn a_large_finite_budget_still_yields_to_a_sibling_task() {
         // two of the loop's own iterations is the observation that the
         // executor was shared: one uninterruptible poll of the loop sees a
         // single frozen value for its whole run, whatever that value is.
-        let first_seen = Arc::new(AtomicU64::new(u64::MAX));
+        let first_seen = Arc::new(std::sync::OnceLock::new());
         let later_seen = Arc::new(AtomicU64::new(0));
 
         let mut supervisor = Supervisor::new(4);
@@ -47,9 +47,7 @@ fn a_large_finite_budget_still_yields_to_a_sibling_task() {
                 async move {
                     body_ran.fetch_add(1, Ordering::SeqCst);
                     let now = body_beats.load(Ordering::SeqCst);
-                    if now < body_first.load(Ordering::SeqCst) {
-                        body_first.store(now, Ordering::SeqCst);
-                    }
+                    body_first.get_or_init(|| now);
                     if now > body_later.load(Ordering::SeqCst) {
                         body_later.store(now, Ordering::SeqCst);
                     }
@@ -65,14 +63,16 @@ fn a_large_finite_budget_still_yields_to_a_sibling_task() {
         );
         assert!(
             yield_until(
-                || later_seen.load(Ordering::SeqCst) > first_seen.load(Ordering::SeqCst),
+                || first_seen
+                    .get()
+                    .is_some_and(|first| later_seen.load(Ordering::SeqCst) > *first),
                 1_000
             )
             .await,
             "the repeating body ran {} of its {BUDGET} iterations seeing the heartbeat count \
-                 frozen at {}, so one poll of it held the executor for the whole run",
+                 frozen at {:?}, so one poll of it held the executor for the whole run",
             ran.load(Ordering::SeqCst),
-            first_seen.load(Ordering::SeqCst)
+            first_seen.get()
         );
 
         supervisor.shutdown().await;

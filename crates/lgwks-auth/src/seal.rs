@@ -14,7 +14,7 @@ use crate::entropy::Entropy;
 use crate::error::{AuthError, ensure, fail, split};
 use crate::kem::{CIPHERTEXT_BYTES, Ciphertext, DecapsulationKey, EncapsulationKey, SharedSecret};
 use lgwks_deps::aes_gcm::Aes256Gcm;
-use lgwks_deps::aes_gcm::aead::{Aead, Key, KeyInit, Nonce, Payload};
+use lgwks_deps::aes_gcm::aead::{Aead, KeyInit, Nonce, Payload};
 use lgwks_deps::sha3::{Digest, Sha3_256};
 use lgwks_deps::zeroize::Zeroizing;
 
@@ -49,8 +49,6 @@ pub const MAX_ASSOCIATED_DATA: usize = 64 * 1024;
 const VERSION: u8 = 1;
 /// The suite name the KDF binds.
 const SUITE: &[u8] = b"lgwks_auth/seal/v1/MLKEM1024-ECDH-P384-SHA3-256/AES-256-GCM";
-/// AES-256 key width.
-const KEY_BYTES: usize = 32;
 /// AES-GCM nonce width.
 const NONCE_BYTES: usize = 12;
 /// AES-GCM tag width.
@@ -91,8 +89,8 @@ pub fn seal(
     );
     sealed.push(VERSION);
     sealed.extend_from_slice(&ciphertext.to_bytes());
-    let (key, nonce) = derive(&secret, &recipient.to_bytes(), &sealed)?;
-    let body = Aes256Gcm::new(&key)
+    let (cipher, nonce) = derive(&secret, &recipient.to_bytes(), &sealed)?;
+    let body = cipher
         .encrypt(
             &nonce,
             Payload {
@@ -147,8 +145,8 @@ pub fn open(key: &DecapsulationKey, sealed: &[u8], aad: &[u8]) -> Result<Vec<u8>
     )?;
     let ciphertext = Ciphertext::from_bytes(kem)?;
     let secret = key.decapsulate(&ciphertext)?;
-    let (cipher_key, nonce) = derive(&secret, &key.encapsulation_key().to_bytes(), header)?;
-    Aes256Gcm::new(&cipher_key)
+    let (cipher, nonce) = derive(&secret, &key.encapsulation_key().to_bytes(), header)?;
+    cipher
         .decrypt(
             &nonce,
             Payload {
@@ -179,7 +177,7 @@ fn derive(
     secret: &SharedSecret,
     recipient: &[u8],
     header: &[u8],
-) -> Result<(Key<Aes256Gcm>, Nonce<Aes256Gcm>), AuthError> {
+) -> Result<(Aes256Gcm, Nonce<Aes256Gcm>), AuthError> {
     let fingerprint = Sha3_256::digest(recipient);
     let block = |counter: u32| {
         let mut hash = Sha3_256::new();
@@ -192,8 +190,6 @@ fn derive(
     };
     let first = block(1);
     let second = block(2);
-    let mut key = Zeroizing::new([0_u8; KEY_BYTES]);
-    key.copy_from_slice(first.as_slice());
     let derived = second
         .get(..NONCE_BYTES)
         .ok_or_else(|| fail(AuthError::Engine("kdf nonce block")))?;
@@ -201,5 +197,10 @@ fn derive(
         lgwks_std::trace::debug!(target: "lgwks_auth", %cause, "kdf nonce width");
         fail(AuthError::Engine("kdf nonce block"))
     })?;
-    Ok((Key::<Aes256Gcm>::from(*key), nonce))
+    // The first block is the key: its width is checked here, so no copy into a fixed buffer can panic on a mismatch.
+    let cipher = Aes256Gcm::new_from_slice(first.as_slice()).map_err(|cause| {
+        lgwks_std::trace::debug!(target: "lgwks_auth", %cause, "kdf key width");
+        fail(AuthError::Engine("kdf key block"))
+    })?;
+    Ok((cipher, nonce))
 }

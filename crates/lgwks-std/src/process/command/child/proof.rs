@@ -182,12 +182,35 @@ struct Case {
     kill: Kill,
 }
 
+/// How a round broke the oracle.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Breach {
+    /// A kill reached a zombie or a pid outside the group.
+    Misfired,
+    /// An end left a live member.
+    LiveAfterEnd,
+    /// A group was listed without the shield.
+    ListedUnshielded,
+    /// A killed or gone group was refused.
+    EndRefused,
+    /// A refused group kill was called an end.
+    RefusalEnded,
+    /// The shield's rounds ended a group they should not, or kept one they
+    /// should end.
+    ShieldWrong,
+}
+
+/// `Ok` when the oracle `holds`, else `Err(breach)`.
+fn hold(holds: bool, breach: Breach) -> Result<(), Breach> {
+    if holds { Ok(()) } else { Err(breach) }
+}
+
 /// Run `end_group_on` on `case` and hold it to the oracle: no kill reaches a
 /// zombie or a stranger; an end leaves no live member; only the shield lists
 /// the group; a group kill that works or finds the group gone ends it; another
 /// refusal is returned; and under the shield the group ends exactly when no
-/// live member refuses its kill.
-fn check(case: Case) {
+/// live member refuses its kill. The first breach is returned.
+fn check(case: Case) -> Result<(), Breach> {
     let Case {
         first,
         second,
@@ -202,28 +225,24 @@ fn check(case: Case) {
         listings: 0,
     };
     let outcome = end_group_on(&mut host, PGID, ROUNDS);
-    assert!(
-        !host.misfired,
-        "a kill reached a zombie or a pid outside the group"
-    );
-    if outcome.is_ok() {
-        assert!(
-            host.slots.iter().all(|slot| slot.state != State::Live),
-            "an end left a live member"
-        );
-    }
-    if kill != Kill::Shielded {
-        assert!(host.listings == 0, "a group was listed without the shield");
-    }
+    hold(!host.misfired, Breach::Misfired)?;
+    hold(
+        outcome.is_err() || host.slots.iter().all(|slot| slot.state != State::Live),
+        Breach::LiveAfterEnd,
+    )?;
+    hold(
+        kill == Kill::Shielded || host.listings == 0,
+        Breach::ListedUnshielded,
+    )?;
     let refuses = |slot: Slot| slot.state == State::Live && !slot.races && slot.refuses;
     match kill {
-        Kill::Kills | Kill::Gone => assert!(outcome.is_ok(), "a killed or gone group was refused"),
-        Kill::Refused => assert!(outcome.is_err(), "a refused group kill was called an end"),
+        Kill::Kills | Kill::Gone => hold(outcome.is_ok(), Breach::EndRefused),
+        Kill::Refused => hold(outcome.is_err(), Breach::RefusalEnded),
         // A fork chain of one needs two killing rounds and one empty listing,
         // which [`ROUNDS`] holds.
-        Kill::Shielded => assert!(
+        Kill::Shielded => hold(
             outcome.is_ok() == !(refuses(first) || refuses(second)),
-            "the shield's rounds ended a group they should not, or kept one they should end"
+            Breach::ShieldWrong,
         ),
     }
 }
@@ -262,7 +281,7 @@ fn group_end_kills_every_live_member_and_nothing_else() {
         kill: KILLS[usize::from(kani::any::<u8>() % 4)],
     };
     kani::assume(covered(case));
-    check(case);
+    kani::assert(check(case).is_ok(), "the group-end oracle holds");
 }
 
 /// Each member the proof draws: live or a zombie, with any race, refusal and
@@ -298,7 +317,7 @@ fn sim_group_end_proof_holds_for_every_case() {
                     kill,
                 };
                 if covered(case) {
-                    check(case);
+                    assert_eq!(check(case), Ok(()), "the group-end oracle holds");
                     cases = cases.saturating_add(1);
                 }
             }

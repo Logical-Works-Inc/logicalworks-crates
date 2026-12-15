@@ -514,19 +514,9 @@ fn write_dir_entry(
     push_u32_le(out, 0);
     out.extend_from_slice(&[0_u8; 16]);
     push_u32_le(out, start);
-    let wide = size.to_le_bytes();
-    let (Some(low_window), Some(high_window)) = (wide.get(..4), wide.get(4..)) else {
-        let refusal = Err(CfbError::Truncated { offset: 0, need: 8 });
-        #[cfg(feature = "trace")]
-        crate::trace::debug!("cfb: refusing a stream size past its window");
-        return refusal;
-    };
-    let mut low_bytes = [0_u8; 4];
-    let mut high_bytes = [0_u8; 4];
-    low_bytes.copy_from_slice(low_window);
-    high_bytes.copy_from_slice(high_window);
-    push_u32_le(out, u32::from_le_bytes(low_bytes));
-    push_u32_le(out, u32::from_le_bytes(high_bytes));
+    // MS-CFB 2.6.1: the stream size is one little-endian u64, low dword first.
+    let wide: [u8; 8] = size.to_le_bytes();
+    out.extend_from_slice(&wide);
     while out.len().rem_euclid(super::DIR_ENTRY_LEN) != 0 {
         out.push(0);
     }

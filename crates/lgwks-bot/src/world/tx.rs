@@ -263,7 +263,14 @@ impl Tx<'_> {
 
     /// The length of the value in a cell as the transaction would leave it.
     fn cell_len(&self, column: usize, id: &Uuid) -> Option<usize> {
-        let key = (*id, u16::try_from(column).ok()?);
+        let index = match u16::try_from(column) {
+            Ok(index) => index,
+            Err(refusal) => {
+                lgwks_std::trace::debug!(column, %refusal, "tx: a column past the u16 width holds no cell");
+                return None;
+            }
+        };
+        let key = (*id, index);
         match self.entities.get(id) {
             Some(&Presence::Gone) => None,
             Some(&Presence::Fresh) => self.cells.get(&key).copied().flatten(),

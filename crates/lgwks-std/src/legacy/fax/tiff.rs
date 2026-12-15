@@ -493,11 +493,7 @@ fn copy_raw(
 ) -> Option<()> {
     let need = rows.saturating_mul(row_bytes);
     let window = data.get(..need)?;
-    let at = row.saturating_mul(row_bytes);
-    bitmap
-        .get_mut(at..at.saturating_add(need))?
-        .copy_from_slice(window);
-    Some(())
+    crate::legacy::put_at(bitmap, row.saturating_mul(row_bytes), window)
 }
 
 /// Encodes images into one TIFF: headers, IFDs, strips and data.
@@ -623,9 +619,8 @@ fn encode_strip(
 
 /// Writes a final `u32` back into a placeholder slot.
 fn write_back_u32(out: &mut [u8], at: usize, value: u32) -> Result<(), TiffError> {
-    let Some(window) = out.get_mut(at..at.saturating_add(4)) else {
-        return crate::legacy::refuse(truncated(at, 4));
-    };
-    window.copy_from_slice(&value.to_le_bytes());
-    Ok(())
+    match crate::legacy::put_at(out, at, &value.to_le_bytes()) {
+        Some(()) => Ok(()),
+        None => crate::legacy::refuse(truncated(at, 4)),
+    }
 }

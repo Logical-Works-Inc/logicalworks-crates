@@ -60,14 +60,21 @@ const LOCK_HEADER: &str = "\
 # supersession first, then `--update`.
 ";
 
-/// Why the check could not run.
+/// Why the check could not run: [`execute`]'s typed error, one arm per failure.
 #[derive(Debug)]
-enum CheckError {
+#[non_exhaustive]
+#[doc(hidden)]
+pub enum CheckError {
     /// A file could not be read or written.
     Io {
         /// What was being touched.
         path: PathBuf,
         /// What the operating system said.
+        cause: io::Error,
+    },
+    /// The verdict could not be written to the caller's handle.
+    Report {
+        /// What the handle's writer said.
         cause: io::Error,
     },
     /// A requirement heading has no blockquote under it.
@@ -108,6 +115,7 @@ impl fmt::Display for CheckError {
                 ref path,
                 ref cause,
             } => write!(formatter, "{}: {cause}", path.display()),
+            Self::Report { ref cause } => write!(formatter, "writing the verdict: {cause}"),
             Self::NoBlockquote { id } => write!(
                 formatter,
                 "REQUIREMENTS.md: R{id} has no normative blockquote. A requirement without a \
@@ -134,7 +142,21 @@ impl fmt::Display for CheckError {
     }
 }
 
-impl std::error::Error for CheckError {}
+impl std::error::Error for CheckError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match *self {
+            Self::Io { ref cause, .. } | Self::Report { ref cause } => Some(cause),
+            _ => None,
+        }
+    }
+}
+
+/// A verdict line that could not reach the caller's handle keeps its cause.
+impl From<io::Error> for CheckError {
+    fn from(cause: io::Error) -> Self {
+        Self::Report { cause }
+    }
+}
 
 /// Logs `error` at the site that produced it, then hands it back as the `Err`.
 fn fail<T>(error: CheckError, site: &'static str) -> Result<T, CheckError> {
@@ -490,7 +512,7 @@ pub fn execute(
     update: bool,
     out: &mut impl Write,
     err: &mut impl Write,
-) -> Result<Code, Box<dyn std::error::Error>> {
+) -> Result<Code, CheckError> {
     let requirements_path = root.join("REQUIREMENTS.md");
     let lock_path = root.join("scripts").join("requirements.lock");
     if !requirements_path.is_file() {

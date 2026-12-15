@@ -499,7 +499,11 @@ fn a_live_child_is_terminated_and_observed_exited() -> io::Result<()> {
         exited(&NATIVE, pid)?,
         "and reads as exited while `child` holds it"
     );
-    let _status = child.wait()?;
+    let status = child.wait()?;
+    assert!(
+        status.code().is_some(),
+        "the reaped child reports an exit code: {status:?}"
+    );
     Ok(())
 }
 

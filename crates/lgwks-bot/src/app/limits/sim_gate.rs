@@ -234,7 +234,7 @@ fn sim_gate_a_full_table_frees_a_slot_on_the_release_and_refill_that_earn_it() -
             "{late}: every tenant is busy"
         );
     }
-    drop(held.pop());
+    assert!(held.pop().is_some(), "one held admission is released");
     assert_eq!(
         verdict(&gate.admit("d")).0,
         503,

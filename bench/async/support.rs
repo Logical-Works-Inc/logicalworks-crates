@@ -318,7 +318,13 @@ pub(crate) async fn drain_two_supervisors(
 pub(crate) fn host_load_average() -> (Option<String>, &'static str) {
     #[cfg(target_os = "linux")]
     {
-        let read = std::fs::read_to_string("/proc/loadavg").ok();
+        let read = match std::fs::read_to_string("/proc/loadavg") {
+            Ok(text) => Some(text),
+            Err(cause) => {
+                lgwks_std::trace::debug!(error = %cause, "host_load_average: /proc/loadavg unreadable");
+                None
+            }
+        };
         let average = read
             .as_deref()
             .and_then(|line| line.split_whitespace().next())

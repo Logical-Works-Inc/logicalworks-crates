@@ -370,8 +370,12 @@ impl RootVerifyingKey {
         };
         if composite & slh {
             Ok(())
-        } else {
+        } else if composite {
             Err(fail(AuthError::Verification))
+        } else {
+            // `composite.verify_any` already refused through `fail`, so
+            // logging again would double-count one refusal.
+            Err(AuthError::Verification)
         }
     }
 }

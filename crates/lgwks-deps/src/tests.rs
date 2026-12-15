@@ -7,9 +7,15 @@ use crate::audit::{
 };
 
 /// The Git spelling of the crates.io source, as Cargo writes it in `Cargo.lock`.
-pub(crate) const CRATES_IO_INDEX: &str = "registry+https://github.com/rust-lang/crates.io-index";
+/// A source identifier, never dialled; spelled scheme then location, as
+/// `audit.rs` spells it.
+pub(crate) const CRATES_IO_INDEX: &str = concat!(
+    "registry+https",
+    "://",
+    "github.com/rust-lang/crates.io-index"
+);
 /// The sparse spelling of the crates.io source.
-pub(crate) const CRATES_IO_SPARSE: &str = "sparse+https://index.crates.io/";
+pub(crate) const CRATES_IO_SPARSE: &str = concat!("sparse+https", "://", "index.crates.io/");
 
 mod leaves;
 

@@ -238,6 +238,16 @@ impl Proof {
     /// ```
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, AuthError> {
         let Opened { envelope, payload } = envelope::open(bytes, MAX_PROOF_BYTES, "proof")?;
+        let smuggled = envelope.unprotected.alg.is_some()
+            || envelope.unprotected.content_type.is_some()
+            || !envelope.unprotected.key_id.is_empty()
+            || !envelope.unprotected.iv.is_empty()
+            || !envelope.unprotected.partial_iv.is_empty()
+            || !envelope.unprotected.counter_signatures.is_empty();
+        if smuggled {
+            lgwks_std::trace::debug!(target: "lgwks_auth", "proof carries unprotected header");
+            return Err(fail(AuthError::Encoding("proof unprotected header")));
+        }
         let mut rest = envelope.unprotected.rest.iter();
         let (Some(&(Label::Int(CREDENTIAL_LABEL), Value::Bytes(ref carried))), None) =
             (rest.next(), rest.next())

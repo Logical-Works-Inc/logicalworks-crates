@@ -100,7 +100,7 @@ fn run_batch<S, A>(
             Ok(job) => {
                 let injected = {
                     let mut held = lock(slot);
-                    std::mem::take(&mut held.fail_next)
+                    std::mem::take(&mut held.injected.request)
                 };
                 if injected {
                     Err(std::io::Error::other("the injected device refusal"))
@@ -136,7 +136,7 @@ fn run_batch<S, A>(
     let sync = if owes {
         let injected = {
             let mut held = lock(slot);
-            std::mem::take(&mut held.fail_next_flush)
+            std::mem::take(&mut held.injected.flush)
         };
         if injected {
             // A test refusal of the covering flush: the one failure no filesystem

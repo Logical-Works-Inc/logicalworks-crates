@@ -9,6 +9,8 @@ use crate::widen;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
+use lgwks_bot::rt::time::Clock;
+
 use crate::engine::{Admission, BaselineEngine, Engine, FacadeEngine, Side};
 use crate::gate::SideRun;
 use crate::openloop::{Recorder, RecorderSet, intended_arrival, period_nanos};
@@ -185,6 +187,9 @@ pub(crate) struct Arrival {
     /// Hash rounds this body burns, or `0` for a timer body; see
     /// [`OpenLoopSpec::cpu_rounds`].
     pub(crate) cpu_rounds: u64,
+    /// The clock a timer body waits on: wall time in the live rig, so both engines
+    /// park on the same driver timer, and a virtual clock where a simulation owns time.
+    pub(crate) clock: Clock,
 }
 
 impl Arrival {
@@ -201,6 +206,7 @@ impl Arrival {
             intended,
             body_micros,
             cpu_rounds: 0,
+            clock: Clock::wall(),
         }
     }
 
@@ -219,6 +225,7 @@ impl Arrival {
             intended,
             body_micros,
             cpu_rounds,
+            clock: Clock::wall(),
         }
     }
 
@@ -253,12 +260,13 @@ pub(crate) async fn recorded_body_unit(arrival: Arrival) {
         intended,
         body_micros,
         cpu_rounds,
+        clock,
     } = arrival;
     body_unit(counter).await;
     if cpu_rounds > 0 {
         std::hint::black_box(cpu_hash_rounds(CPU_BODY_SEED, cpu_rounds));
     } else if body_micros > 0 {
-        tokio::time::sleep(Duration::from_micros(body_micros)).await;
+        clock.sleep(Duration::from_micros(body_micros)).await;
     }
     shard.record(latency_nanos(intended));
 }
@@ -304,7 +312,10 @@ pub(crate) fn resident_bytes() -> (Option<u64>, &'static str) {
                 .next()
                 .and_then(|kib| kib.parse::<u64>().ok())
                 .map(|kib| kib.saturating_mul(1024)),
-            Err(_) => None,
+            Err(cause) => {
+                lgwks_std::trace::debug!(error = %cause, "resident_bytes: the ps sample failed");
+                None
+            }
         };
         match read {
             Some(bytes) => (Some(bytes), "/bin/ps -o rss= (current, at peak)"),

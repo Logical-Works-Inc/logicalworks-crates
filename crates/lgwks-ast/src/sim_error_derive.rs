@@ -531,6 +531,100 @@ fn sim_error_derive_a_source_is_dispatched_by_its_type_and_an_option_maps() -> R
     Ok(())
 }
 
+/// A comma inside angle brackets belongs to the type, so a map field stays one
+/// field and its binding survives expansion.
+#[test]
+fn sim_error_derive_a_map_field_keeps_its_comma_inside_angles() -> Result<(), EdgeFault> {
+    let text = expanded(
+        "enum E { #[error(\"x\")] Io { map: std::collections::HashMap<String, usize> }, }",
+    )?;
+    assert!(
+        text.contains("ref map"),
+        "the map field binds as one field: {text}"
+    );
+    Ok(())
+}
+
+/// A lifetime comma inside angles belongs to the type, so a borrowed field
+/// stays one field and its binding survives expansion.
+#[test]
+fn sim_error_derive_a_cow_field_keeps_its_lifetime_comma() -> Result<(), EdgeFault> {
+    let text =
+        expanded("enum E<'a> { #[error(\"x\")] Borrowed { text: std::borrow::Cow<'a, str> }, }")?;
+    assert!(
+        text.contains("ref text"),
+        "the cow field binds as one field: {text}"
+    );
+    Ok(())
+}
+
+/// An arrow inside a `Fn` bound closes no generic, so a callable bound
+/// expands with its return type intact.
+#[test]
+fn sim_error_derive_a_fn_bound_keeps_its_arrow() -> Result<(), EdgeFault> {
+    let text = expanded("enum E<F: Fn(u32) -> bool> { #[error(\"called\")] Called(F), }")?;
+    assert!(
+        text.contains("Fn (u32) -> bool") || text.contains("Fn(u32) -> bool"),
+        "the bound keeps its arrow: {text}"
+    );
+    Ok(())
+}
+
+/// The expanded text with every space removed, so a check reads `E<F,T>`
+/// however the token printer spaces it.
+fn tight(text: &str) -> String {
+    text.chars().filter(|ch| !ch.is_whitespace()).collect()
+}
+
+/// Every `>` of a nested generic closes one level, so the comma after
+/// `Vec<Vec<u8>>` ends the field and the next field still binds.
+#[test]
+fn sim_error_derive_a_nested_generic_field_ends_at_its_last_close() -> Result<(), EdgeFault> {
+    let text = expanded("enum E { #[error(\"x\")] Pair { nested: Vec<Vec<u8>>, last: u8 }, }")?;
+    assert!(
+        text.contains("ref nested") && text.contains("ref last"),
+        "two fields: {text}"
+    );
+    Ok(())
+}
+
+/// A joint punct that is not `-` before `>` makes no arrow: in
+/// `Result<u8, !>` the `!` touches the `>`, and the field still ends there.
+#[test]
+fn sim_error_derive_a_never_type_closes_its_generic() -> Result<(), EdgeFault> {
+    let text = expanded("enum E { #[error(\"x\")] Never { never: Result<u8, !>, last: u8 }, }")?;
+    assert!(
+        text.contains("ref never") && text.contains("ref last"),
+        "two fields: {text}"
+    );
+    Ok(())
+}
+
+/// An arrow inside a bound's generic closes nothing, so the comma after its
+/// return type stays inside the bound and the type keeps two parameters.
+#[test]
+fn sim_error_derive_an_arrow_inside_a_bound_keeps_the_parameter_list() -> Result<(), EdgeFault> {
+    let text = tight(&expanded(
+        "enum E<F: Tr<fn() -> u8, u16>, T> { #[error(\"x\")] A(F, T), }",
+    )?);
+    assert!(
+        text.contains("forE<F,T>"),
+        "the type names F and T only: {text}"
+    );
+    Ok(())
+}
+
+/// Each `>` of a nested bound closes one level, so the comma after
+/// `Into<Vec<u8>>` starts the next parameter.
+#[test]
+fn sim_error_derive_a_nested_bound_ends_its_parameter() -> Result<(), EdgeFault> {
+    let text = tight(&expanded(
+        "enum E<T: Into<Vec<u8>>, U> { #[error(\"x\")] A(T, U), }",
+    )?);
+    assert!(text.contains("forE<T,U>"), "the type names T and U: {text}");
+    Ok(())
+}
+
 /// Verify refusal cases.
 fn verify_refusal_cases(step: usize) {
     let code_union = format!("union BadUnion{step} {{ num_a: u32, num_b: f32 }}");

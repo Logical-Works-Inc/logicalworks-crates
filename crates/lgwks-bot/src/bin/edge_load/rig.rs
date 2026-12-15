@@ -43,30 +43,43 @@ use lgwks_std::process::{Child, Command};
 use crate::usage::{self, Host, RSS_METHOD, Usage};
 use crate::{LoadError, refused};
 
+/// A guarantee a surface may hold.
+#[derive(Clone, Copy)]
+enum Guarantee {
+    /// Each tenant's state is its own, unreachable from another tenant.
+    Isolation,
+    /// The request is recorded before its handler runs.
+    LogFirst,
+    /// A repeated key is answered from the first run, never run twice.
+    Idempotency,
+    /// The record survives a restart of the server.
+    Durability,
+}
+
 /// One surface and the guarantees it holds.
 struct Surface {
     /// The server mode, and the row's surface name.
     mode: &'static str,
-    /// Each tenant's state is its own, unreachable from another tenant.
-    isolation: bool,
-    /// The request is recorded before its handler runs.
-    log_first: bool,
-    /// A repeated key is answered from the first run, never run twice.
-    idempotency: bool,
-    /// The record survives a restart of the server.
-    durability: bool,
+    /// Whether it holds `[isolation, log_first, idempotency, durability]`.
+    held: [bool; 4],
+}
+
+impl Surface {
+    /// Whether this surface holds `guarantee`.
+    const fn holds(&self, guarantee: Guarantee) -> bool {
+        let [isolation, log_first, idempotency, durability] = self.held;
+        match guarantee {
+            Guarantee::Isolation => isolation,
+            Guarantee::LogFirst => log_first,
+            Guarantee::Idempotency => idempotency,
+            Guarantee::Durability => durability,
+        }
+    }
 }
 
 /// `mode` holding the guarantees `[isolation, log_first, idempotency, durability]`.
 const fn surface(mode: &'static str, held: [bool; 4]) -> Surface {
-    let [isolation, log_first, idempotency, durability] = held;
-    Surface {
-        mode,
-        isolation,
-        log_first,
-        idempotency,
-        durability,
-    }
+    Surface { mode, held }
 }
 
 /// Every surface, the rival first.
@@ -113,10 +126,6 @@ const READ_PERMILLE: u64 = 800;
 
 /// The first round's seed; round `n` draws from `SEED + n`, round 0 is the warm-up.
 const SEED: u64 = 1_007;
-
-/// Raise the open-file limit for a 1,024-connection round, then run the binary.
-const RAISE: &str =
-    "ulimit -n 8192 2>/dev/null || ulimit -n \"$(ulimit -Hn)\" || exit 97; exec \"$0\" \"$@\"";
 
 /// What the rig was asked.
 struct Options {
@@ -262,11 +271,29 @@ struct Row {
     spent: Usage,
 }
 
-/// `binary` with `args`, under the raised open-file limit.
+/// `binary` with `args`; it inherits the open-file limit [`surface_rows`] raised.
 fn command(binary: &Path, args: &[String]) -> Command {
-    let mut command = Command::new("/bin/sh");
-    command.arg("-c").arg(RAISE).arg(binary).args(args);
+    let mut command = Command::new(binary);
+    command.args(args);
     command
+}
+
+/// A fresh private directory for a surface's durable store: a name drawn from
+/// 64 bits of OS entropy and an exclusive create at mode 0700, so a name planted
+/// first or left by an earlier run is refused, never reused (CWE-377).
+fn fresh_store(run: &str, mode: &str) -> Result<PathBuf, LoadError> {
+    let entropy =
+        lgwks_std::random::bytes::<8>().map_err(|cause| LoadError::Store(cause.to_string()))?;
+    let name = format!(
+        "lgwks-edge-rig-{run}-{mode}-{:016x}",
+        u64::from_le_bytes(entropy)
+    );
+    let dir = std::env::temp_dir().join(name);
+    let mut builder = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.create(&dir).map_err(LoadError::Io)?;
+    Ok(dir)
 }
 
 /// A started server: the child, its stdout, and the address it announced.
@@ -346,9 +373,14 @@ fn surface_rows(
     shape: &Shape,
     run: &str,
 ) -> Result<Vec<Row>, LoadError> {
-    let store = surface
-        .durability
-        .then(|| std::env::temp_dir().join(format!("lgwks-edge-rig-{run}-{}", surface.mode)));
+    // A 1,024-connection round needs more descriptors than the default soft
+    // limit; every child started below inherits the raised one.
+    lgwks_std::process::raise_open_files().map_err(LoadError::Io)?;
+    let store = if surface.holds(Guarantee::Durability) {
+        Some(fresh_store(run, surface.mode)?)
+    } else {
+        None
+    };
     let mut server = start(binary, surface.mode, store.as_deref())?;
     let measured = rounds(binary, surface, shape, &server);
     // `wait` closes the server's input first, which says the surface is done,
@@ -453,10 +485,10 @@ fn statements(facts: &RunFacts, rows: &[Row]) -> Result<String, std::fmt::Error>
             quoted(&facts.options.commit),
             quoted(facts.profile),
             quoted(surface.mode),
-            u8::from(surface.isolation),
-            u8::from(surface.log_first),
-            u8::from(surface.idempotency),
-            u8::from(surface.durability),
+            u8::from(surface.holds(Guarantee::Isolation)),
+            u8::from(surface.holds(Guarantee::LogFirst)),
+            u8::from(surface.holds(Guarantee::Idempotency)),
+            u8::from(surface.holds(Guarantee::Durability)),
             row.conns,
             row.round,
             row.seed,
@@ -508,10 +540,10 @@ fn store(db: &Path, sql: &str) -> Result<(), LoadError> {
 /// The guarantees `surface` holds, as words.
 fn guarantees(surface: &Surface) -> String {
     let named = [
-        (surface.isolation, "isolation"),
-        (surface.log_first, "log-first"),
-        (surface.idempotency, "idempotency"),
-        (surface.durability, "durability"),
+        (surface.holds(Guarantee::Isolation), "isolation"),
+        (surface.holds(Guarantee::LogFirst), "log-first"),
+        (surface.holds(Guarantee::Idempotency), "idempotency"),
+        (surface.holds(Guarantee::Durability), "durability"),
     ];
     let held: Vec<&str> = named
         .iter()

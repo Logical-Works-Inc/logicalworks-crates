@@ -215,11 +215,9 @@ fn current_umask() -> io::Result<u32> {
     Ok(0o600 & !mode)
 }
 
-/// `OpenFlags` with neither `read` nor `write` must not truncate.
+/// `OpenFlags` without write access must not truncate.
 ///
-/// `access()` has three cases and only two are obvious: read-only, and
-/// write-only. The third — neither — falls through to read-only, which
-/// sounds safe until `truncate` is also set, because `O_RDONLY | O_TRUNC`
+/// Read-only sounds safe until `truncate` is also set, because `O_RDONLY | O_TRUNC`
 /// asks the kernel to empty a file the caller has no write access to. On
 /// Linux that combination is refused; the point of this test is that the
 /// refusal does not depend on the kernel being Linux.
@@ -229,8 +227,7 @@ fn a_readless_write_request_is_refused_rather_than_truncating() -> io::Result<()
     let dir = Dir::open(tmp.path())?;
     stdfs::write(tmp.path().join("keep.txt"), b"ORIGINAL")?;
     let flags = OpenFlags {
-        read: false,
-        write: false,
+        access: OpenAccess::Read,
         create: false,
         truncate: true,
         symlinks: SymlinkPolicy::NoFollow,
@@ -508,11 +505,10 @@ fn create_refuses_to_follow_a_final_symlink() -> io::Result<()> {
     symlink("target.txt", tmp.path().join("link"))?;
     let dir = Dir::open(tmp.path())?;
     let flags = OpenFlags {
-        write: true,
+        access: OpenAccess::Write,
         create: true,
         truncate: true,
         symlinks: SymlinkPolicy::FollowFinal,
-        ..OpenFlags::default()
     };
     assert_eq!(
         kind_of(dir.open_entry("link", flags).map(|_| ())),
@@ -603,7 +599,7 @@ fn a_deleted_entry_is_reported_rather_than_silently_absent() -> io::Result<()> {
 /// Write-only access to an existing name: no create, no truncate.
 fn write_only() -> OpenFlags {
     OpenFlags {
-        write: true,
+        access: OpenAccess::Write,
         ..OpenFlags::default()
     }
 }

@@ -319,7 +319,8 @@ pub struct Report<O> {
     /// The located failure. Present for every disposition except
     /// [`Disposition::Succeeded`].
     error: Option<FlowError>,
-    /// Wall time from admission to terminal state, measured by this host.
+    /// Time from admission to the terminal state, read on this host's clock:
+    /// real time on a wall clock, the driven counter on a virtual one.
     elapsed: Duration,
     /// The retained step paths, oldest first.
     steps: Vec<Arc<str>>,

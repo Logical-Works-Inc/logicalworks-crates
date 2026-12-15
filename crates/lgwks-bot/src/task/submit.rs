@@ -2,7 +2,7 @@
 //! is reattached or settled, and `Host::repair`.
 
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::Duration;
 
 use crate::effect::{InputIdentity, RunId};
 use crate::gate::GrantSet;
@@ -222,7 +222,7 @@ impl Host {
             let (disposition, output, error) =
                 TerminalRecord::decode(head.bytes())?.parts::<O>()?;
             let report = self.report(Terminal {
-                started: Instant::now(),
+                started_at: self.inner.clock.now(),
                 task: task.name_owned(),
                 disposition,
                 output,
@@ -269,7 +269,7 @@ impl Host {
         &self,
         run: RunId,
         task: TaskName,
-        started: Instant,
+        started_at: Duration,
         report: Report<O>,
     ) -> Report<O>
     where
@@ -296,9 +296,9 @@ impl Host {
             // Either this run is not a request, or its verdict is already
             // recorded: nothing here has an opinion about either.
             Ok(false) => report,
-            Err(error) => self.report(Self::unrecorded(task, started, run, &error)),
+            Err(error) => self.report(Self::unrecorded(task, started_at, run, &error)),
             Ok(true) => {
-                self.settle(records, tenant, run, task, started, report)
+                self.settle(records, tenant, run, task, started_at, report)
                     .await
             }
         }
@@ -344,7 +344,7 @@ impl Host {
         tenant: &str,
         run: RunId,
         task: TaskName,
-        started: Instant,
+        started_at: Duration,
         report: Report<O>,
     ) -> Report<O>
     where
@@ -360,7 +360,7 @@ impl Host {
         let definition = self.definition_for(task.as_str(), Some(&run));
         let bytes = match terminal.encode() {
             Ok(bytes) => bytes,
-            Err(error) => return self.report(Self::unrecorded(task, started, run, &error)),
+            Err(error) => return self.report(Self::unrecorded(task, started_at, run, &error)),
         };
         let stored = records
             .record(
@@ -374,14 +374,14 @@ impl Host {
             .await;
         match stored {
             Ok(()) => report,
-            Err(error) => self.report(Self::unrecorded(task, started, run, &error)),
+            Err(error) => self.report(Self::unrecorded(task, started_at, run, &error)),
         }
     }
 
     /// A run whose outcome the store refused to record, located at its task.
     pub(super) fn unrecorded<O>(
         task: TaskName,
-        started: Instant,
+        started_at: Duration,
         run: RunId,
         cause: &FlowError,
     ) -> Terminal<O> {
@@ -391,7 +391,7 @@ impl Host {
             reason: format!("the request's outcome was not recorded: {cause}"),
         };
         Terminal {
-            started,
+            started_at,
             task,
             disposition: disposition_of(&error),
             output: None,
@@ -467,7 +467,7 @@ impl Host {
         F: Fn(Scope, I) -> Fut,
         Fut: Future<Output = Result<O, FlowError>>,
     {
-        let started = Instant::now();
+        let started_at = self.inner.clock.now();
         let ledger = self.inner.ledger.as_ref().ok_or(RepairError::NoLedger)?;
         if ticket.tenant() != self.inner.tenant.as_str() {
             let refusal = Err(RepairError::ForeignTenant {
@@ -508,7 +508,7 @@ impl Host {
             )
             .await;
         Ok(self
-            .settle_request(ticket.run(), task.name_owned(), started, report)
+            .settle_request(ticket.run(), task.name_owned(), started_at, report)
             .await)
     }
 }

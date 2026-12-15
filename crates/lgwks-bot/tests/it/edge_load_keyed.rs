@@ -72,7 +72,7 @@ fn a_probe_on_the_worlds_edge_is_answered_counted_and_creates_no_tenant() -> Out
     assert_eq!(hit(to, "GET /healthz", "")?, (200, "ok".to_owned()));
     assert_eq!(hit(to, "GET /healthz", "")?.0, 200);
     assert_eq!(hit(to, "POST /healthz", "")?.0, 400);
-    drop(server.stdin.take());
+    server.stdin = None;
     let mut record = String::new();
     lines.read_line(&mut record)?;
     server.wait()?;
@@ -111,7 +111,7 @@ fn a_key_opens_only_its_own_tenant_and_a_refusal_counts_nothing() -> Outcome {
         );
         Ok(())
     })();
-    drop(server.stdin.take());
+    server.stdin = None;
     server.wait()?;
     walked
 }

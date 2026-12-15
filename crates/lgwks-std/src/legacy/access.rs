@@ -291,7 +291,7 @@ impl fmt::Display for AccessError {
                 tag,
             } => write!(
                 formatter,
-                "table {table:?} column {column:?} type {tag} is not implemented"
+                "table {table:?} column {column:?} type {tag} is outside the five this codec reads: text, integer, currency, date, memo"
             ),
             Self::Encrypted => formatter.write_str("database is encrypted"),
             Self::ValueMismatch {

@@ -600,9 +600,11 @@ fn decode(text: &str) -> Result<StoreState, CasError> {
                 record: lect("record")?,
                 expected: digits("expected")?,
                 found: digits("found")?,
-                // A stamp is evidence, not a deadline: the reopened history
-                // does not need the instant, only that there was one.
-                stamped: WallStamp::at(SystemTime::UNIX_EPOCH),
+                stamped: decode_stamp(
+                    entry
+                        .get("stamped")
+                        .and_then(lgwks_std::json::Value::as_str),
+                ),
             });
         }
     }
@@ -617,6 +619,24 @@ fn decode(text: &str) -> Result<StoreState, CasError> {
         conflicts,
         evicted,
     })
+}
+
+/// Reads back the stamp a conflict lost at from its stored text.
+///
+/// Files predating canonical RFC 3339 — the old `Debug` rendering, the
+/// `unstamp` fixture's fixed value, or a missing field — reopen at the epoch
+/// rather than refusing the store.
+fn decode_stamp(raw: Option<&str>) -> WallStamp {
+    match raw {
+        Some(text) => match lgwks_std::time::parse_rfc3339(text) {
+            Ok(at) => WallStamp::at(at),
+            Err(error) => {
+                lgwks_std::trace::debug!(%error, "cas store decode: a conflict stamp is not RFC 3339, reopening it at the epoch");
+                WallStamp::at(SystemTime::UNIX_EPOCH)
+            }
+        },
+        None => WallStamp::at(SystemTime::UNIX_EPOCH),
+    }
 }
 
 /// Persist `state` durably before the write is acknowledged.
@@ -636,280 +656,10 @@ fn persist(path: &Path, state: &StoreState) -> Result<(), CasError> {
     })
 }
 
-/// The store file's text for `state`, pretty-printed.
-///
-/// Encoded straight from the state rather than through a `Value` tree, with
-/// every object's keys in ascending order — the order the tree wrote them in —
-/// so the file is the same bytes for the same state either way.
-fn encode(state: &StoreState) -> Result<String, lgwks_std::json::Error> {
-    // Sorted, so the persisted file is stable for the same state: iterating
-    // the map directly would write records in hash order and two identical
-    // states could persist as different bytes.
-    let mut records: Vec<(&String, &Record)> = state.records.iter().collect();
-    records.sort_unstable_by(|left, right| left.0.cmp(right.0));
-    lgwks_std::json::to_string_pretty(&StoreDocument {
-        cas: "lgwks-bot-cas/1",
-        conflicts: state
-            .conflicts
-            .iter()
-            .map(|entry| ConflictLine {
-                expected: entry.expected,
-                found: entry.found,
-                record: &entry.record,
-                stamped: format!("{:?}", entry.stamped.get()),
-            })
-            .collect(),
-        evicted: state.evicted,
-        records: SortedRecords(records),
-    })
-}
-
-/// The store file as JSON, borrowed from the state it encodes. Fields in
-/// ascending key order, which is the order the file has always held them in.
-#[derive(lgwks_std::json::Serialize)]
-#[serde(crate = "lgwks_std::json::serde")]
-struct StoreDocument<'state> {
-    /// The document tag [`decode`] requires.
-    cas: &'static str,
-    /// The retained conflicts, oldest first.
-    conflicts: Vec<ConflictLine<'state>>,
-    /// How many conflicts the cap evicted.
-    evicted: u64,
-    /// The records, by name in ascending order.
-    records: SortedRecords<'state>,
-}
-
-/// One retained conflict as the file holds it, keys in ascending order.
-#[derive(lgwks_std::json::Serialize)]
-#[serde(crate = "lgwks_std::json::serde")]
-struct ConflictLine<'state> {
-    /// The version the write expected.
-    expected: u64,
-    /// The version the store held.
-    found: u64,
-    /// The record the write named.
-    record: &'state str,
-    /// When the conflict was recorded, as its `Debug` form.
-    stamped: String,
-}
-
-/// One record as the file holds it, keys in ascending order.
-#[derive(lgwks_std::json::Serialize)]
-#[serde(crate = "lgwks_std::json::serde")]
-struct RecordLine<'state> {
-    /// The value the winning write left.
-    value: &'state str,
-    /// The installed version.
-    version: u64,
-}
-
-/// The records, already sorted by name, written as one JSON object.
-struct SortedRecords<'state>(Vec<(&'state String, &'state Record)>);
-
-impl lgwks_std::json::Serialize for SortedRecords<'_> {
-    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-    where
-        S: lgwks_std::json::serde::Serializer,
-    {
-        serializer.collect_map(self.0.iter().map(|&(name, record)| {
-            (
-                name,
-                RecordLine {
-                    value: &record.value,
-                    version: record.version,
-                },
-            )
-        }))
-    }
-}
+mod file;
+use file::encode;
+#[cfg(test)]
+use file::stamp_text;
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// The crate's test idiom: `Result` and `?`, real values in every assert.
-    type TestResult = Result<(), Box<dyn std::error::Error>>;
-
-    /// A store on a temp file this test owns, removed on the way out.
-    ///
-    /// The file is the point: the unit tests below run against the persisted
-    /// form, not a memory image, so a reopen reads what a crash would leave.
-    /// Named by nanos plus a counter, never by a process id: the OS reuses
-    /// ids, and a reused one must not make two tests share a store.
-    fn scratch(name: &str) -> PathBuf {
-        use std::sync::atomic::{AtomicU64, Ordering};
-        static UNIQUE: AtomicU64 = AtomicU64::new(0);
-        let unique = UNIQUE.fetch_add(1, Ordering::Relaxed);
-        let nanos = match SystemTime::now().duration_since(SystemTime::UNIX_EPOCH) {
-            Ok(since) => since.as_nanos(),
-            Err(before) => before.duration().as_nanos(),
-        };
-        let mut path = std::env::temp_dir();
-        path.push(format!("lgwks-bot-cas-test-{name}-{nanos}-{unique}.json"));
-        remove(&path);
-        path
-    }
-
-    /// Remove a scratch file, saying so when it was already gone.
-    fn remove(path: &Path) {
-        if let Err(error) = std::fs::remove_file(path) {
-            lgwks_std::trace::debug!(%error, "cas test: the scratch file was not there");
-        }
-    }
-
-    #[test]
-    fn a_first_write_names_zero_and_installs_one() -> TestResult {
-        let path = scratch("first");
-        let store = RecordStore::open(&path)?;
-        let version = store.write("record", NO_VERSION, "one")?;
-        assert_eq!(version, 1, "a first write installs version one");
-        assert_eq!(
-            store.state().records()["record"].value(),
-            "one",
-            "the winning value is what the write left"
-        );
-        remove(&path);
-        Ok(())
-    }
-
-    #[test]
-    fn a_late_write_is_a_typed_conflict_and_leaves_the_winner() -> TestResult {
-        let path = scratch("late");
-        let store = RecordStore::open(&path)?;
-        store.write("record", NO_VERSION, "winner")?;
-        let Err(CasError::Conflict {
-            expected, found, ..
-        }) = store.write("record", NO_VERSION, "loser")
-        else {
-            return Err("a write against a moved record must conflict".into());
-        };
-        assert_eq!(expected, 0, "the conflict names the version the write saw");
-        assert_eq!(found, 1, "the conflict names the version the store holds");
-        assert_eq!(
-            store.state().records()["record"].value(),
-            "winner",
-            "a conflicted write changes nothing"
-        );
-        remove(&path);
-        Ok(())
-    }
-
-    /// The file as the `Value` tree wrote it before the state was encoded
-    /// directly: the bytes the direct encoding must keep.
-    fn tree_encoding(state: &StoreState) -> Result<String, lgwks_std::json::Error> {
-        let mut records = lgwks_std::json::Map::new();
-        let mut entries: Vec<_> = state.records.iter().collect();
-        entries.sort_by(|left, right| left.0.cmp(right.0));
-        for (name, record) in entries {
-            records.insert(
-                name.clone(),
-                lgwks_std::json::json!({"version": record.version, "value": record.value}),
-            );
-        }
-        let conflicts: Vec<lgwks_std::json::Value> = state
-            .conflicts
-            .iter()
-            .map(|entry| {
-                lgwks_std::json::json!({
-                    "record": entry.record,
-                    "expected": entry.expected,
-                    "found": entry.found,
-                    "stamped": format!("{:?}", entry.stamped.get()),
-                })
-            })
-            .collect();
-        let document = lgwks_std::json::json!({
-            "cas": "lgwks-bot-cas/1",
-            "records": lgwks_std::json::Value::Object(records),
-            "conflicts": conflicts,
-            "evicted": state.evicted,
-        });
-        lgwks_std::json::to_string_pretty(&document)
-    }
-
-    #[test]
-    fn the_direct_encoding_writes_the_tree_bytes() -> TestResult {
-        let empty = StoreState {
-            records: HashMap::new(),
-            conflicts: VecDeque::new(),
-            evicted: 0,
-        };
-        assert_eq!(encode(&empty)?, tree_encoding(&empty)?, "an empty store");
-        let mut state = empty;
-        for (name, version) in [
-            ("b", 2),
-            ("a\"q\u{1}", 1),
-            ("ab", 7),
-            ("B", u64::MAX),
-            ("é", 3),
-        ] {
-            state.records.insert(
-                name.to_owned(),
-                Record {
-                    version,
-                    value: format!("{name} \\ \n value"),
-                },
-            );
-        }
-        for found in 0..3_u64 {
-            state.conflicts.push_back(ConflictEntry {
-                record: format!("r{found}"),
-                expected: found.saturating_add(1),
-                found,
-                stamped: WallStamp::now(),
-            });
-        }
-        state.evicted = 9;
-        assert_eq!(encode(&state)?, tree_encoding(&state)?, "a populated store");
-        Ok(())
-    }
-
-    /// A conflict that evicts the oldest entry and then cannot persist leaves
-    /// the log and the eviction count as they were, and a write that cannot
-    /// persist leaves the record it would have replaced.
-    #[test]
-    fn a_failed_persist_restores_an_eviction_and_a_replaced_record() -> TestResult {
-        let path = scratch("restore");
-        let store = RecordStore::open(&path)?;
-        store.write("record", NO_VERSION, "winner")?;
-        for _ in 0..=MAX_CONFLICTS {
-            if store.write("record", NO_VERSION, "loser").is_ok() {
-                return Err("a stale write must conflict".into());
-            }
-        }
-        let before = store.state();
-        assert_eq!(before.evicted(), 1, "the log must be past its cap");
-        remove(&path);
-        let unwritable = std::env::temp_dir().join("lgwks-bot-cas-test-missing-dir-restore");
-        let blocked = RecordStore {
-            path: unwritable.join("store.json"),
-            state: Mutex::new(before.clone()),
-        };
-        assert!(
-            matches!(
-                blocked.write("record", NO_VERSION, "loser"),
-                Err(CasError::Io { .. })
-            ),
-            "a conflict with no directory to persist into is an I/O refusal"
-        );
-        assert_eq!(
-            blocked.state(),
-            before,
-            "a failed conflict persist evicts nothing"
-        );
-        assert!(
-            matches!(blocked.write("record", 1, "next"), Err(CasError::Io { .. })),
-            "a write with no directory to persist into is an I/O refusal"
-        );
-        assert_eq!(blocked.state(), before, "a failed write replaces nothing");
-        assert!(
-            matches!(
-                blocked.write("fresh", NO_VERSION, "new"),
-                Err(CasError::Io { .. })
-            ),
-            "a create with no directory to persist into is an I/O refusal"
-        );
-        assert_eq!(blocked.state(), before, "a failed create installs nothing");
-        Ok(())
-    }
-}
+mod tests;

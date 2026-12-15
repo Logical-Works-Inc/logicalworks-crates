@@ -66,7 +66,7 @@ fn pick_scope(
 fn logging_listener(log: &Arc<Mutex<Vec<String>>>) -> SignalListener {
     let log = Arc::clone(log);
     Arc::new(
-        move |envelope: drishti::native_host::protocol::SignalEnvelope| {
+        move |envelope: &drishti::native_host::protocol::SignalEnvelope| {
             lock_recover(&log).push(format!("{}:{}", envelope.source_id(), envelope.kind()));
         },
     )

@@ -3,6 +3,7 @@
 use lgwks_std::json::{self, Serialize};
 
 use super::{CommitId, GhError, Repository, ReviewComment};
+use crate::domain::sys::StreamText;
 
 /// The pull request whose head is pinned for one review.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -209,18 +210,10 @@ pub struct GhOutcome {
     /// The exit code the child reported, or `None` when the supervisor stopped
     /// it before it exited on its own.
     pub(super) exit_code: Option<i32>,
-    /// The retained stdout, at most the capture ceiling.
-    pub(super) stdout: String,
-    /// The retained stderr, at most the capture ceiling.
-    pub(super) stderr: String,
-    /// Whether stdout held more than the retained ceiling.
-    pub(super) stdout_truncated: bool,
-    /// Whether stderr held more than the retained ceiling.
-    pub(super) stderr_truncated: bool,
-    /// Every byte the child wrote to stdout, retained or not.
-    pub(super) stdout_total_bytes: u64,
-    /// Every byte the child wrote to stderr, retained or not.
-    pub(super) stderr_total_bytes: u64,
+    /// The retained stdout, at most the capture ceiling, with its accounting.
+    pub(super) stdout: StreamText,
+    /// The retained stderr, at most the capture ceiling, with its accounting.
+    pub(super) stderr: StreamText,
     /// Whether the supervisor stopped the child because its deadline elapsed.
     pub(super) deadline_fired: bool,
     /// Whether the process group's cleanup was confirmed absent.
@@ -234,41 +227,7 @@ impl GhOutcome {
         self.exit_code
     }
 
-    /// The retained stdout, at most the capture ceiling.
-    #[must_use]
-    pub fn stdout(&self) -> &str {
-        &self.stdout
-    }
-
-    /// The retained stderr, at most the capture ceiling.
-    #[must_use]
-    pub fn stderr(&self) -> &str {
-        &self.stderr
-    }
-
-    /// Whether stdout held more than the retained ceiling.
-    #[must_use]
-    pub const fn stdout_truncated(&self) -> bool {
-        self.stdout_truncated
-    }
-
-    /// Whether stderr held more than the retained ceiling.
-    #[must_use]
-    pub const fn stderr_truncated(&self) -> bool {
-        self.stderr_truncated
-    }
-
-    /// Every byte the child wrote to stdout, retained or not.
-    #[must_use]
-    pub const fn stdout_total_bytes(&self) -> u64 {
-        self.stdout_total_bytes
-    }
-
-    /// Every byte the child wrote to stderr, retained or not.
-    #[must_use]
-    pub const fn stderr_total_bytes(&self) -> u64 {
-        self.stderr_total_bytes
-    }
+    crate::domain::sys::stream_facts!();
 
     /// Whether the supervisor stopped the child because its deadline elapsed.
     #[must_use]
@@ -295,7 +254,7 @@ impl GhOutcome {
     /// guessed into a permission one.
     #[must_use]
     pub fn http_status(&self) -> Option<u16> {
-        http_status_in(&self.stderr)
+        http_status_in(&self.stderr.text)
     }
 }
 
@@ -329,15 +288,15 @@ impl GhOutcome {
     /// with the retained text attached. A truncated stream is reported as
     /// truncated rather than decoded into a partial value.
     pub fn parse_json<T: json::serde::de::DeserializeOwned>(&self) -> Result<T, GhError> {
-        if self.stdout_truncated {
+        if self.stdout.truncated {
             let refusal = Err(GhError::TruncatedResponse {
-                retained: self.stdout.len(),
-                total: self.stdout_total_bytes,
+                retained: self.stdout.text.len(),
+                total: self.stdout.total_bytes,
             });
             lgwks_std::trace::debug!(error = ?refusal.as_ref().err(), "parse_json: returning an error to the caller");
             return refusal;
         }
-        json::from_str::<T>(self.stdout.trim()).map_err(|source| GhError::MalformedResponse {
+        json::from_str::<T>(self.stdout.text.trim()).map_err(|source| GhError::MalformedResponse {
             path: String::from("stdout"),
             source: source.to_string(),
         })

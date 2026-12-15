@@ -293,21 +293,23 @@ impl CompositeSink {
             lgwks_std::trace::debug!(error = ?refusal, "sink: the composite holds no sink");
             return Err(refusal);
         }
-        for sink in &self.sinks {
-            if let Err(refusal) = sink.probe_barrier() {
-                let refusal = SinkRefusal::new(
-                    self.name.clone(),
-                    format!(
-                        "child '{}' is not ready: {}",
-                        sink.sink_name(),
-                        refusal.reason()
-                    ),
-                );
-                lgwks_std::trace::debug!(error = ?refusal, "sink: a child is not ready");
-                return Err(refusal);
-            }
-        }
-        Ok(())
+        // The first unready child names the reason; the refusal is built once,
+        // after the probe loop, never per child.
+        let unready = self.sinks.iter().find_map(|sink| {
+            sink.probe_barrier().err().map(|refusal| {
+                format!(
+                    "child '{}' is not ready: {}",
+                    sink.sink_name(),
+                    refusal.reason()
+                )
+            })
+        });
+        let Some(reason) = unready else {
+            return Ok(());
+        };
+        let refusal = SinkRefusal::new(self.name.clone(), reason);
+        lgwks_std::trace::debug!(error = ?refusal, "sink: a child is not ready");
+        Err(refusal)
     }
 }
 

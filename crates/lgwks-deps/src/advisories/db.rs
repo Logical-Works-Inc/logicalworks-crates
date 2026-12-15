@@ -32,12 +32,6 @@ pub(crate) const MAX_ADVISORY_FILES: usize = 65_536;
 const MAX_ADVISORY_BYTES: usize = 1 << 20;
 /// The most bytes one lockfile read from disk holds.
 const MAX_LOCK_BYTES: usize = 64 << 20;
-/// The source spellings of the crates.io index: the git index Cargo writes, and
-/// the sparse index a source replacement can write.
-const CRATES_IO: [&str; 2] = [
-    "registry+https://github.com/rust-lang/crates.io-index",
-    "sparse+https://index.crates.io/",
-];
 
 /// Computes a deterministic 128-bit FNV-1a digest over sorted relative paths and file contents.
 #[must_use]
@@ -63,10 +57,12 @@ where
     format!("fnv1a128:{hash:032x}")
 }
 
-/// Whether `source` is a crates.io index, the only source an advisory names.
+/// Whether `source` is a crates.io index, the only source an advisory names:
+/// the git index Cargo writes or the sparse index a source replacement writes,
+/// judged by the gate's one reading of those spellings.
 #[must_use]
 pub(crate) fn is_crates_io(source: Option<&str>) -> bool {
-    source.is_some_and(|written| CRATES_IO.contains(&written))
+    source.is_some_and(crate::audit::is_crates_io)
 }
 
 /// What an advisory file name means: `Some` for an advisory to read, `None`

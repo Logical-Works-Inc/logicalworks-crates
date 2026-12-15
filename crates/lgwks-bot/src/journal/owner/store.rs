@@ -210,6 +210,22 @@ impl<S, A> Request<S, A> {
     }
 }
 
+/// The device faults a test arms; each fires once and disarms.
+#[derive(Default)]
+struct Injected {
+    /// Whether the next request should report a device refusal instead of writing.
+    request: bool,
+    /// Whether the next batch's covering `sync_all` should report a refusal
+    /// instead of syncing.
+    ///
+    /// Separate from [`request`][Self::request], which refuses one request's
+    /// ordered step before it writes anything. This one fails the *whole batch's*
+    /// flush, which is the failure that must answer every member of the batch at
+    /// once — the one fact group commit can get wrong and a per-request switch
+    /// cannot exercise.
+    flush: bool,
+}
+
 /// The two bounded rings, the poison the owner latches, and the flags a caller
 /// changes while the owner is busy.
 struct Slot<S, A> {
@@ -236,17 +252,8 @@ struct Slot<S, A> {
     closed: bool,
     /// Whether the owner has dropped the file.
     released: bool,
-    /// Whether the next request should report a device refusal instead of writing.
-    fail_next: bool,
-    /// Whether the next batch's covering `sync_all` should report a refusal
-    /// instead of syncing.
-    ///
-    /// Separate from [`fail_next`][Self::fail_next], which refuses one request's
-    /// ordered step before it writes anything. This one fails the *whole batch's*
-    /// flush, which is the failure that must answer every member of the batch at
-    /// once — the one fact group commit can get wrong and a per-request switch
-    /// cannot exercise.
-    fail_next_flush: bool,
+    /// The device faults a test has armed for the owner to report.
+    injected: Injected,
     /// How many `sync_all` calls this owner has made.
     ///
     /// The observable that says whether a batch formed: one per flush, so
@@ -310,8 +317,7 @@ impl<S, A> Default for Slot<S, A> {
             poisoned: false,
             closed: false,
             released: false,
-            fail_next: false,
-            fail_next_flush: false,
+            injected: Injected::default(),
             flushes: 0,
             staged_records: 0,
         }
@@ -488,7 +494,7 @@ where
     /// the poison latch behind it has to be tested somehow.
     #[cfg(test)]
     pub(crate) fn fail_next_commit(&self) {
-        lock(&self.slot).fail_next = true;
+        lock(&self.slot).injected.request = true;
     }
 
     /// Make the next batch's covering `sync_all` report a refusal instead of
@@ -502,7 +508,7 @@ where
     /// the store's test module, so it is gated with the store it serves.
     #[cfg(all(test, feature = "script"))]
     pub(crate) fn fail_next_flush(&self) {
-        lock(&self.slot).fail_next_flush = true;
+        lock(&self.slot).injected.flush = true;
     }
 
     /// Perform `job` on the owner thread and wait for it to finish.

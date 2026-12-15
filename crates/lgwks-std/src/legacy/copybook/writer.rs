@@ -162,30 +162,42 @@ fn encode_scalar(
                 crate::trace::debug!("copybook: refusing a text value past its width");
                 return refusal;
             }
-            window.copy_from_slice(&bytes);
-            Ok(())
+            fill(window, &bytes, field)
         }
         SlotKind::Zoned { digits, signed } => {
             let number = as_number(field, value)?;
             let bytes = encode_zoned(number, digits, signed, &Limits::default())
                 .map_err(|cause| mismatch(field, &format!("{cause}")))?;
-            window.copy_from_slice(&bytes);
-            Ok(())
+            fill(window, &bytes, field)
         }
         SlotKind::Packed { digits, signed } => {
             let number = as_number(field, value)?;
             let bytes = encode_packed(number, digits, signed, &Limits::default())
                 .map_err(|cause| mismatch(field, &format!("{cause}")))?;
-            window.copy_from_slice(&bytes);
-            Ok(())
+            fill(window, &bytes, field)
         }
         SlotKind::Binary { digits, signed } => {
             let number = as_number(field, value)?;
             let bytes = encode_binary(number, digits, signed, field)?;
-            window.copy_from_slice(&bytes);
-            Ok(())
+            fill(window, &bytes, field)
         }
     }
+}
+
+/// Writes `bytes` over the whole `window`, or a mismatch when the widths
+/// differ, so an encoder that returns the wrong width never panics the writer.
+fn fill(window: &mut [u8], bytes: &[u8], field: &LayoutField) -> Result<(), CopybookError> {
+    if window.len() != bytes.len() {
+        let why = format!("value needs {} bytes, holds {}", window.len(), bytes.len());
+        let refusal = Err(mismatch(field, &why));
+        #[cfg(feature = "trace")]
+        crate::trace::debug!("copybook: refusing a value whose width is not its slot");
+        return refusal;
+    }
+    for (slot, byte) in window.iter_mut().zip(bytes) {
+        *slot = *byte;
+    }
+    Ok(())
 }
 
 /// The occurrences of a group value, or a mismatch naming `why`.

@@ -194,7 +194,13 @@ pub(super) fn owning_crate<'a>(
     path: &Path,
     by_directory: &'a BTreeMap<String, String>,
 ) -> Option<&'a String> {
-    let relative = path.strip_prefix(repo).ok()?;
+    let relative = match path.strip_prefix(repo) {
+        Ok(relative) => relative,
+        Err(outside) => {
+            lgwks_std::trace::debug!(path = %path.display(), %outside, "owning_crate: the file is outside the repository, so no crate owns it");
+            return None;
+        }
+    };
     let parts: Vec<String> = relative
         .components()
         .filter_map(|part| match part {

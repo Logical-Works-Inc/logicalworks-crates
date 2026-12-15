@@ -241,3 +241,31 @@ fn sim_lists_are_short_lived_and_revoke_the_key() -> Outcome {
         "a key revoked under its other serial",
     )
 }
+
+/// Source: RFC 9052 section 4.4 (only the protected header is signed) and
+/// INV-AUTH-13 (unsigned header bytes refuse). Proves: a proof that smuggles
+/// bytes into `unprotected.key_id` or `unprotected.iv` refuses as an encoding
+/// error, so unauthenticated bytes cannot ride beside the credential.
+#[test]
+fn sim_a_proof_with_smuggled_unprotected_header_refuses() -> Outcome {
+    let mut w = world(6)?;
+    let at = T0.saturating_add(DAY);
+    let asked = challenge(&mut w.stream, "forge", at)?;
+    let honest = Proof::create(&w.holder, &w.credential, &asked, "forge", at, &mut w.stream)?;
+    let with_kid = reshaped(&honest.to_bytes(), |envelope| {
+        envelope.unprotected.key_id = vec![1; 8];
+    })?;
+    refused(
+        Proof::from_bytes(&with_kid),
+        AuthError::Encoding("proof unprotected header"),
+        "a proof with a smuggled key id",
+    )?;
+    let with_iv = reshaped(&honest.to_bytes(), |envelope| {
+        envelope.unprotected.iv = vec![2; 12];
+    })?;
+    refused(
+        Proof::from_bytes(&with_iv),
+        AuthError::Encoding("proof unprotected header"),
+        "a proof with a smuggled iv",
+    )
+}

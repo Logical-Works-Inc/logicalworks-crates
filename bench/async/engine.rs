@@ -193,9 +193,10 @@ impl BaselineEngine {
     fn spawn_body(&mut self, permit: tokio::sync::OwnedSemaphorePermit, arrival: Arrival) {
         let child = self.token.child();
         self.set.spawn(async move {
+            // The permit and the child token both live for the body's whole life.
             let _held = permit;
+            let _token = child;
             recorded_body_unit(arrival).await;
-            let _ = child;
         });
     }
 

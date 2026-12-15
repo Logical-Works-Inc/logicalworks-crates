@@ -497,7 +497,7 @@ impl GhOutcome {
                     let refusal = Err(GhError::Unauthorized {
                         what: what.to_owned(),
                         status,
-                        reason: self.stderr.clone(),
+                        reason: self.stderr.text.clone(),
                     });
                     lgwks_std::trace::debug!(error = ?refusal.as_ref().err(), "require_success: returning an error to the caller");
                     return refusal;
@@ -505,13 +505,13 @@ impl GhOutcome {
                 Err(GhError::Transport {
                     what: what.to_owned(),
                     exit_code: Some(code),
-                    stderr: self.stderr.clone(),
+                    stderr: self.stderr.text.clone(),
                 })
             }
             None => Err(GhError::Transport {
                 what: what.to_owned(),
                 exit_code: None,
-                stderr: self.stderr.clone(),
+                stderr: self.stderr.text.clone(),
             }),
         }
     }
@@ -524,12 +524,8 @@ fn outcome_of(run: &ProcessRun) -> GhOutcome {
     let stderr = run.stderr();
     GhOutcome {
         exit_code: run.exit_code(),
-        stdout: String::from_utf8_lossy(stdout.bytes()).into_owned(),
-        stderr: String::from_utf8_lossy(stderr.bytes()).into_owned(),
-        stdout_truncated: stdout.truncated(),
-        stderr_truncated: stderr.truncated(),
-        stdout_total_bytes: stdout.total_bytes(),
-        stderr_total_bytes: stderr.total_bytes(),
+        stdout: crate::domain::sys::StreamText::of(stdout),
+        stderr: crate::domain::sys::StreamText::of(stderr),
         deadline_fired: run.deadline_fired(),
         cleanup_confirmed: matches!(
             run.cleanup(),

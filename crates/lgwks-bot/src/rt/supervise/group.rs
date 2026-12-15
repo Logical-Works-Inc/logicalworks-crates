@@ -19,6 +19,17 @@ use crate::rt::task::yield_now;
 use lgwks_std::process::{CgroupScope, ContainmentMechanism};
 use std::sync::Arc;
 
+/// What a cleanup knows of a process group's leader.
+#[cfg(all(unix, feature = "process"))]
+#[derive(Debug, Default)]
+pub(super) struct Leader {
+    /// Whether the leader has been reaped and the numeric id released.
+    pub(super) reaped: bool,
+    /// Whether the leader was observed to have exited before the cleanup began,
+    /// after which a walk from it can name nothing.
+    pub(super) exited: bool,
+}
+
 /// A child's process group, killed as a unit unless it is disarmed.
 ///
 /// A `Child` is one process. A command a bot starts is usually a shell or a
@@ -50,11 +61,8 @@ pub(super) struct ProcessGroup<'ops> {
     pub(super) owners: Arc<CleanupOwners>,
     /// Whether a kill is still owed to the group.
     pub(super) armed: bool,
-    /// Whether the leader has been reaped and the numeric id released.
-    pub(super) leader_reaped: bool,
-    /// Whether the leader was observed to have exited before the cleanup began,
-    /// after which a walk from it can name nothing.
-    pub(super) leader_exited: bool,
+    /// What is known of the group's leader.
+    pub(super) leader: Leader,
     /// Whether the group was observed absent: by a signal refusal, or by the
     /// post-reap signal-zero probe.
     pub(super) group_absent: bool,
@@ -117,8 +125,7 @@ impl<'ops> ProcessGroup<'ops> {
             permit: Some(lease),
             owners,
             armed: true,
-            leader_reaped: false,
-            leader_exited: false,
+            leader: Leader::default(),
             group_absent: false,
             containment: Containment::default(),
             signalled_pids: std::collections::BTreeSet::new(),
@@ -186,7 +193,7 @@ impl<'ops> ProcessGroup<'ops> {
     /// settled after the reap by [`Self::confirm_absence`], because an unreaped
     /// zombie leader keeps its group present by construction.
     pub(super) async fn cleanup(&mut self) -> CleanupReceipt {
-        if self.leader_reaped {
+        if self.leader.reaped {
             return CleanupReceipt::CleanupFailed;
         }
         if self.group <= 0 {
@@ -252,7 +259,7 @@ impl<'ops> ProcessGroup<'ops> {
     /// empty, and on a host whose reading is a whole-table `ps` it would cost a
     /// process spawn per supervised process to learn nothing (#345, #347).
     pub(super) fn read_tree(&mut self) -> Option<Capture> {
-        if self.leader_exited {
+        if self.leader.exited {
             return None;
         }
         match self.capture.capture(self.group) {
@@ -402,7 +409,7 @@ impl<'ops> ProcessGroup<'ops> {
     /// zombie leader keeps its group present, which is why the pinned phase could
     /// only ever report `Pending`.
     pub(super) async fn confirm_absence(&mut self) -> CleanupReceipt {
-        if !self.leader_reaped || self.group <= 0 {
+        if !self.leader.reaped || self.group <= 0 {
             return CleanupReceipt::CleanupFailed;
         }
         // Adopted orphans first: a descendant whose parent died before the
@@ -619,7 +626,7 @@ impl<'ops> ProcessGroup<'ops> {
     /// degrade containment to the group alone at exactly the concurrency where
     /// containment matters most.
     pub(super) fn kill(&mut self) {
-        if self.leader_reaped || self.group <= 0 {
+        if self.leader.reaped || self.group <= 0 {
             return;
         }
         if let Some(ref captured) = self.read_tree() {
@@ -666,7 +673,7 @@ impl<'ops> ProcessGroup<'ops> {
     /// repeat nor a wait changes those answers. Returns whether a signal was
     /// sent, so the drain stops asking once the answer is no.
     pub(super) fn resignal_while_pinned(&mut self) -> bool {
-        if self.leader_reaped || self.group <= 0 || self.group_absent {
+        if self.leader.reaped || self.group <= 0 || self.group_absent {
             return false;
         }
         matches!(
@@ -697,7 +704,7 @@ impl<'ops> ProcessGroup<'ops> {
 
     /// Record that reaping released the group leader's numeric id.
     pub(super) fn mark_reaped(&mut self) {
-        self.leader_reaped = true;
+        self.leader.reaped = true;
     }
 
     /// Record that the leader exited on its own before the cleanup began.
@@ -706,7 +713,7 @@ impl<'ops> ProcessGroup<'ops> {
     /// [`ResidualRisk::LeaderExited`], so a cleanup of a process that finished
     /// by itself claims the group it signalled and not a tree it never saw.
     pub(super) fn mark_exited(&mut self) {
-        self.leader_exited = true;
+        self.leader.exited = true;
         self.containment.note(ResidualRisk::LeaderExited);
     }
 }
@@ -720,7 +727,7 @@ impl Drop for ProcessGroup<'_> {
     /// its process group with it as its frame unwinds.
     fn drop(&mut self) {
         if self.armed && self.group > 0 {
-            if !self.leader_reaped {
+            if !self.leader.reaped {
                 self.kill();
             }
             if let Some(permit) = self.permit.take() {

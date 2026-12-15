@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use lgwks_bot::rt::runtime::Runtime;
 use lgwks_bot::rt::supervise::Supervisor;
+use lgwks_bot::rt::time::Clock;
 use tokio::task::JoinSet;
 
 use crate::support::{
@@ -153,7 +154,9 @@ async fn row_high_fanout_slow_consumer() -> Result<Receipt, String> {
         }
         // The slow consumer: drain slowly enough that the producer must apply
         // backpressure rather than buffering without limit.
-        tokio::time::sleep(std::time::Duration::from_micros(200)).await;
+        Clock::wall()
+            .sleep(std::time::Duration::from_micros(200))
+            .await;
         (seen, sink.len())
     });
 
@@ -165,7 +168,9 @@ async fn row_high_fanout_slow_consumer() -> Result<Receipt, String> {
                 body_unit(counter).await;
                 // A send error means the consumer is gone, which is the one
                 // outcome this row does not expect.
-                let _ = sender.send(vec![0_u8; PAYLOAD]).await;
+                if let Err(cause) = sender.send(vec![0_u8; PAYLOAD]).await {
+                    lgwks_std::trace::warn!(error = %cause, "matrix: the consumer closed before the producer finished");
+                }
             })
             .await;
     }
@@ -242,7 +247,9 @@ async fn row_cancel_at_saturation() -> Result<Receipt, String> {
     while entered_count < widen(BOUND) {
         entered_count = entered.load(Ordering::SeqCst);
         if entered_count < widen(BOUND) {
-            tokio::time::sleep(std::time::Duration::from_micros(50)).await;
+            Clock::wall()
+                .sleep(std::time::Duration::from_micros(50))
+                .await;
         }
     }
     // Every permit is now held by a body parked on its own token. The ceiling is

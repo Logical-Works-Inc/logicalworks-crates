@@ -11,6 +11,8 @@ use lgwks_auth::{
 const ROOT: u64 = 0xB0_DE;
 /// An ML-DSA-87 signature (FIPS 204, Table 2).
 const ML_DSA: usize = 4_627;
+/// The shortest DER `Ecdsa-Sig-Value`: two one-byte integers.
+const DER_MIN: usize = 8;
 /// The longest DER ECDSA-P384 signature.
 const DER_MAX: usize = 104;
 /// An SLH-DSA-SHAKE-256s signature (FIPS 205, Table 2).
@@ -177,4 +179,43 @@ fn seal_bounds_are_inclusive() -> Outcome {
     check(matches!(over, Err(AuthError::TooLarge { .. })), || {
         "AAD past the bound sealed".to_owned()
     })
+}
+
+/// Source: INV-AUTH-2 (a composite signature width refusal names its bound).
+/// Proves: a short composite reports the lower bound and an overlong one the
+/// upper bound, so `expected` never equals `actual`.
+#[test]
+fn composite_signature_length_errors_name_the_violated_bound() -> Outcome {
+    refused_naming_bound("short", ML_DSA, ML_DSA.saturating_add(DER_MIN))?;
+    let longest = ML_DSA.saturating_add(DER_MAX);
+    refused_naming_bound("overlong", longest.saturating_add(1), longest)
+}
+
+/// A composite of `width` bytes is refused as `Length` with `actual = width`
+/// and `expected = bound`, the bound it broke.
+fn refused_naming_bound(label: &str, width: usize, bound: usize) -> Outcome {
+    match Signature::from_bytes(&vec![1_u8; width]) {
+        Err(AuthError::Length {
+            expected, actual, ..
+        }) => {
+            check(actual == width, || {
+                format!("{label} reported {actual}, wanted {width}")
+            })?;
+            check(expected == bound, || {
+                format!("{label} expected {expected}, wanted {bound}")
+            })?;
+            check(expected != actual, || {
+                format!("a {label} error names its own length")
+            })
+        }
+        Err(error) => Err(TestError::Check(format!(
+            "{label} refused as {error}, wanted Length"
+        ))),
+        Ok(accepted) => {
+            drop(accepted);
+            Err(TestError::Check(format!(
+                "a {label} {width}-byte composite passed"
+            )))
+        }
+    }
 }

@@ -29,15 +29,33 @@ pub(super) fn registry_sources() -> Option<PathBuf> {
 /// can be unpacked under more than one of them. They are read in name order so
 /// the answer does not depend on directory order.
 pub(super) fn cached(sources: &Path, name: &str, version: &str) -> Option<String> {
-    let mut indexes: Vec<PathBuf> = std::fs::read_dir(sources)
-        .ok()?
-        .filter_map(|entry| entry.ok().map(|found| found.path()))
-        .collect();
+    let entries = match std::fs::read_dir(sources) {
+        Ok(entries) => entries,
+        Err(cause) => {
+            lgwks_std::trace::debug!(sources = %sources.display(), %cause, "repository: no registry sources to read, so the repository is not known");
+            return None;
+        }
+    };
+    let mut indexes: Vec<PathBuf> = Vec::new();
+    for entry in entries {
+        match entry {
+            Ok(found) => indexes.push(found.path()),
+            Err(cause) => {
+                lgwks_std::trace::debug!(sources = %sources.display(), %cause, "repository: an unreadable registry entry is skipped");
+            }
+        }
+    }
     indexes.sort();
     let unpacked = format!("{name}-{version}");
     indexes.iter().find_map(|index| {
-        let manifest = std::fs::read_to_string(index.join(&unpacked).join("Cargo.toml")).ok()?;
-        repository_of(&manifest)
+        let path = index.join(&unpacked).join("Cargo.toml");
+        match std::fs::read_to_string(&path) {
+            Ok(manifest) => repository_of(&manifest),
+            Err(cause) => {
+                lgwks_std::trace::debug!(path = %path.display(), %cause, "repository: this registry has not unpacked the crate");
+                None
+            }
+        }
     })
 }
 

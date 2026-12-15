@@ -586,15 +586,14 @@ pub(crate) fn derive_run(tenant: &str, key: &RequestKey) -> Result<RunId, Reques
         .write_framed(tenant.as_bytes())
         .write_framed(key.as_str().as_bytes());
     let digest = hasher.finalize();
-    let mut raw = [0u8; 16];
-    match digest.as_bytes().get(..raw.len()) {
-        Some(head) => raw.copy_from_slice(head),
+    let raw: [u8; 16] = match digest.as_bytes().first_chunk::<16>() {
+        Some(head) => *head,
         None => {
             let refusal = Err(RequestError::IdCollision);
             lgwks_std::trace::debug!(error = ?refusal.as_ref().err(), "derive_run: returning an error to the caller");
             return refusal;
         }
-    }
+    };
     match NonZeroU128::new(u128::from_be_bytes(raw)) {
         Some(value) => Ok(RunId::new(Id128::from_nonzero(value))),
         None => Err(RequestError::IdCollision),

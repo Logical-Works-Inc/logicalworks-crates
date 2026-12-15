@@ -208,12 +208,35 @@ pub(super) fn parse_fields(
         }
 
         let mut ty_tokens = Vec::new();
+        let mut angle_depth: usize = 0;
+        let mut prev_dash_joint = false;
         while let Some(tok_ref) = cursor.peek() {
-            if let TokenTree::Punct(punct) = tok_ref
-                && punct.as_char() == ','
-            {
+            let is_top_comma = matches!(
+                tok_ref,
+                TokenTree::Punct(ref punct) if punct.as_char() == ',' && angle_depth == 0
+            );
+            if is_top_comma {
                 cursor.advance();
                 break;
+            }
+            match tok_ref {
+                TokenTree::Punct(ref punct) if punct.as_char() == '<' => {
+                    angle_depth = angle_depth.saturating_add(1);
+                    prev_dash_joint = false;
+                }
+                TokenTree::Punct(ref punct) if punct.as_char() == '>' => {
+                    if !prev_dash_joint {
+                        angle_depth = angle_depth.saturating_sub(1);
+                    }
+                    prev_dash_joint = false;
+                }
+                TokenTree::Punct(ref punct) => {
+                    prev_dash_joint =
+                        punct.as_char() == '-' && punct.spacing() == proc_macro2::Spacing::Joint;
+                }
+                _ => {
+                    prev_dash_joint = false;
+                }
             }
             if let Some(tok) = cursor.next() {
                 ty_tokens.push(tok);
@@ -271,21 +294,37 @@ pub(super) fn parse_generics(
 
     let mut depth: usize = 1;
     let mut generics_tokens = Vec::new();
+    let mut prev_dash_joint = false;
 
     while let Some(tok) = cursor.next() {
         match tok {
             TokenTree::Punct(ref punct) if punct.as_char() == '<' => {
                 depth = depth.saturating_add(1);
-                generics_tokens.push(tok);
+                prev_dash_joint = false;
+                generics_tokens.push(TokenTree::Punct(punct.clone()));
             }
+            // The `>` of a `->` closes no generic; any other `>` closes one.
             TokenTree::Punct(ref punct) if punct.as_char() == '>' => {
-                depth = depth.saturating_sub(1);
-                if depth == 0 {
-                    break;
+                let arrow = prev_dash_joint;
+                prev_dash_joint = false;
+                if !arrow {
+                    depth = depth.saturating_sub(1);
+                    if depth == 0 {
+                        break;
+                    }
                 }
-                generics_tokens.push(tok);
+                generics_tokens.push(TokenTree::Punct(punct.clone()));
             }
-            _ => generics_tokens.push(tok),
+            TokenTree::Punct(ref punct)
+                if punct.as_char() == '-' && punct.spacing() == proc_macro2::Spacing::Joint =>
+            {
+                prev_dash_joint = true;
+                generics_tokens.push(TokenTree::Punct(punct.clone()));
+            }
+            other => {
+                prev_dash_joint = false;
+                generics_tokens.push(other);
+            }
         }
     }
 
@@ -294,38 +333,7 @@ pub(super) fn parse_generics(
     }
 
     let impl_generics = Some(quote!( < #(#generics_tokens)* > ));
-
-    let mut param_names: Vec<TokenStream> = Vec::new();
-    let mut current_param: Vec<TokenTree> = Vec::new();
-    let mut paren_depth: usize = 0;
-
-    for tok in generics_tokens {
-        match tok {
-            TokenTree::Group(grp) => {
-                current_param.push(TokenTree::Group(grp));
-            }
-            TokenTree::Punct(ref punct) if punct.as_char() == '<' => {
-                paren_depth = paren_depth.saturating_add(1);
-                current_param.push(tok);
-            }
-            TokenTree::Punct(ref punct) if punct.as_char() == '>' => {
-                paren_depth = paren_depth.saturating_sub(1);
-                current_param.push(tok);
-            }
-            TokenTree::Punct(ref punct) if punct.as_char() == ',' && paren_depth == 0 => {
-                if let Some(name_stream) = extract_param_name(&current_param) {
-                    param_names.push(name_stream);
-                }
-                current_param.clear();
-            }
-            _ => current_param.push(tok),
-        }
-    }
-    if !current_param.is_empty()
-        && let Some(name_stream) = extract_param_name(&current_param)
-    {
-        param_names.push(name_stream);
-    }
+    let param_names = split_generic_param_names(generics_tokens);
 
     let ty_generics = if param_names.is_empty() {
         None
@@ -334,6 +342,60 @@ pub(super) fn parse_generics(
     };
 
     Ok((impl_generics, ty_generics))
+}
+
+/// Split generic parameter tokens on top-level commas and extract each
+/// parameter's identifier or lifetime for `ty_generics`.
+fn split_generic_param_names(generics_tokens: Vec<TokenTree>) -> Vec<TokenStream> {
+    let mut param_names: Vec<TokenStream> = Vec::new();
+    let mut current_param: Vec<TokenTree> = Vec::new();
+    let mut angle_depth: usize = 0;
+    let mut prev_is_dash_joint = false;
+
+    for tok in generics_tokens {
+        match tok {
+            TokenTree::Group(grp) => {
+                prev_is_dash_joint = false;
+                current_param.push(TokenTree::Group(grp));
+            }
+            TokenTree::Punct(ref punct) if punct.as_char() == '<' => {
+                angle_depth = angle_depth.saturating_add(1);
+                prev_is_dash_joint = false;
+                current_param.push(TokenTree::Punct(punct.clone()));
+            }
+            TokenTree::Punct(ref punct) if punct.as_char() == '>' => {
+                if !prev_is_dash_joint {
+                    angle_depth = angle_depth.saturating_sub(1);
+                }
+                prev_is_dash_joint = false;
+                current_param.push(TokenTree::Punct(punct.clone()));
+            }
+            TokenTree::Punct(ref punct)
+                if punct.as_char() == '-' && punct.spacing() == proc_macro2::Spacing::Joint =>
+            {
+                prev_is_dash_joint = true;
+                current_param.push(TokenTree::Punct(punct.clone()));
+            }
+            TokenTree::Punct(ref punct) if punct.as_char() == ',' && angle_depth == 0 => {
+                if let Some(name_stream) = extract_param_name(&current_param) {
+                    param_names.push(name_stream);
+                }
+                current_param.clear();
+                prev_is_dash_joint = false;
+            }
+            other => {
+                prev_is_dash_joint = false;
+                current_param.push(other);
+            }
+        }
+    }
+    if !current_param.is_empty()
+        && let Some(name_stream) = extract_param_name(&current_param)
+    {
+        param_names.push(name_stream);
+    }
+
+    param_names
 }
 
 /// Extract parameter identifier or lifetime from a slice of generic parameter tokens.

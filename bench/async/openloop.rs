@@ -88,6 +88,10 @@ pub const SLOTS: usize = SUB_BUCKETS + OCTAVES * SUB_BUCKETS;
 /// Largest latency a bucket can represent, in nanoseconds.
 pub const CEILING_NANOS: u64 = 1 << (SUB_BITS + OCTAVES as u32);
 
+/// The running minimum before any sample: every real sample is below it, so the
+/// first `fetch_min` replaces it. A start value, not a bound.
+const NO_SAMPLE_MIN: u64 = u64::MAX;
+
 /// The bucket `nanos` falls in.
 ///
 /// The small half of the range is **exact**: every value below `2^SUB_BUCKETS` (256 ns)
@@ -178,7 +182,7 @@ impl Recorder {
             counts,
             total: AtomicU64::new(0),
             sum_nanos: AtomicU64::new(0),
-            min_nanos: AtomicU64::new(u64::MAX),
+            min_nanos: AtomicU64::new(NO_SAMPLE_MIN),
             max_nanos: AtomicU64::new(0),
             clamped: AtomicU64::new(0),
         }

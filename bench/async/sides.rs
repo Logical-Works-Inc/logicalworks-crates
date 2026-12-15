@@ -129,8 +129,8 @@ pub(crate) async fn baseline_side(total: usize, bound: usize) -> (f64, Tally) {
         };
         set.spawn(async move {
             let _held = permit;
+            let _token = child;
             body_unit(counter).await;
-            let _ = child;
         });
         next = next.saturating_add(1);
     }
@@ -148,8 +148,8 @@ pub(crate) async fn baseline_side(total: usize, bound: usize) -> (f64, Tally) {
                 Ok(permit) => {
                     set.spawn(async move {
                         let _held = permit;
+                        let _token = child;
                         body_unit(counter).await;
-                        let _ = child;
                     });
                     next = next.saturating_add(1);
                 }

@@ -21,7 +21,7 @@ use std::ops::Range;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
-use lgwks_std::fs::capability::{Dir, FileKind, OpenFlags};
+use lgwks_std::fs::capability::{Dir, FileKind, OpenAccess, OpenFlags};
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -654,5 +654,45 @@ fn drop_one_then_write(seed: u64, rng: &mut Rng, handles: &mut Vec<Dir>, name: &
         FileKind::File,
         "seed {seed}: a survivor resolves what it made"
     );
+    Ok(())
+}
+
+/// A read-only open that asks to truncate is refused before the syscall and
+/// the file keeps its bytes. POSIX leaves `O_RDONLY | O_TRUNC` unspecified
+/// (IEEE Std 1003.1-2017, `open`), and macOS empties the file.
+#[test]
+fn sim_a_read_only_truncate_is_refused_and_the_file_survives() -> TestResult {
+    let mut flags = OpenFlags::read();
+    flags.truncate = true;
+    assert_eq!(
+        flags.access,
+        OpenAccess::Read,
+        "read() asks for read access"
+    );
+    assert!(!flags.access.writes(), "read access cannot write");
+    assert!(
+        OpenFlags::create_truncate().access.writes(),
+        "create_truncate() asks for write access"
+    );
+    for seed in seeds(6) {
+        let arena = Arena::new()?;
+        let dir = arena.admit()?;
+        let mut rng = Rng::new(seed);
+        let name = plain(&mut rng, 0);
+        let body = plain(&mut rng, 1);
+        std::fs::write(arena.inside().join(&name), &body)?;
+        let refused = dir.open_entry(&name, flags);
+        assert_eq!(
+            refused.map(drop).err().map(|error| error.kind()),
+            Some(ErrorKind::InvalidInput),
+            "seed {seed}: a read-only truncate of {name} was not refused"
+        );
+        assert_eq!(
+            std::fs::read(arena.inside().join(&name))?,
+            body.as_bytes(),
+            "seed {seed}: {name} lost its bytes"
+        );
+        arena.assert_parent_untouched(seed)?;
+    }
     Ok(())
 }
