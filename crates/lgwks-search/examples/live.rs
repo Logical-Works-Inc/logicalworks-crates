@@ -182,7 +182,7 @@ fn answer(dir: &Path, base: &str, model: &str) -> Run {
     Ok(())
 }
 
-/// Questions and the crate that answers each, for the on-device leg.
+/// Questions and the crate that answers each, for the retrieval leg.
 const LABELLED: [(&str, &str); 20] = [
     ("parse command line arguments", "clap"),
     ("serialize rust structs to json", "serde_json"),
@@ -265,17 +265,18 @@ fn corpus() -> Result<Vec<(String, String)>, Box<dyn Error>> {
     Ok(docs)
 }
 
-/// The on-device leg: the real Model2Vec model over real READMEs, then the
-/// private profile reranking live web results.
+/// The retrieval leg: the real Model2Vec model over real READMEs, stored in
+/// the Qdrant `LGWKS_RAG_ENGINE` names, then the private profile reranking
+/// live web results.
 fn rag(dir: &Path, hub: &str) -> Run {
-    use lgwks_rag::{DEFAULT_MODEL, Doc, Index, SealKey, StaticEmbedder};
+    use lgwks_rag::{DEFAULT_MODEL, Doc, Engine, Index, SealKey, StaticEmbedder};
     let started = Instant::now();
     let model = StaticEmbedder::fetch(hub, DEFAULT_MODEL, &dir.join("models"))?;
     say(format_args!(
         "model fetch and load: {:.1}s",
         started.elapsed().as_secs_f64()
     ))?;
-    let index = Index::open(&dir.join("me.sqlite"), model)?;
+    let index = Index::open(&dir.join("me.sqlite"), Engine::from_env("live")?, model)?;
     let docs = corpus()?;
     let started = Instant::now();
     let mut passages = 0_usize;
@@ -312,7 +313,7 @@ fn rag(dir: &Path, hub: &str) -> Run {
     say(format_args!(
         "recall@10: {found}/{present} questions whose crate is in the corpus"
     ))?;
-    percentiles("on-device search, top 10", &mut samples)?;
+    percentiles("rag search, top 10", &mut samples)?;
     for _ in 0..5 {
         index.learn("async networking with tokio and tcp sockets")?;
     }

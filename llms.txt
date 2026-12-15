@@ -15,7 +15,7 @@ Development index. Every link below resolves against `main` as it stood when thi
 - [lgwks_deps](https://docs.rs/lgwks_deps) — One audited place to opt into third-party stacks, plus `lgwks-deps check` and `lgwks-deps debug` to prove dependency and debugger wiring
 - [lgwks_auth](https://docs.rs/lgwks_auth) — Level 5 post-quantum signatures, key establishment and sealing, byte-exact to the IETF LAMPS composite drafts: ML-DSA-87 + ECDSA-P384, ML-KEM-1024 + ECDH-P384, SLH-DSA-SHAKE-256s root keys, AES-256-GCM sealing, fresh OS entropy per operation; COSE/CWT credentials, revocation lists that fail closed, and challenge sign-in
 - [lgwks_search](https://docs.rs/lgwks_search) — Web search through any pluggable provider behind a shared, identity-free SQLite cache, with cited AI answers over any OpenAI-compatible model.
-- [lgwks_rag](https://docs.rs/lgwks_rag) — On-device hybrid retrieval: SQLite FTS5 BM25 and Model2Vec static embeddings fused by reciprocal rank, with a private profile that reranks locally and syncs only sealed.
+- [lgwks_rag](https://docs.rs/lgwks_rag) — Hybrid retrieval on Qdrant: dense and BM25 lists fused by reciprocal rank in a shard per tenant, with a private profile that reranks locally and syncs only sealed.
 - [drishti](https://docs.rs/drishti) — The Drishti frontend's design publication and reference core: Logical Works brand tokens, the eleven seeded ink effects, the GPU residency model, the Logic OS Canvas protocol, scene, motion and native host broker, a desktop preview window (feature `desktop`), and the `drishti` command over all of them. Its proof gates G01 to G15 stay blocked
 
 ## Documentation

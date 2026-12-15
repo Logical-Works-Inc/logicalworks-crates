@@ -1,57 +1,33 @@
-//! The on-device index: one SQLite file holding documents, their passages and
-//! vectors, an FTS5 BM25 index over the passages, and the profile.
+//! The index: chunking, embedding and the profile's rerank on this side, the
+//! engine's storage and hybrid retrieval on the other (ADR 0126).
 //!
-//! Reads run beside a writer: dense search scans an `Arc` snapshot of the
-//! vectors that a write swaps whole, and SQLite runs in WAL mode. Embedding
-//! runs before any lock is taken, so a slow model never blocks a reader.
+//! One device file holds the model the index was built with and the private
+//! profile. Passages live in the engine. Embedding runs before any lock is
+//! taken, so a slow model never blocks another handle.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
-use std::sync::atomic::{AtomicI64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Mutex, MutexGuard};
 
-use lgwks_deps::storefront::rusqlite::{self, OptionalExtension, TransactionBehavior, params};
+use lgwks_deps::storefront::rusqlite::{self, TransactionBehavior, params};
 
 use crate::embed::{Embedder, unit};
+use crate::engine::{Engine, Passage, Qdrant};
 use crate::error::refuse;
 use crate::profile::{Profile, SealKey};
 use crate::{RagError, passages};
 
 pub use doc::{Doc, Hit};
 #[cfg(test)]
+pub(crate) use store::MIGRATIONS;
+#[cfg(test)]
 pub(crate) use store::profile_events;
-use store::{blob, count, data_version, floats, lexical, load_profile, load_rows, save_profile};
+use store::{CARRIED, FRESH, load_profile, save_profile};
 
 /// What a caller hands the index and what a search hands back.
 mod doc;
-/// The SQL beside the index: the BM25 query, the snapshot reload, the profile row.
+/// The device file: the model record and the profile row.
 mod store;
-
-/// Schema version 1. FTS5 indexes the passage text through external-content
-/// triggers, so the passage is stored once. Chunk rowids are AUTOINCREMENT, so
-/// another handle's stale snapshot can never name a reused rowid's passage.
-const MIGRATIONS: &[&str] = &["
-    CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;
-    CREATE TABLE docs(id TEXT PRIMARY KEY, title TEXT NOT NULL, hash TEXT NOT NULL) WITHOUT ROWID;
-    CREATE TABLE chunks(
-        rowid INTEGER PRIMARY KEY AUTOINCREMENT,
-        doc_id TEXT NOT NULL REFERENCES docs(id),
-        ord INTEGER NOT NULL,
-        text TEXT NOT NULL,
-        vector BLOB NOT NULL
-    );
-    CREATE INDEX chunks_doc ON chunks(doc_id);
-    CREATE VIRTUAL TABLE chunks_fts USING fts5(
-        text, content='chunks', content_rowid='rowid', tokenize='porter unicode61'
-    );
-    CREATE TRIGGER chunks_ai AFTER INSERT ON chunks BEGIN
-        INSERT INTO chunks_fts(rowid, text) VALUES (new.rowid, new.text);
-    END;
-    CREATE TRIGGER chunks_ad AFTER DELETE ON chunks BEGIN
-        INSERT INTO chunks_fts(chunks_fts, rowid, text) VALUES ('delete', old.rowid, old.text);
-    END;
-    CREATE TABLE profile(id INTEGER PRIMARY KEY CHECK (id = 1), record BLOB NOT NULL);
-"];
 
 /// Target passage width in characters.
 const PASSAGE_CHARS: usize = 1_200;
@@ -76,10 +52,7 @@ const MAX_QUERY_CHARS: usize = 4_096;
 /// The most hits one search returns.
 const MAX_K: usize = 100;
 
-/// The most query terms the lexical retriever matches.
-const MAX_TERMS: usize = 32;
-
-/// The most passages one index holds, bounding the dense snapshot's memory.
+/// The most passages one tenant holds.
 const MAX_PASSAGES: usize = 2_000_000;
 
 /// The most items [`Index::rank`] reorders in one call.
@@ -92,109 +65,111 @@ const RRF_K: f32 = 60.0;
 /// a first place, so interest reorders neighbours without burying relevance.
 const PROFILE_WEIGHT: f32 = 0.01;
 
-/// One stored passage vector in the dense snapshot.
-#[derive(Debug)]
-struct Row {
-    /// The passage's rowid in `chunks`.
-    chunk: i64,
-    /// The document it belongs to.
-    doc: Arc<str>,
-    /// Its unit-length vector.
-    vector: Vec<f32>,
-}
-
-/// A person's searchable data in one SQLite file.
+/// A person's searchable data: passages in an engine, the profile on the device.
 ///
 /// # Examples
 ///
 /// ```no_run
-/// use lgwks_rag::{Index, StaticEmbedder};
+/// use lgwks_rag::{Engine, Index, StaticEmbedder};
 /// # fn run() -> Result<(), lgwks_rag::RagError> {
 /// let embedder = StaticEmbedder::load("models/potion-retrieval-32M".as_ref())?;
-/// let index = Index::open("me.sqlite".as_ref(), embedder)?.max_passages(100_000);
+/// let engine = Engine::from_env("alice")?;
+/// let index = Index::open("me.sqlite".as_ref(), engine, embedder)?.max_passages(100_000);
 /// # drop(index); Ok(()) }
 /// ```
 pub struct Index<E> {
     /// Turns passages and queries into vectors.
     embedder: E,
-    /// The one connection; WAL lets other processes read beside it.
+    /// Stores and retrieves this tenant's passages.
+    engine: Qdrant,
+    /// The device file: the model record and the profile.
     store: Mutex<rusqlite::Connection>,
     /// The most passages this index holds; at most [`MAX_PASSAGES`].
     max_passages: usize,
-    /// Every passage vector, swapped whole on each write.
-    vectors: Mutex<Arc<[Arc<Row>]>>,
-    /// SQLite's `data_version` when `vectors` was last read from the file; a
-    /// change means another connection committed, so the snapshot is reloaded.
-    version: AtomicI64,
 }
 
 impl<E: Embedder> std::fmt::Debug for Index<E> {
-    /// Names the model, never the data.
+    /// Names the model and the engine, never the data.
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
             .debug_struct("Index")
             .field("model", &self.embedder.id())
+            .field("engine", &self.engine)
             .finish_non_exhaustive()
     }
 }
 
 impl<E: Embedder> Index<E> {
-    /// Open or create the index at `path` for `embedder`'s vector space.
+    /// Open the index whose device file is at `path`, storing passages in
+    /// `engine`, in `embedder`'s vector space.
     ///
     /// # Errors
     ///
-    /// [`RagError::ModelMismatch`] when the file was built by another model;
-    /// [`RagError::Store`] when SQLite refuses. Passages load on the first call
-    /// that needs them, under the limit set by [`Index::max_passages`].
+    /// [`RagError::ModelMismatch`] when the file or the engine's collection was
+    /// built by another model; [`RagError::TenantMismatch`] when the file was
+    /// opened for another tenant; [`RagError::Store`] when SQLite or the engine
+    /// refuses, or the file is newer than this build reads.
     ///
     /// # Examples
     ///
     /// ```no_run
-    /// use lgwks_rag::{Index, RagError, StaticEmbedder};
+    /// use lgwks_rag::{Engine, Index, RagError, StaticEmbedder};
     /// # fn run(embedder: StaticEmbedder) -> Result<(), RagError> {
-    /// let index = Index::open("me.sqlite".as_ref(), embedder)?;
+    /// let index = Index::open("me.sqlite".as_ref(), Engine::from_env("alice")?, embedder)?;
     /// # drop(index); Ok(()) }
     /// ```
-    pub fn open(path: &Path, embedder: E) -> Result<Self, RagError> {
-        let connection = lgwks_deps::sqlite::open(path).map_err(RagError::store)?;
-        lgwks_deps::sqlite::migrate(&connection, 1, MIGRATIONS).map_err(RagError::store)?;
-        connection
-            .execute(
-                "INSERT OR IGNORE INTO meta(key, value) VALUES ('model', ?1)",
-                params![embedder.id()],
-            )
-            .map_err(RagError::store)?;
-        let stored: String = connection
-            .query_row("SELECT value FROM meta WHERE key = 'model'", [], |row| {
-                row.get(0)
-            })
-            .map_err(RagError::store)?;
+    pub fn open(path: &Path, engine: Engine, embedder: E) -> Result<Self, RagError> {
+        let mut connection = lgwks_deps::sqlite::open(path).map_err(RagError::store)?;
+        prepare(&mut connection)?;
+        let claim = |key: &str, value: &str| -> Result<String, RagError> {
+            connection
+                .execute(
+                    "INSERT OR IGNORE INTO meta(key, value) VALUES (?1, ?2)",
+                    params![key, value],
+                )
+                .and_then(|_inserted| {
+                    connection.query_row(
+                        "SELECT value FROM meta WHERE key = ?1",
+                        params![key],
+                        |row| row.get(0),
+                    )
+                })
+                .map_err(RagError::store)
+        };
+        let stored = claim("model", embedder.id())?;
         if stored != embedder.id() {
             return refuse(RagError::ModelMismatch {
                 stored,
                 loaded: embedder.id().to_owned(),
             });
         }
+        let owner = claim("tenant", engine.tenant())?;
+        if owner != engine.tenant() {
+            return refuse(RagError::TenantMismatch {
+                stored: owner,
+                loaded: engine.tenant().to_owned(),
+            });
+        }
+        let mut server = engine.server;
+        server.bind(embedder.id(), embedder.dim())?;
+        carry(&mut connection, &server, embedder.dim())?;
         Ok(Self {
             embedder,
+            engine: server,
             store: Mutex::new(connection),
             max_passages: MAX_PASSAGES,
-            vectors: Mutex::new(Arc::from(Vec::new())),
-            // No data_version is negative, so the first call loads the rows.
-            version: AtomicI64::new(i64::MIN),
         })
     }
 
     /// Hold at most `limit` passages (default and ceiling 2,000,000), so a
-    /// small device bounds the index's memory and disk. A reload refuses a file
-    /// another handle filled past this limit.
+    /// tenant's share of the engine stays bounded.
     ///
     /// # Examples
     ///
     /// ```no_run
-    /// use lgwks_rag::{Index, RagError, StaticEmbedder};
-    /// # fn run(embedder: StaticEmbedder) -> Result<(), RagError> {
-    /// let index = Index::open("me.sqlite".as_ref(), embedder)?.max_passages(100_000);
+    /// use lgwks_rag::{Engine, Index, RagError, StaticEmbedder};
+    /// # fn run(embedder: StaticEmbedder, engine: Engine) -> Result<(), RagError> {
+    /// let index = Index::open("me.sqlite".as_ref(), engine, embedder)?.max_passages(100_000);
     /// # drop(index); Ok(()) }
     /// ```
     #[must_use]
@@ -236,40 +211,44 @@ impl<E: Embedder> Index<E> {
             format!("{}\0{}\0{}", doc.title.len(), doc.title, doc.text).as_bytes(),
         )
         .to_hex();
-        let held: Option<String> = self
-            .store()?
-            .query_row(
-                "SELECT hash FROM docs WHERE id = ?1",
-                params![doc.id],
-                |row| row.get(0),
-            )
-            .optional()
-            .map_err(RagError::store)?;
-        if held.as_deref() == Some(hash.as_str()) {
+        let parts = passages(&doc.text, PASSAGE_CHARS, OVERLAP_CHARS);
+        if finished(&self.engine.versions(&doc.id)?, &hash, parts.len()) {
             return Ok(0);
         }
-        let parts = passages(&doc.text, PASSAGE_CHARS, OVERLAP_CHARS);
         let contexts: Vec<String> = parts
             .iter()
             .map(|part| format!("{}\n{part}", doc.title))
             .collect();
         let vectors = self.vectors_of(&contexts.iter().map(String::as_str).collect::<Vec<_>>())?;
+        let stored: Vec<Passage<'_>> = parts
+            .iter()
+            .zip(vectors)
+            .enumerate()
+            .map(|(ord, (text, vector))| Passage {
+                id: point_id(self.engine.tenant(), &doc.id, &hash, ord),
+                ord,
+                text,
+                vector,
+            })
+            .collect();
 
         let mut store = self.store()?;
-        // IMMEDIATE takes the file's write lock now, so writers in other
-        // processes queue here and the count below is the file's, not a
-        // snapshot that may lag it.
+        // IMMEDIATE takes the device file's write lock, so handles sharing the
+        // file count and write one at a time against one limit.
         let tx = store
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(RagError::store)?;
-        self.refresh(&tx)?;
-        let replaced = count(
-            &tx,
-            "SELECT COUNT(*) FROM chunks WHERE doc_id = ?1",
-            params![doc.id],
-        )?;
-        let after = count(&tx, "SELECT COUNT(*) FROM chunks", [])?
-            .saturating_sub(replaced)
+        // Read again under the lock: these are the versions this add replaces.
+        let held = self.engine.versions(&doc.id)?;
+        let stale: Vec<&str> = held
+            .keys()
+            .map(String::as_str)
+            .filter(|version| *version != hash.as_str())
+            .collect();
+        let after = self
+            .engine
+            .count(None)?
+            .saturating_sub(held.values().sum())
             .saturating_add(parts.len());
         if after > self.max_passages {
             return refuse(RagError::input(format!(
@@ -277,42 +256,9 @@ impl<E: Embedder> Index<E> {
                 self.max_passages
             )));
         }
-        tx.execute("DELETE FROM chunks WHERE doc_id = ?1", params![doc.id])
-            .map_err(RagError::store)?;
-        tx.execute(
-            "INSERT INTO docs(id, title, hash) VALUES (?1, ?2, ?3)
-             ON CONFLICT(id) DO UPDATE SET title = excluded.title, hash = excluded.hash",
-            params![doc.id, doc.title, hash],
-        )
-        .map_err(RagError::store)?;
-        let owner: Arc<str> = Arc::from(doc.id.as_str());
-        let mut fresh = Vec::with_capacity(parts.len());
-        {
-            let mut insert = tx
-                .prepare("INSERT INTO chunks(doc_id, ord, text, vector) VALUES (?1, ?2, ?3, ?4)")
-                .map_err(RagError::store)?;
-            for (ord, (part, vector)) in parts.iter().zip(vectors).enumerate() {
-                let ord = i64::try_from(ord).map_err(RagError::store)?;
-                insert
-                    .execute(params![doc.id, ord, part, blob(&vector)])
-                    .map_err(RagError::store)?;
-                fresh.push(Arc::new(Row {
-                    chunk: tx.last_insert_rowid(),
-                    doc: Arc::clone(&owner),
-                    vector,
-                }));
-            }
-        }
+        self.engine
+            .replace(&doc.id, &doc.title, &hash, &stale, &stored)?;
         tx.commit().map_err(RagError::store)?;
-        // Swapped while the store is still held, so two writers' snapshots
-        // land in commit order.
-        self.swap(|rows| {
-            rows.iter()
-                .filter(|row| *row.doc != *doc.id)
-                .cloned()
-                .chain(fresh)
-                .collect()
-        })?;
         drop(store);
         Ok(parts.len())
     }
@@ -321,7 +267,7 @@ impl<E: Embedder> Index<E> {
     ///
     /// # Errors
     ///
-    /// [`RagError::Store`] when SQLite refuses.
+    /// [`RagError::Store`] when the engine refuses.
     ///
     /// # Examples
     ///
@@ -335,21 +281,17 @@ impl<E: Embedder> Index<E> {
     /// ```
     pub fn remove(&self, id: &str) -> Result<bool, RagError> {
         let mut store = self.store()?;
+        // The write lock `add` holds, so a remove never lands between the
+        // batches of an add and leaves half a document.
         let tx = store
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(RagError::store)?;
-        self.refresh(&tx)?;
-        tx.execute("DELETE FROM chunks WHERE doc_id = ?1", params![id])
-            .map_err(RagError::store)?;
-        let gone = tx
-            .execute("DELETE FROM docs WHERE id = ?1", params![id])
-            .map_err(RagError::store)?;
-        tx.commit().map_err(RagError::store)?;
-        if gone > 0 {
-            self.swap(|rows| rows.iter().filter(|row| *row.doc != *id).cloned().collect())?;
+        let held = self.engine.count(Some(id))?;
+        if held > 0 {
+            self.engine.remove(id)?;
         }
-        drop(store);
-        Ok(gone > 0)
+        tx.commit().map_err(RagError::store)?;
+        Ok(held > 0)
     }
 
     /// The best passage of each of the `top` documents for `query`.
@@ -376,48 +318,29 @@ impl<E: Embedder> Index<E> {
         if query.chars().count() > MAX_QUERY_CHARS {
             return refuse(RagError::input("query is over 4,096 characters"));
         }
+        if query.trim().is_empty() {
+            return Ok(Vec::new());
+        }
+        let probe = self
+            .vectors_of(&[query])?
+            .into_iter()
+            .next()
+            .ok_or_else(|| RagError::model("the model returned no vector"))?;
         let pool = top.saturating_mul(4).max(64);
-        let dense = self.dense(query, pool)?;
-        let store = self.store()?;
-        let lexical = lexical(&store, query, pool)?;
-        let profile = load_profile(&store)?;
-
-        let mut fused: BTreeMap<i64, f32> = BTreeMap::new();
-        for list in [&lexical, &dense] {
-            let mut place = RRF_K;
-            for chunk in list {
-                place += 1.0;
-                *fused.entry(*chunk).or_insert(0.0) += place.recip();
-            }
-        }
-        let mut detail = store
-            .prepare(
-                "SELECT c.doc_id, d.title, c.text, c.vector FROM chunks c
-                 JOIN docs d ON d.id = c.doc_id WHERE c.rowid = ?1",
-            )
-            .map_err(RagError::store)?;
-        let mut scored = Vec::with_capacity(fused.len());
-        for (chunk, rrf) in fused {
-            let found = detail
-                .query_row(params![chunk], |row| {
-                    let doc_id: String = row.get(0)?;
-                    let title: String = row.get(1)?;
-                    let passage: String = row.get(2)?;
-                    let raw: Vec<u8> = row.get(3)?;
-                    Ok((doc_id, title, passage, raw))
-                })
-                .optional()
-                .map_err(RagError::store)?;
-            if let Some((doc_id, title, passage, raw)) = found {
-                let lift = PROFILE_WEIGHT * profile.affinity(&floats(&raw)?);
-                scored.push(Hit {
-                    doc_id,
-                    title,
-                    passage,
-                    score: rrf + lift,
-                });
-            }
-        }
+        let found = self.engine.search(query, &probe, pool)?;
+        let profile = {
+            let store = self.store()?;
+            load_profile(&store)?
+        };
+        let mut scored: Vec<Hit> = found
+            .into_iter()
+            .map(|passage| Hit {
+                score: passage.score + PROFILE_WEIGHT * profile.affinity(&passage.vector.dense),
+                doc_id: passage.payload.doc,
+                title: passage.payload.title,
+                passage: passage.payload.text,
+            })
+            .collect();
         scored.sort_by(|left, right| right.score.total_cmp(&left.score));
         let mut seen = BTreeSet::new();
         Ok(scored
@@ -586,73 +509,129 @@ impl<E: Embedder> Index<E> {
         Ok(vectors)
     }
 
-    /// Passage rowids ranked by cosine with `query`, best first, positive only.
-    fn dense(&self, query: &str, pool: usize) -> Result<Vec<i64>, RagError> {
-        if query.trim().is_empty() {
-            return Ok(Vec::new());
-        }
-        let probe = self
-            .vectors_of(&[query])?
-            .into_iter()
-            .next()
-            .ok_or_else(|| RagError::model("the model returned no vector"))?;
-        self.refresh(&*self.store()?)?;
-        let rows = self.snapshot()?;
-        let mut scored: Vec<(f32, i64)> = rows
-            .iter()
-            .filter_map(|row| {
-                let dot: f32 = probe
-                    .iter()
-                    .zip(&row.vector)
-                    .map(|(left, right)| left * right)
-                    .sum();
-                (dot > 0.0).then_some((dot, row.chunk))
-            })
-            .collect();
-        if scored.len() > pool {
-            scored.select_nth_unstable_by(pool, |left, right| right.0.total_cmp(&left.0));
-            scored.truncate(pool);
-        }
-        scored.sort_by(|left, right| right.0.total_cmp(&left.0).then(left.1.cmp(&right.1)));
-        Ok(scored.into_iter().map(|(_score, chunk)| chunk).collect())
-    }
-
-    /// The store, or a typed error when a panicking holder poisoned it.
+    /// The device file, or a typed error when a panicking holder poisoned it.
     fn store(&self) -> Result<MutexGuard<'_, rusqlite::Connection>, RagError> {
         self.store
             .lock()
             .map_err(|poisoned| RagError::store(format!("store lock poisoned: {poisoned}")))
     }
+}
 
-    /// The current dense snapshot.
-    fn snapshot(&self) -> Result<Arc<[Arc<Row>]>, RagError> {
-        self.vectors
-            .lock()
-            .map(|held| Arc::clone(&held))
-            .map_err(|poisoned| RagError::store(format!("vector lock poisoned: {poisoned}")))
-    }
+/// Whether `held`, a document's versions, is exactly the finished version
+/// `hash` of `parts` passages: anything else, a half-written replace or two
+/// writers' versions, is written again.
+fn finished(held: &BTreeMap<String, usize>, hash: &str, parts: usize) -> bool {
+    held.len() == 1 && held.get(hash) == Some(&parts)
+}
 
-    /// Reload the snapshot from `store` when another connection committed since
-    /// it was read. Called with the store lock held, so it never races a write
-    /// of this handle.
-    fn refresh(&self, store: &rusqlite::Connection) -> Result<(), RagError> {
-        let now = data_version(store)?;
-        if now != self.version.load(Ordering::Acquire) {
-            let rows = load_rows(store, self.embedder.dim(), self.max_passages)?;
-            self.swap(|_stale| rows)?;
-            self.version.store(now, Ordering::Release);
+/// The device file's write lock, as an IMMEDIATE transaction, and the
+/// schema version read under it.
+fn locked(
+    connection: &mut rusqlite::Connection,
+) -> Result<(rusqlite::Transaction<'_>, u32), RagError> {
+    let tx = connection
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(RagError::store)?;
+    let version = tx
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .map_err(RagError::store)?;
+    Ok((tx, version))
+}
+
+/// Bring the device file to a schema this build reads, under its write lock so
+/// two first openers create it once: a new file is made at version 2, a 0.1
+/// file is left for `carry`, and a file a newer build wrote is refused.
+fn prepare(connection: &mut rusqlite::Connection) -> Result<(), RagError> {
+    let (tx, version) = locked(connection)?;
+    match version {
+        0 => {
+            tx.execute_batch(FRESH).map_err(RagError::store)?;
+            tx.pragma_update(None, "user_version", 2)
+                .map_err(RagError::store)?;
+            tx.commit().map_err(RagError::store)
         }
-        Ok(())
+        1 | 2 => Ok(()),
+        newer => refuse(RagError::store(format!(
+            "the device file is at version {newer}, newer than this build reads"
+        ))),
     }
+}
 
-    /// Replace the snapshot with `build` applied to the current one.
-    fn swap(&self, build: impl FnOnce(&[Arc<Row>]) -> Vec<Arc<Row>>) -> Result<(), RagError> {
-        let mut held = self
-            .vectors
-            .lock()
-            .map_err(|poisoned| RagError::store(format!("vector lock poisoned: {poisoned}")))?;
-        let next = build(&held);
-        *held = Arc::from(next);
-        Ok(())
+/// Move a 0.1 file's documents into the engine, then drop its passage tables
+/// and mark it version 2, under one write lock: a second opener waits, then
+/// finds the file carried. A refused carry rolls back and leaves a 0.1 file. The
+/// vectors are the file's own, from the same model; no engine version is
+/// deleted, since another device may have written a newer one, and the next
+/// add of the document folds them.
+fn carry(
+    connection: &mut rusqlite::Connection,
+    engine: &Qdrant,
+    dim: usize,
+) -> Result<(), RagError> {
+    let (tx, version) = locked(connection)?;
+    if version >= 2 {
+        return Ok(());
     }
+    let docs: Vec<(String, String, String)> = tx
+        .prepare("SELECT id, title, hash FROM docs ORDER BY id")
+        .and_then(|mut statement| {
+            statement
+                .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+                .collect()
+        })
+        .map_err(RagError::store)?;
+    let mut chunks = tx
+        .prepare("SELECT ord, text, vector FROM chunks WHERE doc_id = ?1 ORDER BY ord")
+        .map_err(RagError::store)?;
+    let documents = docs.len();
+    for (doc, title, hash) in docs {
+        let rows: Vec<(i64, String, Vec<u8>)> = chunks
+            .query_map(params![doc], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+            })
+            .and_then(Iterator::collect)
+            .map_err(RagError::store)?;
+        let mut stored = Vec::with_capacity(rows.len());
+        for &(ord, ref text, ref raw) in &rows {
+            let ord = usize::try_from(ord).map_err(RagError::store)?;
+            let vector = crate::embed::le_floats(raw)
+                .filter(|vector| vector.len() == dim)
+                .ok_or_else(|| {
+                    RagError::store(format!("document {doc} holds a vector of another width"))
+                })?;
+            stored.push(Passage {
+                id: point_id(engine.tenant(), &doc, &hash, ord),
+                ord,
+                text,
+                vector,
+            });
+        }
+        engine.replace(&doc, &title, &hash, &[], &stored)?;
+    }
+    drop(chunks);
+    tx.execute_batch(CARRIED).map_err(RagError::store)?;
+    tx.pragma_update(None, "user_version", 2)
+        .map_err(RagError::store)?;
+    tx.commit().map_err(RagError::store)?;
+    if documents > 0 {
+        lgwks_std::trace::info!(
+            documents,
+            "lgwks_rag: a 0.1 file's documents moved into the engine"
+        );
+    }
+    Ok(())
+}
+
+/// A point id for passage `ord` of `doc` at content `hash` in `tenant`: a
+/// UUID-shaped BLAKE3 prefix, so a retried upsert lands on the same point and
+/// a new version never overwrites the old one before it is complete.
+fn point_id(tenant: &str, doc: &str, hash: &str, ord: usize) -> String {
+    let digest =
+        lgwks_std::hash::blake3(format!("{tenant}\0{doc}\0{hash}\0{ord}").as_bytes()).to_hex();
+    let hex = digest.as_str();
+    [(0, 8), (8, 12), (12, 16), (16, 20), (20, 32)]
+        .iter()
+        .filter_map(|&(from, to)| hex.get(from..to))
+        .collect::<Vec<_>>()
+        .join("-")
 }

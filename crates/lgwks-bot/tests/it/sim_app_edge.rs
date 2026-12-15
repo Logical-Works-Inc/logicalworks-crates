@@ -117,7 +117,7 @@ fn keyed() -> App<u64> {
 /// Serve `app` on a loopback port while `journey` walks it, then stop.
 fn served<S, T>(app: App<S>, journey: impl FnOnce(SocketAddr) -> Outcome<T> + Send) -> Outcome<T>
 where
-    S: Clone + Default + Send + 'static,
+    S: Clone + Default + PartialEq + Send + 'static,
     T: Send,
 {
     served_by(app, App::serve, journey)
@@ -130,7 +130,7 @@ fn served_by<S, T>(
     journey: impl FnOnce(SocketAddr) -> Outcome<T> + Send,
 ) -> Outcome<T>
 where
-    S: Clone + Default + Send + 'static,
+    S: Clone + Default + PartialEq + Send + 'static,
     T: Send,
 {
     let listener = TcpListener::bind("127.0.0.1:0")?;

@@ -314,7 +314,7 @@ fn discard_store(store: Option<PathBuf>) {
 /// first or left by an earlier run is refused, never reused (CWE-377).
 fn fresh_store(run: &str, mode: &str) -> Result<PathBuf, LoadError> {
     let entropy =
-        lgwks_std::random::bytes::<8>().map_err(|cause| LoadError::Store(cause.to_string()))?;
+        lgwks_std::random::bytes::<8>().map_err(|cause| LoadError::Store(cause.into()))?;
     let name = format!(
         "lgwks-edge-rig-{run}-{mode}-{:016x}",
         u64::from_le_bytes(entropy)
@@ -390,10 +390,9 @@ fn drive(
     ];
     let done = command(binary, &args).stdin(Stdio::null()).output()?;
     if !done.status.success() {
-        return refused(LoadError::World(format!(
-            "the driver exited {}",
-            done.status
-        )));
+        return refused(LoadError::World(
+            format!("the driver exited {}", done.status).into(),
+        ));
     }
     let text = String::from_utf8_lossy(&done.stdout);
     let line = text
@@ -434,10 +433,9 @@ fn surface_rows(
     drained?;
     let status = exited?;
     if !status.success() {
-        return refused(LoadError::World(format!(
-            "{} exited {status}",
-            surface.mode
-        )));
+        return refused(LoadError::World(
+            format!("{} exited {status}", surface.mode).into(),
+        ));
     }
     Ok(rows)
 }
@@ -559,18 +557,18 @@ fn store(db: &Path, sql: &str) -> Result<(), LoadError> {
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|error| LoadError::Store(format!("sqlite3 did not start: {error}")))?;
+        .map_err(|error| LoadError::Store(format!("sqlite3 did not start: {error}").into()))?;
     // The input closes at the end of this arm, so sqlite3 reads to its end.
     match child.take_stdin() {
         Some(mut input) => input.write_all(sql.as_bytes())?,
-        None => return refused(LoadError::Store(String::from("sqlite3 has no stdin"))),
+        None => return refused(LoadError::Store("sqlite3 has no stdin".into())),
     }
     let done = child.wait_with_output()?;
     if done.status.success() {
         return Ok(());
     }
     refused(LoadError::Store(
-        String::from_utf8_lossy(&done.stderr).trim().to_owned(),
+        String::from_utf8_lossy(&done.stderr).trim().into(),
     ))
 }
 
@@ -666,15 +664,16 @@ pub(super) fn run(args: &[&str]) -> Result<(), LoadError> {
     }
     let found = Command::new("sqlite3").arg("-version").output();
     if !matches!(found, Ok(ref done) if done.status.success()) {
-        return refused(LoadError::Store(String::from(
-            "the rig stores rows through sqlite3, and it is not on PATH",
-        )));
+        return refused(LoadError::Store(
+            "the rig stores rows through sqlite3, and it is not on PATH".into(),
+        ));
     }
     let shape = if options.short { SHORT } else { FULL };
     lgwks_std::process::raise_open_files()?;
     let binary = std::env::current_exe()?;
-    let unique = lgwks_std::random::bytes::<6>()
-        .map_err(|error| LoadError::Store(format!("the run id's entropy is refused: {error}")))?;
+    let unique = lgwks_std::random::bytes::<6>().map_err(|error| {
+        LoadError::Store(format!("the run id's entropy is refused: {error}").into())
+    })?;
     let run: String = unique.iter().map(|byte| format!("{byte:02x}")).collect();
     let mut rows = Vec::new();
     for surface in &SURFACES {
@@ -701,7 +700,7 @@ pub(super) fn run(args: &[&str]) -> Result<(), LoadError> {
         },
     };
     let to_text =
-        |error: std::fmt::Error| LoadError::Store(format!("a row did not render: {error}"));
+        |error: std::fmt::Error| LoadError::Store(format!("a row did not render: {error}").into());
     store(
         &facts.options.db,
         &statements(&facts, &rows).map_err(to_text)?,
