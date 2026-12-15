@@ -48,7 +48,11 @@ fn refused_changed(root: &Path, before: &[Site], after: &[Site], label: &str) ->
         Err(CutError::Changed { label: named }) if named == label => {}
         other => return unexpected(format!("{label}: {other:?}")),
     }
-    assert_eq!(on_disk(root)?, held, "{label}: nothing of the cut is written");
+    assert_eq!(
+        on_disk(root)?,
+        held,
+        "{label}: nothing of the cut is written"
+    );
     Ok(())
 }
 
@@ -62,7 +66,9 @@ fn sim_release_cut_a_changed_file_leaves_every_file_unwritten() -> TestResult {
     let labels = changed_labels(&before, &after);
     assert!(labels.len() >= 3, "the mini cut moves {labels:?}");
     for label in &labels {
-        let root = scratch.path().join(format!("repo-{}", label.replace('/', "-")));
+        let root = scratch
+            .path()
+            .join(format!("repo-{}", label.replace('/', "-")));
         let (before, after) = mini_cut(&root)?;
         other_writer_edits(&root, label)?;
         refused_changed(&root, &before, &after, label)?;
