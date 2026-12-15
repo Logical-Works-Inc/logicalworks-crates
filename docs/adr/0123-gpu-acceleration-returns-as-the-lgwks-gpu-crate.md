@@ -1,6 +1,8 @@
 # ADR 0123: GPU acceleration returns as the lgwks_gpu crate on gpui 0.3.0
 
-Status: proposed, 2026-12-15. Built as if accepted.
+Status: **accepted**, 2026-12-15.
+Approved-By: AskUserQuestion 0d5e2702-6de6-5611-b6bc-30888fd12afb/toolu_01EhroESgL7gsGzh7rr7a4ux
+Director answer: "Accept lgwks_gpu (Recommended)"
 Node: gpu
 Decision: a new workspace crate `lgwks_gpu` owns `gpui` and `gpui_platform` 0.3.0 from crates.io, with no git pin.
 Candidates: a `gpui` feature on `lgwks_deps` (1 storefront, every release waits on 579 packages); wgpu alone (text, layout and input rebuilt by hand); a new crate (1 owner, built only when selected).

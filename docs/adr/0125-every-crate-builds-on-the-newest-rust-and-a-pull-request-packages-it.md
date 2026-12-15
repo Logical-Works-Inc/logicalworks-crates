@@ -1,6 +1,8 @@
 # ADR 0125: every crate builds on the newest Rust, and a pull request packages what it publishes
 
-Status: proposed, 2026-12-15. Built as if accepted.
+Status: **accepted**, 2026-12-15.
+Approved-By: AskUserQuestion 0d5e2702-6de6-5611-b6bc-30888fd12afb/toolu_01EhroESgL7gsGzh7rr7a4ux
+Director answer: "Accept, edit ci.yml + gate-lanes.toml (Recommended)"
 Node: toolchain
 Decision: every member declares the newest stable Rust, a `package` lane packages every published crate on each pull request, and a `toolchain-latest` lane refuses an older `rust-version`.
 Candidates: bump once with no lane (the pins drifted by hand before); keep a low MSRV (0 estate consumers build below 1.100); the newest stable held by two lanes.

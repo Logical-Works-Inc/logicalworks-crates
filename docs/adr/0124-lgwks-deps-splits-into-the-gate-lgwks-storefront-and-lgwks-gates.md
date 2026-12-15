@@ -1,6 +1,8 @@
 # ADR 0124: lgwks_deps splits into the gate, lgwks_storefront and lgwks_gates
 
-Status: proposed, 2026-12-15. Answers #1263 and #1272 item 1. Built as if accepted.
+Status: **accepted**, 2026-12-15. Answers #1263 and #1272 item 1.
+Approved-By: AskUserQuestion 0d5e2702-6de6-5611-b6bc-30888fd12afb/toolu_01EhroESgL7gsGzh7rr7a4ux
+Director answer: "Accept the split (Recommended)"
 Node: storefront
 Decision: `lgwks_storefront` owns every optional third-party re-export, `lgwks_deps` keeps the gate and the `lgwks` CLI, and an unpublished `lgwks_gates` holds the repository-internal binaries.
 Candidates: one crate (every storefront change re-releases the gate); a crate per capability (60 packages to version); gate, storefront and gates (3 packages, 1 published owner per edge).
