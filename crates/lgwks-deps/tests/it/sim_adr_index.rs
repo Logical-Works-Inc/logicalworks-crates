@@ -158,3 +158,36 @@ fn sim_the_adr_index_names_every_dropped_repeated_and_stale_row() -> TestResult 
     }
     Ok(())
 }
+
+/// Source: SD-7 and the Director's 2026-12-14 rule that a record decides a
+/// node of `docs/candidate-architecture.md`. Proves: each record's `Node:`
+/// line names a row of that page's table, and the row cites the record's
+/// number, so no record decides a node the graph does not draw.
+#[test]
+fn every_node_a_record_decides_is_a_candidate_architecture_row() -> TestResult {
+    let page = fs::read_to_string(adr_dir().join("../candidate-architecture.md"))?;
+    let rows: Vec<Vec<&str>> = page
+        .lines()
+        .filter(|line| line.starts_with("| ") && !line.starts_with("| Node"))
+        .map(|line| line.split('|').map(str::trim).collect())
+        .collect();
+    let (records, _) = committed()?;
+    let mut checked = 0_usize;
+    for record in &records {
+        let text = fs::read_to_string(adr_dir().join(record))?;
+        let Some(node) = text.lines().find_map(|line| line.strip_prefix("Node: ")) else {
+            continue;
+        };
+        let number = record.get(..4).ok_or("a record name is four digits")?;
+        let cited = rows.iter().any(|row| {
+            row.get(1) == Some(&node.trim()) && row.iter().rev().nth(1) == Some(&number)
+        });
+        assert!(
+            cited,
+            "{record} decides node {node}, which no row citing {number} draws"
+        );
+        checked = checked.saturating_add(1);
+    }
+    assert!(checked >= 5, "the Node records were not found: {checked}");
+    Ok(())
+}
