@@ -103,16 +103,21 @@ fn the_newest_changelog_row_is_the_manifests() -> TestResult {
     let notes = page(&link)
         .map_err(|cause| format!("the newest row links {link}, which is unreadable: {cause}"))?;
     // A notes page copied from the last cut and left untitled read as this
-    // release's notes: its title names each crate and version the row does.
-    let title = notes
+    // release's notes: its title, or one heading (a governance ledger entry,
+    // since notes pages left docs/changelog on 2026-12-14), names each crate
+    // and version the row does.
+    let headings: Vec<&str> = notes
         .lines()
-        .next()
-        .ok_or_else(|| format!("{link} is empty"))?;
+        .filter(|line| line.starts_with("# ") || line.starts_with("## "))
+        .collect();
+    if headings.is_empty() {
+        return Err(format!("{link} has no heading").into());
+    }
     for release in &row.released {
         let named = format!("{} {}", release.0, release.1);
         assert!(
-            title.starts_with("# ") && title.contains(&named),
-            "{link} is titled {title:?}, which does not name {named}"
+            headings.iter().any(|heading| heading.contains(&named)),
+            "no heading of {link} names {named}: {headings:?}"
         );
     }
     let scaffold = page("crates/lgwks-deps/src/bin/lgwks/new.rs")?;

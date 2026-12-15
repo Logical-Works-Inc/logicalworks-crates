@@ -79,7 +79,7 @@ impl Default for Policy {
 
 impl Policy {
     /// Partition the cache by `namespace` (an app or a locale, never a
-    /// person): 1 to 64 of `[A-Za-z0-9_.-]`, checked by [`Search::open`] so two
+    /// person): 1 to 64 of `[A-Za-z0-9_.-]`, checked by [`Search::open`](crate::Search::open) so two
     /// names can never fold into one partition.
     ///
     /// # Examples
@@ -197,7 +197,7 @@ impl<C: Clock + ?Sized> Clock for Arc<C> {
     }
 }
 
-/// The system clock, behind [`Search::open`].
+/// The system clock, behind [`Search::open`](crate::Search::open).
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct SystemClock;
 
@@ -281,7 +281,7 @@ impl Outcome {
 }
 
 /// Cache counters. Entries are read from the shared file; the request
-/// counters are this [`Search`]'s own since it opened, kept in memory so a
+/// counters are this [`Search`](crate::Search)'s own since it opened, kept in memory so a
 /// cache hit never writes to disk.
 ///
 /// # Examples
@@ -317,7 +317,7 @@ impl Stats {
         self.entries
     }
 
-    /// Requests answered from the cache since this [`Search`] opened.
+    /// Requests answered from the cache since this [`Search`](crate::Search) opened.
     ///
     /// # Examples
     ///
@@ -331,7 +331,7 @@ impl Stats {
         self.served
     }
 
-    /// Paid calls (provider and model) since this [`Search`] opened.
+    /// Paid calls (provider and model) since this [`Search`](crate::Search) opened.
     ///
     /// # Examples
     ///
