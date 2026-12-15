@@ -42,9 +42,9 @@ fn quoted<'text>(text: &'text str, key: &str) -> Result<&'text str, Box<dyn Erro
 }
 
 /// The digest of the multi-arch index of `rust:<release>-trixie`, read from the
-/// registry on 2026-12-08. The image is built on it and the fallback row runs
+/// registry on 2026-12-14. The image is built on it and the fallback row runs
 /// on it, so both routes start from the same bytes, not from a tag that moves.
-const BASE_DIGEST: &str = "sha256:e84068000361bf3d4a5ba2b7647f62893528b1eb9f847d7a23b493f5ce8ea254";
+const BASE_DIGEST: &str = "sha256:df62ac7989cb1de3fe91497ed50fdb5148534baafcb75bdabef0a5f7b965f7a2";
 
 /// The files the image's pins are held to.
 struct Pins<'files> {
@@ -161,13 +161,13 @@ fn the_image_pins_what_hosted_rust_installs() -> TestResult {
             "does not bake",
         ),
         (
+            "FROM rust:1.100.1-trixie",
             "FROM rust:1.100.0-trixie",
-            "FROM rust:1.99.1-trixie",
             "is not built FROM",
         ),
         (
-            "trixie@sha256:e84068",
-            "trixie@sha256:e84069",
+            "trixie@sha256:df62ac",
+            "trixie@sha256:df62ad",
             "is not built FROM",
         ),
         (

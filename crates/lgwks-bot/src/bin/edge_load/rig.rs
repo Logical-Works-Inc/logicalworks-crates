@@ -278,6 +278,16 @@ fn command(binary: &Path, args: &[String]) -> Command {
     command
 }
 
+/// Remove a surface's durable store once its server is gone or never started;
+/// a store that will not go is reported, not fatal, because the rows stand.
+fn discard_store(store: Option<PathBuf>) {
+    if let Some(dir) = store
+        && let Err(error) = std::fs::remove_dir_all(&dir)
+    {
+        lgwks_std::trace::warn!(%error, dir = %dir.display(), "edge-load: the rig's durable store was not removed");
+    }
+}
+
 /// A fresh private directory for a surface's durable store: a name drawn from
 /// 64 bits of OS entropy and an exclusive create at mode 0700, so a name planted
 /// first or left by an earlier run is refused, never reused (CWE-377).
@@ -381,18 +391,20 @@ fn surface_rows(
     } else {
         None
     };
-    let mut server = start(binary, surface.mode, store.as_deref())?;
+    let mut server = match start(binary, surface.mode, store.as_deref()) {
+        Ok(server) => server,
+        Err(error) => {
+            discard_store(store);
+            return Err(error);
+        }
+    };
     let measured = rounds(binary, surface, shape, &server);
     // `wait` closes the server's input first, which says the surface is done,
     // and then kills what is left of its group.
     let exited = server.child.wait();
     let mut tail = String::new();
     let drained = std::io::Read::read_to_string(&mut server.stdout, &mut tail);
-    if let Some(dir) = store
-        && let Err(error) = std::fs::remove_dir_all(&dir)
-    {
-        lgwks_std::trace::warn!(%error, dir = %dir.display(), "edge-load: the rig's durable store was not removed");
-    }
+    discard_store(store);
     let rows = measured?;
     drained?;
     let status = exited?;

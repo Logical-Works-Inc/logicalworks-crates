@@ -56,7 +56,7 @@ pub const WORKSPACE_LAYOUT_SCHEMA_VERSION: u16 = 1;
 /// # let tool = WorkspaceTool::new("canvas.drive".into(), "Drive".into(), WorkspaceToolIcon::Cursor);
 /// let layout = WorkspaceLayout::new(1, "Drive".into(), "workspace.drive".into(), String::new(), chrome, vec![WorkspaceSurface::new(widget, view)], vec![tool]);
 /// let wire = lgwks_std::json::to_string(&layout).map_err(|error| error.to_string())?;
-/// assert_eq!(load_validated(wire.as_bytes()), Ok(layout));
+/// assert_eq!(load_validated(wire.as_bytes())?, layout);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

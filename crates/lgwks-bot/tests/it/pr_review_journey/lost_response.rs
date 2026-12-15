@@ -4,10 +4,46 @@
 use std::time::Duration;
 
 use lgwks_bot::domain::gh::{Gh, Repository};
+use lgwks_bot::review::ReviewOutcome;
 
 use crate::scripted_gh::{Scenario, ScriptedGh};
 
-use super::{HEAD, TestResult, error_text, review_run, run_passing, run_succeeding};
+use super::{HEAD, TestResult, error_text, gh_for, review_run, run_passing, run_succeeding};
+
+/// A verification read that outlives its step deadline is not a run failure:
+/// the create answered with an id, so the outcome keeps that id as unverified
+/// evidence and no second review is created.
+#[test]
+fn a_verify_read_past_its_deadline_keeps_the_created_id_as_unverified() -> TestResult {
+    let scripted = ScriptedGh::install("verify-timeout", HEAD)?;
+    let mut scenario = Scenario::new(HEAD);
+    scenario.hang_review_reads = 30;
+    scripted.configure(scenario)?;
+    let run = review_run()?;
+    let request = run.request.step_deadline(Duration::from_secs(2));
+    let report = run.host.block_on(&run.task, (gh_for(&scripted)?, request))?;
+    assert_eq!(
+        report.disposition().label(),
+        "Succeeded",
+        "a timed-out verification is an outcome, not a failure: {}",
+        error_text(&report)
+    );
+    let Some(&ReviewOutcome::Unverified {
+        review_id,
+        ref reason,
+        ..
+    }) = report.output()
+    else {
+        return Err(format!("the created review stays unverified: {:?}", report.output()).into());
+    };
+    assert_eq!(review_id, 9001, "the id the create returned is retained");
+    assert!(
+        reason.contains("verification read could not be completed"),
+        "the reason names the failed read: {reason}"
+    );
+    assert_eq!(scripted.creates()?, 1, "the timeout is never answered by a second create");
+    Ok(())
+}
 
 #[test]
 fn a_lost_response_is_reconciled_by_reading_back_and_never_reposted_t33() -> TestResult {

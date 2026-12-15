@@ -180,6 +180,17 @@ pub use super::FileKind;
 ///
 /// Three cases, because a descriptor that can neither read nor write does
 /// nothing, so that request has no spelling.
+///
+/// # Examples
+///
+/// ```
+/// use lgwks_std::fs::capability::{OpenAccess, OpenFlags};
+///
+/// let mut flags = OpenFlags::read();
+/// flags.access = OpenAccess::ReadWrite;
+/// assert!(flags.access.writes());
+/// assert_eq!(OpenFlags::read().access, OpenAccess::default());
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub enum OpenAccess {
@@ -194,6 +205,16 @@ pub enum OpenAccess {
 
 impl OpenAccess {
     /// Whether this access can write.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lgwks_std::fs::capability::OpenAccess;
+    ///
+    /// assert!(!OpenAccess::Read.writes());
+    /// assert!(OpenAccess::Write.writes());
+    /// assert!(OpenAccess::ReadWrite.writes());
+    /// ```
     #[must_use]
     pub const fn writes(self) -> bool {
         matches!(self, Self::Write | Self::ReadWrite)

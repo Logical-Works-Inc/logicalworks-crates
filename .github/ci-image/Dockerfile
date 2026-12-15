@@ -10,7 +10,7 @@
 # The base is named by the digest of its multi-arch index, so the tag of this image
 # means the same bytes on every build, and the fallback row of `ci.yml` runs on it.
 # `tests/it/ci_image.rs` holds that digest and the pins below to the files they repeat.
-FROM rust:1.100.0-trixie@sha256:e84068000361bf3d4a5ba2b7647f62893528b1eb9f847d7a23b493f5ce8ea254
+FROM rust:1.100.1-trixie@sha256:df62ac7989cb1de3fe91497ed50fdb5148534baafcb75bdabef0a5f7b965f7a2
 
 ARG NIGHTLY=nightly-2026-11-12
 ARG NEXTEST=0.9.149

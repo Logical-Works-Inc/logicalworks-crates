@@ -4,8 +4,7 @@
 
 use std::collections::VecDeque;
 
-use super::{Arrival, DeficitRoundRobin, Grant, GrantOutcome};
-use crate::script::Tenant;
+use super::{Arrival, DeficitRoundRobin, Grant, GrantOutcome, Tenant};
 
 /// The fair-queuing state one tenant retains while it is not idle.
 ///
@@ -59,6 +58,14 @@ impl<W> Default for Entry<W> {
 }
 
 impl<W> Entry<W> {
+    /// Give up the ring seat and close the turn, so the tenant's next turn
+    /// starts from its weight and not from a deficit it left behind.
+    pub(super) fn leave_ring(&mut self) {
+        self.on_ring = false;
+        self.deficit = 0;
+        self.turn_open = false;
+    }
+
     /// Waiters still owned by somebody.
     pub(super) fn live(&self) -> usize {
         self.queue.len().saturating_sub(self.abandoned)
@@ -168,9 +175,7 @@ impl<W> DeficitRoundRobin<W> {
             if entry.queue.is_empty() {
                 // Nothing left to serve: retire the member and try the next.
                 self.ring.pop_front();
-                entry.on_ring = false;
-                entry.deficit = 0;
-                entry.turn_open = false;
+                entry.leave_ring();
                 if entry.is_idle() {
                     self.entries.remove(&front);
                 }
@@ -197,14 +202,13 @@ impl<W> DeficitRoundRobin<W> {
                 // parks it for `note_release` to re-arm; a spent deficit
                 // rotates it behind the tenants that have not had this turn yet.
                 self.ring.pop_front();
-                entry.turn_open = false;
                 if drained || at_ceiling {
-                    entry.on_ring = false;
-                    entry.deficit = 0;
+                    entry.leave_ring();
                     if entry.is_idle() {
                         self.entries.remove(&front);
                     }
                 } else {
+                    entry.turn_open = false;
                     self.ring.push_back(front.clone());
                 }
             }

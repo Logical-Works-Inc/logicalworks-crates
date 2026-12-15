@@ -494,3 +494,48 @@ fn a_weight_past_its_bound_is_refused_naming_both_numbers() -> Result<(), Box<dy
     );
     Ok(())
 }
+
+/// A compaction that empties a queue mid-turn closes the turn the way a
+/// drained grant does: the tenant's next turn starts from its full weight, not
+/// from the deficit its abandoned waiters left behind.
+#[test]
+fn compaction_mid_turn_gives_the_next_turn_its_full_weight() -> Result<(), Box<dyn Error>> {
+    let heavy = tenant("heavy")?;
+    let light = tenant("light")?;
+    let three: NonZeroU32 = 3_u32.try_into()?;
+    let policy = TenancyPolicy::new(8, 16).with_weight(&heavy, three)?;
+    let mut core: Core = DeficitRoundRobin::new(policy);
+    for waiter in 1..4_u32 {
+        let _parked = core.arrive(&heavy, waiter, || None::<u32>);
+    }
+    let mut live = all_live;
+    let GrantOutcome::Granted(first) = core.grant(0_u32, &mut live) else {
+        return Err("the backlogged tenant takes the permit".into());
+    };
+    assert_eq!(first.tenant, heavy, "one permit into heavy's weight-3 turn");
+    // Both remaining waiters walk away mid-turn; the second abandonment
+    // outnumbers the live and compacts the queue to nothing.
+    let mut gone = |_: &u32| false;
+    core.note_abandoned(&heavy, &mut gone);
+    core.note_abandoned(&heavy, &mut gone);
+    assert!(!core.has_eligible(), "the emptied tenant gave up its seat");
+    for waiter in 10..12_u32 {
+        let _parked = core.arrive(&light, waiter, || None::<u32>);
+    }
+    for waiter in 4..7_u32 {
+        let _parked = core.arrive(&heavy, waiter, || None::<u32>);
+    }
+    let mut served = Vec::new();
+    for permit in 1..5_u32 {
+        let GrantOutcome::Granted(grant) = core.grant(permit, &mut live) else {
+            return Err("a backlogged ring takes every permit".into());
+        };
+        served.push(grant.tenant == heavy);
+    }
+    assert_eq!(
+        served,
+        [false, true, true, true],
+        "light's turn, then a fresh weight-3 turn for heavy, not the 2 left over"
+    );
+    Ok(())
+}

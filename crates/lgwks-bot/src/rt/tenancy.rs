@@ -734,8 +734,9 @@ impl<W> DeficitRoundRobin<W> {
                 // flight. The entry itself goes only once those have drained
                 // too, the same eviction `note_release` performs. The seat
                 // goes first because `is_idle` still counts the membership.
+                // The turn closes with the seat, as a drained grant closes it.
                 let on_ring = entry.on_ring;
-                entry.on_ring = false;
+                entry.leave_ring();
                 (on_ring, entry.is_idle())
             } else {
                 (false, false)
