@@ -241,7 +241,7 @@ fn a_failed_listing_is_code_and_a_docs_listing_is_not() -> TestResult {
     fixture.finish()
 }
 
-/// Source: ADR 0126, PR runs 2026-12-12 to 2026-12-15: 14 Linux rows failed no pull request in
+/// Source: ADR 0127, PR runs 2026-12-12 to 2026-12-15: 14 Linux rows failed no pull request in
 /// 71 runs and cost about 45 runner-minutes of each one. Requirement proved: `own` names each
 /// crate a changed path lies in, once; a workspace build input, a workflow or a failed listing is
 /// ` all `, so every QUEUE row runs; a reader page, a contract or a bench names no crate.

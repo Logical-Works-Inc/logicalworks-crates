@@ -1,6 +1,6 @@
 //! Which Linux rows a pull request runs, under seeded change sets.
 //!
-//! Source: ADR 0126. Over 40 pull request runs every one of the 61 jobs ran for
+//! Source: ADR 0127. Over 40 pull request runs every one of the 61 jobs ran for
 //! any change, 115 runner-minutes at p50, and ten workspace slices each rebuilt
 //! one suite for 75 s to run 22 s of tests. The slices of `tests_linux` were cut
 //! three times in 14 days (runs 45399189913, 47205348985, ADR 0121), and each cut

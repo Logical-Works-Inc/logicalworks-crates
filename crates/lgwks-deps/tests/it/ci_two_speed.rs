@@ -207,7 +207,7 @@ fn the_queue_runs_what_a_pull_request_skips() -> TestResult {
     );
     assert!(
         verdict("pr-unowned", "pull_request", "true", &routed)?,
-        "a pull request that leaves lgwks-bot alone skips the no-default suite (ADR 0126)"
+        "a pull request that leaves lgwks-bot alone skips the no-default suite (ADR 0127)"
     );
     assert!(
         !verdict("queue-routed", "merge_group", "false", &routed)?,
@@ -216,7 +216,7 @@ fn the_queue_runs_what_a_pull_request_skips() -> TestResult {
     Ok(())
 }
 
-/// Source: ADR 0126, the 71 pull request runs of 2026-12-12 to 2026-12-15. The workspace slices,
+/// Source: ADR 0127, the 71 pull request runs of 2026-12-12 to 2026-12-15. The workspace slices,
 /// bot-rest, bot-it-g3 and bot-it-g4 failed pull requests (22, 10, 3 and 1 times); the rows marked
 /// `queue` failed none. Requirement proved: every row that caught a defect runs on every pull
 /// request, a `queue` row names a crate of the tree, and a pull request runs it, and the

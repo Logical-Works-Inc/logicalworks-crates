@@ -242,7 +242,7 @@ fn the_platform_rows_run_only_the_platform_gates() -> TestResult {
     assert_eq!(platform_problems(&ci, &full, &darwin), Vec::<String>::new());
     // Ten counts: three seam rows (two lgwks_std slices and the process
     // binaries), four `_tNN` rows, the Apple ML storefront leg, AppCUI's
-    // macOS backend and the lgwks_gpu target row (ADR 0123, ADR 0126).
+    // macOS backend and the lgwks_gpu target row (ADR 0123, ADR 0127).
     assert_eq!(macos_jobs(&ci), 10);
     let listed = ci.replacen(
         "os: [windows-latest, ubuntu-24.04-arm]",

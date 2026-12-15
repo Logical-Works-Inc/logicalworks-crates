@@ -74,9 +74,10 @@ The second part of the record index. The fields each record holds, and records 0
 | [0118](../0118-the-logical-ci-job-runs-on-hosted-linux-and-a-pull-request-runs-its-fast-gates.md) | The logical_ci job runs on hosted Linux, and a pull request runs its fast gates |
 | [0119](../0119-the-v7-generator-and-the-blocking-pool-are-caller-owned.md) | The UUIDv7 generator and the blocking pool are values the caller owns |
 | [0120](../0120-a-blocking-join-handle-resolves-to-a-result.md) | A blocking JoinHandle resolves to a Result, and nothing unwinds across the pool |
-| [0121](../0121-lgwks-search-and-lgwks-rag-join-the-workspace.md) | lgwks_search and lgwks_rag join the workspace |
+| [0121](../0121-lgwks-search-and-lgwks-rag-join-the-workspace.md) | lgwks_search and lgwks_rag join the workspace (decision 2 superseded by 0126) |
 | [0122](../0122-the-workspace-carries-the-whole-lint-floor.md) | lgwks_std 8.0.0 carries the whole lint floor, and the crates on it follow |
 | [0123](../0123-gpu-acceleration-returns-as-the-lgwks-gpu-crate.md) | GPU acceleration returns as the lgwks_gpu crate on gpui 0.3.0 |
 | [0124](../0124-lgwks-deps-splits-into-the-gate-lgwks-storefront-and-lgwks-gates.md) | lgwks_deps splits into the gate, lgwks_storefront and lgwks_gates |
 | [0125](../0125-every-crate-builds-on-the-newest-rust-and-a-pull-request-packages-it.md) | Every crate builds on the newest Rust, and a pull request packages what it publishes |
-| [0126](../0126-a-pull-request-runs-what-has-caught-defects-and-the-queue-runs-the-rest.md) | A pull request runs what has caught defects, and the merge queue runs the rest |
+| [0126](../0126-lgwks-rag-runs-on-qdrant-server-and-qdrant-edge.md) | lgwks_rag runs on Qdrant server and Qdrant Edge, synced per tenant |
+| [0127](../0127-a-pull-request-runs-what-has-caught-defects-and-the-queue-runs-the-rest.md) | A pull request runs what has caught defects, and the merge queue runs the rest |

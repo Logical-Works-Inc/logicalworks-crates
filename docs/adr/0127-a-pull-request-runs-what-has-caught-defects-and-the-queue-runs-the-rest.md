@@ -1,4 +1,4 @@
-# ADR 0126: a pull request runs what has caught defects, and the merge queue runs the rest
+# ADR 0127: a pull request runs what has caught defects, and the merge queue runs the rest
 
 Status: **proposed**, 2026-12-15.
 Node: ci

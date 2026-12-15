@@ -7,9 +7,9 @@ on:
   push:
     branches: [main]
   pull_request:
-  # Two speeds (ADR 0086, ADR 0126). A pull request runs the Linux inner loop:
+  # Two speeds (ADR 0086, ADR 0127). A pull request runs the Linux inner loop:
   # the gate, every lint leg, and the suites that failed a pull request in the
-  # 71 runs ADR 0126 measured, plus the `queue` rows of each crate it changes.
+  # 71 runs ADR 0127 measured, plus the `queue` rows of each crate it changes.
   # The merge queue runs all of it plus the jobs a pull request skips (macOS,
   # Windows, the Metal and AppCUI legs, the target, feature and timing
   # matrices, Miri, the release docs, the doc tests, the simulation evidence and
@@ -193,7 +193,7 @@ jobs:
             esac
           }
           # `own` names each crate a changed path lies in, ` all ` for a workspace build input or a
-          # failed listing (ADR 0126). A QUEUE row runs on a pull request only when it names its crate.
+          # failed listing (ADR 0127). A QUEUE row runs on a pull request only when it names its crate.
           own_of() {
             case "$1" in
               crates/*/*) owner="${1#crates/}"; owner="${owner%%/*}" ;;
@@ -519,7 +519,7 @@ jobs:
     env:
       # ADR 0086: a bot row of a change no lgwks_bot suite builds from skips
       # every step; the simulation lane counts main's listings of those inputs.
-      # A matrix row has no job-level `if`, so each step reads this. ADR 0126:
+      # A matrix row has no job-level `if`, so each step reads this. ADR 0127:
       # a `queue` row failed no pull request in 71 runs, so a pull request runs
       # it only when it changes the crate the row names; the queue runs it always.
       ROUTED: ${{ (matrix.suite == 'workspace' || matrix.suite == 'apps' || needs.changes.outputs.bot != 'false') && (!matrix.queue || github.event_name != 'pull_request' || contains(needs.changes.outputs.own, ' all ') || contains(needs.changes.outputs.own, format(' {0} ', matrix.queue))) && 'true' || 'false' }}
@@ -559,7 +559,7 @@ jobs:
           # download; a row's nested builds and a check-only leg ran 2x faster
           # without it (run 48148744040). Only `main` writes it: through kache a
           # slice built in 229 s against 63 s without (run 49572501339), past the
-          # queue's 5-minute limit (ADR 0126).
+          # queue's 5-minute limit (ADR 0127).
           kache: ${{ github.event_name == 'push' && 'true' || 'false' }}
           nextest: "true"
       # A group row compiles its workspace wrapper before any cargo call.
@@ -1487,7 +1487,7 @@ jobs:
         if: ${{ always() }}
         uses: ./.github/actions/kache-report
 
-  # ADR 0123, ADR 0126: gpui 0.3.0 builds `lgwks_gpu` only on macOS and Windows,
+  # ADR 0123, ADR 0127: gpui 0.3.0 builds `lgwks_gpu` only on macOS and Windows,
   # where no other job compiles it. A pull request runs the row when it changes
   # the crate or a workspace build input (`own`); the queue runs it always. It
   # builds cold, with no cache, and prints the wall ADR 0123 bounds at 180 s. A
@@ -1704,7 +1704,7 @@ jobs:
           pattern: lgwks-bot-junit-*
           path: acceptance-artifact
       # The Linux reports come from the bot rows, which only the queue and main
-      # run whole (ADR 0126). Each is a small artifact of its own; fetched one after
+      # run whole (ADR 0127). Each is a small artifact of its own; fetched one after
       # another they cost 41 s of a 300 s run (run 46657073013, 22 reports of
       # 150 KB in all), so they are listed once and fetched 8 at a time into
       # the layout download-artifact wrote: acceptance-junit/<name>/junit.xml.
@@ -1740,7 +1740,7 @@ jobs:
           done < junit-artifacts.txt
           for pid in "${pids[@]}"; do wait "$pid"; done
       # The receipts record what lands: the queue and main record Linux, Darwin and
-      # Windows. A pull request runs part of the bot rows (ADR 0126), so it records none.
+      # Windows. A pull request runs part of the bot rows (ADR 0127), so it records none.
       - name: Record acceptance receipts
         if: needs.changes.outputs.code != 'false'
         env:
