@@ -108,7 +108,7 @@ jobs:
   changes:
     name: Changed files
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: ${{ github.event_name == 'push' && 15 || 5 }}
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 5 || 15 }}
     permissions:
       contents: read
       pull-requests: read
@@ -278,7 +278,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true' && github.event_name != 'pull_request'
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: ${{ github.event_name == 'push' && 15 || 5 }}
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 5 || 15 }}
     env:
       RUSTC_WORKSPACE_WRAPPER: ""
     steps:
@@ -339,7 +339,7 @@ jobs:
       image: ${{ needs.changes.outputs.image }}
       credentials: ${{ needs.changes.outputs.baked == 'true' && fromJSON(format('{{"username":"{0}","password":"{1}"}}', github.actor, secrets.GITHUB_TOKEN)) || null }}
       options: "--init --tmpfs /tmp:rw,exec,nosuid,size=6g"
-    timeout-minutes: ${{ github.event_name == 'push' && 15 || 5 }}
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 5 || 15 }}
     env:
       RUSTC_WORKSPACE_WRAPPER: ""
       SIMULATION_LISTINGS: nextest-listing/nextest-listing-workspace-Linux/listing.json nextest-listing/nextest-listing-auth-Linux/listing.json nextest-listing/nextest-listing-search-rag-Linux/listing.json nextest-listing/nextest-listing-bot-rest-Linux/listing.json nextest-listing/nextest-listing-bot-it-scale-Linux/listing.json nextest-listing/nextest-listing-bot-it-surface-Linux/listing.json nextest-listing/nextest-listing-bot-it-refusals-Linux/listing.json nextest-listing/nextest-listing-bot-it-g1-Linux/listing.json nextest-listing/nextest-listing-bot-it-g2-Linux/listing.json nextest-listing/nextest-listing-bot-it-g3-Linux/listing.json nextest-listing/nextest-listing-bot-it-g4-Linux/listing.json nextest-listing/nextest-listing-bot-it-g5-Linux/listing.json nextest-listing/nextest-listing-bot-it-g6-Linux/listing.json nextest-listing/nextest-listing-bot-it-g7-Linux/listing.json nextest-listing/nextest-listing-bot-it-g8-Linux/listing.json
@@ -453,7 +453,7 @@ jobs:
       image: ${{ needs.changes.outputs.image }}
       credentials: ${{ needs.changes.outputs.baked == 'true' && fromJSON(format('{{"username":"{0}","password":"{1}"}}', github.actor, secrets.GITHUB_TOKEN)) || null }}
       options: "--init --tmpfs /tmp:rw,exec,nosuid,size=6g"
-    timeout-minutes: ${{ github.event_name == 'push' && 15 || 5 }}
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 5 || 15 }}
     strategy:
       fail-fast: false
       matrix:
@@ -652,7 +652,7 @@ jobs:
     if: needs.changes.outputs.code == 'true' && github.event_name != 'pull_request'
     # mac-specific: the darwin-arm64 acceptance receipt and the Darwin seams.
     runs-on: macos-15
-    timeout-minutes: ${{ github.event_name == 'push' && 15 || 5 }}
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 5 || 15 }}
     strategy:
       fail-fast: false
       matrix:
@@ -741,7 +741,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: ${{ github.event_name == 'push' && 15 || 5 }}
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 5 || 15 }}
     env:
       RUSTC_WORKSPACE_WRAPPER: ""
     steps:
@@ -794,7 +794,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true' && github.event_name != 'pull_request'
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: ${{ github.event_name == 'push' && 15 || 5 }}
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 5 || 15 }}
     env:
       RUSTC_WORKSPACE_WRAPPER: ""
     steps:
@@ -818,7 +818,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true' && github.event_name != 'pull_request'
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: ${{ github.event_name == 'push' && 15 || 5 }}
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 5 || 15 }}
     env:
       RUSTC_WORKSPACE_WRAPPER: ""
     steps:
@@ -841,7 +841,7 @@ jobs:
   gate:
     name: Gate checks
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: ${{ github.event_name == 'push' && 15 || 5 }}
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 5 || 15 }}
     env:
       RUSTC_WORKSPACE_WRAPPER: ""
     steps:
@@ -928,7 +928,7 @@ jobs:
   advisories:
     name: RustSec advisories
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: ${{ github.event_name == 'push' && 15 || 5 }}
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 5 || 15 }}
     steps:
       - uses: actions/checkout@v7
       # The prebuilt release, checksum-verified, rather than a `cargo install`
@@ -949,7 +949,7 @@ jobs:
     needs: workspace_build
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: ${{ github.event_name == 'push' && 15 || 5 }}
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 5 || 15 }}
     steps:
       - name: Download gate evidence
         uses: actions/download-artifact@v8
@@ -964,7 +964,7 @@ jobs:
     name: successful end-to-end journey result
     needs: workspace_tail
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: ${{ github.event_name == 'push' && 15 || 5 }}
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 5 || 15 }}
     steps:
       - name: Download gate evidence
         uses: actions/download-artifact@v8
@@ -983,7 +983,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: ${{ github.event_name == 'push' && 15 || 5 }}
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 5 || 15 }}
     env:
       RUSTC_WORKSPACE_WRAPPER: ""
     steps:
@@ -996,10 +996,10 @@ jobs:
           nextest: "true"
       - name: Build lgwks-std full-feature tests
         # Stops before the job limit so the cache is saved.
-        timeout-minutes: ${{ github.event_name == 'push' && 10 || 3 }}
+        timeout-minutes: ${{ github.event_name == 'pull_request' && 3 || 10 }}
         run: cargo nextest run -p lgwks_std --all-targets --locked --features full --no-run
       - name: Run lgwks-std full-feature tests
-        timeout-minutes: ${{ github.event_name == 'push' && 4 || 2 }}
+        timeout-minutes: ${{ github.event_name == 'pull_request' && 2 || 4 }}
         run: cargo nextest run -p lgwks_std --all-targets --locked --features full ${PARTITION:+--partition $PARTITION}
       # A step cut by its timeout leaves the processes it started running, and
       # they kept writing into `target/`: main's save after the cut on run
@@ -1023,7 +1023,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true' && needs.changes.outputs.bot != 'false' && (github.event_name != 'pull_request' || contains(needs.changes.outputs.own, ' all ') || contains(needs.changes.outputs.own, ' lgwks-bot '))
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: ${{ github.event_name == 'push' && 15 || 5 }}
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 5 || 15 }}
     env:
       RUSTC_WORKSPACE_WRAPPER: ""
     steps:
@@ -1050,7 +1050,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: ${{ github.event_name == 'push' && 15 || 5 }}
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 5 || 15 }}
     strategy:
       fail-fast: false
       matrix:
@@ -1158,7 +1158,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true' && (github.event_name != 'pull_request' || needs.changes.outputs.docs == 'true')
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: ${{ github.event_name == 'push' && 15 || 5 }}
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 5 || 15 }}
     strategy:
       fail-fast: false
       matrix:
@@ -1200,7 +1200,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true' && github.event_name != 'pull_request'
     runs-on: ${{ matrix.os }}
-    timeout-minutes: ${{ github.event_name == 'push' && 15 || 5 }}
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 5 || 15 }}
     strategy:
       fail-fast: false
       matrix:
@@ -1261,7 +1261,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true' && github.event_name != 'pull_request'
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: ${{ github.event_name == 'push' && 15 || 5 }}
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 5 || 15 }}
     strategy:
       fail-fast: false
       matrix:
@@ -1307,7 +1307,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true' && github.event_name != 'pull_request'
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: ${{ github.event_name == 'push' && 15 || 5 }}
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 5 || 15 }}
     steps:
       - uses: actions/checkout@v7
       - name: Pin Rust nightly
@@ -1335,7 +1335,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true' && github.event_name != 'pull_request'
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: ${{ github.event_name == 'push' && 15 || 5 }}
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 5 || 15 }}
     steps:
       - uses: actions/checkout@v7
       - name: Pin Rust nightly
@@ -1358,7 +1358,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true' && github.event_name != 'pull_request'
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: ${{ github.event_name == 'push' && 15 || 5 }}
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 5 || 15 }}
     strategy:
       fail-fast: false
       matrix:
@@ -1454,7 +1454,7 @@ jobs:
     if: needs.changes.outputs.code == 'true' && github.event_name != 'pull_request'
     # mac-specific: AppCUI's macOS terminal backend.
     runs-on: macos-15
-    timeout-minutes: ${{ github.event_name == 'push' && 15 || 5 }}
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 5 || 15 }}
     steps:
       - uses: actions/checkout@v7
       - name: Pin Rust nightly
@@ -1476,7 +1476,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true' && github.event_name != 'pull_request'
     runs-on: ${{ matrix.os }}
-    timeout-minutes: ${{ github.event_name == 'push' && 15 || 5 }}
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 5 || 15 }}
     strategy:
       matrix:
         os: [windows-latest, ubuntu-24.04-arm]
@@ -1508,7 +1508,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true' && github.event_name != 'pull_request'
     runs-on: windows-latest
-    timeout-minutes: ${{ github.event_name == 'push' && 15 || 5 }}
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 5 || 15 }}
     env:
       RUSTC_WORKSPACE_WRAPPER: ""
       # On a hosted Windows runner the default CARGO_HOME is on the C: drive,
@@ -1526,7 +1526,7 @@ jobs:
       - name: Run the Windows containment and row tests
         # The `dev` profile: the `test` one builds every dependency at opt-level 3.
         # Stops before the job limit so the cache is saved.
-        timeout-minutes: ${{ github.event_name == 'push' && 14 || 4 }}
+        timeout-minutes: ${{ github.event_name == 'pull_request' && 4 || 14 }}
         run: cargo nextest run --locked -p lgwks_bot --no-default-features --features 'process,script,ephemeral' --test process_job --test it --cargo-profile dev --profile ci --no-fail-fast -E 'binary(process_job) | test(/_t[0-9]{2}$/)'
       - name: Upload the Windows JUnit report
         if: ${{ !cancelled() }}
@@ -1549,7 +1549,7 @@ jobs:
     needs: clippy
     if: ${{ always() }}
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: ${{ github.event_name == 'push' && 15 || 5 }}
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 5 || 15 }}
     steps:
       - name: Every clippy leg passed
         env:
@@ -1577,7 +1577,7 @@ jobs:
     needs: [changes, workspace_all_targets, workspace_build, tests_linux, tests_macos, workspace_tail, doc_tests, package_smoke, gate, advisories, simulation_evidence, debug_e2e, tests_std_full, tests_nodefault, clippy, docs, storefront-matrix, target-matrix, timing_gates, timing_async, feature-matrix-bot-ast, appcui-native, appcui-native-hosted, process-windows, clippy_verdict, miri_unsafe]
     if: ${{ always() }}
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: ${{ github.event_name == 'push' && 15 || 5 }}
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 5 || 15 }}
     permissions:
       contents: read
       actions: read
@@ -1766,7 +1766,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true' && github.event_name != 'pull_request'
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: ${{ github.event_name == 'push' && 15 || 5 }}
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 5 || 15 }}
     steps:
       - uses: actions/checkout@v7
       - name: Prove the process unsafe seams under Miri

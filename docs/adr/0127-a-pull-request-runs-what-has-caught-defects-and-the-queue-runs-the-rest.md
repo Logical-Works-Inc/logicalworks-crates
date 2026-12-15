@@ -91,6 +91,8 @@ Ours beats Rust's PR loop by 10x on wall (236 s against about 40 min) and keeps 
 - Point 5 is a ruleset change the Director approved after #1333. This change merges only through the queue: merged
   before it, a pull request would skip the `queue` rows and QUEUE_ONLY jobs with nothing to run them before `main`.
 - `main` must be green first: the queue fails every batch while the `wasm32-wasip1` break stands.
+- A queue run compiles the slow tier cold, so it has `main`'s 15-minute job limit and a pull request keeps 5. Held to 5
+  minutes, the queue-only Android target job was cancelled at 5 min 13 s (run 49643957205). `sim_job_limits` holds it.
 
 ## Correspondence
 
