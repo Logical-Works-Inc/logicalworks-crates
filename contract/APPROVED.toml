@@ -1797,7 +1797,7 @@ review = "docs/adr/0123-gpu-acceleration-returns-as-the-lgwks-gpu-crate.md"
 [approved.retire]
 replacement = "drishti::preview"
 blocker = "A first-party GPU window needs a text, layout and input stack the estate does not own yet."
-cost = { cold_build_s = 366.0, crates = 357, binary_bytes = 1, measured = "2026-12-15", command = "CARGO_TARGET_DIR=<fresh> RUSTC_WRAPPER= cargo build --locked -p lgwks_gpu on the 4-core aarch64 Linux box with gpui on Linux: 366 s, then stopped by the missing system fontconfig (a lower bound; the whole closure never linked there, so binary_bytes is a placeholder, not measured); cargo tree --locked -p lgwks_gpu -e normal --target aarch64-apple-darwin --prefix none | sort -u | wc -l (357 distinct over a 6-line Linux portable tree)" }
+cost = { cold_build_s = 162.0, crates = 357, binary_bytes = 237214400, measured = "2026-12-15", command = "cargo build --locked -p lgwks_gpu --all-targets, cold, no compiler cache, in the gpu-native CI row on GitHub-hosted macos-15 and windows-latest: 153, 140, 138 s and 116, 162, 131 s (runs 49613551683, 49616998679, 49620547178; the worst is recorded); binary_bytes sums every non-workspace .rlib below target/debug on macOS (Windows: 333194444); cargo tree --locked -p lgwks_gpu -e normal --target aarch64-apple-darwin --prefix none | sort -u | wc -l (357)" }
 review = "2027-03-15"
 
 [[approved]]
@@ -1818,7 +1818,7 @@ review = "docs/adr/0123-gpu-acceleration-returns-as-the-lgwks-gpu-crate.md"
 [approved.retire]
 replacement = "drishti::preview"
 blocker = "A first-party platform layer for windows and GPU surfaces does not exist in the estate."
-cost = { cold_build_s = 366.0, crates = 357, binary_bytes = 1, measured = "2026-12-15", command = "shared measurement with the gpui edge: the one cold build of lgwks_gpu, 366 s on the Linux box before fontconfig stopped it, and 357 distinct packages on the macOS resolve; binary_bytes is a placeholder, not measured" }
+cost = { cold_build_s = 162.0, crates = 357, binary_bytes = 237214400, measured = "2026-12-15", command = "shared measurement with the gpui edge: one cold build of lgwks_gpu in the gpu-native CI row, worst of six macOS and Windows samples, and the closure rlib bytes on macOS" }
 review = "2027-03-15"
 
 [[approved]]

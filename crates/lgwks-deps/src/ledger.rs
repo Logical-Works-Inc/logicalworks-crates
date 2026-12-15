@@ -629,20 +629,22 @@ mod tests {
     #[test]
     fn the_committed_register_carries_no_placeholder_size() -> TestResult {
         // The smallest measured edge adds 4298 bytes of .rlib; under 1 KiB is a
-        // number typed in place of a measurement.
+        // number typed in place of a measurement. `lgwks-deps request` scaffolds
+        // zero seconds and zero crates, which no measured edge reads.
         let register = Contract::parse(&committed("APPROVED.toml")?)?;
         let offenders: Vec<&str> = register
             .approvals()
             .filter(|entry| {
-                entry
-                    .retire()
-                    .is_some_and(|retire| retire.cost().binary_bytes < 1024)
+                entry.retire().is_some_and(|retire| {
+                    let cost = retire.cost();
+                    cost.binary_bytes < 1024 || cost.crates == 0 || cost.cold_build_s <= 0.0
+                })
             })
             .map(|entry| entry.krate())
             .collect();
         assert!(
             offenders.is_empty(),
-            "retire.cost.binary_bytes is the measured .rlib bytes the edge adds; measure it for {offenders:?}"
+            "retire.cost holds a scaffold or placeholder number; measure the cold build, crates and .rlib bytes for {offenders:?}"
         );
         Ok(())
     }
