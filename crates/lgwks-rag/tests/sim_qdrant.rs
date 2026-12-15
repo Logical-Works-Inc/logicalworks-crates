@@ -448,10 +448,15 @@ fn engine_from_env_reads_only_its_settings() -> Result<(), RagError> {
     ];
     for (settings, want) in cases {
         let (line, stdout) = child("settings", settings)?;
-        assert!(
-            line.as_deref().is_some_and(|line| line.starts_with(want)),
-            "{settings:?}: want {want:?}, got {line:?}"
-        );
+        // A refusal prints the error's Display, which names its kind before
+        // the reason; the reason is what each case pins.
+        let reported =
+            line.as_deref()
+                .is_some_and(|line| match want.strip_prefix("engine: refused ") {
+                    Some(reason) => line.starts_with("engine: refused ") && line.contains(reason),
+                    None => line.starts_with(want),
+                });
+        assert!(reported, "{settings:?}: want {want:?}, got {line:?}");
         assert!(!stdout.contains(secret), "the key never prints: {stdout}");
     }
     Ok(())
