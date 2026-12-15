@@ -40,7 +40,7 @@ struct Dep {
 }
 
 /// What the step wrote to `GITHUB_OUTPUT`, by name.
-type Outputs = BTreeMap<String, String>;
+pub(crate) type Outputs = BTreeMap<String, String>;
 
 /// The repository root.
 fn repo() -> Result<PathBuf, Box<dyn Error>> {
@@ -72,12 +72,12 @@ fn step_body(name: &str) -> Result<String, Box<dyn Error>> {
 }
 
 /// A scratch git index holding files, with no commit, so no hook runs.
-struct Fixture {
+pub(crate) struct Fixture {
     root: PathBuf,
 }
 
 impl Fixture {
-    fn new(case: &str, files: &[(&str, &str)]) -> Result<Self, Box<dyn Error>> {
+    pub(crate) fn new(case: &str, files: &[(&str, &str)]) -> Result<Self, Box<dyn Error>> {
         let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("ci-changes-{case}"));
         if root.exists() {
             fs::remove_dir_all(&root)?;
@@ -90,7 +90,7 @@ impl Fixture {
     }
 
     /// Removes the fixture; a failed test leaves it for the next run's `new`.
-    fn finish(self) -> TestResult {
+    pub(crate) fn finish(self) -> TestResult {
         fs::remove_dir_all(&self.root)?;
         Ok(())
     }
@@ -128,7 +128,11 @@ impl Fixture {
 
     /// Runs the step with a `gh` that prints `listing` and exits `exit`, and
     /// returns the step's exit code and each output it wrote.
-    fn classify(&self, listing: &str, exit: i32) -> Result<(Option<i32>, Outputs), Box<dyn Error>> {
+    pub(crate) fn classify(
+        &self,
+        listing: &str,
+        exit: i32,
+    ) -> Result<(Option<i32>, Outputs), Box<dyn Error>> {
         let bin = self.root.join(".bin");
         fs::create_dir_all(&bin)?;
         let gh = bin.join("gh");
@@ -234,6 +238,79 @@ fn a_failed_listing_is_code_and_a_docs_listing_is_not() -> TestResult {
         );
         assert_eq!(written.get("bot").map(String::as_str), Some(bot), "{case}");
     }
+    fixture.finish()
+}
+
+/// Source: ADR 0127, PR runs 2026-12-12 to 2026-12-15: 14 Linux rows failed no pull request in
+/// 71 runs and cost about 45 runner-minutes of each one. Requirement proved: `own` names each
+/// crate a changed path lies in, once, `lgwks_bot`'s among them for every path its suite reads
+/// (another crate's source or test support, `contract/`, a bench); each workspace build input and
+/// a failed listing is ` all `, so every QUEUE row runs; a reader page names no crate.
+#[test]
+fn a_queue_row_runs_on_a_pull_request_that_touches_its_crate() -> TestResult {
+    let fixture = Fixture::new("own", &[("Cargo.toml", "[workspace]\n")])?;
+    let cases = [
+        ("failed-listing", "", 1, " all "),
+        ("empty", "", 0, " all "),
+        (
+            "two-crates",
+            "crates/lgwks-bot/src/lib.rs\ncrates/lgwks-std/src/a.rs\ncrates/lgwks-bot/tests/it/b.rs",
+            0,
+            " lgwks-bot lgwks-std ",
+        ),
+        (
+            "std-source",
+            "crates/lgwks-std/src/a.rs",
+            0,
+            " lgwks-std lgwks-bot ",
+        ),
+        (
+            "std-test-support",
+            "crates/lgwks-std/tests/support/prop.rs",
+            0,
+            " lgwks-std lgwks-bot ",
+        ),
+        ("std-test", "crates/lgwks-std/tests/fs.rs", 0, " lgwks-std "),
+        (
+            "auth-test",
+            "crates/lgwks-auth/tests/kem.rs",
+            0,
+            " lgwks-auth ",
+        ),
+        (
+            "lock",
+            "crates/lgwks-auth/src/a.rs\nCargo.lock",
+            0,
+            " lgwks-auth all lgwks-bot ",
+        ),
+        ("contract", "contract/PUBLIC_SURFACE.toml", 0, " lgwks-bot "),
+        ("bench", "bench/async/main.rs", 0, " lgwks-bot "),
+        ("reader-page", "docs/guide.md", 0, " "),
+    ];
+    for (case, listing, exit, own) in cases {
+        let (status, written) = fixture.classify(listing, exit)?;
+        assert_eq!(status, Some(0), "{case}: the step must not fail the run");
+        assert_eq!(written.get("own").map(String::as_str), Some(own), "{case}");
+    }
+    // Each workspace build input, listed here and not drawn from the step's patterns.
+    for input in [
+        "Cargo.toml",
+        "Cargo.lock",
+        "rust-toolchain.toml",
+        ".cargo/config.toml",
+        ".config/nextest.toml",
+        ".github/workflows/ci.yml",
+        ".github/actions/hosted-rust/action.yml",
+        "scripts/gate-lanes.toml",
+    ] {
+        let (_, written) = fixture.classify(input, 0)?;
+        let own = written.get("own").ok_or("the step wrote no `own`")?;
+        assert!(own.contains(" all "), "{input} is a build input: {own:?}");
+    }
+    // A crate with no route of its own is still named, so its job can select on it.
+    let (_, written) = fixture.classify("crates/lgwks-gpu/src/window.rs", 0)?;
+    let own = written.get("own").ok_or("the step wrote no `own`")?;
+    assert!(own.contains(" lgwks-gpu "), "lgwks-gpu: {own:?}");
     fixture.finish()
 }
 
@@ -570,6 +647,11 @@ fn every_file_lgwks_bot_includes_routes_the_bot_rows_on() -> TestResult {
             written.get("bot").map(String::as_str),
             Some("true"),
             "lgwks_bot includes {path}, so a change to it runs the bot rows"
+        );
+        let own = written.get("own").ok_or("the step wrote no `own`")?;
+        assert!(
+            own.contains(" lgwks-bot "),
+            "lgwks_bot includes {path}, so a change to it runs its `queue` rows: {own:?}"
         );
     }
     fixture.finish()
