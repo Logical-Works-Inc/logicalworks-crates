@@ -385,6 +385,13 @@ last_reviewed = "2026-12-03"
 review = "https://github.com/Logical-Works-Inc/logicalworks-crates/issues/1197"
 
 [[lifecycle]]
+crate = "subtle"
+replacement = "A constant-time byte-slice equality exposed by lgwks_std::hash."
+removal_trigger = "Every lgwks_auth secret compares without the subtle edge and no engine needs it."
+last_reviewed = "2026-12-15"
+review = "https://github.com/Logical-Works-Inc/logicalworks-crates/issues/1270"
+
+[[lifecycle]]
 crate = "zeroize"
 replacement = "A volatile wipe primitive in lgwks_std."
 removal_trigger = "Every lgwks_auth secret wipes on drop without the zeroize edge and no engine needs it."

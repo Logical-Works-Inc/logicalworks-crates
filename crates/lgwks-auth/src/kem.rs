@@ -15,8 +15,12 @@ use lgwks_deps::ml_kem::{
 };
 use lgwks_deps::p384::{PublicKey, SecretKey};
 use lgwks_deps::sha3::{Digest, Sha3_256};
+use lgwks_deps::subtle::ConstantTimeEq;
 use lgwks_deps::zeroize::Zeroizing;
 use std::fmt;
+
+#[cfg(test)]
+mod sim_shared_secret;
 
 /// The draft's combiner label for this algorithm (section 6).
 const LABEL: &[u8] = b"MLKEM1024-P384";
@@ -89,8 +93,15 @@ impl DecapsulationKey {
             bytes.len(),
         )?;
         let (seed, ecdh) = split("composite decapsulation key", bytes, SEED_BYTES)?;
-        let mut array = Zeroizing::new([0_u8; SEED_BYTES]);
-        array.copy_from_slice(seed);
+        let Some(array) = seed.first_chunk::<SEED_BYTES>() else {
+            lgwks_std::trace::debug!(target: "lgwks_auth", width = seed.len(), "ml-kem seed width");
+            return Err(fail(AuthError::Length {
+                field: "composite decapsulation key",
+                expected: SEED_BYTES,
+                actual: seed.len(),
+            }));
+        };
+        let array = Zeroizing::new(*array);
         Self::assemble(&array, ecc::decode_secret(ecdh)?)
     }
 
@@ -407,11 +418,7 @@ impl SharedSecret {
 
 impl PartialEq for SharedSecret {
     fn eq(&self, other: &Self) -> bool {
-        let mut diff = 0_u8;
-        for (left, right) in self.0.iter().zip(other.0.iter()) {
-            diff |= left ^ right;
-        }
-        core::hint::black_box(diff) == 0
+        self.as_bytes().ct_eq(other.as_bytes()).into()
     }
 }
 
@@ -432,6 +439,8 @@ fn combine(ml_kem: &[u8], trad: &[u8], trad_ct: &[u8], trad_pk: &[u8]) -> Shared
     hash.update(trad_pk);
     hash.update(LABEL);
     let mut out = Zeroizing::new([0_u8; SECRET_BYTES]);
-    out.copy_from_slice(hash.finalize().as_slice());
+    for (byte, digest) in out.iter_mut().zip(hash.finalize().as_slice()) {
+        *byte = *digest;
+    }
     SharedSecret(out)
 }

@@ -165,7 +165,7 @@ sealed-aead = ["dep:chacha20poly1305"]
 # Level 5 composites on. ML-KEM-1024 (FIPS 203), ML-DSA-87 (FIPS 204) and
 # SLH-DSA (FIPS 205) beside P-384, AES-256-GCM, SHA-2 and SHA-3. All pure
 # Rust with no C toolchain. Default-off like every storefront group (ADR 0003).
-pqc = ["dep:ml-kem", "dep:ml-dsa", "dep:slh-dsa", "dep:p384", "dep:aes-gcm", "dep:sha2", "dep:sha3", "dep:shake", "dep:zeroize"]
+pqc = ["dep:ml-kem", "dep:ml-dsa", "dep:slh-dsa", "dep:p384", "dep:aes-gcm", "dep:sha2", "dep:sha3", "dep:shake", "dep:subtle", "dep:zeroize"]
 # Agent standards (ADR 0015): the open protocols an agent harness speaks, so a
 # consumer wires a standard instead of writing its boilerplate. Default-off like
 # every storefront group (ADR 0003): each one carries the tokio network driver or
@@ -304,6 +304,7 @@ aes-gcm = { version = "0.11.1", default-features = false, features = ["aes", "al
 sha2 = { version = "0.11.1", default-features = false, optional = true } # gap: Logical-Works-Inc/logicalworks-crates#1197
 sha3 = { version = "0.12.0", default-features = false, features = ["zeroize"], optional = true } # gap: Logical-Works-Inc/logicalworks-crates#1197
 shake = { version = "0.1.0", default-features = false, features = ["zeroize"], optional = true } # gap: Logical-Works-Inc/logicalworks-crates#1197
+subtle = { version = "2.6", default-features = false, optional = true } # gap: Logical-Works-Inc/logicalworks-crates#1270
 zeroize = { version = "1.8", default-features = false, features = ["alloc"], optional = true } # gap: Logical-Works-Inc/logicalworks-crates#1197
 # Formatted-Rust printing for `lgwks expand` (#787): the minimal syn parser and
 # the minimal pretty printer. Both are pure Rust with no C toolchain, so the
