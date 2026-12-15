@@ -184,7 +184,7 @@ impl Tls {
 
 impl<S> super::App<S>
 where
-    S: Clone + Default + Send + 'static,
+    S: Clone + Default + PartialEq + Send + 'static,
 {
     /// [`App::serve`](super::App::serve) over TLS: every connection on `listener`
     /// is a TLS 1.2 or 1.3 session under `tls` before the edge reads a byte of it.

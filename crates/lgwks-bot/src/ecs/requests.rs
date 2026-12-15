@@ -8,8 +8,10 @@
 //! request that panicked. Tenancy is the feed's, not the handler's: the host
 //! keeps one state per tenant and hands a request only its own tenant's, so no
 //! handler can read a neighbour's state however it is written. The tenants a
-//! feed holds are bounded ([`MAX_TENANTS`]); a request for one more is
-//! answered `503` without reaching the handler.
+//! feed holds are bounded ([`MAX_TENANTS`]); a request for one more first
+//! drops the tenants its worker holds nothing for (a state equal to
+//! `S::default()`) and is answered `503` without reaching the handler only
+//! when none could go. A tenant with state is never dropped.
 //!
 //! A handler is synchronous and runs only on the worker that owns its tenant,
 //! holding no lock: a request waits at most for the requests already queued
@@ -188,6 +190,9 @@ pub struct RequestCounts {
     /// Requests refused before the handler: the feed closed, the tenant
     /// ceiling reached, a full mailbox, or a spent step budget.
     pub refused: u64,
+    /// Tenants dropped at the ceiling because they held nothing; one that
+    /// holds state is never dropped.
+    pub evicted: u64,
     /// Tenants the feed holds state for.
     pub tenants: usize,
     /// Handler panics the host contained and rebuilt the tenant from its log.
@@ -243,7 +248,7 @@ struct ServeCell<F, S> {
 impl<F, S> Cell for ServeCell<F, S>
 where
     F: Fn(&Request<'_>, &mut S) -> Response + Send + Sync + 'static,
-    S: Clone + Default + Send + 'static,
+    S: Clone + Default + PartialEq + Send + 'static,
 {
     type State = S;
     /// Shared, so keeping a request in the tail is a reference count, not a
@@ -301,9 +306,11 @@ impl RequestFeed {
     /// A feed answering every request with `serve`, given the state of the
     /// request's own tenant, created by `S::default()` on that tenant's first
     /// request. `S` is `Clone` because each tenant's log checkpoints its state
-    /// by cloning it, which is what lets a panic rebuild the state exactly.
+    /// by cloning it, which is what lets a panic rebuild the state exactly, and
+    /// `PartialEq` so a full feed can tell a tenant still at `S::default()`,
+    /// which it may drop for a newcomer, from one that holds state.
     #[must_use]
-    pub fn new<S: Clone + Default + Send + 'static>(
+    pub fn new<S: Clone + Default + PartialEq + Send + 'static>(
         serve: impl Fn(&Request<'_>, &mut S) -> Response + Send + Sync + 'static,
     ) -> Self {
         Self::with_mailbox_bound(serve, DEFAULT_MAILBOX_BOUND)
@@ -315,7 +322,7 @@ impl RequestFeed {
     /// Crate-private until a caller outside the crate sizes its own mailbox;
     /// the edge's backpressure test is the caller today.
     #[must_use]
-    pub(crate) fn with_mailbox_bound<S: Clone + Default + Send + 'static>(
+    pub(crate) fn with_mailbox_bound<S: Clone + Default + PartialEq + Send + 'static>(
         serve: impl Fn(&Request<'_>, &mut S) -> Response + Send + Sync + 'static,
         mailbox_bound: usize,
     ) -> Self {
@@ -418,12 +425,14 @@ impl RequestFeed {
         let HostCounts {
             settled,
             refused,
+            evicted,
             tenants,
             panicked,
         } = self.host.counts();
         RequestCounts {
             settled,
             refused,
+            evicted,
             tenants,
             panicked,
             probes: self.probes.load(Ordering::Relaxed),

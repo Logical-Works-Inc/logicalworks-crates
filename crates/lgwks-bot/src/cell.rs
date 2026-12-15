@@ -540,7 +540,9 @@ impl EffectRunner for ReplyRunner {
 /// rebuilds the same state.
 pub(crate) trait Cell: Send + Sync + 'static {
     /// The tenant's state: the fold of its log, cloned into each checkpoint.
-    type State: Clone + Default + Send + 'static;
+    /// `PartialEq` lets a full host tell a tenant that holds nothing (its
+    /// state is the default) from one that must keep its place.
+    type State: Clone + Default + PartialEq + Send + 'static;
     /// One logged command, kept in the tail until the next checkpoint.
     type Message: Clone + Send + 'static;
 

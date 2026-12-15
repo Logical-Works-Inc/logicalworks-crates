@@ -73,7 +73,7 @@ fn probe<S: Default>(transition: impl FnOnce(&mut S) -> Vec<Effect>) -> Vec<Effe
 
 impl<S> App<S>
 where
-    S: Clone + Default + Send + 'static,
+    S: Clone + Default + PartialEq + Send + 'static,
 {
     /// Refuse the app before it serves.
     ///
