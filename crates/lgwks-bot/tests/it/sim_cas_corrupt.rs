@@ -144,10 +144,18 @@ fn a_foreign_document_tag_is_refused() -> TestResult {
         let object = value.as_object_mut().ok_or("the store is an object")?;
         let choice = rng.below(4);
         match choice {
-            0 => drop(object.remove("cas")),
-            1 => drop(object.insert("cas".to_owned(), Value::from("lgwks-bot-cas/2"))),
-            2 => drop(object.insert("cas".to_owned(), Value::from(1_u64))),
-            _ => drop(object.insert("cas".to_owned(), Value::from("LGWKS-BOT-CAS/1"))),
+            0 => {
+                object.remove("cas");
+            }
+            1 => {
+                object.insert("cas".to_owned(), Value::from("lgwks-bot-cas/2"));
+            }
+            2 => {
+                object.insert("cas".to_owned(), Value::from(1_u64));
+            }
+            _ => {
+                object.insert("cas".to_owned(), Value::from("LGWKS-BOT-CAS/1"));
+            }
         }
         trace.record_number("tag variant", choice);
         rewrite(&path, &value)?;
@@ -176,9 +184,15 @@ fn a_record_without_a_positive_version_is_refused() -> TestResult {
             .ok_or("every record is an object")?;
         let choice = rng.below(3);
         match choice {
-            0 => drop(entry.remove("version")),
-            1 => drop(entry.insert("version".to_owned(), Value::from(0_u64))),
-            _ => drop(entry.insert("version".to_owned(), Value::from("1"))),
+            0 => {
+                entry.remove("version");
+            }
+            1 => {
+                entry.insert("version".to_owned(), Value::from(0_u64));
+            }
+            _ => {
+                entry.insert("version".to_owned(), Value::from("1"));
+            }
         }
         trace.record_number("version variant", choice);
         rewrite(&path, &value)?;
@@ -196,9 +210,15 @@ fn a_document_without_an_eviction_count_is_refused() -> TestResult {
         let object = value.as_object_mut().ok_or("the store is an object")?;
         let choice = rng.below(3);
         match choice {
-            0 => drop(object.remove("evicted")),
-            1 => drop(object.insert("evicted".to_owned(), Value::from(-1_i64))),
-            _ => drop(object.insert("evicted".to_owned(), Value::from("0"))),
+            0 => {
+                object.remove("evicted");
+            }
+            1 => {
+                object.insert("evicted".to_owned(), Value::from(-1_i64));
+            }
+            _ => {
+                object.insert("evicted".to_owned(), Value::from("0"));
+            }
         }
         trace.record_number("evicted variant", choice);
         rewrite(&path, &value)?;

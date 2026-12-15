@@ -133,7 +133,7 @@ fn a_writer_is_refused_while_the_fence_is_held_and_reacquired_after_the_holder_d
     }
 
     if let Some(mut held) = probe.take() {
-        drop(held.kill());
+        held.kill()?;
         let status = held.wait()?;
         assert!(
             !status.success(),

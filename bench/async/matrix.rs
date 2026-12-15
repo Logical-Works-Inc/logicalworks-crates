@@ -165,7 +165,9 @@ async fn row_high_fanout_slow_consumer() -> Result<Receipt, String> {
                 body_unit(counter).await;
                 // A send error means the consumer is gone, which is the one
                 // outcome this row does not expect.
-                let _ = sender.send(vec![0_u8; PAYLOAD]).await;
+                if let Err(error) = sender.send(vec![0_u8; PAYLOAD]).await {
+                    lgwks_std::trace::warn!(%error, "matrix: the consumer left before a send");
+                }
             })
             .await;
     }
@@ -242,7 +244,7 @@ async fn row_cancel_at_saturation() -> Result<Receipt, String> {
     while entered_count < widen(BOUND) {
         entered_count = entered.load(Ordering::SeqCst);
         if entered_count < widen(BOUND) {
-            tokio::time::sleep(std::time::Duration::from_micros(50)).await;
+            tokio::task::yield_now().await;
         }
     }
     // Every permit is now held by a body parked on its own token. The ceiling is

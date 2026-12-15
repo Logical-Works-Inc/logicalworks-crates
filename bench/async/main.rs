@@ -147,6 +147,42 @@ where
     build_runtime(workers)?.block_on(body())
 }
 
+/// A results file a mode built on the runtime. It is written after the runtime has
+/// stopped, so no executor thread blocks on the disk inside a measured mode.
+pub(crate) struct Report {
+    /// Where the `--json` flag asked for the file.
+    path: String,
+    /// The JSON document itself.
+    body: String,
+}
+
+impl Report {
+    /// A report for `path`, holding `body`.
+    pub(crate) fn new(path: &str, body: String) -> Self {
+        Self {
+            path: path.to_owned(),
+            body,
+        }
+    }
+}
+
+/// [`block_on_mode`] for a mode that may produce a [`Report`]: the mode runs on the
+/// runtime, and its report is written once `block_on` has returned.
+fn block_on_report<F, Fut>(
+    workers: Option<usize>,
+    body: F,
+) -> Result<(), Box<dyn std::error::Error>>
+where
+    F: FnOnce() -> Fut,
+    Fut: Future<Output = Result<Option<Report>, Box<dyn std::error::Error>>>,
+{
+    if let Some(report) = build_runtime(workers)?.block_on(body())? {
+        std::fs::write(&report.path, report.body)?;
+        info!("wrote {}", report.path);
+    }
+    Ok(())
+}
+
 /// The runtime this rig measures on, and what a pinned worker count does and does not mean.
 ///
 /// **What it is:** the scheduler pinned to `workers` threads, which bounds the parallelism
@@ -473,7 +509,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     if inflight {
-        return block_on_mode(workers, || in_flight_tiers(tier, workers, json.as_deref()));
+        return block_on_report(workers, || in_flight_tiers(tier, workers, json.as_deref()));
     }
 
     if overload {
@@ -497,7 +533,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     if attribution {
-        return block_on_mode(workers, || allocation_attribution(json.as_deref()));
+        return block_on_report(workers, || allocation_attribution(json.as_deref()));
     }
 
     if matrix {
@@ -509,7 +545,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         // called *outside* a runtime rather than from inside one: nesting the
         // two is the documented way to deadlock a multi-thread scheduler.
         let outcome = workload_matrix(&build_runtime(workers)?, &dir, json.as_deref());
-        drop(std::fs::remove_dir_all(&dir));
+        if let Err(error) = std::fs::remove_dir_all(&dir) {
+            lgwks_std::trace::debug!(%error, dir = %dir.display(), "workload_matrix: the scratch directory was left behind");
+        }
         return outcome;
     }
 
@@ -550,13 +588,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             // up reporting its own overhead as a result.
             alloc_count::reset();
             alloc_count::start();
-            let _ = facade_side(1_024, 8).await;
+            let (_, facade_tally) = facade_side(1_024, 8).await;
             alloc_count::stop();
             let after_facade = alloc_count::snapshot();
 
             alloc_count::reset();
             alloc_count::start();
-            let _ = baseline_side(1_024, 8).await;
+            let (_, baseline_tally) = baseline_side(1_024, 8).await;
             alloc_count::stop();
             let after_baseline = alloc_count::snapshot();
 
@@ -574,6 +612,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 "  per task: facade {per_task_facade:.2}, baseline {per_task_base:.2} \
                  (a ratio, and an absolute; both are reported)"
             );
+            if facade_tally != baseline_tally {
+                info!(
+                    "  void: the two sides did different work \
+                     (facade {facade_tally:?}, baseline {baseline_tally:?})"
+                );
+            }
         });
         info!("");
     }

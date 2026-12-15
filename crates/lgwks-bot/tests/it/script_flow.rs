@@ -221,7 +221,8 @@ fn a_fan_out_over_real_timers_finishes_and_yields_to_its_executor() -> TestResul
         Duration::from_secs(8),
         timers(&scope, 10_000),
     ));
-    let count = finished.map_err(|_elapsed| "the fan-out hung past its deadline")??;
+    let count =
+        finished.map_err(|elapsed| format!("the fan-out hung past its deadline: {elapsed}"))??;
     assert_eq!(count, 10_000, "every body ran");
     Ok(())
 }
@@ -262,18 +263,16 @@ fn a_flow_nesting_every_block_is_send_and_runs_spawned_per_tenant() -> TestResul
 #[test]
 fn cancelling_inside_a_body_stops_the_whole_fan_out() -> TestResult {
     let scope = acme()?;
-    let started = std::time::Instant::now();
-    let stopped = lgwks_bot::script::block_on(stop_from_body(&scope, 100));
+    let stopped = lgwks_bot::script::block_on(lgwks_bot::rt::time::timeout(
+        Duration::from_secs(10),
+        stop_from_body(&scope, 100),
+    ))
+    .map_err(|elapsed| format!("siblings were waited for, not dropped: {elapsed}"))?;
     let Err(ref error) = stopped else {
         return Err(format!("expected a stop, got {stopped:?}").into());
     };
     assert!(error.is_cancelled(), "reported as a stop: {error}");
     assert_eq!(error.at(), "stop_from_body/each:item", "at the fan-out");
-    assert!(
-        started.elapsed() < Duration::from_secs(10),
-        "siblings were dropped, not waited for: {:?}",
-        started.elapsed()
-    );
     assert!(!scope.is_cancelled(), "the caller's scope is untouched");
     Ok(())
 }

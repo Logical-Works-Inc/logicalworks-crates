@@ -153,7 +153,7 @@ impl Broker {
     /// let mut digest = String::new();
     /// let bound = session(&mut digest, "tenant-a")?;
     /// let owner = widget_owner(&mut digest, &broker, &bound)?;
-    /// let listener: TapListener = Arc::new(|event| drop(event));
+    /// let listener: TapListener = Arc::new(|_event| {});
     /// broker.tap(&owner, Reach::Own, listener)?;
     /// // Emitting with a live tap still succeeds; the tap sees a redacted copy.
     /// assert!(broker.emit(&owner, "forms.submitted", JsonValue::Null).is_ok());
@@ -229,7 +229,7 @@ impl Broker {
     /// let mut digest = String::new();
     /// let bound = session(&mut digest, "tenant-a")?;
     /// let owner = widget_owner(&mut digest, &broker, &bound)?;
-    /// let listener: TapListener = Arc::new(|event| drop(event));
+    /// let listener: TapListener = Arc::new(|_event| {});
     /// let id = broker.tap(&owner, Reach::Own, listener)?;
     /// broker.untap(&owner, &id)?;
     /// assert_eq!(broker.untap(&owner, &id), Err(BrokerError::InvalidHandle));

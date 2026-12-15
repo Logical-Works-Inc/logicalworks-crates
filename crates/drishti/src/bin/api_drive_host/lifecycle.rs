@@ -29,7 +29,7 @@ pub(super) fn subscribe(
     events: &Events,
     handle: &RegisteredHandle,
 ) -> Result<SubscriptionId, Failure> {
-    let listener: SignalListener = Arc::new(|_: SignalEnvelope| {});
+    let listener: SignalListener = Arc::new(|_: &SignalEnvelope| {});
     let id = must(
         digest,
         "subscription",

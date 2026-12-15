@@ -99,7 +99,7 @@ Everything outside `script!`, `try_join!`, the `script` module and `lgwks_bot::k
 is `#[doc(hidden)]` support code with no compatibility promise. Which release
 carries a symbol is in [`CHANGELOG.md`](../../CHANGELOG.md), with the 3.0.0
 migration notes under [`docs/changelog/`](../../docs/changelog). The minimum
-supported Rust version is 1.98.
+supported Rust version is 1.100.1.
 
 ## Boundaries and failure
 
@@ -107,7 +107,7 @@ Async-client limits are in [distributed-mesh boundaries](../../docs/distributed-
 
 ## Publisher
 
-Logical Works Incorporated publishes `lgwks_bot` as one of seven independently versioned crates in [logicalworks-crates](https://github.com/Logical-Works-Inc/logicalworks-crates#readme): `lgwks_std`, `lgwks_bot`, `lgwks_ast`, `lgwks_macros`, `lgwks_deps`, `lgwks_auth` and `drishti`.
+Logical Works Incorporated publishes `lgwks_bot` as one of nine independently versioned crates in [logicalworks-crates](https://github.com/Logical-Works-Inc/logicalworks-crates#readme): `lgwks_std`, `lgwks_bot`, `lgwks_ast`, `lgwks_macros`, `lgwks_deps`, `lgwks_auth`, `lgwks_search`, `lgwks_rag` and `drishti`.
 [Should I use logicalworks-crates?](https://github.com/Logical-Works-Inc/logicalworks-crates/blob/HEAD/docs/should-i-use.md) says when to use each one and when to skip it.
 
 ## License

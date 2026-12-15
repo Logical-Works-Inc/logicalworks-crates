@@ -42,18 +42,18 @@ fn ledger_a_torn_last_line_is_never_read_and_a_whole_one_never_dropped() {
     };
     let breaks = text.bytes().filter(|byte| *byte == b'\n').count();
     match whole_lines(text) {
-        None => assert!(breaks == 0, "a text with a newline folded as none"),
+        None => kani::assert(breaks == 0, "a text with a newline folded as none"),
         Some(whole) => {
             let tail = text.get(whole.len()..);
-            assert!(text.starts_with(whole), "the fold read past the text");
-            assert!(
+            kani::assert(text.starts_with(whole), "the fold read past the text");
+            kani::assert(
                 tail.is_some_and(|tail| tail.starts_with('\n')),
-                "the fold did not end at a newline"
+                "the fold did not end at a newline",
             );
-            assert!(
+            kani::assert(
                 tail.and_then(|tail| tail.get(1..))
                     .is_some_and(|torn| !torn.contains('\n')),
-                "the fold dropped a whole line"
+                "the fold dropped a whole line",
             );
         }
     }
@@ -75,17 +75,17 @@ fn ledger_a_device_is_detached_exactly_when_its_dead_owner_still_owns_it() {
     };
     let detached = owns_device(same_boot, held_live, held, now);
     if detached {
-        assert!(same_boot, "a device of another boot was detached");
-        assert!(!held_live, "a device a live owner holds was detached");
-        assert!(
+        kani::assert(same_boot, "a device of another boot was detached");
+        kani::assert(!held_live, "a device a live owner holds was detached");
+        kani::assert(
             now == Some(held),
-            "a device now attached from another image was detached"
+            "a device now attached from another image was detached",
         );
     }
     if same_boot && !held_live && now == Some(held) {
-        assert!(
+        kani::assert(
             detached,
-            "a device its dead owner still owns was left attached"
+            "a device its dead owner still owns was left attached",
         );
     }
 }

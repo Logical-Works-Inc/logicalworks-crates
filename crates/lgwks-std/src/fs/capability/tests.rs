@@ -228,13 +228,10 @@ fn a_readless_write_request_is_refused_rather_than_truncating() -> io::Result<()
     let tmp = tempfile::tempdir()?;
     let dir = Dir::open(tmp.path())?;
     stdfs::write(tmp.path().join("keep.txt"), b"ORIGINAL")?;
-    let flags = OpenFlags {
-        read: false,
-        write: false,
-        create: false,
-        truncate: true,
-        symlinks: SymlinkPolicy::NoFollow,
-    };
+    let flags = OpenFlags::default()
+        .with_access(Access::Neither)
+        .with_truncate(true)
+        .with_symlinks(SymlinkPolicy::NoFollow);
     let result = dir.open_entry("keep.txt", flags);
     let contents = stdfs::read(tmp.path().join("keep.txt"))?;
     assert_eq!(
@@ -334,10 +331,7 @@ fn open_entry_does_not_follow_a_symlink_by_default() -> io::Result<()> {
         dir.open_entry("link", OpenFlags::read()).is_err(),
         "the default must refuse to open through a link"
     );
-    let flags = OpenFlags {
-        symlinks: SymlinkPolicy::FollowFinal,
-        ..OpenFlags::read()
-    };
+    let flags = OpenFlags::read().with_symlinks(SymlinkPolicy::FollowFinal);
     let mut file = dir.open_entry("link", flags)?;
     assert_eq!(
         read_all(&mut file)?,
@@ -480,10 +474,7 @@ fn following_a_relative_link_is_not_contained() -> io::Result<()> {
     stdfs::write(root.path().join("outside.txt"), b"OUTSIDE")?;
     symlink("../outside.txt", root.path().join("inside/escape"))?;
     let dir = Dir::open(root.path().join("inside"))?;
-    let flags = OpenFlags {
-        symlinks: SymlinkPolicy::FollowFinal,
-        ..OpenFlags::read()
-    };
+    let flags = OpenFlags::read().with_symlinks(SymlinkPolicy::FollowFinal);
     let mut file = dir.open_entry("escape", flags)?;
     assert_eq!(
         read_all(&mut file)?,
@@ -507,13 +498,7 @@ fn create_refuses_to_follow_a_final_symlink() -> io::Result<()> {
     stdfs::write(tmp.path().join("target.txt"), b"INTACT")?;
     symlink("target.txt", tmp.path().join("link"))?;
     let dir = Dir::open(tmp.path())?;
-    let flags = OpenFlags {
-        write: true,
-        create: true,
-        truncate: true,
-        symlinks: SymlinkPolicy::FollowFinal,
-        ..OpenFlags::default()
-    };
+    let flags = OpenFlags::create_truncate().with_symlinks(SymlinkPolicy::FollowFinal);
     assert_eq!(
         kind_of(dir.open_entry("link", flags).map(|_| ())),
         io::ErrorKind::InvalidInput,
@@ -602,10 +587,28 @@ fn a_deleted_entry_is_reported_rather_than_silently_absent() -> io::Result<()> {
 
 /// Write-only access to an existing name: no create, no truncate.
 fn write_only() -> OpenFlags {
-    OpenFlags {
-        write: true,
-        ..OpenFlags::default()
-    }
+    OpenFlags::default().with_access(Access::Write)
+}
+
+/// Read-write access opens an existing file for both directions.
+#[test]
+fn read_write_access_reads_and_writes_one_descriptor() -> io::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    stdfs::write(tmp.path().join("rw.txt"), b"before")?;
+    let dir = Dir::open(tmp.path())?;
+    let mut file = dir.open_entry(
+        "rw.txt",
+        OpenFlags::default().with_access(Access::ReadWrite),
+    )?;
+    assert_eq!(read_all(&mut file)?, "before", "read-write reads");
+    file.write_all(b"+after")?;
+    drop(file);
+    assert_eq!(
+        stdfs::read(tmp.path().join("rw.txt"))?,
+        b"before+after",
+        "read-write writes"
+    );
+    Ok(())
 }
 
 /// A FIFO swapped in for a name is refused, not waited on (#913 item 5).

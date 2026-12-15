@@ -32,7 +32,7 @@ on:
       toolchain:
         description: Rust toolchain the clippy leg runs under; a consumer builds on stable.
         type: string
-        default: 1.100.0
+        default: 1.100.1
       lgwks-deps-version:
         description: lgwks_deps version to install; empty means the newest.
         type: string

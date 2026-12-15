@@ -135,7 +135,7 @@ where
 /// slot.
 pub(crate) async fn allocation_attribution(
     json: Option<&str>,
-) -> Result<(), Box<dyn std::error::Error>> {
+) -> Result<Option<crate::Report>, Box<dyn std::error::Error>> {
     const TASKS: u64 = 1_024;
     const UNCONTENDED: usize = 4_096;
     const CONTENDED: usize = 8;
@@ -321,8 +321,7 @@ pub(crate) async fn allocation_attribution(
                 .collect::<Vec<_>>()
                 .join(",\n")
         );
-        std::fs::write(path, body)?;
-        info!("wrote {path}");
+        return Ok(Some(crate::Report::new(path, body)));
     }
-    Ok(())
+    Ok(None)
 }

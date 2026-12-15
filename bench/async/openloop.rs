@@ -59,6 +59,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::Duration;
 
+/// The minimum a recorder holds before its first sample: every real latency is below it,
+/// so the first `fetch_min` replaces it, and a summary reads it back as zero.
+const NO_SAMPLE: u64 = u64::MAX;
+
 /// Sub-buckets per power-of-two octave.
 ///
 /// The reported-value error bound is `1 / SUB_BUCKETS`. HdrHistogram's own
@@ -178,7 +182,7 @@ impl Recorder {
             counts,
             total: AtomicU64::new(0),
             sum_nanos: AtomicU64::new(0),
-            min_nanos: AtomicU64::new(u64::MAX),
+            min_nanos: AtomicU64::new(NO_SAMPLE),
             max_nanos: AtomicU64::new(0),
             clamped: AtomicU64::new(0),
         }
@@ -219,7 +223,7 @@ impl Recorder {
         }
         self.total.store(0, Ordering::Relaxed);
         self.sum_nanos.store(0, Ordering::Relaxed);
-        self.min_nanos.store(u64::MAX, Ordering::Relaxed);
+        self.min_nanos.store(NO_SAMPLE, Ordering::Relaxed);
         self.max_nanos.store(0, Ordering::Relaxed);
         self.clamped.store(0, Ordering::Relaxed);
     }
@@ -230,7 +234,7 @@ impl Recorder {
         let mut counts = vec![0_u64; SLOTS];
         let mut total = 0_u64;
         let mut sum = 0_u128;
-        let mut min = u64::MAX;
+        let mut min = NO_SAMPLE;
         let mut max = 0_u64;
         let mut clamped = 0_u64;
         for shard in shards {
@@ -250,7 +254,7 @@ impl Recorder {
             counts,
             total,
             sum,
-            min: if min == u64::MAX { 0 } else { min },
+            min: if min == NO_SAMPLE { 0 } else { min },
             max,
             clamped,
         }
@@ -354,7 +358,7 @@ impl Histogram {
     #[must_use]
     pub fn of_one(recorder: &Recorder) -> Self {
         let mut counts = vec![0_u64; SLOTS];
-        let mut min = u64::MAX;
+        let mut min = NO_SAMPLE;
         for (slot, bucket) in counts.iter_mut().zip(recorder.counts.iter()) {
             *slot = bucket.load(Ordering::Relaxed);
         }
@@ -366,7 +370,7 @@ impl Histogram {
             counts,
             total: recorder.total.load(Ordering::Relaxed),
             sum: u128::from(recorder.sum_nanos.load(Ordering::Relaxed)),
-            min: if min == u64::MAX { 0 } else { min },
+            min: if min == NO_SAMPLE { 0 } else { min },
             max: recorder.max_nanos.load(Ordering::Relaxed),
             clamped: recorder.clamped.load(Ordering::Relaxed),
         }

@@ -1,0 +1,27 @@
+[package]
+name = "lgwks_search"
+description = "Web search through any pluggable provider behind a shared, identity-free SQLite cache, with cited AI answers over any OpenAI-compatible model."
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100.1"
+license = "Apache-2.0"
+repository = "https://github.com/Logical-Works-Inc/logicalworks-crates"
+documentation = "https://docs.rs/lgwks_search"
+readme = "README.md"
+homepage = "https://github.com/Logical-Works-Inc/logicalworks-crates/tree/main/crates/lgwks-search"
+categories = ["web-programming::http-client", "caching"]
+keywords = ["search", "cache", "searxng", "rag", "citations"]
+autobins = false
+
+[dependencies]
+# JSON, the cache key hash, the one HTTP client, entropy and the trace a refusal logs through.
+lgwks_std = { workspace = true, default-features = false, features = ["json", "hash", "http", "random", "trace"] }
+# SQLite is a storefront feature: every third-party engine is owned there (AGENTS.md).
+lgwks_deps = { workspace = true, default-features = false, features = ["sqlite"] }
+
+[dev-dependencies]
+# The live example ranks over the on-device index beside web search.
+lgwks_rag = { path = "../lgwks-rag" }
+
+[lints]
+workspace = true

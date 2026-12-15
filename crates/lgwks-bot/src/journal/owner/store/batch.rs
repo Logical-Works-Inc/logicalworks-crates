@@ -7,8 +7,8 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::Duration;
 
 use super::{
-    DEFAULT_QUEUE_DEPTH, Gate, MAX_BATCH_BYTES, MAX_BATCH_RECORDS, Request, Slot, Stage, lock,
-    wait, wait_timeout,
+    DEFAULT_QUEUE_DEPTH, Gate, Life, MAX_BATCH_BYTES, MAX_BATCH_RECORDS, Request, Slot, Stage,
+    lock, wait, wait_timeout,
 };
 
 /// The owner's loop: stage a batch, sync it once, answer everyone in it.
@@ -30,7 +30,7 @@ pub(super) fn serve<S, A>(
     drop(file);
     drop(state);
     let mut held = lock(&slot);
-    held.released = true;
+    held.life = Life::Released;
     signal.notify_all();
     drop(held);
     drop(gate);
@@ -242,7 +242,7 @@ fn await_work<S, A>(slot: &Mutex<Slot<S, A>>, gate: &Mutex<Gate>, signal: &Condv
         // it. The wait is timed rather than indefinite so a handle that closes
         // during a stall still ends the loop, and so a release arriving between
         // batches is not missed.
-        while lock(gate).stalled && !held.closed {
+        while lock(gate).stalled && !held.closed() {
             let (guard, _timed_out) = wait_timeout(signal, held, Duration::from_millis(1));
             held = guard;
         }
@@ -250,7 +250,7 @@ fn await_work<S, A>(slot: &Mutex<Slot<S, A>>, gate: &Mutex<Gate>, signal: &Condv
         if held.has_work() {
             return true;
         }
-        if held.closed {
+        if held.closed() {
             // Closed and empty: drained. A request admitted just before the last
             // handle went is the one `take` above took, so nothing is stranded on
             // the way out.

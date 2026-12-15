@@ -182,12 +182,30 @@ struct Case {
     kill: Kill,
 }
 
+/// The oracle property a case broke.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Broken {
+    /// A kill reached a zombie or a pid outside the group.
+    Misfired,
+    /// An end left a live member.
+    LiveAfterEnd,
+    /// A group was listed without the shield.
+    ListedUnshielded,
+    /// A killed or gone group was refused.
+    EndRefused,
+    /// A refused group kill was called an end.
+    RefusalCalledEnd,
+    /// The shield's rounds ended a group they should not, or kept one they should end.
+    ShieldWrong,
+}
+
 /// Run `end_group_on` on `case` and hold it to the oracle: no kill reaches a
 /// zombie or a stranger; an end leaves no live member; only the shield lists
 /// the group; a group kill that works or finds the group gone ends it; another
 /// refusal is returned; and under the shield the group ends exactly when no
-/// live member refuses its kill.
-fn check(case: Case) {
+/// live member refuses its kill. The broken property comes back as the error,
+/// which the test asserts on and the Kani harness hands to `kani::assert`.
+fn check(case: Case) -> Result<(), Broken> {
     let Case {
         first,
         second,
@@ -202,30 +220,36 @@ fn check(case: Case) {
         listings: 0,
     };
     let outcome = end_group_on(&mut host, PGID, ROUNDS);
-    assert!(
-        !host.misfired,
-        "a kill reached a zombie or a pid outside the group"
-    );
-    if outcome.is_ok() {
-        assert!(
-            host.slots.iter().all(|slot| slot.state != State::Live),
-            "an end left a live member"
-        );
-    }
-    if kill != Kill::Shielded {
-        assert!(host.listings == 0, "a group was listed without the shield");
-    }
     let refuses = |slot: Slot| slot.state == State::Live && !slot.races && slot.refuses;
-    match kill {
-        Kill::Kills | Kill::Gone => assert!(outcome.is_ok(), "a killed or gone group was refused"),
-        Kill::Refused => assert!(outcome.is_err(), "a refused group kill was called an end"),
+    let held = match kill {
+        Kill::Kills | Kill::Gone => outcome.is_ok(),
+        Kill::Refused => outcome.is_err(),
         // A fork chain of one needs two killing rounds and one empty listing,
         // which [`ROUNDS`] holds.
-        Kill::Shielded => assert!(
-            outcome.is_ok() == !(refuses(first) || refuses(second)),
-            "the shield's rounds ended a group they should not, or kept one they should end"
+        Kill::Shielded => outcome.is_ok() == !(refuses(first) || refuses(second)),
+    };
+    let ended = match kill {
+        Kill::Kills | Kill::Gone => Broken::EndRefused,
+        Kill::Refused => Broken::RefusalCalledEnd,
+        Kill::Shielded => Broken::ShieldWrong,
+    };
+    // The properties in the order the doc names them; the first one broken is
+    // the answer.
+    let properties = [
+        (!host.misfired, Broken::Misfired),
+        (
+            outcome.is_err() || host.slots.iter().all(|slot| slot.state != State::Live),
+            Broken::LiveAfterEnd,
         ),
-    }
+        (
+            kill == Kill::Shielded || host.listings == 0,
+            Broken::ListedUnshielded,
+        ),
+        (held, ended),
+    ];
+    properties
+        .into_iter()
+        .try_for_each(|(holds, broken)| if holds { Ok(()) } else { Err(broken) })
 }
 
 /// Whether `case` is one the proof covers: at most one fork, so it has a slot
@@ -262,7 +286,7 @@ fn group_end_kills_every_live_member_and_nothing_else() {
         kill: KILLS[usize::from(kani::any::<u8>() % 4)],
     };
     kani::assume(covered(case));
-    check(case);
+    kani::assert(check(case).is_ok(), "every covered case holds the oracle");
 }
 
 /// Each member the proof draws: live or a zombie, with any race, refusal and
@@ -298,7 +322,7 @@ fn sim_group_end_proof_holds_for_every_case() {
                     kill,
                 };
                 if covered(case) {
-                    check(case);
+                    assert_eq!(check(case), Ok(()), "a covered case broke the oracle");
                     cases = cases.saturating_add(1);
                 }
             }

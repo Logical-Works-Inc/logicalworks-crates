@@ -156,7 +156,9 @@ fn dropped_runs_return_their_permits(band: Band) -> TestResult {
 
         let order = shuffled(sim.rng(), ceiling)?;
         for (released, index) in order.iter().copied().enumerate() {
-            drop(holders.get_mut(index).and_then(Option::take));
+            if let Some(holder) = holders.get_mut(index) {
+                *holder = None;
+            }
             let holding = ceiling.saturating_sub(released.saturating_add(1));
             assert_eq!(
                 host.admission().in_flight(),

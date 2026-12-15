@@ -1,0 +1,30 @@
+# Candidate architecture
+
+This page draws the search and retrieval part of the workspace: `lgwks_search` answers web queries from any pluggable provider through a shared, identity-free cache, and `lgwks_rag` retrieves over the user's own data on the user's device.
+Moving them in brought the workspace lint floor, which reshaped `lgwks_std`'s file-open flags, so that node is drawn too. The other crates are recorded in their own ADRs, and both crates here build only on `lgwks_std` and the `lgwks_deps` storefront.
+
+```mermaid
+graph LR
+  search[lgwks_search::Search] --> cache[(Shared SQLite cache)]
+  search --> provider[Provider: HttpProvider + ProviderSpec]
+  answer[Answer + ChatModel] --> search
+  rag[lgwks_rag::Index: FTS5 BM25 + RRF] --> dense[Model2Vec embedder]
+  rag --> profile[Sealed profile]
+  profile --> search
+  floor[Workspace lint floor] --> flags[lgwks_std::fs::OpenFlags]
+```
+
+| Node | Candidates | Chosen | Reverses when | ADR |
+|---|---|---|---|---|
+| search | a self-hosted crawler; one cached API provider | one cached API provider | cache hit rate < 70% after a week | 0121 |
+| cache | a per-user cache; an identity-free shared SQLite cache | an identity-free shared SQLite cache | a provider's terms forbid shared caching | 0121 |
+| provider | Keiro; Brave; SearXNG; any JSON spec | any JSON spec | a provider needs a call a spec cannot describe | 0121 |
+| answer | a fresh search per question; a cached search plus a cached answer | a cached search plus a cached answer | answer hit rate < 50% after a week | 0121 |
+| rag | swiftide; rig; FTS5 BM25 + Model2Vec RRF | FTS5 BM25 + Model2Vec RRF | recall@10 < 0.8 | 0121 |
+| dense | fastembed + ONNX; Model2Vec potion-retrieval-32M | Model2Vec potion-retrieval-32M | recall@10 < 0.8 | 0121 |
+| profile | a server-side profile; an on-device centroid sealed with ChaCha20-Poly1305 | an on-device sealed centroid | a rerank lifts no labelled question | 0121 |
+| floor | the 2026-12-12 floor in some crates; the whole floor in the workspace | the whole floor in the workspace | a floor lint fires on a shape no refactor can remove | 0122 |
+| flags | four public bool fields under a guard exception; private fields behind constructors, as `std::fs::OpenOptions` | private fields behind constructors | an estate repo sets the fields and cannot move to the constructors | 0122 |
+
+The profile reranks web hits on the device, and the server never sees it.
+The rules and their tests are in [`crates/lgwks-search/INVARIANTS.md`](../crates/lgwks-search/INVARIANTS.md) and [`crates/lgwks-rag/INVARIANTS.md`](../crates/lgwks-rag/INVARIANTS.md).

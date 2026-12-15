@@ -43,6 +43,8 @@ A test reads this page and every skill against the tree, so a path, lane, binary
 | `lgwks_macros` | `crates/lgwks-macros` | none | The syntax of `script!`, used through `lgwks_bot` |
 | `lgwks_bot` | `crates/lgwks-bot` | `record-journal`, `recorded-instant` and others | `script!`, the ECS world, the driver, `lgwks_bot::kernel` |
 | `lgwks_auth` | `crates/lgwks-auth` | `lgwks-auth` | Post-quantum signatures, sealing, credentials, revocation and sign-in |
+| `lgwks_search` | `crates/lgwks-search` | none | Web search behind a pay-once cache, cited AI answers |
+| `lgwks_rag` | `crates/lgwks-rag` | none | On-device hybrid retrieval and a sealed personal profile |
 | `drishti` | `crates/drishti` | `drishti` | The frontend's tokens, ink effects and residency model |
 
 A package is `lgwks_std` with an underscore, its directory is `crates/lgwks-std` with a hyphen, and a binary is `lgwks-deps` with a hyphen.

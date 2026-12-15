@@ -15,27 +15,44 @@ use drishti::runtime::{Budgets, DeviceState, Runtime, RuntimeError, RuntimeRepor
 
 use crate::rng::{SplitMix64, TRACE_SEED, mix};
 
+/// One kind of fault a scenario can inject.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Fault {
+    /// Non-finite, negative and huge frame deltas.
+    MalformedDeltas,
+    /// NaN, infinite, negative and huge option values.
+    HostileOptions,
+    /// Device loss, drain and recovery.
+    DeviceFaults,
+    /// Tight budgets that force backpressure.
+    TightBudgets,
+}
+
 /// Which faults a scenario injects.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Faults {
-    /// Non-finite, negative and huge frame deltas.
-    pub malformed_deltas: bool,
-    /// NaN, infinite, negative and huge option values.
-    pub hostile_options: bool,
-    /// Device loss, drain and recovery.
-    pub device_faults: bool,
-    /// Tight budgets that force backpressure.
-    pub tight_budgets: bool,
+    /// The faults that are on.
+    on: &'static [Fault],
 }
 
 impl Faults {
     /// Every fault on.
-    pub(crate) const ALL: Self = Self {
-        malformed_deltas: true,
-        hostile_options: true,
-        device_faults: true,
-        tight_budgets: true,
-    };
+    pub(crate) const ALL: Self = Self::only(&[
+        Fault::MalformedDeltas,
+        Fault::HostileOptions,
+        Fault::DeviceFaults,
+        Fault::TightBudgets,
+    ]);
+
+    /// Exactly the faults in `on`.
+    pub(crate) const fn only(on: &'static [Fault]) -> Self {
+        Self { on }
+    }
+
+    /// Whether `fault` is on.
+    fn has(self, fault: Fault) -> bool {
+        self.on.contains(&fault)
+    }
 }
 
 /// A simulated tenant: one runtime and the state the harness tracks for it.
@@ -71,7 +88,7 @@ impl Tenant {
     pub(crate) fn new(seed: u64, effects: &[Effect], faults: Faults) -> Self {
         let mut rng = SplitMix64::new(seed);
         let mut budgets = Budgets::conservative();
-        if faults.tight_budgets && rng.below(2) == 0 {
+        if faults.has(Fault::TightBudgets) && rng.below(2) == 0 {
             budgets.max_in_flight = rng.below_u32(4).saturating_add(1);
             budgets.max_shapes_per_frame = usize::from(rng.below_u16(600)).saturating_add(64);
             budgets.max_upload_bytes_per_frame = rng.below(16 * 1024).saturating_add(256);
@@ -173,7 +190,7 @@ impl Tenant {
                     input.pointer =
                         Some((self.rng.range(-50.0, 450.0), self.rng.range(-50.0, 350.0)));
                 }
-                if self.faults.malformed_deltas && self.rng.below(10) == 0 {
+                if self.faults.has(Fault::MalformedDeltas) && self.rng.below(10) == 0 {
                     input.pointer = Some((f64::NAN, self.rng.range(0.0, 300.0)));
                 }
                 self.deliver(id, input);
@@ -181,7 +198,7 @@ impl Tenant {
             (700..750, Some(id)) => {
                 let mut input = Input::default();
                 input.click = Some((self.rng.range(0.0, 400.0), self.rng.range(0.0, 300.0)));
-                if self.faults.malformed_deltas && self.rng.below(10) == 0 {
+                if self.faults.has(Fault::MalformedDeltas) && self.rng.below(10) == 0 {
                     input.click = Some((f64::INFINITY, 0.0));
                 }
                 self.deliver(id, input);
@@ -225,9 +242,9 @@ impl Tenant {
                 }
                 self.trace = mix(self.trace, u64::from(valid));
             }
-            (920..940, _) if self.faults.device_faults => self.lose(),
-            (940..955, _) if self.faults.device_faults => self.runtime.drain(),
-            (955..980, _) if self.faults.device_faults => self.recover(),
+            (920..940, _) if self.faults.has(Fault::DeviceFaults) => self.lose(),
+            (940..955, _) if self.faults.has(Fault::DeviceFaults) => self.runtime.drain(),
+            (955..980, _) if self.faults.has(Fault::DeviceFaults) => self.recover(),
             (980..1000, _) => self.add_host(),
             _ => {
                 let dt = self.delta();
@@ -239,7 +256,7 @@ impl Tenant {
 
     /// A frame delta: usually a plausible frame, sometimes malformed.
     fn delta(&mut self) -> f64 {
-        if self.faults.malformed_deltas {
+        if self.faults.has(Fault::MalformedDeltas) {
             match self.rng.below(40) {
                 0 => return f64::NAN,
                 1 => return f64::INFINITY,
@@ -257,7 +274,7 @@ impl Tenant {
     /// domain (docs/inklab.md), computed independently of the engine.
     fn options(&mut self) -> (Options, bool) {
         let mut options = Options::new();
-        let hostile = self.faults.hostile_options && self.rng.below(2) == 0;
+        let hostile = self.faults.has(Fault::HostileOptions) && self.rng.below(2) == 0;
         let mut valid = true;
         let mut value =
             |rng: &mut SplitMix64, sane: (f64, f64), domain: (f64, f64)| -> Option<f64> {

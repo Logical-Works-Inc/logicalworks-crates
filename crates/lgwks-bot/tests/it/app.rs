@@ -397,3 +397,24 @@ fn a_hundred_concurrent_tenants_read_only_their_own_notes() -> Result<(), Box<dy
     })?;
     Ok(provider_saw(&seen, 200)?)
 }
+
+/// Serving from a thread a runtime already drives is refused with
+/// `WouldBlock` before the driver is taken, so no task parked on that thread
+/// stalls. Without the `inside_runtime` refusal in `serve_http`, `block_on`
+/// inside the driver panics instead of answering.
+#[test]
+fn serving_on_a_runtime_thread_is_refused_not_blocked() -> Result<(), Box<dyn std::error::Error>> {
+    let seen = Arc::new(AtomicU64::new(0));
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let stop = EdgeStop::new();
+    let app = notes_app(&seen);
+    let served = lgwks_bot::rt::runtime::block_on(async { app.serve(listener, &stop) });
+    assert!(
+        matches!(
+            served,
+            Err(AppError::ServeIo { ref cause }) if cause.kind() == std::io::ErrorKind::WouldBlock
+        ),
+        "serve on a runtime thread must refuse with WouldBlock, got {served:?}"
+    );
+    Ok(())
+}

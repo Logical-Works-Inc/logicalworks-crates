@@ -656,3 +656,32 @@ fn drop_one_then_write(seed: u64, rng: &mut Rng, handles: &mut Vec<Dir>, name: &
     );
     Ok(())
 }
+
+/// The setters are how a caller outside the crate shapes an open now that the
+/// fields are private (ADR 0122): read-write reads back its own write, and a
+/// truncate without write or an open with no access is refused before the syscall.
+#[test]
+fn the_open_setters_shape_what_the_kernel_is_asked() -> TestResult {
+    use lgwks_std::fs::capability::{Access, SymlinkPolicy};
+    let arena = Arena::new()?;
+    let dir = arena.admit()?;
+    drop(dir.open_entry("note", OpenFlags::create_truncate())?);
+    let flags = OpenFlags::default()
+        .with_access(Access::ReadWrite)
+        .with_symlinks(SymlinkPolicy::NoFollow);
+    dir.open_entry("note", flags)?.write_all(b"kept")?;
+    let mut read = String::new();
+    dir.open_entry("note", OpenFlags::read())?
+        .read_to_string(&mut read)?;
+    assert_eq!(read, "kept", "the read-write descriptor wrote the file");
+    for refused in [
+        OpenFlags::read().with_truncate(true),
+        OpenFlags::default().with_access(Access::Neither),
+    ] {
+        assert!(
+            dir.open_entry("note", refused).is_err(),
+            "{refused:?} opened"
+        );
+    }
+    arena.assert_parent_untouched(0)
+}

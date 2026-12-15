@@ -320,7 +320,7 @@ fn hundred_emit_integration() -> Result<(), String> {
     let subscribed = harness.inner.broker().subscribe(
         &handle,
         SignalPattern::new(String::from("tick"), None),
-        Arc::new(|_: drishti::native_host::protocol::SignalEnvelope| {}),
+        Arc::new(|_: &drishti::native_host::protocol::SignalEnvelope| {}),
     );
     if subscribed.is_err() {
         return Err(String::from("subscribe must work beside taps"));

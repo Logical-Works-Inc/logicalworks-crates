@@ -72,7 +72,7 @@ pub(crate) struct Row {
 /// `lgwks_macros` is linked on its own, so a version that resolves only
 /// through `lgwks_bot` is still caught. `lgwks_auth`'s README opens with a
 /// whole program that signs and verifies, so a stranger's first run is that.
-pub(crate) const ROWS: [Row; 11] = [
+pub(crate) const ROWS: [Row; 13] = [
     Row {
         name: "lgwks_std",
         dir: "crates/lgwks-std",
@@ -148,6 +148,22 @@ pub(crate) const ROWS: [Row; 11] = [
     Row {
         name: "lgwks_auth",
         dir: "crates/lgwks-auth",
+        label: "default",
+        spec: "default-features = true",
+        page: "README.md",
+        minimal: LINKS,
+    },
+    Row {
+        name: "lgwks_search",
+        dir: "crates/lgwks-search",
+        label: "default",
+        spec: "default-features = true",
+        page: "README.md",
+        minimal: LINKS,
+    },
+    Row {
+        name: "lgwks_rag",
+        dir: "crates/lgwks-rag",
         label: "default",
         spec: "default-features = true",
         page: "README.md",

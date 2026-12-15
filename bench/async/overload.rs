@@ -407,7 +407,7 @@ impl RecoveryRun {
 pub(crate) async fn overload_and_recovery(
     shape: OverloadShape,
     json: Option<&str>,
-) -> Result<(), Box<dyn std::error::Error>> {
+) -> Result<Option<crate::Report>, Box<dyn std::error::Error>> {
     let OverloadShape {
         bound,
         knee_rate,
@@ -456,10 +456,9 @@ pub(crate) async fn overload_and_recovery(
                 .collect::<Vec<_>>()
                 .join(",\n")
         );
-        std::fs::write(path, body)?;
-        info!("wrote {path}");
+        return Ok(Some(crate::Report::new(path, body)));
     }
-    Ok(())
+    Ok(None)
 }
 
 /// One overload run as a results-file row.

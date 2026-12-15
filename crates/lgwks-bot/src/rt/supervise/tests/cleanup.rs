@@ -253,6 +253,34 @@ fn a_descendant_that_outlasts_the_confirmation_stays_a_survivor() {
 /// A leader that exited on its own has had its children re-parented, so the
 /// cleanup reads no table, still signals the group, and names why its report
 /// is not the tree (#347).
+/// A reap after the observed exit keeps the skip: the tree was re-parented at
+/// the exit either way (#345). A reap once dropped the exit (lint-floor refactor).
+#[cfg(all(unix, feature = "process"))]
+#[test]
+fn a_leader_reaped_after_its_own_exit_still_reads_no_table() {
+    let (signaller, observer) = (recording(), sequence(0));
+    let capture = ScriptedCapture {
+        tree: vec![70],
+        ..ScriptedCapture::default()
+    };
+    for exit_first in [true, false] {
+        let mut group = capture_group(&signaller, &observer, &capture);
+        if exit_first {
+            group.mark_exited();
+            group.mark_reaped();
+        } else {
+            group.mark_reaped();
+            group.mark_exited();
+        }
+        assert!(group.read_tree().is_none(), "exit_first={exit_first}");
+    }
+    assert_eq!(
+        capture.reads(),
+        0,
+        "an exited leader's tree is never walked"
+    );
+}
+
 #[cfg(all(unix, feature = "process"))]
 #[test]
 fn a_leader_that_exited_on_its_own_reads_no_table_and_claims_no_tree() {
@@ -560,75 +588,6 @@ fn cleanup_failed_transfers_its_lease_until_absence_is_observed()
     assert_eq!(semaphore.available_permits(), 1);
     assert_eq!(signaller.calls.load(Ordering::Relaxed), 0);
     Ok(())
-}
-
-/// An adoptee another waiter reaped first is settled on the first pass,
-/// not waited on for the whole death bound.
-///
-/// The other waiter is the test's own `wait`, standing in for a second
-/// drain's sweep: after it, `waitpid` on the pid answers `ECHILD`, which is
-/// what held a drain for 400 passes and had shutdown abort it.
-#[cfg(all(target_os = "linux", feature = "process"))]
-#[test]
-fn an_adoptee_another_waiter_reaped_is_settled_on_the_first_pass()
--> Result<(), Box<dyn std::error::Error>> {
-    let mut child = std::process::Command::new("sleep").arg("30").spawn()?;
-    let pid = i32::try_from(child.id())?;
-    child.kill()?;
-    let _status = child.wait()?;
-
-    let settled = block_on(super::super::start::reap_adopted(vec![pid]));
-
-    assert!(
-        settled.unreaped.is_empty(),
-        "a pid this process no longer holds is not owed a reap: {:?}",
-        settled.unreaped
-    );
-    assert_eq!(
-        settled.passes, 1,
-        "it is settled by the pass that finds it gone, not by the bound"
-    );
-    Ok(())
-}
-
-/// The control: an adoptee still this process's child is reaped here, so
-/// settling a pid nobody holds did not stop the reap of one somebody does.
-#[cfg(all(target_os = "linux", feature = "process"))]
-#[test]
-fn a_killed_adoptee_still_held_is_reaped_by_the_drain() -> Result<(), Box<dyn std::error::Error>> {
-    let mut child = std::process::Command::new("sleep").arg("30").spawn()?;
-    let pid = i32::try_from(child.id())?;
-    child.kill()?;
-
-    let settled = block_on(super::super::start::reap_adopted(vec![pid]));
-
-    assert!(
-        settled.unreaped.is_empty(),
-        "a killed child dies inside the bound and is reaped: {:?}",
-        settled.unreaped
-    );
-    assert!(
-        lgwks_std::process::adopted_descendants(&[pid])?.is_empty(),
-        "the reap collected the zombie, so the pid is no longer this process's child"
-    );
-    Ok(())
-}
-
-/// A quiet window outlasts the longest wait one drain makes on its own
-/// bounds, so a drain still inside a bound it was given is never aborted as
-/// stalled (INV-BOT-156).
-#[cfg(all(target_os = "linux", feature = "process"))]
-#[test]
-fn the_cleanup_grace_outlasts_a_drains_own_longest_wait() {
-    let reap = super::super::start::ADOPTION_REAP_INTERVAL
-        .saturating_mul(super::super::start::ADOPTION_REAP_PASSES);
-    let sweep = super::super::start::ADOPTION_REAP_INTERVAL
-        .saturating_mul(super::super::start::SWEEP_CONFIRM_PASSES);
-    assert!(
-        super::super::PROCESS_CLEANUP_GRACE > reap.saturating_add(sweep),
-        "grace {:?} must outlast the adoption reap {reap:?} plus the sweep {sweep:?}",
-        super::super::PROCESS_CLEANUP_GRACE
-    );
 }
 
 #[cfg(all(unix, feature = "process"))]

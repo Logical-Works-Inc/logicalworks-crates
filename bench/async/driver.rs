@@ -304,7 +304,10 @@ pub(crate) fn resident_bytes() -> (Option<u64>, &'static str) {
                 .next()
                 .and_then(|kib| kib.parse::<u64>().ok())
                 .map(|kib| kib.saturating_mul(1024)),
-            Err(_) => None,
+            Err(error) => {
+                lgwks_std::trace::debug!(%error, "resident_bytes: the ps sample could not run");
+                None
+            }
         };
         match read {
             Some(bytes) => (Some(bytes), "/bin/ps -o rss= (current, at peak)"),

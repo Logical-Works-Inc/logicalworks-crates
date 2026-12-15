@@ -176,25 +176,50 @@ impl Listing {
 /// safe to descend into with [`self::Dir::open_subdir`].
 pub use super::FileKind;
 
+/// The access an open asks for.
+///
+/// # Examples
+///
+/// ```
+/// use lgwks_std::fs::capability::{Access, OpenFlags};
+/// let flags = OpenFlags::read().with_access(Access::ReadWrite);
+/// assert!(flags.validate().is_ok());
+/// assert!(OpenFlags::read().with_access(Access::Neither).validate().is_err());
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
+pub enum Access {
+    /// Neither read nor write: a descriptor that can do nothing, which
+    /// [`OpenFlags::validate`] refuses. The default, so an access is a choice.
+    #[default]
+    Neither,
+    /// Read access.
+    Read,
+    /// Write access.
+    Write,
+    /// Read and write access.
+    ReadWrite,
+}
+
 /// Flags for [`Dir::open_entry`], mirroring the subset of `openat(2)` this
 /// crate exposes.
 ///
-/// A field combination that the kernel would answer inconsistently is refused
-/// before the syscall rather than passed through: see
+/// The fields are private, as `std::fs::OpenOptions`' are: a value is built
+/// from [`OpenFlags::read`], [`OpenFlags::create_truncate`] or the default and
+/// the `with_*` setters. A combination that the kernel would answer
+/// inconsistently is refused before the syscall rather than passed through: see
 /// [`OpenFlags::validate`], which the open path calls itself.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub struct OpenFlags {
-    /// Read access.
-    pub read: bool,
-    /// Write access.
-    pub write: bool,
+    /// Read, write or both.
+    access: Access,
     /// Create the file if absent.
-    pub create: bool,
+    create: bool,
     /// Truncate an existing regular file to zero length.
-    pub truncate: bool,
+    truncate: bool,
     /// How a final symlink is treated. See [`SymlinkPolicy`].
-    pub symlinks: SymlinkPolicy,
+    symlinks: SymlinkPolicy,
 }
 
 impl OpenFlags {
@@ -202,7 +227,7 @@ impl OpenFlags {
     #[must_use]
     pub fn read() -> Self {
         Self {
-            read: true,
+            access: Access::Read,
             ..Self::default()
         }
     }
@@ -211,27 +236,73 @@ impl OpenFlags {
     #[must_use]
     pub fn create_truncate() -> Self {
         Self {
-            write: true,
+            access: Access::Write,
             create: true,
             truncate: true,
             ..Self::default()
         }
     }
 
+    /// These flags with `access` instead.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lgwks_std::fs::capability::{Access, OpenFlags};
+    /// let flags = OpenFlags::create_truncate().with_access(Access::ReadWrite);
+    /// assert!(flags.validate().is_ok());
+    /// ```
+    #[must_use]
+    pub const fn with_access(mut self, access: Access) -> Self {
+        self.access = access;
+        self
+    }
+
+    /// These flags with truncation of an existing regular file on or off.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lgwks_std::fs::capability::OpenFlags;
+    /// // Truncation needs write access: a read-only open that truncates is refused.
+    /// assert!(OpenFlags::read().with_truncate(true).validate().is_err());
+    /// assert!(OpenFlags::create_truncate().with_truncate(false).validate().is_ok());
+    /// ```
+    #[must_use]
+    pub const fn with_truncate(mut self, truncate: bool) -> Self {
+        self.truncate = truncate;
+        self
+    }
+
+    /// These flags with `symlinks` as the policy for a final symlink.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lgwks_std::fs::capability::{OpenFlags, SymlinkPolicy};
+    /// let flags = OpenFlags::read().with_symlinks(SymlinkPolicy::FollowFinal);
+    /// assert!(flags.validate().is_ok());
+    /// ```
+    #[must_use]
+    pub const fn with_symlinks(mut self, symlinks: SymlinkPolicy) -> Self {
+        self.symlinks = symlinks;
+        self
+    }
+
     /// The access word, which `O_RDONLY` is `0` rather than a named flag.
     ///
-    /// Exhaustive rather than defaulted, so adding a fourth case is a compile
-    /// error instead of a silent fallthrough. The `(false, false)` case is
-    /// refused by [`OpenFlags::validate`] and so is unreachable here.
+    /// Exhaustive rather than defaulted, so adding a case is a compile error
+    /// instead of a silent fallthrough. `Neither` is refused by
+    /// [`OpenFlags::validate`] and so is unreachable here.
     #[cfg(unix)]
-    fn access(self) -> rustix::fs::OFlags {
-        match (self.read, self.write) {
-            (true, true) => rustix::fs::OFlags::RDWR,
-            (false, true) => rustix::fs::OFlags::WRONLY,
-            (true, false) => rustix::fs::OFlags::RDONLY,
+    fn access_flags(self) -> rustix::fs::OFlags {
+        match self.access {
+            Access::ReadWrite => rustix::fs::OFlags::RDWR,
+            Access::Write => rustix::fs::OFlags::WRONLY,
+            Access::Read => rustix::fs::OFlags::RDONLY,
             // Refused by `validate`; returning RDONLY here would turn a refused
             // request into a read, and with `truncate` set into data loss.
-            (false, false) => rustix::fs::OFlags::RDONLY,
+            Access::Neither => rustix::fs::OFlags::RDONLY,
         }
     }
 }
@@ -249,17 +320,16 @@ impl OpenFlags {
     /// request for neither read nor write, which asks for a descriptor that can
     /// do nothing.
     ///
-    /// The fields stay public because they are data, and a struct literal is
-    /// how a caller reads them; this is the one call that must precede the
-    /// syscall, which is why [`Dir::open_entry`] makes it itself rather than
-    /// trusting a caller to have remembered.
+    /// This is the one call that must precede the syscall, which is why
+    /// [`Dir::open_entry`] makes it itself rather than trusting a caller to
+    /// have remembered.
     ///
     /// # Errors
     ///
     /// [`io::ErrorKind::InvalidInput`] when the combination cannot be honoured
     /// on every supported platform.
     pub fn validate(&self) -> io::Result<()> {
-        if self.truncate && !self.write {
+        if self.truncate && !matches!(self.access, Access::Write | Access::ReadWrite) {
             let refusal = Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "truncate requires write access: a read-only O_TRUNC empties the \
@@ -269,7 +339,7 @@ impl OpenFlags {
             crate::trace::debug!(error = ?refusal.as_ref().err(), "validate: returning an error to the caller");
             return refusal;
         }
-        if !self.read && !self.write {
+        if self.access == Access::Neither {
             let refusal = Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "open needs read, write, or both; neither asks for a descriptor \
@@ -366,7 +436,7 @@ impl Dir {
     pub fn open_entry(&self, name: &str, flags: OpenFlags) -> io::Result<std::fs::File> {
         let component = single_component(name)?;
         flags.validate()?;
-        let mut oflags = flags.access()
+        let mut oflags = flags.access_flags()
             | rustix::fs::OFlags::CLOEXEC
             | rustix::fs::OFlags::NONBLOCK
             | rustix::fs::OFlags::NOCTTY;

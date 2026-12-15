@@ -232,10 +232,8 @@ struct Slot<S, A> {
     waiting: VecDeque<Arc<Request<S, A>>>,
     /// Whether bytes may be on the disk that no acknowledgment names.
     poisoned: bool,
-    /// Whether the handle is gone and the owner should finish and exit.
-    closed: bool,
-    /// Whether the owner has dropped the file.
-    released: bool,
+    /// Whether the handle is gone, and whether the owner has let the file go.
+    life: Life,
     /// Whether the next request should report a device refusal instead of writing.
     fail_next: bool,
     /// Whether the next batch's covering `sync_all` should report a refusal
@@ -263,7 +261,24 @@ struct Slot<S, A> {
     staged_records: u64,
 }
 
+/// Where the owner is in its life: the handle's close comes first, the file's
+/// release only after it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Life {
+    /// The handle is live.
+    Open,
+    /// The handle is gone and the owner should finish and exit.
+    Closed,
+    /// The owner has dropped the file.
+    Released,
+}
+
 impl<S, A> Slot<S, A> {
+    /// Whether the handle is gone, whether or not the owner has let the file go.
+    fn closed(&self) -> bool {
+        self.life != Life::Open
+    }
+
     /// Whether a request may be admitted, or why it may not.
     fn admission(&self) -> Admission {
         if self.poisoned {
@@ -308,8 +323,7 @@ impl<S, A> Default for Slot<S, A> {
             pending: VecDeque::new(),
             waiting: VecDeque::new(),
             poisoned: false,
-            closed: false,
-            released: false,
+            life: Life::Open,
             fail_next: false,
             fail_next_flush: false,
             flushes: 0,
@@ -671,14 +685,16 @@ where
 {
     fn drop(&mut self) {
         let mut slot = lock(&self.slot);
-        slot.closed = true;
+        if slot.life == Life::Open {
+            slot.life = Life::Closed;
+        }
         self.signal.notify_all();
         // Wait for the owner to report the file released, so the descriptor — and
         // any advisory lock held on it — is gone before a caller reopens the same
         // path. The wait is bounded by the device: it ends when the owner's own
         // in-flight append ends, which is the same append whose bytes are on the
         // disk under the acknowledgment the caller may never see.
-        while !slot.released {
+        while slot.life != Life::Released {
             slot = wait(&self.signal, slot);
         }
         drop(slot);

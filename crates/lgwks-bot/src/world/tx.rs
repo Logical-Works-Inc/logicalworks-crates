@@ -18,7 +18,7 @@ use lgwks_std::wire::AlignedVec;
 use super::codec::{ChangeSet, Op, decode_change, encode_change};
 use super::component::{Column, Component};
 use super::digest::change_digest;
-use super::error::{Defect, Limit, WorldError, over, refuse};
+use super::error::{Defect, Limit, WorldError, over, refuse, width};
 use super::state::{CELL_COST, World};
 use super::{FORMAT, MAX_CHANGE_BYTES, MAX_TX_OPS, MAX_VALUE_BYTES, OP_OVERHEAD};
 
@@ -191,7 +191,7 @@ impl Tx<'_> {
         }
         let mut held = 0_usize;
         for column in 0..self.world.defs.len() {
-            if let Some(len) = self.cell_len(column, &id) {
+            if let Some(len) = self.cell_len(column, &id)? {
                 held = held.saturating_add(len);
             }
         }
@@ -262,13 +262,13 @@ impl Tx<'_> {
     }
 
     /// The length of the value in a cell as the transaction would leave it.
-    fn cell_len(&self, column: usize, id: &Uuid) -> Option<usize> {
-        let key = (*id, u16::try_from(column).ok()?);
+    fn cell_len(&self, column: usize, id: &Uuid) -> Result<Option<usize>, WorldError> {
+        let key = (*id, u16::try_from(column).map_err(width)?);
         match self.entities.get(id) {
-            Some(&Presence::Gone) => None,
-            Some(&Presence::Fresh) => self.cells.get(&key).copied().flatten(),
+            Some(&Presence::Gone) => Ok(None),
+            Some(&Presence::Fresh) => Ok(self.cells.get(&key).copied().flatten()),
             None => match self.cells.get(&key) {
-                Some(&written) => written,
+                Some(&written) => Ok(written),
                 None => self.world.cell_len(column, id),
             },
         }
@@ -322,7 +322,7 @@ impl Tx<'_> {
         if trust == Trust::Wire && !(def.canonical)(&value) {
             return refuse(WorldError::Malformed(Defect::NotCanonical));
         }
-        let before: usize = self.cell_len(usize::from(column), &id).into_iter().sum();
+        let before: usize = self.cell_len(usize::from(column), &id)?.into_iter().sum();
         let after = self
             .bytes
             .saturating_sub(before)
@@ -350,7 +350,7 @@ impl Tx<'_> {
         if !self.is_alive(&id) {
             return refuse(WorldError::NoSuchEntity { id });
         }
-        let Some(held) = self.cell_len(usize::from(column), &id) else {
+        let Some(held) = self.cell_len(usize::from(column), &id)? else {
             return Ok(false);
         };
         self.charge(0)?;

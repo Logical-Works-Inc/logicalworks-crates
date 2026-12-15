@@ -74,3 +74,5 @@ The second part of the record index. The fields each record holds, and records 0
 | [0118](../0118-the-logical-ci-job-runs-on-hosted-linux-and-a-pull-request-runs-its-fast-gates.md) | The logical_ci job runs on hosted Linux, and a pull request runs its fast gates |
 | [0119](../0119-the-v7-generator-and-the-blocking-pool-are-caller-owned.md) | The UUIDv7 generator and the blocking pool are values the caller owns |
 | [0120](../0120-a-blocking-join-handle-resolves-to-a-result.md) | A blocking JoinHandle resolves to a Result, and nothing unwinds across the pool |
+| [0121](../0121-lgwks-search-and-lgwks-rag-join-the-workspace.md) | lgwks_search and lgwks_rag join the workspace |
+| [0122](../0122-the-workspace-carries-the-whole-lint-floor.md) | lgwks_std 8.0.0 carries the whole lint floor, and the crates on it follow |

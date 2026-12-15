@@ -186,7 +186,7 @@ impl Broker {
     /// let mut digest = String::new();
     /// let bound = session(&mut digest, "tenant-a")?;
     /// let owner = widget_owner(&mut digest, &broker, &bound)?;
-    /// let listener: SignalListener = Arc::new(|envelope| drop(envelope));
+    /// let listener: SignalListener = Arc::new(|_: &drishti::native_host::protocol::SignalEnvelope| {});
     /// let id = broker.subscribe(&owner, SignalPattern::new("forms.**".into(), None), listener)?;
     /// let held = broker.registered_subscriptions(&owner, Reach::Own)?;
     /// assert_eq!(held.iter().map(|view| view.id()).collect::<Vec<_>>(), [id]);
@@ -231,7 +231,7 @@ impl Broker {
     /// let mut digest = String::new();
     /// let bound = session(&mut digest, "tenant-a")?;
     /// let owner = widget_owner(&mut digest, &broker, &bound)?;
-    /// let listener: SignalListener = Arc::new(|envelope| drop(envelope));
+    /// let listener: SignalListener = Arc::new(|_: &drishti::native_host::protocol::SignalEnvelope| {});
     /// let id = broker.subscribe(&owner, SignalPattern::new("a".into(), None), listener)?;
     /// broker.unsubscribe(&owner, &id)?;
     /// // The slot is gone, so a second revocation is a denial.
@@ -493,7 +493,7 @@ fn admit_subscription(
 fn deliver(listeners: &[SignalListener], envelope: &SignalEnvelope) -> (usize, u64) {
     let started = std::time::Instant::now();
     for listener in listeners {
-        listener(envelope.clone());
+        listener(envelope);
     }
     let nanos = started.elapsed().as_nanos().min(u128::from(u64::MAX));
     // The value was just clamped to `u64::MAX`, so the low eight bytes are

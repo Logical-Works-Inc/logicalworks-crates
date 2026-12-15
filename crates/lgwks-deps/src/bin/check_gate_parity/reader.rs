@@ -57,6 +57,17 @@ pub(super) struct Manifest {
     pub(super) lanes: Vec<Lane>,
 }
 
+/// Whether a block `run:` is being collected, and how it joins its lines.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Block {
+    /// No block is being collected.
+    Idle,
+    /// A block that keeps its lines (`|`).
+    Literal,
+    /// A block that folds its lines into one (`>`).
+    Folded,
+}
+
 /// The state of the step being read.
 struct Reading {
     /// The jobs finished so far.
@@ -73,10 +84,8 @@ struct Reading {
     pending_name: Option<String>,
     /// The lines of the `run:` body so far.
     run_lines: Vec<String>,
-    /// Whether a block `run:` is being collected.
-    in_run: bool,
-    /// Whether the block folds its lines (`>`) rather than keeping them (`|`).
-    folded: bool,
+    /// Whether a block `run:` is being collected, and how it joins its lines.
+    block: Block,
     /// How many run steps the job has had.
     run_index: usize,
     /// Whether the `run:` being collected opened a `- run:` step.
@@ -102,8 +111,7 @@ impl Reading {
             in_steps: false,
             pending_name: None,
             run_lines: Vec::new(),
-            in_run: false,
-            folded: false,
+            block: Block::Idle,
             run_index: 0,
             loose: false,
             loose_runs: Vec::new(),
@@ -130,12 +138,15 @@ impl Reading {
     /// a block, anything else is the whole body.
     fn begin_run(&mut self, value: &str) {
         if matches!(value, "" | "|" | "|-" | ">" | ">-" | "|+" | ">+") {
-            self.in_run = true;
-            self.folded = value.starts_with('>');
+            self.block = if value.starts_with('>') {
+                Block::Folded
+            } else {
+                Block::Literal
+            };
             self.run_lines.clear();
         } else {
             self.run_lines = vec![value.to_owned()];
-            self.in_run = false;
+            self.block = Block::Idle;
             self.flush_run();
         }
     }
@@ -159,10 +170,10 @@ impl Reading {
 
     /// Ends the `run:` being collected, if any, as a step.
     fn flush_run(&mut self) {
-        if !self.in_run && self.run_lines.is_empty() {
+        if self.block == Block::Idle && self.run_lines.is_empty() {
             return;
         }
-        let run = if self.folded {
+        let run = if self.block == Block::Folded {
             self.run_lines
                 .iter()
                 .map(|line| line.trim_end())
@@ -184,8 +195,7 @@ impl Reading {
             self.run_index = self.run_index.saturating_add(1);
         }
         self.run_lines.clear();
-        self.in_run = false;
-        self.folded = false;
+        self.block = Block::Idle;
         self.loose = false;
     }
 
@@ -350,7 +360,7 @@ pub(super) fn read_workflow(text: &str) -> Vec<Job> {
             state.begin_run(value);
             continue;
         }
-        if state.in_run {
+        if state.block != Block::Idle {
             if let Some(body) = raw.strip_prefix("          ") {
                 state.run_lines.push(body.to_owned());
             } else if raw.trim().is_empty() {

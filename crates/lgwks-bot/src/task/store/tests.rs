@@ -165,14 +165,13 @@ fn a_ceiling_sized_noise_tail_is_trimmed_in_bounded_time() -> TestResult {
         bytes.push(state.to_be_bytes()[0]);
     }
     std::fs::write(scratch.path(), &bytes)?;
-    let started = std::time::Instant::now();
+    // A search that rescanned the tail per offset would hang here; the suite's slow-timeout
+    // (.config/nextest.toml) stops it, where a wall-clock assertion would measure the load.
     let store = RunStore::open(scratch.path())?;
-    let elapsed = started.elapsed();
     assert_eq!(
         store.committed_bytes(),
         kept,
         "noise holds no acknowledged record"
     );
-    assert!(elapsed.as_secs() < 5, "the search took {elapsed:?}");
     Ok(())
 }

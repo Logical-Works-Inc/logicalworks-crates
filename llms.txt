@@ -1,6 +1,6 @@
 # logicalworks-crates
 
-> **logicalworks-crates is the Rust crate estate behind Logical Works. It holds seven independently versioned crates: primitives with no async runtime required, automation that runs unattended, one AST across many languages, the `script!` proc macro, an audited dependency storefront, post-quantum signatures and sealing, and the Drishti frontend.**
+> **logicalworks-crates is the Rust crate estate behind Logical Works. It holds nine independently versioned crates. They cover primitives with no async runtime required, automation that runs unattended, one AST across many languages, the `script!` proc macro, an audited dependency storefront, post-quantum signatures and sealing, web search behind a pay-once cache, on-device private retrieval, and the Drishti frontend.**
 
 Source: https://github.com/Logical-Works-Inc/logicalworks-crates
 
@@ -14,6 +14,8 @@ Development index. Every link below resolves against `main` as it stood when thi
 - [lgwks_macros](https://docs.rs/lgwks_macros) — The syntax of `lgwks_bot::script!`, orchestration written as indented flows. Not a surface of its own: Rust requires a proc macro to live in its own crate, so use it through `lgwks_bot`
 - [lgwks_deps](https://docs.rs/lgwks_deps) — One audited place to opt into third-party stacks, plus `lgwks-deps check` and `lgwks-deps debug` to prove dependency and debugger wiring
 - [lgwks_auth](https://docs.rs/lgwks_auth) — Level 5 post-quantum signatures, key establishment and sealing, byte-exact to the IETF LAMPS composite drafts: ML-DSA-87 + ECDSA-P384, ML-KEM-1024 + ECDH-P384, SLH-DSA-SHAKE-256s root keys, AES-256-GCM sealing, fresh OS entropy per operation; COSE/CWT credentials, revocation lists that fail closed, and challenge sign-in
+- [lgwks_search](https://docs.rs/lgwks_search) — Web search through any pluggable provider behind a shared, identity-free SQLite cache, with cited AI answers over any OpenAI-compatible model.
+- [lgwks_rag](https://docs.rs/lgwks_rag) — On-device hybrid retrieval: SQLite FTS5 BM25 and Model2Vec static embeddings fused by reciprocal rank, with a private profile that reranks locally and syncs only sealed.
 - [drishti](https://docs.rs/drishti) — The Drishti frontend's design publication and reference core: Logical Works brand tokens, the eleven seeded ink effects, the GPU residency model, the Logic OS Canvas protocol, scene, motion and native host broker, a desktop preview window (feature `desktop`), and the `drishti` command over all of them. Its proof gates G01 to G15 stay blocked
 
 ## Documentation
@@ -22,6 +24,7 @@ Development index. Every link below resolves against `main` as it stood when thi
 - [Use cases and boundaries](https://github.com/Logical-Works-Inc/logicalworks-crates/blob/HEAD/docs/use-cases.md) — What each crate is for, what none of them is, how they differ from the crates a search finds first, agent security and in-process background work.
 - [Choosing a crate](https://github.com/Logical-Works-Inc/logicalworks-crates/blob/HEAD/docs/choosing-a-crate.md) — Which crate and feature for a need, the exact dependency graph, and the default-feature caveat on the zero-dependency core.
 - [Should I use logicalworks-crates?](https://github.com/Logical-Works-Inc/logicalworks-crates/blob/HEAD/docs/should-i-use.md) — The decision question a reader arrives with: who publishes this, when to use each crate, when not to, and what to use instead.
+- [Candidate architecture](https://github.com/Logical-Works-Inc/logicalworks-crates/blob/HEAD/docs/candidate-architecture.md) — The search and retrieval crates drawn as a graph: each node, the candidates weighed, and the measurement that reverses the choice.
 - [lgwks_bot, Temporal and raw tokio](https://github.com/Logical-Works-Inc/logicalworks-crates/blob/HEAD/docs/comparison-vs-temporal-tokio.md) — `lgwks_bot` against Temporal and raw tokio: tradeoffs, benchmarks and failure modes.
 - [Consumer guides](https://github.com/Logical-Works-Inc/logicalworks-crates/blob/HEAD/docs/guides/index.md) — Choose a crate, the versions in this tree, and the supported interface.
 - [lgwks_bot](https://github.com/Logical-Works-Inc/logicalworks-crates/blob/HEAD/docs/guides/lgwks-bot/index.md) — `lgwks_bot`: purpose, non-goals, and the supported versions.
@@ -118,7 +121,7 @@ Development index. Every link below resolves against `main` as it stood when thi
 - [Governance §5: completion and decision ledger 2026-09-23 and 2026-09-27](https://github.com/Logical-Works-Inc/logicalworks-crates/blob/HEAD/docs/governance/ledger-2026-09-23.md) — Governance §5 ledger, 2026-09-23 and 2026-09-27.
 - [Governance §5: completion and decision ledger 2026-09-21 and 2026-09-22](https://github.com/Logical-Works-Inc/logicalworks-crates/blob/HEAD/docs/governance/ledger-2026-09-21.md) — Governance §5 ledger, 2026-09-21 and 2026-09-22.
 - [Governance §5: completion and decision ledger 2026-09-21 campaigns and the standing doctrine of 2026-09-12](https://github.com/Logical-Works-Inc/logicalworks-crates/blob/HEAD/docs/governance/ledger-2026-09-12.md) — Governance §5 ledger: the 2026-09-21 campaigns and the standing doctrine of 2026-09-12.
-- [Changelog](https://github.com/Logical-Works-Inc/logicalworks-crates/blob/HEAD/CHANGELOG.md) — Per-release changes across all seven crates.
+- [Changelog](https://github.com/Logical-Works-Inc/logicalworks-crates/blob/HEAD/CHANGELOG.md) — Per-release changes across all nine crates.
 - [2026-09-21 cut, never published; ships as lgwks_std 0.7.0 / lgwks_bot 0.5.0 / lgwks_deps 0.1.13 above (1/13)](https://github.com/Logical-Works-Inc/logicalworks-crates/blob/HEAD/docs/changelog/12-2026-09-21-cut-never-published-p1.md) — The unpublished 2026-09-21 cut, page 1, linking its other twelve pages.
 - [Security policy](https://github.com/Logical-Works-Inc/logicalworks-crates/blob/HEAD/SECURITY.md) — Attack surface, reporting process, and advisories assessed.
 - [Product requirements](https://github.com/Logical-Works-Inc/logicalworks-crates/blob/HEAD/REQUIREMENTS.md) — The immutable product requirements, linking their six pages under `docs/requirements/`.

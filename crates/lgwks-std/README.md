@@ -60,13 +60,13 @@ One manifest key, three alternative lines. Use exactly one of them:
 [dependencies]
 # Zero external deps: defaults off, core selected. The default build is
 # `standard`, so a bare `lgwks_std = "5"` is NOT zero-dependency.
-lgwks_std = { version = "7", default-features = false, features = ["core"] }
+lgwks_std = { version = "8", default-features = false, features = ["core"] }
 
 # Only what you pick, with the defaults off.
-# lgwks_std = { version = "7", default-features = false, features = ["hash", "json"] }
+# lgwks_std = { version = "8", default-features = false, features = ["hash", "json"] }
 
 # Everything, the C-compiling HTTP stack included.
-# lgwks_std = { version = "7", features = ["full"] }
+# lgwks_std = { version = "8", features = ["full"] }
 ```
 The feature table, module reference, JSON and RON decoder notes, entropy target
 rules, walk threat models, time profile and glob text semantics are in the
@@ -102,8 +102,8 @@ Cargo metadata; Cargo.lock preserves the exact transitive provenance.
 
 ## Minimum supported Rust version
 
-Rust **1.98**, the `rust-version` in the manifest. The MSRV moves forward only
-when code or dependency requirements demand it.
+Rust **1.100.1**, the `rust-version` in the manifest. The MSRV moves forward only
+when code, a dependency or the estate guard demands it (ADR 0122).
 
 ## The other crates
 
@@ -116,5 +116,5 @@ when code or dependency requirements demand it.
 | [`lgwks_ast`](https://docs.rs/lgwks_ast) | Parse many languages into one AST type, with bounded traversal and typed diagnostics |
 | [`lgwks_deps`](https://docs.rs/lgwks_deps) | The audited storefront for third-party stacks, plus `lgwks-deps check` and `lgwks-deps debug` to prove dependency and debugger wiring |
 
-Logical Works Incorporated publishes `lgwks_std` as one of seven independently versioned crates in [logicalworks-crates](https://github.com/Logical-Works-Inc/logicalworks-crates#readme): `lgwks_std`, `lgwks_bot`, `lgwks_ast`, `lgwks_macros`, `lgwks_deps`, `lgwks_auth` and `drishti`.
+Logical Works Incorporated publishes `lgwks_std` as one of nine independently versioned crates in [logicalworks-crates](https://github.com/Logical-Works-Inc/logicalworks-crates#readme): `lgwks_std`, `lgwks_bot`, `lgwks_ast`, `lgwks_macros`, `lgwks_deps`, `lgwks_auth`, `lgwks_search`, `lgwks_rag` and `drishti`.
 [Should I use logicalworks-crates?](https://github.com/Logical-Works-Inc/logicalworks-crates/blob/HEAD/docs/should-i-use.md) says when to use each one and when to skip it. License: Apache-2.0, Copyright 2026 Logical Works Incorporated.

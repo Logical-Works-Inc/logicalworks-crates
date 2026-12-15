@@ -216,7 +216,12 @@ impl TenantStore {
             // late that one is noticed.
             let held = lock(&RELEASES.generation);
             if *held == seen {
-                drop(wait_timeout(&RELEASES.released, held, slice));
+                let (woke, verdict) = wait_timeout(&RELEASES.released, held, slice);
+                lgwks_std::trace::trace!(
+                    generation = *woke,
+                    timed_out = verdict.timed_out(),
+                    "tenant_store: the lock wait slice ended"
+                );
             }
         }
     }
