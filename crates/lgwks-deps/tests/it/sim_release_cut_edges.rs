@@ -159,7 +159,7 @@ fn relabeled(sites: &[Site], at: usize, label: &str) -> Vec<Site> {
 
 /// A mini tree on disk, read, and the same tree cut so that its first two sites
 /// (the `lgwks_bot` and `lgwks_std` manifests) change.
-fn mini_cut(root: &Path) -> Result<(Vec<Site>, Vec<Site>), Box<dyn Error>> {
+pub(crate) fn mini_cut(root: &Path) -> Result<(Vec<Site>, Vec<Site>), Box<dyn Error>> {
     lay_down(root)?;
     let before = read_tree(root)?;
     let plan = [
@@ -396,57 +396,6 @@ fn sim_release_cut_a_dot_directory_and_a_nested_checkout_are_not_walked() -> Tes
     }
     let real = fs::read_to_string(root.join("bench/Cargo.lock"))?;
     assert_ne!(real, lock, "the real nested lock is cut");
-    Ok(())
-}
-
-/// A file another writer changed after the tree was read is refused as `Changed`
-/// and left as that writer left it; the file before it was written, and nothing
-/// after it is.
-#[test]
-fn sim_release_cut_write_tree_refuses_a_file_changed_since_it_was_read() -> TestResult {
-    let scratch = Scratch::new("release-cut-changed")?;
-    let root = scratch.path().join("repo");
-    let (before, after) = mini_cut(&root)?;
-    let other = "[package]\nname = \"lgwks_std\"\nversion = \"8.0.1\"\n# another writer\n";
-    fs::write(root.join("crates/lgwks-std/Cargo.toml"), other)?;
-    let held = on_disk(&root)?;
-    let refused = write_tree(&root, &before, &after);
-    assert!(
-        matches!(&refused, Err(CutError::Changed { label }) if label == "crates/lgwks-std/Cargo.toml"),
-        "{refused:?}"
-    );
-    for (was, now) in held.iter().zip(on_disk(&root)?) {
-        let written = was.0 == "crates/lgwks-bot/Cargo.toml";
-        assert_eq!(was.1 != now.1, written, "{} after the refusal", was.0);
-    }
-    let kept = fs::read_to_string(root.join("crates/lgwks-std/Cargo.toml"))?;
-    assert_eq!(kept, other, "the other writer's file is left as it was");
-    Ok(())
-}
-
-/// A tree whose lock file another writer holds is refused as `Locked` and nothing
-/// is written; once the lock is released the same write goes through.
-#[test]
-fn sim_release_cut_write_tree_refuses_while_another_writer_holds_the_lock() -> TestResult {
-    let scratch = Scratch::new("release-cut-locked")?;
-    let root = scratch.path().join("repo");
-    let (before, after) = mini_cut(&root)?;
-    let other = fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(root.join(".release-pins.lock"))?;
-    other.try_lock()?;
-    let held = on_disk(&root)?;
-    let refused = write_tree(&root, &before, &after);
-    assert!(
-        matches!(&refused, Err(CutError::Locked { path }) if path.ends_with(".release-pins.lock")),
-        "{refused:?}"
-    );
-    assert_eq!(on_disk(&root)?, held, "a locked tree is not written");
-    drop(other);
-    let written = write_tree(&root, &before, &after)?;
-    assert!(!written.is_empty(), "the lock is released with its holder");
     Ok(())
 }
 

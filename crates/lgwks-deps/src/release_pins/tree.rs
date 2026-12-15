@@ -256,10 +256,11 @@ pub fn read_tree(root: &Path) -> Result<Vec<Site>, CutError> {
 /// `root`, found before the first write, [`CutError::Locked`] when another
 /// writer holds the tree's lock file (`.release-pins.lock`, taken for the writes
 /// only), [`CutError::Changed`] when a file no longer holds the text it was read
-/// with (it is left as the other writer left it, and nothing after it is
-/// written), and [`CutError::Io`] for a write that fails; files written before it stay written, and the same plan run again
-/// finishes the rest. `cargo run --locked` refuses a half-cut tree, so run the
-/// built `target/debug/release-pins` again.
+/// with (every file is checked once the lock is held, so nothing at all is
+/// written), and [`CutError::Io`] for a write that fails; files written before
+/// it stay written, and the same plan run again finishes the rest. `cargo run
+/// --locked` refuses a half-cut tree, so run the built
+/// `target/debug/release-pins` again.
 ///
 /// # Examples
 ///
@@ -302,9 +303,8 @@ pub fn write_tree(root: &Path, before: &[Site], after: &[Site]) -> Result<Vec<St
         return Ok(Vec::new());
     }
     let _held = lock_tree(root)?;
-    let mut written = Vec::with_capacity(changed.len());
-    for (path, old, new) in changed {
-        if read_text(&path)? != old.text {
+    for &(ref path, old, new) in &changed {
+        if read_text(path)? != old.text {
             return refuse(
                 CutError::Changed {
                     label: new.label.clone(),
@@ -312,6 +312,9 @@ pub fn write_tree(root: &Path, before: &[Site], after: &[Site]) -> Result<Vec<St
                 "write_tree",
             );
         }
+    }
+    let mut written = Vec::with_capacity(changed.len());
+    for (path, _, new) in changed {
         lgwks_std::fs::replace(&path, new.text.as_bytes())
             .map_err(|cause| io_at(&path)(io::Error::from(cause)))?;
         written.push(new.label.clone());

@@ -226,7 +226,9 @@ pub enum CutError {
         path: PathBuf,
     },
     /// A file no longer holds the text the cut was made over, so another
-    /// writer changed it after it was read and it is left as that writer left it.
+    /// writer changed it after it was read. Every file is checked before the
+    /// first replace, so the tree is left as that writer left it, with nothing
+    /// of this cut written.
     Changed {
         /// The site.
         label: String,
@@ -278,7 +280,7 @@ impl fmt::Display for CutError {
             Self::Changed { ref label } => {
                 write!(
                     formatter,
-                    "{label} changed after it was read; run the plan again"
+                    "{label} changed after it was read; nothing was written, run the plan again"
                 )
             }
         }

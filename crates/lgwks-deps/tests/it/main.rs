@@ -153,6 +153,8 @@ mod sim_register_policy;
 mod sim_release_cut;
 /// The release cut's bounds, refusals and grammars, each driven on its own branch.
 mod sim_release_cut_edges;
+/// Two writers over one tree: the lock, and a changed file refused before any write.
+mod sim_release_cut_writers;
 /// Every release pin site held to the member manifests under seeded drift.
 mod sim_release_pins;
 mod sim_requirements_pages;

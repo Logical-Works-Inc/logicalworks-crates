@@ -188,3 +188,37 @@ fn main() -> ExitCode {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{Failure, RECOVERY};
+    use lgwks_deps::release_pins::CutError;
+    use std::io;
+    use std::path::PathBuf;
+
+    /// A refusal found before any replace says nothing was written and carries no
+    /// recovery advice; only a failed write is followed by the recovery line.
+    #[test]
+    fn release_pins_changed_says_nothing_was_written_and_only_io_carries_recovery() {
+        let changed = Failure::Cut(CutError::Changed {
+            label: "Cargo.toml".to_owned(),
+        })
+        .to_string();
+        assert_eq!(
+            changed,
+            "Cargo.toml changed after it was read; nothing was written, run the plan again"
+        );
+        assert!(!changed.contains(RECOVERY), "{changed}");
+        let torn = Failure::Cut(CutError::Io {
+            path: PathBuf::from("Cargo.toml"),
+            cause: io::Error::other("disk full"),
+        })
+        .to_string();
+        assert!(torn.ends_with(RECOVERY), "{torn}");
+        let locked = Failure::Cut(CutError::Locked {
+            path: PathBuf::from(".release-pins.lock"),
+        })
+        .to_string();
+        assert!(!locked.contains(RECOVERY), "{locked}");
+    }
+}
