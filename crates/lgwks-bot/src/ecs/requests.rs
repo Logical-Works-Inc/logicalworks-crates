@@ -8,10 +8,11 @@
 //! request that panicked. Tenancy is the feed's, not the handler's: the host
 //! keeps one state per tenant and hands a request only its own tenant's, so no
 //! handler can read a neighbour's state however it is written. The tenants a
-//! feed holds are bounded ([`MAX_TENANTS`]); a request for one more first
-//! drops the tenants its worker holds nothing for (a state equal to
-//! `S::default()`) and is answered `503` without reaching the handler only
-//! when none could go. A tenant with state is never dropped.
+//! feed holds are bounded ([`MAX_TENANTS`], split evenly among its workers, a
+//! tenant's worker fixed by its name): a request for a tenant its worker has
+//! no room for replaces the oldest tenant that holds nothing (a state equal to
+//! `S::default()`, no command out) and is answered `503` without reaching the
+//! handler only when there is none. A tenant with state is never dropped.
 //!
 //! A handler is synchronous and runs only on the worker that owns its tenant,
 //! holding no lock: a request waits at most for the requests already queued

@@ -14,13 +14,15 @@
 //! included, answers its submitter `503` from its own `Drop`, so no edge
 //! future waits on a reply that will never come.
 //!
-//! A host holds at most [`MAX_TENANTS`] tenants. At the ceiling the worker
-//! that meets a newcomer first drops its own tenants that hold nothing (live
-//! state and checkpoint equal the default), and refuses the newcomer only when
-//! it freed none. A tenant with state is never dropped: a `Cell`'s state has
-//! no codec, so there is nowhere to put it.
+//! A host holds at most [`MAX_TENANTS`] tenants, split among its workers: each
+//! worker's shard owns `MAX_TENANTS / workers` slots (the remainder to the low
+//! shards) and the tenant's hash fixes its shard. A newcomer to a full shard
+//! replaces that shard's oldest tenant that holds nothing (live state and
+//! checkpoint equal the default) and has no command out, and is refused only
+//! when the shard has none. A tenant with state is never dropped: a `Cell`'s
+//! state has no codec, so there is nowhere to put it.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::VecDeque;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -28,6 +30,7 @@ use std::thread::{Builder, JoinHandle};
 
 use super::mailbox::{Mailbox, PushRefused};
 use super::reply::ReplySlot;
+use super::shard::{Admission, Shard, TenantCell};
 use super::{
     CHECKPOINT_BYTES, CHECKPOINT_EVERY, Cell, CellError, CellRefused, Delivery, EffectRunner,
     MAX_MESSAGE_BYTES, MAX_STEPS_PER_MESSAGE, MAX_WORKERS, RETRY_AFTER_MS, Steps, SubmitRefused,
@@ -37,12 +40,46 @@ use crate::journal::frame::SaturatingFrom;
 
 #[cfg(test)]
 mod sim_host;
+#[cfg(test)]
+mod sim_shard;
 
 /// FNV-1a offset basis over bytes.
 const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
 
 /// FNV-1a prime.
 const FNV_PRIME: u64 = 0x0100_0000_01b3;
+
+/// The workers a request for `workers` starts: at least one, at most
+/// [`MAX_WORKERS`], a power of two so the route is a mask.
+pub(crate) fn worker_count(workers: usize) -> usize {
+    workers.clamp(1, MAX_WORKERS).next_power_of_two()
+}
+
+/// FNV-1a over the tenant's bytes: the route hash.
+fn route_hash(tenant: &str) -> u64 {
+    let mut hash = FNV_OFFSET;
+    for byte in tenant.bytes() {
+        hash = (hash ^ u64::from(byte)).wrapping_mul(FNV_PRIME);
+    }
+    hash
+}
+
+/// The shard `tenant` lives in on a host of `workers` workers: the simulations'
+/// model of the route.
+#[cfg(test)]
+pub(crate) fn shard_of(tenant: &str, workers: usize) -> usize {
+    let mask = u64::saturating_from(worker_count(workers).saturating_sub(1));
+    usize::saturating_from(route_hash(tenant) & mask)
+}
+
+/// The tenants shard number `shard` of `workers` owns out of `ceiling`: an even
+/// split, the remainder to the low shards, so the shards sum to `ceiling`.
+pub(crate) fn shard_capacity(ceiling: usize, workers: usize, shard: usize) -> usize {
+    let count = worker_count(workers);
+    ceiling
+        .div_euclid(count)
+        .saturating_add(usize::from(shard < ceiling.rem_euclid(count)))
+}
 
 /// What a slot held open across a deferral hears when its message is refused. An
 /// edge answering a fresh request answers from the refusal and never reads this.
@@ -126,18 +163,6 @@ pub(crate) trait DynHost<M>: Send + Sync {
     fn close(&self);
 }
 
-/// One tenant's cell: its state and the command log it is the fold of.
-struct TenantCell<S, M> {
-    /// The live state: `checkpoint` folded with `tail`.
-    state: S,
-    /// The state as of the last checkpoint.
-    checkpoint: S,
-    /// Messages applied since the checkpoint, in order.
-    tail: Vec<M>,
-    /// The tail's total weight.
-    tail_bytes: usize,
-}
-
 /// What every worker of one host shares: the cell, the runner and the
 /// counters. No mailbox or join handle is here, so a worker never keeps its
 /// host alive.
@@ -152,11 +177,12 @@ struct HostCore<C> {
     settled: AtomicU64,
     /// Submissions refused before the cell.
     refused: AtomicU64,
-    /// Empty tenants dropped to make room at the ceiling.
+    /// Empty tenants dropped to make room in a full shard.
     evicted: AtomicU64,
     /// Contained panics rebuilt from the log.
     panicked: AtomicU64,
-    /// Tenants held across every worker, charged before a tenant is made.
+    /// Tenants held across every shard: a gauge each worker moves for its own
+    /// admissions and evictions. No decision reads it.
     tenants: AtomicU64,
 }
 
@@ -193,14 +219,24 @@ impl<C: Cell> CellHost<C> {
         workers: usize,
         mailbox_bound: usize,
     ) -> Result<Self, CellError> {
-        let count = workers.clamp(1, MAX_WORKERS).next_power_of_two();
+        Self::start_under(cell, runner, workers, mailbox_bound, MAX_TENANTS)
+    }
+
+    /// [`CellHost::start`] with `ceiling` tenants shared among the shards.
+    fn start_under(
+        cell: C,
+        runner: Arc<dyn EffectRunner>,
+        workers: usize,
+        mailbox_bound: usize,
+        ceiling: usize,
+    ) -> Result<Self, CellError> {
+        let count = worker_count(workers);
         let host = Self::with_boxes(cell, runner, count, mailbox_bound, false);
         for (worker, mailbox) in host.boxes.iter().enumerate() {
             let driver = Worker {
                 core: Arc::clone(&host.core),
                 mailbox: Arc::clone(mailbox),
-                table: BTreeMap::new(),
-                saturated: false,
+                shard: Shard::new(shard_capacity(ceiling, count, worker)),
             };
             let spawned = Builder::new()
                 .name(format!("lgwks-cell-{worker:02}"))
@@ -253,11 +289,8 @@ impl<C: Cell> CellHost<C> {
 
     /// The mailbox `tenant` routes to: FNV-1a over its bytes, masked.
     fn mailbox_of(&self, tenant: &str) -> Option<&Arc<Mailbox<Job<C::Message>>>> {
-        let mut hash = FNV_OFFSET;
-        for byte in tenant.bytes() {
-            hash = (hash ^ u64::from(byte)).wrapping_mul(FNV_PRIME);
-        }
-        self.boxes.get(usize::saturating_from(hash & self.mask))
+        self.boxes
+            .get(usize::saturating_from(route_hash(tenant) & self.mask))
     }
 
     /// Refuse the submission, logged and counted.
@@ -292,6 +325,18 @@ impl<C: Cell> CellHost<C> {
     fn shutdown(&self) {
         self.signal();
         join_workers(&self.workers, &self.core);
+    }
+
+    /// Hand the join to `start`, which runs it off this thread. When `start`
+    /// refuses, the join runs here: a blocked thread beats a worker nobody
+    /// joins.
+    fn join_elsewhere(&self, start: impl FnOnce(Box<dyn FnOnce() + Send>) -> std::io::Result<()>) {
+        let workers = Arc::clone(&self.workers);
+        let core = Arc::clone(&self.core);
+        if let Err(error) = start(Box::new(move || join_workers(&workers, &core))) {
+            lgwks_std::trace::warn!(%error, "cell: the join thread could not start; joining here");
+            join_workers(&self.workers, &self.core);
+        }
     }
 
     /// Whether any worker handle is left to join.
@@ -426,15 +471,12 @@ impl<C: Cell> Drop for CellHost<C> {
             join_workers(&self.workers, &self.core);
             return;
         }
-        let workers = Arc::clone(&self.workers);
-        let core = Arc::clone(&self.core);
-        let spawned = Builder::new()
-            .name("cell-join".to_owned())
-            .spawn(move || join_workers(&workers, &core));
-        if let Err(error) = spawned {
-            lgwks_std::trace::warn!(%error, "cell: the join thread could not start; joining here");
-            join_workers(&self.workers, &self.core);
-        }
+        self.join_elsewhere(|work| {
+            Builder::new()
+                .name("cell-join".to_owned())
+                .spawn(work)
+                .map(|_detached| ())
+        });
     }
 }
 
@@ -445,11 +487,7 @@ struct Worker<C: Cell> {
     /// This worker's mailbox.
     mailbox: Arc<Mailbox<Job<C::Message>>>,
     /// This worker's tenants, owned outright.
-    table: BTreeMap<Box<str>, TenantCell<C::State, C::Message>>,
-    /// Whether the last walk at the ceiling found every tenant holding state.
-    /// It stays set, so a newcomer past the ceiling costs no walk, until an
-    /// applied tenant holds nothing again.
-    saturated: bool,
+    shard: Shard<C::State, C::Message>,
 }
 
 impl<C: Cell> Worker<C> {
@@ -477,15 +515,34 @@ impl<C: Cell> Worker<C> {
         let Some(message) = job.message.take() else {
             return;
         };
-        let answer = match cell_of::<C>(
-            &self.core,
-            &mut self.table,
-            &mut self.saturated,
-            C::tenant(&message),
-        ) {
+        let tenant = C::tenant(&message);
+        let admitted = self.shard.admit(tenant);
+        match admitted {
+            Admission::Room => {
+                self.core.tenants.fetch_add(1, Ordering::AcqRel);
+            }
+            Admission::Replaced => {
+                self.core.evicted.fetch_add(1, Ordering::Relaxed);
+            }
+            Admission::Present | Admission::Refused => {}
+        }
+        let Shard {
+            ref mut table,
+            ref mut index,
+            ..
+        } = self.shard;
+        let cell = match admitted {
+            Admission::Refused => None,
+            Admission::Present | Admission::Room | Admission::Replaced => table.get_mut(tenant),
+        };
+        let answer = match cell {
             Some(cell) => {
                 let answer = apply_logged(&self.core, cell, message, &job.reply);
-                rearm::<C>(&mut self.saturated, cell);
+                if answer.is_none() {
+                    cell.hold(Arc::clone(&job.reply));
+                }
+                let empty = holds_nothing::<C>(cell);
+                Shard::file(index, cell, empty);
                 answer
             }
             None => {
@@ -499,9 +556,6 @@ impl<C: Cell> Worker<C> {
         }
     }
 }
-
-/// The tenants one worker owns.
-type Table<C> = BTreeMap<Box<str>, TenantCell<<C as Cell>::State, <C as Cell>::Message>>;
 
 /// Whether `cell` holds nothing a fresh tenant would not: its live state and
 /// its checkpoint are the default, so the tail folds to the default too and
@@ -519,77 +573,6 @@ fn holds_nothing<C: Cell>(cell: &TenantCell<C::State, C::Message>) -> bool {
             false
         }
     }
-}
-
-/// Forget a walk that found nothing to drop once `cell`, just applied to, holds
-/// nothing: the one change that makes the next walk worth its cost. The check
-/// runs only while the memo is set, so a host under the ceiling pays nothing.
-fn rearm<C: Cell>(saturated: &mut bool, cell: &TenantCell<C::State, C::Message>) {
-    if *saturated && holds_nothing::<C>(cell) {
-        *saturated = false;
-    }
-}
-
-/// Drop every tenant of `table` that holds nothing, uncharging each from the
-/// host. Returns how many went: one walk of the table, one comparison per
-/// tenant that holds state.
-fn evict_empty<C: Cell>(core: &HostCore<C>, table: &mut Table<C>) -> u64 {
-    let before = table.len();
-    table.retain(|_, cell| !holds_nothing::<C>(cell));
-    let gone = u64::saturating_from(before.saturating_sub(table.len()));
-    core.tenants.fetch_sub(gone, Ordering::AcqRel);
-    core.evicted.fetch_add(gone, Ordering::Relaxed);
-    gone
-}
-
-/// Charge one tenant against [`MAX_TENANTS`], dropping this worker's empty
-/// tenants first when the host is full. `saturated` remembers a walk that found
-/// none, so a flood of newcomers past the ceiling walks once, not once each.
-fn charge<C: Cell>(core: &HostCore<C>, table: &mut Table<C>, saturated: &mut bool) -> bool {
-    let ceiling = u64::saturating_from(MAX_TENANTS);
-    if core.tenants.fetch_add(1, Ordering::AcqRel) < ceiling {
-        return true;
-    }
-    core.tenants.fetch_sub(1, Ordering::AcqRel);
-    if *saturated {
-        return false;
-    }
-    if evict_empty(core, table) == 0 {
-        *saturated = true;
-        return false;
-    }
-    if core.tenants.fetch_add(1, Ordering::AcqRel) < ceiling {
-        return true;
-    }
-    core.tenants.fetch_sub(1, Ordering::AcqRel);
-    false
-}
-
-/// The tenant's cell in `table`, made on its first message while the host is
-/// under [`MAX_TENANTS`] or this worker can drop tenants that hold nothing to
-/// make room; `None` when it cannot.
-fn cell_of<'table, C: Cell>(
-    core: &HostCore<C>,
-    table: &'table mut Table<C>,
-    saturated: &mut bool,
-    tenant: &str,
-) -> Option<&'table mut TenantCell<C::State, C::Message>> {
-    if !table.contains_key(tenant) {
-        if !charge(core, table, saturated) {
-            lgwks_std::trace::warn!(tenant, "cell: the tenant ceiling refused a tenant");
-            return None;
-        }
-        table.insert(
-            tenant.into(),
-            TenantCell {
-                state: C::State::default(),
-                checkpoint: C::State::default(),
-                tail: Vec::new(),
-                tail_bytes: 0,
-            },
-        );
-    }
-    table.get_mut(tenant)
 }
 
 /// Append `message` to the tenant's log, apply it, and settle its answer; `None`

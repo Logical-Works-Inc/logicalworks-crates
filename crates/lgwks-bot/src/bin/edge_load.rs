@@ -349,7 +349,9 @@ fn plan(path: &str) -> Result<(), LoadError> {
 }
 
 /// Serve `app` on a fresh loopback port until stdin closes.
-fn serve_app<S: Clone + Default + PartialEq + Send + 'static>(app: App<S>) -> Result<(), LoadError> {
+fn serve_app<S: Clone + Default + PartialEq + Send + 'static>(
+    app: App<S>,
+) -> Result<(), LoadError> {
     serve_app_by(app, App::serve)
 }
 
