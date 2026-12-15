@@ -17,7 +17,7 @@
 //! The queue is bounded. A record past `capacity` is refused at once with
 //! [`AuditFault::Full`], which the broker turns into a refused decision. That
 //! refusal is the backpressure, and it never waits. A store that cannot commit
-//! (locked past [`BUSY_WAIT`], full disk, I/O error) answers
+//! (locked past `BUSY_WAIT`, full disk, I/O error) answers
 //! [`AuditFault::Unavailable`] to every record in that group, and no decision
 //! among them stands.
 

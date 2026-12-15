@@ -122,6 +122,8 @@ mod sim_check_report;
 #[cfg(unix)]
 mod sim_churn_slot;
 mod sim_dependency_policy;
+/// Every indexed member held to the docs.rs lane under seeded drift.
+mod sim_docs_index;
 mod sim_freshness_cli;
 mod sim_invariant_register;
 mod sim_job_limits;

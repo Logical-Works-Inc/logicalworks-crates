@@ -3473,7 +3473,7 @@ dependencies = [
 
 [[package]]
 name = "lgwks_search"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "lgwks_deps",
  "lgwks_rag",

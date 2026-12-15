@@ -480,3 +480,32 @@ fn recovery_json(run: &RecoveryRun) -> String {
         run.work_units
     )
 }
+
+#[cfg(test)]
+mod tests {
+    /// The overload mode returns its report and `main` runs it through `block_on_report`,
+    /// which writes the file once the runtime has stopped. Run through `block_on_mode`,
+    /// whose body must return `()`, the rig did not compile on main (E0271, #1287).
+    #[test]
+    fn the_overload_report_is_written_after_the_runtime_stops()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir =
+            std::env::temp_dir().join(format!("lgwks-overload-report-{}", std::process::id()));
+        std::fs::create_dir_all(&dir)?;
+        let path = dir.join("overload.json");
+        let named = path.to_str().ok_or("temp path is not UTF-8")?.to_owned();
+        let run = crate::block_on_report(Some(1), || async move {
+            Ok::<_, std::io::Error>(Some(crate::Report::new(
+                &named,
+                "{\"mode\":\"overload\"}".to_owned(),
+            )))
+        });
+        let written = run.and_then(|()| std::fs::read_to_string(&path).map_err(Into::into));
+        std::fs::remove_dir_all(&dir)?;
+        assert_eq!(
+            written?, "{\"mode\":\"overload\"}",
+            "the report lands whole at its --json path"
+        );
+        Ok(())
+    }
+}
