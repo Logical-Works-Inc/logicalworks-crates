@@ -312,24 +312,22 @@ fn sim_one_seed_replays_one_sign_in() -> Outcome {
     })
 }
 
-/// Source: #1270 (a verifier wedged for good at 1,024 issuers). Proves: a
-/// prune while the issuer's credential holds keeps it and its holder signs
-/// in; a prune at its expiry frees the slot, and its holder's credential then
-/// names an issuer this verifier no longer knows.
+/// Source: #1270 (a verifier wedged for good at 1,024 issuers). Proves, on the
+/// public path: `admit_at` below the bound admits a second issuer and prunes
+/// nothing, and the first issuer's holder still signs in. The full table and
+/// the kept key link are driven in `trust::sim_capacity`, which fills it
+/// without 1,024 root signatures.
 #[test]
-fn sim_a_pruned_issuer_is_gone_only_once_it_expired() -> Outcome {
+fn sim_admit_at_prunes_nothing_below_the_bound() -> Outcome {
     let mut w = world(0)?;
-    let expiry = year()?.expires();
-    check(w.trust.prune(T0 + DAY) == 0, || {
-        "a live issuer was pruned".to_owned()
-    })?;
-    w.trust.check(&w.credential, T0 + DAY)?;
-    check(w.trust.prune(expiry) == 1, || {
-        "an expired issuer stayed".to_owned()
-    })?;
-    refused(
-        w.trust.check(&w.credential, T0 + DAY),
-        AuthError::UnknownIssuer,
-        "a pruned issuer's holder",
+    let key = SigningKey::generate(&mut w.stream)?;
+    let second = w
+        .root
+        .certify("payroll", &key.verifying_key(), year()?, &mut w.stream)?;
+    let pruned = w.trust.admit_at(&second, T0 + DAY)?;
+    check(pruned == 0, || format!("{pruned} live issuers were pruned"))?;
+    check(
+        w.trust.check(&w.credential, T0 + DAY)?.subject() == "alice",
+        || "the first issuer's holder no longer checks".to_owned(),
     )
 }

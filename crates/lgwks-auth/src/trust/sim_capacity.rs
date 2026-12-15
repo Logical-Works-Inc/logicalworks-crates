@@ -54,14 +54,18 @@ fn the_1025th_issuer_is_refused() -> Result<(), AuthError> {
     Ok(())
 }
 
-/// A filler issuer valid in `window` whose key digest starts with `digest`.
-fn filler(key: &VerifyingKey, window: Window, digest: u16) -> Admitted {
-    let [high, low] = digest.to_be_bytes();
-    let key_digest = std::array::from_fn(|at| match at {
+/// A key digest that starts with `index`, one per filler.
+fn numbered(index: u16) -> [u8; 32] {
+    let [high, low] = index.to_be_bytes();
+    std::array::from_fn(|at| match at {
         0 => high,
         1 => low,
         _ => 0,
-    });
+    })
+}
+
+/// A filler issuer valid in `window` with key digest `key_digest`.
+fn filler(key: &VerifyingKey, window: Window, key_digest: [u8; 32]) -> Admitted {
     Admitted {
         name: "filler".to_owned(),
         key: key.clone(),
@@ -70,62 +74,109 @@ fn filler(key: &VerifyingKey, window: Window, digest: u16) -> Admitted {
     }
 }
 
-/// Source: #1270 (a verifier wedged for good at 1,024 issuers). Proves: a
-/// full table of expired issuers is freed by `prune(now)`, after which a new
-/// issuer is admitted; an expired issuer the root's list names, or whose key
-/// a live issuer shares, is kept, so revoking it still revokes that key; and a
-/// pruned issuer's list goes with it.
+/// The serial of filler `index`.
+fn serial(index: u16) -> [u8; 16] {
+    u128::from(index).to_be_bytes()
+}
+
+/// Source: #1270 (a verifier wedged for good at 1,024 issuers) and its risk
+/// review (a pruned serial must still revoke its key). Proves: a full table of
+/// expired issuers is freed by `prune(now)` and a pruned issuer's list goes
+/// with it; the key of pruned issuer 0, certified again as a live issuer, signs
+/// a holder in until the root lists serial 0, and then is revoked, as it would
+/// be had issuer 0 never been pruned.
 #[test]
 fn an_expired_issuer_frees_its_slot_and_a_revoked_key_stays_revoked() -> Result<(), AuthError> {
+    use lgwks_deps::sha3::{Digest as _, Sha3_256};
     let mut draws = Entropy::insecure_from_seed([0xCB; 32]);
     let root = RootSigningKey::generate(&mut draws)?;
     let key = SigningKey::generate(&mut draws)?;
+    let public = key.verifying_key();
     let year = Window::new(1_800_000_000, 1_831_536_000)?;
     let week = Window::new(1_800_000_000, 1_800_604_800)?;
+    let later = Window::new(1_800_000_050, 1_800_604_800)?;
     let old = Window::new(1_000, 2_000)?;
     let now = 1_800_000_100;
-    let certified = root.certify("billing", &key.verifying_key(), year, &mut draws)?;
+    let certified = root.certify("billing", &public, year, &mut draws)?;
+    let issuer = crate::Issuer::new(key, &certified)?;
+    let alice = SigningKey::generate(&mut draws)?;
+    let credential = issuer.issue("alice", &alice.verifying_key(), year, &mut draws)?;
+
     let mut trust = Trust::new(root.verifying_key());
-    let held = |serial| super::Held {
-        window: week,
-        serials: std::collections::BTreeSet::from([serial]),
-        digest: [0; 32],
-    };
-    let serial = |index: u16| u128::from(index).to_be_bytes();
+    let same_key: [u8; 32] = Sha3_256::digest(public.to_bytes()).into();
     for index in (0..=u16::MAX).take(MAX_ISSUERS) {
-        // Issuer 0 is expired but shares issuer 1's live key.
-        let entry = match index {
-            0 => filler(&key.verifying_key(), old, 1),
-            1 => filler(&key.verifying_key(), year, 1),
-            _ => filler(&key.verifying_key(), old, index),
+        let digest = if index == 0 {
+            same_key
+        } else {
+            numbered(index)
         };
-        trust.issuers.insert(serial(index), entry);
+        trust
+            .issuers
+            .insert(serial(index), filler(&public, old, digest));
     }
-    trust.update(&root.revoke(&[serial(2)], week, &mut draws)?, now)?;
-    trust.lists.insert(serial(1), held(serial(9)));
-    trust.lists.insert(serial(5), held(serial(9)));
+    trust.lists.insert(
+        serial(5),
+        super::Held {
+            window: week,
+            serials: std::collections::BTreeSet::new(),
+            digest: [0; 32],
+        },
+    );
     assert!(
         matches!(trust.admit(&certified), Err(AuthError::TooLarge { .. })),
         "the table is full before the prune"
     );
-
-    assert_eq!(trust.prune(now), MAX_ISSUERS.saturating_sub(3));
-    for kept in [0, 1, 2] {
-        assert!(
-            trust.issuers.contains_key(&serial(kept)),
-            "issuer {kept} must be kept"
-        );
-    }
-    assert!(trust.lists.contains_key(&serial(1)));
-    assert!(
-        !trust.lists.contains_key(&serial(5)),
-        "a pruned issuer's list stays"
-    );
-    trust.admit(&certified)?;
     assert_eq!(
-        trust.prune(now),
-        0,
-        "a second prune at the same time frees nothing"
+        trust.admit_at(&certified, now)?,
+        MAX_ISSUERS,
+        "every expired issuer is pruned to admit the new one"
     );
+    assert_eq!(trust.issuers.len(), 1, "only the new issuer stays");
+    assert!(
+        trust.lists.is_empty(),
+        "a pruned issuer's list goes with it"
+    );
+    assert_eq!(
+        trust.admit_at(&certified, now)?,
+        0,
+        "a re-admit prunes nothing"
+    );
+
+    trust.update(&root.revoke(&[], week, &mut draws)?, now)?;
+    trust.update(&issuer.revoke(&[], week, &mut draws)?, now)?;
+    assert_eq!(trust.check(&credential, now)?.subject(), "alice");
+    trust.update(&root.revoke(&[serial(0)], later, &mut draws)?, now)?;
+    assert_eq!(
+        trust.check(&credential, now).err(),
+        Some(AuthError::Revoked),
+        "a root list naming the pruned serial revokes its key"
+    );
+    Ok(())
+}
+
+/// Source: #1270's risk review (every table a verifier keeps is bounded).
+/// Proves: with room for one more pruned issuer, a prune frees one slot and
+/// keeps the other expired issuer admitted, so no key link is ever dropped.
+#[test]
+fn a_full_retired_record_keeps_an_expired_issuer_admitted() -> Result<(), AuthError> {
+    let mut draws = Entropy::insecure_from_seed([0xCC; 32]);
+    let root = RootSigningKey::generate(&mut draws)?;
+    let key = SigningKey::generate(&mut draws)?.verifying_key();
+    let old = Window::new(1_000, 2_000)?;
+    let mut trust = Trust::new(root.verifying_key());
+    trust.retired = (0..=u32::MAX)
+        .take(super::MAX_RETIRED.saturating_sub(1))
+        .map(|index| ([0xEE; 32], u128::from(index).to_be_bytes()))
+        .collect();
+    trust
+        .issuers
+        .insert(serial(1), filler(&key, old, numbered(1)));
+    trust
+        .issuers
+        .insert(serial(2), filler(&key, old, numbered(2)));
+    assert_eq!(trust.prune(3_000), 1, "only the room left is pruned");
+    assert_eq!(trust.issuers.len(), 1);
+    assert_eq!(trust.retired.len(), super::MAX_RETIRED);
+    assert_eq!(trust.prune(3_000), 0, "a full record prunes nothing");
     Ok(())
 }

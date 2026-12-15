@@ -7,8 +7,8 @@
 
 use super::{CliError, KEY_LIMIT, logged, read_bounded, read_secret, usage, within, write_new};
 use lgwks_auth::{
-    Challenge, Credential, Entropy, Identity, Issuer, Proof, Revocations, RootSigningKey,
-    RootVerifyingKey, SigningKey, Trust, VerifyingKey, Window,
+    AuthError, Challenge, Credential, Entropy, Identity, Issuer, Proof, Revocations,
+    RootSigningKey, RootVerifyingKey, SigningKey, Trust, VerifyingKey, Window,
 };
 use std::fs;
 use std::path::Path;
@@ -130,6 +130,7 @@ fn trust(dir: &str, now: u64) -> Result<Trust, CliError> {
     let mut trust = Trust::new(root);
     let mut lists = Vec::new();
     let mut listed = 0_usize;
+    let mut pruned = 0_usize;
     let entries = fs::read_dir(dir).map_err(|cause| super::io_error(dir, cause))?;
     for (index, entry) in entries.enumerate() {
         within(
@@ -140,7 +141,10 @@ fn trust(dir: &str, now: u64) -> Result<Trust, CliError> {
         let path = entry.map_err(|cause| super::io_error(dir, cause))?.path();
         match kind(&path)? {
             Some("issuer") => {
-                trust.admit(&Credential::from_bytes(&read_bounded(&path, KEY_LIMIT)?)?)?;
+                // A full table frees the issuers expired by `now`, which no
+                // check at `now` accepts, before it admits this one.
+                let issuer = Credential::from_bytes(&read_bounded(&path, KEY_LIMIT)?)?;
+                pruned = pruned.saturating_add(trust.admit_at(&issuer, now)?);
             }
             Some(_) => {
                 let bytes = read_bounded(&path, LIST_LIMIT)?;
@@ -153,7 +157,14 @@ fn trust(dir: &str, now: u64) -> Result<Trust, CliError> {
     }
     lists.sort_by_key(|list| list.window().not_before());
     for list in &lists {
-        trust.update(list, now)?;
+        match trust.update(list, now) {
+            // A pruned issuer's own list names no credential this verifier
+            // still accepts, so it is skipped rather than failing the run.
+            Err(AuthError::UnknownIssuer) if pruned > 0 => {
+                lgwks_std::trace::warn!(target: "lgwks_auth::cli", pruned, "skipped: a list from an issuer pruned as expired");
+            }
+            updated => updated?,
+        }
     }
     Ok(trust)
 }

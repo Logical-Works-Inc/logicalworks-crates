@@ -43,6 +43,8 @@ pub(crate) const MAX_REVOKED: usize = 65_536;
 pub(crate) const MAX_REVOCATIONS_BYTES: usize = 1_280 * 1024;
 /// The most issuers one verifier admits.
 pub(crate) const MAX_ISSUERS: usize = 1_024;
+/// The most pruned issuers one verifier remembers, as many as one list names.
+pub(crate) const MAX_RETIRED: usize = MAX_REVOKED;
 /// The longest an issuer's list lives: a withheld newer list can hide a
 /// revocation for at most this long (RFC 5280 §5.1.2.5 nextUpdate).
 const MAX_ISSUER_LIST_SECONDS: u64 = 31 * 86_400;
@@ -400,6 +402,9 @@ pub struct Trust {
     root_list: Option<Held>,
     /// Each issuer's newest list, by its credential's serial.
     lists: BTreeMap<Serial, Held>,
+    /// The key digest and serial of each pruned issuer, so a root list that
+    /// names the serial still revokes the key. At most [`MAX_RETIRED`].
+    retired: BTreeSet<([u8; 32], Serial)>,
 }
 
 impl Trust {
@@ -427,6 +432,7 @@ impl Trust {
             issuers: BTreeMap::new(),
             root_list: None,
             lists: BTreeMap::new(),
+            retired: BTreeSet::new(),
         }
     }
 
@@ -480,14 +486,20 @@ impl Trust {
         Ok(())
     }
 
-    /// Forgets each admitted issuer whose credential expired by `now`, with
-    /// its revocation list, and answers how many, so a verifier that rotates
-    /// issuers frees the slots [`Trust::admit`] counts (#1270).
+    /// Admits the issuer `credential` names as [`Trust::admit`] does, and when
+    /// the 1,024 slots are full, first forgets each issuer whose credential
+    /// expired by `now`. Answers how many it forgot, so a verifier that
+    /// rotates issuers is never wedged (#1270).
     ///
-    /// A pruned issuer changes no check at `now` or later: [`Trust::check`]
-    /// already refuses its credentials. One is kept while the root's held list
-    /// names it or a live issuer shares its key, because revoking one serial
-    /// revokes the key under every serial the root certified it.
+    /// A forgotten issuer's credentials are refused at `now` or later, as they
+    /// were. Its serial and key digest stay behind, at most 65,536 of them,
+    /// so a root list naming that serial still revokes the key under every
+    /// serial the root certified it, an issuer admitted later included.
+    ///
+    /// # Errors
+    ///
+    /// As [`Trust::admit`]; [`AuthError::TooLarge`] when no issuer had
+    /// expired by `now`, or 65,536 are already forgotten.
     ///
     /// ```
     /// # fn main() -> Result<(), lgwks_auth::AuthError> {
@@ -497,28 +509,39 @@ impl Trust {
     /// let year = lgwks_auth::Window::new(1_800_000_000, 1_831_536_000)?;
     /// let certified = root.certify("billing", &key.verifying_key(), year, &mut entropy)?;
     /// let mut trust = lgwks_auth::Trust::new(root.verifying_key());
-    /// trust.admit(&certified)?;
-    /// assert_eq!(trust.prune(1_800_000_100), 0);
-    /// assert_eq!(trust.prune(year.expires()), 1);
+    /// assert_eq!(trust.admit_at(&certified, 1_800_000_100)?, 0);
     /// # Ok(()) }
     /// ```
-    pub fn prune(&mut self, now: u64) -> usize {
-        let live_keys: BTreeSet<[u8; 32]> = self
+    pub fn admit_at(&mut self, credential: &Credential, now: u64) -> Result<usize, AuthError> {
+        match self.admit(credential) {
+            Err(AuthError::TooLarge { .. }) => {
+                let pruned = self.prune(now);
+                self.admit(credential)?;
+                Ok(pruned)
+            }
+            admitted => admitted.map(|()| 0),
+        }
+    }
+
+    /// Forgets each admitted issuer whose credential expired by `now`, with
+    /// its revocation list, keeping its serial and key digest in `retired`
+    /// while there is room; answers how many.
+    fn prune(&mut self, now: u64) -> usize {
+        let room = MAX_RETIRED.saturating_sub(self.retired.len());
+        let expired: Vec<Serial> = self
             .issuers
-            .values()
-            .filter(|issuer| now < issuer.window.expires())
-            .map(|issuer| issuer.key_digest)
+            .iter()
+            .filter(|entry| entry.1.window.expires() <= now)
+            .map(|entry| *entry.0)
+            .take(room)
             .collect();
-        let root_named = self.root_list.as_ref().map(|held| &held.serials);
-        let before = self.issuers.len();
-        self.issuers.retain(|serial, issuer| {
-            now < issuer.window.expires()
-                || live_keys.contains(&issuer.key_digest)
-                || root_named.is_some_and(|serials| serials.contains(serial))
-        });
-        let issuers = &self.issuers;
-        self.lists.retain(|serial, _| issuers.contains_key(serial));
-        before.saturating_sub(self.issuers.len())
+        for serial in &expired {
+            if let Some(issuer) = self.issuers.remove(serial) {
+                self.retired.insert((issuer.key_digest, *serial));
+            }
+            self.lists.remove(serial);
+        }
+        expired.len()
     }
 
     /// Loads a revocation list from the root or an admitted issuer, in place
@@ -641,7 +664,13 @@ impl Trust {
         let key_revoked = self.issuers.iter().any(|(revoked, other)| {
             other.key_digest == issuer.key_digest && root_list.serials.contains(revoked)
         });
-        ensure(!key_revoked, AuthError::Revoked)?;
+        // A pruned serial of the same key revokes it too.
+        let digest = issuer.key_digest;
+        let retired_revoked = self
+            .retired
+            .range((digest, [0; SERIAL_BYTES])..=(digest, [u8::MAX; SERIAL_BYTES]))
+            .any(|pruned| root_list.serials.contains(&pruned.1));
+        ensure(!key_revoked && !retired_revoked, AuthError::Revoked)?;
         let list = fresh(self.lists.get(&serial), now)?;
         ensure(
             !list.serials.contains(&credential.serial()),
