@@ -18,8 +18,10 @@ fn run() -> Result<(), GpuError> {
 
 ## What runs where
 
-GPUI 0.3.0 from crates.io picks the backend for the target. This crate has no
-platform code of its own.
+GPUI 0.3.0 from crates.io picks the backend for the target. On macOS this crate
+adds three things to GPUI. It asks AppKit whether the thread is the main thread.
+It stops AppKit's loop when the window closes, so `open` returns. GPUI's own quit
+would end the process. And `probe` asks Metal for the device, with no window.
 
 | Target | Backend | GPUI builds | Opens a window |
 |---|---|---|---|
@@ -42,6 +44,8 @@ same on every target with no display.
 | A scene holds 4,097 rectangles, or one that is not finite | `Scene::new` refuses it. |
 | A window runs for hours | The frame record keeps the last 4,096 gaps and counts the rest as shed. |
 | The clock runs backwards | The record counts a fault and adds no gap. |
+| macOS, a call from a thread that is not the main thread | `probe` and `open` say `NotMainThread`. |
+| macOS, a second `open` in one process | `open` says `RunSpent`. AppKit starts once in each process. |
 
 Time comes from a `Clock` you pass in. `open` uses the process clock and
 `open_with_clock` takes yours.

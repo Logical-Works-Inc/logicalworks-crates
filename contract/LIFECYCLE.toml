@@ -536,6 +536,34 @@ last_reviewed = "2026-12-15"
 review = "docs/adr/0123-gpu-acceleration-returns-as-the-lgwks-gpu-crate.md"
 
 [[lifecycle]]
+crate = "objc2"
+replacement = "A first-party macOS platform layer in the drishti native seat that owns the main thread."
+removal_trigger = "gpui leaves lgwks_gpu, or GPUI's macOS platform returns from its run loop and checks the main thread itself."
+last_reviewed = "2026-12-15"
+review = "docs/adr/0123-gpu-acceleration-returns-as-the-lgwks-gpu-crate.md"
+
+[[lifecycle]]
+crate = "objc2-app-kit"
+replacement = "A first-party macOS platform layer in the drishti native seat that owns the run loop."
+removal_trigger = "gpui leaves lgwks_gpu, or GPUI's macOS quit stops the run loop instead of ending the process."
+last_reviewed = "2026-12-15"
+review = "docs/adr/0123-gpu-acceleration-returns-as-the-lgwks-gpu-crate.md"
+
+[[lifecycle]]
+crate = "objc2-foundation"
+replacement = "A first-party macOS platform layer in the drishti native seat that reads Foundation types."
+removal_trigger = "objc2-app-kit and objc2-metal both leave lgwks_gpu."
+last_reviewed = "2026-12-15"
+review = "docs/adr/0123-gpu-acceleration-returns-as-the-lgwks-gpu-crate.md"
+
+[[lifecycle]]
+crate = "objc2-metal"
+replacement = "A first-party Metal device layer in the drishti native seat."
+removal_trigger = "gpui leaves lgwks_gpu, or GPUI reports the Metal device a macOS window draws on."
+last_reviewed = "2026-12-15"
+review = "docs/adr/0123-gpu-acceleration-returns-as-the-lgwks-gpu-crate.md"
+
+[[lifecycle]]
 crate = "cosmic-text"
 replacement = "A text shaping module in the drishti native seat covering the preview's glyph layout."
 removal_trigger = "The preview shapes text through an estate engine with equal goldens and no consumer remains."

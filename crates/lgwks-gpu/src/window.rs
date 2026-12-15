@@ -11,9 +11,10 @@ const MAX_FRAMES: u32 = 36_000;
 /// Open a window, draw `scene` for `frames` frames, close it, and report the frame timings.
 ///
 /// Time is read from the process's monotonic clock; [`open_with_clock`] takes another.
-/// The platform loop owns the calling thread until the window closes, and macOS
-/// needs that thread to be the main thread. Only macOS and Windows build a window
-/// in this release; every other target answers [`GpuError::Unsupported`].
+/// The platform loop owns the calling thread until the window closes, then the
+/// call returns. macOS needs that thread to be the main thread, and runs one
+/// window per process, because AppKit launches once. Only macOS and Windows
+/// build a window in this release; every other target answers [`GpuError::Unsupported`].
 ///
 /// # Errors
 ///
@@ -21,8 +22,9 @@ const MAX_FRAMES: u32 = 36_000;
 /// [`GpuError::Unsupported`] on a target with no window,
 /// [`GpuError::NoDisplay`] on a host with no display, [`GpuError::Window`] when the
 /// platform or its GPU backend refuses, [`GpuError::Stopped`] when the window
-/// closes before the last frame, and [`GpuError::NotMainThread`] on macOS when
-/// called off the process's main thread. Tests: `open_draws_every_frame_or_refuses_typed`
+/// closes before the last frame, [`GpuError::NotMainThread`] on macOS when
+/// called off the process's main thread, and [`GpuError::RunSpent`] on macOS
+/// when this process has already opened its window. Tests: `open_draws_every_frame_or_refuses_typed`
 /// and `window_on_the_main_thread_draws_every_frame_or_answers_typed`.
 ///
 /// # Examples

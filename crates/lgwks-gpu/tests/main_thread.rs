@@ -25,18 +25,54 @@ impl Clock for Ticking {
     }
 }
 
+/// A scene of one rectangle.
+fn scene() -> Result<Scene, GpuError> {
+    Scene::new(vec![Rect::new(8.0, 8.0, 64.0, 32.0, 0x00ee_5522)])
+}
+
+/// macOS asks AppKit, not the thread's name: a spawned thread named "main" is
+/// refused before GPUI could panic on it.
+fn named_main_is_not_main() -> Result<(), Box<dyn Error>> {
+    if !cfg!(target_os = "macos") {
+        return Ok(());
+    }
+    let answer = std::thread::Builder::new()
+        .name("main".to_owned())
+        .spawn(lgwks_gpu::probe)?
+        .join()
+        .map_err(|_| "the probe thread panicked")?;
+    if answer != Err(GpuError::NotMainThread) {
+        return Err(format!("a thread named main got {answer:?}").into());
+    }
+    Ok(())
+}
+
+/// macOS runs one window per process, so a second `open` after one that drew
+/// is refused typed, and the call returns rather than ending the process.
+fn second_open_after_a_drawn_one() -> Result<(), Box<dyn Error>> {
+    let again = lgwks_gpu::open_with_clock(scene()?, 1, Ticking(AtomicU64::new(0)));
+    match again {
+        Err(GpuError::RunSpent) if cfg!(target_os = "macos") => Ok(()),
+        Ok(timings) if !cfg!(target_os = "macos") && timings.frames == 1 => Ok(()),
+        other => Err(format!("a second open answered {other:?}").into()),
+    }
+}
+
 /// Probe, then draw: a window that drew every frame passes, and so does a typed
 /// answer of no GPUI or no display. A refusal off the main thread here fails,
-/// because this case runs on `main`.
+/// because this case runs on `main`. On macOS a returning `open` is the proof
+/// that AppKit's loop stopped instead of ending the process.
 fn window_on_the_main_thread() -> Result<(), Box<dyn Error>> {
+    named_main_is_not_main()?;
     let availability = lgwks_gpu::probe()?;
-    let scene = Scene::new(vec![Rect::new(8.0, 8.0, 64.0, 32.0, 0x00ee_5522)])?;
-    let opened = lgwks_gpu::open_with_clock(scene, FRAMES, Ticking(AtomicU64::new(0)));
+    let opened = lgwks_gpu::open_with_clock(scene()?, FRAMES, Ticking(AtomicU64::new(0)));
     let mut out = std::io::stdout().lock();
     writeln!(out, "probe: {availability:?}")?;
     match (availability, opened) {
         (_, Ok(timings)) if timings.frames == u64::from(FRAMES) && timings.clock_faults == 0 => {
             writeln!(out, "open: {} of {FRAMES} frames drew", timings.frames)?;
+            second_open_after_a_drawn_one()?;
+            writeln!(out, "second open: answered as the platform allows")?;
             Ok(())
         }
         (Availability::Unsupported, Err(GpuError::Unsupported))

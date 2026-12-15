@@ -57,7 +57,8 @@ pub enum Availability {
 /// A host with no display answers [`Availability::Headless`] and a display with no
 /// GPU backend answers [`Availability::NoBackend`]; neither is an error, so a server
 /// can call this at start-up and branch. A target that builds no window answers
-/// [`Availability::Unsupported`]. macOS needs the main thread.
+/// [`Availability::Unsupported`]. macOS needs the main thread, and answers from
+/// Metal with no window, so the process keeps its one window run for [`crate::open`].
 ///
 /// # Errors
 ///

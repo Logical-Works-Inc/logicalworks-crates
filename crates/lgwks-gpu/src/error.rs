@@ -43,6 +43,9 @@ pub enum GpuError {
     /// macOS runs a window on the process's main thread only, and this call came
     /// from another thread. Call `open` or `probe` from `main`.
     NotMainThread,
+    /// macOS gives a process one window run, because AppKit announces launch
+    /// once, and this process has had it.
+    RunSpent,
     /// The platform refused to open the window or to start its GPU backend.
     Window {
         /// What the platform said.
@@ -79,6 +82,10 @@ impl fmt::Display for GpuError {
             Self::NotMainThread => write!(
                 formatter,
                 "a macOS window opens on the process's main thread only"
+            ),
+            Self::RunSpent => write!(
+                formatter,
+                "a macOS process runs one window, and this one has run it"
             ),
             Self::Window { ref cause } => write!(formatter, "the platform refused: {cause}"),
             Self::Stopped { drawn, wanted } => {
