@@ -19,8 +19,9 @@
 //! shards) and the tenant's hash fixes its shard. A newcomer to a full shard
 //! replaces that shard's oldest tenant that holds nothing (live state and
 //! checkpoint equal the default) and has no command out, and is refused only
-//! when the shard has none. A tenant with state is never dropped: a `Cell`'s
-//! state has no codec, so there is nowhere to put it.
+//! when the shard has none. A tenant with state is never dropped
+//! (`a_full_host_never_evicts_a_tenant_with_state`): a `Cell`'s state has no
+//! codec, so there is nowhere to put it.
 
 use std::collections::VecDeque;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -96,6 +97,9 @@ pub(crate) struct HostCounts {
     /// Tenants dropped at the ceiling because they held nothing: default state
     /// and default checkpoint. A tenant with state is never counted here.
     pub(crate) evicted: u64,
+    /// Looks at the tenants parked behind a command out, after a reply settled
+    /// without its answer reaching the shard.
+    pub(crate) swept: u64,
     /// Tenants the host holds state for.
     pub(crate) tenants: usize,
     /// Panics the host contained and rebuilt from.
@@ -179,6 +183,8 @@ struct HostCore<C> {
     refused: AtomicU64,
     /// Empty tenants dropped to make room in a full shard.
     evicted: AtomicU64,
+    /// Looks at parked tenants.
+    swept: AtomicU64,
     /// Contained panics rebuilt from the log.
     panicked: AtomicU64,
     /// Tenants held across every shard: a gauge each worker moves for its own
@@ -276,6 +282,7 @@ impl<C: Cell> CellHost<C> {
                 settled: AtomicU64::new(0),
                 refused: AtomicU64::new(0),
                 evicted: AtomicU64::new(0),
+                swept: AtomicU64::new(0),
                 panicked: AtomicU64::new(0),
                 tenants: AtomicU64::new(0),
             }),
@@ -450,6 +457,7 @@ impl<C: Cell> DynHost<C::Message> for CellHost<C> {
             settled: self.core.settled.load(Ordering::Relaxed),
             refused: self.core.refused.load(Ordering::Relaxed),
             evicted: self.core.evicted.load(Ordering::Relaxed),
+            swept: self.core.swept.load(Ordering::Relaxed),
             tenants: usize::saturating_from(self.core.tenants.load(Ordering::Acquire)),
             panicked: self.core.panicked.load(Ordering::Relaxed),
         }
@@ -517,6 +525,10 @@ impl<C: Cell> Worker<C> {
         };
         let tenant = C::tenant(&message);
         let admitted = self.shard.admit(tenant);
+        let swept = self.shard.take_swept();
+        if swept > 0 {
+            self.core.swept.fetch_add(swept, Ordering::Relaxed);
+        }
         match admitted {
             Admission::Room => {
                 self.core.tenants.fetch_add(1, Ordering::AcqRel);

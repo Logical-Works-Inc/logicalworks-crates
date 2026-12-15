@@ -194,6 +194,9 @@ pub struct RequestCounts {
     /// Tenants dropped at the ceiling because they held nothing; one that
     /// holds state is never dropped.
     pub evicted: u64,
+    /// Looks at the tenants parked behind a command out, after a reply settled
+    /// without its answer reaching the tenant's worker.
+    pub swept: u64,
     /// Tenants the feed holds state for.
     pub tenants: usize,
     /// Handler panics the host contained and rebuilt the tenant from its log.
@@ -441,6 +444,7 @@ impl RequestFeed {
             settled,
             refused,
             evicted,
+            swept,
             tenants,
             panicked,
         } = self.host.counts();
@@ -448,6 +452,7 @@ impl RequestFeed {
             settled,
             refused,
             evicted,
+            swept,
             tenants,
             panicked,
             probes: self.probes.load(Ordering::Relaxed),

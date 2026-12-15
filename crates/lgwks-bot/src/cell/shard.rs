@@ -7,7 +7,8 @@
 //! and no command of it is out. The index holds exactly the evictable tenants,
 //! ordered by admission, so a full shard drops the first entry of the index, its
 //! oldest evictable tenant, and the same history always drops the same one.
-//! A newcomer costs `O(log n)` however many tenants the shard holds.
+//! A newcomer costs one index pop however many tenants the shard holds
+//! (`sim_a_flood_of_newcomers_at_a_full_shard_costs_one_comparison_each`).
 //!
 //! A tenant that holds nothing but has a command out is parked, outside the
 //! index, and filed again when the answer applies. A reply settled without its
@@ -174,9 +175,17 @@ pub(super) struct Shard<S, M> {
     capacity: usize,
     /// The admission number the next tenant takes.
     next_seq: u64,
+    /// Looks at the parked tenants since the host last took the count.
+    swept: u64,
 }
 
 impl<S: Default, M> Shard<S, M> {
+    /// The looks at the parked tenants since the last call, for the host's
+    /// counter.
+    pub(super) fn take_swept(&mut self) -> u64 {
+        std::mem::take(&mut self.swept)
+    }
+
     /// An empty shard of `capacity` tenants.
     pub(super) fn new(capacity: usize) -> Self {
         Self {
@@ -184,6 +193,7 @@ impl<S: Default, M> Shard<S, M> {
             filing: Filing::new(),
             capacity,
             next_seq: 0,
+            swept: 0,
         }
     }
 
@@ -234,6 +244,7 @@ impl<S: Default, M> Shard<S, M> {
 
     /// File again the parked tenants whose replies have all settled.
     fn release_settled(&mut self) {
+        self.swept = self.swept.saturating_add(1);
         let names: Vec<Box<str>> = self.filing.parked.values().cloned().collect();
         for name in names {
             if let Some(cell) = self.table.get_mut(&name) {

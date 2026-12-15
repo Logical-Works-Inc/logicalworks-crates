@@ -20,9 +20,9 @@ pub(crate) enum Limit {
     Bytes,
     /// Bytes of one value.
     ValueBytes,
-    /// Operations in one transaction.
+    /// Operations per transaction.
     TxOps,
-    /// Payload bytes in one transaction.
+    /// Payload bytes per transaction.
     ChangeBytes,
     /// Bytes of one change set on the wire.
     WireBytes,
