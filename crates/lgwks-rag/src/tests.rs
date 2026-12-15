@@ -136,12 +136,14 @@ fn a_0_1_file_moves_its_documents_into_the_engine_before_dropping_them() -> Resu
         .iter()
         .flat_map(|value| value.to_le_bytes())
         .collect();
-    let tables = |store: &lgwks_deps::storefront::rusqlite::Connection| {
-        store.query_row(
-            "SELECT count(*) FROM sqlite_master WHERE name IN ('docs', 'chunks')",
+    let shape = |store: &lgwks_deps::storefront::rusqlite::Connection| {
+        let tables = store.query_row(
+            "SELECT count(*) FROM sqlite_master WHERE name IN ('docs', 'chunks', 'chunks_fts')",
             [],
             |row| row.get::<_, u32>(0),
-        )
+        )?;
+        let version = store.pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))?;
+        Ok::<_, lgwks_deps::storefront::rusqlite::Error>((tables, version))
     };
     {
         let store = lgwks_deps::sqlite::open(&path).map_err(RagError::store)?;
@@ -176,8 +178,8 @@ fn a_0_1_file_moves_its_documents_into_the_engine_before_dropping_them() -> Resu
     );
     let left_by = |cause: &str| -> Result<(), RagError> {
         let store = lgwks_deps::sqlite::open(&path).map_err(RagError::store)?;
-        let held = tables(&store).map_err(RagError::store)?;
-        assert_eq!(held, 2, "an open {cause} refuses drops nothing");
+        let held = shape(&store).map_err(RagError::store)?;
+        assert_eq!(held, (3, 1), "an open {cause} refuses leaves a 0.1 file");
         Ok(())
     };
     left_by("the model check")?;
@@ -196,7 +198,7 @@ fn a_0_1_file_moves_its_documents_into_the_engine_before_dropping_them() -> Resu
     let hits = index.search("flights", 5)?;
     let found: Vec<(&str, &str)> = hits.iter().map(|hit| (hit.doc_id(), hit.title())).collect();
     let store = lgwks_deps::sqlite::open(&path).map_err(RagError::store)?;
-    let left = tables(&store).map_err(RagError::store)?;
+    let left = shape(&store).map_err(RagError::store)?;
     drop((index, store));
     std::fs::remove_dir_all(&dir).map_err(RagError::store)?;
     assert_eq!(
@@ -204,7 +206,7 @@ fn a_0_1_file_moves_its_documents_into_the_engine_before_dropping_them() -> Resu
         [("note", "Trip")],
         "the 0.1 document is in the engine"
     );
-    assert_eq!(left, 0, "and only then are the 0.1 tables gone");
+    assert_eq!(left, (0, 2), "and only then are the 0.1 tables gone");
     let both = BTreeMap::from([("h0".to_owned(), 1), ("h1".to_owned(), 1)]);
     assert_eq!(versions, both, "the carry deleted no engine version");
     Ok(())

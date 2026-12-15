@@ -6,11 +6,11 @@ use lgwks_deps::storefront::rusqlite::{self, OptionalExtension, params};
 use crate::RagError;
 use crate::profile::Profile;
 
-/// Version 1 is the 0.1 file, which held passages too. Version 2 drops its
-/// full-text index: passages live in the engine now (ADR 0126). Its `docs` and
-/// `chunks` tables stay until `carry` has moved them into the engine.
-pub(crate) const MIGRATIONS: &[&str] = &[
-    "
+/// Version 1 is the 0.1 file, which held passages too. Passages live in the
+/// engine now (ADR 0126), so version 2 is [`CARRIED`], which `carry` commits
+/// with the move itself: until the passages are in the engine the file stays
+/// a 0.1 file.
+pub(crate) const MIGRATIONS: &[&str] = &["
     CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;
     CREATE TABLE docs(id TEXT PRIMARY KEY, title TEXT NOT NULL, hash TEXT NOT NULL) WITHOUT ROWID;
     CREATE TABLE chunks(
@@ -31,13 +31,17 @@ pub(crate) const MIGRATIONS: &[&str] = &[
         INSERT INTO chunks_fts(chunks_fts, rowid, text) VALUES ('delete', old.rowid, old.text);
     END;
     CREATE TABLE profile(id INTEGER PRIMARY KEY CHECK (id = 1), record BLOB NOT NULL);
-",
-    "
+"];
+
+/// The step to version 2: drop the 0.1 passage tables once their passages
+/// are in the engine.
+pub(super) const CARRIED: &str = "
     DROP TRIGGER chunks_ai;
     DROP TRIGGER chunks_ad;
     DROP TABLE chunks_fts;
-",
-];
+    DROP TABLE chunks;
+    DROP TABLE docs;
+";
 
 /// How many events shaped the stored profile.
 #[cfg(test)]

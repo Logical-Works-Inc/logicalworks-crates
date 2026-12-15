@@ -21,7 +21,7 @@ pub use doc::{Doc, Hit};
 pub(crate) use store::MIGRATIONS;
 #[cfg(test)]
 pub(crate) use store::profile_events;
-use store::{load_profile, save_profile};
+use store::{CARRIED, load_profile, save_profile};
 
 /// What a caller hands the index and what a search hands back.
 mod doc;
@@ -118,7 +118,11 @@ impl<E: Embedder> Index<E> {
     /// ```
     pub fn open(path: &Path, engine: Engine, embedder: E) -> Result<Self, RagError> {
         let mut connection = lgwks_deps::sqlite::open(path).map_err(RagError::store)?;
-        lgwks_deps::sqlite::migrate(&connection, 2, MIGRATIONS).map_err(RagError::store)?;
+        match lgwks_deps::sqlite::migrate(&connection, 1, MIGRATIONS) {
+            // Version 2 is a carried file, which this open reads as it is.
+            Ok(_) | Err(lgwks_deps::sqlite::SqliteError::Downgrade { found: 2, .. }) => {}
+            Err(error) => return refuse(RagError::store(error)),
+        }
         connection
             .execute(
                 "INSERT OR IGNORE INTO meta(key, value) VALUES ('model', ?1)",
@@ -503,9 +507,9 @@ fn finished(held: &BTreeMap<String, usize>, hash: &str, parts: usize) -> bool {
     held.len() == 1 && held.get(hash) == Some(&parts)
 }
 
-/// Move a 0.1 file's documents into the engine, then drop its passage tables,
-/// under one write lock: a second opener waits, then finds nothing to move. A
-/// refused carry rolls back and keeps the tables for the next open. The
+/// Move a 0.1 file's documents into the engine, then drop its passage tables
+/// and mark it version 2, under one write lock: a second opener waits, then
+/// finds the file carried. A refused carry rolls back and leaves a 0.1 file. The
 /// vectors are the file's own, from the same model; no engine version is
 /// deleted, since another device may have written a newer one, and the next
 /// add of the document folds them.
@@ -517,14 +521,10 @@ fn carry(
     let tx = connection
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(RagError::store)?;
-    let tables: i64 = tx
-        .query_row(
-            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('docs', 'chunks')",
-            [],
-            |row| row.get(0),
-        )
+    let version: u32 = tx
+        .pragma_query_value(None, "user_version", |row| row.get(0))
         .map_err(RagError::store)?;
-    if tables == 0 {
+    if version >= 2 {
         return Ok(());
     }
     let docs: Vec<(String, String, String)> = tx
@@ -563,7 +563,8 @@ fn carry(
         engine.replace(doc, title, hash, &[], &stored)?;
     }
     drop(chunks);
-    tx.execute_batch("DROP TABLE chunks; DROP TABLE docs;")
+    tx.execute_batch(CARRIED).map_err(RagError::store)?;
+    tx.pragma_update(None, "user_version", 2)
         .map_err(RagError::store)?;
     tx.commit().map_err(RagError::store)?;
     if !docs.is_empty() {
