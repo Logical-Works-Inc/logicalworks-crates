@@ -143,10 +143,7 @@ pub(crate) struct OverloadShape {
 /// baseline's. The conservation counters come from the same gate as every other run,
 /// so "nothing was lost or duplicated while it recovered" is checked rather than
 /// assumed.
-async fn overload_run(
-    side: Side,
-    shape: OverloadShape,
-) -> Result<RecoveryRun, GateRefusal> {
+async fn overload_run(side: Side, shape: OverloadShape) -> Result<RecoveryRun, GateRefusal> {
     let OverloadShape {
         bound,
         knee_rate,

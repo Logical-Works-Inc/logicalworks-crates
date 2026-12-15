@@ -29,7 +29,7 @@ const MAX_DEPTH: usize = 32;
 const OPTIONAL: [(&str, &str); 6] = [
     (
         "CHANGELOG.md",
-        "Per-release changes across all seven crates",
+        "Per-release changes across all nine crates",
     ),
     (
         "SECURITY.md",

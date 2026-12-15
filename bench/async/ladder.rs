@@ -4,7 +4,6 @@
 //!
 //! Moved from `main.rs` for #639; the behaviour it exercised is unchanged.
 
-
 use lgwks_std::trace::info;
 
 use crate::async_stats;

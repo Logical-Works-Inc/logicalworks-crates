@@ -211,7 +211,10 @@ impl std::fmt::Display for GateRefusal {
                 "{label}: {terminal} of {admitted} admitted arrivals reached a terminal state"
             ),
             Self::InFlight { label, in_flight } => {
-                write!(f, "{label}: {in_flight} tasks still in flight after the drain")
+                write!(
+                    f,
+                    "{label}: {in_flight} tasks still in flight after the drain"
+                )
             }
             Self::NotConcurrent {
                 label,

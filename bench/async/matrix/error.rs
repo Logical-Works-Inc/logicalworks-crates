@@ -129,22 +129,27 @@ impl fmt::Display for RowError {
             Self::Leaked { who, in_flight } => {
                 write!(f, "{who} left {in_flight} tasks in flight after the drain")
             }
-            Self::Unaccounted { accounted, spawned } => write!(
-                f,
-                "{accounted} terminal states for {spawned} spawned tasks"
-            ),
+            Self::Unaccounted { accounted, spawned } => {
+                write!(f, "{accounted} terminal states for {spawned} spawned tasks")
+            }
             Self::CancelLost => write!(f, "the cancel reached no task"),
             Self::SpentAdmitted { extra } => {
                 write!(f, "the cancelled supervisor admitted {extra} more tasks")
             }
             Self::SharedCounter { who, work, target } => {
-                write!(f, "{who} counted {work} work units against a target of {target}")
+                write!(
+                    f,
+                    "{who} counted {work} work units against a target of {target}"
+                )
             }
             Self::Contended { who, refused } => {
                 write!(f, "{who} refused {refused} tasks it had room for")
             }
             Self::RefusedUnderLoad { refused } => {
-                write!(f, "the supervisor refused {refused} tasks under its sized load")
+                write!(
+                    f,
+                    "the supervisor refused {refused} tasks under its sized load"
+                )
             }
             Self::Id(_) => write!(f, "a fixed identity did not parse"),
             Self::Counter(_) => write!(f, "a fixed attempt counter did not parse"),
@@ -154,10 +159,7 @@ impl fmt::Display for RowError {
             Self::History {
                 appended,
                 recovered,
-            } => write!(
-                f,
-                "appended {appended} records and recovered {recovered}"
-            ),
+            } => write!(f, "appended {appended} records and recovered {recovered}"),
         }
     }
 }

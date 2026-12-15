@@ -470,7 +470,11 @@ mod cpu_body_tests {
             Some(BodyKind::Timer),
             "timer must parse"
         );
-        assert_eq!(parse_body_kind("cpu"), Some(BodyKind::Cpu), "cpu must parse");
+        assert_eq!(
+            parse_body_kind("cpu"),
+            Some(BodyKind::Cpu),
+            "cpu must parse"
+        );
         for text in ["", "CPU", "timer ", "sleep", "timer,cpu"] {
             assert!(
                 parse_body_kind(text).is_none(),

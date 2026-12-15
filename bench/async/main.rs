@@ -111,6 +111,8 @@ use crate::ladder::tier_ladder;
 use crate::matrix::workload_matrix;
 use crate::openloop::{SimSpec, simulate};
 use crate::overload::{OverloadShape, overload_and_recovery};
+pub(crate) use crate::rig::Report;
+use crate::rig::{BenchError, build_runtime, number, scratch_dir};
 use crate::saturation::{DEFAULT_CAPACITY_TARGET, SweepRun, body_for_bound, saturation_sweep};
 use crate::sides::{ScenarioResult, bare_floor, baseline_side, facade_side, measure, mutant_check};
 pub(crate) use crate::support::widen;
@@ -118,8 +120,6 @@ use crate::support::{
     BodyKind, OVERLOAD_DEFAULT_BOUND, RecoveryLength, host_load_average, micros, parse_body_kind,
     print_columns, print_row,
 };
-use crate::rig::{BenchError, build_runtime, number, scratch_dir};
-pub(crate) use crate::rig::Report;
 
 // The seeded simulation family names these at the crate root, exactly as it did
 // before the split; the re-export keeps those paths resolving to the one item.
@@ -159,10 +159,7 @@ fn block_on<T>(workers: Option<usize>, future: impl Future<Output = T>) -> Resul
 
 /// [`block_on_mode`] for a mode that may produce a [`Report`]: the mode runs on the
 /// runtime, and its report is written once `block_on` has returned.
-fn block_on_report<F, Fut, E>(
-    workers: Option<usize>,
-    body: F,
-) -> Result<(), BenchError>
+fn block_on_report<F, Fut, E>(workers: Option<usize>, body: F) -> Result<(), BenchError>
 where
     F: FnOnce() -> Fut,
     Fut: Future<Output = Result<Option<Report>, E>>,
@@ -174,7 +171,6 @@ where
     }
     Ok(())
 }
-
 
 /// The seeded open-loop model, run over the same bounds the sweep uses at every bound
 /// small enough to sweep exhaustively.
@@ -281,7 +277,6 @@ fn open_loop_simulation() -> Result<(), BenchError> {
     );
     Ok(())
 }
-
 
 fn main() -> Result<(), BenchError> {
     // The report is this binary's output, and it goes through the estate's tracing

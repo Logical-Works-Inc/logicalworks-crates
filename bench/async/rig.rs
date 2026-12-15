@@ -3,7 +3,6 @@
 
 use lgwks_bot::rt::runtime::{Builder as RuntimeBuilder, Runtime};
 
-
 /// Why a run of the rig stopped before it printed its result: one variant per cause, so
 /// the exit names the case and keeps the cause beneath it as its `source`.
 pub(crate) enum BenchError {
@@ -77,7 +76,10 @@ impl std::error::Error for BenchError {
             Self::Trace(source) => Some(source),
             Self::Io(source) => Some(source),
             Self::Mode(source) => Some(source.as_ref()),
-            Self::BodyKind(_) | Self::UnknownFlag(_) | Self::CpuRoundsNeedCpuBody | Self::NotReplayed(_) => None,
+            Self::BodyKind(_)
+            | Self::UnknownFlag(_)
+            | Self::CpuRoundsNeedCpuBody
+            | Self::NotReplayed(_) => None,
         }
     }
 }
@@ -157,9 +159,10 @@ pub(crate) fn number<T>(value: &str, expectation: &'static str) -> Result<T, Ben
 where
     T: std::str::FromStr<Err = std::num::ParseIntError>,
 {
-    value
-        .parse()
-        .map_err(|source| BenchError::Flag { expectation, source })
+    value.parse().map_err(|source| BenchError::Flag {
+        expectation,
+        source,
+    })
 }
 
 /// A scratch directory of the rig's own under the host's temp root: an unguessable

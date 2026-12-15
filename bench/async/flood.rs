@@ -164,8 +164,8 @@ async fn arm(neighbour: &Tenant, attacker: &Tenant, flood: usize) -> Result<Arm,
             .saturating_add(nanos_after.saturating_sub(nanos_before));
     }
     let report = supervisor.shutdown().await;
-    let submitted = u64::try_from(TASKS.saturating_mul(flood.saturating_add(1)))
-        .map_err(FloodError::Count)?;
+    let submitted =
+        u64::try_from(TASKS.saturating_mul(flood.saturating_add(1))).map_err(FloodError::Count)?;
     if report.stats().spawned != submitted || report.stats().completed != submitted {
         let refusal = FloodError::LostTasks {
             spawned: report.stats().spawned,
@@ -182,7 +182,9 @@ async fn arm(neighbour: &Tenant, attacker: &Tenant, flood: usize) -> Result<Arm,
 fn per_mille(part: u128, whole: u128) -> Result<u128, FloodError> {
     part.saturating_mul(1_000)
         .checked_div(whole)
-        .ok_or(FloodError::Empty("a ratio against an arm that took no time"))
+        .ok_or(FloodError::Empty(
+            "a ratio against an arm that took no time",
+        ))
 }
 
 /// The nearest-rank `nth` percentile of `sorted`, refused for no samples.

@@ -110,7 +110,7 @@ struct Crate {
 }
 
 /// The crates this repository publishes.
-const CRATES: [Crate; 7] = [
+const CRATES: [Crate; 9] = [
     Crate {
         name: "lgwks_std",
         summary: "JSON, RON and wire codecs, blocking HTTP, retry policies, time, ids, hashing, globs and structured logging — no async runtime required",
@@ -134,6 +134,14 @@ const CRATES: [Crate; 7] = [
     Crate {
         name: "lgwks_auth",
         summary: "Post-quantum signatures, key establishment and sealing at NIST Level 5, with COSE credentials and challenge sign-in",
+    },
+    Crate {
+        name: "lgwks_search",
+        summary: "Web search through any pluggable provider behind a shared, identity-free SQLite cache, with cited AI answers over any OpenAI-compatible model",
+    },
+    Crate {
+        name: "lgwks_rag",
+        summary: "On-device hybrid retrieval: SQLite FTS5 BM25 and Model2Vec static embeddings fused by reciprocal rank, with a private profile that reranks locally and syncs only sealed",
     },
     Crate {
         name: "drishti",

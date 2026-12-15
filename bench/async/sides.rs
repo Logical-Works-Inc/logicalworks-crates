@@ -313,10 +313,7 @@ pub(crate) async fn mutant_check() -> Result<(), GateRefusal> {
     match fair(&mutant, &honest) {
         Ok(()) => {
             info!("the mutant took {mutant_time:.6}s and the gate accepted it");
-            let refusal = Err(GateRefusal::MutantAccepted {
-                mutant,
-                honest,
-            });
+            let refusal = Err(GateRefusal::MutantAccepted { mutant, honest });
             lgwks_std::trace::debug!(error = ?refusal.as_ref().err(), "mutant_check: returning an error to the caller");
             return refusal;
         }
