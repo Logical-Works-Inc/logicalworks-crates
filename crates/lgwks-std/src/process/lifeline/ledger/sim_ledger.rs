@@ -268,6 +268,7 @@ fn one_seed(seed: u64) -> io::Result<u64> {
     );
     fs::create_dir_all(&dir.0)?;
     let world = draw_world(&mut rng, &dir.0)?;
+    seal(&dir.0, 0o700, 0o600)?;
     let host = Model {
         calls: RefCell::new(Vec::new()),
         images: world.images.clone(),
@@ -304,6 +305,72 @@ fn one_seed(seed: u64) -> io::Result<u64> {
     }
     drop(world.live);
     Ok(trace_of(&calls))
+}
+
+/// Set `dir` to mode `dir_mode` and every file in it to `file_mode`, so the
+/// test's own umask never decides what a sweep trusts.
+fn seal(dir: &Path, dir_mode: u32, file_mode: u32) -> io::Result<()> {
+    use std::os::unix::fs::PermissionsExt as _;
+    for entry in fs::read_dir(dir)? {
+        let path = entry?.path();
+        if path.is_file() {
+            fs::set_permissions(&path, fs::Permissions::from_mode(file_mode))?;
+        }
+    }
+    fs::set_permissions(dir, fs::Permissions::from_mode(dir_mode))
+}
+
+/// One seed's world, swept after another user could have written its
+/// directory (`dir_mode`) or its records (`file_mode`): the sweep must release
+/// nothing and remove nothing, because nothing there is this user's alone.
+fn one_shared_seed(seed: u64, dir_mode: u32, file_mode: u32) -> io::Result<()> {
+    let mut rng = Seeded::from_seed(seed);
+    let dir = Scratch(std::env::temp_dir().join(format!(
+        "lgwks-ledger-shared-{}-{seed:x}-{dir_mode:o}-{file_mode:o}",
+        std::process::id()
+    )));
+    fs::create_dir_all(&dir.0)?;
+    let world = draw_world(&mut rng, &dir.0)?;
+    seal(&dir.0, dir_mode, file_mode)?;
+    let host = Model {
+        calls: RefCell::new(Vec::new()),
+        images: world.images.clone(),
+    };
+    let swept = sweep(&dir.0, Some(BOOT), &host);
+    assert!(
+        host.calls.into_inner().is_empty(),
+        "seed {seed:#x} {dir_mode:o}/{file_mode:o}: a shared ledger released something"
+    );
+    assert_eq!(
+        swept.records, 0,
+        "seed {seed:#x}: a shared record was swept"
+    );
+    for path in &world.dead {
+        assert!(
+            path.exists(),
+            "seed {seed:#x}: {} was removed",
+            path.display()
+        );
+    }
+    drop(world.live);
+    Ok(())
+}
+
+/// Seeds per shared-ledger shape: four shapes each, so the four together cost
+/// half of [`SEEDS`].
+const SHARED_SEEDS: u64 = 32;
+
+/// A directory or a record another user can write is never read (#1266): a
+/// planted ledger reaps no group and runs no program.
+#[test]
+fn sim_ledger_a_shared_directory_or_record_is_never_read() -> io::Result<()> {
+    for seed in 0..SHARED_SEEDS {
+        one_shared_seed(seed, 0o777, 0o600)?;
+        one_shared_seed(seed, 0o770, 0o600)?;
+        one_shared_seed(seed, 0o700, 0o666)?;
+        one_shared_seed(seed, 0o700, 0o620)?;
+    }
+    Ok(())
 }
 
 /// The hostile directory, seed by seed, each seed replayed to one trace.

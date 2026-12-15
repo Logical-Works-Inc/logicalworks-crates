@@ -70,7 +70,7 @@ const SCRIPT: &str = concat!(
     "    [ \"$kind\" = \"$pass\" ] || continue\n",
     "    case $kind in\n",
     "      g) kill -9 \"-$value\" ;;\n",
-    "      d) hdiutil detach \"$value\" -force ;;\n",
+    "      d) [ -z \"${LGWKS_HDIUTIL-}\" ] || \"$LGWKS_HDIUTIL\" detach \"$value\" -force ;;\n",
     "      r) \"${value%%,*}\" \"${value#*,}\" ;;\n",
     "    esac\n",
     "  done\n",
@@ -247,16 +247,30 @@ impl State {
 /// first such file in the fixed system directories, never one the inherited
 /// `PATH` names (#1266).
 fn system_tool(name: &str) -> io::Result<std::path::PathBuf> {
-    std::env::split_paths(super::PS_SEARCH_PATH)
+    system_tool_in(std::ffi::OsStr::new(super::PS_SEARCH_PATH), name)
+}
+
+/// [`system_tool`] over the directories `search` names, so a test can show the
+/// lookup reads those and nothing else.
+fn system_tool_in(search: &std::ffi::OsStr, name: &str) -> io::Result<std::path::PathBuf> {
+    if let Some(found) = std::env::split_paths(search)
         .map(|directory| directory.join(name))
         .find(|candidate| candidate.is_file())
-        .ok_or_else(|| {
-            io::Error::new(
-                io::ErrorKind::NotFound,
-                format!("lifeline: no `{name}` in the system directories"),
-            )
-        })
+    {
+        return Ok(found);
+    }
+    let refusal = io::Error::new(
+        io::ErrorKind::NotFound,
+        format!("lifeline: no `{name}` in the system directories"),
+    );
+    #[cfg(feature = "trace")]
+    crate::trace::debug!(%refusal, "system_tool: returning an error to the caller");
+    Err(refusal)
 }
+
+/// The variable that hands the lifeline `hdiutil`'s path, found by
+/// [`system_tool`], so the script never resolves it through `PATH`.
+const HDIUTIL_VAR: &str = "LGWKS_HDIUTIL";
 
 /// Start a lifeline: `sh` as the leader of its own group, so a signal to this
 /// process's group never reaches it, reading a pipe. It holds none of this
@@ -266,12 +280,26 @@ fn system_tool(name: &str) -> io::Result<std::path::PathBuf> {
 /// `record`, so it holds the record's lock while it lives, and it removes the
 /// record once it has released.
 fn spawn(record: Option<&ledger::Record>) -> io::Result<Line> {
-    // The shell and the script's own `rm` resolve only in the fixed system
-    // directories `ps` does (#1266), so neither the parent's `PATH` nor a
-    // planted binary picks them, and a host without `/bin/sh` still works.
+    // The shell and `hdiutil` resolve only in the fixed system directories
+    // `ps` does (#1266), so a planted binary on the inherited `PATH` picks
+    // neither. The `PATH` itself stays the caller's: a release program the
+    // lifeline runs finds its tools as it would have in its owner.
     let mut command = Command::new(system_tool("sh")?);
+    command.env_remove(HDIUTIL_VAR);
+    if cfg!(target_os = "macos") {
+        match system_tool("hdiutil") {
+            Ok(hdiutil) => {
+                command.env(HDIUTIL_VAR, hdiutil);
+            }
+            Err(error) => {
+                #[cfg(feature = "trace")]
+                crate::trace::debug!(%error, "lifeline: no hdiutil, so a held device is not detached");
+                #[cfg(not(feature = "trace"))]
+                let _unreported = error;
+            }
+        }
+    }
     command
-        .env("PATH", super::PS_SEARCH_PATH)
         .arg0(LIFELINE_NAME)
         .args(["-c", SCRIPT])
         .stdin(Stdio::piped())

@@ -177,43 +177,6 @@ pub(super) fn fold(text: &str) -> Folded {
     folded
 }
 
-/// The directories a ledger may live in, first choice first: `LGWKS_LEASE_DIR`
-/// alone when set, else the user state dir and then a private runtime dir.
-pub(super) fn dirs() -> Vec<PathBuf> {
-    if let Some(dir) = std::env::var_os(DIR_VAR).filter(|dir| !dir.is_empty()) {
-        return vec![PathBuf::from(dir)];
-    }
-    let mut dirs = Vec::with_capacity(2);
-    let state = std::env::var_os("XDG_STATE_HOME")
-        .filter(|dir| !dir.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| {
-            std::env::var_os("HOME")
-                .filter(|home| !home.is_empty())
-                .map(|home| Path::new(&home).join(".local/state"))
-        });
-    if let Some(state) = state {
-        dirs.push(state.join("lgwks/leases"));
-    }
-    // The last choice is a directory only this user reaches: `XDG_RUNTIME_DIR`
-    // (owned by the user, mode 0700, per the XDG spec) or, on macOS, the
-    // per-user `TMPDIR` launchd gives each login. Never the shared `/tmp`: a
-    // fixed name there can be planted by another user first (CWE-377), and a
-    // sweep that trusted its records would signal the groups they name.
-    let private = std::env::var_os("XDG_RUNTIME_DIR")
-        .filter(|dir| !dir.is_empty())
-        .or_else(|| {
-            cfg!(target_os = "macos")
-                .then(|| std::env::var_os("TMPDIR"))
-                .flatten()
-                .filter(|dir| !dir.is_empty())
-        });
-    if let Some(private) = private {
-        dirs.push(PathBuf::from(private).join("lgwks-leases"));
-    }
-    dirs
-}
-
 /// This host's boot token: the start token of pid 1, which no later boot
 /// repeats. `None` when it cannot be read; a device is then never detached.
 fn boot() -> Option<String> {
@@ -249,6 +212,7 @@ fn create(dir: &Path, boot: Option<&str>) -> io::Result<(File, PathBuf)> {
         .recursive(true)
         .mode(0o700)
         .create(dir)?;
+    place::trusted(dir)?;
     let nanos = match SystemTime::now().duration_since(SystemTime::UNIX_EPOCH) {
         Ok(since) => since.as_nanos(),
         Err(before) => before.duration().as_nanos(),
@@ -313,7 +277,7 @@ impl Record {
     /// first one that takes it.
     pub(super) fn open() -> io::Result<Self> {
         let boot = boot();
-        let dirs = dirs();
+        let dirs = place::dirs();
         for dir in &dirs {
             let swept = sweep(dir, boot.as_deref(), &Native);
             #[cfg(feature = "trace")]
@@ -649,6 +613,22 @@ fn claim(path: PathBuf, live: &mut BTreeSet<String>) -> Option<Dead> {
             return None;
         }
     };
+    // A record another user could write names groups and programs this user
+    // never held: it is left unread, live or dead.
+    match file.metadata() {
+        Ok(meta) if meta.is_file() && place::private(&meta, place::euid()) => {}
+        Ok(_) => {
+            note(
+                &path.display(),
+                "a record another user can write, left unread",
+            );
+            return None;
+        }
+        Err(error) => {
+            note(&error, "a record's owner read");
+            return None;
+        }
+    }
     if file.try_lock().is_err() || !still_named(&file, &path) {
         match read(&path) {
             Ok(text) => live.extend(fold(&text).leases.into_values().filter_map(
@@ -727,6 +707,10 @@ fn release(
 /// remove the record. `boot` is this host's boot token. A record that cannot
 /// be read is left for the next start and named.
 pub(super) fn sweep(dir: &Path, boot: Option<&str>, host: &impl Host) -> Swept {
+    // A directory another user could write holds nothing this sweep trusts.
+    let Ok(()) = place::trusted(dir) else {
+        return Swept::default();
+    };
     let mut live = BTreeSet::new();
     let dead: Vec<Dead> = records(dir)
         .into_iter()
@@ -744,6 +728,8 @@ pub(super) fn sweep(dir: &Path, boot: Option<&str>, host: &impl Host) -> Swept {
     swept
 }
 
+/// Where a ledger lives, and which directories and records a sweep trusts.
+mod place;
 #[cfg(test)]
 mod sim_ledger;
 

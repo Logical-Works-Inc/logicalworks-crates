@@ -62,10 +62,13 @@ pub fn readable_within(fd: BorrowedFd<'_>, timeout: Duration) -> io::Result<bool
     let [ref entry] = watched;
     let seen = entry.revents();
     if seen.contains(PollFlags::NVAL) {
-        return Err(io::Error::new(
+        let refusal = io::Error::new(
             io::ErrorKind::InvalidInput,
             "lgwks_std::process::readable_within: the descriptor is not open",
-        ));
+        );
+        #[cfg(feature = "trace")]
+        crate::trace::debug!(%refusal, "readable_within: returning an error to the caller");
+        return Err(refusal);
     }
     Ok(seen.intersects(PollFlags::IN | PollFlags::HUP | PollFlags::ERR))
 }
