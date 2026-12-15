@@ -148,6 +148,8 @@ mod sim_origin;
 /// The crates ADR 0052 plans, held to CODEBOOK.md and the workspace members.
 mod sim_planned_crates;
 mod sim_policy_properties;
+/// It drives the `ci_changes` fixture, which runs under bash.
+#[cfg(unix)]
 mod sim_pr_routing;
 /// The `ci-receipt` write against a neighbour that holds its temporary names.
 mod sim_receipt_temp;
@@ -170,6 +172,8 @@ mod sim_skill_hygiene;
 #[cfg(feature = "sqlite")]
 mod sim_sqlite_first_open;
 mod sim_vendor_coverage;
+/// It reads the rows `sim_pr_routing` parses.
+#[cfg(unix)]
 mod sim_workspace_slices;
 #[cfg(feature = "sqlite")]
 mod sqlite_defaults;
