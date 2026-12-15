@@ -1,11 +1,13 @@
 //! Whole-table reads over small synthetic Jet 4 images: tables the Jackcess
 //! fixtures do not hold, and hostile layouts only a built image can show.
 
-use super::catalog::Entry;
+use super::catalog::{Entry, user_tables};
 use super::header::Header;
 use super::source::PageSource;
 use super::testkit::{ColSpec, data_page, fixture, put_page, tdef_page};
-use super::{AccessError, Budget, CellValue, Row, TableRows, read_table, read_tables};
+use super::{
+    AccessError, Budget, CellValue, Row, TableRows, VISITS_PER_PAGE, read_table, read_tables,
+};
 use crate::legacy::decimal::Decimal;
 use crate::legacy::limits::{LimitError, Limits};
 
@@ -244,5 +246,49 @@ fn a_usage_map_of_many_empty_pages_read_again_and_again_is_refused_on_the_page_c
         ),
         "six empty data pages walked fifty times: {stopped:?}"
     );
+    Ok(())
+}
+
+/// Every Jackcess fixture the reader is tested on.
+const FIXTURES: [&str; 7] = [
+    "delTestV1997.mdb",
+    "testV1997.mdb",
+    "test2V1997.mdb",
+    "adox_jet4.mdb",
+    "fixedNumericTestV2000.mdb",
+    "testUnicodeCompV2003.mdb",
+    "testPromotionV2007.accdb",
+];
+
+#[test]
+fn every_fixture_opens_inside_half_the_page_visit_ceiling() -> TestResult {
+    let mut measured: Vec<(&str, usize, usize)> = Vec::new();
+    for name in FIXTURES {
+        let image = fixture(name)?;
+        let source = PageSource::new(&image, &Header::parse(&image)?, &BOUNDS)?;
+        let mut budget = Budget::new(&BOUNDS);
+        let entries = user_tables(&source, &mut budget)?;
+        read_tables(&source, entries, &mut budget)?;
+        measured.push((name, budget.visits(), source.pages()));
+    }
+    assert_eq!(
+        measured,
+        vec![
+            ("delTestV1997.mdb", 6, 32),
+            ("testV1997.mdb", 12, 58),
+            ("test2V1997.mdb", 5, 67),
+            ("adox_jet4.mdb", 3, 16),
+            ("fixedNumericTestV2000.mdb", 4, 32),
+            ("testUnicodeCompV2003.mdb", 6, 72),
+            ("testPromotionV2007.accdb", 5, 78),
+        ],
+        "visits and pages per fixture"
+    );
+    for (name, visits, pages) in measured {
+        assert!(
+            visits.saturating_mul(2) <= pages.saturating_mul(VISITS_PER_PAGE),
+            "{name}: {visits} visits over {pages} pages is past half the ceiling"
+        );
+    }
     Ok(())
 }

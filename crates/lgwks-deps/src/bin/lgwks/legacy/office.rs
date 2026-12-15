@@ -8,7 +8,7 @@ use lgwks_std::legacy::access::{AccessDb, AccessError, CellValue, DbVersion};
 use lgwks_std::legacy::cfb::{self, CfbError, CfbFile, vba};
 
 use super::super::common::{self, Refusal};
-use super::{Fact, Invocation, codec_refusal, human, printable, unknown_action, write_file, wrote};
+use super::{Fact, Invocation, codec_refusal, human, unknown_action, write_file, wrote};
 
 /// `cfb list <in>`, `cfb read <in> <stream> <out>` and `cfb pack <out> ...`.
 pub(super) fn cfb(call: &Invocation<'_>) -> Result<Fact, Refusal> {
@@ -17,10 +17,9 @@ pub(super) fn cfb(call: &Invocation<'_>) -> Result<Fact, Refusal> {
         "list" => {
             let file = open_cfb(call, call.word(1, "a compound file")?)?;
             let names = file.stream_names();
-            let shown: Vec<String> = names.iter().map(|name| printable(name)).collect();
             Ok(Fact {
                 value: lgwks_std::json::json!({ "streams": names }),
-                human: human(&shown),
+                human: human(&names),
             })
         }
         "read" => {
@@ -103,16 +102,16 @@ pub(super) fn access(call: &Invocation<'_>) -> Result<Fact, Refusal> {
             for name in db.tables() {
                 match db.rows(&name) {
                     Ok(rows) => {
-                        lines.push(format!("{}: {} rows", printable(&name), rows.len()));
+                        lines.push(format!("{name}: {} rows", rows.len()));
                         tables.push(lgwks_std::json::json!({ "name": name, "rows": rows.len() }));
                     }
                     Err(unread @ AccessError::UnsupportedType { .. }) => {
-                        lines.push(printable(&format!("{name}: unread, {unread}")));
+                        lines.push(format!("{name}: unread, {unread}"));
                         tables.push(
                             lgwks_std::json::json!({ "name": name, "unread": unread.to_string() }),
                         );
                     }
-                    Err(other) => return Err(codec_refusal(&other)),
+                    Err(other) => return common::refuse(codec_refusal(&other)),
                 }
             }
             Ok(Fact {
@@ -136,10 +135,7 @@ pub(super) fn access(call: &Invocation<'_>) -> Result<Fact, Refusal> {
             let mut values = Vec::new();
             for row in rows {
                 let cells: Vec<Value> = row.cells().iter().map(cell_json).collect();
-                let spelled: Vec<String> = cells
-                    .iter()
-                    .map(|cell| printable(&cell.to_string()))
-                    .collect();
+                let spelled: Vec<String> = cells.iter().map(Value::to_string).collect();
                 lines.push(spelled.join("\t"));
                 values.push(Value::Array(cells));
             }

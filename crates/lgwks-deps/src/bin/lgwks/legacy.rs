@@ -186,18 +186,21 @@ struct Fact {
     human: String,
 }
 
-/// The text a person reads: `lines`, each newline-terminated.
+/// The text a person reads: `lines`, each newline-terminated and each
+/// through [`printable`], so no printer can pass file text raw.
 fn human(lines: &[String]) -> String {
-    format!("{}\n", lines.join("\n"))
+    let shown: Vec<String> = lines.iter().map(|line| printable(line)).collect();
+    format!("{}\n", shown.join("\n"))
 }
 
-/// `text` with each control character (C0, DEL and C1) spelled `\u{..}`, so
-/// a name or a value read from a file cannot send a terminal an escape
-/// sequence. Every human-mode line of file text goes through it.
+/// `text` with each control character (C0, DEL and C1) but the tab spelled
+/// `\u{..}`, so a name or a value read from a file cannot send a terminal an
+/// escape sequence or forge a line. Every human-mode line and every refusal
+/// message goes through it.
 fn printable(text: &str) -> String {
     let mut shown = String::with_capacity(text.len());
     for found in text.chars() {
-        if found.is_control() {
+        if found.is_control() && found != '\t' {
             shown.extend(found.escape_unicode());
         } else {
             shown.push(found);
@@ -319,6 +322,15 @@ pub(crate) fn run(
             common::json_line(&value, out).map(|()| ExitCode::SUCCESS)
         }
         Ok(fact) => write!(out, "{}", fact.human).map(|()| ExitCode::SUCCESS),
-        Err(refusal) => common::report_one(refusal, json, out, err),
+        Err(refusal) if json => common::report_one(refusal, json, out, err),
+        Err(refusal) => {
+            let shown = Refusal::at(
+                String::from(refusal.location()),
+                refusal.kind(),
+                printable(refusal.message()),
+                refusal.suggestion().map(String::from),
+            );
+            common::report_one(shown, json, out, err)
+        }
     }
 }

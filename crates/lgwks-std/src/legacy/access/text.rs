@@ -38,6 +38,12 @@ impl TextFault {
     }
 }
 
+impl std::fmt::Display for TextFault {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(self.why())
+    }
+}
+
 /// Text in code page 1252: every byte is a character.
 pub(crate) fn cp1252(bytes: &[u8]) -> String {
     bytes
@@ -57,7 +63,7 @@ pub(crate) fn cp1252(bytes: &[u8]) -> String {
 /// Plain UTF-16LE: an even byte count of well-paired units.
 pub(crate) fn ucs2(bytes: &[u8]) -> Result<String, TextFault> {
     if bytes.len().checked_rem(2) != Some(0) {
-        return Err(TextFault::OddLength);
+        return crate::legacy::refuse(TextFault::OddLength);
     }
     let units = bytes
         .as_chunks::<2>()
@@ -67,7 +73,7 @@ pub(crate) fn ucs2(bytes: &[u8]) -> Result<String, TextFault> {
     let mut text = String::with_capacity(bytes.len());
     for decoded in char::decode_utf16(units) {
         let Ok(character) = decoded else {
-            return Err(TextFault::LoneSurrogate);
+            return crate::legacy::refuse(TextFault::LoneSurrogate);
         };
         text.push(character);
     }
@@ -102,10 +108,10 @@ pub(crate) fn jet4(bytes: &[u8]) -> Result<String, TextFault> {
             // `end` only advanced over whole pairs: a stop short of the end
             // on anything but a zero unit leaves half a unit.
             let Some(run) = bytes.get(at..end) else {
-                return Err(TextFault::OddLength);
+                return crate::legacy::refuse(TextFault::OddLength);
             };
             if !stopped_on_zero_unit && end != bytes.len() {
-                return Err(TextFault::OddLength);
+                return crate::legacy::refuse(TextFault::OddLength);
             }
             text.push_str(&ucs2(run)?);
             compressed = true;

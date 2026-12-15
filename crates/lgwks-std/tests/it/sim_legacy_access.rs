@@ -198,9 +198,8 @@ fn verdict(image: &[u8], limits: &Limits) -> Result<usize, AccessError> {
     let mut rows = 0_usize;
     for table in db.tables() {
         match db.rows(&table) {
-            Ok(read) => rows = rows.saturating_add(read.len()),
             Err(AccessError::UnsupportedType { .. }) => {}
-            Err(other) => return Err(other),
+            read => rows = rows.saturating_add(read?.len()),
         }
     }
     Ok(rows)
