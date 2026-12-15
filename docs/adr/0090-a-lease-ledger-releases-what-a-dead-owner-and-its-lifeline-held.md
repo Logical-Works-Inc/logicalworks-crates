@@ -30,7 +30,7 @@ overflow.
    else `$XDG_RUNTIME_DIR/lgwks-leases`, else a per-user name in the temp dir. A sweep and a new record trust a directory
    or record only when it is owned by the effective user with no group or other write bit, so a name another user
    created first is skipped (#1266). The directory is opened once, never through a link, and checked through that
-   descriptor; each record is then opened, read and removed relative to it, never through a link and never by its path
+   descriptor. Each record is then opened, read and removed relative to it, never through a link and never by its path
    again, so a parent swapped after the check changes nothing a sweep reads. A hold with no writable directory is
    refused and names `LGWKS_LEASE_DIR`.
 6. A sweep reads at most 4,096 records of at most 4 MiB each. A record past 4,096 lines is rewritten with only its open
