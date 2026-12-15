@@ -10,7 +10,7 @@
 
 use super::source::PageSource;
 use super::text;
-use super::{AccessError, DbVersion, bad_page};
+use super::{AccessError, Budget, DbVersion, bad_page};
 use crate::legacy::{get_u16_le, get_u32_le};
 
 /// The page type byte of a table definition page.
@@ -21,6 +21,8 @@ const MAX_COLUMNS: usize = 255;
 
 /// Where the fields of one engine's definition sit.
 struct Layout {
+    /// The variable-length column count, a `u16`.
+    num_var_cols: usize,
     /// The column count, a `u16`.
     num_cols: usize,
     /// The count of physical indexes, a `u32`.
@@ -43,6 +45,7 @@ struct Layout {
 
 /// The Jet 3 definition layout.
 const JET3: Layout = Layout {
+    num_var_cols: 23,
     num_cols: 25,
     num_real_idx: 31,
     used_pages: 35,
@@ -56,6 +59,7 @@ const JET3: Layout = Layout {
 
 /// The Jet 4 and ACE definition layout.
 const JET4: Layout = Layout {
+    num_var_cols: 43,
     num_cols: 45,
     num_real_idx: 51,
     used_pages: 55,
@@ -246,6 +250,9 @@ pub(crate) struct TableDef {
     pub(crate) page: u32,
     /// The columns in column-number order.
     pub(crate) columns: Vec<Column>,
+    /// Variable-length columns, deleted ones too: a row carries its variable
+    /// trailer only when this is above zero (Jackcess `createRow`).
+    pub(crate) var_cols: u16,
     /// The row holding the table's owned-pages usage map.
     pub(crate) used_pages: RowRef,
 }
@@ -262,11 +269,17 @@ struct RawColumn {
     fixed_offset: u16,
 }
 
-/// The pages of one definition joined into one buffer.
-fn chain(source: &PageSource<'_>, first: u32) -> Result<Vec<u8>, AccessError> {
+/// The pages of one definition joined into one buffer, each page charged to
+/// the budget: a chain read again and again runs out of it.
+fn chain(
+    source: &PageSource<'_>,
+    first: u32,
+    budget: &mut Budget<'_>,
+) -> Result<Vec<u8>, AccessError> {
     let mut joined: Vec<u8> = Vec::new();
     let mut next = first;
     for hop in 0..=source.pages() {
+        budget.visit(source)?;
         let page = source.page(next)?;
         if page.first() != Some(&TDEF_PAGE) || page.get(1) != Some(&0x01) {
             return bad_page(next, "not a table definition page");
@@ -330,12 +343,16 @@ pub(crate) fn read(
     source: &PageSource<'_>,
     first: u32,
     table: &str,
+    budget: &mut Budget<'_>,
 ) -> Result<TableDef, AccessError> {
-    let buffer = chain(source, first)?;
+    let buffer = chain(source, first, budget)?;
     let jet3 = source.version() == DbVersion::Jet3;
     let layout = if jet3 { &JET3 } else { &JET4 };
     let broken = |why: &'static str| bad_page(first, why);
-    let Some(count) = get_u16_le(&buffer, layout.num_cols).map(usize::from) else {
+    let (Some(var_cols), Some(count)) = (
+        get_u16_le(&buffer, layout.num_var_cols),
+        get_u16_le(&buffer, layout.num_cols).map(usize::from),
+    ) else {
         return broken("the definition ends before its column count");
     };
     if count > MAX_COLUMNS {
@@ -387,6 +404,7 @@ pub(crate) fn read(
     Ok(TableDef {
         page: first,
         columns,
+        var_cols,
         used_pages,
     })
 }
@@ -394,10 +412,10 @@ pub(crate) fn read(
 #[cfg(test)]
 mod tests {
     use super::{ColumnKind, JET4, MAX_COLUMNS, Storage, TableDef, read};
-    use crate::legacy::access::AccessError;
     use crate::legacy::access::header::Header;
     use crate::legacy::access::source::PageSource;
     use crate::legacy::access::testkit::fixture;
+    use crate::legacy::access::{AccessError, Budget};
     use crate::legacy::get_u32_le;
     use crate::legacy::limits::Limits;
 
@@ -411,7 +429,7 @@ mod tests {
     fn catalogue_table(name: &str) -> Result<TableDef, Box<dyn std::error::Error>> {
         let image = fixture(name)?;
         let source = PageSource::new(&image, &Header::parse(&image)?, &BOUNDS)?;
-        Ok(read(&source, 2, "MSysObjects")?)
+        Ok(read(&source, 2, "MSysObjects", &mut Budget::new(&BOUNDS))?)
     }
 
     #[test]
@@ -497,7 +515,7 @@ mod tests {
             .ok_or("first column header")?;
         *slot = 0x7F;
         let source = PageSource::new(&image, &Header::parse(&image)?, &BOUNDS)?;
-        let refusal = read(&source, 2, "MSysObjects");
+        let refusal = read(&source, 2, "MSysObjects", &mut Budget::new(&BOUNDS));
         assert!(
             matches!(
                 refusal,
@@ -515,13 +533,16 @@ mod tests {
         let source = PageSource::new(&image, &Header::parse(&image)?, &BOUNDS)?;
         assert!(
             matches!(
-                read(&source, 0, "T"),
+                read(&source, 0, "T", &mut Budget::new(&BOUNDS)),
                 Err(AccessError::BadPage { page: 0, .. })
             ),
             "page 0 is the header"
         );
         assert!(
-            matches!(read(&source, 400, "T"), Err(AccessError::Truncated { .. })),
+            matches!(
+                read(&source, 400, "T", &mut Budget::new(&BOUNDS)),
+                Err(AccessError::Truncated { .. })
+            ),
             "a page past the file"
         );
         let mut looped = image.clone();
@@ -531,7 +552,10 @@ mod tests {
         }
         let source = PageSource::new(&looped, &Header::parse(&looped)?, &BOUNDS)?;
         assert!(
-            matches!(read(&source, 2, "T"), Err(AccessError::BadPage { .. })),
+            matches!(
+                read(&source, 2, "T", &mut Budget::new(&BOUNDS)),
+                Err(AccessError::BadPage { .. })
+            ),
             "page 2 linking to itself must not spin"
         );
         Ok(())

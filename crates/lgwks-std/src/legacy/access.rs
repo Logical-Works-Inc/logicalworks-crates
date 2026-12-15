@@ -35,6 +35,9 @@ mod usage;
 #[cfg(test)]
 mod testkit;
 
+#[cfg(test)]
+mod tests;
+
 use std::fmt;
 
 use super::decimal::Decimal;
@@ -252,9 +255,16 @@ pub(crate) fn mismatch<T>(table: &str, column: &str, why: &'static str) -> Resul
     })
 }
 
+/// Page visits one open may make for each page the file holds. Every page
+/// belongs to one structure and is walked once, but a table's usage-map row and
+/// a definition chain are read per table, so the allowance is a multiple. A
+/// catalogue whose rows alias one chain or one map runs out of it.
+const VISITS_PER_PAGE: usize = 4;
+
 /// What one open may decode: rows are counted against the record ceiling,
-/// and every decoded cell and text byte against the output ceiling, so a
-/// hostile file cannot grow the heap past [`Limits`].
+/// every decoded cell and text byte against the output ceiling, and every
+/// definition, usage-map and data page walked against [`VISITS_PER_PAGE`], so
+/// a hostile file cannot grow the heap or the work past [`Limits`].
 #[derive(Debug)]
 pub(crate) struct Budget<'lim> {
     /// The ceilings.
@@ -263,6 +273,8 @@ pub(crate) struct Budget<'lim> {
     rows: usize,
     /// Output bytes decoded so far.
     output: usize,
+    /// Definition, usage-map and data pages walked so far.
+    visits: usize,
 }
 
 impl<'lim> Budget<'lim> {
@@ -272,6 +284,7 @@ impl<'lim> Budget<'lim> {
             limits,
             rows: 0,
             output: 0,
+            visits: 0,
         }
     }
 
@@ -279,6 +292,19 @@ impl<'lim> Budget<'lim> {
     pub(crate) fn row(&mut self) -> Result<(), AccessError> {
         self.rows = self.rows.saturating_add(1);
         Ok(self.limits.check_records(self.rows)?)
+    }
+
+    /// Counts one page walked against the allowance for `source`'s file.
+    pub(crate) fn visit(&mut self, source: &PageSource<'_>) -> Result<(), AccessError> {
+        self.visits = self.visits.saturating_add(1);
+        let limit = source.pages().saturating_mul(VISITS_PER_PAGE);
+        if self.visits > limit {
+            return crate::legacy::refuse(AccessError::Limit(LimitError::TooManyPages {
+                limit,
+                seen: self.visits,
+            }));
+        }
+        Ok(())
     }
 
     /// Counts `bytes` of decoded output against the output ceiling.
@@ -293,7 +319,7 @@ impl<'lim> Budget<'lim> {
 enum TableRows {
     /// Every row, decoded.
     Read(Vec<Row>),
-    /// A column type this reader does not decode.
+    /// A column type or memo storage this reader does not decode.
     Unreadable(AccessError),
 }
 
@@ -326,7 +352,7 @@ fn read_table(
     page: u32,
     budget: &mut Budget<'_>,
 ) -> Result<Vec<Row>, AccessError> {
-    let def = tdef::read(source, page, name)?;
+    let def = tdef::read(source, page, name, budget)?;
     if let Some(column) = def.columns.iter().find(|column| !column.kind.readable()) {
         return crate::legacy::refuse(AccessError::UnsupportedType {
             table: String::from(name),
@@ -347,12 +373,35 @@ fn read_table(
     Ok(rows)
 }
 
+/// Reads every catalogue entry's table. A table the reader cannot decode is
+/// kept unreadable, so one such table never refuses the file; any other fault
+/// does.
+fn read_tables(
+    source: &PageSource<'_>,
+    entries: Vec<catalog::Entry>,
+    budget: &mut Budget<'_>,
+) -> Result<Vec<Table>, AccessError> {
+    let mut tables = Vec::with_capacity(entries.len());
+    for entry in entries {
+        let rows = match read_table(source, &entry.name, entry.page, budget) {
+            Ok(rows) => TableRows::Read(rows),
+            Err(refusal @ AccessError::UnsupportedType { .. }) => TableRows::Unreadable(refusal),
+            Err(other) => return Err(other),
+        };
+        tables.push(Table {
+            name: entry.name,
+            rows,
+        });
+    }
+    Ok(tables)
+}
+
 impl AccessDb {
     /// Opens a database image and reads every user table.
     ///
-    /// A table with a column type this reader does not decode opens, and
-    /// answers [`AccessError::UnsupportedType`] from [`AccessDb::rows`];
-    /// every other fault refuses the whole file.
+    /// A table with a column type this reader does not decode, or a memo on
+    /// long-value pages, opens, and answers [`AccessError::UnsupportedType`]
+    /// from [`AccessDb::rows`]; every other fault refuses the whole file.
     ///
     /// # Errors
     ///
@@ -364,20 +413,8 @@ impl AccessDb {
         let header = Header::parse(bytes)?;
         let source = PageSource::new(bytes, &header, limits)?;
         let mut budget = Budget::new(limits);
-        let mut tables = Vec::new();
-        for entry in catalog::user_tables(&source, &mut budget)? {
-            let rows = match read_table(&source, &entry.name, entry.page, &mut budget) {
-                Ok(rows) => TableRows::Read(rows),
-                Err(refusal @ AccessError::UnsupportedType { .. }) => {
-                    TableRows::Unreadable(refusal)
-                }
-                Err(other) => return Err(other),
-            };
-            tables.push(Table {
-                name: entry.name,
-                rows,
-            });
-        }
+        let entries = catalog::user_tables(&source, &mut budget)?;
+        let tables = read_tables(&source, entries, &mut budget)?;
         Ok(Self {
             header,
             pages: source.pages(),
@@ -421,8 +458,8 @@ impl AccessDb {
     /// # Errors
     ///
     /// [`AccessError::TableMissing`] for an unknown table, and
-    /// [`AccessError::UnsupportedType`] when the table has a column this
-    /// reader does not decode.
+    /// [`AccessError::UnsupportedType`] when the table has a column or a memo
+    /// value this reader does not decode.
     pub fn rows(&self, table: &str) -> Result<&[Row], AccessError> {
         let Some(found) = self.tables.iter().find(|entry| entry.name == table) else {
             return crate::legacy::refuse(AccessError::TableMissing {

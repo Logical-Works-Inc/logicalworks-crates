@@ -191,6 +191,21 @@ fn human(lines: &[String]) -> String {
     format!("{}\n", lines.join("\n"))
 }
 
+/// `text` with each control character (C0, DEL and C1) spelled `\u{..}`, so
+/// a name or a value read from a file cannot send a terminal an escape
+/// sequence. Every human-mode line of file text goes through it.
+fn printable(text: &str) -> String {
+    let mut shown = String::with_capacity(text.len());
+    for found in text.chars() {
+        if found.is_control() {
+            shown.extend(found.escape_unicode());
+        } else {
+            shown.push(found);
+        }
+    }
+    shown
+}
+
 /// The fact of `count` bytes written to `path`.
 fn wrote(path: &str, count: usize) -> Fact {
     Fact {
