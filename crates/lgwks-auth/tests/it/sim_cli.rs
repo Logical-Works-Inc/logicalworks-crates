@@ -21,6 +21,8 @@ pub(crate) struct Ran {
     pub(crate) code: Option<i32>,
     /// What it wrote to stdout.
     pub(crate) out: String,
+    /// What it wrote to stderr: a refusal names its cause there.
+    pub(crate) err: String,
 }
 
 /// An I/O failure in the harness, named by what it touched.
@@ -60,6 +62,7 @@ pub(crate) fn run(seeded: Option<u64>, dir: &Path, args: &[&str]) -> Result<Ran,
     Ok(Ran {
         code: output.status.code(),
         out: String::from_utf8_lossy(&output.stdout).into_owned(),
+        err: String::from_utf8_lossy(&output.stderr).into_owned(),
     })
 }
 
