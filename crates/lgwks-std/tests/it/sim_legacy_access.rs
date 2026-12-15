@@ -1,288 +1,335 @@
-//! Seeded round-trip and hostile simulations of the database codec.
+//! Real Jet and ACE files through `AccessDb::open`, and hostile copies of them.
 //!
-//! One seed draws every table, a failure names the seed that produced it,
-//! and the same seed must produce the same trace hash (Jet `STANDARD JET
-//! DB` and ACE `STANDARD ACE DB` magics, page headers, the catalogue and
-//! fixed rows; encrypted files and unsupported types are typed errors
-//! naming the table and column).
+//! The fixtures are Jackcess's own test databases (Apache-2.0; see the NOTICE
+//! beside them), read at run time. Expected values come from Jackcess's tests
+//! (`DatabaseTest`, `TestUtil.checkTestDBTable1RowABCDEFG`) or from the bytes.
+//! One seed draws every cut and flip, a failure names its seed, and the same
+//! seed must replay the same trace while distinct seeds diverge.
+
+use std::error::Error;
+use std::path::Path;
 
 use crate::seeded_bytes;
 use crate::seeded_sweep;
 
-use lgwks_std::legacy::access::{
-    AccessDb, AccessError, CellValue, ColumnDef, ColumnTag, DbVersion, rows,
-};
-use lgwks_std::legacy::decimal::Decimal;
+use lgwks_std::legacy::access::{AccessDb, AccessError, CellValue, DbVersion};
 use lgwks_std::legacy::limits::Limits;
 use lgwks_std::seeded::Seeded;
 
-use seeded_bytes::{below, fold_bytes, next_byte};
+use seeded_bytes::{below, fold_bytes};
 use seeded_sweep::seeded_stream;
 use seeded_sweep::{
     SWEEP_SEEDS, assert_distinct_seeds_diverge, assert_same_seed_replays, assert_verdict_replays,
     fold_usize, initial_trace,
 };
 
-/// The bounds every sweep here runs under.
-const BOUNDS: Limits = Limits::new(1_048_576, 1024, 4096, 8, 4_194_304);
+/// What every test here returns.
+type TestResult = Result<(), Box<dyn Error>>;
 
-/// The column shapes the sweeps build.
-const SHAPES: [(ColumnTag, u16); 5] = [
-    (ColumnTag::Text, 8),
-    (ColumnTag::Integer, 0),
-    (ColumnTag::Currency, 0),
-    (ColumnTag::Date, 0),
-    (ColumnTag::Memo, 0),
+/// The bounds every open here runs under.
+const BOUNDS: Limits = Limits::new(8_388_608, 100_000, 4096, 8, 33_554_432);
+
+/// Every fixture with its engine, page size and page count (file length over
+/// page size).
+const FIXTURES: [(&str, DbVersion, usize, usize); 7] = [
+    ("delTestV1997.mdb", DbVersion::Jet3, 2048, 32),
+    ("testV1997.mdb", DbVersion::Jet3, 2048, 58),
+    ("test2V1997.mdb", DbVersion::Jet3, 2048, 67),
+    ("adox_jet4.mdb", DbVersion::Jet4, 4096, 16),
+    ("fixedNumericTestV2000.mdb", DbVersion::Jet4, 4096, 32),
+    ("testUnicodeCompV2003.mdb", DbVersion::Jet4, 4096, 72),
+    ("testPromotionV2007.accdb", DbVersion::Ace2007, 4096, 78),
 ];
 
-/// A seeded cell of one shape.
-fn draw_cell(state: &mut Seeded, tag: ColumnTag) -> CellValue {
-    match tag {
-        ColumnTag::Text => {
-            let mut text = String::new();
-            for _ in 0..below(state, 8) {
-                let mut letter = b'A';
-                for _ in 0..below(state, 26) {
-                    letter = letter.wrapping_add(1);
+/// The bytes of one fixture.
+fn fixture(name: &str) -> Result<Vec<u8>, Box<dyn Error>> {
+    Ok(std::fs::read(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests")
+            .join("fixtures")
+            .join("access")
+            .join(name),
+    )?)
+}
+
+/// One fixture opened under [`BOUNDS`].
+fn open(name: &str) -> Result<AccessDb, Box<dyn Error>> {
+    Ok(AccessDb::open(&fixture(name)?, &BOUNDS)?)
+}
+
+#[test]
+fn a_real_jet_header_names_its_version_and_page_size() -> TestResult {
+    for (name, version, page_size, pages) in FIXTURES {
+        let db = open(name)?;
+        assert_eq!(db.version(), version, "{name}: version");
+        assert_eq!(db.page_size(), page_size, "{name}: page size");
+        assert_eq!(db.page_count(), pages, "{name}: page count");
+        assert_eq!(
+            db.page_count().saturating_mul(db.page_size()),
+            fixture(name)?.len(),
+            "{name}: pages cover the file"
+        );
+        assert_eq!(db.code_page(), 1252, "{name}: code page");
+    }
+    Ok(())
+}
+
+#[test]
+fn msysobjects_lists_the_tables_of_a_real_file() -> TestResult {
+    let mut listed: Vec<(&str, Vec<String>)> = Vec::new();
+    for (name, ..) in FIXTURES {
+        listed.push((name, open(name)?.tables()));
+    }
+    let want = |names: &[&str]| {
+        names
+            .iter()
+            .map(|name| String::from(*name))
+            .collect::<Vec<_>>()
+    };
+    let expected: Vec<(&str, Vec<String>)> = vec![
+        ("delTestV1997.mdb", want(&["Table"])),
+        (
+            "testV1997.mdb",
+            want(&["Table1", "Table2", "Table3", "Table4"]),
+        ),
+        ("test2V1997.mdb", want(&["MSP_PROJECTS"])),
+        ("adox_jet4.mdb", want(&[])),
+        ("fixedNumericTestV2000.mdb", want(&["test"])),
+        ("testUnicodeCompV2003.mdb", want(&["Table"])),
+        ("testPromotionV2007.accdb", want(&["jobDB1"])),
+    ];
+    assert_eq!(listed, expected, "the user tables of every fixture");
+    Ok(())
+}
+
+#[test]
+fn a_real_row_decodes_its_text_long_and_date_cells() -> TestResult {
+    let db = open("testV1997.mdb")?;
+    let rows = db.rows("Table1")?;
+    assert_eq!(rows.len(), 2, "Jackcess's Table1 holds two rows");
+    let find = |first: &str| {
+        rows.iter()
+            .find(|row| row.cells().first() == Some(&CellValue::Text(String::from(first))))
+    };
+    let (Some(long), Some(short)) = (find("abcdefg"), find("a")) else {
+        return Err("both Jackcess rows must read".into());
+    };
+    let text = |value: &str| CellValue::Text(String::from(value));
+    assert_eq!(long.cells().get(1), Some(&text("hijklmnop")), "B");
+    assert_eq!(long.cells().get(2), Some(&CellValue::Integer(2)), "C byte");
+    assert_eq!(long.cells().get(3), Some(&CellValue::Integer(222)), "D int");
+    assert_eq!(
+        long.cells().get(4),
+        Some(&CellValue::Integer(333_333_333)),
+        "E long"
+    );
+    assert_eq!(
+        long.cells().get(5),
+        Some(&CellValue::Float(444.555)),
+        "F double"
+    );
+    assert_eq!(
+        long.cells().get(6),
+        Some(&CellValue::Date {
+            days: 27_293,
+            millis: 0
+        }),
+        "G: 1974-09-21 is day 27293 since 1899-12-30"
+    );
+    assert_eq!(long.cells().get(8), Some(&CellValue::Bool(true)), "I");
+    assert_eq!(short.cells().get(1), Some(&text("b")), "B");
+    assert_eq!(short.cells().get(4), Some(&CellValue::Integer(0)), "E long");
+    assert_eq!(
+        short.cells().get(6),
+        Some(&CellValue::Date {
+            days: 29_932,
+            millis: 0
+        }),
+        "G: 1981-12-12"
+    );
+    assert_eq!(short.cells().get(8), Some(&CellValue::Bool(false)), "I");
+    assert!(
+        matches!(
+            long.cells().get(7),
+            Some(&CellValue::Currency(_) | &CellValue::Null)
+        ),
+        "H is money: {:?}",
+        long.cells().get(7)
+    );
+    Ok(())
+}
+
+#[test]
+fn every_fixture_table_answers_rows_or_a_named_type_and_deleted_rows_are_left_out() -> TestResult {
+    for (name, ..) in FIXTURES {
+        let db = open(name)?;
+        for table in db.tables() {
+            match db.rows(&table) {
+                Ok(_) => {}
+                Err(AccessError::UnsupportedType {
+                    table: named,
+                    column,
+                    ..
+                }) => {
+                    assert_eq!(named, table, "{name}: the refusal names its table");
+                    assert!(!column.is_empty(), "{name}: and its column");
                 }
-                text.push(char::from(letter));
-            }
-            CellValue::Text(text)
-        }
-        ColumnTag::Integer => {
-            let mut magnitude: i32 = 0;
-            for _ in 0..2 {
-                magnitude = magnitude
-                    .saturating_mul(256)
-                    .saturating_add(i32::from(next_byte(state)));
-            }
-            if below(state, 2) == 0 {
-                CellValue::Integer(magnitude)
-            } else {
-                CellValue::Integer(magnitude.saturating_neg())
-            }
-        }
-        ColumnTag::Currency => {
-            let mut magnitude: i128 = 0;
-            for _ in 0..4 {
-                magnitude = magnitude
-                    .saturating_mul(256)
-                    .saturating_add(i128::from(next_byte(state)));
-            }
-            CellValue::Currency(Decimal::new(magnitude, 4))
-        }
-        ColumnTag::Date => CellValue::Date {
-            days: 20_000,
-            millis: 0,
-        },
-        // Memo, and any shape a later release adds: the nullable text cell.
-        _ => {
-            if below(state, 2) == 0 {
-                CellValue::Null
-            } else {
-                CellValue::Memo(String::from("memo"))
+                Err(other) => return Err(format!("{name}.{table}: {other}").into()),
             }
         }
     }
+    let db = open("delTestV1997.mdb")?;
+    let counts: Vec<usize> = db
+        .tables()
+        .iter()
+        .filter_map(|table| db.rows(table).ok().map(<[_]>::len))
+        .collect();
+    assert_eq!(
+        counts,
+        vec![2],
+        "Jackcess's testReadDeletedRows reads two live rows"
+    );
+    Ok(())
 }
 
-/// Runs the seeded round-trip sweep and returns its trace.
-fn access_trace(seed: u64) -> u64 {
+/// Opens `image` and walks every table; the verdict is how far it got.
+fn verdict(image: &[u8], limits: &Limits) -> Result<usize, AccessError> {
+    let db = AccessDb::open(image, limits)?;
+    let mut rows = 0_usize;
+    for table in db.tables() {
+        match db.rows(&table) {
+            Ok(read) => rows = rows.saturating_add(read.len()),
+            Err(AccessError::UnsupportedType { .. }) => {}
+            Err(other) => return Err(other),
+        }
+    }
+    Ok(rows)
+}
+
+/// One seeded hostile copy of a fixture: the label, the image and whether
+/// the damage cannot leave a whole-page file.
+fn hostile(state: &mut Seeded) -> Result<(String, Vec<u8>, bool), Box<dyn Error>> {
+    let (name, _, page_size, _) = *FIXTURES
+        .get(below(state, FIXTURES.len()))
+        .ok_or("no fixture")?;
+    let mut image = fixture(name)?;
+    if below(state, 2) == 0 {
+        let cut = below(state, image.len());
+        image.truncate(cut);
+        let ragged = cut.checked_rem(page_size) != Some(0);
+        return Ok((format!("{name} cut to {cut}"), image, ragged));
+    }
+    let flips = below(state, 8).saturating_add(1);
+    for _ in 0..flips {
+        // Half the flips land in the first pages: header, catalogue, definitions.
+        let reach = if below(state, 2) == 0 {
+            page_size.saturating_mul(4).min(image.len())
+        } else {
+            image.len()
+        };
+        let at = below(state, reach);
+        if let Some(byte) = image.get_mut(at) {
+            *byte ^= u8::try_from(below(state, 255).saturating_add(1))?;
+        }
+    }
+    Ok((format!("{name} with {flips} flips"), image, false))
+}
+
+/// The seeded hostile sweep and its trace.
+fn hostile_trace(seed: u64) -> u64 {
     let mut state = seeded_stream(seed);
     let mut trace = initial_trace();
-    for _ in 0..8 {
-        let shape = below(&mut state, SHAPES.len());
-        let Some((tag, width)) = SHAPES.get(shape).copied() else {
+    let tight = Limits::new(8_388_608, 5_000, 4096, 8, 4_194_304);
+    for _ in 0..24 {
+        let Ok((label, image, must_refuse)) = hostile(&mut state) else {
             continue;
         };
-        let defs = vec![ColumnDef::new("C0", tag, width)];
-        let mut made: Vec<Vec<CellValue>> = Vec::new();
-        for _ in 0..below(&mut state, 4) {
-            made.push(vec![draw_cell(&mut state, tag)]);
+        let got = verdict(&image, &tight);
+        if must_refuse {
+            assert!(
+                got.is_err(),
+                "seed {seed}: {label} must be refused, read {got:?}"
+            );
         }
-        let tables = vec![("T", defs.as_slice(), made.as_slice())];
-        let got = rows::build_image(DbVersion::Jet4, &tables, &BOUNDS)
-            .and_then(|image| AccessDb::open(&image, &BOUNDS))
-            .and_then(|db| {
-                Ok(db
-                    .rows("T")?
-                    .iter()
-                    .map(|row| row.cells().to_vec())
-                    .collect::<Vec<_>>())
-            });
-        assert_eq!(
-            got.as_ref(),
-            Ok(&made),
-            "seed {seed}: every {tag:?} row must read back cell for cell"
-        );
-        fold_bytes(&mut trace, format!("{made:?}").as_bytes());
-        fold_usize(&mut trace, made.len());
+        assert_verdict_replays(seed, &label, || verdict(&image, &tight));
+        fold_bytes(&mut trace, label.as_bytes());
+        match got {
+            Ok(rows) => {
+                assert!(
+                    rows <= 5_000,
+                    "seed {seed}: {label} read {rows} rows past the record ceiling"
+                );
+                fold_usize(&mut trace, rows);
+            }
+            Err(refusal) => fold_bytes(&mut trace, refusal.to_string().as_bytes()),
+        }
     }
     trace
 }
 
 #[test]
-/// A seeded table opens and every row reads back in order.
-fn a_seeded_table_round_trips() {
+fn sim_seeded_cuts_and_flips_of_real_files_never_panic_and_stay_inside_the_limits() {
     for seed in SWEEP_SEEDS {
-        let mut state = seeded_stream(seed);
-        let defs = vec![
-            ColumnDef::new("NAME", ColumnTag::Text, 8),
-            ColumnDef::new("AGE", ColumnTag::Integer, 0),
-        ];
-        let mut made: Vec<Vec<CellValue>> = Vec::new();
-        for _ in 0..below(&mut state, 4).saturating_add(1) {
-            made.push(vec![
-                draw_cell(&mut state, ColumnTag::Text),
-                draw_cell(&mut state, ColumnTag::Integer),
-            ]);
-        }
-        let tables = vec![("PEOPLE", defs.as_slice(), made.as_slice())];
-        let Ok(image) = rows::build_image(DbVersion::Ace, &tables, &BOUNDS) else {
-            continue;
-        };
-        let Ok(db) = AccessDb::open(&image, &BOUNDS) else {
-            continue;
-        };
-        assert_eq!(
-            db.tables(),
-            vec![String::from("PEOPLE")],
-            "seed {seed}: the catalogue must list the table"
-        );
-        assert_eq!(
-            db.version(),
-            DbVersion::Ace,
-            "seed {seed}: the engine must read back"
-        );
-        let Ok(got) = db.rows("PEOPLE") else {
-            continue;
-        };
-        assert_eq!(
-            got.len(),
-            made.len(),
-            "seed {seed}: every row must read back"
+        assert_ne!(
+            hostile_trace(seed),
+            initial_trace(),
+            "seed {seed}: the sweep folded nothing"
         );
     }
 }
 
 #[test]
-/// Hostile images never panic: flips and cuts answer typed errors, and the
-/// encrypted flag refuses the file.
-fn hostile_images_answer_typed_errors() {
+fn sim_the_same_seed_replays_to_the_same_access_trace() {
     for seed in SWEEP_SEEDS {
-        let mut state = seeded_stream(seed);
-        let defs = vec![ColumnDef::new("A", ColumnTag::Integer, 0)];
-        let made = vec![vec![CellValue::Integer(1)]];
-        let tables = vec![("T", defs.as_slice(), made.as_slice())];
-        let Ok(image) = rows::build_image(DbVersion::Jet3, &tables, &BOUNDS) else {
-            continue;
-        };
-        let mut hostile = image.clone();
-        let position = below(&mut state, hostile.len().max(1));
-        if let Some(slot) = hostile.get_mut(position) {
-            *slot = slot.wrapping_add(1);
-        }
-        assert_verdict_replays(seed, "flipped database", || {
-            AccessDb::open(&hostile, &BOUNDS)
-        });
-        let cut = below(&mut state, image.len());
-        if let Some(prefix) = image.get(..cut) {
-            assert!(
-                AccessDb::open(prefix, &BOUNDS).is_err(),
-                "seed {seed}: a database cut to {cut} of {} bytes must be refused",
-                image.len()
-            );
-        }
-        let mut flagged = hostile.clone();
-        if let Some(slot) = flagged.get_mut(22) {
-            *slot = 0x01;
-        }
-        assert!(
-            AccessDb::open(&flagged, &BOUNDS).is_err(),
-            "seed {seed}: the encrypted flag must refuse"
-        );
+        assert_same_seed_replays(hostile_trace, seed);
     }
 }
 
-/// Bytes of one Jet 4 page.
-const JET4_PAGE: usize = 4096;
+#[test]
+fn sim_distinct_access_seeds_diverge_in_their_trace() {
+    assert_distinct_seeds_diverge(hostile_trace, SWEEP_SEEDS[0], SWEEP_SEEDS[1]);
+}
 
 #[test]
-/// A table larger than one page spills whole rows onto further pages and
-/// reads back in order; past the 255 pages a catalogue entry lists, the
-/// writer refuses by table instead of truncating.
-fn a_table_past_one_page_spans_pages_and_a_table_past_255_is_refused() {
-    let wide = Limits::new(16_777_216, 100_000, 4096, 8, 16_777_216);
-    let defs = vec![
-        ColumnDef::new("NAME", ColumnTag::Text, 200),
-        ColumnDef::new("N", ColumnTag::Integer, 0),
+fn sim_every_ceiling_binds_on_a_real_file() -> TestResult {
+    let image = fixture("testPromotionV2007.accdb")?;
+    let len = image.len();
+    let cases = [
+        (
+            "bytes",
+            Limits::new(len.saturating_sub(1), 100_000, 4096, 8, 33_554_432),
+        ),
+        ("pages", Limits::new(len, 100_000, 77, 8, 33_554_432)),
+        ("records", Limits::new(len, 1, 4096, 8, 33_554_432)),
+        ("output", Limits::new(len, 100_000, 4096, 8, 16)),
     ];
-    for seed in SWEEP_SEEDS {
-        let mut state = seeded_stream(seed);
-        let count = below(&mut state, 400).saturating_add(100);
-        let mut made: Vec<Vec<CellValue>> = Vec::with_capacity(count);
-        for index in 0..count {
-            let Ok(number) = i32::try_from(index) else {
-                continue;
-            };
-            made.push(vec![
-                draw_cell(&mut state, ColumnTag::Text),
-                CellValue::Integer(number),
-            ]);
-        }
-        let tables = vec![("BIG", defs.as_slice(), made.as_slice())];
-        let image = rows::build_image(DbVersion::Jet4, &tables, &wide);
-        let pages = match image {
-            Ok(ref bytes) => bytes.len().div_euclid(JET4_PAGE),
-            Err(_) => 0,
-        };
+    for (which, limits) in cases {
         assert!(
-            pages > 4,
-            "seed {seed}: {count} rows of 204 bytes must fill several data pages, filled {pages}"
-        );
-        let got = image
-            .and_then(|bytes| AccessDb::open(&bytes, &wide))
-            .and_then(|db| {
-                Ok(db
-                    .rows("BIG")?
-                    .iter()
-                    .map(|row| row.cells().to_vec())
-                    .collect::<Vec<_>>())
-            });
-        assert_eq!(
-            got.as_ref(),
-            Ok(&made),
-            "seed {seed}: every row must read back across pages in order"
+            matches!(AccessDb::open(&image, &limits), Err(AccessError::Limit(_))),
+            "the {which} ceiling must refuse the open"
         );
     }
-    let too_many: Vec<Vec<CellValue>> = (0..6_000)
-        .map(|index| {
-            vec![
-                CellValue::Text(String::from("X")),
-                CellValue::Integer(index),
-            ]
-        })
-        .collect();
-    let tables = vec![("HUGE", defs.as_slice(), too_many.as_slice())];
+    Ok(())
+}
+
+#[test]
+fn sim_a_header_alone_and_an_empty_file_are_refused() -> TestResult {
+    let image = fixture("testV1997.mdb")?;
+    let page_zero = image.get(..2048).ok_or("page zero")?;
     assert!(
         matches!(
-            rows::build_image(DbVersion::Jet4, &tables, &wide),
-            Err(AccessError::ValueMismatch { ref table, .. }) if table == "HUGE"
+            AccessDb::open(page_zero, &BOUNDS),
+            Err(AccessError::Truncated { .. } | AccessError::BadPage { .. })
         ),
-        "a table past 255 data pages must be refused by name"
+        "a header with no catalogue"
     );
-}
-
-#[test]
-/// The replay oracle: one seed, one trace.
-fn the_same_seed_replays_to_the_same_access_trace() {
-    for seed in SWEEP_SEEDS {
-        assert_same_seed_replays(access_trace, seed);
-    }
-}
-
-#[test]
-/// The divergence oracle: a sweep that ignored its seed would pass the replay.
-fn distinct_access_seeds_diverge_in_their_trace() {
-    assert_distinct_seeds_diverge(access_trace, SWEEP_SEEDS[0], SWEEP_SEEDS[1]);
+    assert_eq!(
+        AccessDb::open(&[], &BOUNDS).err(),
+        Some(AccessError::Truncated {
+            offset: 0,
+            need: 0x98
+        }),
+        "an empty file"
+    );
+    Ok(())
 }

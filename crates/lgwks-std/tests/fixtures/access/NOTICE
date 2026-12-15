@@ -1,0 +1,12 @@
+These database files are test data from Jackcess, https://github.com/jahlborn/jackcess,
+licensed under the Apache License 2.0 (https://www.apache.org/licenses/LICENSE-2.0).
+They are read by the tests and never executed. Each file is unmodified; its source is
+src/test/data/<path> in that repository.
+
+delTestV1997.mdb              V1997/delTestV1997.mdb
+testV1997.mdb                 V1997/testV1997.mdb
+test2V1997.mdb                V1997/test2V1997.mdb
+adox_jet4.mdb                 adox_jet4.mdb
+fixedNumericTestV2000.mdb     V2000/fixedNumericTestV2000.mdb
+testUnicodeCompV2003.mdb      V2003/testUnicodeCompV2003.mdb
+testPromotionV2007.accdb      V2007/testPromotionV2007.accdb

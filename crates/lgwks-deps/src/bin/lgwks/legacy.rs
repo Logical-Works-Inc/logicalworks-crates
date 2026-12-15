@@ -43,15 +43,12 @@ Read and write the formats legacy estates run on, exactly and under bounds.
   vba compress <in> <out>                        source to a VBA module
   access list <in>                               the engine and its tables
   access rows <in> <table>                       one table's rows
-  access pack <out> <table> <schema> <rows.tsv> [--engine=jet3|jet4|ace]
   fax info <in>                                  each TIFF page's size
   fax decode <in> <out.pbm> [--image=N]          one page as a PBM bitmap
   fax encode <in.pbm> <out> [--compression=g3|g4|raw]
 
 Every read takes --max-bytes=N (8388608), --max-output=N (33554432),
---max-records=N (100000) and --max-pages=N (4096). A schema is
-name:kind[:len] joined by commas; kind is text, integer, currency, date or
-memo. A rows file holds one row per line, cells split by tabs.
+--max-records=N (100000) and --max-pages=N (4096).
 ";
 
 /// The input ceiling when `--max-bytes` is not given: 8 MiB.
