@@ -170,13 +170,7 @@ fn the_queue_runs_what_a_pull_request_skips() -> TestResult {
         gated(&text, "needs.changes.outputs.bot != 'false'"),
         "BOT_ONLY is exactly the jobs the bot route skips (ADR 0086)"
     );
-    for linux in [
-        "gate",
-        "clippy",
-        "tests_linux",
-        "workspace_build",
-        "tests_nodefault",
-    ] {
+    for linux in ["gate", "clippy", "tests_linux", "tests_std_full"] {
         assert!(
             !queue.contains(&linux),
             "{linux} runs on every pull request"
@@ -212,13 +206,50 @@ fn the_queue_runs_what_a_pull_request_skips() -> TestResult {
         "a pull request the bot route skips passes without the bot jobs"
     );
     assert!(
-        !verdict("pr-unrouted", "pull_request", "true", &routed)?,
-        "a pull request that changed a bot input runs the bot jobs"
+        verdict("pr-unowned", "pull_request", "true", &routed)?,
+        "a pull request that leaves lgwks-bot alone skips the no-default suite (ADR 0126)"
     );
     assert!(
         !verdict("queue-routed", "merge_group", "false", &routed)?,
         "the queue runs every bot job"
     );
+    Ok(())
+}
+
+/// Source: ADR 0126, the 71 pull request runs of 2026-12-12 to 2026-12-15. The workspace slices,
+/// bot-rest, bot-it-g3 and bot-it-g4 failed pull requests (22, 10, 3 and 1 times); the rows marked
+/// `queue` failed none. Requirement proved: every row that caught a defect runs on every pull
+/// request, a `queue` row names a crate of the tree, and a pull request runs it, and the
+/// no-default suite, when it changes that crate.
+#[test]
+fn a_row_that_caught_a_defect_runs_on_every_pull_request() -> TestResult {
+    let text = workflow()?;
+    let rows = crate::sim_pr_routing::linux_rows(&text);
+    assert!(rows.len() > 20, "the matrix rows are read: {}", rows.len());
+    for row in &rows {
+        let (archive, queue) = (row.archive, row.queue);
+        if ["workspace", "bot-rest", "bot-it-g3", "bot-it-g4"].contains(&archive) {
+            assert_eq!(queue, None, "{archive} caught defects on pull requests");
+        }
+        if let Some(owner) = queue {
+            let crate_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join(owner);
+            assert!(crate_dir.is_dir(), "{archive} names {owner}, no crate");
+        }
+    }
+    assert!(
+        text.contains("contains(needs.changes.outputs.own, format(' {0} ', matrix.queue))"),
+        "a queue row runs on a pull request that changes its crate"
+    );
+    assert!(
+        text.contains("      own: ${{ steps.classify.outputs.own }}\n"),
+        "the changes job hands the touched crates to its dependents"
+    );
+    let nodefault = job_conditions(&text)
+        .into_iter()
+        .find_map(|(id, held)| (id == "tests_nodefault").then_some(held))
+        .flatten()
+        .ok_or("tests_nodefault has no `if`")?;
+    assert!(nodefault.contains("contains(needs.changes.outputs.own, ' lgwks-bot ')"));
     Ok(())
 }
 

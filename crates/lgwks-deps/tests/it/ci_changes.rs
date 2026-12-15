@@ -40,7 +40,7 @@ struct Dep {
 }
 
 /// What the step wrote to `GITHUB_OUTPUT`, by name.
-type Outputs = BTreeMap<String, String>;
+pub(crate) type Outputs = BTreeMap<String, String>;
 
 /// The repository root.
 fn repo() -> Result<PathBuf, Box<dyn Error>> {
@@ -72,12 +72,12 @@ fn step_body(name: &str) -> Result<String, Box<dyn Error>> {
 }
 
 /// A scratch git index holding files, with no commit, so no hook runs.
-struct Fixture {
+pub(crate) struct Fixture {
     root: PathBuf,
 }
 
 impl Fixture {
-    fn new(case: &str, files: &[(&str, &str)]) -> Result<Self, Box<dyn Error>> {
+    pub(crate) fn new(case: &str, files: &[(&str, &str)]) -> Result<Self, Box<dyn Error>> {
         let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("ci-changes-{case}"));
         if root.exists() {
             fs::remove_dir_all(&root)?;
@@ -90,7 +90,7 @@ impl Fixture {
     }
 
     /// Removes the fixture; a failed test leaves it for the next run's `new`.
-    fn finish(self) -> TestResult {
+    pub(crate) fn finish(self) -> TestResult {
         fs::remove_dir_all(&self.root)?;
         Ok(())
     }
@@ -128,7 +128,11 @@ impl Fixture {
 
     /// Runs the step with a `gh` that prints `listing` and exits `exit`, and
     /// returns the step's exit code and each output it wrote.
-    fn classify(&self, listing: &str, exit: i32) -> Result<(Option<i32>, Outputs), Box<dyn Error>> {
+    pub(crate) fn classify(
+        &self,
+        listing: &str,
+        exit: i32,
+    ) -> Result<(Option<i32>, Outputs), Box<dyn Error>> {
         let bin = self.root.join(".bin");
         fs::create_dir_all(&bin)?;
         let gh = bin.join("gh");
@@ -233,6 +237,53 @@ fn a_failed_listing_is_code_and_a_docs_listing_is_not() -> TestResult {
             "{case}"
         );
         assert_eq!(written.get("bot").map(String::as_str), Some(bot), "{case}");
+    }
+    fixture.finish()
+}
+
+/// Source: ADR 0126, PR runs 2026-12-12 to 2026-12-15: 14 Linux rows failed no pull request in
+/// 71 runs and cost about 45 runner-minutes of each one. Requirement proved: `own` names each
+/// crate a changed path lies in, once; a workspace build input, a workflow or a failed listing is
+/// ` all `, so every QUEUE row runs; a reader page, a contract or a bench names no crate.
+#[test]
+fn a_queue_row_runs_on_a_pull_request_that_touches_its_crate() -> TestResult {
+    let fixture = Fixture::new("own", &[("Cargo.toml", "[workspace]\n")])?;
+    let cases = [
+        ("failed-listing", "", 1, " all "),
+        ("empty", "", 0, " all "),
+        (
+            "two-crates",
+            "crates/lgwks-bot/src/lib.rs\ncrates/lgwks-std/src/a.rs\ncrates/lgwks-bot/tests/it/b.rs",
+            0,
+            " lgwks-bot lgwks-std ",
+        ),
+        (
+            "auth-test",
+            "crates/lgwks-auth/tests/kem.rs",
+            0,
+            " lgwks-auth ",
+        ),
+        (
+            "lock",
+            "crates/lgwks-auth/src/a.rs\nCargo.lock",
+            0,
+            " lgwks-auth all ",
+        ),
+        ("workflow", ".github/workflows/ci.yml", 0, " all "),
+        ("toolchain", "rust-toolchain.toml", 0, " all "),
+        ("nextest", ".config/nextest.toml", 0, " all "),
+        ("lane-table", "scripts/gate-lanes.toml", 0, " all "),
+        (
+            "no-crate",
+            "docs/guide.md\ncontract/PUBLIC_SURFACE.toml\nbench/async/main.rs",
+            0,
+            " ",
+        ),
+    ];
+    for (case, listing, exit, own) in cases {
+        let (status, written) = fixture.classify(listing, exit)?;
+        assert_eq!(status, Some(0), "{case}: the step must not fail the run");
+        assert_eq!(written.get("own").map(String::as_str), Some(own), "{case}");
     }
     fixture.finish()
 }

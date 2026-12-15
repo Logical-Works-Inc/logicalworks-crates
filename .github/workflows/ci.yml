@@ -7,10 +7,12 @@ on:
   push:
     branches: [main]
   pull_request:
-  # Two speeds (ADR 0086). A pull request runs the Linux inner loop: the gate,
-  # every lint leg and every Linux suite. The merge queue runs all of it plus
-  # the jobs a pull request skips (macOS, Windows, the Metal and AppCUI
-  # legs, the target, feature and timing matrices, Miri, the release docs and
+  # Two speeds (ADR 0086, ADR 0126). A pull request runs the Linux inner loop:
+  # the gate, every lint leg, and the suites that failed a pull request in the
+  # 71 runs ADR 0126 measured, plus the `queue` rows of each crate it changes.
+  # The merge queue runs all of it plus the jobs a pull request skips (macOS,
+  # Windows, the Metal and AppCUI legs, the target, feature and timing
+  # matrices, Miri, the release docs, the doc tests, the simulation evidence and
   # the package smoke), on the commit that would land, for a batch of queued
   # pull requests at once. Each of those jobs carries
   # `github.event_name != 'pull_request'` and is named in the verdict's
@@ -118,6 +120,7 @@ jobs:
       image: ${{ steps.image.outputs.image }}
       baked: ${{ steps.image.outputs.baked }}
       docs: ${{ steps.classify.outputs.docs }}
+      own: ${{ steps.classify.outputs.own }}
     steps:
       - uses: actions/checkout@v7
       # ADR 0115: the Linux rows run in an image that holds the pinned nightly,
@@ -189,6 +192,15 @@ jobs:
               *) return 1 ;;
             esac
           }
+          # `own` names each crate a changed path lies in, ` all ` for a workspace build input or a
+          # failed listing (ADR 0126). A QUEUE row runs on a pull request only when it names its crate.
+          own_of() {
+            case "$1" in
+              crates/*/*) owner="${1#crates/}"; owner="${owner%%/*}" ;;
+              Cargo.toml|Cargo.lock|rust-toolchain*|.cargo/*|.config/*|.github/*|scripts/*) owner=all ;;
+              *) owner="" ;;
+            esac
+          }
           files=""
           if [ -n "${PR}" ]; then
             # A listing GitHub refuses (HTTP 500 under load, run 45417609208) is empty, so it is code.
@@ -200,10 +212,13 @@ jobs:
           code=false
           bot=false
           docs=false
-          if [ -z "${files}" ]; then code=true; bot=true; docs=true; fi
+          own=" "
+          if [ -z "${files}" ]; then code=true; bot=true; docs=true; own=" all "; fi
           while IFS= read -r file; do
             if [ -z "${file}" ]; then continue; fi
             if rustdoc_input "${file}"; then docs=true; fi
+            own_of "${file}"
+            case "${own}" in *" ${owner} "*) ;; *) if [ -n "${owner}" ]; then own="${own}${owner} "; fi ;; esac
             kind_of "${file}"
             case "${kind}" in
               bot) code=true; bot=true ;;
@@ -219,9 +234,10 @@ jobs:
             echo "code=${code}"
             echo "bot=${bot}"
             echo "docs=${docs}"
+            echo "own=${own}"
             echo "key=bot-listings-${sum%% *}"
           } >> "${GITHUB_OUTPUT}"
-          echo "code changed: ${code}; lgwks_bot inputs changed: ${bot}; rustdoc inputs changed: ${docs}"
+          echo "code changed: ${code}; lgwks_bot inputs changed: ${bot}; rustdoc inputs changed: ${docs}; crates touched:${own}"
       # The bot rows skip only when main's run of these inputs left their
       # suite listings, which the simulation lane counts.
       - name: Cache lookup for main's lgwks_bot listings of these inputs
@@ -308,7 +324,7 @@ jobs:
   workspace_build:
     name: Workspace build and simulation evidence
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.code == 'true' && github.event_name != 'pull_request'
     runs-on: ubuntu-24.04-arm
     permissions:
       contents: read
@@ -437,48 +453,37 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { suite: workspace, archive: workspace, partition: "slice:1/10", build: "--workspace --exclude lgwks_bot --exclude lgwks_auth --exclude lgwks_search --exclude lgwks_rag --locked --cargo-profile ci-bot" }
-          - { suite: workspace, archive: workspace, partition: "slice:2/10", build: "--workspace --exclude lgwks_bot --exclude lgwks_auth --exclude lgwks_search --exclude lgwks_rag --locked --cargo-profile ci-bot" }
-          - { suite: workspace, archive: workspace, partition: "slice:3/10", build: "--workspace --exclude lgwks_bot --exclude lgwks_auth --exclude lgwks_search --exclude lgwks_rag --locked --cargo-profile ci-bot" }
-          - { suite: workspace, archive: workspace, partition: "slice:4/10", build: "--workspace --exclude lgwks_bot --exclude lgwks_auth --exclude lgwks_search --exclude lgwks_rag --locked --cargo-profile ci-bot" }
-          - { suite: workspace, archive: workspace, partition: "slice:5/10", build: "--workspace --exclude lgwks_bot --exclude lgwks_auth --exclude lgwks_search --exclude lgwks_rag --locked --cargo-profile ci-bot" }
-          - { suite: workspace, archive: workspace, partition: "slice:6/10", build: "--workspace --exclude lgwks_bot --exclude lgwks_auth --exclude lgwks_search --exclude lgwks_rag --locked --cargo-profile ci-bot" }
-          - { suite: workspace, archive: workspace, partition: "slice:7/10", build: "--workspace --exclude lgwks_bot --exclude lgwks_auth --exclude lgwks_search --exclude lgwks_rag --locked --cargo-profile ci-bot" }
-          - { suite: workspace, archive: workspace, partition: "slice:8/10", build: "--workspace --exclude lgwks_bot --exclude lgwks_auth --exclude lgwks_search --exclude lgwks_rag --locked --cargo-profile ci-bot" }
-          - { suite: workspace, archive: workspace, partition: "slice:9/10", build: "--workspace --exclude lgwks_bot --exclude lgwks_auth --exclude lgwks_search --exclude lgwks_rag --locked --cargo-profile ci-bot" }
-          - { suite: workspace, archive: workspace, partition: "slice:10/10", build: "--workspace --exclude lgwks_bot --exclude lgwks_auth --exclude lgwks_search --exclude lgwks_rag --locked --cargo-profile ci-bot" }
+          - { suite: workspace, archive: workspace, partition: "slice:1/4", build: "--workspace --exclude lgwks_bot --exclude lgwks_auth --exclude lgwks_search --exclude lgwks_rag --locked --cargo-profile ci-bot" }
+          - { suite: workspace, archive: workspace, partition: "slice:2/4", build: "--workspace --exclude lgwks_bot --exclude lgwks_auth --exclude lgwks_search --exclude lgwks_rag --locked --cargo-profile ci-bot" }
+          - { suite: workspace, archive: workspace, partition: "slice:3/4", build: "--workspace --exclude lgwks_bot --exclude lgwks_auth --exclude lgwks_search --exclude lgwks_rag --locked --cargo-profile ci-bot" }
+          - { suite: workspace, archive: workspace, partition: "slice:4/4", build: "--workspace --exclude lgwks_bot --exclude lgwks_auth --exclude lgwks_search --exclude lgwks_rag --locked --cargo-profile ci-bot" }
           # lgwks_auth turns on lgwks_deps' `pqc` feature, which in a workspace
           # build unifies into every crate above lgwks_deps: the slices rebuilt
           # them all past the compile cache, built for 3 m 36 s to 4 m 16 s, and
           # were cancelled (runs 47205348985 and 47209810857). Its row builds the
           # crate alone.
-          - { suite: workspace, archive: auth, partition: "", build: "-p lgwks_auth --locked --cargo-profile test" }
+          - { suite: workspace, queue: lgwks-auth, archive: auth, partition: "", build: "-p lgwks_auth --locked --cargo-profile test" }
           # lgwks_search and lgwks_rag turn on lgwks_deps' `sqlite`, `sealed-aead`
           # and `ml-tokenizers`, which would unify into every slice above the
           # same way; their row builds the two crates alone (ADR 0121).
           - { suite: workspace, archive: search-rag, partition: "", build: "-p lgwks_search -p lgwks_rag --locked --cargo-profile test" }
-          - { suite: bot-full, archive: bot-it-scale, it_group: scale, partition: "slice:1/4", build: "-p lgwks_bot --test it --locked --features full --cargo-profile ci-bot" }
-          - { suite: bot-full, archive: bot-it-scale, it_group: scale, partition: "slice:2/4", build: "-p lgwks_bot --test it --locked --features full --cargo-profile ci-bot" }
-          - { suite: bot-full, archive: bot-it-scale, it_group: scale, partition: "slice:3/4", build: "-p lgwks_bot --test it --locked --features full --cargo-profile ci-bot" }
-          - { suite: bot-full, archive: bot-it-scale, it_group: scale, partition: "slice:4/4", build: "-p lgwks_bot --test it --locked --features full --cargo-profile ci-bot" }
-          - { suite: bot-full, archive: bot-it-surface, it_group: surface, partition: "slice:1/4", build: "-p lgwks_bot --test it --locked --features full --cargo-profile ci-bot" }
-          - { suite: bot-full, archive: bot-it-surface, it_group: surface, partition: "slice:2/4", build: "-p lgwks_bot --test it --locked --features full --cargo-profile ci-bot" }
-          - { suite: bot-full, archive: bot-it-surface, it_group: surface, partition: "slice:3/4", build: "-p lgwks_bot --test it --locked --features full --cargo-profile ci-bot" }
-          - { suite: bot-full, archive: bot-it-surface, it_group: surface, partition: "slice:4/4", build: "-p lgwks_bot --test it --locked --features full --cargo-profile ci-bot" }
-          - { suite: bot-full, archive: bot-it-refusals, it_group: refusals, partition: "slice:1/3", build: "-p lgwks_bot --test it --locked --features full --cargo-profile ci-bot" }
-          - { suite: bot-full, archive: bot-it-refusals, it_group: refusals, partition: "slice:2/3", build: "-p lgwks_bot --test it --locked --features full --cargo-profile ci-bot" }
-          - { suite: bot-full, archive: bot-it-refusals, it_group: refusals, partition: "slice:3/3", build: "-p lgwks_bot --test it --locked --features full --cargo-profile ci-bot" }
-          - { suite: bot-full, archive: bot-it-g1, it_group: g1, partition: "", build: "-p lgwks_bot --test it --locked --features full --cargo-profile ci-bot" }
-          - { suite: bot-full, archive: bot-it-g2, it_group: g2, partition: "", build: "-p lgwks_bot --test it --locked --features full --cargo-profile ci-bot" }
+          - { suite: bot-full, queue: lgwks-bot, archive: bot-it-scale, it_group: scale, partition: "slice:1/2", build: "-p lgwks_bot --test it --locked --features full --cargo-profile ci-bot" }
+          - { suite: bot-full, queue: lgwks-bot, archive: bot-it-scale, it_group: scale, partition: "slice:2/2", build: "-p lgwks_bot --test it --locked --features full --cargo-profile ci-bot" }
+          - { suite: bot-full, queue: lgwks-bot, archive: bot-it-surface, it_group: surface, partition: "slice:1/2", build: "-p lgwks_bot --test it --locked --features full --cargo-profile ci-bot" }
+          - { suite: bot-full, queue: lgwks-bot, archive: bot-it-surface, it_group: surface, partition: "slice:2/2", build: "-p lgwks_bot --test it --locked --features full --cargo-profile ci-bot" }
+          - { suite: bot-full, queue: lgwks-bot, archive: bot-it-refusals, it_group: refusals, partition: "slice:1/2", build: "-p lgwks_bot --test it --locked --features full --cargo-profile ci-bot" }
+          - { suite: bot-full, queue: lgwks-bot, archive: bot-it-refusals, it_group: refusals, partition: "slice:2/2", build: "-p lgwks_bot --test it --locked --features full --cargo-profile ci-bot" }
+          - { suite: bot-full, queue: lgwks-bot, archive: bot-it-g1, it_group: g1, partition: "", build: "-p lgwks_bot --test it --locked --features full --cargo-profile ci-bot" }
+          - { suite: bot-full, queue: lgwks-bot, archive: bot-it-g2, it_group: g2, partition: "", build: "-p lgwks_bot --test it --locked --features full --cargo-profile ci-bot" }
           - { suite: bot-full, archive: bot-it-g3, it_group: g3, partition: "", build: "-p lgwks_bot --test it --locked --features full --cargo-profile ci-bot" }
           - { suite: bot-full, archive: bot-it-g4, it_group: g4, partition: "", build: "-p lgwks_bot --test it --locked --features full --cargo-profile ci-bot" }
-          - { suite: bot-full, archive: bot-it-g5, it_group: g5, partition: "", build: "-p lgwks_bot --test it --locked --features full --cargo-profile ci-bot" }
-          - { suite: bot-full, archive: bot-it-g6, it_group: g6, partition: "", build: "-p lgwks_bot --test it --locked --features full --cargo-profile ci-bot" }
+          - { suite: bot-full, queue: lgwks-bot, archive: bot-it-g5, it_group: g5, partition: "", build: "-p lgwks_bot --test it --locked --features full --cargo-profile ci-bot" }
+          - { suite: bot-full, queue: lgwks-bot, archive: bot-it-g6, it_group: g6, partition: "", build: "-p lgwks_bot --test it --locked --features full --cargo-profile ci-bot" }
           # g7 holds sim_source_matrix: 65 s of tests where every other group takes 20 to 47 s, so a slow runner
           # cancelled it at test 795 of 1,722 with its build already 125 s (run 45399189913). Two slices, as scale runs.
-          - { suite: bot-full, archive: bot-it-g7, it_group: g7, partition: "slice:1/2", build: "-p lgwks_bot --test it --locked --features full --cargo-profile ci-bot" }
-          - { suite: bot-full, archive: bot-it-g7, it_group: g7, partition: "slice:2/2", build: "-p lgwks_bot --test it --locked --features full --cargo-profile ci-bot" }
-          - { suite: bot-full, archive: bot-it-g8, it_group: g8, partition: "", build: "-p lgwks_bot --test it --locked --features full --cargo-profile ci-bot" }
+          - { suite: bot-full, queue: lgwks-bot, archive: bot-it-g7, it_group: g7, partition: "slice:1/2", build: "-p lgwks_bot --test it --locked --features full --cargo-profile ci-bot" }
+          - { suite: bot-full, queue: lgwks-bot, archive: bot-it-g7, it_group: g7, partition: "slice:2/2", build: "-p lgwks_bot --test it --locked --features full --cargo-profile ci-bot" }
+          - { suite: bot-full, queue: lgwks-bot, archive: bot-it-g8, it_group: g8, partition: "", build: "-p lgwks_bot --test it --locked --features full --cargo-profile ci-bot" }
           - { suite: bot-full, archive: bot-rest, partition: "slice:1/2", build: "-p lgwks_bot --lib --bins --examples --test ecs_tick --test heap_baseline --test process_job --test sim_deep_cancel --test sim_review_path --test t03_non_yielding --locked --features full --cargo-profile ci-bot" }
           - { suite: bot-full, archive: bot-rest, partition: "slice:2/2", build: "-p lgwks_bot --lib --bins --examples --test ecs_tick --test heap_baseline --test process_job --test sim_deep_cancel --test sim_review_path --test t03_non_yielding --locked --features full --cargo-profile ci-bot" }
           # The saturation tiers, 100, 1,000 and 10,000 concurrent runs through
@@ -491,7 +496,7 @@ jobs:
           # Its own cache key: the other bot rows build `full`. It builds the one
           # binary it runs: without `--test` the list built every lgwks_bot test
           # target, 181 s of the row's 283 s (run 41791513019).
-          - { suite: saturation, archive: bot-saturation, tier: "tiers 100 to 10,000", partition: "", build: "-p lgwks_bot --test sim_review_path --locked --no-default-features --features script,process,time,sync,ephemeral --cargo-profile ci-bot", sat_bins: "--test sim_review_path", sat_filter: "binary(sim_review_path) & test(/^saturation_r32_tier_/)" }
+          - { suite: saturation, queue: lgwks-bot, archive: bot-saturation, tier: "tiers 100 to 10,000", partition: "", build: "-p lgwks_bot --test sim_review_path --locked --no-default-features --features script,process,time,sync,ephemeral --cargo-profile ci-bot", sat_bins: "--test sim_review_path", sat_filter: "binary(sim_review_path) & test(/^saturation_r32_tier_/)" }
           # The scaffolded-app journeys: `lgwks run` builds a new app, and the
           # clippy test checks its expansion, each a nested cargo build of the
           # app's whole dependency tree. In a workspace shard the two held one
@@ -502,20 +507,22 @@ jobs:
           # `lgwks run` builds a scaffolded app twice, in `lgwks_e2e` and in
           # `lgwks_json`: 150 s each when the two share a row's four cores (run
           # 48083894659, the longest job of the run at 231 s), so each has a row.
-          - { suite: apps, archive: apps, tier: "apps run e2e", partition: "", build: "-p lgwks_deps --test it --locked --cargo-profile ci-it", apps_filter: "binary(it) & test(/^(lgwks_e2e|lgwks_json)::/) & test(=lgwks_e2e::new_check_expand_run_serves_one_request)" }
-          - { suite: apps, archive: apps, tier: "apps run json", partition: "", build: "-p lgwks_deps --test it --locked --cargo-profile ci-it", apps_filter: "binary(it) & test(/^(lgwks_e2e|lgwks_json)::/) & not test(=lgwks_e2e::new_check_expand_run_serves_one_request)" }
-          - { suite: apps, archive: apps, tier: "apps clippy", partition: "", build: "-p lgwks_deps --test it --locked --cargo-profile ci-it", apps_filter: "binary(it) & test(=sim_lgwks_expand::expanded_app_passes_clippy)" }
+          - { suite: apps, queue: lgwks-deps, archive: apps, tier: "apps run e2e", partition: "", build: "-p lgwks_deps --test it --locked --cargo-profile ci-it", apps_filter: "binary(it) & test(/^(lgwks_e2e|lgwks_json)::/) & test(=lgwks_e2e::new_check_expand_run_serves_one_request)" }
+          - { suite: apps, queue: lgwks-deps, archive: apps, tier: "apps run json", partition: "", build: "-p lgwks_deps --test it --locked --cargo-profile ci-it", apps_filter: "binary(it) & test(/^(lgwks_e2e|lgwks_json)::/) & not test(=lgwks_e2e::new_check_expand_run_serves_one_request)" }
+          - { suite: apps, queue: lgwks-deps, archive: apps, tier: "apps clippy", partition: "", build: "-p lgwks_deps --test it --locked --cargo-profile ci-it", apps_filter: "binary(it) & test(=sim_lgwks_expand::expanded_app_passes_clippy)" }
           # The clean-consumer gate journey is the same family: one nested
           # cargo build of a consumer, 42.7 s. In workspace slice 10/10 it sat
           # behind a cold 165 s build, the slice ended 294 s in and the run's
           # wall read 309 s against 300 with every job green (run 43203981708,
           # #927). A count slice cannot split one test, so it has its own row.
-          - { suite: apps, archive: apps, tier: "apps gate", partition: "", build: "-p lgwks_deps --test it --locked --cargo-profile ci-it", apps_filter: "binary(it) & test(=gate_consumer::sim_a_clean_consumer_passes_the_gate)" }
+          - { suite: apps, queue: lgwks-deps, archive: apps, tier: "apps gate", partition: "", build: "-p lgwks_deps --test it --locked --cargo-profile ci-it", apps_filter: "binary(it) & test(=gate_consumer::sim_a_clean_consumer_passes_the_gate)" }
     env:
       # ADR 0086: a bot row of a change no lgwks_bot suite builds from skips
       # every step; the simulation lane counts main's listings of those inputs.
-      # A matrix row has no job-level `if`, so each step reads this.
-      ROUTED: ${{ (matrix.suite == 'workspace' || matrix.suite == 'apps' || needs.changes.outputs.bot != 'false') && 'true' || 'false' }}
+      # A matrix row has no job-level `if`, so each step reads this. ADR 0126:
+      # a `queue` row failed no pull request in 71 runs, so a pull request runs
+      # it only when it changes the crate the row names; the queue runs it always.
+      ROUTED: ${{ (matrix.suite == 'workspace' || matrix.suite == 'apps' || needs.changes.outputs.bot != 'false') && (!matrix.queue || github.event_name != 'pull_request' || contains(needs.changes.outputs.own, ' all ') || contains(needs.changes.outputs.own, format(' {0} ', matrix.queue))) && 'true' || 'false' }}
       PARTITION: ${{ matrix.partition }}
       NEXTEST_BUILD: ${{ matrix.build }}
       # A bot-it row builds one group of the `it` modules (tests/it/main.rs
@@ -539,8 +546,9 @@ jobs:
       # Lints run once, in the Clippy jobs; the compiled code is identical.
       RUSTC_WORKSPACE_WRAPPER: ""
     steps:
+      # Every row checks out: the last step is a local action, so a routed-off
+      # row with no checkout failed on a missing `kache-report`.
       - uses: actions/checkout@v7
-        if: env.ROUTED == 'true'
       - name: Pin Rust nightly
         if: env.ROUTED == 'true'
         uses: ./.github/actions/hosted-rust
@@ -549,8 +557,10 @@ jobs:
           cache-key: ${{ matrix.it_group && 'bot-it' || matrix.archive }}
           # A pull request only reads the store, and each hit is a 1.1 to 1.4 s
           # download; a row's nested builds and a check-only leg ran 2x faster
-          # without it (run 48148744040). `main` and the queue still write it.
-          kache: ${{ github.event_name != 'pull_request' && 'true' || 'false' }}
+          # without it (run 48148744040). Only `main` writes it: through kache a
+          # slice built in 229 s against 63 s without (run 49572501339), past the
+          # queue's 5-minute limit (ADR 0126).
+          kache: ${{ github.event_name == 'push' && 'true' || 'false' }}
           nextest: "true"
       # A group row compiles its workspace wrapper before any cargo call.
       - name: Prepare the checkout
@@ -582,10 +592,10 @@ jobs:
           if-no-files-found: error
           retention-days: 1
       - name: Run all workspace tests
-        if: matrix.suite == 'workspace'
+        if: env.ROUTED == 'true' && matrix.suite == 'workspace'
         run: cargo nextest run ${NEXTEST_BUILD:---workspace --locked} -E 'not binary(storefront_consumers) and not package(lgwks_bot) and not (package(lgwks_deps) and binary(it) and (test(/^(lgwks_e2e|lgwks_json)::/) or test(=sim_lgwks_expand::expanded_app_passes_clippy) or test(=gate_consumer::sim_a_clean_consumer_passes_the_gate)))' ${PARTITION:+--partition $PARTITION}
       - name: Run the scaffolded app tests
-        if: matrix.suite == 'apps'
+        if: env.ROUTED == 'true' && matrix.suite == 'apps'
         env:
           APPS_FILTER: ${{ matrix.apps_filter }}
         run: cargo nextest run ${NEXTEST_BUILD:--p lgwks_deps --test it --locked} -E "${APPS_FILTER:-binary(it) & (test(/^(lgwks_e2e|lgwks_json)::/) | test(=sim_lgwks_expand::expanded_app_passes_clippy) | test(=gate_consumer::sim_a_clean_consumer_passes_the_gate))}"
@@ -772,7 +782,7 @@ jobs:
   doc_tests:
     name: Doc tests
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.code == 'true' && github.event_name != 'pull_request'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: ${{ github.event_name == 'push' && 15 || 5 }}
     env:
@@ -927,6 +937,7 @@ jobs:
   simulation_evidence:
     name: successful simulation result
     needs: workspace_build
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: ${{ github.event_name == 'push' && 15 || 5 }}
     steps:
@@ -1000,7 +1011,7 @@ jobs:
   tests_nodefault:
     name: Tests (lgwks-bot no default features)
     needs: changes
-    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.bot != 'false'
+    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.bot != 'false' && (github.event_name != 'pull_request' || contains(needs.changes.outputs.own, ' all ') || contains(needs.changes.outputs.own, ' lgwks-bot '))
     runs-on: ubuntu-24.04-arm
     timeout-minutes: ${{ github.event_name == 'push' && 15 || 5 }}
     env:
@@ -1476,6 +1487,41 @@ jobs:
         if: ${{ always() }}
         uses: ./.github/actions/kache-report
 
+  # ADR 0123, ADR 0126: gpui 0.3.0 builds `lgwks_gpu` only on macOS and Windows,
+  # where no other job compiles it. A pull request runs the row when it changes
+  # the crate or a workspace build input (`own`); the queue runs it always. It
+  # builds cold, with no cache, and prints the wall ADR 0123 bounds at 180 s. A
+  # tree without the crate has nothing to build, so each step reads its manifest.
+  gpu-targets:
+    name: lgwks_gpu on its targets (${{ matrix.os }})
+    needs: changes
+    if: needs.changes.outputs.code == 'true' && (github.event_name != 'pull_request' || contains(needs.changes.outputs.own, ' all ') || contains(needs.changes.outputs.own, ' lgwks-gpu '))
+    # mac-specific: gpui 0.3.0 compiles its Metal and Direct3D backends only for macOS and Windows; Linux builds 6 of its crates.
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: ${{ github.event_name == 'push' && 15 || 5 }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, windows-latest]
+    steps:
+      - uses: actions/checkout@v7
+      - name: Pin Rust nightly
+        if: hashFiles('crates/lgwks-gpu/Cargo.toml') != ''
+        uses: ./.github/actions/hosted-rust
+        with:
+          toolchain: "nightly-2026-11-12"
+          cache-key: gpu-targets
+          caches: "false"
+          save-cache: "false"
+          kache: "false"
+      - name: Build and test lgwks_gpu cold on its target
+        if: hashFiles('crates/lgwks-gpu/Cargo.toml') != ''
+        shell: bash
+        run: start=$(date +%s) && cargo test --locked -p lgwks_gpu --all-targets --no-run && echo "lgwks_gpu cold build: $(( $(date +%s) - start )) s, ADR 0123 bound 180 s" && cargo test --locked -p lgwks_gpu --all-targets
+      - name: Upload the compile cache
+        if: ${{ always() }}
+        uses: ./.github/actions/kache-report
+
   # #263 on Windows, executed. The job object a supervised tree lives in is the
   # kernel's own membership list, so the only evidence that containment works is
   # a Windows host running the supervisor's real path and reading that list empty
@@ -1553,7 +1599,7 @@ jobs:
   # jobs already wrote, with the receipts binary the evidence job built.
   build_verdict:
     name: Build and workspace tests
-    needs: [changes, workspace_all_targets, workspace_build, tests_linux, tests_macos, workspace_tail, doc_tests, package_smoke, gate, advisories, simulation_evidence, debug_e2e, tests_std_full, tests_nodefault, clippy, docs, storefront-matrix, target-matrix, timing_gates, timing_async, feature-matrix-bot-ast, appcui-native, appcui-native-hosted, process-windows, clippy_verdict, miri_unsafe]
+    needs: [changes, workspace_all_targets, workspace_build, tests_linux, tests_macos, workspace_tail, doc_tests, package_smoke, gate, advisories, simulation_evidence, debug_e2e, tests_std_full, tests_nodefault, clippy, docs, storefront-matrix, target-matrix, timing_gates, timing_async, feature-matrix-bot-ast, appcui-native, appcui-native-hosted, gpu-targets, process-windows, clippy_verdict, miri_unsafe]
     if: ${{ always() }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: ${{ github.event_name == 'push' && 15 || 5 }}
@@ -1585,7 +1631,7 @@ jobs:
         env:
           NEEDS: ${{ toJSON(needs) }}
           BOT: ${{ needs.changes.outputs.bot }}
-          QUEUE_ONLY: workspace_all_targets tests_macos package_smoke docs storefront-matrix target-matrix timing_gates timing_async feature-matrix-bot-ast appcui-native appcui-native-hosted process-windows miri_unsafe
+          QUEUE_ONLY: workspace_all_targets workspace_build simulation_evidence tests_macos doc_tests package_smoke tests_nodefault docs storefront-matrix target-matrix timing_gates timing_async feature-matrix-bot-ast appcui-native appcui-native-hosted gpu-targets process-windows miri_unsafe
           BOT_ONLY: tests_nodefault
         run: |
           set -euo pipefail
@@ -1657,14 +1703,14 @@ jobs:
         with:
           pattern: lgwks-bot-junit-*
           path: acceptance-artifact
-      # The Linux reports come from the bot rows, which a routed pull request
-      # skips (ADR 0086). Each is a small artifact of its own; fetched one after
+      # The Linux reports come from the bot rows, which only the queue and main
+      # run whole (ADR 0126). Each is a small artifact of its own; fetched one after
       # another they cost 41 s of a 300 s run (run 46657073013, 22 reports of
       # 150 KB in all), so they are listed once and fetched 8 at a time into
       # the layout download-artifact wrote: acceptance-junit/<name>/junit.xml.
       # A fetch the API answers 5xx is tried three times, then fails the step.
       - name: Download the Linux and Windows JUnit reports
-        if: needs.changes.outputs.code != 'false' && needs.changes.outputs.bot != 'false'
+        if: needs.changes.outputs.code != 'false' && needs.changes.outputs.bot != 'false' && github.event_name != 'pull_request'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -1693,8 +1739,8 @@ jobs:
             fi
           done < junit-artifacts.txt
           for pid in "${pids[@]}"; do wait "$pid"; done
-      # A pull request records the Linux receipt; the merge queue and main
-      # record the Darwin and Windows ones too, from the jobs only they run.
+      # The receipts record what lands: the queue and main record Linux, Darwin and
+      # Windows. A pull request runs part of the bot rows (ADR 0126), so it records none.
       - name: Record acceptance receipts
         if: needs.changes.outputs.code != 'false'
         env:
@@ -1703,7 +1749,7 @@ jobs:
           set -euo pipefail
           chmod +x receipts-tool/acceptance-receipts
           mkdir -p acceptance-artifact
-          if [ "${BOT}" != false ]; then
+          if [ "${BOT}" != false ] && [ "${GITHUB_EVENT_NAME}" != pull_request ]; then
             receipts-tool/acceptance-receipts --from-junit acceptance-junit/acceptance-junit-linux-*/junit.xml --db acceptance-artifact/receipts.sqlite --export acceptance-artifact/acceptance-receipts-linux.json --revision "$REVISION" --platform linux-aarch64
           fi
           if [ "${GITHUB_EVENT_NAME}" != pull_request ]; then

@@ -127,6 +127,7 @@ mod sim_docs_index;
 mod sim_freshness_cli;
 mod sim_invariant_register;
 mod sim_job_limits;
+mod sim_pr_routing;
 #[cfg(feature = "lgwks")]
 mod sim_lgwks_access;
 #[cfg(feature = "lgwks")]

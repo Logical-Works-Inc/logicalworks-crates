@@ -79,3 +79,4 @@ The second part of the record index. The fields each record holds, and records 0
 | [0123](../0123-gpu-acceleration-returns-as-the-lgwks-gpu-crate.md) | GPU acceleration returns as the lgwks_gpu crate on gpui 0.3.0 |
 | [0124](../0124-lgwks-deps-splits-into-the-gate-lgwks-storefront-and-lgwks-gates.md) | lgwks_deps splits into the gate, lgwks_storefront and lgwks_gates |
 | [0125](../0125-every-crate-builds-on-the-newest-rust-and-a-pull-request-packages-it.md) | Every crate builds on the newest Rust, and a pull request packages what it publishes |
+| [0126](../0126-a-pull-request-runs-what-has-caught-defects-and-the-queue-runs-the-rest.md) | A pull request runs what has caught defects, and the merge queue runs the rest |

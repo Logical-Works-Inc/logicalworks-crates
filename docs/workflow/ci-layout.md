@@ -23,7 +23,7 @@ measurement of the same thing, with its run id.
 *Wall clock* is the attempt's `run_started_at` to the required row's last step,
 read from the Actions API, queueing included. *Cold* means no rust-cache entry
 and an empty kache store; *warm* means main filled both. A pull request runs the
-Linux inner loop; the merge queue and `main` add the 13 `QUEUE_ONLY` jobs (ADR 0086).
+Linux inner loop; the queue and `main` add QUEUE_ONLY and `queue` rows (INV-CI-SPEED-1).
 A bound is met by a run that passes; a red run's wall clock is not evidence.
 
 ### Where jobs run

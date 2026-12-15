@@ -2,7 +2,7 @@
 
 This page draws the search and retrieval part of the workspace: `lgwks_search` answers web queries from any pluggable provider through a shared, identity-free cache, and `lgwks_rag` retrieves over the user's own data on the user's device.
 Moving them in brought the workspace lint floor, which reshaped `lgwks_std`'s file-open flags, so that node is drawn too. The other crates are recorded in their own ADRs, and both crates here build only on `lgwks_std` and the `lgwks_deps` storefront.
-The GPU window, the dependency storefront and the toolchain pins are drawn as well, because three open records (ADR 0123 to 0125) decide them.
+The GPU window, the dependency storefront, the toolchain pins and the CI gate are drawn as well, because four open records (ADR 0123 to 0126) decide them.
 
 ```mermaid
 graph LR
@@ -15,6 +15,7 @@ graph LR
   floor[Workspace lint floor] --> flags[lgwks_std::fs::OpenFlags]
   search --> storefront[lgwks_storefront]
   gpu[lgwks_gpu: gpui 0.3.0] --> toolchain[rust-version 1.100.1]
+  ci[CI gate: pull request rows, then the merge queue] --> gpu
 ```
 
 | Node | Candidates | Chosen | Reverses when | ADR |
@@ -31,6 +32,7 @@ graph LR
 | gpu | a `gpui` feature on `lgwks_deps`; wgpu alone; a new crate `lgwks_gpu` | a new crate `lgwks_gpu` | a cold build of `lgwks_gpu` > 180 s on the gate host | 0123 |
 | storefront | one crate; a crate per capability; gate, storefront and gates | gate, storefront and gates | releases per month rise after the split | 0124 |
 | toolchain | bump once with no lane; a low MSRV; the newest stable held by two lanes | the newest stable held by two lanes | the newest stable fails the workspace gate | 0125 |
+| ci | yield and owner rows with the full suite in the merge queue, about 68 runner-minutes; postsubmit with auto-revert, 17 of 19 main runs red; crate-graph selection, 7% fewer rows; the layout tuned, about 95 runner-minutes | yield and owner rows with the full suite in the merge queue | a `queue` row evicts more than 1 in 10 queued pull requests in a week | 0126 |
 
 The profile reranks web hits on the device, and the server never sees it.
 The rules and their tests are in [`crates/lgwks-search/INVARIANTS.md`](../crates/lgwks-search/INVARIANTS.md) and [`crates/lgwks-rag/INVARIANTS.md`](../crates/lgwks-rag/INVARIANTS.md).
