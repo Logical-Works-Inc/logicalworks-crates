@@ -37,7 +37,7 @@ graph LR
 | gpu | a `gpui` feature on `lgwks_deps`; wgpu alone; a new crate `lgwks_gpu` | a new crate `lgwks_gpu` | a cold build of `lgwks_gpu` > 180 s on the gate host | 0123 |
 | storefront | one crate; a crate per capability; gate, storefront and gates | gate, storefront and gates | releases per month rise after the split | 0124 |
 | toolchain | bump once with no lane; a low MSRV; the newest stable held by two lanes | the newest stable held by two lanes | the newest stable fails the workspace gate | 0125 |
-| ci | yield and owner rows with the full suite in the merge queue, about 68 runner-minutes; postsubmit with auto-revert, 17 of 19 main runs red; crate-graph selection, 7% fewer rows; the layout tuned, about 95 runner-minutes | yield and owner rows with the full suite in the merge queue | a `queue` row evicts more than 1 in 10 queued pull requests in a week | 0127 |
+| ci | yield and owner rows with the full suite in the merge queue, about 72 runner-minutes; postsubmit with auto-revert, 17 of 19 main runs red; crate-graph selection, 7% fewer rows; the layout tuned, about 95 runner-minutes | yield and owner rows with the full suite in the merge queue | a `queue` row evicts more than 1 in 10 queued pull requests in a week | 0127 |
 
 The profile reranks web hits on the device, and the server never sees it.
 The rules and their tests are in [`crates/lgwks-search/INVARIANTS.md`](../crates/lgwks-search/INVARIANTS.md) and [`crates/lgwks-rag/INVARIANTS.md`](../crates/lgwks-rag/INVARIANTS.md).

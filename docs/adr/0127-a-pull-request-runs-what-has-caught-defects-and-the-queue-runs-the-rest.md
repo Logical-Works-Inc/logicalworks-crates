@@ -5,7 +5,7 @@ Approved-By: AskUserQuestion 0d5e2702-6de6-5611-b6bc-30888fd12afb/toolu_01PXSYVy
 Director answer: "Accept ADR 0127 (Recommended)"
 Node: ci
 Decision: a pull request runs the gate, the lints, the rows that failed a pull request and the `queue` rows of each crate it changes; the merge queue runs every job; slices that rebuilt one suite are merged.
-Candidates: yield and owner presubmit with the full suite in the merge queue (about 68 runner-minutes a pull request); postsubmit with auto-revert (17 of 19 main runs red today); crate-graph selection alone (7% fewer rows); the layout tuned (about 95 runner-minutes, main still red).
+Candidates: yield and owner presubmit with the full suite in the merge queue (about 72 runner-minutes a pull request); postsubmit with auto-revert (17 of 19 main runs red today); crate-graph selection alone (7% fewer rows); the layout tuned (about 95 runner-minutes, main still red).
 Reverses when: a `queue` row evicts more than 1 in 10 queued pull requests in a week, or the required rows end past 300 s at p50.
 
 Stakeholders: the Director; every agent that opens a pull request here; the release train.
@@ -67,7 +67,9 @@ Ours beats Rust's PR loop by 10x on wall (236 s against about 40 min) and keeps 
 2. A `tests_linux` row that failed no pull request in the 71 runs carries `queue: <crate>`. A pull request runs it only
    when `own` names that crate or ` all `. The no-default suite runs on a pull request only when `own` names `lgwks-bot`.
 3. The doc tests and the simulation evidence join QUEUE_ONLY. The Linux receipt is recorded where every bot row runs.
-4. The workspace suite runs in 4 slices, not 10; bot-it scale and surface in 2, not 4; refusals in 2, not 3.
+4. The workspace suite runs in 6 slices, not 10; bot-it scale and surface in 2, not 4; refusals in 2, not 3.
+   Four workspace slices held 275 to 588 s of tests each (Oracle, 2026-12-15), and a slow runner put one at
+   296 s (run 49617248356); six hold 164 to 404 s. A slice still holds one whole test: `sim_release_cut`, 123 s.
 5. The `main` ruleset requires the merge queue, so every QUEUE_ONLY job and `queue` row passes before a commit lands.
 6. The Linux rows compile through kache only on a `main` push. Through it a slice built in 229 s against 63 s
    without (run 49572501339), and 50 `main` rows ran past 280 s, so a queue run would pass its 5-minute limit.
@@ -79,12 +81,12 @@ Ours beats Rust's PR loop by 10x on wall (236 s against about 40 min) and keeps 
 - **Postsubmit with auto-revert.** It is today's layout without the revert, and `main` was red for 15 runs.
   A revert also drops the innocent changes of a batch.
 - **Crate-graph selection alone.** 7% fewer rows, because every crate depends on `lgwks_std`.
-- **The layout tuned.** Point 4 alone saves about 20 runner-minutes and leaves `main` red.
+- **The layout tuned.** Point 4 alone saves about 16 runner-minutes and leaves `main` red.
 
 ## Consequences
 
-- A pull request that changes no `queue` crate spends about 53 runner-minutes, one that changes `lgwks_bot` about 88.
-  These are estimates from the measured row costs; the run of this change measures them.
+- A pull request that changes no `queue` crate spends about 57 runner-minutes, one that changes `lgwks_bot` about 92.
+  These are estimates from the measured row costs. With 4 workspace slices, the run that touched every crate measured 84.
 - A defect only a `queue` row catches evicts its pull request from the queue, one queue run later.
 - Point 5 is a ruleset change the Director approved after #1333. This change merges only through the queue: merged
   before it, a pull request would skip the `queue` rows and QUEUE_ONLY jobs with nothing to run them before `main`.
@@ -99,4 +101,5 @@ Refines ADR 0086. Keeps ADR 0011 (docs-only) and ADR 0042 (platform rows).
 `a_queue_row_runs_on_a_pull_request_that_touches_its_crate`, `a_row_that_caught_a_defect_runs_on_every_pull_request`,
 `the_queue_runs_what_a_pull_request_skips`, `the_no_default_suite_runs_when_the_bot_suite_or_the_workspace_changes`,
 `every_linux_row_step_after_the_checkout_reads_routed`, `sim_a_pull_request_runs_its_crates_rows_and_every_slice_once`,
+`sim_no_workspace_slice_outlasts_the_longest_test`,
 the `gate-parity` lane.

@@ -170,6 +170,7 @@ mod sim_skill_hygiene;
 #[cfg(feature = "sqlite")]
 mod sim_sqlite_first_open;
 mod sim_vendor_coverage;
+mod sim_workspace_slices;
 #[cfg(feature = "sqlite")]
 mod sqlite_defaults;
 /// No workflow step idles: a `sleep` in CI spends the run's 300 s wall on nothing.

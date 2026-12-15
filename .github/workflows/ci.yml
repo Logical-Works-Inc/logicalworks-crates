@@ -458,10 +458,15 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { suite: workspace, archive: workspace, partition: "slice:1/4", build: "--workspace --exclude lgwks_bot --exclude lgwks_auth --exclude lgwks_search --exclude lgwks_rag --locked --cargo-profile ci-bot" }
-          - { suite: workspace, archive: workspace, partition: "slice:2/4", build: "--workspace --exclude lgwks_bot --exclude lgwks_auth --exclude lgwks_search --exclude lgwks_rag --locked --cargo-profile ci-bot" }
-          - { suite: workspace, archive: workspace, partition: "slice:3/4", build: "--workspace --exclude lgwks_bot --exclude lgwks_auth --exclude lgwks_search --exclude lgwks_rag --locked --cargo-profile ci-bot" }
-          - { suite: workspace, archive: workspace, partition: "slice:4/4", build: "--workspace --exclude lgwks_bot --exclude lgwks_auth --exclude lgwks_search --exclude lgwks_rag --locked --cargo-profile ci-bot" }
+          # Six slices (ADR 0127). Measured on Oracle, 2026-12-15: four slices held 275 to 588 s of tests and six
+          # hold 164 to 404 s. nextest slices by count, not time, so a slice still holds a whole test:
+          # sim_release_cut (123 s) lands in slice 5 and sim_release_pins (113 s) in slice 1.
+          - { suite: workspace, archive: workspace, partition: "slice:1/6", build: "--workspace --exclude lgwks_bot --exclude lgwks_auth --exclude lgwks_search --exclude lgwks_rag --locked --cargo-profile ci-bot" }
+          - { suite: workspace, archive: workspace, partition: "slice:2/6", build: "--workspace --exclude lgwks_bot --exclude lgwks_auth --exclude lgwks_search --exclude lgwks_rag --locked --cargo-profile ci-bot" }
+          - { suite: workspace, archive: workspace, partition: "slice:3/6", build: "--workspace --exclude lgwks_bot --exclude lgwks_auth --exclude lgwks_search --exclude lgwks_rag --locked --cargo-profile ci-bot" }
+          - { suite: workspace, archive: workspace, partition: "slice:4/6", build: "--workspace --exclude lgwks_bot --exclude lgwks_auth --exclude lgwks_search --exclude lgwks_rag --locked --cargo-profile ci-bot" }
+          - { suite: workspace, archive: workspace, partition: "slice:5/6", build: "--workspace --exclude lgwks_bot --exclude lgwks_auth --exclude lgwks_search --exclude lgwks_rag --locked --cargo-profile ci-bot" }
+          - { suite: workspace, archive: workspace, partition: "slice:6/6", build: "--workspace --exclude lgwks_bot --exclude lgwks_auth --exclude lgwks_search --exclude lgwks_rag --locked --cargo-profile ci-bot" }
           # lgwks_auth turns on lgwks_deps' `pqc` feature, which in a workspace
           # build unifies into every crate above lgwks_deps: the slices rebuilt
           # them all past the compile cache, built for 3 m 36 s to 4 m 16 s, and
