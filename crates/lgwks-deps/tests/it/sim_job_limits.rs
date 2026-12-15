@@ -22,32 +22,34 @@ use crate::ci_compile_cache::jobs;
 use crate::replay::{Failure, refuse, replay_sweep};
 use crate::sim::{Rng, Trace};
 
-/// The job limit every job of `ci.yml` carries: 5 minutes on a pull request
-/// and in the merge queue, 15 on a push to `main`.
-const JOB_LIMIT: &str = "timeout-minutes: ${{ github.event_name == 'push' && 15 || 5 }}";
+/// The job limit every job of `ci.yml` carries: 5 minutes on a pull request,
+/// 15 in the merge queue and on a push to `main`, which compile cold. Run
+/// 49643957205: a queue-only job held to 5 minutes in the queue was cancelled
+/// at 5 min 13 s.
+const JOB_LIMIT: &str = "timeout-minutes: ${{ github.event_name == 'pull_request' && 5 || 15 }}";
 
 /// What a careless edit leaves in place of [`JOB_LIMIT`]. Each is wrong.
 const WRONG: [&str; 6] = [
     "timeout-minutes: 5",
     "timeout-minutes: 15",
-    "timeout-minutes: ${{ github.event_name == 'push' && 5 || 15 }}",
+    "timeout-minutes: ${{ github.event_name == 'push' && 15 || 5 }}",
     "timeout-minutes: ${{ github.event_name == 'pull_request' && 15 || 5 }}",
-    "timeout-minutes: ${{ github.event_name == 'push' && 15 || 5 }}  ",
+    "timeout-minutes: ${{ github.event_name == 'pull_request' && 5 || 15 }}  ",
     "",
 ];
 
 const SEEDS: u64 = 64;
 
 /// The step limits of `workflow` that do not leave the job time to save its
-/// cache: each must be `${{ github.event_name == 'push' && P || Q }}` with Q
-/// under 5 and P under 15. Run 45532085813: a fixed 4-minute Windows step cut
+/// cache: each must be `${{ github.event_name == 'pull_request' && Q || P }}`
+/// with Q under 5 and P under 15. Run 45532085813: a fixed 4-minute Windows step cut
 /// main's cold compile at test 94 of 119, though its job had 15 minutes.
 fn bad_step_limits(workflow: &str) -> Vec<String> {
     let arms = |line: &str| -> Option<(u32, u32)> {
-        let rest =
-            line.strip_prefix("        timeout-minutes: ${{ github.event_name == 'push' && ")?;
-        let (push, rest) = rest.split_once(" || ")?;
-        Some((push.parse().ok()?, rest.strip_suffix(" }}")?.parse().ok()?))
+        let rest = line
+            .strip_prefix("        timeout-minutes: ${{ github.event_name == 'pull_request' && ")?;
+        let (other, rest) = rest.split_once(" || ")?;
+        Some((rest.strip_suffix(" }}")?.parse().ok()?, other.parse().ok()?))
     };
     workflow
         .lines()
@@ -97,8 +99,9 @@ fn sim_every_wrong_job_limit_is_refused_by_name() -> Result<(), Failure> {
     }
     for wrong in [
         "        timeout-minutes: 4",
-        "        timeout-minutes: ${{ github.event_name == 'push' && 15 || 4 }}",
-        "        timeout-minutes: ${{ github.event_name == 'push' && 14 || 5 }}",
+        "        timeout-minutes: ${{ github.event_name == 'pull_request' && 4 || 15 }}",
+        "        timeout-minutes: ${{ github.event_name == 'pull_request' && 5 || 14 }}",
+        "        timeout-minutes: ${{ github.event_name == 'push' && 14 || 4 }}",
     ] {
         if bad_step_limits(wrong).len() != 1 {
             return refuse(format!("a wrong step limit passes: {wrong}"));

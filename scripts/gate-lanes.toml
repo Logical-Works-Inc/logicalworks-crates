@@ -431,8 +431,8 @@ required = true
 # to the required row as an artifact (`receipts-tool/`): that row is the run's
 # last link, and on a fresh hosted runner a `cargo run` there compiles the
 # lgwks_deps library first. An artifact keeps no file mode, hence the `chmod`.
-# A pull request records the Linux receipt; the merge queue and main record
-# the Darwin and Windows ones too, from the jobs only they run (ADR 0086).
+# The merge queue and main record the Linux, Darwin and Windows receipts; a
+# pull request runs part of the bot rows and records none (ADR 0086, ADR 0127).
 command = "chmod +x receipts-tool/acceptance-receipts && receipts-tool/acceptance-receipts --from-junit acceptance-junit/acceptance-junit-linux-*/junit.xml --db acceptance-artifact/receipts.sqlite --export acceptance-artifact/acceptance-receipts-linux.json --revision \"$REVISION\" --platform linux-aarch64 && receipts-tool/acceptance-receipts --from-junit acceptance-artifact/*/junit.xml --db acceptance-artifact/receipts.sqlite --export acceptance-artifact/acceptance-receipts.json --revision \"$REVISION\" --map docs/acceptance/t-rows-darwin.toml --features rt,time,sync,macros,io,process,script,ephemeral,ecs,wire --platform darwin-arm64 && receipts-tool/acceptance-receipts --map docs/acceptance/t-rows-windows.toml --features process,script,ephemeral --from-junit acceptance-junit/acceptance-junit-windows/junit.xml --db acceptance-artifact/receipts.sqlite --export acceptance-artifact/acceptance-receipts-windows.json --revision \"$REVISION\" --platform windows-x86_64"
 ci_step = "Record acceptance receipts"
 
