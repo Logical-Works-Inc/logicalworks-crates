@@ -9,14 +9,14 @@
 //! strips name the page and row; every other failure is a typed error with
 //! its offset.
 //!
-//! The reader also decodes (gap #1280), into the [`PixelFormat`] each names:
+//! The reader also decodes (gap #1280), into the [`PixelFormat`](crate::legacy::fax::PixelFormat) each names:
 //! PackBits (32773) and LZW (5, with and without Predictor 2) strips, 8-bit
 //! grayscale, 8-bit RGB and 1, 2, 4 or 8-bit palette pages, tiled pages
 //! (`TileWidth` and `TileOffsets`) and planar configuration 2. Every
-//! decoded size is checked against the [`Limits`](super::limits::Limits)
+//! decoded size is checked against the [`Limits`](crate::legacy::limits::Limits)
 //! before it is allocated. JPEG (6 and 7), 16-bit and floating point
 //! samples, gray at 2 or 4 bits, CMYK, YCbCr, extra samples and encoding of
-//! a page that is not bilevel are refused as [`TiffError::Unsupported`],
+//! a page that is not bilevel are refused as [`TiffError::Unsupported`](crate::legacy::fax::TiffError::Unsupported),
 //! each naming its shape.
 //!
 //! The run tables live in `tables`, transcribed from ITU-T T.4 Tables 2, 3a
