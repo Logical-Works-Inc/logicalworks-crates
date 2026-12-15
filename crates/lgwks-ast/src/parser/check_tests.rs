@@ -452,14 +452,15 @@ fn the_container_count_is_linear_in_the_bytes_and_holds_no_line() {
     // has to be bounded too: one pass, and no allocation proportional to the
     // source. 4 MiB is past the crate's byte ceiling, which is the point --
     // the counter is what a caller runs *instead of* the parser when the
-    // source is too large for it. A counter that hung would be stopped by the
-    // suite's own slow-timeout (.config/nextest.toml); a wall-clock assertion
-    // here would measure the parallel suite's load, not the counter.
-    let wide = "> ".repeat(2 * 1024 * 1024);
-    let counted = markdown_containers(&wide, MAX_MARKDOWN_CONTAINERS_PER_LINE);
-    assert!(
-        counted.is_some(),
-        "a 4 MiB run of blockquote markers is refused"
+    // source is too large for it. A counter that hung would be stopped by this
+    // test's own 30 s slow-timeout (.config/nextest.toml); a wall-clock
+    // assertion here would measure the parallel suite's load, not the counter.
+    let markers = 2 * 1024 * 1024;
+    let wide = "> ".repeat(markers);
+    assert_eq!(
+        markdown_containers(&wide, MAX_MARKDOWN_CONTAINERS_PER_LINE),
+        Some(markers),
+        "a 4 MiB run of blockquote markers is refused, every marker counted once"
     );
 }
 

@@ -289,5 +289,25 @@ fn sim_a_proof_with_smuggled_unprotected_header_refuses() -> Outcome {
             what,
         )?;
     }
-    Ok(())
+    // The two fields judged elsewhere: `crit` when the envelope opens, and a
+    // second `rest` label beside the credential by the lone-credential check.
+    let with_crit = reshaped(&honest.to_bytes(), |envelope| {
+        envelope.unprotected.crit = vec![RegisteredLabelWithPrivate::PrivateUse(-65_602)];
+    })?;
+    refused(
+        Proof::from_bytes(&with_crit),
+        AuthError::Encoding("proof"),
+        "a smuggled crit",
+    )?;
+    let with_label = reshaped(&honest.to_bytes(), |envelope| {
+        envelope
+            .unprotected
+            .rest
+            .push((Label::Int(-65_700), Value::Bytes(vec![4; 4])));
+    })?;
+    refused(
+        Proof::from_bytes(&with_label),
+        AuthError::Encoding("proof credential"),
+        "a second unprotected label",
+    )
 }

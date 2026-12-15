@@ -141,23 +141,47 @@ fn stands_alone(chars: &[char], pos: usize, word: &str) -> bool {
     true
 }
 
-/// Whether `text` holds `unsafe` followed by an opener, with any whitespace
-/// between, including newlines, tabs, or repeated spaces.
+/// The first position at or past `cursor` that is neither whitespace nor a
+/// comment: the compiler reads `unsafe /* */ {` as `unsafe {`, so the scanner
+/// does too.
+fn past_gap(chars: &[char], mut cursor: usize) -> usize {
+    loop {
+        match (
+            chars.get(cursor).copied(),
+            chars.get(cursor.saturating_add(1)).copied(),
+        ) {
+            (Some(gap), _) if gap.is_whitespace() => cursor = cursor.saturating_add(1),
+            (Some('/'), Some('/')) => {
+                while chars.get(cursor).is_some_and(|&ch| ch != '\n') {
+                    cursor = cursor.saturating_add(1);
+                }
+            }
+            (Some('/'), Some('*')) => {
+                cursor = cursor.saturating_add(2);
+                while chars.get(cursor).is_some()
+                    && !(chars.get(cursor) == Some(&'*')
+                        && chars.get(cursor.saturating_add(1)) == Some(&'/'))
+                {
+                    cursor = cursor.saturating_add(1);
+                }
+                cursor = cursor.saturating_add(2);
+            }
+            _ => return cursor,
+        }
+    }
+}
+
+/// Whether `text` holds `unsafe` followed by an opener, with any whitespace or
+/// comment between, or by a macro fragment (`unsafe $body`) that expands into
+/// one.
 fn has_unsafe_keyword(text: &str) -> bool {
     let chars: Vec<char> = text.chars().collect();
     let mut pos: usize = 0;
     while chars.get(pos).is_some() {
         if stands_alone(&chars, pos, "unsafe") {
-            let mut cursor = pos.saturating_add("unsafe".chars().count());
-            while let Some(&gap) = chars.get(cursor) {
-                if gap == ' ' || gap == '\t' || gap == '\n' || gap == '\r' {
-                    cursor = cursor.saturating_add(1);
-                } else {
-                    break;
-                }
-            }
+            let cursor = past_gap(&chars, pos.saturating_add("unsafe".chars().count()));
             if let Some(&opener) = chars.get(cursor) {
-                if opener == '{' {
+                if opener == '{' || opener == '$' {
                     return true;
                 }
                 for word in ["fn", "extern", "impl", "trait"] {
@@ -335,5 +359,26 @@ fn a_commented_refusal_grants_no_cover() {
     assert!(
         contains_unsafe_opener("// #![forbid(unsafe_code)]\nunsafe { }"),
         "the block after the comment is still caught"
+    );
+}
+
+/// A comment between the keyword and its opener hides no block, and a macro
+/// arm that expands its fragment after `unsafe` is an opener.
+#[test]
+fn a_comment_or_a_macro_fragment_after_unsafe_still_opens_a_block() {
+    for (text, why) in [
+        ("unsafe /* hidden */ { }", "a block comment is a gap"),
+        ("unsafe // hidden\n{ }", "a line comment is a gap"),
+        ("unsafe /* a */ /* b */\nfn f() {}", "comments chain"),
+        (
+            "($body:block) => { unsafe $body }",
+            "a macro fragment expands into a block",
+        ),
+    ] {
+        assert!(contains_unsafe_opener(text), "{why}: {text}");
+    }
+    assert!(
+        !contains_unsafe_opener("/// Callers stay in safe code; unsafe /* x */ is refused."),
+        "the word before a plain word opens nothing"
     );
 }

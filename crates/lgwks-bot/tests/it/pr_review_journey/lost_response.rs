@@ -21,7 +21,9 @@ fn a_verify_read_past_its_deadline_keeps_the_created_id_as_unverified() -> TestR
     scripted.configure(scenario)?;
     let run = review_run()?;
     let request = run.request.step_deadline(Duration::from_secs(2));
-    let report = run.host.block_on(&run.task, (gh_for(&scripted)?, request))?;
+    let report = run
+        .host
+        .block_on(&run.task, (gh_for(&scripted)?, request))?;
     assert_eq!(
         report.disposition().label(),
         "Succeeded",
@@ -41,7 +43,11 @@ fn a_verify_read_past_its_deadline_keeps_the_created_id_as_unverified() -> TestR
         reason.contains("verification read could not be completed"),
         "the reason names the failed read: {reason}"
     );
-    assert_eq!(scripted.creates()?, 1, "the timeout is never answered by a second create");
+    assert_eq!(
+        scripted.creates()?,
+        1,
+        "the timeout is never answered by a second create"
+    );
     Ok(())
 }
 

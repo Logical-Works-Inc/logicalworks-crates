@@ -298,7 +298,13 @@ fn fresh_store(run: &str, mode: &str) -> Result<PathBuf, LoadError> {
         "lgwks-edge-rig-{run}-{mode}-{:016x}",
         u64::from_le_bytes(entropy)
     );
-    let dir = std::env::temp_dir().join(name);
+    private_dir(&std::env::temp_dir(), &name)
+}
+
+/// Create `parent/name` exclusively at mode 0700: a path that already exists,
+/// planted or left behind, is refused rather than reused.
+fn private_dir(parent: &Path, name: &str) -> Result<PathBuf, LoadError> {
+    let dir = parent.join(name);
     let mut builder = std::fs::DirBuilder::new();
     #[cfg(unix)]
     std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
@@ -394,6 +400,7 @@ fn surface_rows(
     let mut server = match start(binary, surface.mode, store.as_deref()) {
         Ok(server) => server,
         Err(error) => {
+            lgwks_std::trace::warn!(error = %error, mode = surface.mode, "edge-load: the surface's server did not start");
             discard_store(store);
             return Err(error);
         }
@@ -692,3 +699,7 @@ pub(super) fn run(args: &[&str]) -> Result<(), LoadError> {
     out.flush()?;
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "rig/tests.rs"]
+mod tests;

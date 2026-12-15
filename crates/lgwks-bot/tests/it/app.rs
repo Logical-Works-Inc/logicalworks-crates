@@ -397,3 +397,23 @@ fn a_hundred_concurrent_tenants_read_only_their_own_notes() -> Result<(), Box<dy
     })?;
     Ok(provider_saw(&seen, 200)?)
 }
+
+/// `serve` called from async code refuses before it takes the driver, rather
+/// than blocking a thread the runtime drives and panicking its driver.
+#[test]
+fn serve_inside_a_runtime_refuses_instead_of_blocking_the_driver()
+-> Result<(), Box<dyn std::error::Error>> {
+    let seen = Arc::new(AtomicU64::new(0));
+    let app = notes_app(&seen);
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let stop = EdgeStop::new();
+    let served = lgwks_bot::rt::runtime::block_on(async { app.serve(listener, &stop) });
+    assert!(
+        matches!(
+            served,
+            Err(AppError::ServeIo { ref cause }) if cause.kind() == std::io::ErrorKind::WouldBlock
+        ),
+        "a serve inside a runtime is a WouldBlock refusal: {served:?}"
+    );
+    Ok(())
+}

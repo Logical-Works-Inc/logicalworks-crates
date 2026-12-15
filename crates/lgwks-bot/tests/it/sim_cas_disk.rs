@@ -208,8 +208,9 @@ pub(crate) fn seeded_store(
 /// value, so the file's bytes are a function of the seed alone.
 ///
 /// The store writes the instant each conflict lost, and a damage offset drawn
-/// against a length that moves with the clock would not replay. Decoding
-/// ignores the stamp (it reopens as the epoch), so the state is unchanged.
+/// against a length that moves with the clock would not replay. `epoch` is not
+/// RFC 3339, so decoding reopens every stamp at the epoch: the stamps are the
+/// only part of the state this changes.
 fn unstamp(path: &Path) -> TestResult {
     let mut document: lgwks_std::json::Value =
         lgwks_std::json::from_str(&std::fs::read_to_string(path)?)?;

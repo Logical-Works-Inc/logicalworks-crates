@@ -238,13 +238,13 @@ impl Proof {
     /// ```
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, AuthError> {
         let Opened { envelope, payload } = envelope::open(bytes, MAX_PROOF_BYTES, "proof")?;
-        let smuggled = envelope.unprotected.alg.is_some()
-            || envelope.unprotected.content_type.is_some()
-            || !envelope.unprotected.key_id.is_empty()
-            || !envelope.unprotected.iv.is_empty()
-            || !envelope.unprotected.partial_iv.is_empty()
-            || !envelope.unprotected.counter_signatures.is_empty();
-        if smuggled {
+        // The credential's label is the one unprotected entry a proof may carry,
+        // and the lone-credential check below holds `rest` to it. Every other
+        // field must be empty, judged on the whole header rather than a list
+        // of its fields, so a field coset adds later is refused too.
+        let mut beside = envelope.unprotected.clone();
+        beside.rest.clear();
+        if !beside.is_empty() {
             lgwks_std::trace::debug!(target: "lgwks_auth", "proof carries unprotected header");
             return Err(fail(AuthError::Encoding("proof unprotected header")));
         }
