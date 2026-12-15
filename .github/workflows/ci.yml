@@ -1556,6 +1556,12 @@ jobs:
           start=${SECONDS}
           cargo build --locked -p lgwks_gpu --all-targets --timings
           echo "lgwks_gpu build: $((SECONDS - start)) s (ADR 0123 bound: 180 s cold)"
+          # The register's binary_bytes: the .rlib bytes the gpui closure adds, workspace crates excluded.
+          total=0
+          for rlib in target/debug/deps/*.rlib; do
+            case "${rlib##*/}" in liblgwks_*) ;; *) total=$((total + $(wc -c < "${rlib}"))) ;; esac
+          done
+          echo "gpui closure rlibs: ${total} bytes"
       - uses: actions/upload-artifact@v7
         with:
           name: gpu-build-timings-${{ matrix.os }}

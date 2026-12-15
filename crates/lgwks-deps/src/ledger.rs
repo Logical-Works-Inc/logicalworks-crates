@@ -625,4 +625,25 @@ mod tests {
         );
         Ok(())
     }
+
+    #[test]
+    fn the_committed_register_carries_no_placeholder_size() -> TestResult {
+        // The smallest measured edge adds 4298 bytes of .rlib; under 1 KiB is a
+        // number typed in place of a measurement.
+        let register = Contract::parse(&committed("APPROVED.toml")?)?;
+        let offenders: Vec<&str> = register
+            .approvals()
+            .filter(|entry| {
+                entry
+                    .retire()
+                    .is_some_and(|retire| retire.cost().binary_bytes < 1024)
+            })
+            .map(|entry| entry.krate())
+            .collect();
+        assert!(
+            offenders.is_empty(),
+            "retire.cost.binary_bytes is the measured .rlib bytes the edge adds; measure it for {offenders:?}"
+        );
+        Ok(())
+    }
 }
