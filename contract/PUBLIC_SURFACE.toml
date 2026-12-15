@@ -124,7 +124,8 @@
 "crates/lgwks-auth/src/seal.rs" = 4
 "crates/lgwks-auth/src/sign.rs" = 18
 "crates/lgwks-auth/src/sign_in.rs" = 11
-"crates/lgwks-auth/src/trust.rs" = 19
+"crates/lgwks-auth/src/trust.rs" = 13
+"crates/lgwks-auth/src/trust/identity.rs" = 7
 # +2: the re-exports of the edge limits and the TLS config (#1042, ADR 0107).
 "crates/lgwks-bot/src/app.rs" = 25
 "crates/lgwks-bot/src/app/auth.rs" = 6
@@ -598,7 +599,8 @@
 "crates/lgwks-ast/src/script/tree/shape.rs" = 15
 "crates/lgwks-ast/src/script/tree/vocab.rs" = 28
 "crates/lgwks-auth/README.md" = 1
-"crates/lgwks-auth/src/credential.rs" = 6
+# Every accessor carries a runnable example, so lgwks_auth joins the docs.rs lane (#1292).
+"crates/lgwks-auth/src/credential.rs" = 14
 "crates/lgwks-auth/src/entropy.rs" = 4
 "crates/lgwks-auth/src/envelope.rs" = 4
 "crates/lgwks-auth/src/error.rs" = 1
@@ -608,8 +610,9 @@
 "crates/lgwks-auth/src/root.rs" = 15
 "crates/lgwks-auth/src/seal.rs" = 4
 "crates/lgwks-auth/src/sign.rs" = 18
-"crates/lgwks-auth/src/sign_in.rs" = 4
-"crates/lgwks-auth/src/trust.rs" = 4
+"crates/lgwks-auth/src/sign_in.rs" = 11
+"crates/lgwks-auth/src/trust.rs" = 12
+"crates/lgwks-auth/src/trust/identity.rs" = 7
 "crates/lgwks-bot/src/app.rs" = 8
 "crates/lgwks-bot/src/app/auth.rs" = 6
 "crates/lgwks-bot/src/app/budget.rs" = 2
