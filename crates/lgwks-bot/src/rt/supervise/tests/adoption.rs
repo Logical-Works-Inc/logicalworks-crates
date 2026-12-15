@@ -1,6 +1,4 @@
-//! The drain's reap of adopted children on Linux: a pid another waiter
-//! reaped is settled at once, a pid still held is reaped, and the cleanup
-//! grace outlasts the drain's own longest wait.
+//! The adoption reap: what the drain does with orphans this process adopted.
 
 use super::block_on;
 
@@ -17,10 +15,7 @@ fn an_adoptee_another_waiter_reaped_is_settled_on_the_first_pass()
     let pid = i32::try_from(child.id())?;
     child.kill()?;
     let status = child.wait()?;
-    assert!(
-        !status.success(),
-        "the killed child is reaped as killed: {status:?}"
-    );
+    assert!(!status.success(), "a killed child exits non-zero");
 
     let settled = block_on(super::super::start::reap_adopted(vec![pid]));
 

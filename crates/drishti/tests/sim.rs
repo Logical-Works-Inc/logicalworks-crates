@@ -434,7 +434,7 @@ fn sim_device_loss_storm_keeps_epochs_monotonic() {
 
 #[test]
 fn sim_malformed_deltas_only_scenario() {
-    let faults = Faults::only(Fault::MalformedDeltas);
+    let faults = Faults::only(&[Fault::MalformedDeltas]);
     let mut refused: u64 = 0;
     for seed in 80_000_u64..80_400 {
         let mut tenant = Tenant::new(seed, &Effect::all(), faults);
@@ -448,7 +448,7 @@ fn sim_malformed_deltas_only_scenario() {
 
 #[test]
 fn sim_hostile_options_only_scenario() {
-    let faults = Faults::only(Fault::HostileOptions);
+    let faults = Faults::only(&[Fault::HostileOptions]);
     let mut rejected: u64 = 0;
     for seed in 90_000_u64..90_400 {
         let mut tenant = Tenant::new(seed, &Effect::all(), faults);

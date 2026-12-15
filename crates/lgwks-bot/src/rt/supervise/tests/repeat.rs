@@ -28,7 +28,7 @@ fn a_large_finite_budget_still_yields_to_a_sibling_task() {
         // two of the loop's own iterations is the observation that the
         // executor was shared: one uninterruptible poll of the loop sees a
         // single frozen value for its whole run, whatever that value is.
-        let first_seen = Arc::new(std::sync::OnceLock::new());
+        let first_seen = Arc::new(std::sync::OnceLock::<u64>::new());
         let later_seen = Arc::new(AtomicU64::new(0));
 
         let mut supervisor = Supervisor::new(4);

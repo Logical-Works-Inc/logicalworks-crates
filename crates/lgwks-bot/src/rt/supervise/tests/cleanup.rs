@@ -253,6 +253,34 @@ fn a_descendant_that_outlasts_the_confirmation_stays_a_survivor() {
 /// A leader that exited on its own has had its children re-parented, so the
 /// cleanup reads no table, still signals the group, and names why its report
 /// is not the tree (#347).
+/// A reap after the observed exit keeps the skip: the tree was re-parented at
+/// the exit either way (#345). A reap once dropped the exit (lint-floor refactor).
+#[cfg(all(unix, feature = "process"))]
+#[test]
+fn a_leader_reaped_after_its_own_exit_still_reads_no_table() {
+    let (signaller, observer) = (recording(), sequence(0));
+    let capture = ScriptedCapture {
+        tree: vec![70],
+        ..ScriptedCapture::default()
+    };
+    for exit_first in [true, false] {
+        let mut group = capture_group(&signaller, &observer, &capture);
+        if exit_first {
+            group.mark_exited();
+            group.mark_reaped();
+        } else {
+            group.mark_reaped();
+            group.mark_exited();
+        }
+        assert!(group.read_tree().is_none(), "exit_first={exit_first}");
+    }
+    assert_eq!(
+        capture.reads(),
+        0,
+        "an exited leader's tree is never walked"
+    );
+}
+
 #[cfg(all(unix, feature = "process"))]
 #[test]
 fn a_leader_that_exited_on_its_own_reads_no_table_and_claims_no_tree() {

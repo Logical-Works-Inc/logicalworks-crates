@@ -19,9 +19,9 @@ pub(crate) struct DebugArgs {
     json: bool,
 }
 
-/// A manifest fact the debugger needs to be default-on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Need {
+/// One check that must hold for the debugger to be default-on.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Check {
     /// `default = [...]` includes `trace`.
     DefaultIncludesTrace,
     /// `trace = [...]` includes `dep:tracing`.
@@ -36,21 +36,45 @@ enum Need {
     SubscriberDeclared,
 }
 
-/// The [`Need`]s the manifest does not meet.
+impl Check {
+    /// Every check, in the order the report prints them.
+    const ALL: [Self; 5] = [
+        Self::DefaultIncludesTrace,
+        Self::TraceIncludesTracing,
+        Self::InstallIncludesSubscriber,
+        Self::TracingDeclared,
+        Self::SubscriberDeclared,
+    ];
+
+    /// The line the human report prints for this check.
+    const fn label(self) -> &'static str {
+        match self {
+            Self::DefaultIncludesTrace => "default feature includes trace",
+            Self::TraceIncludesTracing => "trace includes tracing facade",
+            Self::InstallIncludesSubscriber => {
+                "default feature reaches trace-install, which includes the subscriber"
+            }
+            Self::TracingDeclared => "tracing dependency declared",
+            Self::SubscriberDeclared => "tracing-subscriber dependency declared",
+        }
+    }
+}
+
+/// The checks that hold for the debugger to be default-on.
 pub(crate) struct DebugSurface {
-    /// Each unmet need, in check order.
-    unmet: Vec<Need>,
+    /// The checks that hold; the rest do not.
+    held: Vec<Check>,
 }
 
 impl DebugSurface {
-    /// True when no caller has to select an optional feature to get debugging.
-    const fn passes(&self) -> bool {
-        self.unmet.is_empty()
+    /// Whether `check` holds.
+    fn holds(&self, check: Check) -> bool {
+        self.held.contains(&check)
     }
 
-    /// Whether the manifest meets `need`.
-    fn holds(&self, need: Need) -> bool {
-        !self.unmet.contains(&need)
+    /// True when no caller has to select an optional feature to get debugging.
+    fn passes(&self) -> bool {
+        Check::ALL.iter().all(|&check| self.holds(check))
     }
 }
 
@@ -199,37 +223,37 @@ pub(crate) fn inspect_debug_surface(root: &Path) -> Result<DebugSurface, DebugEr
     // list declares nothing, so the answer is "no" rather than a guess.
     let trace_value = assignment_value(&manifest, "trace");
     let install_value = assignment_value(&manifest, "trace-install");
-    let checks = [
+    let verdicts = [
         (
-            Need::DefaultIncludesTrace,
+            Check::DefaultIncludesTrace,
             default_reaches(&manifest, "trace"),
         ),
         (
-            Need::TraceIncludesTracing,
+            Check::TraceIncludesTracing,
             trace_value
                 .as_ref()
                 .is_some_and(|list| list.contains("\"dep:tracing\"")),
         ),
         (
-            Need::InstallIncludesSubscriber,
+            Check::InstallIncludesSubscriber,
             default_reaches(&manifest, "trace-install")
                 && install_value
                     .as_ref()
                     .is_some_and(|list| list.contains("\"dep:tracing-subscriber\"")),
         ),
         (
-            Need::TracingDeclared,
+            Check::TracingDeclared,
             dependency_declared(&manifest, "tracing"),
         ),
         (
-            Need::SubscriberDeclared,
+            Check::SubscriberDeclared,
             dependency_declared(&manifest, "tracing-subscriber"),
         ),
     ];
     Ok(DebugSurface {
-        unmet: checks
+        held: verdicts
             .into_iter()
-            .filter_map(|(need, met)| (!met).then_some(need))
+            .filter_map(|(check, holds)| holds.then_some(check))
             .collect(),
     })
 }
@@ -365,31 +389,10 @@ pub(crate) fn print_debug_human(
     writeln!(writer, "FILTER   {}", report.filter)?;
     writeln!(writer, "FORMAT   {}", report.format.as_str())?;
     writeln!(writer, "SCHEMA   {}", lgwks_std::trace::OTEL_SCHEMA_URL)?;
-    debug_check_line(
-        writer,
-        report.surface.holds(Need::DefaultIncludesTrace),
-        "default feature includes trace",
-    )?;
-    debug_check_line(
-        writer,
-        report.surface.holds(Need::TraceIncludesTracing),
-        "trace includes tracing facade",
-    )?;
-    debug_check_line(
-        writer,
-        report.surface.holds(Need::InstallIncludesSubscriber),
-        "default feature reaches trace-install, which includes the subscriber",
-    )?;
-    debug_check_line(
-        writer,
-        report.surface.holds(Need::TracingDeclared),
-        "tracing dependency declared",
-    )?;
-    debug_check_line(
-        writer,
-        report.surface.holds(Need::SubscriberDeclared),
-        "tracing-subscriber dependency declared",
-    )
+    for check in Check::ALL {
+        debug_check_line(writer, report.surface.holds(check), check.label())?;
+    }
+    Ok(())
 }
 
 /// Prints one debugger check.
@@ -415,11 +418,11 @@ pub(crate) fn print_debug_json(report: &DebugReport, out: &mut impl io::Write) -
             "schema_url": lgwks_std::trace::OTEL_SCHEMA_URL
         },
         "checks": {
-            "default_includes_trace": report.surface.holds(Need::DefaultIncludesTrace),
-            "trace_includes_tracing": report.surface.holds(Need::TraceIncludesTracing),
-            "trace_includes_tracing_subscriber": report.surface.holds(Need::InstallIncludesSubscriber),
-            "tracing_declared": report.surface.holds(Need::TracingDeclared),
-            "tracing_subscriber_declared": report.surface.holds(Need::SubscriberDeclared)
+            "default_includes_trace": report.surface.holds(Check::DefaultIncludesTrace),
+            "trace_includes_tracing": report.surface.holds(Check::TraceIncludesTracing),
+            "trace_includes_tracing_subscriber": report.surface.holds(Check::InstallIncludesSubscriber),
+            "tracing_declared": report.surface.holds(Check::TracingDeclared),
+            "tracing_subscriber_declared": report.surface.holds(Check::SubscriberDeclared)
         }
     });
     let rendered = lgwks_std::json::to_string_pretty(&payload).map_err(io::Error::other)?;

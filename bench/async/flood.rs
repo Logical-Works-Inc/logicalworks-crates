@@ -25,9 +25,9 @@
 
 use std::time::{Duration, Instant};
 
-use lgwks_bot::rt::supervise::Supervisor;
+use lgwks_bot::rt::supervise::{SpawnRefused, Supervisor};
 use lgwks_bot::rt::tenancy::TenancyPolicy;
-use lgwks_bot::script::Tenant;
+use lgwks_bot::script::{FlowError, Tenant};
 use lgwks_std::trace::info;
 
 /// The pool both arms run under; each tenant's ceiling is half of it, so the
@@ -50,10 +50,70 @@ struct Arm {
 
 impl Arm {
     /// The mean decision in nanoseconds, refused for an arm with none.
-    fn mean_decision(&self) -> Result<u128, String> {
+    fn mean_decision(&self) -> Result<u128, FloodError> {
         u128::from(self.decision_nanos)
             .checked_div(u128::from(self.decisions))
-            .ok_or_else(|| String::from("an arm took no neighbour decisions to average"))
+            .ok_or(FloodError::Empty(
+                "an arm took no neighbour decisions to average",
+            ))
+    }
+}
+
+/// Why a flood-split run stopped: one variant per failure, each keeping its cause.
+#[derive(Debug)]
+pub(crate) enum FloodError {
+    /// A tenant name the script layer refuses.
+    Tenant(FlowError),
+    /// The supervisor refused a submission it should have admitted.
+    Refused {
+        /// Whose submission was refused.
+        tenant: &'static str,
+        /// The refusal itself.
+        source: SpawnRefused,
+    },
+    /// The submission count does not fit the report's counter.
+    Count(std::num::TryFromIntError),
+    /// An arm spawned or completed fewer tasks than were submitted.
+    LostTasks {
+        /// Tasks the supervisor spawned.
+        spawned: u64,
+        /// Tasks that completed.
+        completed: u64,
+        /// Tasks submitted.
+        submitted: u64,
+    },
+    /// A figure was asked of no samples: an arm with no decisions, a zero-time arm,
+    /// or no paired round.
+    Empty(&'static str),
+}
+
+impl std::fmt::Display for FloodError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Tenant(_) => f.write_str("a flood-split tenant name was refused"),
+            Self::Refused { tenant, .. } => write!(f, "the {tenant} was refused"),
+            Self::Count(_) => f.write_str("the submission count does not fit in u64"),
+            Self::LostTasks {
+                spawned,
+                completed,
+                submitted,
+            } => write!(
+                f,
+                "the arm spawned {spawned} and completed {completed} of {submitted} submitted tasks"
+            ),
+            Self::Empty(what) => f.write_str(what),
+        }
+    }
+}
+
+impl std::error::Error for FloodError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Tenant(source) => Some(source),
+            Self::Refused { source, .. } => Some(source),
+            Self::Count(source) => Some(source),
+            Self::LostTasks { .. } | Self::Empty(_) => None,
+        }
     }
 }
 
@@ -67,7 +127,7 @@ async fn neighbour_work() {
 }
 
 /// One arm: `flood` attacker submissions before each neighbour submission.
-async fn arm(neighbour: &Tenant, attacker: &Tenant, flood: usize) -> Result<Arm, String> {
+async fn arm(neighbour: &Tenant, attacker: &Tenant, flood: usize) -> Result<Arm, FloodError> {
     let mut supervisor =
         Supervisor::with_tenancy(POOL, TenancyPolicy::new(POOL.div_euclid(2), POOL));
     let mut measured = Arm {
@@ -80,14 +140,20 @@ async fn arm(neighbour: &Tenant, attacker: &Tenant, flood: usize) -> Result<Arm,
             supervisor
                 .spawn_for(attacker, |_token| async {})
                 .await
-                .map_err(|refusal| format!("the attacker was refused: {refusal}"))?;
+                .map_err(|source| FloodError::Refused {
+                    tenant: "attacker",
+                    source,
+                })?;
         }
         let (arrivals_before, nanos_before, _, _) = supervisor.admission_cost();
         let started = Instant::now();
         supervisor
             .spawn_for(neighbour, |_token| neighbour_work())
             .await
-            .map_err(|refusal| format!("the neighbour was refused: {refusal}"))?;
+            .map_err(|source| FloodError::Refused {
+                tenant: "neighbour",
+                source,
+            })?;
         measured.wall = measured.wall.saturating_add(started.elapsed());
         let (arrivals_after, nanos_after, _, _) = supervisor.admission_cost();
         measured.decisions = measured
@@ -99,13 +165,13 @@ async fn arm(neighbour: &Tenant, attacker: &Tenant, flood: usize) -> Result<Arm,
     }
     let report = supervisor.shutdown().await;
     let submitted = u64::try_from(TASKS.saturating_mul(flood.saturating_add(1)))
-        .map_err(|error| format!("the submission count does not fit in u64: {error}"))?;
+        .map_err(FloodError::Count)?;
     if report.stats().spawned != submitted || report.stats().completed != submitted {
-        let refusal = format!(
-            "the arm spawned {} and completed {} of {submitted} submitted tasks",
-            report.stats().spawned,
-            report.stats().completed
-        );
+        let refusal = FloodError::LostTasks {
+            spawned: report.stats().spawned,
+            completed: report.stats().completed,
+            submitted,
+        };
         info!(error = %refusal, "flood split: an arm lost tasks");
         return Err(refusal);
     }
@@ -113,14 +179,14 @@ async fn arm(neighbour: &Tenant, attacker: &Tenant, flood: usize) -> Result<Arm,
 }
 
 /// `part` per mille of `whole`, refused for a whole of zero.
-fn per_mille(part: u128, whole: u128) -> Result<u128, String> {
+fn per_mille(part: u128, whole: u128) -> Result<u128, FloodError> {
     part.saturating_mul(1_000)
         .checked_div(whole)
-        .ok_or_else(|| String::from("a ratio against an arm that took no time"))
+        .ok_or(FloodError::Empty("a ratio against an arm that took no time"))
 }
 
 /// The nearest-rank `nth` percentile of `sorted`, refused for no samples.
-fn rank(sorted: &[u128], nth: usize) -> Result<u128, String> {
+fn rank(sorted: &[u128], nth: usize) -> Result<u128, FloodError> {
     let index = nth
         .saturating_mul(sorted.len())
         .div_ceil(100)
@@ -129,13 +195,13 @@ fn rank(sorted: &[u128], nth: usize) -> Result<u128, String> {
     sorted
         .get(index)
         .copied()
-        .ok_or_else(|| String::from("no paired round to rank"))
+        .ok_or(FloodError::Empty("no paired round to rank"))
 }
 
 /// Run `rounds` paired rounds and report both ratios' p50/p95/p99 and range.
-pub async fn flood_split(rounds: usize) -> Result<(), Box<dyn std::error::Error>> {
-    let neighbour = Tenant::new("neighbour")?;
-    let attacker = Tenant::new("attacker")?;
+pub async fn flood_split(rounds: usize) -> Result<(), FloodError> {
+    let neighbour = Tenant::new("neighbour").map_err(FloodError::Tenant)?;
+    let attacker = Tenant::new("attacker").map_err(FloodError::Tenant)?;
     let mut throughput = Vec::with_capacity(rounds);
     let mut decision = Vec::with_capacity(rounds);
     for round in 0..rounds {

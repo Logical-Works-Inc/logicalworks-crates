@@ -161,14 +161,16 @@
 "crates/lgwks-bot/src/domain/gh/error.rs" = 4
 "crates/lgwks-bot/src/domain/gh/ids.rs" = 8
 "crates/lgwks-bot/src/domain/gh/issue.rs" = 15
+# -6: the stream fields and their accessors moved to `sys::capture::StreamCapture` (ADR 0122).
 "crates/lgwks-bot/src/domain/gh/payload.rs" = 25
 "crates/lgwks-bot/src/domain/gh/record.rs" = 37
 "crates/lgwks-bot/src/domain/gh/verbs.rs" = 4
 "crates/lgwks-bot/src/domain/inspect.rs" = 16
 "crates/lgwks-bot/src/domain/net.rs" = 9
 "crates/lgwks-bot/src/domain/notify.rs" = 6
-# The six stream accessors moved here from gh/payload.rs as the shared `stream_facts!` body (same API).
-"crates/lgwks-bot/src/domain/sys.rs" = 19
+# -2: the stream fields grouped as `StreamCapture`, which `sys/capture.rs` holds (ADR 0122).
+"crates/lgwks-bot/src/domain/sys.rs" = 13
+"crates/lgwks-bot/src/domain/sys/capture.rs" = 6
 "crates/lgwks-bot/src/ecs.rs" = 23
 "crates/lgwks-bot/src/ecs/bot.rs" = 13
 "crates/lgwks-bot/src/ecs/bot_run.rs" = 2
@@ -372,11 +374,25 @@
 "crates/lgwks-deps/src/storefront.rs" = 29
 "crates/lgwks-deps/src/vendor.rs" = 11
 "crates/lgwks-macros/src/lib.rs" = 2
+"crates/lgwks-rag/src/chunk.rs" = 1
+"crates/lgwks-rag/src/embed.rs" = 5
+"crates/lgwks-rag/src/error.rs" = 1
+"crates/lgwks-rag/src/index.rs" = 11
+"crates/lgwks-rag/src/index/doc.rs" = 7
+"crates/lgwks-rag/src/lib.rs" = 5
+"crates/lgwks-rag/src/profile.rs" = 3
+"crates/lgwks-search/src/answer.rs" = 8
+"crates/lgwks-search/src/cache.rs" = 6
+"crates/lgwks-search/src/cache/policy.rs" = 16
+"crates/lgwks-search/src/error.rs" = 1
+"crates/lgwks-search/src/lib.rs" = 5
+"crates/lgwks-search/src/provider.rs" = 6
+"crates/lgwks-search/src/spec.rs" = 7
 "crates/lgwks-std/src/encoding.rs" = 8
 # +1: the `pub use` of the durable replace below (#1141).
 "crates/lgwks-std/src/fs.rs" = 38
-# +2 in 8.0.0: `OpenAccess` and `OpenAccess::writes` replace the read/write bools (Director, 2026-12-14).
-"crates/lgwks-std/src/fs/capability.rs" = 39
+# +4: `Access` and the `with_access`, `with_truncate` and `with_symlinks` setters; the fields went private (ADR 0122).
+"crates/lgwks-std/src/fs/capability.rs" = 41
 # #1171: `entry_names` moved here from capability.rs, one body for every Unix (ADR 0106).
 "crates/lgwks-std/src/fs/capability/list.rs" = 1
 # #1171: `Dir::publish_new`, the no-replace publish larry#613 needs (ADR 0106).
@@ -467,6 +483,20 @@
 "crates/lgwks-std/src/process/command/child.rs" = 8
 # One example per digest door (#1184).
 "crates/lgwks-std/src/sign.rs" = 2
+# One example per new door: the OpenFlags constructors and setters (ADR 0122).
+"crates/lgwks-std/src/fs/capability.rs" = 4
+# lgwks_search and lgwks_rag carry sentinel's examples, one per public item (ADR 0121).
+"crates/lgwks-rag/src/embed.rs" = 5
+"crates/lgwks-rag/src/error.rs" = 1
+"crates/lgwks-rag/src/index.rs" = 10
+"crates/lgwks-rag/src/index/doc.rs" = 7
+"crates/lgwks-rag/src/profile.rs" = 3
+"crates/lgwks-search/src/answer.rs" = 8
+"crates/lgwks-search/src/cache.rs" = 5
+"crates/lgwks-search/src/cache/policy.rs" = 16
+"crates/lgwks-search/src/error.rs" = 1
+"crates/lgwks-search/src/provider.rs" = 6
+"crates/lgwks-search/src/spec.rs" = 6
 "crates/drishti/src/canvas_protocol.rs" = 11
 "crates/drishti/src/canvas_protocol/vocabulary.rs" = 9
 "crates/drishti/src/canvas_protocol/workspace_layout.rs" = 19
@@ -655,8 +685,6 @@
 "crates/lgwks-deps/src/metadata/collect.rs" = 1
 "crates/lgwks-deps/src/metadata/types.rs" = 5
 "crates/lgwks-std/src/fs.rs" = 1
-# The 8.0.0 access word: one example for `OpenAccess`, one for `writes`, which the missing-example scan requires.
-"crates/lgwks-std/src/fs/capability.rs" = 2
 # #1171: `Dir` is a core primitive below `script!`; its listing and publish show their direct use.
 "crates/lgwks-std/src/fs/capability/list.rs" = 1
 "crates/lgwks-std/src/fs/capability/publish.rs" = 1
@@ -683,3 +711,8 @@
 "crates/lgwks-std/src/process/orphans.rs" = 3
 "docs/guides/lgwks-ast/custom-and-diagnostics.md" = 1
 "docs/guides/lgwks-std/details.md" = 1
+"crates/lgwks-rag/README.md" = 1
+"crates/lgwks-rag/src/chunk.rs" = 1
+"crates/lgwks-rag/src/lib.rs" = 1
+"crates/lgwks-search/README.md" = 1
+"crates/lgwks-search/src/lib.rs" = 1

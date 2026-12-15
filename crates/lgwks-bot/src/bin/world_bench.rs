@@ -315,10 +315,14 @@ fn operate(
     let mut moved = 0_usize;
     for _ in 0..QUERY_SAMPLES {
         let started = Instant::now();
-        moved = world
-            .changed_since(since)
-            .filter(|changed| changed.alive && changed.touches(tag))
-            .count();
+        let mut touched = 0_usize;
+        for changed in world.changed_since(since) {
+            let changed = changed?;
+            if changed.alive && changed.touches(tag) {
+                touched = touched.saturating_add(1);
+            }
+        }
+        moved = touched;
         queries.push(started.elapsed().as_micros());
     }
     report(out, rows, "changed-since(last tick)", "us", &mut queries)?;
@@ -389,7 +393,7 @@ fn self_check(out: &mut impl Write) -> Result<(), BenchError> {
     if alive != world.live() || bytes != world.bytes() {
         return refused(BenchError::Check("the running totals match a recount"));
     }
-    let Some(entity) = world.entity(&first) else {
+    let Some(entity) = world.entity(&first)? else {
         return refused(BenchError::Check("a live id has a slot"));
     };
     if entity.index != 0 || entity.generation != 0 || world.raw(pos.index(), &first)?.is_none() {

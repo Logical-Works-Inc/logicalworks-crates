@@ -60,6 +60,7 @@ fn sim_world_changed_since_in_index_order() -> Result<(), Failure> {
         let mut previous: Option<u32> = None;
         let mut live = BTreeSet::new();
         for changed in driver.world.changed_since(since) {
+            let changed = changed?;
             assert!(
                 previous.is_none_or(|last| changed.entity.index > last),
                 "slot order broke at {}",

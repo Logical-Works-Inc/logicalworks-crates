@@ -9,8 +9,6 @@ use crate::widen;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-use lgwks_bot::rt::time::Clock;
-
 use crate::engine::{Admission, BaselineEngine, Engine, FacadeEngine, Side};
 use crate::gate::SideRun;
 use crate::openloop::{Recorder, RecorderSet, intended_arrival, period_nanos};
@@ -187,9 +185,6 @@ pub(crate) struct Arrival {
     /// Hash rounds this body burns, or `0` for a timer body; see
     /// [`OpenLoopSpec::cpu_rounds`].
     pub(crate) cpu_rounds: u64,
-    /// The clock a timer body waits on: wall time in the live rig, so both engines
-    /// park on the same driver timer, and a virtual clock where a simulation owns time.
-    pub(crate) clock: Clock,
 }
 
 impl Arrival {
@@ -206,7 +201,6 @@ impl Arrival {
             intended,
             body_micros,
             cpu_rounds: 0,
-            clock: Clock::wall(),
         }
     }
 
@@ -225,7 +219,6 @@ impl Arrival {
             intended,
             body_micros,
             cpu_rounds,
-            clock: Clock::wall(),
         }
     }
 
@@ -260,13 +253,12 @@ pub(crate) async fn recorded_body_unit(arrival: Arrival) {
         intended,
         body_micros,
         cpu_rounds,
-        clock,
     } = arrival;
     body_unit(counter).await;
     if cpu_rounds > 0 {
         std::hint::black_box(cpu_hash_rounds(CPU_BODY_SEED, cpu_rounds));
     } else if body_micros > 0 {
-        clock.sleep(Duration::from_micros(body_micros)).await;
+        tokio::time::sleep(Duration::from_micros(body_micros)).await;
     }
     shard.record(latency_nanos(intended));
 }
@@ -302,7 +294,7 @@ pub(crate) fn resident_bytes() -> (Option<u64>, &'static str) {
     {
         // `ps` rather than `getrusage`: the first is a system utility this instrument
         // may run, the second is a C edge no crate here may author.
-        let sample = std::process::Command::new("/bin/ps")
+        let sample = std::process::Command::new("ps")
             .args(["-o", "rss=", "-p"])
             .arg(std::process::id().to_string())
             .output();
@@ -312,14 +304,14 @@ pub(crate) fn resident_bytes() -> (Option<u64>, &'static str) {
                 .next()
                 .and_then(|kib| kib.parse::<u64>().ok())
                 .map(|kib| kib.saturating_mul(1024)),
-            Err(cause) => {
-                lgwks_std::trace::debug!(error = %cause, "resident_bytes: the ps sample failed");
+            Err(error) => {
+                lgwks_std::trace::debug!(%error, "resident_bytes: the ps sample could not run");
                 None
             }
         };
         match read {
-            Some(bytes) => (Some(bytes), "/bin/ps -o rss= (current, at peak)"),
-            None => (None, "/bin/ps -o rss= unreadable"),
+            Some(bytes) => (Some(bytes), "ps -o rss= (current, at peak)"),
+            None => (None, "ps -o rss= unreadable"),
         }
     }
 }
@@ -335,7 +327,7 @@ async fn open_loop_run<E: Engine>(
     side: Side,
     admission: Admission,
     spec: &OpenLoopSpec,
-) -> Result<SideRun, String> {
+) -> SideRun {
     let work = Arc::new(AtomicU64::new(0));
     let recorders = RecorderSet::new();
     let period = period_nanos(spec.offered_rate);
@@ -397,7 +389,7 @@ async fn open_loop_run<E: Engine>(
     engine.drain().await;
     let drain = drain_started.elapsed();
     let (completed, cancelled, aborted) = engine.terminals();
-    Ok(SideRun {
+    SideRun {
         side,
         bound: spec.bound,
         offered_rate: spec.offered_rate,
@@ -418,7 +410,7 @@ async fn open_loop_run<E: Engine>(
         drain,
         rss_bytes,
         rss_source,
-    })
+    }
 }
 
 /// Build the engine for one side at one door and run the generator against it.
@@ -426,7 +418,7 @@ pub(crate) async fn open_loop_side(
     side: Side,
     admission: Admission,
     spec: &OpenLoopSpec,
-) -> Result<SideRun, String> {
+) -> SideRun {
     match side {
         Side::Facade => {
             let mut engine = FacadeEngine::new(spec.bound, admission);

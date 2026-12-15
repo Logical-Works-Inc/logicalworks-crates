@@ -12,61 +12,263 @@ use crate::openloop::Histogram;
 use crate::support::Tally;
 // ── The fairness gate ────────────────────────────────────────────────────────
 
-/// Whether two tallies describe the same work, with a reason when they do not.
+/// Whether two tallies describe the same work, with the field that diverged when they do not.
 ///
-/// A `bool` would let a caller print a ratio on unequal work; a `Result` with a
-/// message makes the refusal carry the exact field that diverged, which is what a
+/// A `bool` would let a caller print a ratio on unequal work; a `Result` carrying the
+/// [`Mismatch`] makes the refusal name the exact field that diverged, which is what a
 /// reader needs to know whether the run measured anything.
-pub(crate) fn fair(left: &Tally, right: &Tally) -> Result<(), String> {
-    if left.placed != right.placed {
-        let refusal = Err(format!(
-            "placed: facade {} vs baseline {}",
-            left.placed, right.placed
-        ));
-        lgwks_std::trace::debug!(error = ?refusal.as_ref().err(), "fair: returning an error to the caller");
-        return refusal;
+pub(crate) fn fair(left: &Tally, right: &Tally) -> Result<(), Mismatch> {
+    let fields = [
+        ("placed", left.placed, right.placed),
+        ("completed", left.completed, right.completed),
+        ("cancelled", left.cancelled, right.cancelled),
+        ("aborted", left.aborted, right.aborted),
+        ("refused", left.refused, right.refused),
+        ("work units", left.work_units, right.work_units),
+    ];
+    let Some((field, facade, baseline)) = fields
+        .into_iter()
+        .find(|&(_, facade, baseline)| facade != baseline)
+    else {
+        return Ok(());
+    };
+    let refusal = Err(Mismatch {
+        field,
+        facade,
+        baseline,
+    });
+    lgwks_std::trace::debug!(error = ?refusal.as_ref().err(), "fair: returning an error to the caller");
+    refusal
+}
+
+/// The one tally field on which the facade and the baseline did different work.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Mismatch {
+    /// The field that diverged.
+    pub(crate) field: &'static str,
+    /// The facade's count.
+    pub(crate) facade: u64,
+    /// The baseline's count.
+    pub(crate) baseline: u64,
+}
+
+impl std::fmt::Display for Mismatch {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{}: facade {} vs baseline {}",
+            self.field, self.facade, self.baseline
+        )
     }
-    if left.completed != right.completed {
-        let refusal = Err(format!(
-            "completed: facade {} vs baseline {}",
-            left.completed, right.completed
-        ));
-        lgwks_std::trace::debug!(error = ?refusal.as_ref().err(), "fair: returning an error to the caller");
-        return refusal;
+}
+
+impl std::error::Error for Mismatch {}
+
+/// Why a gate refused a run: one variant per broken rule, each naming the run.
+#[derive(Debug)]
+pub(crate) enum GateRefusal {
+    /// The two sides of a pair that admitted everything did different work.
+    Unfair {
+        /// The run the pair measured.
+        label: String,
+        /// The field that diverged.
+        source: Mismatch,
+    },
+    /// The bodies and the accounting disagree about how much ran.
+    WorkUnits {
+        /// The run.
+        label: String,
+        /// Units the bodies recorded.
+        work_units: u64,
+        /// Units the accounting completed.
+        completed: u64,
+        /// What one unit is: bodies or tasks.
+        noun: &'static str,
+    },
+    /// An arrival was lost or counted twice.
+    Unaccounted {
+        /// The run.
+        label: String,
+        /// Arrivals offered.
+        offered: u64,
+        /// Arrivals admitted.
+        admitted: u64,
+        /// Arrivals refused.
+        refused: u64,
+    },
+    /// Admitted bodies did not all complete.
+    Incomplete {
+        /// The run.
+        label: String,
+        /// Bodies that completed.
+        completed: u64,
+        /// Bodies admitted.
+        admitted: u64,
+    },
+    /// Admitted arrivals did not all reach a terminal state.
+    NotTerminal {
+        /// The run.
+        label: String,
+        /// Arrivals in a terminal state.
+        terminal: u64,
+        /// Arrivals admitted.
+        admitted: u64,
+    },
+    /// Tasks were still in flight after the drain.
+    InFlight {
+        /// The run.
+        label: String,
+        /// Tasks left in flight.
+        in_flight: u64,
+    },
+    /// A tier never had all its tasks in flight at once.
+    NotConcurrent {
+        /// The run.
+        label: String,
+        /// Tasks in flight at the peak.
+        reached: u64,
+        /// Tasks the tier placed.
+        tier: usize,
+        /// How long the tier had to admit them.
+        within: Duration,
+        /// The ceiling the engine admitted under.
+        ceiling: usize,
+    },
+    /// An overload run cancelled or aborted a body, so work was dropped.
+    Dropped {
+        /// The run.
+        label: String,
+        /// Bodies cancelled.
+        cancelled: u64,
+        /// Bodies aborted.
+        aborted: u64,
+    },
+    /// A warm-up round measured zero time, so the clock or the side is broken.
+    WarmUpZero {
+        /// The scenario.
+        label: String,
+    },
+    /// The facade's tally changed between rounds of the same scenario.
+    TallyDrift {
+        /// The scenario and round.
+        label: String,
+        /// The tally of the first round.
+        first: Tally,
+        /// The tally of this round.
+        then: Tally,
+    },
+    /// The gate accepted a side that stops draining.
+    MutantAccepted {
+        /// The mutant's tally.
+        mutant: Tally,
+        /// The honest side's tally.
+        honest: Tally,
+    },
+    /// The gate refused the mutant on a field that does not count work.
+    MutantWrongReason(Mismatch),
+}
+
+impl std::fmt::Display for GateRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Unfair { label, .. } => write!(f, "{label}: the two sides did different work"),
+            Self::WorkUnits {
+                label,
+                work_units,
+                completed,
+                noun,
+            } => write!(
+                f,
+                "{label}: {work_units} work units for {completed} completed {noun} — the bodies \
+                 and the accounting disagree about how much ran"
+            ),
+            Self::Unaccounted {
+                label,
+                offered,
+                admitted,
+                refused,
+            } => write!(
+                f,
+                "{label}: offered {offered}, admitted {admitted} plus refused {refused} is {} — \
+                 an arrival was lost or counted twice",
+                admitted.saturating_add(*refused)
+            ),
+            Self::Incomplete {
+                label,
+                completed,
+                admitted,
+            } => write!(
+                f,
+                "{label}: {completed} of {admitted} admitted bodies completed — work was lost or \
+                 duplicated"
+            ),
+            Self::NotTerminal {
+                label,
+                terminal,
+                admitted,
+            } => write!(
+                f,
+                "{label}: {terminal} of {admitted} admitted arrivals reached a terminal state"
+            ),
+            Self::InFlight { label, in_flight } => {
+                write!(f, "{label}: {in_flight} tasks still in flight after the drain")
+            }
+            Self::NotConcurrent {
+                label,
+                reached,
+                tier,
+                within,
+                ceiling,
+            } => write!(
+                f,
+                "{label}: reached {reached} of {tier} tasks in flight within {within:?} under a \
+                 ceiling of {ceiling}"
+            ),
+            Self::Dropped {
+                label,
+                cancelled,
+                aborted,
+            } => write!(
+                f,
+                "{label}: {cancelled} cancelled and {aborted} aborted — the run dropped work"
+            ),
+            Self::WarmUpZero { label } => {
+                write!(f, "{label}: a warm-up round measured zero time")
+            }
+            Self::TallyDrift { label, first, then } => write!(
+                f,
+                "{label}: the facade's tally moved from {first:?} to {then:?} between rounds"
+            ),
+            Self::MutantAccepted { mutant, honest } => write!(
+                f,
+                "the gate accepted a side that stops draining: mutant {mutant:?}, honest \
+                 {honest:?}"
+            ),
+            Self::MutantWrongReason(reason) => write!(
+                f,
+                "the gate refused the mutant on {reason}, a field that does not count work"
+            ),
+        }
     }
-    if left.cancelled != right.cancelled {
-        let refusal = Err(format!(
-            "cancelled: facade {} vs baseline {}",
-            left.cancelled, right.cancelled
-        ));
-        lgwks_std::trace::debug!(error = ?refusal.as_ref().err(), "fair: returning an error to the caller");
-        return refusal;
+}
+
+impl std::error::Error for GateRefusal {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Unfair { source, .. } => Some(source),
+            Self::MutantWrongReason(source) => Some(source),
+            Self::NotConcurrent { .. }
+            | Self::Dropped { .. }
+            | Self::WarmUpZero { .. }
+            | Self::TallyDrift { .. }
+            | Self::MutantAccepted { .. }
+            | Self::WorkUnits { .. }
+            | Self::Unaccounted { .. }
+            | Self::Incomplete { .. }
+            | Self::NotTerminal { .. }
+            | Self::InFlight { .. } => None,
+        }
     }
-    if left.aborted != right.aborted {
-        let refusal = Err(format!(
-            "aborted: facade {} vs baseline {}",
-            left.aborted, right.aborted
-        ));
-        lgwks_std::trace::debug!(error = ?refusal.as_ref().err(), "fair: returning an error to the caller");
-        return refusal;
-    }
-    if left.refused != right.refused {
-        let refusal = Err(format!(
-            "refused: facade {} vs baseline {}",
-            left.refused, right.refused
-        ));
-        lgwks_std::trace::debug!(error = ?refusal.as_ref().err(), "fair: returning an error to the caller");
-        return refusal;
-    }
-    if left.work_units != right.work_units {
-        let refusal = Err(format!(
-            "work units: facade {} vs baseline {}",
-            left.work_units, right.work_units
-        ));
-        lgwks_std::trace::debug!(error = ?refusal.as_ref().err(), "fair: returning an error to the caller");
-        return refusal;
-    }
-    Ok(())
 }
 
 /// The floor of the p99 budget a knee is declared against.
@@ -210,15 +412,19 @@ pub(crate) fn work_units_match(
     label: &str,
     completed: u64,
     work_units: u64,
-    noun: &str,
-) -> Result<(), String> {
+    noun: &'static str,
+) -> Result<(), GateRefusal> {
     if work_units == completed {
         return Ok(());
     }
-    Err(format!(
-        "{label}: {work_units} work units for {completed} completed {noun} — the bodies and \
-         the accounting disagree about how much ran"
-    ))
+    let refusal = Err(GateRefusal::WorkUnits {
+        label: label.to_owned(),
+        work_units,
+        completed,
+        noun,
+    });
+    lgwks_std::trace::debug!(error = ?refusal.as_ref().err(), "work_units_match: returning an error to the caller");
+    refusal
 }
 
 /// The conservation gate: what every open-loop run must satisfy, whatever it measured.
@@ -230,47 +436,45 @@ pub(crate) fn work_units_match(
 /// completed body recorded its work, and nothing was left in flight. A percentile
 /// computed on a run that violates one of these is a number about a different program,
 /// so the run aborts and names the field.
-pub(crate) fn open_loop_conserved(label: &str, run: &SideRun) -> Result<(), String> {
-    let accounted = run.admitted.saturating_add(run.refused);
-    if accounted != run.offered {
-        let refusal = Err(format!(
-            "{label}: offered {}, admitted {} plus refused {} is {accounted} — an arrival was \
-             lost or counted twice",
-            run.offered, run.admitted, run.refused
-        ));
-        lgwks_std::trace::debug!(error = ?refusal.as_ref().err(), "open_loop_conserved: returning an error to the caller");
-        return refusal;
-    }
-    if run.completed != run.admitted {
-        let refusal = Err(format!(
-            "{label}: {} of {} admitted bodies completed — work was lost or duplicated",
-            run.completed, run.admitted
-        ));
-        lgwks_std::trace::debug!(error = ?refusal.as_ref().err(), "open_loop_conserved: returning an error to the caller");
-        return refusal;
-    }
+pub(crate) fn open_loop_conserved(label: &str, run: &SideRun) -> Result<(), GateRefusal> {
     let terminal = run
         .completed
         .saturating_add(run.cancelled)
         .saturating_add(run.aborted);
-    if terminal != run.admitted {
-        let refusal = Err(format!(
-            "{label}: {terminal} of {} admitted arrivals reached a terminal state",
-            run.admitted
-        ));
-        lgwks_std::trace::debug!(error = ?refusal.as_ref().err(), "open_loop_conserved: returning an error to the caller");
-        return refusal;
+    let broken = if run.admitted.saturating_add(run.refused) != run.offered {
+        Some(GateRefusal::Unaccounted {
+            label: label.to_owned(),
+            offered: run.offered,
+            admitted: run.admitted,
+            refused: run.refused,
+        })
+    } else if run.completed != run.admitted {
+        Some(GateRefusal::Incomplete {
+            label: label.to_owned(),
+            completed: run.completed,
+            admitted: run.admitted,
+        })
+    } else if terminal != run.admitted {
+        Some(GateRefusal::NotTerminal {
+            label: label.to_owned(),
+            terminal,
+            admitted: run.admitted,
+        })
+    } else {
+        work_units_match(label, run.completed, run.work_units, "bodies")?;
+        (run.in_flight_at_end != 0).then(|| GateRefusal::InFlight {
+            label: label.to_owned(),
+            in_flight: run.in_flight_at_end,
+        })
+    };
+    match broken {
+        Some(refusal) => {
+            let refusal = Err(refusal);
+            lgwks_std::trace::debug!(error = ?refusal.as_ref().err(), "open_loop_conserved: returning an error to the caller");
+            refusal
+        }
+        None => Ok(()),
     }
-    work_units_match(label, run.completed, run.work_units, "bodies")?;
-    if run.in_flight_at_end != 0 {
-        let refusal = Err(format!(
-            "{label}: {} tasks still in flight after the drain",
-            run.in_flight_at_end
-        ));
-        lgwks_std::trace::debug!(error = ?refusal.as_ref().err(), "open_loop_conserved: returning an error to the caller");
-        return refusal;
-    }
-    Ok(())
 }
 
 /// The cross-side gate for a pair that admitted everything it was offered.
@@ -287,7 +491,7 @@ pub(crate) fn open_loop_pair_fair(
     label: &str,
     facade: &SideRun,
     baseline: &SideRun,
-) -> Result<bool, String> {
+) -> Result<bool, GateRefusal> {
     if facade.refused != 0 || baseline.refused != 0 {
         return Ok(false);
     }
@@ -299,7 +503,10 @@ pub(crate) fn open_loop_pair_fair(
         refused: run.refused,
         work_units: run.work_units,
     };
-    fair(&tally(facade), &tally(baseline)).map_err(|reason| format!("{label}: {reason}"))?;
+    fair(&tally(facade), &tally(baseline)).map_err(|source| GateRefusal::Unfair {
+        label: label.to_owned(),
+        source,
+    })?;
     Ok(true)
 }
 

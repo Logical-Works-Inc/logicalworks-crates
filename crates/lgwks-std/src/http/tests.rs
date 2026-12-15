@@ -498,12 +498,15 @@ fn a_deadline_bounds_a_trickled_body() -> Result<(), Box<dyn std::error::Error>>
     let listener = TcpListener::bind("127.0.0.1:0")?;
     let port = listener.local_addr()?.port();
     let (done, client_done) = std::sync::mpsc::sync_channel::<()>(1);
-    let server = fixture_thread(move || -> std::io::Result<()> {
+    let server = fixture_thread(move || -> std::io::Result<usize> {
         let (mut stream, _) = listener.accept()?;
         let _request_head = read_request_head(&mut stream)?;
         stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 64\r\n\r\n")?;
         // One byte per 50 ms: each gap is inside the per-phase timeout, so
         // only the whole-call deadline can stop the read.
+        // The count of bytes written before the client hung up is the bound:
+        // a client that read to the 64-byte end ignored its deadline.
+        let mut written = 0_usize;
         for _ in 0..64 {
             let gap = client_done.recv_timeout(Duration::from_millis(50));
             if !matches!(gap, Err(std::sync::mpsc::RecvTimeoutError::Timeout)) {
@@ -512,17 +515,16 @@ fn a_deadline_bounds_a_trickled_body() -> Result<(), Box<dyn std::error::Error>>
             if stream.write_all(b"x").is_err() {
                 break;
             }
+            written = written.saturating_add(1);
         }
-        Ok(())
+        Ok(written)
     })?;
-    let started = std::time::Instant::now();
     let result = get_with(
         &format!("http://127.0.0.1:{port}/"),
         &quiet()
             .timeout(Duration::from_secs(2))
             .deadline(Duration::from_millis(400)),
     );
-    let elapsed = started.elapsed();
     drop(done);
     assert!(
         matches!(
@@ -535,11 +537,11 @@ fn a_deadline_bounds_a_trickled_body() -> Result<(), Box<dyn std::error::Error>>
         ),
         "a trickled body is stopped at the call deadline, got {result:?}"
     );
+    let written = join_server(server)?;
     assert!(
-        elapsed < Duration::from_millis(1_500),
-        "the body was not read to its 3.2 s end: {elapsed:?}"
+        written < 64,
+        "the client read the trickled body to its end: {written} of 64 bytes"
     );
-    join_server(server)?;
     Ok(())
 }
 

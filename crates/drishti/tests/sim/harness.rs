@@ -15,8 +15,8 @@ use drishti::runtime::{Budgets, DeviceState, Runtime, RuntimeError, RuntimeRepor
 
 use crate::rng::{SplitMix64, TRACE_SEED, mix};
 
-/// One fault a scenario can inject.
-#[derive(Clone, Copy, Debug)]
+/// One kind of fault a scenario can inject.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Fault {
     /// Non-finite, negative and huge frame deltas.
     MalformedDeltas,
@@ -28,34 +28,30 @@ pub(crate) enum Fault {
     TightBudgets,
 }
 
-impl Fault {
-    /// The fault's bit in a [`Faults`].
-    const fn bit(self) -> u8 {
-        match self {
-            Self::MalformedDeltas => 1,
-            Self::HostileOptions => 2,
-            Self::DeviceFaults => 4,
-            Self::TightBudgets => 8,
-        }
-    }
-}
-
-/// Which [`Fault`]s a scenario injects, one bit each.
+/// Which faults a scenario injects.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Faults(u8);
+pub(crate) struct Faults {
+    /// The faults that are on.
+    on: &'static [Fault],
+}
 
 impl Faults {
     /// Every fault on.
-    pub(crate) const ALL: Self = Self(15);
+    pub(crate) const ALL: Self = Self::only(&[
+        Fault::MalformedDeltas,
+        Fault::HostileOptions,
+        Fault::DeviceFaults,
+        Fault::TightBudgets,
+    ]);
 
-    /// `fault` alone.
-    pub(crate) const fn only(fault: Fault) -> Self {
-        Self(fault.bit())
+    /// Exactly the faults in `on`.
+    pub(crate) const fn only(on: &'static [Fault]) -> Self {
+        Self { on }
     }
 
-    /// Whether the scenario injects `fault`.
-    pub(crate) const fn has(self, fault: Fault) -> bool {
-        self.0 & fault.bit() != 0
+    /// Whether `fault` is on.
+    fn has(self, fault: Fault) -> bool {
+        self.on.contains(&fault)
     }
 }
 

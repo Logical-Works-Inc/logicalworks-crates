@@ -1,7 +1,7 @@
 {
   "$schema": "https://context7.com/schema/context7.json",
   "projectTitle": "Logical Works Crates",
-  "description": "Seven Rust crates for orchestration & dependency discipline: lgwks_bot script! for bounded, tenant-keyed async flows; lgwks_std primitives; lgwks_ast parsers; lgwks_deps audited dependency storefront; lgwks_auth post-quantum signatures and sealing; drishti frontend core.",
+  "description": "Nine Rust crates for orchestration & dependency discipline: lgwks_bot script! for bounded, tenant-keyed async flows; lgwks_std primitives; lgwks_ast parsers; lgwks_deps audited dependency storefront; lgwks_auth post-quantum signatures and sealing; lgwks_search web search behind a pay-once cache; lgwks_rag on-device private retrieval; drishti frontend core.",
   "folders": [
     "crates"
   ],
@@ -56,25 +56,31 @@
   ],
   "previousVersions": [
     {
-      "tag": "lgwks_std-v8.0.0"
+      "tag": "lgwks_std-v8.0.1"
     },
     {
-      "tag": "lgwks_bot-v12.1.0"
+      "tag": "lgwks_bot-v13.0.1"
     },
     {
-      "tag": "lgwks_ast-v6.4.0"
+      "tag": "lgwks_ast-v6.3.2"
     },
     {
-      "tag": "lgwks_deps-v9.4.0"
+      "tag": "lgwks_deps-v9.3.3"
   },
   {
-    "tag": "lgwks_auth-v0.3.4"
+    "tag": "lgwks_auth-v0.3.5"
     },
     {
-      "tag": "lgwks_macros-v2.2.1"
+      "tag": "lgwks_macros-v2.2.2"
     },
     {
-      "tag": "drishti-v0.4.0"
+      "tag": "drishti-v0.5.0"
+    },
+    {
+      "tag": "lgwks_search-v0.1.0"
+    },
+    {
+      "tag": "lgwks_rag-v0.1.0"
     }
   ]
 }

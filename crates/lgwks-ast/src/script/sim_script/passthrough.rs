@@ -21,55 +21,53 @@ fn squeezed(text: &str) -> String {
     text.split_whitespace().collect()
 }
 
-/// How the passthrough family broke.
+/// Why the passthrough family failed.
 #[derive(Debug)]
-pub(super) enum PassthroughBroke {
-    /// A draw, a render or a parse the family needs was refused.
-    Drawn(String),
-    /// The map lists other lines than the generator wrote as plain Rust.
-    Listed {
-        /// The seed that drew the script.
+pub(super) enum PassthroughError {
+    /// A draw, a render or a parse underneath the family failed.
+    Family(String),
+    /// The map listed other lines than the generator wrote as plain Rust.
+    Mismatch {
         seed: u64,
-        /// The plain Rust lines the generator wrote.
         expected: Vec<(usize, String)>,
-        /// The passthrough lines the map lists.
         read: Vec<(usize, String)>,
-        /// The script.
         source: String,
     },
     /// No script in the band wrote a plain Rust line.
-    NoPlainLine,
+    NothingPlain,
 }
 
-impl From<String> for PassthroughBroke {
-    fn from(why: String) -> Self {
-        Self::Drawn(why)
+impl std::fmt::Display for PassthroughError {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match *self {
+            Self::Family(ref message) => write!(out, "{message}"),
+            Self::Mismatch {
+                ref seed,
+                ref expected,
+                ref read,
+                ref source,
+            } => write!(
+                out,
+                "seed {seed:#x}: the generator wrote {expected:?} as plain Rust and the \
+                 map lists {read:?}:\n{source}"
+            ),
+            Self::NothingPlain => write!(out, "no script in the band wrote a plain Rust line"),
+        }
     }
 }
 
-impl From<PassthroughBroke> for String {
-    fn from(broke: PassthroughBroke) -> Self {
-        match broke {
-            PassthroughBroke::Drawn(why) => why,
-            PassthroughBroke::Listed {
-                seed,
-                expected,
-                read,
-                source,
-            } => format!(
-                "seed {seed:#x}: the generator wrote {expected:?} as plain Rust and the map lists {read:?}:\n{source}"
-            ),
-            PassthroughBroke::NoPlainLine => {
-                "no script in the band wrote a plain Rust line".to_owned()
-            }
-        }
+impl std::error::Error for PassthroughError {}
+
+impl From<String> for PassthroughError {
+    fn from(message: String) -> Self {
+        Self::Family(message)
     }
 }
 
 /// The map lists as passthrough exactly the lines the generator wrote as
 /// plain Rust, each at its source line and as written, and no line that says
 /// a word, at any depth (#389).
-pub(super) fn passthrough_family(first: u64, count: u64) -> Result<u64, PassthroughBroke> {
+pub(super) fn passthrough_family(first: u64, count: u64) -> Result<u64, PassthroughError> {
     let mut trace = Trace::default();
     let mut seen = 0_usize;
     for offset in 0..count {
@@ -90,13 +88,14 @@ pub(super) fn passthrough_family(first: u64, count: u64) -> Result<u64, Passthro
             .map(|passed| (passed.line(), squeezed(passed.text())))
             .collect();
         if read != expected {
-            tracing::debug!(seed, "passthrough_family: the map lists other lines");
-            return Err(PassthroughBroke::Listed {
+            let refusal = PassthroughError::Mismatch {
                 seed,
                 expected,
                 read,
                 source,
-            });
+            };
+            tracing::debug!(error = %refusal, "passthrough_family: returning an error to the caller");
+            return Err(refusal);
         }
         seen = seen.saturating_add(read.len());
         for &(line, ref text) in &read {
@@ -105,8 +104,9 @@ pub(super) fn passthrough_family(first: u64, count: u64) -> Result<u64, Passthro
         }
     }
     if seen == 0 {
-        tracing::debug!("passthrough_family: no plain Rust line was drawn");
-        return Err(PassthroughBroke::NoPlainLine);
+        let refusal = PassthroughError::NothingPlain;
+        tracing::debug!(error = %refusal, "passthrough_family: returning an error to the caller");
+        return Err(refusal);
     }
     Ok(trace.0)
 }

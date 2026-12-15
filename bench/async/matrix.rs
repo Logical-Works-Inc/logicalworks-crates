@@ -8,15 +8,22 @@ use std::sync::Arc;
 use lgwks_std::trace::info;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use lgwks_bot::rt::runtime::Runtime;
 use lgwks_bot::rt::supervise::Supervisor;
-use lgwks_bot::rt::time::Clock;
 use tokio::task::JoinSet;
 
 use crate::support::{
-    body_unit, completed_target, drain_supervisor, drain_two_supervisors, narrow, refuse_failed,
-    widen,
+    body_unit, completed_target, drain_supervisor, drain_two_supervisors, narrow, widen,
 };
+
+mod error;
+pub(crate) use error::{MatrixError, RowError};
+
+/// Refuse a row with `refusal`, logged at the one place a row gives up.
+fn refuse(row: &'static str, refusal: RowError) -> Result<Receipt, RowError> {
+    let refusal = Err(refusal);
+    lgwks_std::trace::debug!(row, error = ?refusal.as_ref().err(), "matrix: a row refused its receipt");
+    refusal
+}
 // ── The §3 workload matrix ─────────────────────────────────────────────────
 
 /// One row of the workload matrix: a scenario lgwks_bot can actually drive
@@ -94,7 +101,7 @@ async fn drain_until_idle(supervisor: &mut Supervisor) -> lgwks_bot::rt::supervi
 /// combinator that silently assumes parallelism. At bound 1 nothing overlaps,
 /// so a combinator that relied on overlapping would starve here rather than
 /// merely being slow. Every body must run exactly once.
-async fn row_sequential_composition() -> Result<Receipt, String> {
+async fn row_sequential_composition() -> Result<Receipt, RowError> {
     const BODIES: usize = 64;
     let counter = Arc::new(AtomicU64::new(0));
     let mut supervisor = Supervisor::new(1);
@@ -117,12 +124,13 @@ async fn row_sequential_composition() -> Result<Receipt, String> {
         counter.load(Ordering::SeqCst),
     );
     if receipt.work_units != widen(BODIES) {
-        let refusal = Err(format!(
-            "sequential composition ran {} work units, not {BODIES}",
-            receipt.work_units
-        ));
-        lgwks_std::trace::debug!(error = ?refusal.as_ref().err(), "row_sequential_composition: returning an error to the caller");
-        return refusal;
+        return refuse(
+            receipt.row,
+            RowError::WorkUnits {
+                ran: receipt.work_units,
+                expected: widen(BODIES),
+            },
+        );
     }
     Ok(receipt)
 }
@@ -133,7 +141,7 @@ async fn row_sequential_composition() -> Result<Receipt, String> {
 /// per task is 128 KiB in flight; the consumer pauses between reads so any
 /// unbounded channel shows up as retained memory rather than as a number that
 /// happens to be right.
-async fn row_high_fanout_slow_consumer() -> Result<Receipt, String> {
+async fn row_high_fanout_slow_consumer() -> Result<Receipt, RowError> {
     const TASKS: usize = 1_024;
     const BOUND: usize = 32;
     const PAYLOAD: usize = 4 * 1024;
@@ -154,9 +162,7 @@ async fn row_high_fanout_slow_consumer() -> Result<Receipt, String> {
         }
         // The slow consumer: drain slowly enough that the producer must apply
         // backpressure rather than buffering without limit.
-        Clock::wall()
-            .sleep(std::time::Duration::from_micros(200))
-            .await;
+        tokio::time::sleep(std::time::Duration::from_micros(200)).await;
         (seen, sink.len())
     });
 
@@ -168,8 +174,8 @@ async fn row_high_fanout_slow_consumer() -> Result<Receipt, String> {
                 body_unit(counter).await;
                 // A send error means the consumer is gone, which is the one
                 // outcome this row does not expect.
-                if let Err(cause) = sender.send(vec![0_u8; PAYLOAD]).await {
-                    lgwks_std::trace::warn!(error = %cause, "matrix: the consumer closed before the producer finished");
+                if let Err(error) = sender.send(vec![0_u8; PAYLOAD]).await {
+                    lgwks_std::trace::warn!(%error, "matrix: the consumer left before a send");
                 }
             })
             .await;
@@ -179,8 +185,8 @@ async fn row_high_fanout_slow_consumer() -> Result<Receipt, String> {
     let (seen, bytes) = joined
         .join_next()
         .await
-        .ok_or("the consumer task never reported")?
-        .map_err(|error| format!("the consumer panicked: {error}"))?;
+        .ok_or(RowError::ConsumerSilent)?
+        .map_err(RowError::ConsumerPanicked)?;
     let receipt = Receipt::of(
         "high-fanout-slow-consumer",
         "1024 tasks, 4 KiB each, bound 32, 8-slot channel",
@@ -189,20 +195,17 @@ async fn row_high_fanout_slow_consumer() -> Result<Receipt, String> {
     );
     let expected = widen(TASKS);
     if seen != expected {
-        let refusal = Err(format!(
-            "the slow consumer received {seen} results, not {expected}: fan-out lost or \
-         duplicated work under backpressure"
-        ));
-        lgwks_std::trace::debug!(error = ?refusal.as_ref().err(), "row_high_fanout_slow_consumer: returning an error to the caller");
-        return refusal;
+        return refuse(receipt.row, RowError::Received { seen, expected });
     }
-    if bytes != narrow(expected).saturating_mul(4_096) {
-        let refusal = Err(format!(
-            "the consumer buffered {bytes} bytes, not {}: the payload was corrupted in flight",
-            narrow(expected).saturating_mul(4_096)
-        ));
-        lgwks_std::trace::debug!(error = ?refusal.as_ref().err(), "row_high_fanout_slow_consumer: returning an error to the caller");
-        return refusal;
+    let expected_bytes = narrow(expected).saturating_mul(PAYLOAD);
+    if bytes != expected_bytes {
+        return refuse(
+            receipt.row,
+            RowError::Corrupted {
+                bytes,
+                expected: expected_bytes,
+            },
+        );
     }
     Ok(receipt)
 }
@@ -224,7 +227,8 @@ async fn row_high_fanout_slow_consumer() -> Result<Receipt, String> {
 /// no second wave is placed afterwards. That is a property of the API rather
 /// than a gap in the row, and it is asserted below as a refusal, because "a
 /// spent supervisor keeps accepting work" would be the defect.
-async fn row_cancel_at_saturation() -> Result<Receipt, String> {
+async fn row_cancel_at_saturation() -> Result<Receipt, RowError> {
+    const ROW: &str = "cancel-at-saturation";
     const BOUND: usize = 64;
     let counter = Arc::new(AtomicU64::new(0));
     let mut supervisor = Supervisor::new(BOUND);
@@ -247,69 +251,57 @@ async fn row_cancel_at_saturation() -> Result<Receipt, String> {
     while entered_count < widen(BOUND) {
         entered_count = entered.load(Ordering::SeqCst);
         if entered_count < widen(BOUND) {
-            Clock::wall()
-                .sleep(std::time::Duration::from_micros(50))
-                .await;
+            tokio::task::yield_now().await;
         }
     }
     // Every permit is now held by a body parked on its own token. The ceiling is
     // saturated by construction, not by timing.
-    if entered.load(Ordering::SeqCst) != widen(BOUND) {
-        let refusal = Err(format!(
-            "only {} of {BOUND} bodies entered before the cancel: the row did not reach \
-         saturation, so a leaked task could not have been detected",
-            entered.load(Ordering::SeqCst)
-        ));
-        lgwks_std::trace::debug!(error = ?refusal.as_ref().err(), "row_cancel_at_saturation: returning an error to the caller");
-        return refusal;
+    let entered = entered.load(Ordering::SeqCst);
+    if entered != widen(BOUND) {
+        return refuse(
+            ROW,
+            RowError::NotSaturated {
+                entered,
+                bound: BOUND,
+            },
+        );
     }
     supervisor.cancel();
 
     // Drain: every parked body must end, and the accounting must return to zero.
     let stats = drain_until_idle(&mut supervisor).await;
     let receipt = Receipt::of(
-        "cancel-at-saturation",
+        ROW,
         "64 bodies fill the ceiling, cancelled while full",
         &stats,
         counter.load(Ordering::SeqCst),
     );
-    if stats.in_flight() != 0 {
-        let refusal = Err(format!(
-            "after cancelling a saturated run, {} tasks were still in flight: cleanup leaked",
-            stats.in_flight()
-        ));
-        lgwks_std::trace::debug!(error = ?refusal.as_ref().err(), "row_cancel_at_saturation: returning an error to the caller");
-        return refusal;
-    }
     let accounted = stats
         .succeeded
         .saturating_add(stats.cancelled)
         .saturating_add(stats.aborted);
-    if accounted != stats.spawned {
-        let refusal = Err(format!(
-            "{accounted} of {} placed tasks were accounted for; a cancelled task was lost",
-            stats.spawned
-        ));
-        lgwks_std::trace::debug!(error = ?refusal.as_ref().err(), "row_cancel_at_saturation: returning an error to the caller");
-        return refusal;
-    }
-    if stats.cancelled == 0 {
-        let refusal = Err(format!(
-            "a run cancelled while saturated reported {} cancellations: the cancel did \
-         not reach the parked bodies",
-            stats.cancelled
-        ));
-        lgwks_std::trace::debug!(error = ?refusal.as_ref().err(), "row_cancel_at_saturation: returning an error to the caller");
-        return refusal;
-    }
-    if receipt.work_units != accounted {
-        let refusal = Err(format!(
-            "{} bodies recorded work for {accounted} terminal tasks: the accounting and \
-         the bodies disagree about how much ran",
-            receipt.work_units
-        ));
-        lgwks_std::trace::debug!(error = ?refusal.as_ref().err(), "row_cancel_at_saturation: returning an error to the caller");
-        return refusal;
+    let broken = if stats.in_flight() != 0 {
+        Some(RowError::Leaked {
+            who: "the cancelled supervisor",
+            in_flight: stats.in_flight(),
+        })
+    } else if accounted != stats.spawned {
+        Some(RowError::Unaccounted {
+            accounted,
+            spawned: stats.spawned,
+        })
+    } else if stats.cancelled == 0 {
+        Some(RowError::CancelLost)
+    } else if receipt.work_units != accounted {
+        Some(RowError::WorkUnits {
+            ran: receipt.work_units,
+            expected: accounted,
+        })
+    } else {
+        None
+    };
+    if let Some(refusal) = broken {
+        return refuse(ROW, refusal);
     }
 
     // A spent supervisor refuses later work rather than accepting it. This is
@@ -319,13 +311,12 @@ async fn row_cancel_at_saturation() -> Result<Receipt, String> {
     supervisor.spawn(|_token| async {}).await;
     let after = supervisor.stats().spawned;
     if after != before {
-        let refusal = Err(format!(
-            "a cancelled supervisor admitted {} more task(s): a spent supervisor must refuse, \
-         not keep accepting",
-            after.saturating_sub(before)
-        ));
-        lgwks_std::trace::debug!(error = ?refusal.as_ref().err(), "row_cancel_at_saturation: returning an error to the caller");
-        return refusal;
+        return refuse(
+            ROW,
+            RowError::SpentAdmitted {
+                extra: after.saturating_sub(before),
+            },
+        );
     }
     Ok(receipt)
 }
@@ -337,7 +328,8 @@ async fn row_cancel_at_saturation() -> Result<Receipt, String> {
 /// may touch the other's accounting — the defect this row exists for is a
 /// shared permit pool or a shared counter, and both would show up as one tenant's
 /// refusal count landing in the other tenant's tally.
-async fn row_two_tenants() -> Result<Receipt, String> {
+async fn row_two_tenants() -> Result<Receipt, RowError> {
+    const ROW: &str = "two-tenants";
     const PER_TENANT: usize = 2_048;
     const BOUND: usize = 32;
     let acme_counter = Arc::new(AtomicU64::new(0));
@@ -365,32 +357,27 @@ async fn row_two_tenants() -> Result<Receipt, String> {
         ("acme", &acme_stats, acme_work),
         ("globex", &globex_stats, globex_work),
     ] {
-        if stats.in_flight() != 0 {
-            let refusal = Err(format!(
-                "{who} left {} tasks in flight after draining: its permits were not its own",
-                stats.in_flight()
-            ));
-            lgwks_std::trace::debug!(error = ?refusal.as_ref().err(), "row_two_tenants: returning an error to the caller");
-            return refusal;
-        }
-        if work != target {
-            let refusal = Err(format!(
-                "{who} performed {work} work units, not {target}: a shared counter was read"
-            ));
-            lgwks_std::trace::debug!(error = ?refusal.as_ref().err(), "row_two_tenants: returning an error to the caller");
-            return refusal;
-        }
-        if stats.refused != 0 {
-            let refusal = Err(format!(
-                "{who} refused {} spawns: its ceiling was contended by the other tenant",
-                stats.refused
-            ));
-            lgwks_std::trace::debug!(error = ?refusal.as_ref().err(), "row_two_tenants: returning an error to the caller");
-            return refusal;
+        let broken = if stats.in_flight() != 0 {
+            Some(RowError::Leaked {
+                who,
+                in_flight: stats.in_flight(),
+            })
+        } else if work != target {
+            Some(RowError::SharedCounter { who, work, target })
+        } else if stats.refused != 0 {
+            Some(RowError::Contended {
+                who,
+                refused: stats.refused,
+            })
+        } else {
+            None
+        };
+        if let Some(refusal) = broken {
+            return refuse(ROW, refusal);
         }
     }
     Ok(Receipt {
-        row: "two-tenants",
+        row: ROW,
         shape: "2048 tasks each, bound 32 each, run together",
         placed: acme_stats.spawned.saturating_add(globex_stats.spawned),
         completed: acme_stats.succeeded.saturating_add(globex_stats.succeeded),
@@ -406,7 +393,7 @@ async fn row_two_tenants() -> Result<Receipt, String> {
 /// single refusal. The burst is the interesting part: the ceiling is full from
 /// the sustained phase when it lands, so a supervisor that refused rather than
 /// waited would fail here.
-async fn row_sustained_burst_reconnect() -> Result<Receipt, String> {
+async fn row_sustained_burst_reconnect() -> Result<Receipt, RowError> {
     const SUSTAINED: usize = 512;
     const BURST: usize = 1_024;
     const BOUND: usize = 16;
@@ -443,21 +430,21 @@ async fn row_sustained_burst_reconnect() -> Result<Receipt, String> {
         counter.load(Ordering::SeqCst),
     );
     if stats.refused != 0 {
-        let refusal = Err(format!(
-            "the burst saw {} refusals: a supervisor that refuses under load is not one \
-         that waits for a permit",
-            stats.refused
-        ));
-        lgwks_std::trace::debug!(error = ?refusal.as_ref().err(), "place: returning an error to the caller");
-        return refusal;
+        return refuse(
+            receipt.row,
+            RowError::RefusedUnderLoad {
+                refused: stats.refused,
+            },
+        );
     }
     if receipt.work_units != widen(total) {
-        let refusal = Err(format!(
-            "the three phases performed {} work units, not {total}",
-            receipt.work_units
-        ));
-        lgwks_std::trace::debug!(error = ?refusal.as_ref().err(), "place: returning an error to the caller");
-        return refusal;
+        return refuse(
+            receipt.row,
+            RowError::WorkUnits {
+                ran: receipt.work_units,
+                expected: widen(total),
+            },
+        );
     }
     Ok(receipt)
 }
@@ -468,7 +455,7 @@ async fn row_sustained_burst_reconnect() -> Result<Receipt, String> {
 /// *given* attempt, so reusing an attempt id would make the second record's
 /// `IntentAdmitted` an out-of-order append rather than history. A fresh attempt
 /// id per record is what makes this a history of distinct facts.
-fn history_key(attempt: usize) -> Result<lgwks_bot::effect::EffectKey, String> {
+fn history_key(attempt: usize) -> Result<lgwks_bot::effect::EffectKey, RowError> {
     use lgwks_bot::effect::{
         ActionDigest, ActionId, AttemptId, EffectIdentity, EnvironmentEpoch, EnvironmentId,
         FlowRevision, RunId,
@@ -480,17 +467,13 @@ fn history_key(attempt: usize) -> Result<lgwks_bot::effect::EffectKey, String> {
     const FLOW: &str = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
     const DIGEST: &str = "f0f1f2f3f4f5f6f7f8f9fafbfcfdfeffe0e1e2e3e4e5e6e7e8e9eaebecedeeef";
 
-    let run = RunId::from_hex(RUN).map_err(|error| format!("run id: {error}"))?;
-    let action = ActionId::from_hex(ACTION).map_err(|error| format!("action id: {error}"))?;
-    let attempt = AttemptId::from_decimal(&format!("{attempt}"))
-        .map_err(|error| format!("attempt id: {error}"))?;
-    let flow = FlowRevision::from_tagged("blake3_256", FLOW)
-        .map_err(|error| format!("flow revision: {error}"))?;
-    let digest = ActionDigest::from_tagged("blake3_256", DIGEST)
-        .map_err(|error| format!("action digest: {error}"))?;
-    let environment =
-        EnvironmentId::from_hex(ENV).map_err(|error| format!("environment: {error}"))?;
-    let epoch = EnvironmentEpoch::from_decimal("1").map_err(|error| format!("epoch: {error}"))?;
+    let run = RunId::from_hex(RUN).map_err(RowError::Id)?;
+    let action = ActionId::from_hex(ACTION).map_err(RowError::Id)?;
+    let attempt = AttemptId::from_decimal(&attempt.to_string()).map_err(RowError::Counter)?;
+    let flow = FlowRevision::from_tagged("blake3_256", FLOW).map_err(RowError::Digest)?;
+    let digest = ActionDigest::from_tagged("blake3_256", DIGEST).map_err(RowError::Digest)?;
+    let environment = EnvironmentId::from_hex(ENV).map_err(RowError::Id)?;
+    let epoch = EnvironmentEpoch::from_decimal("1").map_err(RowError::Counter)?;
     Ok(EffectIdentity::new(run, environment, flow).key(action, attempt, digest, epoch))
 }
 
@@ -504,12 +487,13 @@ fn row_durable_history(
     dir: &std::path::Path,
     records: usize,
     shape: &'static str,
-) -> Result<Receipt, String> {
+) -> Result<Receipt, RowError> {
     use lgwks_bot::journal::{EffectEvent, EffectJournal, FileJournal};
 
-    std::fs::create_dir_all(dir).map_err(|error| format!("scratch dir: {error}"))?;
+    let journal_error = |step| move |source| RowError::Journal { step, source };
+    std::fs::create_dir_all(dir).map_err(RowError::Scratch)?;
     let path = dir.join(format!("journal-{records}.log"));
-    let mut journal = FileJournal::open(&path).map_err(|error| format!("open: {error}"))?;
+    let mut journal = FileJournal::open(&path).map_err(journal_error("open"))?;
     let mut appended = 0_usize;
     // Batched: a tier that fsyncs per record measures the disk rather than the
     // recovery, and recovery is what this row is about.
@@ -528,25 +512,26 @@ fn row_durable_history(
         }
         journal
             .compare_and_append_all(&events)
-            .map_err(|error| format!("append at {appended}: {error}"))?;
+            .map_err(journal_error("append"))?;
         appended = appended.saturating_add(batch);
     }
     drop(journal);
 
     // Re-read: the tier's receipt is what came back off the disk, not what was
     // written.
-    let reopened = FileJournal::open(&path).map_err(|error| format!("reopen: {error}"))?;
+    let reopened = FileJournal::open(&path).map_err(journal_error("reopen"))?;
     let recovered = reopened
         .committed()
-        .map_err(|error| format!("read back: {error}"))?
+        .map_err(journal_error("read back"))?
         .len();
     if recovered != records {
-        let refusal = Err(format!(
-            "{records} records were appended and {recovered} came back: the tier lost or \
-         duplicated history"
-        ));
-        lgwks_std::trace::debug!(error = ?refusal.as_ref().err(), "row_durable_history: returning an error to the caller");
-        return refusal;
+        return refuse(
+            "durable-history",
+            RowError::History {
+                appended: records,
+                recovered,
+            },
+        );
     }
     let recovered_attempts = reopened.recover().len();
     Ok(Receipt {
@@ -560,107 +545,116 @@ fn row_durable_history(
     })
 }
 
-/// Drive every row the matrix names and record a receipt for each.
-///
-/// A row that fails aborts the run with the row named, because a matrix with one
-/// quietly-skipped row is worse than no matrix: it reads as coverage.
-///
-/// Deliberately *not* `async`: each row drives its own runtime with its own
-/// `block_on`, so this is a blocking driver and calling it from inside a runtime
-/// is the documented way to deadlock a multi-thread scheduler.
-pub(crate) fn workload_matrix(
-    runtime: &Runtime,
-    dir: &std::path::Path,
-    json: Option<&str>,
-) -> Result<(), Box<dyn std::error::Error>> {
-    info!("§3 workload matrix — every row lgwks_bot can drive today\n");
+/// The matrix's receipts and the rows that refused theirs, in the order they ran.
+#[derive(Default)]
+pub(crate) struct Matrix {
+    receipts: Vec<Receipt>,
+    failures: Vec<(&'static str, RowError)>,
+}
 
-    let mut receipts = Vec::new();
-    let mut failures = Vec::new();
-    let mut run = |name: &str, outcome: Result<Receipt, String>| match outcome {
-        Ok(receipt) => {
-            info!(
-                "  {:<28} placed {:>6}  completed {:>6}  cancelled {:>4}  aborted {:>4}  \
+impl Matrix {
+    /// Record one row's outcome and print its line.
+    fn record(&mut self, name: &'static str, outcome: Result<Receipt, RowError>) {
+        match outcome {
+            Ok(receipt) => {
+                info!(
+                    "  {:<28} placed {:>6}  completed {:>6}  cancelled {:>4}  aborted {:>4}  \
                      work {:>6}",
-                receipt.row,
-                receipt.placed,
-                receipt.completed,
-                receipt.cancelled,
-                receipt.aborted,
-                receipt.work_units
-            );
-            receipts.push(receipt);
-        }
-        Err(reason) => {
-            info!("  {name:<28} FAILED: {reason}");
-            failures.push(format!("{name}: {reason}"));
-        }
-    };
-
-    run(
-        "sequential-composition",
-        runtime.block_on(row_sequential_composition()),
-    );
-    run(
-        "high-fanout-slow-consumer",
-        runtime.block_on(row_high_fanout_slow_consumer()),
-    );
-    run(
-        "cancel-at-saturation",
-        runtime.block_on(row_cancel_at_saturation()),
-    );
-    run("two-tenants", runtime.block_on(row_two_tenants()));
-    run(
-        "sustained-burst-reconnect",
-        runtime.block_on(row_sustained_burst_reconnect()),
-    );
-    // Durable history is driven from a blocking context, so it is stepped
-    // outside `block_on` rather than pretending to be a future.
-    for (records, shape) in [
-        (1_000_usize, "1000 records through FileJournal"),
-        (10_000, "10000 records through FileJournal"),
-        (100_000, "100000 records through FileJournal"),
-    ] {
-        run(
-            "durable-history",
-            row_durable_history(&dir.join("durable"), records, shape),
-        );
-    }
-
-    info!("");
-    if let Some(path) = json {
-        let rows: Vec<String> = receipts
-            .iter()
-            .map(|receipt| {
-                format!(
-                    "{{\"row\":\"{}\",\"shape\":\"{}\",\"placed\":{},\"completed\":{},\
-                      \"cancelled\":{},\"aborted\":{},\"work_units\":{}}}",
                     receipt.row,
-                    receipt.shape,
                     receipt.placed,
                     receipt.completed,
                     receipt.cancelled,
                     receipt.aborted,
                     receipt.work_units
-                )
-            })
-            .collect();
-        let body = format!(
-            "{{\"tool\":\"lgwks-workload-matrix\",\"rows\":[{}],\"failed\":{}}}",
-            rows.join(","),
-            failures.len()
+                );
+                self.receipts.push(receipt);
+            }
+            Err(reason) => {
+                info!("  {name:<28} FAILED: {reason}");
+                self.failures.push((name, reason));
+            }
+        }
+    }
+
+    /// The durable-history rows. They drive the file journal, which blocks, so the
+    /// caller runs them after the runtime has stopped rather than inside a future.
+    pub(crate) fn durable_rows(&mut self, dir: &std::path::Path) {
+        for (records, shape) in [
+            (1_000_usize, "1000 records through FileJournal"),
+            (10_000, "10000 records through FileJournal"),
+            (100_000, "100000 records through FileJournal"),
+        ] {
+            self.record(
+                "durable-history",
+                row_durable_history(&dir.join("durable"), records, shape),
+            );
+        }
+    }
+
+    /// The results file the `--json` flag asked for, and the refusal when a row failed.
+    ///
+    /// A row that fails aborts the run with the row named, because a matrix with one
+    /// quietly-skipped row is worse than no matrix: it reads as coverage.
+    pub(crate) fn finish(self, json: Option<&str>) -> Result<Option<crate::Report>, MatrixError> {
+        info!("");
+        let report = json.map(|path| {
+            let rows: Vec<String> = self
+                .receipts
+                .iter()
+                .map(|receipt| {
+                    format!(
+                        "{{\"row\":\"{}\",\"shape\":\"{}\",\"placed\":{},\"completed\":{},\
+                          \"cancelled\":{},\"aborted\":{},\"work_units\":{}}}",
+                        receipt.row,
+                        receipt.shape,
+                        receipt.placed,
+                        receipt.completed,
+                        receipt.cancelled,
+                        receipt.aborted,
+                        receipt.work_units
+                    )
+                })
+                .collect();
+            let body = format!(
+                "{{\"tool\":\"lgwks-workload-matrix\",\"rows\":[{}],\"failed\":{}}}",
+                rows.join(","),
+                self.failures.len()
+            );
+            crate::Report::new(path, body)
+        });
+        if !self.failures.is_empty() {
+            let refusal = Err(MatrixError {
+                failures: self.failures,
+                report,
+            });
+            lgwks_std::trace::debug!(error = ?refusal.as_ref().err(), "workload_matrix: returning an error to the caller");
+            return refusal;
+        }
+        info!(
+            "{} rows, every receipt above was produced by running the row",
+            self.receipts.len()
         );
-        std::fs::write(path, body)?;
-        info!("wrote {path}");
+        Ok(report)
     }
-    if !failures.is_empty() {
-        let refusal = Err(refuse_failed("workload-matrix", "row(s) failed", &failures));
-        lgwks_std::trace::debug!(error = ?refusal.as_ref().err(), "workload_matrix: returning an error to the caller");
-        return refusal;
-    }
-    info!(
-        "{} rows, every receipt above was produced by running the row",
-        receipts.len()
+}
+
+/// Drive every in-runtime row the matrix names and record a receipt for each.
+///
+/// The durable-history rows are not here: they block on the disk, so the caller runs
+/// them through [`Matrix::durable_rows`] once this future has finished.
+pub(crate) async fn workload_matrix() -> Matrix {
+    info!("§3 workload matrix — every row lgwks_bot can drive today\n");
+    let mut matrix = Matrix::default();
+    matrix.record("sequential-composition", row_sequential_composition().await);
+    matrix.record(
+        "high-fanout-slow-consumer",
+        row_high_fanout_slow_consumer().await,
     );
-    Ok(())
+    matrix.record("cancel-at-saturation", row_cancel_at_saturation().await);
+    matrix.record("two-tenants", row_two_tenants().await);
+    matrix.record(
+        "sustained-burst-reconnect",
+        row_sustained_burst_reconnect().await,
+    );
+    matrix
 }

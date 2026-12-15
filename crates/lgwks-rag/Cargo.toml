@@ -1,0 +1,21 @@
+[package]
+name = "lgwks_rag"
+description = "On-device hybrid retrieval: SQLite FTS5 BM25 and Model2Vec static embeddings fused by reciprocal rank, with a private profile that reranks locally and syncs only sealed."
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100.1"
+license = "Apache-2.0"
+repository = "https://github.com/Logical-Works-Inc/logicalworks-crates"
+documentation = "https://docs.rs/lgwks_rag"
+readme = "README.md"
+homepage = "https://github.com/Logical-Works-Inc/logicalworks-crates/tree/main/crates/lgwks-rag"
+categories = ["text-processing", "database"]
+keywords = ["rag", "retrieval", "bm25", "embeddings", "model2vec"]
+
+[dependencies]
+lgwks_std = { workspace = true, default-features = false, features = ["json", "hash", "http", "random", "trace"] }
+# SQLite FTS5, the profile's AEAD seal and the Model2Vec tokenizer are storefront features.
+lgwks_deps = { workspace = true, default-features = false, features = ["sqlite", "sealed-aead", "ml-tokenizers"] }
+
+[lints]
+workspace = true

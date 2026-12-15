@@ -10,13 +10,12 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use lgwks_bot::rt::supervise::Supervisor;
-use lgwks_bot::rt::time::Clock;
 use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
 
 use crate::driver::{Arrival, recorded_body_unit, resident_bytes};
 use crate::engine::Side;
-use crate::gate::work_units_match;
+use crate::gate::{GateRefusal, work_units_match};
 use crate::openloop::{Histogram, Recorder, RecorderSet};
 use crate::support::{
     completed_target, drain_supervisor, micros, print_columns, print_row, widen,
@@ -35,6 +34,8 @@ pub(crate) struct Gate {
     pub(crate) entered: AtomicU64,
     pub(crate) open: AtomicBool,
     pub(crate) notify: tokio::sync::Notify,
+    /// Woken on every arrival, so a tier waits on arrivals rather than polling the count.
+    pub(crate) arrived: tokio::sync::Notify,
 }
 
 impl Gate {
@@ -44,12 +45,14 @@ impl Gate {
             entered: AtomicU64::new(0),
             open: AtomicBool::new(false),
             notify: tokio::sync::Notify::new(),
+            arrived: tokio::sync::Notify::new(),
         }
     }
 
     /// Record one arrival at the gate and wait for it to open.
     async fn enter(&self) {
         self.entered.fetch_add(1, Ordering::SeqCst);
+        self.arrived.notify_waiters();
         loop {
             // The future is created before the flag is read, so an open landing
             // between the two cannot be missed — the lost-wakeup window a
@@ -69,13 +72,18 @@ impl Gate {
     /// waiting for ever (INV-BOT-16's rule — requested, reached and ceiling together,
     /// so no reader is told a concurrency number nobody ran).
     async fn await_tier(&self, tier: u64) -> u64 {
-        let started = Instant::now();
-        let clock = Clock::wall();
-        while self.entered() < tier {
-            if started.elapsed() > TIER_ADMIT_LIMIT {
-                break;
+        let admitted = async {
+            loop {
+                // Armed before the count is read, so an arrival between the two still wakes it.
+                let arrived = self.arrived.notified();
+                if self.entered() >= tier {
+                    return;
+                }
+                arrived.await;
             }
-            clock.sleep(Duration::from_millis(1)).await;
+        };
+        if let Err(elapsed) = tokio::time::timeout(TIER_ADMIT_LIMIT, admitted).await {
+            lgwks_std::trace::debug!(%elapsed, tier, reached = self.entered(), "await_tier: the tier did not fill");
         }
         self.entered()
     }
@@ -152,7 +160,6 @@ async fn gated_body_unit(body: TierBody) {
         intended,
         body_micros: 0,
         cpu_rounds: 0,
-        clock: Clock::wall(),
     })
     .await;
 }
@@ -215,7 +222,7 @@ impl TierRun {
 }
 
 /// Admit `tier` tasks at once through the facade, then drain them.
-async fn inflight_tier_facade(tier: usize) -> Result<TierRun, String> {
+async fn inflight_tier_facade(tier: usize) -> TierRun {
     let work = Arc::new(AtomicU64::new(0));
     let recorders = RecorderSet::new();
     let gate = Arc::new(Gate::new());
@@ -233,7 +240,7 @@ async fn inflight_tier_facade(tier: usize) -> Result<TierRun, String> {
     let drain_started = Instant::now();
     drain_supervisor(&mut supervisor, completed_target(tier)).await;
     let stats = supervisor.stats();
-    Ok(TierRun {
+    TierRun {
         side: Side::Facade,
         requested: tier,
         reached,
@@ -247,14 +254,14 @@ async fn inflight_tier_facade(tier: usize) -> Result<TierRun, String> {
         rss_bytes,
         rss_source,
         wall: t0.elapsed() + drain_started.elapsed(),
-    })
+    }
 }
 
 /// Admit `tier` tasks at once through the raw baseline, then drain them.
 ///
 /// The same gate, the same recorder and the same drain as the facade tier; the engine
 /// surface is the only difference.
-async fn inflight_tier_baseline(tier: usize) -> Result<TierRun, String> {
+async fn inflight_tier_baseline(tier: usize) -> TierRun {
     let work = Arc::new(AtomicU64::new(0));
     let recorders = RecorderSet::new();
     let permits = Arc::new(Semaphore::new(tier));
@@ -281,7 +288,7 @@ async fn inflight_tier_baseline(tier: usize) -> Result<TierRun, String> {
             Err(_) => aborted = aborted.saturating_add(1),
         }
     }
-    Ok(TierRun {
+    TierRun {
         side: Side::Baseline,
         requested: tier,
         reached,
@@ -297,7 +304,7 @@ async fn inflight_tier_baseline(tier: usize) -> Result<TierRun, String> {
         rss_bytes,
         rss_source,
         wall: t0.elapsed() + drain_started.elapsed(),
-    })
+    }
 }
 
 /// The in-flight tiers, each the ceiling it admits at.
@@ -326,48 +333,42 @@ const TIER_COLUMNS: [&str; 9] = [
 /// Every gate here is about the *claim* rather than about execution: a tier is only
 /// evidence about concurrency if the tier's worth of tasks really were alive at once,
 /// and if every one of them finished.
-async fn in_flight_tier(tier: usize, side: Side) -> Result<TierRun, Box<dyn std::error::Error>> {
+async fn in_flight_tier(tier: usize, side: Side) -> Result<TierRun, GateRefusal> {
     let run = match side {
         Side::Facade => inflight_tier_facade(tier).await,
         Side::Baseline => inflight_tier_baseline(tier).await,
-    }
-    .map_err(|reason| -> Box<dyn std::error::Error> { reason.into() })?;
+    };
     let label = format!("in-flight tier {tier} on the {}", side.as_str());
-    let requested = widen(tier);
-    if run.reached != requested {
-        let refusal = Err(format!(
-            "{label}: only {} of {tier} tasks were concurrently admitted within {} s \
-             under an engine ceiling of {}",
-            run.reached,
-            TIER_ADMIT_LIMIT.as_secs(),
-            run.ceiling
-        )
-        .into());
-        lgwks_std::trace::debug!(error = ?refusal.as_ref().err(), "in_flight_tier: returning an error to the caller");
-        return refusal;
+    let terminal = run.completed.saturating_add(run.aborted);
+    let broken = if run.reached != widen(tier) {
+        Some(GateRefusal::NotConcurrent {
+            label,
+            reached: run.reached,
+            tier,
+            within: TIER_ADMIT_LIMIT,
+            ceiling: run.ceiling,
+        })
+    } else if terminal != run.placed {
+        Some(GateRefusal::NotTerminal {
+            label,
+            terminal,
+            admitted: run.placed,
+        })
+    } else {
+        work_units_match(&label, run.completed, run.work_units, "tasks")?;
+        (run.in_flight_at_end != 0).then_some(GateRefusal::InFlight {
+            label,
+            in_flight: run.in_flight_at_end,
+        })
+    };
+    match broken {
+        Some(refusal) => {
+            let refusal = Err(refusal);
+            lgwks_std::trace::debug!(error = ?refusal.as_ref().err(), "in_flight_tier: returning an error to the caller");
+            refusal
+        }
+        None => Ok(run),
     }
-    if run.completed.saturating_add(run.aborted) != run.placed {
-        let refusal = Err(format!(
-            "{label}: {} of {} admitted tasks reached a terminal state",
-            run.completed.saturating_add(run.aborted),
-            run.placed
-        )
-        .into());
-        lgwks_std::trace::debug!(error = ?refusal.as_ref().err(), "in_flight_tier: returning an error to the caller");
-        return refusal;
-    }
-    work_units_match(&label, run.completed, run.work_units, "tasks")
-        .map_err(|reason| -> Box<dyn std::error::Error> { reason.into() })?;
-    if run.in_flight_at_end != 0 {
-        let refusal = Err(format!(
-            "{label}: {} tasks still in flight after the drain",
-            run.in_flight_at_end
-        )
-        .into());
-        lgwks_std::trace::debug!(error = ?refusal.as_ref().err(), "in_flight_tier: returning an error to the caller");
-        return refusal;
-    }
-    Ok(run)
 }
 
 /// One tier's row in the results file.
@@ -411,7 +412,7 @@ pub(crate) async fn in_flight_tiers(
     only: Option<usize>,
     workers: Option<usize>,
     json: Option<&str>,
-) -> Result<(), Box<dyn std::error::Error>> {
+) -> Result<Option<crate::Report>, GateRefusal> {
     info!("in-flight tiers — that many tasks CONCURRENTLY ADMITTED, each tier its own ceiling");
     info!("every body parks on a gate until the whole tier is admitted, so the peak");
     info!("in-flight count is what the bodies saw and not a counter's opinion\n");
@@ -452,8 +453,7 @@ pub(crate) async fn in_flight_tiers(
             cores,
             json_rows.join(",\n")
         );
-        crate::write_report(path, body).await?;
-        info!("wrote {path}");
+        return Ok(Some(crate::Report::new(path, body)));
     }
-    Ok(())
+    Ok(None)
 }

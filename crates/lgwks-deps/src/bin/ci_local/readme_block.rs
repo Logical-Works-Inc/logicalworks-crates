@@ -19,19 +19,21 @@ use super::{GateError, read};
 
 /// The crates the block names, in the order it names them. A crate directory with
 /// a README that is not here is refused, so a new crate cannot ship without the
-/// block naming it. `drishti` joined on ADR 0006 R6, `lgwks_auth` on ADR 0098.
-const CRATES: [&str; 7] = [
+/// block naming it. `drishti` joined on ADR 0006 R6, `lgwks_auth` on ADR 0098, `lgwks_search` and `lgwks_rag` on ADR 0121.
+const CRATES: [&str; 9] = [
     "lgwks_std",
     "lgwks_bot",
     "lgwks_ast",
     "lgwks_macros",
     "lgwks_deps",
     "lgwks_auth",
+    "lgwks_search",
+    "lgwks_rag",
     "drishti",
 ];
 
 /// How the block counts `CRATES` in words; it moves with the list.
-const COUNT: &str = "seven";
+const COUNT: &str = "nine";
 
 /// The repository's README, as the block links it: the manifest's `repository`
 /// field, so the link and the published metadata cannot drift apart.
@@ -184,7 +186,7 @@ mod tests {
     /// The block of crate `name`, as a README carries it.
     fn block_of(name: &str) -> String {
         format!(
-            "Logical Works Incorporated publishes `{name}` as one of seven independently versioned crates in [logicalworks-crates](https://github.com/Logical-Works-Inc/logicalworks-crates#readme): `lgwks_std`, `lgwks_bot`, `lgwks_ast`, `lgwks_macros`, `lgwks_deps`, `lgwks_auth` and `drishti`.\n[Should I use logicalworks-crates?](https://github.com/Logical-Works-Inc/logicalworks-crates/blob/HEAD/docs/should-i-use.md) says when to reach for each one and when to skip it.\n"
+            "Logical Works Incorporated publishes `{name}` as one of nine independently versioned crates in [logicalworks-crates](https://github.com/Logical-Works-Inc/logicalworks-crates#readme): `lgwks_std`, `lgwks_bot`, `lgwks_ast`, `lgwks_macros`, `lgwks_deps`, `lgwks_auth`, `lgwks_search`, `lgwks_rag` and `drishti`.\n[Should I use logicalworks-crates?](https://github.com/Logical-Works-Inc/logicalworks-crates/blob/HEAD/docs/should-i-use.md) says when to reach for each one and when to skip it.\n"
         )
     }
 

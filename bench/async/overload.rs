@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use crate::driver::{Arrival, DepthTrace, count_arrival, intended_at, sample_queue, wait_until};
 use crate::engine::{Admission, BaselineEngine, EngineBox, FacadeEngine, Side};
-use crate::gate::work_units_match;
+use crate::gate::{GateRefusal, work_units_match};
 use crate::openloop::{Recorder, RecorderSet, period_nanos};
 use crate::support::print_row;
 
@@ -146,7 +146,7 @@ pub(crate) struct OverloadShape {
 async fn overload_run(
     side: Side,
     shape: OverloadShape,
-) -> Result<RecoveryRun, Box<dyn std::error::Error>> {
+) -> Result<RecoveryRun, GateRefusal> {
     let OverloadShape {
         bound,
         knee_rate,
@@ -335,12 +335,11 @@ async fn overload_run(
     engine.drain().await;
     let (completed, cancelled, aborted) = engine.terminals();
     if cancelled != 0 || aborted != 0 {
-        let refusal = Err(format!(
-            "{} overload run ended with {cancelled} cancelled and {aborted} aborted tasks: a \
-             recovery that drops work is not a recovery",
-            side.as_str()
-        )
-        .into());
+        let refusal = Err(GateRefusal::Dropped {
+            label: format!("{} overload run", side.as_str()),
+            cancelled,
+            aborted,
+        });
         lgwks_std::trace::debug!(error = ?refusal.as_ref().err(), "overload_run: returning an error to the caller");
         return refusal;
     }
@@ -361,8 +360,7 @@ async fn overload_run(
         work_units,
     };
     // The same conservation gate as every other run, on the same counters.
-    let conserved = RecoveryRun::conserved(&run);
-    conserved.map_err(|reason| -> Box<dyn std::error::Error> { reason.into() })?;
+    RecoveryRun::conserved(&run)?;
     Ok(run)
 }
 
@@ -370,27 +368,25 @@ impl RecoveryRun {
     /// Every arrival was admitted or refused, every admitted body completed, and the
     /// bodies' own work counter agrees — the property "nothing was lost or duplicated
     /// while it recovered" is a check on, not a claim about, the run.
-    fn conserved(run: &RecoveryRun) -> Result<(), String> {
-        let accounted = run.admitted.saturating_add(run.refused);
-        if accounted != run.offered {
-            let refusal = Err(format!(
-                "{}: offered {}, admitted {} plus refused {} is {accounted} — an arrival was \
-                 lost or counted twice",
-                run.side.as_str(),
-                run.offered,
-                run.admitted,
-                run.refused
-            ));
-            lgwks_std::trace::debug!(error = ?refusal.as_ref().err(), "conserved: returning an error to the caller");
-            return refusal;
-        }
-        if run.completed != run.admitted {
-            let refusal = Err(format!(
-                "{}: {} of {} admitted bodies completed — work was lost or duplicated",
-                run.side.as_str(),
-                run.completed,
-                run.admitted
-            ));
+    fn conserved(run: &RecoveryRun) -> Result<(), GateRefusal> {
+        let broken = if run.admitted.saturating_add(run.refused) != run.offered {
+            Some(GateRefusal::Unaccounted {
+                label: run.side.as_str().to_owned(),
+                offered: run.offered,
+                admitted: run.admitted,
+                refused: run.refused,
+            })
+        } else if run.completed != run.admitted {
+            Some(GateRefusal::Incomplete {
+                label: run.side.as_str().to_owned(),
+                completed: run.completed,
+                admitted: run.admitted,
+            })
+        } else {
+            None
+        };
+        if let Some(refusal) = broken {
+            let refusal = Err(refusal);
             lgwks_std::trace::debug!(error = ?refusal.as_ref().err(), "conserved: returning an error to the caller");
             return refusal;
         }
@@ -407,7 +403,7 @@ impl RecoveryRun {
 pub(crate) async fn overload_and_recovery(
     shape: OverloadShape,
     json: Option<&str>,
-) -> Result<(), Box<dyn std::error::Error>> {
+) -> Result<Option<crate::Report>, GateRefusal> {
     let OverloadShape {
         bound,
         knee_rate,
@@ -456,10 +452,9 @@ pub(crate) async fn overload_and_recovery(
                 .collect::<Vec<_>>()
                 .join(",\n")
         );
-        crate::write_report(path, body).await?;
-        info!("wrote {path}");
+        return Ok(Some(crate::Report::new(path, body)));
     }
-    Ok(())
+    Ok(None)
 }
 
 /// One overload run as a results-file row.

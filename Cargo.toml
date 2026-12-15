@@ -7,6 +7,8 @@ members = [
     "crates/lgwks-macros",
     "crates/drishti",
     "crates/lgwks-auth",
+    "crates/lgwks-search",
+    "crates/lgwks-rag",
 ]
 resolver = "2"
 
@@ -22,16 +24,16 @@ resolver = "2"
 # ─────────────────────────────────────────────────────────────────────────────
 [workspace.dependencies]
 # Every member selects its own features explicitly, so workspace entries declare
-# `default-features = false`: Cargo 1.98 (our declared MSRV, #1249) rejects a
+# `default-features = false`: Cargo 1.98 (the MSRV until ADR 0122, #1249) rejects a
 # member's `default-features = false` overriding an inherited default-on entry.
-lgwks_std = { version = "8.0.0", path = "crates/lgwks-std", default-features = false }
+lgwks_std = { version = "8.0.1", path = "crates/lgwks-std", default-features = false }
 # Drishti's command orchestrates through `script!`; members opt into features.
-lgwks_bot = { version = "12.1.0", path = "crates/lgwks-bot", default-features = false }
-lgwks_ast = { version = "6.4.0", path = "crates/lgwks-ast", default-features = false }
-lgwks_macros = { version = "2.2.1", path = "crates/lgwks-macros" }
+lgwks_bot = { version = "13.0.1", path = "crates/lgwks-bot", default-features = false }
+lgwks_ast = { version = "6.3.2", path = "crates/lgwks-ast", default-features = false }
+lgwks_macros = { version = "2.2.2", path = "crates/lgwks-macros" }
 # The storefront's default selection is empty; dependents opt into storefront
 # features such as `tokio` explicitly.
-lgwks_deps = { version = "9.4.0", path = "crates/lgwks-deps", default-features = false }
+lgwks_deps = { version = "9.3.3", path = "crates/lgwks-deps", default-features = false }
 
 [profile.release]
 opt-level = 3
@@ -107,6 +109,8 @@ opt-level = 1
 [workspace.lints.rust]
 missing_docs = "deny"
 unsafe_code = "forbid"
+# The 2026-12-12 floor additions (rust-guard LINT_FLOOR): the rustc half.
+unsafe_op_in_unsafe_fn = "deny"
 # Rustc-owned lints the anti-pattern corpus names. They are NOT clippy lints:
 # naming them under [lints.clippy] is a silent no-op (verified, E0602).
 unused_must_use = "forbid"
@@ -126,7 +130,6 @@ trivial_numeric_casts = "deny"
 unnameable_types = "deny"
 unreachable_pub = "deny"
 unused_lifetimes = "deny"
-unsafe_op_in_unsafe_fn = "deny"
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Anti-pattern contract.
@@ -149,6 +152,7 @@ unsafe_op_in_unsafe_fn = "deny"
 #    addition must be validated against a deliberately-fake control lint)
 # ─────────────────────────────────────────────────────────────────────────────
 [workspace.lints.clippy]
+# The 2026-12-12 floor additions (rust-guard LINT_FLOOR): the clippy half.
 large_enum_variant = "deny"
 result_large_err = "deny"
 struct_excessive_bools = "deny"

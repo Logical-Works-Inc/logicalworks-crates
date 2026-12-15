@@ -21,7 +21,7 @@ use std::ops::Range;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
-use lgwks_std::fs::capability::{Dir, FileKind, OpenAccess, OpenFlags};
+use lgwks_std::fs::capability::{Dir, FileKind, OpenFlags};
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -657,42 +657,31 @@ fn drop_one_then_write(seed: u64, rng: &mut Rng, handles: &mut Vec<Dir>, name: &
     Ok(())
 }
 
-/// A read-only open that asks to truncate is refused before the syscall and
-/// the file keeps its bytes. POSIX leaves `O_RDONLY | O_TRUNC` unspecified
-/// (IEEE Std 1003.1-2017, `open`), and macOS empties the file.
+/// The setters are how a caller outside the crate shapes an open now that the
+/// fields are private (ADR 0122): read-write reads back its own write, and a
+/// truncate without write or an open with no access is refused before the syscall.
 #[test]
-fn sim_a_read_only_truncate_is_refused_and_the_file_survives() -> TestResult {
-    let mut flags = OpenFlags::read();
-    flags.truncate = true;
-    assert_eq!(
-        flags.access,
-        OpenAccess::Read,
-        "read() asks for read access"
-    );
-    assert!(!flags.access.writes(), "read access cannot write");
-    assert!(
-        OpenFlags::create_truncate().access.writes(),
-        "create_truncate() asks for write access"
-    );
-    for seed in seeds(6) {
-        let arena = Arena::new()?;
-        let dir = arena.admit()?;
-        let mut rng = Rng::new(seed);
-        let name = plain(&mut rng, 0);
-        let body = plain(&mut rng, 1);
-        std::fs::write(arena.inside().join(&name), &body)?;
-        let refused = dir.open_entry(&name, flags);
-        assert_eq!(
-            refused.map(drop).err().map(|error| error.kind()),
-            Some(ErrorKind::InvalidInput),
-            "seed {seed}: a read-only truncate of {name} was not refused"
+fn the_open_setters_shape_what_the_kernel_is_asked() -> TestResult {
+    use lgwks_std::fs::capability::{Access, SymlinkPolicy};
+    let arena = Arena::new()?;
+    let dir = arena.admit()?;
+    drop(dir.open_entry("note", OpenFlags::create_truncate())?);
+    let flags = OpenFlags::default()
+        .with_access(Access::ReadWrite)
+        .with_symlinks(SymlinkPolicy::NoFollow);
+    dir.open_entry("note", flags)?.write_all(b"kept")?;
+    let mut read = String::new();
+    dir.open_entry("note", OpenFlags::read())?
+        .read_to_string(&mut read)?;
+    assert_eq!(read, "kept", "the read-write descriptor wrote the file");
+    for refused in [
+        OpenFlags::read().with_truncate(true),
+        OpenFlags::default().with_access(Access::Neither),
+    ] {
+        assert!(
+            dir.open_entry("note", refused).is_err(),
+            "{refused:?} opened"
         );
-        assert_eq!(
-            std::fs::read(arena.inside().join(&name))?,
-            body.as_bytes(),
-            "seed {seed}: {name} lost its bytes"
-        );
-        arena.assert_parent_untouched(seed)?;
     }
-    Ok(())
+    arena.assert_parent_untouched(0)
 }

@@ -744,3 +744,63 @@ feature = "wire"
 default = "on"
 words = ["supported runtime parts", "host flows", "journal broker lease", "compatibility promise", "build a runtime"]
 replaces = ["a doc-hidden path with no promise", "a private copy of the journal or broker"]
+
+[[capability]]
+name = "cached web search"
+path = "lgwks_search::Search"
+file = "crates/lgwks-search/src/cache.rs"
+crate = "lgwks_search"
+feature = "always"
+default = "on"
+words = ["web search", "search api", "search cache", "serp", "pay once per query", "single flight", "search budget"]
+replaces = ["a search API called on every request", "a per-user search cache", "a hand-rolled request coalescer"]
+
+[[capability]]
+name = "pluggable search provider"
+path = "lgwks_search::ProviderSpec"
+file = "crates/lgwks-search/src/spec.rs"
+crate = "lgwks_search"
+feature = "always"
+default = "on"
+words = ["searxng", "brave search", "search provider", "json search api", "provider spec", "bing replacement"]
+replaces = ["a client per search vendor", "an api key in a url or a log"]
+
+[[capability]]
+name = "cited AI answers"
+path = "lgwks_search::Search::answer"
+file = "crates/lgwks-search/src/answer.rs"
+crate = "lgwks_search"
+feature = "always"
+default = "on"
+words = ["ai web search", "answer engine", "grounded answer", "citations", "openai compatible", "perplexity"]
+replaces = ["a prompt with unchecked citations", "a model call per repeat question"]
+
+[[capability]]
+name = "on-device hybrid retrieval"
+path = "lgwks_rag::Index"
+file = "crates/lgwks-rag/src/index.rs"
+crate = "lgwks_rag"
+feature = "always"
+default = "on"
+words = ["rag", "retrieval", "bm25", "fts5", "hybrid search", "reciprocal rank fusion", "semantic search", "local search"]
+replaces = ["a vector database server", "keyword-only search", "a rag framework with an async runtime"]
+
+[[capability]]
+name = "static embeddings"
+path = "lgwks_rag::StaticEmbedder"
+file = "crates/lgwks-rag/src/embed.rs"
+crate = "lgwks_rag"
+feature = "always"
+default = "on"
+words = ["embeddings", "model2vec", "potion", "sentence embeddings", "embed text on cpu"]
+replaces = ["an onnx runtime for embeddings", "an embedding api call per passage"]
+
+[[capability]]
+name = "sealed personal profile"
+path = "lgwks_rag::SealKey"
+file = "crates/lgwks-rag/src/profile.rs"
+crate = "lgwks_rag"
+feature = "always"
+default = "on"
+words = ["personalization", "user profile", "private rerank", "sealed sync", "on-device profile"]
+replaces = ["a server-side interest profile", "plaintext profile sync"]

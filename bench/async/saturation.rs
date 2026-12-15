@@ -11,7 +11,7 @@ use lgwks_std::trace::info;
 use crate::driver::{OpenLoopSpec, open_loop_side};
 use crate::engine::{Admission, Side};
 use crate::gate::{
-    BUDGET_EXTRA_BODIES, SLO_P99_NANOS, SideRun, floor_label, open_loop_conserved,
+    BUDGET_EXTRA_BODIES, GateRefusal, SLO_P99_NANOS, SideRun, floor_label, open_loop_conserved,
     open_loop_pair_fair,
 };
 use crate::support::{BodyKind, calibrate_cpu_ns_per_round, cpu_body_micros};
@@ -235,19 +235,59 @@ async fn measure_point(
     side: Side,
     admission: Admission,
     spec: &OpenLoopSpec,
-) -> Result<SideRun, Box<dyn std::error::Error>> {
-    let run = open_loop_side(side, admission, spec)
-        .await
-        .map_err(|reason| -> Box<dyn std::error::Error> { reason.into() })?;
+) -> Result<SideRun, GateRefusal> {
+    let run = open_loop_side(side, admission, spec).await;
     let label = format!(
         "bound {} at {}/s on the {}",
         spec.bound,
         spec.offered_rate,
         side.as_str()
     );
-    open_loop_conserved(&label, &run)
-        .map_err(|reason| -> Box<dyn std::error::Error> { reason.into() })?;
+    open_loop_conserved(&label, &run)?;
     Ok(run)
+}
+
+/// Why a sweep refused to run or refused its own result.
+#[derive(Debug)]
+pub(crate) enum SweepError {
+    /// `--body-kind=cpu` with no `--cpu-rounds`: a sweep that derived the rounds per
+    /// bound would burn seconds per body at the wide bounds.
+    CpuRoundsMissing,
+    /// `--cpu-rounds` and `--body-micros` both pin the body cost.
+    TwoBodyCosts,
+    /// A point broke a gate.
+    Gate(GateRefusal),
+}
+
+impl From<GateRefusal> for SweepError {
+    fn from(refusal: GateRefusal) -> Self {
+        Self::Gate(refusal)
+    }
+}
+
+impl std::fmt::Display for SweepError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::CpuRoundsMissing => f.write_str(
+                "--body-kind=cpu needs --cpu-rounds=N: the CPU door burns a fixed, seeded number \
+                 of hash rounds per task, and a sweep that derived them per bound would burn \
+                 seconds per body at the wide bounds",
+            ),
+            Self::TwoBodyCosts => {
+                f.write_str("--cpu-rounds pins the body cost and so does --body-micros: name one")
+            }
+            Self::Gate(_) => f.write_str("a sweep point broke a gate"),
+        }
+    }
+}
+
+impl std::error::Error for SweepError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Gate(source) => Some(source),
+            Self::CpuRoundsMissing | Self::TwoBodyCosts => None,
+        }
+    }
 }
 
 /// Print one sweep row.
@@ -278,7 +318,7 @@ fn print_sweep_row(run: &SideRun) {
 pub(crate) async fn saturation_sweep(
     sweep: SweepRun,
     json: Option<&str>,
-) -> Result<(), Box<dyn std::error::Error>> {
+) -> Result<(), SweepError> {
     let SweepRun {
         admission,
         window,
@@ -322,20 +362,12 @@ pub(crate) async fn saturation_sweep(
     };
     if body_kind == BodyKind::Cpu {
         if cpu_rounds_override == 0 {
-            let refusal: Box<dyn std::error::Error> =
-                "--body-kind=cpu needs --cpu-rounds=N: the CPU door burns a fixed, seeded \
-                 number of hash rounds per task, and a sweep that derived them per bound \
-                 would burn seconds per body at the wide bounds"
-                    .to_owned()
-                    .into();
+            let refusal = SweepError::CpuRoundsMissing;
             lgwks_std::trace::debug!(error = ?refusal, "saturation_sweep: refusing a CPU door with no pinned rounds");
             return Err(refusal);
         }
         if body_override > 0 {
-            let refusal: Box<dyn std::error::Error> =
-                "--cpu-rounds pins the body cost and so does --body-micros: name one"
-                    .to_owned()
-                    .into();
+            let refusal = SweepError::TwoBodyCosts;
             lgwks_std::trace::debug!(error = ?refusal, "saturation_sweep: refusing two pinned body costs");
             return Err(refusal);
         }
@@ -393,7 +425,7 @@ pub(crate) async fn saturation_sweep(
             drop_every: 0,
         };
         for side in Side::ALL {
-            open_loop_side(side, admission, &warm).await?;
+            open_loop_side(side, admission, &warm).await;
         }
 
         let header = sweep_header(bound, basis, body_micros, cpu_rounds);

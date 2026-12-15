@@ -19,15 +19,49 @@ use crate::rt::task::yield_now;
 use lgwks_std::process::{CgroupScope, ContainmentMechanism};
 use std::sync::Arc;
 
-/// What a cleanup knows of a process group's leader.
+/// What a [`ProcessGroup`] knows of its leader process.
 #[cfg(all(unix, feature = "process"))]
-#[derive(Debug, Default)]
-pub(super) struct Leader {
-    /// Whether the leader has been reaped and the numeric id released.
-    pub(super) reaped: bool,
-    /// Whether the leader was observed to have exited before the cleanup began,
-    /// after which a walk from it can name nothing.
-    pub(super) exited: bool,
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Leader {
+    /// Not reaped, and not observed to have exited on its own.
+    Unreaped,
+    /// Observed to have exited on its own, and not reaped yet.
+    Exited,
+    /// Reaped, its exit unobserved: the numeric id is released and no signal may use it.
+    Reaped,
+    /// Observed to have exited on its own, then reaped.
+    ExitedAndReaped,
+}
+
+#[cfg(all(unix, feature = "process"))]
+impl Leader {
+    /// Whether reaping released the numeric id.
+    const fn reaped(self) -> bool {
+        matches!(self, Self::Reaped | Self::ExitedAndReaped)
+    }
+
+    /// Whether the leader was observed to exit on its own.
+    const fn exited(self) -> bool {
+        matches!(self, Self::Exited | Self::ExitedAndReaped)
+    }
+
+    /// This state after a reap.
+    const fn on_reap(self) -> Self {
+        if self.exited() {
+            Self::ExitedAndReaped
+        } else {
+            Self::Reaped
+        }
+    }
+
+    /// This state after its own exit is observed.
+    const fn on_exit(self) -> Self {
+        if self.reaped() {
+            Self::ExitedAndReaped
+        } else {
+            Self::Exited
+        }
+    }
 }
 
 /// A child's process group, killed as a unit unless it is disarmed.
@@ -61,7 +95,9 @@ pub(super) struct ProcessGroup<'ops> {
     pub(super) owners: Arc<CleanupOwners>,
     /// Whether a kill is still owed to the group.
     pub(super) armed: bool,
-    /// What is known of the group's leader.
+    /// What the guard knows of the leader: unreaped, observed to have exited
+    /// before the cleanup began (after which a walk from it can name nothing),
+    /// or reaped with the numeric id released.
     pub(super) leader: Leader,
     /// Whether the group was observed absent: by a signal refusal, or by the
     /// post-reap signal-zero probe.
@@ -125,7 +161,7 @@ impl<'ops> ProcessGroup<'ops> {
             permit: Some(lease),
             owners,
             armed: true,
-            leader: Leader::default(),
+            leader: Leader::Unreaped,
             group_absent: false,
             containment: Containment::default(),
             signalled_pids: std::collections::BTreeSet::new(),
@@ -193,7 +229,7 @@ impl<'ops> ProcessGroup<'ops> {
     /// settled after the reap by [`Self::confirm_absence`], because an unreaped
     /// zombie leader keeps its group present by construction.
     pub(super) async fn cleanup(&mut self) -> CleanupReceipt {
-        if self.leader.reaped {
+        if self.leader.reaped() {
             return CleanupReceipt::CleanupFailed;
         }
         if self.group <= 0 {
@@ -259,7 +295,7 @@ impl<'ops> ProcessGroup<'ops> {
     /// empty, and on a host whose reading is a whole-table `ps` it would cost a
     /// process spawn per supervised process to learn nothing (#345, #347).
     pub(super) fn read_tree(&mut self) -> Option<Capture> {
-        if self.leader.exited {
+        if self.leader.exited() {
             return None;
         }
         match self.capture.capture(self.group) {
@@ -409,7 +445,7 @@ impl<'ops> ProcessGroup<'ops> {
     /// zombie leader keeps its group present, which is why the pinned phase could
     /// only ever report `Pending`.
     pub(super) async fn confirm_absence(&mut self) -> CleanupReceipt {
-        if !self.leader.reaped || self.group <= 0 {
+        if !self.leader.reaped() || self.group <= 0 {
             return CleanupReceipt::CleanupFailed;
         }
         // Adopted orphans first: a descendant whose parent died before the
@@ -626,7 +662,7 @@ impl<'ops> ProcessGroup<'ops> {
     /// degrade containment to the group alone at exactly the concurrency where
     /// containment matters most.
     pub(super) fn kill(&mut self) {
-        if self.leader.reaped || self.group <= 0 {
+        if self.leader.reaped() || self.group <= 0 {
             return;
         }
         if let Some(ref captured) = self.read_tree() {
@@ -673,7 +709,7 @@ impl<'ops> ProcessGroup<'ops> {
     /// repeat nor a wait changes those answers. Returns whether a signal was
     /// sent, so the drain stops asking once the answer is no.
     pub(super) fn resignal_while_pinned(&mut self) -> bool {
-        if self.leader.reaped || self.group <= 0 || self.group_absent {
+        if self.leader.reaped() || self.group <= 0 || self.group_absent {
             return false;
         }
         matches!(
@@ -704,7 +740,7 @@ impl<'ops> ProcessGroup<'ops> {
 
     /// Record that reaping released the group leader's numeric id.
     pub(super) fn mark_reaped(&mut self) {
-        self.leader.reaped = true;
+        self.leader = self.leader.on_reap();
     }
 
     /// Record that the leader exited on its own before the cleanup began.
@@ -713,7 +749,7 @@ impl<'ops> ProcessGroup<'ops> {
     /// [`ResidualRisk::LeaderExited`], so a cleanup of a process that finished
     /// by itself claims the group it signalled and not a tree it never saw.
     pub(super) fn mark_exited(&mut self) {
-        self.leader.exited = true;
+        self.leader = self.leader.on_exit();
         self.containment.note(ResidualRisk::LeaderExited);
     }
 }
@@ -727,7 +763,7 @@ impl Drop for ProcessGroup<'_> {
     /// its process group with it as its frame unwinds.
     fn drop(&mut self) {
         if self.armed && self.group > 0 {
-            if !self.leader.reaped {
+            if !self.leader.reaped() {
                 self.kill();
             }
             if let Some(permit) = self.permit.take() {

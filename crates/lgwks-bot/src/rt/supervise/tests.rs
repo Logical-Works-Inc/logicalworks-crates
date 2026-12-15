@@ -281,9 +281,10 @@ fn armed_group<'ops>(
         permit,
         owners,
         armed: true,
-        leader: Leader {
-            reaped: leader_reaped,
-            exited: false,
+        leader: if leader_reaped {
+            Leader::Reaped
+        } else {
+            Leader::Unreaped
         },
         group_absent: false,
         containment: Containment::default(),
@@ -543,7 +544,7 @@ async fn spawn_heartbeat(supervisor: &mut Supervisor, beats: &Arc<AtomicU64>) {
 
 mod admission;
 #[cfg(all(target_os = "linux", feature = "process"))]
-mod adoptee;
+mod adoption;
 #[cfg(all(unix, feature = "process"))]
 mod cleanup;
 mod repeat;

@@ -4,12 +4,11 @@
 //!
 //! Moved from `main.rs` for #639; the behaviour it exercised is unchanged.
 
-use lgwks_bot::rt::runtime::Runtime;
 
 use lgwks_std::trace::info;
 
 use crate::async_stats;
-use crate::gate::fair;
+use crate::gate::{GateRefusal, fair};
 use crate::sides::{baseline_side, facade_side};
 // ── The concurrency ladder: both sides, at every tier the contract names ─────
 
@@ -47,7 +46,7 @@ fn rss_after_tier() -> (Option<u64>, &'static str) {
     let (bytes, source) = crate::driver::resident_bytes();
     #[cfg(not(target_os = "linux"))]
     let source = if bytes.is_some() {
-        "/bin/ps -o rss= (current, largest of one sample after each tier; a lower bound on the peak)"
+        "ps -o rss= (current, largest of one sample after each tier; a lower bound on the peak)"
     } else {
         source
     };
@@ -70,7 +69,7 @@ pub(crate) struct TierResult {
 /// different program. The gate runs per round rather than once at the end, so a
 /// tier that drifts mid-run is caught at the round it drifted rather than at the
 /// end.
-async fn measure_tier(tasks: usize) -> Result<TierResult, String> {
+async fn measure_tier(tasks: usize) -> Result<TierResult, GateRefusal> {
     let mut facade = Vec::with_capacity(TIER_ROUNDS);
     let mut baseline = Vec::with_capacity(TIER_ROUNDS);
     let mut facade_work_units = 0;
@@ -79,20 +78,19 @@ async fn measure_tier(tasks: usize) -> Result<TierResult, String> {
     // A warm-up per side, discarded: the first-touch page faults and thread
     // start are one-time costs a measured round would otherwise charge to the
     // code under test.
-    let (warm_facade, _) = facade_side(tasks, TIER_BOUND).await;
-    let (warm_baseline, _) = baseline_side(tasks, TIER_BOUND).await;
-    lgwks_std::trace::debug!(
-        tasks,
-        warm_facade,
-        warm_baseline,
-        "ladder: warm-up rounds, discarded from the measurement"
+    let warm = (
+        facade_side(tasks, TIER_BOUND).await,
+        baseline_side(tasks, TIER_BOUND).await,
     );
+    lgwks_std::trace::debug!(?warm, "tier_ladder: the warm-up rounds, not counted");
 
     for round in 0..TIER_ROUNDS {
         let (facade_time, facade_tally) = facade_side(tasks, TIER_BOUND).await;
         let (base_time, base_tally) = baseline_side(tasks, TIER_BOUND).await;
-        fair(&facade_tally, &base_tally)
-            .map_err(|reason| format!("{tasks} tasks round {round}: {reason}"))?;
+        fair(&facade_tally, &base_tally).map_err(|source| GateRefusal::Unfair {
+            label: format!("{tasks} tasks round {round}"),
+            source,
+        })?;
         facade.push(facade_time);
         baseline.push(base_time);
         facade_work_units = facade_tally.work_units;
@@ -108,18 +106,15 @@ async fn measure_tier(tasks: usize) -> Result<TierResult, String> {
 }
 
 /// The whole ladder, reported per tier with both sides' distribution.
-pub(crate) fn tier_ladder(
-    runtime: &Runtime,
-    json: Option<&str>,
-) -> Result<(), Box<dyn std::error::Error>> {
+pub(crate) async fn tier_ladder(json: Option<&str>) -> Result<Option<crate::Report>, GateRefusal> {
     info!("concurrency ladder: both sides at every tier the contract names");
     info!("bound {TIER_BOUND} on every tier, {TIER_ROUNDS} paired rounds each");
-    info!("RSS: VmHWM on Linux, a /bin/ps sample on macOS, read after every tier\n");
+    info!("RSS: VmHWM on Linux, a ps sample on macOS, read after every tier\n");
 
     let mut rows = Vec::new();
     let mut rss: (Option<u64>, &'static str) = (None, "not read");
     for tasks in TIERS {
-        let result = runtime.block_on(measure_tier(tasks))?;
+        let result = measure_tier(tasks).await?;
         rows.push(result);
         let read = rss_after_tier();
         if read.0 >= rss.0 {
@@ -182,11 +177,9 @@ pub(crate) fn tier_ladder(
          cross-platform claim"
     );
 
-    if let Some(path) = json {
-        std::fs::write(path, ladder_record(peak, rss_source, &json_rows))?;
-        info!("\nwrote {path}");
-    }
-    Ok(())
+    // The record is written by the caller once the runtime has stopped, so no executor
+    // thread blocks on the disk inside the measured mode.
+    Ok(json.map(|path| crate::Report::new(path, ladder_record(peak, rss_source, &json_rows))))
 }
 
 /// The ladder's JSON record: the run's header and one object per tier.

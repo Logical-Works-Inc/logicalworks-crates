@@ -10,12 +10,11 @@ use lgwks_std::trace::info;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
-use lgwks_bot::rt::runtime::Runtime;
 use lgwks_bot::rt::supervise::Supervisor;
 use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
 
-use crate::gate::fair;
+use crate::gate::{GateRefusal, fair};
 use crate::support::{
     Drain, Tally, body_unit, completed_target, drain_supervisor, tokio_util_cancel, widen,
 };
@@ -129,8 +128,8 @@ pub(crate) async fn baseline_side(total: usize, bound: usize) -> (f64, Tally) {
         };
         set.spawn(async move {
             let _held = permit;
-            let _token = child;
             body_unit(counter).await;
+            drop(child);
         });
         next = next.saturating_add(1);
     }
@@ -148,8 +147,8 @@ pub(crate) async fn baseline_side(total: usize, bound: usize) -> (f64, Tally) {
                 Ok(permit) => {
                     set.spawn(async move {
                         let _held = permit;
-                        let _token = child;
                         body_unit(counter).await;
+                        drop(child);
                     });
                     next = next.saturating_add(1);
                 }
@@ -208,7 +207,7 @@ pub(crate) async fn measure(
     total: usize,
     bound: usize,
     rounds: usize,
-) -> Result<ScenarioResult, String> {
+) -> Result<ScenarioResult, GateRefusal> {
     let mut facade = Vec::with_capacity(rounds);
     let mut baseline = Vec::with_capacity(rounds);
     let mut tally = Tally::default();
@@ -219,7 +218,9 @@ pub(crate) async fn measure(
     let (warm_facade, _) = facade_side(total, bound).await;
     let (warm_base, _) = baseline_side(total, bound).await;
     if warm_facade == 0.0 || warm_base == 0.0 {
-        let refusal = Err(format!("{name}: a warm-up round measured zero time"));
+        let refusal = Err(GateRefusal::WarmUpZero {
+            label: name.to_owned(),
+        });
         lgwks_std::trace::debug!(error = ?refusal.as_ref().err(), "measure: returning an error to the caller");
         return refusal;
     }
@@ -229,15 +230,18 @@ pub(crate) async fn measure(
     for round in 0..rounds {
         let (facade_time, facade_tally) = facade_side(total, bound).await;
         let (base_time, base_tally) = baseline_side(total, bound).await;
-        fair(&facade_tally, &base_tally)
-            .map_err(|reason| format!("{name} round {round}: {reason}"))?;
+        fair(&facade_tally, &base_tally).map_err(|source| GateRefusal::Unfair {
+            label: format!("{name} round {round}"),
+            source,
+        })?;
         if round == 0 {
             tally = facade_tally;
         } else if tally != facade_tally {
-            let refusal = Err(format!(
-                "{name} round {round}: the facade's own tally changed between rounds \
-             ({tally:?} then {facade_tally:?}), so the rounds are not the same work"
-            ));
+            let refusal = Err(GateRefusal::TallyDrift {
+                label: format!("{name} round {round}"),
+                first: tally,
+                then: facade_tally,
+            });
             lgwks_std::trace::debug!(error = ?refusal.as_ref().err(), "measure: returning an error to the caller");
             return refusal;
         }
@@ -297,40 +301,33 @@ async fn mutant_side(total: usize, bound: usize) -> (f64, Tally) {
 /// — the gate must be discriminating, so the reason is matched, not merely
 /// present. The refusal is printed verbatim, because "the gate refused" is a
 /// claim and "the gate said this" is evidence.
-pub(crate) fn mutant_check(runtime: &Runtime) -> Result<(), Box<dyn std::error::Error>> {
+pub(crate) async fn mutant_check() -> Result<(), GateRefusal> {
     const TASKS: usize = 512;
     const BOUND: usize = 8;
     info!("mutant baseline: a side that places every task and then stops draining");
     info!("the gate must refuse it, naming the diverging field.\n");
 
-    let (mutant_time, mutant) = runtime.block_on(mutant_side(TASKS, BOUND));
-    let (_, honest) = runtime.block_on(facade_side(TASKS, BOUND));
+    let (mutant_time, mutant) = mutant_side(TASKS, BOUND).await;
+    let (_, honest) = facade_side(TASKS, BOUND).await;
 
     match fair(&mutant, &honest) {
         Ok(()) => {
-            let refusal = Err(format!(
-                "the fairness gate ACCEPTED a side that placed {} tasks but performed {} \
-             work units against an honest {} / {} — a gate that passes an unfair \
-             comparison is not a gate (mutant took {:.6}s)",
-                mutant.placed, mutant.work_units, honest.work_units, honest.placed, mutant_time
-            )
-            .into());
+            info!("the mutant took {mutant_time:.6}s and the gate accepted it");
+            let refusal = Err(GateRefusal::MutantAccepted {
+                mutant,
+                honest,
+            });
             lgwks_std::trace::debug!(error = ?refusal.as_ref().err(), "mutant_check: returning an error to the caller");
             return refusal;
         }
         Err(reason) => {
             info!("refused, as required: {reason}");
-            let discriminates = reason.contains("work units")
-                || reason.contains("completed")
-                || reason.contains("cancelled")
-                || reason.contains("aborted");
+            let discriminates = matches!(
+                reason.field,
+                "work units" | "completed" | "cancelled" | "aborted"
+            );
             if !discriminates {
-                let refusal = Err(format!(
-                    "the gate refused the mutant for {reason:?}, which is not a work-count \
-                 reason: a gate that refused for an unrelated cause would pass this check \
-                 without ever checking work"
-                )
-                .into());
+                let refusal = Err(GateRefusal::MutantWrongReason(reason));
                 lgwks_std::trace::debug!(error = ?refusal.as_ref().err(), "mutant_check: returning an error to the caller");
                 return refusal;
             }

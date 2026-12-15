@@ -501,8 +501,8 @@ fn a_live_child_is_terminated_and_observed_exited() -> io::Result<()> {
     );
     let status = child.wait()?;
     assert!(
-        status.code().is_some(),
-        "the reaped child reports an exit code: {status:?}"
+        !status.success(),
+        "a terminated child does not exit 0: {status}"
     );
     Ok(())
 }

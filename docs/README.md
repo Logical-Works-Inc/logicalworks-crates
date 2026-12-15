@@ -1,7 +1,6 @@
 # Documentation
 
-The index of every document here. The `llms-txt` binary of `lgwks_deps` builds
-`llms.txt` from this table and fails when a document under `docs/` is missing.
+The index of every document here. The `llms-txt` binary of `lgwks_deps` builds `llms.txt` from this table and fails when a document under `docs/` is missing.
 
 To use a crate, start with the [consumer guides](guides/index.md). The rest of
 the table is design history and contributor policy.
@@ -14,6 +13,7 @@ the table is design history and contributor policy.
 | [`docs/use-cases.md`](use-cases.md) | What each crate is for, what none of them is, how they differ from the crates a search finds first, agent security and in-process background work. |
 | [`docs/choosing-a-crate.md`](choosing-a-crate.md) | Which crate and feature for a need, the exact dependency graph, and the default-feature caveat on the zero-dependency core. |
 | [`docs/should-i-use.md`](should-i-use.md) | The decision question a reader arrives with: who publishes this, when to use each crate, when not to, and what to use instead. |
+| [`docs/candidate-architecture.md`](candidate-architecture.md) | The search and retrieval crates drawn as a graph: each node, the candidates weighed, and the measurement that reverses the choice. |
 | [`docs/comparison-vs-temporal-tokio.md`](comparison-vs-temporal-tokio.md) | `lgwks_bot` against Temporal and raw tokio: tradeoffs, benchmarks and failure modes. |
 | [`docs/guides/index.md`](guides/index.md) | Choose a crate, the versions in this tree, and the supported interface. |
 | [`docs/guides/lgwks-bot/index.md`](guides/lgwks-bot/index.md) | `lgwks_bot`: purpose, non-goals, and the supported versions. |
@@ -110,11 +110,11 @@ the table is design history and contributor policy.
 | [`docs/governance/ledger-2026-09-23.md`](governance/ledger-2026-09-23.md) | Governance §5 ledger, 2026-09-23 and 2026-09-27. |
 | [`docs/governance/ledger-2026-09-21.md`](governance/ledger-2026-09-21.md) | Governance §5 ledger, 2026-09-21 and 2026-09-22. |
 | [`docs/governance/ledger-2026-09-12.md`](governance/ledger-2026-09-12.md) | Governance §5 ledger: the 2026-09-21 campaigns and the standing doctrine of 2026-09-12. |
-| [`CHANGELOG.md`](../CHANGELOG.md) | Per-release changes across all seven crates. |
+| [`CHANGELOG.md`](../CHANGELOG.md) | Per-release changes across all nine crates. |
 | [`docs/changelog/12-2026-09-21-cut-never-published-p1.md`](changelog/12-2026-09-21-cut-never-published-p1.md) | The unpublished 2026-09-21 cut, page 1, linking its other twelve pages. |
 | [`SECURITY.md`](../SECURITY.md) | Attack surface, reporting process, and advisories assessed. |
 | [`REQUIREMENTS.md`](../REQUIREMENTS.md) | The immutable product requirements, linking their six pages under `docs/requirements/`. |
 
 Each crate also carries its own README: [`lgwks_std`](../crates/lgwks-std/README.md),
 [`lgwks_bot`](../crates/lgwks-bot/README.md), [`lgwks_ast`](../crates/lgwks-ast/README.md), [`lgwks_macros`](../crates/lgwks-macros/README.md),
-[`lgwks_deps`](../crates/lgwks-deps/README.md), [`lgwks_auth`](../crates/lgwks-auth/README.md), [`drishti`](../crates/drishti/README.md).
+[`lgwks_deps`](../crates/lgwks-deps/README.md), [`lgwks_auth`](../crates/lgwks-auth/README.md), [`lgwks_search`](../crates/lgwks-search/README.md), [`lgwks_rag`](../crates/lgwks-rag/README.md), [`drishti`](../crates/drishti/README.md).

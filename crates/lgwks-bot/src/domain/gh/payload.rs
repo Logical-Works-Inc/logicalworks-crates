@@ -3,7 +3,7 @@
 use lgwks_std::json::{self, Serialize};
 
 use super::{CommitId, GhError, Repository, ReviewComment};
-use crate::domain::sys::StreamText;
+use crate::domain::sys::capture::{StreamCapture, stream_accessors};
 
 /// The pull request whose head is pinned for one review.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -211,9 +211,9 @@ pub struct GhOutcome {
     /// it before it exited on its own.
     pub(super) exit_code: Option<i32>,
     /// The retained stdout, at most the capture ceiling, with its accounting.
-    pub(super) stdout: StreamText,
+    pub(super) stdout: StreamCapture,
     /// The retained stderr, at most the capture ceiling, with its accounting.
-    pub(super) stderr: StreamText,
+    pub(super) stderr: StreamCapture,
     /// Whether the supervisor stopped the child because its deadline elapsed.
     pub(super) deadline_fired: bool,
     /// Whether the process group's cleanup was confirmed absent.
@@ -227,7 +227,7 @@ impl GhOutcome {
         self.exit_code
     }
 
-    crate::domain::sys::stream_facts!();
+    stream_accessors!();
 
     /// Whether the supervisor stopped the child because its deadline elapsed.
     #[must_use]
@@ -254,7 +254,7 @@ impl GhOutcome {
     /// guessed into a permission one.
     #[must_use]
     pub fn http_status(&self) -> Option<u16> {
-        http_status_in(&self.stderr.text)
+        http_status_in(self.stderr.text())
     }
 }
 
@@ -288,17 +288,19 @@ impl GhOutcome {
     /// with the retained text attached. A truncated stream is reported as
     /// truncated rather than decoded into a partial value.
     pub fn parse_json<T: json::serde::de::DeserializeOwned>(&self) -> Result<T, GhError> {
-        if self.stdout.truncated {
+        if self.stdout.truncated() {
             let refusal = Err(GhError::TruncatedResponse {
-                retained: self.stdout.text.len(),
-                total: self.stdout.total_bytes,
+                retained: self.stdout.text().len(),
+                total: self.stdout.total_bytes(),
             });
             lgwks_std::trace::debug!(error = ?refusal.as_ref().err(), "parse_json: returning an error to the caller");
             return refusal;
         }
-        json::from_str::<T>(self.stdout.text.trim()).map_err(|source| GhError::MalformedResponse {
-            path: String::from("stdout"),
-            source: source.to_string(),
+        json::from_str::<T>(self.stdout.text().trim()).map_err(|source| {
+            GhError::MalformedResponse {
+                path: String::from("stdout"),
+                source: source.to_string(),
+            }
         })
     }
 }

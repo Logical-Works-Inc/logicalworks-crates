@@ -42,7 +42,7 @@ fn quoted<'text>(text: &'text str, key: &str) -> Result<&'text str, Box<dyn Erro
 }
 
 /// The digest of the multi-arch index of `rust:<release>-trixie`, read from the
-/// registry on 2026-12-14. The image is built on it and the fallback row runs
+/// registry on 2026-12-08. The image is built on it and the fallback row runs
 /// on it, so both routes start from the same bytes, not from a tag that moves.
 const BASE_DIGEST: &str = "sha256:df62ac7989cb1de3fe91497ed50fdb5148534baafcb75bdabef0a5f7b965f7a2";
 
@@ -162,7 +162,7 @@ fn the_image_pins_what_hosted_rust_installs() -> TestResult {
         ),
         (
             "FROM rust:1.100.1-trixie",
-            "FROM rust:1.100.0-trixie",
+            "FROM rust:1.99.1-trixie",
             "is not built FROM",
         ),
         (
@@ -195,7 +195,7 @@ fn the_image_pins_what_hosted_rust_installs() -> TestResult {
     }
     let loose = ci.replacen(
         "image: ${{ needs.changes.outputs.image }}",
-        "image: \"rust:1.100.0-trixie\"",
+        "image: \"rust:1.100.1-trixie\"",
         1,
     );
     assert_ne!(loose, ci, "the control edits a real line");

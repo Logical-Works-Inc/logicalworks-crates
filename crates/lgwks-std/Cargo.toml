@@ -1,7 +1,7 @@
 [package]
 name = "lgwks_std"
 description = "Everyday Rust primitives with no async runtime required: codecs, timestamps, ids, hashing, regex, JSON/RON/wire, HTTP, and default structured-debugging install. One audited stack per feature — a stack is not always one crate (json is serde + serde_json, ron is serde + ron, http is ureq + iri-string)."
-version = "8.0.0"
+version = "8.0.1"
 edition = "2024"
 rust-version = "1.100.1"
 license = "Apache-2.0"
@@ -186,7 +186,6 @@ unsafe_code = "allow"
 unused_must_use = "forbid"
 improper_ctypes = "forbid"
 improper_ctypes_definitions = "forbid"
-unsafe_op_in_unsafe_fn = "deny"
 # The workspace's `lwc_it_group` declaration, copied with the rest (lgwks_bot's `it` groups).
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(lwc_it_group, values(none(), "scale", "surface", "refusals", "g1", "g2", "g3", "g4", "g5", "g6", "g7", "g8"))', 'cfg(loom)', 'cfg(kani)'] }
 elided_lifetimes_in_paths = "deny"
@@ -199,12 +198,9 @@ trivial_numeric_casts = "deny"
 unnameable_types = "deny"
 unreachable_pub = "deny"
 unused_lifetimes = "deny"
+unsafe_op_in_unsafe_fn = "deny"
 
 [lints.clippy]
-large_enum_variant = "deny"
-result_large_err = "deny"
-struct_excessive_bools = "deny"
-zombie_processes = "deny"
 allow_attributes = "forbid"
 allow_attributes_without_reason = "forbid"
 arithmetic_side_effects = "forbid"
@@ -301,6 +297,11 @@ unused_async = "deny"
 unused_result_ok = "deny"
 verbose_file_reads = "deny"
 wildcard_dependencies = "deny"
+# The 2026-12-12 lint floor, as the workspace carries it (ADR 0122).
+large_enum_variant = "deny"
+result_large_err = "deny"
+struct_excessive_bools = "deny"
+zombie_processes = "deny"
 
 [lints.rustdoc]
 broken_intra_doc_links = "deny"

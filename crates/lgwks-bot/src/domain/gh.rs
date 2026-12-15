@@ -37,6 +37,8 @@ use std::num::NonZeroUsize;
 use std::time::Duration;
 
 #[cfg(feature = "process")]
+use crate::domain::sys::capture::StreamCapture;
+#[cfg(feature = "process")]
 use lgwks_std::json;
 
 use crate::cap::Cap;
@@ -497,7 +499,7 @@ impl GhOutcome {
                     let refusal = Err(GhError::Unauthorized {
                         what: what.to_owned(),
                         status,
-                        reason: self.stderr.text.clone(),
+                        reason: self.stderr.text().to_owned(),
                     });
                     lgwks_std::trace::debug!(error = ?refusal.as_ref().err(), "require_success: returning an error to the caller");
                     return refusal;
@@ -505,13 +507,13 @@ impl GhOutcome {
                 Err(GhError::Transport {
                     what: what.to_owned(),
                     exit_code: Some(code),
-                    stderr: self.stderr.text.clone(),
+                    stderr: self.stderr.text().to_owned(),
                 })
             }
             None => Err(GhError::Transport {
                 what: what.to_owned(),
                 exit_code: None,
-                stderr: self.stderr.text.clone(),
+                stderr: self.stderr.text().to_owned(),
             }),
         }
     }
@@ -524,8 +526,8 @@ fn outcome_of(run: &ProcessRun) -> GhOutcome {
     let stderr = run.stderr();
     GhOutcome {
         exit_code: run.exit_code(),
-        stdout: crate::domain::sys::StreamText::of(stdout),
-        stderr: crate::domain::sys::StreamText::of(stderr),
+        stdout: StreamCapture::of(stdout),
+        stderr: StreamCapture::of(stderr),
         deadline_fired: run.deadline_fired(),
         cleanup_confirmed: matches!(
             run.cleanup(),

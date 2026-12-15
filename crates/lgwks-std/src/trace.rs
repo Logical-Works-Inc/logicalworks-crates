@@ -73,7 +73,8 @@ pub const LOG_FORMAT_ENV: &str = "LGWKS_LOG_FORMAT";
 /// Default filter when no filter environment variable is set.
 pub const DEFAULT_FILTER: &str = "info";
 
-/// Stable schema URL recorded by the debugger doctor and docs.
+/// The OpenTelemetry schema URL stamped on lifecycle events and doctor output.
+/// It names the version of the attribute names; nothing connects to it.
 pub const OTEL_SCHEMA_URL: &str = "https://opentelemetry.io/schemas/1.27.0";
 
 /// Subscriber output format for the default debugger.
@@ -134,18 +135,18 @@ pub struct DebugConfig {
     format: DebugFormat,
     /// Whether ANSI colour escapes are allowed.
     ansi: bool,
-    /// Which event fields each line prints.
-    printed: Printed,
+    /// Which parts of an event are printed beside its message.
+    shown: Shown,
 }
 
-/// Which event fields a debugger line prints beside the message.
+/// The parts of an event the subscriber prints beside its message.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Printed {
-    /// The event target.
+struct Shown {
+    /// Whether event targets are printed.
     targets: bool,
-    /// The thread name.
+    /// Whether thread names are printed.
     thread_names: bool,
-    /// The thread id.
+    /// Whether thread ids are printed.
     thread_ids: bool,
 }
 
@@ -158,7 +159,7 @@ impl DebugConfig {
             filter: DEFAULT_FILTER.to_owned(),
             format: DebugFormat::Compact,
             ansi: true,
-            printed: Printed {
+            shown: Shown {
                 targets: true,
                 thread_names: true,
                 thread_ids: false,
@@ -199,21 +200,21 @@ impl DebugConfig {
     /// Enables or disables target rendering.
     #[must_use]
     pub const fn with_targets(mut self, targets: bool) -> Self {
-        self.printed.targets = targets;
+        self.shown.targets = targets;
         self
     }
 
     /// Enables or disables thread-name rendering.
     #[must_use]
     pub const fn with_thread_names(mut self, thread_names: bool) -> Self {
-        self.printed.thread_names = thread_names;
+        self.shown.thread_names = thread_names;
         self
     }
 
     /// Enables or disables thread-id rendering.
     #[must_use]
     pub const fn with_thread_ids(mut self, thread_ids: bool) -> Self {
-        self.printed.thread_ids = thread_ids;
+        self.shown.thread_ids = thread_ids;
         self
     }
 
@@ -251,9 +252,9 @@ impl DebugConfig {
             .with_writer(std::io::stderr)
             .with_env_filter(filter)
             .with_ansi(self.ansi)
-            .with_target(self.printed.targets)
-            .with_thread_names(self.printed.thread_names)
-            .with_thread_ids(self.printed.thread_ids);
+            .with_target(self.shown.targets)
+            .with_thread_names(self.shown.thread_names)
+            .with_thread_ids(self.shown.thread_ids);
         let subscriber: Box<dyn tracing::Subscriber + Send + Sync> = match format {
             DebugFormat::Compact => Box::new(builder.compact().finish()),
             DebugFormat::Pretty => Box::new(builder.pretty().finish()),

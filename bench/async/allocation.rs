@@ -133,14 +133,9 @@ where
 /// of the same shape, so the difference between them is the facade's admission cost
 /// and the difference between contended and uncontended is the cost of waiting for a
 /// slot.
-/// Write the attribution report: a blocking call, run only on a blocking task.
-fn write_report(path: &str, body: &str) -> std::io::Result<()> {
-    std::fs::write(path, body)
-}
-
 pub(crate) async fn allocation_attribution(
     json: Option<&str>,
-) -> Result<(), Box<dyn std::error::Error>> {
+) -> Result<Option<crate::Report>, std::convert::Infallible> {
     const TASKS: u64 = 1_024;
     const UNCONTENDED: usize = 4_096;
     const CONTENDED: usize = 8;
@@ -326,17 +321,7 @@ pub(crate) async fn allocation_attribution(
                 .collect::<Vec<_>>()
                 .join(",\n")
         );
-        // The report is written off the executor thread, on a blocking task this
-        // function owns and awaits, so the write never stalls a worker.
-        let target = path.to_owned();
-        let mut writer: JoinSet<std::io::Result<()>> = JoinSet::new();
-        writer.spawn_blocking(move || write_report(&target, &body));
-        let written = writer
-            .join_next()
-            .await
-            .ok_or_else(|| std::io::Error::other("the report writer was never spawned"))?;
-        written??;
-        info!("wrote {path}");
+        return Ok(Some(crate::Report::new(path, body)));
     }
-    Ok(())
+    Ok(None)
 }

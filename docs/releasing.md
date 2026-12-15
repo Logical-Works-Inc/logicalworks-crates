@@ -11,10 +11,9 @@ dependency version is not already on the registry:
 ```text
 lgwks_std ──► lgwks_ast ──► lgwks_deps ──► lgwks_macros ──► lgwks_bot ──► drishti
 ```
-`lgwks_ast` needs only `lgwks_std`, and only for its `tool`. `lgwks_deps` needs
-`lgwks_std` and `lgwks_ast` (#787). `lgwks_macros` needs all three, `lgwks_bot`
-needs those and `lgwks_macros`, and `drishti` needs `lgwks_bot`, `lgwks_std` and
-`lgwks_deps`. The new `lgwks_auth` needs `lgwks_std` and `lgwks_deps`.
+`lgwks_ast` needs only `lgwks_std`. `lgwks_deps` needs both (#787), `lgwks_macros`
+all three, `lgwks_bot` those and `lgwks_macros`, and `drishti` `lgwks_bot`. `lgwks_auth`,
+`lgwks_rag` and `lgwks_search` each need `lgwks_std` and `lgwks_deps`.
 `the_publish_order_is_the_dependency_order` reads it against the manifests; skip a crate that did not move:
 ```sh
 cargo publish -p lgwks_std    --locked
@@ -23,14 +22,15 @@ cargo publish -p lgwks_deps   --locked   # needs lgwks_std, lgwks_ast
 cargo publish -p lgwks_auth   --locked   # needs lgwks_std, lgwks_deps
 cargo publish -p lgwks_macros --locked   # needs lgwks_deps, lgwks_ast, lgwks_std
 cargo publish -p lgwks_bot    --locked   # needs all of the above
-cargo publish -p drishti      --locked   # last: needs lgwks_bot
+cargo publish -p drishti      --locked   # needs lgwks_bot
+cargo publish -p lgwks_rag    --locked   # needs lgwks_std, lgwks_deps
+cargo publish -p lgwks_search --locked   # needs lgwks_std, lgwks_deps
 ```
 `cargo publish --workspace --dry-run --locked` packages and verifies the whole
 chain in dependency order before any of it is on the registry, which a per-crate
 `--dry-run` cannot do for a crate whose dependency's new version is not
-uploaded yet. The order is a real constraint: publishing a crate before its
-dependency fails with `candidate versions found which didn't match: <older
-versions>`.
+uploaded yet. A crate published before its dependency fails with
+`candidate versions found which didn't match: <older versions>`.
 
 `cargo publish --dry-run` reaches the upload stage without a token and stops
 there, so it says nothing about authentication: confirm credentials first

@@ -7,8 +7,8 @@
 # a citation that moved, and re-anchoring is confirming each one still supports
 # its claim rather than rewriting the entry to match.
 AGENTS.md:14	| `AGENTS.md` (this file) | **Dependency doctrine**: the narrower rule layered on `CODEBOOK.md` §10 |
-Cargo.toml:203	print_stderr = "forbid"
-Cargo.toml:204	print_stdout = "forbid"
+Cargo.toml:207	print_stderr = "forbid"
+Cargo.toml:208	print_stdout = "forbid"
 crates/lgwks-ast/src/parser.md:73	The bounds are not interchangeable. [`MAX_SOURCE_BYTES`] bounds the
 crates/lgwks-ast/src/parser/feature_matrix_tests.rs:172	const DECLARED_GRAMMARS: usize = 28;
 crates/lgwks-ast/src/parser/feature_matrix_tests.rs:329	assert_eq!(
@@ -24,7 +24,7 @@ crates/lgwks-bot/src/cap.rs:596	pub fn check(&self, required: &[Cap]) -> Result<
 crates/lgwks-bot/src/cell.rs:543	type State: Clone + Default + Send + 'static;
 crates/lgwks-bot/src/cell/host.rs:16	use std::panic::{AssertUnwindSafe, catch_unwind};
 crates/lgwks-bot/src/domain/cas.rs:147	fn effect_lifetime(&self) -> verb::EffectLifetime {
-crates/lgwks-bot/src/domain/sys.rs:44	/// rest is drained and counted, never retained.
+crates/lgwks-bot/src/domain/sys.rs:47	/// rest is drained and counted, never retained.
 crates/lgwks-bot/src/ecs.rs:219	pub(crate) use crate::cell::SubmitRefused;
 crates/lgwks-bot/src/ecs/admit.rs:322	cause,
 crates/lgwks-bot/src/ecs/bot.rs:317	pub async fn tick_async(&mut self) -> Result<usize, EcsError> {

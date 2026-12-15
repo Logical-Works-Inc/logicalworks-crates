@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to the seven crates are recorded here. Versions move
+All notable changes to the nine crates are recorded here. Versions move
 independently; each release lists per-crate deltas. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versioning is
 semantic from 1.0.0: a major bump breaks, a minor adds, a patch fixes
@@ -9,7 +9,8 @@ breaks are listed explicitly under the crate.
 
 ## Releases, newest first
 
-- lgwks_std 8.0.0 / lgwks_ast 6.4.0 / lgwks_deps 9.4.0 / lgwks_auth 0.3.4 / lgwks_bot 12.1.0 - 2026-12-14: [notes](docs/guide/whats-new.md)
+- lgwks_std 8.0.1 / lgwks_ast 6.3.2 / lgwks_deps 9.3.3 / lgwks_auth 0.3.5 / lgwks_bot 13.0.1 - 2026-12-15: patches only, no public item added or removed (audit #1270, #1271). A sign-in proof refuses every unprotected COSE header field but the credential; legacy codecs give an error, not a panic, on a short slice; tenancy never jumps a queue and a mid-turn compaction closes the turn; the error derive keeps commas inside generics; the advisory parser respects quotes; `lgwks new` pins lgwks_bot 13.0.1 and lgwks_std 8.0.1; serde 1.0.230 and ecdsa 0.17.1 in every lock.
+- lgwks_std 8.0.0 / lgwks_ast 6.3.1 / lgwks_deps 9.3.2 / lgwks_auth 0.3.4 / lgwks_macros 2.2.2 / lgwks_bot 13.0.0 / drishti 0.5.0 / lgwks_search 0.1.0 / lgwks_rag 0.1.0 - 2026-12-14: [notes](docs/adr/0122-the-workspace-carries-the-whole-lint-floor.md)
 - lgwks_std 7.0.0 / lgwks_ast 6.3.0 / lgwks_deps 9.3.1 / lgwks_auth 0.3.3 / lgwks_macros 2.2.1 / lgwks_bot 12.0.0 / drishti 0.4.0 - 2026-12-10: [notes](docs/changelog/39-the-caller-owns-the-pool-2026-12-10.md)
 - lgwks_bot 11.1.0 - 2026-12-10: [notes](docs/changelog/38-a-fifo-read-on-readiness-2026-12-10.md)
 - lgwks_std 6.1.0 / lgwks_ast 6.2.0 / lgwks_deps 9.3.0 / lgwks_auth 0.3.2 / lgwks_macros 2.2.0 / lgwks_bot 11.0.1 / drishti 0.3.2 - 2026-12-08: [notes](docs/changelog/37-licence-grammar-and-declared-lengths-2026-12-08.md)

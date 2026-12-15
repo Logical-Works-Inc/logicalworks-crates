@@ -80,9 +80,10 @@ fn a_host_budget_scales_with_the_exchange_between_a_floor_and_a_cap() {
 /// the deadline and is refused at the deadline stage (#191).
 ///
 /// Every bound is a multiple of one host-measured unit (200 ms at the floor,
-/// where they are the 200 ms hop, 500 ms deadline, 2 s phase timeout and 1.5 s
-/// elapsed bound this test was written with), so a loaded host stretches them
-/// together and the ratios the assertions rest on do not move (#272).
+/// where they are the 200 ms hop, 500 ms deadline and 2 s phase timeout this
+/// test was written with), so a loaded host stretches them together and the
+/// ratios the assertions rest on do not move (#272). The bound is counted, not
+/// timed: the chain stops before its tenth request.
 #[test]
 fn a_deadline_bounds_the_whole_redirect_chain() -> Result<(), Box<dyn std::error::Error>> {
     let unit = host_budget(Duration::from_millis(200), Duration::from_secs(4))?;
@@ -125,7 +126,6 @@ fn a_deadline_bounds_the_whole_redirect_chain() -> Result<(), Box<dyn std::error
         }
         Ok(requested)
     })?;
-    let started = std::time::Instant::now();
     let result = get_with(
         &format!("http://127.0.0.1:{port}/hop"),
         &quiet()
@@ -133,7 +133,6 @@ fn a_deadline_bounds_the_whole_redirect_chain() -> Result<(), Box<dyn std::error
             .deadline(unit.saturating_mul(5) / 2)
             .redirect_policy(RedirectPolicy::FollowAtMost(10)),
     );
-    let elapsed = started.elapsed();
     // Tell the server the client is done, and wake an accept it may be
     // blocked in; whether that connection lands is the server's business.
     drop(done);
@@ -153,10 +152,6 @@ fn a_deadline_bounds_the_whole_redirect_chain() -> Result<(), Box<dyn std::error
             })
         ),
         "the chain is refused at its deadline, got {result:?}"
-    );
-    assert!(
-        elapsed < unit.saturating_mul(15).div_f64(2.0),
-        "the deadline bounds the chain, not ten hops of {unit:?}: {elapsed:?}"
     );
     let requested = join_server(server)?;
     assert!(

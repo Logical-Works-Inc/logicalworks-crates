@@ -81,17 +81,6 @@ pub(super) fn position(index: u32) -> Result<usize, WorldError> {
     usize::try_from(index).map_err(width)
 }
 
-/// [`position`] for a lookup that answers `None`: the width refusal is logged, and the lookup finds nothing.
-fn position_found(index: u32) -> Option<usize> {
-    match position(index) {
-        Ok(at) => Some(at),
-        Err(refusal) => {
-            lgwks_std::trace::debug!(index, %refusal, "world: a slot index past the table's width finds nothing");
-            None
-        }
-    }
-}
-
 /// One tenant's entities and columns.
 ///
 /// `Clone` because a checkpoint is a copy: the cell clones the world to keep one, which a `bevy_ecs` world
@@ -194,14 +183,20 @@ impl World {
         (alive, bytes)
     }
 
-    /// The slot and generation of a live entity.
-    pub(crate) fn entity(&self, id: &Uuid) -> Option<Entity> {
-        let index = *self.by_id.get(id)?;
-        let slot = self.slots.get(position_found(index)?)?;
-        Some(Entity {
+    /// The slot and generation of a live entity, `None` for an id that is not alive.
+    ///
+    /// # Errors
+    ///
+    /// [`WorldError::Width`] for a slot index that does not fit the table's width.
+    pub(crate) fn entity(&self, id: &Uuid) -> Result<Option<Entity>, WorldError> {
+        let Some(&index) = self.by_id.get(id) else {
+            return Ok(None);
+        };
+        let at = position(index)?;
+        Ok(self.slots.get(at).map(|slot| Entity {
             index,
             generation: slot.generation,
-        })
+        }))
     }
 
     /// The position of `column` in this world, proving the handle was made for this component.
@@ -230,10 +225,11 @@ impl World {
         let Some(&index) = self.by_id.get(id) else {
             return refuse(WorldError::NoSuchEntity { id: *id });
         };
+        let at = position(index)?;
         let held = self
             .columns
             .get(usize::from(column))
-            .and_then(|cells| cells.get(position_found(index)?))
+            .and_then(|cells| cells.get(at))
             .and_then(|cell| cell.value.as_deref());
         Ok(held)
     }
@@ -260,32 +256,49 @@ impl World {
     }
 
     /// The length of one cell's value as the tables hold it, `None` for an empty cell or a dead entity.
-    pub(super) fn cell_len(&self, column: usize, id: &Uuid) -> Option<usize> {
-        let index = position_found(*self.by_id.get(id)?)?;
-        let cell = self.columns.get(column)?.get(index)?;
-        cell.value.as_ref().map(|value| value.len())
+    ///
+    /// # Errors
+    ///
+    /// [`WorldError::Width`] for a slot index that does not fit the table's width.
+    pub(super) fn cell_len(&self, column: usize, id: &Uuid) -> Result<Option<usize>, WorldError> {
+        let Some(&index) = self.by_id.get(id) else {
+            return Ok(None);
+        };
+        let at = position(index)?;
+        Ok(self
+            .columns
+            .get(column)
+            .and_then(|cells| cells.get(at))
+            .and_then(|cell| cell.value.as_ref())
+            .map(|value| value.len()))
     }
 
     /// Every entity that moved after `tick`, in slot order.
     ///
     /// This is the only change query. A despawned entity appears once as a tombstone (`alive` false, no
     /// columns) and keeps appearing until a later tick passes it.
-    pub(crate) fn changed_since(&self, tick: u64) -> impl Iterator<Item = Changed> + '_ {
-        // The slot index rides beside the position, so no width conversion can refuse: a world never holds
-        // more slots than `slot_index` admits.
+    ///
+    /// # Errors
+    ///
+    /// Each item is [`WorldError::Width`] when its slot index does not fit the table's width.
+    pub(crate) fn changed_since(
+        &self,
+        tick: u64,
+    ) -> impl Iterator<Item = Result<Changed, WorldError>> + '_ {
         self.slots
             .iter()
             .enumerate()
-            .zip(0_u32..)
-            .filter(move |&((_, slot), _)| slot.tick > tick)
-            .map(move |((position, slot), index)| Changed {
-                entity: Entity {
-                    index,
-                    generation: slot.generation,
-                },
-                id: slot.id,
-                alive: slot.alive,
-                columns: self.moved_columns(position, tick),
+            .filter(move |entry| entry.1.tick > tick)
+            .map(move |(position, slot)| {
+                Ok(Changed {
+                    entity: Entity {
+                        index: slot_index(position)?,
+                        generation: slot.generation,
+                    },
+                    id: slot.id,
+                    alive: slot.alive,
+                    columns: self.moved_columns(position, tick),
+                })
             })
     }
 

@@ -308,10 +308,8 @@ fn monkey(seed: u64) -> Result<u64, String> {
     for _ in 0..1_000 {
         let op = dice.roll(100)?;
         if op >= 97 {
-            // Close the open store before the reopen, as a crash would.
-            {
-                let _closed = slot.take();
-            }
+            // The restart: the old fleet closes here, before the new one opens its store.
+            slot.take();
             slot = Some(bench.open()?);
             trace.note("restart");
             continue;
