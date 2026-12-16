@@ -6,8 +6,9 @@
 //! took 3 m 53 s). A cancelled job drains no uploads ("uploads still queued
 //! are lost") and saves no build. So the next pull request, run 45498050734,
 //! read 30 of 403 units from the store and its required row ended at 323 s.
-//! Requirement proved (ADR 0086 decision 2): a push to main outlives its cold
-//! compile and writes the store, and a pull request keeps the 5-minute gate.
+//! Requirement proved (ADR 0086 decision 2, ADR 0127, INV-CI-KACHE-1): a push to
+//! main and the merge queue outlive a cold compile and write the store, and a
+//! pull request keeps the 5-minute gate.
 //!
 //! Each seed draws a set of jobs and gives each a wrong limit: 5 everywhere,
 //! 15 everywhere, the two arms swapped, keyed on the wrong event, padded with
