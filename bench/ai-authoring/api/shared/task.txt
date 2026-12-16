@@ -1,0 +1,45 @@
+## Declaring and running a task
+
+- `lgwks_runtime::task::task<F>(name: &str, body: F) -> Result<Task<F>, FlowError>`
+  where `F: Fn(Scope, I) -> Fut, Fut: Future<Output = Result<O, FlowError>>`.
+  The name is 1..=128 bytes of ASCII letters, digits, `-`, `_`, `.`, `:`.
+- `lgwks_runtime::task::Task<F>` — `fn name(&self) -> &str`.
+- `lgwks_runtime::task::Host` — the installed owner of execution for one tenant.
+  - `fn builder(tenant: &str) -> Result<HostBuilder, FlowError>`
+  - `async fn run<I, O, F, Fut>(&self, task: &Task<F>, input: I) -> Report<O>`
+    where `F: Fn(Scope, I) -> Fut, Fut: Future<Output = Result<O, FlowError>>`
+  - `fn tenant(&self) -> &Tenant`, `fn limits(&self) -> &HostLimits`
+  - `fn admission(&self) -> Admission<'_>`
+  - `fn cancel(&self)`, `fn is_cancelled(&self) -> bool`
+- `HostBuilder`
+  - `fn max_concurrent_tasks(self, tasks: NonZeroUsize) -> Self`
+  - `fn default_deadline(self, deadline: Duration) -> Self`
+  - `fn clock(self, clock: Clock) -> Self`
+  - `fn progress_capacity(self, steps: usize) -> Self`
+  - `fn build(self) -> Result<Host, HostError>`
+- `Report<O>`
+  - `fn disposition(&self) -> Disposition`
+  - `fn output(&self) -> Option<&O>`, `fn error(&self) -> Option<&FlowError>`
+  - `fn result(&self) -> Result<&O, &FlowError>`
+  - `fn into_result(self) -> Result<O, FlowError>`
+  - `fn steps(&self) -> &[Arc<str>]`, `fn elapsed(&self) -> Duration`
+- `Disposition` — `Succeeded`, `Failed`, `Cancelled`, `DeadlineExceeded`,
+  `Refused`; `fn is_success(self) -> bool`.
+- `HostError` — `Bound { what, value, max }`, `InsideRuntime`, `Runtime { cause }`.
+
+## Durable runs: a store, a run identity, a resume
+
+- `HostBuilder::run_store(self, dir: impl AsRef<std::path::Path>) -> Result<HostBuilder, StoreError>`
+  — opens (or creates) a durable step-record store in `dir` and replays the
+  records already there. A host built without one keeps nothing across attempts.
+- `lgwks_runtime::effect::RunId::from_hex(text: &str) -> Result<RunId, IdError>` —
+  32 lowercase hex characters, not all zero. The same text is the same run on
+  every attempt; `RunId` is `Copy`.
+- `Host::resume<I, O, F, Fut>(&self, run: RunId, task: &Task<F>, input: I) -> Report<O>`
+  — runs `task` under `run`: every step `run` already recorded replays its value
+  without running its body, and the steps it did not record run now.
+- `lgwks_runtime::script::remember<T, Fut>(scope: &Scope, step: &str, body: impl FnOnce() -> Fut) -> Result<T, FlowError>`
+  — runs `body` once per run and records its value durably under the step's
+  path; a later attempt at the same path returns the recorded value. Integers
+  and `String` are recordable.
+

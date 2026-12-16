@@ -190,7 +190,8 @@ fn the_model_sees_only_its_prompt_files_and_a_finished_trial_keeps_its_four_outp
 }
 
 /// Requirement: a trial's prompt is its profile's preamble, its task's prompt and
-/// its arm's sheet, read from the committed files, closed by the reply contract; an
+/// its arm's sheet, read from the committed files (a sheet is its parts joined in
+/// the order the manifest names them), closed by the reply contract; an
 /// arm the manifest does not declare is a usage error, and a trial with no profile
 /// has no preamble.
 #[test]
@@ -203,8 +204,12 @@ fn a_prompt_is_made_of_the_committed_files_of_its_arm_task_and_profile() -> Resu
         let profile = bench
             .profile(&drawn.profile)
             .ok_or("the drawn profile is undeclared")?;
+        let mut parts = String::new();
+        for part in &arm.sheets {
+            parts.push_str(&fs::read_to_string(bench.path(part))?);
+        }
         ensure(
-            texts.sheet == fs::read_to_string(bench.path(&arm.sheet))?
+            texts.sheet == parts
                 && texts.preamble == profile.text
                 && texts.task == task_prompt(&bench, &drawn.task)?,
             || {
@@ -264,13 +269,17 @@ fn the_lexicon_arm_is_shown_the_generated_script_lexicon_and_nothing_else() -> R
     let arm = bench
         .arm("lexicon")
         .ok_or("the benchmark declares no lexicon arm")?;
-    ensure(arm.sheet.ends_with("docs/script-lexicon.md"), || {
-        format!(
-            "the lexicon arm reads {}, not the generated lexicon",
-            arm.sheet
+    let Some(sheet) = arm.sheets.first().filter(|_| arm.sheets.len() == 1) else {
+        return Err(format!(
+            "the lexicon arm reads {:?}, not the one generated lexicon",
+            arm.sheets
         )
+        .into());
+    };
+    ensure(sheet.ends_with("docs/script-lexicon.md"), || {
+        format!("the lexicon arm reads {sheet}, not the generated lexicon")
     })?;
-    let lexicon = committed_file(&arm.sheet)?;
+    let lexicon = committed_file(sheet)?;
     ensure(!lexicon.trim().is_empty(), || {
         "the generated lexicon is empty".to_owned()
     })?;

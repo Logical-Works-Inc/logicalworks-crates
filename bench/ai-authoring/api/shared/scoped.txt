@@ -1,0 +1,53 @@
+## Scoped orchestration (`lgwks_runtime::script`)
+
+- `lgwks_runtime::script::Tenant::new(name: &str) -> Result<Tenant, FlowError>`.
+- `lgwks_runtime::script::Scope`
+  - `fn root(tenant: Tenant) -> Scope`
+  - `fn with_clock(tenant: Tenant, clock: Clock) -> Scope`
+  - `fn enter(&self, step: &str) -> Result<Scope, FlowError>`
+  - `fn path(&self) -> &str`, `fn key(&self) -> StepKey`
+  - `fn token(&self) -> &CancellationToken`
+  - `fn cancel(&self)`, `fn is_cancelled(&self) -> bool`
+- `lgwks_runtime::script::each`
+  ```rust
+  pub async fn each<I, T, F, Fut>(
+      scope: &Scope,
+      step: &str,
+      limit: Option<NonZeroUsize>,
+      items: I,
+      body: F,
+  ) -> Result<Vec<T>, FlowError>
+  where
+      I: IntoIterator,
+      F: Fn(Scope, I::Item) -> Fut,
+      Fut: Future<Output = Result<T, FlowError>>;
+  ```
+  Bounded and ordered: at most `limit` bodies at once, values in input order.
+  Fail-fast and owning: the first error cancels the fan-out, drops every running
+  body, starts no further item, and is returned located at its item's path. No
+  `limit` sizes the fan-out to the machine.
+- `lgwks_runtime::script::within`
+  ```rust
+  pub async fn within<T, Fut>(
+      scope: &Scope,
+      step: &str,
+      limit: Duration,
+      body: Fut,
+  ) -> Result<T, FlowError>
+  where
+      Fut: Future<Output = Result<T, FlowError>>;
+  ```
+  Race `body` against the deadline and against cancellation; on either, the body
+  is dropped. Also `within_on(clock, scope, step, limit, body)`.
+- `lgwks_runtime::script::retry<T, F, Fut>(scope, step, attempts: NonZeroU32, backoff: Duration, body)`
+  where `F: FnMut(Scope, u32) -> Fut, Fut: Future<Output = Result<T, FlowError>>`.
+- `at_most(limit: usize) -> Result<NonZeroUsize, FlowError>`,
+  `attempts(count: u32) -> Result<NonZeroU32, FlowError>`.
+- `FlowError` — `Cancelled { at }`, `TimedOut { at, after }`,
+  `Exhausted { at, attempts, last }`, `Throttled { .. }`, `Failed { at, reason }`,
+  `Transient { at, reason }`, `Bot { at, source }`, `TooDeep { .. }`,
+  `InvalidTenant { .. }`, `InvalidName { .. }`, `InvalidBound { .. }`;
+  constructors `FlowError::failed(reason)`, `FlowError::transient(reason)`,
+  `fn is_cancelled(&self) -> bool`.
+- `lgwks_runtime::script::ResultExt` — `or_fail()` / `or_retry()` on any `Result`.
+

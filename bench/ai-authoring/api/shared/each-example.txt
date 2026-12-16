@@ -1,0 +1,22 @@
+## A bounded fan-out in this API
+
+```rust
+use std::num::NonZeroUsize;
+
+use lgwks_runtime::script::{FlowError, Scope, Tenant, each};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let scope = Scope::root(Tenant::new("demo")?);
+    let pool = Some(NonZeroUsize::new(8).ok_or("a non-zero bound")?);
+    let total: u64 = lgwks_runtime::rt::runtime::block_on(async move {
+        let values = each(&scope, "double", pool, 0u64..100, |_step, value| async move {
+            Ok::<u64, FlowError>(value * 2)
+        })
+        .await?;
+        Ok::<u64, FlowError>(values.into_iter().sum())
+    })?;
+    assert_eq!(total, 9900, "0..100 doubled");
+    Ok(())
+}
+```
+

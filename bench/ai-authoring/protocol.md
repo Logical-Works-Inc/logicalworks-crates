@@ -57,6 +57,8 @@ The hand-written sheets under `api/` are the same shape, the same length
 budget (≤ 250 lines each), and each ends with one small compiling example of a
 bounded fan-out. Each says the model may use only the items on that sheet plus
 `std` and `ai_task_support`. The lexicon arm's context is the generated `docs/script-lexicon.md`.
+The new, fan and script sheets are each joined from parts that `bench.toml` lists under `sheets`. A section
+they share lives once, in `api/shared/`, so the joined sheet is the same text a single file held.
 
 Fairness rules held constant across every cell:
 

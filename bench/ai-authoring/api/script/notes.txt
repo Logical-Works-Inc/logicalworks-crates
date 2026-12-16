@@ -1,0 +1,10 @@
+## Notes
+
+- There is no `join!` / `try_join!` on this surface, and none is needed: `each`
+  bounds a fan-out, `together` joins a fixed set of branches, and a flow that
+  must stop at the first failure uses either. See the sheet's refusals: a macro
+  form that re-spelled those blocks would be a second name for the same bounds.
+- `each` drives its bodies on the task that awaits it and owns them; dropping the
+  future drops every body, so nothing outlives the call.
+- `Host::run` applies the host's default deadline with `within`, under the scope
+  `tenant/<task name>`, and reports the disposition, output and located error.

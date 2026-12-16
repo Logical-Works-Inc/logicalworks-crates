@@ -55,7 +55,7 @@ text = "Plain."
 
 [[arm]]
 name = "solo"
-sheet = "api/sheet.md"
+sheets = ["api/sheet.md"]
 
 [[task]]
 name = "alpha"
