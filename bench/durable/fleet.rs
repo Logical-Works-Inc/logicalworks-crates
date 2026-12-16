@@ -203,6 +203,7 @@ pub(crate) async fn start(rig: &Rig, ordinal: u32) -> Result<Started, BenchError
         return Ok(Started::Finished(Finish::Done));
     }
     let Some(error) = report.error() else {
+        lgwks_std::trace::debug!(ordinal, "a run failed with no flow error on its report");
         return Err(failed(ordinal, &report));
     };
     let parked = matches!(report.disposition(), Disposition::Parked);

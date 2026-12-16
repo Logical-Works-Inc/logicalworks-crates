@@ -170,7 +170,9 @@ pub(crate) fn parse(args: impl IntoIterator<Item = String>) -> Result<Options, B
         options.apply(&arg)?;
     }
     if options.cpu_rounds > 0 && options.body_kind == BodyKind::Timer {
-        return Err(BenchError::CpuRoundsNeedCpuBody);
+        let refusal = BenchError::CpuRoundsNeedCpuBody;
+        lgwks_std::trace::debug!(error = ?refusal, "cli: refusing an argument");
+        return Err(refusal);
     }
     Ok(options)
 }
