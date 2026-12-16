@@ -110,6 +110,7 @@ impl Check {
             .args(&self.arguments)
             .env("RUSTFLAGS", "")
             .env("RUSTC_WORKSPACE_WRAPPER", "")
+            .env("CARGO_TERM_COLOR", "never")
             .output()
         {
             Ok(output) => output,
@@ -131,6 +132,17 @@ impl Check {
 /// whose cause is a compiler this runner does not have for the target.
 fn is_exempt(text: &str) -> bool {
     text.contains(CC_PREFIX) && CC_MISSING.iter().any(|phrase| text.contains(phrase))
+}
+
+/// The lines of a failed check that name its cause: each error, each warning
+/// (`build.warnings = "deny"` fails a check on a warning alone, run 49743768084)
+/// and each `-->` location.
+fn cause_lines(output: &str) -> impl Iterator<Item = &str> {
+    output.lines().filter(|line| {
+        line.starts_with("error")
+            || line.starts_with("warning")
+            || line.trim_start().starts_with("-->")
+    })
 }
 
 /// The host triple, so the matrix always checks the machine it runs on.
@@ -295,7 +307,7 @@ fn run(out: &mut impl Write, targets: &[String]) -> Result<Summary, MatrixError>
                 Verdict::Exempt => {
                     summary.exempt = summary.exempt.saturating_add(1);
                     no_c_toolchain = true;
-                    for line in output.lines().filter(|line| line.starts_with("error")) {
+                    for line in cause_lines(&output) {
                         writeln!(out, "          {line}")?;
                     }
                     writeln!(
@@ -305,7 +317,7 @@ fn run(out: &mut impl Write, targets: &[String]) -> Result<Summary, MatrixError>
                 }
                 Verdict::Fail => {
                     summary.failures = summary.failures.saturating_add(1);
-                    for line in output.lines().filter(|line| line.starts_with("error")) {
+                    for line in cause_lines(&output) {
                         writeln!(out, "          {line}")?;
                     }
                 }
@@ -381,7 +393,7 @@ fn main() -> ExitCode {
 
 #[cfg(test)]
 mod tests {
-    use super::{Verdict, checks_for, is_exempt};
+    use super::{Verdict, cause_lines, checks_for, is_exempt};
 
     /// The exemption needs both halves: a cc-rs refusal *and* a missing tool.
     #[test]
@@ -394,6 +406,22 @@ mod tests {
         assert!(
             !is_exempt(partial),
             "a cc-rs failure with no missing tool is not the exemption"
+        );
+    }
+
+    /// A denied warning fails a check with no error of its own, so the report
+    /// names the warning and where it is, and drops cargo's progress lines.
+    #[test]
+    fn a_failure_reports_its_warnings_errors_and_locations() {
+        let output = "    Checking lgwks_deps v14.0.0\nwarning: unused import: `std::os::fd`\n  --> src/lib.rs:3:5\n\nerror: warnings are denied by `build.warnings` configuration\n";
+        assert_eq!(
+            cause_lines(output).collect::<Vec<_>>(),
+            [
+                "warning: unused import: `std::os::fd`",
+                "  --> src/lib.rs:3:5",
+                "error: warnings are denied by `build.warnings` configuration",
+            ],
+            "the cause of a denied warning reaches the log"
         );
     }
 
