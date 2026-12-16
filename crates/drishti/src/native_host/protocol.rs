@@ -111,7 +111,7 @@ impl JsonValue {
     pub const fn string_value(&self) -> Option<&String> {
         match *self {
             Self::String(ref text) => Some(text),
-            _ => None,
+            Self::Number(_) | Self::Bool(_) | Self::Null | Self::Array(_) | Self::Object(_) => None,
         }
     }
 
@@ -126,7 +126,9 @@ impl JsonValue {
     pub const fn array_value(&self) -> Option<&Vec<JsonValue>> {
         match *self {
             Self::Array(ref items) => Some(items),
-            _ => None,
+            Self::String(_) | Self::Number(_) | Self::Bool(_) | Self::Null | Self::Object(_) => {
+                None
+            }
         }
     }
 
@@ -141,7 +143,7 @@ impl JsonValue {
     pub const fn object_value(&self) -> Option<&BTreeMap<String, JsonValue>> {
         match *self {
             Self::Object(ref map) => Some(map),
-            _ => None,
+            Self::String(_) | Self::Number(_) | Self::Bool(_) | Self::Null | Self::Array(_) => None,
         }
     }
 

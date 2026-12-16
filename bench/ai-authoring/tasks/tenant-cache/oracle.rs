@@ -5,7 +5,7 @@
 //! timing. No sleeps anywhere.
 
 use ai_trial::{CacheError, solve};
-use lgwks_bot::rt::runtime::Runtime;
+use lgwks_runtime::rt::runtime::Runtime;
 
 /// The runtime every test drives its futures on.
 fn runtime() -> Result<Runtime, std::io::Error> {
@@ -120,7 +120,7 @@ fn dropping_mid_flight_leaves_the_cache_usable() -> Result<(), Box<dyn std::erro
             let token = token(tenant);
             async move { solve(tenant, "drop", &token).await }
         }));
-        let _ = lgwks_bot::rt::time::timeout(std::time::Duration::from_millis(1), pending).await;
+        let _ = lgwks_runtime::rt::time::timeout(std::time::Duration::from_millis(1), pending).await;
     });
     match runtime.block_on(solve("alpha", "drop", &token("alpha"))) {
         Ok(value) => assert_eq!(value, expected("alpha", "drop"), "the cache still resolves"),

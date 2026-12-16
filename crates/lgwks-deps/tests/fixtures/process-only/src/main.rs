@@ -8,6 +8,6 @@
 //
 // The dependency is the subject: the test reads its closure, so the binary
 // links it by name, which also answers cargo's `unused_dependencies` lint.
-use lgwks_bot as _;
+use lgwks_runtime as _;
 
 fn main() {}

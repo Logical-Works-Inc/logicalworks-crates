@@ -184,7 +184,7 @@ impl Error for VendorError {
             // forbidden in this workspace, and a closure cannot spell the
             // unsizing coercion the way a return type can.
             Self::NoTree { ref cause, .. } => cause.as_ref().map(io_error_source),
-            _ => None,
+            Self::TreeUnreadable { .. } | Self::ChecksumUnreadable { .. } => None,
         }
     }
 }

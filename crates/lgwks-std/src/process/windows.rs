@@ -2,7 +2,7 @@
 //!
 //! The Unix primitives this module matches — signal a process, observe it,
 //! capture its descendants, name it by its start — have no `std` form on
-//! Windows, and the Win32 calls below are the operating system's own boundary
+//! Windows, and this module's Win32 calls are the operating system's own boundary
 //! for them (the NT syscall numbers are not a stable interface; `kernel32` is).
 //! Admitted by the Director's ruling of 2026-10-12: `unsafe` for direct system
 //! calls only, behind FFI isolation, with a Miri proof.

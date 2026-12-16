@@ -11,8 +11,8 @@ impl AstMetrics {
     /// Fold one visited node into the running metrics.
     ///
     /// Called once per node of a walk, so this is where the three accumulators
-    /// are kept monotone: `nodes` saturates instead of wrapping (unreachable at
-    /// any real tree size, but the bound is stated rather than assumed),
+    /// are kept monotone: `nodes` saturates instead of wrapping (no real tree
+    /// is that large, but the bound is stated rather than assumed),
     /// `max_depth` keeps the deepest branch seen, and `has_syntax_issues` is
     /// sticky: once an `ERROR` or `MISSING` node is seen, no later clean node
     /// may clear it, because the walk has no way to unsee it.
@@ -95,7 +95,7 @@ pub fn inspect_ast<'t, L: LanguageExt>(
 /// ancestors it has descended through and nothing else, so the traversal
 /// retains state proportional to active depth and never to a node's fan-out
 /// (#277). The previous hand-rolled frame walk reached each child through
-/// `ast_grep_core::Node::child` by index, and that call is `O(index)` on a node
+/// `ast_grep_core::Node::child` by index, and that call scans up to the index on a node
 /// whose visible children are not its structural ones — which is exactly what a
 /// recovery-heavy parse produces. The measured cost was quadratic in fan-out: a
 /// 16 KiB source of unbalanced delimiters, 16 385 nodes wide and 2 deep, spent
@@ -130,7 +130,7 @@ pub(super) fn inspect_ast_with_pending<'t, L: LanguageExt>(
     inspect_ts_node(root.get_inner_node(), stop_after_nodes, stop_after_depth)
 }
 
-/// Inspects a raw `tree_sitter::Node` in one cursor pass, taking an O(1)
+/// Inspects a raw `tree_sitter::Node` in one cursor pass, taking one
 /// `has_error()` check at the root so clean trees skip `cursor.node()`,
 /// `is_error()`, `is_missing()`, and byte-span queries on every node (#1147).
 pub(super) fn inspect_ts_node(

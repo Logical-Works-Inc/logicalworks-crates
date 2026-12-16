@@ -2,7 +2,7 @@
 (* bot-spec.sml                                                         *)
 (*                                                                      *)
 (* A machine-checked specification of the spec/condition layer of       *)
-(* lgwks_bot: the loop-free boolean condition language of the Evaluate  *)
+(* lgwks_runtime: the loop-free boolean condition language of the Evaluate  *)
 (* verb, its budgeted evaluator, and the capability gate that turns     *)
 (* conditions into fired entries and a replayable record.               *)
 (*                                                                      *)

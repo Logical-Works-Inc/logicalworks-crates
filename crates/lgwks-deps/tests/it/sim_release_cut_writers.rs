@@ -151,7 +151,7 @@ fn sim_release_cut_a_refused_cut_runs_again_over_the_tree_as_it_is() -> TestResu
     refused_changed(&root, &before, &after, last)?;
     let again = lgwks_deps::release_pins::read_tree(&root)?;
     let plan = [
-        ("lgwks_bot".to_owned(), "13.1.0".to_owned()),
+        ("lgwks_runtime".to_owned(), "13.1.0".to_owned()),
         ("lgwks_std".to_owned(), "8.1.0".to_owned()),
     ];
     let next = lgwks_deps::release_pins::cut(&again, &plan)?;

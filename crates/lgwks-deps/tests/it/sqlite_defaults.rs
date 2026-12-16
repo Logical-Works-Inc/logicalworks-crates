@@ -11,6 +11,7 @@
 
 use lgwks_deps::rusqlite::Connection;
 use lgwks_deps::sqlite::{SqliteError, migrate, open};
+use lgwks_deps::storefront::rusqlite::OptionalExtension;
 use lgwks_deps::storefront::{rusqlite as storefront_engine, sqlite as storefront_sqlite};
 
 use crate::lock_fixture::Scratch;
@@ -79,13 +80,7 @@ fn a_cached_statement_is_prepared_once_per_connection() -> TestResult {
     let lookup = "SELECT v FROM kv WHERE k = ?1";
     for key in 0..64_i64 {
         let mut statement = connection.prepare_cached(lookup)?;
-        let found: Option<String> = statement
-            .query_row([key], |row| row.get(0))
-            .map(Some)
-            .or_else(|error| match error {
-                storefront_engine::Error::QueryReturnedNoRows => Ok(None),
-                other => Err(other),
-            })?;
+        let found: Option<String> = statement.query_row([key], |row| row.get(0)).optional()?;
         assert_eq!(found, None, "an empty table answers no row");
     }
     let cached = connection.prepare_cached(lookup)?;

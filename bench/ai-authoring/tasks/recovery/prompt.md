@@ -27,12 +27,12 @@ pub async fn recover(
 
 ```rust
 pub const fn width(&self) -> u32   // how many units the world has
-pub async fn unit(&self, scope: &lgwks_bot::script::Scope, index: u32)
+pub async fn unit(&self, scope: &lgwks_runtime::script::Scope, index: u32)
     -> Result<u64, ai_task_support::recovery::UnitError>
 ```
 
 `UnitError::Unit { index }` names the index that failed. A unit that succeeds
-**records its own value durably**, through `lgwks_bot::script::remember`, under
+**records its own value durably**, through `lgwks_runtime::script::remember`, under
 the step name `ai_task_support::recovery::unit_step(index)`. That is the whole
 point: a unit whose record is committed does not run its body again on a later
 attempt at the same step. The harness counts each unit body inside the record, so

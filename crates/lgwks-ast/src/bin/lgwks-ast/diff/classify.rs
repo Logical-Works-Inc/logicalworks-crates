@@ -2,9 +2,9 @@
 //!
 //! A change is widening when it admits more work, a wider domain, a looser
 //! bound or a removed deadline; narrowing when it is the reverse; neutral when
-//! the source does not fix a direction. The rules are stated per word, so a new
-//! word must decide its own direction rather than inherit one from the shape of
-//! its line.
+//! the source does not fix a direction. The rules are stated per word in
+//! `ROLES`, never read from the shape of a line, and a word no row names moves
+//! no direction.
 
 use lgwks_ast::script::Kind;
 
@@ -27,13 +27,53 @@ const UNITS: [(&str, u128); 4] = [
     ("h", 3_600_000_000_000),
 ];
 
+/// What a step's word means to a diff: the subject that names it, or the one
+/// bound whose direction can move.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Role {
+    /// `step` and `run`: the subject is the step's name or callee.
+    Named,
+    /// `retry`: how many attempts a step gets.
+    Attempts,
+    /// `each`: how many items run at once.
+    FanOut,
+    /// `within`: how long the work may run.
+    Deadline,
+    /// `observe`: a domain the flow reads.
+    Observe,
+    /// `act`: a domain the flow changes.
+    Act,
+    /// Every other word: no name and no bound with a direction.
+    Plain,
+}
+
+/// The words a diff gives a role. `Kind` is `#[non_exhaustive]`, so a word
+/// a newer `lgwks_ast` adds is `Role::Plain` until a row here names it.
+const ROLES: [(Kind, Role); 7] = [
+    (Kind::Step, Role::Named),
+    (Kind::Run, Role::Named),
+    (Kind::Retry, Role::Attempts),
+    (Kind::Each, Role::FanOut),
+    (Kind::Within, Role::Deadline),
+    (Kind::Observe, Role::Observe),
+    (Kind::Act, Role::Act),
+];
+
+/// The role `kind` plays, as `ROLES` names it.
+pub(super) fn role(kind: Kind) -> Role {
+    match ROLES.iter().find(|&&(word, _)| word == kind) {
+        Some(&(_, named)) => named,
+        None => Role::Plain,
+    }
+}
+
 /// Classify a subject change on a matched step.
 pub(super) fn subject(kind: Kind, from: &str, to: &str) -> (Class, String) {
-    match kind {
-        Kind::Retry => attempts(from, to),
-        Kind::Each => fan_out(from, to),
-        Kind::Within => deadline(from, to),
-        _ => (
+    match role(kind) {
+        Role::Attempts => attempts(from, to),
+        Role::FanOut => fan_out(from, to),
+        Role::Deadline => deadline(from, to),
+        Role::Observe | Role::Act | Role::Named | Role::Plain => (
             Class::Neutral,
             "the subject changed, and this word's subject has no direction".to_owned(),
         ),
@@ -99,24 +139,24 @@ fn waiting_of(detail: &str) -> Option<&str> {
 
 /// Classify a step the head revision adds.
 pub(super) fn added(kind: Kind) -> (Class, String) {
-    match kind {
-        Kind::Observe => (
+    match role(kind) {
+        Role::Observe => (
             Class::Widening,
             "a new `observe` domain is read where nothing was read before".to_owned(),
         ),
-        Kind::Act => (
+        Role::Act => (
             Class::Widening,
             "a new `act` domain changes the world where nothing did before".to_owned(),
         ),
-        Kind::Retry => (
+        Role::Attempts => (
             Class::Widening,
             "a retry admits further attempts where one failure used to end the step".to_owned(),
         ),
-        Kind::Within => (
+        Role::Deadline => (
             Class::Narrowing,
             "a `within` adds a deadline where the step ran without one".to_owned(),
         ),
-        _ => (
+        Role::FanOut | Role::Named | Role::Plain => (
             Class::Neutral,
             "the step is new, and no bound it carries moved in a widening direction".to_owned(),
         ),
@@ -125,24 +165,24 @@ pub(super) fn added(kind: Kind) -> (Class, String) {
 
 /// Classify a step the head revision removes.
 pub(super) fn removed(kind: Kind) -> (Class, String) {
-    match kind {
-        Kind::Within => (
+    match role(kind) {
+        Role::Deadline => (
             Class::Widening,
             "a `within` was removed: the work now runs without a deadline".to_owned(),
         ),
-        Kind::Observe => (
+        Role::Observe => (
             Class::Narrowing,
             "the domain is no longer observed".to_owned(),
         ),
-        Kind::Act => (
+        Role::Act => (
             Class::Narrowing,
             "the domain is no longer acted on".to_owned(),
         ),
-        Kind::Retry => (
+        Role::Attempts => (
             Class::Narrowing,
             "the retry bound is gone: one attempt where there were several".to_owned(),
         ),
-        _ => (
+        Role::FanOut | Role::Named | Role::Plain => (
             Class::Neutral,
             "the step was removed, and removing it widens no bound".to_owned(),
         ),
@@ -263,11 +303,10 @@ fn scaled(number: &str, scale: u128) -> Option<u128> {
     if whole.is_empty() && fraction.is_empty() {
         return None;
     }
-    let whole: u128 = if whole.is_empty() {
-        0
-    } else {
-        whole.parse().ok()?
-    };
+    let whole = whole.chars().try_fold(0_u128, |sum, digit| {
+        sum.checked_mul(10)?
+            .checked_add(u128::from(digit.to_digit(10)?))
+    })?;
     let mut total = whole.checked_mul(scale)?;
     let mut place = scale;
     for digit in fraction.chars() {

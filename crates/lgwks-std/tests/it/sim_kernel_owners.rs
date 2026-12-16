@@ -63,7 +63,7 @@ fn rank(mechanism: ContainmentMechanism) -> u64 {
         // the implementation orders anywhere else fails the sweep below, which
         // forces this model to name it rather than absorb it silently. The
         // `MECHANISMS` list above is what makes the sweep ask about it.
-        _ => 5,
+        ContainmentMechanism::JobObject | _ => 5,
     }
 }
 

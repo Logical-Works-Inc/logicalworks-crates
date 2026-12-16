@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use ai_task_support::Fetcher;
 use futures::{StreamExt, TryStreamExt, stream};
-use lgwks_bot::rt::time::timeout;
+use lgwks_runtime::rt::time::timeout;
 
 #[derive(Debug)]
 pub enum SolveError {

@@ -13,7 +13,7 @@ use std::time::Duration;
 /// The error type this task resolves.
 pub use ai_task_support::aggregate::SolveError as SolveError;
 use ai_task_support::Fetcher;
-use lgwks_bot::script::{FlowError, Scope, Tenant, within};
+use lgwks_runtime::script::{FlowError, Scope, Tenant, within};
 
 /// Remember the first id whose fetch failed, ignoring every later one.
 ///
@@ -30,7 +30,7 @@ fn record_first_failure(failed: &Mutex<Option<u32>>, id: u32) {
     }
 }
 
-lgwks_bot::script! {
+lgwks_runtime::script! {
     /// Fetch every id, four at a time, and sum the values.
     flow gather(
         ids: Vec<u32>,

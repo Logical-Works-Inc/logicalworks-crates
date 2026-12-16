@@ -44,7 +44,7 @@ fn encode_value(value: &JsonValue) -> String {
                 .collect();
             format!("{{{}}}", parts.join(","))
         }
-        _ => String::from("null"),
+        JsonValue::Null | _ => String::from("null"),
     }
 }
 

@@ -22,16 +22,16 @@ type TestResult = Result<(), Box<dyn Error>>;
 type Release = (String, String);
 
 /// One release row of `CHANGELOG.md`.
-struct Row {
+pub(crate) struct Row {
     /// The crates the row names, each with its version.
-    released: Vec<Release>,
+    pub(crate) released: Vec<Release>,
     /// The row's notes page, as written.
     link: Option<String>,
 }
 
 /// One release row, such as
 /// `- lgwks_std 4.1.2 / lgwks_deps 7.1.0 - 2026-11-13: [notes](docs/changelog/x.md)`.
-fn release_row(row: &str) -> Option<Row> {
+pub(crate) fn release_row(row: &str) -> Option<Row> {
     let body = row.strip_prefix("- ")?;
     let (released, rest) = body.split_once(" - ")?;
     let released = released
@@ -47,7 +47,7 @@ fn release_row(row: &str) -> Option<Row> {
 }
 
 /// The rows under `## Releases, newest first`, newest first.
-fn release_rows(changelog: &str) -> Vec<&str> {
+pub(crate) fn release_rows(changelog: &str) -> Vec<&str> {
     changelog
         .lines()
         .skip_while(|line| *line != "## Releases, newest first")
@@ -126,7 +126,10 @@ fn the_newest_changelog_row_is_the_manifests() -> TestResult {
         );
     }
     let scaffold = page("crates/lgwks-deps/src/bin/lgwks/new.rs")?;
-    for (constant, package) in [("BOT_VERSION", "lgwks_bot"), ("STD_VERSION", "lgwks_std")] {
+    for (constant, package) in [
+        ("BOT_VERSION", "lgwks_runtime"),
+        ("STD_VERSION", "lgwks_std"),
+    ] {
         let prefix = format!("const {constant}: &str = \"");
         let pinned = scaffold
             .lines()
@@ -163,7 +166,7 @@ fn context7_tags_the_newest_release() -> TestResult {
     }
     // Every manifest version is tagged too, one tag per crate. The newest row
     // alone let a crate that did not move in that cut keep an older tag: on
-    // 2026-11-21 the index named `lgwks_bot-v8.4.0` and `drishti-v0.1.5` while
+    // 2026-11-21 the index named `lgwks_runtime-v8.4.0` and `drishti-v0.1.5` while
     // the manifests carried 9.0.0 and 0.2.0.
     for directory in CRATES {
         let (name, version) = identity(directory)?;
@@ -266,26 +269,35 @@ fn both_indexes_name_the_newest_ledger_part_first() -> TestResult {
     Ok(())
 }
 
-/// A release is recorded in governance: the newest ledger part names every
-/// crate and version of the newest changelog row. A cut with no ledger entry
-/// still passed the suite (Director 2026-11-14: "DOCS, GOVERNANCE AND RELEASE
-/// ISNT UPDATED").
+/// A release is recorded: the notes page the newest changelog row links names
+/// every crate and version of the row, and its newest entry lists receipts. A
+/// cut with no notes still passed the suite (Director 2026-11-14: "DOCS,
+/// GOVERNANCE AND RELEASE ISNT UPDATED"). The page is a ledger part or a
+/// section of `CHANGELOG.md`, since a new ledger part is a doc the estate does
+/// not keep (Director 2026-12-14). In `CHANGELOG.md` the notes are the section
+/// whose heading names every pair of the row, so an older release's section
+/// and its receipts never stand in for the newest.
 #[test]
-fn the_newest_ledger_part_names_the_newest_release() -> TestResult {
+fn the_newest_release_notes_name_the_release_and_its_receipts() -> TestResult {
     let changelog = page("CHANGELOG.md")?;
     let newest = release_rows(&changelog)
         .first()
         .copied()
         .ok_or("CHANGELOG.md has no release row")?;
     let row = release_row(newest).ok_or("the newest row is not a release row")?;
-    let part = newest_ledger_part()?;
-    let ledger = page(&format!("docs/governance/{part}"))?;
+    let part = row.link.ok_or("the newest row links no notes page")?;
+    let ledger = page(&part)?;
+    let in_changelog = links_the_changelog(&part);
+    let entry = if in_changelog {
+        release_section(&ledger, &row.released).ok_or_else(|| {
+            format!("CHANGELOG.md has no `## ` heading naming every pair of {newest}")
+        })?
+    } else {
+        ledger.as_str()
+    };
     for release in &row.released {
         let named = format!("{} {}", release.0, release.1);
-        assert!(
-            ledger.contains(&named),
-            "docs/governance/{part} has no entry naming {named}"
-        );
+        assert!(entry.contains(&named), "{part} has no entry naming {named}");
     }
     // A receipt names a test that exists: the 2026-12-10 entry listed tests by
     // hand, and nothing held a renamed or never-written one to the tree.
@@ -300,26 +312,89 @@ fn the_newest_ledger_part_names_the_newest_release() -> TestResult {
         .iter()
         .map(fs::read_to_string)
         .collect::<Result<Vec<_>, _>>()?;
-    let receipts = newest_receipts(&ledger)
-        .ok_or_else(|| format!("docs/governance/{part}: the newest entry has no Receipts block"))?;
+    let receipts = if in_changelog {
+        receipts_in(entry)
+    } else {
+        newest_receipts(entry)
+    }
+    .ok_or_else(|| format!("{part}: the newest entry has no Receipts block"))?;
     assert!(
         !receipts.is_empty(),
-        "docs/governance/{part}: the newest entry names no receipt"
+        "{part}: the newest entry names no receipt"
     );
     for receipt in receipts {
         let defined = format!("fn {receipt}(");
         assert!(
             texts.iter().any(|text| text.contains(&defined)),
-            "docs/governance/{part} cites {receipt}, which no crate defines"
+            "{part} cites {receipt}, which no crate defines"
         );
     }
     Ok(())
 }
 
-/// The test names the newest entry of a ledger part lists under `Receipts`:
-/// each backticked snake-case name in that block; `None` with no such block.
+/// Whether a row's notes link names the root `CHANGELOG.md`, however the path
+/// is spelled: `./CHANGELOG.md` reads the same page, so it must be held the same way.
+fn links_the_changelog(link: &str) -> bool {
+    let mut parts = Vec::new();
+    for component in std::path::Path::new(link).components() {
+        match component {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                if parts.pop().is_none() {
+                    return false;
+                }
+            }
+            std::path::Component::Normal(name) => parts.push(name),
+            std::path::Component::RootDir | std::path::Component::Prefix(_) => return false,
+        }
+    }
+    parts == [std::ffi::OsStr::new("CHANGELOG.md")]
+}
+
+/// Every spelling of a link to the root changelog is the changelog, and a page
+/// elsewhere or above the root is not.
+#[test]
+fn a_changelog_link_is_read_however_it_is_spelled() {
+    for link in [
+        "CHANGELOG.md",
+        "./CHANGELOG.md",
+        "././CHANGELOG.md",
+        "docs/../CHANGELOG.md",
+    ] {
+        assert!(links_the_changelog(link), "{link} names the root changelog");
+    }
+    for link in [
+        "docs/CHANGELOG.md",
+        "../CHANGELOG.md",
+        "/CHANGELOG.md",
+        "CHANGELOG.md.bak",
+    ] {
+        assert!(!links_the_changelog(link), "{link} is another page");
+    }
+}
+
+/// The `## ` section of `page` whose heading names every pair of `released`,
+/// as `name version` between ` / `, from its heading line on; `None` with no such
+/// section.
+fn release_section<'page>(page: &'page str, released: &[Release]) -> Option<&'page str> {
+    page.split("\n## ").skip(1).find(|section| {
+        section.lines().next().is_some_and(|heading| {
+            released.iter().all(|pair| {
+                let named = format!("{} {}", pair.0, pair.1);
+                heading.split(" / ").any(|pair| pair == named)
+            })
+        })
+    })
+}
+
+/// The test names the newest entry of a ledger part lists under `Receipts`.
 fn newest_receipts(ledger: &str) -> Option<Vec<&str>> {
-    let entry = ledger.split("\n## ").nth(1)?;
+    receipts_in(ledger.split("\n## ").nth(1)?)
+}
+
+/// The test names one entry lists under `Receipts`: each backticked snake-case
+/// name in that block; `None` with no such block.
+fn receipts_in(entry: &str) -> Option<Vec<&str>> {
     let (_, rest) = entry.split_once("\n- Receipts")?;
     let block = rest.split("\n- ").next()?;
     let names = block
@@ -342,6 +417,25 @@ fn a_receipt_is_read_from_the_newest_entry_alone() {
     let ledger = "# L\n\n## new\n\n- `V7Generator` ships.\n- Receipts:\n  - `sim_a_b`, which `holds`;\n  - `the_c`.\n- **Not claimed**: `not_this`.\n\n## old\n\n- Receipts: `old_one`.\n";
     assert_eq!(newest_receipts(ledger), Some(vec!["sim_a_b", "the_c"]));
     assert_eq!(newest_receipts("# L\n\n## new\n\n- no receipts\n"), None);
+}
+
+/// A changelog row is held to the section its heading names: an older release's
+/// section, with receipts of its own, does not stand in for a newer row, and a
+/// heading that names only some of the row's pairs is not its section.
+#[test]
+fn a_release_section_is_the_one_whose_heading_names_every_pair() {
+    let page = "# Changelog\n\n## a 0.2.0 / b 1.0.0\n\n- Receipts: `new_one`.\n\n## a 0.1.0\n\n- Receipts: `old_one`.\n";
+    let pair = |name: &str, version: &str| (name.to_owned(), version.to_owned());
+    let newest = release_section(page, &[pair("a", "0.2.0"), pair("b", "1.0.0")]);
+    assert_eq!(newest.and_then(receipts_in), Some(vec!["new_one"]));
+    let older = release_section(page, &[pair("a", "0.1.0")]);
+    assert_eq!(older.and_then(receipts_in), Some(vec!["old_one"]));
+    assert_eq!(release_section(page, &[pair("a", "0.3.0")]), None);
+    assert_eq!(
+        release_section(page, &[pair("a", "0.2.0"), pair("c", "1.0.0")]),
+        None
+    );
+    assert_eq!(release_section(page, &[pair("a", "0.2")]), None);
 }
 
 /// A release moves every lock that pins a member by path: the bench and

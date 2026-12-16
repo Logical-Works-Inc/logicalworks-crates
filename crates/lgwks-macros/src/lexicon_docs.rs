@@ -42,7 +42,7 @@ fn doc_table() -> String {
     table("//! ")
 }
 
-/// The first word's example, indented as the body of a `lgwks_bot::script!`
+/// The first word's example, indented as the body of a `lgwks_runtime::script!`
 /// block.
 fn wrapped_example() -> String {
     LEXICON
@@ -274,7 +274,7 @@ fn a_guarantee_whose_test_is_gone_is_refused() {
     assert!(
         matches!(
             resolve(&Evidence::Sim {
-                file: "crates/lgwks-bot/tests/it/script_flow.rs",
+                file: "crates/lgwks-runtime/tests/it/script_flow.rs",
                 test: "a_deadline_that_passes_fails_the_step_as_timed_out",
             }),
             Err(PageError::NotSimulation(_))
@@ -353,9 +353,9 @@ fn page_header(number: usize, total: usize) -> String {
 /// What the first page says before the words.
 fn intro() -> String {
     format!(
-        "\nEverything needed to write `lgwks_bot::script!` flows. A script is one or \
+        "\nEverything needed to write `lgwks_runtime::script!` flows. A script is one or \
          more `flow`s inside the macro:\n\n\
-         ```rust\nlgwks_bot::script! {{\n{}}}\n```\n\
+         ```rust\nlgwks_runtime::script! {{\n{}}}\n```\n\
          Each line is one step: it starts with one of the words below, or it is a \
          line of Rust. A line ending in `:` opens a block of the lines indented four \
          spaces beneath it. Inside a flow, `scope` is the current step's scope. A \
@@ -539,7 +539,7 @@ fn the_lexicon_pages_hold_every_word_once_within_the_size_law() -> Result<(), Pa
 /// `src/lexicon.md` this test reads.
 const FRONT_PAGES: [&str; 4] = [
     "crates/lgwks-std",
-    "crates/lgwks-bot",
+    "crates/lgwks-runtime",
     "crates/lgwks-ast",
     "crates/lgwks-deps",
 ];
@@ -555,11 +555,11 @@ const PAGE_URL: &str = concat!(
     "/blob/main/docs/script-lexicon.md"
 );
 
-/// Where a crate page reaches `Scope`, which only `lgwks_bot` can link by
+/// Where a crate page reaches `Scope`, which only `lgwks_runtime` can link by
 /// path: its source in the manifest's `repository`.
 const SCOPE_URL: &str = concat!(
     env!("CARGO_PKG_REPOSITORY"),
-    "/blob/main/crates/lgwks-bot/src/script/scope.rs"
+    "/blob/main/crates/lgwks-runtime/src/script/scope.rs"
 );
 
 /// What every crate's front page opens with: the way in, one example and the
@@ -571,7 +571,7 @@ fn front() -> String {
          language this workspace ships. Each crate page also documents its own library \
          front door; `script!` is the supported orchestration interface, not the only \
          way to use every crate.\n\n\
-         ```text\nlgwks_bot::script! {{\n{}}}\n```\n\
+         ```text\nlgwks_runtime::script! {{\n{}}}\n```\n\
          Each line is one step. It starts with one of the words below, or it is a \
          line of Rust, passed through as written. What each word refuses and \
          guarantees is on [the one-page lexicon]({PAGE_URL}).\n\n\

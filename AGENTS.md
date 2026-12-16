@@ -37,7 +37,7 @@ crate?" is no, and the decision is recorded in `contract/APPROVED.toml`.
 There are three dependency surfaces and one standalone parser:
 
 - `lgwks_std`: the core surface.
-- `lgwks_bot`: async, runners, and the actor roles.
+- `lgwks_runtime`: async, runners, and the actor roles.
 - `lgwks_deps`: everything else, the **storefront**. The end user installs it
   and selects features by name; ADR 0003 records why that selection starts empty.
 - `lgwks_ast`: standalone, and the one parser. It reads source in many
@@ -47,7 +47,7 @@ There are three dependency surfaces and one standalone parser:
   direction of 2026-10-08, #383). It is not a candidate for other capability;
   do not grow it into a fourth surface.
 
-If a capability exists in `std`, `lgwks_std`, `lgwks_bot`, or `lgwks_ast`, use
+If a capability exists in `std`, `lgwks_std`, `lgwks_runtime`, or `lgwks_ast`, use
 it. A **new** third-party dependency is an optional, feature-gated edge of
 `lgwks_deps`, registered in `contract/APPROVED.toml` with `owner =
 "lgwks_deps"`. It is on by default unless ADR 0003 records its cost or a declared
@@ -56,7 +56,7 @@ no owner, and refuses an approval with no authored edge.
 
 ## The dependency policy (2026-09-12)
 
-1. The surfaces are `std`, `bot`, and `deps`; `ast` is the one standalone crate.
+1. The surfaces are `std`, `runtime`, and `deps`; `ast` is the one standalone crate.
 2. `lgwks_deps` is the install-and-select storefront: every other dependency is
    an optional feature there, on by default unless ADR 0003 records its cost or
    a declared target denies it.

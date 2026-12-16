@@ -6,7 +6,7 @@ Part of [production readiness](../production-readiness.md), §4, nine axes.
 
 Covered and gated: `lgwks_std` under `--features full` (lane `tests-std-full`), two
 `lgwks_deps` single-feature checks (`feat-deps-tokio`, `feat-deps-ml`).
-Also gated are five `lgwks_bot` legs: `feat-bot` for no-default and default,
+Also gated are five `lgwks_runtime` legs: `feat-bot` for no-default and default,
 `feat-bot-all` for `net`+`process`+`fs`+`signal` and all features, and
 `wasi-boundary` for `wasm32-wasip1` with `rt`. The lane `grammar-matrix` tests each
 `lgwks_ast` grammar alone, and RON flow parsing is gated as well. It does **not**

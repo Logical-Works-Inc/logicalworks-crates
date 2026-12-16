@@ -4,10 +4,10 @@
 
 Pages: page 1 · [page 2](script-lexicon-2.md) · [page 3](script-lexicon-3.md) · [page 4](script-lexicon-4.md) · [page 5](script-lexicon-5.md).
 
-Everything needed to write `lgwks_bot::script!` flows. A script is one or more `flow`s inside the macro:
+Everything needed to write `lgwks_runtime::script!` flows. A script is one or more `flow`s inside the macro:
 
 ```rust
-lgwks_bot::script! {
+lgwks_runtime::script! {
     flow count(items: Vec<u8>) -> usize:
         give back items.len()
 }

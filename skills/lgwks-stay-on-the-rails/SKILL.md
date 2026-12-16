@@ -23,7 +23,7 @@ The runtime holds AI-written code to rails as the borrow checker holds memory. I
 | An HTTP listener | `serve` or `App` | `skills/lgwks-serve-an-app/SKILL.md` |
 | A new `Cargo.toml` edge | The owner in the replacement map | `skills/lgwks-std-first/SKILL.md` |
 
-The rt layer is `lgwks_bot::rt`, whose modules are outside the promise. Name only what a skill above names, and pin an exact version if you do.
+The rt layer is `lgwks_runtime::rt`, whose modules are outside the promise. Name only what a skill above names, and pin an exact version if you do.
 
 ## Code that is refused
 
@@ -52,7 +52,7 @@ The runtime owns the cleanup so a leak cannot start. Each row names its proof in
 | G2: a child or a test leaves temp files | Closed by the private `TMPDIR` and the per-test census | ADR 0077, ADR 0078 |
 | G2b: a test leaves a live process | Closed on Linux only | ADR 0082; macOS has no subreaper |
 | A child that writes to a fixed temp path | Open, stated as not claimed | ADR 0077 |
-| A descendant that escapes by `setsid`, or is orphaned before cleanup | Open off Linux's cgroup and subreaper; Windows job object pending | `crates/lgwks-bot/src/rt/supervise/outcome.rs` |
+| A descendant that escapes by `setsid`, or is orphaned before cleanup | Open off Linux's cgroup and subreaper; Windows job object pending | `crates/lgwks-runtime/src/rt/supervise/outcome.rs` |
 | A tool that ignores `TMPDIR` (`xcrun`) | Mitigated by an age sweep, not closed | ADR 0079 |
 
 The heap counter's own dependency is tracked as gap 1133. Issue 1128 holds every other class and its state: read it before you claim one is closed.

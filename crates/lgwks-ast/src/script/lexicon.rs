@@ -420,7 +420,7 @@ pub struct Word {
     kind: Kind,
     /// Where it may stand.
     position: Position,
-    /// The `lgwks_bot::script` primitive the word expands to a call of.
+    /// The `lgwks_runtime::script` primitive the word expands to a call of.
     primitive: &'static str,
     /// Its written forms.
     forms: &'static [Form],
@@ -455,7 +455,7 @@ impl Word {
         self.position
     }
 
-    /// The `lgwks_bot::script` primitive the word expands to a call of, as
+    /// The `lgwks_runtime::script` primitive the word expands to a call of, as
     /// Markdown: code in backticks, and prose, such as a word that expands to
     /// plain Rust, as prose.
     ///
@@ -597,7 +597,30 @@ pub(crate) fn block_words() -> String {
                 Kind::If.spelling(),
                 Kind::Else.spelling()
             )),
-            kind => Some(format!("`{}`", kind.spelling())),
+            kind @ Kind::Flow
+            | kind @ Kind::Each
+            | kind @ Kind::Within
+            | kind @ Kind::Retry
+            | kind @ Kind::Together
+            | kind @ Kind::Step
+            | kind @ Kind::For
+            | kind @ Kind::Run
+            | kind @ Kind::Observe
+            | kind @ Kind::Act
+            | kind @ Kind::GiveBack
+            | kind @ Kind::Fail
+            | kind @ Kind::Graph
+            | kind @ Kind::Saga
+            | kind @ Kind::Whenever
+            | kind @ Kind::Justify
+            | kind @ Kind::Remember
+            | kind @ Kind::Admit
+            | kind @ Kind::Ready
+            | kind @ Kind::Approval
+            | kind @ Kind::Fetch
+            | kind @ Kind::Ask
+            | kind @ Kind::Send
+            | kind @ Kind::Serve => Some(format!("`{}`", kind.spelling())),
         })
         .collect();
     words.push(format!("`{} x = <block>:`", Kind::Let.spelling()));

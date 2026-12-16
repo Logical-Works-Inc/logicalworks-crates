@@ -47,11 +47,11 @@ fn is_change(change: &Value, kind: &str, class: &str) -> bool {
 }
 
 /// A script the language accepts, at the top of its file.
-const ACCEPTED: &str =
-    "lgwks_bot::script! {\n    flow add(x: u32) -> u32:\n        within 20ms:\n            x\n}\n";
+const ACCEPTED: &str = "lgwks_runtime::script! {\n    flow add(x: u32) -> u32:\n        within 20ms:\n            x\n}\n";
 
 /// A script the language refuses at its file's line 3, column 23: the `exit`.
-const REFUSED: &str = "lgwks_bot::script! {\n    flow stop():\n        std::process::exit(1)\n}\n";
+const REFUSED: &str =
+    "lgwks_runtime::script! {\n    flow stop():\n        std::process::exit(1)\n}\n";
 
 #[test]
 fn map_prints_every_script_and_skips_build_output() -> TestResult {
@@ -68,7 +68,7 @@ fn map_prints_every_script_and_skips_build_output() -> TestResult {
     );
     assert!(
         out.starts_with(
-            "src/deep/flows.rs:1:12: script!\nflow add(x: u32) -> u32  @2\n  within 20ms  @3\n"
+            "src/deep/flows.rs:1:16: script!\nflow add(x: u32) -> u32  @2\n  within 20ms  @3\n"
         ),
         "the map names the invocation at its macro name (`script`, column 12) and renders its flow and step at their lines:\n{out}"
     );
@@ -200,7 +200,7 @@ fn a_missing_path_and_an_unknown_word_refuse_with_the_usage() -> TestResult {
 
 /// Two flows whose plain Rust shares one shape (`let _ = _.get(0)`, at lines 3
 /// and 7), and one line of another.
-const RECURRING: &str = "lgwks_bot::script! {\n    flow first(site: u32) -> u32:\n        let seen = site.get(1)\n        site.note(seen).await?\n        give back site\n    flow second(site: u32) -> u32:\n        let other = site.get(2)\n        give back site\n}\n";
+const RECURRING: &str = "lgwks_runtime::script! {\n    flow first(site: u32) -> u32:\n        let seen = site.get(1)\n        site.note(seen).await?\n        give back site\n    flow second(site: u32) -> u32:\n        let other = site.get(2)\n        give back site\n}\n";
 
 #[test]
 fn census_prints_the_recurring_shapes_and_never_gates() -> TestResult {
@@ -276,27 +276,28 @@ fn an_empty_tree_is_clean_and_says_so() -> TestResult {
 // ── script diff (#655) ──────────────────────────────────────────────────────
 
 /// A flow that ends by giving back a value.
-const GIVE_BACK: &str = "lgwks_bot::script! {\n    flow add() -> u32:\n        give back 1\n}\n";
+const GIVE_BACK: &str =
+    "lgwks_runtime::script! {\n    flow add() -> u32:\n        give back 1\n}\n";
 
 /// The same flow with one `act` domain added above the value.
-const ACT_ADDED: &str = "lgwks_bot::script! {\n    flow add() -> u32:\n        act store::put on site with item\n        give back 1\n}\n";
+const ACT_ADDED: &str = "lgwks_runtime::script! {\n    flow add() -> u32:\n        act store::put on site with item\n        give back 1\n}\n";
 
 /// A flow whose retry admits `3` attempts.
-const RETRY_THREE: &str = "lgwks_bot::script! {\n    flow add(x: u32) -> u32:\n        retry up to 3 times:\n            x\n}\n";
+const RETRY_THREE: &str = "lgwks_runtime::script! {\n    flow add(x: u32) -> u32:\n        retry up to 3 times:\n            x\n}\n";
 /// The same flow raised to `5` attempts.
-const RETRY_FIVE: &str = "lgwks_bot::script! {\n    flow add(x: u32) -> u32:\n        retry up to 5 times:\n            x\n}\n";
+const RETRY_FIVE: &str = "lgwks_runtime::script! {\n    flow add(x: u32) -> u32:\n        retry up to 5 times:\n            x\n}\n";
 
 /// A retry that waits `10ms` between attempts.
-const RETRY_WAIT_TEN: &str = "lgwks_bot::script! {\n    flow add(x: u32) -> u32:\n        retry up to 3 times, waiting 10ms:\n            x\n}\n";
+const RETRY_WAIT_TEN: &str = "lgwks_runtime::script! {\n    flow add(x: u32) -> u32:\n        retry up to 3 times, waiting 10ms:\n            x\n}\n";
 
 /// The same retry waiting `50ms`.
-const RETRY_WAIT_FIFTY: &str = "lgwks_bot::script! {\n    flow add(x: u32) -> u32:\n        retry up to 3 times, waiting 50ms:\n            x\n}\n";
+const RETRY_WAIT_FIFTY: &str = "lgwks_runtime::script! {\n    flow add(x: u32) -> u32:\n        retry up to 3 times, waiting 50ms:\n            x\n}\n";
 
 /// A flow bounded by a `20ms` deadline.
-const WITHIN: &str = "lgwks_bot::script! {\n    flow add(x: u32) -> u32:\n        within 20ms:\n            retry up to 3 times:\n                x\n}\n";
+const WITHIN: &str = "lgwks_runtime::script! {\n    flow add(x: u32) -> u32:\n        within 20ms:\n            retry up to 3 times:\n                x\n}\n";
 
 /// The same flow with the deadline removed, so the retry runs unbounded.
-const WITHIN_REMOVED: &str = "lgwks_bot::script! {\n    flow add(x: u32) -> u32:\n        retry up to 3 times:\n            x\n}\n";
+const WITHIN_REMOVED: &str = "lgwks_runtime::script! {\n    flow add(x: u32) -> u32:\n        retry up to 3 times:\n            x\n}\n";
 
 /// Run `script diff` on two roots under `tree`.
 fn diff(
@@ -461,7 +462,7 @@ fn a_new_flow_widens_and_an_approval_marker_clears_it() -> TestResult {
         tree.path(),
         "head/flows.rs",
         &format!(
-            "{GIVE_BACK}lgwks_bot::script! {{\n    flow audit() -> u32:\n        give back 1\n}}\n"
+            "{GIVE_BACK}lgwks_runtime::script! {{\n    flow audit() -> u32:\n        give back 1\n}}\n"
         ),
     )?;
     let (document, code) = diff_json(tree.path(), "base", "head")?;
@@ -475,7 +476,8 @@ fn a_new_flow_widens_and_an_approval_marker_clears_it() -> TestResult {
         "approved/flows.rs",
         &format!(
             "// lgwks-architecture-approved: the audit flow is the new capability\n{}{}",
-            GIVE_BACK, "lgwks_bot::script! {\n    flow audit() -> u32:\n        give back 1\n}\n"
+            GIVE_BACK,
+            "lgwks_runtime::script! {\n    flow audit() -> u32:\n        give back 1\n}\n"
         ),
     )?;
     let (approved, code) = diff_json(tree.path(), "base", "approved")?;
@@ -513,10 +515,10 @@ fn a_removed_within_widens_and_does_not_invent_a_new_retry() -> TestResult {
 }
 
 /// A new deadline whose body is a new `act` domain.
-const NESTED_ACT: &str = "lgwks_bot::script! {\n    flow add() -> u32:\n        within 20ms:\n            act store::put on site with item\n            1\n}\n";
+const NESTED_ACT: &str = "lgwks_runtime::script! {\n    flow add() -> u32:\n        within 20ms:\n            act store::put on site with item\n            1\n}\n";
 
 /// A `step` whose body is the one deadline.
-const STEPPED_WITHIN: &str = "lgwks_bot::script! {\n    flow add() -> u32:\n        step work:\n            within 20ms:\n                1\n}\n";
+const STEPPED_WITHIN: &str = "lgwks_runtime::script! {\n    flow add() -> u32:\n        step work:\n            within 20ms:\n                1\n}\n";
 
 #[test]
 fn a_widening_nested_in_a_new_or_removed_block_still_gates() -> TestResult {
@@ -640,7 +642,7 @@ fn diff_refuses_a_wrong_shape_of_argument_and_a_refused_script() -> TestResult {
 #[cfg(feature = "lang-rust")]
 fn generated(attempts: u32) -> String {
     format!(
-        "lgwks_bot::script! {{\n    flow seeded(x: u32) -> u32:\n        retry up to {attempts} times:\n            x\n}}\n"
+        "lgwks_runtime::script! {{\n    flow seeded(x: u32) -> u32:\n        retry up to {attempts} times:\n            x\n}}\n"
     )
 }
 

@@ -29,7 +29,7 @@ page is evidence of that approval; it is not a signed artifact.
 
 ## Ownership and alternatives
 
-`std`, `lgwks_std`, `lgwks_bot`, and `lgwks_ast` supply no tensor compute,
+`std`, `lgwks_std`, `lgwks_runtime`, and `lgwks_ast` supply no tensor compute,
 neural-network layers, transformer model execution, or checkpoint-compatible
 subword tokenisation. The alternatives considered were Burn 0.22.0-pre.3, the
 `ort` ONNX Runtime bindings 2.0.0-rc.13, and `tch-rs`/libtorch. Candle was

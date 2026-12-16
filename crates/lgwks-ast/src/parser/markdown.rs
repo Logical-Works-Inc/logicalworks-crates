@@ -27,8 +27,8 @@ pub(super) const MARKDOWN: &str = "markdown";
 ///   low is a crash.
 ///
 /// One pass over the bytes, and four `usize`s of state: no line is buffered, no
-/// allocation is made, and the walk stops at the first line over the bound, so a
-/// hostile source costs `O(bytes)` and nothing else. Returning `None` for a
+/// allocation is made, and the walk stops at the first line over the bound.
+/// Returning `None` for a
 /// source inside the bound is the whole contract — the deepest count *within* the
 /// bound is not interesting to a caller, who has already been told it passed.
 ///
@@ -147,8 +147,8 @@ fn opens_code_fence(line: &str) -> bool {
 ///
 /// The refusal is [`ParseError::ContainerNestingTooDeep`]; `None` means the
 /// source is inside [`MAX_MARKDOWN_CONTAINERS_PER_LINE`] and the grammar may see
-/// it. The check is `O(bytes)` with `O(1)` state, and it runs after the byte
-/// bound so an oversized source is still refused as oversized.
+/// it. The check runs after the byte bound, so an oversized source is still
+/// refused as oversized.
 pub(super) fn validate_markdown_containers(
     source: &str,
     name: &'static str,

@@ -122,7 +122,7 @@ fn app_edge(source: metadata::DependencySource) -> DirectEdge {
 /// The five surfaces this repository's register declares (INV-DEP-1).
 const SURFACES: [&str; 5] = [
     "lgwks_std",
-    "lgwks_bot",
+    "lgwks_runtime",
     "lgwks_deps",
     "lgwks_ast",
     "lgwks_macros",

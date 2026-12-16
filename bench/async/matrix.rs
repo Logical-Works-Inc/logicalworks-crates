@@ -8,7 +8,7 @@ use std::sync::Arc;
 use lgwks_std::trace::info;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use lgwks_bot::rt::supervise::Supervisor;
+use lgwks_runtime::rt::supervise::Supervisor;
 use tokio::task::JoinSet;
 
 use crate::support::{
@@ -26,7 +26,7 @@ fn refuse(row: &'static str, refusal: RowError) -> Result<Receipt, RowError> {
 }
 // ── The §3 workload matrix ─────────────────────────────────────────────────
 
-/// One row of the workload matrix: a scenario lgwks_bot can actually drive
+/// One row of the workload matrix: a scenario lgwks_runtime can actually drive
 /// today, and the receipt it produces.
 ///
 /// A row is a case rather than a test: each one drives the public surface, runs
@@ -55,7 +55,7 @@ impl Receipt {
     pub(crate) fn of(
         row: &'static str,
         shape: &'static str,
-        stats: &lgwks_bot::rt::supervise::Stats,
+        stats: &lgwks_runtime::rt::supervise::Stats,
         work_units: u64,
     ) -> Self {
         Self {
@@ -77,7 +77,10 @@ impl Receipt {
 /// sleeping between counts: a sleep would burn wall time the row does not own,
 /// and a spin would burn a core and change the timings the same process
 /// reports.
-async fn drain_to(supervisor: &mut Supervisor, total: usize) -> lgwks_bot::rt::supervise::Stats {
+async fn drain_to(
+    supervisor: &mut Supervisor,
+    total: usize,
+) -> lgwks_runtime::rt::supervise::Stats {
     drain_supervisor(supervisor, completed_target(total)).await;
     supervisor.stats()
 }
@@ -88,7 +91,7 @@ async fn drain_to(supervisor: &mut Supervisor, total: usize) -> lgwks_bot::rt::s
 /// whose bodies are cancelled can reach its completion count and still hold
 /// permits for tasks nobody has reaped. A drain that stopped at the count would
 /// report a clean run over a supervisor that has leaked work.
-async fn drain_until_idle(supervisor: &mut Supervisor) -> lgwks_bot::rt::supervise::Stats {
+async fn drain_until_idle(supervisor: &mut Supervisor) -> lgwks_runtime::rt::supervise::Stats {
     // `wait_idle` returns only once the task set is empty; the caller's receipt checks the
     // ended count.
     supervisor.wait_idle().await;
@@ -455,8 +458,8 @@ async fn row_sustained_burst_reconnect() -> Result<Receipt, RowError> {
 /// *given* attempt, so reusing an attempt id would make the second record's
 /// `IntentAdmitted` an out-of-order append rather than history. A fresh attempt
 /// id per record is what makes this a history of distinct facts.
-fn history_key(attempt: usize) -> Result<lgwks_bot::effect::EffectKey, RowError> {
-    use lgwks_bot::effect::{
+fn history_key(attempt: usize) -> Result<lgwks_runtime::effect::EffectKey, RowError> {
+    use lgwks_runtime::effect::{
         ActionDigest, ActionId, AttemptId, EffectIdentity, EnvironmentEpoch, EnvironmentId,
         FlowRevision, RunId,
     };
@@ -488,7 +491,7 @@ fn row_durable_history(
     records: usize,
     shape: &'static str,
 ) -> Result<Receipt, RowError> {
-    use lgwks_bot::journal::{EffectEvent, EffectJournal, FileJournal};
+    use lgwks_runtime::journal::{EffectEvent, EffectJournal, FileJournal};
 
     let journal_error = |step| move |source| RowError::Journal { step, source };
     std::fs::create_dir_all(dir).map_err(RowError::Scratch)?;
@@ -643,7 +646,7 @@ impl Matrix {
 /// The durable-history rows are not here: they block on the disk, so the caller runs
 /// them through [`Matrix::durable_rows`] once this future has finished.
 pub(crate) async fn workload_matrix() -> Matrix {
-    info!("§3 workload matrix — every row lgwks_bot can drive today\n");
+    info!("§3 workload matrix — every row lgwks_runtime can drive today\n");
     let mut matrix = Matrix::default();
     matrix.record("sequential-composition", row_sequential_composition().await);
     matrix.record(

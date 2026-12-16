@@ -23,7 +23,7 @@ continuing journal continues without the host doing anything
 (`durable_dispatch::the_controller_continues_its_own_journal_on_the_shipped_append_path`).
 
 Measured, not estimated
-(`cargo run --locked --release -p lgwks_bot --example journal_continuation`,
+(`cargo run --locked --release -p lgwks_runtime --example journal_continuation`,
 Apple silicon, one run each, the shipped trigger):
 
 | | default allocator | `MallocSpaceEfficient=1` |

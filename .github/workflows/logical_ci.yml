@@ -113,7 +113,7 @@ jobs:
         continue-on-error: true
         run: |
           mkdir -p "$CARGO_HOME"
-          printf '[profile.test.package."*"]\nopt-level = 1\n\n[profile.test.package.lgwks_bot]\nopt-level = 1\n' >> "$CARGO_HOME/config.toml"
+          printf '[profile.test.package."*"]\nopt-level = 1\n\n[profile.test.package.lgwks_runtime]\nopt-level = 1\n' >> "$CARGO_HOME/config.toml"
       # ci/property-and-loom selects the subject's property tests with
       # nextest's filterset and probes `cargo nextest --version` first, so a
       # runner without it seals A02 UNMEASURED in 142 ms on every run
@@ -181,7 +181,7 @@ jobs:
           export LCI_VERIFY_DIR="$RUNNER_TEMP/lci"
           "$LCI_VERIFY_DIR/lci-verify-${LCI_PLATFORM}"
       # The engine hides its state directory from each lane in a mount namespace
-      # (`lgwks_bot::Confinement::deny_beneath`: bwrap, else `unshare -m -r`). Ubuntu 24.04
+      # (`lgwks_runtime::Confinement::deny_beneath`: bwrap, else `unshare -m -r`). Ubuntu 24.04
       # restricts unprivileged user namespaces with AppArmor, and the hosted runner's root lifts
       # that for this job alone.
       - name: Allow the lanes' mount namespace

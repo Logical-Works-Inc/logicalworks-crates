@@ -14,25 +14,25 @@ together, and keep blocking work off the driving thread.** No reactor, no
 worker pool. The shape is `block_on` over a future, and `block_on(join_all(..))`
 over a vector of `spawn_blocking` closures that each read one file.
 
-`lgwks_bot` builds on this: `Bot::tick` polls every source in bounded
+`lgwks_runtime` builds on this: `Bot::tick` polls every source in bounded
 concurrent waves (`MAX_IN_FLIGHT_POLLS = 32`) and fires actions sequentially.
 The tick executor itself uses no `futures` or `async-trait`; its synchronous
 path remains `lgwks_std::task`. The bot's separate runtime feature reaches
 tokio through the `lgwks_deps` storefront.
 
-**Async tier: `lgwks_bot` (the async and runner surface of this workspace).** Timers, wakeable
+**Async tier: `lgwks_runtime` (the async and runner surface of this workspace).** Timers, wakeable
 channels, async sockets, and a multi-threaded worker pool cannot be built on
 `std` without an I/O reactor and `unsafe`. The `lgwks_std` crate holds no reactor and
 keeps `unsafe` to its two named syscall modules (INV-STD-UNSAFE-1).
-So `lgwks_bot` wraps **tokio core** through the `lgwks_deps` storefront,
+So `lgwks_runtime` wraps **tokio core** through the `lgwks_deps` storefront,
 and `tokio` is registered in `contract/APPROVED.toml` with
 `owner = "lgwks_deps"`. The gate refuses any other workspace crate that authors
 a `tokio` edge, so this facade is the single entry. The shape is a
-`lgwks_bot::rt::runtime::Runtime` whose `block_on` awaits
-`lgwks_bot::rt::task::join_all_bounded(4, ..)` over 64 futures that each
-`sleep` one millisecond (from `lgwks_bot::rt::time`) and return their index.
+`lgwks_runtime::rt::runtime::Runtime` whose `block_on` awaits
+`lgwks_runtime::rt::task::join_all_bounded(4, ..)` over 64 futures that each
+`sleep` one millisecond (from `lgwks_runtime::rt::time`) and return their index.
 
-What `lgwks_bot` adds over importing `tokio` directly:
+What `lgwks_runtime` adds over importing `tokio` directly:
 
 - **A curated surface.** tokio compiles `default-features = false` with
   `rt` always on and `rt-multi-thread` added only on native targets; `time`,
@@ -45,9 +45,9 @@ What `lgwks_bot` adds over importing `tokio` directly:
   `JoinSet` gives completion order and no ceiling.
 - **Timers safe to build early.** tokio's `sleep`/`timeout` capture the runtime
   at construction and panic before the runtime is entered; the
-  `lgwks_bot::rt::time` wrappers defer construction to first poll.
+  `lgwks_runtime::rt::time` wrappers defer construction to first poll.
 
-**Boundary.** `lgwks_bot` is not a realtime scheduler, and worker-thread
+**Boundary.** `lgwks_runtime` is not a realtime scheduler, and worker-thread
 completion order is nondeterministic, only `join_all_bounded` result order is
 guaranteed. `net` sockets do not pass the HTTP egress policy; a caller applies
 policy before connecting. `fs` operations occupy a blocking thread (not

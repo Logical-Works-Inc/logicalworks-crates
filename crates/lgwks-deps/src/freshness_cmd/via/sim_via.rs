@@ -63,28 +63,28 @@ fn entries_split_into_name_version_and_source() {
 
 #[test]
 fn a_package_a_registry_dependency_pulls_in_comes_through_that_dependency() {
-    // Issue #702: bevy_ecs is stale because lgwks_bot pulls it in.
+    // Issue #702: bevy_ecs is stale because lgwks_runtime pulls it in.
     let graph = Graph::new(&[
-        local("app", &["lgwks_bot", "serde"]),
+        local("app", &["lgwks_runtime", "serde"]),
         registry("bevy_ecs", "0.19.1", &["bevy_ptr"]),
         registry("bevy_ptr", "0.19.1", &[]),
-        registry("lgwks_bot", "3.1.0", &["bevy_ecs"]),
+        registry("lgwks_runtime", "3.1.0", &["bevy_ecs"]),
         registry("serde", "1.0.0", &[]),
     ]);
     assert!(graph.via(0).is_empty(), "a member comes through nothing");
     assert_eq!(
         graph.via(1),
-        ["lgwks_bot"],
-        "bevy_ecs comes through lgwks_bot"
+        ["lgwks_runtime"],
+        "bevy_ecs comes through lgwks_runtime"
     );
     assert_eq!(
         graph.via(2),
-        ["lgwks_bot"],
+        ["lgwks_runtime"],
         "so does what bevy_ecs pulls in"
     );
     assert_eq!(
         graph.via(3),
-        ["lgwks_bot"],
+        ["lgwks_runtime"],
         "a direct dependency is its own edge"
     );
     assert_eq!(graph.via(4), ["serde"], "serde is declared by the member");

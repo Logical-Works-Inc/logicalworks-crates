@@ -2,7 +2,7 @@
 //! from a nextest run of exactly the named tests.
 //!
 //! A map entry names its test as `binary::test`, and nextest names its own as
-//! `lgwks_bot::binary$test`, so the two never agree on a prefix. A tail that
+//! `lgwks_runtime::binary$test`, so the two never agree on a prefix. A tail that
 //! follows any of the three separators the spellings use (`::`, `$`, a space)
 //! joins them without accepting a different test whose name merely starts the
 //! same way.
@@ -517,11 +517,11 @@ mod tests {
                     "ignored" => "<skipped message=\"ignored\"/>",
                     _ => "",
                 };
-                format!("    <testcase classname=\"lgwks_bot::it\" name=\"{}\" time=\"0.010\">{child}</testcase>", entry.0)
+                format!("    <testcase classname=\"lgwks_runtime::it\" name=\"{}\" time=\"0.010\">{child}</testcase>", entry.0)
             })
             .collect();
         format!(
-            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<testsuites><testsuite name=\"lgwks_bot\" tests=\"{}\">\n{}\n  </testsuite></testsuites>\n",
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<testsuites><testsuite name=\"lgwks_runtime\" tests=\"{}\">\n{}\n  </testsuite></testsuites>\n",
             cases.len(),
             body.join("\n")
         )
@@ -644,8 +644,8 @@ mod tests {
                      <testsuite name=\"@setup-script:build-churn-slot\" tests=\"1\">\
                      <testcase name=\"build-churn-slot\" classname=\"@setup-script:build-churn-slot\" time=\"0.261\"/>\
                      </testsuite>\n\
-                     <testsuite name=\"lgwks_bot\" tests=\"1\">\
-                     <testcase name=\"{test}\" classname=\"lgwks_bot::it\" time=\"0.010\"/>\
+                     <testsuite name=\"lgwks_runtime\" tests=\"1\">\
+                     <testcase name=\"{test}\" classname=\"lgwks_runtime::it\" time=\"0.010\"/>\
                      </testsuite></testsuites>"
                 ),
             )?;
@@ -670,14 +670,14 @@ mod tests {
         );
         let outcomes = vec![
             (
-                "lgwks_bot::it$a::one".to_owned(),
+                "lgwks_runtime::it$a::one".to_owned(),
                 Observed {
                     status: "ok".to_owned(),
                     millis: 1.0,
                 },
             ),
             (
-                "lgwks_bot::it$a::one_more".to_owned(),
+                "lgwks_runtime::it$a::one_more".to_owned(),
                 Observed {
                     status: "failed".to_owned(),
                     millis: 2.0,

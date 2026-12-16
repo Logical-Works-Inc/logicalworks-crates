@@ -110,7 +110,10 @@ fn explain_refusal(error: &LegacyError) -> Refusal {
         | LegacyError::TooManyDatasets { .. } => Refusal::bound(format!(
             "{error}; raise it with --max-bytes, --max-records or --max-pages"
         )),
-        _ => Refusal::whole(error.to_string()),
+        LegacyError::UnknownStatement { .. }
+        | LegacyError::EmptySentence { .. }
+        | LegacyError::BadLineRange { .. }
+        | _ => Refusal::whole(error.to_string()),
     }
 }
 

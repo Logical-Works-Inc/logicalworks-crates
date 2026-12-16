@@ -9,18 +9,18 @@ only the quickstart.
 ### Automation that runs unattended
 
 - A bot that watches an endpoint, a file, or a queue and acts when something
-  changes, rather than on every timer tick. → `lgwks_bot`
+  changes, rather than on every timer tick. → `lgwks_runtime`
 - A webhook- or cron-driven job that retries with backoff and is safe to kill
-  mid-flight. → `lgwks_bot` for the loop, `lgwks_std::retry` for the policy
+  mid-flight. → `lgwks_runtime` for the loop, `lgwks_std::retry` for the policy
 - Long-running background work that cancels cleanly on shutdown, without a
-  leaked task or a loop that never ends. → `lgwks_bot::rt::supervise`
+  leaked task or a loop that never ends. → `lgwks_runtime::rt::supervise`
 
 ### Giving an agent real authority, safely
 
 - An LLM-driven or rule-driven agent that must not be able to do more than you
   granted it. Every verb checks a capability proof before it acts, so "what can
   this agent touch?" is answerable from its grant set rather than from a reading
-  of the code. → `lgwks_bot`. You bring the model; this is the execution
+  of the code. → `lgwks_runtime`. You bring the model; this is the execution
   substrate, not a model client.
 
 ### HTTP and data without an async runtime
@@ -55,10 +55,10 @@ only the quickstart.
 
 ## What these crates are not
 
-- **Not an agent framework.** `lgwks_bot` runs your logic and gates its
+- **Not an agent framework.** `lgwks_runtime` runs your logic and gates its
   authority. Its `ask` word calls a model through a host's `ModelPort`, and it
   ships no provider, prompt library or tool router.
-- **Not an async runtime.** `lgwks_bot::rt` is a curated surface over tokio,
+- **Not an async runtime.** `lgwks_runtime::rt` is a curated surface over tokio,
   which owns the engine. Parity and the deliberate divergences are documented in
   [`docs/async-parity.md`](async-parity.md).
 - **Not a telemetry backend.** `lgwks_std::trace` re-exports `tracing` and ships
@@ -74,16 +74,16 @@ problems, and where the boundary between them lies.
 
 | If you're looking for | You'll find first | How this differs |
 |---|---|---|
-| An LLM agent framework | Rig, ADK-Rust, AutoAgents, Metalcraft, neuron, anda | Those own model integration: providers, prompts, tool schemas, orchestration. `lgwks_bot` owns none of that. It is the layer beneath: what the agent is permitted to do, and a loop that terminates on request. The two compose. |
+| An LLM agent framework | Rig, ADK-Rust, AutoAgents, Metalcraft, neuron, anda | Those own model integration: providers, prompts, tool schemas, orchestration. `lgwks_runtime` owns none of that. It is the layer beneath: what the agent is permitted to do, and a loop that terminates on request. The two compose. |
 | Zero-trust agents | Symbiont, ZeroTrustAgent, agentmesh | The same premise at a narrower boundary. See [Agent security](#agent-security). |
-| Background job processing | fang, backie, apalis, tokio-cron-scheduler | Those are queue- and database-backed workers. `lgwks_bot` provides bounded in-process supervision, for work owned by the process rather than by a broker. |
+| Background job processing | fang, backie, apalis, tokio-cron-scheduler | Those are queue- and database-backed workers. `lgwks_runtime` provides bounded in-process supervision, for work owned by the process rather than by a broker. |
 | Multi-language parsing | tree-sitter-language-pack, rust-code-analysis, ast-grep | The same grammars. `lgwks_ast` narrows the surface to one `Language` enum, one AST type, and typed diagnostics carrying spans, selectable by cargo feature so only the shipped grammars compile. |
 | Blocking HTTP without an async runtime | `ureq`, `reqwest::blocking` | `lgwks_std::http` is the same approach with rustls-only TLS and no tokio, alongside JSON, retry, and time, so a CLI depends on one crate rather than five. |
 
 ### Agent security
 
 Agent security practice has converged on a shared vocabulary: deny by default,
-runtime gating, tool allowlists, task-scoped permissions. `lgwks_bot`
+runtime gating, tool allowlists, task-scoped permissions. `lgwks_runtime`
 implements the first two under those names.
 
 - **Runtime gating.** Every verb invokes `Auth::check(&self.required_caps())?`
@@ -105,6 +105,6 @@ The two conventional options for Rust background work are a fire-and-forget
 database- or broker-backed queue for work that must.
 
 Neither covers the common case: work that is in-process, long-lived, and
-required to stop cleanly on shutdown. `lgwks_bot::rt::supervise` is that middle.
+required to stop cleanly on shutdown. `lgwks_runtime::rt::supervise` is that middle.
 Concurrency is bounded, tasks are tracked rather than detached, and a cancelled
 loop stops without waiting on a body that will never observe the cancellation.

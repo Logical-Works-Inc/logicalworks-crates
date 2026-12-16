@@ -24,7 +24,7 @@ here reproduces the tables: they record the run that made them. The ways whose
 sources remain each run one scenario per call:
 
 ```text
-cargo run --release --locked -p lgwks_bot --example compare_orchestration -- <way> <scenario>
+cargo run --release --locked -p lgwks_runtime --example compare_orchestration -- <way> <scenario>
 (cd bench/orchestration/go && go run . <scenario>)
 (cd bench/orchestration/node && node pool.mjs <scenario>)    # or effect.mjs
 ```
@@ -40,7 +40,7 @@ Third-party code is pinned by checksum file or lockfile:
 | way | what it is | why it is here |
 |---|---|---|
 | `rust-script` | `script!` flow (`each` / `retry` / `within`) | the subject |
-| `rust-join_all` | `lgwks_bot::rt::task::join_all_bounded` + a hand retry/timeout loop | the estate's own primitive, written by hand |
+| `rust-join_all` | `lgwks_runtime::rt::task::join_all_bounded` + a hand retry/timeout loop | the estate's own primitive, written by hand |
 | `rust-joinset` | tokio `JoinSet` + `Semaphore` + hand retry/timeout, stop on first error | what most tokio code reaches for |
 | `python-asyncio` | `asyncio.TaskGroup` + `Semaphore` + `asyncio.timeout` | stdlib structured concurrency (3.11+) |
 | `python-trio` | Trio nursery + `Semaphore` + `fail_after` | the origin of structured concurrency ([Smith 2018][nursery]) |

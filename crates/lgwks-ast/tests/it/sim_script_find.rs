@@ -176,7 +176,11 @@ fn invocation(
     item: u32,
     accepted: bool,
 ) -> Planted {
-    let prefix = if rng.chance(500) { "lgwks_bot::" } else { "" };
+    let prefix = if rng.chance(500) {
+        "lgwks_runtime::"
+    } else {
+        ""
+    };
     let (open, close) = match rng.below(3) {
         0 => ("(", ");"),
         1 => ("[", "];"),

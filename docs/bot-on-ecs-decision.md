@@ -79,7 +79,7 @@ Each step must leave the gate (`./scripts/ci-local.sh`) green.
    operation trace. Admission is all-or-nothing: every presently knowable unmet
    need is reported in one attributed `NeedSet`, and a registry with a duplicate
    identifier is refused rather than dispatched by declaration order. See
-   [the materializer](guides/lgwks-bot/domains.md);
+   [the materializer](guides/lgwks-runtime/domains.md);
    `experience/invariants/sdk.yaml` records it as landed.
 
    The crate doc used to argue that the absence was a design position rather than
@@ -98,7 +98,7 @@ Each step must leave the gate (`./scripts/ci-local.sh`) green.
    virtual implementations. ✅ **Closed as already satisfied**, 2026-09-21. Two
    time layers exist and both are tested. The first, `lgwks_std::time`, is pure RFC 3339
    format and parse plus calendar arithmetic over `SystemTime` (INV-TIME-PURE).
-   The second, `lgwks_bot::rt::time`, supplies `sleep`, `sleep_until`, `timeout`,
+   The second, `lgwks_runtime::rt::time`, supplies `sleep`, `sleep_until`, `timeout`,
    `interval`, `Instant` and `Elapsed`. #152 later added the declared
    `rt::clock::Clock`, virtual or wall, so a deadline names the clock that governs
    it (`docs/async-parity.md` §4.1). The settlement policy

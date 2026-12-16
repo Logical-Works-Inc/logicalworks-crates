@@ -37,7 +37,7 @@ reason the crate needs loop budgets rather than total functions.
 theorems are about `bot-spec.sml`'s own datatypes — `BExpr`, `Entry`, `LExpr`,
 `Grant = string -> bool`, `Env = num -> num` — which are a hand-written abstract
 model of the layer, not the Rust. Nothing here proves that
-`crates/lgwks-bot/src/spec.rs` implements the model. There is no
+`crates/lgwks-runtime/src/spec.rs` implements the model. There is no
 `automata`-style or `cake`-style refinement relation, no extraction, no
 translation validation, and no proof about any Rust program.
 
@@ -114,4 +114,4 @@ kernel still checked every inference, and the warning appears between `T2_MONO` 
 
 ## Relationship to the rest of the repository
 
-This directory is evidence, not a build input. Nothing in the crate compiles it, no gate reads it, and it is not on the road to a release — it is here so the design claims in `docs/guides/lgwks-bot/` can be checked against something stronger than prose where that is honestly possible, and so the places where it is not possible are written down.
+This directory is evidence, not a build input. Nothing in the crate compiles it, no gate reads it, and it is not on the road to a release — it is here so the design claims in `docs/guides/lgwks-runtime/` can be checked against something stronger than prose where that is honestly possible, and so the places where it is not possible are written down.

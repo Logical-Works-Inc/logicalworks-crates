@@ -46,7 +46,7 @@ struct Approval {
 fn approvals() -> impl Strategy<Value = Vec<Approval>> {
     let approval = (
         (0u8..20, 0u8..40),
-        proptest::sample::select(&["lgwks_std", "lgwks_bot", "lgwks_deps", "lgwks_ast"][..]),
+        proptest::sample::select(&["lgwks_std", "lgwks_runtime", "lgwks_deps", "lgwks_ast"][..]),
         proptest::sample::select(&["MIT", "Apache-2.0", "MIT OR Apache-2.0", "BSD-3-Clause"][..]),
         proptest::sample::subsequence(&["normal", "build", "dev"][..], 1..=3),
     );

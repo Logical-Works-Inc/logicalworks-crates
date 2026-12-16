@@ -29,14 +29,14 @@ fail-fast = { max-fail = 1, terminate = "immediate" }
 # is a binary: a first version through /bin/sh and lockf lost the DYLD_* variables
 # macOS removes at a protected binary, and a proc-macro crate's tests failed to
 # load libstd). The setup script builds it once per run, in the target directory
-# the run already uses, so a job that builds only lgwks_bot still has it. The
+# the run already uses, so a job that builds only lgwks_runtime still has it. The
 # wrapper needs none of the storefront's features: with them the build took
 # about 150 s of a hosted macOS archive job (run 41630759634, when the
 # storefront still carried gpui, removed by ADR 0097); without, 13.5 s cold
 # locally. A test still on the macOS default TMPDIR (a plain
 # `cargo nextest run`, the mutation gate) runs on the shared RAM volume
 # `/Volumes/lgwks-test-tmp` at one slot per core instead: on disk the full
-# lgwks_bot suite took 671 s (2026-11-11), with its files on a RAM disk 144 s.
+# lgwks_runtime suite took 671 s (2026-11-11), with its files on a RAM disk 144 s.
 [scripts.setup.build-churn-slot]
 command = ['cargo', 'build', '--locked', '-p', 'lgwks_deps', '--no-default-features', '--bin', 'churn-slot']
 
@@ -73,7 +73,7 @@ include = [
 # so a sibling test forked meanwhile can fail to spawn with EAGAIN (main CI run
 # 37091933076). It runs with every test slot to itself.
 #
-# It is a module of lgwks_bot's one integration binary (#272), so the filter
+# It is a module of lgwks_runtime's one integration binary (#272), so the filter
 # names the module path inside `it`. nextest still runs each test as its own
 # process, so the override applies per test exactly as it did per binary.
 #
@@ -89,7 +89,7 @@ include = [
 # wait for. The tests, their threads and their exclusivity are unchanged, only
 # their place in the order.
 [[profile.default.overrides]]
-filter = 'package(lgwks_bot) & binary(it) & test(/^journal_scale::/)'
+filter = 'package(lgwks_runtime) & binary(it) & test(/^journal_scale::/)'
 threads-required = 'num-test-threads'
 priority = 100
 
@@ -108,7 +108,7 @@ success-output = 'immediate'
 # passing test's output is otherwise discarded. It is Linux-only, so it runs in
 # the container leg, whose pid namespace is its own.
 [[profile.default.overrides]]
-filter = 'package(lgwks_bot) & binary(it) & test(/^process_fire::/)'
+filter = 'package(lgwks_runtime) & binary(it) & test(/^process_fire::/)'
 threads-required = 'num-test-threads'
 priority = 100
 success-output = 'immediate'
@@ -121,7 +121,7 @@ success-output = 'immediate'
 # the test is killed and fails. It runs with every test slot to itself: beside the
 # rest of a three-crate run on one Mac it took 89.7 s and 82.4 s, all contention.
 [[profile.default.overrides]]
-filter = 'package(lgwks_bot) & binary(it) & test(/^sim_sealed_disk::sealed_disk_seed_sweep/)'
+filter = 'package(lgwks_runtime) & binary(it) & test(/^sim_sealed_disk::sealed_disk_seed_sweep/)'
 threads-required = 'num-test-threads'
 priority = 100
 success-output = 'immediate'
@@ -207,6 +207,14 @@ priority = 100
 filter = 'package(lgwks_std) & binary(it) & test(/^sim_shared_policy_tiers::/)'
 priority = 50
 
+# Run 49735935323 (PR 1351): sim_release_restart's seeded sweep took 66 s and came
+# up 695th of 695 in workspace slice 2, so it ran alone at the tail and the run
+# wall reached 344 s against 330 s. The release sims start right after the
+# exclusive tests and overlap the rest of their slice.
+[[profile.default.overrides]]
+filter = 'package(lgwks_deps) & binary(it) & test(/^sim_release_(restart|cut|pins)::/)'
+priority = 50
+
 # #272: run 38990896461 (PR 581), bot-full job. Its test phase took 214.7 s and the
 # job was cancelled at its 5 min cap 0.2 s after the summary printed, with all 4,721
 # tests passed. Equal priorities run in binary then name order, so the modules that
@@ -248,16 +256,16 @@ priority = 50
 # Both bounds are fixed in the tests; a test-only edit rebuilds the `it` binary
 # cold too, so the runners were primed at the merge commit (r5 78 s, r3 25 s).
 [[profile.default.overrides]]
-filter = 'package(lgwks_bot) & binary(it) & test(/^(sim_task_resume|sim_tenancy_flood|sim_tenant_store|sys_process_binding|t02_compile_surface)::/)'
+filter = 'package(lgwks_runtime) & binary(it) & test(/^(sim_task_resume|sim_tenancy_flood|sim_tenant_store|sys_process_binding|t02_compile_surface)::/)'
 priority = 50
 
-# 2026-11-11, the full lgwks_bot suite on the shared RAM volume at fifteen slots:
+# 2026-11-11, the full lgwks_runtime suite on the shared RAM volume at fifteen slots:
 # 91.1 s, every test passed. The sim_review_path binary held 284 of its 1,038
 # test-seconds (each test forks the fake `gh` hundreds of times; its 10,000 tier
 # alone 35.8 s), and sim_cas and sim_gh_issue's seeded families 14 and 13 s, and
 # they came up last. Same reasoning and same priority as above.
 [[profile.default.overrides]]
-filter = 'package(lgwks_bot) & (binary(sim_review_path) | (binary(it) & test(/^(sim_cas|sim_gh_issue)::/)))'
+filter = 'package(lgwks_runtime) & (binary(sim_review_path) | (binary(it) & test(/^(sim_cas|sim_gh_issue)::/)))'
 priority = 50
 
 # #272: the same run's workspace job, cancelled at the cap 0.1 s after its package
@@ -296,7 +304,7 @@ priority = 50
 
 # #272: the persist tests spend their time in the kernel (open, rename, write),
 # and macOS serializes that work host-wide, so more concurrent processes buy more
-# kernel time, not more throughput. The 236 lgwks_bot cas and journal tests, one
+# kernel time, not more throughput. The 236 lgwks_runtime cas and journal tests, one
 # process each as nextest runs them, on one idle host: one at a time 20.6 s wall
 # and 17.4 s sys, three at a time 12.7 s and 29.7 s, six at a time 15.4 s and
 # 72.1 s. Six processes on six separate volumes cost the same (14.5 s, 66.9 s
@@ -314,10 +322,11 @@ serial-budget = { max-threads = 1 }
 # A test that asserts a wall-clock budget runs alone in its group, so its bound
 # measures the code and not its neighbours' load (larry#224: 0.96 s alone, 6.56 s
 # under the parallel suite). The noise-tail repair search is bounded at 5 s, the
-# trickled-body deadline at 1.5 s, and the redirect chain at seven and a half
-# per-hop units.
+# trickled-body deadline at 1.5 s, the redirect chain at seven and a half
+# per-hop units, a review client hung for 30 s at 15 s, and the issue flows
+# whose fence and settle run on the flow's clock at under 11 s and 15.75 s.
 [[profile.default.overrides]]
-filter = 'test(a_ceiling_sized_noise_tail_is_trimmed_in_bounded_time) | test(a_deadline_bounds_a_trickled_body) | test(a_deadline_bounds_the_whole_redirect_chain)'
+filter = 'test(a_ceiling_sized_noise_tail_is_trimmed_in_bounded_time) | test(a_deadline_bounds_a_trickled_body) | test(a_deadline_bounds_the_whole_redirect_chain) | test(deadline_stop_r32) | test(a_flow_opens_an_issue_and_reads_it_back) | test(a_lost_answer_that_landed_nowhere_is_indeterminate_after_the_settle)'
 test-group = 'serial-budget'
 
 # The markdown container count over 4 MiB holds no clock of its own (a clock
@@ -328,7 +337,7 @@ filter = 'test(the_container_count_is_linear_in_the_bytes_and_holds_no_line)'
 slow-timeout = { period = "10s", terminate-after = 3 }
 
 [[profile.default.overrides]]
-filter = '(package(lgwks_bot) & binary(it) & test(/^(sim_cas_disk|sim_cas_corrupt|sim_cas_execute|sim_cas|sim_journal|sim_tenant_store)::/)) | (package(lgwks_deps) & binary(it) & test(/^sim_vendor_coverage::/)) | (package(lgwks_std) & binary(it) & test(/^sim_fs_walk(_prune)?::/))'
+filter = '(package(lgwks_runtime) & binary(it) & test(/^(sim_cas_disk|sim_cas_corrupt|sim_cas_execute|sim_cas|sim_journal|sim_tenant_store)::/)) | (package(lgwks_deps) & binary(it) & test(/^sim_vendor_coverage::/)) | (package(lgwks_std) & binary(it) & test(/^sim_fs_walk(_prune)?::/))'
 platform = 'cfg(target_os = "macos")'
 test-group = 'file-churn'
 
@@ -348,7 +357,7 @@ test-group = 'file-churn'
 path = "junit.xml"
 store-success-output = false
 
-# #272: on macOS the bot-full job does not run lgwks_bot's `sim_review_path`
+# #272: on macOS the bot-full job does not run lgwks_runtime's `sim_review_path`
 # binary or the `sim_scale` module of its `it` binary; the saturation job does,
 # beside its tiers, with `--ignore-default-filter` (the lane
 # `tests-bot-saturation`). The suite is bounded by its work and not by its order:
@@ -365,4 +374,4 @@ store-success-output = false
 # both jobs' JUnit reports, so no test is dropped from either platform.
 [[profile.ci.overrides]]
 platform = 'cfg(target_os = "macos")'
-default-filter = 'not (binary(sim_review_path) | (package(lgwks_bot) & binary(it) & test(/^sim_scale::/)))'
+default-filter = 'not (binary(sim_review_path) | (package(lgwks_runtime) & binary(it) & test(/^sim_scale::/)))'

@@ -234,11 +234,11 @@ mod tests {
     #[test]
     fn only_a_crates_library_sources_are_held_to_a_ceiling() {
         assert!(
-            is_library("crates/lgwks-bot/src/lib.rs"),
+            is_library("crates/lgwks-runtime/src/lib.rs"),
             "a library root is held"
         );
         assert!(
-            is_library("crates/lgwks-bot/src/domain/mod.rs"),
+            is_library("crates/lgwks-runtime/src/domain/mod.rs"),
             "a nested library module is held"
         );
         assert!(
@@ -246,7 +246,7 @@ mod tests {
             "a binary's source is not an interface"
         );
         assert!(
-            !is_library("crates/lgwks-bot/tests/it/a.rs"),
+            !is_library("crates/lgwks-runtime/tests/it/a.rs"),
             "a test is not an interface"
         );
         assert!(

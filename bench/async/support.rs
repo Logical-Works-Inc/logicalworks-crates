@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use lgwks_bot::rt::supervise::Supervisor;
+use lgwks_runtime::rt::supervise::Supervisor;
 use lgwks_std::trace::info;
 // Every count this rig converts between `usize` and `u64` is lossless on the 64-bit
 // hosts it is built for, and this assertion makes any other width a compile error
@@ -194,7 +194,7 @@ pub(crate) enum Drain {
 /// Minimal cancellation token for the baseline, built on the engine's `watch`
 /// channel.
 ///
-/// The baseline cannot use `lgwks_bot`'s own token — that would not be a raw
+/// The baseline cannot use `lgwks_runtime`'s own token — that would not be a raw
 /// comparison — and it cannot use `tokio-util` without a second third-party
 /// edge, which this workspace does not admit. `watch` is the primitive the
 /// estate's own `rt::cancel` is built on, so the baseline is built on the same

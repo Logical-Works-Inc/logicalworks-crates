@@ -12,7 +12,7 @@
 //!
 //! The reference model is `PATHS`, written by hand and not drawn from the
 //! step's patterns: the crates each path's change reaches (its own, and
-//! `lgwks-bot` when the bot suite reads it), and whether it is a workspace
+//! `lgwks-runtime` when the bot suite reads it), and whether it is a workspace
 //! build input.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -28,12 +28,12 @@ const SEEDS: u64 = 48;
 /// The `ROUTED` rule the model below implements; a change to one is a change to both.
 const ROUTED: &str = "      ROUTED: ${{ (matrix.suite == 'workspace' || matrix.suite == 'apps' || needs.changes.outputs.bot != 'false') && (!matrix.queue || github.event_name != 'pull_request' || contains(needs.changes.outputs.own, ' all ') || contains(needs.changes.outputs.own, format(' {0} ', matrix.queue))) && 'true' || 'false' }}\n";
 
-/// The bot suite reads it: `lgwks_bot` builds it, includes it or runs against it.
-const BOT: &str = "lgwks-bot";
+/// The bot suite reads it: `lgwks_runtime` builds it, includes it or runs against it.
+const BOT: &str = "lgwks-runtime";
 
 /// Paths a change draws from, each with the crates `own` must name for it and
 /// whether it is a workspace build input: every crate's source and tests,
-/// another crate's file `lgwks_bot` includes, every workspace build input, and
+/// another crate's file `lgwks_runtime` includes, every workspace build input, and
 /// paths that lie in no crate.
 const PATHS: [(&str, &[&str], bool); 24] = [
     ("crates/lgwks-std/src/fs.rs", &["lgwks-std", BOT], false),
@@ -55,8 +55,8 @@ const PATHS: [(&str, &[&str], bool); 24] = [
         &["lgwks-macros", BOT],
         false,
     ),
-    ("crates/lgwks-bot/src/rt/pool.rs", &[BOT], false),
-    ("crates/lgwks-bot/tests/it/main.rs", &[BOT], false),
+    ("crates/lgwks-runtime/src/rt/pool.rs", &[BOT], false),
+    ("crates/lgwks-runtime/tests/it/main.rs", &[BOT], false),
     ("crates/lgwks-auth/src/kem.rs", &["lgwks-auth"], false),
     ("crates/lgwks-search/src/lib.rs", &["lgwks-search"], false),
     ("crates/drishti/src/main.rs", &["drishti"], false),

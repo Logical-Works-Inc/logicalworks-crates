@@ -10,7 +10,7 @@
 //! Each call builds and drops its own connection agent: there is no
 //! connection pooling. Callers that issue bursts should reuse a
 //! [`crate::retry::RetryPolicy`] budget and keep concurrency bounded
-//! (`lgwks_bot::rt::task::join_all_bounded`), not open unbounded parallel
+//! (`lgwks_runtime::rt::task::join_all_bounded`), not open unbounded parallel
 //! requests. Retries, backoff, and circuit-breaking are caller policy, not
 //! client behavior. Redirects are the separately bounded exception, with an
 //! explicit no-follow choice and the previous ten-hop default. A redirect to
@@ -579,7 +579,11 @@ impl std::error::Error for Error {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match *self {
             Self::Failure { ref cause, .. } => cause.as_ref().map(failure_cause_source),
-            _ => None,
+            Self::InvalidUrl
+            | Self::BodyTooLarge { .. }
+            | Self::RedirectLimitTooLarge { .. }
+            | Self::AddressRefused { .. }
+            | Self::ProxyBypassesAddressRule => None,
         }
     }
 }

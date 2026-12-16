@@ -164,7 +164,17 @@ fn fixed(bytes: &[u8], column: &Column, table: &str) -> Result<CellValue, Access
             };
             Some(CellValue::Date { days, millis })
         }
-        other => return unsupported(table, column, other),
+        other @ ColumnKind::Bool
+        | other @ ColumnKind::Binary
+        | other @ ColumnKind::Text
+        | other @ ColumnKind::Ole
+        | other @ ColumnKind::Memo
+        | other @ ColumnKind::Guid
+        | other @ ColumnKind::Numeric
+        | other @ ColumnKind::BigBinary
+        | other @ ColumnKind::Complex
+        | other @ ColumnKind::BigInt
+        | other @ ColumnKind::ExtDateTime => return unsupported(table, column, other),
     };
     match value {
         Some(cell) => Ok(cell),
@@ -220,7 +230,22 @@ pub(crate) fn decode(
             match column.kind {
                 ColumnKind::Text => Ok(CellValue::Text(text_of(slot, jet3, names, budget)?)),
                 ColumnKind::Memo => memo(slot, jet3, names, budget),
-                other => unsupported(table, column, other),
+                other @ ColumnKind::Bool
+                | other @ ColumnKind::Byte
+                | other @ ColumnKind::Int16
+                | other @ ColumnKind::Long
+                | other @ ColumnKind::Money
+                | other @ ColumnKind::Single
+                | other @ ColumnKind::Double
+                | other @ ColumnKind::DateTime
+                | other @ ColumnKind::Binary
+                | other @ ColumnKind::Ole
+                | other @ ColumnKind::Guid
+                | other @ ColumnKind::Numeric
+                | other @ ColumnKind::BigBinary
+                | other @ ColumnKind::Complex
+                | other @ ColumnKind::BigInt
+                | other @ ColumnKind::ExtDateTime => unsupported(table, column, other),
             }
         }
         Storage::Bit => Ok(CellValue::Bool(view.present(column.number))),

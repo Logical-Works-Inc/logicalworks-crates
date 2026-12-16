@@ -1,6 +1,6 @@
 # Task-first declarative orchestration
 
-Status: **implemented in part.** `lgwks_bot::task` (`task`, `Host`, `Report`,
+Status: **implemented in part.** `lgwks_runtime::task` (`task`, `Host`, `Report`,
 behind the `script` feature) is the front door this page specifies; the page
 is the target that surface is measured against, and a requirement the surface
 does not yet meet stays normative here. Baseline:

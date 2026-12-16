@@ -19,7 +19,7 @@
 //! ```text
 //! acceptance-receipts [--root PATH] [--map docs/acceptance/t-rows.toml] [--db PATH]
 //!     [--revision SHA] [--head SHA] [--spec docs/orchestration-acceptance.spec.md]
-//!     [--package lgwks_bot] [--features full] [--export PATH]
+//!     [--package lgwks_runtime] [--features full] [--export PATH]
 //!     [--from-junit FILE...] [--platform NAME] [--write-table] [--check] [--dry-run]
 //! ```
 //!
@@ -142,7 +142,7 @@ fn parse_args(arguments: &[String]) -> Result<Args, Failure> {
         revision: None,
         head: None,
         spec: "docs/orchestration-acceptance.spec.md".to_owned(),
-        package: "lgwks_bot".to_owned(),
+        package: "lgwks_runtime".to_owned(),
         features: "full".to_owned(),
         export: None,
         from_junit: Vec::new(),

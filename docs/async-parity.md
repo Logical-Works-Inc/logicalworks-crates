@@ -2,7 +2,7 @@
 
 Continued in: [Closed capabilities](async-parity-closed.md), [What closed means](async-parity-closed-meaning.md).
 
-This page compares the surface of `lgwks_bot::rt` with the third-party runtime
+This page compares the surface of `lgwks_runtime::rt` with the third-party runtime
 crates a consumer would otherwise reach for, measured against their current
 exported surfaces, not their advertised feature lists.
 
@@ -13,7 +13,7 @@ re-pinned on 2026-10-02. Three gaps were found and closed. Two more were closed 
 
 ## 1. Method
 
-`lgwks_bot::rt` is a **facade over tokio**, so "parity with tokio" is the wrong
+`lgwks_runtime::rt` is a **facade over tokio**, so "parity with tokio" is the wrong
 frame: the engine *is* tokio, reached through the `lgwks_deps` storefront so that
 no other crate authors a `tokio` edge. The real question is which parts of
 tokio's surface the facade **exposes**. A capability the facade does not
@@ -32,7 +32,7 @@ at that date is **0.19.1** (`0.20.0-rc.2` is a pre-release).
 
 ## 2. Matrix
 
-| Capability | tokio | async-std | smol | `lgwks_bot::rt` |
+| Capability | tokio | async-std | smol | `lgwks_runtime::rt` |
 |---|---|---|---|---|
 | Owned runtime + builder | ✅ | ✅ | ✅ | ✅ `Runtime`/`Builder`/`Handle` |
 | `block_on` | ✅ | ✅ | ✅ | ✅ `rt::runtime::block_on` |

@@ -8,7 +8,7 @@ lanes:
     rule: "Core functions come from std + lgwks_std; a direct dep duplicating an lgwks_std module is refused by review and removable by CONSOLIDATE."
     falsified_by: [bring-up]
   - id: actor
-    rule: "Async and actor roles come from lgwks_bot; a bot missing a grant fails at build() with the cap named."
+    rule: "Async and actor roles come from lgwks_runtime; a bot missing a grant fails at build() with the cap named."
     falsified_by: [bring-up, agent-spec]
   - id: deps
     rule: "Every other dep is registered in contract/APPROVED.toml; lgwks-deps check refuses anything else with the repair named."
@@ -41,7 +41,7 @@ landed:
      Two constraints still bind and always will: grants keep coming from a caller-held GrantSet and
      never from the spec, so wire data cannot choose what a bot reaches, and there is still no bot!
      proc-macro — domains! declares the registry as data with no proc macro and no new dependency.
-     Enforced by crates/lgwks-bot/tests/registry.rs, tests/spec_materialize.rs and
+     Enforced by crates/lgwks-runtime/tests/registry.rs, tests/spec_materialize.rs and
      tests/sim_spec_materialize.rs."
 
 known_gaps:

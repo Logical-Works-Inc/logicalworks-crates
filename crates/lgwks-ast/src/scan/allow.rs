@@ -147,7 +147,7 @@ fn evidence(level: &str, entries: Option<&[Meta]>, nested: bool) -> Vec<String> 
 fn lint_name(meta: &Meta) -> Option<String> {
     match *meta {
         Meta::Path(ref path) if !path.leading => Some(path.render()),
-        _ => None,
+        Meta::Path(_) | Meta::List { .. } | Meta::NameValue { .. } => None,
     }
 }
 

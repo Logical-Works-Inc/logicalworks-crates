@@ -6,7 +6,7 @@ Part of [Async runtime parity](async-parity.md).
 
 ### Spawning at all: the crate's own thesis decided it, twice
 
-Every verb in `lgwks_bot` is deliberately **not** `Send`, so a domain may hold
+Every verb in `lgwks_runtime` is deliberately **not** `Send`, so a domain may hold
 thread-local state. That is why `BoxFuture` is unconstrained and why the crate
 carries its one `#[allow(async_fn_in_trait)]`. `rt::task::spawn` required
 `F: Future + Send`, so a future with the property the crate is built around had
@@ -27,7 +27,7 @@ compiles only because the future is not `Send`.
 
 **The two escape routes this page used to recommend do not exist, and naming
 them was a false claim about the API.** Both
-[`rt::task::join_all_bounded`](https://docs.rs/lgwks_bot) and
+[`rt::task::join_all_bounded`](https://docs.rs/lgwks_runtime) and
 `Supervisor::spawn` are declared `F: Future + Send + 'static` in this revision:
 `join_all_bounded` internally spawns onto a `JoinSet`, and a `Supervisor` owns
 its work as `Send` tasks. Neither accepts a borrowed or `!Send` future, so "run
@@ -36,7 +36,7 @@ does not compile for exactly the futures a `!Send` domain holds.
 
 What remains is: **await it on the task that owns it.** A borrowed or
 non-`Send` future is driven inline. The supervised form of that is
-`lgwks_bot::task::Host::run` (#87): it polls a task's body on the calling task, so the
+`lgwks_runtime::task::Host::run` (#87): it polls a task's body on the calling task, so the
 body need not be `Send` and its input may borrow. Its report carries the
 disposition and a bounded step trail. Bounded fan-out over such futures is still a
 caller's own single-threaded driver, because the ceiling, supervision and reporting

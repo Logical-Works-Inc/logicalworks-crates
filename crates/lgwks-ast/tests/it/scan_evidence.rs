@@ -252,7 +252,7 @@ fn scan_tree(name: &str, files: &[(&str, &str)], read: &[&str], skipped: &[&str]
     Ok(())
 }
 
-/// #911 item 9a: `crates/lgwks-bot/src/vendor/` compiles and ships, and the
+/// #911 item 9a: `crates/lgwks-runtime/src/vendor/` compiles and ships, and the
 /// walk skipped any directory named `vendor` or `third_party` at any depth, so
 /// it was never scanned. Requirement: those names are skipped only at the root
 /// the scan was given, where a vendored tree is; a source directory of that name
@@ -262,15 +262,15 @@ fn a_vendor_or_third_party_directory_inside_a_crate_is_scanned() -> TestResult {
     scan_tree(
         "scan-nested-vendor",
         &[
-            ("crates/lgwks-bot/src/lib.rs", INFALLIBLE_CONTROLS),
-            ("crates/lgwks-bot/src/vendor/lost.rs", LOST_ERRORS),
-            ("crates/lgwks-bot/src/third_party/lost.rs", LOST_ERRORS),
+            ("crates/lgwks-runtime/src/lib.rs", INFALLIBLE_CONTROLS),
+            ("crates/lgwks-runtime/src/vendor/lost.rs", LOST_ERRORS),
+            ("crates/lgwks-runtime/src/third_party/lost.rs", LOST_ERRORS),
             ("vendor/dep/lib.rs", LOST_ERRORS),
             ("third_party/dep/lib.rs", LOST_ERRORS),
         ],
         &[
-            "crates/lgwks-bot/src/vendor/lost.rs",
-            "crates/lgwks-bot/src/third_party/lost.rs",
+            "crates/lgwks-runtime/src/vendor/lost.rs",
+            "crates/lgwks-runtime/src/third_party/lost.rs",
         ],
         &["dep/lib.rs"],
     )

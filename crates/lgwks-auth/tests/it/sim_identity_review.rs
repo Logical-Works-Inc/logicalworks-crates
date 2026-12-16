@@ -153,7 +153,15 @@ fn widened_key(credential: &Credential) -> Result<Vec<u8>, TestError> {
                 params.push((Value::Integer((-2).into()), Value::Bytes(vec![0])));
                 true
             }
-            _ => false,
+            Value::Integer(_)
+            | Value::Bytes(_)
+            | Value::Float(_)
+            | Value::Text(_)
+            | Value::Bool(_)
+            | Value::Null
+            | Value::Tag(..)
+            | Value::Array(_)
+            | _ => false,
         })
     });
     check(widened, || "the credential carries no cnf key".to_owned())?;

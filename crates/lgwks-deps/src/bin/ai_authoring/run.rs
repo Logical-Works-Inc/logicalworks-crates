@@ -138,6 +138,25 @@ fn absolute(path: &Path) -> Result<PathBuf, BenchError> {
     }
 }
 
+/// 64 bits from the one entropy source, `lgwks_std::random` (INV-RANDOM-1), that
+/// keep a default work directory's name from being guessed ahead of the run.
+#[cfg(not(target_family = "wasm"))]
+fn work_nonce() -> Result<u64, BenchError> {
+    let bytes = lgwks_std::random::bytes::<8>().map_err(|error| {
+        BenchError::Refused(format!("no entropy for a work directory name: {error}"))
+    })?;
+    Ok(u64::from_le_bytes(bytes))
+}
+
+/// No entropy source on wasm (this crate takes `random` off wasm), so a default
+/// work directory has no unguessable name there and the caller names one.
+#[cfg(target_family = "wasm")]
+fn work_nonce() -> Result<u64, BenchError> {
+    Err(BenchError::Refused(
+        "no entropy source on this target: name the work directory with --work".to_owned(),
+    ))
+}
+
 /// Opens a fresh run, or reopens the interrupted one `--resume` names.
 fn places(
     bench: &Bench,
@@ -170,7 +189,10 @@ fn places(
     let label = format!("{}-{}", compact(stamp), mode.run_label());
     let work = match options.work {
         Some(ref given) => absolute(given)?,
-        None => std::env::temp_dir().join(format!("lgwks-ai-authoring-{label}")),
+        None => {
+            // `store::begin` makes it with create_dir, so a planted path is refused (CWE-377).
+            std::env::temp_dir().join(format!("lgwks-ai-authoring-{label}-{:016x}", work_nonce()?))
+        }
     };
     let dir = match options.out {
         Some(ref given) => absolute(given)?,

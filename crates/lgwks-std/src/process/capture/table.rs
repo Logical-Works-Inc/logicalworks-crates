@@ -346,9 +346,10 @@ pub(super) fn read_children_with(
             Err(error) => {
                 // A live thread with no list is a kernel that keeps none, which
                 // must not read as "the process is gone".
-                let kind = match error.kind() {
-                    io::ErrorKind::NotFound => io::ErrorKind::Unsupported,
-                    other => other,
+                let kind = if error.kind() == io::ErrorKind::NotFound {
+                    io::ErrorKind::Unsupported
+                } else {
+                    error.kind()
                 };
                 let refusal = Err(io::Error::new(
                     kind,

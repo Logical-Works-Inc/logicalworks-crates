@@ -155,7 +155,7 @@ fn a_seeded_record_round_trips() -> Result<(), CopybookError> {
                         "the date must keep its raw EBCDIC zoned bytes"
                     );
                 }
-                _ => {
+                FieldValue::Text(_) | FieldValue::Number(_) | FieldValue::Group(_) | _ => {
                     return Err(CopybookError::LengthMismatch { need: 1, have: 0 });
                 }
             }

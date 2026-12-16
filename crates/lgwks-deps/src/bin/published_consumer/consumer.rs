@@ -11,7 +11,7 @@ use crate::children::{Children, Launch};
 use crate::console::Console;
 
 /// How long one consumer may take to resolve, compile and run. A cold build of
-/// `lgwks_bot` with every feature is the longest; a consumer past this is hung.
+/// `lgwks_runtime` with every feature is the longest; a consumer past this is hung.
 const BOUND: Duration = Duration::from_secs(1800);
 
 /// How many lines of a failed consumer's log are shown.
@@ -81,10 +81,10 @@ impl Row {
     }
 }
 
-/// Every consumer, in receipt order. `lgwks_bot`'s runnable flow is on its
+/// Every consumer, in receipt order. `lgwks_runtime`'s runnable flow is on its
 /// script page, and its `README.md` opens with the same block by a test.
 /// `lgwks_macros` is linked on its own, so a version that resolves only
-/// through `lgwks_bot` is still caught. `lgwks_auth`'s README opens with a
+/// through `lgwks_runtime` is still caught. `lgwks_auth`'s README opens with a
 /// whole program that signs and verifies, so a stranger's first run is that.
 pub(crate) const ROWS: [Row; 14] = [
     Row {
@@ -136,16 +136,16 @@ pub(crate) const ROWS: [Row; 14] = [
         minimal: DEPS_TOKIO,
     },
     Row {
-        name: "lgwks_bot",
-        dir: "crates/lgwks-bot",
+        name: "lgwks_runtime",
+        dir: "crates/lgwks-runtime",
         label: "default",
         spec: "default-features = true",
         page: "README-script.md",
         minimal: LINKS,
     },
     Row {
-        name: "lgwks_bot",
-        dir: "crates/lgwks-bot",
+        name: "lgwks_runtime",
+        dir: "crates/lgwks-runtime",
         label: "full",
         spec: "features = [\"full\"]",
         page: "README-script.md",

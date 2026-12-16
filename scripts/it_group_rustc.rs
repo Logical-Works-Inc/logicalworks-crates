@@ -4,7 +4,7 @@
 //! Cargo runs it as `it-group-rustc <rustc> <arguments>` for workspace crates
 //! only. With `LWC_IT_GROUP` set, it adds `--cfg lwc_it_group` and one
 //! `--cfg lwc_it_group="<group>"` for each comma-separated group, the cfg that
-//! selects those groups of `lgwks_bot`'s `it` modules: a macOS row builds two,
+//! selects those groups of `lgwks_runtime`'s `it` modules: a macOS row builds two,
 //! since it runs only their row-named tests (ADR 0042). Set in `RUSTFLAGS`,
 //! that cfg changed every dependency's fingerprint per row, so only the row
 //! that saved the shared

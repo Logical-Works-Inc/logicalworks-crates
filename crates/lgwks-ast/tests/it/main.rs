@@ -34,12 +34,13 @@ mod sim_scan_examples;
 mod sim_scan_manifest;
 mod sim_scan_reading;
 mod sim_scan_unlogged;
+mod sim_script_columns;
 mod sim_script_find;
 
 /// A scratch directory that dies with the test that made it, the one every
 /// suite in the estate names and removes the same way (INV-BOT-116).
 #[cfg(feature = "tool")]
-#[path = "../../../lgwks-bot/tests/support/scratch.rs"]
+#[path = "../../../lgwks-runtime/tests/support/scratch.rs"]
 mod scratch;
 /// The seed substrate every `sim_*` module in this binary drives.
 ///
@@ -51,11 +52,11 @@ mod scratch;
 /// because every module that draws from it parses Rust: a build with no grammar
 /// has no family to drive it.
 #[cfg(feature = "lang-rust")]
-#[path = "../../../lgwks-bot/tests/sim/seed.rs"]
+#[path = "../../../lgwks-runtime/tests/sim/seed.rs"]
 mod seed;
 /// The weighted coin and the trace's emptiness query, over the same core.
 #[cfg(feature = "lang-rust")]
-#[path = "../../../lgwks-bot/tests/sim/seed_helpers.rs"]
+#[path = "../../../lgwks-runtime/tests/sim/seed_helpers.rs"]
 mod seed_helpers;
 
 /// The estate's draws over that substrate (`pick_named`, `coin`) and the replay

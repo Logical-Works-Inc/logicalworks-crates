@@ -10,10 +10,10 @@ use std::path::Path;
 use std::sync::mpsc;
 use std::time::Duration;
 
-use lgwks_bot::rt::runtime::block_on;
-use lgwks_bot::effect::RunId;
-use lgwks_bot::script::ApprovalDecision;
-use lgwks_bot::task::Host;
+use lgwks_runtime::rt::runtime::block_on;
+use lgwks_runtime::effect::RunId;
+use lgwks_runtime::script::ApprovalDecision;
+use lgwks_runtime::task::Host;
 
 use crate::args::{self, MAX_RECOVER_RUNS, MAX_ROUNDS, MAX_RUNS};
 use crate::error::BenchError;

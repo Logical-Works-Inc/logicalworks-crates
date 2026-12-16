@@ -54,8 +54,8 @@ runs = "runs"
 name_token = "__NAME__"
 
 [[template.path]]
-token = "../../../crates/lgwks-bot"
-target = "../../crates/lgwks-bot"
+token = "../../../crates/lgwks-runtime"
+target = "../../crates/lgwks-runtime"
 
 [[template.path]]
 token = "../support"

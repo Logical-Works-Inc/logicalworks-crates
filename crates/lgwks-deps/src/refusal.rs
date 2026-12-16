@@ -607,7 +607,7 @@ impl Error for GateError {
             Self::Invariant(ref error) => Some(error),
             Self::Lock(ref error) => Some(error),
             Self::Metadata(ref error) => Some(error),
-            _ => None,
+            Self::LockNotFound { .. } | Self::ContractNotFound { .. } => None,
         }
     }
 }

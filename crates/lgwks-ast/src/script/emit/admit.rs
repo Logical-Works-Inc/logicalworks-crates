@@ -2,7 +2,7 @@
 //!
 //! A flow that names a domain or an outside word asks the runtime to admit
 //! those uses once, up front, so a refused use fails before any step runs. The
-//! map entries are the `FlowShape` and `StepShape` values `lgwks_bot::script`
+//! map entries are the `FlowShape` and `StepShape` values `lgwks_runtime::script`
 //! reports a flow's structure through.
 
 use super::super::{FlowShape, Kind, StepShape};
@@ -23,7 +23,7 @@ pub(super) fn domain_admission(steps: &[StepShape]) -> Result<TokenStream> {
         entries.push(match kind {
             Kind::Observe => quote!(#script::DomainUse::observe(#id)),
             Kind::Act => quote!(#script::DomainUse::act(#id)),
-            _ => {
+            Kind::Flow | Kind::Each | Kind::Within | Kind::Retry | Kind::Together | Kind::Step | Kind::For | Kind::If | Kind::Else | Kind::Let | Kind::Run | Kind::GiveBack | Kind::Fail | Kind::Graph | Kind::Node | Kind::Saga | Kind::Compensate | Kind::Whenever | Kind::Justify | Kind::Remember | Kind::Admit | Kind::Ready | Kind::Approval | Kind::Fetch | Kind::Ask | Kind::Send | Kind::Serve | Kind::Route => {
                 let refusal = newer_word("domain call");
                 tracing::debug!(error = %refusal, "domain_admission: returning an error to the caller");
                 return Err(refusal);
@@ -61,7 +61,7 @@ pub(super) fn outside_admission(steps: &[StepShape]) -> Result<TokenStream> {
             Kind::Fetch => quote!(#script::OutsideWord::Fetch),
             Kind::Ask => quote!(#script::OutsideWord::Ask),
             Kind::Send => quote!(#script::OutsideWord::Send),
-            _ => {
+            Kind::Flow | Kind::Each | Kind::Within | Kind::Retry | Kind::Together | Kind::Step | Kind::For | Kind::If | Kind::Else | Kind::Let | Kind::Run | Kind::Observe | Kind::Act | Kind::GiveBack | Kind::Fail | Kind::Graph | Kind::Node | Kind::Saga | Kind::Compensate | Kind::Whenever | Kind::Justify | Kind::Remember | Kind::Admit | Kind::Ready | Kind::Approval | Kind::Serve | Kind::Route => {
                 let refusal = newer_word("outside call");
                 tracing::debug!(error = %refusal, "outside_admission: returning an error to the caller");
                 return Err(refusal);

@@ -14,14 +14,14 @@
 //! be. A walk that dropped, duplicated or reordered an entry, or reported a
 //! budget-limited prefix as complete, disagrees with it for some seed.
 //!
-//! The seed substrate (`Rng`, `Trace`) is the one the `lgwks_bot` simulation
+//! The seed substrate (`Rng`, `Trace`) is the one the `lgwks_runtime` simulation
 //! families run on, included by path, so a seed means the same draw sequence
 //! in every suite.
 #![cfg(feature = "trace")]
 
-#[path = "../../../lgwks-bot/tests/sim/seed.rs"]
+#[path = "../../../lgwks-runtime/tests/sim/seed.rs"]
 mod seed;
-#[path = "../../../lgwks-bot/tests/sim/seed_helpers.rs"]
+#[path = "../../../lgwks-runtime/tests/sim/seed_helpers.rs"]
 mod seed_helpers;
 
 use std::collections::BTreeSet;

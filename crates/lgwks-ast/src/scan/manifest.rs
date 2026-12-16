@@ -74,8 +74,8 @@ pub fn scan_manifest(text: &str) -> Vec<Hit> {
     let mut approved_above = false;
     for (index, raw) in text.lines().enumerate() {
         if raw.trim().is_empty() {
-            // A blank line ends the comment block above a declaration, so a
-            // marker separated from it by one approves nothing.
+            // A blank line ends the run of comment lines that leads into a
+            // declaration, so a marker cut off from it by one approves nothing.
             approved_above = false;
             continue;
         }

@@ -62,7 +62,7 @@ A crate that wants only the macro turns the parser off, and compiles no
 grammar and no tree-sitter at all:
 
 ```toml
-lgwks_ast = { version = "6", default-features = false }
+lgwks_ast = { version = "7", default-features = false }
 ```
 Without default features the crate is `define_error!` and the `diagnostic` types
 (`Diagnostic`, `Span`, `Pos`, `Severity`). The parser is the `parser` feature,
@@ -93,19 +93,19 @@ every bound the checked parse applies is in [bounds](../../docs/guides/lgwks-ast
 
 ## The other crates
 
-`lgwks_macros` is a proc-macro crate carrying the syntax of `lgwks_bot::script!`,
+`lgwks_macros` is a proc-macro crate carrying the syntax of `lgwks_runtime::script!`,
 which exists only because Rust requires a proc macro to live in its own crate.
-It is not a surface of its own; use it through `lgwks_bot`. `lgwks_deps` depends
-on this crate and `lgwks_std`, `lgwks_bot` on those and `lgwks_macros`, and this
+It is not a surface of its own; use it through `lgwks_runtime`. `lgwks_deps` depends
+on this crate and `lgwks_std`, `lgwks_runtime` on those and `lgwks_macros`, and this
 crate reaches `lgwks_std` only through its `tool` feature.
 
 | Crate | What it gives you |
 |---|---|
 | [`lgwks_std`](https://docs.rs/lgwks_std) | Primitives with no async runtime required: codecs, a blocking HTTP client, retry, default structured debugging, time, hashing, ids |
-| [`lgwks_bot`](https://docs.rs/lgwks_bot) | `script!`: orchestration with bounded fan-out, deadlines, retries under a shared budget and tenant-keyed steps |
+| [`lgwks_runtime`](https://docs.rs/lgwks_runtime) | `script!`: orchestration with bounded fan-out, deadlines, retries under a shared budget and tenant-keyed steps |
 | [`lgwks_deps`](https://docs.rs/lgwks_deps) | The audited storefront for third-party stacks, plus `lgwks-deps check` and `lgwks-deps debug` to prove dependency and debugger wiring |
 
-Logical Works Incorporated publishes `lgwks_ast` as one of ten independently versioned crates in [logicalworks-crates](https://github.com/Logical-Works-Inc/logicalworks-crates#readme): `lgwks_std`, `lgwks_bot`, `lgwks_ast`, `lgwks_macros`, `lgwks_deps`, `lgwks_auth`, `lgwks_search`, `lgwks_rag`, `lgwks_gpu` and `drishti`.
+Logical Works Incorporated publishes `lgwks_ast` as one of ten independently versioned crates in [logicalworks-crates](https://github.com/Logical-Works-Inc/logicalworks-crates#readme): `lgwks_std`, `lgwks_runtime`, `lgwks_ast`, `lgwks_macros`, `lgwks_deps`, `lgwks_auth`, `lgwks_search`, `lgwks_rag`, `lgwks_gpu` and `drishti`.
 [Should I use logicalworks-crates?](https://github.com/Logical-Works-Inc/logicalworks-crates/blob/HEAD/docs/should-i-use.md) says when to use each one and when to skip it.
 
 ## License

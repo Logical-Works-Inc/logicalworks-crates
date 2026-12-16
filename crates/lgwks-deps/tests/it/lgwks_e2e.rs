@@ -193,7 +193,7 @@ fn workspace_version(directory: &str) -> Result<String, Box<dyn Error>> {
     }
 }
 
-/// A release that moves `lgwks_bot` or `lgwks_std` without the scaffold's
+/// A release that moves `lgwks_runtime` or `lgwks_std` without the scaffold's
 /// constants hands every new app an exact pin on the previous release, so
 /// `lgwks new` scaffolds against a version the tree no longer builds
 /// (`docs/releasing.md` §3). The scaffold pins each at the workspace's version.
@@ -205,7 +205,10 @@ fn the_scaffold_pins_the_workspace_releases() -> TestResult {
     let path = scratch.dir().join(&name).join("Cargo.toml");
     let manifest = std::fs::read_to_string(&path)
         .map_err(|error| format!("the scaffold manifest could not be read: {error}"))?;
-    for (package, directory) in [("lgwks_bot", "lgwks-bot"), ("lgwks_std", "lgwks-std")] {
+    for (package, directory) in [
+        ("lgwks_runtime", "lgwks-runtime"),
+        ("lgwks_std", "lgwks-std"),
+    ] {
         let wanted = format!(
             "{package} = {{ version = \"={}\"",
             workspace_version(directory)?

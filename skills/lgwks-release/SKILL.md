@@ -31,7 +31,7 @@ cargo run --locked -p lgwks_deps --bin release-pins -- <package> <version> [<pac
 - `BOT_VERSION` and `STD_VERSION` in `crates/lgwks-deps/src/bin/lgwks/new.rs`, the versions a scaffold pins.
 - The path members of every `Cargo.lock`: the root, `bench/*` and every one under `crates/lgwks-deps/tests/fixtures/`.
 
-It refuses a package that is no member, a version that is not plain `MAJOR.MINOR.PATCH` and a version below the manifest's. A second run writes nothing. A cut that stops part way (an `Io` error) leaves a lock behind, so `cargo run --locked` refuses the tree: run the same plan again with the built `target/debug/release-pins`. Still by hand: a page in `docs/changelog/` or an entry in the newest ledger part, and a row at the top of `CHANGELOG.md`, stating what a consumer will notice.
+It refuses a package that is no member, a version that is not plain `MAJOR.MINOR.PATCH` and a version below the manifest's. A second run writes nothing. A cut that stops part way (an `Io` error) leaves a lock behind, so `cargo run --locked` refuses the tree: run the same plan again with the built `target/debug/release-pins`. Still by hand: a row at the top of `CHANGELOG.md` and the notes it links, a section of `CHANGELOG.md` above the rows, naming each crate and version, what a consumer will notice and a `Receipts` line.
 
 Prove each nested lock with `cargo metadata --locked --offline --manifest-path <dir>/Cargo.toml`.
 
@@ -45,7 +45,7 @@ cargo publish -p lgwks_ast --locked
 cargo publish -p lgwks_deps --locked
 cargo publish -p lgwks_auth --locked
 cargo publish -p lgwks_macros --locked
-cargo publish -p lgwks_bot --locked
+cargo publish -p lgwks_runtime --locked
 cargo publish -p drishti --locked
 ```
 Skip a crate that did not move. An uploaded version cannot be withdrawn, and a chain that stops halfway is finished later, never rolled back.
@@ -54,13 +54,13 @@ Skip a crate that did not move. An uploaded version cannot be withdrawn, and a c
 
 ## 4. Tag after the upload
 
-A tag or a release created before the upload is a claim the registry does not back. Tags are `<package>-v<version>`, as in `lgwks_bot-v10.0.0` and `drishti-v0.3.0`:
+A tag or a release created before the upload is a claim the registry does not back. Tags are `<package>-v<version>`, as in `lgwks_runtime-v0.1.0` and `drishti-v0.3.0`:
 
 ```sh
 git tag lgwks_std-v5.0.0 && git push origin lgwks_std-v5.0.0
 gh release create lgwks_std-v5.0.0 --title "lgwks_std 5.0.0" --notes-file <notes>
 ```
-The first `script!` block of `crates/lgwks-bot/README-script.md` at the tag is what the consumer below compiles for `lgwks_bot`.
+The first `script!` block of `crates/lgwks-runtime/README-script.md` at the tag is what the consumer below compiles for `lgwks_runtime`.
 
 ## 5. Prove it from a stranger's side
 
@@ -75,5 +75,5 @@ Measure too: a cold default build of the new version in an empty package with no
 
 - A release-notes page naming a revocation word needs INV-FENCE-1 beside it, because a suite test scans first-party text for a claim the crate lacks.
 - A bump moves fixture locks, so the plan and the diff are larger than they look.
-- `lgwks_bot`'s lockfile changes with `cargo update --workspace`, and nothing else in it may move. Read the lock diff.
+- `lgwks_runtime`'s lockfile changes with `cargo update --workspace`, and nothing else in it may move. Read the lock diff.
 - A disk at its limit fails a publish's verify step. Free incremental build output, not the whole target directory.

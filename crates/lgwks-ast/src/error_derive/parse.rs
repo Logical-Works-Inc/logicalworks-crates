@@ -24,14 +24,14 @@ impl Attribute {
     pub(super) fn error_format(&self) -> Option<&FormatAttr> {
         match *self {
             Self::ErrorFormat(ref fmt) => Some(fmt),
-            _ => None,
+            Self::Transparent(_) | Self::From | Self::Source | Self::Other => None,
         }
     }
 
     pub(super) fn transparent_span(&self) -> Option<Span> {
         match *self {
             Self::Transparent(ref sp) => Some(*sp),
-            _ => None,
+            Self::ErrorFormat(_) | Self::From | Self::Source | Self::Other => None,
         }
     }
 }
@@ -136,7 +136,9 @@ pub(super) fn parse_attributes(
                         span: ident.span(),
                     }));
                 }
-                other => {
+                other @ TokenTree::Group(_)
+                | other @ TokenTree::Ident(_)
+                | other @ TokenTree::Punct(_) => {
                     return refuse(
                         other.span(),
                         "expected string literal or 'transparent' inside #[error(...)]",
@@ -171,7 +173,7 @@ pub(super) fn parse_fields(
             match attr {
                 Attribute::From => is_from = true,
                 Attribute::Source => is_source = true,
-                _ => {}
+                Attribute::ErrorFormat(_) | Attribute::Transparent(_) | Attribute::Other => {}
             }
         }
 
@@ -234,7 +236,7 @@ pub(super) fn parse_fields(
                     prev_dash_joint =
                         punct.as_char() == '-' && punct.spacing() == proc_macro2::Spacing::Joint;
                 }
-                _ => {
+                TokenTree::Group(_) | TokenTree::Ident(_) | TokenTree::Literal(_) => {
                     prev_dash_joint = false;
                 }
             }
@@ -321,7 +323,10 @@ pub(super) fn parse_generics(
                 prev_dash_joint = true;
                 generics_tokens.push(TokenTree::Punct(punct.clone()));
             }
-            other => {
+            other @ TokenTree::Group(_)
+            | other @ TokenTree::Ident(_)
+            | other @ TokenTree::Punct(_)
+            | other @ TokenTree::Literal(_) => {
                 prev_dash_joint = false;
                 generics_tokens.push(other);
             }
@@ -383,7 +388,9 @@ fn split_generic_param_names(generics_tokens: Vec<TokenTree>) -> Vec<TokenStream
                 current_param.clear();
                 prev_is_dash_joint = false;
             }
-            other => {
+            other @ TokenTree::Ident(_)
+            | other @ TokenTree::Punct(_)
+            | other @ TokenTree::Literal(_) => {
                 prev_is_dash_joint = false;
                 current_param.push(other);
             }
@@ -411,7 +418,7 @@ fn extract_param_name(tokens: &[TokenTree]) -> Option<TokenStream> {
             Some(quote!( #second ))
         }
         TokenTree::Ident(_) => Some(quote!( #first )),
-        _ => None,
+        TokenTree::Group(_) | TokenTree::Punct(_) | TokenTree::Literal(_) => None,
     }
 }
 
@@ -431,7 +438,10 @@ pub(super) fn parse_where_clause(cursor: &mut TokenCursor) -> Option<TokenStream
                     break;
                 }
                 TokenTree::Punct(punct) if punct.as_char() == ';' => break,
-                _ => {
+                TokenTree::Group(_)
+                | TokenTree::Ident(_)
+                | TokenTree::Punct(_)
+                | TokenTree::Literal(_) => {
                     if let Some(tok) = cursor.next() {
                         where_tokens.push(tok);
                     }

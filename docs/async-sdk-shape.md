@@ -8,7 +8,7 @@ Its tracker was [#87](https://github.com/Logical-Works-Inc/logicalworks-crates/i
 This revision replaces the earlier scope-first proposal.
 
 **What has changed since this page was written, so it is not read as the
-current SDK.** The `lgwks_bot::task` module now ships `Host`, `Task` and `Report`.
+current SDK.** The `lgwks_runtime::task` module now ships `Host`, `Task` and `Report`.
 Build a `Host` once with a tenant, stop token, admission ceiling, deadline and trail
 capacity, define a `Task` with `task(name, body)`, and call `host.run(&task,
 input).await`. The `Report` carries the disposition, the typed output, the
@@ -22,9 +22,9 @@ So this page is **half historical**. The contract and the reasoning below are
 still the design of record, and #87 itself is closed, but:
 
 - The symbols below are **not** all proposals any more; the ones in
-  `lgwks_bot::task` ship, with the names that module uses.
+  `lgwks_runtime::task` ship, with the names that module uses.
 - **Do not read a symbol spelling below as the available API.** Where this page
-  and `lgwks_bot::task` disagree, `lgwks_bot::task` is what a consumer compiles
+  and `lgwks_runtime::task` disagree, `lgwks_runtime::task` is what a consumer compiles
   against. A proposed spelling that never shipped is a design record, not an
   API.
 - `Bot::from_spec` also now materializes a validated `BotSpec` through the same

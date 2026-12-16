@@ -59,7 +59,7 @@ impl CborValue {
     pub fn map_value(&self) -> Option<&BTreeMap<String, CborValue>> {
         match *self {
             Self::Map(ref map) => Some(map),
-            _ => None,
+            Self::Unsigned(_) | Self::ByteString(_) | Self::TextString(_) | Self::Array(_) => None,
         }
     }
 
@@ -80,7 +80,7 @@ impl CborValue {
     pub fn array_value(&self) -> Option<&Vec<CborValue>> {
         match *self {
             Self::Array(ref items) => Some(items),
-            _ => None,
+            Self::Unsigned(_) | Self::ByteString(_) | Self::TextString(_) | Self::Map(_) => None,
         }
     }
 
@@ -100,7 +100,7 @@ impl CborValue {
     pub fn bytes_value(&self) -> Option<&Vec<u8>> {
         match *self {
             Self::ByteString(ref bytes) => Some(bytes),
-            _ => None,
+            Self::Unsigned(_) | Self::TextString(_) | Self::Array(_) | Self::Map(_) => None,
         }
     }
 }
@@ -201,7 +201,12 @@ impl CborReader<'_> {
                     let value = self.decode_value(depth.saturating_add(1))?;
                     let text = match key {
                         CborValue::TextString(text) => Ok(text),
-                        _ => Err(AppAttestError::UnexpectedType(String::from("map key"))),
+                        CborValue::Unsigned(_)
+                        | CborValue::ByteString(_)
+                        | CborValue::Array(_)
+                        | CborValue::Map(_) => {
+                            Err(AppAttestError::UnexpectedType(String::from("map key")))
+                        }
                     }?;
                     // A repeated key would let a later value silently replace
                     // the one a signer covered.

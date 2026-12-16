@@ -3,7 +3,7 @@
 //! Source: `std::error::Error::source` ("the lower-level source of this error"), and the
 //! 2026-11-19 defect this file pins: a `#[source]` field written `Box<E>` was returned as the
 //! box itself. `&Box<E>` coerces to `&dyn Error`, so a caller's `is::<E>()` was false and a
-//! source walk skipped `E`'s own layer. lgwks_bot's `FlowError` carries boxed sources, and its
+//! source walk skipped `E`'s own layer. lgwks_runtime's `FlowError` carries boxed sources, and its
 //! error-layer sims saw every layer as unknown. Requirement: the source a boxed field reports is
 //! the boxed value, for enums, structs, trait objects and recursive chains, and an unboxed field
 //! still reports itself. The fools are the monkey drawing variants, a chain as deep as the seed

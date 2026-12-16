@@ -340,7 +340,9 @@ fn a_utf8_failure_is_reported_in_decoded_bytes_not_source_bytes()
                             "seed {seed}: the source and decoded lengths differ for this payload"
                         );
                     }
-                    other => {
+                    other @ Reference::Decoded(_)
+                    | other @ Reference::Truncated { .. }
+                    | other @ Reference::NotDigit { .. } => {
                         return Err(format!(
                             "seed {seed}: {sample:?} plus {alien:#04x} gave {other:?}"
                         )
@@ -406,7 +408,9 @@ fn lower_and_upper_case_escape_digits_decode_to_the_same_byte()
                     expected,
                     "seed {seed}: the lowered spelling decodes as the reference decodes it"
                 ),
-                other => {
+                other @ Reference::Truncated { .. }
+                | other @ Reference::NotDigit { .. }
+                | other @ Reference::NotUtf8 { .. } => {
                     return Err(format!("seed {seed}: lowered gave {other:?}").into());
                 }
             }
@@ -566,7 +570,7 @@ impl Reference {
     fn decoded_text(&self) -> String {
         match *self {
             Self::Decoded(ref text) => text.clone(),
-            _ => String::new(),
+            Self::Truncated { .. } | Self::NotDigit { .. } | Self::NotUtf8 { .. } => String::new(),
         }
     }
 }
@@ -624,7 +628,9 @@ fn the_wide_boundary_renders_and_decodes_at_its_declared_length()
             text,
             "the wide boundary decodes as the reference decodes it"
         ),
-        other => {
+        other @ Reference::Truncated { .. }
+        | other @ Reference::NotDigit { .. }
+        | other @ Reference::NotUtf8 { .. } => {
             return Err(format!("the wide boundary drew an unexpected case: {other:?}").into());
         }
     }

@@ -1,6 +1,6 @@
 ---
 name: lgwks-serve-an-app
-description: Use when exposing a lgwks_bot flow or per-tenant app over HTTP, scaffolding a one-file app, or reading what lgwks new, check, expand or run print. Covers serve and route, the App builder, tenancy at the edge, budgets, authentication and the refusals before it serves.
+description: Use when exposing a lgwks_runtime flow or per-tenant app over HTTP, scaffolding a one-file app, or reading what lgwks new, check, expand or run print. Covers serve and route, the App builder, tenancy at the edge, budgets, authentication and the refusals before it serves.
 ---
 
 # Serving an app
@@ -16,7 +16,7 @@ lgwks check demo
 lgwks expand demo
 lgwks run demo
 ```
-`lgwks new <name>` writes two files and nothing else: a manifest that pins `lgwks_bot` and `lgwks_std` exactly, with `script` and `edge`, and `app.rs` holding one `script!` block that serves an echo route. It refuses a non-empty directory (`crates/lgwks-deps/src/bin/lgwks/new.rs`). The app reads `PORT` and falls back to 9000.
+`lgwks new <name>` writes two files and nothing else: a manifest that pins `lgwks_runtime` and `lgwks_std` exactly, with `script` and `edge`, and `app.rs` holding one `script!` block that serves an echo route. It refuses a non-empty directory (`crates/lgwks-deps/src/bin/lgwks/new.rs`). The app reads `PORT` and falls back to 9000.
 
 | Command | Does | Exit |
 |---|---|---|
@@ -49,7 +49,7 @@ The route line also names its path after the method (`docs/script-lexicon-5.md`)
 Use it when a tenant's state is a plain value and a handler is a pure transition: `Fn(&mut S, Input) -> Vec<Effect>`, synchronous, with no await, no lock and no I/O.
 
 ```text
-use lgwks_bot::app::{App, Effect, Method, Principal, RequestHeaders};
+use lgwks_runtime::app::{App, Effect, Method, Principal, RequestHeaders};
 
 let app = App::new("whoami")
     .state::<u64>()
@@ -66,7 +66,7 @@ let app = App::new("whoami")
     });
 assert!(app.check().is_ok());
 ```
-This is the doctest on `App::route_as` in `crates/lgwks-bot/src/app.rs`, which compiles only with `edge` on, so it is shown here as text. The path is written without its leading slash, and `normalise_path` adds it. Then `app.serve(listener, &stop)` checks again and serves until the `EdgeStop`.
+This is the doctest on `App::route_as` in `crates/lgwks-runtime/src/app.rs`, which compiles only with `edge` on, so it is shown here as text. The path is written without its leading slash, and `normalise_path` adds it. Then `app.serve(listener, &stop)` checks again and serves until the `EdgeStop`.
 
 | Builder call | Effect |
 |---|---|

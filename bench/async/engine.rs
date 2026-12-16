@@ -10,7 +10,7 @@ use std::sync::Arc;
 use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
 
-use lgwks_bot::rt::supervise::Supervisor;
+use lgwks_runtime::rt::supervise::Supervisor;
 
 use crate::driver::{Arrival, recorded_body_unit};
 use crate::support::{drain_supervisor, tokio_util_cancel};
@@ -42,7 +42,7 @@ impl Admission {
 /// Which side of the comparison an open-loop run drove.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Side {
-    /// `lgwks_bot::rt::supervise::Supervisor`.
+    /// `lgwks_runtime::rt::supervise::Supervisor`.
     Facade,
     /// Pinned raw Tokio: `JoinSet` + `Semaphore` + a `watch`-based token.
     Baseline,

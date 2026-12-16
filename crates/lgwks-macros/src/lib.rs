@@ -1,12 +1,12 @@
 //! `script!`: orchestration written the way it is said.
 //!
-//! Re-exported as `lgwks_bot::script!`; use it from there. This crate writes
+//! Re-exported as `lgwks_runtime::script!`; use it from there. This crate writes
 //! the Rust. The language is read by `lgwks_ast::script::parse`, the one
 //! parser every tool that reads a script also calls, and the semantics live in
-//! `lgwks_bot::script`, where every block below expands to one call.
+//! `lgwks_runtime::script`, where every block below expands to one call.
 //!
 //! ```text
-//! lgwks_bot::script! {
+//! lgwks_runtime::script! {
 //!     /// Fetch every page for a tenant and report their sizes.
 //!     pub flow crawl(site: &Site, paths: Vec<String>) -> Vec<usize>:
 //!         let pages = each path in paths:
@@ -92,7 +92,7 @@
 //! Every script also emits `ARCHITECTURE`: the flows it declares and the tree
 //! of blocks inside each, compiled from the same tokens.
 //!
-//! [`Scope`]: https://docs.rs/lgwks_bot/latest/lgwks_bot/script/struct.Scope.html
+//! [`Scope`]: https://docs.rs/lgwks_runtime/latest/lgwks_runtime/script/struct.Scope.html
 
 mod error;
 
@@ -101,7 +101,7 @@ use lgwks_ast::error_derive::ErrorDeriveError;
 use lgwks_deps::proc_macro2::TokenStream;
 
 /// Expand an indented orchestration script into `async fn`s over
-/// `lgwks_bot::script` and an `ARCHITECTURE` map. See the crate
+/// `lgwks_runtime::script` and an `ARCHITECTURE` map. See the crate
 /// documentation for the language.
 ///
 /// The language is read by `lgwks_ast::script::parse` and the Rust is written
@@ -111,12 +111,12 @@ use lgwks_deps::proc_macro2::TokenStream;
 ///
 /// # Examples
 ///
-/// Call it through `lgwks_bot`, which re-exports it beside the runtime the
+/// Call it through `lgwks_runtime`, which re-exports it beside the runtime the
 /// expansion calls. A flow takes the tenant `Scope` first and returns
 /// `Result<Output, FlowError>`:
 ///
 /// ```text
-/// lgwks_bot::script! {
+/// lgwks_runtime::script! {
 ///     /// Double every number, as many at once as the host allows.
 ///     pub flow double(numbers: Vec<u32>) -> Vec<u32>:
 ///         let doubled = each n in numbers:

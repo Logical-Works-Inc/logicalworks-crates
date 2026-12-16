@@ -1,7 +1,7 @@
 # Fixed-model AI authoring/execution
 
 Measure fixed AI model versions authoring held-out orchestration tasks against
-the **old** `lgwks_bot::rt` surface and the **new** task/Host + `script` facade,
+the **old** `lgwks_runtime::rt` surface and the **new** task/Host + `script` facade,
 under the same inputs, budgets and hidden oracle. Part of issue #87 step 7 and
 issue #152's `Fixed-model AI authoring/execution` row.
 
@@ -41,9 +41,9 @@ one per cell at HEAD (`runs/20261016T225212Z-dry/`), not model samples
 | `aggregate` | 19/20 | 17/20 | 19/20 | 20/20 | `futures`: no pass-rate separation, but the fewest lines and tokens and 40/40 on-sheet. |
 | `pipeline` | 19/20 | 20/20 | 18/20 | 19/20 | None on passes. `futures` is again the shortest. |
 | `recovery` | no sheet | 16/20 | — | no sheet | No comparison: `old` and `futures` cannot express a durable resume. |
-| `capture` | no sheet | all clauses | all clauses | 3/6 clauses | `lgwks_bot` arms: `futures` fails the flood, the orphan and the cancel, in fewer lines (36 against 44 for `new`). |
-| `tenant-cache` | all clauses | all clauses | all clauses | 2/6 clauses | `lgwks_bot` arms: `futures` fails isolation, both refusals and the mixed thousand, in 19 lines (`fan` 24). |
-| `durable-retry` | all clauses | all clauses | all clauses | 4/6 clauses | `lgwks_bot` arms: `futures` duplicates an effect across a drop and a `SIGKILL`, in 30 lines (`old` 38). |
+| `capture` | no sheet | all clauses | all clauses | 3/6 clauses | `lgwks_runtime` arms: `futures` fails the flood, the orphan and the cancel, in fewer lines (36 against 44 for `new`). |
+| `tenant-cache` | all clauses | all clauses | all clauses | 2/6 clauses | `lgwks_runtime` arms: `futures` fails isolation, both refusals and the mixed thousand, in 19 lines (`fan` 24). |
+| `durable-retry` | all clauses | all clauses | all clauses | 4/6 clauses | `lgwks_runtime` arms: `futures` duplicates an effect across a drop and a `SIGKILL`, in 30 lines (`old` 38). |
 
 The `script` arm passes every clause of the three guarantee tasks as a
 reference too. Three models have authored in it, and in `lexicon` (a `script!`
@@ -84,5 +84,5 @@ is not ported.
 
 The model call is closed-book under macOS `sandbox-exec`, refusing on a host
 without it rather than running the model open-book against the hidden oracle.
-The trial template builds `lgwks_bot` with `script` and `process`, alike for
+The trial template builds `lgwks_runtime` with `script` and `process`, alike for
 every arm, so the arms differ only in the API sheet the author is given.

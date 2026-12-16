@@ -465,7 +465,7 @@ pub(super) fn contract_drift(context: &Context<'_>) -> Result<Verdict, GateError
     let mut pins = Vec::new();
     for (name, directory) in [
         ("lgwks_std", "lgwks-std"),
-        ("lgwks_bot", "lgwks-bot"),
+        ("lgwks_runtime", "lgwks-runtime"),
         ("lgwks_ast", "lgwks-ast"),
         ("lgwks_deps", "lgwks-deps"),
     ] {
@@ -550,7 +550,11 @@ pub(super) fn readme_quickstart(context: &Context<'_>) -> Result<Verdict, GateEr
         )));
     };
     let readme_block = only.trim();
-    let example = read(&context.root.join("crates/lgwks-bot/examples/quickstart.rs"))?;
+    let example = read(
+        &context
+            .root
+            .join("crates/lgwks-runtime/examples/quickstart.rs"),
+    )?;
     let kept: Vec<&str> = example
         .split('\n')
         .filter(|line| !line.starts_with("//!"))
@@ -561,7 +565,7 @@ pub(super) fn readme_quickstart(context: &Context<'_>) -> Result<Verdict, GateEr
         Ok(pass("README quickstart matches the compiled example"))
     } else {
         Ok(refuse(format!(
-            "README quickstart drifted from crates/lgwks-bot/examples/quickstart.rs:\n--- README.md ---\n{readme_block}\n--- quickstart.rs ---\n{body}"
+            "README quickstart drifted from crates/lgwks-runtime/examples/quickstart.rs:\n--- README.md ---\n{readme_block}\n--- quickstart.rs ---\n{body}"
         )))
     }
 }
@@ -591,7 +595,7 @@ mod tests {
 
     #[test]
     fn stale_pins_compare_major_and_minor_in_both_shapes() {
-        let body = "lgwks_std = \"0.4\"\nlgwks_std = { version = \"0.5.2\", features = [] }\n| `lgwks_std` | 0.4.1 |\n| `lgwks_std` | 0.5.0 |\nlgwks_bot = \"9.9\"\n";
+        let body = "lgwks_std = \"0.4\"\nlgwks_std = { version = \"0.5.2\", features = [] }\n| `lgwks_std` | 0.4.1 |\n| `lgwks_std` | 0.5.0 |\nlgwks_runtime = \"9.9\"\n";
         let stale = stale_pins(body, "lgwks_std", "0.5.3");
         assert_eq!(
             stale.len(),

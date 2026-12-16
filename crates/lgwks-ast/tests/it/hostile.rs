@@ -341,7 +341,13 @@ fn the_byte_ceiling_is_refused_before_any_tree_exists() -> TestResult {
             );
             assert_eq!(actual, over.len(), "and the observed length");
         }
-        other => {
+        other @ (ParseError::ParserUnavailable { .. }
+        | ParseError::InvalidSyntax { .. }
+        | ParseError::AstTooLarge { .. }
+        | ParseError::AstTooDeep { .. }
+        | ParseError::ContainerNestingTooDeep { .. }
+        | ParseError::TimedOut { .. }
+        | _) => {
             return Err(format!("expected SourceTooLarge, got {}", refusal_name(&other)).into());
         }
     }

@@ -1,6 +1,6 @@
 //! The map as JSON, for agents (#384).
 //!
-//! The document has the shape `lgwks_bot::script::Architecture::to_json` writes
+//! The document has the shape `lgwks_runtime::script::Architecture::to_json` writes
 //! for the `ARCHITECTURE` a script compiles to, field for field, so a tool's
 //! reading and the compiled map compare as values rather than by eye.
 

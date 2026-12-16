@@ -512,7 +512,7 @@ fn sim_report_fat_finger_bot_version_reads_only_the_package_table() -> TestResul
     const JUNK: [&str; 6] = [
         "",
         "# version = \"6.6.6\"",
-        "name = \"lgwks_bot\"",
+        "name = \"lgwks_runtime\"",
         "versionx = \"5.5.5\"",
         "version.workspace = true",
         "edition = \"2024\"",

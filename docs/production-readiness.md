@@ -1,4 +1,4 @@
-# Production readiness of `lgwks_bot`, and why it replaces non-AI automation
+# Production readiness of `lgwks_runtime`, and why it replaces non-AI automation
 
 Status: **diagnostic, provisional, and a NO-GO for unattended consequential
 automation.** This page shows what is measured, what is proved, what is only
@@ -41,7 +41,7 @@ that runs for weeks and acts without you.
 
 ## 2. The claim under test
 
-`lgwks_bot` replaces non-full-AI automation and RPA: the mechanism half holds, the
+`lgwks_runtime` replaces non-full-AI automation and RPA: the mechanism half holds, the
 product half not yet. [Read §2 and §3](production-readiness/claim-and-rivals.md).
 
 ## 3. Why each rival should win

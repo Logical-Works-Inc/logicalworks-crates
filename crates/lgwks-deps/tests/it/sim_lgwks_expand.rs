@@ -68,7 +68,7 @@ fn template_pins_match(dir: &Path, name: &str) -> TestResult {
     let manifest = std::fs::read_to_string(dir.join(name).join("Cargo.toml"))
         .map_err(|error| format!("the scaffolded manifest could not be read: {error}"))?;
     let root = workspace_root()?;
-    for estate in ["lgwks_bot", "lgwks_std"] {
+    for estate in ["lgwks_runtime", "lgwks_std"] {
         let pinned = workspace_version(&root, estate)?;
         let wanted = format!("= {pinned}");
         let plain = format!("={pinned}");
@@ -138,7 +138,7 @@ fn expanded_app_passes_clippy() -> Result<(), Box<dyn Error>> {
         Some(expanded) => expanded,
         None => return Err("the expansion carries no expanded text".into()),
     };
-    let shim = "\nfn main() -> Result<(), Box<dyn std::error::Error>> {\n    let scope = lgwks_bot::script::Scope::root(lgwks_bot::script::Tenant::new(\"clippy\")?);\n    let _ = lgwks_bot::script::block_on(drafts(&scope, 9000))?;\n    Ok(())\n}\n";
+    let shim = "\nfn main() -> Result<(), Box<dyn std::error::Error>> {\n    let scope = lgwks_runtime::script::Scope::root(lgwks_runtime::script::Tenant::new(\"clippy\")?);\n    let _ = lgwks_runtime::script::block_on(drafts(&scope, 9000))?;\n    Ok(())\n}\n";
     let mut main = expanded.to_owned();
     main.push_str(shim);
     std::fs::write(dir.join("app.rs"), main.as_str())

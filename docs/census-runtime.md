@@ -1,10 +1,10 @@
 # Census of the runtime crate
 
-Taken on main `d0f2a8c9`, 2026-11-14, for #1014 (B1 of #986). Crate: `crates/lgwks-bot`.
+Taken on main `d0f2a8c9`, 2026-11-14, for #1014 (B1 of #986). Crate: `crates/lgwks-runtime`.
 The full census is one SQLite file attached to #1014, with the tool and the queries that made it.
 
 ## How each count was taken
-- **Files, Lines.** `git ls-files crates/lgwks-bot/src crates/lgwks-bot/tests`, then `wc -l` on each file.
+- **Files, Lines.** `git ls-files crates/lgwks-runtime/src crates/lgwks-runtime/tests`, then `wc -l` on each file.
 - **Code, Doc, Test.** One class per line. `///` and `//!` lines are doc. A line is test when its file is under
   `tests/`, is `tests.rs`, is in a `tests/` directory or is named `sim_*` or `test_*`. The `#[cfg(test)] mod` that
   closes a file is test too. Blank lines and plain `//` comments count only in Lines: 10,109 of them.
@@ -84,8 +84,8 @@ Lane ids are from `scripts/gate-lanes.toml`. Full set: `tests-bot-full`, `tests-
 ## Repeated blocks and test pairs
 `lgwks-ast scan` has no repeated-block rule, so this census used its own: 8 code lines in a row, string contents
 emptied, 6 of them at least 12 characters, found in two modules. Two blocks pass. One is the `Verb` impl prologue at
-`crates/lgwks-bot/src/domain/cas.rs:147` and `crates/lgwks-bot/src/idempotent.rs:230`. The other is 9 lines at
-`crates/lgwks-bot/src/rt/estate.rs:553` and `crates/lgwks-bot/src/task/admit.rs:45`.
+`crates/lgwks-runtime/src/domain/cas.rs:147` and `crates/lgwks-runtime/src/idempotent.rs:230`. The other is 9 lines at
+`crates/lgwks-runtime/src/rt/estate.rs:556` and `crates/lgwks-runtime/src/task/admit.rs:45`.
 
 `tests/` holds 34 pairs of `x.rs` and `sim_x.rs`: 19,804 and 16,785 lines. Two pairs assert the same thing:
 `serve.rs` and `sim_serve.rs` share three test names, `estate.rs` and `sim_estate.rs` share three assert lines.
@@ -99,16 +99,16 @@ all 18. They were `api_path`; `with_language`, `with_language_version`, `with_ru
 `into_receipts`.
 
 ## Merge: same job twice
-- `genesis_head`, one signature, three copies: `crates/lgwks-bot/src/task/ledger.rs:81`,
-  `crates/lgwks-bot/src/task/store.rs:143`, `crates/lgwks-bot/src/tenant_store/record.rs:30`.
-- `auto_workers`, one signature: `crates/lgwks-bot/src/app.rs:657` and `crates/lgwks-bot/src/ecs/requests.rs:299`.
+- `genesis_head`, one signature, three copies: `crates/lgwks-runtime/src/task/ledger.rs:81`,
+  `crates/lgwks-runtime/src/task/store.rs:143`, `crates/lgwks-runtime/src/tenant_store/record.rs:30`.
+- `auto_workers`, one signature: `crates/lgwks-runtime/src/app.rs:657` and `crates/lgwks-runtime/src/ecs/requests.rs:299`.
 - The two repeated blocks above, and the `serve` and `estate` test pairs.
 
 ## Move: wrong layer
 Each file sits in its ADR 0052 planned crate and imports a crate that one may not depend on.
 
-- Fixed by #991: the sweep driver, which imported `rt::task`, `rt::sync` and `task`, now sits in `crates/lgwks-bot/src/rt/sweep.rs:1`; only the port stays in `crates/lgwks-bot/src/sealed/sweep.rs:1`.
-- Fixed by #991: the run-store read types, which imported `script::run_store`, now sit in `crates/lgwks-bot/src/task/store/sealed_read.rs:1`.
-- `crates/lgwks-bot/src/rt/runtime.rs:537`, `:540` (rt) import `rt::estate` (app) and `task` (script).
-- `crates/lgwks-bot/src/script/serve.rs:8` (script) imports `rt::serve` (app).
-- `crates/lgwks-bot/src/ecs.rs:219`, `:234` (world) re-export `cell` and `ecs::requests` (app).
+- Fixed by #991: the sweep driver, which imported `rt::task`, `rt::sync` and `task`, now sits in `crates/lgwks-runtime/src/rt/sweep.rs:1`; only the port stays in `crates/lgwks-runtime/src/sealed/sweep.rs:1`.
+- Fixed by #991: the run-store read types, which imported `script::run_store`, now sit in `crates/lgwks-runtime/src/task/store/sealed_read.rs:1`.
+- `crates/lgwks-runtime/src/rt/runtime.rs:537`, `:540` (rt) import `rt::estate` (app) and `task` (script).
+- `crates/lgwks-runtime/src/script/serve.rs:8` (script) imports `rt::serve` (app).
+- `crates/lgwks-runtime/src/ecs.rs:219`, `:234` (world) re-export `cell` and `ecs::requests` (app).

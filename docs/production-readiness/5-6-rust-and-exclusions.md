@@ -11,7 +11,7 @@ states what the language contributes, and what it does not.
 their rules engine on the application's own JavaScript thread. That is the
 direct answer to "WalkMe is too slow", and it is an architectural defect rather
 than a tuning problem: every check competes with the host application for the
-frame budget. `lgwks_bot` runs beside the process and observes it. Flow
+frame budget. `lgwks_runtime` runs beside the process and observes it. Flow
 engines (Node-RED, n8n) pay interpreter dispatch on every decision; `Evaluate`
 here is a monomorphised Rust closure. JVM and .NET automation platforms pay GC
 pauses at exactly the wrong moments, during a UI wait, and Rust has no collector.

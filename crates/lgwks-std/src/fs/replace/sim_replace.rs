@@ -120,7 +120,9 @@ fn sim_replace_a_fault_at_every_step_leaves_the_old_body_or_the_new() -> Outcome
                 );
                 let expected = match fault {
                     Step::Create | Step::Write | Step::SyncFile => Step::Write,
-                    other => other,
+                    other @ Step::Clear | other @ Step::Rename | other @ Step::SyncDirectory => {
+                        other
+                    }
                 };
                 assert_eq!(
                     named_step(&failed),

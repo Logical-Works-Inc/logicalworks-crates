@@ -240,8 +240,8 @@ impl MotionPatch {
 /// Immutable field paths, rejected by the patch engine.
 static IMMUTABLE_PATHS: &[&str] = &["kind", "node_id", "accumulator_kind"];
 
-/// Apply a patch atomically. Returns the new graph on success and the
-/// untouched graph's error on any invalid op.
+/// Apply a patch as a whole: the new graph on success, and on any invalid op
+/// an error with the input graph left untouched.
 ///
 /// # Errors
 ///
@@ -472,7 +472,9 @@ fn apply_tween_ops(tween: &TweenComponent, ops: &[PatchOp]) -> Result<TweenCompo
 fn extract_float(value: &PatchValue, field: &str) -> Result<f32, MotionError> {
     match *value {
         PatchValue::Float(number) => Ok(number),
-        _ => Err(MotionError::new(MotionErrorCode::PatchInvalid).with_detail(field)),
+        PatchValue::Easing(_) | PatchValue::Bool(_) => {
+            Err(MotionError::new(MotionErrorCode::PatchInvalid).with_detail(field))
+        }
     }
 }
 
@@ -480,8 +482,10 @@ fn extract_float(value: &PatchValue, field: &str) -> Result<f32, MotionError> {
 fn extract_easing(value: &PatchValue, _field: &str) -> Result<Easing, MotionError> {
     match *value {
         PatchValue::Easing(ref easing) => Ok(easing.clone()),
-        _ => Err(MotionError::new(MotionErrorCode::PatchInvalid)
-            .with_detail("easing patch requires PatchValue::Easing")),
+        PatchValue::Float(_) | PatchValue::Bool(_) => {
+            Err(MotionError::new(MotionErrorCode::PatchInvalid)
+                .with_detail("easing patch requires PatchValue::Easing"))
+        }
     }
 }
 

@@ -63,7 +63,7 @@ step.
 
 ## Adopting the policy is a separate decision
 
-Using `lgwks_bot`, `lgwks_std`, or `lgwks_ast` in your application does not
+Using `lgwks_runtime`, `lgwks_std`, or `lgwks_ast` in your application does not
 require adopting this gate. Those crates are libraries; the dependency policy in
 [`AGENTS.md`](../../../AGENTS.md) is how *this repository* is built.
 

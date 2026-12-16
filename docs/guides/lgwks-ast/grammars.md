@@ -6,7 +6,7 @@ the table. To carry fewer, turn the default off and name each grammar:
 
 ```toml
 [dependencies]
-lgwks_ast = { version = "6", default-features = false, features = ["lang-c", "lang-cpp", "lang-scala", "lang-kotlin", "lang-tsx"] }
+lgwks_ast = { version = "7", default-features = false, features = ["lang-c", "lang-cpp", "lang-scala", "lang-kotlin", "lang-tsx"] }
 ```
 `Language::C` is spelled `Language::CLang`. The workspace lint contract forbids
 single-character identifiers, and that lint is `forbid` rather than `deny`, so it

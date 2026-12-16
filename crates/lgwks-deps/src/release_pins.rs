@@ -33,8 +33,10 @@ pub use tree::{files_under, read_tree, write_tree};
 const MAX_MEMBERS: usize = 64;
 
 /// The scaffold's pins, by constant and the member each one names.
-const SCAFFOLD_PINS: [(&str, &str); 2] =
-    [("BOT_VERSION", "lgwks_bot"), ("STD_VERSION", "lgwks_std")];
+const SCAFFOLD_PINS: [(&str, &str); 2] = [
+    ("BOT_VERSION", "lgwks_runtime"),
+    ("STD_VERSION", "lgwks_std"),
+];
 
 /// The `[[package]]` heading of a lock.
 const LOCK_BLOCK: &str = "[[package]]";
@@ -439,9 +441,19 @@ pub fn members_of(sites: &[Site]) -> Result<Vec<Release>, CutError> {
     Ok(members)
 }
 
+/// Whether a plan may move a package below its manifest's version.
+#[derive(Clone, Copy)]
+enum Floor<'name> {
+    /// A cut: no package goes lower.
+    Kept,
+    /// A restart: the named package, which a rename began again, may go lower;
+    /// every other package in the plan may not (ADR 0052).
+    Restarted(&'name str),
+}
+
 /// The members after `plan`: each package named once, a member, at a plain
-/// version no lower than its own.
-fn bump(members: &[Release], plan: &[Release]) -> Result<Vec<Release>, CutError> {
+/// version no lower than its own unless `floor` restarts that package.
+fn bump(members: &[Release], plan: &[Release], floor: Floor<'_>) -> Result<Vec<Release>, CutError> {
     let mut moved = members.to_vec();
     let mut seen = BTreeSet::new();
     for step in plan {
@@ -462,7 +474,9 @@ fn bump(members: &[Release], plan: &[Release]) -> Result<Vec<Release>, CutError>
                 "bump",
             );
         };
-        if triple(to)? < triple(&member.1)? {
+        let lower = triple(to)? < triple(&member.1)?;
+        let restarted = matches!(floor, Floor::Restarted(package) if package == name.as_str());
+        if lower && !restarted {
             return refuse(
                 CutError::Downgrade {
                     package: name.clone(),
@@ -542,7 +556,36 @@ fn splice(label: &str, text: &str, edits: &[(usize, usize, &str)]) -> Result<Str
 /// [`CutError::Downgrade`] for a plan the tree refuses, and
 /// [`CutError::Drift`] when a site would still disagree with the manifests.
 pub fn cut(sites: &[Site], plan: &[Release]) -> Result<Vec<Site>, CutError> {
-    let members = bump(&members_of(sites)?, plan)?;
+    apply(sites, plan, Floor::Kept)
+}
+
+/// [`cut`], with `package` restarted by a rename: its version may go lower, as
+/// `lgwks_runtime` began again at 0.1.0 (ADR 0052). Every other package in the
+/// plan keeps the cut's floor, and every other check holds.
+///
+/// ```
+/// use lgwks_deps::release_pins::{restart, Kind, Site};
+/// let manifest = "[package]\nname = \"a\"\nversion = \"13.1.0\"\n";
+/// let before = [
+///     Site::new("crates/a/Cargo.toml", Kind::Manifest, manifest),
+///     Site::new("README.md", Kind::Readme, "| `a` | 13.1.0 |\n"),
+/// ];
+/// let after = restart(&before, &[("a".to_owned(), "0.1.0".to_owned())], "a")?;
+/// assert_eq!(after.last().map(|site| site.text()), Some("| `a` | 0.1.0 |\n"));
+/// # Ok::<(), lgwks_deps::release_pins::CutError>(())
+/// ```
+///
+/// # Errors
+///
+/// What [`cut`] refuses, with [`CutError::Downgrade`] only for a package other
+/// than `package`.
+pub fn restart(sites: &[Site], plan: &[Release], package: &str) -> Result<Vec<Site>, CutError> {
+    apply(sites, plan, Floor::Restarted(package))
+}
+
+/// `sites` with `plan` written at every pin, checked before and after.
+fn apply(sites: &[Site], plan: &[Release], floor: Floor<'_>) -> Result<Vec<Site>, CutError> {
+    let members = bump(&members_of(sites)?, plan, floor)?;
     let mut after = Vec::with_capacity(sites.len());
     for site in sites {
         after.push(site.with_text(rewrite(site, &members)?));

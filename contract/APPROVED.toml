@@ -47,7 +47,7 @@ accepted_licenses = "0BSD, Apache-2.0, Apache-2.0 WITH LLVM-exception, BSD-3-Cla
 # storefront's `sqlite`, `sealed-aead` and `ml-tokenizers` features.
 # `lgwks_gpu` joined on ADR 0123 (the Director's answer of 2026-12-15): it is the one owner of
 # `gpui` and `gpui_platform`, the two approvals below, and reaches `lgwks_std` for its trace.
-surfaces = "lgwks_std, lgwks_bot, lgwks_deps, lgwks_ast, lgwks_macros, drishti, lgwks_auth, lgwks_search, lgwks_rag, lgwks_gpu"
+surfaces = "lgwks_std, lgwks_runtime, lgwks_deps, lgwks_ast, lgwks_macros, drishti, lgwks_auth, lgwks_search, lgwks_rag, lgwks_gpu"
 # `frozen_surfaces` / `frozen_tier`: the standalone lgwks_ast's approvals stay
 # boundary (INV-DEP-1). Its edge set grows only on the Director's word: the
 # `script!` parser moved in on the SL-2 direction of 2026-10-08 (#383), reaching
@@ -427,12 +427,12 @@ capability = "async.runtime"
 source = "registry"
 allowed_consumers = "lgwks_deps"
 allowed_kinds = "normal"
-reason = "A portable async runtime with an I/O and timer reactor is absent from the standard library, and hand-rolling one safely requires the unsafe code this workspace forbids. The edge is a storefront feature of lgwks_deps; lgwks_bot enables it for the async and runner surface."
+reason = "A portable async runtime with an I/O and timer reactor is absent from the standard library, and hand-rolling one safely requires the unsafe code this workspace forbids. The edge is a storefront feature of lgwks_deps; lgwks_runtime enables it for the async and runner surface."
 approved_by = "maintainer"
 approved_on = "2026-09-12"
 review = "https://github.com/Logical-Works-Inc/logicalworks-crates"
 [approved.retire]
-replacement = "lgwks_bot::rt"
+replacement = "lgwks_runtime::rt"
 blocker = "A portable async I/O and timer reactor needs a safe estate runtime the bot facade does not own yet."
 cost = { cold_build_s = 0.84, crates = 1, binary_bytes = 7474856, measured = "2026-11-02", command = "cargo tree --locked -e normal -p lgwks_deps --no-default-features --features tokio --prefix none (21 distinct, 1 over the 20-crate base); CARGO_TARGET_DIR=/private/tmp/lgwks-retire-tokio cargo build --locked -p lgwks_deps --no-default-features --features tokio (10.11s vs 9.27s base); rlib bytes summed under /private/tmp/lgwks-retire-tokio/debug/deps (50938376 vs 43463520 base)" }
 review = "2027-02-01"
@@ -453,7 +453,7 @@ approved_by = "maintainer"
 approved_on = "2026-09-18"
 review = "docs/candle-admission.md"
 [approved.retire]
-replacement = "lgwks_bot::semantic"
+replacement = "lgwks_runtime::semantic"
 blocker = "Dense tensor computation with device dispatch needs an estate substrate the tree does not own yet."
 cost = { cold_build_s = 60.73, crates = 121, binary_bytes = 369621144, measured = "2026-11-02", command = "cargo tree --locked -e normal -p lgwks_deps --no-default-features --features ml-candle --prefix none (141 distinct, 121 over the 20-crate base; shared ml-candle feature with candle-nn and candle-transformers); CARGO_TARGET_DIR=/private/tmp/lgwks-retire-ml-candle cargo build --locked -p lgwks_deps --no-default-features --features ml-candle (70.00s vs 9.27s base); rlib bytes summed under /private/tmp/lgwks-retire-ml-candle/debug/deps (413084664 vs 43463520 base)" }
 review = "2027-02-01"
@@ -474,7 +474,7 @@ approved_by = "maintainer"
 approved_on = "2026-09-18"
 review = "docs/candle-admission.md"
 [approved.retire]
-replacement = "lgwks_bot::semantic"
+replacement = "lgwks_runtime::semantic"
 blocker = "Neural network layers and parameter containers need an estate substrate the tree does not own yet."
 cost = { cold_build_s = 60.73, crates = 121, binary_bytes = 369621144, measured = "2026-11-02", command = "cargo tree --locked -e normal -p lgwks_deps --no-default-features --features ml-candle --prefix none (141 distinct, 121 over the 20-crate base; shared ml-candle feature with candle-core and candle-transformers); CARGO_TARGET_DIR=/private/tmp/lgwks-retire-ml-candle cargo build --locked -p lgwks_deps --no-default-features --features ml-candle (70.00s vs 9.27s base); rlib bytes summed under /private/tmp/lgwks-retire-ml-candle/debug/deps (413084664 vs 43463520 base)" }
 review = "2027-02-01"
@@ -495,7 +495,7 @@ approved_by = "maintainer"
 approved_on = "2026-09-18"
 review = "docs/candle-admission.md"
 [approved.retire]
-replacement = "lgwks_bot::semantic"
+replacement = "lgwks_runtime::semantic"
 blocker = "Transformer model execution needs an estate runtime the tree does not own yet."
 cost = { cold_build_s = 60.73, crates = 121, binary_bytes = 369621144, measured = "2026-11-02", command = "cargo tree --locked -e normal -p lgwks_deps --no-default-features --features ml-candle --prefix none (141 distinct, 121 over the 20-crate base; shared ml-candle feature with candle-core and candle-nn); CARGO_TARGET_DIR=/private/tmp/lgwks-retire-ml-candle cargo build --locked -p lgwks_deps --no-default-features --features ml-candle (70.00s vs 9.27s base); rlib bytes summed under /private/tmp/lgwks-retire-ml-candle/debug/deps (413084664 vs 43463520 base)" }
 review = "2027-02-01"
@@ -515,7 +515,7 @@ approved_by = "maintainer"
 approved_on = "2026-09-18"
 review = "docs/candle-admission.md"
 [approved.retire]
-replacement = "lgwks_bot::semantic"
+replacement = "lgwks_runtime::semantic"
 blocker = "Vocabulary-driven subword tokenisation needs a tokenizer the estate does not own yet."
 cost = { cold_build_s = 21.10, crates = 63, binary_bytes = 139990352, measured = "2026-11-02", command = "cargo tree --locked -e normal -p lgwks_deps --no-default-features --features ml-tokenizers --prefix none (83 distinct, 63 over the 20-crate base); CARGO_TARGET_DIR=/private/tmp/lgwks-retire-ml-tokenizers cargo build --locked -p lgwks_deps --no-default-features --features ml-tokenizers (30.37s vs 9.27s base); rlib bytes summed under /private/tmp/lgwks-retire-ml-tokenizers/debug/deps (183453872 vs 43463520 base)" }
 review = "2027-02-01"
@@ -523,7 +523,7 @@ review = "2027-02-01"
 # ─────────────────────────────────────────────────────────────────────────────
 # ECS substrate (2026-09-20).
 #
-# One state substrate serves three consumers: `lgwks_bot`'s four-verb actors,
+# One state substrate serves three consumers: `lgwks_runtime`'s four-verb actors,
 # drishti's incremental derivation, and the GPU framework's demand-driven
 # execution. All three need the same three primitives — stable identity,
 # per-value change ticks, and a validated execution order — and none of them
@@ -555,7 +555,7 @@ approved_by = "maintainer"
 approved_on = "2026-09-20"
 review = "docs/bevy-admission.md"
 [approved.retire]
-replacement = "lgwks_bot::ecs"
+replacement = "lgwks_runtime::ecs"
 blocker = "Archetypal storage with change ticks and a validated schedule needs an estate substrate the bot does not own yet."
 cost = { cold_build_s = 17.34, crates = 47, binary_bytes = 80010368, measured = "2026-11-02", command = "cargo tree --locked -e normal -p lgwks_deps --no-default-features --features bevy-ecs --prefix none (67 distinct, 47 over the 20-crate base); CARGO_TARGET_DIR=/private/tmp/lgwks-retire-bevy-ecs cargo build --locked -p lgwks_deps --no-default-features --features bevy-ecs (26.61s vs 9.27s base); rlib bytes summed under /private/tmp/lgwks-retire-bevy-ecs/debug/deps (123473888 vs 43463520 base)" }
 review = "2027-02-01"
@@ -573,12 +573,12 @@ source = "registry"
 uses_default_features = "false"
 allowed_consumers = "lgwks_deps"
 allowed_kinds = "normal"
-reason = "policy-only: no workspace code consumes this edge yet; Plugin composition, SubApp separation, and an application loop that the caller steps one frame at a time are absent from the standard library. Manual stepping is the property `lgwks_bot` needs: `App::update()` is called by the bot, and `App::run()` is never called."
+reason = "policy-only: no workspace code consumes this edge yet; Plugin composition, SubApp separation, and an application loop that the caller steps one frame at a time are absent from the standard library. Manual stepping is the property `lgwks_runtime` needs: `App::update()` is called by the bot, and `App::run()` is never called."
 approved_by = "maintainer"
 approved_on = "2026-09-20"
 review = "docs/bevy-admission.md"
 [approved.retire]
-replacement = "lgwks_bot::ecs"
+replacement = "lgwks_runtime::ecs"
 blocker = "Plugin composition with a manually stepped loop needs an estate runtime the bot does not own yet."
 cost = { cold_build_s = 18.67, crates = 50, binary_bytes = 86755688, measured = "2026-11-02", command = "cargo tree --locked -e normal -p lgwks_deps --no-default-features --features bevy-app --prefix none (70 distinct, 50 over the 20-crate base; feature implies bevy-ecs, so numbers are the feature full marginal); CARGO_TARGET_DIR=/private/tmp/lgwks-retire-bevy-app cargo build --locked -p lgwks_deps --no-default-features --features bevy-app (27.94s vs 9.27s base); rlib bytes summed under /private/tmp/lgwks-retire-bevy-app/debug/deps (130219208 vs 43463520 base)" }
 review = "2027-02-01"
@@ -599,7 +599,7 @@ approved_by = "maintainer"
 approved_on = "2026-09-20"
 review = "docs/bevy-admission.md"
 [approved.retire]
-replacement = "lgwks_bot::ecs"
+replacement = "lgwks_runtime::ecs"
 blocker = "A pausable virtual clock with fixed-timestep accumulation needs an estate time source the bot does not own yet."
 cost = { cold_build_s = 19.68, crates = 51, binary_bytes = 91481984, measured = "2026-11-02", command = "cargo tree --locked -e normal -p lgwks_deps --no-default-features --features bevy-time --prefix none (71 distinct, 51 over the 20-crate base; feature implies bevy-ecs, so numbers are the feature full marginal); CARGO_TARGET_DIR=/private/tmp/lgwks-retire-bevy-time cargo build --locked -p lgwks_deps --no-default-features --features bevy-time (28.95s vs 9.27s base); rlib bytes summed under /private/tmp/lgwks-retire-bevy-time/debug/deps (134945504 vs 43463520 base)" }
 review = "2027-02-01"
@@ -620,7 +620,7 @@ approved_by = "maintainer"
 approved_on = "2026-09-20"
 review = "docs/bevy-admission.md"
 [approved.retire]
-replacement = "lgwks_bot::ecs"
+replacement = "lgwks_runtime::ecs"
 blocker = "A declared state machine with generational transitions needs an estate control plane the bot does not own yet."
 cost = { cold_build_s = 18.94, crates = 49, binary_bytes = 83319208, measured = "2026-11-02", command = "cargo tree --locked -e normal -p lgwks_deps --no-default-features --features bevy-state --prefix none (69 distinct, 49 over the 20-crate base; feature implies bevy-ecs, so numbers are the feature full marginal); CARGO_TARGET_DIR=/private/tmp/lgwks-retire-bevy-state cargo build --locked -p lgwks_deps --no-default-features --features bevy-state (28.21s vs 9.27s base); rlib bytes summed under /private/tmp/lgwks-retire-bevy-state/debug/deps (126782728 vs 43463520 base)" }
 review = "2027-02-01"
@@ -698,7 +698,7 @@ source = "registry"
 # out; `std` is what failure persistence and seeded runs need.
 uses_default_features = "false"
 features = "std"
-allowed_consumers = "lgwks_std,lgwks_bot,lgwks_deps,lgwks_ast,drishti"
+allowed_consumers = "lgwks_std,lgwks_runtime,lgwks_deps,lgwks_ast,drishti"
 allowed_kinds = "dev"
 reason = "Property tests that shrink a failing input to its minimal form and persist the failing seed have no standard-library or workspace equivalent; seeded sweeps find failures but cannot reduce them."
 approved_by = "srinji"
@@ -718,7 +718,7 @@ license = "MIT"
 owner = "lgwks_deps"
 capability = "test.heap-accounting"
 source = "registry"
-# Reached only through the `heap-accounting` storefront feature: `lgwks_bot`'s
+# Reached only through the `heap-accounting` storefront feature: `lgwks_runtime`'s
 # heap census selects it as a dev edge. Writing a counting allocator needs
 # `unsafe impl GlobalAlloc`, which `unsafe_code = "forbid"` refuses in every
 # workspace crate.
@@ -831,7 +831,7 @@ license = "MIT OR Apache-2.0"
 owner = "lgwks_std"
 capability = "test.x509-issuance"
 source = "registry"
-allowed_consumers = "lgwks_std, lgwks_bot"
+allowed_consumers = "lgwks_std, lgwks_runtime"
 allowed_kinds = "dev"
 uses_default_features = "false"
 features = "crypto, ring"
@@ -932,12 +932,12 @@ uses_default_features = "false"
 features = "http1, tokio, json, tracing"
 allowed_consumers = "lgwks_deps"
 allowed_kinds = "normal"
-reason = "lgwks_bot's HTTP edge (`rt::edge`, feature `edge`, ADR 0006 R4) serves through it: HTTP routing needs Tower-compatible routing the standard library does not provide; hyper and tower arrive transitively and are not authored edges."
+reason = "lgwks_runtime's HTTP edge (`rt::edge`, feature `edge`, ADR 0006 R4) serves through it: HTTP routing needs Tower-compatible routing the standard library does not provide; hyper and tower arrive transitively and are not authored edges."
 approved_by = "maintainer"
 approved_on = "2026-10-26"
 review = "https://github.com/Logical-Works-Inc/logicalworks-crates/issues/721"
 [approved.retire]
-replacement = "lgwks_bot::rt"
+replacement = "lgwks_runtime::rt"
 blocker = "Tower-compatible HTTP routing needs an estate router the bot edge does not own yet."
 cost = { cold_build_s = 5.30, crates = 28, binary_bytes = 45845824, measured = "2026-11-02", command = "cargo tree --locked -e normal -p lgwks_deps --no-default-features --features axum --prefix none (48 distinct, 28 over the 20-crate base); CARGO_TARGET_DIR=/private/tmp/lgwks-retire-axum cargo build --locked -p lgwks_deps --no-default-features --features axum (14.57s vs 9.27s base); rlib bytes summed under /private/tmp/lgwks-retire-axum/debug/deps (89309344 vs 43463520 base)" }
 review = "2027-02-01"
@@ -959,7 +959,7 @@ approved_by = "maintainer"
 approved_on = "2026-10-26"
 review = "https://github.com/Logical-Works-Inc/logicalworks-crates/issues/721"
 [approved.retire]
-replacement = "lgwks_bot::rt"
+replacement = "lgwks_runtime::rt"
 blocker = "HTTP middleware layers for cors, trace and compression need estate handlers the bot edge does not own yet."
 cost = { cold_build_s = 1.77, crates = 20, binary_bytes = 16060168, measured = "2026-11-02", command = "cargo tree --locked -e normal -p lgwks_deps --no-default-features --features tower-http --prefix none (40 distinct, 20 over the 20-crate base); CARGO_TARGET_DIR=/private/tmp/lgwks-retire-tower-http cargo build --locked -p lgwks_deps --no-default-features --features tower-http (11.04s vs 9.27s base); rlib bytes summed under /private/tmp/lgwks-retire-tower-http/debug/deps (59523688 vs 43463520 base)" }
 review = "2027-02-01"
@@ -980,7 +980,7 @@ approved_by = "maintainer"
 approved_on = "2026-12-07"
 review = "https://github.com/Logical-Works-Inc/logicalworks-crates/issues/1225"
 [approved.retire]
-replacement = "lgwks_bot::rt"
+replacement = "lgwks_runtime::rt"
 blocker = "axum re-exports the body trait without its Frame, so a body wrapper must name http_body itself."
 cost = { cold_build_s = 0.88, crates = 1, binary_bytes = 53165, measured = "2026-12-07", command = "CARGO_TARGET_DIR=<fresh> cargo build --locked -p lgwks_deps --no-default-features --features axum --timings (http-body 1.1.0: 0.88 s); the 1 crate is already under axum and axum-core, so the tree gains none; rlib 2368 B + rmeta 50797 B" }
 review = "2027-03-07"
@@ -1002,7 +1002,7 @@ approved_by = "maintainer"
 approved_on = "2026-10-26"
 review = "https://github.com/Logical-Works-Inc/logicalworks-crates/issues/721"
 [approved.retire]
-replacement = "lgwks_bot::frontier"
+replacement = "lgwks_runtime::frontier"
 blocker = "Pure-Rust prompt-injection and secret scanners need estate filters the frontier policy does not own yet."
 cost = { cold_build_s = 3.48, crates = 10, binary_bytes = 39616328, measured = "2026-11-02", command = "cargo tree --locked -e normal -p lgwks_deps --no-default-features --features llm-guard --prefix none (30 distinct, 10 over the 20-crate base); CARGO_TARGET_DIR=/private/tmp/lgwks-retire-llm-guard cargo build --locked -p lgwks_deps --no-default-features --features llm-guard (12.75s vs 9.27s base); rlib bytes summed under /private/tmp/lgwks-retire-llm-guard/debug/deps (83079848 vs 43463520 base)" }
 review = "2027-02-01"
@@ -1010,11 +1010,11 @@ review = "2027-02-01"
 # ─────────────────────────────────────────────────────────────────────────────
 # Sealed records at rest (#785).
 #
-# Every journal and run-store record written under `lgwks_bot`'s `sealed`
+# Every journal and run-store record written under `lgwks_runtime`'s `sealed`
 # feature is encrypted with ChaCha20-Poly1305 under a fresh data key of its
 # own, wrapped by a `KeyProvider`. The standard library has no AEAD, and the
 # estate has no cipher of its own, so a third-party engine is the rung-8
-# answer. It is the storefront's only AEAD edge: `lgwks_bot` selects it
+# answer. It is the storefront's only AEAD edge: `lgwks_runtime` selects it
 # through `sealed-aead` and reaches it only through the storefront.
 # ─────────────────────────────────────────────────────────────────────────────
 
@@ -1035,7 +1035,7 @@ approved_by = "maintainer"
 approved_on = "2026-11-02"
 review = "https://github.com/Logical-Works-Inc/logicalworks-crates/issues/785"
 [approved.retire]
-replacement = "lgwks_bot::sealed"
+replacement = "lgwks_runtime::sealed"
 blocker = "Authenticated encryption under a fresh key per record needs an estate AEAD the sealed store does not own."
 cost = { cold_build_s = 0.55, crates = 13, binary_bytes = 5463728, measured = "2026-11-02", command = "cargo tree --locked -e normal -p lgwks_deps --no-default-features --features sealed-aead --prefix none (33 distinct, 13 over the 20-crate base); CARGO_TARGET_DIR=/private/tmp/lgwks-retire-sealed-aead cargo build --locked -p lgwks_deps --no-default-features --features sealed-aead (9.82s vs 9.27s base); rlib bytes summed under /private/tmp/lgwks-retire-sealed-aead/debug/deps (48927248 vs 43463520 base)" }
 review = "2027-02-01"
@@ -1420,12 +1420,12 @@ uses_default_features = "false"
 features = "tls12, ring"
 allowed_consumers = "lgwks_deps"
 allowed_kinds = "normal"
-reason = "The lgwks_bot app edge terminates TLS in process (ADR 0107, #1042), and neither std nor tokio offers an async TLS stream; tokio-rustls is the thin adapter over the rustls on ring this register already admits, so no second provider and no C toolchain enter the tree."
+reason = "The lgwks_runtime app edge terminates TLS in process (ADR 0107, #1042), and neither std nor tokio offers an async TLS stream; tokio-rustls is the thin adapter over the rustls on ring this register already admits, so no second provider and no C toolchain enter the tree."
 approved_by = "maintainer"
 approved_on = "2026-12-06"
 review = "https://github.com/Logical-Works-Inc/logicalworks-crates/issues/1042"
 [approved.retire]
-replacement = "lgwks_bot::app"
+replacement = "lgwks_runtime::app"
 blocker = "An async TLS server stream needs an adapter from rustls's buffered connection to tokio's reader and writer, which no workspace surface owns."
 cost = { cold_build_s = 3.95, crates = 13, binary_bytes = 17358848, measured = "2026-12-06", command = "cargo tree --locked -e normal -p lgwks_deps --no-default-features --features edge-tls --prefix none (39 distinct vs 26 for --features tokio); CARGO_TARGET_DIR=<scratch> RUSTC_WRAPPER= cargo build --locked -j 4 -p lgwks_deps --lib --no-default-features --features edge-tls (12.62s vs 8.67s for tokio); du -sk of each target dir (66804 vs 49852 KiB)" }
 review = "2027-03-01"
@@ -1469,7 +1469,7 @@ approved_by = "maintainer"
 approved_on = "2026-11-05"
 review = "https://github.com/Logical-Works-Inc/logicalworks-crates/issues/869"
 [approved.retire]
-replacement = "lgwks_bot::script"
+replacement = "lgwks_runtime::script"
 blocker = "An estate MCP session needs a JSON-RPC peer, transports and spec-tracking the bot does not own."
 cost = { cold_build_s = 34.41, crates = 174, binary_bytes = 278828528, measured = "2026-11-05", command = "cargo tree --locked -e normal -p lgwks_deps --no-default-features --features mcp --prefix none (196 distinct, 174 over the 22-crate base); CARGO_TARGET_DIR=/private/tmp/lgwks-retire-mcp cargo build --locked -j 4 -p lgwks_deps --lib --no-default-features --features mcp (42.00s vs 7.59s base); rlib bytes summed under /private/tmp/lgwks-retire-mcp/debug/deps (328014024 vs 49185496 base)" }
 review = "2027-02-01"
@@ -1490,7 +1490,7 @@ approved_by = "maintainer"
 approved_on = "2026-11-05"
 review = "https://github.com/Logical-Works-Inc/logicalworks-crates/issues/869"
 [approved.retire]
-replacement = "lgwks_bot::script"
+replacement = "lgwks_runtime::script"
 blocker = "Provider adapters and streaming wire formats for every vendor are work the estate does not own."
 cost = { cold_build_s = 24.33, crates = 167, binary_bytes = 250494928, measured = "2026-11-05", command = "cargo tree --locked -e normal -p lgwks_deps --no-default-features --features model --prefix none (189 distinct, 167 over the 22-crate base); CARGO_TARGET_DIR=/private/tmp/lgwks-retire-model cargo build --locked -j 4 -p lgwks_deps --lib --no-default-features --features model (31.92s vs 7.59s base); rlib bytes summed under /private/tmp/lgwks-retire-model/debug/deps (299680424 vs 49185496 base)" }
 review = "2027-02-01"
@@ -1532,7 +1532,7 @@ approved_by = "maintainer"
 approved_on = "2026-11-05"
 review = "https://github.com/Logical-Works-Inc/logicalworks-crates/issues/869"
 [approved.retire]
-replacement = "lgwks_bot::script"
+replacement = "lgwks_runtime::script"
 blocker = "The authorization-code and PKCE flow needs an estate OAuth client the bot does not own."
 cost = { cold_build_s = 4.68, crates = 68, binary_bytes = 67673672, measured = "2026-11-05", command = "cargo tree --locked -e normal -p lgwks_deps --no-default-features --features oauth2 --prefix none (90 distinct, 68 over the 22-crate base); CARGO_TARGET_DIR=/private/tmp/lgwks-retire-oauth2 cargo build --locked -j 4 -p lgwks_deps --lib --no-default-features --features oauth2 (12.27s vs 7.59s base); rlib bytes summed under /private/tmp/lgwks-retire-oauth2/debug/deps (116859168 vs 49185496 base)" }
 review = "2027-02-01"
@@ -1574,7 +1574,7 @@ approved_by = "maintainer"
 approved_on = "2026-11-05"
 review = "https://github.com/Logical-Works-Inc/logicalworks-crates/issues/869"
 [approved.retire]
-replacement = "lgwks_bot::journal"
+replacement = "lgwks_runtime::journal"
 blocker = "Inclusion and consistency proofs need an RFC 6962 tree the journal does not own."
 cost = { cold_build_s = 2.49, crates = 8, binary_bytes = 6886872, measured = "2026-11-05", command = "cargo tree --locked -e normal -p lgwks_deps --no-default-features --features merkle-log --prefix none (30 distinct, 8 over the 22-crate base); CARGO_TARGET_DIR=/private/tmp/lgwks-retire-merkle-nosha cargo build --locked -j 4 -p lgwks_deps --lib --no-default-features, then the same with --features merkle-log (2.49s real for the added crates; a fresh build was 7.21s vs 7.59s base, inside its noise); rlib bytes summed under /private/tmp/lgwks-retire-merkle-log/debug/deps (56072368 vs 49185496 base)" }
 review = "2027-02-01"
@@ -1613,7 +1613,7 @@ uses_default_features = "false"
 features = "trace, metrics, logs, rt-tokio"
 allowed_consumers = "lgwks_deps"
 allowed_kinds = "normal"
-reason = "policy-only: no workspace code consumes this edge yet; The SDK owns the providers, batch processors and the exporter runtime behind the API; `rt-tokio` rides the tokio lgwks_bot::rt already runs on."
+reason = "policy-only: no workspace code consumes this edge yet; The SDK owns the providers, batch processors and the exporter runtime behind the API; `rt-tokio` rides the tokio lgwks_runtime::rt already runs on."
 approved_by = "maintainer"
 approved_on = "2026-11-05"
 review = "https://github.com/Logical-Works-Inc/logicalworks-crates/issues/869"

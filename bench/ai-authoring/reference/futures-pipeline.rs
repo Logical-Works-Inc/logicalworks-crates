@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use ai_task_support::{Artifact, Published, Stage, StageError, StageName};
 use futures::future::try_join;
-use lgwks_bot::rt::time::timeout;
+use lgwks_runtime::rt::time::timeout;
 
 #[derive(Debug)]
 pub enum PipelineError {

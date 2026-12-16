@@ -74,7 +74,7 @@ An observed asynchronous result returns through operations to the host's transit
 
 ## Primary dependency surface
 
-Use `std` first, `lgwks_std` for owned primitives, `lgwks_bot` for admitted async/actor work, and `lgwks_ast` where its supported parser contract is needed. All new third-party dependencies, including a presentation toolkit or a scripting engine, go through optional `lgwks_deps` storefront features and the owning approval registry. No direct `tokio`, `serde_json`, `rhai`, `mlua`, or `wgpu` edge is silently introduced in Drishti.
+Use `std` first, `lgwks_std` for owned primitives, `lgwks_runtime` for admitted async/actor work, and `lgwks_ast` where its supported parser contract is needed. All new third-party dependencies, including a presentation toolkit or a scripting engine, go through optional `lgwks_deps` storefront features and the owning approval registry. No direct `tokio`, `serde_json`, `rhai`, `mlua`, or `wgpu` edge is silently introduced in Drishti.
 
 The documentation-only 0.0.1 release had zero dependencies; that is not evidence of the future runtime's dependency cost. Runtime manifests must pin actual usable published/source identities and measure complete target feature closures. Do not copy upstream source into this repository as a shortcut around admission.
 

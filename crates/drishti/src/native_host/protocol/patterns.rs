@@ -263,11 +263,14 @@ fn decode_predicate_depth(raw: &JsonValue, depth: usize) -> Option<PayloadPredic
         return None;
     }
     let map = raw.object_value()?;
-    if let Some(clause) = decode_pair_clause(map, "eq") {
-        return clause.map(|(keypath, value)| PayloadPredicate::eq(keypath, value));
-    }
-    if let Some(clause) = decode_pair_clause(map, "neq") {
-        return clause.map(|(keypath, value)| PayloadPredicate::neq(keypath, value));
+    let pairs: [(&str, PairBuilder); 2] =
+        [("eq", PayloadPredicate::eq), ("neq", PayloadPredicate::neq)];
+    for (operator, build) in pairs {
+        match decode_pair_clause(map, operator) {
+            PairClause::Pair(keypath, value) => return Some(build(keypath, value)),
+            PairClause::Malformed => return None,
+            PairClause::Absent => {}
+        }
     }
     if let Some(members) = map.get("in") {
         if let Some(items) = members.array_value()
@@ -291,21 +294,32 @@ fn decode_predicate_depth(raw: &JsonValue, depth: usize) -> Option<PayloadPredic
     None
 }
 
+/// Builds the predicate a pair operator names from its keypath and value.
+type PairBuilder = fn(String, JsonValue) -> PayloadPredicate;
+
+/// What one `eq` or `neq` key of a predicate holds.
+enum PairClause {
+    /// The key is absent or not an array, so another operator may match.
+    Absent,
+    /// The key is present but not `[keypath-string, value]`: the predicate is refused.
+    Malformed,
+    /// The keypath and the value it is compared with.
+    Pair(String, JsonValue),
+}
+
 /// Decode `{"eq"|"neq": [keypath-string, value]}`.
-fn decode_pair_clause(
-    map: &BTreeMap<String, JsonValue>,
-    operator: &str,
-) -> Option<Option<(String, JsonValue)>> {
-    let candidate = map.get(operator)?;
-    let items = candidate.array_value()?;
+fn decode_pair_clause(map: &BTreeMap<String, JsonValue>, operator: &str) -> PairClause {
+    let Some(items) = map.get(operator).and_then(JsonValue::array_value) else {
+        return PairClause::Absent;
+    };
     if items.len() == 2
         && let Some(key) = items.first()
         && let Some(value) = items.get(1)
         && let Some(keypath) = key.string_value()
     {
-        return Some(Some((keypath.clone(), value.clone())));
+        return PairClause::Pair(keypath.clone(), value.clone());
     }
-    Some(None)
+    PairClause::Malformed
 }
 
 /// Decode `{"and"|"or": [...]}` with recursively decoded children.

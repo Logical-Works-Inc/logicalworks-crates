@@ -186,7 +186,7 @@ unsafe_code = "allow"
 unused_must_use = "forbid"
 improper_ctypes = "forbid"
 improper_ctypes_definitions = "forbid"
-# The workspace's `lwc_it_group` declaration, copied with the rest (lgwks_bot's `it` groups).
+# The workspace's `lwc_it_group` declaration, copied with the rest (lgwks_runtime's `it` groups).
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(lwc_it_group, values(none(), "scale", "surface", "refusals", "g1", "g2", "g3", "g4", "g5", "g6", "g7", "g8"))', 'cfg(loom)', 'cfg(kani)'] }
 elided_lifetimes_in_paths = "deny"
 let_underscore_drop = "deny"
@@ -302,6 +302,20 @@ large_enum_variant = "deny"
 result_large_err = "deny"
 struct_excessive_bools = "deny"
 zombie_processes = "deny"
+# The 2026-12-15 lint floor, as the workspace carries it (#1349).
+as_underscore = "deny"
+cast_lossless = "deny"
+cast_possible_wrap = "deny"
+cast_ptr_alignment = "deny"
+char_lit_as_u8 = "deny"
+fn_to_numeric_cast_any = "deny"
+match_wild_err_arm = "deny"
+option_option = "deny"
+ptr_as_ptr = "deny"
+ptr_cast_constness = "deny"
+rest_pat_in_fully_bound_structs = "deny"
+wildcard_enum_match_arm = "deny"
+wildcard_in_or_patterns = "deny"
 
 [lints.rustdoc]
 broken_intra_doc_links = "deny"

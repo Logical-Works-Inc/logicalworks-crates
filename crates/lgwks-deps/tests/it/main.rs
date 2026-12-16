@@ -37,10 +37,10 @@ mod stub_index;
 
 /// The estate's one seed substrate: the generator and the replay trace every
 /// workspace simulation draws from, so a seed means one stream in every crate.
-#[path = "../../../lgwks-bot/tests/sim/seed.rs"]
+#[path = "../../../lgwks-runtime/tests/sim/seed.rs"]
 mod seed;
 /// The weighted coin and the trace's emptiness query, over the same core.
-#[path = "../../../lgwks-bot/tests/sim/seed_helpers.rs"]
+#[path = "../../../lgwks-runtime/tests/sim/seed_helpers.rs"]
 mod seed_helpers;
 
 /// The pages an agent starts from, held to the tree.
@@ -108,6 +108,10 @@ mod metadata_public_api;
 mod origin_binding;
 mod prop_parsers;
 mod prove_lane;
+/// A crate rename held as promises: pins, persisted tags, release claims (ADR 0052).
+mod rename_promises;
+/// A retired crate name spelled only in history (ADR 0052).
+mod retired_names;
 mod sdk_surface;
 /// The ADR index held to the record directory under seeded faults.
 mod sim_adr_index;
@@ -162,6 +166,10 @@ mod sim_release_cut_edges;
 mod sim_release_cut_writers;
 /// Every release pin site held to the member manifests under seeded drift.
 mod sim_release_pins;
+/// A renamed package restarted: every pin of it moves lower, and only its pins.
+mod sim_release_restart;
+/// A member that emits a renamed crate's paths moves major with the rename.
+mod sim_rename_majors;
 mod sim_requirements_pages;
 #[cfg(feature = "lgwks")]
 mod sim_retire;

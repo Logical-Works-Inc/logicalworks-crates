@@ -141,7 +141,7 @@ review = "https://github.com/Logical-Works-Inc/logicalworks-crates"
 
 [[lifecycle]]
 crate = "tokio"
-replacement = "lgwks_bot::rt once the estate owns an I/O and timer reactor with no unsafe."
+replacement = "lgwks_runtime::rt once the estate owns an I/O and timer reactor with no unsafe."
 removal_trigger = "The runner proves its bounds without tokio and the storefront has no consumer."
 last_reviewed = "2026-10-26"
 review = "https://github.com/Logical-Works-Inc/logicalworks-crates"
@@ -176,28 +176,28 @@ review = "docs/candle-admission.md"
 
 [[lifecycle]]
 crate = "bevy_ecs"
-replacement = "An estate ECS substrate in lgwks_bot with no third-party schedule."
+replacement = "An estate ECS substrate in lgwks_runtime with no third-party schedule."
 removal_trigger = "Scheduling proves without the Bevy edge and the storefront has no consumer."
 last_reviewed = "2026-10-26"
 review = "docs/bevy-admission.md"
 
 [[lifecycle]]
 crate = "bevy_app"
-replacement = "A first-party application loop in lgwks_bot stepped one frame at a time."
+replacement = "A first-party application loop in lgwks_runtime stepped one frame at a time."
 removal_trigger = "The bot steps without bevy_app and the storefront has no consumer."
 last_reviewed = "2026-10-26"
 review = "docs/bevy-admission.md"
 
 [[lifecycle]]
 crate = "bevy_time"
-replacement = "A virtual clock in lgwks_bot with pause, scaling and fixed steps."
+replacement = "A virtual clock in lgwks_runtime with pause, scaling and fixed steps."
 removal_trigger = "Virtual time proves without bevy_time and the storefront has no consumer."
 last_reviewed = "2026-10-26"
 review = "docs/bevy-admission.md"
 
 [[lifecycle]]
 crate = "bevy_state"
-replacement = "A declared state machine in lgwks_bot with generational transitions."
+replacement = "A declared state machine in lgwks_runtime with generational transitions."
 removal_trigger = "State transitions prove without bevy_state and the storefront has no consumer."
 last_reviewed = "2026-10-26"
 review = "docs/bevy-admission.md"
@@ -309,14 +309,14 @@ review = "https://github.com/Logical-Works-Inc/logicalworks-crates/issues/714"
 
 [[lifecycle]]
 crate = "rustls"
-replacement = "An estate loopback TLS peer for tests; shipped services terminate TLS in process through lgwks_bot's app edge (ADR 0107)."
-removal_trigger = "The http mTLS end-to-end test runs against the lgwks_bot app edge's TLS server with no rustls dev edge."
+replacement = "An estate loopback TLS peer for tests; shipped services terminate TLS in process through lgwks_runtime's app edge (ADR 0107)."
+removal_trigger = "The http mTLS end-to-end test runs against the lgwks_runtime app edge's TLS server with no rustls dev edge."
 last_reviewed = "2026-12-06"
 review = "https://github.com/Logical-Works-Inc/logicalworks-crates/issues/1042"
 
 [[lifecycle]]
 crate = "tokio-rustls"
-replacement = "An estate async adapter in lgwks_bot over rustls's buffered connection."
+replacement = "An estate async adapter in lgwks_runtime over rustls's buffered connection."
 removal_trigger = "The app edge serves TLS through an estate adapter and no consumer reaches tokio-rustls."
 last_reviewed = "2026-12-06"
 review = "https://github.com/Logical-Works-Inc/logicalworks-crates/issues/1042"
@@ -423,14 +423,14 @@ review = "https://github.com/Logical-Works-Inc/logicalworks-crates/issues/869"
 
 [[lifecycle]]
 crate = "rmcp"
-replacement = "lgwks_bot::script, once it owns what the blocker names."
+replacement = "lgwks_runtime::script, once it owns what the blocker names."
 removal_trigger = "An estate MCP session needs a JSON-RPC peer, transports and spec-tracking the bot does not own: the edge goes when the estate owns it and the storefront journey passes without it."
 last_reviewed = "2026-11-05"
 review = "https://github.com/Logical-Works-Inc/logicalworks-crates/issues/869"
 
 [[lifecycle]]
 crate = "genai"
-replacement = "lgwks_bot::script, once it owns what the blocker names."
+replacement = "lgwks_runtime::script, once it owns what the blocker names."
 removal_trigger = "Provider adapters and streaming wire formats for every vendor are work the estate does not own: the edge goes when the estate owns it and the storefront journey passes without it."
 last_reviewed = "2026-11-05"
 review = "https://github.com/Logical-Works-Inc/logicalworks-crates/issues/869"
@@ -444,7 +444,7 @@ review = "https://github.com/Logical-Works-Inc/logicalworks-crates/issues/869"
 
 [[lifecycle]]
 crate = "oauth2"
-replacement = "lgwks_bot::script, once it owns what the blocker names."
+replacement = "lgwks_runtime::script, once it owns what the blocker names."
 removal_trigger = "The authorization-code and PKCE flow needs an estate OAuth client the bot does not own: the edge goes when the estate owns it and the storefront journey passes without it."
 last_reviewed = "2026-11-05"
 review = "https://github.com/Logical-Works-Inc/logicalworks-crates/issues/869"
@@ -458,7 +458,7 @@ review = "https://github.com/Logical-Works-Inc/logicalworks-crates/issues/869"
 
 [[lifecycle]]
 crate = "ct-merkle"
-replacement = "lgwks_bot::journal, once it owns what the blocker names."
+replacement = "lgwks_runtime::journal, once it owns what the blocker names."
 removal_trigger = "Inclusion and consistency proofs need an RFC 6962 tree the journal does not own: the edge goes when the estate owns it and the storefront journey passes without it."
 last_reviewed = "2026-11-05"
 review = "https://github.com/Logical-Works-Inc/logicalworks-crates/issues/869"

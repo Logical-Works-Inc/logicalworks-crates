@@ -4,18 +4,18 @@ You may use only the items on this sheet plus `std` and `ai_task_support`.
 
 This is the surface most Rust async code reaches for when it needs bounded
 concurrency: combinators over `Stream`s and `Future`s from the `futures` crate,
-with a runtime and timer from `lgwks_bot::rt`. Every item below is a real public
+with a runtime and timer from `lgwks_runtime::rt`. Every item below is a real public
 item. Signatures are given as declared, trimmed to what a task needs.
 
 ## Entering async
 
-- `lgwks_bot::rt::runtime::block_on<F: Future>(future: F) -> F::Output` — build a
+- `lgwks_runtime::rt::runtime::block_on<F: Future>(future: F) -> F::Output` — build a
   current-thread runtime, drive one future, tear it down.
 
 ## Time
 
-- `lgwks_bot::rt::time::sleep(duration: std::time::Duration)` — `async fn`.
-- `lgwks_bot::rt::time::timeout<F: Future>(duration: Duration, future: F) -> Result<F::Output, Elapsed>`
+- `lgwks_runtime::rt::time::sleep(duration: std::time::Duration)` — `async fn`.
+- `lgwks_runtime::rt::time::timeout<F: Future>(duration: Duration, future: F) -> Result<F::Output, Elapsed>`
   Dropping the returned future, or letting it elapse, drops `future`.
 
 ## Streams — `futures::stream`
@@ -57,7 +57,7 @@ Dropping a stream, or a future built from one, drops every future it was running
 use futures::{StreamExt, TryStreamExt, stream};
 
 fn main() {
-    let total: Result<u64, String> = lgwks_bot::rt::runtime::block_on(async {
+    let total: Result<u64, String> = lgwks_runtime::rt::runtime::block_on(async {
         let doubled = stream::iter(0u64..100)
             .map(|value| async move { Ok::<u64, String>(value * 2) })
             .buffered(8)

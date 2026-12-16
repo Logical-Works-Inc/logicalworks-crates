@@ -1,6 +1,6 @@
 # Async matched-semantics measurement
 
-`lgwks_bot::rt::supervise::Supervisor` measured against **pinned raw Tokio** doing
+`lgwks_runtime::rt::supervise::Supervisor` measured against **pinned raw Tokio** doing
 the same work, at the same in-flight bound, with the same failure and
 cancellation semantics. Part of #152; the saturation curve, the open-loop driver
 and the in-flight tiers are #269.
@@ -86,5 +86,5 @@ baseline's 2,595 at a million concurrent tasks.
   in `bench/src/alloc_count.rs` rather than left inside a number.
 - Nothing here measures durability, restart cost, or history scaling. Those are
   different layers and a number from this rig would not speak to them.
-- `lgwks_bot::spec::Bot::tick` (the ECS path) is not measured here; that is the
+- `lgwks_runtime::spec::Bot::tick` (the ECS path) is not measured here; that is the
   synchronous rig in `bench/`.

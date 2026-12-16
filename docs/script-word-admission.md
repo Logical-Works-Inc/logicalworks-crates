@@ -16,7 +16,7 @@ exist, and a row is not admitted until every check below holds.
 
 A recurring passthrough line has three cheaper answers, in this order:
 
-1. **A function in `lgwks_bot::script`**, called from a plain Rust line. A
+1. **A function in `lgwks_runtime::script`**, called from a plain Rust line. A
    word earns its row only when it carries a guarantee a call cannot: a
    scope, a step key, a bound, an admission at the flow's entry.
 2. **An existing word's form.** `each x in xs, at most (limit) at once:` is a
@@ -38,9 +38,9 @@ Every field of `Word` is required, and each has a check:
 
 | Field | What it holds | What checks it |
 |---|---|---|
-| `kind` | a new `Kind` variant and its `spelling()` | a word with a map entry needs the same variant in `lgwks_bot::script::StepKind`, because the macro emits `StepKind::<Kind's Debug>`; the build fails otherwise |
+| `kind` | a new `Kind` variant and its `spelling()` | a word with a map entry needs the same variant in `lgwks_runtime::script::StepKind`, because the macro emits `StepKind::<Kind's Debug>`; the build fails otherwise |
 | `position` | `Flow`, `Block`, `Line` or `Inline` | the parser's dispatch |
-| `primitive` | the `lgwks_bot::script` item the word calls, or `none: <Rust>` | review; SL-3 requires exactly one call per line |
+| `primitive` | the `lgwks_runtime::script` item the word calls, or `none: <Rust>` | review; SL-3 requires exactly one call per line |
 | `forms` | each written form and what it means | rendered into all three tables |
 | `refuses` | what the word itself refuses | rendered; each needs a case (step 3) |
 | `guarantees` | each claim, its axis, and its `Evidence` | step 4 |
@@ -74,7 +74,7 @@ file, so a row cannot cite evidence that was never written.
 
 ## 5. A deterministic simulation of the primitive
 
-The word's runtime gets a `sim_*` family under `crates/lgwks-bot/tests/it/`. It
+The word's runtime gets a `sim_*` family under `crates/lgwks-runtime/tests/it/`. It
 runs flows the real macro expanded on a real `Host`, with every input from a
 seed. Its oracle is computed apart from the code under test. A sweep through
 `sim::assert_replays` holds the same trace hash for the same seed.
@@ -103,7 +103,7 @@ list of `{"line", "text"}`: every line no word reads (a plain Rust statement,
 a `let` that opens no block, or a `together:` branch's value) with no `run`,
 `observe` or `act` anywhere inside it. The compiled `ARCHITECTURE` carries
 the same list (`FlowShape::passthrough`), and
-`crates/lgwks-bot/tests/it/script_map_parity.rs` holds the two equal.
+`crates/lgwks-runtime/tests/it/script_map_parity.rs` holds the two equal.
 
 That list is what step 1 counts. A shape is the line with its names and
 literals blanked, so `let a = site.get(id)` and `let b = page.get(n)` are one

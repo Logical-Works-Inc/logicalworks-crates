@@ -78,6 +78,21 @@ fn first(refusals: &[Refusal]) -> Result<&Refusal, String> {
         .ok_or_else(|| "expected a refusal, got an empty admission".to_owned())
 }
 
+/// The approved and declared origins of an `OriginDrift`, or a test error
+/// naming the refusal that came instead.
+fn origin_drift(refusal: &Refusal) -> Result<(&str, &str), String> {
+    if let Refusal::OriginDrift {
+        ref approved,
+        ref declared,
+        ..
+    } = *refusal
+    {
+        Ok((approved.as_str(), declared.as_str()))
+    } else {
+        Err(format!("expected OriginDrift, got {refusal:?}"))
+    }
+}
+
 #[test]
 fn a_substituted_git_repository_is_refused_with_both_origins() -> TestResult {
     let approved_origin = "git+https://approved.example/engine?rev=abc";
@@ -91,23 +106,15 @@ fn a_substituted_git_repository_is_refused_with_both_origins() -> TestResult {
     let substituted = "git+https://different.example/engine?rev=abc";
     let edges = edges_for(&git_dependency(substituted))?;
     let refusals = audit_direct(&edges, &register);
-    match *first(&refusals)? {
-        Refusal::OriginDrift {
-            ref approved,
-            ref declared,
-            ..
-        } => {
-            assert_eq!(
-                approved, approved_origin,
-                "the approved origin is named exactly"
-            );
-            assert_eq!(
-                declared, substituted,
-                "the observed origin is named exactly"
-            );
-        }
-        ref other => return Err(format!("expected OriginDrift, got {other:?}").into()),
-    }
+    let (approved, declared) = origin_drift(first(&refusals)?)?;
+    assert_eq!(
+        approved, approved_origin,
+        "the approved origin is named exactly"
+    );
+    assert_eq!(
+        declared, substituted,
+        "the observed origin is named exactly"
+    );
     Ok(())
 }
 
@@ -121,16 +128,9 @@ fn a_git_revision_change_is_refused_inside_the_approved_repository() -> TestResu
     ] {
         let edges = edges_for(&git_dependency(substituted))?;
         let refusals = audit_direct(&edges, &register);
-        match *first(&refusals)? {
-            Refusal::OriginDrift { ref declared, .. } => {
-                assert_eq!(declared, substituted, "the changed revision is named");
-            }
-            ref other => {
-                return Err(
-                    format!("expected OriginDrift for {substituted}, got {other:?}").into(),
-                );
-            }
-        }
+        let (_approved, declared) = origin_drift(first(&refusals)?)
+            .map_err(|refused| format!("{substituted}: {refused}"))?;
+        assert_eq!(declared, substituted, "the changed revision is named");
     }
     Ok(())
 }
@@ -145,17 +145,9 @@ fn a_substituted_registry_is_refused_with_both_identities() -> TestResult {
     let substituted = "registry+https://different.example/index";
     let edges = edges_for(&registry_dependency(substituted))?;
     let refusals = audit_direct(&edges, &register);
-    match *first(&refusals)? {
-        Refusal::OriginDrift {
-            ref approved,
-            ref declared,
-            ..
-        } => {
-            assert_eq!(approved, approved_origin);
-            assert_eq!(declared, substituted);
-        }
-        ref other => return Err(format!("expected OriginDrift, got {other:?}").into()),
-    }
+    let (approved, declared) = origin_drift(first(&refusals)?)?;
+    assert_eq!(approved, approved_origin);
+    assert_eq!(declared, substituted);
     Ok(())
 }
 
@@ -167,16 +159,8 @@ fn a_substituted_external_path_is_refused_with_both_authorities() -> TestResult 
 
     let edges = edges_for(&path_dependency("../vendor/evil"))?;
     let refusals = audit_direct(&edges, &register);
-    match *first(&refusals)? {
-        Refusal::OriginDrift {
-            ref approved,
-            ref declared,
-            ..
-        } => {
-            assert_eq!(approved, "../vendor/engine");
-            assert_eq!(declared, "../vendor/evil");
-        }
-        ref other => return Err(format!("expected OriginDrift, got {other:?}").into()),
-    }
+    let (approved, declared) = origin_drift(first(&refusals)?)?;
+    assert_eq!(approved, "../vendor/engine");
+    assert_eq!(declared, "../vendor/evil");
     Ok(())
 }

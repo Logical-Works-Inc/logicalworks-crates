@@ -11,7 +11,7 @@ Register entries: `contract/APPROVED.toml`, `bevy_ecs`, `bevy_app`, `bevy_time`,
 2026-09-20. Storefront features: `bevy-ecs`, `bevy-app`, `bevy-time`,
 `bevy-state`.
 
-Status: admitted, and now consumed. `lgwks_bot::ecs` is the first
+Status: admitted, and now consumed. `lgwks_runtime::ecs` is the first
 implementation (see `docs/bot-on-ecs.md` §10–§11 for what it lands and, just
 as importantly, what it does not).
 
@@ -21,7 +21,7 @@ Three consumers in the constellation need the same three primitives:
 
 | Consumer | Needs |
 |---|---|
-| `lgwks_bot` (four-verb actors) | stable identity per source, "run this when that value changed", declared action ordering |
+| `lgwks_runtime` (four-verb actors) | stable identity per source, "run this when that value changed", declared action ordering |
 | drishti (incremental derivation) | invalidate only what a change affects; reuse valid work |
 | GPU framework (`gpu-framework-first-pass`) | *"Changed demand: invalidate affected dependencies; reuse only valid keyed work"*; *"No demand: sleep"* |
 

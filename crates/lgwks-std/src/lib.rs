@@ -6,7 +6,7 @@
 //! timestamps, UUIDs, hashing, glob matching, regex, JSON, async), backed by
 //! a vetted dependency stack that bottoms out at two leaves.
 //!
-//! The supported interface is `script!` (`lgwks_bot::script!`); the modules of
+//! The supported interface is `script!` (`lgwks_runtime::script!`); the modules of
 //! this crate are the support code under it. Every module is `#[doc(hidden)]`,
 //! still reachable by the sibling crates and by this crate's own tests, and kept
 //! out of the documented surface by #526. The feature map below names what each

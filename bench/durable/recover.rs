@@ -22,7 +22,7 @@ use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use lgwks_bot::clock::Clock;
+use lgwks_runtime::clock::Clock;
 
 use crate::args::Args;
 use crate::error::{BenchError, ChildCause};
@@ -110,7 +110,7 @@ pub(crate) fn park_child(
     )?;
     let fleet = Fleet::open(dir.path(), Arc::new(world))?;
     let flags = pool(args.runs, WORKERS, |ordinal| {
-        match lgwks_bot::rt::runtime::block_on(start(fleet.rig(ordinal), ordinal))? {
+        match lgwks_runtime::rt::runtime::block_on(start(fleet.rig(ordinal), ordinal))? {
             Started::Parked(parking) => {
                 let line = format!(
                     "{} {ordinal} {}",
@@ -438,7 +438,7 @@ fn round(index: u32, args: &Args, root: &Path, clock: Clock) -> Result<Round, Be
     let fleet = Fleet::open(&dir, world)?;
     let jobs = jobs_of(&fleet, &parked)?;
     pool_over(&jobs, WORKERS, |job| {
-        lgwks_bot::rt::runtime::block_on(grant_and_resume(
+        lgwks_runtime::rt::runtime::block_on(grant_and_resume(
             job.rig,
             job.ordinal,
             &job.parking,

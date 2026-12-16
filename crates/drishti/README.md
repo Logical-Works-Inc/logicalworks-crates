@@ -33,7 +33,7 @@ The same narrative documents are embedded in the crate's Rustdoc modules so they
 ## Foundation decisions
 
 - **The native presentation foundation is open.** ADR 0097 removed GPUI. The `desktop` preview (winit, softbuffer, cosmic-text) is the native window until a decision names another.
-- **logicalworks-crates first:** `std`, then `lgwks_std`, `lgwks_bot`, and optional third-party features owned by `lgwks_deps`; `lgwks_ast` remains the estate parser surface.
+- **logicalworks-crates first:** `std`, then `lgwks_std`, `lgwks_runtime`, and optional third-party features owned by `lgwks_deps`; `lgwks_ast` remains the estate parser surface.
 - **One authoritative application-state owner:** supplied by the application host; in the Logicalworks constellation, LOK owns durable state and effect authority. Drishti owns derived presentation and bounded execution bookkeeping, not a competing OS.
 - **No mandatory AI, browser, scripting VM, or per-pane sandbox** in the trusted-native baseline. Isolation remains mandatory for any profile claiming to run hostile code.
 - **Rust-first authoring; JS/Wasm glue and hybrid HTML/GPU presentation are permitted.** Useful HTML/forms before Wasm, coherent visible islands and broad desktop/mobile compatibility are requirements, not implemented capabilities. This supersedes the initial strict-no-JS restriction. Native proof cannot stand in for browser proof.
@@ -42,7 +42,7 @@ The same narrative documents are embedded in the crate's Rustdoc modules so they
 
 ## This package
 
-Apache-2.0, a member of the logicalworks-crates workspace since ADR 0006 R6, which merged this repository with its history. The library depends on the estate crates `lgwks_std` (JSON, ids, randomness, trace events), `lgwks_ast` and `lgwks_macros` (the typed-error derive). Every third-party crate arrives through the `lgwks_deps` storefront: SQLite (`sqlite`), P-256 signatures (`p256`) and float maths (`libm`) are always on, and the desktop preview window (winit, softbuffer, cosmic-text) is the optional `desktop` feature. The default `cli` feature builds the `drishti` command, which orchestrates through `lgwks_bot`'s `script!`. Five more binaries are diagnostics: `canvas_preview`, `trace_check`, and the three `api_drive_*` conformance drivers; the `desktop` window is the only executable with a display path. There is no build script, telemetry or network client. This is an active project's design publication plus its presentation seats and Canvas mechanisms, not a usable UI framework yet.
+Apache-2.0, a member of the logicalworks-crates workspace since ADR 0006 R6, which merged this repository with its history. The library depends on the estate crates `lgwks_std` (JSON, ids, randomness, trace events), `lgwks_ast` and `lgwks_macros` (the typed-error derive). Every third-party crate arrives through the `lgwks_deps` storefront: SQLite (`sqlite`), P-256 signatures (`p256`) and float maths (`libm`) are always on, and the desktop preview window (winit, softbuffer, cosmic-text) is the optional `desktop` feature. The default `cli` feature builds the `drishti` command, which orchestrates through `lgwks_runtime`'s `script!`. Five more binaries are diagnostics: `canvas_preview`, `trace_check`, and the three `api_drive_*` conformance drivers; the `desktop` window is the only executable with a display path. There is no build script, telemetry or network client. This is an active project's design publication plus its presentation seats and Canvas mechanisms, not a usable UI framework yet.
 
 ```text
 drishti tokens                      the brand: primitives, both themes' roles with WCAG grades, colourways, CSS
@@ -69,5 +69,5 @@ The 2026-09-12 contract amendment in `docs/contract.md` captures the Director's 
 
 ## Publisher
 
-Logical Works Incorporated publishes `drishti` as one of ten independently versioned crates in [logicalworks-crates](https://github.com/Logical-Works-Inc/logicalworks-crates#readme): `lgwks_std`, `lgwks_bot`, `lgwks_ast`, `lgwks_macros`, `lgwks_deps`, `lgwks_auth`, `lgwks_search`, `lgwks_rag`, `lgwks_gpu` and `drishti`.
+Logical Works Incorporated publishes `drishti` as one of ten independently versioned crates in [logicalworks-crates](https://github.com/Logical-Works-Inc/logicalworks-crates#readme): `lgwks_std`, `lgwks_runtime`, `lgwks_ast`, `lgwks_macros`, `lgwks_deps`, `lgwks_auth`, `lgwks_search`, `lgwks_rag`, `lgwks_gpu` and `drishti`.
 [Should I use logicalworks-crates?](https://github.com/Logical-Works-Inc/logicalworks-crates/blob/HEAD/docs/should-i-use.md) says when to use each one and when to skip it.

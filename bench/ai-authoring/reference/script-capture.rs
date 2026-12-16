@@ -14,9 +14,9 @@ use std::time::Duration;
 pub use ai_task_support::capture::CaptureResult;
 /// Re-exported task error for the oracle.
 pub use ai_task_support::capture::CaptureError;
-use lgwks_bot::rt::process::{ProcessRunError, ProcessSpec};
-use lgwks_bot::rt::supervise::Supervisor;
-use lgwks_bot::script::{FlowError, Scope, Tenant};
+use lgwks_runtime::rt::process::{ProcessRunError, ProcessSpec};
+use lgwks_runtime::rt::supervise::Supervisor;
+use lgwks_runtime::script::{FlowError, Scope, Tenant};
 
 /// Refuse a spawn, naming why on the trace stream.
 fn spawn(note: &str) -> CaptureError {
@@ -31,7 +31,7 @@ fn err_deadline<T>(cause: impl std::fmt::Debug) -> Result<T, CaptureError> {
     Err(CaptureError::Deadline)
 }
 
-lgwks_bot::script! {
+lgwks_runtime::script! {
     /// Run one command under supervision and hand back its outcome.
     flow supervised(
         program: String,

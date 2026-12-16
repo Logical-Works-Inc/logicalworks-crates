@@ -22,13 +22,13 @@ Part of [production readiness](../production-readiness.md), §4, nine axes.
   table does not list, and a ceiling the tree has fallen below. A new public item is
   therefore a visible edit to the table: INV-SURFACE-1, #526.
 - The front page says what the parser does. The rustdoc front page of `lgwks_std`,
-  `lgwks_bot`, `lgwks_ast` and `lgwks_deps` opens with one generated `src/lexicon.md`
+  `lgwks_runtime`, `lgwks_ast` and `lgwks_deps` opens with one generated `src/lexicon.md`
   (the way in, the first lexicon example and the block table) rendered from `LEXICON`.
   The `lgwks_macros` crate carries the same table in its own crate documentation. A page
   that drifts from the lexicon, or a `lib.rs` that does not begin with the include,
   fails `lexicon_docs::every_front_page_opens_with_the_lexicon`: INV-FRONT-1, #526.
-- The `lgwks_bot` getting-started guide runs a `script!` program. Its pages follow
-  `crates/lgwks-bot/examples/queue_watch.rs`, which is a test target (`test = true`).
+- The `lgwks_runtime` getting-started guide runs a `script!` program. Its pages follow
+  `crates/lgwks-runtime/examples/queue_watch.rs`, which is a test target (`test = true`).
   The test `queue_watch::tests::the_getting_started_program_runs` runs its `main`,
   three runs and three asserted page counts, under nextest (#896). The example
   ceilings for the guide's `index.md`, `getting-started-pieces.md` and
@@ -48,14 +48,14 @@ Part of [production readiness](../production-readiness.md), §4, nine axes.
   and `observe_refresh` filters pass on the fixed one.
 
 *Not covered:* downstream compatibility rests on one consumer. Keel's migration
-to `lgwks_bot` 1.x (`docs/guides/lgwks-bot/migrating-to-1-0.md`) is the only
+to `lgwks_runtime` 1.x (`docs/guides/lgwks-runtime/migrating-to-1-0.md`) is the only
 external caller with evidence. A workspace caller search proves nothing about
 others. A source tag is not a registry upload, and `docs/releasing.md` says what
 proves one.
 
 The surface table fixes today's surface, and every root has shrunk. The modules and
-re-exports of `lgwks_bot`, `lgwks_std`, `lgwks_deps` and `lgwks_ast` sit behind
-`#[doc(hidden)]`. So the `lgwks_bot` rustdoc lists `script!`, `try_join!`, the
+re-exports of `lgwks_runtime`, `lgwks_std`, `lgwks_deps` and `lgwks_ast` sit behind
+`#[doc(hidden)]`. So the `lgwks_runtime` rustdoc lists `script!`, `try_join!`, the
 `script` module, `kernel` and `app`, and its root re-exports nothing else (#1016,
 ADR 0064). The `lgwks_ast` rustdoc lists the `script` module, and the other two
 list prose only. The `README.md` and `parser.md` of `lgwks_ast` carry the

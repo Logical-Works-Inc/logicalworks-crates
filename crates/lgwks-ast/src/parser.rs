@@ -539,7 +539,12 @@ impl ParseError {
                 Some(first) => diagnostic::span_of(source, first.start_byte..first.end_byte),
                 None => diagnostic::end_of(source),
             },
-            _ => diagnostic::end_of(source),
+            Self::SourceTooLarge { .. }
+            | Self::ParserUnavailable { .. }
+            | Self::AstTooLarge { .. }
+            | Self::AstTooDeep { .. }
+            | Self::ContainerNestingTooDeep { .. }
+            | Self::TimedOut { .. } => diagnostic::end_of(source),
         };
         Diagnostic::new(self.to_string(), span)
             .in_file(path)

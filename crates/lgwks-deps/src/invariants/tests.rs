@@ -16,8 +16,8 @@ fn workspace_root() -> PathBuf {
 fn members() -> Vec<crate::metadata::Member> {
     vec![
         crate::metadata::Member {
-            name: "lgwks_bot".to_owned(),
-            manifest_dir: workspace_root().join("crates/lgwks-bot"),
+            name: "lgwks_runtime".to_owned(),
+            manifest_dir: workspace_root().join("crates/lgwks-runtime"),
         },
         crate::metadata::Member {
             name: "lgwks_deps".to_owned(),
@@ -55,7 +55,7 @@ fn refusals(text: &str) -> Result<Vec<Refusal>, ErrorKind> {
 #[test]
 fn an_enforcement_kind_outside_the_grammar_is_refused_at_load() {
     for kind in ["review", "intent", "static_check", "Monitor", ""] {
-        let text = entry("INV-BOT-FOUR-VERBS", "lgwks_bot", "clippy::unwrap_used").replace(
+        let text = entry("INV-BOT-FOUR-VERBS", "lgwks_runtime", "clippy::unwrap_used").replace(
             "enforcement = \"static-check\"",
             &format!("enforcement = \"{kind}\""),
         );
@@ -72,7 +72,7 @@ fn an_enforcement_kind_outside_the_grammar_is_refused_at_load() {
 #[test]
 fn an_absolute_or_parent_relative_enforced_by_is_refused_at_load() {
     for spelling in ["/etc/passwd", "../outside/check.rs", "a/../../b.rs"] {
-        let text = entry("INV-BOT-FOUR-VERBS", "lgwks_bot", spelling);
+        let text = entry("INV-BOT-FOUR-VERBS", "lgwks_runtime", spelling);
         assert!(
             matches!(
                 Register::parse(&text),
@@ -85,7 +85,7 @@ fn an_absolute_or_parent_relative_enforced_by_is_refused_at_load() {
 
 #[test]
 fn an_empty_evidence_triple_is_admitted_but_a_broken_one_is_refused() -> TestResult {
-    let complete = entry("INV-BOT-FOUR-VERBS", "lgwks_bot", "clippy::unwrap_used");
+    let complete = entry("INV-BOT-FOUR-VERBS", "lgwks_runtime", "clippy::unwrap_used");
     assert!(
         Register::parse(&complete)?
             .entries
@@ -106,7 +106,7 @@ fn an_empty_evidence_triple_is_admitted_but_a_broken_one_is_refused() -> TestRes
 
 #[test]
 fn evidence_must_name_a_revision_the_enforcer_and_a_pass() -> TestResult {
-    let base = entry("INV-BOT-FOUR-VERBS", "lgwks_bot", "clippy::unwrap_used");
+    let base = entry("INV-BOT-FOUR-VERBS", "lgwks_runtime", "clippy::unwrap_used");
     let with = |revision: &str, invocation: &str, result: &str| {
         format!(
             "{base}evidence_revision = \"{revision}\"\n\
@@ -147,7 +147,7 @@ fn evidence_must_name_a_revision_the_enforcer_and_a_pass() -> TestResult {
 
 #[test]
 fn a_monitor_without_a_recorded_run_is_refused_at_load() {
-    let text = entry("INV-BOT-FOUR-VERBS", "lgwks_bot", "clippy::unwrap_used").replace(
+    let text = entry("INV-BOT-FOUR-VERBS", "lgwks_runtime", "clippy::unwrap_used").replace(
         "enforcement = \"static-check\"",
         "enforcement = \"monitor\"",
     );
@@ -165,7 +165,7 @@ fn a_monitor_without_a_recorded_run_is_refused_at_load() {
 fn a_lint_the_repository_does_not_declare_is_refused() -> TestResult {
     let refusals = refusals(&entry(
         "INV-BOT-FOUR-VERBS",
-        "lgwks_bot",
+        "lgwks_runtime",
         "rustc::this_lint_does_not_exist",
     ))?;
     assert!(
@@ -189,7 +189,7 @@ fn a_lint_declared_at_allow_is_refused() -> TestResult {
     )?;
     let register = Register::parse(&entry(
         "INV-BOT-FOUR-VERBS",
-        "lgwks_bot",
+        "lgwks_runtime",
         "clippy::unwrap_used",
     ))?;
     let audit = audit(&register, &root, &members());
@@ -209,7 +209,7 @@ fn a_lint_declared_at_allow_is_refused() -> TestResult {
 fn a_scope_naming_a_module_that_does_not_exist_is_refused() -> TestResult {
     let refusals = refusals(&entry(
         "INV-BOT-NEVER-FAILS",
-        "lgwks_bot::this_module_does_not_exist",
+        "lgwks_runtime::this_module_does_not_exist",
         "clippy::unwrap_used",
     ))?;
     assert!(
@@ -224,7 +224,7 @@ fn a_scope_naming_a_module_that_does_not_exist_is_refused() -> TestResult {
 #[test]
 fn a_file_declaring_no_test_is_refused() -> TestResult {
     for spelling in ["README.md", "Cargo.toml", "clippy.toml"] {
-        let refusals = refusals(&entry("INV-BOT-FOUR-VERBS", "lgwks_bot", spelling))?;
+        let refusals = refusals(&entry("INV-BOT-FOUR-VERBS", "lgwks_runtime", spelling))?;
         assert!(
             matches!(refusals.as_slice(), [Refusal::EnforcerIsNotATest { .. }]),
             "{spelling} exists but nothing in it can fail; got {refusals:?}"
@@ -269,7 +269,7 @@ fn an_ignored_or_unselected_test_is_not_enforcement() {
 /// path is rejected at load, so it can never reach the filesystem at all.
 #[test]
 fn an_external_path_is_refused_before_the_filesystem_is_consulted() {
-    let text = entry("INV-BOT-FOUR-VERBS", "lgwks_bot", "/etc/hosts");
+    let text = entry("INV-BOT-FOUR-VERBS", "lgwks_runtime", "/etc/hosts");
     assert!(matches!(
         Register::parse(&text),
         Err(ErrorKind::EnforcerNotConfined {
@@ -289,8 +289,8 @@ fn a_passing_run_of_something_else_is_not_evidence() {
          evidence_result = \"pass\"\n",
         entry(
             "INV-BOT-FOUR-VERBS",
-            "lgwks_bot",
-            "crates/lgwks-bot/src/verb.rs"
+            "lgwks_runtime",
+            "crates/lgwks-runtime/src/verb.rs"
         )
     );
     assert!(matches!(
@@ -319,7 +319,7 @@ fn a_declared_active_lint_resolves() -> TestResult {
 fn a_declared_lint_namespace_is_read_from_the_matching_table() -> TestResult {
     let register = Register::parse(&entry(
         "INV-BOT-FOUR-VERBS",
-        "lgwks_bot",
+        "lgwks_runtime",
         "rustc::missing_docs",
     ))?;
     let audit = audit(&register, &workspace_root(), &members());
@@ -335,7 +335,7 @@ fn a_declared_lint_namespace_is_read_from_the_matching_table() -> TestResult {
 fn a_resolved_entry_without_a_run_is_resolved_not_attested() -> TestResult {
     let audit = audit_text(&entry(
         "INV-BOT-FOUR-VERBS",
-        "lgwks_bot",
+        "lgwks_runtime",
         "crates/lgwks-deps/src/invariants/tests.rs",
     ))?;
     assert_eq!(audit.resolved(), 1, "a resolved reference is not a run");
@@ -412,11 +412,11 @@ impl Scratch {
             "{}evidence_revision = \"{revision}\"\n\
              evidence_invocation = \"cargo test -- {}\"\n\
              evidence_result = \"pass\"\n",
-            entry("INV-BOT-FOUR-VERBS", "lgwks_bot", Self::ENFORCER),
+            entry("INV-BOT-FOUR-VERBS", "lgwks_runtime", Self::ENFORCER),
             Self::ENFORCER
         );
         let members = [crate::metadata::Member {
-            name: "lgwks_bot".to_owned(),
+            name: "lgwks_runtime".to_owned(),
             manifest_dir: self.root.clone(),
         }];
         Ok(audit(&Register::parse(&text)?, &self.root, &members))
@@ -534,7 +534,7 @@ fn evidence_that_cannot_be_checked_does_not_attest() -> TestResult {
 fn a_scope_naming_a_real_module_resolves() -> TestResult {
     let refusals = refusals(&entry(
         "INV-BOT-FOUR-VERBS",
-        "lgwks_bot::verb",
+        "lgwks_runtime::verb",
         "crates/lgwks-deps/src/invariants/tests.rs",
     ))?;
     assert!(
@@ -561,8 +561,8 @@ fn an_invariant_without_enforcement_is_refused() -> TestResult {
         "[[invariant]]\n",
         "id = \"INV-BOT-FOUR-VERBS\"\n",
         "statement = \"The implementation preserves this reviewed contract.\"\n",
-        "scope = \"lgwks_bot\"\n",
-        "owner = \"lgwks_bot\"\n",
+        "scope = \"lgwks_runtime\"\n",
+        "owner = \"lgwks_runtime\"\n",
         "enforcement = \"static-check\"\n",
         "approved_by = \"maintainer\"\n",
         "approved_on = \"2026-09-20\"\n",
@@ -579,8 +579,8 @@ fn an_invariant_without_enforcement_is_refused() -> TestResult {
 fn an_enforcement_path_that_does_not_exist_is_refused() -> TestResult {
     let refusals = refusals(&entry(
         "INV-BOT-FOUR-VERBS",
-        "lgwks_bot",
-        "crates/lgwks-bot/src/does-not-exist.rs",
+        "lgwks_runtime",
+        "crates/lgwks-runtime/src/does-not-exist.rs",
     ))?;
     assert!(matches!(
         refusals.as_slice(),
@@ -611,12 +611,12 @@ fn duplicate_ids_are_refused_at_the_second_entry() -> TestResult {
         "{}\n{}",
         entry(
             "INV-BOT-FOUR-VERBS",
-            "lgwks_bot",
+            "lgwks_runtime",
             "crates/lgwks-deps/src/invariants/tests.rs"
         ),
         entry(
             "INV-BOT-FOUR-VERBS",
-            "lgwks_bot",
+            "lgwks_runtime",
             "crates/lgwks-deps/src/invariants/tests.rs"
         )
     );
@@ -629,7 +629,7 @@ fn duplicate_ids_are_refused_at_the_second_entry() -> TestResult {
 fn malformed_ids_are_refused() -> TestResult {
     let refusals = refusals(&entry(
         "bad-invariant-id",
-        "lgwks_bot",
+        "lgwks_runtime",
         "crates/lgwks-deps/src/invariants/tests.rs",
     ))?;
     assert!(matches!(refusals.as_slice(), [Refusal::MalformedId { .. }]));
@@ -645,7 +645,7 @@ fn malformed_ids_are_refused() -> TestResult {
 fn a_valid_register_resolves_and_is_never_called_enforced() -> TestResult {
     let register = Register::parse(&entry(
         "INV-BOT-FOUR-VERBS",
-        "lgwks_bot",
+        "lgwks_runtime",
         "crates/lgwks-deps/src/invariants/tests.rs",
     ))?;
     let audit = audit(&register, &workspace_root(), &members());

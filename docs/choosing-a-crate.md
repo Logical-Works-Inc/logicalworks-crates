@@ -9,8 +9,8 @@ but `http`. The `lgwks_std` README says so too, and the
 
 **The dependency graph.** `lgwks_std` depends on nothing in this workspace.
 `lgwks_ast` depends on `lgwks_std` only for its `tool`. `lgwks_deps` depends on
-`lgwks_std` and `lgwks_ast`. `lgwks_macros` depends on those three. `lgwks_bot`
-depends on those four. `drishti` depends on `lgwks_bot`, `lgwks_std` and
+`lgwks_std` and `lgwks_ast`. `lgwks_macros` depends on those three. `lgwks_runtime`
+depends on those four. `drishti` depends on `lgwks_runtime`, `lgwks_std` and
 `lgwks_deps`.
 
 | I need... | Reach for | Feature |
@@ -24,10 +24,10 @@ depends on those four. `drishti` depends on `lgwks_bot`, `lgwks_std` and
 | Regex, JSON, RON, binary wire, reachability | `lgwks_std` | `pattern`, `json`, `ron`, `wire`, `online`, all default |
 | HTTP client | `lgwks_std::http` | `http`, or `full` |
 | `block_on`, bounded `join_all`, `spawn_blocking` (sync) | `lgwks_std::task` | `core`, in the default |
-| Orchestration: fan-out, deadlines, retries, steps | `lgwks_bot::script!` | default |
-| Capability-gated automation (Observe/Evaluate/Execute/Query) | `lgwks_bot` | default |
-| A journal, clock, broker or lease under your own runtime | `lgwks_bot::kernel` | default; see [the kernel guide](guides/lgwks-bot/kernel.md) |
-| Async timers, channels, sockets, processes, signals | `lgwks_bot::rt` | `rt`, `time`, `sync` by default; `net`, `process`, `fs`, `signal` by name |
+| Orchestration: fan-out, deadlines, retries, steps | `lgwks_runtime::script!` | default |
+| Capability-gated automation (Observe/Evaluate/Execute/Query) | `lgwks_runtime` | default |
+| A journal, clock, broker or lease under your own runtime | `lgwks_runtime::kernel` | default; see [the kernel guide](guides/lgwks-runtime/kernel.md) |
+| Async timers, channels, sockets, processes, signals | `lgwks_runtime::rt` | `rt`, `time`, `sync` by default; `net`, `process`, `fs`, `signal` by name |
 | Parse any of 28 languages in a tool | `lgwks_ast` | default |
 | Rust source lint scan (zero-gate detectors) | `lgwks_ast` | `scan` and `tool`, both default, run as `lgwks-ast scan` |
 | Raw `tokio` engine without the bot facade | `lgwks_deps` | `tokio*` with `default-features = false` |
@@ -38,11 +38,11 @@ Know three things before you depend on them:
 
 - `tempfile` is a development-only edge. There is no production temporary-directory path.
 - Typed errors derive through `lgwks_macros` (`#[derive(lgwks_macros::Error)]`), not `lgwks_std`.
-- `join!`, `select!` and `try_join!` in `lgwks_bot` need the `macros` feature. There is no `#[tokio::main]`: enter through `Runtime::block_on`.
+- `join!`, `select!` and `try_join!` in `lgwks_runtime` need the `macros` feature. There is no `#[tokio::main]`: enter through `Runtime::block_on`.
 
 ## The assembled runtime
 
-`lgwks_bot::rt::estate::Estate` (the `script` feature) is one tenant behind one
+`lgwks_runtime::rt::estate::Estate` (the `script` feature) is one tenant behind one
 call. It owns the runtime, the supervisor and the host behind three tiers:
 `in_process`, `supervised` and `durable`. `durable` also needs the `ephemeral`
 feature.

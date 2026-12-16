@@ -103,20 +103,11 @@ checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 
 [[package]]
 name = "lgwks_ast"
-version = "6.3.2"
+version = "7.0.0"
 dependencies = [
  "proc-macro2",
  "quote",
  "tracing",
-]
-
-[[package]]
-name = "lgwks_bot"
-version = "13.1.0"
-dependencies = [
- "lgwks_deps",
- "lgwks_macros",
- "lgwks_std",
 ]
 
 [[package]]
@@ -131,10 +122,19 @@ dependencies = [
 
 [[package]]
 name = "lgwks_macros"
-version = "2.2.2"
+version = "3.0.0"
 dependencies = [
  "lgwks_ast",
  "lgwks_deps",
+ "lgwks_std",
+]
+
+[[package]]
+name = "lgwks_runtime"
+version = "0.1.0"
+dependencies = [
+ "lgwks_deps",
+ "lgwks_macros",
  "lgwks_std",
 ]
 
@@ -205,7 +205,7 @@ dependencies = [
 name = "process-only-consumer"
 version = "0.1.0"
 dependencies = [
- "lgwks_bot",
+ "lgwks_runtime",
 ]
 
 [[package]]

@@ -34,7 +34,7 @@ changed.
 
 ## Ownership and alternatives
 
-`std` and the current `lgwks_std`/`lgwks_bot`/`lgwks_ast` do not supply a terminal
+`std` and the current `lgwks_std`/`lgwks_runtime`/`lgwks_ast` do not supply a terminal
 widget engine. Direct AppCUI or a second custom terminal engine would
 violate the selected framework and the ownership model. Optional `lgwks_deps`
 AppCUI is the BOUNDARY rung, with only `lgwks_deps` as a normal-kind authored

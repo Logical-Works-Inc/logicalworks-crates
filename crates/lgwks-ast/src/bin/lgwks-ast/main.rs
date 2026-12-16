@@ -81,7 +81,7 @@ const USAGE: &str = "usage: lgwks-ast script map|check|census|diff [--json] [--t
 /// dependency cache or a vendored tree, and so not the repository's own source.
 ///
 /// `relative` is the directory's path from the walk root. A name alone proves
-/// nothing: `crates/lgwks-bot/src/vendor/` is source that compiles and ships,
+/// nothing: `crates/lgwks-runtime/src/vendor/` is source that compiles and ships,
 /// and a skip by name at any depth left it unscanned (#911 item 9a). So each
 /// name is skipped only where it is what it is called:
 ///

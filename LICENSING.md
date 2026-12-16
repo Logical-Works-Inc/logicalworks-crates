@@ -16,7 +16,7 @@ public licence does not cover.
 | `lgwks_rag` | Apache-2.0 | [`crates/lgwks-rag/LICENSE`](crates/lgwks-rag/LICENSE) |
 | `lgwks_gpu` | Apache-2.0 | [`crates/lgwks-gpu/LICENSE`](crates/lgwks-gpu/LICENSE) |
 | `drishti` | Apache-2.0 | [`crates/drishti/LICENSE`](crates/drishti/LICENSE) |
-| `lgwks_bot` | **MPL-2.0** | [`crates/lgwks-bot/LICENSE`](crates/lgwks-bot/LICENSE) |
+| `lgwks_runtime` | **MPL-2.0** | [`crates/lgwks-runtime/LICENSE`](crates/lgwks-runtime/LICENSE) |
 
 Copyright 2026 Logical Works Incorporated.
 
@@ -32,7 +32,7 @@ governs that crate.
 
 ## Why the bot differs
 
-`lgwks_bot` is the artefact every other repository in this estate embeds. Under a
+`lgwks_runtime` is the artefact every other repository in this estate embeds. Under a
 permissive licence anyone may take it, modify it, and ship those modifications
 closed, and no later release recovers that. MPL-2.0 is file-level copyleft,
 which is the smallest licence that prevents exactly that and nothing else:
@@ -69,14 +69,14 @@ inbound MPL alone cannot be relicensed commercially, which would make the offer
 above impossible to honour for any release containing it.
 
 A signed contributor licence agreement is therefore required before a
-non-trivial contribution can merge. **`lgwks_bot` is closed to outside
+non-trivial contribution can merge. **`lgwks_runtime` is closed to outside
 contributions until one exists.** That is a door, not a queue. A patch sent
 today has no path to merge, and it is refused on arrival, not parked.
 
 Selecting the instrument is deferred. The two standard candidates are the Apache
 Individual CLA and the Harmony Contributor Assignment Agreement, and the choice
 will be recorded here when it is made. Until then, do not send patches to
-`lgwks_bot`. [`CONTRIBUTING.md`](CONTRIBUTING.md) states the same rule where a
+`lgwks_runtime`. [`CONTRIBUTING.md`](CONTRIBUTING.md) states the same rule where a
 contributor will see it.
 
 This constrains nothing for the other five crates, which are Apache-2.0 with no
@@ -85,9 +85,10 @@ relicensing ambition and need no agreement.
 ## The published versions did not change
 
 Licences are not retroactive. **Every version already on crates.io is
-Apache-2.0 and stays Apache-2.0**, including `lgwks_bot` 0.4.2. The change takes
-effect at `lgwks_bot` 0.5.0, which is the first version this tree cuts under
-MPL-2.0.
+Apache-2.0 and stays Apache-2.0**, including 0.4.2 of this crate under its
+earlier name. The change took effect at 0.5.0 of that name, the first version
+cut under MPL-2.0 ([`CHANGELOG.md`](CHANGELOG.md) lists both releases).
+`lgwks_runtime` is MPL-2.0 from its first version, 0.1.0.
 
 That matters for the four repositories depending on the bot, because they pin
 exact published versions:
@@ -107,5 +108,5 @@ the bot's own files, not on theirs.
 ## What this file is not
 
 A summary written by the project, for orientation. Not legal advice. The
-MPL-2.0 text in [`crates/lgwks-bot/LICENSE`](crates/lgwks-bot/LICENSE) is the
+MPL-2.0 text in [`crates/lgwks-runtime/LICENSE`](crates/lgwks-runtime/LICENSE) is the
 licence, and where this file and that text disagree, that text governs.

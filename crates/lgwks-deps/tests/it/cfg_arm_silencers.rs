@@ -11,7 +11,7 @@
 //! that arm's signature, and an unused local with a destructor is `drop`ped.
 //!
 //! The next run failed the WASI job the same way: the `not(unix)` arm of
-//! `lgwks_bot::durable::sync_directory` was `Ok(())` and nothing else, which
+//! `lgwks_runtime::durable::sync_directory` was `Ok(())` and nothing else, which
 //! clippy's denied `unnecessary_wraps` refuses on WASI alone. An arm whose whole
 //! body is a bare `Ok(())` is that shape on whichever target builds it.
 

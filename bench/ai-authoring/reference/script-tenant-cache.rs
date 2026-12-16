@@ -7,15 +7,15 @@
 
 /// The task's refusal, aliased so the oracle resolves it.
 pub use ai_task_support::tenant_cache::CacheError as CacheError;
-use lgwks_bot::gate::GrantSet;
-use lgwks_bot::script::Scope;
-use lgwks_bot::task::{Host, task};
+use lgwks_runtime::gate::GrantSet;
+use lgwks_runtime::script::Scope;
+use lgwks_runtime::task::{Host, task};
 
-lgwks_bot::script! {
+lgwks_runtime::script! {
     /// Read one tenant's value under the run's authority.
     flow serve_value(tenant: String, resource: String) -> Vec<u8>:
         step authorised:
-            scope.require(&[lgwks_bot::cap::Cap::new("cache.read")])?
+            scope.require(&[lgwks_runtime::cap::Cap::new("cache.read")])?
             format!("value-of-{tenant}-{resource}").into_bytes()
 }
 
@@ -30,7 +30,7 @@ pub async fn solve(tenant: &str, resource: &str, token: &str) -> Result<Vec<u8>,
     // nothing otherwise; the decision is inline because this arm keeps the
     // whole admission where the host is built.
     let admitted = if token == format!("token-for-{tenant}") {
-        GrantSet::empty().grant(lgwks_bot::cap::Cap::new("cache.read"))
+        GrantSet::empty().grant(lgwks_runtime::cap::Cap::new("cache.read"))
     } else {
         GrantSet::empty()
     };

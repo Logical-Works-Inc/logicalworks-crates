@@ -41,7 +41,7 @@ Runs 39909442106, 39944605346, 39956154743, 39960738059, 39964264885, 3996697001
 39969556595, 39971728446 and 39972898976 were all cancelled at the 5m0s cap while
 runners compiled cold. None is a verdict on the code. The causes and routes:
 
-- **A source change in `lgwks_bot`** (39909442106, 39944605346, 39956154743): the
+- **A source change in `lgwks_runtime`** (39909442106, 39944605346, 39956154743): the
   first run after the change compiled cold. Route: a docs-only push, which changes
   no cargo input, so each runner keeps its build. Run one PR at a time, because a
   second PR's run sends a runner back to cold. In 39956154743 the job printed

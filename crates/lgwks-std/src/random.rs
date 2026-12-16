@@ -304,7 +304,7 @@ mod tests {
                 EntropyErrorKind::OsCode { code } if code == EINTR => "interrupted: retry",
                 EntropyErrorKind::OsCode { .. } => "an OS refusal: read the code",
                 EntropyErrorKind::UnsupportedTarget => "this host has no entropy source",
-                _ => "the backend failed without a code",
+                EntropyErrorKind::BackendInternal => "the backend failed without a code",
             }
         }
         assert_eq!(

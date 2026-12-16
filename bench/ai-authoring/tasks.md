@@ -27,7 +27,7 @@ as `tests/oracle.rs`; it asserts on the harness instrumentation, one
   the effect ledger.
 
   **`recovery` has no old-API arm, and the reason is architectural.** The old
-  `lgwks_bot::rt` surface has no durable run store, no `remember`, no run
+  `lgwks_runtime::rt` surface has no durable run store, no `remember`, no run
   identity and no resume, so it keeps no record of a completed unit to consult
   and cannot express clause 2 at all. A cell asking for one would measure a
   model guessing at a capability the sheet does not offer. The omission is
@@ -96,4 +96,4 @@ the harness, never by the solution.
   `delay(..)`, `uniform_delay(..)`, `slow(..)`.
 
 The delay plan is a seeded SplitMix64, so a run replays exactly. Sleeping is
-`lgwks_bot::rt::time::sleep` throughout; there is no `std::thread::sleep`.
+`lgwks_runtime::rt::time::sleep` throughout; there is no `std::thread::sleep`.

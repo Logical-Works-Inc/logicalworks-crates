@@ -2729,21 +2729,11 @@ checksum = "20870f649af7073d53e38067b2a84312175d56ea15217e1b15bc83506ec50afb"
 
 [[package]]
 name = "lgwks_ast"
-version = "6.3.2"
+version = "7.0.0"
 dependencies = [
  "proc-macro2",
  "quote",
  "tracing",
-]
-
-[[package]]
-name = "lgwks_bot"
-version = "13.1.0"
-dependencies = [
- "lgwks_ast",
- "lgwks_deps",
- "lgwks_macros",
- "lgwks_std",
 ]
 
 [[package]]
@@ -2792,10 +2782,20 @@ dependencies = [
 
 [[package]]
 name = "lgwks_macros"
-version = "2.2.2"
+version = "3.0.0"
 dependencies = [
  "lgwks_ast",
  "lgwks_deps",
+ "lgwks_std",
+]
+
+[[package]]
+name = "lgwks_runtime"
+version = "0.1.0"
+dependencies = [
+ "lgwks_ast",
+ "lgwks_deps",
+ "lgwks_macros",
  "lgwks_std",
 ]
 
@@ -4813,8 +4813,8 @@ checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
 name = "storefront-matrix-consumer"
 version = "0.1.0"
 dependencies = [
- "lgwks_bot",
  "lgwks_deps",
+ "lgwks_runtime",
  "lgwks_std",
 ]
 

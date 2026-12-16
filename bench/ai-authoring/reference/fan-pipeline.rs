@@ -1,4 +1,4 @@
-//! Reference solution — `pipeline`, FAN API (`lgwks_bot::script::FanOut`).
+//! Reference solution — `pipeline`, FAN API (`lgwks_runtime::script::FanOut`).
 //!
 //! `FanOut` runs `fetch_a` and `fetch_b` together and hands back the failing
 //! stage's name as the body's own error; `timeout` carries the deadline and
@@ -7,8 +7,8 @@
 use std::time::Duration;
 
 use ai_task_support::{Published, Stage, StageError, StageName};
-use lgwks_bot::rt::time;
-use lgwks_bot::script::{FanOut, FanOutError};
+use lgwks_runtime::rt::time;
+use lgwks_runtime::script::{FanOut, FanOutError};
 
 #[derive(Debug)]
 pub enum PipelineError {

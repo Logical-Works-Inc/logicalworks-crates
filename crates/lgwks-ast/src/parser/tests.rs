@@ -75,8 +75,9 @@ fn a_node_budget_charges_children_in_source_order() {
 
 #[test]
 fn a_completed_walk_retains_one_frame_per_active_ancestor() {
-    // The other half of INV-AST-1, and the half the budget test above
-    // cannot reach. That test stops at the cap before descending, so it
+    // The other half of INV-AST-1, and the half that
+    // `a_small_node_budget_does_not_retain_a_wide_sibling_frontier` cannot
+    // reach. That test stops at the cap before descending, so it
     // proves the early break is cheap; it says nothing about the steady
     // state, which is the path every real walk takes (the production cap is
     // 2,000,000 nodes and is never hit). This one runs to completion.
@@ -202,7 +203,7 @@ fn the_cursor_walk_visits_exactly_the_nodes_the_positional_walk_did() {
 fn the_walk_costs_the_same_per_node_however_wide_the_tree_is()
 -> Result<(), Box<dyn std::error::Error>> {
     // The measured regression behind #277, asserted as a bound rather than
-    // a timing: the old walk indexed children, which is `O(index)` on a
+    // a timing: the old walk indexed children, which scans up to the index on a
     // recovery-heavy tree, so the per-node cost grew with the root's width.
     // Four widths of unbalanced delimiters — the shape that produced
     // 85 microseconds per node — must now cost within a small constant of

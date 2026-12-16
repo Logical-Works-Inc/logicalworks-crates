@@ -25,7 +25,7 @@ below the task body. Any non-zero count refutes R1, including a count hidden in
 a helper the example needs for correctness.
 
 **Status.** `partial`, measured. The contract is specified (`DX-01` in
-`docs/declarative-orchestration.spec.md`) and the facade ships as `lgwks_bot::task`
+`docs/declarative-orchestration.spec.md`) and the facade ships as `lgwks_runtime::task`
 and `script!` ([#87](https://github.com/Logical-Works-Inc/logicalworks-crates/issues/87),
 closed). Rows T01 and T31 to T34 are exercised and none is accepted, and the falsifier's
 lifecycle-line count has not been taken.

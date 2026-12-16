@@ -5,7 +5,7 @@ prior_knowledge:
   - Knows the BotSpec JSON shape; has never seen the Rust builder.
   - Cannot browse source; works from CLI output, exit codes, and JSON only.
 start:
-  installation: consumer crate with lgwks_bot dep; empty temp dir as target
+  installation: consumer crate with lgwks_runtime dep; empty temp dir as target
   state: no bot built yet
 success:
   visible_outcome: Hand-written spec JSON parses via from_json, re-serializes stable, and its domains/caps are auditable before anything runs.

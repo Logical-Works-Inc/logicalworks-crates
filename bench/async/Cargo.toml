@@ -1,4 +1,4 @@
-# Matched-semantics async comparison: `lgwks_bot::rt` against raw Tokio.
+# Matched-semantics async comparison: `lgwks_runtime::rt` against raw Tokio.
 #
 # This is its own Cargo workspace root, for the same reason `bench/` is: the
 # comparison needs a raw `tokio` edge the estate's four published crates must
@@ -8,7 +8,7 @@
 # dependencies, they are this instrument's.
 #
 # It is also *separate from* `bench/` rather than a second binary in it, because
-# the synchronous rig there deliberately builds `lgwks_bot` with `rt` withdrawn
+# the synchronous rig there deliberately builds `lgwks_runtime` with `rt` withdrawn
 # so the measured path is exactly the ECS schedule. Cargo features are
 # per-package and not per-binary, so a second binary there would have forced the
 # async surface into that build and made its headline claim — "no tokio edge is
@@ -20,18 +20,18 @@
 
 [package]
 name = "lgwks-bench-async"
-description = "Matched-semantics measurement of lgwks_bot::rt against pinned raw Tokio. Not part of the workspace; not published."
+description = "Matched-semantics measurement of lgwks_runtime::rt against pinned raw Tokio. Not part of the workspace; not published."
 version = "0.1.0"
 edition = "2024"
 publish = false
 
 [dependencies]
 # The facade under test, with the async surface this comparison measures.
-lgwks_bot = { path = "../../crates/lgwks-bot", default-features = false, features = ["rt", "time", "sync", "script"] }
+lgwks_runtime = { path = "../../crates/lgwks-runtime", default-features = false, features = ["rt", "time", "sync", "script"] }
 
 # The baseline side reaches the engine directly rather than through the facade.
 # That is the whole point of the comparison: a baseline that went through
-# `lgwks_bot::rt` would be comparing the facade with itself.
+# `lgwks_runtime::rt` would be comparing the facade with itself.
 #
 # `tokio-util` is deliberately absent. The baseline's cancellation token is built
 # on the engine's own `watch` channel — the same primitive `rt::cancel` is built

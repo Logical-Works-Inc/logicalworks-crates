@@ -8,7 +8,7 @@ A test reads this page and every skill against the tree, so a path, lane, binary
 ## The first five minutes
 
 1. Read `INVARIANTS.md` whole before the first edit. Each line names a rule, why it exists and its enforcing test.
-2. Read the `INVARIANTS.md` of the crate you touch, such as `crates/lgwks-bot/INVARIANTS.md`.
+2. Read the `INVARIANTS.md` of the crate you touch, such as `crates/lgwks-runtime/INVARIANTS.md`.
 3. Look before writing: `contract/CATALOG.toml` lists every capability and its owner, and `docs/catalog.md` is its render.
 4. Load the skill your task names below, and follow its checklist in order.
 5. Run the gate lane nearest your change before you claim anything.
@@ -23,7 +23,7 @@ A test reads this page and every skill against the tree, so a path, lane, binary
 | Make a flow survive a restart, run once per key or wait for approval | `skills/lgwks-durable-runs/SKILL.md` |
 | Start a child process, confine it or read its cleanup receipt | `skills/lgwks-supervise-processes/SKILL.md` |
 | Serve a flow or app over HTTP, or use `lgwks new`, `check`, `expand` and `run` | `skills/lgwks-serve-an-app/SKILL.md` |
-| Build your own runtime on `lgwks_bot::kernel` | `skills/lgwks-kernel/SKILL.md` |
+| Build your own runtime on `lgwks_runtime::kernel` | `skills/lgwks-kernel/SKILL.md` |
 | Sign, seal, name a key's holder, revoke it or sign someone in | `skills/lgwks-auth/SKILL.md` |
 | Write a test, a simulation, or fix a test the census failed | `skills/lgwks-test-on-the-rails/SKILL.md` |
 | About to hand-roll a spawn, retry, deadline, channel, temp dir or tenant key | `skills/lgwks-stay-on-the-rails/SKILL.md` |
@@ -40,8 +40,8 @@ A test reads this page and every skill against the tree, so a path, lane, binary
 | `lgwks_std` | `crates/lgwks-std` | none | Primitives with no async runtime required |
 | `lgwks_ast` | `crates/lgwks-ast` | `lgwks-ast` | The one parser, the `script!` reader, the zero-gate scan |
 | `lgwks_deps` | `crates/lgwks-deps` | `lgwks-deps`, `lgwks`, the gate binaries | The storefront, the dependency gate, `ci-local` |
-| `lgwks_macros` | `crates/lgwks-macros` | none | The syntax of `script!`, used through `lgwks_bot` |
-| `lgwks_bot` | `crates/lgwks-bot` | `record-journal`, `recorded-instant` and others | `script!`, the ECS world, the driver, `lgwks_bot::kernel` |
+| `lgwks_macros` | `crates/lgwks-macros` | none | The syntax of `script!`, used through `lgwks_runtime` |
+| `lgwks_runtime` | `crates/lgwks-runtime` | `record-journal`, `recorded-instant` and others | `script!`, the ECS world, the driver, `lgwks_runtime::kernel` |
 | `lgwks_auth` | `crates/lgwks-auth` | `lgwks-auth` | Post-quantum signatures, sealing, credentials, revocation and sign-in |
 | `lgwks_search` | `crates/lgwks-search` | none | Web search behind a pay-once cache, cited AI answers |
 | `lgwks_rag` | `crates/lgwks-rag` | none | On-device hybrid retrieval and a sealed personal profile |
@@ -76,7 +76,7 @@ Use `cargo nextest`, because `cargo test` alone is only for the `doc-tests` lane
 
 ## Traps that cost a session
 
-- **The supported surface is small.** `script!`, `lgwks_bot::kernel`, the parser and `lgwks_ast::scan`, the gate and `storefront` of `lgwks_deps`, and the root of `lgwks_auth`. Every other item is `#[doc(hidden)]` support code with no promise (INV-SURFACE-1).
+- **The supported surface is small.** `script!`, `lgwks_runtime::kernel`, the parser and `lgwks_ast::scan`, the gate and `storefront` of `lgwks_deps`, and the root of `lgwks_auth`. Every other item is `#[doc(hidden)]` support code with no promise (INV-SURFACE-1).
 - **Every `pub` needs its ceiling.** A library file with no row in `contract/PUBLIC_SURFACE.toml` is held to zero `pub` items, and a ceiling above the count is refused too.
 - **Every new `pub` shows an example.** The `examples` lane judges added lines, and `lgwks_ast` and `lgwks_macros` are held whole (INV-DOC-6).
 - **A doc page has a shape.** It opens with `# ` and then a sentence, each fence names a language, and added prose holds no sentence past 45 words (INV-DOC-5).
@@ -88,7 +88,7 @@ Use `cargo nextest`, because `cargo test` alone is only for the `doc-tests` lane
 - **The repository is public.** Name no private host, path or consumer in a commit, page or test.
 - **A docs-only pull request is narrow.** Only `docs/**/*.md`, root pages other than `README.md`, and `llms.txt` skip the suites (INV-CI-DOCS-ONLY-1). A `skills/` page runs them all.
 - **A green local run covers only its own lanes.** Lanes marked `ci` run on CI alone, and the local receipt names them (INV-GOV-1).
-- **`--no-default-features` removes more than it sounds.** On `lgwks_bot` it drops `script!`, the ECS substrate and the driver. It is the process-only build (ADR 0007).
+- **`--no-default-features` removes more than it sounds.** On `lgwks_runtime` it drops `script!`, the ECS substrate and the driver. It is the process-only build (ADR 0007).
 
 ## Before you say done
 

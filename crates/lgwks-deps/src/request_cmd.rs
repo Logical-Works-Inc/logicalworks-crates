@@ -105,7 +105,7 @@ pub(crate) const STARTER: &str = "\
 # climbed and every rung above a dependency was rejected for a stated reason.
 # Adding a block here is an approval; the commit that adds it is the signature.
 #
-# An edge to a published estate crate (`lgwks_std`, `lgwks_bot`, `lgwks_ast`, …)
+# An edge to a published estate crate (`lgwks_std`, `lgwks_runtime`, `lgwks_ast`, …)
 # needs no block and no signature: rung 2 of the ladder admits it by provenance.
 #
 # ELIMINATE and CONSOLIDATE crates never appear here. They become a module in

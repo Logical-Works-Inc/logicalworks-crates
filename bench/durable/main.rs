@@ -1,4 +1,4 @@
-//! `lgwks-bench-durable`: the `lgwks_bot` durable workflow engine on a ten-step
+//! `lgwks-bench-durable`: the `lgwks_runtime` durable workflow engine on a ten-step
 //! flow, measured as a user would see it.
 //!
 //! The flow is two calls to fixed-latency upstreams (2 ms and 20 ms, 20% of
@@ -67,7 +67,7 @@ use std::process::ExitCode;
 
 use args::{Args, Mode};
 use error::{BenchError, EXIT_NO_STDERR};
-use lgwks_bot::clock::Clock;
+use lgwks_runtime::clock::Clock;
 use workdir::Workdir;
 
 /// A line on stderr.

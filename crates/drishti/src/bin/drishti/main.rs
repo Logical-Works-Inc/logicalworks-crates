@@ -28,10 +28,10 @@ use drishti::{
     architecture, assurance, codebase, contracts, decisions, gpu_runtime_documentation,
     inklab_documentation, research, status, vision,
 };
-use lgwks_bot::script::{FlowError, Scope, Tenant};
+use lgwks_runtime::script::{FlowError, Scope, Tenant};
 use lgwks_std::json::{self, Value, json};
 
-lgwks_bot::script! {
+lgwks_runtime::script! {
     /// Step every effect on its own seeded engine, as many at once as the
     /// machine sustains; each effect gets ten seconds.
     pub flow ink_effects(seed: u64, frames: u32, reduce_motion: bool) -> Vec<Value>:
@@ -240,7 +240,7 @@ fn document(words: &[String]) -> Result<Value, CliError> {
         "docs" => docs(rest.first()),
         "ink" => {
             let parsed = flags(rest)?;
-            let runs = lgwks_bot::script::block_on(ink_effects(
+            let runs = lgwks_runtime::script::block_on(ink_effects(
                 &scope()?,
                 parsed.seed,
                 parsed.frames,
@@ -255,7 +255,7 @@ fn document(words: &[String]) -> Result<Value, CliError> {
         }
         "present" => {
             let parsed = flags(rest)?;
-            Ok(lgwks_bot::script::block_on(residency(
+            Ok(lgwks_runtime::script::block_on(residency(
                 &scope()?,
                 parsed.seed,
                 parsed.frames,

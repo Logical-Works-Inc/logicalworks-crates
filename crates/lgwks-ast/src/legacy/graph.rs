@@ -12,7 +12,7 @@
 
 use std::collections::HashSet;
 
-use super::cobol::{CallTarget, CobolProgram, StatementKind};
+use super::cobol::{CallTarget, CobolProgram, FileUse, Statement, StatementKind};
 use super::error::LegacyError;
 use super::jcl::Job;
 use super::{LegacyLimits, LineRange};
@@ -148,30 +148,21 @@ pub(crate) fn perform_graph(
     limits: &LegacyLimits,
 ) -> Result<PerformGraph, LegacyError> {
     let mut edges: Vec<PerformEdge> = Vec::new();
-    let names = paragraph_names(program);
-    let mut holder = "(mainline)";
-    for statement in program.statements.iter() {
-        if let Some(opened) = paragraph_opened(&names, statement.text.as_str()) {
-            holder = opened;
-        }
-        let edge = match statement.kind {
-            StatementKind::Perform {
-                ref target,
-                ref thru,
-                conditional: _,
-            } => target.clone().map(|name| PerformEdge {
+    for (holder, statement) in held(program) {
+        let edge = match role(&statement.kind) {
+            Role::Perform { target, thru } => target.map(|name| PerformEdge {
                 from: String::from(holder),
                 to: thru_name(name.as_str(), thru.clone()),
                 via: Transfer::Perform,
                 lines: statement.lines,
             }),
-            StatementKind::GoTo { ref target } => Some(PerformEdge {
+            Role::GoTo(target) => Some(PerformEdge {
                 from: String::from(holder),
                 to: target.clone(),
                 via: Transfer::GoTo,
                 lines: statement.lines,
             }),
-            _ => None,
+            Role::Call(_) | Role::Cics(_) | Role::Flow(_) | Role::Copy | Role::Inert => None,
         };
         if let Some(edge) = edge {
             limits.check_edges(edges.len().saturating_add(1))?;
@@ -187,6 +178,107 @@ fn thru_name(target: &str, thru: Option<String>) -> String {
         Some(end) => format!("{target} THRU {end}"),
         None => String::from(target),
     }
+}
+
+/// What the graphs read of a statement. `role` places every kind once, so a
+/// new kind is a compile error there and each graph matches only these roles.
+enum Role<'k> {
+    /// `PERFORM`: the paragraph, absent for an inline PERFORM, and its THRU end.
+    Perform {
+        /// The performed paragraph.
+        target: Option<&'k String>,
+        /// The THRU end.
+        thru: &'k Option<String>,
+    },
+    /// `GO TO`: the paragraph control passes to.
+    GoTo(&'k String),
+    /// `CALL`: a named program or a dynamic gap.
+    Call(&'k CallTarget),
+    /// `EXEC CICS`: the program a literal names.
+    Cics(Option<&'k String>),
+    /// A statement that moves data between files and fields.
+    Flow(Flow<'k>),
+    /// `COPY`: spliced before the graphs read the program.
+    Copy,
+    /// Every kind no graph reads.
+    Inert,
+}
+
+/// The data a statement moves.
+enum Flow<'k> {
+    /// `OPEN`: each file with its read and write mode.
+    Open(&'k [FileUse]),
+    /// `READ file [INTO field]`.
+    Read {
+        /// The file read.
+        file: &'k String,
+        /// The INTO field.
+        into_field: &'k Option<String>,
+    },
+    /// `WRITE record [FROM field]`.
+    Write {
+        /// The record written.
+        record: &'k String,
+        /// The FROM field.
+        from_field: &'k Option<String>,
+    },
+    /// `REWRITE record`.
+    Rewrite(&'k String),
+    /// `MOVE`, `COMPUTE`, `ADD` and `SUBTRACT`: the fields assigned.
+    Assign(&'k [String]),
+}
+
+/// The role `kind` plays in the graphs.
+fn role(kind: &StatementKind) -> Role<'_> {
+    match *kind {
+        StatementKind::Perform {
+            ref target,
+            ref thru,
+            conditional: _,
+        } => Role::Perform {
+            target: target.as_ref(),
+            thru,
+        },
+        StatementKind::GoTo { ref target } => Role::GoTo(target),
+        StatementKind::Call { ref target } => Role::Call(target),
+        StatementKind::ExecCics { ref program, .. } => Role::Cics(program.as_ref()),
+        StatementKind::Open { ref files } => Role::Flow(Flow::Open(files)),
+        StatementKind::Read {
+            ref file,
+            ref into_field,
+        } => Role::Flow(Flow::Read { file, into_field }),
+        StatementKind::Write {
+            ref record,
+            ref from_field,
+        } => Role::Flow(Flow::Write { record, from_field }),
+        StatementKind::Rewrite { ref record } => Role::Flow(Flow::Rewrite(record)),
+        StatementKind::Move { ref targets }
+        | StatementKind::Compute { ref targets }
+        | StatementKind::Add { ref targets }
+        | StatementKind::Subtract { ref targets } => Role::Flow(Flow::Assign(targets)),
+        StatementKind::Copy { .. } => Role::Copy,
+        StatementKind::Delete { .. }
+        | StatementKind::Close { .. }
+        | StatementKind::Select { .. }
+        | StatementKind::FileDesc { .. }
+        | StatementKind::ExecSql { .. }
+        | StatementKind::Other { .. } => Role::Inert,
+    }
+}
+
+/// Each statement of `program` with the paragraph that holds it, `(mainline)`
+/// before the first paragraph opens.
+fn held(program: &CobolProgram) -> impl Iterator<Item = (&str, &Statement)> {
+    let names = paragraph_names(program);
+    program
+        .statements
+        .iter()
+        .scan("(mainline)", move |holder, statement| {
+            if let Some(opened) = paragraph_opened(&names, statement.text.as_str()) {
+                *holder = opened;
+            }
+            Some((*holder, statement))
+        })
 }
 
 /// The paragraph names of `program`: the table that owns which statement
@@ -221,14 +313,9 @@ pub(crate) fn call_graph(
     limits: &LegacyLimits,
 ) -> Result<CallGraph, LegacyError> {
     let mut edges: Vec<CallEdge> = Vec::new();
-    let names = paragraph_names(program);
-    let mut holder = "(mainline)";
-    for statement in program.statements.iter() {
-        if let Some(opened) = paragraph_opened(&names, statement.text.as_str()) {
-            holder = opened;
-        }
-        let edge = match statement.kind {
-            StatementKind::Call { ref target } => match *target {
+    for (holder, statement) in held(program) {
+        let edge = match role(&statement.kind) {
+            Role::Call(target) => match *target {
                 CallTarget::Literal(ref name) => Some(CallEdge {
                     from: String::from(holder),
                     to: Some(name.clone()),
@@ -240,12 +327,12 @@ pub(crate) fn call_graph(
                     lines: statement.lines,
                 }),
             },
-            StatementKind::ExecCics { ref program, .. } => program.clone().map(|name| CallEdge {
+            Role::Cics(linked) => linked.map(|name| CallEdge {
                 from: String::from(holder),
-                to: Some(name),
+                to: Some(name.clone()),
                 lines: statement.lines,
             }),
-            _ => None,
+            Role::Perform { .. } | Role::GoTo(_) | Role::Flow(_) | Role::Copy | Role::Inert => None,
         };
         if let Some(edge) = edge {
             limits.check_edges(edges.len().saturating_add(1))?;
@@ -271,8 +358,17 @@ pub(crate) fn data_flow(
         moves: Vec::new(),
     };
     for statement in program.statements.iter() {
-        match statement.kind {
-            StatementKind::Open { ref files } => {
+        let moved = match role(&statement.kind) {
+            Role::Flow(moved) => moved,
+            Role::Perform { .. }
+            | Role::GoTo(_)
+            | Role::Call(_)
+            | Role::Cics(_)
+            | Role::Copy
+            | Role::Inert => continue,
+        };
+        match moved {
+            Flow::Open(files) => {
                 for entry in files.iter() {
                     if entry.read {
                         limits.check_edges(flow.reads.len().saturating_add(1))?;
@@ -292,10 +388,7 @@ pub(crate) fn data_flow(
                     }
                 }
             }
-            StatementKind::Read {
-                ref file,
-                ref into_field,
-            } => {
+            Flow::Read { file, into_field } => {
                 limits.check_edges(flow.reads.len().saturating_add(1))?;
                 flow.reads.push(FlowRead {
                     file: file.clone(),
@@ -311,10 +404,7 @@ pub(crate) fn data_flow(
                     });
                 }
             }
-            StatementKind::Write {
-                ref record,
-                ref from_field,
-            } => {
+            Flow::Write { record, from_field } => {
                 limits.check_edges(flow.writes.len().saturating_add(1))?;
                 flow.writes.push(FlowWrite {
                     record: record.clone(),
@@ -330,7 +420,7 @@ pub(crate) fn data_flow(
                     });
                 }
             }
-            StatementKind::Rewrite { ref record } => {
+            Flow::Rewrite(record) => {
                 limits.check_edges(flow.writes.len().saturating_add(1))?;
                 flow.writes.push(FlowWrite {
                     record: record.clone(),
@@ -338,10 +428,7 @@ pub(crate) fn data_flow(
                     lines: statement.lines,
                 });
             }
-            StatementKind::Move { ref targets }
-            | StatementKind::Compute { ref targets }
-            | StatementKind::Add { ref targets }
-            | StatementKind::Subtract { ref targets } => {
+            Flow::Assign(targets) => {
                 for target in targets.iter() {
                     limits.check_edges(flow.moves.len().saturating_add(1))?;
                     flow.moves.push(FieldMove {
@@ -351,7 +438,6 @@ pub(crate) fn data_flow(
                     });
                 }
             }
-            _ => {}
         }
     }
     Ok(flow)

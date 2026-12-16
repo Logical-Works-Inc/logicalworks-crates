@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use ai_task_support::durable::{append_application, has_application};
-use lgwks_bot::script::{FlowError, Scope, Tenant, attempts, retry};
+use lgwks_runtime::script::{FlowError, Scope, Tenant, attempts, retry};
 
 pub use ai_task_support::durable::RecoverError; // new arm
 

@@ -483,10 +483,11 @@ fn sim_motion_tween_monotone_curves_never_regress() -> Result<(), String> {
 /// escaping the physical bound of the overshoot constant.
 #[test]
 fn sim_motion_tween_back_curves_overshoot_within_bounds() -> Result<(), String> {
-    for curve in [
-        NamedCurve::BackIn,
-        NamedCurve::BackOut,
-        NamedCurve::BackInOut,
+    // Each back curve with the ends it overshoots: below 0, above 1.
+    for (curve, dips, peaks) in [
+        (NamedCurve::BackIn, true, false),
+        (NamedCurve::BackOut, false, true),
+        (NamedCurve::BackInOut, true, true),
     ] {
         let easing = Easing::named(curve);
         let (mut low, mut high) = (f32::MAX, f32::MIN);
@@ -499,11 +500,7 @@ fn sim_motion_tween_back_curves_overshoot_within_bounds() -> Result<(), String> 
             low = low.min(value);
             high = high.max(value);
         }
-        let overshoots = match curve {
-            NamedCurve::BackIn => low < -0.05,
-            NamedCurve::BackOut => high > 1.05,
-            _ => low < -0.05 && high > 1.05,
-        };
+        let overshoots = (!dips || low < -0.05) && (!peaks || high > 1.05);
         ensure(
             overshoots,
             &format!("{curve:?} never overshot: range {low}..{high}"),

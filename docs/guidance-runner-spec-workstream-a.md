@@ -36,9 +36,9 @@ disjoint sets, identical inputs, maximum length), a test that a `Weighted`
 combinator with a single vector returns that vector's score, and a property test
 that every metric returns within `[0.0, 1.0]`.
 
-## Workstream B: `lgwks_bot` session and flow runner
+## Workstream B: `lgwks_runtime` session and flow runner
 
-New module `crates/lgwks-bot/src/session.rs` plus `crates/lgwks-bot/src/session/`
+New module `crates/lgwks-runtime/src/session.rs` plus `crates/lgwks-runtime/src/session/`
 for its parts. This is a new top-level module. It does not modify
 `domain::flow`, which remains the linear composition domain and is a different
 job.

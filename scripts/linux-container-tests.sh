@@ -5,7 +5,7 @@
 # The supervisor and lgwks_std::process have Linux-only paths (`/proc` child
 # lists, the Linux reap), so a macOS-only gate would compile them and run none.
 # This runs the suites that exercise them on Linux inside a container (the
-# workspace suite, the lgwks-bot full-feature suite and the AppCUI storefront),
+# workspace suite, the lgwks-runtime full-feature suite and the AppCUI storefront),
 # so every Linux path still executes on every run. Each suite set has its own
 # target volume, so CI can run the suites side by side without one waiting on
 # another's build lock.
@@ -92,7 +92,7 @@ commands=()
 for suite in "${suites[@]}"; do
     case "${suite}" in
         workspace) commands+=("cargo nextest run --workspace --locked -E 'not binary(storefront_consumers)' \${PARTITION:+--partition \$PARTITION}") ;;
-        bot-full) commands+=("cargo nextest run -p lgwks_bot --all-targets --locked --features full --profile ci -E 'not test(saturation_r32_tier)'") ;;
+        bot-full) commands+=("cargo nextest run -p lgwks_runtime --all-targets --locked --features full --profile ci -E 'not test(saturation_r32_tier)'") ;;
         appcui) commands+=(
             "cargo test --locked -p lgwks_deps --no-default-features --features appcui --lib"
             "cargo test --locked -p lgwks_deps --no-default-features --features appcui --doc"

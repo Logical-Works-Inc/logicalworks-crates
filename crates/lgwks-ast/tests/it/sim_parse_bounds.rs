@@ -23,7 +23,7 @@
 //! produce distinct traces, which is what stops a generator that quietly stopped
 //! varying from reading as a passing determinism test.
 //!
-//! The seed substrate (`Rng`, `Trace`) is the one the `lgwks_bot` simulation
+//! The seed substrate (`Rng`, `Trace`) is the one the `lgwks_runtime` simulation
 //! families run on, included by path from this binary's root so a seed means
 //! the same draw sequence in every module and in every suite.
 

@@ -92,10 +92,14 @@ impl OmissionPolicy {
     /// Decide one error under this policy: `None` passes over it, `Some`
     /// carries the failure the stream yields.
     fn decide(&self, path: PathBuf, stage: OmissionStage, error: io::Error) -> Option<WalkFailure> {
-        let action = match error.kind() {
-            io::ErrorKind::NotFound => self.not_found,
-            io::ErrorKind::PermissionDenied => self.permission_denied,
-            _ => self.other,
+        // `io::ErrorKind` is non-exhaustive: every kind not named here is `other`.
+        let kind = error.kind();
+        let action = if kind == io::ErrorKind::NotFound {
+            self.not_found
+        } else if kind == io::ErrorKind::PermissionDenied {
+            self.permission_denied
+        } else {
+            self.other
         };
         match action {
             OmissionAction::Skip => None,

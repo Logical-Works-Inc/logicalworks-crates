@@ -41,7 +41,7 @@ const LICENCES: [&str; 10] = [
 /// Surface names the generator draws, every one a valid identifier.
 const SURFACES: [&str; 8] = [
     "lgwks_std",
-    "lgwks_bot",
+    "lgwks_runtime",
     "lgwks_deps",
     "lgwks_ast",
     "lgwks_macros",

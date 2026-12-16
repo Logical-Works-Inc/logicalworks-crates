@@ -1,11 +1,11 @@
 # lgwks_macros
 
-The `script!` orchestration language for `lgwks_bot`. Use it as
-`lgwks_bot::script!`; this crate is the syntax, and `lgwks_bot::script` is the
+The `script!` orchestration language for `lgwks_runtime`. Use it as
+`lgwks_runtime::script!`; this crate is the syntax, and `lgwks_runtime::script` is the
 runtime every block expands into.
 
 ```text
-lgwks_bot::script! {
+lgwks_runtime::script! {
     pub flow crawl(site: &Site, paths: Vec<String>) -> Vec<usize>:
         let pages = each path in paths, at most (site.quota()) at once:
             retry up to 3 times, waiting 200ms:
@@ -61,5 +61,5 @@ plain Rust.
 
 ## Publisher
 
-Logical Works Incorporated publishes `lgwks_macros` as one of ten independently versioned crates in [logicalworks-crates](https://github.com/Logical-Works-Inc/logicalworks-crates#readme): `lgwks_std`, `lgwks_bot`, `lgwks_ast`, `lgwks_macros`, `lgwks_deps`, `lgwks_auth`, `lgwks_search`, `lgwks_rag`, `lgwks_gpu` and `drishti`.
+Logical Works Incorporated publishes `lgwks_macros` as one of ten independently versioned crates in [logicalworks-crates](https://github.com/Logical-Works-Inc/logicalworks-crates#readme): `lgwks_std`, `lgwks_runtime`, `lgwks_ast`, `lgwks_macros`, `lgwks_deps`, `lgwks_auth`, `lgwks_search`, `lgwks_rag`, `lgwks_gpu` and `drishti`.
 [Should I use logicalworks-crates?](https://github.com/Logical-Works-Inc/logicalworks-crates/blob/HEAD/docs/should-i-use.md) says when to use each one and when to skip it.

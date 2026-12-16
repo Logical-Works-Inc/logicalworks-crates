@@ -34,20 +34,20 @@ the crate is the decision. An `off` row states why in ADR 0003.
 | process | `lgwks_std::process` | `lgwks_std` | `process` | on | process, kill, process group, subprocess, pgid, job object, reap |
 | retry | `lgwks_std::retry` | `lgwks_std` | `core` | on | retry, backoff, exponential, attempts, deadline |
 | leb128 | `lgwks_std::leb128` | `lgwks_std` | `core` | on | leb128, varint, variable length integer |
-| script | `lgwks_bot::script` | `lgwks_bot` | `script` | on | script, script!, flow, orchestration language |
-| async | `lgwks_bot::rt` | `lgwks_bot` | `rt` | on | async, runtime, tokio, spawn, supervisor, cancel |
-| inspect | `lgwks_bot::inspect` | `lgwks_bot` | `inspect` | off — native tree-sitter grammars cannot build for wasm32-wasip1, which the bot's default set builds; `--features inspect` (or `full`) turns it on and the suite runs it there (ADR 0003). | inspect, code check, structural check, safe review |
-| authority | `lgwks_bot::cap` | `lgwks_bot` | `always` | on | authority, grant, capability, permission |
-| journal | `lgwks_bot::journal` | `lgwks_bot` | `always` | on | journal, durable, effect record, replay, crash recovery |
-| ecs | `lgwks_bot::ecs` | `lgwks_bot` | `ecs` | on | ecs, schedule, change detection, tick, observe evaluate execute |
-| sealed records at rest | `lgwks_bot::sealed` | `lgwks_bot` | `sealed` | off — Journal and run-store records sealed under fresh ChaCha20-Poly1305 data keys with key destruction as erasure; never built unless selected. One flag: --features sealed (ADR 0003). | sealed, sealed records, encryption at rest, shred, crypto-erase, ttl erasure, gdpr erasure |
+| script | `lgwks_runtime::script` | `lgwks_runtime` | `script` | on | script, script!, flow, orchestration language |
+| async | `lgwks_runtime::rt` | `lgwks_runtime` | `rt` | on | async, runtime, tokio, spawn, supervisor, cancel |
+| inspect | `lgwks_runtime::inspect` | `lgwks_runtime` | `inspect` | off — native tree-sitter grammars cannot build for wasm32-wasip1, which the bot's default set builds; `--features inspect` (or `full`) turns it on and the suite runs it there (ADR 0003). | inspect, code check, structural check, safe review |
+| authority | `lgwks_runtime::cap` | `lgwks_runtime` | `always` | on | authority, grant, capability, permission |
+| journal | `lgwks_runtime::journal` | `lgwks_runtime` | `always` | on | journal, durable, effect record, replay, crash recovery |
+| ecs | `lgwks_runtime::ecs` | `lgwks_runtime` | `ecs` | on | ecs, schedule, change detection, tick, observe evaluate execute |
+| sealed records at rest | `lgwks_runtime::sealed` | `lgwks_runtime` | `sealed` | off — Journal and run-store records sealed under fresh ChaCha20-Poly1305 data keys with key destruction as erasure; never built unless selected. One flag: --features sealed (ADR 0003). | sealed, sealed records, encryption at rest, shred, crypto-erase, ttl erasure, gdpr erasure |
 | parse | `lgwks_ast::parser` | `lgwks_ast` | `parser` | on | parse, parser, ast, tree-sitter, ast-grep, syntax |
 | scan | `lgwks_ast::scan` | `lgwks_ast` | `scan` | on | scan, zero gate, source detectors, lint |
 | script reader | `lgwks_ast::script` | `lgwks_ast` | `script` | on | script reader, script parse, lexicon |
 | dependency admission | `lgwks_deps` | `lgwks_deps` | `always` | on | dependency, admission, approved, edge owner, lgwks-deps check |
 | storefront | `lgwks_deps::storefront` | `lgwks_deps` | `always` | on | storefront, install and select, feature selection |
 | async storefront | `crates/lgwks-deps/src/lib.rs` | `lgwks_deps` | `tokio-full` | off — the crate's no-flag build is a required claim for every declared target; tokio-net, tokio-process and tokio-signal have no wasm32-wasip1 surface. One flag: --features tokio-full (ADR 0003). | tokio, async engine, runtime storefront, tokio-net, tokio-process |
-| ecs storefront | `crates/lgwks-deps/src/lib.rs` | `lgwks_deps` | `bevy-app` | off — the storefront's default is the empty selection; the Bevy runtime set is one flag away and lgwks_bot reaches the ECS it needs through bevy-ecs (ADR 0003). | bevy, ecs storefront, bevy-app, bevy-time, bevy-state |
+| ecs storefront | `crates/lgwks-deps/src/lib.rs` | `lgwks_deps` | `bevy-app` | off — the storefront's default is the empty selection; the Bevy runtime set is one flag away and lgwks_runtime reaches the ECS it needs through bevy-ecs (ADR 0003). | bevy, ecs storefront, bevy-app, bevy-time, bevy-state |
 | native tui | `crates/lgwks-deps/src/lib.rs` | `lgwks_deps` | `appcui` | off — a native terminal UI cannot build for wasm32-wasip1, which the crate's no-flag build claims; measured 35 s warm. One flag: --features appcui (ADR 0003). | tui, terminal ui, appcui, widgets |
 | ml inference | `crates/lgwks-deps/src/lib.rs` | `lgwks_deps` | `ml-candle` | off — an inference runtime plus a network-capable tokenizer closure, measured 90 s warm and paid by every job that builds the crate; ml-candle-metal builds only on macOS. One flag: --features ml-candle,ml-tokenizers (ADR 0003). | ml, inference, candle, tokenizers, huggingface |
 | zoned time (interim) | `lgwks_deps::storefront::jiff` | `lgwks_deps` | `time-jiff` | off — DST-aware calendar arithmetic and IANA zones need a database lgwks_std::time does not carry; interim opt-in until ELIMINATE lands. One flag: --features time-jiff (ADR 0003). | zoned time, timezone, dst arithmetic, jiff, calendar arithmetic, rfc 9557 |
@@ -74,13 +74,13 @@ the crate is the decision. An `off` row states why in ADR 0003.
 | cose receipts | `lgwks_deps::storefront::coset` | `lgwks_deps` | `cose` | off — COSE_Sign1 envelopes (RFC 9052) around lgwks_std::sign's ed25519 seal, so receipts have a standard wire form and one signer. One flag: --features cose (ADR 0015). | cose, cose_sign1, rfc 9052, cbor, signed receipt, envelope, coset |
 | merkle log | `lgwks_deps::storefront::ct_merkle` | `lgwks_deps` | `merkle-log` | off — The RFC 6962 append-only log with inclusion and consistency proofs, generic over its digest (the journey hashes with lgwks_std's BLAKE3). One flag: --features merkle-log (ADR 0015). | merkle, merkle tree, rfc 6962, transparency log, inclusion proof, consistency proof, append-only log |
 | opentelemetry | `lgwks_deps::storefront::opentelemetry` | `lgwks_deps` | `otel` | off — OpenTelemetry API and SDK with OTLP/HTTP export and the bridge from lgwks_std::trace spans, on the ring provider. One flag: --features otel (ADR 0015). | opentelemetry, otel, otlp, gen_ai spans, traces, metrics, tracing bridge, observability |
-| record journal | `lgwks_bot::journal::RecordJournal` | `lgwks_bot` | `wire` | on | durable log, journal, write ahead log, wal, append only log, compare and append, hash chain, torn tail, event log, crash recovery |
-| environment fence | `lgwks_bot::broker::Broker` | `lgwks_bot` | `always` | on | fencing token, stale owner, split brain, takeover, generation, epoch, withdraw an operation, kill switch, offline bound, lease |
-| record projection | `lgwks_bot::RecordProjection` | `lgwks_bot` | `ecs` | on | read model, materialized view, event sourcing, fold over a log, rebuild from journal, deterministic replay, catch up |
-| durable stop | `lgwks_bot::script::JournaledCancel` | `lgwks_bot` | `script` | on | durable cancellation, cancel survives restart, journaled cancel, resume cancellation, stop a run across a crash |
-| app authentication | `lgwks_bot::app::Principal` | `lgwks_bot` | `edge` | on | bearer key, authenticate request, api key, 401 at the edge, authorization header |
-| recorded instant | `lgwks_bot::kernel::clock::RecordedInstant` | `lgwks_bot` | `wire` | on | epoch timestamp, record a time, seeded clock, replay a timestamp, unix nanos |
-| kernel surface | `lgwks_bot::kernel` | `lgwks_bot` | `wire` | on | supported runtime parts, host flows, journal broker lease, compatibility promise, build a runtime |
+| record journal | `lgwks_runtime::journal::RecordJournal` | `lgwks_runtime` | `wire` | on | durable log, journal, write ahead log, wal, append only log, compare and append, hash chain, torn tail, event log, crash recovery |
+| environment fence | `lgwks_runtime::broker::Broker` | `lgwks_runtime` | `always` | on | fencing token, stale owner, split brain, takeover, generation, epoch, withdraw an operation, kill switch, offline bound, lease |
+| record projection | `lgwks_runtime::RecordProjection` | `lgwks_runtime` | `ecs` | on | read model, materialized view, event sourcing, fold over a log, rebuild from journal, deterministic replay, catch up |
+| durable stop | `lgwks_runtime::script::JournaledCancel` | `lgwks_runtime` | `script` | on | durable cancellation, cancel survives restart, journaled cancel, resume cancellation, stop a run across a crash |
+| app authentication | `lgwks_runtime::app::Principal` | `lgwks_runtime` | `edge` | on | bearer key, authenticate request, api key, 401 at the edge, authorization header |
+| recorded instant | `lgwks_runtime::kernel::clock::RecordedInstant` | `lgwks_runtime` | `wire` | on | epoch timestamp, record a time, seeded clock, replay a timestamp, unix nanos |
+| kernel surface | `lgwks_runtime::kernel` | `lgwks_runtime` | `wire` | on | supported runtime parts, host flows, journal broker lease, compatibility promise, build a runtime |
 | cached web search | `lgwks_search::Search` | `lgwks_search` | `always` | on | web search, search api, search cache, serp, pay once per query, single flight, search budget |
 | pluggable search provider | `lgwks_search::ProviderSpec` | `lgwks_search` | `always` | on | searxng, brave search, search provider, json search api, provider spec, bing replacement |
 | cited AI answers | `lgwks_search::Search::answer` | `lgwks_search` | `always` | on | ai web search, answer engine, grounded answer, citations, openai compatible, perplexity |

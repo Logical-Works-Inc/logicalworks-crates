@@ -33,7 +33,7 @@ const DEPTH: u32 = 3;
 
 /// Identifiers the generator draws from. `MIT` and `MIT-0` are both here
 /// because one is a prefix of the other, and accepting `MIT` must not accept
-/// `MIT-0`; `MPL-2.0` because it is the licence the estate's own `lgwks_bot`
+/// `MIT-0`; `MPL-2.0` because it is the licence the estate's own `lgwks_runtime`
 /// is published under, which the old compiled-in set refused for everyone.
 const UNIVERSE: [&str; 10] = [
     "MIT",
@@ -213,7 +213,34 @@ fn model(node: &Node, accepted: &[&str]) -> Vec<String> {
 fn rejected_by(refusals: &[Refusal]) -> Result<Option<Vec<String>>, Box<dyn Error>> {
     refusals.iter().try_fold(None, |_, refusal| match *refusal {
         Refusal::LicenseNotAccepted { ref rejected, .. } => Ok(Some(rejected.clone())),
-        ref other => Err(format!("an unrelated refusal: {other}").into()),
+        ref other @ (Refusal::ForeignWorkspaceMember { .. }
+        | Refusal::UnregisteredEdge { .. }
+        | Refusal::ConsumerNotAllowed { .. }
+        | Refusal::RequirementDrift { .. }
+        | Refusal::SourceDrift { .. }
+        | Refusal::OriginDrift { .. }
+        | Refusal::KindNotAllowed { .. }
+        | Refusal::FeatureDrift { .. }
+        | Refusal::DefaultFeaturesDrift { .. }
+        | Refusal::OptionalityDrift { .. }
+        | Refusal::TargetDrift { .. }
+        | Refusal::UnusedApproval { .. }
+        | Refusal::FrozenSurfaceTier { .. }
+        | Refusal::LicensePolicyUndeclared { .. }
+        | Refusal::SchemaMigration { .. }
+        | Refusal::RetireMissing { .. }
+        | Refusal::RetireInvalid { .. }
+        | Refusal::RetireExpired { .. }
+        | Refusal::VendorTierConflict { .. }
+        | Refusal::UnknownSurface { .. }
+        | Refusal::AdoptionModeRefusals { .. }
+        | Refusal::DeferredAdmitted { .. }
+        | Refusal::MissingLifecycle { .. }
+        | Refusal::PatchExpired { .. }
+        | Refusal::ProviderBlocked { .. }
+        | Refusal::LedgerUnreadable { .. }
+        | Refusal::DependencyOverride { .. }
+        | _) => Err(format!("an unrelated refusal: {other}").into()),
     })
 }
 
@@ -381,7 +408,7 @@ fn two_registers_judge_one_edge_each_by_its_own_set() -> TestResult {
 }
 
 #[test]
-/// The estate's own `lgwks_bot` is published under MPL-2.0: a register that
+/// The estate's own `lgwks_runtime` is published under MPL-2.0: a register that
 /// accepts MPL-2.0 admits it, and one that does not refuses it by name.
 fn an_mpl_dependency_is_the_registers_decision() -> TestResult {
     let accepting = register("MPL-2.0", Some(&["MIT", "Apache-2.0", "MPL-2.0"]))?;

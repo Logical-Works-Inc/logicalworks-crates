@@ -20,7 +20,7 @@ pub(super) const CRATES: [&str; 10] = [
     "lgwks-ast",
     "lgwks-deps",
     "lgwks-macros",
-    "lgwks-bot",
+    "lgwks-runtime",
     "lgwks-auth",
     "lgwks-search",
     "lgwks-rag",
@@ -390,8 +390,8 @@ fn the_publish_order_is_the_dependency_order() -> TestResult {
 /// `wire`, `ron`, `legacy`, `testing` and `sealed` were all missing.
 #[test]
 fn every_bot_feature_is_in_its_guide() -> TestResult {
-    let manifest_text = manifest("lgwks-bot")?;
-    let guide = page("docs/guides/lgwks-bot/features.md")?;
+    let manifest_text = manifest("lgwks-runtime")?;
+    let guide = page("docs/guides/lgwks-runtime/features.md")?;
     let section = manifest_text
         .split_once("[features]\n")
         .ok_or("the bot manifest has no features")?
@@ -400,7 +400,7 @@ fn every_bot_feature_is_in_its_guide() -> TestResult {
         if let Some((feature, _)) = line.split_once(" = [") {
             assert!(
                 feature == "default" || guide.contains(&format!("`{feature}`")),
-                "docs/guides/lgwks-bot/features.md omits `{feature}`"
+                "docs/guides/lgwks-runtime/features.md omits `{feature}`"
             );
         }
     }
@@ -724,8 +724,8 @@ fn the_catalog_subcommand_is_the_catalog_binary() -> TestResult {
 /// script page's block, the one `published-consumer` builds from crates.io.
 #[test]
 fn the_bot_readme_quickstart_is_the_compiled_example() -> TestResult {
-    let front = first_rust_block(&page("crates/lgwks-bot/README.md")?);
-    let script = first_rust_block(&page("crates/lgwks-bot/README-script.md")?);
+    let front = first_rust_block(&page("crates/lgwks-runtime/README.md")?);
+    let script = first_rust_block(&page("crates/lgwks-runtime/README-script.md")?);
     assert!(front.is_some(), "the bot README shows a quickstart");
     assert_eq!(
         front, script,

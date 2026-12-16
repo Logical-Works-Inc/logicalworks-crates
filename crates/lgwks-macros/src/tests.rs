@@ -374,9 +374,9 @@ fn a_valid_script_expands_to_calls_into_the_runtime_and_a_map() -> Result<(), St
                   \x20   give back sizes\n";
     let expanded = expand(source)?;
     for fragment in [
-        ":: lgwks_bot :: script :: each",
-        ":: lgwks_bot :: script :: retry",
-        ":: lgwks_bot :: script :: within",
+        ":: lgwks_runtime :: script :: each",
+        ":: lgwks_runtime :: script :: retry",
+        ":: lgwks_runtime :: script :: within",
         "from_nanos (1500000000)",
         "from_nanos (200000000)",
         "\"each:path\"",
@@ -506,11 +506,11 @@ fn the_structured_words_expand_to_their_runtime_calls() -> Result<(), String> {
     expands_to(
         source,
         &[
-            ":: lgwks_bot :: script :: graph_at",
+            ":: lgwks_runtime :: script :: graph_at",
             "GraphNode :: new (\"test\" , & [\"build\"]",
-            ":: lgwks_bot :: script :: compensated_at",
+            ":: lgwks_runtime :: script :: compensated_at",
             "lgwks_script_compensations . add (\"charge\"",
-            ":: lgwks_bot :: script :: stream_at",
+            ":: lgwks_runtime :: script :: stream_at",
             "Overflow :: DropNewest",
             "with_justification",
             "StepKind :: Graph",
@@ -519,8 +519,8 @@ fn the_structured_words_expand_to_their_runtime_calls() -> Result<(), String> {
             "StepKind :: Compensate",
             "StepKind :: Whenever",
             "StepKind :: Justify",
-            ":: lgwks_bot :: script :: remembered_at",
-            ":: lgwks_bot :: script :: admit_at",
+            ":: lgwks_runtime :: script :: remembered_at",
+            ":: lgwks_runtime :: script :: admit_at",
             "Source :: ToolOutput",
             ". wait (scope , :: core :: time :: Duration :: from_nanos (2000000000))",
             "StepKind :: Remember",
@@ -543,11 +543,11 @@ fn the_outside_words_expand_to_their_runtime_calls() -> Result<(), String> {
     expands_to(
         source,
         &[
-            ":: lgwks_bot :: script :: fetch_at",
-            ":: lgwks_bot :: script :: FetchOptions :: default ()",
-            ":: lgwks_bot :: script :: ask_at",
-            ":: lgwks_bot :: script :: send_at",
-            ":: lgwks_bot :: script :: admit_outside",
+            ":: lgwks_runtime :: script :: fetch_at",
+            ":: lgwks_runtime :: script :: FetchOptions :: default ()",
+            ":: lgwks_runtime :: script :: ask_at",
+            ":: lgwks_runtime :: script :: send_at",
+            ":: lgwks_runtime :: script :: admit_outside",
             "OutsideWord :: Fetch",
             "OutsideWord :: Ask",
             "OutsideWord :: Send",

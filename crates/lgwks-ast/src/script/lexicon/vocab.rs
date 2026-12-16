@@ -4,7 +4,7 @@
 //!
 //! Each is a capability the runtime already had, now reached through
 //! `script!` alone: the words are read here and nowhere else, and each
-//! expands to one `lgwks_bot::script` call.
+//! expands to one `lgwks_runtime::script` call.
 
 use super::{
     Axis, Form, Guarantee, Kind, Position, Word, domain_word, form, refused, script_sim_in,
@@ -12,10 +12,10 @@ use super::{
 
 /// The simulation file for the structured words, whose flows the real macro
 /// expanded.
-const WORD_SIMS: &str = "crates/lgwks-bot/tests/it/sim_script_words.rs";
+const WORD_SIMS: &str = "crates/lgwks-runtime/tests/it/sim_script_words.rs";
 
 /// The simulation file for `whenever` and `justify`.
-const FEED_SIMS: &str = "crates/lgwks-bot/tests/it/sim_script_feeds.rs";
+const FEED_SIMS: &str = "crates/lgwks-runtime/tests/it/sim_script_feeds.rs";
 
 /// A guarantee proved by a family in [`WORD_SIMS`].
 const fn word_sim(axis: Axis, claim: &'static str, test: &'static str) -> Guarantee {
@@ -245,7 +245,7 @@ pub(super) const JUSTIFY: Word = block(
 );
 
 /// The simulation file for `remember`, `admit` and `ready`.
-const STEP_WORD_SIMS: &str = "crates/lgwks-bot/tests/it/sim_script_durable.rs";
+const STEP_WORD_SIMS: &str = "crates/lgwks-runtime/tests/it/sim_script_durable.rs";
 
 /// A guarantee proved by a family in [`STEP_WORD_SIMS`].
 const fn durable_sim(axis: Axis, claim: &'static str, test: &'static str) -> Guarantee {
@@ -326,7 +326,7 @@ pub(super) const READY: Word = block(
 
 /// The simulation file for `await approval`, whose flows the real macro
 /// expanded and whose decisions a real host records.
-const APPROVAL_SIMS: &str = "crates/lgwks-bot/tests/it/sim_approval.rs";
+const APPROVAL_SIMS: &str = "crates/lgwks-runtime/tests/it/sim_approval.rs";
 
 /// A guarantee proved by a family in [`APPROVAL_SIMS`].
 const fn approval_sim(axis: Axis, claim: &'static str, test: &'static str) -> Guarantee {
@@ -362,7 +362,7 @@ pub(super) const APPROVAL: Word = block(
 
 /// The simulation file for `fetch`, `ask` and `send` (#783), whose flows the
 /// real macro expanded.
-const OUTSIDE_SIMS: &str = "crates/lgwks-bot/tests/it/sim_outside.rs";
+const OUTSIDE_SIMS: &str = "crates/lgwks-runtime/tests/it/sim_outside.rs";
 
 /// A guarantee proved by a family in [`OUTSIDE_SIMS`].
 const fn outside_sim(axis: Axis, claim: &'static str, test: &'static str) -> Guarantee {
@@ -396,7 +396,7 @@ pub(super) const FETCH: Word = domain_word(
             "fetch with no url",
         ),
     ],
-    "flow call(url: &str) -> u16:\n    let answered = fetch url with (lgwks_bot::script::FetchOptions::default())\n    give back answered.status()\n",
+    "flow call(url: &str) -> u16:\n    let answered = fetch url with (lgwks_runtime::script::FetchOptions::default())\n    give back answered.status()\n",
 );
 
 /// `ask <model> with (request)`.
@@ -415,13 +415,13 @@ pub(super) const ASK: Word = domain_word(
             "ask_truncation_refuses_typed_on_every_seed",
         ),
         script_sim_in(
-            "crates/lgwks-bot/tests/it/sim_ask_replay.rs",
+            "crates/lgwks-runtime/tests/it/sim_ask_replay.rs",
             Axis::Ephemeral,
             "under a run store a resume replays the recorded answer and never calls the model twice; another prompt is refused typed",
             "sim_a_resumed_ask_never_calls_the_model_twice",
         ),
         script_sim_in(
-            "crates/lgwks-bot/tests/it/sim_ask_replay.rs",
+            "crates/lgwks-runtime/tests/it/sim_ask_replay.rs",
             Axis::Hyperscale,
             "under a `justify` token rule each call reserves its budget before the model and settles to the bill; racing asks never spend past the allowance",
             "sim_concurrent_asks_never_spend_past_the_budget",
@@ -432,7 +432,7 @@ pub(super) const ASK: Word = domain_word(
             "ask with no request",
         ),
     ],
-    "flow draft(model: &lgwks_bot::proposal::StubModel) -> String:\n    let reply: String = ask model with (lgwks_bot::script::AskRequest::default())\n    give back reply\n",
+    "flow draft(model: &lgwks_runtime::proposal::StubModel) -> String:\n    let reply: String = ask model with (lgwks_runtime::script::AskRequest::default())\n    give back reply\n",
 );
 
 /// `send <receiver> with <payload>`.
@@ -456,12 +456,12 @@ pub(super) const SEND: Word = domain_word(
             "send with no payload",
         ),
     ],
-    "flow mail(mailer: &StubMailer, payload: Vec<u8>) -> lgwks_bot::script::SendOutcome:\n    let outcome = send mailer with (payload)\n    give back outcome\n",
+    "flow mail(mailer: &StubMailer, payload: Vec<u8>) -> lgwks_runtime::script::SendOutcome:\n    let outcome = send mailer with (payload)\n    give back outcome\n",
 );
 
 /// The simulation file for `serve` and `route` (#782), whose flows the real
 /// macro expanded.
-const SERVE_SIMS: &str = "crates/lgwks-bot/tests/it/sim_serve.rs";
+const SERVE_SIMS: &str = "crates/lgwks-runtime/tests/it/sim_serve.rs";
 
 /// A guarantee proved by a family in [`SERVE_SIMS`].
 const fn serve_sim(axis: Axis, claim: &'static str, test: &'static str) -> Guarantee {

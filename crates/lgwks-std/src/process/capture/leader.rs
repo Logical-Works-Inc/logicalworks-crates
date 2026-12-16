@@ -4,8 +4,8 @@
 //! (`find_new_reaper` into `find_alive_thread`, `kernel/exit.c`), and a thread
 //! group's list starts at its leader. So while the leader lives, every adoptee
 //! is in `/proc/<pid>/task/<pid>/children`, and one read finds them whatever
-//! the number of threads: the per-thread scan was O(threads) on every lane
-//! start, and past [`MAX_CAPTURED_THREADS`](super::MAX_CAPTURED_THREADS) it
+//! the number of threads, where a scan per thread costs a read per thread on
+//! every lane start, and past [`MAX_CAPTURED_THREADS`](super::MAX_CAPTURED_THREADS) it
 //! refused, so the sweep reaped nothing. A child that another thread forked
 //! itself is listed under that thread and is not an adoptee; its owner holds
 //! its pid. Only when the leader's list cannot be read is every thread

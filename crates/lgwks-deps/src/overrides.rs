@@ -196,7 +196,33 @@ mod tests {
             .iter()
             .filter_map(|refusal| match *refusal {
                 Refusal::DependencyOverride { ref table, .. } => Some(table.clone()),
-                _ => None,
+                Refusal::ForeignWorkspaceMember { .. }
+                | Refusal::UnregisteredEdge { .. }
+                | Refusal::ConsumerNotAllowed { .. }
+                | Refusal::RequirementDrift { .. }
+                | Refusal::SourceDrift { .. }
+                | Refusal::OriginDrift { .. }
+                | Refusal::KindNotAllowed { .. }
+                | Refusal::FeatureDrift { .. }
+                | Refusal::DefaultFeaturesDrift { .. }
+                | Refusal::OptionalityDrift { .. }
+                | Refusal::TargetDrift { .. }
+                | Refusal::UnusedApproval { .. }
+                | Refusal::FrozenSurfaceTier { .. }
+                | Refusal::LicensePolicyUndeclared { .. }
+                | Refusal::SchemaMigration { .. }
+                | Refusal::RetireMissing { .. }
+                | Refusal::RetireInvalid { .. }
+                | Refusal::RetireExpired { .. }
+                | Refusal::LicenseNotAccepted { .. }
+                | Refusal::VendorTierConflict { .. }
+                | Refusal::UnknownSurface { .. }
+                | Refusal::AdoptionModeRefusals { .. }
+                | Refusal::DeferredAdmitted { .. }
+                | Refusal::MissingLifecycle { .. }
+                | Refusal::PatchExpired { .. }
+                | Refusal::ProviderBlocked { .. }
+                | Refusal::LedgerUnreadable { .. } => None,
             })
             .collect()
     }

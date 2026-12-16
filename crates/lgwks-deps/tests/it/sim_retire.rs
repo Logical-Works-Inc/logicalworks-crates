@@ -45,14 +45,14 @@ const BAD_REVIEW: &str = "2026-01-01";
 const REPLACEMENTS: [&str; 5] = [
     "std::vec",
     "lgwks_std::json",
-    "lgwks_bot::rt",
+    "lgwks_runtime::rt",
     "lgwks_ast::parser",
     "lgwks_deps::sqlite",
 ];
 
 /// Members a seeded audit judges replacements against.
 fn members() -> Vec<String> {
-    ["lgwks_std", "lgwks_bot", "lgwks_ast", "lgwks_deps"]
+    ["lgwks_std", "lgwks_runtime", "lgwks_ast", "lgwks_deps"]
         .iter()
         .map(|name| name.to_string())
         .collect()
@@ -315,7 +315,7 @@ fn a_consumer_names_an_estate_crate_as_its_replacement() -> TestResult {
     let members = ["larry"];
     for estate in [
         "lgwks_std::fs::capability",
-        "lgwks_bot::rt",
+        "lgwks_runtime::rt",
         "lgwks_deps::sqlite",
     ] {
         let found = replacement_refusals(estate, &members, scratch.dir())?;

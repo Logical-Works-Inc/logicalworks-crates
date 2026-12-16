@@ -8,7 +8,7 @@ jobs:
   - Admit a new third-party dependency through lgwks_deps without tribal knowledge.
   - Author a bot declaratively as JSON and validate it without running side effects.
 entry_points:
-  - "crates.io version deps for lgwks_std / lgwks_bot; lgwks_deps binary via cargo run."
+  - "crates.io version deps for lgwks_std / lgwks_runtime; lgwks_deps binary via cargo run."
   - "`lgwks-deps tiers` as the admission ladder; `lgwks-deps request` as the form."
   - "BotSpec::from_json / to_json as the agent surface."
 global_invariants:

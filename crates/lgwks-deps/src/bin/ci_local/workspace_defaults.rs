@@ -301,11 +301,11 @@ mod tests {
     fn workspace_default_features_override_is_refused() -> Result<(), Box<dyn std::error::Error>> {
         let drifted_root = "[workspace.dependencies]\n\
             lgwks_ast = { version = \"6.2.0\", path = \"crates/lgwks-ast\" }\n\
-            lgwks_bot = { version = \"11.0.1\", path = \"crates/lgwks-bot\", default-features = false }\n";
+            lgwks_runtime = { version = \"11.0.1\", path = \"crates/lgwks-runtime\", default-features = false }\n";
         let member = "[dependencies]\n\
             lgwks_ast = { workspace = true, optional = true, default-features = false }\n\
-            lgwks_bot = { workspace = true, default-features = false }\n";
-        let drifted = overrides(drifted_root, &[("crates/lgwks-bot/Cargo.toml", member)]);
+            lgwks_runtime = { workspace = true, default-features = false }\n";
+        let drifted = overrides(drifted_root, &[("crates/lgwks-runtime/Cargo.toml", member)]);
         assert_eq!(
             drifted.len(),
             1,
@@ -315,15 +315,15 @@ mod tests {
             drifted
                 .first()
                 .is_some_and(|line| line.contains("lgwks_ast")
-                    && line.contains("crates/lgwks-bot/Cargo.toml")),
+                    && line.contains("crates/lgwks-runtime/Cargo.toml")),
             "the refusal names both the member manifest and the dependency: {drifted:?}"
         );
 
         let fixed_root = "[workspace.dependencies]\n\
             lgwks_ast = { version = \"6.2.0\", path = \"crates/lgwks-ast\", default-features = false }\n\
-            lgwks_bot = { version = \"11.0.1\", path = \"crates/lgwks-bot\", default-features = false }\n";
+            lgwks_runtime = { version = \"11.0.1\", path = \"crates/lgwks-runtime\", default-features = false }\n";
         assert!(
-            overrides(fixed_root, &[("crates/lgwks-bot/Cargo.toml", member)]).is_empty(),
+            overrides(fixed_root, &[("crates/lgwks-runtime/Cargo.toml", member)]).is_empty(),
             "once root declares default-features = false, members may inherit cleanly"
         );
 
