@@ -1,0 +1,8 @@
+# API sheet — the new surface: `lgwks_runtime::task` and `lgwks_runtime::script`
+
+You may use only the items on this sheet plus `std` and `ai_task_support`.
+
+This is the higher-level task and orchestration surface. Every item below is a
+real public item of the crate. Signatures are given exactly as they are
+declared.
+

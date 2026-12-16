@@ -1,0 +1,10 @@
+# API sheet — the `script!` language: `lgwks_runtime::script!` over `task`/`script`
+
+You may use only the items on this sheet plus `std` and `ai_task_support`.
+
+This is the indented orchestration language. A `script!` block declares flows;
+each flow expands to an `async fn` taking the tenant `Scope` first and
+returning `Result<Output, FlowError>`, with every block expanding to one call
+into `lgwks_runtime::script`. Every item below is a real public item of the crate.
+Signatures are given exactly as they are declared.
+

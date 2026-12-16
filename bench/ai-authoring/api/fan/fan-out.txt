@@ -1,0 +1,42 @@
+## One-call fan-out with your own errors (`lgwks_runtime::script::FanOut`)
+
+No scope, tenant or `Arc` is needed.
+
+- `FanOut::new<I: IntoIterator>(items: I) -> FanOut<I>`
+  - `fn at_most(self, limit: usize) -> Self` — at most `limit` bodies at once
+    (1..=65536; anything else comes back as `FanOutError::Flow`).
+  - `fn within(self, deadline: Duration) -> Self` — one deadline for the whole
+    fan-out.
+  - `async fn run<T, E, F, Fut>(self, body: F) -> Result<Vec<T>, FanOutError<E>>`
+    where `F: Fn(I::Item) -> Fut, Fut: Future<Output = Result<T, E>>`.
+- `FanOutError<E>` — `Item { index: usize, error: E }` (the first failing item's
+  position and your own error, unchanged), `TimedOut { after: Duration }`,
+  `Flow(FlowError)`.
+- Bounded, ordered (values in input order), fail-fast (the first error stops it,
+  starts no further item and drops every running body), owning (dropping the
+  future drops every body).
+- `lgwks_runtime::rt::time::timeout<F: Future>(duration: Duration, future: F) -> Result<F::Output, Elapsed>`
+  races any future against a deadline and drops it when the deadline passes.
+
+```rust
+use std::time::Duration;
+
+use lgwks_runtime::script::{FanOut, FanOutError};
+
+#[derive(Debug)]
+struct Refused(u32);
+
+fn main() {
+    let outcome = lgwks_runtime::rt::runtime::block_on(
+        FanOut::new(1_u32..=8)
+            .at_most(4)
+            .within(Duration::from_secs(5))
+            .run(|id| async move { if id == 6 { Err(Refused(id)) } else { Ok(id * 2) } }),
+    );
+    match outcome {
+        Err(FanOutError::Item { index, error }) => assert_eq!((index, error.0), (5, 6)),
+        other => panic!("expected the sixth item to fail, got {other:?}"),
+    }
+}
+```
+
