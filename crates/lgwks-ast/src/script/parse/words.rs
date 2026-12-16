@@ -75,23 +75,45 @@ fn domain_word(token: &TokenTree) -> Option<Kind> {
         .find(|&kind| lexicon::is(token, kind))
 }
 
-/// The outside word `token` is, when it is `fetch`, `ask` or `send`.
-fn outside_word(token: &TokenTree) -> Option<Kind> {
-    [Kind::Fetch, Kind::Ask, Kind::Send]
-        .into_iter()
-        .find(|&kind| lexicon::is(token, kind))
+/// The three words that reach outside the flow, so a match on one names its
+/// three arms and never the rest of the lexicon.
+#[derive(Debug, Clone, Copy)]
+enum OutsideWord {
+    /// `fetch`: the network.
+    Fetch,
+    /// `ask`: a model.
+    Ask,
+    /// `send`: a receiver.
+    Send,
 }
 
-/// The capability the outside word `kind` declares, as the map's subject.
+impl OutsideWord {
+    /// The lexicon word this is.
+    const fn kind(self) -> Kind {
+        match self {
+            Self::Fetch => Kind::Fetch,
+            Self::Ask => Kind::Ask,
+            Self::Send => Kind::Send,
+        }
+    }
+}
+
+/// The outside word `token` is, when it is `fetch`, `ask` or `send`.
+fn outside_word(token: &TokenTree) -> Option<OutsideWord> {
+    [OutsideWord::Fetch, OutsideWord::Ask, OutsideWord::Send]
+        .into_iter()
+        .find(|&word| lexicon::is(token, word.kind()))
+}
+
+/// The capability the outside word `word` declares, as the map's subject.
 ///
 /// Mirrored in `lgwks_runtime::script::OutsideWord::capability`: the map names
 /// the reach, the runtime checks it, and the two spellings must agree.
-fn capability_of(kind: Kind) -> String {
-    match kind {
-        Kind::Fetch => String::from("bot.net"),
-        Kind::Ask => String::from("bot.model"),
-        Kind::Send => String::from("bot.notify"),
-        _ => String::from("bot.unknown"),
+fn capability_of(word: OutsideWord) -> String {
+    match word {
+        OutsideWord::Fetch => String::from("bot.net"),
+        OutsideWord::Ask => String::from("bot.model"),
+        OutsideWord::Send => String::from("bot.notify"),
     }
 }
 
@@ -111,7 +133,7 @@ fn capability_of(kind: Kind) -> String {
 /// An `ask` or a `send` with no `with`, a `fetch` with nothing before its
 /// `with`, or any of the three with nothing after `with`.
 fn outside_call(
-    kind: Kind,
+    word_kind: OutsideWord,
     tokens: &[TokenTree],
     labels: &mut Labels,
     shapes: &mut Vec<StepShape>,
@@ -120,11 +142,11 @@ fn outside_call(
     let Some((word, after_word)) = tokens.split_first() else {
         return Ok(None);
     };
-    let (form, optional) = match kind {
-        Kind::Fetch => ("`fetch <url> [with (options)]`", true),
-        Kind::Ask => ("`ask <model> with (request)`", false),
-        Kind::Send => ("`send <receiver> with <payload>`", false),
-        _ => return Ok(None),
+    let kind = word_kind.kind();
+    let (form, optional) = match word_kind {
+        OutsideWord::Fetch => ("`fetch <url> [with (options)]`", true),
+        OutsideWord::Ask => ("`ask <model> with (request)`", false),
+        OutsideWord::Send => ("`send <receiver> with <payload>`", false),
     };
     let starts_expression = matches!(
         after_word.split_first(),
@@ -175,7 +197,13 @@ fn outside_call(
         None => None,
     };
     let label = labels.next(kind.spelling());
-    let map = shape(kind, capability_of(kind), text(tokens), line, Vec::new());
+    let map = shape(
+        kind,
+        capability_of(word_kind),
+        text(tokens),
+        line,
+        Vec::new(),
+    );
     let site = Site::of(&map);
     shapes.push(map);
     Ok(Some(Outside {
@@ -343,8 +371,8 @@ fn run_call<'line>(
         return Ok(None);
     };
     let callee = callee.to_string();
-    // The walk above left `rest` on the argument group, so the call consumed that
-    // group too and what follows the call is what is past it.
+    // The `while let` over the path segments left `rest` on the argument group,
+    // so the call consumed that group too and what follows it is past it.
     let after_arguments = after(rest, 1);
     let inner: Vec<TokenTree> = arguments.stream().into_iter().collect();
     let arguments = rewrite(&inner, labels, shapes, line)?;
@@ -519,7 +547,7 @@ pub(super) fn duration(tokens: &[TokenTree], line: &Line) -> Result<Duration> {
             let written = literal.to_string().replace('_', "");
             // Two readings, and the second is not a fallback: a literal whose
             // every character is numeric or a point names no unit at all, which
-            // is the refusal below rather than a unit of nothing.
+            // `UNITS` lacks, so it is refused rather than read as a unit of nothing.
             let (number, unit) = match written
                 .find(|character: char| !(character.is_ascii_digit() || character == '.'))
             {
@@ -550,9 +578,9 @@ pub(super) fn duration(tokens: &[TokenTree], line: &Line) -> Result<Duration> {
                 tracing::debug!(error = ?refusal.as_ref().err(), "duration: returning an error to the caller");
                 return refusal;
             }
-            // As above: the conversion error is "out of range integral type
-            // conversion attempted", and the span plus the size is what the
-            // author needs.
+            // The conversion error says only "out of range integral type
+            // conversion attempted"; the span plus the size is what the author
+            // needs.
             match u64::try_from(nanos) {
                 Ok(nanos) => Ok(Duration::Nanos(nanos)),
                 Err(_too_large) => {
@@ -563,9 +591,9 @@ pub(super) fn duration(tokens: &[TokenTree], line: &Line) -> Result<Duration> {
             }
         }
         [ref only] if is_parens(only) => {
-            // The guard above already decided this token is a parenthesised
-            // group, so the group is there to read; the arm states that rather
-            // than answering with an empty stream for a group it just matched.
+            // This arm's `is_parens(only)` guard already decided the token is a
+            // parenthesised group, so the group is there to read; the arm states
+            // that rather than answering with an empty stream for a group it matched.
             match group(only) {
                 Some(inner) => Ok(Duration::Expr(inner.stream())),
                 None => {
@@ -601,11 +629,12 @@ fn scaled(number: &str, scale: u128) -> Option<u128> {
     if whole.is_empty() && fraction.is_empty() {
         return None;
     }
-    let whole: u128 = if whole.is_empty() {
-        0
-    } else {
-        whole.parse().ok()?
-    };
+    // Folded digit by digit with checked steps: a non-digit or an overflow is
+    // `None`, the answer the caller already turns into its refusal.
+    let whole = whole.chars().try_fold(0_u128, |sum, digit| {
+        sum.checked_mul(10)?
+            .checked_add(u128::from(digit.to_digit(10)?))
+    })?;
     let mut total = whole.checked_mul(scale)?;
     let mut place = scale;
     for digit in fraction.chars() {

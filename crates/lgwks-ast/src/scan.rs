@@ -573,7 +573,12 @@ fn refused(source: &str, path: &str, refusal: ParseError) -> ScanError {
                 cause: format!("{refusal} at line {}, column {}", at.line, at.column),
             }
         }
-        _ => ScanError::Refused {
+        ParseError::SourceTooLarge { .. }
+        | ParseError::ParserUnavailable { .. }
+        | ParseError::AstTooLarge { .. }
+        | ParseError::AstTooDeep { .. }
+        | ParseError::ContainerNestingTooDeep { .. }
+        | ParseError::TimedOut { .. } => ScanError::Refused {
             path: path.to_owned(),
             refusal,
         },

@@ -274,10 +274,10 @@ fn is_a_value(tokens: &[Tok], at: usize, name: &str) -> bool {
     if matches!(before, Some("." | "::")) {
         return false;
     }
-    match tokens.get(at.saturating_add(1)) {
-        Some(next) => !next.is_call() && !matches!(next.punct(), Some("::" | "!" | "=")),
-        None => true,
-    }
+    // The last token has nothing after it to make it a callee, path or label.
+    tokens
+        .get(at.saturating_add(1))
+        .is_none_or(|next| !next.is_call() && !matches!(next.punct(), Some("::" | "!" | "=")))
 }
 
 /// Append the names a format string captures: `e` in `{e}` and `{e:?}`, and a

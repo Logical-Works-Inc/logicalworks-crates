@@ -597,7 +597,30 @@ pub(crate) fn block_words() -> String {
                 Kind::If.spelling(),
                 Kind::Else.spelling()
             )),
-            kind => Some(format!("`{}`", kind.spelling())),
+            kind @ Kind::Flow
+            | kind @ Kind::Each
+            | kind @ Kind::Within
+            | kind @ Kind::Retry
+            | kind @ Kind::Together
+            | kind @ Kind::Step
+            | kind @ Kind::For
+            | kind @ Kind::Run
+            | kind @ Kind::Observe
+            | kind @ Kind::Act
+            | kind @ Kind::GiveBack
+            | kind @ Kind::Fail
+            | kind @ Kind::Graph
+            | kind @ Kind::Saga
+            | kind @ Kind::Whenever
+            | kind @ Kind::Justify
+            | kind @ Kind::Remember
+            | kind @ Kind::Admit
+            | kind @ Kind::Ready
+            | kind @ Kind::Approval
+            | kind @ Kind::Fetch
+            | kind @ Kind::Ask
+            | kind @ Kind::Send
+            | kind @ Kind::Serve => Some(format!("`{}`", kind.spelling())),
         })
         .collect();
     words.push(format!("`{} x = <block>:`", Kind::Let.spelling()));

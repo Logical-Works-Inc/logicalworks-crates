@@ -238,7 +238,7 @@ fn collect_atoms(meta: &Meta, atoms: &mut BTreeSet<String>) {
                 collect_atoms(entry, atoms);
             }
         }
-        _ => {
+        Meta::Path(_) | Meta::List { .. } | Meta::NameValue { .. } => {
             atoms.insert(atom_key(meta));
         }
     }
@@ -284,7 +284,7 @@ fn compile(meta: &Meta, atoms: &HashMap<String, usize>) -> Compiled {
             (Some("all" | "any"), None) => Compiled::Fixed(Verdict::Unevaluated),
             _ => compile_atom(meta, atoms),
         },
-        _ => compile_atom(meta, atoms),
+        Meta::Path(_) | Meta::NameValue { .. } => compile_atom(meta, atoms),
     }
 }
 

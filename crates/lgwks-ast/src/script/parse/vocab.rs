@@ -296,7 +296,17 @@ pub(super) fn compensate(
                 block: Construct::Step(ref step),
                 ..
             } => Some(step.label.as_str()),
-            _ => None,
+            Statement::Rust(_)
+            | Statement::Let(_)
+            | Statement::Run(_)
+            | Statement::Bind { .. }
+            | Statement::Construct(_)
+            | Statement::Together(_)
+            | Statement::For(_)
+            | Statement::If(_)
+            | Statement::GiveBack(_)
+            | Statement::Fail { .. }
+            | Statement::Compensate(_) => None,
         })
         .collect();
     if !steps.contains(&undoes.as_str()) {

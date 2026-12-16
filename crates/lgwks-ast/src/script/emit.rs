@@ -313,7 +313,15 @@ fn exit_value(line: &Statement) -> Result<Option<TokenStream>> {
                 quote!(::core::result::Result::Err(#script::FlowError::#constructor(#reason))),
             ))
         }
-        _ => Ok(None),
+        Statement::Rust(_)
+        | Statement::Let(_)
+        | Statement::Run(_)
+        | Statement::Bind { .. }
+        | Statement::Construct(_)
+        | Statement::Together(_)
+        | Statement::For(_)
+        | Statement::If(_)
+        | Statement::Compensate(_) => Ok(None),
     }
 }
 
@@ -341,7 +349,7 @@ fn statement(line: &Statement) -> Result<TokenStream> {
         Statement::Together(ref branches) => together(branches),
         Statement::For(ref each) => for_loop(each),
         Statement::If(ref chain) => if_chain(chain),
-        // `exit_value` answered both above.
+        // `statement` returned both through `exit_value` before this match.
         Statement::GiveBack(_) | Statement::Fail { .. } => Ok(TokenStream::new()),
     }
 }
@@ -471,7 +479,7 @@ fn for_loop(each: &For) -> Result<TokenStream> {
     let iteration = body(each.body())?;
     // An iteration that reaches its end settles as done. One whose last line
     // leaves the flow has no end to reach, and a settle after it would be code
-    // the compiler reports as unreachable; it stays unsettled, and the step
+    // the compiler warns can never run; it stays unsettled, and the step
     // that the exit settles says why.
     let settled = if iteration.diverges {
         TokenStream::new()
@@ -625,7 +633,33 @@ fn outside(used: &Outside) -> Result<TokenStream> {
             let payload = code(payload)?;
             quote!(#script::send_at(scope, #label, #site, #target, &(#payload)))
         }
-        _ => {
+        Kind::Flow
+        | Kind::Each
+        | Kind::Within
+        | Kind::Retry
+        | Kind::Together
+        | Kind::Step
+        | Kind::For
+        | Kind::If
+        | Kind::Else
+        | Kind::Let
+        | Kind::Run
+        | Kind::Observe
+        | Kind::Act
+        | Kind::GiveBack
+        | Kind::Fail
+        | Kind::Graph
+        | Kind::Node
+        | Kind::Saga
+        | Kind::Compensate
+        | Kind::Whenever
+        | Kind::Justify
+        | Kind::Remember
+        | Kind::Admit
+        | Kind::Ready
+        | Kind::Approval
+        | Kind::Serve
+        | Kind::Route => {
             let refusal = newer_word("outside call");
             tracing::debug!(error = %refusal, "outside: returning an error to the caller");
             return Err(refusal);

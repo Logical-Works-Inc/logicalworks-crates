@@ -270,7 +270,24 @@ fn expand_copies(
     for statement in statements {
         let wanted = match statement.kind {
             StatementKind::Copy { ref name, .. } => Some(name.clone()),
-            _ => None,
+            StatementKind::Perform { .. }
+            | StatementKind::Call { .. }
+            | StatementKind::GoTo { .. }
+            | StatementKind::Open { .. }
+            | StatementKind::Read { .. }
+            | StatementKind::Write { .. }
+            | StatementKind::Rewrite { .. }
+            | StatementKind::Delete { .. }
+            | StatementKind::Close { .. }
+            | StatementKind::Select { .. }
+            | StatementKind::FileDesc { .. }
+            | StatementKind::ExecSql { .. }
+            | StatementKind::ExecCics { .. }
+            | StatementKind::Move { .. }
+            | StatementKind::Compute { .. }
+            | StatementKind::Add { .. }
+            | StatementKind::Subtract { .. }
+            | StatementKind::Other { .. } => None,
         };
         let Some(wanted) = wanted else {
             expanded.push(statement);

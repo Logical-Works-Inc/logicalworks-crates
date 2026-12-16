@@ -7,39 +7,19 @@
 //! `false`: the detectors decide what that means, and none of them reads a
 //! guessed value in its place.
 
-use std::cell::RefCell;
-use std::num::NonZeroU16;
-
 use tree_sitter::Node;
-
-thread_local! {
-    /// The grammar's id for each field name read on this thread, so a lookup is
-    /// a few short string compares and not a scan of every field the grammar has.
-    /// Only the Rust grammar is read here, so a name has one id.
-    static FIELD_IDS: RefCell<Vec<(&'static str, Option<NonZeroU16>)>> =
-        const { RefCell::new(Vec::new()) };
-}
 
 /// Reading a node's child by the field name the grammar gives it.
 pub(super) trait Fielded<'t> {
-    /// The child in `name`, resolved through the per-thread id cache.
+    /// The child in `name`. The grammar resolves the name by comparing it with
+    /// its few dozen field names, the same work a per-thread cache of ids did,
+    /// so no state outlives the call.
     fn by_field(&self, name: &'static str) -> Option<Node<'t>>;
 }
 
 impl<'t> Fielded<'t> for Node<'t> {
     fn by_field(&self, name: &'static str) -> Option<Node<'t>> {
-        let id = FIELD_IDS.with(|cache| {
-            let Ok(mut known) = cache.try_borrow_mut() else {
-                return self.language().field_id_for_name(name);
-            };
-            if let Some(&(_, found)) = known.iter().find(|&&(spelled, _)| spelled == name) {
-                return found;
-            }
-            let found = self.language().field_id_for_name(name);
-            known.push((name, found));
-            found
-        })?;
-        self.child_by_field_id(id.get())
+        self.child_by_field_name(name)
     }
 }
 
@@ -260,7 +240,7 @@ impl Tok {
     pub(super) fn ident(&self) -> Option<&str> {
         match *self {
             Self::Ident(ref name) => Some(name.as_str()),
-            _ => None,
+            Self::Punct(_) | Self::Literal(_) | Self::Group { .. } | Self::Other => None,
         }
     }
 
@@ -268,7 +248,7 @@ impl Tok {
     pub(super) fn punct(&self) -> Option<&str> {
         match *self {
             Self::Punct(ref text) => Some(text.as_str()),
-            _ => None,
+            Self::Ident(_) | Self::Literal(_) | Self::Group { .. } | Self::Other => None,
         }
     }
 
@@ -276,7 +256,7 @@ impl Tok {
     pub(super) fn group(&self) -> Option<&[Self]> {
         match *self {
             Self::Group { ref inner, .. } => Some(inner.as_slice()),
-            _ => None,
+            Self::Ident(_) | Self::Punct(_) | Self::Literal(_) | Self::Other => None,
         }
     }
 
@@ -290,7 +270,7 @@ impl Tok {
     pub(super) fn literal(&self) -> Option<&str> {
         match *self {
             Self::Literal(ref text) => Some(text.as_str()),
-            _ => None,
+            Self::Ident(_) | Self::Punct(_) | Self::Group { .. } | Self::Other => None,
         }
     }
 }
