@@ -59,14 +59,12 @@ const BODY: &[u8] = b"hello";
 
 /// The one outcome a benchmark dispatch lands.
 fn applied(evidence: EffectEvidence) -> Result<(), String> {
-    match evidence {
-        EffectEvidence::Applied => Ok(()),
-        _ => {
-            let refusal = Err("the benchmark dispatch was not applied".to_owned());
-            lgwks_std::trace::debug!(error = ?refusal.as_ref().err(), "applied: the dispatch landed nowhere");
-            refusal
-        }
+    if matches!(evidence, EffectEvidence::Applied) {
+        return Ok(());
     }
+    let refusal = Err("the benchmark dispatch was not applied".to_owned());
+    lgwks_std::trace::debug!(error = ?refusal.as_ref().err(), "applied: the dispatch landed nowhere");
+    refusal
 }
 
 /// The stub mailer the benchmark sends through: a single slot holding the
