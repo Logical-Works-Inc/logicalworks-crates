@@ -8,13 +8,10 @@ struct DraftSend;
 impl Provider for DraftSend {
     /// Answer asks with the tenant and prompt size, sends as queued.
     fn dispatch(&self, tenant: &str, effect: &Effect) -> Option<Vec<u8>> {
-        match *effect {
-            Effect::Ask { ref prompt, .. } => {
-                Some([tenant.as_bytes(), prompt.len().to_string().as_bytes()].concat())
-            }
-            Effect::Send { .. } => Some(b"queued".to_vec()),
-            _ => None,
+        if let Effect::Ask { ref prompt, .. } = *effect {
+            return Some([tenant.as_bytes(), prompt.len().to_string().as_bytes()].concat());
         }
+        matches!(*effect, Effect::Send { .. }).then(|| b"queued".to_vec())
     }
 }
 /// Build the reference app, check it, and report readiness.
@@ -34,15 +31,14 @@ fn main() -> Result<(), Box<dyn Error>> {
             ]
         })
         .on(ReplyTag::new("drafted"), |_: &mut (), input| {
-            match *input.result() {
-                lgwks_runtime::app::EffectResult::Value(ref bytes) => {
-                    let text = String::from_utf8_lossy(bytes).into_owned();
-                    vec![Effect::AwaitApproval {
-                        what: text.into(),
-                        reply_to: ReplyTag::new("approved"),
-                    }]
-                }
-                _ => vec![Effect::reply(502, b"no draft".to_vec())],
+            if let lgwks_runtime::app::EffectResult::Value(ref bytes) = *input.result() {
+                let text = String::from_utf8_lossy(bytes).into_owned();
+                vec![Effect::AwaitApproval {
+                    what: text.into(),
+                    reply_to: ReplyTag::new("approved"),
+                }]
+            } else {
+                vec![Effect::reply(502, b"no draft".to_vec())]
             }
         })
         .on(ReplyTag::new("approved"), |_: &mut (), _| {
