@@ -350,12 +350,7 @@ pub(crate) async fn saturation_sweep(
         cpu_ns_per_round,
         ..sweep
     };
-    write_sweep_json(
-        json,
-        &record,
-        &collected.json_bodies,
-        &collected.json_rows,
-    );
+    write_sweep_json(json, &record, &collected.json_bodies, &collected.json_rows);
     Ok(())
 }
 
@@ -545,8 +540,7 @@ async fn sweep_bound(
             bound,
             drop_every: 0,
         };
-        let facade =
-            measure_side(Side::Facade, admission, &spec, &mut collected.json_rows).await?;
+        let facade = measure_side(Side::Facade, admission, &spec, &mut collected.json_rows).await?;
         let baseline =
             measure_side(Side::Baseline, admission, &spec, &mut collected.json_rows).await?;
         let label = format!("bound {bound} at {}/s", spec.offered_rate);

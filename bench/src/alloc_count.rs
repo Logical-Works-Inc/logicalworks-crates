@@ -83,8 +83,14 @@ pub(crate) fn start() {
 pub(crate) fn stop() {
     if OPEN.swap(false, Ordering::Relaxed) {
         let (allocs, bytes) = lifetime();
-        ALLOCS.fetch_add(allocs.saturating_sub(MARK_ALLOCS.load(Ordering::Relaxed)), Ordering::Relaxed);
-        BYTES.fetch_add(bytes.saturating_sub(MARK_BYTES.load(Ordering::Relaxed)), Ordering::Relaxed);
+        ALLOCS.fetch_add(
+            allocs.saturating_sub(MARK_ALLOCS.load(Ordering::Relaxed)),
+            Ordering::Relaxed,
+        );
+        BYTES.fetch_add(
+            bytes.saturating_sub(MARK_BYTES.load(Ordering::Relaxed)),
+            Ordering::Relaxed,
+        );
     }
 }
 

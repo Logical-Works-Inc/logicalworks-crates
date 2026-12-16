@@ -9,11 +9,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::async_stats::float;
-use crate::widen;
 use crate::engine::{Admission, BaselineEngine, Engine, FacadeEngine, Side};
 use crate::gate::SideRun;
 use crate::openloop::{Recorder, RecorderSet, intended_arrival, period_nanos};
 use crate::support::{CPU_BODY_SEED, body_unit, cpu_hash_rounds, nanos, narrow};
+use crate::widen;
 /// Queue-depth samples kept per open-loop run.
 ///
 /// Bounded, because a run is a measurement and a measurement's own storage is a cost
@@ -354,7 +354,10 @@ async fn open_loop_run<E: Engine>(
         }
         engine.reap();
         let Some(intended) = intended_at(t0, offered, period) else {
-            lgwks_std::trace::debug!(offered, "open_loop_run: the schedule passed the clock's range");
+            lgwks_std::trace::debug!(
+                offered,
+                "open_loop_run: the schedule passed the clock's range"
+            );
             break;
         };
         wait_until(intended).await;
@@ -382,7 +385,10 @@ async fn open_loop_run<E: Engine>(
         };
         count_arrival(placed, &mut admitted, &mut refused);
         let Some(next_intended) = intended_at(t0, offered, period) else {
-            lgwks_std::trace::debug!(offered, "open_loop_run: the schedule passed the clock's range");
+            lgwks_std::trace::debug!(
+                offered,
+                "open_loop_run: the schedule passed the clock's range"
+            );
             break;
         };
         max_lag = max_lag.max(sample_queue(

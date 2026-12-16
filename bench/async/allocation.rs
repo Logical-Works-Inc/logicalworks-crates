@@ -330,7 +330,9 @@ impl Decomposition {
             self.excess()
         );
         info!("  a raw tokio spawn on its own                {raw_spawn:>8.2} allocs per task");
-        info!("  a root token plus one child token           {root_plus_child:>8.2} allocs per token");
+        info!(
+            "  a root token plus one child token           {root_plus_child:>8.2} allocs per token"
+        );
         info!("  a root token on its own                     {root_only:>8.2} allocs per token");
         info!(
             "  so the child token the spawn path mints     {:>8.2} allocs per task",

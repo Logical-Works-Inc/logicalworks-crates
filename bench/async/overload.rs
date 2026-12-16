@@ -233,7 +233,9 @@ impl Run {
         while t0.elapsed() < phase.window {
             self.engine.reap();
             let Some(intended) = intended_at(t0, phase_offered, period) else {
-                lgwks_std::trace::debug!("offer: the schedule passed the last instant the clock holds");
+                lgwks_std::trace::debug!(
+                    "offer: the schedule passed the last instant the clock holds"
+                );
                 break;
             };
             wait_until(intended).await;
@@ -243,7 +245,9 @@ impl Run {
             let placed = self.engine.admit(arrival).await;
             count_arrival(placed, &mut self.admitted, &mut self.refused);
             let Some(next_intended) = intended_at(t0, phase_offered, period) else {
-                lgwks_std::trace::debug!("offer: the next arrival passed the last instant the clock holds");
+                lgwks_std::trace::debug!(
+                    "offer: the next arrival passed the last instant the clock holds"
+                );
                 break;
             };
             sample_queue(

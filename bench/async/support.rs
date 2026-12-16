@@ -166,7 +166,11 @@ pub(crate) fn calibrate_cpu_ns_per_round() -> f64 {
 /// least one: the declared cost of a round-pinned CPU body, so the ladder
 /// derives its capacity from what the bodies actually burn.
 pub(crate) fn cpu_body_micros(rounds: u64, ns_per_round: f64) -> u64 {
-    whole(((float(rounds) * ns_per_round.max(0.1)) / 1_000.0).ceil().max(1.0))
+    whole(
+        ((float(rounds) * ns_per_round.max(0.1)) / 1_000.0)
+            .ceil()
+            .max(1.0),
+    )
 }
 
 /// Parse `--body-kind`: `timer` (the scheduler binds) or `cpu` (the cores do).

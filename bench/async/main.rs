@@ -212,7 +212,9 @@ fn open_loop_simulation() -> Result<(), BenchError> {
             let ladder = [
                 (
                     "quiet",
-                    permits.saturating_mul(PERMITS_PER_SECOND.div_euclid(10)).max(1),
+                    permits
+                        .saturating_mul(PERMITS_PER_SECOND.div_euclid(10))
+                        .max(1),
                     false,
                 ),
                 (
@@ -528,7 +530,14 @@ fn report_results(results: &[ScenarioResult]) -> Vec<String> {
         let distinguishes = async_stats::distinguishes_parity(lo, hi);
         info!(
             "{:<16} {:>7} {:>7} {:>11.6} {:>11.6} {:>11.6} {:>11.6} {:>8.2}x",
-            result.name, result.total, result.bound, facade_p50, facade_p99, base_p50, base_p99, ratio
+            result.name,
+            result.total,
+            result.bound,
+            facade_p50,
+            facade_p99,
+            base_p50,
+            base_p99,
+            ratio
         );
         let parity = if distinguishes {
             "distinguishes"
