@@ -10,10 +10,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Duration;
 
-use lgwks_bot::clock::Clock;
-use lgwks_bot::effect::RunId;
-use lgwks_bot::script::{ApprovalDecision, FlowError, PendingApproval};
-use lgwks_bot::task::{Disposition, Host, Report, RunStore};
+use lgwks_runtime::clock::Clock;
+use lgwks_runtime::effect::RunId;
+use lgwks_runtime::script::{ApprovalDecision, FlowError, PendingApproval};
+use lgwks_runtime::task::{Disposition, Host, Report, RunStore};
 use lgwks_std::hash::Digest;
 
 use crate::error::BenchError;

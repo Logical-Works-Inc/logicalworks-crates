@@ -44,10 +44,10 @@ What the run shows, stated at the level the data supports:
 
 Two models x four API sheets x two tasks (aggregate, pipeline) x five profiles x
 two trials: 160 trials, every one recorded, none selected. The arms are the old
-`lgwks_bot::rt` surface (`old`), the `script`/`task` facade (`new`), the facade
+`lgwks_runtime::rt` surface (`old`), the `script`/`task` facade (`new`), the facade
 plus the one-call `FanOut` (`fan`, `api/fan.md`), and the credible alternative a
 Rust author would otherwise reach for: `futures` stream and future combinators
-over a `lgwks_bot` runtime and timer (`futures`, `api/futures.md`). The oracle,
+over a `lgwks_runtime` runtime and timer (`futures`, `api/futures.md`). The oracle,
 prompt skeleton, repair budget, sandbox and profiles are identical across arms;
 only the API sheet differs. The `futures` arm was run after the others, with the
 harness fix in [recovery.md](recovery.md), against the same crate sources for everything the arms share.
@@ -83,7 +83,7 @@ What this supports, and what it does not:
   the score for AI usability does not claim to.
 - **What this does not measure** is what the oracle never asks: tenant-scoped
   step identities, located errors, a durable record that survives a kill, and
-  process-group containment. Those are where `lgwks_bot` differs from `futures`,
+  process-group containment. Those are where `lgwks_runtime` differs from `futures`,
   and they need tasks whose oracle asks for them. `recovery` is the one that does,
   and it has no `futures` arm because the combinators have no durable surface.
 - **Off-sheet code is the dominant failure.** Five of the eight failed solutions

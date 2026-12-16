@@ -353,7 +353,7 @@ fn mini_files() -> Vec<(&'static str, String)> {
              decoy = {{ version = \"{version}\" }}\n\n[dependencies.other]\nversion = \"{version}\"\n"
         )
     };
-    let lock = "version = 4\n\n[[package]]\nname = \"lgwks_bot\"\nversion = \"13.0.1\"\n\
+    let lock = "version = 4\n\n[[package]]\nname = \"lgwks_runtime\"\nversion = \"13.0.1\"\n\
         dependencies = [\n \"lgwks_std 8.0.1\",\n \"other\",\n]\n\n\
         [[package]]\nname = \"lgwks_std\"\nversion = \"8.0.1\"\n\n\
         [[package]]\nname = \"lgwks_std\"\nversion = \"7.0.0\"\n\
@@ -361,7 +361,7 @@ fn mini_files() -> Vec<(&'static str, String)> {
         [[package]]\nname = \"other\"\nversion = \"1.0.0\"\ndependencies = [\n \"lgwks_std 7.0.0\",\n]\n";
     vec![
         ("crates/lgwks-std/Cargo.toml", manifest("lgwks_std", "8.0.1")),
-        ("crates/lgwks-bot/Cargo.toml", manifest("lgwks_bot", "13.0.1")),
+        ("crates/lgwks-runtime/Cargo.toml", manifest("lgwks_runtime", "13.0.1")),
         (
             "crates/lgwks-deps/src/bin/lgwks/new.rs",
             "const BOT_VERSION: &str = \"13.0.1\";\n\nconst STD_VERSION: &str = \"8.0.1\";\n"
@@ -370,19 +370,19 @@ fn mini_files() -> Vec<(&'static str, String)> {
         (
             "Cargo.toml",
             "[workspace.dependencies]\nlgwks_std = { version = \"8.0.1\", path = \"crates/lgwks-std\" }\n\
-             lgwks_bot = { version = \"13.0.1\", path = \"crates/lgwks-bot\" }\n\
+             lgwks_runtime = { version = \"13.0.1\", path = \"crates/lgwks-runtime\" }\n\
              lgwks_std_extra = { version = \"8.0.1\" }\n"
                 .to_owned(),
         ),
         (
             "README.md",
             "| Crate | Version |\n|---|---|\n| `lgwks_std` | 8.0.1 | [docs.rs](x) |\n\
-             | `lgwks_bot` | 13.0.1 | [docs.rs](x) |\n"
+             | `lgwks_runtime` | 13.0.1 | [docs.rs](x) |\n"
                 .to_owned(),
         ),
         (
             "context7.json",
-            "{\n  \"previousVersions\": [\n    {\n      \"tag\": \"lgwks_std-v8.0.1\"\n    },\n    {\n      \"tag\": \"lgwks_bot-v13.0.1\"\n    }\n  ]\n}\n"
+            "{\n  \"previousVersions\": [\n    {\n      \"tag\": \"lgwks_std-v8.0.1\"\n    },\n    {\n      \"tag\": \"lgwks_runtime-v13.0.1\"\n    }\n  ]\n}\n"
                 .to_owned(),
         ),
         ("Cargo.lock", lock.to_owned()),
@@ -652,7 +652,7 @@ fn release_pins_binary_cuts_a_tree_in_one_command() -> TestResult {
     let root = scratch.path().join("repo");
     lay_down(&root)?;
     let untouched = on_disk(&root)?;
-    let cut_run = run_binary(&root, &["lgwks_std", "8.1.0", "lgwks_bot", "13.1.0"])?;
+    let cut_run = run_binary(&root, &["lgwks_std", "8.1.0", "lgwks_runtime", "13.1.0"])?;
     let stdout = String::from_utf8(cut_run.stdout)?;
     assert!(cut_run.status.success(), "{stdout}");
     assert!(
@@ -677,7 +677,7 @@ fn release_pins_binary_cuts_a_tree_in_one_command() -> TestResult {
     assert!(workspace.contains("lgwks_std_extra = { version = \"8.0.1\" }"));
     let sites = read_tree(&root)?;
     assert_eq!(drift(&sites, &members_of(&sites)?), BTreeSet::new());
-    let again = run_binary(&root, &["lgwks_std", "8.1.0", "lgwks_bot", "13.1.0"])?;
+    let again = run_binary(&root, &["lgwks_std", "8.1.0", "lgwks_runtime", "13.1.0"])?;
     assert!(again.status.success());
     assert_eq!(
         String::from_utf8(again.stdout)?,

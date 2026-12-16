@@ -69,7 +69,7 @@ lgwks = ["dep:lgwks_ast", "prettyplease"]
 script = ["dep:proc-macro2"]
 # Storefront features. `lgwks_deps` is the install-and-select surface:
 # the end user enables the third-party capability they want. `tokio` is the
-# async engine behind `lgwks_bot`'s runner surface. None is in the default set;
+# async engine behind `lgwks_runtime`'s runner surface. None is in the default set;
 # the `default` comment above says why, and `lgwks-deps catalog` lists each one.
 appcui = ["dep:appcui"]
 # Day-0 revenue slice (#721): HTTP routing, HTTP middleware and the AI input
@@ -113,7 +113,7 @@ tokio-full = [
     "tokio-fs",
     "tokio-signal",
 ]
-# ECS storefront. One state substrate serves three consumers: `lgwks_bot`'s
+# ECS storefront. One state substrate serves three consumers: `lgwks_runtime`'s
 # four-verb actors, drishti's incremental derivation, and the GPU framework's
 # demand-driven execution. `bevy-ecs` is the substrate; the other three are what
 # turn it into a runtime rather than a data structure. All four are default-off,
@@ -124,7 +124,7 @@ bevy-time = ["bevy-ecs", "dep:bevy_time"]
 bevy-state = ["bevy-ecs", "dep:bevy_state"]
 # The debug doctor's own global subscriber. Default-on, like every capability
 # this crate owns (#732), so `lgwks-deps debug` installs the debugger it
-# reports on. A process-only `lgwks_bot` consumer still never carries
+# reports on. A process-only `lgwks_runtime` consumer still never carries
 # `tracing-subscriber` (#687): every workspace edge to this crate is
 # `default-features = false`, so the default reaches only a direct storefront
 # install.
@@ -158,7 +158,7 @@ heap-accounting = ["dep:stats_alloc"]
 # Sealed records (AEAD). The one pinned authenticated-encryption engine the
 # sealed journal and run-store records seal under: ChaCha20-Poly1305, pure
 # Rust, no C toolchain, portable to every declared target. Default-off like
-# every other storefront group (ADR 0003); `lgwks_bot` selects it through its
+# every other storefront group (ADR 0003); `lgwks_runtime` selects it through its
 # `sealed` feature and reaches the engine only through the storefront (#785).
 sealed-aead = ["dep:chacha20poly1305"]
 # Post-quantum cryptography (ADR 0098): the engines `lgwks_auth` builds its
@@ -190,7 +190,7 @@ pqc = ["dep:ml-kem", "dep:ml-dsa", "dep:slh-dsa", "dep:p384", "dep:aes-gcm", "de
 #   * `otel` — OpenTelemetry traces, metrics and logs with OTLP/HTTP export and
 #     the bridge from `lgwks_std::trace` spans.
 tls-ring = ["dep:rustls", "dep:reqwest"]
-#   * `edge-tls` — TLS terminated in process for `lgwks_bot`'s app edge (ADR
+#   * `edge-tls` — TLS terminated in process for `lgwks_runtime`'s app edge (ADR
 #     0107): tokio-rustls on the same rustls and ring, no reqwest.
 edge-tls = ["tokio", "dep:rustls", "dep:tokio-rustls"]
 mcp = ["tls-ring", "tokio-io", "dep:rmcp"]

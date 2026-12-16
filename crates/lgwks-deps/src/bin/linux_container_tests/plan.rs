@@ -152,11 +152,11 @@ fn words(parts: &[&str]) -> Vec<String> {
 pub(crate) fn suite_commands(suite: &str, partition: Option<&str>) -> Option<Vec<Vec<String>>> {
     match suite {
         "workspace" => {
-            // lgwks_bot runs whole in the bot-full suite and the app journeys in
+            // lgwks_runtime runs whole in the bot-full suite and the app journeys in
             // the apps suite, so this one leaves both out, exactly as the `tests`
             // lane does.
             let filter = format!(
-                "not binary(storefront_consumers) and not package(lgwks_bot) and not \
+                "not binary(storefront_consumers) and not package(lgwks_runtime) and not \
                  (package(lgwks_deps) and binary(it) and ({}))",
                 APP_JOURNEYS.replace(" | ", " or ")
             );
@@ -209,7 +209,7 @@ pub(crate) fn suite_commands(suite: &str, partition: Option<&str>) -> Option<Vec
             "nextest",
             "run",
             "-p",
-            "lgwks_bot",
+            "lgwks_runtime",
             "--all-targets",
             "--locked",
             "--features",

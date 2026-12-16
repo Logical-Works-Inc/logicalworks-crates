@@ -393,7 +393,7 @@ fn a_dry_run_grades_every_reference_through_real_cargo_and_writes_a_whole_run() 
             verdicts(record)?
         );
         assert_eq!(
-            text(record, "lgwks_bot_sha")?,
+            text(record, "lgwks_runtime_sha")?,
             fixture.commit,
             "a record names the commit it ran at"
         );

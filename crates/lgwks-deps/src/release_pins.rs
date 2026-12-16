@@ -34,7 +34,7 @@ const MAX_MEMBERS: usize = 64;
 
 /// The scaffold's pins, by constant and the member each one names.
 const SCAFFOLD_PINS: [(&str, &str); 2] =
-    [("BOT_VERSION", "lgwks_bot"), ("STD_VERSION", "lgwks_std")];
+    [("BOT_VERSION", "lgwks_runtime"), ("STD_VERSION", "lgwks_std")];
 
 /// The `[[package]]` heading of a lock.
 const LOCK_BLOCK: &str = "[[package]]";

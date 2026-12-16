@@ -1,5 +1,5 @@
-Tests on Linux (workspace, slice:4/10)	UNKNOWN STEP	2026-11-24T15:22:33.8274399Z ##[group]Run cargo nextest run ${NEXTEST_BUILD:---workspace --locked} -E 'not binary(storefront_consumers) and not package(lgwks_bot) and not (package(lgwks_deps) and binary(it) and (test(/^(lgwks_e2e|lgwks_json)::/) or test(=sim_lgwks_expand::expanded_app_passes_clippy) or test(=gate_consumer::sim_a_clean_consumer_passes_the_gate)))' ${PARTITION:+--partition $PARTITION}
-Tests on Linux (workspace, slice:4/10)	UNKNOWN STEP	2026-11-24T15:22:33.8276839Z ^[[36;1mcargo nextest run ${NEXTEST_BUILD:---workspace --locked} -E 'not binary(storefront_consumers) and not package(lgwks_bot) and not (package(lgwks_deps) and binary(it) and (test(/^(lgwks_e2e|lgwks_json)::/) or test(=sim_lgwks_expand::expanded_app_passes_clippy) or test(=gate_consumer::sim_a_clean_consumer_passes_the_gate)))' ${PARTITION:+--partition $PARTITION}^[[0m
+Tests on Linux (workspace, slice:4/10)	UNKNOWN STEP	2026-11-24T15:22:33.8274399Z ##[group]Run cargo nextest run ${NEXTEST_BUILD:---workspace --locked} -E 'not binary(storefront_consumers) and not package(lgwks_runtime) and not (package(lgwks_deps) and binary(it) and (test(/^(lgwks_e2e|lgwks_json)::/) or test(=sim_lgwks_expand::expanded_app_passes_clippy) or test(=gate_consumer::sim_a_clean_consumer_passes_the_gate)))' ${PARTITION:+--partition $PARTITION}
+Tests on Linux (workspace, slice:4/10)	UNKNOWN STEP	2026-11-24T15:22:33.8276839Z ^[[36;1mcargo nextest run ${NEXTEST_BUILD:---workspace --locked} -E 'not binary(storefront_consumers) and not package(lgwks_runtime) and not (package(lgwks_deps) and binary(it) and (test(/^(lgwks_e2e|lgwks_json)::/) or test(=sim_lgwks_expand::expanded_app_passes_clippy) or test(=gate_consumer::sim_a_clean_consumer_passes_the_gate)))' ${PARTITION:+--partition $PARTITION}^[[0m
 Tests on Linux (workspace, slice:4/10)	UNKNOWN STEP	2026-11-24T15:22:33.8278190Z shell: sh -e {0}
 Tests on Linux (workspace, slice:4/10)	UNKNOWN STEP	2026-11-24T15:22:33.8278372Z env:
 Tests on Linux (workspace, slice:4/10)	UNKNOWN STEP	2026-11-24T15:22:33.8278545Z   CARGO_PROFILE_TEST_DEBUG: 0
@@ -7,7 +7,7 @@ Tests on Linux (workspace, slice:4/10)	UNKNOWN STEP	2026-11-24T15:22:33.8278773Z
 Tests on Linux (workspace, slice:4/10)	UNKNOWN STEP	2026-11-24T15:22:33.8279043Z   CARGO_INCREMENTAL: 0
 Tests on Linux (workspace, slice:4/10)	UNKNOWN STEP	2026-11-24T15:22:33.8279250Z   CARGO_BUILD_WARNINGS: deny
 Tests on Linux (workspace, slice:4/10)	UNKNOWN STEP	2026-11-24T15:22:33.8279465Z   PARTITION: slice:4/10
-Tests on Linux (workspace, slice:4/10)	UNKNOWN STEP	2026-11-24T15:22:33.8279789Z   NEXTEST_BUILD: --workspace --exclude lgwks_bot --locked --cargo-profile ci-bot
+Tests on Linux (workspace, slice:4/10)	UNKNOWN STEP	2026-11-24T15:22:33.8279789Z   NEXTEST_BUILD: --workspace --exclude lgwks_runtime --locked --cargo-profile ci-bot
 Tests on Linux (workspace, slice:4/10)	UNKNOWN STEP	2026-11-24T15:22:33.8280166Z   LWC_IT_GROUP: 
 Tests on Linux (workspace, slice:4/10)	UNKNOWN STEP	2026-11-24T15:22:33.8280344Z   RUST_IT_GROUP_RUSTC: 
 Tests on Linux (workspace, slice:4/10)	UNKNOWN STEP	2026-11-24T15:22:33.8280544Z   RUST_MIN_STACK: 8388608
@@ -54,7 +54,7 @@ Tests on Linux (workspace, slice:4/10)	UNKNOWN STEP	2026-11-24T15:22:51.6227113Z
 Tests on Linux (workspace, slice:4/10)	UNKNOWN STEP	2026-11-24T15:22:51.6227337Z   CARGO_INCREMENTAL: 0
 Tests on Linux (workspace, slice:4/10)	UNKNOWN STEP	2026-11-24T15:22:51.6227543Z   CARGO_BUILD_WARNINGS: deny
 Tests on Linux (workspace, slice:4/10)	UNKNOWN STEP	2026-11-24T15:22:51.6227756Z   PARTITION: slice:4/10
-Tests on Linux (workspace, slice:4/10)	UNKNOWN STEP	2026-11-24T15:22:51.6228087Z   NEXTEST_BUILD: --workspace --exclude lgwks_bot --locked --cargo-profile ci-bot
+Tests on Linux (workspace, slice:4/10)	UNKNOWN STEP	2026-11-24T15:22:51.6228087Z   NEXTEST_BUILD: --workspace --exclude lgwks_runtime --locked --cargo-profile ci-bot
 Tests on Linux (workspace, slice:4/10)	UNKNOWN STEP	2026-11-24T15:22:51.6228452Z   LWC_IT_GROUP: 
 Tests on Linux (workspace, slice:4/10)	UNKNOWN STEP	2026-11-24T15:22:51.6228629Z   RUST_IT_GROUP_RUSTC: 
 Tests on Linux (workspace, slice:4/10)	UNKNOWN STEP	2026-11-24T15:22:51.6228824Z   RUST_MIN_STACK: 8388608

@@ -10,11 +10,11 @@ use std::fmt;
 use std::io;
 use std::path::PathBuf;
 
-use lgwks_bot::broker::BrokerError;
-use lgwks_bot::effect::{DigestError, IdError};
-use lgwks_bot::app_error::BotError;
-use lgwks_bot::ecs::EcsError;
-use lgwks_bot::error::KernelError;
+use lgwks_runtime::broker::BrokerError;
+use lgwks_runtime::effect::{DigestError, IdError};
+use lgwks_runtime::app_error::BotError;
+use lgwks_runtime::ecs::EcsError;
+use lgwks_runtime::error::KernelError;
 use lgwks_std::trace::DebugInstallError;
 
 /// Why the rig stopped.

@@ -3,8 +3,8 @@
 use std::fmt;
 use std::io;
 
-use lgwks_bot::effect::{CounterError, DigestError, IdError};
-use lgwks_bot::journal::JournalError;
+use lgwks_runtime::effect::{CounterError, DigestError, IdError};
+use lgwks_runtime::journal::JournalError;
 use tokio::task::JoinError;
 
 /// One way a matrix row failed to produce a receipt worth printing.

@@ -1,5 +1,5 @@
 //! From the script tree to Rust: every word becomes one call into
-//! `lgwks_bot::script`.
+//! `lgwks_runtime::script`.
 //!
 //! The emitted code is meant to be read. A flow expands to an `async fn` whose
 //! body is a sequence of `each(..)`, `within(..)`, `retry(..)` and
@@ -34,7 +34,7 @@ use admit::{domain_admission, flow_shape, outside_admission};
 
 /// The runtime every expansion calls into.
 fn runtime() -> TokenStream {
-    quote!(::lgwks_bot::script)
+    quote!(::lgwks_runtime::script)
 }
 
 /// The refusal for a word this crate does not generate: the tree came from a
@@ -183,7 +183,7 @@ pub fn script(script: &Script) -> Result<TokenStream> {
     let runtime = runtime();
     output.extend(quote! {
         /// The orchestration this `script!` block declares, compiled from the
-        /// same tokens as its flows. See `lgwks_bot::script::Architecture`.
+        /// same tokens as its flows. See `lgwks_runtime::script::Architecture`.
         pub const ARCHITECTURE: #runtime::Architecture = #runtime::Architecture::new(&[#(#flows),*]);
     });
     Ok(output)
@@ -458,7 +458,7 @@ fn together(branches: &Together) -> Result<TokenStream> {
         };
         futures.push(quote!(async { #value }));
     }
-    Ok(quote!(let (#(#patterns,)*) = ::lgwks_bot::try_join!(#(#futures),*)?;))
+    Ok(quote!(let (#(#patterns,)*) = ::lgwks_runtime::try_join!(#(#futures),*)?;))
 }
 
 /// `for <pattern> in <items>:`, sequential, one scope per iteration.

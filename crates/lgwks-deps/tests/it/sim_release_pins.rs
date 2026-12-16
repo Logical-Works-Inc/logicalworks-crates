@@ -12,7 +12,7 @@
 //! `release-pins` writer cuts with (`sim_release_cut`).
 //!
 //! Source: the release of 2026-11-13 (#953), whose bench and fixture locks were
-//! moved by hand, and the 2026-11-21 index that still tagged `lgwks_bot-v8.4.0`
+//! moved by hand, and the 2026-11-21 index that still tagged `lgwks_runtime-v8.4.0`
 //! while the manifest carried 9.0.0.
 
 use std::collections::BTreeSet;
@@ -130,7 +130,7 @@ fn sim_release_pins_every_site_moves_with_its_manifest() -> TestResult {
 }
 
 /// Crate names a saboteur tags in the index; none is a member, and the first is
-/// the crate absorbed into `lgwks_bot` (kernel#850).
+/// the crate absorbed into `lgwks_runtime` (kernel#850).
 const FOREIGN: [&str; 3] = ["lgwks_kernel", "lgwks_std_extra", "tokio"];
 
 /// The `previousVersions` opening a saboteur writes new entries after.

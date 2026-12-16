@@ -1,10 +1,10 @@
 //! A `script!` flow validates a tool call through a storefront engine, with no new script word.
 
-use lgwks_bot::script::{Scope, Tenant};
+use lgwks_runtime::script::{Scope, Tenant};
 use lgwks_deps::jsonschema::Validator;
 use lgwks_std::json::{Value, json};
 
-lgwks_bot::script! {
+lgwks_runtime::script! {
     pub flow admits(validator: &Validator, call: &Value) -> bool:
         give back validator.is_valid(&call.clone().into())
 }
@@ -30,7 +30,7 @@ fn journey() -> bool {
     let scope = Scope::root(tenant);
     let good: Value = json!({"action": "read"});
     let bad: Value = json!({"action": "delete"});
-    let admitted = lgwks_bot::script::block_on(admits(&scope, &validator, &good));
-    let refused = lgwks_bot::script::block_on(admits(&scope, &validator, &bad));
+    let admitted = lgwks_runtime::script::block_on(admits(&scope, &validator, &good));
+    let refused = lgwks_runtime::script::block_on(admits(&scope, &validator, &bad));
     matches!((admitted, refused), (Ok(true), Ok(false)))
 }

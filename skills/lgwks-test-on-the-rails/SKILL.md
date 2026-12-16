@@ -10,7 +10,7 @@ A test is judged by its assertions and by what it leaves. A test that passes and
 ## The command
 
 ```sh
-cargo nextest run --locked -p lgwks_bot --status-level fail --final-status-level fail
+cargo nextest run --locked -p lgwks_runtime --status-level fail --final-status-level fail
 cargo nextest run --locked -p lgwks_deps -E 'test(/^agent_start_page::/)' --status-level fail --final-status-level fail
 ```
 Never `cargo test`: the census and the timeouts live in `.config/nextest.toml`. Reproduce one lane with `./scripts/ci-local.sh --lane tests` (`skills/lgwks-red-gate/SKILL.md`).
@@ -38,7 +38,7 @@ Heap accounting is the `heap-accounting` feature of the `lgwks_deps` storefront 
 
 ## Simulations
 
-At least half of the tests are `sim_*`, and the `simulation-evidence` lane refuses a change that adds tests below that share. A simulation is a seeded scenario over real code. The harness is `crates/lgwks-bot/tests/sim/mod.rs`.
+At least half of the tests are `sim_*`, and the `simulation-evidence` lane refuses a change that adds tests below that share. A simulation is a seeded scenario over real code. The harness is `crates/lgwks-runtime/tests/sim/mod.rs`.
 
 - One `u64` seed derives everything: the fault schedule (`Faults::for_seed`), the tenant count, the partition windows and every later draw. The generator is xoshiro256 and the hash is FNV-1a, written out, so a lockfile bump cannot change a replay.
 - Time is a tick counter that only the scenario moves. The wall clock is never read.
@@ -53,8 +53,8 @@ Name each test for the bug it would catch: `sim_two_tenants_same_key`, `sim_kill
 ```rust
 use std::time::Duration;
 
-use lgwks_bot::kernel::clock::Clock;
-use lgwks_bot::script::{Scope, Tenant};
+use lgwks_runtime::kernel::clock::Clock;
+use lgwks_runtime::script::{Scope, Tenant};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let clock = Clock::virtual_at(Duration::ZERO);
@@ -64,7 +64,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 ```
-Modelled on `Scope::with_clock(tenant, clock)` and `Scope::clock()` in `crates/lgwks-bot/src/script/scope.rs`, and `Clock::advance` in `crates/lgwks-bot/src/clock.rs`. `HostBuilder::clock(clock)` hands the same clock to a whole host, and advancing it past the default deadline gives the `FlowError::TimedOut` a real overrun gives, with no wait.
+Modelled on `Scope::with_clock(tenant, clock)` and `Scope::clock()` in `crates/lgwks-runtime/src/script/scope.rs`, and `Clock::advance` in `crates/lgwks-runtime/src/clock.rs`. `HostBuilder::clock(clock)` hands the same clock to a whole host, and advancing it past the default deadline gives the `FlowError::TimedOut` a real overrun gives, with no wait.
 
 ## Refused outright
 

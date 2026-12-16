@@ -187,7 +187,7 @@ fn judge(seed: u64, fault: Option<usize>) -> Result<(Option<i32>, String), Box<d
     )?;
     put(&root, &format!("skills/{first}/SKILL.md"), &page)?;
     put(&root, "SKILLS.md", &route)?;
-    put(&root, "crates/lgwks-bot/src/lib.rs", &doctests)?;
+    put(&root, "crates/lgwks-runtime/src/lib.rs", &doctests)?;
     put(
         &root,
         "scripts/gate-lanes.toml",

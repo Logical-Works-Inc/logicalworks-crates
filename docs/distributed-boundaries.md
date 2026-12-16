@@ -1,6 +1,6 @@
 # Distributed-mesh boundaries
 
-This page records what `lgwks_std` and `lgwks_bot` provide and refuse on a
+This page records what `lgwks_std` and `lgwks_runtime` provide and refuse on a
 mesh data path. Gaps are named explicitly, on the same principle as the
 dependency doctrine (`docs/dependency-doctrine.md` §6), so that a caller neither
 assumes coverage nor adds an unregistered dependency. Each row names the owner of
@@ -20,7 +20,7 @@ the capability: implemented here, caller policy, storefront BOUNDARY (requires
 | Per-phase timeout configuration | One shared total `timeout`; failure classification reports ureq's observed connect/TLS, send, headers, body, and EOF-probe stage where available | `lgwks_std::http`; TLS handshake is part of ureq's connect stage |
 | mTLS, custom CA bundles, client identity material | Shipped | `lgwks_std::http::TlsOptions` (PEM only, RSA and ECDSA identities; Ed25519 identity is refused by name) |
 | Pagination cursors, streaming bodies, SSE | Shipped, blocking | `Client::get_stream`, `into_sse`, `paginate` in `lgwks_std::http`; there is no async streaming client by decision |
-| Raw-socket egress policy | Caller applies policy | `lgwks_bot::rt::net` explicitly does NOT pass the HTTP gate |
+| Raw-socket egress policy | Caller applies policy | `lgwks_runtime::rt::net` explicitly does NOT pass the HTTP gate |
 
 ## Identity and keys
 
@@ -37,14 +37,14 @@ the capability: implemented here, caller policy, storefront BOUNDARY (requires
 | Capability | Status | Owner |
 |---|---|---|
 | UTC RFC 3339 + proleptic Gregorian calendar | Shipped | `lgwks_std::time`; no IANA zones |
-| Monotonic clock for backoff/timeout authors | Split: wall in `lgwks_std::time`, `Instant` via `lgwks_bot::rt::time` | Documented friction; sync callers use `std::time::Instant` |
+| Monotonic clock for backoff/timeout authors | Split: wall in `lgwks_std::time`, `Instant` via `lgwks_runtime::rt::time` | Documented friction; sync callers use `std::time::Instant` |
 | Clock-skew bound / NTP discipline | Out of scope | Meshes carry a skew-bound config and refuse past it; an NTP client would be a storefront BOUNDARY |
 | Leap-second round-trip | Defined as fold (not byte-preserving) | `lgwks_std::time` |
 
 ## Replication and coordination
 
 Write-ahead log, snapshots, membership/gossip, failure detection, and
-consensus are **explicitly out of scope** for `lgwks_std` / `lgwks_bot`.
+consensus are **explicitly out of scope** for `lgwks_std` / `lgwks_runtime`.
 `online::is_online` is a boolean TCP probe under one shared deadline, not a detector (no latency, no
 phi-accrual, no flap damping); `domain::net` is a single-endpoint poll. A
 Raft-class edge would be a new `lgwks_deps` BOUNDARY plus a new bot-domain

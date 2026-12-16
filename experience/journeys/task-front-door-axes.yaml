@@ -9,7 +9,7 @@ prior_knowledge:
     hosts on the same task name must collide. Both are wrong, and this journey
     is where they learn it.
 start:
-  installation: lgwks-bot built with the `script` feature; no observer or tick
+  installation: lgwks-runtime built with the `script` feature; no observer or tick
     loop to wire.
   state: a Host built once for a tenant, one Task declared, and a caller that
     may run it 10,000 times at once, for two tenants, or drop it mid-flight.

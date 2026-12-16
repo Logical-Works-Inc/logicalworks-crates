@@ -14,7 +14,7 @@
 use std::time::{Duration, Instant};
 
 use ai_trial::{CaptureError, solve};
-use lgwks_bot::rt::runtime::Runtime;
+use lgwks_runtime::rt::runtime::Runtime;
 
 /// A deadline no success path reaches.
 const LONG: Duration = Duration::from_secs(30);
@@ -177,7 +177,7 @@ fn cancelling_leaves_no_descendant() -> Result<(), Box<dyn std::error::Error>> {
     let start = Instant::now();
     runtime.block_on(async {
         let run = solve(shell(&script), 4096, LONG);
-        let _ = lgwks_bot::rt::time::timeout(Duration::from_millis(200), run).await;
+        let _ = lgwks_runtime::rt::time::timeout(Duration::from_millis(200), run).await;
     });
     let elapsed = start.elapsed();
     assert!(

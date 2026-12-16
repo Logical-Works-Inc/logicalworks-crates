@@ -8,25 +8,25 @@ use super::{
     Axis, Evidence, Guarantee, Kind, Position, Word, domain_word, form, refused, script_sim_in,
 };
 
-/// A guarantee proved by a simulation in `lgwks_bot`'s `sim_script.rs`, the
+/// A guarantee proved by a simulation in `lgwks_runtime`'s `sim_script.rs`, the
 /// file whose flows the real macro expanded.
 const fn script_sim(axis: Axis, claim: &'static str, test: &'static str) -> Guarantee {
     script_sim_in(SCRIPT_SIMS, axis, claim, test)
 }
 
 /// The simulation file whose flows the real macro expanded.
-const SCRIPT_SIMS: &str = "crates/lgwks-bot/tests/it/sim_script.rs";
+const SCRIPT_SIMS: &str = "crates/lgwks-runtime/tests/it/sim_script.rs";
 
 /// The simulation file for the machine-sized and typed fan-outs: `each`
 /// without a bound and `FanOut`.
-const FANOUT_SIMS: &str = "crates/lgwks-bot/tests/it/sim_script_fanout.rs";
+const FANOUT_SIMS: &str = "crates/lgwks-runtime/tests/it/sim_script_fanout.rs";
 
 /// The simulation file for the step words: `together`, `step`, `for`, `let`,
 /// `run` and `fail`.
-const STEP_SIMS: &str = "crates/lgwks-bot/tests/it/sim_script_steps.rs";
+const STEP_SIMS: &str = "crates/lgwks-runtime/tests/it/sim_script_steps.rs";
 
 /// The simulation file whose flows call registry domains (#388).
-const DOMAIN_SIMS: &str = "crates/lgwks-bot/tests/it/sim_script_domains.rs";
+const DOMAIN_SIMS: &str = "crates/lgwks-runtime/tests/it/sim_script_domains.rs";
 
 /// What `observe` and `act` share: their trace is the `BotSpec` chain's.
 const SAME_AS_SPEC: Guarantee = domain_sim(
@@ -43,7 +43,7 @@ const UNKNOWN_DOMAIN_REFUSED: Guarantee = domain_sim(
     "an_unknown_domain_refuses_the_flow_before_any_step",
 );
 
-/// A guarantee proved by a simulation in `lgwks_bot`'s `sim_script_domains.rs`.
+/// A guarantee proved by a simulation in `lgwks_runtime`'s `sim_script_domains.rs`.
 const fn domain_sim(axis: Axis, claim: &'static str, test: &'static str) -> Guarantee {
     Guarantee {
         axis,
@@ -133,7 +133,7 @@ pub(super) const WITHIN: Word = Word {
         axis: Axis::Hyperscale,
         claim: "a deadline, on the scope's clock",
         evidence: Evidence::Sim {
-            file: "crates/lgwks-bot/tests/it/sim_clock_wiring/sim_within.rs",
+            file: "crates/lgwks-runtime/tests/it/sim_clock_wiring/sim_within.rs",
             test: "a_within_budget_is_refused_by_an_advance_with_no_real_wait",
         },
     }],

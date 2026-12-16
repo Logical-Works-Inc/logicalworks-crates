@@ -339,7 +339,7 @@ fn leg_script_check(script: Script<'_>) -> Leg {
 /// The raw-process leg: no process `Command` built by hand anywhere in the
 /// consumer, test code included (#1160 G3). The tests of two consumers started
 /// their servers that way, and a SIGKILL left them holding a 24 GB Mac for
-/// hours; a `ProcessSpec` handed to the `lgwks_bot` `Supervisor` is the owner.
+/// hours; a `ProcessSpec` handed to the `lgwks_runtime` `Supervisor` is the owner.
 /// Exit 1 is the scan's finding; 2 is a file it could not read.
 fn leg_raw_process(script: Script<'_>) -> Leg {
     tool_leg(script, "raw-process", &["scan", "--rule", "raw-process"], 1)

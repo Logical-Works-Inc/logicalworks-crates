@@ -8,7 +8,7 @@ A substrate whose tests never run is a substrate whose guarantees are claims, so
 the tests run under the ordinary workspace gate:
 
 ```sh
-cargo nextest run -p lgwks_bot --locked
+cargo nextest run -p lgwks_runtime --locked
 cargo clippy --workspace --all-targets --locked -- -D warnings
 ```
 There is no feature flag. The substrate is how `Bot` executes, so the ordinary
@@ -24,7 +24,7 @@ never compiles it, and it rots into a second opinion nobody chose.
 
 What changed:
 
-- **The `ecs` feature is gone.** `lgwks_bot` depends on the storefront's
+- **The `ecs` feature is gone.** `lgwks_runtime` depends on the storefront's
   `bevy-ecs` unconditionally. The storefront's own default selects no feature
   (ADR 0003), but a *consumer* states its opinion, and this crate's opinion is
   that the ECS substrate is how a bot executes.

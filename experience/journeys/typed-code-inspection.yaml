@@ -8,7 +8,7 @@ prior_knowledge:
   - Assumes a linter must run or compile the subject, and that "no findings"
     means "safe". Both are wrong, and this is where they learn it.
 start:
-  installation: lgwks-bot built with the `inspect` feature.
+  installation: lgwks-runtime built with the `inspect` feature.
   state: a subject's bytes in hand, an artifact identity, and a rule set the
     caller is willing to name.
 success:

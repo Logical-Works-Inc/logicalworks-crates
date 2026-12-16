@@ -1,6 +1,6 @@
 id: bring-up
 actor: human-dev
-job: Depend on lgwks_std, lgwks_bot, lgwks_deps in a fresh crate and fire one path each.
+job: Depend on lgwks_std, lgwks_runtime, lgwks_deps in a fresh crate and fire one path each.
 prior_knowledge:
   - Knows cargo add / cargo build; has only the workspace README.
   - Does not know module layout, cap names, or gate subcommands.

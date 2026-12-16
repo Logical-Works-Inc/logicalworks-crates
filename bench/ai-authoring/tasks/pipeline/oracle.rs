@@ -8,8 +8,8 @@ use std::time::Duration;
 
 use ai_task_support::{Stage, StageName};
 use ai_trial::{PipelineError, solve};
-use lgwks_bot::rt::runtime::Runtime;
-use lgwks_bot::rt::time;
+use lgwks_runtime::rt::runtime::Runtime;
+use lgwks_runtime::rt::time;
 
 /// A deadline long enough that no test's success path reaches it.
 const LONG: Duration = Duration::from_secs(30);

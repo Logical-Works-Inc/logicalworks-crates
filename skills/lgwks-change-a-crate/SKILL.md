@@ -20,7 +20,7 @@ Each row below is a change and what must land in the same commit, or a lane refu
 | A `pub` library item | Its ceiling in `contract/PUBLIC_SURFACE.toml`, a caller outside the crate, and a fenced example in its doc | `std-first`, `examples` |
 | A `pub` item in `lgwks_ast` or `lgwks_macros` | The same; these crates are held whole | `examples-held` |
 | A capability | A row in `contract/CATALOG.toml`, then `cargo run --locked -p lgwks_deps --bin catalog -- --write .` | `catalog` |
-| A cargo feature | The same row, the default set unless ADR 0003 records why not, and `docs/guides/lgwks-bot/features.md` for `lgwks_bot` | `catalog`, `feat-bot` |
+| A cargo feature | The same row, the default set unless ADR 0003 records why not, and `docs/guides/lgwks-runtime/features.md` for `lgwks_runtime` | `catalog`, `feat-bot` |
 | A module | Its row in `CODEBOOK.md` if the map lists its crate, and a `///` on the declaration | `lint` |
 | A binary | A `[[bin]]` with `required-features`, and a test that runs it | `compile` |
 | A rule worth keeping | One line in `INVARIANTS.md`: rule, why, enforcing test | `invariants` |
@@ -38,7 +38,7 @@ Each row below is a change and what must land in the same commit, or a lane refu
 
 ## Writing the tests
 
-- A module of `crates/lgwks-deps/tests/it/` is registered in its `main.rs`, and the `lgwks_bot` suite's is the same with a shard group: `#[cfg(any(not(lwc_it_group), lwc_it_group = "gN"))]`.
+- A module of `crates/lgwks-deps/tests/it/` is registered in its `main.rs`, and the `lgwks_runtime` suite's is the same with a shard group: `#[cfg(any(not(lwc_it_group), lwc_it_group = "gN"))]`.
 - Drive the shipped binary or the public API, and assert what a user sees. A unit test alone proves little.
 - At least half the tests are simulations, in a `sim_` module where one seed drives every draw, and the same seed gives the same trace. The `simulation-evidence` lane counts them.
 - No sleep, no wall clock and no unseeded randomness. A test cites what it derives from, and names the failure it would catch.
@@ -47,7 +47,7 @@ Each row below is a change and what must land in the same commit, or a lane refu
 ## Prove it
 
 ```sh
-cargo nextest run --locked -p lgwks_bot -E 'test(/kernel_surface/)'
+cargo nextest run --locked -p lgwks_runtime -E 'test(/kernel_surface/)'
 ./scripts/ci-local.sh --lane std-first
 ./scripts/ci-local.sh --lane scan
 ./scripts/ci-local.sh --lane doc-governance

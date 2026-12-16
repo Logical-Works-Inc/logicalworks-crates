@@ -136,7 +136,7 @@ fn draw_enforcer(rng: &mut Rng) -> Result<(String, String), Failure> {
         let krate = pick(
             rng,
             "crates",
-            &["lgwks-std", "lgwks-bot", "lgwks-deps", "lgwks-ast"],
+            &["lgwks-std", "lgwks-runtime", "lgwks-deps", "lgwks-ast"],
         )?;
         let file = pick(
             rng,
@@ -158,7 +158,7 @@ fn draw_block(rng: &mut Rng, number: usize) -> Result<Block, Failure> {
     let scope = pick(
         rng,
         "scopes",
-        &["lgwks_std", "lgwks_bot", "lgwks_deps", "lgwks_ast"],
+        &["lgwks_std", "lgwks_runtime", "lgwks_deps", "lgwks_ast"],
     )?;
     let monitor = rng.chance(300);
     let (selector, invocation) = draw_enforcer(rng)?;

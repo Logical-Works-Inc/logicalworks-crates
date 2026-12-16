@@ -1,6 +1,6 @@
 ---
 name: lgwks-supervise-processes
-description: Use before starting any child process from lgwks_bot code, or when a spawned command leaks files, outlives its deadline or needs confinement. Covers ProcessSpec, the Supervisor, captured output, deadlines, cleanup receipts, the private TMPDIR per child and what is refused before the fork.
+description: Use before starting any child process from lgwks_runtime code, or when a spawned command leaks files, outlives its deadline or needs confinement. Covers ProcessSpec, the Supervisor, captured output, deadlines, cleanup receipts, the private TMPDIR per child and what is refused before the fork.
 ---
 
 # Supervising processes
@@ -9,8 +9,8 @@ Never call `Command::spawn` in production code. The supervisor starts the child,
 
 ## Before you write
 
-- The `process` feature is off by default, and the supervise and process modules are `#[doc(hidden)]`, outside the promise. Name them and pin an exact version of `lgwks_bot` (`skills/lgwks-use-the-crates/SKILL.md`).
-- The calls are in `crates/lgwks-bot/src/rt/supervise/run.rs`: `spawn_process`, `run_process`, `run_process_observed` and `run_process_for`, with identified and gated variants of spawn. Read the signature there before use, and do not copy one from memory.
+- The `process` feature is off by default, and the supervise and process modules are `#[doc(hidden)]`, outside the promise. Name them and pin an exact version of `lgwks_runtime` (`skills/lgwks-use-the-crates/SKILL.md`).
+- The calls are in `crates/lgwks-runtime/src/rt/supervise/run.rs`: `spawn_process`, `run_process`, `run_process_observed` and `run_process_for`, with identified and gated variants of spawn. Read the signature there before use, and do not copy one from memory.
 - A `ProcessSpec` is data only. You hand it to the `Supervisor` and get no process handle back, so you cannot forget to reap.
 - Capture output with `StdioPolicy::Capture`. The drain after cleanup is bounded: a pipe a survivor still holds is reported as `DescriptorHeld`, and the run returns at the bound.
 
@@ -26,7 +26,7 @@ Never call `Command::spawn` in production code. The supervisor starts the child,
 
 The private directory sits under `lgwks-tmp-<16 hex>`, one root per supervising process. The kernel drops the lock on the root's `.owner` file when the process dies. The next supervisor then sweeps that dead root.
 
-A spec that sets `TMPDIR`, or clears the environment, gets nothing injected. The caller's choice wins (`crates/lgwks-bot/src/rt/supervise/scratch.rs`, ADR 0077).
+A spec that sets `TMPDIR`, or clears the environment, gets nothing injected. The caller's choice wins (`crates/lgwks-runtime/src/rt/supervise/scratch.rs`, ADR 0077).
 
 ## Read the outcome
 
@@ -60,7 +60,7 @@ Then read `cleanup()`. Only `CleanupConfirmed` answers `is_complete()`.
 
 ## Confinement
 
-Confinement is an exec wrapper chosen in the spec: `Confinement::deny_beneath`, `LandlockRules` and `SandboxProfile` (`crates/lgwks-bot/src/rt/process/confine.rs`). A platform that cannot honour the request refuses it before the fork, and a Landlock allowlist past 4,096 rules or 1 MiB of path bytes is refused before the fork (`docs/adr/0072-a-landlock-allowlist-holds-4096-rules.md`). Capability gating elsewhere in these crates is auditable authority, not a sandbox.
+Confinement is an exec wrapper chosen in the spec: `Confinement::deny_beneath`, `LandlockRules` and `SandboxProfile` (`crates/lgwks-runtime/src/rt/process/confine.rs`). A platform that cannot honour the request refuses it before the fork, and a Landlock allowlist past 4,096 rules or 1 MiB of path bytes is refused before the fork (`docs/adr/0072-a-landlock-allowlist-holds-4096-rules.md`). Capability gating elsewhere in these crates is auditable authority, not a sandbox.
 
 ## Traps
 

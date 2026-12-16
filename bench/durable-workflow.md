@@ -1,5 +1,5 @@
 # Durable workflow
-`lgwks-bench-durable` runs one flow of ten durable steps on the `lgwks_bot` engine. It measures what a user sees: runs per second, p50/p95/p99 latency, memory, retries, and the time to recover after `kill -9`.
+`lgwks-bench-durable` runs one flow of ten durable steps on the `lgwks_runtime` engine. It measures what a user sees: runs per second, p50/p95/p99 latency, memory, retries, and the time to recover after `kill -9`.
 ## The flow
 - Seven steps are local work. Each writes one record to an on-disk run store.
 - Step 3 calls an outside service (2 ms). Step 6 calls a model (20 ms).
@@ -7,7 +7,7 @@
 - Step 8 is an approval. The run parks. The bench grants it after 5 ms and resumes the run.
 - Two tenants share the process. Each has its own host and its own store file.
 - The two services are fixed-latency upstreams inside the process. The numbers show the engine, not a network.
-- Every upstream wait and the approval delay are made on a `lgwks_bot` `Clock`. The binary passes the wall clock, so the latencies are real. The simulations pass a virtual clock and move it themselves, so no simulation waits real time.
+- Every upstream wait and the approval delay are made on a `lgwks_runtime` `Clock`. The binary passes the wall clock, so the latencies are real. The simulations pass a virtual clock and move it themselves, so no simulation waits real time.
 ## Reproduce
 ```sh
 cargo run --locked --release --manifest-path bench/Cargo.toml --bin lgwks-bench-durable -- --runs 1000
@@ -34,7 +34,7 @@ Build all bins first. The driver starts `lgwks-bench-restate-worker` from the fo
 - The worker logs each step body once per execution. The driver checks the log: a step that ran twice after recovery is a failure.
 - Peak RSS of the Restate row is the server plus the worker. The lgwks row is one process.
 ## Results
-One run, macOS aarch64 (Apple silicon), `lgwks_bot` 9.0.0, `restate-server` 1.8.1, `restate-sdk` 0.13.0, release build, seed 1, 1000 runs, 5 recovery rounds.
+One run, macOS aarch64 (Apple silicon), `lgwks_runtime` 9.0.0, `restate-server` 1.8.1, `restate-sdk` 0.13.0, release build, seed 1, 1000 runs, 5 recovery rounds.
 
 The table between the two marker lines is written by the binary, never by hand. This one command runs both rows and replaces it:
 ```sh
@@ -45,7 +45,7 @@ cargo run --locked --release --manifest-path bench/Cargo.toml --bin lgwks-bench-
 <!-- durable-table:start -->
 | measure | lgwks | restate |
 |---|---|---|
-| engine | lgwks_bot 9.0.0 | restate-server 1.8.1 + restate-sdk 0.13.0 |
+| engine | lgwks_runtime 9.0.0 | restate-server 1.8.1 + restate-sdk 0.13.0 |
 | tenancy | two tenants: a host and a run store each | none: one workflow per run, keyed <tenant>-<run> |
 | durability | run store on disk, one file per tenant; sync_all on every group-committed batch; not configurable | wal on, fsync on (log-server, provider replicated) |
 | runs asked, finished (samples) | 1000, 939 | 1000, 1000 |

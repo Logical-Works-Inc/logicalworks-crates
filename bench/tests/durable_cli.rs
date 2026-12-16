@@ -7,7 +7,7 @@ use std::process::{Command, Output};
 
 use lgwks_std::json::Value;
 
-#[path = "../../crates/lgwks-bot/tests/support/scratch.rs"]
+#[path = "../../crates/lgwks-runtime/tests/support/scratch.rs"]
 mod scratch;
 
 /// A test's result.
@@ -97,7 +97,7 @@ fn json_is_one_document_with_the_percentiles_and_the_memory() -> TestResult {
         + doc["exhausted_runs"].as_u64().ok_or("no exhausted")?;
     assert_eq!(samples + given_up, 40);
     assert_eq!(latency["samples"].as_u64(), Some(samples));
-    assert!(doc["lgwks_bot_version"].is_string() && doc["host"].is_string());
+    assert!(doc["lgwks_runtime_version"].is_string() && doc["host"].is_string());
     assert_eq!(doc["seed"].as_u64(), Some(3));
     Ok(())
 }

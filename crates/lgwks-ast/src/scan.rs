@@ -266,7 +266,7 @@ pub enum Rule {
     /// block. Opt-in ([`Rule::OPT_IN`]): a whole scan leaves it out.
     MissingExample,
     /// `raw-process`: a `std` or `tokio` process `Command` built by hand, in
-    /// test code too, where a `ProcessSpec` for the `lgwks_bot` `Supervisor`
+    /// test code too, where a `ProcessSpec` for the `lgwks_runtime` `Supervisor`
     /// belongs (#1160). Opt-in: the crates that own process starts pass the
     /// zero gate, and a consumer's gate selects it.
     RawProcess,

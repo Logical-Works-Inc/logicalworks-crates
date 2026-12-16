@@ -22,7 +22,7 @@ use super::{GateError, read};
 /// block naming it. `drishti` joined on ADR 0006 R6, `lgwks_auth` on ADR 0098, `lgwks_search` and `lgwks_rag` on ADR 0121, `lgwks_gpu` on ADR 0123.
 const CRATES: [&str; 10] = [
     "lgwks_std",
-    "lgwks_bot",
+    "lgwks_runtime",
     "lgwks_ast",
     "lgwks_macros",
     "lgwks_deps",
@@ -187,7 +187,7 @@ mod tests {
     /// The block of crate `name`, as a README carries it.
     fn block_of(name: &str) -> String {
         format!(
-            "Logical Works Incorporated publishes `{name}` as one of ten independently versioned crates in [logicalworks-crates](https://github.com/Logical-Works-Inc/logicalworks-crates#readme): `lgwks_std`, `lgwks_bot`, `lgwks_ast`, `lgwks_macros`, `lgwks_deps`, `lgwks_auth`, `lgwks_search`, `lgwks_rag`, `lgwks_gpu` and `drishti`.\n[Should I use logicalworks-crates?](https://github.com/Logical-Works-Inc/logicalworks-crates/blob/HEAD/docs/should-i-use.md) says when to reach for each one and when to skip it.\n"
+            "Logical Works Incorporated publishes `{name}` as one of ten independently versioned crates in [logicalworks-crates](https://github.com/Logical-Works-Inc/logicalworks-crates#readme): `lgwks_std`, `lgwks_runtime`, `lgwks_ast`, `lgwks_macros`, `lgwks_deps`, `lgwks_auth`, `lgwks_search`, `lgwks_rag`, `lgwks_gpu` and `drishti`.\n[Should I use logicalworks-crates?](https://github.com/Logical-Works-Inc/logicalworks-crates/blob/HEAD/docs/should-i-use.md) says when to reach for each one and when to skip it.\n"
         )
     }
 
@@ -239,12 +239,12 @@ mod tests {
             "crates/lgwks-extra/README.md",
             "# lgwks_extra\n",
         )?;
-        put(tree.path(), "crates/lgwks-bot/README.md", "# lgwks_bot\n")?;
+        put(tree.path(), "crates/lgwks-runtime/README.md", "# lgwks_runtime\n")?;
         put(tree.path(), "README.md", "# logicalworks-crates\n")?;
         let found = gaps(tree.path())?;
         for file in [
             "crates/lgwks-extra/README.md",
-            "crates/lgwks-bot/README.md",
+            "crates/lgwks-runtime/README.md",
             "README.md",
         ] {
             let own = found

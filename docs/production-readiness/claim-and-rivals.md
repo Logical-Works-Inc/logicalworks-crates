@@ -4,7 +4,7 @@ Part of [production readiness](../production-readiness.md), §2 and §3.
 
 ## 2. The claim under test
 
-> `lgwks_bot` replaces every non-full-AI automation and RPA solution: UiPath,
+> `lgwks_runtime` replaces every non-full-AI automation and RPA solution: UiPath,
 > Automation Anywhere, WalkMe, Zapier, n8n, Node-RED, Ansible, Robocorp,
 > Playwright scripts, and `cron` plus shell.
 

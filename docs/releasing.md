@@ -8,10 +8,10 @@ The crates form a chain, and Cargo refuses to publish a crate whose path
 dependency version is not already on the registry:
 
 ```text
-lgwks_std ──► lgwks_ast ──► lgwks_deps ──► lgwks_macros ──► lgwks_bot ──► drishti
+lgwks_std ──► lgwks_ast ──► lgwks_deps ──► lgwks_macros ──► lgwks_runtime ──► drishti
 ```
 `lgwks_ast` needs only `lgwks_std`. `lgwks_deps` needs both (#787), `lgwks_macros`
-all three, `lgwks_bot` those and `lgwks_macros`, and `drishti` `lgwks_bot`. `lgwks_auth`,
+all three, `lgwks_runtime` those and `lgwks_macros`, and `drishti` `lgwks_runtime`. `lgwks_auth`,
 `lgwks_rag` and `lgwks_search` each need `lgwks_std` and `lgwks_deps`; `lgwks_gpu` needs `lgwks_std`.
 `the_publish_order_is_the_dependency_order` reads it against the manifests; skip a crate that did not move:
 ```sh
@@ -20,8 +20,8 @@ cargo publish -p lgwks_ast    --locked   # needs lgwks_std
 cargo publish -p lgwks_deps   --locked   # needs lgwks_std, lgwks_ast
 cargo publish -p lgwks_auth   --locked   # needs lgwks_std, lgwks_deps
 cargo publish -p lgwks_macros --locked   # needs lgwks_deps, lgwks_ast, lgwks_std
-cargo publish -p lgwks_bot    --locked   # needs all of the above
-cargo publish -p drishti      --locked   # needs lgwks_bot
+cargo publish -p lgwks_runtime    --locked   # needs all of the above
+cargo publish -p drishti      --locked   # needs lgwks_runtime
 cargo publish -p lgwks_rag    --locked   # needs lgwks_std, lgwks_deps
 cargo publish -p lgwks_search --locked   # needs lgwks_std, lgwks_deps
 cargo publish -p lgwks_gpu    --locked   # needs lgwks_std
@@ -70,7 +70,7 @@ without a bullet fails it.
 All version bumps land in a single commit, and one command writes them:
 
 ```sh
-cargo run --locked -p lgwks_deps --bin release-pins -- lgwks_std 8.1.0 lgwks_bot 13.1.0
+cargo run --locked -p lgwks_deps --bin release-pins -- lgwks_std 8.1.0 lgwks_runtime 13.1.0
 ```
 It moves each `[package] version`, the root `[workspace.dependencies]` and README
 rows, the `context7.json` tag, `BOT_VERSION` and `STD_VERSION` in
@@ -114,7 +114,7 @@ tag, with the README's own quickstart as the program:
 cargo run -p lgwks_deps --bin published-consumer
 ```
 It prints one receipt line per consumer (ten: `lgwks_std` default, core and
-full; `lgwks_ast`; `lgwks_deps` default and `tokio-full`; `lgwks_bot` default
+full; `lgwks_ast`; `lgwks_deps` default and `tokio-full`; `lgwks_runtime` default
 and full; `lgwks_macros`; `drishti`) and exits non-zero when one fails or a tag names a version crates.io
 does not serve as its newest. The release is done at `published consumers: all
 passed`.

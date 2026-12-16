@@ -1,4 +1,4 @@
-//! lgwks_bot against baselines and competitor engines.
+//! lgwks_runtime against baselines and competitor engines.
 //!
 //! # What this measures, and what it refuses to
 //!
@@ -51,8 +51,8 @@ use std::fmt::Write as _;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use lgwks_bot::spec::Bot;
-use lgwks_bot::journal::MAX_JOURNAL_EVENTS;
+use lgwks_runtime::spec::Bot;
+use lgwks_runtime::journal::MAX_JOURNAL_EVENTS;
 use lgwks_std::trace::info;
 
 use error::BenchError;
@@ -601,7 +601,7 @@ fn main() -> Result<(), BenchError> {
 
     writeln!(
         human,
-        "\nlgwks_bot benchmark rig -- paired design, ratios are bot / hand-rolled baseline\n\
+        "\nlgwks_runtime benchmark rig -- paired design, ratios are bot / hand-rolled baseline\n\
          ==============================================================================\n"
     )?;
 

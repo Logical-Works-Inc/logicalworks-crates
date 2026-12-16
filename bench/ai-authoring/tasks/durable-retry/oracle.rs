@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use ai_trial::{RecoverError, solve};
-use lgwks_bot::rt::runtime::Runtime;
+use lgwks_runtime::rt::runtime::Runtime;
 
 /// The effect key every clause uses.
 const KEY: &str = "order-7";

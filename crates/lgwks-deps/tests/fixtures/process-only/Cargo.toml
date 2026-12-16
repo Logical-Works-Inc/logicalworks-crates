@@ -10,7 +10,7 @@ default = []
 probe = []
 
 [dependencies]
-lgwks_bot = { path = "../../../../lgwks-bot", default-features = false, features = ["process"] }
+lgwks_runtime = { path = "../../../../lgwks-runtime", default-features = false, features = ["process"] }
 
 [[example]]
 name = "spawn"

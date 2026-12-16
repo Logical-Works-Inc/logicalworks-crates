@@ -52,6 +52,6 @@ pub async fn solve(
         if started.elapsed() > bound {
             return err_deadline("the release never appeared in time");
         }
-        lgwks_bot::rt::time::sleep(Duration::from_millis(10)).await;
+        lgwks_runtime::rt::time::sleep(Duration::from_millis(10)).await;
     }
 }

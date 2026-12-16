@@ -1,9 +1,9 @@
-   Compiling lgwks_bot v0.8.0 (<repo>/crates/lgwks-bot)
+   Compiling lgwks_runtime v0.8.0 (<repo>/crates/lgwks-runtime)
 warning: linker stderr: ld64.lld: <repo>/target/release/examples/rustcSNNzEB/libblake3-06f0dfb96acfd4e6.rlib(a1edd97dd51cd48d-blake3_neon.o) has version 27.0.0, which is newer than target minimum of 11.0.0
   |
   = note: `#[warn(linker_messages)]` on by default
 
-warning: `lgwks_bot` (example "poll_deadline_cost") generated 1 warning
+warning: `lgwks_runtime` (example "poll_deadline_cost") generated 1 warning
     Finished `release` profile [optimized] target(s) in 5.83s
      Running `target/release/examples/poll_deadline_cost`
 poll deadline cost; 200 ticks per configuration; a tier that is never reached is honest data, not a claim

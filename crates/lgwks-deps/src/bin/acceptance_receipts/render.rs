@@ -493,7 +493,7 @@ mod tests {
             revision: revision.to_owned(),
             platform: "Darwin-arm64".to_owned(),
             feature_set: "full".to_owned(),
-            package: "lgwks_bot".to_owned(),
+            package: "lgwks_runtime".to_owned(),
             command: "cargo nextest run".to_owned(),
             wall_seconds: 1.0,
             run_at: "2026-10-05T00:00:00Z".to_owned(),

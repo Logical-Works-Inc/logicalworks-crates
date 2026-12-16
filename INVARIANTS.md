@@ -4,8 +4,8 @@ The enforced rules, one short line each: rule · why · enforced by. The `invari
 `crates/*/INVARIANTS.md` and `INVARIANTS-<n>.md` part as one register, and refuses a part past 120 lines counted at
 120 columns (ADR 0040). The crate parts hold the rules of [`lgwks_auth`](crates/lgwks-auth/INVARIANTS.md),
 [`lgwks_std`](crates/lgwks-std/INVARIANTS.md), [`lgwks_deps`](crates/lgwks-deps/INVARIANTS.md),
-[`lgwks_ast`](crates/lgwks-ast/INVARIANTS.md) and `lgwks_bot` ([part 1](crates/lgwks-bot/INVARIANTS.md),
-[part 2](crates/lgwks-bot/INVARIANTS-2.md), [part 3](crates/lgwks-bot/INVARIANTS-3.md)). Each test file named here
+[`lgwks_ast`](crates/lgwks-ast/INVARIANTS.md) and `lgwks_runtime` ([part 1](crates/lgwks-runtime/INVARIANTS.md),
+[part 2](crates/lgwks-runtime/INVARIANTS-2.md), [part 3](crates/lgwks-runtime/INVARIANTS-3.md)). Each test file named here
 lists its own cases, and the reasoning is in [`docs/invariants-long-form.md`](docs/invariants-long-form.md).
 
 - **INV-DOC-1** A `//!` doc whose `mod` `lib.rs` also documents links through reference definitions with absolute `crate::` paths. · why: run 40206361299, #755 · enforced by: `scripts/doc-lanes.sh`
@@ -17,12 +17,12 @@ lists its own cases, and the reasoning is in [`docs/invariants-long-form.md`](do
 - **INV-DOC-7** Skills, guides and living pages name only paths, lanes, binaries, commands and versions in the tree, in 120 lines. · why: ADR 0022, ADR 0023 · enforced by: `tests/it/agent_start_page.rs`, `tests/it/sim_agent_start_page.rs`
 - **INV-DOC-8** Each register part keeps to 120 lines counted at 120 columns, one short line per rule; a test's cases stay in its file. · why: ADR 0040, Director 2026-11-13 · enforced by: the `invariants` lane, `a_register_past_the_law_is_refused_by_its_wrapped_height`
 - **INV-DOC-9** Every page in the tree, records included, reads 0 `check-docs` findings, `AGENTS.md` included. · why: Director 2026-11-22 · enforced by: `the_whole_tree_reads_zero_findings`
-- **INV-DOC-10** Every skill loads in a harness: frontmatter per the Agent Skills spec, routed, fences tagged, each `rust` block a `lgwks_bot` doctest, each harness link landing on its own name. · why: ADR 0084 · enforced by: the `skill-hygiene` lane, `sim_skill_hygiene_matches_the_rules`
+- **INV-DOC-10** Every skill loads in a harness: frontmatter per the Agent Skills spec, routed, fences tagged, each `rust` block a `lgwks_runtime` doctest, each harness link landing on its own name. · why: ADR 0084 · enforced by: the `skill-hygiene` lane, `sim_skill_hygiene_matches_the_rules`
 - **INV-DEFAULT-1** Each crate's default features carry every capability it owns, unless ADR 0003 records the cost or the target that denies one. · why: #732 · enforced by: the `catalog` lane
 - **INV-CATALOG-1** Every capability has one `contract/CATALOG.toml` row, `docs/catalog.md` is its fresh render, and every owner the std-first gate names has a row. · why: #732 · enforced by: the `catalog` lane
 - **INV-SURFACE-1** A library file declares no more `pub` items than `contract/PUBLIC_SURFACE.toml` allows, none when unlisted, and a stale ceiling is refused. · why: #526, ADR 0021 · enforced by: the `std-first` lane, `check_std_first::surface::tests`
 - **INV-EXAMPLE-1** Direct-use Rust examples without `script!` only shrink: a doc file holds no more than its `[examples]` ceiling. · why: #526 · enforced by: the `std-first` lane, `check_std_first::examples::tests`
-- **INV-SURFACE-2** The `lgwks_bot` root exports only `script!`, `try_join!`, `domains!`, `script`, `kernel` and `app`; every other item is reached through its module. · why: #1016, ADR 0064 · enforced by: the `std-first` lane (`lib.rs` ceiling 5), `kernel_surface::supported_surface`
+- **INV-SURFACE-2** The `lgwks_runtime` root exports only `script!`, `try_join!`, `domains!`, `script`, `kernel` and `app`; every other item is reached through its module. · why: #1016, ADR 0064 · enforced by: the `std-first` lane (`lib.rs` ceiling 5), `kernel_surface::supported_surface`
 - **INV-FRONT-1** The rustdoc front page of each `lgwks_*` crate opens with the lexicon rendered from `LEXICON`. · why: #526 · enforced by: `lexicon_docs::every_front_page_opens_with_the_lexicon`
 - **INV-GOV-1** The gate is defined once in `scripts/gate-lanes.toml`, and CI runs the same lanes. · enforced by: the `gate-parity` lane
 - **INV-GOV-2** A requirement is superseded, never edited, and `REQUIREMENTS.md` with `docs/requirements/` is one spine where an id appears once. · enforced by: the `requirements` lane, `a_requirement_declared_twice_is_refused`
@@ -40,7 +40,7 @@ lists its own cases, and the reasoning is in [`docs/invariants-long-form.md`](do
 - **INV-CI-CACHE-1** Main saves a job's build only past 150 s cold, and `cache-budget.yml` deletes what main's last runs left untouched. · why: ADR 0041 · enforced by: `the_cache_holds_only_the_builds_that_set_the_wall`
 - **INV-CI-KACHE-1** Every compiling job runs rustc through the checksum-pinned kache and its one GHCR store, which a pull request only reads, and ends by draining uploads and printing its hit rate. A build from before kache is reused with no wrapper. A main push job runs 15 minutes, so its uploads drain. · why: ADR 0086, runs 45471907504, 45492643765 · enforced by: `every_compiling_job_compiles_through_kache`, `sim_every_wrong_job_limit_is_refused_by_name`
 - **INV-CI-SPEED-1** A PR skips only QUEUE_ONLY jobs and other crates' `queue` rows. · why: ADR 0086, 0127 · enforced by: `the_queue_runs_what_a_pull_request_skips`, `a_row_that_caught_a_defect_runs_on_every_pull_request`
-- **INV-CI-ROUTE-1** A pull request skips the lgwks_bot rows only when no changed path is a bot input and main cached their listings for those inputs. · why: ADR 0086, PR 1148 · enforced by: `the_route_table_is_the_crate_graph`, `every_file_lgwks_bot_includes_routes_the_bot_rows_on`
+- **INV-CI-ROUTE-1** A pull request skips the lgwks_runtime rows only when no changed path is a bot input and main cached their listings for those inputs. · why: ADR 0086, PR 1148 · enforced by: `the_route_table_is_the_crate_graph`, `every_file_lgwks_runtime_includes_routes_the_bot_rows_on`
 - **INV-CI-FAIL-RECEIPT-1** A failed required row writes one receipt of its failures to the summary, an artifact and the pull request. · why: ADR 0086 · enforced by: `a_failed_row_writes_one_failure_receipt`, the `gate-parity` lane
 - **INV-CI-DOC-PATH-1** Only the required row waits on the doc-test job, and its rust-cache key is its own. · why: #1095, run 45086616792 · enforced by: the `gate-parity` lane, `the_doc_tests_hold_no_job_but_the_verdict`
 - **INV-CI-PLATFORM-1** Every suite runs on Linux; macOS runs only the platform gates and the row-named `_tNN` tests, at most 25 jobs a run. · why: ADR 0042 · enforced by: `the_platform_rows_run_only_the_platform_gates`

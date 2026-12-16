@@ -103,12 +103,12 @@ fn main() {
 
 fn run() -> Result<(), Stop> {
     let runtime =
-        lgwks_bot::rt::runtime::Runtime::new().map_err(|error| stopped("runtime", error))?;
+        lgwks_runtime::rt::runtime::Runtime::new().map_err(|error| stopped("runtime", error))?;
     runtime.block_on(journey())
 }
 
 async fn journey() -> Result<(), Stop> {
-    let (server_io, client_io) = lgwks_bot::rt::io::duplex(PIPE_BYTES);
+    let (server_io, client_io) = lgwks_runtime::rt::io::duplex(PIPE_BYTES);
     let server = async {
         Adder
             .serve(server_io)
@@ -117,7 +117,7 @@ async fn journey() -> Result<(), Stop> {
     };
     let client =
         async { ().serve(client_io).await.map_err(|error| stopped("client handshake", error)) };
-    let (server, client) = lgwks_bot::try_join!(server, client)?;
+    let (server, client) = lgwks_runtime::try_join!(server, client)?;
     let tools = client
         .list_tools(None)
         .await

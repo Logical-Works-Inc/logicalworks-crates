@@ -61,7 +61,7 @@ pub(super) fn begin(dir: &Path, work: &Path, mode: Mode, commit: &str) -> Result
     let mut manifest = Map::new();
     manifest.insert("work".to_owned(), Value::from(shown(work)));
     manifest.insert("mode".to_owned(), Value::from(mode.run_label()));
-    manifest.insert("lgwks_bot_sha".to_owned(), Value::from(commit));
+    manifest.insert("lgwks_runtime_sha".to_owned(), Value::from(commit));
     write(
         &dir.join(MANIFEST),
         &format!("{}\n", canonical(&Value::Object(manifest))),
@@ -115,7 +115,7 @@ pub(super) fn resume(dir: &Path, mode: Mode, commit: &str) -> Result<Resumed, Be
             "resume",
         );
     }
-    let ran_at = field(&manifest, "lgwks_bot_sha", dir)?;
+    let ran_at = field(&manifest, "lgwks_runtime_sha", dir)?;
     if ran_at != commit {
         return fail(
             BenchError::Refused(format!(

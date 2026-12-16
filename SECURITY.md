@@ -8,7 +8,7 @@ left in place, and how to report a flaw.
 These crates parse untrusted bytes and open sockets. The parsers are
 `lgwks_std::json` / `ron` / `wire` deserialization, `lgwks_std::http` URL
 handling and response bodies, `lgwks_ast` tree-sitter parsing of hostile source
-files, and `lgwks_bot::spec` manifest parsing with a 1 MiB cap. `lgwks_bot::cap_token`
+files, and `lgwks_runtime::spec` manifest parsing with a 1 MiB cap. `lgwks_runtime::cap_token`
 decodes token bytes and resource names, and refuses every traversal spelling
 (ADR 0067). Documented boundaries:
 
@@ -17,7 +17,7 @@ decodes token bytes and resource names, and refuses every traversal spelling
 - `lgwks_ast` refuses oversized sources, over-budget trees, and recovery nodes
   before consumers see them; the unchecked `parse` escape hatch is for
   diagnostics and tests only.
-- `lgwks_bot` authority is explicit and auditable, not a sandbox: in-process
+- `lgwks_runtime` authority is explicit and auditable, not a sandbox: in-process
   code can always dial out directly. A flow's `Tenant` is its trusted host's
   partition key, not an authenticated identity; direct file, network and process
   paths from a flow are compile-time refusals, so I/O runs only through domains.

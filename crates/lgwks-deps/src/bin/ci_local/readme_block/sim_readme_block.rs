@@ -235,7 +235,7 @@ fn damage(parts: &mut Parts, kind: usize) -> Result<String, SimError> {
         }
         _ => {
             parts.name = if parts.name == "lgwks_std" {
-                "lgwks_bot".to_owned()
+                "lgwks_runtime".to_owned()
             } else {
                 "lgwks_std".to_owned()
             };

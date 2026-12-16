@@ -5,7 +5,7 @@
 //! three-file crate whose manifest declares published `lgwks_*` edges, audited
 //! by the built binary the way a consumer runs it — `init` first, then `check`.
 //! Before the fix, `init` wrote a fail-closed register that refused the estate's
-//! own crates, and the only form on offer for `lgwks_bot` was the third-party
+//! own crates, and the only form on offer for `lgwks_runtime` was the third-party
 //! `boundary` block.
 //!
 //! Each test writes its own tree under the OS temp root, so no test can change
@@ -178,7 +178,7 @@ fn a_consumer_of_the_estate_crates_is_admitted_by_init_then_check() -> TestResul
     let root = consumer(
         &scratch,
         "estate_consumer",
-        &[("lgwks_std", "3"), ("lgwks_bot", "3")],
+        &[("lgwks_std", "3"), ("lgwks_runtime", "3")],
     )?;
 
     let init = run(&root, &["init", "."])?;
@@ -242,7 +242,7 @@ fn a_third_party_edge_beside_the_estate_ones_is_still_refused() -> TestResult {
     let root = consumer(
         &scratch,
         "mixed_consumer",
-        &[("lgwks_std", "3"), ("lgwks_bot", "3"), ("rusqlite", "0.32")],
+        &[("lgwks_std", "3"), ("lgwks_runtime", "3"), ("rusqlite", "0.32")],
     )?;
 
     let init = run(&root, &["init", "."])?;
@@ -280,7 +280,7 @@ fn a_third_party_edge_beside_the_estate_ones_is_still_refused() -> TestResult {
 #[test]
 fn request_refuses_to_print_a_boundary_form_for_an_estate_crate() -> TestResult {
     let scratch = Scratch::new("request-estate")?;
-    let outcome = run(scratch.path(), &["request", "lgwks_bot", "3.1.0"])?;
+    let outcome = run(scratch.path(), &["request", "lgwks_runtime", "3.1.0"])?;
 
     assert_eq!(
         outcome.code,
@@ -294,7 +294,7 @@ fn request_refuses_to_print_a_boundary_form_for_an_estate_crate() -> TestResult 
         outcome.stdout
     );
     assert!(
-        outcome.stderr.contains("lgwks_bot") && outcome.stderr.contains("rung 2"),
+        outcome.stderr.contains("lgwks_runtime") && outcome.stderr.contains("rung 2"),
         "the refusal names the crate and the rung that admits it: {:?}",
         outcome.stderr
     );

@@ -1,7 +1,7 @@
 [workspace]
 members = [
     "crates/lgwks-std",
-    "crates/lgwks-bot",
+    "crates/lgwks-runtime",
     "crates/lgwks-ast",
     "crates/lgwks-deps",
     "crates/lgwks-macros",
@@ -16,7 +16,7 @@ members = [
 # (`-p lgwks_gpu` or `--workspace`).
 default-members = [
     "crates/lgwks-std",
-    "crates/lgwks-bot",
+    "crates/lgwks-runtime",
     "crates/lgwks-ast",
     "crates/lgwks-deps",
     "crates/lgwks-macros",
@@ -30,7 +30,7 @@ resolver = "2"
 # ─────────────────────────────────────────────────────────────────────────────
 # logicalworks-crates workspace dependencies.
 #
-# Source of truth for `lgwks_std` (the core surface), `lgwks_bot`
+# Source of truth for `lgwks_std` (the core surface), `lgwks_runtime`
 # (capability-gated automation verbs and the async runner surface), `lgwks_ast`
 # (the multi-language AST parser), and `lgwks_deps` (dependency
 # admission, audit, freshness, and the third-party storefront). This repo is now
@@ -43,7 +43,7 @@ resolver = "2"
 # member's `default-features = false` overriding an inherited default-on entry.
 lgwks_std = { version = "8.1.0", path = "crates/lgwks-std", default-features = false }
 # Drishti's command orchestrates through `script!`; members opt into features.
-lgwks_bot = { version = "13.1.0", path = "crates/lgwks-bot", default-features = false }
+lgwks_runtime = { version = "0.1.0", path = "crates/lgwks-runtime", default-features = false }
 lgwks_ast = { version = "6.3.2", path = "crates/lgwks-ast", default-features = false }
 lgwks_macros = { version = "2.2.2", path = "crates/lgwks-macros" }
 # The storefront's default selection is empty; dependents opt into storefront
@@ -77,7 +77,7 @@ codegen-units = 256
 # `clippy` use `dev` and are unchanged.
 #
 # CI is held to 5 minutes a run (Director, 2026-10-13), and on a hosted runner the
-# opt-level-3 compile of `lgwks_bot`'s test binaries alone outlasts that (run
+# opt-level-3 compile of `lgwks_runtime`'s test binaries alone outlasts that (run
 # 38395269833: the saturation job was cancelled at 4 m 14 s inside that
 # compile). So the test profile is opt-level 1: the same assertions and
 # overflow checks, a fraction of the codegen. Dependencies keep opt-level 3 in
@@ -92,7 +92,7 @@ opt-level = 1
 # `CARGO_PROFILE_TEST_DEBUG` so its cache keys on it.
 debug = 0
 # Incremental, for workspace crates only (cargo never applies it to registry
-# ones, so their sccache entries stand). A one-line change to `lgwks_bot` cost a
+# ones, so their sccache entries stand). A one-line change to `lgwks_runtime` cost a
 # whole opt-level-1 rebuild: 262 s in the commit mutation gate's copy, over its
 # 180 s per-mutant cap, so no mutant there could be judged. Incremental, the
 # same mutant rebuilt and ran its 174 nearest tests in 37 s (ADR 0062). CI keeps
@@ -106,7 +106,7 @@ opt-level = 3
 # cannot hold them, and on the 3-vCPU hosted runner a cold shard was still
 # compiling at the 5-minute limit with dependencies at opt-level 3 (run
 # 41698583571: every bot and workspace-core shard cancelled at 320 to 328 s).
-# Here dependencies build at opt-level 1 and workspace crates at 0, lgwks_bot
+# Here dependencies build at opt-level 1 and workspace crates at 0, lgwks_runtime
 # at 1 (below). A named profile, not an environment override, because sccache
 # hashes `CARGO_*` variables. Assertions and overflow checks stay on; the
 # simulations run slower and the shards are cut finer for it.
@@ -131,7 +131,7 @@ unsafe_op_in_unsafe_fn = "deny"
 unused_must_use = "forbid"
 improper_ctypes = "forbid"
 improper_ctypes_definitions = "forbid"
-# `lwc_it_group` selects one group of lgwks_bot's `it` test modules for a CI job;
+# `lwc_it_group` selects one group of lgwks_runtime's `it` test modules for a CI job;
 # `loom` builds lgwks_std's loom model under logical_ci's `ci/property-and-loom`.
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(lwc_it_group, values(none(), "scale", "surface", "refusals", "g1", "g2", "g3", "g4", "g5", "g6", "g7", "g8"))', 'cfg(loom)', 'cfg(kani)'] }
 # The 15-axis lint floor (rust-guard LINT_FLOOR, 2026-11-19): the rustc half.
@@ -297,29 +297,29 @@ wildcard_dependencies = "deny"
 [workspace.lints.rustdoc]
 broken_intra_doc_links = "deny"
 
-# lgwks_bot keeps the test profile's opt-level 1 inside `ci-it` (the profile is
+# lgwks_runtime keeps the test profile's opt-level 1 inside `ci-it` (the profile is
 # defined with the others above; this sits last so the lint lines the guides
 # cite do not move). Its stack-bound regression,
 # sim_clock_wiring::a_deep_nest_of_clock_governed_steps_is_stack_bounded, is
 # calibrated at opt-level 1 (1,024 levels on 1,536 KiB overflow only with the
 # `select!` arms unboxed); at opt-level 0 it overflowed either way on macOS (run
 # 41664993612), so the test no longer discriminated.
-[profile.ci-it.package.lgwks_bot]
+[profile.ci-it.package.lgwks_runtime]
 opt-level = 1
 
-# The Linux lgwks_bot shards and the macOS saturation rows: `ci-it` with
+# The Linux lgwks_runtime shards and the macOS saturation rows: `ci-it` with
 # dependencies at opt-level 0. A macOS saturation tenth built for 4 m 20 s
 # under `ci-it` and ran its tests in seconds (96086198a).
 # Cold, a bot-it shard spent 248 to 259 s building with dependencies at
 # opt-level 1 and was cancelled at the limit with its tests barely started
-# (run 41713569268). lgwks_bot keeps opt-level 1 for the stack-bound test above.
+# (run 41713569268). lgwks_runtime keeps opt-level 1 for the stack-bound test above.
 [profile.ci-bot]
 inherits = "ci-it"
 
 [profile.ci-bot.package."*"]
 opt-level = 0
 
-[profile.ci-bot.package.lgwks_bot]
+[profile.ci-bot.package.lgwks_runtime]
 opt-level = 1
 
 # blake3 is the one dependency the bot suites spend their time in: the journal

@@ -126,7 +126,7 @@ fn the_newest_changelog_row_is_the_manifests() -> TestResult {
         );
     }
     let scaffold = page("crates/lgwks-deps/src/bin/lgwks/new.rs")?;
-    for (constant, package) in [("BOT_VERSION", "lgwks_bot"), ("STD_VERSION", "lgwks_std")] {
+    for (constant, package) in [("BOT_VERSION", "lgwks_runtime"), ("STD_VERSION", "lgwks_std")] {
         let prefix = format!("const {constant}: &str = \"");
         let pinned = scaffold
             .lines()
@@ -163,7 +163,7 @@ fn context7_tags_the_newest_release() -> TestResult {
     }
     // Every manifest version is tagged too, one tag per crate. The newest row
     // alone let a crate that did not move in that cut keep an older tag: on
-    // 2026-11-21 the index named `lgwks_bot-v8.4.0` and `drishti-v0.1.5` while
+    // 2026-11-21 the index named `lgwks_runtime-v8.4.0` and `drishti-v0.1.5` while
     // the manifests carried 9.0.0 and 0.2.0.
     for directory in CRATES {
         let (name, version) = identity(directory)?;

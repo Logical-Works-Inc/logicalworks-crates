@@ -1,4 +1,4 @@
-# The `lgwks_bot` rig: where a tick goes
+# The `lgwks_runtime` rig: where a tick goes
 
 Part of the [measurement rigs](README.md); the headline is in
 [bot-headline.md](bot-headline.md).

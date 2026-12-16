@@ -40,7 +40,7 @@ Two behaviours changed, both in the direction the admission wanted:
 Both conditions of admission remain in force. They hold on either version, and
 the code does them. Effects are written by exclusive systems at named points.
 `Schedule::initialize` and ambiguity detection run at `Bot::build()` time. In
-0.20, `initialize` takes `&mut World`. `lgwks_bot::ecs` already calls it that
+0.20, `initialize` takes `&mut World`. `lgwks_runtime::ecs` already calls it that
 way, so the bump needed no source change.
 
 ## 2. `Changed<T>` precision

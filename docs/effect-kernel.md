@@ -12,7 +12,7 @@ ownership (#117), locator eligibility (#116), and cross-controller fencing (#120
 are separate surfaces and are not covered here.
 
 This page is for implementers and reviewers. The consumer-facing story is in
-[the guides](guides/lgwks-bot/index.md).
+[the guides](guides/lgwks-runtime/index.md).
 
 ## Why there is a kernel
 
@@ -44,7 +44,7 @@ stateDiagram-v2
     OutcomeObserved --> Verified: named predicate held
     Verified --> [*]
 ```
-`EventKind::next` encodes that order (`crates/lgwks-bot/src/journal.rs`). An
+`EventKind::next` encodes that order (`crates/lgwks-runtime/src/journal.rs`). An
 append that would skip a rung returns `JournalError::OutOfOrder` with the
 `expected` kind. When `expected` is `Some(Verified)` or `None`, the ladder is
 already complete: a second `OutcomeObserved` is a *repeat*, and it is an

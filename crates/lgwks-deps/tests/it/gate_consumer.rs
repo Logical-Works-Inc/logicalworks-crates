@@ -36,13 +36,13 @@ fn fail<T>(message: String) -> HelperResult<T> {
 
 /// A script the language accepts.
 const ACCEPTED: &str =
-    "lgwks_bot::script! {\n    flow add(x: u32) -> u32:\n        within 20ms:\n            x\n}\n";
+    "lgwks_runtime::script! {\n    flow add(x: u32) -> u32:\n        within 20ms:\n            x\n}\n";
 
 /// A second script the language accepts, under another name.
-const ADDED: &str = "lgwks_bot::script! {\n    flow double(x: u32) -> u32:\n        within 20ms:\n            x\n}\n";
+const ADDED: &str = "lgwks_runtime::script! {\n    flow double(x: u32) -> u32:\n        within 20ms:\n            x\n}\n";
 
 /// A script the language refuses: ending the process from a flow.
-const REFUSED: &str = "lgwks_bot::script! {\n    flow stop():\n        std::process::exit(1)\n}\n";
+const REFUSED: &str = "lgwks_runtime::script! {\n    flow stop():\n        std::process::exit(1)\n}\n";
 
 /// Scratch case numbers, so two tests on one machine never share one.
 static CASES: AtomicU64 = AtomicU64::new(0);

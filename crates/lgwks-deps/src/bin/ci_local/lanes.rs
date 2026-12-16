@@ -496,9 +496,9 @@ mod tests {
     fn lanes_dispatch_the_skill_hygiene_builtin() -> Result<(), Box<dyn std::error::Error>> {
         let fixture = crate::fixture::Fixture::claim(&std::env::temp_dir(), "lanes-skills")?;
         let root = fixture.path();
-        std::fs::create_dir_all(root.join("crates/lgwks-bot/src"))?;
+        std::fs::create_dir_all(root.join("crates/lgwks-runtime/src"))?;
         std::fs::write(root.join("SKILLS.md"), "# Skills\n")?;
-        std::fs::write(root.join("crates/lgwks-bot/src/lib.rs"), "//! doctests\n")?;
+        std::fs::write(root.join("crates/lgwks-runtime/src/lib.rs"), "//! doctests\n")?;
         let (children, env) = (crate::children::Children::new(false), BTreeMap::new());
         let context = crate::Context {
             root,

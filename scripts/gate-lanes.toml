@@ -96,7 +96,7 @@ reason = "a pull request's file list exists only in CI"
 id = "route"
 surfaces = "ci"
 required = true
-# ADR 0086: a pull request skips the lgwks_bot rows only when it changes none
+# ADR 0086: a pull request skips the lgwks_runtime rows only when it changes none
 # of their inputs and main's listings of those inputs are cached, which the
 # simulation lane then counts in their place.
 command = "if [ \"${INPUTS}\" = false ] && [ \"${LISTED}\" = true ]; then bot=false; fi"
@@ -242,7 +242,7 @@ required = true
 # Tests job they alone held the step at 441 s of a 513 s job.
 # CI runs this as two shards by setting PARTITION=slice:N/2 (nextest deprecates
 # `count:` as neither even nor stable); unset, it is the whole suite.
-# lgwks_bot's tests are not in this lane: the `tests-bot-full` and
+# lgwks_runtime's tests are not in this lane: the `tests-bot-full` and
 # `tests-bot-nodefault` lanes run them under the feature sets a consumer builds,
 # and the `build-verdict` row requires both with this one.
 # NEXTEST_BUILD is the cargo selection nextest builds and runs: unset, the whole
@@ -251,7 +251,7 @@ required = true
 # The scaffolded-app journeys are the `app-builds` lane: each is a nested cargo
 # build of a new app's whole dependency tree, and in a shard the two families
 # held one target lock and the step for 100 s (run 43144663118).
-command = "cargo nextest run ${NEXTEST_BUILD:---workspace --locked} -E 'not binary(storefront_consumers) and not package(lgwks_bot) and not (package(lgwks_deps) and binary(it) and (test(/^(lgwks_e2e|lgwks_json)::/) or test(=sim_lgwks_expand::expanded_app_passes_clippy) or test(=gate_consumer::sim_a_clean_consumer_passes_the_gate)))' ${PARTITION:+--partition $PARTITION}"
+command = "cargo nextest run ${NEXTEST_BUILD:---workspace --locked} -E 'not binary(storefront_consumers) and not package(lgwks_runtime) and not (package(lgwks_deps) and binary(it) and (test(/^(lgwks_e2e|lgwks_json)::/) or test(=sim_lgwks_expand::expanded_app_passes_clippy) or test(=gate_consumer::sim_a_clean_consumer_passes_the_gate)))' ${PARTITION:+--partition $PARTITION}"
 ci_step = "Run all workspace tests"
 
 [[lane]]
@@ -350,11 +350,11 @@ ci_step = "Prepare the checkout"
 id = "bot-shard-targets"
 surfaces = "ci"
 required = true
-# lgwks_bot full is built in two parts that name their test targets (bot-it:
+# lgwks_runtime full is built in two parts that name their test targets (bot-it:
 # `it`; bot-rest: the rest), so a target added to the crate
 # and named in neither would never run. This refuses that drift.
-command = '''test "$(cargo metadata --locked --format-version 1 --no-deps | jq -r '[.packages[] | select(.name == "lgwks_bot") | .targets[] | select(.kind == ["test"]) | .name] | sort | join(" ")')" = "ecs_tick heap_baseline it process_job sim_deep_cancel sim_review_path t03_non_yielding"'''
-ci_step = "Every lgwks_bot test target is in a bot shard"
+command = '''test "$(cargo metadata --locked --format-version 1 --no-deps | jq -r '[.packages[] | select(.name == "lgwks_runtime") | .targets[] | select(.kind == ["test"]) | .name] | sort | join(" ")')" = "ecs_tick heap_baseline it process_job sim_deep_cancel sim_review_path t03_non_yielding"'''
+ci_step = "Every lgwks_runtime test target is in a bot shard"
 
 [[lane]]
 id = "storefront-consumers"
@@ -380,8 +380,8 @@ surfaces = "local ci"
 required = true
 # CI runs it whole, beside the lgwks-std per-feature lanes; PARTITION=slice:N/M
 # shards it again if that job grows past its budget.
-command = "cargo nextest run -p lgwks_bot --all-targets --locked --no-default-features ${PARTITION:+--partition $PARTITION}"
-ci_step = "Run lgwks-bot no-default-feature tests"
+command = "cargo nextest run -p lgwks_runtime --all-targets --locked --no-default-features ${PARTITION:+--partition $PARTITION}"
+ci_step = "Run lgwks-runtime no-default-feature tests"
 
 [[lane]]
 id = "tests-std-full-build"
@@ -398,7 +398,7 @@ id = "tests-std-full"
 group = "bot-full"
 surfaces = "local ci"
 required = true
-# CI runs it whole, on the first lgwks-bot full shard, which builds the same
+# CI runs it whole, on the first lgwks-runtime full shard, which builds the same
 # feature set.
 command = "cargo nextest run -p lgwks_std --all-targets --locked --features full ${PARTITION:+--partition $PARTITION}"
 ci_step = "Run lgwks-std full-feature tests"
@@ -415,14 +415,14 @@ required = true
 # other three, and set the whole run's wall at 481 s. On macOS the `ci` profile
 # also leaves out the `sim_review_path` binary, which `tests-bot-saturation` runs
 # (`.config/nextest.toml`); on Linux the container run keeps every test.
-command = "cargo nextest run ${NEXTEST_BUILD:--p lgwks_bot --all-targets --locked --features full} --profile ci -E 'not test(saturation_r32_tier)' ${PARTITION:+--partition $PARTITION}"
-ci_step = "Run lgwks-bot async runner tests"
+command = "cargo nextest run ${NEXTEST_BUILD:--p lgwks_runtime --all-targets --locked --features full} --profile ci -E 'not test(saturation_r32_tier)' ${PARTITION:+--partition $PARTITION}"
+ci_step = "Run lgwks-runtime async runner tests"
 
 [[lane]]
 id = "acceptance-receipts"
 surfaces = "ci"
 required = true
-# The receipt, built from the JUnit reports the lgwks-bot jobs already wrote (the
+# The receipt, built from the JUnit reports the lgwks-runtime jobs already wrote (the
 # macOS rows, one directory each, against `t-rows-darwin.toml`, ADR 0042) and the
 # Linux and Windows legs' (`acceptance-junit`, one directory per leg). The
 # `acceptance-receipts` binary reads the XML and records into SQLite
@@ -457,7 +457,7 @@ surfaces = "local ci"
 required = true
 # The saturation family on its own, after `tests-bot-full` rather than in it:
 # left in, the tiers set one shard's tail. The `sim_review_path` binary's 42
-# review-path simulations and lgwks_bot's 164 `sim_scale` tests run here too
+# review-path simulations and lgwks_runtime's 164 `sim_scale` tests run here too
 # and not in `tests-bot-full` on macOS (`.config/nextest.toml`'s `ci` profile
 # filters them out there), so this lane lifts that filter with
 # `--ignore-default-filter` and writes the JUnit report the receipt reads.
@@ -469,8 +469,8 @@ required = true
 # binary. The default is taken only when SATURATION_BINARIES is unset (`-`, not
 # `:-`): run from an archive, CI sets it empty, because nextest refuses `--test`
 # beside `--archive-file` and SATURATION_FILTER already names both binaries.
-command = "cargo nextest run ${NEXTEST_BUILD:--p lgwks_bot --locked --features full} --profile ci --ignore-default-filter ${SATURATION_BINARIES---test sim_review_path} -E \"${SATURATION_FILTER:-binary(sim_review_path)}\" ${PARTITION:+--partition $PARTITION}"
-ci_step = "Run lgwks-bot saturation tiers"
+command = "cargo nextest run ${NEXTEST_BUILD:--p lgwks_runtime --locked --features full} --profile ci --ignore-default-filter ${SATURATION_BINARIES---test sim_review_path} -E \"${SATURATION_FILTER:-binary(sim_review_path)}\" ${PARTITION:+--partition $PARTITION}"
+ci_step = "Run lgwks-runtime saturation tiers"
 
 [[lane]]
 id = "tests-bot-darwin-trows"
@@ -483,8 +483,8 @@ platforms = ["darwin"]
 # with IT_FILTER naming the T-row modules. Unset, it is the whole `it` binary
 # and the library's unit tests under `full`. Without these jobs the receipt
 # reported 283 named tests not passing (run 41784471298).
-command = "cargo nextest run ${NEXTEST_BUILD:--p lgwks_bot --test it --lib --locked --features full} --profile ci -E \"${IT_FILTER:-binary(it) | binary_id(lgwks_bot)}\" ${PARTITION:+--partition $PARTITION}"
-ci_step = "Run lgwks-bot Darwin T-row tests"
+command = "cargo nextest run ${NEXTEST_BUILD:--p lgwks_runtime --test it --lib --locked --features full} --profile ci -E \"${IT_FILTER:-binary(it) | binary_id(lgwks_runtime)}\" ${PARTITION:+--partition $PARTITION}"
+ci_step = "Run lgwks-runtime Darwin T-row tests"
 
 [[lane]]
 id = "bench-async-fairness"
@@ -496,7 +496,7 @@ required = true
 # draining, and the lane fails if it ever accepts one. `--tiers` is the same gate
 # applied at every concurrency tier the contract names (100, 1k, 10k, 100k), so a
 # tier that drifts mid-run is caught at the round it drifted. `--matrix` drives
-# every workload row lgwks_bot can drive today and aborts on the first row that
+# every workload row lgwks_runtime can drive today and aborts on the first row that
 # fails, so a matrix with a skipped row cannot read as coverage. The unit tests
 # run first because the rig is its own workspace root: `cargo test --workspace`
 # never reaches them, and a regression test no lane runs cannot fail CI. All of
@@ -758,16 +758,16 @@ id = "clippy-feature-bot"
 group = "clippy"
 surfaces = "local ci"
 required = true
-command = "cargo clippy --locked --manifest-path crates/lgwks-bot/Cargo.toml --all-targets --all-features -- -D warnings"
-ci_step = "Clippy lgwks-bot with all features"
+command = "cargo clippy --locked --manifest-path crates/lgwks-runtime/Cargo.toml --all-targets --all-features -- -D warnings"
+ci_step = "Clippy lgwks-runtime with all features"
 
 [[lane]]
 id = "clippy-nodefault-bot"
 group = "clippy"
 surfaces = "local ci"
 required = true
-command = "cargo clippy --locked --manifest-path crates/lgwks-bot/Cargo.toml --all-targets --no-default-features -- -D warnings"
-ci_step = "Clippy lgwks-bot with no default features"
+command = "cargo clippy --locked --manifest-path crates/lgwks-runtime/Cargo.toml --all-targets --no-default-features -- -D warnings"
+ci_step = "Clippy lgwks-runtime with no default features"
 
 [[lane]]
 id = "clippy-nodefault"
@@ -787,7 +787,7 @@ id = "clippy-process-only"
 group = "clippy"
 surfaces = "local ci"
 required = true
-command = "cargo clippy --locked --manifest-path crates/lgwks-bot/Cargo.toml --all-targets --no-default-features --features process -- -D warnings"
+command = "cargo clippy --locked --manifest-path crates/lgwks-runtime/Cargo.toml --all-targets --no-default-features --features process -- -D warnings"
 ci_step = "Clippy process-only"
 
 # lgwks_std has no feature subsets (Director, 2026-10-13): every module is part
@@ -840,10 +840,10 @@ group = "check"
 surfaces = "local ci"
 required = true
 command = """\
-cargo check --locked --manifest-path crates/lgwks-bot/Cargo.toml --all-targets --no-default-features && \
-cargo check --locked --manifest-path crates/lgwks-bot/Cargo.toml --all-targets\
+cargo check --locked --manifest-path crates/lgwks-runtime/Cargo.toml --all-targets --no-default-features && \
+cargo check --locked --manifest-path crates/lgwks-runtime/Cargo.toml --all-targets\
 """
-ci_step = "Check lgwks-bot async feature matrix"
+ci_step = "Check lgwks-runtime async feature matrix"
 
 # The two resolutions above the default set, on a leg of their own: four
 # resolutions in one leg spent 5 m 33 s on a target that had never held them and
@@ -855,10 +855,10 @@ group = "check"
 surfaces = "local ci"
 required = true
 command = """\
-cargo check --locked --manifest-path crates/lgwks-bot/Cargo.toml --all-targets --features net,process,fs,signal && \
-cargo check --locked --manifest-path crates/lgwks-bot/Cargo.toml --all-targets --all-features\
+cargo check --locked --manifest-path crates/lgwks-runtime/Cargo.toml --all-targets --features net,process,fs,signal && \
+cargo check --locked --manifest-path crates/lgwks-runtime/Cargo.toml --all-targets --all-features\
 """
-ci_step = "Check lgwks-bot all-features matrix"
+ci_step = "Check lgwks-runtime all-features matrix"
 
 [[lane]]
 id = "feat-ast"
@@ -890,9 +890,9 @@ required = false
 # T22 row asserts on (ADR 0003). Measured 2026-10-22: 55 s, exit 0.
 command = """\
 rustup target add wasm32-wasip1 && \
-RUSTFLAGS="" cargo check --locked --manifest-path crates/lgwks-bot/Cargo.toml --target wasm32-wasip1 --features rt\
+RUSTFLAGS="" cargo check --locked --manifest-path crates/lgwks-runtime/Cargo.toml --target wasm32-wasip1 --features rt\
 """
-ci_step = "Check lgwks-bot WASI runtime boundary"
+ci_step = "Check lgwks-runtime WASI runtime boundary"
 needs = ["bin:rustup"]
 reason = "needs rustup and the wasm32-wasip1 target; skip by name when either is absent"
 
@@ -946,7 +946,7 @@ builtin = "readme-quickstart"
 ci_step = "Root README quickstart matches its compiled example"
 
 # ADR 0084: every skill loads in a harness, is routed, tags its fences and
-# includes its rust blocks as `lgwks_bot` doctests; a harness link into the tree
+# includes its rust blocks as `lgwks_runtime` doctests; a harness link into the tree
 # lands on a skill of its own name.
 [[lane]]
 id = "skill-hygiene"
@@ -1014,7 +1014,7 @@ command = "cargo run --locked -p lgwks_deps --bin check-gate-parity"
 id = "process-windows"
 surfaces = "local ci"
 required = false
-command = "cargo nextest run --locked -p lgwks_bot --no-default-features --features 'process,script,ephemeral' --test process_job --test it --cargo-profile dev --profile ci --no-fail-fast -E 'binary(process_job) | test(/_t[0-9]{2}$/)'"
+command = "cargo nextest run --locked -p lgwks_runtime --no-default-features --features 'process,script,ephemeral' --test process_job --test it --cargo-profile dev --profile ci --no-fail-fast -E 'binary(process_job) | test(/_t[0-9]{2}$/)'"
 ci_step = "Run the Windows containment and row tests"
 platforms = ["win32"]
 reason = "the job object is the Windows kernel's; every other host reports the lane skipped by name"
@@ -1057,8 +1057,8 @@ reason = "dedicated PR check row whose job name is the ruleset's required Clippy
 
 # The ruleset also requires "Build and workspace tests". The suites are built
 # once per platform into test archives and run from them in Linux and macOS
-# shards (the workspace suite, lgwks_bot full and its saturation shard), and
-# lgwks_bot at no default features runs in a job of its own; this row carries
+# shards (the workspace suite, lgwks_runtime full and its saturation shard), and
+# lgwks_runtime at no default features runs in a job of its own; this row carries
 # the required name and passes only when every job it needs passed, each by
 # name, where a pull request may skip only the merge queue's QUEUE_ONLY jobs
 # (ADR 0086), and, in a later step of the same job, the run's wall was at most

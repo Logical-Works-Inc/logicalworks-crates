@@ -2,7 +2,7 @@
 //!
 //! Source: run 45492643765, main's first push after kache landed. Every
 //! compiling job hit "The job has exceeded the maximum execution time of
-//! 5m0s" still compiling the workspace cold through kache (lgwks_bot alone
+//! 5m0s" still compiling the workspace cold through kache (lgwks_runtime alone
 //! took 3 m 53 s). A cancelled job drains no uploads ("uploads still queued
 //! are lost") and saves no build. So the next pull request, run 45498050734,
 //! read 30 of 403 units from the store and its required row ended at 323 s.

@@ -215,7 +215,7 @@ fn refusals_under(rng: &mut Rng, trace: &mut Trace) -> Result<(), Failure> {
         format!("{{\"mode\": \"{}\"}}", mode.run_label()),
     )?;
     let said = refusal(store::resume(&broken, mode, &commit))?;
-    ensure(said.contains("lgwks_bot_sha"), || {
+    ensure(said.contains("lgwks_runtime_sha"), || {
         format!("a manifest with no commit said: {said}")
     })?;
     trace.record(&commit);

@@ -101,7 +101,7 @@ fn the_ast_readme_defines_its_error_inside_the_wrapping_main() -> TestResult {
 
 #[test]
 fn the_bot_script_page_is_the_program_as_written() -> TestResult {
-    let page = repo_file("crates/lgwks-bot/README-script.md")?;
+    let page = repo_file("crates/lgwks-runtime/README-script.md")?;
     let block = first_rust_block(&page).ok_or("README-script.md has no runnable block")?;
     assert!(
         block.contains("fn main() -> Result<(), FlowError>"),

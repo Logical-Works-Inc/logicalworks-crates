@@ -3,7 +3,7 @@
 //! A [`RetryPolicy`](crate::retry::RetryPolicy) is a pure value: attempts,
 //! exponential backoff, and a total deadline. It performs no I/O, spawns no
 //! threads, and holds no clock: the caller sleeps (via
-//! [`task`] synchronously or `lgwks_bot::rt::time`
+//! [`task`] synchronously or `lgwks_runtime::rt::time`
 //! asynchronously) and checks
 //! [`deadline_exceeded`](crate::retry::RetryPolicy::deadline_exceeded)
 //! against its own clock. That split keeps this module in `core` with zero

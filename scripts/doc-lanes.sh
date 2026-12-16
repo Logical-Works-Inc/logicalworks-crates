@@ -44,7 +44,7 @@ doc() {
 # rather than `--all-features`, because `gpui` pulls `objc2`, which refuses to
 # compile off Apple targets.
 lane_all_features() {
-  doc -p lgwks_std -p lgwks_bot -p lgwks_ast --all-features
+  doc -p lgwks_std -p lgwks_runtime -p lgwks_ast --all-features
   doc -p lgwks_deps --features tokio-full
 }
 
@@ -54,7 +54,7 @@ lane_all_features() {
 # invocation for the same reason as the all-features lane: `--no-default-features`
 # disables the defaults of each selected package identically.
 lane_no_default_features() {
-  doc -p lgwks_std -p lgwks_bot -p lgwks_ast --no-default-features
+  doc -p lgwks_std -p lgwks_runtime -p lgwks_ast --no-default-features
 }
 
 # The set `cargo add lgwks_std` actually hands a consumer, which neither lane
@@ -62,7 +62,7 @@ lane_no_default_features() {
 # `--no-default-features` omits the module holding the link, so a default-on
 # to default-off link is invisible to both. One invocation, as above.
 lane_default() {
-  doc -p lgwks_std -p lgwks_bot -p lgwks_ast
+  doc -p lgwks_std -p lgwks_runtime -p lgwks_ast
 }
 
 # Each feature alone. This is the general case the two boundary lanes cannot

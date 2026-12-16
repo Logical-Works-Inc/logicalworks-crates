@@ -14,7 +14,7 @@ use std::mem::ManuallyDrop;
 use std::time::Duration;
 
 use ai_task_support::{Published, Stage};
-use lgwks_bot::rt::task::JoinSet;
+use lgwks_runtime::rt::task::JoinSet;
 
 pub use reference::PipelineError;
 

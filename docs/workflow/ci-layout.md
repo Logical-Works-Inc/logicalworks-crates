@@ -36,7 +36,7 @@ fork's pull request on the Director's Mac.
 | Runner | Jobs |
 |---|---|
 | `ubuntu-24.04-arm` (4 vCPU) | the Linux shards (in the baked `lgwks-ci` image on `rust:1.100.1-trixie`, ADR 0115; util-linux 2.41 `setpriv` applies Landlock, #337), the workspace build and simulation evidence, the evidence job, gate, advisories, std-full, no-default, docs, feature matrix, target matrix, portable storefront legs, the timing gates, Pages, both check rows |
-| `macos-15` (3 vCPU) | the platform gates alone, 11 jobs a run (ADR 0042): lgwks_std's Darwin seams and lgwks_bot's process binaries (through `churn-slot`, INV-CI-SLOT-1), the `_tNN` rows of the Darwin receipt, the Metal storefront, AppCUI; `ld64.lld` is the toolchain's `rust-lld` |
+| `macos-15` (3 vCPU) | the platform gates alone, 11 jobs a run (ADR 0042): lgwks_std's Darwin seams and lgwks_runtime's process binaries (through `churn-slot`, INV-CI-SLOT-1), the `_tNN` rows of the Darwin receipt, the Metal storefront, AppCUI; `ld64.lld` is the toolchain's `rust-lld` |
 | `windows-latest` | the platform gates alone: process containment and the `_tNN` rows of the Windows receipt, AppCUI Windows |
 
 ### A docs-only change
@@ -46,11 +46,11 @@ The `changes` job lists a pull request's files (ADR 0011). When every one is a
 suites are skipped and the gate decides. Its `check-docs` step holds every page
 the change touches to the docs bar. `Build and workspace tests` then reads the
 classification and the gate, and still holds the 300 s wall. A push to `main`
-runs everything. A pull request that changes no lgwks_bot input skips the bot rows (ADR 0086).
+runs everything. A pull request that changes no lgwks_runtime input skips the bot rows (ADR 0086).
 
 ### Each shard builds what it runs
 
-Each suite (the workspace without lgwks_bot, and lgwks_bot's `bot-rest` and
+Each suite (the workspace without lgwks_runtime, and lgwks_runtime's `bot-rest` and
 `bot-it-*` groups) is compiled in the job of each shard that runs it: lane
 `suite-build` lists the binaries, which builds them and runs none, and the run lane
 then takes `--partition slice:N/M`. This replaced a build-once archive whose upload,

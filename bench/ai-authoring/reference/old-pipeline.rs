@@ -1,4 +1,4 @@
-//! Reference solution — `pipeline`, OLD API (`lgwks_bot::rt`).
+//! Reference solution — `pipeline`, OLD API (`lgwks_runtime::rt`).
 //!
 //! The two fetches run concurrently through `join_all_bounded`; the error wave
 //! is inspected in input order so a failure names its stage; `timeout` carries
@@ -7,8 +7,8 @@
 use std::time::Duration;
 
 use ai_task_support::{Artifact, Published, Stage, StageError, StageName};
-use lgwks_bot::rt::task::{FanOutError, join_all_bounded};
-use lgwks_bot::rt::time;
+use lgwks_runtime::rt::task::{FanOutError, join_all_bounded};
+use lgwks_runtime::rt::time;
 
 #[derive(Debug)]
 pub enum PipelineError {

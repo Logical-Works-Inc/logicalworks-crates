@@ -39,17 +39,17 @@ path = "src/lib.rs"
 # window (`desktop`) is an optional storefront feature, never a direct edge
 # (docs/codebase.md, "Primary dependency surface"). The GPUI window left with
 # ADR 0097. `cli` is the `drishti` command, which orchestrates through
-# lgwks_bot's `script!`.
+# lgwks_runtime's `script!`.
 [features]
 default = ["cli"]
-cli = ["dep:lgwks_bot", "lgwks_bot/script"]
+cli = ["dep:lgwks_runtime", "lgwks_runtime/script"]
 desktop = ["lgwks_deps/desktop-preview"]
 
 [dependencies]
 lgwks_std = { workspace = true, default-features = false, features = ["trace", "json", "random"] }
 lgwks_ast = { workspace = true, default-features = false }
 lgwks_macros = { workspace = true }
-lgwks_bot = { workspace = true, optional = true }
+lgwks_runtime = { workspace = true, optional = true }
 lgwks_deps = { workspace = true, features = ["sqlite", "p256", "libm"] }
 
 # The property tests draw their cases from proptest; the edge is test-only and

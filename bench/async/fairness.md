@@ -10,7 +10,7 @@ author. `lgwks-deps check` discovers packages through Cargo's own
 arrangement `bench/` uses.
 
 It is a *separate* root from `bench/`, not a second binary in it, because
-`bench/` deliberately builds `lgwks_bot` with `rt` withdrawn so its measured path
+`bench/` deliberately builds `lgwks_runtime` with `rt` withdrawn so its measured path
 is exactly the ECS schedule. Cargo features are per-package and not per-binary,
 so a second binary there would have forced the async surface into that build and
 made its headline "no tokio edge is compiled" claim false.

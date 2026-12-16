@@ -20,12 +20,12 @@
 /// `LGWKS_STD`, `lgwksstd` and the bare prefix `lgwks_` are not estate crates.
 const ESTATE_CRATES: [&str; 10] = [
     "lgwks_std",
-    "lgwks_bot",
+    "lgwks_runtime",
     "lgwks_ast",
     "lgwks_deps",
     "lgwks_macros",
     "lgwks-std",
-    "lgwks-bot",
+    "lgwks-runtime",
     "lgwks-ast",
     "lgwks-deps",
     "lgwks-macros",
@@ -51,12 +51,12 @@ mod tests {
     fn every_published_crate_is_an_estate_crate() {
         for krate in [
             "lgwks_std",
-            "lgwks_bot",
+            "lgwks_runtime",
             "lgwks_ast",
             "lgwks_deps",
             "lgwks_macros",
             "lgwks-std",
-            "lgwks-bot",
+            "lgwks-runtime",
             "lgwks-ast",
             "lgwks-deps",
             "lgwks-macros",

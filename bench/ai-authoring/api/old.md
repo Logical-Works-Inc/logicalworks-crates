@@ -1,30 +1,30 @@
-# API sheet — the old surface: `lgwks_bot::rt`
+# API sheet — the old surface: `lgwks_runtime::rt`
 
 You may use only the items on this sheet plus `std` and `ai_task_support`. This is the
 low-level async surface. Every item below is a real public item of the crate.
 
 ## Entering async
 
-- `lgwks_bot::rt::runtime::Runtime` — an owned async runtime. Dropping it shuts
+- `lgwks_runtime::rt::runtime::Runtime` — an owned async runtime. Dropping it shuts
   it down and aborts unfinished tasks.
   - `fn new() -> std::io::Result<Runtime>`
   - `fn block_on<F: Future>(&self, future: F) -> F::Output`
   - `fn handle(&self) -> Handle`
   - `fn shutdown_timeout(self, timeout: std::time::Duration)`
-- `lgwks_bot::rt::runtime::block_on<F: Future>(future: F) -> F::Output` — build a
+- `lgwks_runtime::rt::runtime::block_on<F: Future>(future: F) -> F::Output` — build a
   current-thread runtime, drive one future, tear it down.
 - `Handle` — cloneable; `fn block_on<F: Future>(&self, future: F) -> F::Output`.
 
 ## Bounded fan-out
 
-- `pub async fn lgwks_bot::rt::task::join_all_bounded<F, T>(limit: usize, futures: impl IntoIterator<Item = F>) -> Result<Vec<T>, FanOutError>`
+- `pub async fn lgwks_runtime::rt::task::join_all_bounded<F, T>(limit: usize, futures: impl IntoIterator<Item = F>) -> Result<Vec<T>, FanOutError>`
   where `F: Future<Output = T> + Send + 'static, T: Send + 'static`.
   Runs every future, never more than `limit` at once, and returns their outputs
   in **input order**. Dropping the returned future aborts every unfinished task.
   It does **not** stop on the first error: inspect the results yourself.
 - `FanOutError` — `Panicked(JoinError)` (an input panicked), `Cancelled(JoinError)`,
   `Lost { index }`; implements `std::error::Error`.
-- `lgwks_bot::rt::task::JoinSet<T>` — a task set that owns what it starts.
+- `lgwks_runtime::rt::task::JoinSet<T>` — a task set that owns what it starts.
   Dropping the set aborts its remaining tasks.
   - `fn new() -> JoinSet<T>`
   - `fn spawn<F>(&mut self, future: F) -> AbortHandle`
@@ -36,7 +36,7 @@ low-level async surface. Every item below is a real public item of the crate.
 
 ## Supervision
 
-- `lgwks_bot::rt::supervise::Supervisor` — a bounded set of tasks that reports
+- `lgwks_runtime::rt::supervise::Supervisor` — a bounded set of tasks that reports
   how each ended and stops them when dropped.
   - `fn new(max_in_flight: usize) -> Supervisor`
   - `fn with_clock(max_in_flight: usize, clock: Clock) -> Supervisor`
@@ -62,7 +62,7 @@ low-level async surface. Every item below is a real public item of the crate.
 
 ## Cancellation
 
-- `lgwks_bot::rt::cancel::CancellationToken`
+- `lgwks_runtime::rt::cancel::CancellationToken`
   - `fn new() -> CancellationToken`, `fn cancel(&self)`, `fn is_cancelled(&self) -> bool`
   - `async fn cancelled(&self)`, `fn cancelled_owned(&self) -> impl Future<Output = ()> + Send + 'static`
   - `fn child_token(&self) -> CancellationToken`, `fn drop_guard(self) -> DropGuard`
@@ -70,17 +70,17 @@ low-level async surface. Every item below is a real public item of the crate.
 
 ## Time and sync
 
-- `lgwks_bot::rt::time::sleep(duration: std::time::Duration)` — `async fn`; the deadline is captured on first poll.
-- `lgwks_bot::rt::time::timeout<F: Future>(duration: Duration, future: F) -> Result<F::Output, Elapsed>`
-- `lgwks_bot::rt::time::{timeout_at, sleep_until, Instant}`.
-- `lgwks_bot::rt::sync::{mpsc, oneshot, broadcast, watch, Mutex, RwLock,
+- `lgwks_runtime::rt::time::sleep(duration: std::time::Duration)` — `async fn`; the deadline is captured on first poll.
+- `lgwks_runtime::rt::time::timeout<F: Future>(duration: Duration, future: F) -> Result<F::Output, Elapsed>`
+- `lgwks_runtime::rt::time::{timeout_at, sleep_until, Instant}`.
+- `lgwks_runtime::rt::sync::{mpsc, oneshot, broadcast, watch, Mutex, RwLock,
   Semaphore, Notify, Barrier}` — the engine's bounded channels and async locks,
   re-exported. Use `Semaphore` for a hand-built admission bound.
 
 ## A bounded fan-out in this API
 ```rust
-use lgwks_bot::rt::runtime::Runtime;
-use lgwks_bot::rt::task::join_all_bounded;
+use lgwks_runtime::rt::runtime::Runtime;
+use lgwks_runtime::rt::task::join_all_bounded;
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let runtime = Runtime::new()?;
     let futures = (0u64..100).map(|value| async move { value * 2 });
@@ -91,20 +91,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 ```
 ## Authority (per-call capabilities)
 
-- `lgwks_bot::cap::Cap` — `fn new(name: &str) -> Cap`. Shipped names:
+- `lgwks_runtime::cap::Cap` — `fn new(name: &str) -> Cap`. Shipped names:
   `Cap::NET`, `Cap::FS`, `Cap::SYS`, `Cap::NOTIFY`; any other string is a custom capability.
-- `lgwks_bot::gate::GrantSet` — `fn empty() -> GrantSet`, `fn grant(mut self, cap: Cap) -> Self`.
+- `lgwks_runtime::gate::GrantSet` — `fn empty() -> GrantSet`, `fn grant(mut self, cap: Cap) -> Self`.
 - Authority is separate from cancellation: a cancelled run stops, a refused run never starts.
 
 ## Supervised processes (`process` feature)
 
-- `lgwks_bot::rt::process::ProcessSpec`
+- `lgwks_runtime::rt::process::ProcessSpec`
   - `fn new(program: impl AsRef<OsStr>) -> ProcessSpec`
   - `fn arg(&mut self, arg: impl AsRef<OsStr>) -> &mut Self`
   - `fn capture_stdout(&mut self, limit: NonZeroUsize) -> &mut Self` — retain at most `limit` head bytes of standard output
   - `fn capture_stderr(&mut self, limit: NonZeroUsize) -> &mut Self`
   - `fn deadline(&mut self, deadline: Duration) -> &mut Self` — stop the whole group past the deadline
-- `lgwks_bot::rt::supervise::Supervisor::run_process(&mut self, spec: &ProcessSpec) -> Result<ProcessRun, ProcessRunError>` — run to completion under the supervisor's ceiling, deadline and process-group ownership; dropping the returned future stops the whole group.
+- `lgwks_runtime::rt::supervise::Supervisor::run_process(&mut self, spec: &ProcessSpec) -> Result<ProcessRun, ProcessRunError>` — run to completion under the supervisor's ceiling, deadline and process-group ownership; dropping the returned future stops the whole group.
 - `ProcessRun` — `fn exit_code(&self) -> Option<i32>`, `fn deadline_fired(&self) -> bool`, `fn stdout(&self) -> &CapturedStream`, `fn stderr(&self) -> &CapturedStream`.
 - `CapturedStream` — `fn bytes(&self) -> &[u8]` (the retained head), `fn total_bytes(&self) -> u64` (the exact total), `fn truncated(&self) -> bool`.
 - `ProcessRunError` — `Refused` (cancelled before the fork: nothing ran), `NotStarted { source }` (nothing ran), `AfterStart { source }` (ran; indeterminate).

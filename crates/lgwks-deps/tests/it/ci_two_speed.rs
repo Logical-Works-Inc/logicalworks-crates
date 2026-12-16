@@ -207,7 +207,7 @@ fn the_queue_runs_what_a_pull_request_skips() -> TestResult {
     );
     assert!(
         verdict("pr-unowned", "pull_request", "true", &routed)?,
-        "a pull request that leaves lgwks-bot alone skips the no-default suite (ADR 0127)"
+        "a pull request that leaves lgwks-runtime alone skips the no-default suite (ADR 0127)"
     );
     assert!(
         !verdict("queue-routed", "merge_group", "false", &routed)?,
@@ -248,7 +248,7 @@ fn a_row_that_caught_a_defect_runs_on_every_pull_request() -> TestResult {
 }
 
 /// The no-default suite's job `if`; `nodefault_runs` reads it for a pull request.
-const NODEFAULT: &str = "needs.changes.outputs.code == 'true' && needs.changes.outputs.bot != 'false' && (github.event_name != 'pull_request' || contains(needs.changes.outputs.own, ' all ') || contains(needs.changes.outputs.own, ' lgwks-bot '))";
+const NODEFAULT: &str = "needs.changes.outputs.code == 'true' && needs.changes.outputs.bot != 'false' && (github.event_name != 'pull_request' || contains(needs.changes.outputs.own, ' all ') || contains(needs.changes.outputs.own, ' lgwks-runtime '))";
 
 /// Whether `NODEFAULT` holds on a pull request with the `changes` outputs `written`.
 fn nodefault_runs(
@@ -258,13 +258,13 @@ fn nodefault_runs(
     let own = read("own").ok_or("the step wrote no `own`")?;
     Ok(read("code") == Some("true")
         && read("bot") != Some("false")
-        && (own.contains(" all ") || own.contains(" lgwks-bot ")))
+        && (own.contains(" all ") || own.contains(" lgwks-runtime ")))
 }
 
 /// Source: the risk review of PR 1335 (ci.yml, `tests_nodefault`): the test held only the
-/// `lgwks-bot` arm, so a change that dropped the ` all ` arm passed. Requirement proved: the job's
+/// `lgwks-runtime` arm, so a change that dropped the ` all ` arm passed. Requirement proved: the job's
 /// `if` is `NODEFAULT`, and driven by the `changes` step's real outputs it runs on a pull request
-/// that changes `lgwks_bot`, a workspace build input or has no listing, and skips one that leaves
+/// that changes `lgwks_runtime`, a workspace build input or has no listing, and skips one that leaves
 /// the bot suite's inputs alone.
 #[test]
 fn the_no_default_suite_runs_when_the_bot_suite_or_the_workspace_changes() -> TestResult {
@@ -278,7 +278,7 @@ fn the_no_default_suite_runs_when_the_bot_suite_or_the_workspace_changes() -> Te
     let fixture = crate::ci_changes::Fixture::new("nodefault", &[("Cargo.toml", "[workspace]\n")])?;
     let cases = [
         ("failed-listing", "", 1, true),
-        ("bot-source", "crates/lgwks-bot/src/lib.rs", 0, true),
+        ("bot-source", "crates/lgwks-runtime/src/lib.rs", 0, true),
         ("std-source", "crates/lgwks-std/src/fs.rs", 0, true),
         ("lock", "Cargo.lock", 0, true),
         ("std-test", "crates/lgwks-std/tests/fs.rs", 0, false),

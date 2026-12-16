@@ -9,7 +9,7 @@
 use std::time::Duration;
 
 use ai_task_support::{FetchError, Fetcher};
-use lgwks_bot::rt::task::{FanOutError, join_all_bounded};
+use lgwks_runtime::rt::task::{FanOutError, join_all_bounded};
 
 #[derive(Debug)]
 pub enum SolveError {

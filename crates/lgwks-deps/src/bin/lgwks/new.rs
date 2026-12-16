@@ -1,6 +1,6 @@
 //! `lgwks new <name>`: scaffold one app directory with one app file.
 //!
-//! The scaffold is two files: `<name>/Cargo.toml`, pinning the `lgwks_bot`
+//! The scaffold is two files: `<name>/Cargo.toml`, pinning the `lgwks_runtime`
 //! version and the features a serving app needs with a `[workspace]` table so
 //! the app stands alone, and `<name>/app.rs`, holding one `script!` block for
 //! a serving app. Nothing else is generated, and the user edits no generated
@@ -21,7 +21,7 @@ Scaffold <name>/Cargo.toml and <name>/app.rs: one serving app in one file.
 is refused rather than clobbered.
 ";
 
-/// The `lgwks_bot` release the scaffold pins, kept beside the workspace's.
+/// The `lgwks_runtime` release the scaffold pins, kept beside the workspace's.
 const BOT_VERSION: &str = "13.1.0";
 
 /// The `lgwks_std` release the scaffold pins, kept beside the workspace's.
@@ -51,7 +51,7 @@ name = \"@@NAME@@\"
 path = \"app.rs\"
 
 [dependencies]
-lgwks_bot = { version = \"=@@BOT@@\", default-features = false, features = [\"script\", \"edge\"] }
+lgwks_runtime = { version = \"=@@BOT@@\", default-features = false, features = [\"script\", \"edge\"] }
 lgwks_std = { version = \"=@@STD@@\", default-features = false, features = [\"json\"] }
 ";
 
@@ -64,9 +64,9 @@ const APP_TEMPLATE: &str = "\
 
 use std::io::Write as _;
 
-use lgwks_bot::script::{Scope, Tenant};
+use lgwks_runtime::script::{Scope, Tenant};
 
-lgwks_bot::script! {
+lgwks_runtime::script! {
     /// Serve one echo route until the scope stops.
     pub flow drafts(listen_on: u16) -> u16:
         let served = serve on port listen_on, at most 10 runs in flight:
@@ -79,7 +79,7 @@ lgwks_bot::script! {
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let port = port_from_env();
     let scope = Scope::root(Tenant::new(\"demo\")?);
-    let served = lgwks_bot::script::block_on(drafts(&scope, port))?;
+    let served = lgwks_runtime::script::block_on(drafts(&scope, port))?;
     writeln!(std::io::stdout().lock(), \"served on {served}\")?;
     Ok(())
 }
@@ -190,8 +190,8 @@ pub(crate) fn run(
 mod tests {
     use super::{BOT_VERSION, STD_VERSION, render};
 
-    /// `docs/releasing.md` §3: a release that moves `lgwks_bot` or `lgwks_std`
-    /// moves the scaffold's pin with it. On 2026-11-23 `lgwks_bot` 10.0.1 carried
+    /// `docs/releasing.md` §3: a release that moves `lgwks_runtime` or `lgwks_std`
+    /// moves the scaffold's pin with it. On 2026-11-23 `lgwks_runtime` 10.0.1 carried
     /// the private temp dir per child (ADR 0077) while the pin still said
     /// `=10.0.0`, so every new app would have started on the leaking runtime.
     /// This holds `render` to the workspace manifests, in a millisecond.
@@ -199,7 +199,7 @@ mod tests {
     fn render_pins_the_workspace_releases_exactly() -> Result<(), String> {
         let (manifest, app) = render("pins-app");
         for (package, directory, pinned) in [
-            ("lgwks_bot", "lgwks-bot", BOT_VERSION),
+            ("lgwks_runtime", "lgwks-runtime", BOT_VERSION),
             ("lgwks_std", "lgwks-std", STD_VERSION),
         ] {
             let path = format!("{}/../{directory}/Cargo.toml", env!("CARGO_MANIFEST_DIR"));

@@ -1,7 +1,7 @@
 //! The allocation counter every rig in this directory shares.
 //!
 //! One copy, included by path from both roots, for the same reason
-//! `crates/lgwks-bot/tests/sim/seed.rs` exists once: two copies of an instrument
+//! `crates/lgwks-runtime/tests/sim/seed.rs` exists once: two copies of an instrument
 //! that produces published numbers is two instruments, and a reader comparing
 //! two rigs would be comparing two different measurements under one name.
 //!

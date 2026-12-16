@@ -8,8 +8,8 @@
 //! Pure Rust, no third-party dependency; the only crate edge is the optional
 //! `trace` debug log, compiled out when that feature is off.
 //!
-//! The supported one-call path is through `lgwks_bot::script!`: a flow line
-//! names a codec function directly, as the `lgwks_bot` legacy-script test
+//! The supported one-call path is through `lgwks_runtime::script!`: a flow line
+//! names a codec function directly, as the `lgwks_runtime` legacy-script test
 //! shows.
 
 /// Jet (`.mdb`) and ACE (`.accdb`) database pages, catalogues and rows.

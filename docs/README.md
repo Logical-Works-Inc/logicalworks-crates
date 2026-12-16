@@ -14,19 +14,19 @@ the table is design history and contributor policy.
 | [`docs/choosing-a-crate.md`](choosing-a-crate.md) | Which crate and feature for a need, the exact dependency graph, and the default-feature caveat on the zero-dependency core. |
 | [`docs/should-i-use.md`](should-i-use.md) | The decision question a reader arrives with: who publishes this, when to use each crate, when not to, and what to use instead. |
 | [`docs/candidate-architecture.md`](candidate-architecture.md) | The search and retrieval crates drawn as a graph: each node, the candidates weighed, and the measurement that reverses the choice. |
-| [`docs/comparison-vs-temporal-tokio.md`](comparison-vs-temporal-tokio.md) | `lgwks_bot` against Temporal and raw tokio: tradeoffs, benchmarks and failure modes. |
+| [`docs/comparison-vs-temporal-tokio.md`](comparison-vs-temporal-tokio.md) | `lgwks_runtime` against Temporal and raw tokio: tradeoffs, benchmarks and failure modes. |
 | [`docs/guides/index.md`](guides/index.md) | Choose a crate, the versions in this tree, and the supported interface. |
-| [`docs/guides/lgwks-bot/index.md`](guides/lgwks-bot/index.md) | `lgwks_bot`: purpose, non-goals, and the supported versions. |
-| [`docs/guides/lgwks-bot/getting-started.md`](guides/lgwks-bot/getting-started.md) | One source, one condition, one effect, compiled and run. |
-| [`docs/guides/lgwks-bot/features.md`](guides/lgwks-bot/features.md) | Every `lgwks_bot` feature, and what `--no-default-features` removes. |
-| [`docs/guides/lgwks-bot/kernel.md`](guides/lgwks-bot/kernel.md) | `lgwks_bot::kernel`: the promised clock, journal, broker, lease, gate, effect and retry, and a shell to try each. |
-| [`docs/guides/lgwks-bot/authority.md`](guides/lgwks-bot/authority.md) | Admission, the `Auth` snapshot, and the no-sandbox boundary. |
-| [`docs/guides/lgwks-bot/failures.md`](guides/lgwks-bot/failures.md) | Poll failure, partial action failure, and unknown effect. |
-| [`docs/guides/lgwks-bot/background-work.md`](guides/lgwks-bot/background-work.md) | Bounded fan-out, supervision, and the cancellation limits. |
-| [`docs/guides/lgwks-bot/migrating-to-1-0.md`](guides/lgwks-bot/migrating-to-1-0.md) | What 1.0.0 removed, what replaces it, and the traps the compiler cannot show. |
-| [`docs/guides/lgwks-bot/sessions.md`](guides/lgwks-bot/sessions.md) | Support code (`#[doc(hidden)]`): validated guidance flows and the session runner. |
-| [`docs/guides/lgwks-bot/resolution.md`](guides/lgwks-bot/resolution.md) | Support code (`#[doc(hidden)]`): lexical and semantic resolution, and degraded verdicts. |
-| [`docs/guides/lgwks-bot/domains.md`](guides/lgwks-bot/domains.md) | Support code (`#[doc(hidden)]`): the domain registry, and what a spec's identifiers resolve to. |
+| [`docs/guides/lgwks-runtime/index.md`](guides/lgwks-runtime/index.md) | `lgwks_runtime`: purpose, non-goals, and the supported versions. |
+| [`docs/guides/lgwks-runtime/getting-started.md`](guides/lgwks-runtime/getting-started.md) | One source, one condition, one effect, compiled and run. |
+| [`docs/guides/lgwks-runtime/features.md`](guides/lgwks-runtime/features.md) | Every `lgwks_runtime` feature, and what `--no-default-features` removes. |
+| [`docs/guides/lgwks-runtime/kernel.md`](guides/lgwks-runtime/kernel.md) | `lgwks_runtime::kernel`: the promised clock, journal, broker, lease, gate, effect and retry, and a shell to try each. |
+| [`docs/guides/lgwks-runtime/authority.md`](guides/lgwks-runtime/authority.md) | Admission, the `Auth` snapshot, and the no-sandbox boundary. |
+| [`docs/guides/lgwks-runtime/failures.md`](guides/lgwks-runtime/failures.md) | Poll failure, partial action failure, and unknown effect. |
+| [`docs/guides/lgwks-runtime/background-work.md`](guides/lgwks-runtime/background-work.md) | Bounded fan-out, supervision, and the cancellation limits. |
+| [`docs/guides/lgwks-runtime/migrating-to-1-0.md`](guides/lgwks-runtime/migrating-to-1-0.md) | What 1.0.0 removed, what replaces it, and the traps the compiler cannot show. |
+| [`docs/guides/lgwks-runtime/sessions.md`](guides/lgwks-runtime/sessions.md) | Support code (`#[doc(hidden)]`): validated guidance flows and the session runner. |
+| [`docs/guides/lgwks-runtime/resolution.md`](guides/lgwks-runtime/resolution.md) | Support code (`#[doc(hidden)]`): lexical and semantic resolution, and degraded verdicts. |
+| [`docs/guides/lgwks-runtime/domains.md`](guides/lgwks-runtime/domains.md) | Support code (`#[doc(hidden)]`): the domain registry, and what a spec's identifiers resolve to. |
 | [`docs/guides/lgwks-std/index.md`](guides/lgwks-std/index.md) | `lgwks_std`: install, feature selection, and logging. |
 | [`docs/guides/lgwks-ast/index.md`](guides/lgwks-ast/index.md) | `lgwks_ast`: install, identify, parse and inspect, and where to go next. |
 | [`docs/guides/lgwks-ast/bounds-and-refusals.md`](guides/lgwks-ast/bounds-and-refusals.md) | The constants a checked parse applies and the seven refusals they answer. |
@@ -40,9 +40,9 @@ the table is design history and contributor policy.
 | [`docs/dependency-doctrine.md`](dependency-doctrine.md) | How a dependency is admitted, the replacement matrix, and where no equivalent exists. Read this before adding a crate. |
 | [`docs/deferral.md`](deferral.md) | The deferred crate catalog: what waits for day 0, each row's owner and measured trigger. |
 | [`docs/patches.md`](patches.md) | Upstream pins that never become forks, and the TLS provider path with its sealed exceptions. |
-| [`docs/async-parity.md`](async-parity.md) | The `lgwks_bot::rt` surface against tokio and the alternatives: the capability matrix, the open gaps, and the deliberate divergences. |
+| [`docs/async-parity.md`](async-parity.md) | The `lgwks_runtime::rt` surface against tokio and the alternatives: the capability matrix, the open gaps, and the deliberate divergences. |
 | [`docs/async-sdk-shape.md`](async-sdk-shape.md) | The async surface as an SDK: its shape, its invariants, and how to migrate. |
-| [`docs/declarative-orchestration.spec.md`](declarative-orchestration.spec.md) | The task-first front door: typed task, host and report, and straight-line typed results. Implemented in part as `lgwks_bot::task`; each requirement is owned by the falsifier rows that require it. |
+| [`docs/declarative-orchestration.spec.md`](declarative-orchestration.spec.md) | The task-first front door: typed task, host and report, and straight-line typed results. Implemented in part as `lgwks_runtime::task`; each requirement is owned by the falsifier rows that require it. |
 | [`docs/declarative-orchestration-composition.spec.md`](declarative-orchestration-composition.spec.md) | Part two of the task-first specification: composition, admission and repair, one registry and execution path, ownership and visibility. |
 | [`docs/orchestration-lifecycle.spec.md`](orchestration-lifecycle.spec.md) | Single-owner state, atomic fingerprint and value commits, attempt-bound evidence, readiness and process-tree ownership, and the durability boundary. |
 | [`docs/script-language.spec.md`](script-language.spec.md) | The `script!` language: one lexicon, one parser, one call per line, guarantees carried by words, and where the parser lives. Implemented. |
@@ -79,7 +79,7 @@ the table is design history and contributor policy.
 | [`docs/frontier.md`](frontier.md) | The state of the art across the nine areas this bot competes in, with measured anchors and the design decision each forces. |
 | [`docs/framework-comparison.md`](framework-comparison.md) | Why the field looks the same, the four axes it differs on, and the axis nobody occupies. |
 | [`docs/census-runtime.md`](census-runtime.md) | The runtime crate per module: lines, public items with no outside caller, imports, features and lanes, repeats, and the delete, merge and move lists. |
-| [`docs/production-readiness.md`](production-readiness.md) | Nine-axis production readiness of `lgwks_bot`, the case that it replaces non-AI automation and RPA, and the rows that currently fail their own gate. |
+| [`docs/production-readiness.md`](production-readiness.md) | Nine-axis production readiness of `lgwks_runtime`, the case that it replaces non-AI automation and RPA, and the rows that currently fail their own gate. |
 | [`docs/std-ast-deps-closure-matrix.md`](std-ast-deps-closure-matrix.md) | All twenty-four `lgwks_std` modules, `lgwks_ast` and `lgwks_deps`: each with its feature, its evidence state, the test that exists on the named revision, and its owning issue. |
 | [`docs/std-deps-capability-gaps.spec.md`](std-deps-capability-gaps.spec.md) | First-party (`ELIMINATE`) and storefront (`BOUNDARY`) specifications for open `lgwks_std` and `lgwks_deps` capability gaps (`#794`..`#854`), linking part two. |
 | [`docs/invariants-long-form.md`](invariants-long-form.md) | The reasoning, measurements and stated limits behind each one-line rule in `INVARIANTS.md`. |
@@ -116,5 +116,5 @@ the table is design history and contributor policy.
 | [`REQUIREMENTS.md`](../REQUIREMENTS.md) | The immutable product requirements, linking their six pages under `docs/requirements/`. |
 
 Each crate also carries its own README: [`lgwks_std`](../crates/lgwks-std/README.md),
-[`lgwks_bot`](../crates/lgwks-bot/README.md), [`lgwks_ast`](../crates/lgwks-ast/README.md), [`lgwks_macros`](../crates/lgwks-macros/README.md),
+[`lgwks_runtime`](../crates/lgwks-runtime/README.md), [`lgwks_ast`](../crates/lgwks-ast/README.md), [`lgwks_macros`](../crates/lgwks-macros/README.md),
 [`lgwks_deps`](../crates/lgwks-deps/README.md), [`lgwks_auth`](../crates/lgwks-auth/README.md), [`lgwks_search`](../crates/lgwks-search/README.md), [`lgwks_rag`](../crates/lgwks-rag/README.md), [`lgwks_gpu`](../crates/lgwks-gpu/README.md), [`drishti`](../crates/drishti/README.md).

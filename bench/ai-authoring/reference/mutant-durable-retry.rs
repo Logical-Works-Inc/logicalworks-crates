@@ -46,7 +46,7 @@ pub async fn solve(
         if opened.elapsed() > bound {
             break;
         }
-        lgwks_bot::rt::time::sleep(Duration::from_millis(10)).await;
+        lgwks_runtime::rt::time::sleep(Duration::from_millis(10)).await;
     }
     ai_task_support::diagnostic(format_args!("durable-retry mutant: the release never appeared"));
     Err(RecoverError::Deadline)

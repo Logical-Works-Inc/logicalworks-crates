@@ -1,4 +1,4 @@
-//! Reference solution — `aggregate`, OLD API (`lgwks_bot::rt`).
+//! Reference solution — `aggregate`, OLD API (`lgwks_runtime::rt`).
 //!
 //! The old primitive bounds concurrency but does not fail fast, so the author
 //! must start work in bounded waves of four and stop between them. That extra
@@ -7,8 +7,8 @@
 use std::time::Duration;
 
 use ai_task_support::{FetchError, Fetcher};
-use lgwks_bot::rt::task::{FanOutError, join_all_bounded};
-use lgwks_bot::rt::time;
+use lgwks_runtime::rt::task::{FanOutError, join_all_bounded};
+use lgwks_runtime::rt::time;
 
 #[derive(Debug)]
 pub enum SolveError {

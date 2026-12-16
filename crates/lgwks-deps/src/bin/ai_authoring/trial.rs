@@ -188,7 +188,7 @@ pub(super) fn run_trial(inputs: Inputs<'_>, judge: &dyn Judge) -> Result<Finishe
         orchestration_site_tokens: site_tokens,
         orchestration_token_list: inputs.bench.tokens.clone(),
         lockfile: inputs.bench.lockfile_note.clone(),
-        lgwks_bot_sha: inputs.commit.to_owned(),
+        lgwks_runtime_sha: inputs.commit.to_owned(),
         lib_rs: code.clone(),
         error: None,
     };

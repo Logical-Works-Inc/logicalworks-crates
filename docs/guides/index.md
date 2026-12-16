@@ -8,15 +8,15 @@ for the version you are installing.
 
 | You need | Crate | Guide |
 |---|---|---|
-| Orchestration with bounded fan-out, deadlines, retries under a shared budget and tenant-keyed steps, written as `script!` | `lgwks_bot` | [lgwks-bot](lgwks-bot/index.md) |
-| The proc-macro behind `script!`, used through `lgwks_bot` | `lgwks_macros` | [docs.rs](https://docs.rs/lgwks_macros) |
+| Orchestration with bounded fan-out, deadlines, retries under a shared budget and tenant-keyed steps, written as `script!` | `lgwks_runtime` | [lgwks-runtime](lgwks-runtime/index.md) |
+| The proc-macro behind `script!`, used through `lgwks_runtime` | `lgwks_macros` | [docs.rs](https://docs.rs/lgwks_macros) |
 | Hex, base64, timestamps, UUIDs, hashing, globs, LEB128, retry budgets, a single-threaded executor, and default structured debugging | `lgwks_std` | [lgwks-std](lgwks-std/index.md) |
 | One AST type across several languages, with bounded traversal, and the reader of the `script!` language | `lgwks_ast` | [lgwks-ast](lgwks-ast/index.md) |
 | A place to opt into a third-party stack, plus commands that prove no unowned dependency or missing debugger wiring entered a build | `lgwks_deps` | [lgwks-deps](lgwks-deps/index.md) |
 | Post-quantum signatures and sealing, credentials that name a key's holder, revocation lists that fail closed, and challenge sign-in | `lgwks_auth` | [README](../../crates/lgwks-auth/README.md) |
 | The Drishti frontend's brand tokens, ink effects, GPU residency model and desktop preview window | `drishti` | [docs.rs](https://docs.rs/drishti) |
 
-`lgwks_bot` depends on `lgwks_macros`, `lgwks_std`, `lgwks_ast` and
+`lgwks_runtime` depends on `lgwks_macros`, `lgwks_std`, `lgwks_ast` and
 `lgwks_deps`; `lgwks_macros` depends on `lgwks_ast`, `lgwks_deps` and
 `lgwks_std`; `lgwks_deps` depends on `lgwks_ast` and `lgwks_std`; `lgwks_auth` depends on
 `lgwks_deps` and `lgwks_std`; and `lgwks_ast`
@@ -36,8 +36,8 @@ tree's versions, and a test holds that table to the manifests.
 
 Five surfaces carry a compatibility promise. The
 orchestration surface is `script!`, `try_join!` and the `script` module of
-`lgwks_bot`, plus `lgwks_ast::script`. The [kernel surface](lgwks-bot/kernel.md)
-is `lgwks_bot::kernel`, for a host of flows (ADR 0021). The code-understanding surface is
+`lgwks_runtime`, plus `lgwks_ast::script`. The [kernel surface](lgwks-runtime/kernel.md)
+is `lgwks_runtime::kernel`, for a host of flows (ADR 0021). The code-understanding surface is
 `lgwks_ast`'s documented parser (`Language`, `try_parse`, `inspect_ast`,
 `ParseError`, `Diagnostic`) and scanner (`lgwks_ast::scan`). The admission
 surface is `lgwks_deps`'s gate (`check_dependencies`, `check_verdict`,
@@ -52,9 +52,9 @@ accurate about the tree they cite, and they are reference for contributors and
 for readers who accept that those paths can change in any release. Pages that
 cover only part of the history say so at the top:
 
-- [Guidance sessions](lgwks-bot/sessions.md)
-- [Resolution and degraded verdicts](lgwks-bot/resolution.md)
-- [The registry](lgwks-bot/domains.md)
+- [Guidance sessions](lgwks-runtime/sessions.md)
+- [Resolution and degraded verdicts](lgwks-runtime/resolution.md)
+- [The registry](lgwks-runtime/domains.md)
 
 ## How these pages cite
 

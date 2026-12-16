@@ -272,7 +272,7 @@ mod tests {
 
     /// The workspace the fixtures live in.
     fn workspace() -> BTreeSet<String> {
-        BTreeSet::from(["lgwks_std".to_owned(), "lgwks_bot".to_owned()])
+        BTreeSet::from(["lgwks_std".to_owned(), "lgwks_runtime".to_owned()])
     }
 
     /// Every example finding of the scratch repository as the disk holds it now.
@@ -332,7 +332,7 @@ mod tests {
         );
         assert_eq!(opening("``` has `inline` code```"), None, "inline code");
         assert_eq!(opening("``"), None, "two marks are not a fence");
-        let text = "````\n```\nlgwks_std::x();\n```\n````\nafter\n```\nlgwks_bot::y();\n";
+        let text = "````\n```\nlgwks_std::x();\n```\n````\nafter\n```\nlgwks_runtime::y();\n";
         assert_eq!(
             direct_fences(text, &workspace()),
             2,
@@ -346,10 +346,10 @@ mod tests {
     #[test]
     fn only_a_rust_block_calling_a_workspace_crate_without_script_is_counted() {
         let text = "```\nuse lgwks_std::json::Value;\n```\n\
-                    ```rust\nlet run = lgwks_bot::runner::new();\n```\n\
-                    ```rust\nuse lgwks_bot::script;\nscript! { let one = 1; }\n```\n\
+                    ```rust\nlet run = lgwks_runtime::runner::new();\n```\n\
+                    ```rust\nuse lgwks_runtime::script;\nscript! { let one = 1; }\n```\n\
                     ```toml\nlgwks_std = \"1\"\n```\n\
-                    ```rust\n// lgwks_std::x();\nlet note = \"lgwks_bot::y()\";\n```\n\
+                    ```rust\n// lgwks_std::x();\nlet note = \"lgwks_runtime::y()\";\n```\n\
                     ```rust\nuse serde::Serialize;\n```\n";
         assert_eq!(
             direct_fences(text, &workspace()),
@@ -394,7 +394,7 @@ mod tests {
         put(
             root,
             "crates/demo/src/lib.rs",
-            "//! ```\n//! use lgwks_std::json::Value;\n//! ```\n/// ```\n/// lgwks_bot::run();\n/// ```\n\
+            "//! ```\n//! use lgwks_std::json::Value;\n//! ```\n/// ```\n/// lgwks_runtime::run();\n/// ```\n\
              /// ```\n/// script! { let ok = 1; }\n/// ```\npub fn one() {}\n",
         )?;
         put(

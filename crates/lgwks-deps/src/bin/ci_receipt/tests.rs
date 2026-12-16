@@ -32,7 +32,7 @@ const COMPILE: &str = include_str!("../../../tests/fixtures/ci_receipt/compile-e
 const STEP_ONLY: &str = include_str!("../../../tests/fixtures/ci_receipt/step-only.log");
 
 /// The `NEXTEST_BUILD` flags of both real runs.
-const FLAGS: &str = "--workspace --exclude lgwks_bot --locked --cargo-profile ci-bot";
+const FLAGS: &str = "--workspace --exclude lgwks_runtime --locked --cargo-profile ci-bot";
 
 /// `lines` as a raw API log: each behind a timestamp and a space.
 pub(crate) fn raw(lines: &[&str]) -> String {

@@ -1,6 +1,6 @@
 //! The Linux leg of the gate: the two target cells for `aarch64-unknown-linux-gnu`
 //! (`lgwks_std --features full` and `lgwks_ast`), the workspace suite, the
-//! `lgwks_bot` full-feature suite and the AppCUI storefront, run on Linux.
+//! `lgwks_runtime` full-feature suite and the AppCUI storefront, run on Linux.
 //!
 //! A local gate often runs on macOS, and CI's Linux jobs run hosted. The
 //! supervisor and `lgwks_std::process` have Linux-only paths (`/proc` child

@@ -14,7 +14,7 @@ use std::path::Path;
 use std::sync::Mutex;
 use std::time::Duration;
 
-use lgwks_bot::clock::Clock;
+use lgwks_runtime::clock::Clock;
 
 use crate::rival_wire::{PARKED_WORD, key_of, parse_plan};
 

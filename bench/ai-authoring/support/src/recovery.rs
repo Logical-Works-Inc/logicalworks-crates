@@ -9,7 +9,7 @@
 //! The two halves are the whole task:
 //!
 //! - [`World::unit`] is a **durable unit**. It counts its own body, records the
-//!   value through [`lgwks_bot::script::remember`], and only then returns it. The
+//!   value through [`lgwks_runtime::script::remember`], and only then returns it. The
 //!   `remember` is what makes it replayable: after an interruption, a recorded
 //!   unit is replayed without its body running again. The per-index run counter
 //!   is what separates "replayed" from "ran again" — both return the same value,
@@ -22,7 +22,7 @@
 //!
 //! Every delay is drawn from the seeded SplitMix64 plan the rest of this crate
 //! uses, so a seed names one world and a run replays exactly. Every wait goes
-//! through [`lgwks_bot::rt::time::sleep`]; there is no `std::thread::sleep`.
+//! through [`lgwks_runtime::rt::time::sleep`]; there is no `std::thread::sleep`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -30,7 +30,7 @@ use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
-use lgwks_bot::script::{FlowError, Scope, remember};
+use lgwks_runtime::script::{FlowError, Scope, remember};
 
 /// A unit's delay, drawn from this crate's plan when the oracle configured none.
 ///
@@ -346,7 +346,7 @@ impl World {
             Some(override_delay) => override_delay,
             None => planned_delay(self.seed, index),
         };
-        lgwks_bot::rt::time::sleep(delay).await;
+        lgwks_runtime::rt::time::sleep(delay).await;
         if self.failures.contains(&index) {
             Err(UnitError::Unit { index })
         } else {

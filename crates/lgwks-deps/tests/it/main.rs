@@ -37,10 +37,10 @@ mod stub_index;
 
 /// The estate's one seed substrate: the generator and the replay trace every
 /// workspace simulation draws from, so a seed means one stream in every crate.
-#[path = "../../../lgwks-bot/tests/sim/seed.rs"]
+#[path = "../../../lgwks-runtime/tests/sim/seed.rs"]
 mod seed;
 /// The weighted coin and the trace's emptiness query, over the same core.
-#[path = "../../../lgwks-bot/tests/sim/seed_helpers.rs"]
+#[path = "../../../lgwks-runtime/tests/sim/seed_helpers.rs"]
 mod seed_helpers;
 
 /// The pages an agent starts from, held to the tree.
@@ -108,6 +108,8 @@ mod metadata_public_api;
 mod origin_binding;
 mod prop_parsers;
 mod prove_lane;
+/// A retired crate name spelled only in history (ADR 0052).
+mod retired_names;
 mod sdk_surface;
 /// The ADR index held to the record directory under seeded faults.
 mod sim_adr_index;

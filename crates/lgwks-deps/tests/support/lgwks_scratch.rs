@@ -244,7 +244,7 @@ fn workspace_dev_profile(root: &Path) -> Result<String, String> {
     Ok(table)
 }
 
-/// Points every app scaffolded under `dir` at this workspace's `lgwks_bot`
+/// Points every app scaffolded under `dir` at this workspace's `lgwks_runtime`
 /// and `lgwks_std`, through a `.cargo/config.toml` beside the app rather
 /// than inside it: the tree under test is what the app builds against, never
 /// the last release on crates.io, and the scaffold itself stays untouched.
@@ -255,7 +255,7 @@ fn patch_workspace(dir: &Path) -> Result<(), String> {
     std::fs::create_dir_all(&config).map_err(|error| format!("no cargo config: {error}"))?;
     let mut text = workspace_dev_profile(&root)?;
     text.push_str("\n[patch.crates-io]\n");
-    for (name, path) in [("lgwks_bot", "lgwks-bot"), ("lgwks_std", "lgwks-std")] {
+    for (name, path) in [("lgwks_runtime", "lgwks-runtime"), ("lgwks_std", "lgwks-std")] {
         let crate_dir = root.join("crates").join(path);
         text.push_str(
             format!(

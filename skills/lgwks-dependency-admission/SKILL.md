@@ -1,6 +1,6 @@
 ---
 name: lgwks-dependency-admission
-description: Use when adding, upgrading, or auditing a third-party dependency in a LogicalWorks repository, when `lgwks-deps check` refuses an edge (unregistered edge, consumer not allowed, requirement/source drift, kind not allowed, unused approval), or when deciding whether a crate belongs in lgwks_std, lgwks_bot, lgwks_ast, or the register. Covers the admission ladder, the APPROVED.toml schema, and the fail-closed rules.
+description: Use when adding, upgrading, or auditing a third-party dependency in a LogicalWorks repository, when `lgwks-deps check` refuses an edge (unregistered edge, consumer not allowed, requirement/source drift, kind not allowed, unused approval), or when deciding whether a crate belongs in lgwks_std, lgwks_runtime, lgwks_ast, or the register. Covers the admission ladder, the APPROVED.toml schema, and the fail-closed rules.
 ---
 
 # Adding a dependency to a gated LogicalWorks repo
@@ -13,7 +13,7 @@ Run every command from the repository root.
 ## 0. First, try not to add anything
 
 Read `docs/dependency-doctrine.md` and check the replacement matrix. If the
-capability is in `std`, `lgwks_std`, `lgwks_bot`, or `lgwks_ast`, stop: using
+capability is in `std`, `lgwks_std`, `lgwks_runtime`, or `lgwks_ast`, stop: using
 the crate directly is duplication and will be refused or reverted. If it is a
 general primitive with no equivalent, the correct answer is a new `lgwks_std`
 module (ELIMINATE), not a consumer-local dependency.
@@ -73,7 +73,7 @@ Rules the parser enforces:
 ## 3. Add the authored edge under its owner
 
 - Core primitive → `crates/lgwks-std` (its existing feature stack is settled).
-- Async, runners, actor roles → `crates/lgwks-bot`; its runtime engine is
+- Async, runners, actor roles → `crates/lgwks-runtime`; its runtime engine is
   selected through the `lgwks_deps` storefront's `tokio` feature.
 - Parsing → `crates/lgwks-ast`, the one parser.
 - **Everything else → an optional feature of `crates/lgwks-deps`**, the storefront:

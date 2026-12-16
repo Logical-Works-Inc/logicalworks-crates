@@ -14,8 +14,8 @@ Refuses: an `ask` with no `with (request)`.
 
 Guarantees: a truncated or undecodable output is refused typed, never decoded into a claim (decoupled); under a run store a resume replays the recorded answer and never calls the model twice; another prompt is refused typed (ephemeral); under a `justify` token rule each call reserves its budget before the model and settles to the bill; racing asks never spend past the allowance (hyperscale); an `ask` with no request is refused at the word, naming the form (idiomatic).
 ```text
-flow draft(model: &lgwks_bot::proposal::StubModel) -> String:
-    let reply: String = ask model with (lgwks_bot::script::AskRequest::default())
+flow draft(model: &lgwks_runtime::proposal::StubModel) -> String:
+    let reply: String = ask model with (lgwks_runtime::script::AskRequest::default())
     give back reply
 ```
 
@@ -29,7 +29,7 @@ Refuses: a `send` with no `with <payload>`.
 
 Guarantees: the intent is durable before dispatch, the unknown stays unknown, and nothing dispatches twice (ephemeral); a `send` with no payload is refused at the word, naming the form (idiomatic).
 ```text
-flow mail(mailer: &StubMailer, payload: Vec<u8>) -> lgwks_bot::script::SendOutcome:
+flow mail(mailer: &StubMailer, payload: Vec<u8>) -> lgwks_runtime::script::SendOutcome:
     let outcome = send mailer with (payload)
     give back outcome
 ```

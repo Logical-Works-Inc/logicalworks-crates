@@ -45,7 +45,7 @@ fn three() -> Vec<FreshnessResult> {
                 stale: true,
             }),
             None,
-            &["lgwks_bot".to_owned()],
+            &["lgwks_runtime".to_owned()],
         ),
         FreshnessResult::failed("tokio", "1.0.0", &[], "HTTP 503".to_owned()),
     ]
@@ -97,7 +97,7 @@ fn the_table_shows_version_via_and_failure_in_their_columns() -> TestResult {
         .find(|line| line.starts_with("bevy_ecs"))
         .ok_or("no bevy_ecs row")?;
     assert!(
-        bevy.contains("0.20.0") && bevy.contains("YES") && bevy.contains("lgwks_bot"),
+        bevy.contains("0.20.0") && bevy.contains("YES") && bevy.contains("lgwks_runtime"),
         "a stale row shows the newest version, the mark and its edge: {bevy}"
     );
     let tokio = lines
@@ -204,7 +204,7 @@ fn the_json_has_a_fixed_set_of_keys_and_an_array_of_edges() -> TestResult {
     assert_eq!(bevy["latest"], "0.20.0", "the newest version");
     assert_eq!(
         bevy["via"].get(0).and_then(Value::as_str),
-        Some("lgwks_bot"),
+        Some("lgwks_runtime"),
         "the edge"
     );
     assert!(

@@ -11,7 +11,7 @@ prior_knowledge:
   - Assumes an inspection API is a log. It is not: it is a bounded read of the
     owner's own state.
 start:
-  installation: lgwks-bot built with the `rt`, `time` and `sync` features; a
+  installation: lgwks-runtime built with the `rt`, `time` and `sync` features; a
     runtime the test owns.
   state: a supervisor with an in-flight ceiling, some tasks on it, and a
     deadline the test wants to control.

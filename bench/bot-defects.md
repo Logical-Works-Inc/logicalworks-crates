@@ -1,4 +1,4 @@
-# The `lgwks_bot` rig: a defect it found, what it excludes, and what the multiplier buys
+# The `lgwks_runtime` rig: a defect it found, what it excludes, and what the multiplier buys
 
 Part of the [measurement rigs](README.md).
 
@@ -34,7 +34,7 @@ any dotted name by convention, so nothing prevented one.
 
 **The fix has since landed.** Capability lists are a set, so the sorted
 representation is now the only one: `Auth::new` sorts and de-duplicates at mint
-(`crates/lgwks-bot/src/cap.rs`), and both the membership question
+(`crates/lgwks-runtime/src/cap.rs`), and both the membership question
 (`covers_cap`) and the coverage question (`uncovered`) are binary searches over
 that sorted slice. The product this table
 measures moves from `required.len() * granted.len()` to

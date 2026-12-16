@@ -19,7 +19,7 @@
 //! stream on every target and in every release: a change to either is a
 //! breaking change to this crate, and the reference vectors in this module's
 //! tests pin it. It is the same stream as the estate's test-side substrate
-//! (`lgwks-bot/tests/sim/seed.rs`, which `lgwks_ast` includes because it does
+//! (`lgwks-runtime/tests/sim/seed.rs`, which `lgwks_ast` includes because it does
 //! not depend on this crate), so a seed recorded against any crate's
 //! simulations draws the same words here.
 //!

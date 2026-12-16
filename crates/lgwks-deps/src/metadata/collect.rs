@@ -263,7 +263,7 @@ fn metadata_args(manifest: OsString, resolve: Resolve) -> Vec<OsString> {
 
 /// One workspace member, with the directory holding its manifest.
 ///
-/// Scope resolution needs the directory: a scope of `lgwks_bot::verb` is only
+/// Scope resolution needs the directory: a scope of `lgwks_runtime::verb` is only
 /// real if `verb` is a module of *that* package, and the package name alone
 /// does not say where its sources are.
 ///

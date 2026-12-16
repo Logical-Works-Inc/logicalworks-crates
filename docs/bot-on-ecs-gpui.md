@@ -51,7 +51,7 @@ transfer directly, and they are all about durability rather than concurrency.
 
 1. **Derive queue membership; never store it.** bors's `Patch` has no "queued"
    flag: "queued" is a *query* (`open AND no active-batch link`). A stored enum
-   is a second source of truth that drifts on crash. In `lgwks_bot` terms: a
+   is a second source of truth that drifts on crash. In `lgwks_runtime` terms: a
    chain's readiness is a predicate over observed facts, not a field.
 2. **One idempotent reconciler; events only wake it.** The webhook and the timer
    call the same guarded transition. Recompute ordering from durable rows each

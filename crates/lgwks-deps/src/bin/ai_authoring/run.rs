@@ -450,7 +450,7 @@ pub(super) fn run(
     let profiles = profile_names(bench, options);
     let summary = render(&[
         ("generated_by", Value::from(GENERATED_BY)),
-        ("lgwks_bot_sha", Value::from(commit.as_str())),
+        ("lgwks_runtime_sha", Value::from(commit.as_str())),
         (
             "protocol",
             protocol(bench, &profiles, choices.max_repairs, &planned.skipped),

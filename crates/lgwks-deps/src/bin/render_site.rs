@@ -149,7 +149,7 @@ const CRATES: [Crate; 10] = [
         summary: "JSON, RON and wire codecs, blocking HTTP, retry policies, time, ids, hashing, globs and structured logging — no async runtime required",
     },
     Crate {
-        name: "lgwks_bot",
+        name: "lgwks_runtime",
         summary: "Orchestration you cannot write wrongly: script! flows with bounded fan-out, deadlines, retries under one budget, tenant-keyed steps, and a capability proof checked before every verb",
     },
     Crate {
@@ -158,7 +158,7 @@ const CRATES: [Crate; 10] = [
     },
     Crate {
         name: "lgwks_macros",
-        summary: "The syntax of script!, reached through lgwks_bot rather than depended on directly",
+        summary: "The syntax of script!, reached through lgwks_runtime rather than depended on directly",
     },
     Crate {
         name: "lgwks_deps",
@@ -410,9 +410,9 @@ fn render_index(abilities: &catalog::Catalog, links: &Links) -> Result<String, E
         "<li>you want an agent framework, an async runtime, or a distributed system;</li>\n",
     );
     html.push_str(
-        "<li>file-level copyleft is a problem (<code>lgwks_bot</code> is MPL-2.0).</li>\n",
+        "<li>file-level copyleft is a problem (<code>lgwks_runtime</code> is MPL-2.0).</li>\n",
     );
-    html.push_str("</ul>\n</div>\n</div>\n<h2>Start</h2>\n<pre><code>cargo add lgwks_std --features json,http\ncargo add lgwks_bot\ncargo install lgwks_deps &amp;&amp; lgwks-deps init . &amp;&amp; lgwks-deps check .</code></pre>\n");
+    html.push_str("</ul>\n</div>\n</div>\n<h2>Start</h2>\n<pre><code>cargo add lgwks_std --features json,http\ncargo add lgwks_runtime\ncargo install lgwks_deps &amp;&amp; lgwks-deps init . &amp;&amp; lgwks-deps check .</code></pre>\n");
     writeln!(html, "<h2>Read more</h2>\n<ul>\n<li><a href=\"{repository}/blob/main/docs/should-i-use.md\">Should I use logicalworks-crates?</a> — the honest decision guide, including where each crate is the wrong choice.</li>").map_err(|cause| Error::Render { cause })?;
     writeln!(
         html,
@@ -420,7 +420,7 @@ fn render_index(abilities: &catalog::Catalog, links: &Links) -> Result<String, E
     )
     .map_err(|cause| Error::Render { cause })?;
     writeln!(html, "<li><a href=\"{repository}/blob/main/llms.txt\">llms.txt</a> — one fetch for an agent that needs the index.</li>\n</ul>").map_err(|cause| Error::Render { cause })?;
-    html.push_str("<footer>Published by Logical Works Incorporated. <code>lgwks_std</code>, <code>lgwks_ast</code>, <code>lgwks_deps</code> and <code>drishti</code> are Apache-2.0; <code>lgwks_bot</code> is MPL-2.0. This page is not affiliated with LogicWorks circuit-design software.</footer>\n</body>\n</html>\n");
+    html.push_str("<footer>Published by Logical Works Incorporated. <code>lgwks_std</code>, <code>lgwks_ast</code>, <code>lgwks_deps</code> and <code>drishti</code> are Apache-2.0; <code>lgwks_runtime</code> is MPL-2.0. This page is not affiliated with LogicWorks circuit-design software.</footer>\n</body>\n</html>\n");
     Ok(html)
 }
 

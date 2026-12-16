@@ -3,7 +3,7 @@
 Continued in: [Benchmarks](frontier-benchmarks.md), [Task mining](frontier-task-mining.md), [Workflow verification](frontier-workflow-verification.md), [Capability authority](frontier-capability-authority.md), [Mixed initiative](frontier-mixed-initiative.md), [Tamper-evident logs](frontier-tamper-evident-logs.md), [Uncertainty and abstention](frontier-uncertainty-abstention.md), [The synthesis](frontier-synthesis.md).
 
 Status: reference. What the state of the art is, and what it decides for
-`lgwks_bot`. Companion to [`guidance-runner-spec.md`](guidance-runner-spec.md) and
+`lgwks_runtime`. Companion to [`guidance-runner-spec.md`](guidance-runner-spec.md) and
 [`estate-asset-inventory.md`](estate-asset-inventory.md).
 
 ## Why this exists

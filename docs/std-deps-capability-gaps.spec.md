@@ -1,6 +1,6 @@
 # System and ecosystem capability gaps: first-party elimination
 
-This specification defines the first-party (`ELIMINATE`) designs for `lgwks_std`, `lgwks_bot`, `lgwks_macros`, and `lgwks_deps` capability gaps (`#798`, `#814`, `#808`, `#851`, `#842`, `#837`, and `#799`). It is the target, and the last column below says where each row stands. [ADR 0014](adr/0014-std-and-deps-capability-gaps.md) says what landed. Storefront boundary specifications (`#841`, `#849`, `#848`, `#794`, `#840`, `#833`, `#846`, `#854`, `#850`, `#836`, and `#838`) continue in [part two](std-deps-storefront-gaps.spec.md), and the governing architectural decision is [ADR 0014](adr/0014-std-and-deps-capability-gaps.md).
+This specification defines the first-party (`ELIMINATE`) designs for `lgwks_std`, `lgwks_runtime`, `lgwks_macros`, and `lgwks_deps` capability gaps (`#798`, `#814`, `#808`, `#851`, `#842`, `#837`, and `#799`). It is the target, and the last column below says where each row stands. [ADR 0014](adr/0014-std-and-deps-capability-gaps.md) says what landed. Storefront boundary specifications (`#841`, `#849`, `#848`, `#794`, `#840`, `#833`, `#846`, `#854`, `#850`, `#836`, and `#838`) continue in [part two](std-deps-storefront-gaps.spec.md), and the governing architectural decision is [ADR 0014](adr/0014-std-and-deps-capability-gaps.md).
 
 ## 1. Admission classification
 
@@ -9,8 +9,8 @@ Every capability gap resolves to Rung 5 (`ELIMINATE` in-tree with zero new third
 | Issues | Capability | Rung | Owner surface | State |
 |---|---|---|---|---|
 | `#798` | Single process-table snapshot across `N` roots | Rung 5 (`ELIMINATE`) | `lgwks_std::process` | shipped |
-| `#814`, `#808` | Inherited-FD passing and pipe start gate | Rung 5 (`ELIMINATE`) | `lgwks_std::process`, `lgwks_bot::rt` | #808 shipped, #814 open |
-| `#851` | Full FoundationDB tuple codec and ECS `EntityUuid` | Rung 5 (`ELIMINATE`) | `lgwks_std::id::tuple`, `lgwks_bot::ecs` | codec shipped, ECS half removed and open |
+| `#814`, `#808` | Inherited-FD passing and pipe start gate | Rung 5 (`ELIMINATE`) | `lgwks_std::process`, `lgwks_runtime::rt` | #808 shipped, #814 open |
+| `#851` | Full FoundationDB tuple codec and ECS `EntityUuid` | Rung 5 (`ELIMINATE`) | `lgwks_std::id::tuple`, `lgwks_runtime::ecs` | codec shipped, ECS half removed and open |
 | `#842` | Typed `std::error::Error` derive without `thiserror` | Rung 5 (`ELIMINATE`) | `lgwks_macros`, `lgwks_ast` | shipped |
 | `#837` | Deterministic IEEE 754 transcendental float math | Rung 5 (`ELIMINATE`) | `lgwks_std::math` | removed and open |
 | `#799` | Local RustSec advisory-db evaluation | Rung 5 (`ELIMINATE`) | `lgwks_deps::advisories` | shipped |
@@ -35,7 +35,7 @@ Every capability gap resolves to Rung 5 (`ELIMINATE` in-tree with zero new third
 
 ## 4. FoundationDB tuple layer and ECS identity surface (`#851`)
 
-[ADR 0010](adr/0010-estate-uuid-replaces-the-uuid-crate.md) shipped `Uuid::now_v7` and UUID tuple code `0x30` while declining `serde` on `Uuid`. `lgwks_std::id::tuple` completes the wire format and `lgwks_bot::ecs` binds it to entities:
+[ADR 0010](adr/0010-estate-uuid-replaces-the-uuid-crate.md) shipped `Uuid::now_v7` and UUID tuple code `0x30` while declining `serde` on `Uuid`. `lgwks_std::id::tuple` completes the wire format and `lgwks_runtime::ecs` binds it to entities:
 
 | Typecode | `Element<'a>` variant | Lexicographic wire encoding |
 |---|---|---|
@@ -48,7 +48,7 @@ Every capability gap resolves to Rung 5 (`ELIMINATE` in-tree with zero new third
 | `0x30` | `Uuid(Uuid)` | `0x30` + 16 raw network-order bytes |
 | `0x32` / `0x33` | `Versionstamp80` / `96` | `0x32` + 10 bytes / `0x33` + 12 bytes |
 
-- **Bounds and ECS index.** `pack_elements` and `unpack_elements` enforce `MAX_TUPLE_DEPTH = 32`, `MAX_TUPLE_ELEMENTS = 1_024`, and `MAX_TUPLE_KEY_BYTES = 10_000`. `lgwks_bot::ecs` adds `EntityUuid(pub Uuid)` and `TenantEntityIndex` keyed by `(Tenant, Uuid)` packed as `0x02 <tenant> 0x00 0x30 <uuid>`.
+- **Bounds and ECS index.** `pack_elements` and `unpack_elements` enforce `MAX_TUPLE_DEPTH = 32`, `MAX_TUPLE_ELEMENTS = 1_024`, and `MAX_TUPLE_KEY_BYTES = 10_000`. `lgwks_runtime::ecs` adds `EntityUuid(pub Uuid)` and `TenantEntityIndex` keyed by `(Tenant, Uuid)` packed as `0x02 <tenant> 0x00 0x30 <uuid>`.
 - **Falsifier.** `id::sim_tuple` (`sim_tuple_full_all_twelve_typecodes_pack_and_unpack_correctly`, `sim_fdb_tuple_element_lexicographical_bijection`) checks seeded compound keys against a model of the wire format and pairwise lexicographic order preservation.
 
 ## 5. Error derive (`#842`), float math (`#837`), and RustSec evaluator (`#799`)

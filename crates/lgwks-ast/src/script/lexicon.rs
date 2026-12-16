@@ -420,7 +420,7 @@ pub struct Word {
     kind: Kind,
     /// Where it may stand.
     position: Position,
-    /// The `lgwks_bot::script` primitive the word expands to a call of.
+    /// The `lgwks_runtime::script` primitive the word expands to a call of.
     primitive: &'static str,
     /// Its written forms.
     forms: &'static [Form],
@@ -455,7 +455,7 @@ impl Word {
         self.position
     }
 
-    /// The `lgwks_bot::script` primitive the word expands to a call of, as
+    /// The `lgwks_runtime::script` primitive the word expands to a call of, as
     /// Markdown: code in backticks, and prose, such as a word that expands to
     /// plain Rust, as prose.
     ///

@@ -64,7 +64,7 @@ pub(super) struct Record {
     /// What the record says about the lock the trial built from.
     pub(super) lockfile: String,
     /// The commit the trial ran at.
-    pub(super) lgwks_bot_sha: String,
+    pub(super) lgwks_runtime_sha: String,
     /// The solution.
     pub(super) lib_rs: String,
     /// Why the trial crashed, when it did.
@@ -165,7 +165,7 @@ impl Record {
             orchestration_site_tokens: BTreeMap::new(),
             orchestration_token_list: tokens.to_vec(),
             lockfile: String::new(),
-            lgwks_bot_sha: commit.to_owned(),
+            lgwks_runtime_sha: commit.to_owned(),
             lib_rs: String::new(),
             error: Some(error),
         }
@@ -249,7 +249,7 @@ impl Record {
             ),
         );
         put("lockfile", Value::from(self.lockfile.clone()));
-        put("lgwks_bot_sha", Value::from(self.lgwks_bot_sha.clone()));
+        put("lgwks_runtime_sha", Value::from(self.lgwks_runtime_sha.clone()));
         put("lib_rs", Value::from(self.lib_rs.clone()));
         if let Some(ref why) = self.error {
             put("error", Value::from(why.clone()));
@@ -283,7 +283,7 @@ impl Record {
             orchestration_site_tokens: sites_of(object)?,
             orchestration_token_list: words_of(object, "orchestration_token_list")?,
             lockfile: text_of(object, "lockfile")?,
-            lgwks_bot_sha: text_of(object, "lgwks_bot_sha")?,
+            lgwks_runtime_sha: text_of(object, "lgwks_runtime_sha")?,
             lib_rs: text_of(object, "lib_rs")?,
             error: text_of(object, "error"),
         };

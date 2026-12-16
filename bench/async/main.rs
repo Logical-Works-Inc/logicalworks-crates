@@ -1,4 +1,4 @@
-//! Matched-semantics async comparison: `lgwks_bot::rt::supervise::Supervisor`
+//! Matched-semantics async comparison: `lgwks_runtime::rt::supervise::Supervisor`
 //! against pinned raw Tokio `JoinSet` + `Semaphore` + `CancellationToken`.
 //!
 //! # The fairness gate, and why it exists here
@@ -515,7 +515,7 @@ fn main() -> Result<(), BenchError> {
         return block_on_report(workers, || tier_ladder(json.as_deref()));
     }
 
-    info!("lgwks_bot async matched-semantics comparison (facade vs raw tokio)");
+    info!("lgwks_runtime async matched-semantics comparison (facade vs raw tokio)");
     info!("Every round is paired and gated on identical work; a mismatch aborts the run.\n");
 
     let scenarios: [(&str, usize, usize); 4] = [

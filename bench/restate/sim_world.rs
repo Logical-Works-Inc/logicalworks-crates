@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use std::task::{Context, Poll, Waker};
 use std::time::Duration;
 
-use lgwks_bot::clock::Clock;
+use lgwks_runtime::clock::Clock;
 use lgwks_std::seeded::Seeded;
 
 use crate::world::{Call, World, WorldError};

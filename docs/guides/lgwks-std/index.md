@@ -96,7 +96,7 @@ This table is the common subset; the [reference](reference.md) lists all twenty-
 
 ## Where to go next
 
-- [lgwks_bot](../lgwks-bot/index.md) for capability-gated automation. Every
+- [lgwks_runtime](../lgwks-runtime/index.md) for capability-gated automation. Every
   build of it keeps `json`, `hash`, `trace` and `random` here, and its `net` feature adds `http`.
 - [lgwks_ast](../lgwks-ast/index.md) for the parser and the diagnostic derive.
 - [lgwks_deps](../lgwks-deps/index.md) if you want the admission gate on your own

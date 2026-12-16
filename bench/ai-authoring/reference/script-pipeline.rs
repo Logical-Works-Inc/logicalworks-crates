@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use ai_task_support::{Published, Stage, StageName};
-use lgwks_bot::script::{FlowError, Scope, Tenant, within};
+use lgwks_runtime::script::{FlowError, Scope, Tenant, within};
 
 /// The task's fixed stage error.
 pub use ai_task_support::pipeline::PipelineError;
@@ -47,7 +47,7 @@ fn recorded_or_cancelled(failed: &Mutex<Option<StageName>>) -> PipelineError {
     }
 }
 
-lgwks_bot::script! {
+lgwks_runtime::script! {
     /// Run one stage, recording its name when it fails.
     flow fetch_single(
         stage: ai_task_support::Stage,

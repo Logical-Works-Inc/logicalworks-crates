@@ -26,7 +26,7 @@ Full evidence in `docs/bot-on-ecs.md` §2–§3.
 **A third condition, found by implementing rather than by spiking.**
 `Component: Send + Sync + 'static` is unconditional in `bevy_ecs` 0.19.1, and
 there is no `non_send` feature to relax it. `NonSend` survives for **resources**
-only. This collides with `lgwks_bot`'s deliberate non-`Send` verb erasure (its
+only. This collides with `lgwks_runtime`'s deliberate non-`Send` verb erasure (its
 futures are not `Send` on purpose, so that a domain may hold thread-local state)
 and a `Box<dyn Any>` produced by that erasure cannot be a component.
 

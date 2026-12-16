@@ -1,4 +1,4 @@
-# The `lgwks_bot` rig: what the numbers say
+# The `lgwks_runtime` rig: what the numbers say
 
 Part of the [measurement rigs](README.md). Read off the `940e253cd` table in
 [the rig's README](README.md) and the profile in [bot-profile.md](bot-profile.md):

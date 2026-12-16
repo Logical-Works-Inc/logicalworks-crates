@@ -1,6 +1,6 @@
 ---
 name: lgwks-script-flows
-description: Use when writing or fixing a lgwks_bot::script! flow, or when the macro refuses a line. Gives the words (each, retry, within, together, step, graph, saga, admit, serve), Scope and Tenant, which FlowError retries, block_on, the emitted ARCHITECTURE, and how to read a compile error.
+description: Use when writing or fixing a lgwks_runtime::script! flow, or when the macro refuses a line. Gives the words (each, retry, within, together, step, graph, saga, admit, serve), Scope and Tenant, which FlowError retries, block_on, the emitted ARCHITECTURE, and how to read a compile error.
 ---
 
 # Writing a flow
@@ -8,9 +8,9 @@ description: Use when writing or fixing a lgwks_bot::script! flow, or when the m
 A flow is the one way to fan out, bound, retry and undo work. The runtime makes the small calls (spawn, retry, deadline, cancel), so write the word and not the mechanism.
 
 ```rust
-use lgwks_bot::script::{FlowError, Scope, Tenant};
+use lgwks_runtime::script::{FlowError, Scope, Tenant};
 
-lgwks_bot::script! {
+lgwks_runtime::script! {
     /// Square every number, each attempt bounded, a transient failure retried.
     flow squares(numbers: Vec<u64>) -> u64:
         let squared = each number in numbers:
@@ -22,12 +22,12 @@ lgwks_bot::script! {
 
 fn main() -> Result<(), FlowError> {
     let scope = Scope::root(Tenant::new("acme")?);
-    let total = lgwks_bot::script::block_on(squares(&scope, vec![1, 2, 3]))?;
+    let total = lgwks_runtime::script::block_on(squares(&scope, vec![1, 2, 3]))?;
     assert_eq!(total, 14);
     Ok(())
 }
 ```
-Modelled on the compiled quickstart in `crates/lgwks-bot/README-script.md`. Every flow takes a `Scope` first and returns `Result<Output, FlowError>`. The block also emits a constant `ARCHITECTURE`, built from the same tokens, which is the flow's map.
+Modelled on the compiled quickstart in `crates/lgwks-runtime/README-script.md`. Every flow takes a `Scope` first and returns `Result<Output, FlowError>`. The block also emits a constant `ARCHITECTURE`, built from the same tokens, which is the flow's map.
 
 ## The words
 
@@ -53,7 +53,7 @@ The durable, serving and process words have their own skills: `skills/lgwks-dura
 
 ## Errors decide the retry
 
-`FlowError` is `#[non_exhaustive]` and every variant carries `at`, the step path. Retry is decided by the variant and never by the message (`crates/lgwks-bot/src/script/error.rs`).
+`FlowError` is `#[non_exhaustive]` and every variant carries `at`, the step path. Retry is decided by the variant and never by the message (`crates/lgwks-runtime/src/script/error.rs`).
 
 | Variant | Retried by `retry` |
 |---|---|
@@ -83,7 +83,7 @@ Run `lgwks check app.rs` to see the same refusals with a line, a column and a su
 
 ## Traps
 
-- There is no `#[tokio::main]`. Entry is `lgwks_bot::script::block_on`.
+- There is no `#[tokio::main]`. Entry is `lgwks_runtime::script::block_on`.
 - A flow's `Tenant` is a partition key, not an authenticated identity.
 - Deadlines and stops are cooperative and take effect at an `.await`. A long synchronous stretch is not preempted.
 - Do not spawn inside a flow. `each`, `together` and `graph` own their branches.

@@ -12,9 +12,9 @@ use std::time::Duration;
 pub use ai_task_support::capture::CaptureError;
 /// Re-exported vocabulary so the oracle's `ai_trial::CaptureResult` resolves.
 pub use ai_task_support::capture::CaptureResult;
-use lgwks_bot::rt::process::{ProcessRunError, ProcessSpec};
-use lgwks_bot::rt::supervise::Supervisor;
-use lgwks_bot::script::{FanOut, FanOutError};
+use lgwks_runtime::rt::process::{ProcessRunError, ProcessSpec};
+use lgwks_runtime::rt::supervise::Supervisor;
+use lgwks_runtime::script::{FanOut, FanOutError};
 
 pub async fn solve(
     argv: Vec<String>,

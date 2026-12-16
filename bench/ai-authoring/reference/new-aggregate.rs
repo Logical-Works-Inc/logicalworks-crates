@@ -1,4 +1,4 @@
-//! Reference solution — `aggregate`, NEW API (`lgwks_bot::script`).
+//! Reference solution — `aggregate`, NEW API (`lgwks_runtime::script`).
 //!
 //! This is the hand-written proof that the task is solvable on the task/script
 //! facade, and the dry-run's canned solution. It is intentionally short: the
@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use ai_task_support::Fetcher;
-use lgwks_bot::script::{FlowError, Scope, Tenant, each, within};
+use lgwks_runtime::script::{FlowError, Scope, Tenant, each, within};
 
 #[derive(Debug)]
 pub enum SolveError {

@@ -35,7 +35,7 @@ pub async fn solve(
         if started.elapsed() > deadline {
             break;
         }
-        lgwks_bot::rt::time::sleep(Duration::from_millis(10)).await;
+        lgwks_runtime::rt::time::sleep(Duration::from_millis(10)).await;
     }
     ai_task_support::diagnostic(format_args!("durable-retry futures arm: no release arrived before the deadline"));
     Err(RecoverError::Deadline)

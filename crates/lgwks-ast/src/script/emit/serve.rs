@@ -8,7 +8,7 @@ use quote::quote;
 
 /// `serve on port ..., at most N runs in flight:` and its `route`s.
 ///
-/// Each route becomes a [`TypedRoute`](::lgwks_bot::rt::serve::TypedRoute)
+/// Each route becomes a [`TypedRoute`](::lgwks_runtime::rt::serve::TypedRoute)
 /// whose closure decodes its typed body through `lgwks_std::json` (a failure
 /// is `400` naming the field) and runs its block; the serve answers `503`
 /// past its ceiling and drains on stop.
@@ -46,8 +46,8 @@ pub(super) fn serve(declared: &Serve) -> Result<TokenStream> {
 fn route_tokens(route: &super::super::Route) -> Result<TokenStream> {
     let script = runtime();
     let method = match route.method() {
-        RouteMethod::Get => quote!(::lgwks_bot::rt::serve::RouteMethod::Get),
-        RouteMethod::Post => quote!(::lgwks_bot::rt::serve::RouteMethod::Post),
+        RouteMethod::Get => quote!(::lgwks_runtime::rt::serve::RouteMethod::Get),
+        RouteMethod::Post => quote!(::lgwks_runtime::rt::serve::RouteMethod::Post),
     };
     let path = route.path();
     let body_ty = code(route.body_ty())?;
@@ -56,7 +56,7 @@ fn route_tokens(route: &super::super::Route) -> Result<TokenStream> {
     let label = route.label();
     let inner = body(route.body())?.into_ok_statements();
     Ok(quote! {
-        ::lgwks_bot::rt::serve::TypedRoute::new(#method, #path, {
+        ::lgwks_runtime::rt::serve::TypedRoute::new(#method, #path, {
             let site = #site;
             let label = #label;
             move |tenant: ::std::string::String, body_bytes: ::std::vec::Vec<u8>| {

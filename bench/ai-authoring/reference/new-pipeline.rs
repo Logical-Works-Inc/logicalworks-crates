@@ -1,4 +1,4 @@
-//! Reference solution — `pipeline`, NEW API (`lgwks_bot::script`).
+//! Reference solution — `pipeline`, NEW API (`lgwks_runtime::script`).
 //!
 //! `each` runs `fetch_a` and `fetch_b` concurrently, fails fast and drops the
 //! sibling when one fails; `within` carries the deadline and drops the running
@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use ai_task_support::{Published, Stage, StageName};
-use lgwks_bot::script::{FlowError, Scope, Tenant, each, within};
+use lgwks_runtime::script::{FlowError, Scope, Tenant, each, within};
 
 #[derive(Debug)]
 pub enum PipelineError {

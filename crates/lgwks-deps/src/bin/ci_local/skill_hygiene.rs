@@ -6,7 +6,7 @@
 //! read only once chosen (the Agent Skills specification, agentskills.io). So a
 //! name that is not its folder, a description past 1,024 characters, a plain
 //! value YAML reads as a map, or a page no route names is a skill never loaded.
-//! Each `rust` block is a doctest of `lgwks_bot` (`crates/lgwks-bot/src/lib.rs`),
+//! Each `rust` block is a doctest of `lgwks_runtime` (`crates/lgwks-runtime/src/lib.rs`),
 //! so a block that names a gone item fails a build, and an untagged fence, which
 //! rustdoc compiles as Rust, is refused here first. What a page names in the tree
 //! is INV-DOC-7's (`tests/it/agent_start_page.rs`); this lane holds the shape.
@@ -40,7 +40,7 @@ const KEYS: [&str; 6] = [
 const RESERVED: [&str; 2] = ["anthropic", "claude"];
 
 /// The file whose `include_str!` lines make a skill's blocks doctests.
-const DOCTEST_HOME: &str = "crates/lgwks-bot/src/lib.rs";
+const DOCTEST_HOME: &str = "crates/lgwks-runtime/src/lib.rs";
 
 /// Where each harness looks for user skills, relative to the home directory.
 const HARNESS_DIRS: [&str; 5] = [

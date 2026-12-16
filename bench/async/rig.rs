@@ -1,7 +1,7 @@
 //! The rig's plumbing: why a run stopped, the runtime each mode runs on, the
 //! results file a mode hands back, and the flag and scratch-directory helpers.
 
-use lgwks_bot::rt::runtime::{Builder as RuntimeBuilder, Runtime};
+use lgwks_runtime::rt::runtime::{Builder as RuntimeBuilder, Runtime};
 
 /// Why a run of the rig stopped before it printed its result: one variant per cause, so
 /// the exit names the case and keeps the cause beneath it as its `source`.

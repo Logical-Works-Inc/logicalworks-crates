@@ -1,6 +1,6 @@
 //! Seeded fools against the runtime census, `docs/census-runtime.md` (#1014).
 //!
-//! The census is one table: a row per top-level module of `crates/lgwks-bot/src`,
+//! The census is one table: a row per top-level module of `crates/lgwks-runtime/src`,
 //! a `src total` row the module rows sum to, a `tests/` row, and a `crate total`
 //! row that is `src total` plus `tests/`. The doc also says how many lines are
 //! blank or plain comments, which is the crate total less code, doc and test.
@@ -32,7 +32,7 @@ const SEEDS: u64 = 2_048;
 const DOC: &str = "docs/census-runtime.md";
 
 /// The source tree the census counts.
-const SRC: &str = "crates/lgwks-bot/src";
+const SRC: &str = "crates/lgwks-runtime/src";
 
 /// The first cells of the table's header line.
 const HEADER: &str = "| Module | Files | Lines |";

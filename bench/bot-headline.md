@@ -1,9 +1,9 @@
-# The `lgwks_bot` rig: the headline, stated before the method
+# The `lgwks_runtime` rig: the headline, stated before the method
 
 Part of the [measurement rigs](README.md). Method is in [bot-method.md](bot-method.md),
 the per-stage profile in [bot-profile.md](bot-profile.md).
 
-**`lgwks_bot` is not state of the art on throughput, and this rig does not claim
+**`lgwks_runtime` is not state of the art on throughput, and this rig does not claim
 it is.** On this machine the bot is between **26x and 2 670x slower** than a
 hand-rolled loop doing provably identical work. That is the honest result, and
 the rest of these pages are about what that multiplier buys and where it goes.
