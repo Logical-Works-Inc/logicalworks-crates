@@ -195,16 +195,15 @@ fn refusal_demo(host: &Host) -> Result<(), Box<dyn Error>> {
             report.disposition()
         )),
     };
-    let need = match *refusal? {
-        FlowError::Blocked { ref deficit, .. } => deficit
-            .shortages()
-            .map(|short| short.required().clone())
-            .collect::<Vec<Cap>>(),
-        ref other => {
-            lgwks_std::trace::debug!(?other, "expected a blocked run");
-            return Err(format!("expected a blocked run, got {other:?}").into());
-        }
+    let refusal = refusal?;
+    let FlowError::Blocked { ref deficit, .. } = *refusal else {
+        lgwks_std::trace::debug!(other = ?refusal, "expected a blocked run");
+        return Err(format!("expected a blocked run, got {refusal:?}").into());
     };
+    let need = deficit
+        .shortages()
+        .map(|short| short.required().clone())
+        .collect::<Vec<Cap>>();
     assert_eq!(
         need,
         vec![Cap::new("demo.publish")],
