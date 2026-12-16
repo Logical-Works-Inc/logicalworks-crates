@@ -98,7 +98,9 @@ fn every_file_the_manifest_names_exists() -> Result<(), Box<dyn std::error::Erro
     want(bench.path(&bench.layout.lock));
     want(bench.path(&bench.layout.template).join("Cargo.toml"));
     for arm in &bench.arms {
-        want(bench.path(&arm.sheet));
+        for part in &arm.sheets {
+            want(bench.path(part));
+        }
     }
     for task in &bench.tasks {
         want(bench.path(&fill(&bench.layout.prompt, &[("task", &task.name)])));

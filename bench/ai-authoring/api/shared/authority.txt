@@ -1,0 +1,25 @@
+## Authority (per-call capabilities)
+
+- `lgwks_runtime::cap::Cap` — `fn new(name: &str) -> Cap`. Shipped names:
+  `Cap::NET`, `Cap::FS`, `Cap::SYS`, `Cap::NOTIFY`; any other string is a
+  custom capability.
+- `lgwks_runtime::gate::GrantSet` — `fn empty() -> GrantSet`,
+  `fn grant(mut self, cap: Cap) -> Self`.
+- `HostBuilder::grants(self, grants: GrantSet) -> Self` — the authority runs
+  are admitted against.
+- `lgwks_runtime::script::Scope::require(&self, caps: &[Cap]) -> Result<(), FlowError>`
+  — checked at the step that reaches; the refusal carries the whole shortfall.
+
+## Supervised processes (`process` feature)
+
+- `lgwks_runtime::rt::process::ProcessSpec`
+  - `fn new(program: impl AsRef<OsStr>) -> ProcessSpec`
+  - `fn arg(&mut self, arg: impl AsRef<OsStr>) -> &mut Self`
+  - `fn capture_stdout(&mut self, limit: NonZeroUsize) -> &mut Self` — retain at most `limit` head bytes of standard output
+  - `fn capture_stderr(&mut self, limit: NonZeroUsize) -> &mut Self`
+  - `fn deadline(&mut self, deadline: Duration) -> &mut Self` — stop the whole group past the deadline
+- `lgwks_runtime::rt::supervise::Supervisor::run_process(&mut self, spec: &ProcessSpec) -> Result<ProcessRun, ProcessRunError>` — run to completion under the supervisor's ceiling, deadline and process-group ownership; dropping the returned future stops the whole group.
+- `ProcessRun` — `fn exit_code(&self) -> Option<i32>`, `fn deadline_fired(&self) -> bool`, `fn stdout(&self) -> &CapturedStream`, `fn stderr(&self) -> &CapturedStream`.
+- `CapturedStream` — `fn bytes(&self) -> &[u8]` (the retained head), `fn total_bytes(&self) -> u64` (the exact total), `fn truncated(&self) -> bool`.
+- `ProcessRunError` — `Refused` (cancelled before the fork: nothing ran), `NotStarted { source }` (nothing ran), `AfterStart { source }` (ran; indeterminate).
+

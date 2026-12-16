@@ -5,7 +5,7 @@ The `script!` arm, the three tasks whose oracles fail a solution lacking the gua
 ## Results: the `script!` arm and the guarantee tasks v2 (`runs/20261008T003455Z-dry/`, `runs/20261008T005932Z-dry/`)
 
 The frontier follow-up to the [four-arm table](history.md) (#270): a fifth arm for the
-`script!` language (`api/script.md`, added with `try_join!`/`join!` notes on
+`script!` language (`api/script/`, added with `try_join!`/`join!` notes on
 the old, new and fan sheets documenting why those macros do not exist there),
 and three held-out tasks whose oracles fail any solution lacking the
 guarantee. The `futures` arm is the same ecosystem comparator, scored as the

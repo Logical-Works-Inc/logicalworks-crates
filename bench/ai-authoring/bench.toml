@@ -181,30 +181,57 @@ outside the single required fenced block."""
 # the generated lexicon rather than the script sheet, so its reference is the
 # script arm's. The lexicon's sheet is read from where the generator writes it,
 # not from a copy that could drift from the words the parser dispatches on (#385).
+# `sheets` names a sheet's parts; the author reads them joined in this order, byte
+# for byte. A section the new, fan and script sheets share lives once, in
+# `api/shared/` (#1349). A part is prompt text a model reads, not a page a person
+# reads, so it is `.txt`.
 
 [[arm]]
 name = "old"
-sheet = "api/old.md"
+sheets = ["api/old.md"]
 
 [[arm]]
 name = "new"
-sheet = "api/new.md"
+sheets = [
+    "api/new/head.txt",
+    "api/shared/task.txt",
+    "api/shared/scoped.txt",
+    "api/shared/each-example.txt",
+    "api/shared/authority.txt",
+    "api/new/notes.txt",
+]
 
 [[arm]]
 name = "fan"
-sheet = "api/fan.md"
+sheets = [
+    "api/fan/head.txt",
+    "api/shared/task.txt",
+    "api/fan/fan-out.txt",
+    "api/shared/scoped.txt",
+    "api/shared/each-example.txt",
+    "api/shared/authority.txt",
+    "api/fan/notes.txt",
+]
 
 [[arm]]
 name = "futures"
-sheet = "api/futures.md"
+sheets = ["api/futures.md"]
 
 [[arm]]
 name = "script"
-sheet = "api/script.md"
+sheets = [
+    "api/script/head.txt",
+    "api/shared/task.txt",
+    "api/script/language.txt",
+    "api/shared/scoped.txt",
+    "api/script/example.txt",
+    "api/shared/authority.txt",
+    "api/script/notes.txt",
+]
 
 [[arm]]
 name = "lexicon"
-sheet = "../../docs/script-lexicon.md"
+sheets = ["../../docs/script-lexicon.md"]
 reference = "script"
 
 # The fan sheet is the new sheet plus `FanOut`, and a sequential durable resume

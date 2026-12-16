@@ -70,10 +70,14 @@ pub(super) fn prompt_texts(bench: &Bench, job: &Job) -> Result<Texts, BenchError
         Some(profile) => profile.text.clone(),
         None => String::new(),
     };
+    let mut sheet = String::new();
+    for part in &arm.sheets {
+        sheet.push_str(&read(&bench.path(part))?);
+    }
     Ok(Texts {
         preamble,
         task: task_prompt(bench, &job.task)?,
-        sheet: read(&bench.path(&arm.sheet))?,
+        sheet,
     })
 }
 

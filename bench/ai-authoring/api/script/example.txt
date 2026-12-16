@@ -1,0 +1,24 @@
+## A bounded fan-out in this API
+
+```rust
+use lgwks_runtime::script::{FlowError, Scope};
+
+lgwks_runtime::script! {
+    /// Double every value and sum the results.
+    flow double_sum(values: Vec<u64>) -> u64:
+        let doubled = each value in values:
+            value.saturating_mul(2)
+        give back doubled.into_iter().sum()
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    use lgwks_runtime::script::Tenant;
+    let scope = Scope::root(Tenant::new("demo")?);
+    let total: u64 = lgwks_runtime::rt::runtime::block_on(async move {
+        double_sum(&scope, (0u64..100).collect()).await
+    })?;
+    assert_eq!(total, 9900, "0..100 doubled");
+    Ok(())
+}
+```
+

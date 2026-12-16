@@ -1,0 +1,12 @@
+## Notes
+
+- `each` drives its bodies on the task that awaits it and owns them; dropping the
+  future drops every body, so nothing outlives the call.
+- `Host::run` applies the host's default deadline with `within`, under the scope
+  `tenant/<task name>`, and reports the disposition, output and located error.
+- There is no `join!` / `try_join!` on this surface, and that is deliberate
+  rather than an omission: `each` bounds a fan-out and `within` races one
+  future against a deadline, and a two-future macro would be a third spelling
+  of the same bounds. A fixed pair is joined by awaiting both in one async
+  block; a pair that must stop at the first failure is an `each` over two
+  items.

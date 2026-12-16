@@ -113,8 +113,10 @@ pub(super) struct Profile {
 pub(super) struct Arm {
     /// The arm's name.
     pub(super) name: String,
-    /// The sheet the author reads, relative to the benchmark directory.
-    pub(super) sheet: String,
+    /// The parts of the sheet the author reads, relative to the benchmark
+    /// directory. The sheet is the parts joined in this order, byte for byte, so
+    /// a section two arms share is written once.
+    pub(super) sheets: Vec<String>,
     /// The surface whose reference solutions this arm's dry run compiles.
     pub(super) reference: String,
 }
@@ -388,7 +390,7 @@ fn arms_of(tables: &[Table]) -> Result<Vec<Arm>, BenchError> {
         };
         arms.push(Arm {
             name,
-            sheet: required(table, "sheet")?,
+            sheets: required_list(table, "sheets")?,
             reference,
         });
     }
