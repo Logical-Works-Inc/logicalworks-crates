@@ -269,7 +269,7 @@ fn the_lexicon_arm_is_shown_the_generated_script_lexicon_and_nothing_else() -> R
     let arm = bench
         .arm("lexicon")
         .ok_or("the benchmark declares no lexicon arm")?;
-    let &[ref sheet] = arm.sheets.as_slice() else {
+    let Some(sheet) = arm.sheets.first().filter(|_| arm.sheets.len() == 1) else {
         return Err(format!(
             "the lexicon arm reads {:?}, not the one generated lexicon",
             arm.sheets
