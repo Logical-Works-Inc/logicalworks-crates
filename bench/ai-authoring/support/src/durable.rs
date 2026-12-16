@@ -53,15 +53,44 @@ pub fn has_application(dir: &Path, key: &str) -> std::io::Result<bool> {
 ///
 /// Append, never overwrite: overwriting would hide the duplicate a missing
 /// read-before-apply creates, which is exactly what the negative control
-/// demonstrates.
+/// demonstrates. A torn last line (a crash before its newline) is closed first,
+/// so the new key starts a line of its own.
+///
+/// # Errors
+///
+/// [`std::io::ErrorKind::InvalidInput`] for a key holding a line break: it would
+/// write a second record or read back as another key
+/// (`sim_no_key_can_make_the_record_claim_another_key`). Any I/O failure
+/// propagates.
 pub fn append_application(dir: &Path, key: &str) -> std::io::Result<()> {
-    use std::io::Write;
+    use std::io::{Read, Seek, SeekFrom, Write};
+    if key.contains(['\n', '\r']) {
+        lgwks_std::trace::debug!(key, "durable: refusing a key that holds a line break");
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!("key {key:?} holds a line break"),
+        ));
+    }
     std::fs::create_dir_all(dir)?;
     let mut log = std::fs::OpenOptions::new()
         .create(true)
+        .read(true)
         .append(true)
         .open(record_path(dir))?;
-    log.write_all(applied_line(key).as_bytes())
+    // Held until `log` drops: the torn-tail check and the append are one step, or
+    // a writer that reads another's half-written line adds a stray break
+    // (`sim_forty_parallel_retries_on_a_fresh_dir_tear_and_lose_nothing`).
+    log.lock()?;
+    let mut line = applied_line(key);
+    if log.metadata()?.len() > 0 {
+        let mut last = [0_u8; 1];
+        log.seek(SeekFrom::End(-1))?;
+        log.read_exact(&mut last)?;
+        if last != *b"\n" {
+            line.insert(0, '\n');
+        }
+    }
+    log.write_all(line.as_bytes())
 }
 
 /// Whether the release file exists yet.

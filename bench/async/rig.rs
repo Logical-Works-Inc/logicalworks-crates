@@ -17,6 +17,12 @@ pub(crate) enum BenchError {
     BodyKind(String),
     /// A flag the rig does not know: refused rather than ignored.
     UnknownFlag(String),
+    /// An argument that is not a `--flag`, or is not UTF-8, shown lossily.
+    Argument(String),
+    /// `--rounds=0`: a run with no rounds measures nothing.
+    NoRounds,
+    /// `--tier=` named a tier the in-flight run does not measure.
+    Tier(usize),
     /// `--cpu-rounds` without `--body-kind=cpu`, which would run the timer door under
     /// the name of a CPU run.
     CpuRoundsNeedCpuBody,
@@ -40,6 +46,19 @@ impl std::fmt::Display for BenchError {
                  ran the timer door would report scheduler numbers as CPU numbers"
             ),
             Self::UnknownFlag(ref flag) => write!(f, "unknown flag --{flag}"),
+            Self::Argument(ref given) => write!(
+                f,
+                "argument {given:?} is not a --flag: a stray word that silently ran the default \
+                 suite would report a number for a run nobody asked for"
+            ),
+            Self::NoRounds => {
+                f.write_str("rounds must be at least 1: a run with no rounds measures nothing")
+            }
+            Self::Tier(tier) => write!(
+                f,
+                "tier {tier} is not one the in-flight run measures: {:?}",
+                crate::inflight::INFLIGHT_TIERS
+            ),
             Self::CpuRoundsNeedCpuBody => f.write_str(
                 "--cpu-rounds needs --body-kind=cpu: timer bodies park, they burn no rounds",
             ),
@@ -78,6 +97,9 @@ impl std::error::Error for BenchError {
             Self::Mode(ref source) => Some(source.as_ref()),
             Self::BodyKind(_)
             | Self::UnknownFlag(_)
+            | Self::Argument(_)
+            | Self::NoRounds
+            | Self::Tier(_)
             | Self::CpuRoundsNeedCpuBody
             | Self::NotReplayed(_) => None,
         }

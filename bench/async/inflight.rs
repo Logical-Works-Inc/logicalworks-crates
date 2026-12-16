@@ -336,7 +336,7 @@ async fn inflight_tier_baseline(tier: usize) -> TierRun {
 /// *many tasks through* a fixed bound of 64, so its peak in-flight count is 64 however
 /// large the task count grows. A tier here runs *that many tasks concurrently
 /// admitted*, so the bound is the tier and the peak is the tier.
-const INFLIGHT_TIERS: [usize; 5] = [100, 1_000, 10_000, 100_000, 1_048_576];
+pub(crate) const INFLIGHT_TIERS: [usize; 5] = [100, 1_000, 10_000, 100_000, 1_048_576];
 
 /// The columns of the in-flight tier table.
 const TIER_COLUMNS: [&str; 9] = [

@@ -435,7 +435,7 @@ fn main() -> Result<(), BenchError> {
     // `LGWKS_LOG`, and written through a handle whose errors the subscriber owns
     // rather than through `println!`, which panics on a closed pipe.
     lgwks_std::trace::install_default("lgwks-bench-async")?;
-    let options = cli::parse(std::env::args().skip(1)).inspect_err(|error| {
+    let options = cli::parse(std::env::args_os().skip(1)).inspect_err(|error| {
         lgwks_std::trace::debug!(error = ?error, "main: refusing an argument");
     })?;
     announce_host(&options);

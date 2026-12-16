@@ -1,6 +1,7 @@
 //! The command line: every switch and valued flag the rig takes, parsed once into
 //! the [`Options`] the dispatch in `main.rs` reads.
 
+use crate::inflight::INFLIGHT_TIERS;
 use crate::rig::{BenchError, number};
 use crate::saturation::DEFAULT_CAPACITY_TARGET;
 use crate::support::{BodyKind, OVERLOAD_DEFAULT_BOUND, RecoveryLength, parse_body_kind};
@@ -114,10 +115,10 @@ impl Options {
         self.flags.contains(&flag)
     }
 
-    /// Take one argument. An argument that is not a flag is ignored; a flag the
-    /// rig does not know is refused rather than ignored, because a mistyped
-    /// `--saturaton` that silently ran the default suite would report a number
-    /// for a run nobody asked for.
+    /// Take one argument. A stray word or a flag the rig does not know is refused
+    /// rather than ignored, because a mistyped `--saturaton` or `—saturation` that
+    /// silently ran the default suite would report a number for a run nobody asked
+    /// for (`sim_a_switch_typed_with_the_wrong_dashes_does_not_quietly_run_the_default_suite`).
     fn apply(&mut self, arg: &str) -> Result<(), BenchError> {
         if let Some(value) = arg.strip_prefix("--rounds=") {
             self.rounds = number(value, "rounds must be a number")?;
@@ -152,6 +153,9 @@ impl Options {
         } else if let Some(name) = arg.strip_prefix("--") {
             let flag = Flag::named(name).ok_or_else(|| BenchError::UnknownFlag(name.to_owned()))?;
             self.flags.push(flag);
+        } else {
+            lgwks_std::trace::debug!(arg, "cli: refusing an argument that is not a flag");
+            return Err(BenchError::Argument(arg.to_owned()));
         }
         Ok(())
     }
@@ -163,11 +167,32 @@ impl Options {
 ///
 /// A [`BenchError`] naming the first flag that is unknown or whose value does not
 /// read, or `--cpu-rounds` without `--body-kind=cpu`: rounds without the CPU door
-/// would run the timer door under the name of a CPU run.
-pub(crate) fn parse(args: impl IntoIterator<Item = String>) -> Result<Options, BenchError> {
+/// would run the timer door under the name of a CPU run; [`BenchError::NoRounds`] for
+/// `--rounds=0`; [`BenchError::Argument`] for a word that is not a flag or not UTF-8;
+/// [`BenchError::Tier`] for an `--inflight` tier the rig does not measure.
+pub(crate) fn parse(
+    args: impl IntoIterator<Item = std::ffi::OsString>,
+) -> Result<Options, BenchError> {
     let mut options = Options::new();
     for arg in args {
+        let arg = arg
+            .into_string()
+            .map_err(|raw| BenchError::Argument(raw.to_string_lossy().into_owned()))?;
         options.apply(&arg)?;
+    }
+    if options.rounds == 0 {
+        lgwks_std::trace::debug!("cli: refusing a run with no rounds");
+        return Err(BenchError::NoRounds);
+    }
+    if let Some(tier) = options
+        .tier
+        .filter(|tier| options.raised(Flag::Inflight) && !INFLIGHT_TIERS.contains(tier))
+    {
+        lgwks_std::trace::debug!(
+            tier,
+            "cli: refusing a tier the in-flight run does not measure"
+        );
+        return Err(BenchError::Tier(tier));
     }
     if options.cpu_rounds > 0 && options.body_kind == BodyKind::Timer {
         let refusal = BenchError::CpuRoundsNeedCpuBody;
