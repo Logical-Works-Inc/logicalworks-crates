@@ -726,7 +726,7 @@ checksum = "20870f649af7073d53e38067b2a84312175d56ea15217e1b15bc83506ec50afb"
 name = "lgwks-bench"
 version = "0.1.0"
 dependencies = [
- "lgwks_bot",
+ "lgwks_runtime",
  "lgwks_std",
  "restate-sdk",
  "tokio",
@@ -739,16 +739,6 @@ dependencies = [
  "proc-macro2",
  "quote",
  "tracing",
-]
-
-[[package]]
-name = "lgwks_bot"
-version = "13.1.0"
-dependencies = [
- "lgwks_ast",
- "lgwks_deps",
- "lgwks_macros",
- "lgwks_std",
 ]
 
 [[package]]
@@ -767,6 +757,16 @@ version = "2.2.2"
 dependencies = [
  "lgwks_ast",
  "lgwks_deps",
+ "lgwks_std",
+]
+
+[[package]]
+name = "lgwks_runtime"
+version = "0.1.0"
+dependencies = [
+ "lgwks_ast",
+ "lgwks_deps",
+ "lgwks_macros",
  "lgwks_std",
 ]
 
