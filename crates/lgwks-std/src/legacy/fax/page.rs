@@ -18,7 +18,13 @@ fn on_page_row(error: TiffError, origin: usize) -> TiffError {
             page,
             row: row.saturating_add(origin),
         },
-        other => other,
+        other @ TiffError::BadHeader
+        | other @ TiffError::Truncated { .. }
+        | other @ TiffError::BadTag { .. }
+        | other @ TiffError::Unsupported { .. }
+        | other @ TiffError::LengthMismatch { .. }
+        | other @ TiffError::IfdLoop { .. }
+        | other @ TiffError::Limit(_) => other,
     }
 }
 

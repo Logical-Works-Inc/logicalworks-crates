@@ -1,9 +1,10 @@
-//! `pattern` owns compiled regular expression matching. A single search has
-//! worst-case `O(m * n)` cost, where `m` is compiled pattern size and `n` is
-//! haystack byte length. Complete `find_all`, `split`, and replacement
-//! iteration can cost `O(m * n^2)`. A short-circuiting iterator avoids
-//! producing later results but does not promise that only the returned prefix
-//! was searched. Use [`crate::pattern::BoundedRegex`] for resource ceilings on
+//! `pattern` owns compiled regular expression matching on the `regex` crate,
+//! whose cost on untrusted input its docs state
+//! (<https://docs.rs/regex/latest/regex/#untrusted-input>). Complete
+//! `find_all`, `split`, and replacement iteration search again after each
+//! match, so they can cost far more than one search. A short-circuiting
+//! iterator avoids producing later results but does not promise that only the
+//! returned prefix was searched. Use [`crate::pattern::BoundedRegex`] for resource ceilings on
 //! untrusted data.
 
 use std::borrow::Cow;
@@ -11,7 +12,6 @@ use std::borrow::Cow;
 /// A compiled regular expression.
 ///
 /// Wraps `regex::Regex` with a smaller surface for matching and replacement.
-/// Single search is worst-case `O(m * n)`; full iteration may be `O(m * n^2)`.
 pub struct Regex(regex::Regex);
 
 /// Error returned when a pattern fails to compile.
@@ -188,7 +188,10 @@ impl std::error::Error for PatternRunError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match *self {
             Self::AllocationFailed { ref cause } => Some(cause),
-            _ => None,
+            Self::InputTooLarge { .. }
+            | Self::OutputTooLarge { .. }
+            | Self::MissingWholeMatch
+            | Self::SpanOutsideText { .. } => None,
         }
     }
 }
@@ -218,16 +221,12 @@ impl Regex {
     }
 
     /// Reports whether the pattern matches anywhere in `text`.
-    ///
-    /// This single search has worst-case `O(m * n)` cost.
     #[must_use]
     pub fn is_match(&self, text: &str) -> bool {
         self.0.is_match(text)
     }
 
     /// Returns the first match in `text`, or `None`.
-    ///
-    /// This single search has worst-case `O(m * n)` cost.
     /// Offsets are byte offsets into `text`; the borrowed slice is the matched
     /// text itself, so a caller that only needs the span still pays nothing for
     /// the `Match`.
@@ -258,8 +257,6 @@ impl Regex {
     }
 
     /// Returns the capture groups for the first match, or `None`.
-    ///
-    /// The search has worst-case `O(m * n)` cost.
     /// Index 0 is the whole match. An unmatched group is `None`; a group that
     /// participated and matched empty is `Some("").`
     #[must_use]
@@ -272,8 +269,6 @@ impl Regex {
     }
 
     /// Replace the first match with `replacement`.
-    ///
-    /// Matching has worst-case `O(m * n)` cost, plus output construction.
     #[must_use]
     pub fn replace(&self, text: &str, replacement: &str) -> String {
         self.0.replace(text, replacement).into_owned()
@@ -288,8 +283,6 @@ impl Regex {
     /// The text with every non-overlapping match replaced by `replacement`;
     /// `$name` and `${name}` in the replacement expand to capture groups, and
     /// an empty match at the cursor advances rather than looping.
-    ///
-    /// Complete matching has worst-case `O(m * n^2)` cost, plus output construction.
     #[must_use]
     pub fn replace_all(&self, text: &str, replacement: &str) -> String {
         self.0.replace_all(text, replacement).into_owned()
@@ -306,7 +299,7 @@ impl Regex {
     /// The separators are removed and the borrowed pieces are the text between
     /// them; a pattern that can match empty splits between every character. The
     /// pieces are produced one at a time. A first greedy separator can still
-    /// inspect the full suffix, and complete iteration can cost `O(m * n^2)`.
+    /// inspect the full suffix, and complete iteration searches again after each piece.
     ///
     /// No `#[must_use]` is written here: an iterator already carries the
     /// attribute, so a second one would only satisfy the eye.

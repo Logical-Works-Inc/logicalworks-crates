@@ -566,18 +566,23 @@ fn invalid_pid() -> io::Error {
 /// `cgroup` module, so every unix test host runs its tests.
 #[cfg(all(feature = "process", any(target_os = "linux", all(test, unix))))]
 fn scope_create_refusal(mount: &std::path::Path, error: io::Error) -> io::Error {
-    match error.kind() {
+    let refused = matches!(
+        error.kind(),
         io::ErrorKind::NotFound
-        | io::ErrorKind::PermissionDenied
-        | io::ErrorKind::ReadOnlyFilesystem => io::Error::new(
+            | io::ErrorKind::PermissionDenied
+            | io::ErrorKind::ReadOnlyFilesystem
+    );
+    if refused {
+        io::Error::new(
             io::ErrorKind::Unsupported,
             format!(
                 "lgwks_std::process (CgroupScope::create): no child cgroup is creatable under {} ({}), so this host has no cgroup containment",
                 mount.display(),
                 error.kind(),
             ),
-        ),
-        _ => error,
+        )
+    } else {
+        error
     }
 }
 

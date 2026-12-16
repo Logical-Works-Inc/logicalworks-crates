@@ -107,7 +107,9 @@ impl Error for UnixTimeError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match *self {
             Self::SystemTimeOutsideI64Range { ref cause, .. } => Some(cause),
-            _ => None,
+            Self::SecondsOverflow { .. }
+            | Self::SystemTimeOutOfRange { .. }
+            | Self::NegationOverflow { .. } => None,
         }
     }
 }
@@ -331,7 +333,13 @@ impl Error for ParseError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match *self {
             Self::UnrepresentableInstant(ref error) => Some(error),
-            _ => None,
+            Self::TooShort { .. }
+            | Self::Malformed { .. }
+            | Self::NonDigit { .. }
+            | Self::OutOfRange { .. }
+            | Self::FractionWidth { .. }
+            | Self::UnsupportedLeapSecond { .. }
+            | Self::MissingOffset { .. } => None,
         }
     }
 }

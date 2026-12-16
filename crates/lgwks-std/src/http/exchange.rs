@@ -460,10 +460,9 @@ pub(super) fn window_error() -> Error {
 
 /// Make room for `incoming` more bytes, growing geometrically up to `ceiling`.
 ///
-/// Reserving exactly each chunk made a large body reallocate once per 8 KiB
-/// read, O(n / 8 KiB) copies of a growing buffer. Doubling makes that O(log n),
-/// and clamping at the ceiling keeps the capacity, like the length, within the
-/// bound the caller set. `incoming` never takes the length past `ceiling`,
+/// Doubling beats reserving exactly each chunk, which copies a large body's
+/// growing buffer once per 8 KiB read. Clamping at the ceiling keeps the
+/// capacity, like the length, within the bound the caller set. `incoming` never takes the length past `ceiling`,
 /// because the read window was already clamped to what remains.
 pub(super) fn reserve_for(
     body: &mut Vec<u8>,
@@ -528,8 +527,11 @@ fn timeout_stage(timeout: ureq::Timeout) -> FailureStage {
         }
         ureq::Timeout::RecvResponse => FailureStage::Headers,
         ureq::Timeout::RecvBody => FailureStage::Body,
-        ureq::Timeout::Global | ureq::Timeout::PerCall => FailureStage::Deadline,
-        _ => FailureStage::Deadline,
+        ureq::Timeout::Global
+        | ureq::Timeout::PerCall
+        | ureq::Timeout::PerRead
+        | ureq::Timeout::PerWrite
+        | _ => FailureStage::Deadline,
     }
 }
 
@@ -547,9 +549,12 @@ pub(super) fn map_read_error(error: &std::io::Error, stage: FailureStage) -> Err
     let ureq_timeout = error
         .get_ref()
         .and_then(|source| source.downcast_ref::<ureq::Error>())
-        .and_then(|source| match source {
-            &ureq::Error::Timeout(timeout) => Some(timeout),
-            _ => None,
+        .and_then(|source| {
+            if let &ureq::Error::Timeout(timeout) = source {
+                Some(timeout)
+            } else {
+                None
+            }
         });
     // The whole-call deadline can expire during a body read; it is reported as
     // the deadline, not as the body phase's own bound.
@@ -601,15 +606,24 @@ pub(super) fn map_error(error: ureq::Error, is_tls: bool) -> Error {
             failure(FailureStage::Redirect, FailureKind::Transport, None)
         }
         ureq::Error::Io(cause) => {
-            let stage = match cause.kind() {
+            let kind = cause.kind();
+            let stage = if matches!(
+                kind,
                 std::io::ErrorKind::ConnectionRefused
-                | std::io::ErrorKind::ConnectionAborted
-                | std::io::ErrorKind::AddrNotAvailable
-                | std::io::ErrorKind::NetworkUnreachable => FailureStage::Connect,
-                std::io::ErrorKind::InvalidData | std::io::ErrorKind::UnexpectedEof if is_tls => {
-                    FailureStage::Tls
-                }
-                _ => FailureStage::Request,
+                    | std::io::ErrorKind::ConnectionAborted
+                    | std::io::ErrorKind::AddrNotAvailable
+                    | std::io::ErrorKind::NetworkUnreachable
+            ) {
+                FailureStage::Connect
+            } else if is_tls
+                && matches!(
+                    kind,
+                    std::io::ErrorKind::InvalidData | std::io::ErrorKind::UnexpectedEof
+                )
+            {
+                FailureStage::Tls
+            } else {
+                FailureStage::Request
             };
             map_read_error(&cause, stage)
         }
@@ -630,7 +644,14 @@ pub(super) fn map_error(error: ureq::Error, is_tls: bool) -> Error {
             Some(unresolved) => unresolved.error(),
             None => failure(FailureStage::Request, FailureKind::Transport, None),
         },
-        _ => failure(FailureStage::Request, FailureKind::Transport, None),
+        ureq::Error::StatusCode(_)
+        | ureq::Error::InvalidProxyUrl
+        | ureq::Error::Pem(_)
+        | ureq::Error::RequireHttpsOnly(_)
+        | ureq::Error::LargeResponseHeader(..)
+        | ureq::Error::ConnectProxyFailed(_)
+        | ureq::Error::TlsRequired
+        | _ => failure(FailureStage::Request, FailureKind::Transport, None),
     }
 }
 

@@ -8,7 +8,8 @@
 //!
 //! - a cgroup v2 scope the supervisor creates per tree: every member, including
 //!   a `setsid` escapee attached after the spawn, dies on one `cgroup.kill`
-//!   write, atomically, with no fork race for the members it holds;
+//!   write, which the kernel applies to the whole scope with no fork race
+//!   (cgroup-v2.rst, `cgroup.kill`);
 //! - the child subreaper flag plus an attribution-checked reap: an orphan whose
 //!   parent died before the cleanup is re-parented to *this* process instead of
 //!   init, and a pid that is both a captured descendant and a current child of
@@ -155,7 +156,7 @@ impl CgroupScope {
         }
     }
 
-    /// Send `SIGKILL` to every member of this scope, atomically.
+    /// Send `SIGKILL` to every member of this scope in one kernel write.
     ///
     /// This is `cgroup.kill`: one write reaches every member, including one
     /// that called `setsid` after it was attached, with no fork race for the
@@ -216,8 +217,8 @@ impl CgroupScope {
                         }
                     }
                 }
-                // The kernel lists members in no promised order; the contract
-                // above is a sorted list.
+                // The kernel lists members in no promised order; `members`
+                // promises a sorted list.
                 members.sort_unstable();
                 Ok(members)
             }

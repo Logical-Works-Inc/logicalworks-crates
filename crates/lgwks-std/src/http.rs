@@ -579,7 +579,11 @@ impl std::error::Error for Error {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match *self {
             Self::Failure { ref cause, .. } => cause.as_ref().map(failure_cause_source),
-            _ => None,
+            Self::InvalidUrl
+            | Self::BodyTooLarge { .. }
+            | Self::RedirectLimitTooLarge { .. }
+            | Self::AddressRefused { .. }
+            | Self::ProxyBypassesAddressRule => None,
         }
     }
 }

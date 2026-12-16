@@ -2,9 +2,10 @@
 //!
 //! Patterns whose non-literal middle requires at most 63 NFA transitions fit
 //! into one `u64` state register: each input scalar updates every active state
-//! in O(1) word operations with zero stack-array zeroing and zero heap
-//! allocation, keeping worst-case linear O(N) time (ReDoS-proof) and exact
-//! Unicode-scalar semantics identical to the rolling-row DP fallback.
+//! with a few word operations, no stack-array zeroing and no heap allocation.
+//! Work grows linearly with the input, as
+//! `each_transition_has_linear_measured_work_for_n_2n_4n` measures, and the
+//! Unicode-scalar semantics are the rolling-row DP fallback's.
 
 use super::{Token, Work, class_contains};
 
@@ -28,7 +29,13 @@ fn leading_literals<'token>(
 ) -> impl Iterator<Item = char> {
     tokens.map_while(|token| match *token {
         Token::Literal(scalar) => Some(scalar),
-        _ => None,
+        Token::Question
+        | Token::Star
+        | Token::DoubleStar
+        | Token::DoubleStarSlash
+        | Token::SlashDoubleStar
+        | Token::SlashDoubleStarSlash
+        | Token::Class { .. } => None,
     })
 }
 
