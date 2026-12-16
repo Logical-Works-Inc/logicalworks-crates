@@ -253,7 +253,13 @@ fn model(
                     _ => false,
                 }
             }
-            _ => false,
+            FileKind::File
+            | FileKind::Symlink
+            | FileKind::Fifo
+            | FileKind::CharDevice
+            | FileKind::BlockDevice
+            | FileKind::Socket
+            | FileKind::Unknown => false,
         };
         if enters {
             model(root, &relative, below, options, entered, out)?;

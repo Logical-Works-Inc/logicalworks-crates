@@ -357,10 +357,10 @@ impl GovernanceStore {
     /// mechanism, `lgwks_deps::sqlite::migrate` (#696). The step from version
     /// 0 creates the entries table and its tenant/session/time index, first
     /// upgrading a first-release file (signal id alone as the primary key)
-    /// to the `(tenant_id, signal_id)` key. Each step and its `user_version`
-    /// commit in one immediate transaction: a failure rolls back and leaves
-    /// the old file intact, and a file written by a newer build is refused
-    /// rather than half read.
+    /// to the `(tenant_id, signal_id)` key. `migrate` commits each step with
+    /// its `user_version` bump, so a failed step leaves the previous version's
+    /// file, and a file written by a newer build is refused rather than half
+    /// read.
     fn install_schema(&self) -> Result<(), GovernanceError> {
         let connection = self.lock();
         migrate(&connection, SCHEMA_VERSION, &MIGRATIONS)
@@ -691,7 +691,7 @@ fn migration_error(error: SqliteError) -> GovernanceError {
         SqliteError::Downgrade { found, wanted } => GovernanceError::Store(format!(
             "governance schema version {found} is newer than this build's {wanted}"
         )),
-        other => GovernanceError::Store(format!("{other}")),
+        other @ (SqliteError::Engine { .. } | _) => GovernanceError::Store(format!("{other}")),
     }
 }
 

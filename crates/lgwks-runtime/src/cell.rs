@@ -170,9 +170,10 @@ impl fmt::Display for CellError {
 
 impl std::error::Error for CellError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match *self {
-            Self::Spawn(ref cause) => Some(cause),
-            Self::Closed | Self::Poisoned { .. } => None,
+        if let Self::Spawn(ref cause) = *self {
+            Some(cause)
+        } else {
+            None
         }
     }
 }

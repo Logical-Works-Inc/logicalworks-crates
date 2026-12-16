@@ -379,8 +379,8 @@ fn a_changelog_link_is_read_however_it_is_spelled() {
 fn release_section<'page>(page: &'page str, released: &[Release]) -> Option<&'page str> {
     page.split("\n## ").skip(1).find(|section| {
         section.lines().next().is_some_and(|heading| {
-            released.iter().all(|&(ref name, ref version)| {
-                let named = format!("{name} {version}");
+            released.iter().all(|pair| {
+                let named = format!("{} {}", pair.0, pair.1);
                 heading.split(" / ").any(|pair| pair == named)
             })
         })

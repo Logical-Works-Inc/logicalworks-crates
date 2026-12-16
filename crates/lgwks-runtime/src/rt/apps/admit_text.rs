@@ -154,7 +154,8 @@ fn classify(step: &StepShape) -> (Option<String>, bool, bool) {
         | Kind::Ready
         | Kind::Approval
         | Kind::Serve
-        | Kind::Route => None,
+        | Kind::Route
+        | _ => None,
     };
     let node = step.kind() == Kind::Node;
     let fan = matches!(step.kind(), Kind::Each | Kind::Graph | Kind::Together);

@@ -255,7 +255,12 @@ fn faulted_line(
         Fault::BareNameValue(at) if at == index && key == "name" => {
             Some((format!("name = {name}"), false))
         }
-        _ => Some((line, true)),
+        Fault::None
+        | Fault::OmitName(_)
+        | Fault::OmitVersion(_)
+        | Fault::QuoteNameKey(_)
+        | Fault::BareNameValue(_)
+        | Fault::Duplicate(..) => Some((line, true)),
     }
 }
 
@@ -435,7 +440,11 @@ impl Fault {
     fn duplicated_key(self) -> Option<&'static str> {
         match self {
             Self::Duplicate(_, key) => Some(key),
-            _ => None,
+            Self::None
+            | Self::OmitName(_)
+            | Self::OmitVersion(_)
+            | Self::QuoteNameKey(_)
+            | Self::BareNameValue(_) => None,
         }
     }
 }

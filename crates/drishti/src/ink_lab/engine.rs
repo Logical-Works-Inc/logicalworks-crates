@@ -546,7 +546,14 @@ impl Host {
                 }
                 frame
             }
-            _ => Frame::resolved(),
+            Effect::Wipe
+            | Effect::Drops
+            | Effect::Wobble
+            | Effect::Loader
+            | Effect::Pour
+            | Effect::Cursor
+            | Effect::Ripple
+            | Effect::Reveal => Frame::resolved(),
         }
     }
 

@@ -242,7 +242,7 @@ fn shutdown_with_gated_jobs(pool: &BlockingPool, seed: u64, gated: usize) -> Jou
     // thread between the two shutdowns, so the second must join at least these.
     let left_running = match report {
         PoolShutdown::DeadlineExceeded { running, .. } => running,
-        _ => 0,
+        PoolShutdown::Drained { .. } | _ => 0,
     };
     if gated == 0 {
         // An idle pool has no work to wait for, but it does have the threads
@@ -278,7 +278,7 @@ fn shutdown_with_gated_jobs(pool: &BlockingPool, seed: u64, gated: usize) -> Jou
     );
     let threads = match report {
         PoolShutdown::Drained { threads } => threads,
-        _ => 0,
+        PoolShutdown::DeadlineExceeded { .. } | _ => 0,
     };
     assert!(
         threads <= ceiling,

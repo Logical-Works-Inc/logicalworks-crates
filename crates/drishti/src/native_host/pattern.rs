@@ -61,7 +61,10 @@ fn count_ast_nodes(predicate: &PayloadPredicate) -> usize {
                 sum.saturating_add(count_ast_nodes(child))
             })
         }
-        _ => 1,
+        PayloadPredicate::Eq { .. }
+        | PayloadPredicate::Neq { .. }
+        | PayloadPredicate::In { .. }
+        | PayloadPredicate::Exists { .. } => 1,
     }
 }
 
@@ -216,15 +219,27 @@ fn json_value_equals(actual: &JsonValue, expected: &JsonValue) -> bool {
         JsonValue::Null => matches!(*expected, JsonValue::Null),
         JsonValue::Bool(left) => match *expected {
             JsonValue::Bool(right) => left == right,
-            _ => false,
+            JsonValue::String(_)
+            | JsonValue::Number(_)
+            | JsonValue::Null
+            | JsonValue::Array(_)
+            | JsonValue::Object(_) => false,
         },
         JsonValue::Number(left) => match *expected {
             JsonValue::Number(right) => left.to_bits() == right.to_bits(),
-            _ => false,
+            JsonValue::String(_)
+            | JsonValue::Bool(_)
+            | JsonValue::Null
+            | JsonValue::Array(_)
+            | JsonValue::Object(_) => false,
         },
         JsonValue::String(ref left) => match *expected {
             JsonValue::String(ref right) => left == right,
-            _ => false,
+            JsonValue::Number(_)
+            | JsonValue::Bool(_)
+            | JsonValue::Null
+            | JsonValue::Array(_)
+            | JsonValue::Object(_) => false,
         },
         JsonValue::Array(_) | JsonValue::Object(_) => false,
     }

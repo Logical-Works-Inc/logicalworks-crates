@@ -77,7 +77,12 @@ impl std::error::Error for Error {
         match *self {
             Self::Motion(ref error) => Some(error),
             Self::IntegerConversion(ref error) => Some(error),
-            _ => None,
+            Self::InvalidInput
+            | Self::BudgetExceeded
+            | Self::WrongScope
+            | Self::Stale
+            | Self::QueueFull
+            | Self::Revoked => None,
         }
     }
 }

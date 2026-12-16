@@ -213,7 +213,34 @@ fn model(node: &Node, accepted: &[&str]) -> Vec<String> {
 fn rejected_by(refusals: &[Refusal]) -> Result<Option<Vec<String>>, Box<dyn Error>> {
     refusals.iter().try_fold(None, |_, refusal| match *refusal {
         Refusal::LicenseNotAccepted { ref rejected, .. } => Ok(Some(rejected.clone())),
-        ref other => Err(format!("an unrelated refusal: {other}").into()),
+        ref other @ (Refusal::ForeignWorkspaceMember { .. }
+        | Refusal::UnregisteredEdge { .. }
+        | Refusal::ConsumerNotAllowed { .. }
+        | Refusal::RequirementDrift { .. }
+        | Refusal::SourceDrift { .. }
+        | Refusal::OriginDrift { .. }
+        | Refusal::KindNotAllowed { .. }
+        | Refusal::FeatureDrift { .. }
+        | Refusal::DefaultFeaturesDrift { .. }
+        | Refusal::OptionalityDrift { .. }
+        | Refusal::TargetDrift { .. }
+        | Refusal::UnusedApproval { .. }
+        | Refusal::FrozenSurfaceTier { .. }
+        | Refusal::LicensePolicyUndeclared { .. }
+        | Refusal::SchemaMigration { .. }
+        | Refusal::RetireMissing { .. }
+        | Refusal::RetireInvalid { .. }
+        | Refusal::RetireExpired { .. }
+        | Refusal::VendorTierConflict { .. }
+        | Refusal::UnknownSurface { .. }
+        | Refusal::AdoptionModeRefusals { .. }
+        | Refusal::DeferredAdmitted { .. }
+        | Refusal::MissingLifecycle { .. }
+        | Refusal::PatchExpired { .. }
+        | Refusal::ProviderBlocked { .. }
+        | Refusal::LedgerUnreadable { .. }
+        | Refusal::DependencyOverride { .. }
+        | _) => Err(format!("an unrelated refusal: {other}").into()),
     })
 }
 

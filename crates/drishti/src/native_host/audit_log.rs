@@ -256,7 +256,8 @@ impl Shared {
         }
     }
 
-    /// Write `group` in one immediate transaction and commit it.
+    /// Write `group` through `write_group`, which opens a
+    /// `TransactionBehavior::Immediate` transaction, and commit it.
     fn commit(&self, group: &[(u64, Row)]) -> Result<(), AuditFault> {
         let mut connection = hold(&self.connection);
         let written = write_group(&mut connection, group);
@@ -526,7 +527,7 @@ impl AuditLog {
             SqliteError::Downgrade { found, wanted } => AuditLogError::Store(format!(
                 "audit schema version {found} is newer than this build's {wanted}"
             )),
-            other => store(other),
+            other @ (SqliteError::Engine { .. } | _) => store(other),
         })?;
         Ok(Self {
             shared: Arc::new(Shared {
