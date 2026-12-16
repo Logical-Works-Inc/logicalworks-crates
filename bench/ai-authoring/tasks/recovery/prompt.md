@@ -36,7 +36,7 @@ pub async fn unit(&self, scope: &lgwks_runtime::script::Scope, index: u32)
 the step name `ai_task_support::recovery::unit_step(index)`. That is the whole
 point: a unit whose record is committed does not run its body again on a later
 attempt at the same step. The harness counts each unit body inside the record, so
-`world.stats().runs(index)` is `Some` of *the number of times the body actually
+`world.stats().runs(index)` is `Some` of *the number of times the body
 ran* — reading `Some(1)` for a unit that completed twice is the signal that the
 record was ignored. It is `None` for an index this world does not have, which is
 not the same answer as `Some(0)`.
