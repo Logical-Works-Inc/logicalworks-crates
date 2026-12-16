@@ -51,7 +51,7 @@ const fn rank(grade: Wcag) -> u8 {
         Wcag::Aaa => 3,
         Wcag::Aa => 2,
         Wcag::LargeOnly => 1,
-        _ => 0,
+        Wcag::Fail | _ => 0,
     }
 }
 

@@ -28,7 +28,7 @@ A smaller build opts out and names only what it reads:
 
 ```toml
 [dependencies]
-lgwks_ast = { version = "6", default-features = false, features = ["lang-rust", "lang-python"] }
+lgwks_ast = { version = "7", default-features = false, features = ["lang-rust", "lang-python"] }
 ```
 A language whose feature is off does not exist in
 `Language::ALL` and is never returned by `Language::of_path`, so a consumer never

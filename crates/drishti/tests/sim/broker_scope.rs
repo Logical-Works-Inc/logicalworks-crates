@@ -309,7 +309,7 @@ fn check_new_events(
                 == &AuditAction::Register(Subject::CommandBar)
                 && event.caller().user_sub() == crate::fixtures::USER_SUB)
                 .then_some(Permission::Capability(Capability::IntentEmit)),
-            _ => None,
+            Decision::Allowed | Decision::Denied(_) | _ => None,
         };
         ensure(lacked == event.decision().missing(), || {
             String::from("a denial must name the permission it lacked")

@@ -116,7 +116,7 @@ fn scalar_key(value: &JsonValue) -> Option<String> {
         JsonValue::Number(number) => Some(format!("n:{:016x}", number.to_bits())),
         JsonValue::Bool(flag) => Some(format!("b:{flag}")),
         JsonValue::Null => Some(String::from("z")),
-        _ => None,
+        JsonValue::Array(_) | JsonValue::Object(_) | _ => None,
     }
 }
 

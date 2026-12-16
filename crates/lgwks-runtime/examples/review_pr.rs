@@ -242,7 +242,11 @@ fn outcome_lines(outcome: &ReviewOutcome) -> Vec<String> {
         // collapsed into a refusal, because "something else happened" and
         // "nothing happened" are the two answers a caller most needs to tell
         // apart.
-        ref other => vec![
+        ref other @ (ReviewOutcome::Incomplete { .. }
+        | ReviewOutcome::Pending { .. }
+        | ReviewOutcome::Partial { .. }
+        | ReviewOutcome::Unverified { .. }
+        | _) => vec![
             format!("unmodelled outcome: {other:?}"),
             String::from("  no claim is made about whether an effect happened"),
         ],

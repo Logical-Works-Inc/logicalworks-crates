@@ -360,7 +360,12 @@ fn wrap_trace(seed: u64) -> u64 {
 /// Each seed's receipt, pinned from hosted CI's run of
 /// `sim_the_same_seed_wraps_the_same_way_and_distinct_seeds_differ`: a later
 /// run that draws or renders a wrap differently fails against them.
-const REPLAY: [u64; 4] = [0, 0, 0, 0];
+const REPLAY: [u64; 4] = [
+    0x52ad_e7f6_7f8c_6863,
+    0x4e84_7e2e_69a0_23c1,
+    0x51f2_f7d5_5283_2fa2,
+    0x8ce0_6895_813a_f436,
+];
 
 #[test]
 /// The replay oracle and its divergence oracle: one seed, one trace, and a

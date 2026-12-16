@@ -62,7 +62,7 @@ A crate that wants only the macro turns the parser off, and compiles no
 grammar and no tree-sitter at all:
 
 ```toml
-lgwks_ast = { version = "6", default-features = false }
+lgwks_ast = { version = "7", default-features = false }
 ```
 Without default features the crate is `define_error!` and the `diagnostic` types
 (`Diagnostic`, `Span`, `Pos`, `Severity`). The parser is the `parser` feature,
