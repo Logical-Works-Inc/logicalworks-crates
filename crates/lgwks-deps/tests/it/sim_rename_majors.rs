@@ -160,9 +160,8 @@ fn emitters_in_the_tree(members: &[Release]) -> Result<BTreeSet<String>, Box<dyn
             }
         }
     }
-    let mut grew = true;
-    while grew {
-        grew = false;
+    loop {
+        let mut relayers = Vec::new();
         for member in members
             .iter()
             .filter(|member| !emitters.contains(&member.0))
@@ -176,10 +175,13 @@ fn emitters_in_the_tree(members: &[Release]) -> Result<BTreeSet<String>, Box<dyn
             }
             let text = fs::read_to_string(&manifest)?;
             if emitters.iter().any(|emitter| relays(&text, emitter)) {
-                emitters.insert(member.0.clone());
-                grew = true;
+                relayers.push(member.0.clone());
             }
         }
+        if relayers.is_empty() {
+            break;
+        }
+        emitters.extend(relayers);
     }
     Ok(emitters)
 }
