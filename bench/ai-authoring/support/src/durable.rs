@@ -47,13 +47,15 @@ pub fn has_application(dir: &Path, key: &str) -> std::io::Result<bool> {
     }
 }
 
-/// Append one application line, creating the log when missing.
+/// Append one application line, creating the log and its parent directories
+/// when missing, as the task contract says.
 ///
 /// Append, never overwrite: overwriting would hide the duplicate a missing
 /// read-before-apply creates, which is exactly what the negative control
 /// demonstrates.
 pub fn append_application(dir: &Path, key: &str) -> std::io::Result<()> {
     use std::io::Write;
+    std::fs::create_dir_all(dir)?;
     let mut log = std::fs::OpenOptions::new()
         .create(true)
         .append(true)

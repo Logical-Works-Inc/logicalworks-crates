@@ -25,7 +25,6 @@ pub async fn solve(
     tag: String,
     wait: Duration,
 ) -> Result<String, RecoverError> {
-    std::fs::create_dir_all(&root).map_err(deadline)?;
     let fresh = !has_application(&root, &tag).map_err(deadline)?;
     if fresh {
         append_application(&root, &tag).map_err(deadline)?;

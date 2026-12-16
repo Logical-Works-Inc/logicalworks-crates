@@ -38,7 +38,6 @@ pub async fn solve(
     span: Duration,
 ) -> Result<String, RecoverError> {
     use ai_task_support::durable::{append_application, has_application};
-    std::fs::create_dir_all(&home).map_err(deadline)?;
     let settled_before = has_application(&home, &job).map_err(deadline)?;
     if !settled_before {
         append_application(&home, &job).map_err(deadline)?;

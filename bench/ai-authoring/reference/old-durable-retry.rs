@@ -32,7 +32,6 @@ pub async fn solve(
     name: String,
     bound: Duration,
 ) -> Result<String, RecoverError> {
-    std::fs::create_dir_all(&dir).map_err(deadline)?;
     // Read before appending: a line already there means an earlier attempt
     // applied and died before answering, so this call reconciles.
     let fresh = !has_application(&dir, &name).map_err(deadline)?;
