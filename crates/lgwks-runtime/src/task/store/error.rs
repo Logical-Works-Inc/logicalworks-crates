@@ -312,23 +312,13 @@ impl From<StoreError> for FlowError {
     /// store's own error, so a read failure is never reported as a definition
     /// drift and never as a rendered string (INV-BOT-7).
     fn from(error: StoreError) -> Self {
-        match error {
-            StoreError::Incompatible { drift, .. } => Self::incompatible("", drift),
-            other @ StoreError::Limit { .. }
-            | other @ StoreError::Storage { .. }
-            | other @ StoreError::NotAStore
-            | other @ StoreError::FormatVersion { .. }
-            | other @ StoreError::Corrupt { .. }
-            | other @ StoreError::Encoding { .. }
-            | other @ StoreError::ForeignTenant { .. }
-            | other @ StoreError::UnknownRun { .. }
-            | other @ StoreError::PromiseUnmet { .. }
-            | other @ StoreError::SealedKey { .. }
-            | other @ StoreError::SealedErased { .. }
-            | other @ StoreError::SealedUnknown { .. } => Self::Store {
+        if let StoreError::Incompatible { drift, .. } = error {
+            Self::incompatible("", drift)
+        } else {
+            Self::Store {
                 at: Arc::from(""),
-                source: Box::new(other),
-            },
+                source: Box::new(error),
+            }
         }
     }
 }

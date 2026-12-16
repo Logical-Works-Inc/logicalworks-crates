@@ -157,16 +157,17 @@ impl VarType {
             Self::String => Ok(Value::String(answer.to_owned())),
             Self::Integer => match trimmed.parse::<i64>() {
                 Ok(value) => Ok(Value::Integer(value)),
-                Err(error) => Err(match *error.kind() {
-                    IntErrorKind::PosOverflow | IntErrorKind::NegOverflow => {
+                // `IntErrorKind` is non-exhaustive: only an overflow is out of range.
+                Err(error) => Err(
+                    if matches!(
+                        *error.kind(),
+                        IntErrorKind::PosOverflow | IntErrorKind::NegOverflow
+                    ) {
                         AnswerRejection::IntegerOutOfRange
-                    }
-                    IntErrorKind::Empty
-                    | IntErrorKind::InvalidDigit
-                    | IntErrorKind::Zero
-                    | IntErrorKind::NotAPowerOfTwo
-                    | _ => AnswerRejection::NotAnInteger,
-                }),
+                    } else {
+                        AnswerRejection::NotAnInteger
+                    },
+                ),
             },
             Self::Boolean => {
                 if trimmed.eq_ignore_ascii_case("true") || trimmed.eq_ignore_ascii_case("yes") {
