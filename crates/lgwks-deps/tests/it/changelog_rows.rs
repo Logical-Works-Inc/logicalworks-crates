@@ -22,16 +22,16 @@ type TestResult = Result<(), Box<dyn Error>>;
 type Release = (String, String);
 
 /// One release row of `CHANGELOG.md`.
-struct Row {
+pub(crate) struct Row {
     /// The crates the row names, each with its version.
-    released: Vec<Release>,
+    pub(crate) released: Vec<Release>,
     /// The row's notes page, as written.
     link: Option<String>,
 }
 
 /// One release row, such as
 /// `- lgwks_std 4.1.2 / lgwks_deps 7.1.0 - 2026-11-13: [notes](docs/changelog/x.md)`.
-fn release_row(row: &str) -> Option<Row> {
+pub(crate) fn release_row(row: &str) -> Option<Row> {
     let body = row.strip_prefix("- ")?;
     let (released, rest) = body.split_once(" - ")?;
     let released = released
@@ -287,7 +287,8 @@ fn the_newest_release_notes_name_the_release_and_its_receipts() -> TestResult {
     let row = release_row(newest).ok_or("the newest row is not a release row")?;
     let part = row.link.ok_or("the newest row links no notes page")?;
     let ledger = page(&part)?;
-    let entry = if part == "CHANGELOG.md" {
+    let in_changelog = links_the_changelog(&part);
+    let entry = if in_changelog {
         release_section(&ledger, &row.released).ok_or_else(|| {
             format!("CHANGELOG.md has no `## ` heading naming every pair of {newest}")
         })?
@@ -311,7 +312,7 @@ fn the_newest_release_notes_name_the_release_and_its_receipts() -> TestResult {
         .iter()
         .map(fs::read_to_string)
         .collect::<Result<Vec<_>, _>>()?;
-    let receipts = if part == "CHANGELOG.md" {
+    let receipts = if in_changelog {
         receipts_in(entry)
     } else {
         newest_receipts(entry)
@@ -329,6 +330,47 @@ fn the_newest_release_notes_name_the_release_and_its_receipts() -> TestResult {
         );
     }
     Ok(())
+}
+
+/// Whether a row's notes link names the root `CHANGELOG.md`, however the path
+/// is spelled: `./CHANGELOG.md` reads the same page, so it must be held the same way.
+fn links_the_changelog(link: &str) -> bool {
+    let mut parts = Vec::new();
+    for component in std::path::Path::new(link).components() {
+        match component {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                if parts.pop().is_none() {
+                    return false;
+                }
+            }
+            std::path::Component::Normal(name) => parts.push(name),
+            std::path::Component::RootDir | std::path::Component::Prefix(_) => return false,
+        }
+    }
+    parts == [std::ffi::OsStr::new("CHANGELOG.md")]
+}
+
+/// Every spelling of a link to the root changelog is the changelog, and a page
+/// elsewhere or above the root is not.
+#[test]
+fn a_changelog_link_is_read_however_it_is_spelled() {
+    for link in [
+        "CHANGELOG.md",
+        "./CHANGELOG.md",
+        "././CHANGELOG.md",
+        "docs/../CHANGELOG.md",
+    ] {
+        assert!(links_the_changelog(link), "{link} names the root changelog");
+    }
+    for link in [
+        "docs/CHANGELOG.md",
+        "../CHANGELOG.md",
+        "/CHANGELOG.md",
+        "CHANGELOG.md.bak",
+    ] {
+        assert!(!links_the_changelog(link), "{link} is another page");
+    }
 }
 
 /// The `## ` section of `page` whose heading names every pair of `released`,

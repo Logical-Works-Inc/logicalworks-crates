@@ -270,7 +270,7 @@ dependencies = [
 
 [[package]]
 name = "lgwks_ast"
-version = "6.3.2"
+version = "7.0.0"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -289,7 +289,7 @@ dependencies = [
 
 [[package]]
 name = "lgwks_macros"
-version = "2.2.2"
+version = "3.0.0"
 dependencies = [
  "lgwks_ast",
  "lgwks_deps",

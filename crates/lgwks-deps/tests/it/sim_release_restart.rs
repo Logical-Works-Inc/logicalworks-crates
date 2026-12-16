@@ -13,9 +13,13 @@
 use std::collections::BTreeSet;
 use std::error::Error;
 
-use lgwks_deps::release_pins::{CutError, Release, Site, cut, drift, pins, restart};
+use lgwks_deps::release_pins::{
+    CutError, Release, Site, cut, drift, members_of, pins, read_tree, restart,
+};
 
+use crate::lock_fixture::Scratch;
 use crate::seed::{Rng, Trace};
+use crate::sim_release_cut::{lay_down, on_disk, run_binary};
 use crate::sim_release_pins::committed;
 
 /// A test's result type.
@@ -149,5 +153,60 @@ fn sim_release_restart_moves_every_pin_of_a_renamed_package() -> TestResult {
             "seed {seed} replays to the same trace"
         );
     }
+    Ok(())
+}
+
+/// `--restart` names the one package a rename began again (ADR 0052). Alone, or
+/// naming a package the plan does not move, it is a usage error; a second package
+/// going lower beside it is refused; none of those moves a byte. Then it lowers
+/// the named package and keeps every other one.
+#[test]
+fn release_pins_binary_restarts_only_the_named_package() -> TestResult {
+    let scratch = Scratch::new("release-restart-binary")?;
+    let root = scratch.path().join("repo");
+    lay_down(&root)?;
+    let untouched = on_disk(&root)?;
+    for (arguments, code) in [
+        (&["--restart"][..], 2),
+        (&["--restart", "nope", "lgwks_runtime", "0.1.0"][..], 2),
+        (
+            &[
+                "--restart",
+                "lgwks_runtime",
+                "lgwks_runtime",
+                "0.1.0",
+                "lgwks_std",
+                "0.1.0",
+            ][..],
+            1,
+        ),
+        (&["lgwks_runtime", "0.1.0"][..], 1),
+    ] {
+        let refused = run_binary(&root, arguments)?;
+        assert_eq!(refused.status.code(), Some(code), "{arguments:?}");
+    }
+    assert_eq!(
+        on_disk(&root)?,
+        untouched,
+        "a refused restart moves nothing"
+    );
+    let restarted = run_binary(
+        &root,
+        &["--restart", "lgwks_runtime", "lgwks_runtime", "0.1.0"],
+    )?;
+    assert!(
+        restarted.status.success(),
+        "{}",
+        String::from_utf8(restarted.stderr)?
+    );
+    let members = members_of(&read_tree(&root)?)?;
+    assert!(
+        members.contains(&("lgwks_runtime".to_owned(), "0.1.0".to_owned())),
+        "the restarted package is not at 0.1.0: {members:?}"
+    );
+    assert!(
+        members.contains(&("lgwks_std".to_owned(), "8.0.1".to_owned())),
+        "a package the restart did not name moved: {members:?}"
+    );
     Ok(())
 }

@@ -168,6 +168,8 @@ mod sim_release_cut_writers;
 mod sim_release_pins;
 /// A renamed package restarted: every pin of it moves lower, and only its pins.
 mod sim_release_restart;
+/// A member that emits a renamed crate's paths moves major with the rename.
+mod sim_rename_majors;
 mod sim_requirements_pages;
 #[cfg(feature = "lgwks")]
 mod sim_retire;

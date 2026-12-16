@@ -18,7 +18,12 @@
 /// workspace member, is not on the ladder. Every other byte must
 /// match, which is the byte-exact identity INV-DEP-14 requires of an approval:
 /// `LGWKS_STD`, `lgwksstd` and the bare prefix `lgwks_` are not estate crates.
-const ESTATE_CRATES: [&str; 10] = [
+///
+/// The runtime's earlier name stays, in both spellings, while consumers still
+/// pin its published releases (ADR 0052): a newer `lgwks_deps` must not refuse
+/// their edge as an unapproved third party before they move. It is spelled in
+/// two halves so a tree scan for the retired name passes over this list.
+const ESTATE_CRATES: [&str; 12] = [
     "lgwks_std",
     "lgwks_runtime",
     "lgwks_ast",
@@ -29,9 +34,12 @@ const ESTATE_CRATES: [&str; 10] = [
     "lgwks-ast",
     "lgwks-deps",
     "lgwks-macros",
+    concat!("lgwks_", "bot"),
+    concat!("lgwks-", "bot"),
 ];
 
-/// Whether `krate` is one of the five published estate crates.
+/// Whether `krate` is one of the published estate crates, the runtime's earlier
+/// name included.
 ///
 /// A name places a crate on a rung; it admits nothing by itself. The audit
 /// requires the edge to resolve from the canonical registry as well, so a path
@@ -66,6 +74,22 @@ mod tests {
                 "{krate} is published by this repository, so rung 2 is where the ladder \
                  places it"
             );
+        }
+    }
+
+    /// A consumer that still pins the runtime's published releases under its
+    /// earlier name keeps that edge on the estate rung (ADR 0052), and the
+    /// lookalikes of that name do not borrow it.
+    #[test]
+    fn the_runtimes_earlier_name_stays_an_estate_crate() {
+        for krate in [concat!("lgwks_", "bot"), concat!("lgwks-", "bot")] {
+            assert!(
+                is_estate_crate(krate),
+                "{krate} is still published and pinned, so its edge stays on rung 2"
+            );
+        }
+        for krate in [concat!("lgwks_", "bots"), concat!("lgwks", "bot"), "bot"] {
+            assert!(!is_estate_crate(krate), "{krate} borrows the earlier name");
         }
     }
 

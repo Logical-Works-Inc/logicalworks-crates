@@ -62,7 +62,7 @@
       "tag": "lgwks_runtime-v0.1.0"
     },
     {
-      "tag": "lgwks_ast-v6.3.2"
+      "tag": "lgwks_ast-v7.0.0"
     },
     {
       "tag": "lgwks_deps-v9.4.0"
@@ -71,7 +71,7 @@
     "tag": "lgwks_auth-v0.3.6"
     },
     {
-      "tag": "lgwks_macros-v2.2.2"
+      "tag": "lgwks_macros-v3.0.0"
     },
     {
       "tag": "drishti-v0.5.0"

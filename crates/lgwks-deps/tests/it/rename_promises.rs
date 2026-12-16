@@ -204,9 +204,29 @@ fn literals(text: &str) -> Vec<Literal> {
                 at = at.saturating_add(1);
             }
             continue;
+        } else if ch == '/' && next == Some('*') {
+            at = at.saturating_add(2);
+            while let Some(&skipped) = chars.get(at) {
+                if skipped == '*' && chars.get(at.saturating_add(1)) == Some(&'/') {
+                    break;
+                }
+                if skipped == '\n' {
+                    line = line.saturating_add(1);
+                }
+                at = at.saturating_add(1);
+            }
+            at = at.saturating_add(2);
+            continue;
         } else if ch == '\'' && next == Some('"') && chars.get(at.saturating_add(2)) == Some(&'\'')
         {
             at = at.saturating_add(3);
+            continue;
+        } else if ch == '\''
+            && next == Some('\\')
+            && chars.get(at.saturating_add(2)) == Some(&'"')
+            && chars.get(at.saturating_add(3)) == Some(&'\'')
+        {
+            at = at.saturating_add(4);
             continue;
         } else if ch == '"' {
             let opened = line;
@@ -277,6 +297,22 @@ fn persists(literal: &Literal) -> bool {
         || literal.before.contains("cas:")
         || literal.before.contains("\"cas\"")
         || literal.body.contains("-cas/")
+}
+
+/// Whether a shipped literal opens like a tag under the crate's current name: the next rename
+/// would rewrite it, whatever constant, static or call holds it, so no tag is born that way.
+fn tag_shaped(body: &str) -> bool {
+    [
+        "lgwks.runtime",
+        "lgwks/runtime",
+        "lgwks-runtime/",
+        "lgwks-runtime-",
+        "lgwks_runtime/",
+        "lgwks_runtime.",
+        "lgwks_runtime-",
+    ]
+    .iter()
+    .any(|shape| body.starts_with(shape))
 }
 
 /// Whether a literal spells the runtime crate's own name, in any separator.
@@ -383,9 +419,7 @@ fn every_tag_a_release_wrote_is_still_written() -> TestResult {
     for file in tracked()?.iter().filter(|file| ships(&file.path)) {
         for literal in literals(&file.text).iter() {
             written.push(literal.body.clone());
-            let named = literal.body.starts_with("lgwks.runtime")
-                || literal.body.starts_with("lgwks-runtime");
-            if named && persists(literal) {
+            if tag_shaped(&literal.body) {
                 stray.push(format!("{}:{}: {}", file.path, literal.line, literal.body));
             }
         }
@@ -443,6 +477,7 @@ fn the_literal_scan_reads_raw_byte_and_constant_tags() {
     let text = concat!(
         "let a = br\"lgwks-runtime/x\";\n",
         "const PLAN_DOMAIN: &str = r#\"lgwks.runtime \"q\" v1\"#;\n",
+        "/* a \" in a comment */ let q = '\\\"';\n",
         "let c = \"plain\";\n",
     );
     let read: Vec<(String, bool, bool)> = literals(text)
@@ -457,6 +492,34 @@ fn the_literal_scan_reads_raw_byte_and_constant_tags() {
             ("plain".to_owned(), false, false),
         ],
         "the scan misread a literal"
+    );
+}
+
+/// A tag under the new name is caught however it is held: a constant with any name, a static,
+/// a call's argument; a crate or module path, a test-file name and a plain word are no tag.
+#[test]
+fn a_tag_under_the_new_name_is_caught_wherever_it_is_held() {
+    let text = concat!(
+        "const T: &str = \"lgwks.runtime.ask.v2\";\n",
+        "static PREFIX: &[u8] = b\"lgwks-runtime/cache\";\n",
+        "digest(\"lgwks_runtime-key/v1\", bytes);\n",
+        "let crate_name = \"lgwks_runtime\";\n",
+        "let path = \"lgwks_runtime::it\";\n",
+        "let other = \"lgwks.bot.ask.v1\";\n",
+    );
+    let caught: Vec<String> = literals(text)
+        .into_iter()
+        .filter(|literal| tag_shaped(&literal.body))
+        .map(|literal| literal.body)
+        .collect();
+    assert_eq!(
+        caught,
+        [
+            "lgwks.runtime.ask.v2",
+            "lgwks-runtime/cache",
+            "lgwks_runtime-key/v1"
+        ],
+        "a tag under the new name slipped past, or a name was taken for a tag"
     );
 }
 

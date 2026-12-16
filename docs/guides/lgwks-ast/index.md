@@ -22,7 +22,7 @@ build enables `full`, all 28 grammars, with the `script` reader, the emitter, th
 
 ```toml
 [dependencies]
-lgwks_ast = "6"
+lgwks_ast = "7"
 ```
 A smaller build opts out and names only what it reads:
 

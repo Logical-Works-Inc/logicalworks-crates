@@ -7,7 +7,7 @@ semantic from 1.0.0: a major bump breaks, a minor adds, a patch fixes
 (`docs/releasing.md` §3). Before 1.0.0 any minor could break, and those
 breaks are listed explicitly under the crate.
 
-## lgwks_runtime 0.1.0
+## lgwks_runtime 0.1.0 / lgwks_ast 7.0.0 / lgwks_macros 3.0.0
 
 - The durable runtime crate `lgwks_bot` is now `lgwks_runtime` and restarts at
   0.1.0, a prerelease, so its next breaking changes stack as minors
@@ -15,16 +15,19 @@ breaks are listed explicitly under the crate.
 - A consumer changes one manifest line, `lgwks_runtime = "0.1"`, and each
   `lgwks_bot::` path to `lgwks_runtime::`. Stores, digests and tickets that
   `lgwks_bot` wrote open and resume as before.
+- `lgwks_ast` 7.0.0 and `lgwks_macros` 3.0.0 are majors: `script!` now expands
+  to `::lgwks_runtime` paths, so a caret pin on an old major never picks them up.
+- The workspace denies 13 more lints: casts, wildcard arms and nested options.
 - Receipts: `no_tracked_file_spells_a_retired_crate_name_outside_history`,
   `each_kept_format_identifier_is_still_written`,
-  `map_prints_every_script_and_skips_build_output` and
-  `sim_release_restart_moves_every_pin_of_a_renamed_package`.
-- **Not claimed**: the crates.io upload, and the `lgwks_ast` and `lgwks_macros`
-  majors that `script!`'s `::lgwks_runtime` paths owe; the release cut takes both.
+  `map_prints_every_script_and_skips_build_output`,
+  `sim_release_restart_moves_every_pin_of_a_renamed_package` and
+  `sim_rename_majors_move_every_member_that_emits_the_renamed_paths`.
+- **Not claimed**: the crates.io upload, which the release cut does after the merge.
 
 ## Releases, newest first
 
-- lgwks_runtime 0.1.0 - 2026-12-15: [notes](CHANGELOG.md)
+- lgwks_runtime 0.1.0 / lgwks_ast 7.0.0 / lgwks_macros 3.0.0 - 2026-12-15: [notes](CHANGELOG.md)
 - lgwks_gpu 0.1.0 - 2026-12-15: [notes](docs/governance/ledger-2026-12-10.md)
 - lgwks_std 8.1.0 / lgwks_deps 9.4.0 / lgwks_auth 0.3.6 / lgwks_bot 13.1.0 - 2026-12-15: [notes](docs/governance/ledger-2026-12-10.md)
 - lgwks_std 8.0.1 / lgwks_ast 6.3.2 / lgwks_deps 9.3.3 / lgwks_auth 0.3.5 / lgwks_bot 13.0.1 - 2026-12-15: [notes](docs/governance/ledger-2026-12-10.md)
