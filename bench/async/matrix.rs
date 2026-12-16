@@ -77,7 +77,10 @@ impl Receipt {
 /// sleeping between counts: a sleep would burn wall time the row does not own,
 /// and a spin would burn a core and change the timings the same process
 /// reports.
-async fn drain_to(supervisor: &mut Supervisor, total: usize) -> lgwks_runtime::rt::supervise::Stats {
+async fn drain_to(
+    supervisor: &mut Supervisor,
+    total: usize,
+) -> lgwks_runtime::rt::supervise::Stats {
     drain_supervisor(supervisor, completed_target(total)).await;
     supervisor.stats()
 }

@@ -148,10 +148,9 @@ impl<S, A> Request<S, A> {
 
     /// Take the ordered step, or report that it is not there.
     ///
-    /// The second arm is unreachable by construction: the owner only reaches a
-    /// request through a ring it pushed with the step armed. `Result` rather than a
-    /// panic because the owner must not be the thing that decides a caller's
-    /// request was malformed.
+    /// The owner reaches a request only through a ring it pushed with the step
+    /// armed. An unarmed request is still an `Err`, not a panic, because the owner
+    /// must not be the thing that decides a caller's request was malformed.
     fn take_job(&self) -> Result<Job<S, A>, std::io::Error> {
         lock(&self.job)
             .take()
