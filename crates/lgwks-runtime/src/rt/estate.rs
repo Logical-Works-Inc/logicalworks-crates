@@ -40,8 +40,8 @@
 //!
 //! An estate dropped without either releases everything it owns without parking the dropping
 //! thread: the supervisor's tasks abort and the host's runs are cancelled, so dropping inside
-//! async never panics (`an_estate_dropped_inside_a_runtime_never_panics`). The driver is the process's and stays up for every other owner on it.
-//! Draining stays the shutdowns' job.
+//! async never panics (`an_estate_dropped_inside_a_runtime_never_panics`). The driver is the
+//! process's and stays up for every other owner on it. Draining stays the shutdowns' job.
 //!
 //! # Evidence
 //!
@@ -230,37 +230,12 @@ impl std::error::Error for EstateError {
 /// typed refusal rather than grown into a second variant: the caller learns the tenant was
 /// refused either way.
 fn invalid_tenant(cause: &FlowError) -> EstateError {
-    match *cause {
-        FlowError::InvalidTenant { reason } => EstateError::InvalidTenant { reason },
-        FlowError::Cancelled { .. }
-        | FlowError::TimedOut { .. }
-        | FlowError::Exhausted { .. }
-        | FlowError::Throttled { .. }
-        | FlowError::Refused { .. }
-        | FlowError::Intervention { .. }
-        | FlowError::Failed { .. }
-        | FlowError::Transient { .. }
-        | FlowError::Bot { .. }
-        | FlowError::UndeclaredDomains { .. }
-        | FlowError::TooDeep { .. }
-        | FlowError::InvalidName { .. }
-        | FlowError::InvalidRequestKey { .. }
-        | FlowError::InvalidBusinessKey { .. }
-        | FlowError::Blocked { .. }
-        | FlowError::InvalidBound { .. }
-        | FlowError::Incompatible { .. }
-        | FlowError::Justified { .. }
-        | FlowError::Graph { .. }
-        | FlowError::Parked { .. }
-        | FlowError::ApprovalDenied { .. }
-        | FlowError::ApprovalExpired { .. }
-        | FlowError::NeedsApproval { .. }
-        | FlowError::Store { .. }
-        | FlowError::RunInFlight { .. }
-        | FlowError::ResumesSaturated { .. } => EstateError::InvalidTenant {
-            reason: "the tenant name was refused",
-        },
-    }
+    let reason = if let FlowError::InvalidTenant { reason } = *cause {
+        reason
+    } else {
+        "the tenant name was refused"
+    };
+    EstateError::InvalidTenant { reason }
 }
 
 /// The estate's one declared bound as the host's non-zero admission ceiling.
