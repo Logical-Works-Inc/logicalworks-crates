@@ -42,10 +42,11 @@ pub fn applied_line(key: &str) -> String {
 ///
 /// # Errors
 ///
-/// The read's own error, or [`std::io::ErrorKind::InvalidData`] when a line holds
-/// a byte no UTF-8 text can (`sim_an_unreadable_record_is_an_error_never_absence`).
-/// A line that only ends inside a character is a crash's cut, not garbage, and
-/// the lines after it still answer
+/// The read's own error, or [`std::io::ErrorKind::InvalidData`] when a whole line
+/// is not UTF-8 text, or any line holds a byte no text can
+/// (`sim_an_unreadable_record_is_an_error_never_absence`). A torn line that only
+/// ends inside a character is a crash's cut, not garbage, and the lines after it
+/// still answer
 /// (`sim_a_line_cut_at_every_byte_still_leaves_the_next_append_findable`).
 pub fn has_application(dir: &Path, key: &str) -> std::io::Result<bool> {
     let wanted = format!("applied:{key}");
@@ -59,25 +60,28 @@ pub fn has_application(dir: &Path, key: &str) -> std::io::Result<bool> {
     };
     let mut found = false;
     for segment in bytes.split_inclusive(|byte| *byte == b'\n') {
-        let line = match segment.strip_suffix(b"\n") {
-            Some(line) => line,
-            None => segment,
+        let (line, terminated) = match segment.strip_suffix(b"\n") {
+            Some(line) => (line, true),
+            None => (segment, false),
         };
-        let body = match line.strip_suffix(b"\r") {
-            Some(healed) => healed,
-            None => line,
-        };
+        // A torn line is an unterminated last segment, or a cut `append_application`
+        // closed with `\r\n`, a closing a second plug may itself have torn to `\r`.
+        // Behind its `\r` marks it may end inside a character, and it may spell a
+        // shorter key (`applied:order-1` cut from `applied:order-10`), so it never
+        // counts (`sim_a_torn_key_never_reads_as_the_shorter_key_it_spells`,
+        // `sim_a_torn_heal_never_makes_the_record_unreadable`).
+        let whole = terminated && !line.ends_with(b"\r");
+        let mut body = line;
+        while let Some(shorter) = body.strip_suffix(b"\r") {
+            body = shorter;
+        }
         if let Err(bad) = std::str::from_utf8(body)
-            && bad.error_len().is_some()
+            && (whole || bad.error_len().is_some())
         {
             lgwks_std::trace::debug!(%bad, "durable: the record holds bytes no text can");
             return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, bad));
         }
-        // Only a whole line counts: an unterminated last segment, or a torn one
-        // `append_application` closed with `\r\n`, is a cut of some key and may
-        // read as a shorter one (`applied:order-1` cut from `applied:order-10`;
-        // `sim_a_torn_key_never_reads_as_the_shorter_key_it_spells`).
-        found |= segment.ends_with(b"\n") && line == wanted.as_bytes();
+        found |= whole && line == wanted.as_bytes();
     }
     Ok(found)
 }

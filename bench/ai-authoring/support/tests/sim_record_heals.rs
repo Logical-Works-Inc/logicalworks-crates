@@ -114,6 +114,42 @@ fn sim_a_line_cut_at_every_byte_still_leaves_the_next_append_findable() -> TestR
     Ok(())
 }
 
+/// A second plug can be pulled while the next append closes the first cut, so
+/// the heal itself is torn (`applied:caf\xC3` then `\r` alone). Every cut of the
+/// line, then every cut of the healing append, then one more append: the record
+/// still reads, the last key is found, and the torn one is never found.
+#[test]
+fn sim_a_torn_heal_never_makes_the_record_unreadable() -> TestResult {
+    for key in KEYS {
+        let line = applied_line(key);
+        for cut in 1..line.len() {
+            let root = Scratch::new("torn-heal")?;
+            let path = record_path(root.path());
+            let first = line.as_bytes().get(..cut).ok_or("a cut past the line")?;
+            fs::write(&path, first).map_err(text)?;
+            append_application(root.path(), "z").map_err(text)?;
+            let healed = fs::read(&path).map_err(text)?;
+            for second in cut.saturating_add(1)..healed.len() {
+                let torn = healed.get(..second).ok_or("a cut past the heal")?;
+                fs::write(&path, torn).map_err(text)?;
+                append_application(root.path(), "y").map_err(text)?;
+                let label = format!("{key:?} cut at {cut}, heal cut at {second}");
+                let unread =
+                    |error: std::io::Error| format!("{label}: the record no longer reads: {error}");
+                assert!(
+                    has_application(root.path(), "y").map_err(unread)?,
+                    "{label}: y was appended and not found"
+                );
+                assert!(
+                    !has_application(root.path(), "z").map_err(unread)?,
+                    "{label}: the torn z reads as applied"
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Forty agents find the same torn tail at once and each tries to close it. The
 /// tail is closed once: the record is the old line, then forty whole lines, with
 /// no empty line between them, and every agent's key can be found. Seeded rounds
