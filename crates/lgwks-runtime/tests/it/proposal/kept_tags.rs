@@ -85,8 +85,8 @@ fn every_built_in_input_schema_digests_as_a_release_minted() {
         ("i64", minted(&-7_i64)),
         ("event-id", minted(&EventId::new(42, true))),
     ];
-    for ((schema, digest), (expected_schema, expected)) in now.iter().zip(INPUTS) {
-        assert_eq!(*schema, expected_schema, "the table and the draws align");
+    for ((schema, digest), (expected_schema, expected)) in now.into_iter().zip(INPUTS) {
+        assert_eq!(schema, expected_schema, "the table and the draws align");
         assert_eq!(
             digest, expected,
             "the {schema} schema no longer digests as a release minted"
