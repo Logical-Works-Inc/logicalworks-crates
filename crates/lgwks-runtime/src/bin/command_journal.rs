@@ -182,7 +182,12 @@ impl Book {
 
     /// Write `value` under `key`, once, and say what happened.
     fn write(&self, key: &str, value: u64, stall: &Stall) -> Option<Vec<u8>> {
-        let mut pending = self.pending.lock().ok()?;
+        let Ok(mut pending) = self.pending.lock() else {
+            lgwks_std::trace::warn!(
+                "command-journal: the pending lock is poisoned, so the write is refused"
+            );
+            return None;
+        };
         if let Some(stored) = pending.landed.get(key) {
             return Some(format!("replayed {stored}").into_bytes());
         }
@@ -206,7 +211,13 @@ impl Book {
                 break landed;
             }
             pending = if pending.leading {
-                self.bell.wait(pending).ok()?
+                let Ok(woke) = self.bell.wait(pending) else {
+                    lgwks_std::trace::warn!(
+                        "command-journal: the pending bell is poisoned, so the write is refused"
+                    );
+                    return None;
+                };
+                woke
             } else {
                 self.lead(pending, stall)?
             };
@@ -224,7 +235,12 @@ impl Book {
 
     /// How many records this tenant holds.
     fn count(&self) -> Option<Vec<u8>> {
-        let pending = self.pending.lock().ok()?;
+        let Ok(pending) = self.pending.lock() else {
+            lgwks_std::trace::warn!(
+                "command-journal: the pending lock is poisoned, so the count is refused"
+            );
+            return None;
+        };
         Some(pending.count.to_string().into_bytes())
     }
 }
@@ -290,7 +306,10 @@ impl Ledger {
     /// `tenant`'s book, opened on first use. The app's own check on a tenant's name
     /// is what makes the name safe as a file name.
     fn book(&self, tenant: &str) -> Option<Arc<Book>> {
-        let mut open = self.open.lock().ok()?;
+        let Ok(mut open) = self.open.lock() else {
+            lgwks_std::trace::warn!(tenant, "command-journal: the open books are poisoned");
+            return None;
+        };
         if let Some(found) = open.get(tenant) {
             return Some(Arc::clone(found));
         }
@@ -320,12 +339,24 @@ impl Provider for Ledger {
 
     fn command(&self, tenant: &str, _: Option<&Principal>, body: &[u8]) -> Option<Vec<u8>> {
         let book = self.book(tenant)?;
-        let text = std::str::from_utf8(body).ok()?;
+        let text = match std::str::from_utf8(body) {
+            Ok(text) => text,
+            Err(cause) => {
+                lgwks_std::trace::warn!(%cause, tenant, "command-journal: a command is not UTF-8");
+                return None;
+            }
+        };
         if text == COUNT {
             return book.count();
         }
         let (value, key) = text.split_once(' ')?;
-        book.write(key, value.parse().ok()?, &self.stall)
+        match value.parse() {
+            Ok(value) => book.write(key, value, &self.stall),
+            Err(cause) => {
+                lgwks_std::trace::warn!(%cause, tenant, "command-journal: a value is not a number");
+                None
+            }
+        }
     }
 }
 
@@ -380,7 +411,7 @@ fn journal_app(ledger: Ledger) -> App<()> {
             |_: &mut (), input: &OnInput| match *input.result() {
                 EffectResult::Value(ref bytes) => vec![Effect::reply(200, bytes.to_vec())],
                 EffectResult::Refused(_) => vec![Effect::reply(403, b"refused".to_vec())],
-                _ => vec![Effect::reply(503, RETRY.to_vec())],
+                EffectResult::Unavailable | _ => vec![Effect::reply(503, RETRY.to_vec())],
             },
         )
 }

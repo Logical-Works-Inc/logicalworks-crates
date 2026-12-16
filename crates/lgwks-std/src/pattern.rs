@@ -268,7 +268,8 @@ impl Regex {
         })
     }
 
-    /// Replace the first match with `replacement`.
+    /// Returns `text` with its first match swapped for `replacement`, in which
+    /// `$1` and `$name` expand to that match's capture groups.
     #[must_use]
     pub fn replace(&self, text: &str, replacement: &str) -> String {
         self.0.replace(text, replacement).into_owned()
