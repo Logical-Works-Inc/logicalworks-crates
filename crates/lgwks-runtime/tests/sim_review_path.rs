@@ -594,7 +594,15 @@ fn capture_for(fault: Fault) -> usize {
         // Roughly 8 MiB against a ~101 KB body: comfortably above, so the list
         // is refused for its *length* and not for its bytes.
         Fault::ListOverCeiling => 8 * 1024 * 1024,
-        _ => CAPTURE,
+        Fault::Clean
+        | Fault::ResponseLost
+        | Fault::CreateRefused
+        | Fault::ReadsRefused
+        | Fault::HeadMoved
+        | Fault::ClientAbsent
+        | Fault::ListNotJson
+        | Fault::ListTruncated
+        | Fault::ListPaginated => CAPTURE,
     }
 }
 

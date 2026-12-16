@@ -102,7 +102,12 @@ impl SubjectFault {
     pub(super) const fn capture(self) -> usize {
         match self {
             Self::DiffOverFiles | Self::DiffOverBytes => 4 * 1024 * 1024,
-            _ => CAPTURE,
+            Self::Clean
+            | Self::Moved
+            | Self::DiffUnavailable
+            | Self::PendingDraft
+            | Self::PartialComments
+            | Self::ReadDenied => CAPTURE,
         }
     }
 }

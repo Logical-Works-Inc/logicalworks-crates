@@ -76,7 +76,11 @@ pub(super) fn assert_the_invariant(
                 lgwks_std::trace::debug!(error = ?refusal.as_ref().err(), "assert_the_invariant: returning an error to the caller");
                 return refusal;
             }
-            ref other => {
+            ref other @ (ReviewOutcome::Incomplete { .. }
+            | ReviewOutcome::Pending { .. }
+            | ReviewOutcome::Partial { .. }
+            | ReviewOutcome::Unverified { .. }
+            | _) => {
                 let refusal = Err(format!(
                     "{} reported {other:?}, which no run in this family produces",
                     fault.label()

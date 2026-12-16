@@ -73,7 +73,7 @@ const fn grade_name(grade: Wcag) -> &'static str {
         Wcag::Aaa => "AAA",
         Wcag::Aa => "AA",
         Wcag::LargeOnly => "large-only",
-        _ => "fail",
+        Wcag::Fail | _ => "fail",
     }
 }
 
@@ -81,7 +81,7 @@ const fn grade_name(grade: Wcag) -> &'static str {
 const fn theme_name(theme: Theme) -> &'static str {
     match theme {
         Theme::Dark => "dark",
-        _ => "light",
+        Theme::Light | _ => "light",
     }
 }
 

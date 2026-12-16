@@ -28,7 +28,7 @@ const fn state_name(state: DeviceState) -> &'static str {
     match state {
         DeviceState::Ready => "ready",
         DeviceState::Draining => "draining",
-        _ => "lost",
+        DeviceState::Lost | _ => "lost",
     }
 }
 

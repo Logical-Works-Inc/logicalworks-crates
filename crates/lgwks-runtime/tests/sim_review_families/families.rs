@@ -131,6 +131,8 @@ fn deadline_stop_r32() -> TestResult {
         let report = host.block_on(&job, (gh, request(7)?))?;
         let elapsed = started.elapsed();
 
+        // .config/nextest.toml runs this test alone in `serial-budget`, so the
+        // bound measures the deadline and not the suite's load.
         assert!(
             elapsed < Duration::from_secs(15),
             "seed {index}: the deadline stopped the call rather than the client \
@@ -178,26 +180,23 @@ fn head_moved_between_snapshot_and_publish_r32() -> TestResult {
             )
             .into());
         };
-        match *outcome {
-            ReviewOutcome::TargetMoved {
-                ref reviewed,
-                ref current,
-            } => {
-                assert_eq!(
-                    reviewed.as_str(),
-                    HEAD,
-                    "seed {index}: the refusal names the commit that was read"
-                );
-                assert_eq!(
-                    current, MOVED,
-                    "seed {index}: and the commit the pull request now points at, \
-                     so the caller can decide whether to re-analyse"
-                );
-            }
-            _ => {
-                return Err(format!("a moved head must be TargetMoved, not {outcome:?}").into());
-            }
-        }
+        let ReviewOutcome::TargetMoved {
+            ref reviewed,
+            ref current,
+        } = *outcome
+        else {
+            return Err(format!("a moved head must be TargetMoved, not {outcome:?}").into());
+        };
+        assert_eq!(
+            reviewed.as_str(),
+            HEAD,
+            "seed {index}: the refusal names the commit that was read"
+        );
+        assert_eq!(
+            current, MOVED,
+            "seed {index}: and the commit the pull request now points at, \
+             so the caller can decide whether to re-analyse"
+        );
         assert_eq!(
             scripted.creates()?,
             0,
@@ -399,7 +398,11 @@ fn every_fault_is_reachable() -> TestResult {
                     ReviewOutcome::Unknown { .. } => "unknown",
                     ReviewOutcome::TargetMoved { .. } => "moved",
                     ReviewOutcome::Refused { .. } => "refused",
-                    _ => "unmodelled",
+                    ReviewOutcome::Incomplete { .. }
+                    | ReviewOutcome::Pending { .. }
+                    | ReviewOutcome::Partial { .. }
+                    | ReviewOutcome::Unverified { .. }
+                    | _ => "unmodelled",
                 });
             }
         }
