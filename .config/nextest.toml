@@ -207,6 +207,14 @@ priority = 100
 filter = 'package(lgwks_std) & binary(it) & test(/^sim_shared_policy_tiers::/)'
 priority = 50
 
+# Run 49735935323 (PR 1351): sim_release_restart's seeded sweep took 66 s and came
+# up 695th of 695 in workspace slice 2, so it ran alone at the tail and the run
+# wall reached 344 s against 330 s. The release sims start right after the
+# exclusive tests and overlap the rest of their slice.
+[[profile.default.overrides]]
+filter = 'package(lgwks_deps) & binary(it) & test(/^sim_release_(restart|cut|pins)::/)'
+priority = 50
+
 # #272: run 38990896461 (PR 581), bot-full job. Its test phase took 214.7 s and the
 # job was cancelled at its 5 min cap 0.2 s after the summary printed, with all 4,721
 # tests passed. Equal priorities run in binary then name order, so the modules that
