@@ -16,9 +16,10 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use lgwks_ast::script::{FlowShape, Kind, Refusal, StepShape, read_source};
+use lgwks_ast::script::{FlowShape, Refusal, StepShape, read_source};
 
 use super::{ReadingError, USAGE, Wanted, files_under, read_bounded};
+use classify::{Role, role};
 
 /// The comment an author adds to the head source to approve a widening.
 const APPROVAL_PREFIX: &str = "// lgwks-architecture-approved:";
@@ -662,21 +663,19 @@ fn index_steps(steps: &[StepShape]) -> (Vec<(Key, &StepShape)>, BTreeMap<Key, us
 /// or a `run`'s callee. Every other word is identified by its ordinal alone, so
 /// a changed bound is one matched pair rather than an addition and a removal.
 fn identity(step: &StepShape) -> &str {
-    match step.kind() {
-        Kind::Step | Kind::Run => step.subject(),
-        _ => "",
-    }
+    let named = role(step.kind()) == Role::Named;
+    if named { step.subject() } else { "" }
 }
 
 /// A step's segment of the nesting path: its word and, when the word carries a
 /// bound, name or call, its subject.
 fn segment(step: &StepShape) -> String {
     let word = step.kind().spelling();
-    match step.kind() {
-        Kind::Step | Kind::Run | Kind::Within | Kind::Retry | Kind::Each => {
+    match role(step.kind()) {
+        Role::Named | Role::Attempts | Role::FanOut | Role::Deadline => {
             format!("{word} {}", step.subject())
         }
-        _ => word.to_owned(),
+        Role::Observe | Role::Act | Role::Plain => word.to_owned(),
     }
 }
 

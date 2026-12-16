@@ -73,7 +73,7 @@ impl Reader {
                 .map(drop)
                 .map_err(|error| match error {
                     ScanError::Refused { ref refusal, .. } => refusal_class(refusal),
-                    other => format!("syntax: {other}"),
+                    other @ (ScanError::Unparseable { .. } | _) => format!("syntax: {other}"),
                 }),
         }
     }
@@ -88,7 +88,9 @@ fn refusal_class(error: &ParseError) -> String {
         ParseError::AstTooDeep { .. } => "depth bound",
         ParseError::SourceTooLarge { .. } => "byte ceiling",
         ParseError::TimedOut { .. } => "deadline",
-        _ => "other",
+        ParseError::ParserUnavailable { .. } | ParseError::ContainerNestingTooDeep { .. } | _ => {
+            "other"
+        }
     };
     format!("{class}: {error}")
 }

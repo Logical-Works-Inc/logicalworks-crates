@@ -578,7 +578,14 @@ impl std::error::Error for AdvisoryError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match *self {
             Self::Lock(ref lock_err) => Some(lock_err),
-            _ => None,
+            Self::Io { .. }
+            | Self::MalformedFrontmatter { .. }
+            | Self::InvalidSemver { .. }
+            | Self::UnsupportedRequirement { .. }
+            | Self::NotUtf8 { .. }
+            | Self::EmptyDatabase { .. }
+            | Self::Bound { .. }
+            | Self::DatabaseHead { .. } => None,
         }
     }
 }

@@ -146,7 +146,12 @@ impl std::error::Error for CheckError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match *self {
             Self::Io { ref cause, .. } | Self::Report { ref cause } => Some(cause),
-            _ => None,
+            Self::NoBlockquote { .. }
+            | Self::BadLockRow { .. }
+            | Self::BadLockId { .. }
+            | Self::TooLong
+            | Self::DeclaredTwice { .. }
+            | Self::TooManyPages { .. } => None,
         }
     }
 }

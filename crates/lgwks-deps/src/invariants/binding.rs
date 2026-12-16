@@ -139,7 +139,7 @@ pub(super) fn bind(
             }
             vec![spec]
         }
-        _ => LINT_DECLARATIONS
+        EnforcedBy::Lint { .. } => LINT_DECLARATIONS
             .iter()
             .map(|spec| (*spec).to_owned())
             .collect(),

@@ -244,7 +244,7 @@ pub(super) fn include_block(rng: &mut Rng, index: u32) -> Drawn<Block> {
     if reported && extension != "rs" {
         let call = match how {
             Include::Path => format!("#[path = {name:?}]"),
-            _ => format!("include!({name:?})"),
+            Include::Macro(_) | Include::Generated => format!("include!({name:?})"),
         };
         block.want(
             at,
