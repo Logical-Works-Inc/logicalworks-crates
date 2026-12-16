@@ -7,7 +7,8 @@
 //! `restart` is the writer for that case. The model: after a restart of one
 //! seeded member to a seeded version, every pin of that member reads the new
 //! version, every other pin keeps its bytes, the tree has no drift, a second
-//! restart writes nothing, and `cut` still refuses the same plan when it lowers.
+//! restart writes nothing, `cut` still refuses the same plan when it lowers, and
+//! a restart of one member still refuses a second member that goes lower.
 
 use std::collections::BTreeSet;
 use std::error::Error;
@@ -35,13 +36,11 @@ fn numbers(version: &str) -> Result<Vec<u64>, Box<dyn Error>> {
 fn one(sites: &[Site], members: &[Release], seed: u64) -> Result<u64, Box<dyn Error>> {
     let mut rng = Rng::new(seed);
     let width = u32::try_from(members.len())?;
-    let (name, from) = members
-        .get(usize::try_from(rng.below(width))?)
-        .cloned()
-        .ok_or("a draw past the members")?;
+    let at = usize::try_from(rng.below(width))?;
+    let (name, from) = members.get(at).cloned().ok_or("a draw past the members")?;
     let to = format!("0.{}.{}", rng.below(4), rng.below(10));
     let plan = [(name.clone(), to.clone())];
-    let after = restart(sites, &plan)?;
+    let after = restart(sites, &plan, &name)?;
     let moved: Vec<Release> = members
         .iter()
         .map(|member| {
@@ -80,7 +79,7 @@ fn one(sites: &[Site], members: &[Release], seed: u64) -> Result<u64, Box<dyn Er
             }
         }
     }
-    let again = restart(&after, &plan)?;
+    let again = restart(&after, &plan, &name)?;
     assert!(
         again
             .iter()
@@ -100,6 +99,27 @@ fn one(sites: &[Site], members: &[Release], seed: u64) -> Result<u64, Box<dyn Er
             same.iter().map(Site::text).eq(after.iter().map(Site::text)),
             "seed {seed}: a restart that does not lower is the cut"
         );
+    }
+    let step = usize::try_from(rng.below(width.saturating_sub(1)))?.saturating_add(1);
+    let (other, kept) = at
+        .saturating_add(step)
+        .checked_rem(members.len())
+        .and_then(|index| members.get(index))
+        .cloned()
+        .ok_or("a draw past the members")?;
+    if numbers(&kept)? > numbers("0.0.0")? {
+        let lowered = (other.clone(), "0.0.0".to_owned());
+        let both = if rng.below(2) == 0 {
+            [(name.clone(), to.clone()), lowered]
+        } else {
+            [lowered, (name.clone(), to.clone())]
+        };
+        let refused = restart(sites, &both, &name);
+        assert!(
+            matches!(&refused, Err(CutError::Downgrade { package, .. }) if *package == other),
+            "seed {seed}: restarting {name} still refuses {other} {kept} -> 0.0.0: {refused:?}"
+        );
+        trace.record(&format!("held: {other} {kept}"));
     }
     Ok(trace.hash())
 }

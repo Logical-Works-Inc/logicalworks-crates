@@ -43,7 +43,7 @@ const FORMATS: [&str; 6] = [
 ];
 
 /// The repository root.
-fn root() -> PathBuf {
+pub(crate) fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
@@ -69,9 +69,11 @@ fn spells(text: &str, name: &str) -> bool {
 }
 
 /// The tracked files under the root, as `git ls-files` lists them.
-fn tracked() -> Result<Vec<String>, Box<dyn Error>> {
+pub(crate) fn tracked() -> Result<Vec<String>, Box<dyn Error>> {
+    // A CI container checks the tree out as another user, and git refuses to read
+    // a repository it does not own unless the directory is marked safe.
     let out = Command::new("git")
-        .arg("-C")
+        .args(["-c", "safe.directory=*", "-C"])
         .arg(root())
         .args(["ls-files", "-z"])
         .output()?;

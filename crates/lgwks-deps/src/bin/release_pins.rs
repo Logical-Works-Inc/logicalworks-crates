@@ -1,11 +1,12 @@
 //! `release-pins`: cut a release in one command.
 //!
 //! ```text
-//! release-pins [--root DIR] [--restart] <package> <version> [<package> <version> ...]
+//! release-pins [--root DIR] [--restart PACKAGE] <package> <version> [<package> <version> ...]
 //! ```
 //!
-//! `--restart` lets a version go lower, for a package a rename restarted
-//! (ADR 0052: `lgwks_runtime` began again at 0.1.0); every other check holds.
+//! `--restart PACKAGE` lets that one package's version go lower, for a package a
+//! rename restarted (ADR 0052: `lgwks_runtime` began again at 0.1.0); every other
+//! package in the plan, and every other check, holds as in a cut.
 //!
 //! Every site a cut pins moves with the manifests it names: each member's
 //! `[package] version`, its row in the root `[workspace.dependencies]`, its row
@@ -40,17 +41,14 @@ use std::io::{self, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use lgwks_deps::release_pins::{CutError, Release, Site, cut, read_tree, restart, write_tree};
-
-/// The library door a run writes through: [`cut`], or [`restart`] under `--restart`.
-type Door = fn(&[Site], &[Release]) -> Result<Vec<Site>, CutError>;
+use lgwks_deps::release_pins::{CutError, Release, cut, read_tree, restart, write_tree};
 
 /// The most `<package> <version>` pairs one run takes: a member each.
 const MAX_PAIRS: usize = 64;
 
 /// How to call the binary, printed with an argument error.
-const USAGE: &str =
-    "usage: release-pins [--root DIR] [--restart] <package> <version> [<package> <version> ...]";
+const USAGE: &str = "usage: release-pins [--root DIR] [--restart PACKAGE] <package> <version> \
+                     [<package> <version> ...]";
 
 /// What to do after an I/O error: files written before it stay written, and
 /// cargo refuses `--locked` on the half-cut tree.
@@ -70,6 +68,10 @@ enum Failure {
     NotUtf8,
     /// `--root` has no directory after it.
     RootMissing,
+    /// `--restart` has no package after it.
+    RestartMissing,
+    /// `--restart` names a package the plan does not move.
+    RestartUnplanned(String),
     /// The plan or the tree was refused.
     Cut(CutError),
     /// A line could not be written to stdout.
@@ -84,6 +86,13 @@ impl fmt::Display for Failure {
             Self::TooManyPairs => write!(formatter, "more than {MAX_PAIRS} pairs given"),
             Self::NotUtf8 => write!(formatter, "an argument is not UTF-8"),
             Self::RootMissing => write!(formatter, "--root has no directory after it"),
+            Self::RestartMissing => write!(formatter, "--restart has no package after it"),
+            Self::RestartUnplanned(ref package) => {
+                write!(
+                    formatter,
+                    "--restart {package} names no package the plan moves"
+                )
+            }
             Self::Cut(ref error @ CutError::Io { .. }) => {
                 write!(formatter, "{error}\n{RECOVERY}")
             }
@@ -99,8 +108,8 @@ struct Request {
     root: PathBuf,
     /// The versions to cut, by package.
     plan: Vec<Release>,
-    /// The door the plan goes through.
-    door: Door,
+    /// The one package a rename restarted, whose version may go lower.
+    restarted: Option<String>,
 }
 
 /// Logs `failure` at the site that produced it, then hands it back as the `Err`.
@@ -109,10 +118,11 @@ fn fail<T>(failure: Failure, site: &'static str) -> Result<T, Failure> {
     Err(failure)
 }
 
-/// The request `arguments` make: an optional `--root` and the pairs.
+/// The request `arguments` make: an optional `--root`, an optional
+/// `--restart PACKAGE` and the pairs.
 fn parse(arguments: impl Iterator<Item = OsString>) -> Result<Request, Failure> {
     let mut root = PathBuf::from(".");
-    let mut door: Door = cut;
+    let mut restarted = None;
     let mut positional: Vec<String> = Vec::new();
     let mut arguments = arguments;
     while let Some(argument) = arguments.next() {
@@ -125,7 +135,13 @@ fn parse(arguments: impl Iterator<Item = OsString>) -> Result<Request, Failure> 
             };
             root = PathBuf::from(directory);
         } else if text == "--restart" {
-            door = restart;
+            let Some(package) = arguments.next() else {
+                return fail(Failure::RestartMissing, "parse");
+            };
+            let Ok(package) = package.into_string() else {
+                return fail(Failure::NotUtf8, "parse");
+            };
+            restarted = Some(package);
         } else if positional.len() >= MAX_PAIRS.saturating_mul(2) {
             return fail(Failure::TooManyPairs, "parse");
         } else {
@@ -143,13 +159,26 @@ fn parse(arguments: impl Iterator<Item = OsString>) -> Result<Request, Failure> 
         };
         plan.push((package, version));
     }
-    Ok(Request { root, plan, door })
+    if let Some(package) = &restarted
+        && !plan.iter().any(|step| step.0 == *package)
+    {
+        return fail(Failure::RestartUnplanned(package.clone()), "parse");
+    }
+    Ok(Request {
+        root,
+        plan,
+        restarted,
+    })
 }
 
 /// Cuts the tree at the request's root and reports each file written.
 fn run(request: &Request, out: &mut impl Write) -> Result<(), Failure> {
     let before = read_tree(&request.root).map_err(Failure::Cut)?;
-    let after = (request.door)(&before, &request.plan).map_err(Failure::Cut)?;
+    let after = match request.restarted {
+        Some(ref package) => restart(&before, &request.plan, package),
+        None => cut(&before, &request.plan),
+    }
+    .map_err(Failure::Cut)?;
     let written = write_tree(&request.root, &before, &after).map_err(Failure::Cut)?;
     for label in &written {
         writeln!(out, "wrote {label}").map_err(Failure::Output)?;
@@ -167,7 +196,9 @@ impl Failure {
             | Self::OddPositionals
             | Self::TooManyPairs
             | Self::NotUtf8
-            | Self::RootMissing => 2,
+            | Self::RootMissing
+            | Self::RestartMissing
+            | Self::RestartUnplanned(_) => 2,
             Self::Output(_) => 3,
         }
     }

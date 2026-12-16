@@ -15,10 +15,8 @@
 //!   never cut (the crate restarts at the manifest's version).
 
 use std::error::Error;
-use std::path::PathBuf;
-use std::process::Command;
 
-use crate::retired_names::HISTORY;
+use crate::retired_names::{HISTORY, root, tracked as tracked_paths};
 
 /// A test's result type.
 type TestResult = Result<(), Box<dyn Error>>;
@@ -67,33 +65,15 @@ struct Tracked {
     text: String,
 }
 
-/// The repository root.
-fn root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
-}
-
-/// Every tracked file under the root, as `git ls-files` lists them.
+/// Every tracked file under the root with its text.
 fn tracked() -> Result<Vec<Tracked>, Box<dyn Error>> {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(root())
-        .args(["ls-files", "-z"])
-        .output()?;
-    if !out.status.success() {
-        return Err(format!(
-            "git ls-files failed: {}",
-            String::from_utf8_lossy(&out.stderr)
-        )
-        .into());
-    }
-    let listing = String::from_utf8(out.stdout)?;
     let mut files = Vec::new();
-    for path in listing.split('\0').filter(|name| !name.is_empty()) {
+    for path in tracked_paths()? {
         // A path git lists but the working tree lacks (a staged delete) holds nothing to scan.
-        if let Ok(bytes) = std::fs::read(root().join(path)) {
+        if let Ok(bytes) = std::fs::read(root().join(&path)) {
             files.push(Tracked {
-                path: path.to_owned(),
                 text: String::from_utf8_lossy(&bytes).into_owned(),
+                path,
             });
         }
     }
@@ -188,7 +168,28 @@ fn line_before(chars: &[char], start: usize) -> String {
     }
 }
 
-/// The string and byte-string literals of Rust `text`, skipping comments and `'"'`.
+/// The prefix of the string literal whose opening quote is at `quote`: whether
+/// it is a byte string, and the `#` count of a raw string (`None` when escapes apply).
+fn prefix(chars: &[char], quote: usize) -> (bool, Option<usize>) {
+    let before = |at: usize| {
+        at.checked_sub(1)
+            .and_then(|prev| chars.get(prev).map(|ch| (prev, *ch)))
+    };
+    let mut start = quote;
+    while let Some((prev, '#')) = before(start) {
+        start = prev;
+    }
+    let hashes = quote.saturating_sub(start);
+    let raw = matches!(before(start), Some((_, 'r')));
+    if let (true, Some((prev, _))) = (raw, before(start)) {
+        start = prev;
+    }
+    let bytes = matches!(before(start), Some((_, 'b')));
+    (bytes, raw.then_some(hashes))
+}
+
+/// The string, byte-string and raw string literals of Rust `text`, skipping
+/// comments and `'"'`.
 fn literals(text: &str) -> Vec<Literal> {
     let chars: Vec<char> = text.chars().collect();
     let mut found = Vec::new();
@@ -210,14 +211,11 @@ fn literals(text: &str) -> Vec<Literal> {
         } else if ch == '"' {
             let opened = line;
             let start = at;
-            let bytes = at
-                .checked_sub(1)
-                .and_then(|prev| chars.get(prev))
-                .is_some_and(|prev| *prev == 'b');
+            let (bytes, raw) = prefix(&chars, at);
             let mut body = String::new();
             at = at.saturating_add(1);
             while let Some(&inner) = chars.get(at) {
-                if inner == '\\' {
+                if raw.is_none() && inner == '\\' {
                     body.push(inner);
                     if let Some(&escaped) = chars.get(at.saturating_add(1)) {
                         body.push(escaped);
@@ -225,7 +223,11 @@ fn literals(text: &str) -> Vec<Literal> {
                     at = at.saturating_add(2);
                     continue;
                 }
-                if inner == '"' {
+                let closes = inner == '"'
+                    && raw.is_none_or(|hashes| {
+                        (1..=hashes).all(|step| chars.get(at.saturating_add(step)) == Some(&'#'))
+                    });
+                if closes {
                     break;
                 }
                 if inner == '\n' {
@@ -261,9 +263,16 @@ fn ships(path: &str) -> bool {
         && !file.ends_with("_tests.rs")
 }
 
-/// Whether a literal is a persisted tag: a byte string, a digest domain or a store's document tag.
+/// Whether a literal is a persisted tag: a byte string, a digest domain, a store's document tag
+/// or a constant named as a domain or a tag.
 fn persists(literal: &Literal) -> bool {
-    literal.bytes
+    let named_tag = literal
+        .before
+        .split_once("const ")
+        .and_then(|(_, rest)| rest.split_once(':'))
+        .is_some_and(|(name, _)| name.ends_with("DOMAIN") || name.ends_with("TAG"));
+    named_tag
+        || literal.bytes
         || literal.before.contains("framed_digest(")
         || literal.before.contains("cas:")
         || literal.before.contains("\"cas\"")
@@ -424,6 +433,31 @@ fn no_page_names_a_release_tag_the_renamed_crate_never_cut() -> TestResult {
         never.join("\n")
     );
     Ok(())
+}
+
+/// The literal scan reads a raw byte string, a raw string holding quotes and a tag held in a
+/// named constant, each as the persisted tag it is, and a plain string as no tag: a rename pass
+/// that rewrote any of them would otherwise pass the persisted-tag check unseen.
+#[test]
+fn the_literal_scan_reads_raw_byte_and_constant_tags() {
+    let text = concat!(
+        "let a = br\"lgwks-runtime/x\";\n",
+        "const PLAN_DOMAIN: &str = r#\"lgwks.runtime \"q\" v1\"#;\n",
+        "let c = \"plain\";\n",
+    );
+    let read: Vec<(String, bool, bool)> = literals(text)
+        .iter()
+        .map(|literal| (literal.body.clone(), literal.bytes, persists(literal)))
+        .collect();
+    assert_eq!(
+        read,
+        [
+            ("lgwks-runtime/x".to_owned(), true, true),
+            ("lgwks.runtime \"q\" v1".to_owned(), false, true),
+            ("plain".to_owned(), false, false),
+        ],
+        "the scan misread a literal"
+    );
 }
 
 /// The release scan reads a tag in each spelling and ignores a name that only starts alike.

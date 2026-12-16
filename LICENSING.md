@@ -85,9 +85,10 @@ relicensing ambition and need no agreement.
 ## The published versions did not change
 
 Licences are not retroactive. **Every version already on crates.io is
-Apache-2.0 and stays Apache-2.0**, including `lgwks_runtime` 0.4.2. The change takes
-effect at `lgwks_runtime` 0.5.0, which is the first version this tree cuts under
-MPL-2.0.
+Apache-2.0 and stays Apache-2.0**, including 0.4.2 of this crate under its
+earlier name. The change took effect at 0.5.0 of that name, the first version
+cut under MPL-2.0 ([`CHANGELOG.md`](CHANGELOG.md) lists both releases).
+`lgwks_runtime` is MPL-2.0 from its first version, 0.1.0.
 
 That matters for the four repositories depending on the bot, because they pin
 exact published versions:

@@ -211,7 +211,7 @@ fn sim_cas_tag_holds_across_every_seeded_history() -> TestResult {
 /// A tenant's artifact key and a payload's plan digest are the digests a release minted, tenants
 /// pasted in odd ways stay distinct, and the two domains never share a digest for the same bytes.
 #[test]
-fn an_artifact_key_and_a_plan_digest_are_the_digests_a_release_minted() -> TestResult {
+fn an_artifact_key_and_a_plan_digest_are_the_digests_a_release_minted() {
     // A key minted before an upgrade names an artifact on disk and a digest recorded in a plan: both
     // must come out of the upgraded code byte for byte, or every stored artifact is unreachable.
     let payload: &[u8] = b"{\"steps\":[\"draft\",\"publish\"]}";
@@ -256,5 +256,4 @@ fn an_artifact_key_and_a_plan_digest_are_the_digests_a_release_minted() -> TestR
             "{tenant:?} collides with another tenant on one digest"
         );
     }
-    Ok(())
 }

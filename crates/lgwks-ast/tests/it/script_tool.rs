@@ -68,7 +68,7 @@ fn map_prints_every_script_and_skips_build_output() -> TestResult {
     );
     assert!(
         out.starts_with(
-            "src/deep/flows.rs:1:12: script!\nflow add(x: u32) -> u32  @2\n  within 20ms  @3\n"
+            "src/deep/flows.rs:1:16: script!\nflow add(x: u32) -> u32  @2\n  within 20ms  @3\n"
         ),
         "the map names the invocation at its macro name (`script`, column 12) and renders its flow and step at their lines:\n{out}"
     );

@@ -16,9 +16,11 @@ breaks are listed explicitly under the crate.
   `lgwks_bot::` path to `lgwks_runtime::`. Stores, digests and tickets that
   `lgwks_bot` wrote open and resume as before.
 - Receipts: `no_tracked_file_spells_a_retired_crate_name_outside_history`,
-  `each_kept_format_identifier_is_still_written` and
+  `each_kept_format_identifier_is_still_written`,
+  `map_prints_every_script_and_skips_build_output` and
   `sim_release_restart_moves_every_pin_of_a_renamed_package`.
-- **Not claimed**: the crates.io upload, which the release cut does after the merge.
+- **Not claimed**: the crates.io upload, and the `lgwks_ast` and `lgwks_macros`
+  majors that `script!`'s `::lgwks_runtime` paths owe; the release cut takes both.
 
 ## Releases, newest first
 
