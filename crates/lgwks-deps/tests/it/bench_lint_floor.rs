@@ -99,7 +99,10 @@ fn every_bench_workspace_holds_the_root_lint_floor() -> TestResult {
     let mut roots = 0_usize;
     for path in &found {
         let text = fs::read_to_string(path)?;
-        let relative = path.strip_prefix(&root)?.to_string_lossy().replace('\\', "/");
+        let relative = path
+            .strip_prefix(&root)?
+            .to_string_lossy()
+            .replace('\\', "/");
         let declares = |header: &str| text.lines().any(|line| line.trim() == header);
         if declares("[workspace]") {
             roots = roots.saturating_add(1);
@@ -110,10 +113,15 @@ fn every_bench_workspace_holds_the_root_lint_floor() -> TestResult {
             }
         }
         if declares("[package]") && relative != NOT_BUILT_IN_PLACE && !inherits_lints(&text) {
-            shortfalls.push(format!("{relative} does not set `[lints] workspace = true`"));
+            shortfalls.push(format!(
+                "{relative} does not set `[lints] workspace = true`"
+            ));
         }
     }
-    assert!(roots >= 4, "found {roots} bench workspace roots; bench/ holds four");
+    assert!(
+        roots >= 4,
+        "found {roots} bench workspace roots; bench/ holds four"
+    );
     assert!(shortfalls.is_empty(), "{}", shortfalls.join("\n"));
     Ok(())
 }
@@ -128,7 +136,11 @@ fn the_floor_reader_sees_only_strict_workspace_lints() {
     let held: Vec<String> = strict_lints(manifest).into_iter().collect();
     assert_eq!(
         held,
-        ["clippy::float_cmp", "clippy::unwrap_used", "rust::missing_docs"],
+        [
+            "clippy::float_cmp",
+            "clippy::unwrap_used",
+            "rust::missing_docs"
+        ],
         "strict rust and clippy lints only, dashes read as underscores"
     );
     assert!(inherits_lints(manifest), "the package inherits");
