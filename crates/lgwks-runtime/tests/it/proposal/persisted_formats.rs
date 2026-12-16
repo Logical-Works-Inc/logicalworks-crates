@@ -192,7 +192,7 @@ fn sim_cas_tag_holds_across_every_seeded_history() -> TestResult {
         }
         drop(store);
         let text = std::fs::read_to_string(&path)?;
-        let damaged = text.replacen(CAS_TAG, "lgwks-bot-cas/2", 1);
+        let damaged = text.replacen(CAS_TAG, &CAS_TAG.replace("/1", "/2"), 1);
         std::fs::write(&path, &damaged)?;
         let refused = RecordStore::open(&path);
         assert!(

@@ -47,7 +47,7 @@ fn release_row(row: &str) -> Option<Row> {
 }
 
 /// The rows under `## Releases, newest first`, newest first.
-fn release_rows(changelog: &str) -> Vec<&str> {
+pub(crate) fn release_rows(changelog: &str) -> Vec<&str> {
     changelog
         .lines()
         .skip_while(|line| *line != "## Releases, newest first")
@@ -337,7 +337,7 @@ fn the_newest_release_notes_name_the_release_and_its_receipts() -> TestResult {
 fn release_section<'page>(page: &'page str, released: &[Release]) -> Option<&'page str> {
     page.split("\n## ").skip(1).find(|section| {
         section.lines().next().is_some_and(|heading| {
-            released.iter().all(|(name, version)| {
+            released.iter().all(|&(ref name, ref version)| {
                 let named = format!("{name} {version}");
                 heading.split(" / ").any(|pair| pair == named)
             })

@@ -159,7 +159,7 @@ fn parse(arguments: impl Iterator<Item = OsString>) -> Result<Request, Failure> 
         };
         plan.push((package, version));
     }
-    if let Some(package) = &restarted
+    if let Some(ref package) = restarted
         && !plan.iter().any(|step| step.0 == *package)
     {
         return fail(Failure::RestartUnplanned(package.clone()), "parse");

@@ -109,10 +109,11 @@ fn one(sites: &[Site], members: &[Release], seed: u64) -> Result<u64, Box<dyn Er
         .ok_or("a draw past the members")?;
     if numbers(&kept)? > numbers("0.0.0")? {
         let lowered = (other.clone(), "0.0.0".to_owned());
+        let restarted = (name.clone(), to);
         let both = if rng.below(2) == 0 {
-            [(name.clone(), to.clone()), lowered]
+            [restarted, lowered]
         } else {
-            [lowered, (name.clone(), to.clone())]
+            [lowered, restarted]
         };
         let refused = restart(sites, &both, &name);
         assert!(

@@ -16,9 +16,9 @@ fn the_newest_release_row_names_what_the_manifests_hold() -> Result<(), Box<dyn 
 {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let changelog = std::fs::read_to_string(root.join("CHANGELOG.md"))?;
-    let row = changelog
-        .lines()
-        .find_map(|line| line.strip_prefix("- "))
+    let row = crate::changelog_rows::release_rows(&changelog)
+        .first()
+        .and_then(|line| line.strip_prefix("- "))
         .ok_or("the changelog has no release row")?;
     let (versions, rest) = row.split_once(" - ").ok_or("the row has no date")?;
     let (_, link) = rest.split_once("](").ok_or("the row links no notes")?;
