@@ -54,7 +54,7 @@ const COUNTEREXAMPLE_PATTERN: &str = "*a*";
 /// The six-token pattern #154's path-work oracle runs over.
 const SIX_TOKEN_PATTERN: &str = "*a**/b[0-9]?";
 
-fn main() -> std::process::ExitCode {
+fn main() -> Result<std::process::ExitCode, std::io::Error> {
     let rows = sweep();
     let mut text = String::new();
     text.push_str("# lgwks_std measurement harness results\n\n");
@@ -80,9 +80,9 @@ fn main() -> std::process::ExitCode {
         }
         text.push('\n');
     }
-    stats::write_header(&mut text);
+    text.push_str(&stats::render_header());
     for row in &rows {
-        row.write_row(&mut text);
+        text.push_str(&row.render_row());
     }
     text.push_str(
         "\nEvery `p*` column is a nearest-rank percentile over the raw per-call \
@@ -93,17 +93,17 @@ fn main() -> std::process::ExitCode {
     );
 
     if let Err(error) = write_report(&text) {
-        report_failure(&format_args!("could not print the report: {error}"));
+        report_failure(&format_args!("could not print the report: {error}"))?;
     }
 
     let Some(output) = std::env::args().nth(1) else {
-        return std::process::ExitCode::SUCCESS;
+        return Ok(std::process::ExitCode::SUCCESS);
     };
     match std::fs::write(&output, &text) {
-        Ok(()) => std::process::ExitCode::SUCCESS,
+        Ok(()) => Ok(std::process::ExitCode::SUCCESS),
         Err(error) => {
-            report_failure(&format_args!("could not write {output}: {error}"));
-            std::process::ExitCode::from(2)
+            report_failure(&format_args!("could not write {output}: {error}"))?;
+            Ok(std::process::ExitCode::from(2))
         }
     }
 }
@@ -121,19 +121,16 @@ fn write_report(text: &str) -> std::io::Result<()> {
     out.flush()
 }
 
-/// Reports one harness failure on standard error, and returns whether it landed.
+/// Reports one harness failure on standard error.
 ///
 /// The reason a report could not be delivered is the one message a user acts
-/// on, so it is written through a locked handle with the result bound rather
-/// than discarded: if standard error is also unwritable there is nowhere left
-/// to say so, and the caller's exit code already carries the failure.
-fn report_failure(reason: &std::fmt::Arguments<'_>) -> bool {
+/// on, so it is written through a locked handle. If standard error is also
+/// unwritable the error is returned, and `main` ends with it.
+fn report_failure(reason: &std::fmt::Arguments<'_>) -> std::io::Result<()> {
     use std::io::Write as _;
     let mut err = std::io::stderr().lock();
-    match writeln!(err, "{reason}") {
-        Ok(()) => err.flush().is_ok(),
-        Err(_unwritable) => false,
-    }
+    writeln!(err, "{reason}")?;
+    err.flush()
 }
 
 /// Runs every scenario and returns its rows in print order.
@@ -165,7 +162,7 @@ fn retry_rows() -> Vec<Samples> {
         let samples = Samples::timed(label, RETRY_ITERATIONS, |index| {
             // The entropy changes every iteration so the call cannot be
             // hoisted, and the result is accumulated so it is not dropped.
-            total += policy.delay(attempt, index as u64);
+            total = total.saturating_add(policy.delay(attempt, u64::from(index)));
         });
         assert!(
             total > Duration::ZERO,
@@ -195,7 +192,7 @@ fn retry_walk_reference_rows() -> Vec<Samples> {
         let samples = Samples::timed(label, 1_000, |index| {
             // `walk_backoff` is the O(attempt) alternative: it starts from
             // the base and doubles until the cap or the requested index.
-            total += walk_backoff(1, cap, attempt, index as u64);
+            total = total.saturating_add(walk_backoff(1, cap, attempt, u64::from(index)));
         });
         assert!(total > 0, "{label}: the reference must compute a backoff");
         samples
@@ -243,7 +240,7 @@ fn glob_counterexample_rows() -> Vec<Samples> {
         let mut scratch = GlobScratch::new();
         let mut hits = 0_usize;
         let row = Samples::timed(&format!("glob *a* n={size}"), GLOB_ITERATIONS, |_| {
-            hits += usize::from(counter.is_match_with(&path, &mut scratch));
+            hits = hits.saturating_add(usize::from(counter.is_match_with(&path, &mut scratch)));
         });
         assert_eq!(
             hits, GLOB_ITERATIONS,
@@ -262,7 +259,8 @@ fn glob_counterexample_rows() -> Vec<Samples> {
             &format!("glob *a**/b[0-9]? n={size}"),
             GLOB_ITERATIONS,
             |_| {
-                six_hits += usize::from(pattern.is_match_with(&tail, &mut scratch));
+                six_hits = six_hits
+                    .saturating_add(usize::from(pattern.is_match_with(&tail, &mut scratch)));
             },
         );
         assert_eq!(
@@ -293,7 +291,8 @@ fn glob_six_token_rows() -> Vec<Samples> {
                 &format!("glob *a**/b[0-9]? path={scalars} scalars"),
                 GLOB_ITERATIONS,
                 |_| {
-                    hits += usize::from(pattern.is_match_with(&path, &mut scratch));
+                    hits = hits
+                        .saturating_add(usize::from(pattern.is_match_with(&path, &mut scratch)));
                 },
             );
             assert_eq!(
@@ -312,11 +311,17 @@ fn glob_six_token_rows() -> Vec<Samples> {
 fn similarity_rows() -> Vec<Samples> {
     let cosine = match CheckedEvidence::new(vec![Box::new(Cosine::new())], vec![1.0], 0.0) {
         Ok(policy) => policy,
-        Err(_) => return Vec::new(),
+        Err(reason) => {
+            skipped(&format!("harness cosine policy did not build: {reason}"));
+            return Vec::new();
+        }
     };
     let text = match CheckedEvidence::new(vec![Box::new(EditDistance::new(64))], vec![1.0], 0.0) {
         Ok(policy) => policy,
-        Err(_) => return Vec::new(),
+        Err(reason) => {
+            skipped(&format!("harness edit-distance policy did not build: {reason}"));
+            return Vec::new();
+        }
     };
     let bounded = BoundedJaccard::<u32>::new(64);
     let left: Vec<f32> = (0_u16..128).map(f32::from).collect();
@@ -325,11 +330,12 @@ fn similarity_rows() -> Vec<Samples> {
         "similarity checked composition",
         SIMILARITY_ITERATIONS,
         |index| {
-            verdicts += usize::from(cosine.verdict(&left, &left).is_ok());
-            verdicts += usize::from(text.verdict("kitten", "sitting").is_ok());
-            verdicts += usize::from(
-                CheckedSimilarity::try_score(&bounded, &[(index % 8) as u32, 1], &[1]).is_ok(),
-            );
+            verdicts = verdicts.saturating_add(usize::from(cosine.verdict(&left, &left).is_ok()));
+            verdicts =
+                verdicts.saturating_add(usize::from(text.verdict("kitten", "sitting").is_ok()));
+            verdicts = verdicts.saturating_add(usize::from(
+                CheckedSimilarity::try_score(&bounded, &[index % 8, 1], &[1]).is_ok(),
+            ));
         },
     );
     assert_eq!(
@@ -346,10 +352,10 @@ fn similarity_rows() -> Vec<Samples> {
 /// `BoundedJaccard` exists. Timed as single calls because the whole point is
 /// that a single call gets expensive.
 fn jaccard_rows() -> Vec<Samples> {
-    [100_usize, 1000, 2000, 4000]
+    [100_u32, 1000, 2000, 4000]
         .into_iter()
         .map(|size| {
-            let left: Vec<u32> = (0..size as u32).collect();
+            let left: Vec<u32> = (0..size).collect();
             Samples::timed(&format!("jaccard unbounded n={size}"), 200, |_| {
                 std::hint::black_box(Jaccard::<u32>::new().score(&left, &left));
             })

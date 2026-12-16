@@ -18,7 +18,13 @@ pub(crate) fn key_of(tenant: &str, ordinal: u32) -> String {
 /// left empty.
 pub(crate) fn parse_key(key: &str) -> Option<(&str, u32)> {
     let (tenant, run) = key.rsplit_once('-')?;
-    let ordinal: u32 = run.parse().ok()?;
+    let ordinal: u32 = match run.parse() {
+        Ok(ordinal) => ordinal,
+        Err(error) => {
+            lgwks_std::trace::debug!(%error, "a workflow key's run is not a number");
+            return None;
+        }
+    };
     (!tenant.is_empty() && key_of(tenant, ordinal) == key).then_some((tenant, ordinal))
 }
 
@@ -32,7 +38,15 @@ pub(crate) fn parse_plan(text: &str) -> Option<Vec<(u32, u32)>> {
         if rest.is_some() {
             return None;
         }
-        plan.push((outside.parse().ok()?, model.parse().ok()?));
+        match (outside.parse(), model.parse()) {
+            (Ok(outside_attempts), Ok(model_attempts)) => {
+                plan.push((outside_attempts, model_attempts));
+            }
+            (Err(error), _) | (_, Err(error)) => {
+                lgwks_std::trace::debug!(%error, "a failure plan line is not two numbers");
+                return None;
+            }
+        }
     }
     Some(plan)
 }

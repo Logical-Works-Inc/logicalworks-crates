@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 
 /// Why an effect was not applied and recovered.
 #[derive(Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum RecoverError {
     /// The solution could not tell whether the effect landed. Returned never:
     /// a call that cannot tell must find out from the record rather than

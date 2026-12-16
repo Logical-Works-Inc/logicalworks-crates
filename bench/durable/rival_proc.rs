@@ -15,7 +15,6 @@ use std::time::Duration;
 use crate::error::BenchError;
 use crate::rival_error::RivalError;
 use crate::rival_wire::{PARKED_WORD, parse_key};
-use crate::stats::parse_ps;
 
 /// The word that opens the notice of a run that ended without finishing.
 const LOST_WORD: &str = "lost";
@@ -49,7 +48,7 @@ impl NoticeBook {
     pub(crate) fn apply(&mut self, line: &str) {
         let parsed = line
             .split_once(' ')
-            .filter(|(_, key)| parse_key(key).is_some());
+            .filter(|&(_, key)| parse_key(key).is_some());
         match parsed {
             Some((PARKED_WORD, key)) => {
                 self.parked.insert(key.to_owned());
@@ -246,33 +245,3 @@ impl Drop for Owned {
     }
 }
 
-/// The resident set of process `pid`, in bytes, as `ps` reads it.
-///
-/// # Errors
-///
-/// [`BenchError::Io`] when `ps` cannot run and [`BenchError::MemoryReading`] when
-/// it answers anything but a positive whole number of kibibytes.
-pub(crate) fn resident_of(pid: u32) -> Result<u64, BenchError> {
-    let output = Command::new("ps")
-        .args(["-o", "rss=", "-p"])
-        .arg(pid.to_string())
-        .output()
-        .map_err(|source| BenchError::Io {
-            context: "reading a resident set with ps",
-            source,
-        })?;
-    let text = String::from_utf8(output.stdout).map_err(|source| {
-        lgwks_std::trace::debug!(%source, "ps did not answer UTF-8");
-        BenchError::MemoryReading {
-            reason: "ps did not answer UTF-8",
-        }
-    })?;
-    let bytes = parse_ps(&text)?;
-    if bytes == 0 {
-        lgwks_std::trace::debug!(pid, "ps answered a resident set of zero");
-        return Err(BenchError::MemoryReading {
-            reason: "ps answered a resident set of zero",
-        });
-    }
-    Ok(bytes)
-}

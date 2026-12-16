@@ -13,6 +13,7 @@ use lgwks_runtime::rt::supervise::Supervisor;
 use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
 
+use crate::async_stats::float;
 use crate::driver::{Arrival, recorded_body_unit, resident_bytes};
 use crate::engine::Side;
 use crate::gate::{GateRefusal, work_units_match};
@@ -31,8 +32,11 @@ const TIER_ADMIT_LIMIT: Duration = Duration::from_secs(180);
 /// bodies themselves rather than asserted from a counter.
 #[derive(Debug)]
 pub(crate) struct Gate {
+    /// Bodies parked at the gate so far.
     pub(crate) entered: AtomicU64,
+    /// Whether the gate has been opened.
     pub(crate) open: AtomicBool,
+    /// Woken when the gate opens.
     pub(crate) notify: tokio::sync::Notify,
     /// Woken on every arrival, so a tier waits on arrivals rather than polling the count.
     pub(crate) arrived: tokio::sync::Notify,
@@ -107,7 +111,9 @@ impl Gate {
 /// different instant on one side than the other would make the tier's latency figures a
 /// comparison of two harnesses.
 pub(crate) struct TierBody {
+    /// The arrival the body runs after the gate opens.
     pub(crate) arrival: Arrival,
+    /// The gate the body parks on.
     pub(crate) gate: Arc<Gate>,
 }
 
@@ -166,6 +172,7 @@ async fn gated_body_unit(body: TierBody) {
 
 /// One in-flight tier's measurement.
 pub(crate) struct TierRun {
+    /// Which side ran the tier.
     pub(crate) side: Side,
     /// The tier the caller asked for.
     pub(crate) requested: usize,
@@ -180,14 +187,23 @@ pub(crate) struct TierRun {
     /// (`Semaphore::MAX_PERMITS`), which records before #639 carry under this
     /// name, is not this row's ceiling.
     pub(crate) ceiling: usize,
+    /// Bodies the engine placed.
     pub(crate) placed: u64,
+    /// Bodies that ran to completion.
     pub(crate) completed: u64,
+    /// Bodies the runtime aborted.
     pub(crate) aborted: u64,
+    /// Work units the bodies recorded.
     pub(crate) work_units: u64,
+    /// Tasks still in flight after the drain.
     pub(crate) in_flight_at_end: u64,
+    /// Latencies of the bodies' recorded work.
     pub(crate) histogram: Histogram,
+    /// Resident set size at the peak, where the host reports it.
     pub(crate) rss_bytes: Option<u64>,
+    /// How the RSS figure was read.
     pub(crate) rss_source: &'static str,
+    /// Wall time of the tier, admission and drain together.
     pub(crate) wall: Duration,
 }
 
@@ -201,14 +217,14 @@ impl TierRun {
     /// report RSS at all.
     pub(crate) fn rss_per_task(&self) -> Option<f64> {
         self.rss_bytes
-            .map(|bytes| bytes as f64 / self.reached.max(1) as f64)
+            .map(|bytes| float(bytes) / float(self.reached.max(1)))
     }
 
     /// The RSS cell for a table: bytes, or an explicit `null`.
     pub(crate) fn rss_cell(&self) -> String {
         match self.rss_bytes {
             Some(bytes) => format!("{bytes} B"),
-            None => "null".to_string(),
+            None => "null".to_owned(),
         }
     }
 
@@ -216,7 +232,7 @@ impl TierRun {
     pub(crate) fn rss_per_task_cell(&self) -> String {
         match self.rss_per_task() {
             Some(bytes) => format!("{bytes:.0} B"),
-            None => "null".to_string(),
+            None => "null".to_owned(),
         }
     }
 }
@@ -253,7 +269,7 @@ async fn inflight_tier_facade(tier: usize) -> TierRun {
         histogram: Recorder::merged(recorders.shards()),
         rss_bytes,
         rss_source,
-        wall: t0.elapsed() + drain_started.elapsed(),
+        wall: t0.elapsed().saturating_add(drain_started.elapsed()),
     }
 }
 
@@ -269,8 +285,12 @@ async fn inflight_tier_baseline(tier: usize) -> TierRun {
     let mut set: JoinSet<()> = JoinSet::new();
     let t0 = Instant::now();
     for _ in 0..tier {
-        let Some(permit) = Arc::clone(&permits).try_acquire_owned().ok() else {
-            break;
+        let permit = match Arc::clone(&permits).try_acquire_owned() {
+            Ok(permit) => permit,
+            Err(error) => {
+                lgwks_std::trace::debug!(%error, "inflight_tier_baseline: no permit left for the tier");
+                break;
+            }
         };
         let body = TierBody::new(&work, &recorders, &gate);
         set.spawn(async move {
@@ -285,7 +305,10 @@ async fn inflight_tier_baseline(tier: usize) -> TierRun {
     while let Some(joined) = set.join_next().await {
         match joined {
             Ok(()) => completed = completed.saturating_add(1),
-            Err(_) => aborted = aborted.saturating_add(1),
+            Err(error) => {
+                lgwks_std::trace::debug!(%error, "inflight_tier_baseline: a body was aborted");
+                aborted = aborted.saturating_add(1);
+            }
         }
     }
     TierRun {
@@ -303,7 +326,7 @@ async fn inflight_tier_baseline(tier: usize) -> TierRun {
         histogram: Recorder::merged(recorders.shards()),
         rss_bytes,
         rss_source,
-        wall: t0.elapsed() + drain_started.elapsed(),
+        wall: t0.elapsed().saturating_add(drain_started.elapsed()),
     }
 }
 
@@ -382,11 +405,11 @@ fn tier_json(run: &TierRun) -> String {
     let (p50, _, p99) = run.percentiles();
     let per_task = match run.rss_per_task() {
         Some(bytes) => bytes.to_string(),
-        None => "null".to_string(),
+        None => "null".to_owned(),
     };
     let rss = match run.rss_bytes {
         Some(bytes) => bytes.to_string(),
-        None => "null".to_string(),
+        None => "null".to_owned(),
     };
     format!(
         "{{\"tier\":{},\"side\":\"{}\",\"reached\":{},\"ceiling\":{},\"placed\":{},\
@@ -428,7 +451,7 @@ pub(crate) async fn in_flight_tiers(
             let (p50, _, p99) = run.percentiles();
             print_row(&[
                 tier.to_string(),
-                side.as_str().to_string(),
+                side.as_str().to_owned(),
                 run.reached.to_string(),
                 run.placed.to_string(),
                 run.completed.to_string(),

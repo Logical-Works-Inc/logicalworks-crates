@@ -6,6 +6,7 @@
 
 use std::time::Duration;
 
+use crate::async_stats::float;
 use crate::driver::DepthTrace;
 use crate::engine::{Admission, Side};
 use crate::openloop::Histogram;
@@ -170,10 +171,12 @@ pub(crate) enum GateRefusal {
 
 impl std::fmt::Display for GateRefusal {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Unfair { label, .. } => write!(f, "{label}: the two sides did different work"),
+        match *self {
+            Self::Unfair { ref label, .. } => {
+                write!(f, "{label}: the two sides did different work")
+            }
             Self::WorkUnits {
-                label,
+                ref label,
                 work_units,
                 completed,
                 noun,
@@ -183,7 +186,7 @@ impl std::fmt::Display for GateRefusal {
                  and the accounting disagree about how much ran"
             ),
             Self::Unaccounted {
-                label,
+                ref label,
                 offered,
                 admitted,
                 refused,
@@ -191,10 +194,10 @@ impl std::fmt::Display for GateRefusal {
                 f,
                 "{label}: offered {offered}, admitted {admitted} plus refused {refused} is {} — \
                  an arrival was lost or counted twice",
-                admitted.saturating_add(*refused)
+                admitted.saturating_add(refused)
             ),
             Self::Incomplete {
-                label,
+                ref label,
                 completed,
                 admitted,
             } => write!(
@@ -203,21 +206,24 @@ impl std::fmt::Display for GateRefusal {
                  duplicated"
             ),
             Self::NotTerminal {
-                label,
+                ref label,
                 terminal,
                 admitted,
             } => write!(
                 f,
                 "{label}: {terminal} of {admitted} admitted arrivals reached a terminal state"
             ),
-            Self::InFlight { label, in_flight } => {
+            Self::InFlight {
+                ref label,
+                in_flight,
+            } => {
                 write!(
                     f,
                     "{label}: {in_flight} tasks still in flight after the drain"
                 )
             }
             Self::NotConcurrent {
-                label,
+                ref label,
                 reached,
                 tier,
                 within,
@@ -228,26 +234,33 @@ impl std::fmt::Display for GateRefusal {
                  ceiling of {ceiling}"
             ),
             Self::Dropped {
-                label,
+                ref label,
                 cancelled,
                 aborted,
             } => write!(
                 f,
                 "{label}: {cancelled} cancelled and {aborted} aborted — the run dropped work"
             ),
-            Self::WarmUpZero { label } => {
+            Self::WarmUpZero { ref label } => {
                 write!(f, "{label}: a warm-up round measured zero time")
             }
-            Self::TallyDrift { label, first, then } => write!(
+            Self::TallyDrift {
+                ref label,
+                ref first,
+                ref then,
+            } => write!(
                 f,
                 "{label}: the facade's tally moved from {first:?} to {then:?} between rounds"
             ),
-            Self::MutantAccepted { mutant, honest } => write!(
+            Self::MutantAccepted {
+                ref mutant,
+                ref honest,
+            } => write!(
                 f,
                 "the gate accepted a side that stops draining: mutant {mutant:?}, honest \
                  {honest:?}"
             ),
-            Self::MutantWrongReason(reason) => write!(
+            Self::MutantWrongReason(ref reason) => write!(
                 f,
                 "the gate refused the mutant on {reason}, a field that does not count work"
             ),
@@ -257,9 +270,8 @@ impl std::fmt::Display for GateRefusal {
 
 impl std::error::Error for GateRefusal {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Unfair { source, .. } => Some(source),
-            Self::MutantWrongReason(source) => Some(source),
+        match *self {
+            Self::Unfair { ref source, .. } | Self::MutantWrongReason(ref source) => Some(source),
             Self::NotConcurrent { .. }
             | Self::Dropped { .. }
             | Self::WarmUpZero { .. }
@@ -293,7 +305,7 @@ pub(crate) const SLO_P99_NANOS: u64 = 50_000_000;
 /// `50000000 ms` for a 50 ms budget when a message interpolated the nanosecond
 /// constant beside a `ms` label, and a second literal would be the same defect
 /// waiting for the next edit.
-pub(crate) const SLO_P99_MILLIS: u64 = SLO_P99_NANOS / 1_000_000;
+pub(crate) const SLO_P99_MILLIS: u64 = SLO_P99_NANOS.div_euclid(1_000_000);
 
 /// The floor as every table prints it: the declared budget, in the unit its
 /// label names.
@@ -318,8 +330,11 @@ pub(crate) const BUDGET_EXTRA_BODIES: u64 = 1;
 /// What one side did under one offered rate.
 #[derive(Debug)]
 pub(crate) struct SideRun {
+    /// Which side ran.
     pub(crate) side: Side,
+    /// The in-flight ceiling the run held.
     pub(crate) bound: usize,
+    /// Arrivals per second the generator offered.
     pub(crate) offered_rate: u64,
     /// This run's declared service cost per body, in microseconds.
     ///
@@ -328,6 +343,7 @@ pub(crate) struct SideRun {
     /// p99s without the body cost would leave a reader unable to tell which curve the
     /// latency belonged to.
     pub(crate) body_micros: u64,
+    /// How the door treats an arrival past the ceiling.
     pub(crate) admission: Admission,
     /// Arrivals the generator offered.
     pub(crate) offered: u64,
@@ -367,7 +383,7 @@ impl SideRun {
         if self.offered == 0 {
             return 0.0;
         }
-        (self.refused as f64) / (self.offered as f64)
+        float(self.refused) / float(self.offered)
     }
 
     /// Completions per second over the window and the drain together.
@@ -376,7 +392,7 @@ impl SideRun {
         if seconds <= 0.0 {
             return 0.0;
         }
-        (self.completed as f64) / seconds
+        float(self.completed) / seconds
     }
 
     /// The p99 budget this run's knee is read against, in nanoseconds.

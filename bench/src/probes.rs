@@ -15,6 +15,7 @@ use lgwks_runtime::gate::GrantSet;
 
 use crate::error::BenchError;
 use crate::scenarios::Scenario;
+use crate::stats::{narrow, widen};
 use crate::{Clock, build_bot};
 
 /// Time `Auth::check` as the number of required capabilities grows.
@@ -94,15 +95,15 @@ pub(super) fn determinism_probe(
         let tally = Rc::new(Cell::new(0u64));
         let evals = Rc::new(Cell::new(0u64));
         let mut bot = build_bot(scenario, &clock, &tally, &evals)?;
-        let mut per_tick = Vec::with_capacity(ticks as usize);
+        let mut per_tick = Vec::with_capacity(narrow(ticks));
         for tick in 0..ticks {
             clock.set(tick);
-            per_tick.push(bot.tick()? as u64);
+            per_tick.push(widen(bot.tick()?));
         }
         Ok(per_tick)
     };
     let first = run()?;
     let second = run()?;
     let fired: u64 = first.iter().sum();
-    Ok((first == second, fired as usize))
+    Ok((first == second, narrow(fired)))
 }

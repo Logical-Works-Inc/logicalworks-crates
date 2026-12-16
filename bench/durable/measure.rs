@@ -123,13 +123,13 @@ pub(crate) fn measure(
     clock: Clock,
     steps: Option<AppendLog>,
 ) -> Result<Tally, BenchError> {
-    let world = Arc::new(World::plan(seed, runs, percent, latencies, clock.clone(), steps)?);
+    let world = Arc::new(World::plan(seed, runs, percent, latencies, clock, steps)?);
     // The deploy is the fleet's start to ready: both tenants' hosts and run
     // stores open, and nothing is planned or run yet. It is read off the injected
     // clock, the one every wait of the run is made on.
-    let deploying = clock.now();
-    let fleet = Fleet::open(store_dir, Arc::clone(&world))?;
-    let deploy_us = micros(clock.now().saturating_sub(deploying));
+    let deploying = world.clock().now();
+    let fleet = Fleet::open(store_dir, &world)?;
+    let deploy_us = micros(world.clock().now().saturating_sub(deploying));
     let delay = world.latencies().approval;
     let started = Instant::now();
     let samples = pool(runs, WORKERS, |ordinal| {
@@ -141,16 +141,16 @@ pub(crate) fn measure(
         })
     })?;
     let elapsed = started.elapsed();
-    let (mut latencies_us, mut throttled, mut exhausted) = (Vec::new(), 0, 0);
+    let (mut latencies_us, mut throttled, mut exhausted) = (Vec::new(), 0_u64, 0_u64);
     let mut finished = 0_u32;
     for sample in samples {
         match sample.finish {
             Finish::Done => {
                 latencies_us.push(sample.micros);
-                finished += 1;
+                finished = finished.saturating_add(1);
             }
-            Finish::Lost(Loss::Throttled) => throttled += 1,
-            Finish::Lost(Loss::Exhausted) => exhausted += 1,
+            Finish::Lost(Loss::Throttled) => throttled = throttled.saturating_add(1),
+            Finish::Lost(Loss::Exhausted) => exhausted = exhausted.saturating_add(1),
         }
     }
     let (fsyncs, staged) = fleet.flush_counts();

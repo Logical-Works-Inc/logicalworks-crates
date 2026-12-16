@@ -47,19 +47,19 @@ fn sim_forward_monkey_generated_lines_lose_exactly_the_cargo_flag() -> TestResul
     for round in 0..4_000 {
         let mut words = Vec::new();
         for _ in 0..dice.pick(9)? {
-            words.push(*vocabulary.get(dice.pick(vocabulary.len())?).ok_or("the draw left the vocabulary")?);
+            words.push(*dice.choose(&vocabulary)?);
         }
         let first = words.iter().position(|word| *word == "--bench");
         let want: Vec<&str> = words
             .iter()
             .enumerate()
-            .filter(|(at, _)| Some(*at) != first)
+            .filter(|&(at, _)| Some(at) != first)
             .map(|(_, word)| *word)
             .collect();
         let got = forwarded(argv(&words));
         assert_eq!(got, argv(&want), "round {round}: {words:?}");
-        assert_eq!(got.len() + usize::from(first.is_some()), words.len(), "round {round}");
-        dropped += u32::from(first.is_some());
+        assert_eq!(got.len().saturating_add(usize::from(first.is_some())), words.len(), "round {round}");
+        dropped = dropped.saturating_add(u32::from(first.is_some()));
     }
     assert!(dropped > 1_000, "the draws rarely held the flag: {dropped} of 4000");
     Ok(())

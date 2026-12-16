@@ -110,7 +110,7 @@ pub(crate) enum RowError {
 
 impl fmt::Display for RowError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
+        match *self {
             Self::WorkUnits { ran, expected } => {
                 write!(f, "the bodies ran {ran} work units, expected {expected}")
             }
@@ -166,13 +166,13 @@ impl fmt::Display for RowError {
 
 impl std::error::Error for RowError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::ConsumerPanicked(source) => Some(source),
-            Self::Id(source) => Some(source),
-            Self::Counter(source) => Some(source),
-            Self::Digest(source) => Some(source),
-            Self::Scratch(source) => Some(source),
-            Self::Journal { source, .. } => Some(source),
+        match *self {
+            Self::ConsumerPanicked(ref source) => Some(source),
+            Self::Id(ref source) => Some(source),
+            Self::Counter(ref source) => Some(source),
+            Self::Digest(ref source) => Some(source),
+            Self::Scratch(ref source) => Some(source),
+            Self::Journal { ref source, .. } => Some(source),
             Self::WorkUnits { .. }
             | Self::ConsumerSilent
             | Self::Received { .. }
@@ -210,8 +210,8 @@ impl fmt::Debug for MatrixError {
 impl fmt::Display for MatrixError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{} matrix rows refused:", self.failures.len())?;
-        for (row, reason) in &self.failures {
-            write!(f, " {row}: {reason};")?;
+        for failure in &self.failures {
+            write!(f, " {}: {};", failure.0, failure.1)?;
         }
         Ok(())
     }

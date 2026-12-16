@@ -54,10 +54,15 @@ fn rss_after_tier() -> (Option<u64>, &'static str) {
 
 /// One tier's measured numbers, for the report and the JSON record.
 pub(crate) struct TierResult {
+    /// Tasks at this tier.
     pub(crate) tasks: usize,
+    /// The facade's round times.
     pub(crate) facade: Vec<f64>,
+    /// The baseline's round times.
     pub(crate) baseline: Vec<f64>,
+    /// Work units the facade's last round did.
     pub(crate) facade_work_units: u64,
+    /// Work units the baseline's last round did.
     pub(crate) baseline_work_units: u64,
 }
 
@@ -128,15 +133,15 @@ pub(crate) async fn tier_ladder(json: Option<&str>) -> Result<Option<crate::Repo
     );
     let mut json_rows = Vec::with_capacity(rows.len());
     for row in &rows {
-        let mut f = row.facade.clone();
-        let mut b = row.baseline.clone();
+        let mut facade_times = row.facade.clone();
+        let mut base_times = row.baseline.clone();
         let percentiles = [
-            async_stats::quantile(&mut f, 0.50),
-            async_stats::quantile(&mut f, 0.95),
-            async_stats::quantile(&mut f, 0.99),
-            async_stats::quantile(&mut b, 0.50),
-            async_stats::quantile(&mut b, 0.95),
-            async_stats::quantile(&mut b, 0.99),
+            async_stats::quantile(&mut facade_times, 0.50),
+            async_stats::quantile(&mut facade_times, 0.95),
+            async_stats::quantile(&mut facade_times, 0.99),
+            async_stats::quantile(&mut base_times, 0.50),
+            async_stats::quantile(&mut base_times, 0.95),
+            async_stats::quantile(&mut base_times, 0.99),
         ];
         info!(
             "{:>9} {:>11.6} {:>11.6} {:>11.6} {:>11.6} {:>11.6} {:>11.6}",

@@ -35,12 +35,19 @@ fn refuse(row: &'static str, refusal: RowError) -> Result<Receipt, RowError> {
 /// measured — an empty cell that says "needs a model key" is honest, and a
 /// guessed figure is not.
 pub(crate) struct Receipt {
+    /// The row's name.
     pub(crate) row: &'static str,
+    /// What the row drove, in a phrase.
     pub(crate) shape: &'static str,
+    /// Tasks the row placed.
     pub(crate) placed: u64,
+    /// Tasks that ran to completion.
     pub(crate) completed: u64,
+    /// Tasks that observed cancellation.
     pub(crate) cancelled: u64,
+    /// Tasks the runtime aborted.
     pub(crate) aborted: u64,
+    /// Work units the bodies recorded.
     pub(crate) work_units: u64,
 }
 
@@ -551,7 +558,9 @@ fn row_durable_history(
 /// The matrix's receipts and the rows that refused theirs, in the order they ran.
 #[derive(Default)]
 pub(crate) struct Matrix {
+    /// Receipts of the rows that passed.
     receipts: Vec<Receipt>,
+    /// The rows that refused their receipt, and why.
     failures: Vec<(&'static str, RowError)>,
 }
 

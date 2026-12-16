@@ -11,6 +11,7 @@ use lgwks_runtime::rt::supervise::Supervisor;
 use tokio::task::JoinSet;
 
 use crate::alloc_count;
+use crate::async_stats::{float, narrow};
 use crate::sides::{baseline_side, facade_side};
 // ── Allocation attribution ───────────────────────────────────────────────────
 
@@ -32,7 +33,9 @@ pub(crate) struct AllocWindow {
     pub(crate) units_per_iteration: u64,
     /// What one unit is, named so the table needs no arithmetic to be read.
     pub(crate) unit: &'static str,
+    /// Allocations the window counted.
     pub(crate) allocs: u64,
+    /// Bytes the window allocated.
     pub(crate) bytes: u64,
 }
 
@@ -42,16 +45,16 @@ impl AllocWindow {
         if self.iterations == 0 {
             return 0.0;
         }
-        (self.allocs as f64) / (self.iterations as f64)
+        float(self.allocs) / float(self.iterations)
     }
 
     /// Allocations per task, or per unit of whatever this window's unit is.
     fn per_unit(&self) -> f64 {
-        let units = (self.iterations as f64) * (self.units_per_iteration.max(1) as f64);
+        let units = float(self.iterations) * float(self.units_per_iteration.max(1));
         if units <= 0.0 {
             return 0.0;
         }
-        (self.allocs as f64) / units
+        float(self.allocs) / units
     }
 
     /// One printed line.
@@ -120,32 +123,18 @@ where
     }
 }
 
-/// Attribute the facade's per-task allocations to the operations that make them up.
-///
-/// The issue asks for each allocation with its source line, and a source line is a
-/// claim a reader can check by reading. This measures the same thing without trusting
-/// the reading: each window counts one operation in isolation, so the difference
-/// between the whole facade and the baseline is decomposed into the parts that were
-/// measured individually rather than asserted.
-///
-/// The windows are chosen to be *subtractive*: the facade's spawn wave at an
-/// uncontended ceiling and the same wave at a contended one, against a raw-Tokio wave
-/// of the same shape, so the difference between them is the facade's admission cost
-/// and the difference between contended and uncontended is the cost of waiting for a
-/// slot.
-pub(crate) async fn allocation_attribution(
-    json: Option<&str>,
-) -> Result<Option<crate::Report>, std::convert::Infallible> {
-    const TASKS: u64 = 1_024;
-    const UNCONTENDED: usize = 4_096;
-    const CONTENDED: usize = 8;
+/// Tasks in one wave, and so the iteration count of every window.
+const TASKS: u64 = 1_024;
+/// A ceiling a wave never reaches.
+const UNCONTENDED: usize = 4_096;
+/// A ceiling a wave waits at.
+const CONTENDED: usize = 8;
 
-    info!("allocation attribution — every window counted separately from every timed round");
-    info!("one wave is {TASKS} tasks, so a wave row is read per task and a single-operation");
-    info!("row is read per operation; the units are named on every row\n");
-
+/// The three wave windows: the whole facade wave, the raw wave it is compared against, and
+/// the facade wave at a ceiling it never reaches.
+async fn wave_windows() -> Vec<AllocWindow> {
+    let tasks = narrow(TASKS);
     let mut windows = Vec::new();
-
     // ── The two ends: the whole facade wave, and the raw wave it is compared against ──
     windows.push(
         count_allocations(
@@ -154,7 +143,7 @@ pub(crate) async fn allocation_attribution(
             "facade spawn wave, contended",
             "task",
             || async {
-                let _wave = facade_side(TASKS as usize, CONTENDED).await;
+                let _wave = facade_side(tasks, CONTENDED).await;
             },
         )
         .await,
@@ -166,7 +155,7 @@ pub(crate) async fn allocation_attribution(
             "raw tokio wave, contended",
             "task",
             || async {
-                let _wave = baseline_side(TASKS as usize, CONTENDED).await;
+                let _wave = baseline_side(tasks, CONTENDED).await;
             },
         )
         .await,
@@ -180,16 +169,20 @@ pub(crate) async fn allocation_attribution(
             "facade spawn wave, uncontended (bound 4096)",
             "task",
             || async {
-                let _wave = facade_side(TASKS as usize, UNCONTENDED).await;
+                let _wave = facade_side(tasks, UNCONTENDED).await;
             },
         )
         .await,
     );
+    windows
+}
 
-    // ── The pieces, each counted on its own ──
-    //
-    // A wave is not a black box: it is a tokio spawn plus this module's own per-task
-    // work, and the only way to know which half the difference is is to price each half.
+/// The pieces, each counted on its own.
+///
+/// A wave is not a black box: it is a tokio spawn plus this module's own per-task
+/// work, and the only way to know which half the difference is is to price each half.
+async fn piece_windows() -> Vec<AllocWindow> {
+    let mut windows = Vec::new();
     windows.push(
         count_allocations(
             TASKS,
@@ -247,7 +240,8 @@ pub(crate) async fn allocation_attribution(
     windows.push(
         count_allocations(TASKS, 1, "one CancellationToken clone", "clone", || async {
             let root = lgwks_runtime::rt::sync::CancellationToken::new();
-            let _kept = root.clone();
+            let kept = root.clone();
+            std::hint::black_box((&root, &kept));
         })
         .await,
     );
@@ -265,45 +259,99 @@ pub(crate) async fn allocation_attribution(
         )
         .await,
     );
+    windows
+}
 
-    for window in &windows {
-        info!("  {}", window.line());
+/// The per-task figures the headline reads out of the windows.
+struct Decomposition {
+    /// The facade's whole wave.
+    facade_wave: f64,
+    /// The raw wave doing the same work.
+    raw_wave: f64,
+    /// A raw tokio spawn on its own.
+    raw_spawn: f64,
+    /// A root token plus one child token.
+    root_plus_child: f64,
+    /// A root token on its own.
+    root_only: f64,
+}
+
+impl Decomposition {
+    /// Read the figures out of `windows` by name.
+    ///
+    /// By name rather than by index. An index is a second list to keep in step with
+    /// the first, and it silently read the wrong window the moment a duplicate was removed
+    /// from the middle — which is how `root_only` came to report 5 allocations for a token
+    /// that costs 1, and the headline below it a *negative* child token.
+    fn of(windows: &[AllocWindow]) -> Self {
+        let named = |needle: &str| match windows.iter().find(|window| window.what.contains(needle))
+        {
+            Some(window) => window.per_unit(),
+            None => 0.0,
+        };
+        Self {
+            facade_wave: named("facade spawn wave, contended"),
+            raw_wave: named("raw tokio wave"),
+            raw_spawn: named("one raw tokio spawn"),
+            root_plus_child: named("root token plus one child"),
+            root_only: named("(a root token)"),
+        }
     }
 
-    // Read by name rather than by index. An index is a second list to keep in step with
-    // the first, and it silently read the wrong window the moment a duplicate was removed
-    // from the middle — which is how `root_only` came to report 5 allocations for a token
-    // that costs 1, and the headline below it a *negative* child token.
-    let named = |needle: &str| match windows.iter().find(|window| window.what.contains(needle)) {
-        Some(window) => window.per_unit(),
-        None => 0.0,
-    };
-    let facade_wave = named("facade spawn wave, contended");
-    let raw_wave = named("raw tokio wave");
-    let raw_spawn = named("one raw tokio spawn");
-    let root_plus_child = named("root token plus one child");
-    let root_only = named("(a root token)");
-    info!("\ndecomposition, all per task, from the rows above rather than asserted:");
-    info!("  the facade's whole wave                    {facade_wave:>8.2} allocs per task");
-    info!("  the raw wave doing the same work            {raw_wave:>8.2} allocs per task");
-    info!(
-        "  the facade's excess over raw               {:>8.2} allocs per task",
-        facade_wave - raw_wave
-    );
-    info!("  a raw tokio spawn on its own                {raw_spawn:>8.2} allocs per task");
-    info!("  a root token plus one child token           {root_plus_child:>8.2} allocs per token");
-    info!("  a root token on its own                     {root_only:>8.2} allocs per token");
-    info!(
-        "  so the child token the spawn path mints     {:>8.2} allocs per task",
-        root_plus_child - root_only
-    );
-    info!(
-        "  and the facade's residual over a raw spawn  {:>8.2} allocs per task",
-        facade_wave - raw_spawn
-    );
+    /// The facade's excess over the raw wave, per task.
+    fn excess(&self) -> f64 {
+        self.facade_wave - self.raw_wave
+    }
 
-    if let Some(path) = json {
-        let body = format!(
+    /// The child token the spawn path mints, per task.
+    fn child_token(&self) -> f64 {
+        self.root_plus_child - self.root_only
+    }
+
+    /// The facade's residual over a raw spawn, per task.
+    fn residual(&self) -> f64 {
+        self.facade_wave - self.raw_spawn
+    }
+
+    /// Print the decomposition.
+    fn log(&self) {
+        let Self {
+            facade_wave,
+            raw_wave,
+            raw_spawn,
+            root_plus_child,
+            root_only,
+        } = *self;
+        info!("\ndecomposition, all per task, from the rows above rather than asserted:");
+        info!("  the facade's whole wave                    {facade_wave:>8.2} allocs per task");
+        info!("  the raw wave doing the same work            {raw_wave:>8.2} allocs per task");
+        info!(
+            "  the facade's excess over raw               {:>8.2} allocs per task",
+            self.excess()
+        );
+        info!("  a raw tokio spawn on its own                {raw_spawn:>8.2} allocs per task");
+        info!("  a root token plus one child token           {root_plus_child:>8.2} allocs per token");
+        info!("  a root token on its own                     {root_only:>8.2} allocs per token");
+        info!(
+            "  so the child token the spawn path mints     {:>8.2} allocs per task",
+            self.child_token()
+        );
+        info!(
+            "  and the facade's residual over a raw spawn  {:>8.2} allocs per task",
+            self.residual()
+        );
+    }
+
+    /// The results file's body, windows included.
+    fn json(&self, windows: &[AllocWindow]) -> String {
+        let Self {
+            facade_wave,
+            raw_wave,
+            raw_spawn,
+            root_plus_child,
+            root_only,
+        } = *self;
+        format!(
             "{{\"tool\":\"lgwks-bench-async-alloc-attribution\",\"note\":\"every window is \
               counted separately from every timed round; a wave row is a per-TASK figure and a \
               single-operation row is per operation, and the unit is named on every row\",\
@@ -312,16 +360,50 @@ pub(crate) async fn allocation_attribution(
               \"root_plus_child_token\":{root_plus_child},\"root_token_alone\":{root_only},\
               \"child_token_alone\":{},\"facade_residual_over_a_raw_spawn\":{}}},\
               \"windows\":[\n{}\n]}}",
-            facade_wave - raw_wave,
-            root_plus_child - root_only,
-            facade_wave - raw_spawn,
+            self.excess(),
+            self.child_token(),
+            self.residual(),
             windows
                 .iter()
                 .map(AllocWindow::json)
                 .collect::<Vec<_>>()
                 .join(",\n")
-        );
-        return Ok(Some(crate::Report::new(path, body)));
+        )
+    }
+}
+
+/// Attribute the facade's per-task allocations to the operations that make them up.
+///
+/// The issue asks for each allocation with its source line, and a source line is a
+/// claim a reader can check by reading. This measures the same thing without trusting
+/// the reading: each window counts one operation in isolation, so the difference
+/// between the whole facade and the baseline is decomposed into the parts that were
+/// measured individually rather than asserted.
+///
+/// The windows are chosen to be *subtractive*: the facade's spawn wave at an
+/// uncontended ceiling and the same wave at a contended one, against a raw-Tokio wave
+/// of the same shape, so the difference between them is the facade's admission cost
+/// and the difference between contended and uncontended is the cost of waiting for a
+/// slot.
+pub(crate) async fn allocation_attribution(
+    json: Option<&str>,
+) -> Result<Option<crate::Report>, std::convert::Infallible> {
+    info!("allocation attribution — every window counted separately from every timed round");
+    info!("one wave is {TASKS} tasks, so a wave row is read per task and a single-operation");
+    info!("row is read per operation; the units are named on every row\n");
+
+    let mut windows = wave_windows().await;
+    windows.extend(piece_windows().await);
+
+    for window in &windows {
+        info!("  {}", window.line());
+    }
+
+    let decomposition = Decomposition::of(&windows);
+    decomposition.log();
+
+    if let Some(path) = json {
+        return Ok(Some(crate::Report::new(path, decomposition.json(&windows))));
     }
     Ok(None)
 }

@@ -20,7 +20,7 @@ pub(super) fn loglog(points: &[(f64, f64)]) -> Option<(f64, f64)> {
     if points.len() < 2 {
         return None;
     }
-    let count = points.len() as f64;
+    let count = crate::stats::float(crate::stats::widen(points.len()));
     let mut sum_x = 0.0;
     let mut sum_y = 0.0;
     for &(x, y) in points {

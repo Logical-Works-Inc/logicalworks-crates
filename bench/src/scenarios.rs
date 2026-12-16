@@ -29,12 +29,16 @@
 /// One measured configuration.
 #[derive(Clone, Copy)]
 pub(super) struct Scenario {
+    /// The row's name, as `--scenario` spells it.
     pub(super) name: &'static str,
     /// Why this scenario is in the set. Printed with the result so a reader does
     /// not have to infer the intent from the numbers.
     pub(super) intent: &'static str,
+    /// How many sources the bot polls.
     pub(super) sources: usize,
+    /// Ticks between one source's value changes.
     pub(super) period: u64,
+    /// Entries in each source's chain.
     pub(super) entries: usize,
     /// Timed ticks in one round. Bounded by the bot's own journal ceiling: every
     /// fired effect writes three events, and `MAX_JOURNAL_EVENTS` refuses the
@@ -45,6 +49,7 @@ pub(super) struct Scenario {
     /// ticks of a fresh bot grow its buffers and prime its queries, and charging
     /// those to a round would report the warm-up as the tick's cost.
     pub(super) warmup_ticks: u64,
+    /// Rounds, each on a freshly built bot and baseline.
     pub(super) rounds: usize,
 }
 
@@ -190,7 +195,7 @@ mod tests {
                 .saturating_add(scenario.warmup_ticks);
             let changes = ticks.div_ceil(scenario.period);
             let fires = changes.div_ceil(2).saturating_add(1);
-            let fired = fires.saturating_mul(scenario.sources as u64);
+            let fired = fires.saturating_mul(crate::stats::widen(scenario.sources));
             let events = fired.saturating_mul(3);
             assert!(
                 events < 100_000,
@@ -209,7 +214,7 @@ mod tests {
             .iter()
             .filter(|scenario| scenario.name.starts_with("wide-") && scenario.warmup_ticks == 0)
         {
-            let periods = scenario.ticks_per_round / scenario.period;
+            let periods = scenario.ticks_per_round.div_euclid(scenario.period);
             assert_eq!(
                 periods % 2,
                 0,

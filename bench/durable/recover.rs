@@ -108,7 +108,7 @@ pub(crate) fn park_child(
         clock,
         Some(steps),
     )?;
-    let fleet = Fleet::open(dir.path(), Arc::new(world))?;
+    let fleet = Fleet::open(dir.path(), &Arc::new(world))?;
     let flags = pool(args.runs, WORKERS, |ordinal| {
         match lgwks_runtime::rt::runtime::block_on(start(fleet.rig(ordinal), ordinal))? {
             Started::Parked(parking) => {
@@ -312,7 +312,7 @@ pub(crate) fn check_steps(log: &str, recovered: &[(&'static str, u32)]) -> Resul
                     step: step.to_owned(),
                 });
             }
-            checked += 1;
+            checked = checked.saturating_add(1);
         }
     }
     Ok(checked)
@@ -435,7 +435,7 @@ fn round(index: u32, args: &Args, root: &Path, clock: Clock) -> Result<Round, Be
     let reaped = kill_and_reap(&mut child);
     let (announced, parked) = listing?;
     reaped?;
-    let fleet = Fleet::open(&dir, world)?;
+    let fleet = Fleet::open(&dir, &world)?;
     let jobs = jobs_of(&fleet, &parked)?;
     pool_over(&jobs, WORKERS, |job| {
         lgwks_runtime::rt::runtime::block_on(grant_and_resume(
@@ -476,7 +476,7 @@ fn round(index: u32, args: &Args, root: &Path, clock: Clock) -> Result<Round, Be
 pub(crate) fn recover(
     args: &Args,
     root: &Path,
-    clock: Clock,
+    clock: &Clock,
     progress: &mut dyn FnMut(&str) -> Result<(), BenchError>,
 ) -> Result<RecoverDoc, BenchError> {
     let mut rounds = Vec::new();
@@ -484,7 +484,7 @@ pub(crate) fn recover(
         let done = round(index, args, root, clock.clone())?;
         progress(&format!(
             "round {} of {}: {} runs parked, {} us from kill to done",
-            index + 1,
+            index.saturating_add(1),
             args.rounds,
             done.parked,
             done.micros
@@ -551,17 +551,23 @@ mod tests {
         let mut stream = Seeded::from_seed(7);
         let mut draw = |bound| stream.below(bound).map_err(|error| error.to_string());
         for _ in 0..200 {
-            let runs = 1 + u32::try_from(draw(12)?).map_err(|error| error.to_string())?;
+            let runs = u32::try_from(draw(12)?)
+                .map_err(|error| error.to_string())?
+                .saturating_add(1);
             let clean = clean_log(runs);
             let recovered = all_runs(runs);
-            let want = u64::from(runs) * 9;
+            let want = u64::from(runs).saturating_mul(9);
             assert_eq!(
-                check_steps(&clean.join("\n"), &recovered).map_err(|e| e.line())?,
+                check_steps(&clean.join("\n"), &recovered).map_err(|error| error.line())?,
                 want
             );
-            let at = usize::try_from(draw(clean.len() as u64)?).map_err(|e| e.to_string())?;
+            let lines = u64::try_from(clean.len()).map_err(|error| error.to_string())?;
+            let at = usize::try_from(draw(lines)?).map_err(|error| error.to_string())?;
             let mut duplicated = clean.clone();
-            duplicated.insert(at, clean[at].clone());
+            let Some(repeated) = clean.get(at) else {
+                return Err(format!("the draw {at} names no line of {} lines", clean.len()));
+            };
+            duplicated.insert(at, repeated.clone());
             assert!(matches!(
                 check_steps(&duplicated.join("\n"), &recovered),
                 Err(BenchError::StepRanTwice { duplicates: 1 })
@@ -569,7 +575,7 @@ mod tests {
             let dropped: Vec<String> = clean
                 .iter()
                 .enumerate()
-                .filter(|(index, _)| *index != at)
+                .filter(|&(index, _)| index != at)
                 .map(|(_, row)| row.clone())
                 .collect();
             assert!(matches!(
@@ -582,7 +588,7 @@ mod tests {
 
     /// A line that does not read back is a typed refusal that names the file.
     #[test]
-    fn sim_hostile_log_lines_are_refused_typed() -> TestResult {
+    fn sim_hostile_log_lines_are_refused_typed() {
         let hostile = [
             "alpha",
             "alpha 4",
@@ -619,14 +625,13 @@ mod tests {
         }
         let twice = "alpha 4 aa\nalpha 6 aa";
         assert!(parse_parked(twice).is_err());
-        Ok(())
     }
 
     /// A parked log reads back to the runs it names, tenant by tenant.
     #[test]
     fn the_parked_log_reads_back_by_tenant_and_run() -> TestResult {
         let text = "alpha 4 aa\nbeta 7 bb\n\n";
-        let parked = parse_parked(text).map_err(|e| e.line())?;
+        let parked = parse_parked(text).map_err(|error| error.line())?;
         assert_eq!(parked.get(&(0, "aa".to_owned())), Some(&4));
         assert_eq!(parked.get(&(1, "bb".to_owned())), Some(&7));
         assert_eq!(parked.get(&(1, "aa".to_owned())), None);

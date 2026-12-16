@@ -42,6 +42,15 @@ fn row<'a>(text: &'a str, key: &str) -> Option<&'a str> {
         .find_map(|line| line.strip_prefix(prefix.as_str()))
 }
 
+/// The number at `path` under `value`, or `None` where any step is absent.
+fn number(value: &Value, path: &[&str]) -> Option<u64> {
+    let mut at = value;
+    for key in path {
+        at = at.get(*key)?;
+    }
+    at.as_u64()
+}
+
 #[test]
 fn a_malformed_number_is_refused_with_one_typed_line() -> TestResult {
     let out = run(&["--runs", "abc"])?;
@@ -84,21 +93,24 @@ fn json_is_one_document_with_the_percentiles_and_the_memory() -> TestResult {
     let stdout = String::from_utf8(out.stdout)?;
     assert_eq!(stdout.lines().count(), 1, "{stdout:?}");
     let doc = lgwks_std::json::from_str::<Value>(&stdout)?;
-    let latency = &doc["latency_us"];
     let (p50, p95, p99) = (
-        latency["p50"].as_u64().ok_or("no p50")?,
-        latency["p95"].as_u64().ok_or("no p95")?,
-        latency["p99"].as_u64().ok_or("no p99")?,
+        number(&doc, &["latency_us", "p50"]).ok_or("no p50")?,
+        number(&doc, &["latency_us", "p95"]).ok_or("no p95")?,
+        number(&doc, &["latency_us", "p99"]).ok_or("no p99")?,
     );
     assert!(0 < p50 && p50 <= p95 && p95 <= p99, "{p50} {p95} {p99}");
-    assert!(doc["peak_rss_bytes"].as_u64().ok_or("no rss")? > 0);
-    let samples = doc["samples"].as_u64().ok_or("no samples")?;
-    let given_up = doc["throttled_runs"].as_u64().ok_or("no throttled")?
-        + doc["exhausted_runs"].as_u64().ok_or("no exhausted")?;
-    assert_eq!(samples + given_up, 40);
-    assert_eq!(latency["samples"].as_u64(), Some(samples));
-    assert!(doc["lgwks_runtime_version"].is_string() && doc["host"].is_string());
-    assert_eq!(doc["seed"].as_u64(), Some(3));
+    assert!(number(&doc, &["peak_rss_bytes"]).ok_or("no rss")? > 0);
+    let samples = number(&doc, &["samples"]).ok_or("no samples")?;
+    let given_up = number(&doc, &["throttled_runs"])
+        .ok_or("no throttled")?
+        .saturating_add(number(&doc, &["exhausted_runs"]).ok_or("no exhausted")?);
+    assert_eq!(samples.saturating_add(given_up), 40);
+    assert_eq!(number(&doc, &["latency_us", "samples"]), Some(samples));
+    assert!(
+        doc.get("lgwks_runtime_version").is_some_and(Value::is_string)
+            && doc.get("host").is_some_and(Value::is_string)
+    );
+    assert_eq!(number(&doc, &["seed"]), Some(3));
     Ok(())
 }
 
@@ -118,7 +130,7 @@ fn the_human_report_carries_the_numbers_the_json_carries() -> TestResult {
         "throttled_runs",
         "exhausted_runs",
     ] {
-        let wanted = doc[key].as_u64().ok_or("a key is missing")?.to_string();
+        let wanted = number(&doc, &[key]).ok_or("a key is missing")?.to_string();
         assert_eq!(row(&text, key), Some(wanted.as_str()), "{key}");
     }
     assert!(row(&text, "latency_us").is_some_and(|line| line.contains("p99=")));
@@ -149,19 +161,19 @@ fn recovery_after_a_real_kill_loses_no_run_and_reruns_no_step() -> TestResult {
         .filter(|line| line.starts_with("round "))
         .collect();
     assert_eq!(rounds.len(), 2, "{progress}");
-    assert!(rounds[0].starts_with("round 1 of 2: "), "{progress}");
-    assert!(rounds[1].starts_with("round 2 of 2: "), "{progress}");
+    let (Some(first), Some(second)) = (rounds.first(), rounds.get(1)) else {
+        return Err("a round line is missing".into());
+    };
+    assert!(first.starts_with("round 1 of 2: "), "{progress}");
+    assert!(second.starts_with("round 2 of 2: "), "{progress}");
     let doc = lgwks_std::json::from_str::<Value>(&String::from_utf8(out.stdout)?)?;
-    let recovery = &doc["recovery"];
-    assert_eq!(recovery["rounds"].as_u64(), Some(2));
-    assert_eq!(recovery["duplicate_step_executions"].as_u64(), Some(0));
-    assert!(
-        recovery["kill_to_done_us"]["p50"]
-            .as_u64()
-            .ok_or("no p50")?
-            > 0
+    assert_eq!(number(&doc, &["recovery", "rounds"]), Some(2));
+    assert_eq!(
+        number(&doc, &["recovery", "duplicate_step_executions"]),
+        Some(0)
     );
-    assert!(recovery["resumed_runs"].as_u64().ok_or("no resumed")? > 0);
-    assert!(recovery["steps_checked"].as_u64().ok_or("no steps")? > 0);
+    assert!(number(&doc, &["recovery", "kill_to_done_us", "p50"]).ok_or("no p50")? > 0);
+    assert!(number(&doc, &["recovery", "resumed_runs"]).ok_or("no resumed")? > 0);
+    assert!(number(&doc, &["recovery", "steps_checked"]).ok_or("no steps")? > 0);
     Ok(())
 }

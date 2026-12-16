@@ -5,17 +5,21 @@
 
 use std::time::Duration;
 
-use crate::widen;
+use crate::async_stats::{float, widen};
 use lgwks_std::trace::info;
 
 use crate::driver::{OpenLoopSpec, open_loop_side};
 use crate::engine::{Admission, Side};
 use crate::gate::{
-    BUDGET_EXTRA_BODIES, GateRefusal, SLO_P99_NANOS, SideRun, floor_label, open_loop_conserved,
-    open_loop_pair_fair,
+    BUDGET_EXTRA_BODIES, GateRefusal, SLO_P99_MILLIS, SLO_P99_NANOS, SideRun, floor_label,
+    open_loop_conserved, open_loop_pair_fair,
 };
 use crate::support::{BodyKind, calibrate_cpu_ns_per_round, cpu_body_micros};
-use crate::support::{micros, print_columns, print_row, worker_and_core_cells};
+use crate::support::{micros, print_columns, print_row};
+
+mod record;
+use self::record::{sweep_json, write_sweep_json};
+
 // ── The saturation sweep ─────────────────────────────────────────────────────
 
 /// The in-flight bounds the saturation sweep runs at.
@@ -148,7 +152,9 @@ pub(crate) fn sweep_arrivals(rate: u64, window: Duration) -> u64 {
 /// and an unbounded figure is exactly the sort of number this rig exists not to publish.
 pub(crate) fn capacity_per_second(bound: usize, body_micros: u64) -> u64 {
     let permits = widen(bound);
-    permits.saturating_mul(1_000_000) / body_micros.max(1)
+    permits
+        .saturating_mul(1_000_000)
+        .div_euclid(body_micros.max(1))
 }
 
 /// The offered rate for the `rung`-th multiple of a quarter of the ceiling's capacity.
@@ -163,8 +169,9 @@ fn sweep_rate(bound: usize, body_micros: u64, rung: u64) -> u64 {
 /// Whether the ladder's top rung was clamped by [`MAX_OFFERED_RATE`] rather than by the
 /// ceiling, which is the fact a reader needs to read the knee table correctly.
 pub(crate) fn ladder_clamped(bound: usize, body_micros: u64) -> bool {
+    let top_rung = SWEEP_MULTIPLIERS.iter().copied().fold(0, u64::max);
     let declared = capacity_per_second(bound, body_micros)
-        .saturating_mul(SWEEP_MULTIPLIERS[SWEEP_MULTIPLIERS.len() - 1])
+        .saturating_mul(top_rung)
         .saturating_div(4);
     declared > MAX_OFFERED_RATE
 }
@@ -214,9 +221,13 @@ const KNEE_COLUMNS: [&str; 6] = [
 /// same loop and the only thing that differs is the engine — so the ladder is a list of
 /// points and each point holds the runs it measured.
 pub(crate) struct SweepPair {
+    /// The in-flight ceiling both runs held.
     pub(crate) bound: usize,
+    /// Arrivals per second both runs were offered.
     pub(crate) offered_rate: u64,
+    /// The facade's run.
     pub(crate) facade: SideRun,
+    /// The baseline's run.
     pub(crate) baseline: SideRun,
 }
 
@@ -267,7 +278,7 @@ impl From<GateRefusal> for SweepError {
 
 impl std::fmt::Display for SweepError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
+        match *self {
             Self::CpuRoundsMissing => f.write_str(
                 "--body-kind=cpu needs --cpu-rounds=N: the CPU door burns a fixed, seeded number \
                  of hash rounds per task, and a sweep that derived them per bound would burn \
@@ -283,8 +294,8 @@ impl std::fmt::Display for SweepError {
 
 impl std::error::Error for SweepError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Gate(source) => Some(source),
+        match *self {
+            Self::Gate(ref source) => Some(source),
             Self::CpuRoundsMissing | Self::TwoBodyCosts => None,
         }
     }
@@ -295,7 +306,7 @@ fn print_sweep_row(run: &SideRun) {
     let (p50, p95, p99) = run.histogram.percentiles_nanos();
     print_row(&[
         run.offered_rate.to_string(),
-        run.side.as_str().to_string(),
+        run.side.as_str().to_owned(),
         run.offered.to_string(),
         run.admitted.to_string(),
         run.refused.to_string(),
@@ -319,22 +330,63 @@ pub(crate) async fn saturation_sweep(
     sweep: SweepRun,
     json: Option<&str>,
 ) -> Result<(), SweepError> {
+    announce_sweep(&sweep);
+    let cpu_ns_per_round = calibrate_for(&sweep)?;
+    let workers_available = workers_available(sweep.workers);
+    let mut collected = Collected::default();
+    for bound in SWEEP_BOUNDS {
+        sweep_bound(
+            &sweep,
+            cpu_ns_per_round,
+            workers_available,
+            bound,
+            &mut collected,
+        )
+        .await?;
+    }
+
+    declare_knees(&collected.points, &collected.bound_bodies);
+    let record = SweepRun {
+        cpu_ns_per_round,
+        ..sweep
+    };
+    write_sweep_json(
+        json,
+        &record,
+        &collected.json_bodies,
+        &collected.json_rows,
+    );
+    Ok(())
+}
+
+/// What a sweep has gathered across its bounds, for the knee table and the record.
+#[derive(Default)]
+struct Collected {
+    /// Every measured point, both sides.
+    points: Vec<SweepPair>,
+    /// Each measured run as a results-file row.
+    json_rows: Vec<String>,
+    /// Each bound's body and capacity as a results-file row.
+    json_bodies: Vec<String>,
+    /// The ceiling, the ladder basis and the body cost each bound ran at.
+    bound_bodies: Vec<(usize, usize, u64)>,
+}
+
+/// Print what this sweep is about to measure and against what.
+fn announce_sweep(sweep: &SweepRun) {
     let SweepRun {
         admission,
         window,
         capacity_target,
         body_override,
-        body_kind,
-        cpu_rounds_override,
-        workers,
         ..
-    } = sweep;
+    } = *sweep;
     info!("saturation sweep — offered rate against p50/p95/p99 and the ceiling");
     info!(
         "door: {}   window: {} s per point   SLO: p99 <= {} ms",
         admission.as_str(),
         window.as_secs(),
-        SLO_P99_NANOS / 1_000_000
+        SLO_P99_MILLIS
     );
     if body_override > 0 {
         info!(
@@ -352,10 +404,21 @@ pub(crate) async fn saturation_sweep(
         );
     }
     info!("latency is measured from each arrival's INTENDED start\n");
+}
 
-    // One calibration per sweep, not per bound or per side: the cost of a hash
-    // round is a property of this host, and both sides of every point burn the
-    // same rounds whatever it reads.
+/// Calibrate the CPU door once, and refuse a CPU sweep whose body cost is pinned twice
+/// or not at all.
+///
+/// One calibration per sweep, not per bound or per side: the cost of a hash round is a
+/// property of this host, and both sides of every point burn the same rounds whatever it
+/// reads.
+fn calibrate_for(sweep: &SweepRun) -> Result<f64, SweepError> {
+    let SweepRun {
+        body_kind,
+        body_override,
+        cpu_rounds_override,
+        ..
+    } = *sweep;
     let cpu_ns_per_round = match body_kind {
         BodyKind::Timer => 0.0,
         BodyKind::Cpu => calibrate_cpu_ns_per_round(),
@@ -377,114 +440,135 @@ pub(crate) async fn saturation_sweep(
              derived from the workers' capacity rather than the ceiling's"
         );
     }
-    // What the ladder's capacity is derived from: the ceiling for timer
-    // bodies, which park, and the scheduler's workers for CPU bodies, which
-    // burn. A CPU ceiling wider than the worker count never binds — four
-    // workers run four bodies at once however high the ceiling — so deriving
-    // the ladder from the bound would offer past the cores' knee at every
-    // rung and measure the queue, not the contention.
-    // Named workers, else the cores the runtime would discover; a host that
-    // will not say runs the one worker every runtime has.
-    let workers_available = match (workers, std::thread::available_parallelism()) {
+    Ok(cpu_ns_per_round)
+}
+
+/// What the ladder's capacity is derived from for CPU bodies: the scheduler's workers.
+///
+/// The ceiling is the basis for timer bodies, which park, and the workers for CPU bodies,
+/// which burn. A CPU ceiling wider than the worker count never binds — four workers run
+/// four bodies at once however high the ceiling — so deriving the ladder from the bound
+/// would offer past the cores' knee at every rung and measure the queue, not the
+/// contention. Named workers, else the cores the runtime would discover; a host that will
+/// not say runs the one worker every runtime has.
+fn workers_available(workers: Option<usize>) -> usize {
+    match (workers, std::thread::available_parallelism()) {
         (Some(named), _) => named,
         (None, Ok(cores)) => cores.get(),
-        (None, Err(_)) => 1,
+        (None, Err(error)) => {
+            lgwks_std::trace::debug!(%error, "workers_available: the host will not say, so one worker");
+            1
+        }
+    }
+}
+
+/// Measure one side at one offered rate, print its row and file its record.
+async fn measure_side(
+    side: Side,
+    admission: Admission,
+    spec: &OpenLoopSpec,
+    json_rows: &mut Vec<String>,
+) -> Result<SideRun, GateRefusal> {
+    let run = measure_point(side, admission, spec).await?;
+    print_sweep_row(&run);
+    if let Some(rss) = run.rss_bytes {
+        info!(
+            "           peak RSS {rss} bytes at the run's peak ({})",
+            run.rss_source
+        );
+    }
+    json_rows.push(sweep_json(&run));
+    Ok(run)
+}
+
+/// Walk one bound's ladder on both sides, pairing and gating every point.
+async fn sweep_bound(
+    sweep: &SweepRun,
+    cpu_ns_per_round: f64,
+    workers_available: usize,
+    bound: usize,
+    collected: &mut Collected,
+) -> Result<(), SweepError> {
+    let SweepRun {
+        admission,
+        window,
+        capacity_target,
+        body_override,
+        body_kind,
+        cpu_rounds_override,
+        ..
+    } = *sweep;
+    let basis = match body_kind {
+        BodyKind::Timer => bound,
+        BodyKind::Cpu => workers_available,
     };
+    // The declared cost is what the knee budget is read against: derived
+    // per bound for timer bodies, the pinned rounds' calibrated cost for
+    // CPU bodies, the same at every bound because the rounds are fixed.
+    let (body_micros, cpu_rounds) = match body_kind {
+        BodyKind::Timer => (body_for_bound(bound, capacity_target, body_override), 0),
+        BodyKind::Cpu => (
+            cpu_body_micros(cpu_rounds_override, cpu_ns_per_round),
+            cpu_rounds_override,
+        ),
+    };
+    collected.bound_bodies.push((bound, basis, body_micros));
+    // One warm-up per side per bound, discarded: the first-touch page faults and
+    // the runtime's worker start are one-time costs a measured point would
+    // otherwise charge to the code under test.
+    let warm = OpenLoopSpec {
+        body_micros,
+        cpu_rounds,
+        offered_rate: sweep_rate(basis, body_micros, 1),
+        window: Duration::from_millis(300),
+        arrivals: None,
+        bound,
+        drop_every: 0,
+    };
+    for side in Side::ALL {
+        open_loop_side(side, admission, &warm).await;
+    }
 
-    let mut points: Vec<SweepPair> = Vec::new();
-    let mut json_rows: Vec<String> = Vec::new();
-    let mut json_bodies: Vec<String> = Vec::new();
-    let mut bound_bodies: Vec<(usize, usize, u64)> = Vec::new();
-
-    for bound in SWEEP_BOUNDS {
-        let basis = match body_kind {
-            BodyKind::Timer => bound,
-            BodyKind::Cpu => workers_available,
-        };
-        // The declared cost is what the knee budget is read against: derived
-        // per bound for timer bodies, the pinned rounds' calibrated cost for
-        // CPU bodies, the same at every bound because the rounds are fixed.
-        let (body_micros, cpu_rounds) = match body_kind {
-            BodyKind::Timer => (body_for_bound(bound, capacity_target, body_override), 0),
-            BodyKind::Cpu => (
-                cpu_body_micros(cpu_rounds_override, cpu_ns_per_round),
-                cpu_rounds_override,
-            ),
-        };
-        bound_bodies.push((bound, basis, body_micros));
-        // One warm-up per side per bound, discarded: the first-touch page faults and
-        // the runtime's worker start are one-time costs a measured point would
-        // otherwise charge to the code under test.
-        let warm = OpenLoopSpec {
+    let header = sweep_header(bound, basis, body_micros, cpu_rounds);
+    info!("{header}");
+    print_columns(&SWEEP_COLUMNS);
+    for rate in sweep_ladder(basis, body_micros) {
+        let spec = OpenLoopSpec {
             body_micros,
             cpu_rounds,
-            offered_rate: sweep_rate(basis, body_micros, 1),
-            window: Duration::from_millis(300),
-            arrivals: None,
+            offered_rate: rate,
+            window,
+            // The count the rate and the window define: both sides are offered the
+            // same work, so a difference in what they placed is a difference in the
+            // engines rather than in how long each had.
+            arrivals: Some(sweep_arrivals(rate, window)),
             bound,
             drop_every: 0,
         };
-        for side in Side::ALL {
-            open_loop_side(side, admission, &warm).await;
+        let facade =
+            measure_side(Side::Facade, admission, &spec, &mut collected.json_rows).await?;
+        let baseline =
+            measure_side(Side::Baseline, admission, &spec, &mut collected.json_rows).await?;
+        let label = format!("bound {bound} at {}/s", spec.offered_rate);
+        if !open_loop_pair_fair(&label, &facade, &baseline)? {
+            info!(
+                "           a saturation point: facade refused {}, baseline refused {} — \
+                 each side's own conservation gate is what gates it",
+                facade.refused, baseline.refused
+            );
         }
-
-        let header = sweep_header(bound, basis, body_micros, cpu_rounds);
-        info!("{header}");
-        print_columns(&SWEEP_COLUMNS);
-        for rate in sweep_ladder(basis, body_micros) {
-            let spec = OpenLoopSpec {
-                body_micros,
-                cpu_rounds,
-                offered_rate: rate,
-                window,
-                // The count the rate and the window define: both sides are offered the
-                // same work, so a difference in what they placed is a difference in the
-                // engines rather than in how long each had.
-                arrivals: Some(sweep_arrivals(rate, window)),
-                bound,
-                drop_every: 0,
-            };
-            let mut runs = Vec::new();
-            for side in Side::ALL {
-                let run = measure_point(side, admission, &spec).await?;
-                print_sweep_row(&run);
-                if let Some(rss) = run.rss_bytes {
-                    info!(
-                        "           peak RSS {rss} bytes at the run's peak ({})",
-                        run.rss_source
-                    );
-                }
-                json_rows.push(sweep_json(&run));
-                runs.push(run);
-            }
-            let label = format!("bound {bound} at {}/s", spec.offered_rate);
-            if !open_loop_pair_fair(&label, &runs[0], &runs[1])? {
-                info!(
-                    "           a saturation point: facade refused {}, baseline refused {} — \
-                     each side's own conservation gate is what gates it",
-                    runs[0].refused, runs[1].refused
-                );
-            }
-            points.push(SweepPair {
-                bound,
-                offered_rate: spec.offered_rate,
-                facade: runs.swap_remove(0),
-                baseline: runs.swap_remove(0),
-            });
-        }
-        json_bodies.push(format!(
-            "{{\"bound\":{bound},\"ladder_basis\":{basis},\"body_micros\":{body_micros},\"cpu_rounds\":{cpu_rounds},\"declared_capacity_per_second\":{}}}",
-            capacity_per_second(basis, body_micros)
-        ));
-        info!("");
+        collected.points.push(SweepPair {
+            bound,
+            offered_rate: spec.offered_rate,
+            facade,
+            baseline,
+        });
     }
-
-    declare_knees(&points, &bound_bodies);
-    let record = SweepRun {
-        cpu_ns_per_round,
-        ..sweep
-    };
-    write_sweep_json(json, &record, &json_bodies, &json_rows);
+    collected.json_bodies.push(format!(
+        "{{\"bound\":{bound},\"ladder_basis\":{basis},\"body_micros\":{body_micros},\"cpu_rounds\":{cpu_rounds},\"declared_capacity_per_second\":{}}}",
+        capacity_per_second(basis, body_micros)
+    ));
+    info!("");
     Ok(())
 }
 
@@ -511,7 +595,7 @@ fn sweep_header(bound: usize, basis: usize, body_micros: u64, cpu_rounds: u64) -
          {:.1} ms = the {} floor or {BUDGET_EXTRA_BODIES} further service time{}, whichever is \
          larger)",
         capacity_per_second(basis, body_micros),
-        budget as f64 / 1_000_000.0,
+        float(budget) / 1_000_000.0,
         floor_label(),
         if ladder_clamped(basis, body_micros) {
             "; ladder top clamped by the generator's own rate"
@@ -539,10 +623,7 @@ fn declare_knees(points: &[SweepPair], bodies: &[(usize, usize, u64)]) {
         floor_label()
     );
     print_columns(&KNEE_COLUMNS);
-    for (bound, basis, body_micros) in bodies {
-        let bound = *bound;
-        let basis = *basis;
-        let body_micros = *body_micros;
+    for &(bound, basis, body_micros) in bodies {
         let ladder = sweep_ladder(basis, body_micros);
         // `sweep_ladder` maps every multiplier to a rate, so the ladder is never empty;
         // a bound with no rungs has no knee to report and is skipped rather than given
@@ -581,13 +662,13 @@ fn declare_knees(points: &[SweepPair], bodies: &[(usize, usize, u64)]) {
             };
             print_row(&[
                 bound.to_string(),
-                side.as_str().to_string(),
+                side.as_str().to_owned(),
                 knee,
                 rate_cell(knee_achieved),
                 if knee_rate == 0 {
-                    "-".to_string()
+                    "-".to_owned()
                 } else {
-                    format!("{:.1} ms", knee_p99 as f64 / 1_000_000.0)
+                    format!("{:.1} ms", float(knee_p99) / 1_000_000.0)
                 },
                 refused_at_top.to_string(),
             ]);
@@ -616,100 +697,6 @@ pub(crate) struct SweepRun {
     pub(crate) cpu_rounds_override: u64,
     /// The runtime's worker count, when one was set.
     pub(crate) workers: Option<usize>,
-}
-
-/// Write the sweep's results rows, if a path was given.
-///
-/// A write failure is reported rather than propagated: the measurement has already
-/// been made and printed, and refusing the whole run because the record could not be
-/// filed would throw away the numbers in order to complain about the filing.
-fn write_sweep_json(json: Option<&str>, sweep: &SweepRun, bounds: &[String], rows: &[String]) {
-    let Some(path) = json else {
-        return;
-    };
-    let SweepRun {
-        admission,
-        window,
-        capacity_target,
-        body_override,
-        body_kind,
-        cpu_ns_per_round,
-        cpu_rounds_override,
-        workers,
-    } = *sweep;
-    let (workers, cores) = worker_and_core_cells(workers);
-    let kind = match body_kind {
-        BodyKind::Timer => "timer",
-        BodyKind::Cpu => "cpu",
-    };
-    let body = format!(
-        "{{\"tool\":\"lgwks-bench-async-saturation\",\"door\":\"{}\",\
-          \"window_seconds\":{},\"capacity_target_per_second\":{capacity_target},\
-          \"body_micros_override\":{body_override},\"body_kind\":\"{kind}\",\
-          \"cpu_ns_per_round\":{cpu_ns_per_round:.3},\"cpu_rounds_override\":{cpu_rounds_override},\
-          \"max_offered_rate\":{MAX_OFFERED_RATE},\
-          \"runtime_workers\":{},\"host_cores_visible\":{},\
-          \"declared_capacity_note\":\"a point's declared capacity is bound * 1000000 / \
-          body_micros arrivals per second, and the body cost is derived per bound to reach \
-          capacity_target_per_second; the measured knee is read from the points, not from \
-          this arithmetic\",\"slo_p99_floor_nanos\":{SLO_P99_NANOS},\
-          \"slo_extra_bodies\":{BUDGET_EXTRA_BODIES},\
-          \"bounds\":[\n{}\n],\"points\":[\n{}\n]}}",
-        admission.as_str(),
-        window.as_secs(),
-        workers,
-        cores,
-        bounds.join(",\n"),
-        rows.join(",\n")
-    );
-    match std::fs::write(path, body) {
-        Ok(()) => info!("wrote {path}"),
-        Err(error) => info!("could not write {path}: {error}"),
-    }
-}
-
-/// One sweep point as a results-file row.
-fn sweep_json(run: &SideRun) -> String {
-    let (p50, p95, p99) = run.histogram.percentiles_nanos();
-    let rss = match run.rss_bytes {
-        Some(bytes) => bytes.to_string(),
-        None => "null".to_string(),
-    };
-    format!(
-        "{{\"bound\":{},\"side\":\"{}\",\"door\":\"{}\",\"offered_rate\":{},\"body_micros\":{},\
-          \"offered\":{},\
-          \"admitted\":{},\"refused\":{},\"completed\":{},\"cancelled\":{},\"aborted\":{},\
-          \"work_units\":{},\"refusal_rate\":{},\"p50_nanos\":{p50},\"p95_nanos\":{p95},\
-          \"p99_nanos\":{p99},\"max_nanos\":{},\"mean_nanos\":{},\"peak_queue\":{},\
-          \"mean_queue\":{},\"max_lag_millis\":{},\"drain_millis\":{},\
-          \"throughput_per_second\":{},\"p99_budget_nanos\":{},\"within_slo\":{},\"min_nanos\":{},\
-          \"clamped_samples\":{},\"rss_bytes\":{rss},\"rss_source\":\"{}\"}}",
-        run.bound,
-        run.side.as_str(),
-        run.admission.as_str(),
-        run.offered_rate,
-        run.body_micros,
-        run.offered,
-        run.admitted,
-        run.refused,
-        run.completed,
-        run.cancelled,
-        run.aborted,
-        run.work_units,
-        run.refusal_rate(),
-        run.histogram.max_nanos(),
-        run.histogram.mean_nanos(),
-        run.depth.peak,
-        run.depth.mean(),
-        run.max_lag.as_millis(),
-        run.drain.as_millis(),
-        run.throughput_per_second(),
-        run.p99_budget_nanos(),
-        run.within_slo(),
-        run.histogram.min_nanos(),
-        run.histogram.clamped(),
-        run.rss_source
-    )
 }
 
 #[cfg(test)]

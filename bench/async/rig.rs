@@ -32,20 +32,20 @@ pub(crate) enum BenchError {
 
 impl std::fmt::Display for BenchError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
+        match *self {
             Self::Flag { expectation, .. } => f.write_str(expectation),
-            Self::BodyKind(given) => write!(
+            Self::BodyKind(ref given) => write!(
                 f,
                 "body-kind must be timer or cpu, not {given:?}: a mistyped kind that silently \
                  ran the timer door would report scheduler numbers as CPU numbers"
             ),
-            Self::UnknownFlag(flag) => write!(f, "unknown flag --{flag}"),
+            Self::UnknownFlag(ref flag) => write!(f, "unknown flag --{flag}"),
             Self::CpuRoundsNeedCpuBody => f.write_str(
                 "--cpu-rounds needs --body-kind=cpu: timer bodies park, they burn no rounds",
             ),
             Self::Trace(_) => f.write_str("the trace subscriber could not be installed"),
             Self::Io(_) => f.write_str("the rig could not reach the host"),
-            Self::NotReplayed(failures) => write!(
+            Self::NotReplayed(ref failures) => write!(
                 f,
                 "seeded open-loop model: {} seeded world(s) did not replay: {}",
                 failures.len(),
@@ -71,11 +71,11 @@ impl std::fmt::Debug for BenchError {
 
 impl std::error::Error for BenchError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Flag { source, .. } => Some(source),
-            Self::Trace(source) => Some(source),
-            Self::Io(source) => Some(source),
-            Self::Mode(source) => Some(source.as_ref()),
+        match *self {
+            Self::Flag { ref source, .. } => Some(source),
+            Self::Trace(ref source) => Some(source),
+            Self::Io(ref source) => Some(source),
+            Self::Mode(ref source) => Some(source.as_ref()),
             Self::BodyKind(_)
             | Self::UnknownFlag(_)
             | Self::CpuRoundsNeedCpuBody

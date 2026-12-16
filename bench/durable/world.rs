@@ -72,8 +72,8 @@ impl Call {
     }
 
     /// What the upstream returns for `ordinal`: a value the reference model knows.
-    const fn value(self, ordinal: u32) -> u64 {
-        let ordinal = ordinal as u64;
+    fn value(self, ordinal: u32) -> u64 {
+        let ordinal = u64::from(ordinal);
         match self {
             Self::Outside => ordinal.wrapping_mul(3).wrapping_add(1),
             Self::Model => ordinal.wrapping_mul(5).wrapping_add(2),
@@ -140,7 +140,7 @@ fn draw_failures(stream: &mut Seeded, percent: u64) -> Result<u32, BenchError> {
         if roll >= percent {
             break;
         }
-        failures += 1;
+        failures = failures.saturating_add(1);
     }
     Ok(failures)
 }
@@ -371,11 +371,14 @@ mod tests {
             for failing in [plan.outside, plan.model] {
                 assert!(failing <= ATTEMPTS.get());
                 let attempts = failing.saturating_add(1).min(ATTEMPTS.get());
-                failed += u64::from(failing);
-                tried += u64::from(attempts);
+                failed = failed.saturating_add(u64::from(failing));
+                tried = tried.saturating_add(u64::from(attempts));
             }
         }
-        let share = failed * 1_000 / tried;
+        let share = failed
+            .saturating_mul(1_000)
+            .checked_div(tried)
+            .ok_or("no attempt was tried")?;
         assert!((185..=215).contains(&share), "share {share} per mille");
         Ok(())
     }
@@ -426,7 +429,7 @@ mod tests {
             let error = refused.err().ok_or("a planned failure succeeded")?;
             assert!(error.is_retryable(), "{error:?}");
         }
-        let arrived = lgwks_runtime::rt::runtime::block_on(world.call(Call::Model, 0, ATTEMPTS.get() + 1))
+        let arrived = lgwks_runtime::rt::runtime::block_on(world.call(Call::Model, 0, ATTEMPTS.get().saturating_add(1)))
             .map_err(|error| format!("{error:?}"))?;
         assert_eq!(arrived, Call::Model.value(0));
         assert_eq!(world.injected(), u64::from(ATTEMPTS.get()));
@@ -459,7 +462,7 @@ mod tests {
             .map_err(|error| error.to_string())?;
         match call.as_mut().poll(&mut context) {
             Poll::Ready(Ok(value)) => assert_eq!(value, Call::Model.value(0)),
-            other => {
+            other @ (Poll::Ready(Err(_)) | Poll::Pending) => {
                 lgwks_std::trace::debug!(?other, "the advance onto the latency did not answer");
                 return Err(format!("the advance onto the latency gave {other:?}"));
             }

@@ -46,8 +46,8 @@ impl Call {
     }
 
     /// What the upstream returns for `ordinal`.
-    const fn value(self, ordinal: u32) -> u64 {
-        let ordinal = ordinal as u64;
+    fn value(self, ordinal: u32) -> u64 {
+        let ordinal = u64::from(ordinal);
         match self {
             Self::Outside => ordinal.wrapping_mul(3).wrapping_add(1),
             Self::Model => ordinal.wrapping_mul(5).wrapping_add(2),
@@ -113,7 +113,10 @@ impl std::error::Error for WorldError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match *self {
             Self::Io { ref source, .. } => Some(source),
-            _ => None,
+            Self::PlanMalformed
+            | Self::OutsidePlan { .. }
+            | Self::Poisoned
+            | Self::Injected { .. } => None,
         }
     }
 }

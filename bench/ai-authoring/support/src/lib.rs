@@ -95,7 +95,7 @@ fn splitmix64(mut state: u64) -> u64 {
 /// per module. `recovery` draws through this too, so its doc claim holds.
 pub(crate) fn planned_delay(seed: u64, key: u64) -> Duration {
     let draw = splitmix64(seed ^ splitmix64(key));
-    Duration::from_millis(1 + (draw % 4))
+    Duration::from_millis(1_u64.saturating_add(draw % 4))
 }
 
 // ── Fetcher ──────────────────────────────────────────────────────────────────
@@ -111,6 +111,7 @@ pub fn diagnostic(line: fmt::Arguments<'_>) {
 
 /// Why a fetch did not return a value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum FetchError {
     /// The fetch for `id` was configured to fail.
     Failed {
@@ -141,6 +142,7 @@ impl std::error::Error for FetchError {}
 
 /// A point-in-time reading of the fetch instrumentation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub struct FetchStats {
     /// Fetches whose future is alive right now.
     pub live: u32,
@@ -219,7 +221,7 @@ impl Drop for FetchLiveGuard {
 ///
 /// Cloneable and shareable: cloning a `Fetcher` shares the same counters, so a
 /// solution that moves clones into concurrent futures is observed as one world.
-#[derive(Clone)]
+#[derive(Debug, Clone)]
 pub struct Fetcher {
     /// The shared instrumentation.
     counters: Arc<FetchCounters>,
@@ -317,6 +319,7 @@ impl Fetcher {
 
 /// One named stage of the `pipeline` task.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[non_exhaustive]
 pub enum StageName {
     /// Produces `a`.
     FetchA,
@@ -359,6 +362,7 @@ impl fmt::Display for StageName {
 
 /// Why a stage did not produce its artifact.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum StageError {
     /// The stage produced no value: it was configured to fail, or an input it
     /// requires was never produced.
@@ -366,6 +370,16 @@ pub enum StageError {
         /// The stage that produced no value.
         name: StageName,
     },
+}
+
+impl StageError {
+    /// The stage that produced no value.
+    #[must_use]
+    pub const fn name(self) -> StageName {
+        match self {
+            Self::Stage { name } => name,
+        }
+    }
 }
 
 impl fmt::Display for StageError {
@@ -380,6 +394,7 @@ impl std::error::Error for StageError {}
 
 /// A point-in-time reading of the stage instrumentation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub struct StageStats {
     /// Stages whose future is alive right now.
     pub live: u32,
@@ -469,9 +484,9 @@ impl From<Artifact> for Published {
 #[derive(Debug, Default)]
 struct StageValues {
     /// The value `fetch_a` produced, once it has.
-    a: Option<u64>,
+    fetched_a: Option<u64>,
     /// The value `fetch_b` produced, once it has.
-    b: Option<u64>,
+    fetched_b: Option<u64>,
     /// The value `combine` produced, once it has.
     combined: Option<u64>,
 }
@@ -479,10 +494,13 @@ struct StageValues {
 /// The counters and threaded values behind a [`Stage`].
 #[derive(Debug, Default)]
 struct StageState {
-    /// Stage-run counters.
+    /// How many times `fetch_a` ran.
     fetch_a: AtomicU32,
+    /// How many times `fetch_b` ran.
     fetch_b: AtomicU32,
+    /// How many times `combine` ran.
     combine: AtomicU32,
+    /// How many times `publish` ran.
     publish: AtomicU32,
     /// Live stages.
     live: AtomicU32,
@@ -546,7 +564,7 @@ impl Drop for StageLiveGuard {
 /// The `pipeline` task's named stages, with configurable faults.
 ///
 /// Cloneable and shareable, like [`Fetcher`].
-#[derive(Clone)]
+#[derive(Debug, Clone)]
 pub struct Stage {
     /// The shared instrumentation and threaded values.
     state: Arc<StageState>,
@@ -629,30 +647,30 @@ impl Stage {
         match name {
             StageName::FetchA => {
                 let mut values = self.state.values();
-                values.a = Some(11);
+                values.fetched_a = Some(11);
                 Ok(Artifact::new(11))
             }
             StageName::FetchB => {
                 let mut values = self.state.values();
-                values.b = Some(22);
+                values.fetched_b = Some(22);
                 Ok(Artifact::new(22))
             }
             StageName::Combine => {
                 let mut values = self.state.values();
                 // One lock for the pair, so the two inputs are always a pair
                 // some instant of this run actually held.
-                match (values.a, values.b) {
-                    (Some(a), Some(b)) => {
-                        let combined = a.saturating_add(b);
+                match (values.fetched_a, values.fetched_b) {
+                    (Some(first), Some(second)) => {
+                        let combined = first.saturating_add(second);
                         values.combined = Some(combined);
                         Ok(Artifact::new(combined))
                     }
-                    (a, b) => {
+                    (missing_a, missing_b) => {
                         diagnostic(format_args!(
                             "combine ran with a={} b={}: both fetch_a and fetch_b must \
                              have produced a value first",
-                            described(a),
-                            described(b)
+                            described(missing_a),
+                            described(missing_b)
                         ));
                         Err(StageError::Stage { name })
                     }

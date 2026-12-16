@@ -440,7 +440,21 @@ impl Error for BenchError {
             Self::Json { ref source } => Some(source),
             Self::Rival { ref source } => Some(source),
             // The rest name a fact this binary observed: there is no deeper cause.
-            _ => None,
+            Self::NotUnicode
+            | Self::UnknownArgument { .. }
+            | Self::MissingValue { .. }
+            | Self::OutOfRange { .. }
+            | Self::DocMarkers { .. }
+            | Self::ChildFailed { .. }
+            | Self::RunFailed { .. }
+            | Self::WrongOutput { .. }
+            | Self::LostRuns { .. }
+            | Self::MalformedRecord { .. }
+            | Self::StepRanTwice { .. }
+            | Self::StepMissing { .. }
+            | Self::WorkerPanicked { .. }
+            | Self::OutsideJobList { .. }
+            | Self::MemoryReading { .. } => None,
         }
     }
 }

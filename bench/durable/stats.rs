@@ -100,19 +100,19 @@ pub(crate) fn parse_ps(text: &str) -> Result<u64, BenchError> {
         })
 }
 
-/// This process's resident set now.
+/// The resident set of process `pid`, in bytes, as `ps` reads it.
 ///
 /// # Errors
 ///
-/// [`BenchError::Io`] when `ps` cannot run, and [`BenchError::MemoryReading`]
-/// when it answers something else or answers zero.
-pub(crate) fn resident() -> Result<Resident, BenchError> {
+/// [`BenchError::Io`] when `ps` cannot run and [`BenchError::MemoryReading`] when
+/// it answers anything but a positive whole number of kibibytes.
+pub(crate) fn resident_of(pid: u32) -> Result<u64, BenchError> {
     let output = Command::new("ps")
         .args(["-o", "rss=", "-p"])
-        .arg(std::process::id().to_string())
+        .arg(pid.to_string())
         .output()
         .map_err(|source| BenchError::Io {
-            context: "reading the resident set with ps",
+            context: "reading a resident set with ps",
             source,
         })?;
     let text = String::from_utf8(output.stdout).map_err(|source| {
@@ -123,13 +123,22 @@ pub(crate) fn resident() -> Result<Resident, BenchError> {
     })?;
     let bytes = parse_ps(&text)?;
     if bytes == 0 {
-        lgwks_std::trace::debug!("ps answered a resident set of zero");
+        lgwks_std::trace::debug!(pid, "ps answered a resident set of zero");
         return Err(BenchError::MemoryReading {
             reason: "ps answered a resident set of zero",
         });
     }
+    Ok(bytes)
+}
+
+/// This process's resident set now.
+///
+/// # Errors
+///
+/// As [`resident_of`].
+pub(crate) fn resident() -> Result<Resident, BenchError> {
     Ok(Resident {
-        bytes,
+        bytes: resident_of(std::process::id())?,
         source: RSS_SOURCE,
     })
 }
@@ -146,7 +155,7 @@ mod tests {
     /// samples at or below it, found by counting, not by indexing. An empty
     /// sample has no value, which the summary reads as zero.
     fn reference(sorted: &[u64], per_mille: usize) -> u64 {
-        let need = (sorted.len() * per_mille).div_ceil(1_000).max(1);
+        let need = sorted.len().saturating_mul(per_mille).div_ceil(1_000).max(1);
         for candidate in sorted {
             if sorted.iter().filter(|other| *other <= candidate).count() >= need {
                 return *candidate;

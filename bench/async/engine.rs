@@ -100,7 +100,9 @@ pub(crate) trait Engine {
 /// at the bound and counts the refusal, `reap` joins what finished, and the terminal
 /// counters are `Supervisor::stats`. Nothing here re-implements any of it.
 pub(crate) struct FacadeEngine {
+    /// The supervisor under test.
     pub(crate) supervisor: Supervisor,
+    /// Which door arrivals use.
     pub(crate) admission: Admission,
 }
 
@@ -168,11 +170,17 @@ impl Engine for FacadeEngine {
 /// Every `JoinError` is read, not discarded, so the abort/panic split survives
 /// exactly as the facade preserves it.
 pub(crate) struct BaselineEngine {
+    /// The tasks placed and not yet joined.
     pub(crate) set: JoinSet<()>,
+    /// The ceiling: one permit per task in flight.
     pub(crate) permits: Arc<Semaphore>,
+    /// The cancellation token every body's child hangs from.
     pub(crate) token: tokio_util_cancel::Token,
+    /// Which door arrivals use.
     pub(crate) admission: Admission,
+    /// Tasks that returned.
     pub(crate) completed: u64,
+    /// Tasks that ended without returning.
     pub(crate) aborted: u64,
 }
 
@@ -207,7 +215,10 @@ impl BaselineEngine {
     fn count(&mut self, joined: Result<(), tokio::task::JoinError>) {
         match joined {
             Ok(()) => self.completed = self.completed.saturating_add(1),
-            Err(_) => self.aborted = self.aborted.saturating_add(1),
+            Err(error) => {
+                lgwks_std::trace::debug!(%error, "BaselineEngine: a task ended without returning");
+                self.aborted = self.aborted.saturating_add(1);
+            }
         }
     }
 }
@@ -218,8 +229,20 @@ impl Engine for BaselineEngine {
         let permits = Arc::clone(&self.permits);
         async move {
             let permit = match admission {
-                Admission::Backpressure => permits.acquire_owned().await.ok(),
-                Admission::Refuse => permits.try_acquire_owned().ok(),
+                Admission::Backpressure => match permits.acquire_owned().await {
+                    Ok(permit) => Some(permit),
+                    Err(error) => {
+                        lgwks_std::trace::debug!(%error, "BaselineEngine: the ceiling is closed");
+                        None
+                    }
+                },
+                Admission::Refuse => match permits.try_acquire_owned() {
+                    Ok(permit) => Some(permit),
+                    Err(error) => {
+                        lgwks_std::trace::debug!(%error, "BaselineEngine: the ceiling refused an arrival");
+                        None
+                    }
+                },
             };
             let Some(permit) = permit else {
                 return false;
@@ -264,48 +287,50 @@ impl Engine for BaselineEngine {
 /// would be two programs again — the same objection the `Engine` trait exists to
 /// answer.
 pub(crate) enum EngineBox {
+    /// The facade's supervisor.
     Facade(FacadeEngine),
+    /// Raw Tokio.
     Baseline(BaselineEngine),
 }
 
 impl EngineBox {
     /// Join whatever has finished, without waiting.
     pub(crate) fn reap(&mut self) {
-        match self {
-            Self::Facade(engine) => engine.reap(),
-            Self::Baseline(engine) => engine.reap(),
+        match *self {
+            Self::Facade(ref mut engine) => engine.reap(),
+            Self::Baseline(ref mut engine) => engine.reap(),
         }
     }
 
     /// Offer one arrival at the ceiling, reporting whether it was admitted.
     pub(crate) async fn admit(&mut self, arrival: Arrival) -> bool {
-        match self {
-            Self::Facade(engine) => engine.admit(arrival).await,
-            Self::Baseline(engine) => engine.admit(arrival).await,
+        match *self {
+            Self::Facade(ref mut engine) => engine.admit(arrival).await,
+            Self::Baseline(ref mut engine) => engine.admit(arrival).await,
         }
     }
 
     /// Tasks in flight at this instant.
     pub(crate) fn in_flight(&self) -> u64 {
-        match self {
-            Self::Facade(engine) => engine.in_flight(),
-            Self::Baseline(engine) => engine.in_flight(),
+        match *self {
+            Self::Facade(ref engine) => engine.in_flight(),
+            Self::Baseline(ref engine) => engine.in_flight(),
         }
     }
 
     /// Join everything, blocking until nothing is left.
     pub(crate) async fn drain(&mut self) {
-        match self {
-            Self::Facade(engine) => engine.drain().await,
-            Self::Baseline(engine) => engine.drain().await,
+        match *self {
+            Self::Facade(ref mut engine) => engine.drain().await,
+            Self::Baseline(ref mut engine) => engine.drain().await,
         }
     }
 
     /// Terminal counters after the drain: completed, cancelled, aborted.
     pub(crate) fn terminals(&self) -> (u64, u64, u64) {
-        match self {
-            Self::Facade(engine) => engine.terminals(),
-            Self::Baseline(engine) => engine.terminals(),
+        match *self {
+            Self::Facade(ref engine) => engine.terminals(),
+            Self::Baseline(ref engine) => engine.terminals(),
         }
     }
 }

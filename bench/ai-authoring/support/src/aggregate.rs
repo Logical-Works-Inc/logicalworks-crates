@@ -6,11 +6,15 @@
 
 /// Why an `aggregate` run did not return its sum.
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum SolveError {
     /// The overall deadline passed before the sum resolved.
     Deadline,
     /// The run was cancelled before it could resolve.
     Cancelled,
     /// A fetch failed, naming the failing id.
-    Fetch { id: u32 },
+    Fetch {
+        /// The id whose fetch failed.
+        id: u32,
+    },
 }

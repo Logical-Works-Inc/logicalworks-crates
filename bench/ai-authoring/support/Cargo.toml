@@ -25,3 +25,6 @@ lgwks_runtime = { path = "../../../crates/lgwks-runtime", default-features = fal
 # The estate's own tracing facade, for the one place the rig reports a refusal.
 # `lgwks_runtime` already depends on it, so this names an edge the graph has.
 lgwks_std = { path = "../../../crates/lgwks-std", default-features = false, features = ["trace"] }
+
+[lints]
+workspace = true
