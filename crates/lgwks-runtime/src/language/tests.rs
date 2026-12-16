@@ -51,7 +51,10 @@ fn ask(options: &[String]) -> Question<'_> {
 fn selected(verdict: &Verdict) -> Option<(usize, MatchTier)> {
     match *verdict.resolution() {
         Resolution::Resolved { index, tier, .. } => Some((index, tier)),
-        _ => None,
+        Resolution::Ambiguous { .. }
+        | Resolution::Absent { .. }
+        | Resolution::StaleAlias { .. }
+        | Resolution::Degraded { .. } => None,
     }
 }
 
@@ -59,7 +62,10 @@ fn selected(verdict: &Verdict) -> Option<(usize, MatchTier)> {
 fn tied(verdict: &Verdict) -> Option<(Vec<usize>, MatchTier)> {
     match *verdict.resolution() {
         Resolution::Ambiguous { ref tied, tier, .. } => Some((tied.clone(), tier)),
-        _ => None,
+        Resolution::Resolved { .. }
+        | Resolution::Absent { .. }
+        | Resolution::StaleAlias { .. }
+        | Resolution::Degraded { .. } => None,
     }
 }
 

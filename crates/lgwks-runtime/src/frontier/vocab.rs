@@ -121,7 +121,11 @@ impl RulesState {
     pub(super) fn effective(&self, at: Duration, grace: Duration) -> Self {
         match *self {
             Self::Unreachable { since } if at.saturating_sub(since) >= grace => Self::NoRules,
-            ref unchanged => unchanged.clone(),
+            ref unchanged @ Self::NotFetched
+            | ref unchanged @ Self::Allowed
+            | ref unchanged @ Self::Disallowed { .. }
+            | ref unchanged @ Self::NoRules
+            | ref unchanged @ Self::Unreachable { .. } => unchanged.clone(),
         }
     }
 }

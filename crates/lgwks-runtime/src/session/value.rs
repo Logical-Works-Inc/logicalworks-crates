@@ -161,7 +161,11 @@ impl VarType {
                     IntErrorKind::PosOverflow | IntErrorKind::NegOverflow => {
                         AnswerRejection::IntegerOutOfRange
                     }
-                    _ => AnswerRejection::NotAnInteger,
+                    IntErrorKind::Empty
+                    | IntErrorKind::InvalidDigit
+                    | IntErrorKind::Zero
+                    | IntErrorKind::NotAPowerOfTwo
+                    | _ => AnswerRejection::NotAnInteger,
                 }),
             },
             Self::Boolean => {

@@ -456,12 +456,15 @@ impl Transition {
             entries: previous
                 .entries
                 .iter()
-                .map(|state| match *state {
-                    EntryState::Abandoned { reason, ref cause } => EntryState::Abandoned {
-                        reason,
-                        cause: cause.clone(),
-                    },
-                    _ => EntryState::NotStarted,
+                .map(|state| {
+                    if let EntryState::Abandoned { reason, ref cause } = *state {
+                        EntryState::Abandoned {
+                            reason,
+                            cause: cause.clone(),
+                        }
+                    } else {
+                        EntryState::NotStarted
+                    }
                 })
                 .collect(),
             // Attempts as well as settlements: both are statements about one
@@ -493,9 +496,14 @@ impl Transition {
     pub(super) fn next_retry(&self, now: Duration) -> Option<Duration> {
         self.entries
             .iter()
-            .filter_map(|state| match *state {
-                EntryState::DefinitelyFailed { retry_at, .. } if retry_at > now => Some(retry_at),
-                _ => None,
+            .filter_map(|state| {
+                if let EntryState::DefinitelyFailed { retry_at, .. } = *state
+                    && retry_at > now
+                {
+                    Some(retry_at)
+                } else {
+                    None
+                }
             })
             .min()
     }

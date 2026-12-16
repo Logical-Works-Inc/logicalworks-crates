@@ -485,7 +485,9 @@ fn classify(cause: SubmitError) -> CommitError {
                 "the ledger owner refused a charge without naming why",
             ))),
         },
-        other => CommitError::Store(StoreError::from(other)),
+        other @ SubmitError::Poisoned
+        | other @ SubmitError::QueueFull
+        | other @ SubmitError::OutcomeUnknown => CommitError::Store(StoreError::from(other)),
     }
 }
 

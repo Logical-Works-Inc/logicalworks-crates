@@ -314,7 +314,18 @@ impl From<StoreError> for FlowError {
     fn from(error: StoreError) -> Self {
         match error {
             StoreError::Incompatible { drift, .. } => Self::incompatible("", drift),
-            other => Self::Store {
+            other @ StoreError::Limit { .. }
+            | other @ StoreError::Storage { .. }
+            | other @ StoreError::NotAStore
+            | other @ StoreError::FormatVersion { .. }
+            | other @ StoreError::Corrupt { .. }
+            | other @ StoreError::Encoding { .. }
+            | other @ StoreError::ForeignTenant { .. }
+            | other @ StoreError::UnknownRun { .. }
+            | other @ StoreError::PromiseUnmet { .. }
+            | other @ StoreError::SealedKey { .. }
+            | other @ StoreError::SealedErased { .. }
+            | other @ StoreError::SealedUnknown { .. } => Self::Store {
                 at: Arc::from(""),
                 source: Box::new(other),
             },

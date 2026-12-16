@@ -439,7 +439,7 @@ pub(crate) fn ended_without_answer(scope: &Scope, ended: &JoinError) -> FlowErro
             scope,
             format!("the fetch never ran on the blocking pool: {ended}"),
         ),
-        _ => {
+        JoinError::Panicked | JoinError::Polled | _ => {
             FlowError::failed(format!("the fetch ended without an answer: {ended}")).located(scope)
         }
     }

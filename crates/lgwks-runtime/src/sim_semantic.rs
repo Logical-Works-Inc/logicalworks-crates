@@ -392,7 +392,12 @@ fn sim_an_aligned_utterance_resolves_semantically() -> Outcome {
                 );
                 Ok(())
             }
-            other => Err(format!("seed {seed:#x}: aligned gave {other:?}")),
+            other @ Resolution::Ambiguous { .. }
+            | other @ Resolution::Absent { .. }
+            | other @ Resolution::StaleAlias { .. }
+            | other @ Resolution::Degraded { .. } => {
+                Err(format!("seed {seed:#x}: aligned gave {other:?}"))
+            }
         }
     })?;
     assert!(
@@ -442,7 +447,12 @@ fn sim_a_split_utterance_is_absent_or_tied_by_policy() -> Outcome {
                 assert_eq!(tied, expected, "seed {seed:#x}");
                 Ok(())
             }
-            other => Err(format!("seed {seed:#x}: a split gave {other:?}")),
+            other @ Resolution::Resolved { .. }
+            | other @ Resolution::Absent { .. }
+            | other @ Resolution::StaleAlias { .. }
+            | other @ Resolution::Degraded { .. } => {
+                Err(format!("seed {seed:#x}: a split gave {other:?}"))
+            }
         }
     })
 }
@@ -483,7 +493,13 @@ fn sim_numbers_and_learned_phrases_never_reach_the_model() -> Outcome {
                 assert_eq!(index, scenario.target, "seed {seed:#x}");
                 Ok(())
             }
-            other => Err(format!("seed {seed:#x}: a learned phrase gave {other:?}")),
+            other @ Resolution::Resolved { .. }
+            | other @ Resolution::Ambiguous { .. }
+            | other @ Resolution::Absent { .. }
+            | other @ Resolution::StaleAlias { .. }
+            | other @ Resolution::Degraded { .. } => {
+                Err(format!("seed {seed:#x}: a learned phrase gave {other:?}"))
+            }
         }
     })
 }

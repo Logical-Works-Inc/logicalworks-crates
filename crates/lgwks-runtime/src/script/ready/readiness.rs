@@ -388,7 +388,9 @@ impl<T: Clone> Readiness<T> {
         let settled = self.settled_value();
         let finished = match settled {
             Settled::Waiting => None,
-            other => Some(other),
+            other @ Settled::Ready { .. }
+            | other @ Settled::Failed { .. }
+            | other @ Settled::Closed { .. } => Some(other),
         };
         if let Some(settled) = finished {
             return self.resolve(settled, scope);
@@ -412,7 +414,9 @@ impl<T: Clone> Readiness<T> {
             let current = settled.borrow_and_update().clone();
             match current {
                 Settled::Waiting => {}
-                settled_now => return self.resolve(settled_now, scope),
+                settled_now @ Settled::Ready { .. }
+                | settled_now @ Settled::Failed { .. }
+                | settled_now @ Settled::Closed { .. } => return self.resolve(settled_now, scope),
             }
             let changed = watch::Receiver::changed(&mut settled);
             let cancelled = scope.token().cancelled_owned();

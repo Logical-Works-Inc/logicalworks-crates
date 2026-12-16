@@ -231,7 +231,7 @@ fn value_matches_type(declared: &VarType, value: &Value) -> bool {
         VarType::Boolean => matches!(value, &Value::Boolean(_)),
         VarType::Choice(ref options) => match *value {
             Value::Choice(ref value) => options.contains(value),
-            _ => false,
+            Value::String(_) | Value::Integer(_) | Value::Boolean(_) => false,
         },
     }
 }
@@ -553,7 +553,36 @@ impl Interpolate for TemplateInterpolator {
                 node: node.to_owned(),
                 field,
             },
-            other => other,
+            other @ SessionError::Kernel(_)
+            | other @ SessionError::FlowTooLarge { .. }
+            | other @ SessionError::MalformedFlow { .. }
+            | other @ SessionError::InvalidTransitionTarget { .. }
+            | other @ SessionError::MissingAskRoute { .. }
+            | other @ SessionError::VariableNeverWritten { .. }
+            | other @ SessionError::VariableReadBeforeInit { .. }
+            | other @ SessionError::UndeclaredVariable { .. }
+            | other @ SessionError::UnreachableNode { .. }
+            | other @ SessionError::FlowBudgetExceeded { .. }
+            | other @ SessionError::UnknownNodeKind { .. }
+            | other @ SessionError::MissingTransition { .. }
+            | other @ SessionError::VariableTypeMismatch { .. }
+            | other @ SessionError::AskOptionNotAssignable { .. }
+            | other @ SessionError::ConflictingTerminalDeclaration { .. }
+            | other @ SessionError::UtteranceTooLarge { .. }
+            | other @ SessionError::ValueTooLarge { .. }
+            | other @ SessionError::AskOptionTooLarge { .. }
+            | other @ SessionError::RecordTooLarge { .. }
+            | other @ SessionError::TemplateExpansionTooLarge { .. }
+            | other @ SessionError::SessionRetentionExceeded { .. }
+            | other @ SessionError::ResourceLimitAboveCeiling { .. }
+            | other @ SessionError::PredicateTypeMismatch
+            | other @ SessionError::VariableUnset { .. }
+            | other @ SessionError::InvalidVariableValue { .. }
+            | other @ SessionError::SessionTerminated
+            | other @ SessionError::SessionNotAwaitingAnswer
+            | other @ SessionError::ResolverReturnedInvalidOption { .. }
+            | other @ SessionError::ReceiptNotRecorded { .. }
+            | other @ SessionError::SessionBudgetExceeded { .. } => other,
         })?;
         let bytes = compiled.expanded_bytes(scope)?;
         if bytes > limit {

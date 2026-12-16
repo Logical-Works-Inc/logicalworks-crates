@@ -40,7 +40,11 @@ fn a_parser_fault_is_an_infrastructure_failure_not_a_clean_report()
             cause.contains("injected fault"),
             "the failure must carry the parser's own detail: {cause:?}"
         ),
-        other => {
+        other @ Verdict::Clean { .. }
+        | other @ Verdict::Violations { .. }
+        | other @ Verdict::Unsupported { .. }
+        | other @ Verdict::Undecidable { .. }
+        | other @ Verdict::Incomplete { .. } => {
             return Err(format!("expected an infrastructure failure, got {other:?}").into());
         }
     }
@@ -74,7 +78,12 @@ fn a_parse_stopped_at_its_deadline_is_incomplete_not_an_infrastructure_failure()
         Verdict::Incomplete {
             reason: IncompleteReason::ParseDeadlineExceeded { deadline_ms },
         } => assert_eq!(deadline_ms, 0, "the report names the deadline applied"),
-        other => {
+        other @ Verdict::Clean { .. }
+        | other @ Verdict::Violations { .. }
+        | other @ Verdict::Unsupported { .. }
+        | other @ Verdict::Undecidable { .. }
+        | other @ Verdict::Incomplete { .. }
+        | other @ Verdict::InfrastructureFailure { .. } => {
             return Err(format!("expected a deadline refusal, got {other:?}").into());
         }
     }

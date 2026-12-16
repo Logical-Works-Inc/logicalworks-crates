@@ -123,7 +123,17 @@ impl std::error::Error for AppError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match *self {
             Self::Spawn { ref cause } | Self::ServeIo { ref cause } => Some(cause),
-            _ => None,
+            Self::BadName { .. }
+            | Self::TooMany { .. }
+            | Self::PlanTooLarge { .. }
+            | Self::MalformedPlan { .. }
+            | Self::DuplicateRoute { .. }
+            | Self::MissingCaps { .. }
+            | Self::NoAuthenticator { .. }
+            | Self::BadBudget
+            | Self::BadLimits
+            | Self::Tls { .. }
+            | Self::Closed => None,
         }
     }
 }

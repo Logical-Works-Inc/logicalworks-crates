@@ -321,13 +321,15 @@ pub(super) fn canonical(value: &Value) -> String {
             let rendered: Vec<String> = items.iter().map(canonical).collect();
             format!("[{}]", rendered.join(", "))
         }
-        _ => match json::to_string(value) {
-            Ok(scalar) => scalar,
-            Err(error) => {
-                lgwks_std::trace::debug!(%error, "a scalar could not be written as JSON");
-                "null".to_owned()
+        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) | _ => {
+            match json::to_string(value) {
+                Ok(scalar) => scalar,
+                Err(error) => {
+                    lgwks_std::trace::debug!(%error, "a scalar could not be written as JSON");
+                    "null".to_owned()
+                }
             }
-        },
+        }
     }
 }
 

@@ -160,7 +160,7 @@ pub(super) fn validate_declarations(vars: &BTreeMap<String, VarType>) -> Result<
                 lgwks_std::trace::debug!(error = ?refusal.as_ref().err(), "validate_declarations: returning an error to the caller");
                 return refusal;
             }
-            _ => {}
+            VarType::String | VarType::Integer | VarType::Boolean | VarType::Choice(_) => {}
         }
     }
     Ok(())
@@ -209,7 +209,7 @@ fn validate_terminals(spec: &FlowSpec) -> Result<(), SessionError> {
             // Unreachable on a validated document: the kind was just checked to
             // be one of the three terminal kinds, and every one of them has an
             // intrinsic outcome. Reported rather than skipped so a future node
-            // kind added to the check above cannot silently lose the rule.
+            // kind added to the terminal kinds cannot silently lose the rule.
             let refusal = Err(SessionError::MalformedFlow {
                 cause: format!("terminal declaration {node_id:?} has no intrinsic outcome"),
             });

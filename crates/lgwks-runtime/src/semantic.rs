@@ -549,7 +549,9 @@ impl<E: Embedder> SemanticResolver<E> {
             CosineError::DimensionMismatch { .. } => DegradedReason::EmbedderUnavailable,
             // A vector with no computable direction: zero magnitude, or a
             // value that is not finite. The comparison was not made.
-            _ => DegradedReason::UnmeasurableEmbedding,
+            CosineError::ZeroMagnitude | CosineError::NonFinite | _ => {
+                DegradedReason::UnmeasurableEmbedding
+            }
         }
     }
 
@@ -631,8 +633,8 @@ impl<E: Embedder> Resolver for SemanticResolver<E> {
         // at from the other end.
         if question.domain() == AnswerDomain::Integer {
             // The lexicon decided, so the lexicon's policy is what decided and
-            // no model was consulted — the same attribution the branch below
-            // makes for every other lexicon answer.
+            // no model was consulted — the same attribution every other lexicon
+            // answer gets.
             return Verdict::new(
                 deterministic,
                 Provenance::without_model(self.lexicon.policy_version()),

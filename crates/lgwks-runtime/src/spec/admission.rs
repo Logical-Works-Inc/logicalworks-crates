@@ -176,7 +176,12 @@ impl NeedSet {
                         grants = grants.grant(capability.clone());
                     }
                 }
-                _ => {}
+                Need::UnknownSource { .. }
+                | Need::UnknownAction { .. }
+                | Need::SourceTargetRejected { .. }
+                | Need::ActionTargetRejected { .. }
+                | Need::UnknownCondition { .. }
+                | Need::UnknownDomain { .. } => {}
             }
         }
         grants

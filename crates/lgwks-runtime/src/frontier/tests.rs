@@ -46,7 +46,9 @@ fn admitted(
 ) -> Result<InFlightPermit, Box<dyn std::error::Error>> {
     match frontier.admit(host, at) {
         Admission::Admit(permit) => Ok(permit),
-        other => Err(format!("expected an admission for {host}, got {other:?}").into()),
+        other @ Admission::Defer { .. } | other @ Admission::Reject { .. } => {
+            Err(format!("expected an admission for {host}, got {other:?}").into())
+        }
     }
 }
 

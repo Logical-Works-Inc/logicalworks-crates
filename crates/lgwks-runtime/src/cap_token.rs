@@ -188,9 +188,10 @@ impl fmt::Display for TokenError {
 
 impl Error for TokenError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
-        match *self {
-            Self::Entropy(ref cause) => Some(cause),
-            _ => None,
+        if let Self::Entropy(ref cause) = *self {
+            Some(cause)
+        } else {
+            None
         }
     }
 }

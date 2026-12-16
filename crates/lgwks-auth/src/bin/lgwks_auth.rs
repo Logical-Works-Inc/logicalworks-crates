@@ -438,7 +438,18 @@ fn code(refusal: &CliError) -> ExitCode {
             | AuthError::Window(_)
             | AuthError::Mismatch(_),
         ) => ExitCode::from(1),
-        _ => ExitCode::from(2),
+        CliError::Usage(_)
+        | CliError::Io { .. }
+        | CliError::TooLarge { .. }
+        | CliError::Auth(_)
+        | CliError::Argument(_)
+        | CliError::SeedHex(_)
+        | CliError::SeedWidth(_)
+        | CliError::Count(_)
+        | CliError::Width(_)
+        | CliError::SerialHex(_)
+        | CliError::SerialWidth(_)
+        | CliError::Clock(_) => ExitCode::from(2),
     }
 }
 

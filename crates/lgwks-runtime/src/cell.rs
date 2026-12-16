@@ -172,7 +172,7 @@ impl std::error::Error for CellError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match *self {
             Self::Spawn(ref cause) => Some(cause),
-            _ => None,
+            Self::Closed | Self::Poisoned { .. } => None,
         }
     }
 }
@@ -498,7 +498,12 @@ pub(crate) fn first_reply(
             Effect::Reply(_) => {
                 lgwks_std::trace::debug!("cell: a second reply effect for one message is dropped");
             }
-            effect => other(effect),
+            effect @ Effect::Fetch { .. }
+            | effect @ Effect::Ask { .. }
+            | effect @ Effect::Send { .. }
+            | effect @ Effect::AwaitApproval { .. }
+            | effect @ Effect::After { .. }
+            | effect @ Effect::Command { .. } => other(effect),
         }
     }
     answer

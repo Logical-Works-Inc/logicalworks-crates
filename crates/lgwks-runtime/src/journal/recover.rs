@@ -341,7 +341,9 @@ fn fold_events<'a>(recovered: &mut Recovered, events: impl IntoIterator<Item = &
         };
         let verification = match *event {
             EffectEvent::Verified { verification, .. } => Some(verification),
-            _ => None,
+            EffectEvent::IntentAdmitted { .. }
+            | EffectEvent::DispatchPrepared { .. }
+            | EffectEvent::OutcomeObserved { .. } => None,
         };
         let key = event.key();
         match recovered.index.get(&key).copied() {

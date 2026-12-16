@@ -58,7 +58,7 @@ fn caller_owns_temp(spec: &ProcessSpec) -> bool {
     spec.env_deltas().iter().any(|delta| match *delta {
         EnvDelta::Set { ref key, .. } => key == "TMPDIR",
         EnvDelta::Clear => true,
-        _ => false,
+        EnvDelta::Remove { .. } => false,
     })
 }
 

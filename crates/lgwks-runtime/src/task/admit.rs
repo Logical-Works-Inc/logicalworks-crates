@@ -278,6 +278,7 @@ async fn within_budget<T>(
 /// one — are each written once here rather than at both call sites, so the
 /// ordering and the "discard the previous value" shape cannot drift between the
 /// path that takes a permit and the path that releases it.
+#[derive(Default)]
 pub(super) struct HighWater(AtomicUsize);
 
 impl HighWater {
@@ -337,13 +338,6 @@ impl Drop for AdmissionCharge<'_> {
             // cannot drift on ordering or on how the previous value is handled.
             self.installation.in_flight.release_one();
         }
-    }
-}
-
-impl Default for HighWater {
-    /// A mark of zero.
-    fn default() -> Self {
-        Self(AtomicUsize::new(0))
     }
 }
 
@@ -568,7 +562,28 @@ pub(super) fn disposition_of(error: &FlowError) -> Disposition {
         FlowError::TimedOut { .. } => Disposition::DeadlineExceeded,
         FlowError::Parked { .. } => Disposition::Parked,
         FlowError::RunInFlight { .. } | FlowError::ResumesSaturated { .. } => Disposition::Refused,
-        _ => Disposition::Failed,
+        FlowError::Exhausted { .. }
+        | FlowError::Throttled { .. }
+        | FlowError::Refused { .. }
+        | FlowError::Intervention { .. }
+        | FlowError::Failed { .. }
+        | FlowError::Transient { .. }
+        | FlowError::Bot { .. }
+        | FlowError::UndeclaredDomains { .. }
+        | FlowError::TooDeep { .. }
+        | FlowError::InvalidTenant { .. }
+        | FlowError::InvalidName { .. }
+        | FlowError::InvalidRequestKey { .. }
+        | FlowError::InvalidBusinessKey { .. }
+        | FlowError::Blocked { .. }
+        | FlowError::InvalidBound { .. }
+        | FlowError::Incompatible { .. }
+        | FlowError::Justified { .. }
+        | FlowError::Graph { .. }
+        | FlowError::ApprovalDenied { .. }
+        | FlowError::ApprovalExpired { .. }
+        | FlowError::NeedsApproval { .. }
+        | FlowError::Store { .. } => Disposition::Failed,
     }
 }
 

@@ -359,6 +359,20 @@ pub enum FlowError {
     },
 }
 
+/// The variants raised before a step exists to name, so they carry no
+/// location: what `FlowError::at` reports empty and `located_at` leaves alone.
+macro_rules! unlocated {
+    () => {
+        FlowError::InvalidTenant { .. }
+            | FlowError::InvalidName { .. }
+            | FlowError::InvalidRequestKey { .. }
+            | FlowError::InvalidBusinessKey { .. }
+            | FlowError::InvalidBound { .. }
+            | FlowError::RunInFlight { .. }
+            | FlowError::ResumesSaturated { .. }
+    };
+}
+
 impl FlowError {
     /// A permanent failure with `reason`. Not retried.
     pub fn failed(reason: impl fmt::Display) -> Self {
@@ -475,9 +489,10 @@ impl FlowError {
     /// ```
     #[must_use]
     pub fn retry_class(&self) -> RetryClass {
-        match *self {
-            Self::Bot { ref source, .. } => source.retry_class(),
-            ref other => other.dispatch_certainty().retry_class(),
+        if let Self::Bot { ref source, .. } = *self {
+            source.retry_class()
+        } else {
+            self.dispatch_certainty().retry_class()
         }
     }
 
@@ -526,9 +541,7 @@ impl FlowError {
             | Self::ApprovalExpired { ref at, .. }
             | Self::NeedsApproval { ref at, .. } => at,
             Self::Incompatible { ref at, .. } | Self::Store { ref at, .. } => at,
-            // Every other variant is unlocated: it is raised before a step exists
-            // to name, so there is no path to report.
-            _ => "",
+            unlocated!() => "",
         }
     }
 
@@ -550,9 +563,10 @@ impl FlowError {
     /// written once against the whole set.
     #[must_use]
     pub fn deficit(&self) -> Option<&crate::cap::Deficit> {
-        match *self {
-            Self::Blocked { ref deficit, .. } => Some(deficit),
-            _ => None,
+        if let Self::Blocked { ref deficit, .. } = *self {
+            Some(deficit)
+        } else {
+            None
         }
     }
 
@@ -587,15 +601,7 @@ impl FlowError {
                     *at = Arc::clone(path);
                 }
             }
-            // Every other variant carries no location: it is raised before a step
-            // exists to name, so there is nothing to fill in.
-            Self::InvalidTenant { .. }
-            | Self::InvalidName { .. }
-            | Self::InvalidRequestKey { .. }
-            | Self::InvalidBusinessKey { .. }
-            | Self::InvalidBound { .. }
-            | Self::RunInFlight { .. }
-            | Self::ResumesSaturated { .. } => {}
+            unlocated!() => {}
         }
         self
     }
@@ -624,17 +630,23 @@ impl From<std::io::Error> for FlowError {
     /// interruption, a dropped connection) are transient; the rest are not.
     fn from(error: std::io::Error) -> Self {
         use std::io::ErrorKind;
-        match error.kind() {
+        // `ErrorKind` is non-exhaustive: a kind not named here is a failure.
+        let transient = matches!(
+            error.kind(),
             ErrorKind::TimedOut
-            | ErrorKind::Interrupted
-            | ErrorKind::WouldBlock
-            | ErrorKind::ConnectionReset
-            | ErrorKind::ConnectionAborted
-            | ErrorKind::ConnectionRefused
-            | ErrorKind::NotConnected
-            | ErrorKind::BrokenPipe
-            | ErrorKind::UnexpectedEof => Self::transient(error),
-            _ => Self::failed(error),
+                | ErrorKind::Interrupted
+                | ErrorKind::WouldBlock
+                | ErrorKind::ConnectionReset
+                | ErrorKind::ConnectionAborted
+                | ErrorKind::ConnectionRefused
+                | ErrorKind::NotConnected
+                | ErrorKind::BrokenPipe
+                | ErrorKind::UnexpectedEof
+        );
+        if transient {
+            Self::transient(error)
+        } else {
+            Self::failed(error)
         }
     }
 }

@@ -240,7 +240,9 @@ fn run_route(running: Arc<AppStore>) -> TypedRoute {
                         Err(error) => {
                             let status = match error.kind() {
                                 super::run::RunKind::UnknownApp => 404,
-                                _ => 500,
+                                super::run::RunKind::NodeFailed
+                                | super::run::RunKind::GraphFailed
+                                | super::run::RunKind::StoreUnavailable => 500,
                             };
                             let body = encode(&RunFailed {
                                 error: error.detail(),

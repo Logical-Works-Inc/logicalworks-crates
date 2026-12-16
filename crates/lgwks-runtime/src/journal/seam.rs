@@ -102,7 +102,10 @@ pub trait EffectJournal {
                     key: held,
                     evidence,
                 } if held == key => Some((entry.position(), evidence)),
-                _ => None,
+                EffectEvent::IntentAdmitted { .. }
+                | EffectEvent::DispatchPrepared { .. }
+                | EffectEvent::OutcomeObserved { .. }
+                | EffectEvent::Verified { .. } => None,
             }))
     }
 

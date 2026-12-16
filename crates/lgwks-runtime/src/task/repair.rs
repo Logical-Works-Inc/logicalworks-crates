@@ -189,9 +189,10 @@ impl fmt::Display for RepairError {
 impl std::error::Error for RepairError {
     /// The store's own error, when the refusal came from the device.
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match *self {
-            Self::Store { ref cause } => Some(cause),
-            _ => None,
+        if let Self::Store { ref cause } = *self {
+            Some(cause)
+        } else {
+            None
         }
     }
 }

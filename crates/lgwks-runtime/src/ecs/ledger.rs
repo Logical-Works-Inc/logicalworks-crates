@@ -236,7 +236,12 @@ impl Ledger {
             EntryState::DefinitelyFailed { .. } => {
                 transition.retry_admission(id.entry(), retry) == Some(RetryAdmission::Begin)
             }
-            _ => false,
+            EntryState::Unrecorded
+            | EntryState::Succeeded
+            | EntryState::Skipped
+            | EntryState::OutcomeUnknown { .. }
+            | EntryState::RecordingFailed { .. }
+            | EntryState::Abandoned { .. } => false,
         };
         if !startable {
             let refusal = Err(no_such_work());
@@ -346,7 +351,13 @@ impl Ledger {
                 attempts,
                 ..
             } => Some((key, evidence, attempts)),
-            _ => None,
+            EntryState::NotStarted
+            | EntryState::Unrecorded
+            | EntryState::Succeeded
+            | EntryState::Skipped
+            | EntryState::DefinitelyFailed { .. }
+            | EntryState::OutcomeUnknown { .. }
+            | EntryState::Abandoned { .. } => None,
         }
     }
 

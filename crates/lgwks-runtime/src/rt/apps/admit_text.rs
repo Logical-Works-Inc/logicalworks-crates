@@ -132,7 +132,29 @@ fn classify(step: &StepShape) -> (Option<String>, bool, bool) {
         | Kind::Ask
         | Kind::Send
         | Kind::Node => Some(step.subject().to_owned()),
-        _ => None,
+        Kind::Flow
+        | Kind::Each
+        | Kind::Within
+        | Kind::Retry
+        | Kind::Together
+        | Kind::Step
+        | Kind::For
+        | Kind::If
+        | Kind::Else
+        | Kind::Let
+        | Kind::GiveBack
+        | Kind::Fail
+        | Kind::Graph
+        | Kind::Saga
+        | Kind::Compensate
+        | Kind::Whenever
+        | Kind::Justify
+        | Kind::Remember
+        | Kind::Admit
+        | Kind::Ready
+        | Kind::Approval
+        | Kind::Serve
+        | Kind::Route => None,
     };
     let node = step.kind() == Kind::Node;
     let fan = matches!(step.kind(), Kind::Each | Kind::Graph | Kind::Together);
@@ -186,7 +208,12 @@ fn harvest(block: &Block, out: &mut Vec<(String, Vec<String>)>) {
                     harvest(branch.body(), out);
                 }
             }
-            _ => {}
+            Statement::Rust(_)
+            | Statement::Let(_)
+            | Statement::Run(_)
+            | Statement::GiveBack(_)
+            | Statement::Fail { .. }
+            | _ => {}
         }
     }
 }
@@ -210,7 +237,7 @@ fn walk_construct(constructed: &Construct, out: &mut Vec<(String, Vec<String>)>)
                 harvest(route.body(), out);
             }
         }
-        _ => {}
+        Construct::Remember(_) | _ => {}
     }
 }
 

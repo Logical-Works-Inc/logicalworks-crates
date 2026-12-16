@@ -402,7 +402,9 @@ impl Justify {
         for rule in self.rules.iter() {
             match rule.decide(ctx) {
                 Verdict::Allow => {}
-                verdict => {
+                verdict @ Verdict::Slow { .. }
+                | verdict @ Verdict::Park { .. }
+                | verdict @ Verdict::Block { .. } => {
                     return Decision {
                         verdict,
                         rule: rule.name(),

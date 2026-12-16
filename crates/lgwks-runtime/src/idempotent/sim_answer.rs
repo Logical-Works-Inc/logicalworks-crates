@@ -93,7 +93,13 @@ fn ledger_of_error(error: &KernelError) -> Option<Ledger> {
             ..
         } => Some(Ledger::NotApplied),
         KernelError::EffectIndeterminate { .. } => Some(Ledger::Unsettled),
-        _ => None,
+        KernelError::CapabilityDenied { .. }
+        | KernelError::CredentialExpired { .. }
+        | KernelError::Conflict { .. }
+        | KernelError::DomainError { .. }
+        | KernelError::ActionNotDeclared { .. }
+        | KernelError::EffectUnsettled { .. }
+        | KernelError::EffectRefused { .. } => None,
     }
 }
 

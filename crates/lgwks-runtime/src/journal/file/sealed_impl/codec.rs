@@ -9,7 +9,7 @@ use crate::journal::file::{EffectEvent, WireError, from_bytes};
 use crate::sealed::envelope::{NONCE_BYTES, open as envelope_open};
 use crate::sealed::fold::{Unwrapped, fold_unwrap};
 use crate::sealed::keys::{KeyId, KeyProvider};
-use crate::sealed::record::{DecodedFrame, decode_frame};
+use crate::sealed::record::{DecodedFrame, SealedRecord, decode_frame};
 
 /// One sealed frame the scan classified: a record with its opened state, or
 /// a tombstone naming a record frame.
@@ -79,7 +79,7 @@ pub(in crate::journal::file) fn classify_sealed_frame(
         return Err(SealedDamage::NotSealed);
     };
     match decoded {
-        DecodedFrame::Record {
+        DecodedFrame::Record(SealedRecord {
             tenant: frame_tenant,
             key_id,
             wrapped,
@@ -87,7 +87,7 @@ pub(in crate::journal::file) fn classify_sealed_frame(
             ciphertext,
             expires_at,
             bind,
-        } => {
+        }) => {
             if frame_tenant != tenant {
                 lgwks_std::trace::debug!(
                     at,

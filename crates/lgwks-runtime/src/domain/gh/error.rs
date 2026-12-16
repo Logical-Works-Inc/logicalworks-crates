@@ -290,12 +290,13 @@ impl GhError {
     /// [`NeedSet`]: crate::spec::NeedSet
     #[must_use]
     pub fn repair(&self) -> Option<crate::spec::NeedSet> {
-        match *self {
-            Self::Unauthorized { .. } => Some(crate::spec::NeedSet::expired_credentials(
+        if let Self::Unauthorized { .. } = *self {
+            Some(crate::spec::NeedSet::expired_credentials(
                 "gh",
                 &credential_caps(),
-            )),
-            _ => None,
+            ))
+        } else {
+            None
         }
     }
 
@@ -308,13 +309,14 @@ impl GhError {
     /// flatten a permission loss into a generic domain failure that a retry
     /// policy would then repeat.
     pub(super) fn credential_rejection(&self, domain: &str) -> Option<EcsError> {
-        match *self {
-            Self::Unauthorized { status, .. } => Some(crate::spec::upstream_credential_rejection(
+        if let Self::Unauthorized { status, .. } = *self {
+            Some(crate::spec::upstream_credential_rejection(
                 domain,
                 status,
                 &credential_caps(),
-            )),
-            _ => None,
+            ))
+        } else {
+            None
         }
     }
 
@@ -426,7 +428,9 @@ impl GhError {
                 domain: domain.to_owned(),
                 cause: self.to_string(),
             },
-            _ => KernelError::DomainError {
+            crate::error::DispatchCertainty::Refused
+            | crate::error::DispatchCertainty::NotDelivered
+            | crate::error::DispatchCertainty::Occurred => KernelError::DomainError {
                 domain: domain.to_owned(),
                 certainty,
                 cause: self.to_string(),

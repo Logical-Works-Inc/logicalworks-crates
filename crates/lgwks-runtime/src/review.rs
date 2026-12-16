@@ -366,15 +366,10 @@ impl ReviewOutcome {
     /// execution, which is why it lives here and not on the report.
     #[must_use]
     pub fn unknown_reason(&self) -> Option<&str> {
-        match *self {
-            Self::Unknown { ref reason, .. } => Some(reason),
-            Self::Published { .. }
-            | Self::TargetMoved { .. }
-            | Self::Refused { .. }
-            | Self::Incomplete { .. }
-            | Self::Pending { .. }
-            | Self::Partial { .. }
-            | Self::Unverified { .. } => None,
+        if let Self::Unknown { ref reason, .. } = *self {
+            Some(reason)
+        } else {
+            None
         }
     }
 }
@@ -723,7 +718,30 @@ fn may_have_landed(error: &FlowError) -> bool {
         // A validation failure before the write — an unusable commit id, an
         // event GitHub does not accept, a malformed event — established that
         // nothing was sent, so a retry is a retry rather than a duplicate.
-        _ => false,
+        FlowError::Exhausted { .. }
+        | FlowError::Throttled { .. }
+        | FlowError::Refused { .. }
+        | FlowError::Intervention { .. }
+        | FlowError::Failed { .. }
+        | FlowError::Transient { .. }
+        | FlowError::UndeclaredDomains { .. }
+        | FlowError::TooDeep { .. }
+        | FlowError::InvalidTenant { .. }
+        | FlowError::InvalidName { .. }
+        | FlowError::InvalidRequestKey { .. }
+        | FlowError::InvalidBusinessKey { .. }
+        | FlowError::Blocked { .. }
+        | FlowError::InvalidBound { .. }
+        | FlowError::Incompatible { .. }
+        | FlowError::Justified { .. }
+        | FlowError::Graph { .. }
+        | FlowError::Parked { .. }
+        | FlowError::ApprovalDenied { .. }
+        | FlowError::ApprovalExpired { .. }
+        | FlowError::NeedsApproval { .. }
+        | FlowError::Store { .. }
+        | FlowError::RunInFlight { .. }
+        | FlowError::ResumesSaturated { .. } => false,
     }
 }
 

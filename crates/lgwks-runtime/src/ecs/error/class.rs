@@ -85,7 +85,28 @@ impl EcsError {
         match *self {
             Self::EffectUnrecorded { .. } => RetryClass::Never,
             Self::Kernel(ref source) => source.retry_class(),
-            ref other => other.dispatch_certainty().retry_class(),
+            ref other @ Self::IncompleteSpec { .. }
+            | ref other @ Self::UnregisteredDomain { .. }
+            | ref other @ Self::DuplicateDomain { .. }
+            | ref other @ Self::SpecTooLarge { .. }
+            | ref other @ Self::MalformedSpec { .. }
+            | ref other @ Self::UnsupportedSpecVersion { .. }
+            | ref other @ Self::UnknownCondition { .. }
+            | ref other @ Self::TickInsideRuntime
+            | ref other @ Self::PollStalled { .. }
+            | ref other @ Self::UnstableObservation { .. }
+            | ref other @ Self::PollDeadlineUnbounded { .. }
+            | ref other @ Self::PollDeadlineExceeded { .. }
+            | ref other @ Self::CredentialRejected { .. }
+            | ref other @ Self::EvaluateError { .. }
+            | ref other @ Self::TypeMismatch { .. }
+            | ref other @ Self::PendingTransition { .. }
+            | ref other @ Self::NoSuchWork { .. }
+            | ref other @ Self::EvidenceSuperseded { .. }
+            | ref other @ Self::EvidenceStaleAttempt { .. }
+            | ref other @ Self::EvidenceContradicted { .. } => {
+                other.dispatch_certainty().retry_class()
+            }
         }
     }
 }

@@ -392,7 +392,7 @@ impl RequestFeed {
             lgwks_std::trace::debug!(%error, tenant = request.tenant, "request: the waiting submit was refused");
             return Err(match error {
                 CellError::Closed => RequestRefused::Closed,
-                _ => RequestRefused::Poisoned,
+                CellError::Poisoned { .. } | CellError::Spawn(_) => RequestRefused::Poisoned,
             });
         }
         reply.wait_blocking().map_err(|error| {

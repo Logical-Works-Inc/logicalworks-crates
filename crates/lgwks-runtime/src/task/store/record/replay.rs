@@ -17,13 +17,13 @@ use lgwks_std::wire::{WireError, from_bytes};
 use crate::effect::RunId;
 use crate::journal::frame::{self, Cursor, HEAD_BYTES, SaturatingFrom};
 #[cfg(feature = "sealed")]
-use crate::sealed::envelope::{DataKey, NONCE_BYTES, open as envelope_open};
+use crate::sealed::envelope::{DataKey, open as envelope_open};
 #[cfg(feature = "sealed")]
 use crate::sealed::fold::{Unwrapped, fold_unwrap};
 #[cfg(feature = "sealed")]
 use crate::sealed::keys::{KeyId, KeyProvider};
 #[cfg(feature = "sealed")]
-use crate::sealed::record::{DecodedFrame, decode_frame, is_sealed_payload};
+use crate::sealed::record::{DecodedFrame, SealedRecord, decode_frame, is_sealed_payload};
 #[cfg(feature = "sealed")]
 use crate::task::store::{ErasedSlot, SealedStep};
 use crate::task::store::{
@@ -302,25 +302,6 @@ pub(in crate::task::store) fn replay(file: &mut File) -> Result<Index, StoreErro
     Ok(index)
 }
 
-/// A sealed record frame's fields, as the frame stored them.
-#[cfg(feature = "sealed")]
-struct SealedRecord {
-    /// The tenant the record was sealed for.
-    tenant: String,
-    /// The data key's identity.
-    key_id: [u8; 16],
-    /// The wrapped data key.
-    wrapped: Vec<u8>,
-    /// The seal nonce.
-    nonce: [u8; NONCE_BYTES],
-    /// The ciphertext.
-    ciphertext: Vec<u8>,
-    /// When the record expires, if it does.
-    expires_at: Option<Duration>,
-    /// The plaintext routing tag, covered by the chain with the rest.
-    bind: Vec<u8>,
-}
-
 /// Read every committed sealed frame, returning the index it implies.
 ///
 /// The sealed twin of [`replay`]: the loop is the same torn-tail discipline
@@ -368,24 +349,7 @@ pub(in crate::task::store) fn replay_sealed(
                 lgwks_std::trace::debug!(error = ?refusal.as_ref().err(), "replay_sealed: returning an error to the caller");
                 return refusal;
             }
-            Some(DecodedFrame::Record {
-                tenant,
-                key_id,
-                wrapped,
-                nonce,
-                ciphertext,
-                expires_at,
-                bind,
-            }) => {
-                let record = SealedRecord {
-                    tenant,
-                    key_id,
-                    wrapped,
-                    nonce,
-                    ciphertext,
-                    expires_at,
-                    bind,
-                };
+            Some(DecodedFrame::Record(record)) => {
                 fold_record(&mut index, &mut ordinals, provider, at, record)?;
             }
             Some(DecodedFrame::Tombstone {

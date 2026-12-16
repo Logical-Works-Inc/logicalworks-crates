@@ -231,7 +231,27 @@ fn refusal_of(error: &rustls::Error) -> TlsRefusal {
         rustls::Error::InconsistentKeys(InconsistentKeys::KeyMismatch) => TlsRefusal::KeyMismatch,
         rustls::Error::InvalidCertificate(_) => TlsRefusal::BadCertificate,
         rustls::Error::General(_) => TlsRefusal::BadKey,
-        _ => TlsRefusal::Unusable,
+        rustls::Error::InappropriateMessage { .. }
+        | rustls::Error::InappropriateHandshakeMessage { .. }
+        | rustls::Error::InvalidEncryptedClientHello(_)
+        | rustls::Error::InvalidMessage(_)
+        | rustls::Error::NoCertificatesPresented
+        | rustls::Error::UnsupportedNameType
+        | rustls::Error::DecryptError
+        | rustls::Error::EncryptError
+        | rustls::Error::PeerIncompatible(_)
+        | rustls::Error::PeerMisbehaved(_)
+        | rustls::Error::AlertReceived(_)
+        | rustls::Error::InvalidCertRevocationList(_)
+        | rustls::Error::FailedToGetCurrentTime
+        | rustls::Error::FailedToGetRandomBytes
+        | rustls::Error::HandshakeNotComplete
+        | rustls::Error::PeerSentOversizedRecord
+        | rustls::Error::NoApplicationProtocol
+        | rustls::Error::BadMaxFragmentSize
+        | rustls::Error::InconsistentKeys(_)
+        | rustls::Error::Other(_)
+        | _ => TlsRefusal::Unusable,
     }
 }
 

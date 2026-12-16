@@ -436,7 +436,38 @@ impl SessionError {
     pub fn retry_class(&self) -> RetryClass {
         match *self {
             Self::Kernel(ref source) => source.retry_class(),
-            ref other => other.dispatch_certainty().retry_class(),
+            ref other @ Self::FlowTooLarge { .. }
+            | ref other @ Self::MalformedFlow { .. }
+            | ref other @ Self::InvalidTransitionTarget { .. }
+            | ref other @ Self::MissingAskRoute { .. }
+            | ref other @ Self::VariableNeverWritten { .. }
+            | ref other @ Self::VariableReadBeforeInit { .. }
+            | ref other @ Self::UndeclaredVariable { .. }
+            | ref other @ Self::UnreachableNode { .. }
+            | ref other @ Self::FlowBudgetExceeded { .. }
+            | ref other @ Self::UnknownNodeKind { .. }
+            | ref other @ Self::MissingTransition { .. }
+            | ref other @ Self::MalformedTemplate { .. }
+            | ref other @ Self::VariableTypeMismatch { .. }
+            | ref other @ Self::AskOptionNotAssignable { .. }
+            | ref other @ Self::ConflictingTerminalDeclaration { .. }
+            | ref other @ Self::UtteranceTooLarge { .. }
+            | ref other @ Self::ValueTooLarge { .. }
+            | ref other @ Self::AskOptionTooLarge { .. }
+            | ref other @ Self::RecordTooLarge { .. }
+            | ref other @ Self::TemplateExpansionTooLarge { .. }
+            | ref other @ Self::SessionRetentionExceeded { .. }
+            | ref other @ Self::ResourceLimitAboveCeiling { .. }
+            | ref other @ Self::PredicateTypeMismatch
+            | ref other @ Self::VariableUnset { .. }
+            | ref other @ Self::InvalidVariableValue { .. }
+            | ref other @ Self::SessionTerminated
+            | ref other @ Self::SessionNotAwaitingAnswer
+            | ref other @ Self::ResolverReturnedInvalidOption { .. }
+            | ref other @ Self::ReceiptNotRecorded { .. }
+            | ref other @ Self::SessionBudgetExceeded { .. } => {
+                other.dispatch_certainty().retry_class()
+            }
         }
     }
 }

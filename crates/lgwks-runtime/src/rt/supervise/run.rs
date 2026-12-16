@@ -242,7 +242,9 @@ impl Supervisor {
                 use lgwks_std::task::SpawnError;
                 match refused {
                     SpawnError::Os(error) => error,
-                    other => io::Error::new(io::ErrorKind::WouldBlock, other),
+                    other @ (SpawnError::AtCapacity { .. } | SpawnError::Shutdown | _) => {
+                        io::Error::new(io::ErrorKind::WouldBlock, other)
+                    }
                 }
             })?;
         // A read the pool dropped or that panicked is an identity this spawn

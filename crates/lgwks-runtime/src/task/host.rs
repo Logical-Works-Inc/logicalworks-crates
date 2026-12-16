@@ -637,7 +637,7 @@ impl Host {
                     lgwks_std::trace::debug!(id = %id_text, "decide: the approval already lapsed, reporting expiry");
                     return Err(DecisionError::Expired { id: id_text });
                 }
-                _ => {
+                RecordClass::Pending(_) | RecordClass::Decision(_) | RecordClass::Other => {
                     lgwks_std::trace::debug!(id = %id_text, "decide: a decision is already recorded, refusing the second");
                     return Err(DecisionError::AlreadyDecided { id: id_text });
                 }

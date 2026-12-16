@@ -224,7 +224,32 @@ impl<I: IntoIterator> FanOut<I> {
                     Some((index, error)) => FanOutError::Item { index, error },
                     None => match flow {
                         FlowError::TimedOut { after, .. } => FanOutError::TimedOut { after },
-                        other => FanOutError::Flow(other),
+                        other @ FlowError::Cancelled { .. }
+                        | other @ FlowError::Exhausted { .. }
+                        | other @ FlowError::Throttled { .. }
+                        | other @ FlowError::Refused { .. }
+                        | other @ FlowError::Intervention { .. }
+                        | other @ FlowError::Failed { .. }
+                        | other @ FlowError::Transient { .. }
+                        | other @ FlowError::Bot { .. }
+                        | other @ FlowError::UndeclaredDomains { .. }
+                        | other @ FlowError::TooDeep { .. }
+                        | other @ FlowError::InvalidTenant { .. }
+                        | other @ FlowError::InvalidName { .. }
+                        | other @ FlowError::InvalidRequestKey { .. }
+                        | other @ FlowError::InvalidBusinessKey { .. }
+                        | other @ FlowError::Blocked { .. }
+                        | other @ FlowError::InvalidBound { .. }
+                        | other @ FlowError::Incompatible { .. }
+                        | other @ FlowError::Justified { .. }
+                        | other @ FlowError::Graph { .. }
+                        | other @ FlowError::Parked { .. }
+                        | other @ FlowError::ApprovalDenied { .. }
+                        | other @ FlowError::ApprovalExpired { .. }
+                        | other @ FlowError::NeedsApproval { .. }
+                        | other @ FlowError::Store { .. }
+                        | other @ FlowError::RunInFlight { .. }
+                        | other @ FlowError::ResumesSaturated { .. } => FanOutError::Flow(other),
                     },
                 })
             }

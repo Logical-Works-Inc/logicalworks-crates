@@ -382,7 +382,29 @@ fn malformed_spec_diagnostic_escapes_control_characters() -> Result<(), EcsError
     };
     let cause = match error {
         EcsError::MalformedSpec { cause } => cause,
-        other => return Err(failed(format!("expected MalformedSpec, got {other:?}"))),
+        other @ EcsError::Kernel(_)
+        | other @ EcsError::IncompleteSpec { .. }
+        | other @ EcsError::UnregisteredDomain { .. }
+        | other @ EcsError::DuplicateDomain { .. }
+        | other @ EcsError::SpecTooLarge { .. }
+        | other @ EcsError::UnsupportedSpecVersion { .. }
+        | other @ EcsError::UnknownCondition { .. }
+        | other @ EcsError::TickInsideRuntime
+        | other @ EcsError::PollStalled { .. }
+        | other @ EcsError::UnstableObservation { .. }
+        | other @ EcsError::PollDeadlineUnbounded { .. }
+        | other @ EcsError::PollDeadlineExceeded { .. }
+        | other @ EcsError::CredentialRejected { .. }
+        | other @ EcsError::EvaluateError { .. }
+        | other @ EcsError::TypeMismatch { .. }
+        | other @ EcsError::PendingTransition { .. }
+        | other @ EcsError::NoSuchWork { .. }
+        | other @ EcsError::EvidenceSuperseded { .. }
+        | other @ EcsError::EvidenceStaleAttempt { .. }
+        | other @ EcsError::EvidenceContradicted { .. }
+        | other @ EcsError::EffectUnrecorded { .. } => {
+            return Err(failed(format!("expected MalformedSpec, got {other:?}")));
+        }
     };
     assert!(
         !cause.contains('\n') && !cause.contains('\r'),

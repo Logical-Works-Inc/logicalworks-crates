@@ -344,7 +344,11 @@ fn transport_failure(domain: String, error: &http::Error) -> KernelError {
             certainty: DispatchCertainty::NotDelivered,
             cause: format!("the effect did not reach its upstream: {error}"),
         },
-        _ => KernelError::EffectIndeterminate {
+        http::Error::BodyTooLarge { .. }
+        | http::Error::Failure { .. }
+        | http::Error::AddressRefused { .. }
+        | http::Error::ProxyBypassesAddressRule
+        | _ => KernelError::EffectIndeterminate {
             domain,
             cause: format!("the effect may have reached its upstream: {error}"),
         },

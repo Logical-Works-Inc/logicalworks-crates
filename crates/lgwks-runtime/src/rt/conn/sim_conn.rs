@@ -45,7 +45,9 @@ fn write(stream: &mut (impl AsyncWrite + Unpin), bytes: &[u8]) -> SimResult<()> 
     let mut cx = Context::from_waker(Waker::noop());
     match Pin::new(stream).poll_write(&mut cx, bytes) {
         Poll::Ready(Ok(count)) if count == bytes.len() => Ok(()),
-        other => Err(format!("a {}-byte write answered {other:?}", bytes.len())),
+        other @ Poll::Ready(_) | other @ Poll::Pending => {
+            Err(format!("a {}-byte write answered {other:?}", bytes.len()))
+        }
     }
 }
 
@@ -208,7 +210,9 @@ fn sim_conn_a_trickled_head_ends_at_its_clock() -> SimResult<()> {
     }
     match read(&mut watched) {
         Poll::Ready(Err(io::ErrorKind::TimedOut)) => {}
-        other => return Err(format!("20 s into a head, a read answered {other:?}")),
+        other @ Poll::Ready(_) | other @ Poll::Pending => {
+            return Err(format!("20 s into a head, a read answered {other:?}"));
+        }
     }
     if gate.counters().closed_head.load(Ordering::SeqCst) != 1 {
         return Err("the head close was not counted".to_owned());
@@ -376,7 +380,9 @@ fn sim_conn_a_stalled_body_ends_at_its_clock() -> SimResult<()> {
         .map_err(|error| error.to_string())?;
     match Pin::new(&mut body).poll_frame(&mut cx) {
         Poll::Ready(Some(Err(_stalled))) => {}
-        other => return Err(format!("30 s of silence answered {:?}", other.is_ready())),
+        other @ Poll::Ready(_) | other @ Poll::Pending => {
+            return Err(format!("30 s of silence answered {:?}", other.is_ready()));
+        }
     }
     if read(&mut watched) != Poll::Ready(Err(io::ErrorKind::TimedOut)) {
         return Err("a stalled body left its connection open".to_owned());

@@ -615,7 +615,10 @@ impl FlowSpec {
             NodeKind::Refer { ref target, .. } => Some(Terminal::Referred {
                 target: target.clone(),
             }),
-            _ => None,
+            NodeKind::Say { .. }
+            | NodeKind::Ask { .. }
+            | NodeKind::Branch { .. }
+            | NodeKind::Route { .. } => None,
         }
     }
 
@@ -661,19 +664,18 @@ impl EdgeIndex {
         let start = self
             .order
             .partition_point(|&at| source_at(edges, at) < from);
-        self.order
-            .get(start..)
-            .unwrap_or_default()
-            .iter()
-            .map_while(move |&at| {
-                let (source, target) = edges.get(at)?.endpoints();
-                (source == from).then_some(target)
-            })
+        self.order.iter().skip(start).map_while(move |&at| {
+            let (source, target) = edges.get(at)?.endpoints();
+            (source == from).then_some(target)
+        })
     }
 }
 
 /// The source node of the edge at `at`; empty past the end, which no position
 /// an [`EdgeIndex`] holds is.
 fn source_at(edges: &[FlowEdge], at: usize) -> &str {
-    edges.get(at).map_or("", |edge| edge.endpoints().0)
+    match edges.get(at) {
+        Some(edge) => edge.endpoints().0,
+        None => "",
+    }
 }

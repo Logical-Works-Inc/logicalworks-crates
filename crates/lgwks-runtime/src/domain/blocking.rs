@@ -55,7 +55,7 @@ pub(crate) fn ended_without_value(
         JoinError::Refused(_) | JoinError::Abandoned => refused(domain, unrun, ended.to_string()),
         // A panic, a second poll, or an ending added later: the job may have
         // run, so the domain cannot claim it sent nothing.
-        _ => panicked(ended.to_string()),
+        JoinError::Panicked | JoinError::Polled | _ => panicked(ended.to_string()),
     }
 }
 

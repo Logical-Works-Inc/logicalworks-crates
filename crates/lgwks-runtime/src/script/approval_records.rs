@@ -326,7 +326,11 @@ impl std::error::Error for DecisionError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match *self {
             Self::Store { ref source } => Some(&**source),
-            _ => None,
+            Self::DigestMismatch { .. }
+            | Self::AlreadyDecided { .. }
+            | Self::ForeignTenant { .. }
+            | Self::Expired { .. }
+            | Self::NoPending { .. } => None,
         }
     }
 }

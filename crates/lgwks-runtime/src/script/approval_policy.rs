@@ -74,7 +74,7 @@ impl EffectPolicy for DefaultPolicy {
     fn disposition(&self, lifetime: EffectLifetime) -> EffectDisposition {
         match lifetime {
             EffectLifetime::Local => EffectDisposition::Reversible,
-            _ => EffectDisposition::NeedsConfirmation,
+            EffectLifetime::External => EffectDisposition::NeedsConfirmation,
         }
     }
 }

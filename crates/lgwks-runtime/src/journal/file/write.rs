@@ -238,7 +238,10 @@ impl FileJournal {
                         EventKind::DispatchPrepared,
                     ));
                 }
-                status => {
+                status @ AttemptStatus::Applied
+                | status @ AttemptStatus::NotApplied
+                | status @ AttemptStatus::Verified
+                | status @ AttemptStatus::VerificationFailed => {
                     let rung = if recovered
                         .history(attempt.key())
                         .last()

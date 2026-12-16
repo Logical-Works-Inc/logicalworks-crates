@@ -195,7 +195,10 @@ fn sim_a_retyped_option_resolves_exactly_to_itself() -> Outcome {
                 assert_eq!(tier, MatchTier::Exact, "seed {seed:#x}: {typed:?}");
                 Ok(())
             }
-            other => Err(format!(
+            other @ Resolution::Ambiguous { .. }
+            | other @ Resolution::Absent { .. }
+            | other @ Resolution::StaleAlias { .. }
+            | other @ Resolution::Degraded { .. } => Err(format!(
                 "seed {seed:#x}: {typed:?} in {:?} gave {other:?}",
                 drawn.options
             )),
@@ -216,7 +219,12 @@ fn sim_a_learned_phrase_is_spent_only_in_its_own_question() -> Outcome {
             Resolution::Resolved { index, tier, .. } => {
                 assert_eq!((index, tier), (at, MatchTier::Exact), "seed {seed:#x}");
             }
-            other => return Err(format!("seed {seed:#x}: {phrase:?} gave {other:?}")),
+            other @ Resolution::Ambiguous { .. }
+            | other @ Resolution::Absent { .. }
+            | other @ Resolution::StaleAlias { .. }
+            | other @ Resolution::Degraded { .. } => {
+                return Err(format!("seed {seed:#x}: {phrase:?} gave {other:?}"));
+            }
         }
         let elsewhere = format!("{}-other", drawn.id);
         let other_question = Question::new(&elsewhere, &drawn.options);
@@ -257,7 +265,9 @@ fn sim_a_superseded_phrase_is_never_silently_absent() -> Outcome {
                 );
                 Ok(())
             }
-            _ => Ok(()),
+            Resolution::Resolved { .. }
+            | Resolution::Ambiguous { .. }
+            | Resolution::Degraded { .. } => Ok(()),
         }
     })
 }
@@ -316,7 +326,13 @@ fn sim_a_numeric_question_reads_the_value_with_its_sign() -> Outcome {
             if value != 0 {
                 match resolver.decide_for(&format!("-{value}"), &question) {
                     Resolution::Resolved { index: 1, .. } => {}
-                    other => return Err(format!("seed {seed:#x}: -{value} gave {other:?}")),
+                    other @ Resolution::Resolved { .. }
+                    | other @ Resolution::Ambiguous { .. }
+                    | other @ Resolution::Absent { .. }
+                    | other @ Resolution::StaleAlias { .. }
+                    | other @ Resolution::Degraded { .. } => {
+                        return Err(format!("seed {seed:#x}: -{value} gave {other:?}"));
+                    }
                 }
             }
             match resolver.decide_for(&value.to_string(), &question) {
@@ -326,7 +342,12 @@ fn sim_a_numeric_question_reads_the_value_with_its_sign() -> Outcome {
                 Resolution::Ambiguous { tied, .. } => {
                     assert_eq!(tied, vec![0, 1, 2], "seed {seed:#x}: three spellings of 0");
                 }
-                other => return Err(format!("seed {seed:#x}: {value} gave {other:?}")),
+                other @ Resolution::Resolved { .. }
+                | other @ Resolution::Absent { .. }
+                | other @ Resolution::StaleAlias { .. }
+                | other @ Resolution::Degraded { .. } => {
+                    return Err(format!("seed {seed:#x}: {value} gave {other:?}"));
+                }
             }
             let absent = value.saturating_add(1_000).to_string();
             assert!(
@@ -383,7 +404,7 @@ fn sim_every_verdict_honours_the_threshold_and_the_margin() -> Outcome {
                     "seed {seed:#x}: absent at {best_score}"
                 );
             }
-            _ => {}
+            Resolution::StaleAlias { .. } | Resolution::Degraded { .. } => {}
         }
         Ok(())
     })

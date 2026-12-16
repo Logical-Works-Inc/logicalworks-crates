@@ -39,25 +39,28 @@ pub(crate) const TAG_RECORD: u8 = 1;
 /// A tombstone frame's tag in its payload, behind the magic.
 pub(crate) const TAG_TOMBSTONE: u8 = 2;
 
+/// A sealed record frame's fields, as the frame stored them.
+pub(crate) struct SealedRecord {
+    /// The tenant the record was sealed for.
+    pub(crate) tenant: String,
+    /// The data key's identity.
+    pub(crate) key_id: [u8; 16],
+    /// The wrapped data key.
+    pub(crate) wrapped: Vec<u8>,
+    /// The seal nonce.
+    pub(crate) nonce: [u8; NONCE_BYTES],
+    /// The ciphertext.
+    pub(crate) ciphertext: Vec<u8>,
+    /// When the record expires, if it does.
+    pub(crate) expires_at: Option<Duration>,
+    /// The plaintext routing tag, covered by the chain with the rest.
+    pub(crate) bind: Vec<u8>,
+}
+
 /// One decoded frame payload: a record or a tombstone.
 pub(crate) enum DecodedFrame {
     /// A sealed record with everything a read needs.
-    Record {
-        /// The tenant the record was sealed for.
-        tenant: String,
-        /// The data key's identity.
-        key_id: [u8; 16],
-        /// The wrapped data key.
-        wrapped: Vec<u8>,
-        /// The seal nonce.
-        nonce: [u8; NONCE_BYTES],
-        /// The ciphertext.
-        ciphertext: Vec<u8>,
-        /// When the record expires, if it does.
-        expires_at: Option<Duration>,
-        /// The plaintext routing tag, covered by the chain with the rest.
-        bind: Vec<u8>,
-    },
+    Record(SealedRecord),
     /// A tombstone naming a shredded record: its frame ordinal and its key
     /// identity. Both travel so a replay that finds one without the other
     /// refuses the file rather than guessing which record was shredded.
@@ -100,6 +103,13 @@ impl<'a> PayloadReader<'a> {
         Some(head)
     }
 
+    /// Take exactly `N` bytes as an array, or `None` when fewer remain.
+    fn take_array<const N: usize>(&mut self) -> Option<[u8; N]> {
+        let (head, tail) = self.rest.split_first_chunk::<N>()?;
+        self.rest = tail;
+        Some(*head)
+    }
+
     /// Take one tag byte, or `None` at the end.
     fn tag(&mut self) -> Option<u8> {
         let (head, tail) = self.rest.split_first()?;
@@ -126,38 +136,17 @@ fn take_magic(reader: &mut PayloadReader<'_>) -> Option<()> {
 
 /// Take a big-endian `u16` length prefix, or `None` when fewer remain.
 fn take_u16(reader: &mut PayloadReader<'_>) -> Option<usize> {
-    let bytes = reader.take(2)?;
-    let mut prefixed = [0_u8; 2];
-    prefixed.copy_from_slice(bytes);
-    Some(usize::from(u16::from_be_bytes(prefixed)))
+    Some(usize::from(u16::from_be_bytes(reader.take_array()?)))
 }
 
 /// Take a big-endian `u32` length prefix, or `None` when fewer remain.
 fn take_u32(reader: &mut PayloadReader<'_>) -> Option<usize> {
-    let bytes = reader.take(4)?;
-    let mut prefixed = [0_u8; 4];
-    prefixed.copy_from_slice(bytes);
-    match u32::from_be_bytes(prefixed) {
+    match u32::from_be_bytes(reader.take_array()?) {
         // `u32::MAX` is the saturation the encoder writes past its ceiling,
         // never a length it wrote: refusing it here keeps a saturated prefix
         // from asking for four gigabytes.
         u32::MAX => None,
         len => usize::try_from(len).ok(),
-    }
-}
-
-/// Take the expiry flag and body, or `None` for any shape but absent or a
-/// `u64` nanos count.
-fn take_expiry(reader: &mut PayloadReader<'_>) -> Option<Option<Duration>> {
-    match reader.tag()? {
-        0 => Some(None),
-        1 => {
-            let nanos = reader.take(8)?;
-            let mut prefixed = [0_u8; 8];
-            prefixed.copy_from_slice(nanos);
-            Some(Some(Duration::from_nanos(u64::from_be_bytes(prefixed))))
-        }
-        _ => None,
     }
 }
 
@@ -174,20 +163,30 @@ pub(crate) fn decode_frame(payload: &[u8]) -> Option<DecodedFrame> {
         TAG_RECORD => {
             let tenant_len = take_u16(&mut reader)?;
             let tenant = reader.take(tenant_len)?;
-            let tenant = String::from_utf8(tenant.to_vec()).ok()?;
-            let key_id = <[u8; 16]>::try_from(reader.take(16)?).ok()?;
+            let tenant = match String::from_utf8(tenant.to_vec()) {
+                Ok(tenant) => tenant,
+                Err(_not_utf8) => return None,
+            };
+            let key_id = reader.take_array::<16>()?;
             let wrapped_len = take_u32(&mut reader)?;
             let wrapped = reader.take(wrapped_len)?.to_vec();
-            let nonce = <[u8; NONCE_BYTES]>::try_from(reader.take(NONCE_BYTES)?).ok()?;
+            let nonce = reader.take_array::<NONCE_BYTES>()?;
             let ciphertext_len = take_u32(&mut reader)?;
             let ciphertext = reader.take(ciphertext_len)?.to_vec();
-            let expires_at = take_expiry(&mut reader)?;
+            // The expiry flag: 0 for none, 1 before a `u64` nanos count.
+            let expires_at = match reader.tag()? {
+                0 => None,
+                1 => Some(Duration::from_nanos(u64::from_be_bytes(
+                    reader.take_array()?,
+                ))),
+                _ => return None,
+            };
             let bind_len = take_u16(&mut reader)?;
             let bind = reader.take(bind_len)?.to_vec();
             if !reader.is_empty() {
                 return None;
             }
-            Some(DecodedFrame::Record {
+            Some(DecodedFrame::Record(SealedRecord {
                 tenant,
                 key_id,
                 wrapped,
@@ -195,14 +194,11 @@ pub(crate) fn decode_frame(payload: &[u8]) -> Option<DecodedFrame> {
                 ciphertext,
                 expires_at,
                 bind,
-            })
+            }))
         }
         TAG_TOMBSTONE => {
-            let index = reader.take(8)?;
-            let mut prefixed = [0_u8; 8];
-            prefixed.copy_from_slice(index);
-            let index = u64::from_be_bytes(prefixed);
-            let key_id = <[u8; 16]>::try_from(reader.take(16)?).ok()?;
+            let index = u64::from_be_bytes(reader.take_array()?);
+            let key_id = reader.take_array::<16>()?;
             if !reader.is_empty() {
                 return None;
             }

@@ -79,7 +79,7 @@ fn selection_agrees_with_admission_on_every_rules_state() -> TestResult {
     };
     let permit = match frontier.admit(&selected, Duration::ZERO) {
         Admission::Admit(permit) => permit,
-        other => {
+        other @ Admission::Defer { .. } | other @ Admission::Reject { .. } => {
             return Err(format!(
                 "selection returned {selected}, which the gate answered with {other:?}"
             )
@@ -242,7 +242,7 @@ fn selection_makes_progress_through_a_disallowed_prefix() -> TestResult {
                 dispatched.push(host);
                 held.push(permit);
             }
-            other => {
+            other @ Admission::Defer { .. } | other @ Admission::Reject { .. } => {
                 return Err(format!(
                     "selection returned {host}, which the gate answered with {other:?}"
                 )

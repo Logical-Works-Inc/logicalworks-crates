@@ -619,7 +619,12 @@ where
                 held = held || slot.is_some();
                 self.command(tenant, asker, body, reply_to, slot);
             }
-            other => self.dispatch(tenant, asker, &other),
+            other @ Effect::Reply(_)
+            | other @ Effect::Fetch { .. }
+            | other @ Effect::Ask { .. }
+            | other @ Effect::Send { .. }
+            | other @ Effect::AwaitApproval { .. }
+            | other @ Effect::After { .. } => self.dispatch(tenant, asker, &other),
         });
         match answer {
             Some(response) => Delivery::Answer(response),

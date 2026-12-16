@@ -136,19 +136,21 @@ fn probe_entry(candidate: &Path) -> Entry {
         Ok(metadata) => metadata,
         // The three errors `execvp` searches past; any other is the kernel's.
         Err(error) => {
-            return match error.kind() {
+            let searched_past = matches!(
+                error.kind(),
                 io::ErrorKind::NotFound
-                | io::ErrorKind::NotADirectory
-                | io::ErrorKind::PermissionDenied => Entry::PassedOver,
-                _ => {
-                    lgwks_std::trace::debug!(
-                        path = ?candidate,
-                        error = %error,
-                        "resolve_on_path left the program bare at a candidate it could not stat"
-                    );
-                    Entry::Undecided
-                }
-            };
+                    | io::ErrorKind::NotADirectory
+                    | io::ErrorKind::PermissionDenied
+            );
+            if searched_past {
+                return Entry::PassedOver;
+            }
+            lgwks_std::trace::debug!(
+                path = ?candidate,
+                error = %error,
+                "resolve_on_path left the program bare at a candidate it could not stat"
+            );
+            return Entry::Undecided;
         }
     };
     if metadata.is_dir() {

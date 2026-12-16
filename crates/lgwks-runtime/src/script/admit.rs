@@ -325,7 +325,7 @@ fn decide(gate: &Gate, payload: &[u8], source: Source) -> Decision {
             // than counting it.
             match admission.ledger.record_failure(refusal.label()) {
                 Outcome::Intervention(intervention) => Decision::Intervention(intervention),
-                _ => Decision::Refused {
+                Outcome::Admitted { .. } | Outcome::Refused { .. } => Decision::Refused {
                     refusal: *refusal,
                     provenance,
                 },
@@ -465,18 +465,20 @@ pub fn read_refusal(bytes: &[u8]) -> Result<RefusalRecord, FlowError> {
 /// rather than parsing a message.
 #[must_use]
 pub fn refusal_of(error: &FlowError) -> Option<&Refusal> {
-    match *error {
-        FlowError::Refused { ref refusal, .. } => Some(refusal.as_ref()),
-        _ => None,
+    if let FlowError::Refused { ref refusal, .. } = *error {
+        Some(refusal.as_ref())
+    } else {
+        None
     }
 }
 
 /// The provenance a [`FlowError::Refused`] carries, when it is one.
 #[must_use]
 pub fn provenance_of(error: &FlowError) -> Option<&Provenance> {
-    match *error {
-        FlowError::Refused { ref provenance, .. } => Some(provenance),
-        _ => None,
+    if let FlowError::Refused { ref provenance, .. } = *error {
+        Some(provenance)
+    } else {
+        None
     }
 }
 
@@ -487,6 +489,31 @@ pub fn intervention_of(error: &FlowError) -> Option<&Intervention> {
         FlowError::Intervention {
             ref intervention, ..
         } => Some(intervention.as_ref()),
-        _ => None,
+        FlowError::Cancelled { .. }
+        | FlowError::TimedOut { .. }
+        | FlowError::Exhausted { .. }
+        | FlowError::Throttled { .. }
+        | FlowError::Refused { .. }
+        | FlowError::Failed { .. }
+        | FlowError::Transient { .. }
+        | FlowError::Bot { .. }
+        | FlowError::UndeclaredDomains { .. }
+        | FlowError::TooDeep { .. }
+        | FlowError::InvalidTenant { .. }
+        | FlowError::InvalidName { .. }
+        | FlowError::InvalidRequestKey { .. }
+        | FlowError::InvalidBusinessKey { .. }
+        | FlowError::Blocked { .. }
+        | FlowError::InvalidBound { .. }
+        | FlowError::Incompatible { .. }
+        | FlowError::Justified { .. }
+        | FlowError::Graph { .. }
+        | FlowError::Parked { .. }
+        | FlowError::ApprovalDenied { .. }
+        | FlowError::ApprovalExpired { .. }
+        | FlowError::NeedsApproval { .. }
+        | FlowError::Store { .. }
+        | FlowError::RunInFlight { .. }
+        | FlowError::ResumesSaturated { .. } => None,
     }
 }

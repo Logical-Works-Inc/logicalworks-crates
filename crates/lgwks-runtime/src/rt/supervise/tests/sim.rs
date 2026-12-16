@@ -24,7 +24,7 @@ mod ledgers;
 
 // ── The drain's decision table, as a seeded simulation ───────────────────
 //
-// The arms above are the cases a reader thinks of. This family is the rest:
+// The hand-written cases in this module are the ones a reader thinks of. This family is the rest:
 // one seed draws a whole world — how many descendants a reading names, which
 // of them have already ended, which ignore every signal, whether the table
 // can be read at all, whether the reading is truncated, whether the leader had
@@ -325,7 +325,9 @@ fn receipt_code(receipt: &CleanupReceipt) -> Result<u64, std::num::TryFromIntErr
         CleanupReceipt::CleanupSurvivors { ref survivors } => {
             u64::try_from(survivors.len())?.saturating_add(4)
         }
-        _ => receipt_arm(receipt),
+        CleanupReceipt::CleanupConfirmed
+        | CleanupReceipt::CleanupPending
+        | CleanupReceipt::CleanupFailed => receipt_arm(receipt),
     })
 }
 
