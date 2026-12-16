@@ -138,7 +138,9 @@ fn one(seed: u64) -> Result<u64, Box<dyn Error>> {
     Ok(trace.hash())
 }
 
-/// The members whose shipped sources spell the renamed crate's paths, itself aside.
+/// The members whose shipped sources spell the renamed crate's paths, itself
+/// aside, and each proc-macro member that depends on one: its expansion writes
+/// the emitter's paths into the caller's crate, so it owes the same major.
 fn emitters_in_the_tree(members: &[Release]) -> Result<BTreeSet<String>, Box<dyn Error>> {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let path = format!("::{RENAMED}");
@@ -158,7 +160,49 @@ fn emitters_in_the_tree(members: &[Release]) -> Result<BTreeSet<String>, Box<dyn
             }
         }
     }
+    let mut grew = true;
+    while grew {
+        grew = false;
+        for member in members
+            .iter()
+            .filter(|member| !emitters.contains(&member.0))
+        {
+            let manifest = root
+                .join("crates")
+                .join(member.0.replace('_', "-"))
+                .join("Cargo.toml");
+            if !manifest.is_file() {
+                continue;
+            }
+            let text = fs::read_to_string(&manifest)?;
+            if emitters.iter().any(|emitter| relays(&text, emitter)) {
+                emitters.insert(member.0.clone());
+                grew = true;
+            }
+        }
+    }
     Ok(emitters)
+}
+
+/// Whether `manifest` is a proc-macro crate whose `[dependencies]` name `emitter`.
+fn relays(manifest: &str, emitter: &str) -> bool {
+    let proc_macro = manifest
+        .lines()
+        .any(|line| line.trim().replace(' ', "") == "proc-macro=true");
+    let mut in_dependencies = false;
+    let mut depends = false;
+    for line in manifest.lines().map(str::trim) {
+        if line.starts_with('[') {
+            in_dependencies = line == "[dependencies]";
+        } else if in_dependencies
+            && line
+                .strip_prefix(emitter)
+                .is_some_and(|rest| rest.trim_start().starts_with(['=', '.']))
+        {
+            depends = true;
+        }
+    }
+    proc_macro && depends
 }
 
 /// The committed tree owes no major: each member that emits `::lgwks_runtime`
@@ -171,6 +215,10 @@ fn sim_rename_majors_move_every_member_that_emits_the_renamed_paths() -> TestRes
     assert!(
         emitters.contains("lgwks_ast"),
         "lgwks_ast emits the script! paths, and the scan no longer sees it: {emitters:?}"
+    );
+    assert!(
+        emitters.contains("lgwks_macros"),
+        "lgwks_macros expands script! through lgwks_ast, so it owes the same major: {emitters:?}"
     );
     let changelog = fs::read_to_string(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../CHANGELOG.md"),
