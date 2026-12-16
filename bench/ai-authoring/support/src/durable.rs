@@ -58,14 +58,26 @@ pub fn has_application(dir: &Path, key: &str) -> std::io::Result<bool> {
         }
     };
     let mut found = false;
-    for line in bytes.split(|byte| *byte == b'\n') {
-        if let Err(bad) = std::str::from_utf8(line)
+    for segment in bytes.split_inclusive(|byte| *byte == b'\n') {
+        let line = match segment.strip_suffix(b"\n") {
+            Some(line) => line,
+            None => segment,
+        };
+        let body = match line.strip_suffix(b"\r") {
+            Some(healed) => healed,
+            None => line,
+        };
+        if let Err(bad) = std::str::from_utf8(body)
             && bad.error_len().is_some()
         {
             lgwks_std::trace::debug!(%bad, "durable: the record holds bytes no text can");
             return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, bad));
         }
-        found |= line == wanted.as_bytes();
+        // Only a whole line counts: an unterminated last segment, or a torn one
+        // `append_application` closed with `\r\n`, is a cut of some key and may
+        // read as a shorter one (`applied:order-1` cut from `applied:order-10`;
+        // `sim_a_torn_key_never_reads_as_the_shorter_key_it_spells`).
+        found |= segment.ends_with(b"\n") && line == wanted.as_bytes();
     }
     Ok(found)
 }
@@ -75,8 +87,9 @@ pub fn has_application(dir: &Path, key: &str) -> std::io::Result<bool> {
 ///
 /// Append, never overwrite: overwriting would hide the duplicate a missing
 /// read-before-apply creates, which is exactly what the negative control
-/// demonstrates. A torn last line (a crash before its newline) is closed first,
-/// so the new key starts a line of its own.
+/// demonstrates. A torn last line (a crash before its newline) is closed first
+/// with `\r\n`, so the new key starts a line of its own and the fragment is never
+/// read as an application.
 ///
 /// # Errors
 ///
@@ -116,7 +129,9 @@ pub fn append_application(dir: &Path, key: &str) -> std::io::Result<()> {
         log.seek(SeekFrom::End(-1))?;
         log.read_exact(&mut last)?;
         if last != *b"\n" {
-            line.insert(0, '\n');
+            // `\r` marks the torn line: no key holds one, so the fragment can
+            // never read as a key's application once it is closed.
+            line.insert_str(0, "\r\n");
         }
     }
     log.write_all(line.as_bytes())

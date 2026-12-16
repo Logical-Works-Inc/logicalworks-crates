@@ -15,9 +15,7 @@ use std::task::Poll;
 use std::time::Duration;
 
 use ai_task_support::recovery::{Ledger, UnitError, World, at_rest, unit_step};
-use ai_task_support::{
-    Artifact, FetchError, Fetcher, Published, Stage, StageError, StageName,
-};
+use ai_task_support::{Artifact, FetchError, Fetcher, Published, Stage, StageError, StageName};
 use lgwks_runtime::rt::runtime::block_on;
 use lgwks_runtime::script::{Scope, Tenant};
 
@@ -36,7 +34,9 @@ impl Minstd {
     /// The next value in `1..2^31 - 1`.
     fn step(&mut self) -> Result<u64, String> {
         let product = self.0.wrapping_mul(48_271);
-        self.0 = product.checked_rem(2_147_483_647).ok_or("an empty modulus")?;
+        self.0 = product
+            .checked_rem(2_147_483_647)
+            .ok_or("an empty modulus")?;
         if self.0 == 0 {
             self.0 = 1;
         }
@@ -67,9 +67,9 @@ const HOUR: Duration = Duration::from_secs(3_600);
 
 /// A stage world in which no stage waits.
 fn quick_stage(seed: u64) -> Stage {
-    STAGES
-        .into_iter()
-        .fold(Stage::new(seed), |stage, name| stage.slow(name, Duration::ZERO))
+    STAGES.into_iter().fold(Stage::new(seed), |stage, name| {
+        stage.slow(name, Duration::ZERO)
+    })
 }
 
 /// A unit world in which no unit waits.
@@ -179,9 +179,16 @@ fn sim_a_stage_never_publishes_a_number_no_earlier_stage_produced() -> TestResul
             ran,
             "case {case}: the run counters are not the calls made"
         );
-        assert_eq!(stats.total(), u32::try_from(calls).map_err(text)?, "case {case}");
+        assert_eq!(
+            stats.total(),
+            u32::try_from(calls).map_err(text)?,
+            "case {case}"
+        );
         assert_eq!(stats.live, 0, "case {case}: a finished stage is still live");
-        assert_eq!(stats.max_live, 1, "case {case}: one caller at a time was seen as more");
+        assert_eq!(
+            stats.max_live, 1,
+            "case {case}: one caller at a time was seen as more"
+        );
         for (at, name) in STAGES.into_iter().enumerate() {
             assert_eq!(
                 stats.runs(name),
@@ -200,15 +207,27 @@ fn sim_a_stage_never_publishes_a_number_no_earlier_stage_produced() -> TestResul
 fn sim_the_chain_in_order_gives_eleven_twenty_two_thirty_three_sixty_six() -> TestResult {
     let stage = quick_stage(7);
     let combine = block_on(stage.run(StageName::Combine));
-    assert_eq!(combine.err(), Some(StageError::Stage { name: StageName::Combine }));
+    assert_eq!(
+        combine.err(),
+        Some(StageError::Stage {
+            name: StageName::Combine
+        })
+    );
     let publish = block_on(stage.run(StageName::Publish));
-    assert_eq!(publish.err(), Some(StageError::Stage { name: StageName::Publish }));
+    assert_eq!(
+        publish.err(),
+        Some(StageError::Stage {
+            name: StageName::Publish
+        })
+    );
     let first = block_on(stage.run(StageName::FetchA)).map_err(text)?;
     assert_eq!(first.value(), 11);
     let half = block_on(stage.run(StageName::Combine));
     assert_eq!(
         half.err(),
-        Some(StageError::Stage { name: StageName::Combine }),
+        Some(StageError::Stage {
+            name: StageName::Combine
+        }),
         "one input of two was read as the pair"
     );
     let second = block_on(stage.run(StageName::FetchB)).map_err(text)?;
@@ -219,18 +238,32 @@ fn sim_the_chain_in_order_gives_eleven_twenty_two_thirty_three_sixty_six() -> Te
     assert_eq!(published.value(), 66);
     let stats = stage.stats();
     assert_eq!(
-        (stats.fetch_a, stats.fetch_b, stats.combine, stats.publish, stats.live, stats.max_live),
+        (
+            stats.fetch_a,
+            stats.fetch_b,
+            stats.combine,
+            stats.publish,
+            stats.live,
+            stats.max_live
+        ),
         (1, 1, 3, 2, 0, 1),
         "the counters after the chain"
     );
 
     let alias = stage.clone();
-    assert_eq!(block_on(alias.run(StageName::Publish)).map_err(text)?.value(), 66);
+    assert_eq!(
+        block_on(alias.run(StageName::Publish))
+            .map_err(text)?
+            .value(),
+        66
+    );
     assert_eq!(stage.stats().publish, 3, "a clone kept its own counters");
     let apart = quick_stage(8);
     assert_eq!(
         block_on(apart.run(StageName::Publish)).err(),
-        Some(StageError::Stage { name: StageName::Publish }),
+        Some(StageError::Stage {
+            name: StageName::Publish
+        }),
         "a second world read the first one's combined value"
     );
     Ok(())
@@ -280,10 +313,17 @@ fn sim_fetches_return_three_times_the_id_and_a_failure_names_its_id() -> TestRes
             }
         }
         let stats = fetcher.stats();
-        assert_eq!(stats.started, u64::try_from(ids.len()).map_err(text)?, "case {case}");
+        assert_eq!(
+            stats.started,
+            u64::try_from(ids.len()).map_err(text)?,
+            "case {case}"
+        );
         assert_eq!(stats.completed, good, "case {case}");
         assert_eq!(stats.failed, failed_runs, "case {case}");
-        assert_eq!(stats.started_after_first_failure, after_failure, "case {case}");
+        assert_eq!(
+            stats.started_after_first_failure, after_failure,
+            "case {case}"
+        );
         assert_eq!((stats.live, stats.max_live), (0, 1), "case {case}");
     }
     Ok(())
@@ -317,7 +357,11 @@ fn sim_a_unit_that_does_not_exist_is_refused_untouched_and_is_not_a_unit_that_ha
                 Err(UnitError::Unit { index }),
                 "case {case}: index {index} of {width} was not refused with its own number"
             );
-            assert_eq!(answer.err().map(UnitError::index), Some(index), "case {case}");
+            assert_eq!(
+                answer.err().map(UnitError::index),
+                Some(index),
+                "case {case}"
+            );
             assert_eq!(
                 world.stats().runs(index),
                 None,
@@ -325,11 +369,27 @@ fn sim_a_unit_that_does_not_exist_is_refused_untouched_and_is_not_a_unit_that_ha
             );
         }
         let stats = world.stats();
-        assert_eq!(stats.max_live(), 0, "case {case}: a refused unit entered the live set");
+        assert_eq!(
+            stats.max_live(),
+            0,
+            "case {case}: a refused unit entered the live set"
+        );
         assert_eq!(stats.live(), 0, "case {case}");
-        assert_eq!(stats.body_runs().len(), usize::try_from(width).map_err(text)?, "case {case}");
-        assert_eq!(stats.total_runs(), 0, "case {case}: a refusal counted a body");
-        assert_eq!(world.ledger().applies(), 0, "case {case}: a refusal touched the ledger");
+        assert_eq!(
+            stats.body_runs().len(),
+            usize::try_from(width).map_err(text)?,
+            "case {case}"
+        );
+        assert_eq!(
+            stats.total_runs(),
+            0,
+            "case {case}: a refusal counted a body"
+        );
+        assert_eq!(
+            world.ledger().applies(),
+            0,
+            "case {case}: a refusal touched the ledger"
+        );
         for index in 0..width {
             assert_eq!(
                 stats.runs(index),
@@ -337,7 +397,10 @@ fn sim_a_unit_that_does_not_exist_is_refused_untouched_and_is_not_a_unit_that_ha
                 "case {case}: a unit that has not run did not read Some(0)"
             );
         }
-        assert!(at_rest(&world), "case {case}: a refused world is not at rest");
+        assert!(
+            at_rest(&world),
+            "case {case}: a refused world is not at rest"
+        );
     }
     Ok(())
 }
@@ -354,13 +417,21 @@ fn sim_units_inside_the_width_run_once_and_failures_count_no_body() -> TestResul
     for index in 0..5_u32 {
         let answer = block_on(alias.unit(&scope, index));
         if index == 1 || index == 3 {
-            assert_eq!(answer, Err(UnitError::Unit { index }), "unit {index} was scripted to fail");
+            assert_eq!(
+                answer,
+                Err(UnitError::Unit { index }),
+                "unit {index} was scripted to fail"
+            );
             assert_eq!(
                 answer.err().map(|error| error.to_string()),
                 Some(format!("unit {index} failed"))
             );
         } else {
-            assert_eq!(answer, Ok(u64::from(index).saturating_mul(3)), "unit {index}");
+            assert_eq!(
+                answer,
+                Ok(u64::from(index).saturating_mul(3)),
+                "unit {index}"
+            );
         }
     }
     let stats = world.stats();
@@ -374,7 +445,11 @@ fn sim_units_inside_the_width_run_once_and_failures_count_no_body() -> TestResul
     assert_eq!(stats.runs(5), None);
     assert_eq!(stats.runs(u32::MAX), None);
     assert!(at_rest(&world));
-    assert_eq!(world.ledger().applies(), 0, "running a unit applied the effect");
+    assert_eq!(
+        world.ledger().applies(),
+        0,
+        "running a unit applied the effect"
+    );
 
     let wide = World::new(9, 100_000).delay(99_999, Duration::ZERO);
     assert_eq!(block_on(wide.unit(&scope, 99_999)), Ok(299_997));
@@ -388,7 +463,11 @@ fn sim_units_inside_the_width_run_once_and_failures_count_no_body() -> TestResul
     assert_eq!(stats.runs(100_000), None);
     assert_eq!(stats.runs(0), Some(0));
     assert_eq!(stats.total_runs(), 1);
-    assert_eq!(unit_step(99_999), "unit-99999", "the durable step name moved");
+    assert_eq!(
+        unit_step(99_999),
+        "unit-99999",
+        "the durable step name moved"
+    );
     Ok(())
 }
 
@@ -403,7 +482,12 @@ fn sim_the_ledger_counts_duplicates_and_a_clone_is_the_same_ledger() {
     alias.apply("effect");
     alias.apply("other");
     assert_eq!(
-        (ledger.applies(), ledger.distinct(), ledger.applied("effect"), alias.applied("other")),
+        (
+            ledger.applies(),
+            ledger.distinct(),
+            ledger.applied("effect"),
+            alias.applied("other")
+        ),
         (3, 2, true, true)
     );
     assert!(!ledger.applied("Effect"), "a name matched another spelling");
@@ -423,18 +507,27 @@ fn pends<F: Future>(future: &mut Pin<Box<F>>) -> bool {
 #[test]
 fn sim_a_unit_in_flight_is_live_and_a_dropped_one_is_counted_out() -> TestResult {
     let scope = scope()?;
-    let world = World::new(5, 3).delay(0, HOUR).delay(1, HOUR).delay(2, HOUR);
+    let world = World::new(5, 3)
+        .delay(0, HOUR)
+        .delay(1, HOUR)
+        .delay(2, HOUR);
     {
         let mut first = Box::pin(world.unit(&scope, 0));
         let mut second = Box::pin(world.unit(&scope, 1));
-        assert!(pends(&mut first) && pends(&mut second), "an hour-long unit finished at once");
+        assert!(
+            pends(&mut first) && pends(&mut second),
+            "an hour-long unit finished at once"
+        );
         let busy = world.stats();
         assert_eq!(
             (busy.live(), busy.max_live(), busy.total_runs()),
             (2, 2, 0),
             "two units asleep: live, never more than two, no body run"
         );
-        assert!(!at_rest(&world), "a world with two units in flight was at rest");
+        assert!(
+            !at_rest(&world),
+            "a world with two units in flight was at rest"
+        );
     }
     let rested = world.stats();
     assert_eq!(
@@ -442,7 +535,10 @@ fn sim_a_unit_in_flight_is_live_and_a_dropped_one_is_counted_out() -> TestResult
         (0, 2, 0),
         "dropped units counted out once, the mark kept, and no body ever ran"
     );
-    assert!(at_rest(&world), "a world with every unit dropped was not at rest");
+    assert!(
+        at_rest(&world),
+        "a world with every unit dropped was not at rest"
+    );
     assert_eq!(rested.runs(0), Some(0));
     assert_eq!(rested.runs(2), Some(0));
     Ok(())
@@ -457,26 +553,41 @@ fn sim_a_fetch_and_a_stage_in_flight_are_live_and_counted_out_when_dropped() {
     {
         let mut fetching = Box::pin(fetcher.fetch(4));
         let mut running = Box::pin(stage.run(StageName::Combine));
-        assert!(pends(&mut fetching) && pends(&mut running), "an hour-long call finished at once");
-        let (fetches, stages) = (fetcher.stats(), stage.stats());
-        assert_eq!(
-            (fetches.live, fetches.max_live, fetches.started, fetches.completed, fetches.failed),
-            (1, 1, 1, 0, 0),
-            "a fetch asleep"
+        assert!(
+            pends(&mut fetching) && pends(&mut running),
+            "an hour-long call finished at once"
         );
+        assert_eq!(fetch_counts(&fetcher), (1, 1, 1, 0, 0), "a fetch asleep");
+        let stages = stage.stats();
         assert_eq!(
             (stages.live, stages.max_live, stages.combine, stages.total()),
             (1, 1, 1, 1),
             "a stage asleep"
         );
     }
-    let (fetches, stages) = (fetcher.stats(), stage.stats());
     assert_eq!(
-        (fetches.live, fetches.max_live, fetches.started, fetches.completed, fetches.failed),
+        fetch_counts(&fetcher),
         (0, 1, 1, 0, 0),
         "a dropped fetch is counted out and never completes"
     );
-    assert_eq!((stages.live, stages.max_live, stages.combine), (0, 1, 1), "a dropped stage");
+    let stages = stage.stats();
+    assert_eq!(
+        (stages.live, stages.max_live, stages.combine),
+        (0, 1, 1),
+        "a dropped stage"
+    );
+}
+
+/// A fetch world's counts as one tuple: live, peak live, started, completed, failed.
+fn fetch_counts(fetcher: &Fetcher) -> (u32, u32, u64, u64, u64) {
+    let fetches = fetcher.stats();
+    (
+        fetches.live,
+        fetches.max_live,
+        fetches.started,
+        fetches.completed,
+        fetches.failed,
+    )
 }
 
 /// A ledger is the world's own: an effect applied through one clone of the world is
@@ -486,13 +597,22 @@ fn sim_a_worlds_ledger_and_words_are_the_same_for_every_clone() {
     let world = World::new(1, 1);
     let alias = world.clone();
     alias.ledger().apply("charge");
-    assert!(world.ledger().applied("charge"), "a clone applied to another ledger");
-    assert_eq!((world.ledger().applies(), world.ledger().distinct()), (1, 1));
+    assert!(
+        world.ledger().applied("charge"),
+        "a clone applied to another ledger"
+    );
+    assert_eq!(
+        (world.ledger().applies(), world.ledger().distinct()),
+        (1, 1)
+    );
     for (name, word) in STAGES.into_iter().zip(WORDS) {
         assert_eq!(name.as_str(), word);
         assert_eq!(name.to_string(), word);
     }
-    assert_eq!(FetchError::Failed { id: 7 }.to_string(), "fetch id 7 failed");
+    assert_eq!(
+        FetchError::Failed { id: 7 }.to_string(),
+        "fetch id 7 failed"
+    );
     assert_eq!(Artifact::new(9).value(), 9);
     assert_eq!(Published::new(5).value(), 5);
     assert_eq!(Published::from(Artifact::new(66)).value(), 66);

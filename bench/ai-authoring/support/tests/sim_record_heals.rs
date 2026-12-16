@@ -126,9 +126,7 @@ fn sim_forty_agents_heal_one_torn_tail_without_blank_lines() -> TestResult {
     let mut draws = Draws::seeded(0x7041_4C0F);
     for round in 0..ROUNDS {
         let root = Scratch::new("heal")?;
-        let kept = draws
-            .below(torn.len().saturating_sub(2))?
-            .saturating_add(1);
+        let kept = draws.below(torn.len().saturating_sub(2))?.saturating_add(1);
         let stub = torn.get(..kept).ok_or("a stub past the line")?;
         fs::write(record_path(root.path()), stub).map_err(text)?;
         let gate = Barrier::new(THREADS);
@@ -206,9 +204,7 @@ fn sim_a_seeded_life_of_appends_and_pulled_plugs_matches_the_model() -> TestResu
                 Err(_) => 0,
             };
             if size > 0 && draws.below(5)? == 0 {
-                let cut = draws
-                    .below(line_width.saturating_sub(1))?
-                    .saturating_add(1);
+                let cut = draws.below(line_width.saturating_sub(1))?.saturating_add(1);
                 let keep = size.saturating_sub(cut);
                 let file = fs::OpenOptions::new()
                     .write(true)
@@ -216,9 +212,13 @@ fn sim_a_seeded_life_of_appends_and_pulled_plugs_matches_the_model() -> TestResu
                     .map_err(text)?;
                 file.set_len(u64::try_from(keep).map_err(text)?)
                     .map_err(text)?;
+                // A line survives whole only with its newline: a cut that took
+                // just the `\n` leaves a torn line, never an application.
                 let survivors: BTreeSet<String> = fs::read_to_string(&path)
                     .map_err(text)?
-                    .lines()
+                    .split_inclusive('\n')
+                    .filter_map(|segment| segment.strip_suffix('\n'))
+                    .filter(|line| !line.ends_with('\r'))
                     .filter_map(|line| line.strip_prefix("applied:"))
                     .map(str::to_owned)
                     .collect();
@@ -272,5 +272,40 @@ fn sim_a_symlinked_record_never_writes_through_to_its_target() -> TestResult {
         2,
         "something else was made beside the victim and the effect dir"
     );
+    Ok(())
+}
+
+/// A plug pulled inside `applied:order-10` can leave `applied:order-1`, which
+/// spells another key. That key was never applied: it must read as absent before
+/// the next append and after it, or its caller reports "recovered" and skips the
+/// effect for good. Every cut of every longer key that has a shorter key as its
+/// prefix is tried.
+#[test]
+fn sim_a_torn_key_never_reads_as_the_shorter_key_it_spells() -> TestResult {
+    for (long, short) in [("order-10", "order-1"), ("job-77", "job-7"), ("ab", "a")] {
+        let whole = applied_line(long);
+        for cut in 1..whole.len() {
+            let root = Scratch::new("torn-prefix")?;
+            let torn = whole.get(..cut).ok_or("a cut past the line")?;
+            fs::write(record_path(root.path()), torn).map_err(text)?;
+            for key in [short, long] {
+                assert!(
+                    !has_application(root.path(), key).map_err(text)?,
+                    "{torn:?} reads as {key:?} applied before any append"
+                );
+            }
+            append_application(root.path(), "z").map_err(text)?;
+            for key in [short, long] {
+                assert!(
+                    !has_application(root.path(), key).map_err(text)?,
+                    "{torn:?} reads as {key:?} applied once the next append closed it"
+                );
+            }
+            assert!(
+                has_application(root.path(), "z").map_err(text)?,
+                "the key appended after {torn:?} is lost"
+            );
+        }
+    }
     Ok(())
 }
