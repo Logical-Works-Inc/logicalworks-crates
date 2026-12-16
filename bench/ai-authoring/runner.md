@@ -29,7 +29,7 @@ The model call is closed-book under macOS `sandbox-exec`; `--matrix` refuses on 
 
 ## Evidence is never reused
 
-A run creates a fresh work root, `$TMPDIR/lgwks-ai-authoring-<UTC stamp>-<mode>/`, and a fresh results directory, `runs/<UTC stamp>-<mode>/`; either one already existing is a refusal, and nothing is deleted. Every finished trial is appended and synced to `results.partial.jsonl`, so a `kill -9` keeps every finished trial. At the end the sorted `results.jsonl` is written beside its name and renamed over it, the log is retired and `summary.json` is written. `run.json` (the work root, mode and commit a resume reads) names a temporary directory of the host, so a committed run is `results.jsonl` and `summary.json` only.
+A run creates a fresh work root, `$TMPDIR/lgwks-ai-authoring-<UTC stamp>-<mode>-<random hex>/`, and a fresh results directory, `runs/<UTC stamp>-<mode>/`; either one already existing is a refusal, and nothing is deleted. Every finished trial is appended and synced to `results.partial.jsonl`, so a `kill -9` keeps every finished trial. At the end the sorted `results.jsonl` is written beside its name and renamed over it, the log is retired and `summary.json` is written. `run.json` (the work root, mode and commit a resume reads) names a temporary directory of the host, so a committed run is `results.jsonl` and `summary.json` only.
 
 `--resume RUN_DIR` finishes an interrupted run at the same commit and mode, refusing a finished run, another mode and another commit. It runs only the trials with no whole record, moves an interrupted trial's directory aside as `<id>.interrupted-N` rather than deleting it, and drops a torn last log line.
 

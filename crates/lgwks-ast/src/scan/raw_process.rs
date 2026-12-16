@@ -6,7 +6,7 @@
 //! two consumer repositories started their servers this way, and the children
 //! held a 24 GB Mac for hours. The owners are `lgwks_std::process::Command`,
 //! whose start holds the group on the lifeline (ADR 0092), and a `ProcessSpec`
-//! handed to the `lgwks_bot` `Supervisor`; a disk a tool attaches is held with
+//! handed to the `lgwks_runtime` `Supervisor`; a disk a tool attaches is held with
 //! the lifeline's `hold_device` too.
 //!
 //! A call is raw when it is `new` on a path that ends `process::Command`
@@ -156,7 +156,7 @@ fn finding(line: usize, spelled: &str, program: Option<&str>) -> Hit {
             "`{spelled}` starts a process nothing owns once this code stops running, so a SIGKILL \
              leaves it alive (#1160); build it with `lgwks_std::process::Command`, whose start \
              holds its group on the lifeline and kills it at every end, or hand a `ProcessSpec` \
-             to the `lgwks_bot` `Supervisor` for a deadline and a temp dir{device}"
+             to the `lgwks_runtime` `Supervisor` for a deadline and a temp dir{device}"
         ),
     )
 }

@@ -7,7 +7,7 @@ pub(crate) fn run_with_tls<F: std::future::Future<Output = bool>>(journey: F) ->
     if installed.is_err() {
         return false;
     }
-    let Ok(runtime) = lgwks_bot::rt::runtime::Runtime::new() else {
+    let Ok(runtime) = lgwks_runtime::rt::runtime::Runtime::new() else {
         return false;
     };
     runtime.block_on(journey)

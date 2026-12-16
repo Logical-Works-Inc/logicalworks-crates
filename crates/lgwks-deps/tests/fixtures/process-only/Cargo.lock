@@ -111,15 +111,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "lgwks_bot"
-version = "13.1.0"
-dependencies = [
- "lgwks_deps",
- "lgwks_macros",
- "lgwks_std",
-]
-
-[[package]]
 name = "lgwks_deps"
 version = "9.4.0"
 dependencies = [
@@ -135,6 +126,15 @@ version = "2.2.2"
 dependencies = [
  "lgwks_ast",
  "lgwks_deps",
+ "lgwks_std",
+]
+
+[[package]]
+name = "lgwks_runtime"
+version = "0.1.0"
+dependencies = [
+ "lgwks_deps",
+ "lgwks_macros",
  "lgwks_std",
 ]
 
@@ -205,7 +205,7 @@ dependencies = [
 name = "process-only-consumer"
 version = "0.1.0"
 dependencies = [
- "lgwks_bot",
+ "lgwks_runtime",
 ]
 
 [[package]]

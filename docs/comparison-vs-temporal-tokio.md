@@ -1,8 +1,8 @@
-# lgwks_bot, Temporal and raw tokio
+# lgwks_runtime, Temporal and raw tokio
 
 This page compares three ways to run durable, bounded async work in Rust, and says when to pick each.
 
-| Property | Raw Tokio | Temporal (Rust SDK) | `lgwks_bot` |
+| Property | Raw Tokio | Temporal (Rust SDK) | `lgwks_runtime` |
 |---|---|---|---|
 | **Primary abstraction** | Bare async futures and tasks | Activity and workflow stubs | Indented `script!` flows on one ECS world |
 | **Deployment model** | In-process library | External server cluster plus workers | In-process library |
@@ -25,10 +25,10 @@ Tokio gives you I/O primitives. It does not bound the work you build on them:
 - **Leaked children**: `tokio::time::timeout` drops the outer future, and a child it spawned runs on.
 - **Retry storms**: ad-hoc retry loops share no deadline, so a slow upstream gets more load.
 
-In `lgwks_bot`, the words carry the bounds and the retries:
+In `lgwks_runtime`, the words carry the bounds and the retries:
 
 ```rust
-lgwks_bot::script! {
+lgwks_runtime::script! {
     flow process_orders(client: &OrderClient, orders: Vec<Order>) -> Vec<Receipt>:
         let receipts = each order in orders:
             retry up to 3 times, waiting 50ms:
@@ -43,14 +43,14 @@ lgwks_bot::script! {
 Temporal coordinates services across languages. It costs two things:
 
 1. **Replay**: on restart, Temporal replays the workflow history from the first line. Changed logic with no version marker can fail that replay. A `remember name:` block keeps its value under its name, and a resume reads it back with no replay.
-2. **Infrastructure**: Temporal needs server processes and a persistence store. `lgwks_bot` runs in your process with no external service.
+2. **Infrastructure**: Temporal needs server processes and a persistence store. `lgwks_runtime` runs in your process with no external service.
 
 ## 3. Model output: admit before you run
 
-A model can emit wrong parameters, loop, or call a hung endpoint. `lgwks_bot` admits the model's bytes before anything runs:
+A model can emit wrong parameters, loop, or call a hung endpoint. `lgwks_runtime` admits the model's bytes before anything runs:
 
 ```rust
-lgwks_bot::script! {
+lgwks_runtime::script! {
     flow execute_agent_plan(sandbox: &Sandbox, gate: &PlanGate, reply: Vec<u8>) -> Vec<ToolResult>:
         let plan = admit from model through (gate):
             reply
@@ -65,8 +65,8 @@ lgwks_bot::script! {
 
 ## Which to pick
 
-- **`lgwks_bot`**: in-process Rust services, background work or agents that need bounded fan-out, a shared retry budget and resume without a cluster.
+- **`lgwks_runtime`**: in-process Rust services, background work or agents that need bounded fan-out, a shared retry budget and resume without a cluster.
 - **Temporal**: pipelines across Python, Go and Java services, with human approvals that wait for months.
 - **Raw tokio**: protocol decoders and byte streams.
 
-See the [`lgwks_bot` quickstart](../crates/lgwks-bot/README.md) and [Choosing a crate](choosing-a-crate.md).
+See the [`lgwks_runtime` quickstart](../crates/lgwks-runtime/README.md) and [Choosing a crate](choosing-a-crate.md).

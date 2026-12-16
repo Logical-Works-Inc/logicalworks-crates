@@ -11,15 +11,15 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use lgwks_bot::broker::Broker;
-use lgwks_bot::effect::{EnvironmentId, FlowRevision, RunId};
-use lgwks_bot::journal::MemoryJournal;
-use lgwks_bot::spec::{EffectIdentity, EffectScope};
-use lgwks_bot::cap::{Auth, Cap};
-use lgwks_bot::ecs::EcsError;
-use lgwks_bot::gate::GrantSet;
-use lgwks_bot::spec::Bot;
-use lgwks_bot::verb::{EffectLifetime, Evaluate, Execute, Observe};
+use lgwks_runtime::broker::Broker;
+use lgwks_runtime::effect::{EnvironmentId, FlowRevision, RunId};
+use lgwks_runtime::journal::MemoryJournal;
+use lgwks_runtime::spec::{EffectIdentity, EffectScope};
+use lgwks_runtime::cap::{Auth, Cap};
+use lgwks_runtime::ecs::EcsError;
+use lgwks_runtime::gate::GrantSet;
+use lgwks_runtime::spec::Bot;
+use lgwks_runtime::verb::{EffectLifetime, Evaluate, Execute, Observe};
 
 use crate::error::BenchError;
 use crate::scenarios::Scenario;

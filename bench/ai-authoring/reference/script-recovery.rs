@@ -17,9 +17,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use ai_task_support::recovery::World;
-use lgwks_bot::effect::RunId;
-use lgwks_bot::script::Scope;
-use lgwks_bot::task::{Disposition, Host, task};
+use lgwks_runtime::effect::RunId;
+use lgwks_runtime::script::Scope;
+use lgwks_runtime::task::{Disposition, Host, task};
 
 /// The task's fixed recovery error.
 pub use ai_task_support::recovery::RecoveryError;
@@ -66,7 +66,7 @@ fn err_deadline<T>(cause: impl std::fmt::Debug) -> Result<T, RecoveryError> {
     Err(RecoveryError::Deadline)
 }
 
-lgwks_bot::script! {
+lgwks_runtime::script! {
     /// Run every unit in turn, stopping at the first failure.
     flow work_units(world: ai_task_support::recovery::World, failed: std::sync::Arc<std::sync::Mutex<u32>>) -> u64:
         let mut total = 0u64
@@ -83,7 +83,7 @@ lgwks_bot::script! {
 }
 
 /// Read one attempt's outcome into the caller's error type.
-fn settled(report: &lgwks_bot::task::Report<u64>, failed: &FailedUnit) -> Result<u64, RecoveryError> {
+fn settled(report: &lgwks_runtime::task::Report<u64>, failed: &FailedUnit) -> Result<u64, RecoveryError> {
     if report.disposition().is_success() {
         return report.output().copied().ok_or(RecoveryError::NoLedger);
     }

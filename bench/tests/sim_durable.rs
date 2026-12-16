@@ -11,7 +11,7 @@ use std::process::{Command, Output};
 use lgwks_std::json::Value;
 use lgwks_std::seeded::Seeded;
 
-#[path = "../../crates/lgwks-bot/tests/support/scratch.rs"]
+#[path = "../../crates/lgwks-runtime/tests/support/scratch.rs"]
 mod scratch;
 
 /// A test's result.

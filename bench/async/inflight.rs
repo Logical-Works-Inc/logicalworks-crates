@@ -9,7 +9,7 @@ use lgwks_std::trace::info;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-use lgwks_bot::rt::supervise::Supervisor;
+use lgwks_runtime::rt::supervise::Supervisor;
 use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
 

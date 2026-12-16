@@ -25,9 +25,9 @@ One line each. The tracker names the issue that makes each one true.
 
 | ID | Rule |
 |---|---|
-| SL-1 | **One lexicon.** Every word is one row of one table, holding six things: its spelling, its form, the `lgwks_bot::script` primitive it calls, what it refuses, the guarantees it carries and one example. The parser dispatches on that table. The crate docs, the README, `llms.txt` and the `ARCHITECTURE` map are generated from it or checked against it. |
+| SL-1 | **One lexicon.** Every word is one row of one table, holding six things: its spelling, its form, the `lgwks_runtime::script` primitive it calls, what it refuses, the guarantees it carries and one example. The parser dispatches on that table. The crate docs, the README, `llms.txt` and the `ARCHITECTURE` map are generated from it or checked against it. |
 | SL-2 | **One parser.** One function turns tokens into the script tree. The proc macro and every tool (gate, map, editor, an agent's dry compile) call that function. A second reader of the same language is a defect even when it agrees today. INV-BOT-21 already states this for inspection ("parses through `lgwks_ast` (never a second parser)"). |
-| SL-3 | **One line, one call.** A line that is a word expands to exactly one call into `lgwks_bot::script`, under a structural step key that never contains a line number. This holds in `crates/lgwks-ast/src/script/parse/` (the labels) and `crates/lgwks-ast/src/script/emit.rs` (the calls). A line that is not a word is plain Rust passed through as written, and the map marks it as passthrough. |
+| SL-3 | **One line, one call.** A line that is a word expands to exactly one call into `lgwks_runtime::script`, under a structural step key that never contains a line number. This holds in `crates/lgwks-ast/src/script/parse/` (the labels) and `crates/lgwks-ast/src/script/emit.rs` (the calls). A line that is not a word is plain Rust passed through as written, and the map marks it as passthrough. |
 | SL-4 | **Guarantees live in the words.** Bounded fan-out, a deadline, one idempotency key across retries, tenant scope and the absence of panics are properties of the word, so they hold wherever the word is used. The nine axes decide what a word must guarantee before it is admitted. They are a design requirement, not a checklist scored afterwards: once code is graded against an axis list, the list becomes the target and the code stops being the point. |
 | SL-5 | **A refusal names its replacement.** The replacement is either a word or a typed failure. This holds in `crates/lgwks-ast/src/script/refuse.rs` and the parse refusals beside it. |
 | SL-6 | **A run reads back as its script.** For each step, the trail records the word and the source text of its line, so a person can read an execution line by line against the script that produced it. |
@@ -52,7 +52,7 @@ no tool outside the macro could call its parser. Those files now live in
 Other vocabularies that SL-1 must absorb or link to:
 
 - Domain identifiers such as `"github::pr_status"`. They are declared with
-  `domains!` (`crates/lgwks-bot/src/registry.rs`) and named by strings in
+  `domains!` (`crates/lgwks-runtime/src/registry.rs`) and named by strings in
   `BotSpec` (`src/spec.rs`). Absorbed by #388: `observe <domain::id> of
   <target>` and `act <domain::id> on <target> with <value>` resolve the same
   strings through the host's registry, admitted at the flow's entry.
@@ -63,7 +63,7 @@ Other vocabularies that SL-1 must absorb or link to:
 
 Rust source was also read twice. The scan gate in `lgwks_deps` read it with
 `syn`, and `lgwks_ast` read it with tree-sitter (which
-`crates/lgwks-bot/src/inspect.rs` uses). That was SL-2 one level down.
+`crates/lgwks-runtime/src/inspect.rs` uses). That was SL-2 one level down.
 
 ## Where the one parser lives
 
@@ -86,7 +86,7 @@ Alternatives rejected:
 
 - **Keep the parser in `lgwks_macros`.** No tool can call it, so every tool
   grows its own reader, which is the drift SL-2 forbids.
-- **Put it in `lgwks_bot`.** The macro's build would pull in the async runtime.
+- **Put it in `lgwks_runtime`.** The macro's build would pull in the async runtime.
 - **Make a new `lgwks_script` crate.** It would be cleaner, but only the
   Director can name a sixth member. If the Director names it, the plan is the
   same with a different home.

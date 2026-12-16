@@ -14,7 +14,7 @@
 //! character column, or a 0-based number leaking into a 1-based report
 //! disagrees with it for some seed.
 //!
-//! The seed substrate (`Rng`, `Trace`) is the one the `lgwks_bot` simulation
+//! The seed substrate (`Rng`, `Trace`) is the one the `lgwks_runtime` simulation
 //! families run on, included by path from this binary's root so a seed means
 //! the same draw sequence in every module and in every suite.
 

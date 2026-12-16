@@ -3,7 +3,7 @@
 **logicalworks-crates is the Rust crate estate behind Logical Works. It holds ten independently versioned crates. They cover primitives with no async runtime required, automation that runs unattended, one AST across many languages, the `script!` proc macro, an audited dependency storefront, post-quantum signatures and sealing, web search behind a pay-once cache, on-device private retrieval, a GPU window, and the Drishti frontend.**
 
 [![CI](https://github.com/Logical-Works-Inc/logicalworks-crates/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Logical-Works-Inc/logicalworks-crates/actions/workflows/ci.yml) ![status: unstable](https://img.shields.io/badge/status-unstable-orange) ![license: Apache-2.0 and MPL-2.0](https://img.shields.io/badge/license-Apache--2.0%20%7C%20MPL--2.0-blue)
-[![lgwks_std](https://img.shields.io/crates/v/lgwks_std?label=lgwks_std)](https://crates.io/crates/lgwks_std) [![lgwks_bot](https://img.shields.io/crates/v/lgwks_bot?label=lgwks_bot)](https://crates.io/crates/lgwks_bot) [![lgwks_ast](https://img.shields.io/crates/v/lgwks_ast?label=lgwks_ast)](https://crates.io/crates/lgwks_ast) [![lgwks_macros](https://img.shields.io/crates/v/lgwks_macros?label=lgwks_macros)](https://crates.io/crates/lgwks_macros) [![lgwks_deps](https://img.shields.io/crates/v/lgwks_deps?label=lgwks_deps)](https://crates.io/crates/lgwks_deps) [![lgwks_auth](https://img.shields.io/crates/v/lgwks_auth?label=lgwks_auth)](https://crates.io/crates/lgwks_auth) [![lgwks_search](https://img.shields.io/crates/v/lgwks_search?label=lgwks_search)](https://crates.io/crates/lgwks_search) [![lgwks_rag](https://img.shields.io/crates/v/lgwks_rag?label=lgwks_rag)](https://crates.io/crates/lgwks_rag) [![lgwks_gpu](https://img.shields.io/crates/v/lgwks_gpu?label=lgwks_gpu)](https://crates.io/crates/lgwks_gpu) [![drishti](https://img.shields.io/crates/v/drishti?label=drishti)](https://crates.io/crates/drishti)
+[![lgwks_std](https://img.shields.io/crates/v/lgwks_std?label=lgwks_std)](https://crates.io/crates/lgwks_std) [![lgwks_runtime](https://img.shields.io/crates/v/lgwks_runtime?label=lgwks_runtime)](https://crates.io/crates/lgwks_runtime) [![lgwks_ast](https://img.shields.io/crates/v/lgwks_ast?label=lgwks_ast)](https://crates.io/crates/lgwks_ast) [![lgwks_macros](https://img.shields.io/crates/v/lgwks_macros?label=lgwks_macros)](https://crates.io/crates/lgwks_macros) [![lgwks_deps](https://img.shields.io/crates/v/lgwks_deps?label=lgwks_deps)](https://crates.io/crates/lgwks_deps) [![lgwks_auth](https://img.shields.io/crates/v/lgwks_auth?label=lgwks_auth)](https://crates.io/crates/lgwks_auth) [![lgwks_search](https://img.shields.io/crates/v/lgwks_search?label=lgwks_search)](https://crates.io/crates/lgwks_search) [![lgwks_rag](https://img.shields.io/crates/v/lgwks_rag?label=lgwks_rag)](https://crates.io/crates/lgwks_rag) [![lgwks_gpu](https://img.shields.io/crates/v/lgwks_gpu?label=lgwks_gpu)](https://crates.io/crates/lgwks_gpu) [![drishti](https://img.shields.io/crates/v/drishti?label=drishti)](https://crates.io/crates/drishti)
 
 > **Unstable.** Every interface here can change without notice. A breaking change still bumps the major version, but no stable surface is promised outside Logical Works yet. This note comes off when that is true.
 
@@ -16,9 +16,9 @@
 | Crate | Version | Docs | What it gives you |
 |---|---|---|---|
 | `lgwks_std` | 8.1.0 | [docs.rs](https://docs.rs/lgwks_std) | Primitives with no async runtime required: JSON/RON/wire codecs, a blocking HTTP client, retry policies, structured logging with default debugger install, time and calendars, hashing, ids, globs, process control |
-| `lgwks_bot` | 13.1.0 | [docs.rs](https://docs.rs/lgwks_bot) | Orchestration: `script!` flows with bounded fan-out, deadlines, retries under a shared budget, dependency graphs, sagas, bounded live feeds, justification rules, durable steps, admission of untrusted plans, readiness waits, tenant-keyed steps and a map of what a run declared |
+| `lgwks_runtime` | 0.1.0 | [docs.rs](https://docs.rs/lgwks_runtime) | Orchestration: `script!` flows with bounded fan-out, deadlines, retries under a shared budget, dependency graphs, sagas, bounded live feeds, justification rules, durable steps, admission of untrusted plans, readiness waits, tenant-keyed steps and a map of what a run declared |
 | `lgwks_ast` | 6.3.2 | [docs.rs](https://docs.rs/lgwks_ast) | Parse many languages into one AST type. tree-sitter grammars behind cargo features, bounded traversal, and typed diagnostics for tools that report on code |
-| `lgwks_macros` | 2.2.2 | [docs.rs](https://docs.rs/lgwks_macros) | The syntax of `lgwks_bot::script!`, orchestration written as indented flows. Not a surface of its own: Rust requires a proc macro to live in its own crate, so use it through `lgwks_bot` |
+| `lgwks_macros` | 2.2.2 | [docs.rs](https://docs.rs/lgwks_macros) | The syntax of `lgwks_runtime::script!`, orchestration written as indented flows. Not a surface of its own: Rust requires a proc macro to live in its own crate, so use it through `lgwks_runtime` |
 | `lgwks_deps` | 9.4.0 | [docs.rs](https://docs.rs/lgwks_deps) | One audited place to opt into third-party stacks, plus `lgwks-deps check` and `lgwks-deps debug` to prove dependency and debugger wiring |
 | `lgwks_auth` | 0.3.6 | [docs.rs](https://docs.rs/lgwks_auth) | Level 5 post-quantum signatures, key establishment and sealing, byte-exact to the IETF LAMPS composite drafts: ML-DSA-87 + ECDSA-P384, ML-KEM-1024 + ECDH-P384, SLH-DSA-SHAKE-256s root keys, AES-256-GCM sealing, fresh OS entropy per operation; COSE/CWT credentials, revocation lists that fail closed, and challenge sign-in |
 | `lgwks_search` | 0.1.1 | [docs.rs](https://docs.rs/lgwks_search) | Web search through any pluggable provider behind a shared, identity-free SQLite cache, with cited AI answers over any OpenAI-compatible model. |
@@ -32,7 +32,7 @@ Versions move independently from one repository and one tag; the table lists thi
 
 ## What each crate does
 
-1. **Declarative flows (`lgwks_bot`)**: `script!` indented flows with compiler-bounded fan-out, shared deadlines, retry budgets, sagas and agent plan admission.
+1. **Declarative flows (`lgwks_runtime`)**: `script!` indented flows with compiler-bounded fan-out, shared deadlines, retry budgets, sagas and agent plan admission.
 2. **No async runtime (`lgwks_std`)**: HTTP, JSON, codecs, retry and structured logging need none.
 3. **In-process durability**: state journals on the ECS with no external cluster. See the [comparison](docs/comparison-vs-temporal-tokio.md).
 
@@ -41,10 +41,10 @@ Versions move independently from one repository and one tag; the table lists thi
 ```sh
 cargo new demo && cd demo
 cargo add lgwks_std --features json,http
-cargo add lgwks_bot
+cargo add lgwks_runtime
 ```
 ```rust
-use lgwks_bot::script::{FlowError, Scope, Tenant};
+use lgwks_runtime::script::{FlowError, Scope, Tenant};
 use std::error::Error;
 use std::io::Write;
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -65,7 +65,7 @@ impl Flaky {
     }
 }
 
-lgwks_bot::script! {
+lgwks_runtime::script! {
     /// Square every number; a failure worth retrying is retried under the
     /// same key, every attempt holding a one-second budget.
     flow squares(flaky: &Flaky, numbers: Vec<u64>) -> u64:
@@ -83,7 +83,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     let flaky = Flaky(AtomicU8::new(0));
     let scope = Scope::root(Tenant::new("demo")?);
-    let total = lgwks_bot::script::block_on(squares(&scope, &flaky, vec![3]))?;
+    let total = lgwks_runtime::script::block_on(squares(&scope, &flaky, vec![3]))?;
     writeln!(out, "sum of squares: {total}")?;
     assert_eq!(total, 9, "3 squared after two transient refusals");
     assert_eq!(flaky.0.load(Ordering::Relaxed), 3, "three attempts");
@@ -91,8 +91,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 ```
-The snippet is compiled by the workspace gate, from [`crates/lgwks-bot/examples/quickstart.rs`](crates/lgwks-bot/examples/quickstart.rs);
-the other guarantees fire in [`examples/guarantees.rs`](crates/lgwks-bot/examples/guarantees.rs) with `--features ephemeral`.
+The snippet is compiled by the workspace gate, from [`crates/lgwks-runtime/examples/quickstart.rs`](crates/lgwks-runtime/examples/quickstart.rs);
+the other guarantees fire in [`examples/guarantees.rs`](crates/lgwks-runtime/examples/guarantees.rs) with `--features ephemeral`.
 
 The dependency gate reads a project's lockfile and its committed register, so it runs as a command against a project rather than from a library call:
 
@@ -107,7 +107,7 @@ lgwks-deps check .        # audit, and refuse any unowned external edge
 - [Use cases and boundaries](docs/use-cases.md): what each crate is for, and is not.
 - [Choosing a crate](docs/choosing-a-crate.md): which crate and feature for a need.
 - [Documentation](docs/README.md): every guide, spec and decision record. Agent-readable index: [`llms.txt`](llms.txt).
-- [Boundaries and failure](docs/distributed-boundaries.md): what async clients do not get, plus [bounded background work](docs/guides/lgwks-bot/background-work.md) and [what a failed tick means](docs/guides/lgwks-bot/failures.md).
+- [Boundaries and failure](docs/distributed-boundaries.md): what async clients do not get, plus [bounded background work](docs/guides/lgwks-runtime/background-work.md) and [what a failed tick means](docs/guides/lgwks-runtime/failures.md).
 
 ## Contributing
 
@@ -116,5 +116,5 @@ Report vulnerabilities through the process in [`SECURITY.md`](SECURITY.md), not 
 
 ## License
 
-Copyright 2026 Logical Works Incorporated. Every crate is Apache-2.0 except `lgwks_bot`, which is [MPL-2.0](crates/lgwks-bot/LICENSE), file-level copyleft.
+Copyright 2026 Logical Works Incorporated. Every crate is Apache-2.0 except `lgwks_runtime`, which is [MPL-2.0](crates/lgwks-runtime/LICENSE), file-level copyleft.
 Each crate ships its own `LICENSE`; [`LICENSING.md`](LICENSING.md) states the rule, why the bot differs, and the commercial licence.

@@ -642,7 +642,8 @@ fn an_unknown_flag_is_refused() -> TestResult {
 ///
 /// RAII rather than a cleanup call at the end of the test body: the assertions
 /// that fail are exactly the runs that must not leave the directory behind.
-struct Scratch {
+/// `estate_edges` uses it too.
+pub(crate) struct Scratch {
     /// The directory this guard owns.
     path: PathBuf,
 }
@@ -652,7 +653,7 @@ impl Scratch {
     ///
     /// The tag is per-test, so two tests never share a directory and a stale
     /// one from an earlier run cannot change a verdict.
-    fn new(tag: &str) -> Result<Self, Box<dyn Error>> {
+    pub(crate) fn new(tag: &str) -> Result<Self, Box<dyn Error>> {
         let nonce = hex::encode(random::bytes::<8>()?);
         let path = std::env::temp_dir().join(format!("lgwks-deps-check-cli-{nonce}-{tag}"));
         if path.exists() {
@@ -663,7 +664,7 @@ impl Scratch {
     }
 
     /// The directory this guard owns.
-    fn path(&self) -> &Path {
+    pub(crate) fn path(&self) -> &Path {
         &self.path
     }
 }

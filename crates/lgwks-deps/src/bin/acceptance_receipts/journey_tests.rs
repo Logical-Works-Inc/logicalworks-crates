@@ -23,11 +23,11 @@ fn report(cases: &[(&str, bool)]) -> String {
         .iter()
         .map(|entry| {
             let child = if entry.1 { "" } else { "<failure message=\"failed\"/>" };
-            format!("<testcase classname=\"lgwks_bot::it\" name=\"{}\" time=\"0.010\">{child}</testcase>", entry.0)
+            format!("<testcase classname=\"lgwks_runtime::it\" name=\"{}\" time=\"0.010\">{child}</testcase>", entry.0)
         })
         .collect();
     format!(
-        "<?xml version=\"1.0\"?><testsuites><testsuite name=\"lgwks_bot\">{}</testsuite></testsuites>",
+        "<?xml version=\"1.0\"?><testsuites><testsuite name=\"lgwks_runtime\">{}</testsuite></testsuites>",
         body.join("")
     )
 }
@@ -290,7 +290,7 @@ fn holds_identifier(source: &str, name: &str) -> bool {
 #[test]
 fn every_committed_map_name_reaches_a_declared_test() -> TestResult {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let bot = repo.join("crates/lgwks-bot");
+    let bot = repo.join("crates/lgwks-runtime");
     let (mut named, mut lost) = (0_usize, Vec::new());
     for map in ["t-rows.toml", "t-rows-darwin.toml", "t-rows-windows.toml"] {
         let (_, rows) = crate::render::load_rows(&repo.join("docs/acceptance").join(map))?;
@@ -306,7 +306,7 @@ fn every_committed_map_name_reaches_a_declared_test() -> TestResult {
             };
             let flat = bot.join("tests").join(format!("{binary}.rs"));
             let mut file = Some(match binary {
-                "lgwks_bot" => bot.join("src/lib.rs"),
+                "lgwks_runtime" => bot.join("src/lib.rs"),
                 _ if flat.is_file() => flat,
                 _ => bot.join("tests").join(binary).join("main.rs"),
             });

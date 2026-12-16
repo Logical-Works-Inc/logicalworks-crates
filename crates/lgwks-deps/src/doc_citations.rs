@@ -1,7 +1,7 @@
 //! Checks that every `path:NNN` citation in the documentation still resolves.
 //!
 //! The guides cite the source file and line a claim came from, e.g.
-//! `crates/lgwks-bot/src/ecs.rs:1496`. Those citations are maintained by hand
+//! `crates/lgwks-runtime/src/ecs.rs:1496`. Those citations are maintained by hand
 //! and every merge moves the lines under them, so they rot silently.
 //!
 //! The structural layer needs no state: the cited file exists, the cited line

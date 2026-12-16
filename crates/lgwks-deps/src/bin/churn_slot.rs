@@ -3,7 +3,7 @@
 //!
 //! One macOS kernel serialises file-system namespace work across processes, and
 //! the thirteen jobs of a run put every test of several suites on it at once: the
-//! full `lgwks_bot` suite takes 40 s alone with its temporary files on a RAM disk
+//! full `lgwks_runtime` suite takes 40 s alone with its temporary files on a RAM disk
 //! and about 300 s beside the other jobs. Throughput of that work falls past about
 //! four concurrent processes, and a nextest test group limits one job's processes,
 //! not the machine's. This binary limits the machine's: it takes an advisory lock on
@@ -25,7 +25,7 @@
 //! runs on one shared RAM volume instead, made once per boot under a lock and kept,
 //! and the slots then default to the host's cores. The default directory is on the
 //! physical disk, where each `sync_all` is an `F_FULLFSYNC` that queues behind every
-//! other: the full `lgwks_bot` suite took 671 s there on 2026-11-11 against 144 s
+//! other: the full `lgwks_runtime` suite took 671 s there on 2026-11-11 against 144 s
 //! with its files on a RAM disk at six slots. Off that queue the six slots only
 //! idle the cores. A caller that names its own `TMPDIR` (each CI job names a RAM
 //! disk of its own) keeps it and keeps the six slots, and `LWC_CHURN_TMP=inherit`
@@ -119,7 +119,7 @@ const DEFAULT_TMP_PARTS: [&str; 2] = ["var", "folders"];
 const SHARED_VOLUME: &str = "lgwks-test-tmp";
 
 /// The shared volume's ceiling: 2 GiB of 512-byte sectors, taken only as written.
-/// A full `lgwks_bot` suite leaves about 5 MiB behind.
+/// A full `lgwks_runtime` suite leaves about 5 MiB behind.
 #[cfg(target_os = "macos")]
 const SHARED_SECTORS: u64 = 4_194_304;
 

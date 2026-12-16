@@ -21,7 +21,7 @@ around with a new vector database.
 | Family | Issue | Owner pattern | Trigger pattern |
 |---|---|---|---|
 | Data layer | #725 | `logical-DB`, `moo`, `world-model`, `sentinel` | A paying customer or a measured recall, latency or scale gap |
-| Platform | #726 | `lgwks_bot`, `Nova`, kernel, `Braid` | A workflow, backend or guest requirement the estate cannot express |
+| Platform | #726 | `lgwks_runtime`, `Nova`, kernel, `Braid` | A workflow, backend or guest requirement the estate cannot express |
 | Edge | #727 | `sentinel`, `logical-DB`, `moo`, browser engine | A first paid CDN, object, message, file or Workers requirement |
 | Day-0 optional | #721, #728 | `lgwks_deps`, `lgwks_std` | Schema published, or TLS in-process with a passing provider |
 

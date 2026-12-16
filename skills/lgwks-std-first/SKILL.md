@@ -1,11 +1,11 @@
 ---
 name: lgwks-std-first
-description: Use before adding any dependency to a LogicalWorks Rust crate, or when a task suggests tokio, futures, async-trait, pollster, syn, proc-macro2, regex, uuid, chrono, walkdir, glob, base64, hex, percent-encoding, serde_json, ureq, reqwest, ast-grep, once_cell, or num_cpus. Maps each crate to its std / lgwks_std / lgwks_bot / lgwks_ast replacement, gives the storefront and syn boundaries, and routes genuinely missing capability through lgwks-dependency-admission.
+description: Use before adding any dependency to a LogicalWorks Rust crate, or when a task suggests tokio, futures, async-trait, pollster, syn, proc-macro2, regex, uuid, chrono, walkdir, glob, base64, hex, percent-encoding, serde_json, ureq, reqwest, ast-grep, once_cell, or num_cpus. Maps each crate to its std / lgwks_std / lgwks_runtime / lgwks_ast replacement, gives the storefront and syn boundaries, and routes genuinely missing capability through lgwks-dependency-admission.
 ---
 
 # std-first: the workspace replacement map
 
-This workspace compiles against `std` and `lgwks_std` first, then `lgwks_bot` (async,
+This workspace compiles against `std` and `lgwks_std` first, then `lgwks_runtime` (async,
 runners, actors), and `lgwks_ast`; everything else is a registered BOUNDARY
 feature of the `lgwks_deps` storefront. Reaching for a familiar crate when a
 first-party module exists is the most common agent defect in this repo, and
@@ -19,7 +19,7 @@ first-party module exists is the most common agent defect in this repo, and
 2. Is it a workspace module? (table below, and `docs/catalog.md`.)
 3. Is it parsing? Every parser is `lgwks_ast`, including the Rust scan
    (`lgwks_ast::scan`). Do not add a second parser.
-4. Is it async? `lgwks_bot` for the runtime, runners, and actors;
+4. Is it async? `lgwks_runtime` for the runtime, runners, and actors;
    `lgwks_std::task` for the zero-dep synchronous subset.
 5. Still missing? `skills/lgwks-dependency-admission/SKILL.md`.
 
@@ -47,10 +47,10 @@ Import the right-hand side, not the crate.
 | `rkyv` | `lgwks_std::wire` | `wire` |
 | `ureq`, `reqwest` (blocking) | `lgwks_std::http` | `http` |
 | `url`, `iri-string` (validate) | `lgwks_std::http::validate_url` | `http` |
-| `tokio` | `lgwks_bot` through the `lgwks_deps` storefront | `rt` |
-| `tokio::time`/`sync`/`net`/`process`/`fs`/`signal` | `lgwks_bot::rt::{time, sync, net, process, fs, signal}` | matching bot feature |
+| `tokio` | `lgwks_runtime` through the `lgwks_deps` storefront | `rt` |
+| `tokio::time`/`sync`/`net`/`process`/`fs`/`signal` | `lgwks_runtime::rt::{time, sync, net, process, fs, signal}` | matching bot feature |
 | `futures`, `pollster`, `async-trait`, sync-only `tokio` | `lgwks_std::task` | core |
-| actor/state frameworks | `lgwks_bot` | — |
+| actor/state frameworks | `lgwks_runtime` | — |
 | `tree-sitter`, `ast-grep-*` | `lgwks_ast` | — |
 | `syn`, `proc-macro2` for reading source | `lgwks_ast::scan` | `scan` |
 | `thiserror` | `#[derive(lgwks_macros::Error)]`, or `lgwks_ast::define_error!` | — |
@@ -78,13 +78,13 @@ struct Doc { n: u32 }
 `spawn_blocking` replace `futures`, `pollster`, and `async-trait` for code that
 only awaits futures and keeps blocking work off the driving thread.
 
-**Asynchronous (`lgwks_bot`):** write it as a `script!` flow, whose blocks bound
+**Asynchronous (`lgwks_runtime`):** write it as a `script!` flow, whose blocks bound
 fan-out, deadlines and retries (`skills/lgwks-use-the-crates/SKILL.md`). Below it,
-`lgwks_bot::rt` has timers, channels, sockets and `rt::task::join_all_bounded`.
+`lgwks_runtime::rt` has timers, channels, sockets and `rt::task::join_all_bounded`.
 `tokio` is an optional feature of the `lgwks_deps` storefront, the bot reaches it
 through this single facade, and the gate refuses any other `tokio` consumer. There
 is no attribute macro, because it would expand to `::tokio` paths you cannot resolve
-without a `tokio` edge: enter through `lgwks_bot::script::block_on`.
+without a `tokio` edge: enter through `lgwks_runtime::script::block_on`.
 
 Boundary: not a realtime scheduler, and worker completion order is
 nondeterministic. `net` does not apply the HTTP egress policy. A high-connection

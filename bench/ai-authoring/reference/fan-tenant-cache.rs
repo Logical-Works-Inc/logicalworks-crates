@@ -8,7 +8,7 @@
 
 /// The task's vocabulary, glob-re-exported so the oracle resolves its names.
 pub use ai_task_support::tenant_cache::*;
-use lgwks_bot::script::FanOut;
+use lgwks_runtime::script::FanOut;
 
 pub async fn solve(tenant: &str, resource: &str, token: &str) -> Result<Vec<u8>, CacheError> {
     let admitted: Result<(), CacheError> = if token == format!("token-for-{tenant}") {

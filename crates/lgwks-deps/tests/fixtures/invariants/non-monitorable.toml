@@ -4,8 +4,8 @@ enforce = true
 [[invariant]]
 id = "INV-BOT-EVENTUALITY"
 statement = "G(r → F a)"
-scope = "lgwks_bot"
-owner = "lgwks_bot"
+scope = "lgwks_runtime"
+owner = "lgwks_runtime"
 enforcement = "monitor"
 enforced_by = "crates/lgwks-deps/src/invariants/tests.rs"
 approved_by = "maintainer"

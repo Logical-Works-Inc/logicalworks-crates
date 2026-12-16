@@ -435,11 +435,11 @@ mod tests {
                     "use lgwks_deps::gpui::App;\n",
                 ),
                 (
-                    "crates/lgwks-bot/src/ecs.rs",
+                    "crates/lgwks-runtime/src/ecs.rs",
                     "use lgwks_deps::{bevy_ecs::{self, prelude::World}};\n",
                 ),
                 (
-                    "crates/lgwks-bot/src/note.rs",
+                    "crates/lgwks-runtime/src/note.rs",
                     "// lgwks_deps::gpui\nlet s = \"lgwks_deps::gpui\";\n",
                 ),
             ],
@@ -454,7 +454,7 @@ mod tests {
             found
                 .get("bevy_ecs")
                 .map(|users| users.iter().cloned().collect::<Vec<_>>()),
-            Some(vec!["crates/lgwks-bot/src/ecs.rs".to_owned()]),
+            Some(vec!["crates/lgwks-runtime/src/ecs.rs".to_owned()]),
             "the bot consumes bevy_ecs through the facade"
         );
         Ok(())
@@ -518,7 +518,7 @@ mod tests {
         let consumers: BTreeMap<String, BTreeSet<String>> = [
             ("gpui", vec![]),
             ("candle_core", vec![]),
-            ("tokio", vec!["crates/lgwks-bot/src/lib.rs"]),
+            ("tokio", vec!["crates/lgwks-runtime/src/lib.rs"]),
             ("syn", vec!["x.rs"]),
         ]
         .into_iter()
@@ -545,7 +545,7 @@ mod tests {
             found
                 .iter()
                 .any(|line| line.contains("`tokio` — POLICY-ONLY: marked")
-                    && line.contains("crates/lgwks-bot/src/lib.rs")),
+                    && line.contains("crates/lgwks-runtime/src/lib.rs")),
             "{found:?}"
         );
     }

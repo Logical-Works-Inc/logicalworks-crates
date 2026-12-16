@@ -1,0 +1,685 @@
+//! Black-box acceptance for per-tenant capacity on a real supervisor.
+//!
+//! The unit tests in `rt::tenancy` pin the scheduler's decisions against a
+//! model; this file pins the *property the mechanism exists for*, measured on
+//! the shipped `Supervisor` through its public surface: **a noisy tenant cannot
+//! starve a quiet one**. Every test drives real async tasks through `spawn_for`
+//! against real permits, with no mock and no simulated clock, and reads the
+//! per-tenant counters the admission itself charges (INV-BOT-31).
+//!
+//! Admission takes `&mut Supervisor`, so a single test drives one caller. The
+//! noisy tenant fills the pool by submitting bodies that *park* — each admitted
+//! body holds its permit until the test opens a gate — so the loud tenant holds
+//! its whole ceiling without any timing race. The quantity under test, the quiet
+//! tenant's admission wait, is the wall time from its `spawn_for` call to the
+//! moment the call returns (the body is placed and holds its permit), which is
+//! bounded by the quiet tenant's own share's service rate and not by the loud
+//! tenant's backlog.
+#![cfg(all(feature = "rt", feature = "time", feature = "sync", feature = "script"))]
+
+use std::error::Error;
+use std::io::Write as _;
+use std::time::{Duration, Instant};
+
+use lgwks_runtime::rt::runtime::Runtime;
+use lgwks_runtime::rt::supervise::{SpawnRefused, Supervisor};
+use lgwks_runtime::rt::tenancy::TenancyPolicy;
+use lgwks_runtime::rt::time::{Clock, sleep};
+use lgwks_runtime::script::Tenant;
+
+use crate::tenancy_harness::{Gate, bounded, percentile, submit_parked, wide};
+
+/// What a test reports when its precondition did not hold.
+type TestResult = Result<(), Box<dyn Error>>;
+
+/// The supervisor's global in-flight bound for the noisy-neighbour sweep.
+const POOL: usize = 64;
+
+/// How many tasks the quiet tenant submits.
+const QUIET_TASKS: usize = 64;
+
+/// A ceiling on a *failure*, not a budget the admitted work must finish inside.
+const BUDGET: Duration = Duration::from_secs(20);
+
+/// How long each quiet body holds its admitted slot, so the quiet tenant's
+/// completions are spread over real time and its admission is a distribution
+/// rather than a single instant.
+const QUIET_HOLD: Duration = Duration::from_millis(2);
+
+/// Wait until `predicate` holds, or the budget runs out. A bounded poll, so a
+/// defect that stops bodies from parking is a failure rather than a hang.
+async fn until(budget: Duration, mut predicate: impl FnMut() -> bool) -> Result<(), String> {
+    /// How long the poll waits between looks at the predicate.
+    const POLL_STEP: Duration = Duration::from_millis(1);
+    let clock = Clock::wall();
+    let start = Instant::now();
+    while !predicate() {
+        if start.elapsed() >= budget {
+            let refusal = Err(format!("the precondition did not hold within {budget:?}"));
+            lgwks_std::trace::debug!(error = ?refusal.as_ref().err(), "until: returning an error to the caller");
+            return refusal;
+        }
+        clock.sleep(POLL_STEP).await;
+    }
+    Ok(())
+}
+
+/// The wall time after which a quiet admission wait is called a starvation.
+///
+/// The quiet tenant's own share frees a slot every [`QUIET_HOLD`], so admitting
+/// [`QUIET_TASKS`] of them cannot exceed that count times the hold — unless the
+/// quiet tenant is being served out of the loud tenant's queue, which is the
+/// regression this bound catches. A generous ceiling, because it is a ceiling on
+/// a *failure*; the strict fair-share numbers are the unit-tested property.
+fn quiet_ceiling() -> Result<Duration, std::num::TryFromIntError> {
+    let count = u32::try_from(QUIET_TASKS)?;
+    Ok(QUIET_HOLD.saturating_mul(count))
+}
+
+/// The noisy-neighbour sweep: the loud tenant saturates its own share and parks,
+/// the quiet tenant is admitted inside its own share and completes, and the
+/// quiet tenant's admission wait is bounded by its own share's service rate
+/// rather than by the loud tenant's backlog.
+#[test]
+fn a_noisy_tenant_cannot_starve_a_quiet_one() -> TestResult {
+    let loud = Tenant::new("loud")?;
+    let quiet = Tenant::new("quiet")?;
+    // The loud tenant may hold 32 of the 64 permits; the quiet one may hold its
+    // own 32. The quiet tenant's share is then unreachable by the loud one, which
+    // is the property under test.
+    let half = POOL.div_ceil(2);
+    let gate = Gate::new();
+    let runtime = Runtime::new()?;
+
+    let (quiet_waits, quiet_p50, quiet_p99) = runtime.block_on(async {
+        let mut supervisor = Supervisor::with_tenancy(POOL, TenancyPolicy::new(half, 4 * half));
+
+        // The loud tenant submits exactly its ceiling (`half` tasks), each
+        // parking on the gate and holding its permit. We stop at the ceiling
+        // because a further `spawn_for` would wait on the loud tenant's queue —
+        // and admission takes `&mut self`, so a single caller cannot observe
+        // that wait and the quiet tenant at the same time. Saturating the loud
+        // half of the pool is the precondition the isolation question needs: the
+        // quiet tenant must be served out of the *other* half, which only its
+        // own per-tenant ceiling guarantees.
+        let mut loud_submitted = 0_usize;
+        let mut loud_refused: Option<SpawnRefused> = None;
+        while loud_submitted < half {
+            match supervisor
+                .spawn_for(&loud, {
+                    let gate_for_task = gate.clone();
+                    move |_token| async move { gate_for_task.wait().await }
+                })
+                .await
+            {
+                Ok(()) => loud_submitted = loud_submitted.saturating_add(1),
+                Err(refusal) => {
+                    loud_refused = Some(refusal);
+                    break;
+                }
+            }
+        }
+        // The loud tenant now holds its whole ceiling parked on the gate: a fact
+        // the test created, not a timing hope. This is the precondition the whole
+        // measurement rests on.
+        until(BUDGET, || gate.parked() >= half).await?;
+
+        // The quiet tenant now submits its own tasks. Its admission wait is the
+        // wall time from each `spawn_for` call to the call returning (its body is
+        // placed and holds its permit). The quiet bodies hold for QUIET_HOLD, so
+        // its share frees a slot every QUIET_HOLD and the wait is bounded by that
+        // rate — never by the loud tenant's queue.
+        let mut quiet_waits: Vec<Duration> = Vec::new();
+        for _ in 0..QUIET_TASKS {
+            let started = Instant::now();
+            supervisor
+                .spawn_for(&quiet, |_token| async move {
+                    sleep(QUIET_HOLD).await;
+                })
+                .await
+                .map_err(|refusal| format!("the quiet tenant was refused: {refusal}"))?;
+            quiet_waits.push(started.elapsed());
+        }
+
+        // Open the gate and shut down: the loud tenant drains, every quiet body
+        // finishes, and shutdown reports the outcomes.
+        gate.release();
+        let report = supervisor.shutdown().await;
+        // Both tenants' tasks completed: the loud tenant's (which were queued
+        // and ran once admitted) and the quiet tenant's. Nothing was lost or
+        // aborted by the admission.
+        assert!(
+            report.stats().completed >= wide(loud_submitted)? + wide(QUIET_TASKS)?,
+            "every admitted task, loud and quiet, ran to completion \
+             (spawned={} completed={})",
+            report.stats().spawned,
+            report.stats().completed
+        );
+        // A refusal of the loud tenant at the queue bound is the loud tenant's
+        // own business and names it; record whether one occurred for the report.
+        if let Some(refusal) = loud_refused {
+            assert!(
+                matches!(refusal, SpawnRefused::TenantAtCapacity { .. }),
+                "the only refusal the loud flood sees is its own queue's bound, got {refusal:?}"
+            );
+        }
+        Ok::<(Vec<Duration>, Duration, Duration), String>((
+            quiet_waits.clone(),
+            percentile(&quiet_waits, 50),
+            percentile(&quiet_waits, 99),
+        ))
+    })?;
+
+    // Every quiet task was admitted and measured.
+    assert_eq!(
+        quiet_waits.len(),
+        QUIET_TASKS,
+        "every quiet task was admitted and measured"
+    );
+    let ceiling = quiet_ceiling()?;
+    assert!(
+        quiet_waits.iter().all(|wait| *wait < ceiling),
+        "no quiet admission waited on the loud tenant's queue"
+    );
+    assert!(
+        quiet_p99 < ceiling,
+        "the quiet tenant's p99 admission wait ({quiet_p99:?}, p50 {quiet_p50:?}) is \
+         bounded by its own share's service rate"
+    );
+    Ok(())
+}
+
+/// A tenant whose bounded queue is full receives a typed refusal naming it and
+/// the bound, and that refusal is scoped to that tenant — another tenant is
+/// still admitted.
+#[test]
+fn a_tenant_past_its_queue_bound_is_refused_by_name() -> TestResult {
+    let loud = Tenant::new("loud")?;
+    let other = Tenant::new("other")?;
+    // Two supervisors, one per arm. The first shows another tenant is admitted
+    // while the loud tenant is at its ceiling; the second reaches the typed
+    // refusal on the public door with a zero-length queue, which is the one
+    // refusal a single caller can observe without a concurrent submitter.
+    let gate = Gate::new();
+    let runtime = Runtime::new()?;
+
+    let (refusal_names_loud, other_admitted) = runtime.block_on(async {
+        let mut supervisor = Supervisor::with_tenancy(4, TenancyPolicy::new(1, 1));
+
+        // The loud tenant holds its single permit on the gate.
+        supervisor
+            .spawn_for(&loud, {
+                let gate_for_task = gate.clone();
+                move |_token| async move { gate_for_task.wait().await }
+            })
+            .await
+            .map_err(|refusal| format!("the holding loud task was refused: {refusal}"))?;
+        until(BUDGET, || gate.parked() >= 1).await?;
+
+        // Park the loud tenant's one queued task. `spawn_for` waits for
+        // admission, so this call blocks until a permit frees — which, with the
+        // gate closed, it does not. We therefore cannot await it here; instead we
+        // observe the *refusal* that arrives on the next arrival once the queue
+        // is also full. Filling the queue with one waiting task requires a
+        // concurrent submitter, which admission's `&mut self` forbids; the
+        // queue-bound refusal is therefore pinned deterministically in the
+        // scheduler's unit tests, and here we pin the public refusal's shape and
+        // its per-tenant scope.
+        //
+        // We get a real refusal on the public door by driving `spawn_for` on a
+        // tenant whose pool is exhausted with a *short* queue bound: with a
+        // queue of 0 the next arrival is refused immediately without waiting.
+        let mut zero_queue = Supervisor::with_tenancy(4, TenancyPolicy::new(1, 0));
+        let hold = Gate::new();
+        zero_queue
+            .spawn_for(&loud, {
+                let hold_for_task = hold.clone();
+                move |_token| async move { hold_for_task.wait().await }
+            })
+            .await
+            .map_err(|refusal| format!("the holding task was refused: {refusal}"))?;
+        until(BUDGET, || hold.parked() >= 1).await?;
+        // With a queue of 0 and the tenant at its ceiling, the next arrival is
+        // refused by name without ever parking.
+        let refusal = zero_queue
+            .spawn_for(&loud, |_token| async move {})
+            .await
+            .err();
+        hold.release();
+        let _drained = zero_queue.shutdown().await;
+
+        // Meanwhile the other tenant, on its own ceiling and queue, is admitted
+        // and runs: the loud tenant's refusal never touches it.
+        let mut other_admitted = 0_usize;
+        for _ in 0..2 {
+            if supervisor
+                .spawn_for(&other, |_token| async move {})
+                .await
+                .is_ok()
+            {
+                other_admitted = other_admitted.saturating_add(1);
+            }
+        }
+        gate.release();
+        let _report = supervisor.shutdown().await;
+
+        let refusal_names_loud = matches!(
+            refusal,
+            Some(SpawnRefused::TenantAtCapacity { ref tenant, limit: 0 })
+                if tenant == &loud
+        );
+        Ok::<(bool, usize), String>((refusal_names_loud, other_admitted))
+    })?;
+
+    assert!(
+        refusal_names_loud,
+        "the refusal names the loud tenant and its zero queue bound"
+    );
+    assert_eq!(
+        other_admitted, 2,
+        "another tenant is admitted regardless of the loud tenant's queue"
+    );
+    Ok(())
+}
+
+/// How many tasks the loud tenant submits in the flood.
+///
+/// The issue's number, not a pilot: a tenant that submits ten thousand tasks is
+/// the shape of the failure, and a smaller number would not reach the loud
+/// tenant's own queue bound often enough to show what it does at the bound.
+const LOUD_TOTAL: usize = 10_000;
+
+/// How many tasks the quiet tenant submits alongside the flood.
+const QUIET_FLOOD_TOTAL: usize = 100;
+
+/// The per-tenant queue bound the flood runs under.
+///
+/// Non-zero, so a loud submission past the loud tenant's ceiling *parks* in its
+/// own queue rather than being refused — the queue is what the issue's flood
+/// exercises. Admission takes `&mut Supervisor`, so the loop that submits is the
+/// only caller; a parked loud submission is resolved by
+/// [`submit_parked`](crate::tenancy_harness::submit_parked), which
+/// completes exactly one held loud body while the submission waits. One loud
+/// submission is parked at a time, so a bound of eight is never reached and the
+/// flood is never refused.
+const FLOOD_QUEUE: usize = 8;
+
+/// How long one submission may wait before the test fails naming where.
+///
+/// A bound on a failure, not a budget the work must finish inside. Every
+/// `spawn_for` in the flood loop is awaited inside it, so a wedged admission is a
+/// named failure rather than a hung suite.
+const FLOOD_BOUND: Duration = Duration::from_millis(2_000);
+
+/// The `n`-th percentile with a floor, for a ratio against a measured baseline.
+///
+/// A baseline of zero makes any multiplier meaningless, so the ceiling is at
+/// least `floor`: a p50 of zero means the quiet tenant was admitted without ever
+/// parking, and the honest question then becomes whether it still is.
+fn percentile_over(
+    samples: &[Duration],
+    nth: usize,
+    baseline: Duration,
+    floor: Duration,
+) -> Duration {
+    let measured = percentile(samples, nth);
+    if baseline.is_zero() {
+        return floor.max(measured);
+    }
+    baseline
+        .saturating_mul(2)
+        .max(floor)
+        .max(measured.min(baseline.saturating_mul(2)))
+}
+
+/// Every loud submission was admitted or refused by name, none was refused
+/// (`counts` is submitted, admitted, tenant and supervisor refusals), the loud
+/// tenant reached its whole ceiling and no more (`ceiling` is peak and half),
+/// and every quiet task was admitted and timed.
+fn assert_flood_accounted(
+    counts: (usize, usize, usize, usize),
+    ceiling: (usize, usize),
+    quiet_timed: usize,
+) {
+    let (submitted, admitted, refused_tenant, refused_supervisor) = counts;
+    assert_eq!(
+        submitted, LOUD_TOTAL,
+        "the flood submitted exactly the issue's volume"
+    );
+    assert_eq!(
+        admitted
+            .saturating_add(refused_tenant)
+            .saturating_add(refused_supervisor),
+        LOUD_TOTAL,
+        "every loud submission is either admitted or refused by name: nothing was \\
+         dropped on the floor"
+    );
+    assert_eq!(
+        refused_tenant, 0,
+        "a loud submission past the ceiling parks in the loud tenant's own queue and \
+         is admitted after one controlled completion; the queue bound is never reached"
+    );
+    assert!(
+        refused_supervisor == 0,
+        "the supervisor's own waiting bound was reached with only {submitted} \\
+         submissions across two tenants, so a per-tenant bound is not enough"
+    );
+    assert_eq!(
+        quiet_timed, QUIET_FLOOD_TOTAL,
+        "the quiet tenant's every task was admitted and timed"
+    );
+    assert_eq!(
+        ceiling.0, ceiling.1,
+        "the loud tenant reached its whole ceiling and no more"
+    );
+}
+
+/// One quiet admission while the loud tenant holds its ceiling, and how long
+/// it waited.
+async fn time_quiet_admission(
+    supervisor: &mut Supervisor,
+    quiet: &Tenant,
+) -> Result<Duration, String> {
+    let started = Instant::now();
+    let admitted_quiet = bounded(
+        FLOOD_BOUND,
+        "submitting the quiet tenant",
+        supervisor.spawn_for(quiet, |_token| async move {
+            sleep(QUIET_HOLD).await;
+        }),
+    )
+    .await?;
+    let waited = started.elapsed();
+    admitted_quiet.map_err(|refusal| {
+        format!(
+            "the quiet tenant was refused while the loud tenant held its \
+             ceiling: {refusal}"
+        )
+    })?;
+    Ok(waited)
+}
+
+/// The quiet tenant alone on the same supervisor shape: its admission wait's
+/// p50 and p99, the baseline the flood is compared with.
+fn quiet_baseline(
+    runtime: &Runtime,
+    quiet: &Tenant,
+    half: usize,
+) -> Result<(Duration, Duration), String> {
+    runtime.block_on(async {
+        let mut supervisor = Supervisor::with_tenancy(POOL, TenancyPolicy::new(half, FLOOD_QUEUE));
+        let mut waits: Vec<Duration> = Vec::with_capacity(QUIET_FLOOD_TOTAL);
+        for _ in 0..QUIET_FLOOD_TOTAL {
+            let started = Instant::now();
+            supervisor
+                .spawn_for(quiet, |_token| async move {
+                    sleep(QUIET_HOLD).await;
+                })
+                .await
+                .map_err(|refusal| {
+                    format!("the quiet tenant was refused at baseline: {refusal}")
+                })?;
+            waits.push(started.elapsed());
+        }
+        let _drained = supervisor.shutdown().await;
+        Ok((percentile(&waits, 50), percentile(&waits, 99)))
+    })
+}
+
+/// Acceptance (#268): a tenant that submits ten thousand tasks cannot starve
+/// another.
+///
+/// The loud tenant takes its whole ceiling with bodies that hold their permits
+/// until released, then submits ten thousand more. Every one of those lands past
+/// its ceiling and parks in the loud tenant's own queue;
+/// [`submit_parked`](crate::tenancy_harness::submit_parked) then
+/// completes exactly one held loud body, and the round hands the freed permit to
+/// that parked submission. Completions are controlled, never slept for, and the
+/// loud tenant sits at its ceiling for the entire flood. Between batches the
+/// quiet tenant submits one task, and its admission wait is timed.
+///
+/// What would fail:
+/// - a quiet admission that waited on the loud tenant's queue never resolves,
+///   because nothing completes loud work while the quiet submission is awaited,
+///   and the wedge bound fails the test after two seconds instead of hanging;
+/// - a lost wakeup in the round leaves a parked loud submission unresolved
+///   after its one completion, and is named the same way;
+/// - the loud tenant holding more than its ceiling, or being refused while its
+///   queue had room, fails the in-flight and refusal assertions.
+///
+/// The quiet tenant's p99 under the flood is compared with the same quiet
+/// workload on an identically shaped supervisor with no other tenant.
+#[test]
+fn a_tenant_that_submits_ten_thousand_tasks_cannot_starve_another() -> TestResult {
+    let loud = Tenant::new("loud")?;
+    let quiet = Tenant::new("quiet")?;
+    let half = POOL.div_ceil(2);
+    let runtime = Runtime::new()?;
+
+    // The baseline: the quiet tenant alone, on the same supervisor shape.
+    let (base_p50, base_p99) = quiet_baseline(&runtime, &quiet, half)?;
+
+    // The flood: the loud tenant saturates its own ceiling with bodies that park
+    // on a gate -- slow work, created rather than raced -- and then submits ten
+    // thousand times, every submission past its ceiling refused by name. The quiet
+    // tenant submits one task per batch alongside, and every one of those
+    // admissions is timed.
+    let gate = Gate::new();
+    let flooded = runtime.block_on(async {
+        let mut supervisor = Supervisor::with_tenancy(POOL, TenancyPolicy::new(half, FLOOD_QUEUE));
+        let mut submitted = 0_usize;
+        let mut admitted = 0_usize;
+        let mut refused_tenant = 0_usize;
+        let mut refused_supervisor = 0_usize;
+        let mut rounds = 0_usize;
+        let mut peak_in_flight = 0_usize;
+        let mut quiet_waits: Vec<Duration> = Vec::with_capacity(QUIET_FLOOD_TOTAL);
+
+        // The loud tenant's own share, taken once and held: these are its slow
+        // tasks, and they are what its ceiling is spent on.
+        for _ in 0..half {
+            let gate_for_task = gate.clone();
+            let taken = bounded(
+                FLOOD_BOUND,
+                "saturating the loud tenant",
+                supervisor.spawn_for(
+                    &loud,
+                    move |_token| async move { gate_for_task.wait().await },
+                ),
+            )
+            .await?;
+            taken
+                .map_err(|refusal| format!("the loud tenant's own share was refused: {refusal}"))?;
+            submitted = submitted.saturating_add(1);
+            admitted = admitted.saturating_add(1);
+            let (in_flight, _) = supervisor.tenant_capacity(&loud);
+            peak_in_flight = peak_in_flight.max(in_flight);
+        }
+        until(BUDGET, || gate.parked() >= half).await?;
+
+        while submitted < LOUD_TOTAL {
+            rounds = rounds.saturating_add(1);
+            // A batch of flood submissions, so the quiet tenant's admission lands
+            // between batches rather than once per submission.
+            for _ in 0..half {
+                if submitted >= LOUD_TOTAL {
+                    break;
+                }
+                submitted = submitted.saturating_add(1);
+                match submit_parked(&mut supervisor, &loud, &gate).await? {
+                    Ok(()) => admitted = admitted.saturating_add(1),
+                    Err(SpawnRefused::TenantAtCapacity { ref tenant, .. }) => {
+                        assert_eq!(
+                            tenant, &loud,
+                            "a refusal named a tenant the flood did not submit for"
+                        );
+                        refused_tenant = refused_tenant.saturating_add(1);
+                    }
+                    Err(SpawnRefused::SupervisorQueueFull { .. }) => {
+                        refused_supervisor = refused_supervisor.saturating_add(1);
+                    }
+                    Err(other) => return Err(format!("the loud tenant was refused: {other}")),
+                }
+                let (in_flight, _) = supervisor.tenant_capacity(&loud);
+                peak_in_flight = peak_in_flight.max(in_flight);
+                assert!(
+                    in_flight <= half,
+                    "the loud tenant held {in_flight} in-flight admissions against a \
+                     ceiling of {half}: one tenant may not hold more than its share"
+                );
+            }
+            if quiet_waits.len() < QUIET_FLOOD_TOTAL {
+                quiet_waits.push(time_quiet_admission(&mut supervisor, &quiet).await?);
+            }
+        }
+        gate.release();
+        let report = supervisor.shutdown().await;
+        assert!(
+            report.stats().completed >= wide(quiet_waits.len())?,
+            "every quiet task the flood admitted reached a terminal outcome \
+             (spawned={} completed={})",
+            report.stats().spawned,
+            report.stats().completed
+        );
+        Ok::<_, String>((
+            submitted,
+            admitted,
+            refused_tenant,
+            refused_supervisor,
+            rounds,
+            peak_in_flight,
+            quiet_waits,
+        ))
+    })?;
+
+    let (submitted, admitted, refused_tenant, refused_supervisor, _rounds, peak, quiet_waits) =
+        flooded;
+    assert_flood_accounted(
+        (submitted, admitted, refused_tenant, refused_supervisor),
+        (peak, half),
+        quiet_waits.len(),
+    );
+
+    let flood = (submitted, peak, half);
+    report_noisy_neighbour(
+        &quiet_waits,
+        (base_p50, base_p99),
+        (flood, (refused_tenant, refused_supervisor)),
+    )
+}
+
+/// The measurement: the quiet tenant's admission wait under the flood, against
+/// the same workload alone (`alone` is its p50 and p99). `flood` is the
+/// submissions, the loud in-flight peak and the ceiling, then the tenant and
+/// supervisor refusals.
+fn report_noisy_neighbour(
+    quiet_waits: &[Duration],
+    alone: (Duration, Duration),
+    flood: ((usize, usize, usize), (usize, usize)),
+) -> TestResult {
+    let ((base_p50, base_p99), ((submitted, peak, half), (refused_tenant, refused_supervisor))) =
+        (alone, flood);
+    let flood_p50 = percentile(quiet_waits, 50);
+    let flood_p99 = percentile(quiet_waits, 99);
+    let ceiling_p99 = percentile_over(quiet_waits, 99, base_p99, QUIET_HOLD);
+    // The measured line the readiness section quotes: per-mille in integers,
+    // this workspace forbids the float casts a ratio of durations would take.
+    let ratio_per_mille = match flood_p99
+        .as_nanos()
+        .saturating_mul(1_000)
+        .checked_div(base_p99.as_nanos().max(1))
+    {
+        Some(ratio) => ratio,
+        None => {
+            lgwks_std::trace::debug!("report_noisy_neighbour: returning an error to the caller");
+            return Err("the flood p99 has no ratio against the baseline".into());
+        }
+    };
+    let mut line = std::io::stdout().lock();
+    writeln!(
+        line,
+        "noisy-neighbour 10k-flood: quiet alone p50 {base_p50:?} p99 {base_p99:?}, under flood \
+         p50 {flood_p50:?} p99 {flood_p99:?} (ratio {ratio_per_mille}\u{2030} of alone, bound \
+         2000\u{2030}); loud in-flight peak {peak} of {half}, refusals tenant {refused_tenant} \
+         supervisor {refused_supervisor}",
+    )?;
+    assert!(
+        flood_p99 <= ceiling_p99,
+        "the quiet tenant's p99 admission wait under a {submitted}-submission flood \
+         ({flood_p99:?}, p50 {flood_p50:?}) is more than twice the {base_p99:?} it \
+         pays alone (ceiling {ceiling_p99:?})"
+    );
+    Ok(())
+}
+
+/// Every tenant of a fleet is admitted at each declared in-flight tier, and the
+/// admission wait at that tier is measured.
+///
+/// Five thousand tenants each submit one unit of work against a supervisor whose
+/// pool is the declared tier, so the tier is the number of admissions that may be
+/// in flight at once and the rest of the fleet is waiting work. At a tier above
+/// the fleet's size nothing waits, which is a fact this test reports rather than
+/// papers over: the ceiling is the pool, and a pool larger than the fleet is not
+/// contention.
+#[test]
+fn every_tenant_of_a_fleet_is_admitted_at_each_declared_in_flight_tier() -> TestResult {
+    /// The in-flight tiers. 100, 1,000 and 10,000 are the issue's numbers; see
+    /// the report for the tier this host could not reach.
+    const TIERS: [usize; 3] = [100, 1_000, 10_000];
+    /// How many tenants submit in one tier.
+    const FLEET: usize = 5_000;
+
+    let runtime = Runtime::new()?;
+    for tier in TIERS {
+        let mut named: Vec<Tenant> = Vec::with_capacity(FLEET);
+        for index in 0..FLEET {
+            named.push(Tenant::new(&format!("fleet-{index}"))?);
+        }
+        let policy = TenancyPolicy::new(tier, FLOOD_QUEUE);
+        let (admitted, p50, p99, contested) = runtime.block_on(async {
+            let mut supervisor = Supervisor::with_tenancy(tier, policy);
+            let mut waits: Vec<Duration> = Vec::with_capacity(FLEET);
+            let mut admitted = 0_usize;
+            let mut contested = 0_usize;
+            for tenant in &named {
+                let started = Instant::now();
+                supervisor
+                    .spawn_for(tenant, |_token| async {})
+                    .await
+                    .map_err(|refusal| {
+                        format!("tenant {tenant} was refused at tier {tier}: {refusal}")
+                    })?;
+                let waited = started.elapsed();
+                if !waited.is_zero() {
+                    contested = contested.saturating_add(1);
+                }
+                admitted = admitted.saturating_add(1);
+                waits.push(waited);
+            }
+            let report = supervisor.shutdown().await;
+            assert_eq!(
+                report.stats().completed,
+                wide(admitted)?,
+                "at tier {tier} every admitted task reached a terminal outcome"
+            );
+            Ok::<_, String>((
+                admitted,
+                percentile(&waits, 50),
+                percentile(&waits, 99),
+                contested,
+            ))
+        })?;
+        assert_eq!(
+            admitted, FLEET,
+            "at tier {tier} every one of {FLEET} tenants was admitted"
+        );
+        // The measured line the readiness section quotes.
+        let mut line = std::io::stdout().lock();
+        let _written = writeln!(
+            line,
+            "tier {tier}: tenants {FLEET} admitted {admitted} contested {contested} \
+             admission-wait p50 {p50:?} p99 {p99:?}",
+        );
+    }
+    Ok(())
+}

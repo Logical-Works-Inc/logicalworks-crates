@@ -263,9 +263,9 @@ replaces = ["a shift-and-mask varint loop written out"]
 
 [[capability]]
 name = "script"
-path = "lgwks_bot::script"
-file = "crates/lgwks-bot/src/script.rs"
-crate = "lgwks_bot"
+path = "lgwks_runtime::script"
+file = "crates/lgwks-runtime/src/script.rs"
+crate = "lgwks_runtime"
 feature = "script"
 default = "on"
 words = ["script", "script!", "flow", "orchestration language"]
@@ -273,9 +273,9 @@ replaces = ["a hand-written orchestration flow"]
 
 [[capability]]
 name = "async"
-path = "lgwks_bot::rt"
-file = "crates/lgwks-bot/src/rt.rs"
-crate = "lgwks_bot"
+path = "lgwks_runtime::rt"
+file = "crates/lgwks-runtime/src/rt.rs"
+crate = "lgwks_runtime"
 feature = "rt"
 default = "on"
 words = ["async", "runtime", "tokio", "spawn", "supervisor", "cancel"]
@@ -283,9 +283,9 @@ replaces = ["tokio as a direct edge", "a JoinHandle stored to keep work alive"]
 
 [[capability]]
 name = "inspect"
-path = "lgwks_bot::inspect"
-file = "crates/lgwks-bot/src/inspect.rs"
-crate = "lgwks_bot"
+path = "lgwks_runtime::inspect"
+file = "crates/lgwks-runtime/src/inspect.rs"
+crate = "lgwks_runtime"
 feature = "inspect"
 default = "off"
 reason = "native tree-sitter grammars cannot build for wasm32-wasip1, which the bot's default set builds; `--features inspect` (or `full`) turns it on and the suite runs it there (ADR 0003)."
@@ -294,9 +294,9 @@ replaces = ["executing untrusted code to decide whether it is safe"]
 
 [[capability]]
 name = "authority"
-path = "lgwks_bot::cap"
-file = "crates/lgwks-bot/src/cap.rs"
-crate = "lgwks_bot"
+path = "lgwks_runtime::cap"
+file = "crates/lgwks-runtime/src/cap.rs"
+crate = "lgwks_runtime"
 feature = "always"
 default = "on"
 words = ["authority", "grant", "capability", "permission"]
@@ -304,9 +304,9 @@ replaces = ["a configuration lookup standing in for a grant"]
 
 [[capability]]
 name = "journal"
-path = "lgwks_bot::journal"
-file = "crates/lgwks-bot/src/journal.rs"
-crate = "lgwks_bot"
+path = "lgwks_runtime::journal"
+file = "crates/lgwks-runtime/src/journal.rs"
+crate = "lgwks_runtime"
 feature = "always"
 default = "on"
 words = ["journal", "durable", "effect record", "replay", "crash recovery"]
@@ -314,9 +314,9 @@ replaces = ["a second record of what happened"]
 
 [[capability]]
 name = "ecs"
-path = "lgwks_bot::ecs"
-file = "crates/lgwks-bot/src/ecs.rs"
-crate = "lgwks_bot"
+path = "lgwks_runtime::ecs"
+file = "crates/lgwks-runtime/src/ecs.rs"
+crate = "lgwks_runtime"
 feature = "ecs"
 default = "on"
 words = ["ecs", "schedule", "change detection", "tick", "observe evaluate execute"]
@@ -324,9 +324,9 @@ replaces = ["a hand-rolled poll loop"]
 
 [[capability]]
 name = "sealed records at rest"
-path = "lgwks_bot::sealed"
-file = "crates/lgwks-bot/src/sealed.rs"
-crate = "lgwks_bot"
+path = "lgwks_runtime::sealed"
+file = "crates/lgwks-runtime/src/sealed.rs"
+crate = "lgwks_runtime"
 feature = "sealed"
 default = "off"
 reason = "Journal and run-store records sealed under fresh ChaCha20-Poly1305 data keys with key destruction as erasure; never built unless selected. One flag: --features sealed (ADR 0003)."
@@ -399,7 +399,7 @@ file = "crates/lgwks-deps/src/lib.rs"
 crate = "lgwks_deps"
 feature = "bevy-app"
 default = "off"
-reason = "the storefront's default is the empty selection; the Bevy runtime set is one flag away and lgwks_bot reaches the ECS it needs through bevy-ecs (ADR 0003)."
+reason = "the storefront's default is the empty selection; the Bevy runtime set is one flag away and lgwks_runtime reaches the ECS it needs through bevy-ecs (ADR 0003)."
 words = ["bevy", "ecs storefront", "bevy-app", "bevy-time", "bevy-state"]
 replaces = ["bevy as a direct edge in any crate"]
 
@@ -677,9 +677,9 @@ replaces = ["opentelemetry as a direct edge", "a bespoke span exporter", "a seco
 
 [[capability]]
 name = "record journal"
-path = "lgwks_bot::journal::RecordJournal"
-file = "crates/lgwks-bot/src/journal/records.rs"
-crate = "lgwks_bot"
+path = "lgwks_runtime::journal::RecordJournal"
+file = "crates/lgwks-runtime/src/journal/records.rs"
+crate = "lgwks_runtime"
 feature = "wire"
 default = "on"
 words = ["durable log", "journal", "write ahead log", "wal", "append only log", "compare and append", "hash chain", "torn tail", "event log", "crash recovery"]
@@ -687,9 +687,9 @@ replaces = ["an append-only file with fsync by hand", "a Vec of events lost on r
 
 [[capability]]
 name = "environment fence"
-path = "lgwks_bot::broker::Broker"
-file = "crates/lgwks-bot/src/broker.rs"
-crate = "lgwks_bot"
+path = "lgwks_runtime::broker::Broker"
+file = "crates/lgwks-runtime/src/broker.rs"
+crate = "lgwks_runtime"
 feature = "always"
 default = "on"
 words = ["fencing token", "stale owner", "split brain", "takeover", "generation", "epoch", "withdraw an operation", "kill switch", "offline bound", "lease"]
@@ -697,9 +697,9 @@ replaces = ["a generation counter and a check by hand", "a lease timer a clock c
 
 [[capability]]
 name = "record projection"
-path = "lgwks_bot::RecordProjection"
-file = "crates/lgwks-bot/src/ecs/projection.rs"
-crate = "lgwks_bot"
+path = "lgwks_runtime::RecordProjection"
+file = "crates/lgwks-runtime/src/ecs/projection.rs"
+crate = "lgwks_runtime"
 feature = "ecs"
 default = "on"
 words = ["read model", "materialized view", "event sourcing", "fold over a log", "rebuild from journal", "deterministic replay", "catch up"]
@@ -707,9 +707,9 @@ replaces = ["a read model rebuilt by hand", "a fold over a BTreeMap of your own"
 
 [[capability]]
 name = "durable stop"
-path = "lgwks_bot::script::JournaledCancel"
-file = "crates/lgwks-bot/src/script/journaled_cancel.rs"
-crate = "lgwks_bot"
+path = "lgwks_runtime::script::JournaledCancel"
+file = "crates/lgwks-runtime/src/script/journaled_cancel.rs"
+crate = "lgwks_runtime"
 feature = "script"
 default = "on"
 words = ["durable cancellation", "cancel survives restart", "journaled cancel", "resume cancellation", "stop a run across a crash"]
@@ -717,9 +717,9 @@ replaces = ["a cancel flag in a database row", "a token plus a journal entry kep
 
 [[capability]]
 name = "app authentication"
-path = "lgwks_bot::app::Principal"
-file = "crates/lgwks-bot/src/app/auth.rs"
-crate = "lgwks_bot"
+path = "lgwks_runtime::app::Principal"
+file = "crates/lgwks-runtime/src/app/auth.rs"
+crate = "lgwks_runtime"
 feature = "edge"
 default = "on"
 words = ["bearer key", "authenticate request", "api key", "401 at the edge", "authorization header"]
@@ -727,9 +727,9 @@ replaces = ["a key in a JSON body", "an auth middleware beside the app"]
 
 [[capability]]
 name = "recorded instant"
-path = "lgwks_bot::kernel::clock::RecordedInstant"
-file = "crates/lgwks-bot/src/clock/epoch.rs"
-crate = "lgwks_bot"
+path = "lgwks_runtime::kernel::clock::RecordedInstant"
+file = "crates/lgwks-runtime/src/clock/epoch.rs"
+crate = "lgwks_runtime"
 feature = "wire"
 default = "on"
 words = ["epoch timestamp", "record a time", "seeded clock", "replay a timestamp", "unix nanos"]
@@ -737,9 +737,9 @@ replaces = ["SystemTime in a record", "a timestamp a simulation cannot replay"]
 
 [[capability]]
 name = "kernel surface"
-path = "lgwks_bot::kernel"
-file = "crates/lgwks-bot/src/kernel.rs"
-crate = "lgwks_bot"
+path = "lgwks_runtime::kernel"
+file = "crates/lgwks-runtime/src/kernel.rs"
+crate = "lgwks_runtime"
 feature = "wire"
 default = "on"
 words = ["supported runtime parts", "host flows", "journal broker lease", "compatibility promise", "build a runtime"]

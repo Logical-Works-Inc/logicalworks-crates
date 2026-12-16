@@ -4,7 +4,7 @@ Three instruments live here. The first two are each their own Cargo workspace
 root, so neither is seen by the estate's dependency contract; the third is an
 example of `lgwks_ast`.
 
-- **The `lgwks_bot` rig** (this directory), which measures the bot against a
+- **The `lgwks_runtime` rig** (this directory), which measures the bot against a
   hand-rolled baseline doing the same work. Pages: [headline](bot-headline.md),
   [per-stage profile and allocations](bot-profile.md), [method](bot-method.md),
   [analysis](bot-analysis.md), [defects, exclusions and what the multiplier
@@ -22,9 +22,9 @@ example of `lgwks_ast`.
 
 ---
 
-# The `lgwks_bot` benchmark rig
+# The `lgwks_runtime` benchmark rig
 
-This directory measures `lgwks_bot` against a hand-rolled baseline that performs
+This directory measures `lgwks_runtime` against a hand-rolled baseline that performs
 the *same work*, and reports where the bot is faster, where it is slower, and by
 how much. It is a measurement instrument, not a consumer of the crate: it is its
 own Cargo workspace root so that the estate's dependency contract never sees it,
@@ -34,8 +34,8 @@ and it is not published.
 
 | directory | measures | build |
 |---|---|---|
-| `bench/` (this one) | the **synchronous** ECS schedule against a hand-rolled loop | `lgwks_bot` with `script` and `ephemeral` added for the durable bin, so the `rt` edge is compiled here too |
-| `bench/async/` | `lgwks_bot::rt` against **pinned raw Tokio**, matched semantics | `lgwks_bot` with `rt`, plus a raw `tokio` edge the estate never authors |
+| `bench/` (this one) | the **synchronous** ECS schedule against a hand-rolled loop | `lgwks_runtime` with `script` and `ephemeral` added for the durable bin, so the `rt` edge is compiled here too |
+| `bench/async/` | `lgwks_runtime::rt` against **pinned raw Tokio**, matched semantics | `lgwks_runtime` with `rt`, plus a raw `tokio` edge the estate never authors |
 
 They are separate roots rather than two binaries here because Cargo features are
 per-package and not per-binary: a second binary in this workspace would have

@@ -16,8 +16,8 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
-use lgwks_bot::script::{FlowError, Scope, approval, remember, retry};
-use lgwks_bot::task::{Task, task};
+use lgwks_runtime::script::{FlowError, Scope, approval, remember, retry};
+use lgwks_runtime::task::{Task, task};
 
 use crate::world::{ATTEMPTS, Call, STEP_WEIGHTS, World};
 

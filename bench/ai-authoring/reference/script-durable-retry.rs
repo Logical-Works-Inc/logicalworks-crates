@@ -9,7 +9,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use lgwks_bot::script::{FlowError, Scope, Tenant};
+use lgwks_runtime::script::{FlowError, Scope, Tenant};
 
 pub use ai_task_support::durable::RecoverError; // script arm
 
@@ -19,7 +19,7 @@ fn deadline(cause: impl std::fmt::Debug) -> RecoverError {
     RecoverError::Deadline
 }
 
-lgwks_bot::script! {
+lgwks_runtime::script! {
     /// Wait for the release file, then hand back the settled status.
     flow await_release(dir: PathBuf, status: String, deadline: Duration) -> String:
         let started = std::time::Instant::now()
@@ -28,7 +28,7 @@ lgwks_bot::script! {
                 fail with "deadline"
             if std::path::Path::new(&dir.join("release")).exists():
                 give back status
-            lgwks_bot::rt::time::sleep(std::time::Duration::from_millis(100)).await
+            lgwks_runtime::rt::time::sleep(std::time::Duration::from_millis(100)).await
         fail with "release never appeared"
 }
 

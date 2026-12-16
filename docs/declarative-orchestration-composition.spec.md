@@ -90,7 +90,7 @@ reference or `DerefMut` escape. The host is the supported executor. This
 prevents accidental bypass inside the SDK; arbitrary in-process Rust still
 requires a sandbox when confinement is needed.
 
-`lgwks_bot` owns generic orchestration and local adapters. Intelligence/planning,
+`lgwks_runtime` owns generic orchestration and local adapters. Intelligence/planning,
 context policy, durable storage, authorization, sandboxing and workspaces
 remain narrow integration boundaries with Forge, Logical-DB, Secure-Authority,
 Nova, Moo and Sentinel where those products are installed. None is a mandatory

@@ -1,7 +1,7 @@
 //! The numbers a measurement reports: nearest-rank percentiles and the
 //! process's resident set.
 //!
-//! `crates/lgwks-bot/examples/support/measure.rs` holds the same nearest-rank
+//! `crates/lgwks-runtime/examples/support/measure.rs` holds the same nearest-rank
 //! rule, but it cannot be included here: it keeps its percentiles private to a
 //! `Summary` that prints a line and offers no maximum, so including it would
 //! leave dead code behind and no way to hand the numbers to a JSON writer. The

@@ -11,7 +11,7 @@ prior_knowledge:
     one wins", and that a transport error after a write means the write did not
     happen. Both assumptions are wrong, and this journey is where they learn it.
 start:
-  installation: lgwks-bot built; a durable store the process can write.
+  installation: lgwks-runtime built; a durable store the process can write.
   state: a registry list that may declare one identifier twice, and an effect
     whose outcome append can commit while its reply is lost.
 success:

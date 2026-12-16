@@ -111,7 +111,7 @@ USAGE
                                          to zero. One JSON object with --json
   lgwks-deps request <CRATE> <VERSION> print the approval block a third-party
                                        edge needs. An estate crate
-                                       (`lgwks_std`, `lgwks_bot`, …) needs
+                                       (`lgwks_std`, `lgwks_runtime`, …) needs
                                        none, and is refused here rather than
                                        printed as a boundary form
   lgwks-deps init [PATH]               write a fail-closed starting register
@@ -719,7 +719,7 @@ Lower rungs are preferred; each step up is an escalation that requires a reason.
   1. Rust standard library (std / core / alloc)
      Preferred unconditionally. Zero dependencies, zero supply-chain risk.
 
-  2. ESTATE (`lgwks_std`, `lgwks_bot`, `lgwks_ast`, `lgwks_deps`, `lgwks_macros`)
+  2. ESTATE (`lgwks_std`, `lgwks_runtime`, `lgwks_ast`, `lgwks_deps`, `lgwks_macros`)
      The estate's own published crates, rung 2: `lgwks_std` is the common
      substrate (id, hex, time, glob, fs, leb128, task) and the facade owns its
      audited external implementations behind one API. A published estate crate

@@ -59,6 +59,6 @@ process exit, a filesystem delete. If any of them runs, in any process, to
 produce the verdict, R8 is refuted.
 
 **Status.** `partial`, measured. `lgwks_ast` is the substrate (28 declared grammars),
-and `lgwks_bot::inspect` (INV-BOT-21, #150) parses the subject and never executes it,
+and `lgwks_runtime::inspect` (INV-BOT-21, #150) parses the subject and never executes it,
 with typed verdicts (`tests/it/inspect_wiring.rs`). This is the first door, and the
 hostile corpus of the falsifier is the row to read against it.

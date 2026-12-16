@@ -7,7 +7,7 @@
 //!
 //! The stream is the crate's own [`lgwks_std::seeded::Seeded`], the estate's one
 //! deterministic stream (INV-STD-SEEDED-1), so a seed recorded against these
-//! families draws the same words as the same seed in `lgwks_bot`'s, `lgwks_ast`'s
+//! families draws the same words as the same seed in `lgwks_runtime`'s, `lgwks_ast`'s
 //! and `lgwks_deps`' simulations, and as a caller's own `Seeded`. The fixture
 //! once carried a private xorshift64* generator; a second generator is a second
 //! meaning for every seed.

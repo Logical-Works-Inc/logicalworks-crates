@@ -25,9 +25,9 @@
 
 use std::time::{Duration, Instant};
 
-use lgwks_bot::rt::supervise::{SpawnRefused, Supervisor};
-use lgwks_bot::rt::tenancy::TenancyPolicy;
-use lgwks_bot::script::{FlowError, Tenant};
+use lgwks_runtime::rt::supervise::{SpawnRefused, Supervisor};
+use lgwks_runtime::rt::tenancy::TenancyPolicy;
+use lgwks_runtime::script::{FlowError, Tenant};
 use lgwks_std::trace::info;
 
 /// The pool both arms run under; each tenant's ceiling is half of it, so the

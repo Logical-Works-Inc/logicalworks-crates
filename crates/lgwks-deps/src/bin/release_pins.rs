@@ -1,8 +1,11 @@
 //! `release-pins`: cut a release in one command.
 //!
 //! ```text
-//! release-pins [--root DIR] <package> <version> [<package> <version> ...]
+//! release-pins [--root DIR] [--restart] <package> <version> [<package> <version> ...]
 //! ```
+//!
+//! `--restart` lets a version go lower, for a package a rename restarted
+//! (ADR 0052: `lgwks_runtime` began again at 0.1.0); every other check holds.
 //!
 //! Every site a cut pins moves with the manifests it names: each member's
 //! `[package] version`, its row in the root `[workspace.dependencies]`, its row
@@ -37,14 +40,17 @@ use std::io::{self, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use lgwks_deps::release_pins::{CutError, Release, cut, read_tree, write_tree};
+use lgwks_deps::release_pins::{CutError, Release, Site, cut, read_tree, restart, write_tree};
+
+/// The library door a run writes through: [`cut`], or [`restart`] under `--restart`.
+type Door = fn(&[Site], &[Release]) -> Result<Vec<Site>, CutError>;
 
 /// The most `<package> <version>` pairs one run takes: a member each.
 const MAX_PAIRS: usize = 64;
 
 /// How to call the binary, printed with an argument error.
 const USAGE: &str =
-    "usage: release-pins [--root DIR] <package> <version> [<package> <version> ...]";
+    "usage: release-pins [--root DIR] [--restart] <package> <version> [<package> <version> ...]";
 
 /// What to do after an I/O error: files written before it stay written, and
 /// cargo refuses `--locked` on the half-cut tree.
@@ -93,6 +99,8 @@ struct Request {
     root: PathBuf,
     /// The versions to cut, by package.
     plan: Vec<Release>,
+    /// The door the plan goes through.
+    door: Door,
 }
 
 /// Logs `failure` at the site that produced it, then hands it back as the `Err`.
@@ -104,6 +112,7 @@ fn fail<T>(failure: Failure, site: &'static str) -> Result<T, Failure> {
 /// The request `arguments` make: an optional `--root` and the pairs.
 fn parse(arguments: impl Iterator<Item = OsString>) -> Result<Request, Failure> {
     let mut root = PathBuf::from(".");
+    let mut door: Door = cut;
     let mut positional: Vec<String> = Vec::new();
     let mut arguments = arguments;
     while let Some(argument) = arguments.next() {
@@ -115,6 +124,8 @@ fn parse(arguments: impl Iterator<Item = OsString>) -> Result<Request, Failure> 
                 return fail(Failure::RootMissing, "parse");
             };
             root = PathBuf::from(directory);
+        } else if text == "--restart" {
+            door = restart;
         } else if positional.len() >= MAX_PAIRS.saturating_mul(2) {
             return fail(Failure::TooManyPairs, "parse");
         } else {
@@ -132,13 +143,13 @@ fn parse(arguments: impl Iterator<Item = OsString>) -> Result<Request, Failure> 
         };
         plan.push((package, version));
     }
-    Ok(Request { root, plan })
+    Ok(Request { root, plan, door })
 }
 
 /// Cuts the tree at the request's root and reports each file written.
 fn run(request: &Request, out: &mut impl Write) -> Result<(), Failure> {
     let before = read_tree(&request.root).map_err(Failure::Cut)?;
-    let after = cut(&before, &request.plan).map_err(Failure::Cut)?;
+    let after = (request.door)(&before, &request.plan).map_err(Failure::Cut)?;
     let written = write_tree(&request.root, &before, &after).map_err(Failure::Cut)?;
     for label in &written {
         writeln!(out, "wrote {label}").map_err(Failure::Output)?;

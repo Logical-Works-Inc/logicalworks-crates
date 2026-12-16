@@ -25,7 +25,7 @@ two oracle tasks, 40 trials per arm:
 | arm | full pass | sheet API used | hand-rolled `std::thread` | mean repairs | mean lines |
 |---|---:|---:|---:|---:|---:|
 | `futures` combinators | 39/40 | 40/40 | 0/40 | 0.15 | 37 |
-| old `lgwks_bot::rt` | 38/40 | 38/40 | 1/40 | 0.85 | 68 |
+| old `lgwks_runtime::rt` | 38/40 | 38/40 | 1/40 | 0.85 | 68 |
 | `script`/`task` facade | 37/40 | 12/40 | 24/40 | 0.75 | 140 |
 | facade + `FanOut` | 37/40 | 31/40 | 8/40 | 1.07 | 70 |
 
@@ -33,7 +33,7 @@ Pass rate does not separate the arms at ten trials per cell; what does is that
 only 12 of 40 facade solutions used the facade, and `futures` did the same work in
 about a quarter of the facade's lines.
 
-The oracle does not ask for what `lgwks_bot` adds over `futures` (durable steps,
+The oracle does not ask for what `lgwks_runtime` adds over `futures` (durable steps,
 authority, repair), so this does not say the crate has no case; it says the case
 has not been measured on tasks that ask for it
 ([#270](https://github.com/Logical-Works-Inc/logicalworks-crates/issues/270)). Until
@@ -51,7 +51,7 @@ comparator fails exactly the guarantee clauses on every trial: the flood, the
 orphan and the promptness of the cancel; the isolation, both refusals and the
 mixed thousand; the drop-duplicate and the kill-duplicate. Each oracle's negative
 control is a committed reference `futures` solution failing it with a committed
-`lgwks_bot` solution passing it, quoted in the README.
+`lgwks_runtime` solution passing it, quoted in the README.
 
 What this does and does not move. The `script!` arm is measured for the first
 time and holds: 60 of 60 full passes across the three tasks. The `futures`
@@ -63,7 +63,7 @@ the Python runner stays deleted), and the README gives its exact command and its
 planned scale (990 trials).
 
 What ran, at HEAD, for free, was a dry run of all 33 cells (`runs/20261016T225212Z-dry`;
-every `lgwks_bot` and `lexicon` cell passes every clause, `futures` fails
+every `lgwks_runtime` and `lexicon` cell passes every clause, `futures` fails
 exactly the guarantee clauses). The six mutant controls ran too
 (`runs/20261016T225558Z-mutants`; every mutant fails its intended clauses,
 none survives). So did five journeys through the shipped binary under real
@@ -71,7 +71,7 @@ cargo (a mutant the oracle cannot catch exits 1, an oracle past its bound is
 recorded as `timeout`, a `kill -9` and `--resume` leave no process behind).
 The README's per-task table says which arm wins where it is measured. So the
 frontier claim now rests on two legs: the authority axis above, and a
-measured authoring comparison on guarantee tasks where every `lgwks_bot` arm
+measured authoring comparison on guarantee tasks where every `lgwks_runtime` arm
 beats the ecosystem standard. No model run has separated the arms.
 
 The model half ran first on 2026-10-17: one model (OpenCode's Go muse 1.3), 165

@@ -9,7 +9,7 @@ prior_knowledge:
     "at-least-once" is free. Both are wrong without a store, and this journey is
     where they learn which claim they are actually holding.
 start:
-  installation: "lgwks-bot built with `script`; optionally a store directory the process can write."
+  installation: "lgwks-runtime built with `script`; optionally a store directory the process can write."
   state: a task whose steps are durable work, and a process that may be killed
     between two of them.
 success:

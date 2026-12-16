@@ -11,8 +11,8 @@ use std::io;
 use std::num::ParseIntError;
 use std::path::PathBuf;
 
-use lgwks_bot::script::{DecisionError, FlowError};
-use lgwks_bot::task::{HostError, StoreError};
+use lgwks_runtime::script::{DecisionError, FlowError};
+use lgwks_runtime::task::{HostError, StoreError};
 use lgwks_std::hash::DigestParseError;
 use lgwks_std::seeded::DrawError;
 

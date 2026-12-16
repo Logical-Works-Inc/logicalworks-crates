@@ -10,7 +10,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use lgwks_bot::clock::Clock;
+use lgwks_runtime::clock::Clock;
 
 use crate::args::Args;
 use crate::error::BenchError;
@@ -134,7 +134,7 @@ pub(crate) fn measure(
     let started = Instant::now();
     let samples = pool(runs, WORKERS, |ordinal| {
         let at = Instant::now();
-        let finish = lgwks_bot::rt::runtime::block_on(complete(fleet.rig(ordinal), ordinal, delay))?;
+        let finish = lgwks_runtime::rt::runtime::block_on(complete(fleet.rig(ordinal), ordinal, delay))?;
         Ok(Sample {
             micros: micros(at.elapsed()),
             finish,

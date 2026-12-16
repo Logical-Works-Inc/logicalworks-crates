@@ -35,7 +35,7 @@ To read one failed job, run `gh run view <run-id> --log-failed`.
 | `simulation-evidence` | Simulations below half of the tests | Add real `sim_` tests, in a change that adds tests |
 | `tests`, `tests-bot-full`, `tests-std-full`, `tests-linux` | A failing test | Reproduce with `cargo nextest run --locked -p <crate> -E 'test(<name>)'` |
 | `gate-parity` | `ci.yml` and the lane table disagree, or a self-hosted runner is named | Fix the side that diverged (INV-CI-RUNNER-CLASS-1) |
-| `readme-quickstart` | The root `README.md` snippet differs from `crates/lgwks-bot/examples/quickstart.rs` | Make them match |
+| `readme-quickstart` | The root `README.md` snippet differs from `crates/lgwks-runtime/examples/quickstart.rs` | Make them match |
 | `target-matrix` | A feature that does not compile for a declared target | Gate it by target, or add a default exemption with its reason in ADR 0003 |
 | `advisories` | A new RustSec advisory | Upgrade, or assess its id in `SECURITY.md` and `.cargo/audit.toml` (INV-SEC-AUDIT-1) |
 | `format`, `lint`, `compile` | `cargo fmt`, clippy or a build | Fix the code. A silencing attribute needs a `reason` |

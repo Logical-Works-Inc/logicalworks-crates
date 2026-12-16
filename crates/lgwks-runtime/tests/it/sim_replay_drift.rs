@@ -1,0 +1,548 @@
+//! Seeded drift: a run recorded under one definition, resumed under another.
+//!
+//! T15 asks for a typed incompatibility *before* any new effect, and for a
+//! replayed model result to incur no new request. Both are properties of a
+//! decision made from a definition identity, so both are exercised here across
+//! the four ways a definition can move — its revision, its input, its shape, and
+//! its durable-value schema — for two tenants over separate stores, at every seed
+//! a band cuts.
+//!
+//! Why a simulation rather than four named assertions. The property is a
+//! *refusal*: the interesting failure is a drift kind that slips through a check
+//! written for the others, and a sweep over seeds catches that by construction
+//! where four tests would each pass against a check that only answers its own
+//! case. The trace hash is what makes the sweep cheap: two runs of one seed must
+//! agree on every refusal, so a check that consulted the clock, the OS or an
+//! unseeded source shows up as a hash difference rather than as an
+//! intermittently green assertion.
+//!
+//! What is real and what is virtual follows the shared harness: the real
+//! [`Host`], the real [`RunStore`] over a real file, the real
+//! [`DefinitionIdentity`] and the real refusal. Only the seed is virtualised, and
+//! it is the only thing the scenario draws from. Nothing here reads a run id or
+//! a path into the trace — both are minted per attempt — so a seed replays to the
+//! same hash.
+//!
+//! Two things are deliberately *not* claimed, and both are stated in the family
+//! that would otherwise imply them:
+//!
+//! - Two tenants here are two **stores**, one file per tenant, which is what
+//!   `HostBuilder::run_store` builds. Cross-tenant isolation over one shared file
+//!   is `task_resume.rs`'s row and this file does not restate it.
+//! - "Step order" is the *shape* of the flow — how many durable steps the
+//!   definition declares — because that is the only form of it a step key cannot
+//!   see. Two adjacent steps permuted inside the same shape keep every path and
+//!   every recorded value, so nothing there is a drift and pretending otherwise
+//!   would be refusing a sound resume.
+//! - The store's *format* version is not a definition axis at all: a `\x01` store
+//!   has no records to disagree with, so it is refused at open rather than
+//!   refused as a drift. `a_pre_version_store_is_refused_naming_both_versions`
+//!   keeps that separate on purpose — the refusal says "wrong version", not
+//!   "wrong definition", because those two send an operator to different places.
+
+// A run store needs the `script` surface to be durable at all and `ephemeral`
+// to mint the run identity its records are keyed by, so this target is gated on
+// exactly those two — the same gate `task_resume.rs` and `sim_task_resume.rs`
+// carry, and for the same reason.
+#![cfg(all(feature = "script", feature = "ephemeral"))]
+
+use crate::sim;
+
+use crate::band_family;
+
+use std::error::Error;
+use std::future::Future;
+use std::path::{Path, PathBuf};
+use std::pin::Pin;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use crate::resume_fixtures as shared;
+
+use shared::{ran, record_run};
+
+use lgwks_runtime::effect::InputIdentity;
+use lgwks_runtime::script::{FlowError, Scope, remember};
+use lgwks_runtime::task::{
+    DefinitionIdentity, Disposition, Drift, Host, RunStore, StoreError, Task, task,
+};
+
+type TestResult = Result<(), Box<dyn Error>>;
+
+/// The task every scenario here runs, and the one its definition names.
+const TASK: &str = "drift";
+/// The definition revision the first attempt declares.
+const FIRST_REVISION: u64 = 7;
+/// The durable-value schema the first attempt declares.
+const FIRST_CODEC: &str = "lgwks.bot.schema.v1.model-answer";
+/// The schema a later attempt declares instead.
+const SECOND_CODEC: &str = "lgwks.bot.schema.v2.model-answer";
+/// How many durable steps the definition declares, under both attempts.
+const STEPS: usize = 2;
+/// The input the first attempt is given, in the families that fix it.
+const FIRST_INPUT: u32 = 3;
+/// The two tenants this file sweeps, so a refusal for one is never the other's.
+const TENANTS: [&str; 2] = ["acme", "widget"];
+
+// ── The task ────────────────────────────────────────────────────────────────
+
+/// The future the task body returns.
+///
+/// `Pin<Box<dyn Future>>` because `Task` stores its body's own future type and
+/// the point of this file is what the store and the report do, not what the
+/// unboxed form looks like; the front door's own test covers that.
+type BodyFuture = Pin<Box<dyn Future<Output = Result<u32, FlowError>>>>;
+
+/// The task type [`drift_task`] builds: a named function pointer returning a
+/// named future, so one body has one type every call site can pass.
+type DriftTask = Task<fn(Scope, Job) -> BodyFuture>;
+
+/// How many times a step's body has been constructed.
+///
+/// What stands in for "a new model request". The counter moves inside
+/// `remember`'s closure, which is only reached *after* the record lookup, so a
+/// replay that returned its recorded value never moves it — and a body that was
+/// constructed but never polled also does not, which is what separates "the
+/// value was replayed" from "the body was rebuilt and thrown away".
+static BODY_CONSTRUCTIONS: AtomicU64 = AtomicU64::new(0);
+
+/// The count of bodies constructed since the process started.
+fn constructions() -> u64 {
+    BODY_CONSTRUCTIONS.load(Ordering::SeqCst)
+}
+
+/// What one task run is given: the input, and where its step markers live.
+///
+/// A struct rather than two parameters, because the task's input type is what the
+/// `Task` body takes and a pair would force every call site to name both in the
+/// right order.
+#[derive(Debug, Clone)]
+struct Job {
+    /// The value the task was asked to run over.
+    input: u32,
+    /// Where the steps write their run markers.
+    dir: PathBuf,
+}
+
+/// One durable step.
+async fn durable_step(
+    scope: &Scope,
+    step: &'static str,
+    value: u32,
+    dir: &Path,
+) -> Result<u32, FlowError> {
+    let dir = dir.to_path_buf();
+    remember(scope, step, || async move {
+        BODY_CONSTRUCTIONS.fetch_add(1, Ordering::SeqCst);
+        record_run(&dir, step)?;
+        Ok::<_, FlowError>(value)
+    })
+    .await
+}
+
+/// The task body: two durable steps whose values sum.
+fn drift_body(scope: Scope, job: Job) -> BodyFuture {
+    Box::pin(async move {
+        let first = durable_step(&scope, "alpha", job.input, &job.dir).await?;
+        let second = durable_step(&scope, "beta", job.input.saturating_add(1), &job.dir).await?;
+        Ok(first.saturating_add(second))
+    })
+}
+
+/// The task this file drives.
+fn drift_task() -> Result<DriftTask, FlowError> {
+    task(TASK, drift_body)
+}
+
+// ── One attempt, and the resume that must refuse it ─────────────────────────
+
+/// How a definition moved between the two attempts.
+///
+/// One arm per axis, because each names a different repair and a drift check
+/// written for the others would not catch it. The order is fixed so a seed's
+/// draws stay aligned with its recorded trace.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DriftKind {
+    /// The definition revision the caller declares changed.
+    Revision,
+    /// The input the run was given changed.
+    Input,
+    /// The shape of the flow changed: a different number of durable steps.
+    Order,
+    /// The declared schema of the durable values changed.
+    Schema,
+    /// Nothing changed, which is the control every other arm is measured against.
+    None,
+}
+
+impl DriftKind {
+    /// The four arms that move an axis, in a fixed order.
+    const DRIFTED: [Self; 4] = [Self::Revision, Self::Input, Self::Order, Self::Schema];
+
+    /// Every arm, in a fixed order.
+    const ALL: [Self; 5] = [
+        Self::None,
+        Self::Revision,
+        Self::Input,
+        Self::Order,
+        Self::Schema,
+    ];
+
+    /// The tag recorded in the trace, stable under any change to `Debug`.
+    const fn tag(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Revision => "revision",
+            Self::Input => "input",
+            Self::Order => "order",
+            Self::Schema => "schema",
+        }
+    }
+
+    /// The axis a resume under this kind must report, or `None` for the control.
+    ///
+    /// The expectation is stated here rather than read back from what the run
+    /// produced, so a check that stopped discriminating would fail against this
+    /// table rather than against itself.
+    const fn expects(self) -> Option<&'static str> {
+        match self {
+            Self::None => None,
+            Self::Revision => Some("definition"),
+            Self::Input => Some("input"),
+            Self::Order => Some("order"),
+            Self::Schema => Some("schema"),
+        }
+    }
+
+    /// The identity the resume declares, given the one the first attempt used.
+    fn declare(self, first: &DefinitionIdentity) -> DefinitionIdentity {
+        match self {
+            Self::None => first.clone(),
+            Self::Revision => DefinitionIdentity::new(
+                first.name(),
+                first.revision().saturating_add(1),
+                first.input(),
+                first.steps(),
+            )
+            .with_codec(first.codec()),
+            Self::Input => DefinitionIdentity::new(
+                first.name(),
+                first.revision(),
+                input_digest(first.input(), true),
+                first.steps(),
+            )
+            .with_codec(first.codec()),
+            Self::Order => DefinitionIdentity::new(
+                first.name(),
+                first.revision(),
+                first.input(),
+                first.steps().saturating_add(1),
+            )
+            .with_codec(first.codec()),
+            Self::Schema => DefinitionIdentity::new(
+                first.name(),
+                first.revision(),
+                first.input(),
+                first.steps(),
+            )
+            .with_codec(SECOND_CODEC),
+        }
+    }
+}
+
+/// The content digest of an input, as [`Host::definition`] is given it.
+///
+/// `bumped` is how the `Input` arm changes one axis and no other: the same
+/// integer shifted by one, so the digest differs and nothing else does.
+fn input_digest(input: lgwks_std::hash::Digest, bumped: bool) -> lgwks_std::hash::Digest {
+    if !bumped {
+        return input;
+    }
+    // A different integer, and nothing else. Written through the same one
+    // constructor as every other digest here, so the two differ in the value and
+    // in nothing about how it was framed.
+    input_digest_value(u32::MAX)
+}
+
+/// What one scenario observed, as values rather than prose.
+#[derive(Debug)]
+struct Observed {
+    /// How many records the store holds for the run.
+    records: usize,
+    /// The resumed attempt's disposition.
+    disposition: Disposition,
+    /// The axis the refusal named, if it refused.
+    drift: Option<&'static str>,
+    /// How many durable bodies the resume constructed.
+    constructions: u64,
+    /// How many times each step's body ran during the resume.
+    markers: (u32, u32),
+}
+
+/// A scratch directory removed when the test ends, however it ends.
+struct Scratch(std::path::PathBuf);
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        if let Err(error) = std::fs::remove_dir_all(&self.0) {
+            lgwks_std::trace::debug!(error = %error, "a scratch directory was not removed");
+        }
+    }
+}
+
+/// A host for `tenant`, whose store is `<dir>/<tenant>.runstore`.
+///
+/// The builder takes the *directory* and names the file after the tenant, which
+/// is what makes two tenants pointed at one directory share no file. The path is
+/// therefore recomputed from the directory wherever the file itself is read, and
+/// the two must not drift — hence the [`store_path`] helper rather than a second
+/// spelling of the same filename.
+fn host_for(tenant: &str, dir: &Path) -> Result<Host, Box<dyn Error>> {
+    Ok(Host::builder(tenant)?.run_store(dir)?.build()?)
+}
+
+/// Where the store for `tenant` lives under `dir`.
+fn store_path(dir: &Path, tenant: &str) -> PathBuf {
+    dir.join(format!("{tenant}.runstore"))
+}
+
+/// The identity the first attempt records under.
+fn first_identity(host: &Host, input: u32, codec: &str) -> DefinitionIdentity {
+    host.definition(TASK, FIRST_REVISION, Some(input_digest_value(input)), STEPS)
+        .with_codec(codec)
+}
+
+/// The content digest of one integer, as [`Host::definition`] is given it.
+fn input_digest_value(input: u32) -> lgwks_std::hash::Digest {
+    let mut hasher = lgwks_std::hash::Hasher::new();
+    input.write_identity(&mut hasher);
+    hasher.finalize()
+}
+
+/// The drift kind this seed chose, drawn from `table` by `sim`.
+///
+/// One draw for every family that draws one, because two draws spelled out are
+/// two places the draw order could move — and a draw order that moves silently
+/// renumbers every other family's trace without failing anything. A draw past
+/// the table is refused with its seed rather than read as some other arm.
+fn drawn(sim: &mut sim::Sim, table: &[DriftKind]) -> Result<DriftKind, Box<dyn Error>> {
+    let drawn = usize::try_from(sim.rng().below(u32::try_from(table.len())?))?;
+    table
+        .get(drawn)
+        .copied()
+        .ok_or_else(|| format!("seed {} drew arm {drawn} of {}", sim.seed, table.len()).into())
+}
+
+/// A stable number per axis, so a trace compares runs rather than rendered text.
+fn axis_id(axis: &str) -> u64 {
+    match axis {
+        "definition" => 1,
+        "input" => 2,
+        "order" => 3,
+        "schema" => 4,
+        _ => 0,
+    }
+}
+
+/// Run the first attempt under `input`, then resume it under `drift`, and
+/// observe both.
+fn attempt(
+    dir: &Path,
+    tenant: &str,
+    input: u32,
+    codec: &str,
+    drift: DriftKind,
+) -> Result<Observed, Box<dyn Error>> {
+    let host = host_for(tenant, dir)?;
+    let work = drift_task()?;
+    let first = first_identity(&host, input, codec);
+    let second = drift.declare(&first);
+    let job = Job {
+        input,
+        dir: dir.to_path_buf(),
+    };
+
+    let before = constructions();
+    let initial = lgwks_runtime::script::block_on(host.run_under(&first, &work, job.clone()));
+    if initial.disposition() != Disposition::Succeeded {
+        let refusal = Err(format!(
+            "the first attempt must succeed for the row to mean anything: {:?}",
+            initial.error()
+        )
+        .into());
+        lgwks_std::trace::debug!(error = ?refusal.as_ref().err(), "attempt: returning an error to the caller");
+        return refusal;
+    }
+    assert_eq!(
+        constructions().saturating_sub(before),
+        u64::try_from(STEPS)?,
+        "the first attempt constructs every durable step exactly once"
+    );
+    let run = initial
+        .run_id()
+        .ok_or("a stored run must name its run id")?;
+    drop(initial);
+    drop(host);
+
+    // The resume is on a *fresh* host over a *fresh* handle: the claim is about a
+    // restart, and a resume on the handle that wrote the records proves only that
+    // a map still had its entries.
+    let resumed_host = host_for(tenant, dir)?;
+    let before = constructions();
+    let markers_before = (ran(dir, "alpha")?, ran(dir, "beta")?);
+    let resumed =
+        lgwks_runtime::script::block_on(resumed_host.resume_under(run, &second, &work, job));
+    let built = constructions().saturating_sub(before);
+    let markers_after = (ran(dir, "alpha")?, ran(dir, "beta")?);
+
+    let records = RunStore::open(store_path(dir, tenant))?.record_count(run);
+    Ok(Observed {
+        records,
+        disposition: resumed.disposition(),
+        drift: resumed.error().and_then(drift_axis),
+        constructions: built,
+        markers: (
+            markers_after.0.saturating_sub(markers_before.0),
+            markers_after.1.saturating_sub(markers_before.1),
+        ),
+    })
+}
+
+/// The typed `Drift` a refusal carries, or `None` for any other error.
+///
+/// The exact variant, cloned out of the refusal, so a caller asserts against the
+/// crate's own vocabulary rather than against a rendering of it. `match *error`
+/// with a `ref` binding is the spelling the workspace's `pattern_type_mismatch`
+/// rule requires: matching a `&FlowError` with an owned pattern is a lint error,
+/// and the clone is the one the clone-free rule permits because the value has to
+/// leave the borrow to be compared by value.
+fn drift_of(error: &FlowError) -> Option<Drift> {
+    match *error {
+        FlowError::Incompatible { ref drift, .. } => Some(drift.clone()),
+        _ => None,
+    }
+}
+
+/// The axis a refusal named, as its stable tag, read from the typed drift.
+///
+/// [`Drift::kind`] rather than the `Display` text: the tag is the crate's own
+/// statement of which axis moved, and a check that read a rendered sentence could
+/// pass on a message that merely mentioned another axis's word — which a
+/// `contains` over the whole message once did, reporting `definition` for an
+/// order drift. A refusal that named no axis renders no tag, so a check that had
+/// collapsed into one generic refusal is `None` here, which is the failure the
+/// drift families exist to catch.
+fn drift_axis(error: &FlowError) -> Option<&'static str> {
+    drift_of(error).as_ref().map(Drift::kind)
+}
+
+/// Assert `drift` is `kind`'s axis *and* carries the two values that axis moved.
+///
+/// The axis tag alone is satisfied by a refusal that names the right axis with
+/// the wrong numbers, so each arm destructures the typed `Drift` and compares
+/// both payload fields against the values this scenario declared. The `match` is
+/// over an owned `Drift`, which is what lets the `String` field of the schema arm
+/// be read without a borrowed-pattern lint.
+///
+/// # Errors
+///
+/// When the refusal carries a different axis, or the same axis with different
+/// values, or when `kind` is the control that must not have been refused at all.
+fn assert_exact_drift(
+    tenant: &str,
+    kind: DriftKind,
+    drift: Drift,
+    recorded_input: lgwks_std::hash::Digest,
+) -> TestResult {
+    match (kind, drift) {
+        (DriftKind::Revision, Drift::Definition { declared, recorded }) => assert_eq!(
+            (declared, recorded),
+            (FIRST_REVISION.saturating_add(1), FIRST_REVISION),
+            "{tenant}: the definition axis must name both revisions"
+        ),
+        (DriftKind::Input, Drift::Input { named, recorded }) => assert_eq!(
+            (named, recorded),
+            (input_digest_value(u32::MAX), recorded_input),
+            "{tenant}: the input axis must name both input digests"
+        ),
+        (DriftKind::Order, Drift::Order { declared, recorded }) => assert_eq!(
+            (declared, recorded),
+            (STEPS.saturating_add(1), STEPS),
+            "{tenant}: the order axis must name both durable-step counts"
+        ),
+        (DriftKind::Schema, Drift::Schema { named, recorded }) => assert_eq!(
+            (named.as_str(), recorded.as_str()),
+            (SECOND_CODEC, FIRST_CODEC),
+            "{tenant}: the schema axis must name both schema ids"
+        ),
+        (kind, other) => {
+            let refusal = Err(format!(
+                "{tenant}/{}: refused with the wrong typed drift: {other:?}",
+                kind.tag()
+            )
+            .into());
+            lgwks_std::trace::debug!(error = ?refusal.as_ref().err(), "assert_exact_drift: returning an error to the caller");
+            return refusal;
+        }
+    }
+    Ok(())
+}
+
+// ── The families ───────────────────────────────────────────────────────────
+
+/// The same seed produces the same trace, and a different seed a different one.
+///
+/// The replay receipt, asserted directly as well as through
+/// [`sim::assert_replays`] so the two halves are separate failures: a run that is
+/// internally inconsistent shows up here, and a run that is consistently *wrong*
+/// shows up in the families above.
+fn same_seed_same_trace_hash(band: sim::Band) -> TestResult {
+    // One body for both halves. The replay check and the distinct-seed check
+    // differ only in what they do with the hashes afterwards, and a scenario
+    // spelled out twice is two scenarios that can drift — which is how a
+    // distinct-seed check ends up comparing two runs that never differed.
+    let one_run = |sim: &mut sim::Sim| -> Result<(), Box<dyn Error>> {
+        for tenant in TENANTS {
+            let kind = drawn(sim, &DriftKind::ALL)?;
+            let dir = Scratch(sim.scratch("replay")?);
+            let observed = attempt(&dir.0, tenant, FIRST_INPUT, FIRST_CODEC, kind)?;
+            sim.record(&format!("{tenant}:{}", kind.tag()));
+            sim.trace.record_number("records", observed.records);
+            sim.trace
+                .record_number("constructions", observed.constructions);
+            sim.trace
+                .record_number("alpha", u64::from(observed.markers.0));
+            sim.trace
+                .record_number("beta", u64::from(observed.markers.1));
+        }
+        Ok(())
+    };
+
+    // The replay receipt: two sweeps of one band must agree on every hash.
+    sim::assert_replays(band, one_run)?;
+
+    // A different seed must reach a different trace, or the hash is a constant
+    // and proves nothing about replay. The seed decides which arm each tenant
+    // runs, so two seeds reach different traces without the scenario
+    // introducing a difference of its own — which is what makes "the traces
+    // differ" evidence about the seed rather than about the harness.
+    let first = sim::sweep(sim::Band::new(1, 1), one_run)?;
+    let second = sim::sweep(sim::Band::new(2, 1), one_run)?;
+    assert_ne!(
+        first, second,
+        "two seeds produced the same trace hash, so the hash is not a receipt of anything this scenario decided"
+    );
+    Ok(())
+}
+
+band_family::band_family! {
+    a_pre_version_store_is_refused_naming_both_versions_band_16 => store_faults::a_pre_version_store_is_refused_naming_both_versions, 16;
+    a_pre_version_store_is_refused_naming_both_versions_band_17 => store_faults::a_pre_version_store_is_refused_naming_both_versions, 17;
+    an_unreadable_store_is_refused_as_itself_band_18 => store_faults::an_unreadable_store_is_refused_as_itself, 18;
+    an_unreadable_store_is_refused_as_itself_band_19 => store_faults::an_unreadable_store_is_refused_as_itself, 19;
+    same_seed_same_trace_hash_band_14 => same_seed_same_trace_hash, 14;
+    same_seed_same_trace_hash_band_15 => same_seed_same_trace_hash, 15;
+}
+
+mod refusal;
+mod resume;
+mod store_faults;

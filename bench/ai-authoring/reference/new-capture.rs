@@ -12,8 +12,8 @@ use std::time::Duration;
 /// The task's fixed vocabulary, re-exported: the oracle names these items,
 /// and one definition serves every arm.
 pub use ai_task_support::capture::{CaptureError, CaptureResult};
-use lgwks_bot::rt::process::{ProcessRunError, ProcessSpec};
-use lgwks_bot::rt::supervise::Supervisor;
+use lgwks_runtime::rt::process::{ProcessRunError, ProcessSpec};
+use lgwks_runtime::rt::supervise::Supervisor;
 
 /// Refuse with `Deadline` as the whole answer, naming the cause on the trace
 /// stream. A `return Err(..)` names no cause; returning this names it.

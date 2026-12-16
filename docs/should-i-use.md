@@ -1,11 +1,11 @@
 # Should I use logicalworks-crates?
 
-`logicalworks-crates` is the Rust repository of Logical Works Incorporated: ten independently versioned crates, each usable alone (`lgwks_std`, `lgwks_bot`,
+`logicalworks-crates` is the Rust repository of Logical Works Incorporated: ten independently versioned crates, each usable alone (`lgwks_std`, `lgwks_runtime`,
 `lgwks_ast`, `lgwks_macros`, `lgwks_deps`, `lgwks_auth`, `lgwks_search`, `lgwks_rag`, `lgwks_gpu` and `drishti`, at the versions the
 [root README](../README.md#crates) lists). It is not a framework and not a rewrite of the
 ecosystem: it is the layer where a program's authority, its dependency graph and its code reading are decided once instead of in every project.
 
-For `lgwks_bot` against Temporal and raw tokio, see [the comparison](comparison-vs-temporal-tokio.md).
+For `lgwks_runtime` against Temporal and raw tokio, see [the comparison](comparison-vs-temporal-tokio.md).
 
 **It is not part of Braid.** Braid is one consumer of these crates, pinned to an
 older commit of its own choosing; nothing here depends on Braid, imports it, or
@@ -21,10 +21,10 @@ ecosystem, a support contract, or a package whose bus factor you can ignore.
 
 - You want long-running automation whose fan-out is bounded, whose retries share
   one budget, whose steps are keyed by tenant, and whose shutdown leaves no
-  detached task. → `lgwks_bot` (`script!`, `try_join!`, `rt::supervise`).
+  detached task. → `lgwks_runtime` (`script!`, `try_join!`, `rt::supervise`).
 - You want an agent or a bot whose permissions are a checked value rather than a
   convention: every verb proves a capability before it acts, and a proof covering
-  nothing authorizes nothing. → `lgwks_bot`.
+  nothing authorizes nothing. → `lgwks_runtime`.
 - You need HTTP, JSON, retry, time and structured logging from a CLI or a build
   script without pulling an async runtime. → `lgwks_std` (blocking, rustls-only).
 - You want one AST type and one diagnostic type across several languages, with
@@ -54,17 +54,17 @@ ecosystem, a support contract, or a package whose bus factor you can ignore.
   channel, and no long-term branch. The compatibility promise covers four
   surfaces only, listed in the [consumer guides](guides/index.md); everything
   else is `#[doc(hidden)]` support code that may change in any release.
-- **You want an agent framework.** `lgwks_bot` is the execution substrate beneath
+- **You want an agent framework.** `lgwks_runtime` is the execution substrate beneath
   one. Its `ask` word calls a model through a host's `ModelPort`, under `bot.model`,
   a token budget and a deadline. It ships no provider, prompt library or tool
   router, and the provider stack is `lgwks_deps::storefront::genai`.
 - **You want a distributed system.** These crates refuse a network path rather
   than pretend; read [distributed boundaries](distributed-boundaries.md) first.
-- **`MPL-2.0` is a problem for you.** `lgwks_bot` is file-level copyleft;
+- **`MPL-2.0` is a problem for you.** `lgwks_runtime` is file-level copyleft;
   `lgwks_std`, `lgwks_ast`, `lgwks_deps`, `lgwks_macros`, `lgwks_auth`, `lgwks_search`, `lgwks_rag`, `lgwks_gpu` and `drishti` are Apache-2.0. The rule and the
   commercial licence are in [`LICENSING.md`](../LICENSING.md).
 - **You need breadth.** One crate here does not replace a stack: adopting
-  `lgwks_ast` does not ask you to drop tokio or serde, and adopting `lgwks_bot`
+  `lgwks_ast` does not ask you to drop tokio or serde, and adopting `lgwks_runtime`
   does not move your queue.
 
 ## Per crate
@@ -72,9 +72,9 @@ ecosystem, a support contract, or a package whose bus factor you can ignore.
 | Crate | Reach for it when | Skip it when |
 |---|---|---|
 | `lgwks_std` | A synchronous tool needs JSON, HTTP, retry, time, ids, hashing, globs or logging and an async runtime would be the wrong trade | You already run tokio and want its ecosystem's HTTP and JSON |
-| `lgwks_bot` | Work is in-process, long-lived, must cancel cleanly, and its authority must be provable | You need a broker-backed queue (`fang`, `apalis`), or an LLM client layer |
+| `lgwks_runtime` | Work is in-process, long-lived, must cancel cleanly, and its authority must be provable | You need a broker-backed queue (`fang`, `apalis`), or an LLM client layer |
 | `lgwks_ast` | A linter, codemod or audit reads several languages into one shape | You need a parser generator, or one language with a bespoke parser |
-| `lgwks_macros` | You are using `script!`; it is reached through `lgwks_bot` | Always: there is no standalone reason to depend on it |
+| `lgwks_macros` | You are using `script!`; it is reached through `lgwks_runtime` | Always: there is no standalone reason to depend on it |
 | `lgwks_deps` | You want dependency admission, an audit command, and a storefront where you select each third-party stack | You want a licence scanner or an SBOM generator; it is neither |
 | `lgwks_auth` | A key must stay safe past 2030: release signing, identity records, data sealed to a recipient | You need FIPS 140-3 validated modules or a TLS stack; it is neither |
 | `lgwks_search` | An app or an agent searches the web, and a repeat query or an outage must not cost a paid call | You need your own crawler or index of the web; it calls a provider |
@@ -106,7 +106,7 @@ build here. The security case states its own ceiling in
 Run in your project:
 ```sh
 cargo add lgwks_std --features json,http     # primitives, no async runtime
-cargo add lgwks_bot                          # automation with checked authority
+cargo add lgwks_runtime                          # automation with checked authority
 cargo install lgwks_deps && lgwks-deps init . && lgwks-deps check .
 ```
 ## The name

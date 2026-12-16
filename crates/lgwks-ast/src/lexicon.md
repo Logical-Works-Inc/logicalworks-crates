@@ -1,7 +1,7 @@
 This crate's rustdoc opens with the `script!` lexicon, the orchestration language this workspace ships. Each crate page also documents its own library front door; `script!` is the supported orchestration interface, not the only way to use every crate.
 
 ```text
-lgwks_bot::script! {
+lgwks_runtime::script! {
     flow count(items: Vec<u8>) -> usize:
         give back items.len()
 }
@@ -44,4 +44,4 @@ Each line is one step. It starts with one of the words below, or it is a line of
 | `serve on port (port), at most (limit) runs in flight:` | the same on a literal port expression |
 | `route POST /drafts (body: DraftRequest) -> Draft:` | one typed route of the enclosing `serve`: the body decodes as the named type and the value answers as the named output |
 
-[`Scope`]: https://github.com/Logical-Works-Inc/logicalworks-crates/blob/main/crates/lgwks-bot/src/script/scope.rs
+[`Scope`]: https://github.com/Logical-Works-Inc/logicalworks-crates/blob/main/crates/lgwks-runtime/src/script/scope.rs

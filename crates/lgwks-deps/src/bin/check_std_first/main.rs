@@ -555,7 +555,7 @@ fn justify(
     }
     writeln!(
         out,
-        "Crates reached past std / lgwks_std / lgwks_bot / lgwks_ast / lgwks_deps:"
+        "Crates reached past std / lgwks_std / lgwks_runtime / lgwks_ast / lgwks_deps:"
     )?;
     for (dep, crates) in &audit.reached {
         let declaring: Vec<&String> = crates

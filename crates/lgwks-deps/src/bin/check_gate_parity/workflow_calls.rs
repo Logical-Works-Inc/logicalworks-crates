@@ -729,7 +729,7 @@ mod tests {
         }
         let wrapped_runs = ci
             .matches(
-                "        env:\n          RUSTC_WORKSPACE_WRAPPER: ${{ env.RUST_IT_GROUP_RUSTC }}\n        run: cargo nextest run ${NEXTEST_BUILD:--p lgwks_bot --all-targets",
+                "        env:\n          RUSTC_WORKSPACE_WRAPPER: ${{ env.RUST_IT_GROUP_RUSTC }}\n        run: cargo nextest run ${NEXTEST_BUILD:--p lgwks_runtime --all-targets",
             )
             .count();
         if !ci.contains("RUST_IT_GROUP_RUSTC: ${{ matrix.it_group && '/tmp/it-group-rustc' || '' }}")
@@ -766,8 +766,8 @@ mod tests {
                 "ci.yml's Linux it group rows build without the group wrapper",
             ),
             (
-                "        env:\n          RUSTC_WORKSPACE_WRAPPER: ${{ env.RUST_IT_GROUP_RUSTC }}\n        run: cargo nextest run ${NEXTEST_BUILD:--p lgwks_bot --all-targets",
-                "        run: cargo nextest run ${NEXTEST_BUILD:--p lgwks_bot --all-targets",
+                "        env:\n          RUSTC_WORKSPACE_WRAPPER: ${{ env.RUST_IT_GROUP_RUSTC }}\n        run: cargo nextest run ${NEXTEST_BUILD:--p lgwks_runtime --all-targets",
+                "        run: cargo nextest run ${NEXTEST_BUILD:--p lgwks_runtime --all-targets",
                 "ci.yml's Linux it group rows build without the group wrapper",
             ),
         ];

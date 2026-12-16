@@ -12,7 +12,7 @@ volume as the wins. It is one run of `bench/` on this host on 2026-10-20, at loa
 average 2.02 to 2.27 across the three doors, on Rust 1.99.0. The last column is the
 run on main `940e253cd` just before #279's changes:
 
-| scenario | `lgwks_bot` ns/tick | hand-rolled loop ns/tick | ratio | 95% CI | before #279 |
+| scenario | `lgwks_runtime` ns/tick | hand-rolled loop ns/tick | ratio | 95% CI | before #279 |
 |---|---:|---:|---:|---|---:|
 | `poll-only-64x100` | 834.3 | 32.4 | 25.61x slower | [25.37, 26.11] | 47.22x |
 | `steady-64x100` | 2 000.9 | 31.4 | 64.20x slower | [61.36, 65.11] | 83.09x |

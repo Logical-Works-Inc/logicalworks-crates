@@ -409,7 +409,7 @@ fn storefront_sqlite_doctor_reports_and_migrates() -> TestResult {
     Ok(())
 }
 
-/// A process-only `lgwks_bot` consumer compiles with `default-features = false`
+/// A process-only `lgwks_runtime` consumer compiles with `default-features = false`
 /// and carries none of the seven deselected crates (#687): the ECS substrate,
 /// the wire and RON encodings, the tracing installer, or the TLS/HTTP stack.
 #[test]

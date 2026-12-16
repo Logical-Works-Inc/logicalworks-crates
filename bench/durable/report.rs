@@ -2,7 +2,7 @@
 //!
 //! A report is a plain struct. The JSON document is that struct serialized and
 //! the text is that struct formatted, so the two cannot carry different numbers.
-//! Every document names the host, the `lgwks_bot` version, the command line and
+//! Every document names the host, the `lgwks_runtime` version, the command line and
 //! the seed, and every distribution names its sample count.
 
 use lgwks_std::json::Serialize;
@@ -15,8 +15,8 @@ use crate::world::{ATTEMPTS, FAILURE_PERCENT, Latencies};
 const FLOW_SOURCE: &str = include_str!("flow.rs");
 
 /// The manifest of the crate this binary measures, read at build time for its
-/// version: `lgwks_bot` exports no version constant.
-const BOT_MANIFEST: &str = include_str!("../../crates/lgwks-bot/Cargo.toml");
+/// version: `lgwks_runtime` exports no version constant.
+const BOT_MANIFEST: &str = include_str!("../../crates/lgwks-runtime/Cargo.toml");
 
 /// What the store is, in words a reader can hold the numbers against.
 const STORE: &str = "run store on disk, one file per tenant";
@@ -58,7 +58,7 @@ pub(crate) fn bot_version(manifest: &str) -> Result<String, BenchError> {
         }
     }
     Err(BenchError::MalformedRecord {
-        file: "lgwks-bot/Cargo.toml",
+        file: "lgwks-runtime/Cargo.toml",
         line: "no [package] version".to_owned(),
     })
 }
@@ -69,8 +69,8 @@ pub(crate) fn bot_version(manifest: &str) -> Result<String, BenchError> {
 pub(crate) struct Envelope {
     /// The binary.
     tool: &'static str,
-    /// The `lgwks_bot` version measured.
-    lgwks_bot_version: String,
+    /// The `lgwks_runtime` version measured.
+    lgwks_runtime_version: String,
     /// The OS and architecture, as `std::env::consts` names them.
     host: String,
     /// The command line.
@@ -90,7 +90,7 @@ impl Envelope {
     pub(crate) fn new(command: &str, seed: u64, runs: u32) -> Result<Self, BenchError> {
         Ok(Self {
             tool: crate::args::PROGRAM,
-            lgwks_bot_version: bot_version(BOT_MANIFEST)?,
+            lgwks_runtime_version: bot_version(BOT_MANIFEST)?,
             host: format!("{} {}", std::env::consts::OS, std::env::consts::ARCH),
             command: command.to_owned(),
             seed,
@@ -103,7 +103,7 @@ impl Envelope {
         vec![
             format!("{} ({mode})", self.tool),
             format!("host: {}", self.host),
-            format!("lgwks_bot: {}", self.lgwks_bot_version),
+            format!("lgwks_runtime: {}", self.lgwks_runtime_version),
             format!("command: {}", self.command),
             format!("seed: {}", self.seed),
             format!("runs: {}", self.runs),
@@ -353,7 +353,7 @@ impl RowDoc {
     pub(crate) fn of_lgwks(doc: &FlowDoc) -> Self {
         Self {
             row: "lgwks",
-            engine: format!("lgwks_bot {}", doc.envelope.lgwks_bot_version),
+            engine: format!("lgwks_runtime {}", doc.envelope.lgwks_runtime_version),
             tenancy: "two tenants: a host and a run store each".to_owned(),
             durability: format!("{}; {}", doc.durability.store, doc.durability.fsync),
             rss_covers: "this process, ps after the run",
@@ -637,7 +637,7 @@ mod tests {
     #[test]
     fn a_document_names_host_version_command_and_seed() -> TestResult {
         let value = parsed(&seeded_doc(3)?)?;
-        for key in ["host", "lgwks_bot_version", "command", "tool"] {
+        for key in ["host", "lgwks_runtime_version", "command", "tool"] {
             assert!(value[key].is_string(), "{key} missing");
         }
         assert_eq!(value["seed"].as_u64(), Some(3));

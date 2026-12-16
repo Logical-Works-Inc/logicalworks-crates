@@ -49,7 +49,7 @@ figure is a point reading, not an interval.
 
 ## The §3 workload matrix — every row, with its receipt
 
-`--matrix` drives each row lgwks_bot can drive today and records what it
+`--matrix` drives each row lgwks_runtime can drive today and records what it
 produced. A row that fails aborts the run with the row named, because a matrix
 with one quietly-skipped row reads as coverage.
 

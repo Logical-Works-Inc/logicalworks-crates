@@ -6,9 +6,9 @@
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 
-use lgwks_bot::effect::RunId;
-use lgwks_bot::rt::runtime::block_on;
-use lgwks_bot::script::ApprovalDecision;
+use lgwks_runtime::effect::RunId;
+use lgwks_runtime::rt::runtime::block_on;
+use lgwks_runtime::script::ApprovalDecision;
 
 use crate::args::{self, DEFAULT_ROUNDS, DEFAULT_RUNS, MAX_RECOVER_RUNS, MAX_ROUNDS, MAX_RUNS};
 use crate::fleet::{Parking, Rig, parking_of};

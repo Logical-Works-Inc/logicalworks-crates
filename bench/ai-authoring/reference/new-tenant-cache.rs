@@ -8,10 +8,10 @@
 
 /// The task's fixed refusal.
 pub use ai_task_support::tenant_cache::CacheError;
-use lgwks_bot::cap::Cap;
-use lgwks_bot::gate::GrantSet;
-use lgwks_bot::script::{FlowError, Scope};
-use lgwks_bot::task::{Host, task};
+use lgwks_runtime::cap::Cap;
+use lgwks_runtime::gate::GrantSet;
+use lgwks_runtime::script::{FlowError, Scope};
+use lgwks_runtime::task::{Host, task};
 
 /// The capability a cache read reaches for.
 const READ: &str = "cache.read";

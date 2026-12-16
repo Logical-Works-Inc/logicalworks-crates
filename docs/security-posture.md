@@ -22,8 +22,8 @@ ceiling and then discounts everything else.
 
 ## The claim
 
-**`lgwks_bot` executes no code in the consumer's browser.** It is a Rust library
-with no browser driver of its own: `crates/lgwks-bot` holds no CDP session, no
+**`lgwks_runtime` executes no code in the consumer's browser.** It is a Rust library
+with no browser driver of its own: `crates/lgwks-runtime` holds no CDP session, no
 injected script and no `Runtime.evaluate`. A browser-driving consumer supplies the
 driver behind the `Observe` and `Execute` verbs. This page holds that driver to an
 operator-controlled browser, resolved from the structural DOM and accessibility

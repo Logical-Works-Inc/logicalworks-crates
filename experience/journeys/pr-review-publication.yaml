@@ -11,7 +11,7 @@ prior_knowledge:
     accepted write whose response was lost is exactly the case this journey
     exists for.
 start:
-  installation: lgwks-bot built with the `process` feature; a `gh` executable on
+  installation: lgwks-runtime built with the `process` feature; a `gh` executable on
     PATH; a pull request to review.
   state: a head commit that has not been read, an unreviewed pull request, and
     no record of any publication attempt.

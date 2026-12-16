@@ -85,7 +85,7 @@ noise tail decided in bounded time). Their tests were not run against the unfixe
 code, so for those two stores the control is the cut-append test only.
 
 The cost of the decision is measured, not estimated
-(`cargo run -p lgwks_bot --features script,ephemeral --release --example tail_cost`,
+(`cargo run -p lgwks_runtime --features script,ephemeral --release --example tail_cost`,
 64-frame files, Apple M5 Pro, 2026-10-20, peak RSS 5,046,272 B for the whole process):
 
 | Open of | journal p50 / p95 / p99 | run store p50 / p95 / p99 |

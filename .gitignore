@@ -14,7 +14,7 @@ graphify-out/
 bench/target/
 bench/*/target/
 
-# Member crates can be built on their own (`cargo test -p lgwks_bot`), which
+# Member crates can be built on their own (`cargo test -p lgwks_runtime`), which
 # puts a target directory beside the crate rather than at the workspace root, so
 # the root `/target` rule does not cover it. Without this, a `git add -A` stages
 # a few hundred megabytes of derived build output.

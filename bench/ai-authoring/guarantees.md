@@ -14,7 +14,7 @@ no token check, and an append-without-readback.
 
 140 dry trials (reference solutions, ten per cell, first profile only — a canned
 solution never reads the persona, so five copies would be one trial wearing
-five labels). Every trial compiled; every `lgwks_bot` cell passed every clause
+five labels). Every trial compiled; every `lgwks_runtime` cell passed every clause
 of its task on all ten trials; every `futures` cell failed exactly the
 guarantee clauses on all ten trials, with zero variance anywhere:
 
@@ -38,17 +38,17 @@ control for every new oracle:
 - `durable-retry`: fails the drop-then-recover duplicate and the kill-then-
   recover duplicate; passes the fresh call, the known status and the deadline.
 
-What this supports, stated per task including where `lgwks_bot` does not win:
+What this supports, stated per task including where `lgwks_runtime` does not win:
 
-- **`capture`: every `lgwks_bot` arm passes everything; `futures` keeps 3 of
+- **`capture`: every `lgwks_runtime` arm passes everything; `futures` keeps 3 of
   6.** The guarantee holds on all four surfaces that expose it. On lines the
   order inverts: `futures` 28, `new` 40, `fan` 53, `script` 62. The DSL costs
   the most lines here and buys nothing over the facade on this task — the
   supervisor does the owning in all four.
-- **`tenant-cache`: every `lgwks_bot` arm passes everything; `futures` keeps 2
+- **`tenant-cache`: every `lgwks_runtime` arm passes everything; `futures` keeps 2
   of 6.** `fan` wins lines outright at 17 (one `FanOut` over one read), ahead
   of `futures` at 19 — the one task where a facade arm is also the shortest.
-- **`durable-retry`: every `lgwks_bot` arm passes everything; `futures` keeps 4
+- **`durable-retry`: every `lgwks_runtime` arm passes everything; `futures` keeps 4
   of 6.** The two failures are the two that matter: exactly-once across a
   drop and across a `SIGKILL`.
 - **No variance, no intervals.** Ten identical verdicts per cell is a

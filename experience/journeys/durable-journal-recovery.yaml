@@ -9,7 +9,7 @@ prior_knowledge:
     did not. Both assumptions are wrong, and this journey is where they learn
     it.
 start:
-  installation: lgwks-bot built; a store directory the process can write.
+  installation: lgwks-runtime built; a store directory the process can write.
   state: a journal with a committed intent, an attempt that may or may not have
     reached the effect, and a device that has stopped responding.
 success:

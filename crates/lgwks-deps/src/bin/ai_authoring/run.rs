@@ -170,7 +170,16 @@ fn places(
     let label = format!("{}-{}", compact(stamp), mode.run_label());
     let work = match options.work {
         Some(ref given) => absolute(given)?,
-        None => std::env::temp_dir().join(format!("lgwks-ai-authoring-{label}")),
+        None => {
+            // `store::begin` makes it with create_dir, so a planted path is refused (CWE-377).
+            let nonce = lgwks_std::random::bytes::<8>().map_err(|error| {
+                BenchError::Refused(format!("no entropy for a work directory name: {error}"))
+            })?;
+            std::env::temp_dir().join(format!(
+                "lgwks-ai-authoring-{label}-{:016x}",
+                u64::from_le_bytes(nonce)
+            ))
+        }
     };
     let dir = match options.out {
         Some(ref given) => absolute(given)?,

@@ -126,7 +126,10 @@ fn the_newest_changelog_row_is_the_manifests() -> TestResult {
         );
     }
     let scaffold = page("crates/lgwks-deps/src/bin/lgwks/new.rs")?;
-    for (constant, package) in [("BOT_VERSION", "lgwks_bot"), ("STD_VERSION", "lgwks_std")] {
+    for (constant, package) in [
+        ("BOT_VERSION", "lgwks_runtime"),
+        ("STD_VERSION", "lgwks_std"),
+    ] {
         let prefix = format!("const {constant}: &str = \"");
         let pinned = scaffold
             .lines()
@@ -163,7 +166,7 @@ fn context7_tags_the_newest_release() -> TestResult {
     }
     // Every manifest version is tagged too, one tag per crate. The newest row
     // alone let a crate that did not move in that cut keep an older tag: on
-    // 2026-11-21 the index named `lgwks_bot-v8.4.0` and `drishti-v0.1.5` while
+    // 2026-11-21 the index named `lgwks_runtime-v8.4.0` and `drishti-v0.1.5` while
     // the manifests carried 9.0.0 and 0.2.0.
     for directory in CRATES {
         let (name, version) = identity(directory)?;
@@ -266,25 +269,27 @@ fn both_indexes_name_the_newest_ledger_part_first() -> TestResult {
     Ok(())
 }
 
-/// A release is recorded in governance: the newest ledger part names every
-/// crate and version of the newest changelog row. A cut with no ledger entry
-/// still passed the suite (Director 2026-11-14: "DOCS, GOVERNANCE AND RELEASE
-/// ISNT UPDATED").
+/// A release is recorded: the notes page the newest changelog row links names
+/// every crate and version of the row, and its newest entry lists receipts. A
+/// cut with no notes still passed the suite (Director 2026-11-14: "DOCS,
+/// GOVERNANCE AND RELEASE ISNT UPDATED"). The page is a ledger part or a
+/// section of `CHANGELOG.md`, since a new ledger part is a doc the estate does
+/// not keep (Director 2026-12-14).
 #[test]
-fn the_newest_ledger_part_names_the_newest_release() -> TestResult {
+fn the_newest_release_notes_name_the_release_and_its_receipts() -> TestResult {
     let changelog = page("CHANGELOG.md")?;
     let newest = release_rows(&changelog)
         .first()
         .copied()
         .ok_or("CHANGELOG.md has no release row")?;
     let row = release_row(newest).ok_or("the newest row is not a release row")?;
-    let part = newest_ledger_part()?;
-    let ledger = page(&format!("docs/governance/{part}"))?;
+    let part = row.link.ok_or("the newest row links no notes page")?;
+    let ledger = page(&part)?;
     for release in &row.released {
         let named = format!("{} {}", release.0, release.1);
         assert!(
             ledger.contains(&named),
-            "docs/governance/{part} has no entry naming {named}"
+            "{part} has no entry naming {named}"
         );
     }
     // A receipt names a test that exists: the 2026-12-10 entry listed tests by
@@ -301,16 +306,16 @@ fn the_newest_ledger_part_names_the_newest_release() -> TestResult {
         .map(fs::read_to_string)
         .collect::<Result<Vec<_>, _>>()?;
     let receipts = newest_receipts(&ledger)
-        .ok_or_else(|| format!("docs/governance/{part}: the newest entry has no Receipts block"))?;
+        .ok_or_else(|| format!("{part}: the newest entry has no Receipts block"))?;
     assert!(
         !receipts.is_empty(),
-        "docs/governance/{part}: the newest entry names no receipt"
+        "{part}: the newest entry names no receipt"
     );
     for receipt in receipts {
         let defined = format!("fn {receipt}(");
         assert!(
             texts.iter().any(|text| text.contains(&defined)),
-            "docs/governance/{part} cites {receipt}, which no crate defines"
+            "{part} cites {receipt}, which no crate defines"
         );
     }
     Ok(())

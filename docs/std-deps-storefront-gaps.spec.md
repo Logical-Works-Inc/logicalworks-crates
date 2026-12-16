@@ -7,12 +7,12 @@ Part two of [the system and ecosystem capability gap specification](std-deps-cap
 | Issues | Feature / module | Pinned upstream crates | Retirement replacement (`[approved.retire]`) |
 |---|---|---|---|
 | `#841` | `lgwks_deps` `appcui` | `appcui =0.5.5`, `appcui_proc_macro =0.3.6` | `drishti::terminal` |
-| `#849`, `#848` | `lgwks_deps` `sqlite`, `web-loco` | `rusqlite =0.39.0`, `loco-rs =1.2.0`, `sea-orm =2.0.4`, `axum =0.8.9`, `async-trait =0.1.89` | `lgwks_bot::rt::serve` |
+| `#849`, `#848` | `lgwks_deps` `sqlite`, `web-loco` | `rusqlite =0.39.0`, `loco-rs =1.2.0`, `sea-orm =2.0.4`, `axum =0.8.9`, `async-trait =0.1.89` | `lgwks_runtime::rt::serve` |
 | `#794`, `#840` | `lgwks_std::ec` (`ec`) | `p256 =0.14.0`, `p384 =0.14.0`, `p521 =0.14.0` (`arithmetic`, `ecdsa`, `zeroize`) | `lgwks_std::ec` |
 | `#833` | `lgwks_deps` `pki-x509`, `pdf-sign` | `der`, `spki`, `pkcs8`, `x509-cert`, `cms`, `lopdf` | `lgwks_std::sign` |
-| `#846` | `lgwks_deps` `warden-wasm`, `warden-seccomp`, `warden-wat` | `wasmtime =36.0.14`, `seccompiler =0.5.0` (Linux), `wat =1.240.0` | `lgwks_bot::warden` |
+| `#846` | `lgwks_deps` `warden-wasm`, `warden-seccomp`, `warden-wat` | `wasmtime =36.0.14`, `seccompiler =0.5.0` (Linux), `wat =1.240.0` | `lgwks_runtime::warden` |
 | `#854` | `lgwks_deps::vz` (`apple-vz`, macOS), not built | `objc2-virtualization =0.3.2`, `objc2-foundation =0.3.2`, `block2 =0.6.2` | `lgwks_std::process` |
-| `#850` | `lgwks_deps` `mcp-remote` | `rmcp =3.8.0` (`server`, `transport-streamable-http-server`, `auth`) | `lgwks_bot::rt::serve` |
+| `#850` | `lgwks_deps` `mcp-remote` | `rmcp =3.8.0` (`server`, `transport-streamable-http-server`, `auth`) | `lgwks_runtime::rt::serve` |
 | `#836` | `lgwks_deps` `ui-preview` | `winit`, `softbuffer`, `cosmic-text` | `drishti::native` |
 | `#838` | `lgwks_deps` `proptest` | `proptest =1.11.0` (`std`, `allowed_kinds = "normal,dev"`) | `lgwks_std::seeded` |
 
@@ -23,7 +23,7 @@ Part two of [the system and ecosystem capability gap specification](std-deps-cap
 - **NIST curves, X.509, CMS, and PDF signing (`#794`, `#840`, `#833`).** The `lgwks_std::ec::{p256, p384, p521}` surface exposes prime-order `Scalar` and `Point` arithmetic (`generator`, `identity`, `add`, `double`, `mul_scalar`, SEC1 compress/decompress) for `logical_ci` key-material checks. It also provides low-`S` canonical ECDSA (`verify_strict`, `verify_prehash`) for Secure Enclave and TrustZone attestations. Storefront features `pki-x509` (`der`, `spki`, `pkcs8`, `x509-cert`, `cms`) and `pdf-sign` (`lopdf`) cover PKI and PAdES, while `base64`, `chrono`, and `reqwest` stay on `lgwks_std::{encoding, time, http}`.
 - **Nova warden sandboxes (`#846`).** `nova#93` satisfies `wasmtime`'s trigger in `contract/DEFERRAL.toml`. Remove `wasmtime` from `DEFERRAL.toml` and expose `lgwks_deps::warden` requiring `WasmLimits { max_memory_bytes: NonZeroUsize, max_table_elements: NonZeroU32, fuel_budget: NonZeroU64, epoch_deadline: NonZeroU64 }` at store construction (`R11`), plus `warden-seccomp` on Linux and `warden-wat` for test fixtures.
 - **Safe Apple `Virtualization.framework` wrapper (`#854`).** `lgwks_deps::vz` (macOS-only, feature `apple-vz`) encapsulates `objc2-virtualization` inside `MainThreadToken`, `LinuxVmSpec`, and `VirtualMachine` (`build`, `start`, `stop`, `connect_vsock`), converting `NSError` callbacks into typed `VzError` values over `oneshot` channels so downstream crates keep `#[forbid(unsafe_code)]`.
-- **Remote MCP (`#850`), UI preview (`#836`), and `proptest` (`#838`).** `mcp-remote` re-exports `rmcp` with Streamable HTTP and OAuth 2.1 only (local stdio MCP stays on `lgwks_std::json` + `lgwks_bot::rt`). `ui-preview` re-exports `winit`, `softbuffer`, and `cosmic-text`. `proptest` re-exports `proptest` with `allowed_kinds = "normal,dev"` for downstream `[dev-dependencies]`.
+- **Remote MCP (`#850`), UI preview (`#836`), and `proptest` (`#838`).** `mcp-remote` re-exports `rmcp` with Streamable HTTP and OAuth 2.1 only (local stdio MCP stays on `lgwks_std::json` + `lgwks_runtime::rt`). `ui-preview` re-exports `winit`, `softbuffer`, and `cosmic-text`. `proptest` re-exports `proptest` with `allowed_kinds = "normal,dev"` for downstream `[dev-dependencies]`.
 
 ## 3. Nine-axis verification matrix and rollout order
 
@@ -33,7 +33,7 @@ Part two of [the system and ecosystem capability gap specification](std-deps-cap
 | **Hyperscale** | Bounds `capture_descendants_many` (`16_384` roots, `4_096` PIDs), tuple keys (`32` depth, `10_000` bytes), inherited FDs (`8`), and WASM stores (`WasmLimits`). | `sim_capture_many` (10,000 roots in 1 table read); `unbounded_wasm_store_is_unconstructible`. |
 | **Idiomatic** | Typed `#[non_exhaustive]` error enums, zero `.unwrap()`/`.expect()`, `MainThreadToken` thread proof, and `OwnedFd` RAII ownership. | `cargo clippy --workspace --all-targets --locked -- -D warnings`. |
 | **Generalized** | Full 12-code FDB tuple grammar (`0x00`..`0x33`) with nested null escaping; generic/lifetime `#[derive(Error)]`. | `sim_tuple` and `sim_error_derive`. |
-| **Decoupled** | Preserves `std -> lgwks_std -> lgwks_bot -> lgwks_ast -> lgwks_deps`; keeps web/ORM in `loco-rs`; mortgages every external edge. | `cargo run -p lgwks_deps -- check .` and `storefront_consumers`. |
+| **Decoupled** | Preserves `std -> lgwks_std -> lgwks_runtime -> lgwks_ast -> lgwks_deps`; keeps web/ORM in `loco-rs`; mortgages every external edge. | `cargo run -p lgwks_deps -- check .` and `storefront_consumers`. |
 | **Ephemeral** | Pipe start gate exits `99` on coordinator `SIGKILL` via kernel write-end `EOF` before `exec`; `lgwks_deps::sqlite::open` enforces `WAL` + `FULL`. | `tests/it/process_ownership.rs`. |
 | **Portable** | Bit-identical IEEE 754 `math` and pure-Rust NIST curves on Darwin, Linux, Windows, and `wasm32-wasip1`; target-gated `apple-vz` and `warden-seccomp`. | `cargo run -p lgwks_deps --bin check-target-matrix` and `sim_math` cross-target digest. |
 | **Multi-tenant** | `TenantEntityIndex` prefixes ECS entity keys with `(Tenant, Uuid)` tuple bytes; `warden` isolates each tenant in its own `wasmtime::Store`. | A seeded two-tenant sweep including a tenant name holding NUL, landing with the surface. |

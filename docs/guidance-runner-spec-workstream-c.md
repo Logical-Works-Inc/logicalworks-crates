@@ -49,12 +49,12 @@ considered.
 - ~~The interface model (element entities, recognition-vector components,
   acquisition systems) on the ECS substrate.~~ **Started**: Workstream A landed
   `lgwks_std::similarity`, so the element entities and the recognition-vector
-  components are now in `crates/lgwks-bot/src/interface.rs`, with the locator
+  components are now in `crates/lgwks-runtime/src/interface.rs`, with the locator
   ladder. The acquisition systems on the ECS substrate remain open and are
   sequenced in `docs/general-bot-fold.md`.
 - A synchronous path for the four verb traits. It is an API decision for the
   maintainer, not an implementation task, because it touches the published
-  surface of `lgwks_bot` and the one-path policy.
+  surface of `lgwks_runtime` and the one-path policy.
 - Durable or resumable sessions. The `Journal` seam is the insertion point.
 - Any model-backed resolver.
 - Any change to `xpress-runner`, which is out of scope for this workspace

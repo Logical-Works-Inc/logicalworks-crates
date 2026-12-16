@@ -1,15 +1,15 @@
 ---
 name: lgwks-kernel
-description: Use when building your own durable runtime on lgwks_bot::kernel instead of writing script! flows, or when you need its clock, journal, broker fence, lease, grant gate, effect key or retry class. Names each module, its promise and the shell binaries that try it.
+description: Use when building your own durable runtime on lgwks_runtime::kernel instead of writing script! flows, or when you need its clock, journal, broker fence, lease, grant gate, effect key or retry class. Names each module, its promise and the shell binaries that try it.
 ---
 
 # The kernel under your own runtime
 
-`script!` is how a flow is written. `lgwks_bot::kernel` is the promised path to what a host of flows stands on, for a consumer that runs its own loop and wants the parts. If you only write flows, use `skills/lgwks-script-flows/SKILL.md`.
+`script!` is how a flow is written. `lgwks_runtime::kernel` is the promised path to what a host of flows stands on, for a consumer that runs its own loop and wants the parts. If you only write flows, use `skills/lgwks-script-flows/SKILL.md`.
 
 ## The promise
 
-Every module is a glob of the support module with the same name, so one type has two paths and one definition. A removal or a changed signature in `kernel` is a major release. A `#[doc(hidden)]` item inside a module stays outside the promise, and so does every other module of the crate (`crates/lgwks-bot/src/kernel.rs`, ADR 0021). Name items through `lgwks_bot::kernel::..` and never through the support path.
+Every module is a glob of the support module with the same name, so one type has two paths and one definition. A removal or a changed signature in `kernel` is a major release. A `#[doc(hidden)]` item inside a module stays outside the promise, and so does every other module of the crate (`crates/lgwks-runtime/src/kernel.rs`, ADR 0021). Name items through `lgwks_runtime::kernel::..` and never through the support path.
 
 ## The modules
 
@@ -34,13 +34,13 @@ Decisions: `docs/adr/0016-record-journal-for-a-consumers-own-history.md` (the jo
 Five binaries drive these parts, so you can see an answer before writing code. Each needs the features shown, and a wrong call prints its usage.
 
 ```sh
-cargo install lgwks_bot --features wire --bin recorded-instant
-cargo install lgwks_bot --features wire --bin record-journal
-cargo install lgwks_bot --features wire --bin broker-fence
-cargo install lgwks_bot --features script,wire --bin durable-stop
-cargo install lgwks_bot --features ecs,wire --bin record-projection
+cargo install lgwks_runtime --features wire --bin recorded-instant
+cargo install lgwks_runtime --features wire --bin record-journal
+cargo install lgwks_runtime --features wire --bin broker-fence
+cargo install lgwks_runtime --features script,wire --bin durable-stop
+cargo install lgwks_runtime --features ecs,wire --bin record-projection
 ```
-From `docs/guides/lgwks-bot/kernel.md`. A seeded `recorded-instant` reads no real time, so one script prints the same bytes on any host.
+From `docs/guides/lgwks-runtime/kernel.md`. A seeded `recorded-instant` reads no real time, so one script prints the same bytes on any host.
 
 ## The clock
 
@@ -49,7 +49,7 @@ One clock is authoritative for every deadline this crate evaluates, and the decl
 ```rust
 use std::time::Duration;
 
-use lgwks_bot::kernel::clock::Clock;
+use lgwks_runtime::kernel::clock::Clock;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let clock = Clock::virtual_at(Duration::ZERO);
@@ -59,7 +59,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 ```
-Modelled on the signatures in `crates/lgwks-bot/src/clock.rs`: `Clock::virtual_at(Duration)`, `advance(&self, Duration) -> Result<Duration, ClockError>` and `now() -> Duration`.
+Modelled on the signatures in `crates/lgwks-runtime/src/clock.rs`: `Clock::virtual_at(Duration)`, `advance(&self, Duration) -> Result<Duration, ClockError>` and `now() -> Duration`.
 
 | Call | Behaviour |
 |---|---|
@@ -80,6 +80,6 @@ Modelled on the signatures in `crates/lgwks-bot/src/clock.rs`: `Clock::virtual_a
 
 ## Before you say done
 
-- [ ] Every kernel item is named through `lgwks_bot::kernel`.
+- [ ] Every kernel item is named through `lgwks_runtime::kernel`.
 - [ ] Time comes from a `Clock` passed in, never `Instant::now()` in a decision.
 - [ ] A test drives a virtual clock past a deadline with no real wait.

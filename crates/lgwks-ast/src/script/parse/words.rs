@@ -84,7 +84,7 @@ fn outside_word(token: &TokenTree) -> Option<Kind> {
 
 /// The capability the outside word `kind` declares, as the map's subject.
 ///
-/// Mirrored in `lgwks_bot::script::OutsideWord::capability`: the map names
+/// Mirrored in `lgwks_runtime::script::OutsideWord::capability`: the map names
 /// the reach, the runtime checks it, and the two spellings must agree.
 fn capability_of(kind: Kind) -> String {
     match kind {

@@ -1,4 +1,4 @@
-//! Reference solution — `aggregate`, FAN API (`lgwks_bot::script::FanOut`).
+//! Reference solution — `aggregate`, FAN API (`lgwks_runtime::script::FanOut`).
 //!
 //! One call: bounded, fail-fast, drop-safe, with the failing id coming back as
 //! the body's own error. No scope, no tenant, no shared cell.
@@ -6,7 +6,7 @@
 use std::time::Duration;
 
 use ai_task_support::Fetcher;
-use lgwks_bot::script::{FanOut, FanOutError};
+use lgwks_runtime::script::{FanOut, FanOutError};
 
 #[derive(Debug)]
 pub enum SolveError {

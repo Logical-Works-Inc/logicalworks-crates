@@ -1,6 +1,6 @@
 //! The structured words: `graph` and its nodes, `saga` and its `compensate`
 //! lines, `whenever`, `justify`, `remember`, `admit` and `ready`, each one
-//! call into `lgwks_bot::script`.
+//! call into `lgwks_runtime::script`.
 
 use super::super::Result;
 use super::super::{
@@ -179,7 +179,7 @@ pub(super) fn admit(admitted: &Admit) -> Result<TokenStream> {
                 #site,
                 &(#gate),
                 ::core::convert::AsRef::<[u8]>::as_ref(&lgwks_script_payload),
-                ::lgwks_bot::proposal::Source::#producer,
+                ::lgwks_runtime::proposal::Source::#producer,
             ).await
         }
     })

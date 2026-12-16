@@ -343,7 +343,7 @@ fn invariant_register_uses_the_shared_duplicate_key_refusal() -> TestResult {
             "\"A different invariant has its own exact statement.\"",
         ),
         ("scope", "\"lgwks_deps\"", "\"lgwks_std\""),
-        ("owner", "\"lgwks_deps\"", "\"lgwks_bot\""),
+        ("owner", "\"lgwks_deps\"", "\"lgwks_runtime\""),
         ("enforcement", "\"static-check\"", "\"monitor\""),
         ("enforced_by", "\"src/lib.rs\"", "\"src/contract.rs\""),
         ("approved_by", "\"reviewer\"", "\"second-reviewer\""),

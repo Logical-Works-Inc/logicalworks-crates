@@ -1,7 +1,7 @@
-//! Reference solution — `recovery` (NEW API: `lgwks_bot::task` + `script`).
+//! Reference solution — `recovery` (NEW API: `lgwks_runtime::task` + `script`).
 //!
 //! There is no OLD-API arm for this task, and the reason is architectural
-//! rather than a gap in the harness: the old `lgwks_bot::rt` surface has no
+//! rather than a gap in the harness: the old `lgwks_runtime::rt` surface has no
 //! durable run store, no `remember`, no run identity and no resume. Nothing in
 //! it can express "finish the work without redoing a completed unit", because
 //! it keeps no record of a completed unit to consult. A hand-rolled file
@@ -31,9 +31,9 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use ai_task_support::recovery::{Ledger, UnitError, World};
-use lgwks_bot::effect::RunId;
-use lgwks_bot::script::{FlowError, Scope};
-use lgwks_bot::task::{Disposition, Host, task};
+use lgwks_runtime::effect::RunId;
+use lgwks_runtime::script::{FlowError, Scope};
+use lgwks_runtime::task::{Disposition, Host, task};
 
 #[derive(Debug)]
 pub enum RecoveryError {
@@ -108,7 +108,7 @@ type Body = std::pin::Pin<Box<dyn std::future::Future<Output = Result<u64, FlowE
 fn recovery_task(
     world: World,
     failed: Failed,
-) -> Result<lgwks_bot::task::Task<impl Fn(Scope, u32) -> Body>, RecoveryError> {
+) -> Result<lgwks_runtime::task::Task<impl Fn(Scope, u32) -> Body>, RecoveryError> {
     let width = world.width();
     task(STEP, move |scope: Scope, _attempt: u32| -> Body {
         let world = world.clone();
@@ -142,7 +142,7 @@ fn recovery_task(
 ///
 /// One function so both attempts build the same host over the same directory:
 /// the store is opened — and its existing records replayed — at
-/// [`HostBuilder::run_store`](lgwks_bot::task::HostBuilder::run_store), so the
+/// [`HostBuilder::run_store`](lgwks_runtime::task::HostBuilder::run_store), so the
 /// second attempt is the one that finds the first attempt's records.
 fn recovery_host(store_dir: &std::path::Path, deadline: Duration) -> Result<Host, RecoveryError> {
     Host::builder(TENANT)
@@ -155,7 +155,7 @@ fn recovery_host(store_dir: &std::path::Path, deadline: Duration) -> Result<Host
 }
 
 /// Read the outcome of one attempt into the caller's own error type.
-fn into_result(report: &lgwks_bot::task::Report<u64>, failed: &Failed) -> Result<u64, RecoveryError> {
+fn into_result(report: &lgwks_runtime::task::Report<u64>, failed: &Failed) -> Result<u64, RecoveryError> {
     match report.disposition() {
         Disposition::Succeeded => report
             .output()

@@ -8,14 +8,14 @@ version = "0.1.0"
 dependencies = [
  "ai_task_support",
  "futures",
- "lgwks_bot",
+ "lgwks_runtime",
 ]
 
 [[package]]
 name = "ai_task_support"
 version = "0.1.0"
 dependencies = [
- "lgwks_bot",
+ "lgwks_runtime",
  "lgwks_std",
 ]
 
@@ -245,16 +245,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "lgwks_bot"
-version = "13.1.0"
-dependencies = [
- "lgwks_ast",
- "lgwks_deps",
- "lgwks_macros",
- "lgwks_std",
-]
-
-[[package]]
 name = "lgwks_deps"
 version = "9.4.0"
 dependencies = [
@@ -270,6 +260,16 @@ version = "2.2.2"
 dependencies = [
  "lgwks_ast",
  "lgwks_deps",
+ "lgwks_std",
+]
+
+[[package]]
+name = "lgwks_runtime"
+version = "0.1.0"
+dependencies = [
+ "lgwks_ast",
+ "lgwks_deps",
+ "lgwks_macros",
  "lgwks_std",
 ]
 

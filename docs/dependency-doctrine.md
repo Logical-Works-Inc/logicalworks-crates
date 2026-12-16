@@ -12,7 +12,7 @@ those costs for a small, deliberate set of dependencies and declines the
 remainder.
 
 The rule, in one line: **if the capability is in `std`, `lgwks_std`,
-`lgwks_bot`, or `lgwks_ast`, use it; a new third-party dependency is an
+`lgwks_runtime`, or `lgwks_ast`, use it; a new third-party dependency is an
 optional, feature-gated edge of `lgwks_deps`, registered with a reason and
 never built unless the end user selects it.**
 
@@ -28,7 +28,7 @@ The doctrine is split by responsibility; the section numbers are stable:
 Cognitive load is `std` + `bot` + `deps`, plus the standalone `ast`:
 
 - `lgwks_std`: the core surface, depended on by the other three or used alone.
-- `lgwks_bot`: async, runners, actors.
+- `lgwks_runtime`: async, runners, actors.
 - `lgwks_deps`: the **storefront**. Install it, select features, get deps.
 - `lgwks_ast`: the one parser. Its only workspace edge is the optional one to
   `lgwks_std` for its `tool`.
@@ -53,7 +53,7 @@ step up is an escalation that needs a stated reason:
 |---|------|---------|
 | 1 | `std` / `core` / `alloc` | Preferred unconditionally. Zero supply-chain cost. |
 | 2 | `lgwks_std` | The workspace substrate: hex, base64, time, id, hash, glob, pattern, json, ron, wire, fs, task, leb128, encoding, http, online. |
-| 3 | `lgwks_bot` | Async, runners, and actor roles, including the curated runtime surface. |
+| 3 | `lgwks_runtime` | Async, runners, and actor roles, including the curated runtime surface. |
 | 4 | `lgwks_deps` storefront | Every other third-party capability, as an optional feature the end user selects. |
 | 5 | ELIMINATE | The capability belongs in `lgwks_std`/std: write the minimal zero-dep implementation there. |
 | 6 | CONSOLIDATE | Several crates solve the same problem: pick one, retire the rest. |
@@ -75,11 +75,11 @@ Before adding any edge:
    `std::thread`, `std::fs`, `std::net`, integer `from_le_bytes` (not
    `byteorder`). If yes, stop.
 2. **Does a workspace module do it?** Check the matrix in §3. If yes, import
-   `lgwks_std`, `lgwks_bot`, or `lgwks_ast`, not the crate underneath.
+   `lgwks_std`, `lgwks_runtime`, or `lgwks_ast`, not the crate underneath.
 3. **Is it a Rust parser or multi-language parser?** Both belong to `lgwks_ast`,
    whose `scan` reads Rust source (ADR 0002). A second parser is not admitted (§5).
 4. **Is it async / actor work?** Async, runners, and actor roles are
-   `lgwks_bot`; its tokio engine is selected through the `lgwks_deps` storefront.
+   `lgwks_runtime`; its tokio engine is selected through the `lgwks_deps` storefront.
    The zero-dependency synchronous executor is `lgwks_std::task`. See §4.
 5. **Otherwise** it is a storefront BOUNDARY decision: add the crate as an
    optional feature of `lgwks_deps`, run

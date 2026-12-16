@@ -50,10 +50,10 @@ mod utc;
 #[path = "../../../tests/support/replay.rs"]
 mod replay;
 #[cfg(test)]
-#[path = "../../../../lgwks-bot/tests/sim/seed.rs"]
+#[path = "../../../../lgwks-runtime/tests/sim/seed.rs"]
 mod seed;
 #[cfg(test)]
-#[path = "../../../../lgwks-bot/tests/sim/seed_helpers.rs"]
+#[path = "../../../../lgwks-runtime/tests/sim/seed_helpers.rs"]
 mod seed_helpers;
 #[cfg(test)]
 #[path = "../../../tests/support/sim.rs"]

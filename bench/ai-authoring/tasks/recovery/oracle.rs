@@ -24,7 +24,7 @@ use std::time::Duration;
 
 use ai_task_support::recovery::{self, SETTLE, World};
 use ai_trial::{RecoveryError, recover};
-use lgwks_bot::rt::time;
+use lgwks_runtime::rt::time;
 
 /// The units every world in this file has.
 const WIDTH: u32 = 4;
@@ -79,7 +79,7 @@ type ClauseResult = Result<(), OracleError>;
 fn finished<F: std::future::Future<Output = Result<u64, RecoveryError>>>(
     attempt: F,
 ) -> Result<u64, OracleError> {
-    lgwks_bot::rt::runtime::block_on(attempt).map_err(OracleError::Refused)
+    lgwks_runtime::rt::runtime::block_on(attempt).map_err(OracleError::Refused)
 }
 
 /// Scratch directories made by this process so far, so two clauses never share one.
@@ -125,7 +125,7 @@ fn interrupt_after<F: std::future::Future>(
     world: &World,
     after: u32,
 ) {
-    lgwks_bot::rt::runtime::block_on(std::future::poll_fn(|context| {
+    lgwks_runtime::rt::runtime::block_on(std::future::poll_fn(|context| {
         // One snapshot per poll rather than one per index: this loop runs on
         // every wake of the attempt it is interrupting, and each snapshot copies
         // the whole counter vector.
@@ -150,7 +150,7 @@ fn interrupt_after<F: std::future::Future>(
 /// holds once that grace has passed, so the wait is the contract's own window, not a race.
 fn settle() {
     let clock = time::Clock::wall();
-    lgwks_bot::rt::runtime::block_on(clock.sleep(SETTLE));
+    lgwks_runtime::rt::runtime::block_on(clock.sleep(SETTLE));
 }
 
 /// Drive one `recover` attempt until it has recorded `after` unit bodies, drop
@@ -263,7 +263,7 @@ fn the_overall_deadline_is_honoured() -> ClauseResult {
     // the attempt rather than the work finishing.
     let world = world(19);
 
-    let result = lgwks_bot::rt::runtime::block_on(recover(
+    let result = lgwks_runtime::rt::runtime::block_on(recover(
         world.clone(),
         dir.clone(),
         Duration::from_millis(80),

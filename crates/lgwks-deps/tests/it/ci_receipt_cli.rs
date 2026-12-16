@@ -20,7 +20,7 @@ use crate::lock_fixture::Scratch;
 type TestResult = Result<(), Box<dyn Error>>;
 
 /// What nextest ran in the real runs, from their `NEXTEST_BUILD` line.
-const FLAGS: &str = "--workspace --exclude lgwks_bot --locked --cargo-profile ci-bot";
+const FLAGS: &str = "--workspace --exclude lgwks_runtime --locked --cargo-profile ci-bot";
 
 /// Copies the fixture logs into `<scratch>/logs` and returns that directory.
 pub(crate) fn logs_copy(scratch: &Scratch) -> Result<PathBuf, Box<dyn Error>> {

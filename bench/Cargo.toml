@@ -1,6 +1,6 @@
 [package]
 name = "lgwks-bench"
-description = "Measurement instrument for lgwks_bot against baselines and competitor engines. Not part of the workspace; not published."
+description = "Measurement instrument for lgwks_runtime against baselines and competitor engines. Not part of the workspace; not published."
 version = "0.1.0"
 edition = "2024"
 publish = false
@@ -35,7 +35,7 @@ publish = false
 # `ephemeral` mints the run identities the store keys its records by. Cargo
 # features are per package, not per binary, so these two reach the tick rig's
 # build too: its "no tokio edge compiled" note in README.md no longer holds.
-lgwks_bot = { path = "../crates/lgwks-bot", default-features = false, features = [
+lgwks_runtime = { path = "../crates/lgwks-runtime", default-features = false, features = [
     "profile",
     "script",
     "ephemeral",

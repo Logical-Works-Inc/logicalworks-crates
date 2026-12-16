@@ -113,6 +113,6 @@ Refuses: a `fetch` with no URL.
 Guarantees: attempts share one budget per run and tenant, and an oversize body is refused while it streams (hyperscale); a `fetch` with no URL is refused at the word, naming the form (idiomatic).
 ```text
 flow call(url: &str) -> u16:
-    let answered = fetch url with (lgwks_bot::script::FetchOptions::default())
+    let answered = fetch url with (lgwks_runtime::script::FetchOptions::default())
     give back answered.status()
 ```

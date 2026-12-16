@@ -39,7 +39,7 @@ const NAMES: [&str; 12] = [
     "serde_json",
     "tokio",
     "lgwks_std",
-    "lgwks-bot",
+    "lgwks-runtime",
     "blake3",
     "regex",
     "libc",

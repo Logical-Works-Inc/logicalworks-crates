@@ -46,7 +46,7 @@ pub(crate) enum Mode {
 /// An engine the report can carry a row for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Row {
-    /// The `lgwks_bot` durable workflow engine.
+    /// The `lgwks_runtime` durable workflow engine.
     Lgwks,
     /// Restate, the rival.
     Restate,

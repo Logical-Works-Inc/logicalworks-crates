@@ -3,7 +3,7 @@
 Status: **the target, not an implementation receipt.** Its tracker,
 [#87](https://github.com/Logical-Works-Inc/logicalworks-crates/issues/87), is closed,
 and falsifier rows T26 to T30 hold the tests. These requirements specialize the generic task lifecycle; they do not install
-a planner, model client or second agent framework inside `lgwks_bot`.
+a planner, model client or second agent framework inside `lgwks_runtime`.
 Primary research and exact current code are in [the evidence record](orchestration-evidence.md).
 
 ## Two different problems

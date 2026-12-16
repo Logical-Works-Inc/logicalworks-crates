@@ -12,7 +12,7 @@ true and the condition stopped meaning anything. Splitting it into `Endpoint`
 (identity, never mutated after spawn) and `Status` (the observed value, the only
 thing the observer writes) makes change detection a real condition primitive.
 
-This becomes a rule for every domain in `lgwks_bot`: **a component is either
+This becomes a rule for every domain in `lgwks_runtime`: **a component is either
 identity or observed value, never both.** The corollary is the Bevy guidance that
 variation belongs in an *enum payload* component, not a bespoke component set per
 bot. Archetype count stays bounded and queries stay linear.
@@ -27,7 +27,7 @@ feature relaxes it: `NonSend` survives for **resources** only, which is why
 So the value lives in a `NonSend` resource, and the component is a
 `Revision(u64)` marker the observe system bumps **only when the value differs**.
 That keeps §4's property (the condition is still a tick comparison, not a
-re-derivation) and keeps `lgwks_bot`'s non-`Send` contract, not tightened to fit
+re-derivation) and keeps `lgwks_runtime`'s non-`Send` contract, not tightened to fit
 the substrate.
 
 The cost is a `PartialEq` bound on an observer's `Output` in `Bot::builder`. It

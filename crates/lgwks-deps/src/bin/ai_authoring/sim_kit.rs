@@ -382,7 +382,7 @@ pub(super) fn record(rng: &mut Rng, bench: &Bench, job: &Job) -> Result<Record, 
         orchestration_site_tokens: sites,
         orchestration_token_list: bench.tokens.clone(),
         lockfile: bench.lockfile_note.clone(),
-        lgwks_bot_sha: format!(
+        lgwks_runtime_sha: format!(
             "{:016x}{:016x}{:08x}",
             rng.next_u64(),
             rng.next_u64(),

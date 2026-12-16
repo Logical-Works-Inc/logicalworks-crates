@@ -16,7 +16,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
 
-use lgwks_bot::clock::Clock;
+use lgwks_runtime::clock::Clock;
 use restate_sdk::prelude::*;
 
 mod flow;

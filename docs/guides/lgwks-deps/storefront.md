@@ -12,7 +12,7 @@ its cost or a declared target denies it, and the default today selects none of t
 
 | Feature | Re-exports | Notes |
 |---|---|---|
-| `tokio` | `lgwks_deps::tokio` | The bypass path. Prefer `lgwks_bot::rt` unless you are deliberately working below the bot facade. |
+| `tokio` | `lgwks_deps::tokio` | The bypass path. Prefer `lgwks_runtime::rt` unless you are deliberately working below the bot facade. |
 | `tokio-time` | `lgwks_deps::tokio::time` | Enables Tokio timers. |
 | `tokio-sync` | `lgwks_deps::tokio::sync` | Enables Tokio synchronization primitives. |
 | `tokio-macros` | `lgwks_deps::tokio` | Enables Tokio's macros. Alias `lgwks_deps::tokio` as `tokio` at the consumer root before using `#[tokio::main]` or `#[tokio::test]`. |
@@ -37,7 +37,7 @@ its cost or a declared target denies it, and the default today selects none of t
 | `sqlite` | `lgwks_deps::sqlite`, `rusqlite` | One SQLite engine (rusqlite 0.43) opened with estate defaults and `user_version` migrations. |
 | `p256`, `libm` | `lgwks_deps::p256`, `libm` | ECDSA over P-256 for attestation evidence; portable float maths. Drishti uses both. |
 | `desktop-preview` | `winit`, `softbuffer`, `cosmic-text` | The desktop preview window (cosmic-text 0.19). Native only. |
-| `sealed-aead` | ChaCha20-Poly1305 | The engine `lgwks_bot`'s `sealed` feature seals records under. |
+| `sealed-aead` | ChaCha20-Poly1305 | The engine `lgwks_runtime`'s `sealed` feature seals records under. |
 | `tls-ring` | rustls on ring | One TLS provider, installed by `lgwks_deps::storefront::tls::install_ring`, for the agent features below. |
 | `mcp`, `model`, `json-schema`, `oauth2`, `cose`, `merkle-log`, `otel` | rmcp, genai, jsonschema 0.62, oauth2, coset, ct-merkle, OpenTelemetry | Agent standards (ADR 0015). `agent` selects all seven. |
 | `macro`, `script`, `prettyplease`, `lgwks`, `debug-doctor` | `proc-macro2`, `quote`, `syn` | First-party tooling edges. `lgwks` and `debug-doctor` are the defaults. |
@@ -57,6 +57,6 @@ this repository's runtime loads a local checkpoint and never calls the hub.
 `docs/bevy-admission.md` and `docs/appcui-admission.md` cover Bevy and AppCUI. Native terminal support does not
 imply a full editor, backend execution, or measured platform parity.
 
-If you want the tokio engine behind the bot facade, use `lgwks_bot::rt` rather
+If you want the tokio engine behind the bot facade, use `lgwks_runtime::rt` rather
 than `lgwks_deps::tokio`. The storefront path is for the case where you are
 deliberately working below that facade.

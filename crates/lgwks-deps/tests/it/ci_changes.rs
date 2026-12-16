@@ -10,9 +10,9 @@
 //!
 //! Source: Gemini's CI review for the Director, 2026-11-24, "Crate-graph and
 //! AST blast-radius routing", and PR 1148, which changed one lgwks_ast test
-//! and ran all 19 lgwks_bot rows. Requirement proved (INV-CI-ROUTE-1, ADR
-//! 0086): a change no lgwks_bot suite builds from routes the bot rows off; a
-//! file lgwks_bot includes, its dependencies' code and every unknown path
+//! and ran all 19 lgwks_runtime rows. Requirement proved (INV-CI-ROUTE-1, ADR
+//! 0086): a change no lgwks_runtime suite builds from routes the bot rows off; a
+//! file lgwks_runtime includes, its dependencies' code and every unknown path
 //! route them on; the route table is the crate graph `cargo metadata` reads;
 //! and the listings key moves exactly when a bot input moves.
 
@@ -243,7 +243,7 @@ fn a_failed_listing_is_code_and_a_docs_listing_is_not() -> TestResult {
 
 /// Source: ADR 0127, PR runs 2026-12-12 to 2026-12-15: 14 Linux rows failed no pull request in
 /// 71 runs and cost about 45 runner-minutes of each one. Requirement proved: `own` names each
-/// crate a changed path lies in, once, `lgwks_bot`'s among them for every path its suite reads
+/// crate a changed path lies in, once, `lgwks_runtime`'s among them for every path its suite reads
 /// (another crate's source or test support, `contract/`, a bench); each workspace build input and
 /// a failed listing is ` all `, so every QUEUE row runs; a reader page names no crate.
 #[test]
@@ -254,21 +254,21 @@ fn a_queue_row_runs_on_a_pull_request_that_touches_its_crate() -> TestResult {
         ("empty", "", 0, " all "),
         (
             "two-crates",
-            "crates/lgwks-bot/src/lib.rs\ncrates/lgwks-std/src/a.rs\ncrates/lgwks-bot/tests/it/b.rs",
+            "crates/lgwks-runtime/src/lib.rs\ncrates/lgwks-std/src/a.rs\ncrates/lgwks-runtime/tests/it/b.rs",
             0,
-            " lgwks-bot lgwks-std ",
+            " lgwks-runtime lgwks-std ",
         ),
         (
             "std-source",
             "crates/lgwks-std/src/a.rs",
             0,
-            " lgwks-std lgwks-bot ",
+            " lgwks-std lgwks-runtime ",
         ),
         (
             "std-test-support",
             "crates/lgwks-std/tests/support/prop.rs",
             0,
-            " lgwks-std lgwks-bot ",
+            " lgwks-std lgwks-runtime ",
         ),
         ("std-test", "crates/lgwks-std/tests/fs.rs", 0, " lgwks-std "),
         (
@@ -281,10 +281,15 @@ fn a_queue_row_runs_on_a_pull_request_that_touches_its_crate() -> TestResult {
             "lock",
             "crates/lgwks-auth/src/a.rs\nCargo.lock",
             0,
-            " lgwks-auth all lgwks-bot ",
+            " lgwks-auth all lgwks-runtime ",
         ),
-        ("contract", "contract/PUBLIC_SURFACE.toml", 0, " lgwks-bot "),
-        ("bench", "bench/async/main.rs", 0, " lgwks-bot "),
+        (
+            "contract",
+            "contract/PUBLIC_SURFACE.toml",
+            0,
+            " lgwks-runtime ",
+        ),
+        ("bench", "bench/async/main.rs", 0, " lgwks-runtime "),
         ("reader-page", "docs/guide.md", 0, " "),
     ];
     for (case, listing, exit, own) in cases {
@@ -329,7 +334,7 @@ fn a_rustdoc_input_runs_the_docs_rows_on_a_pull_request() -> TestResult {
         ("source", "crates/lgwks-std/src/hash.rs", 0, "true"),
         (
             "nested-source",
-            "crates/lgwks-bot/src/rt/pool.rs",
+            "crates/lgwks-runtime/src/rt/pool.rs",
             0,
             "true",
         ),
@@ -423,7 +428,7 @@ fn every_file_a_crate_doc_includes_runs_the_docs_rows() -> TestResult {
 #[test]
 fn the_listings_key_moves_only_with_a_bot_input() -> TestResult {
     let base = [
-        ("crates/lgwks-bot/src/lib.rs", "pub fn bot() {}\n"),
+        ("crates/lgwks-runtime/src/lib.rs", "pub fn bot() {}\n"),
         ("crates/lgwks-deps/tests/it/main.rs", "mod a;\n"),
         (
             "crates/lgwks-deps/tests/support/fixture.rs",
@@ -452,7 +457,7 @@ fn the_listings_key_moves_only_with_a_bot_input() -> TestResult {
             "crates/lgwks-deps/tests/support/fixture.rs",
             "pub fn g() {}\n",
         ),
-        ("crates/lgwks-bot/src/lib.rs", "pub fn bot2() {}\n"),
+        ("crates/lgwks-runtime/src/lib.rs", "pub fn bot2() {}\n"),
         ("Cargo.lock", "version = 5\n"),
     ] {
         let before = fixture.key()?;
@@ -528,8 +533,8 @@ fn members() -> Result<BTreeMap<String, Member>, Box<dyn Error>> {
 #[test]
 fn the_route_table_is_the_crate_graph() -> TestResult {
     let members = members()?;
-    let bot = members.get("lgwks_bot").ok_or("no lgwks_bot")?;
-    // lgwks_bot's tests build every kind of its dependency, and each of those
+    let bot = members.get("lgwks_runtime").ok_or("no lgwks_runtime")?;
+    // lgwks_runtime's tests build every kind of its dependency, and each of those
     // builds its own normal and build dependencies.
     let mut closure: BTreeSet<String> = bot.deps.iter().map(|dep| dep.name.clone()).collect();
     let mut queue: Vec<String> = closure.iter().cloned().collect();
@@ -543,11 +548,11 @@ fn the_route_table_is_the_crate_graph() -> TestResult {
             }
         }
     }
-    closure.remove("lgwks_bot");
+    closure.remove("lgwks_runtime");
     let body = step_body("Classify the change")?;
     let mut expected = 0_usize;
     for (name, member) in &members {
-        if name == "lgwks_bot" {
+        if name == "lgwks_runtime" {
             continue;
         }
         let dir = &member.dir;
@@ -617,9 +622,9 @@ fn sources(dir: &Path, found: &mut Vec<PathBuf>) -> TestResult {
 }
 
 #[test]
-fn every_file_lgwks_bot_includes_routes_the_bot_rows_on() -> TestResult {
+fn every_file_lgwks_runtime_includes_routes_the_bot_rows_on() -> TestResult {
     let root = repo()?;
-    let bot = root.join("crates/lgwks-bot");
+    let bot = root.join("crates/lgwks-runtime");
     let mut files = Vec::new();
     sources(&bot, &mut files)?;
     let mut outside = BTreeSet::new();
@@ -636,9 +641,9 @@ fn every_file_lgwks_bot_includes_routes_the_bot_rows_on() -> TestResult {
     }
     assert!(
         outside.contains("crates/lgwks-std/tests/support/prop.rs"),
-        "the scan finds the lgwks_std fixture lgwks_bot includes: {outside:?}"
+        "the scan finds the lgwks_std fixture lgwks_runtime includes: {outside:?}"
     );
-    // The nextest setup script builds churn-slot for every lgwks_bot test.
+    // The nextest setup script builds churn-slot for every lgwks_runtime test.
     outside.insert("crates/lgwks-deps/src/bin/churn_slot.rs".to_owned());
     let fixture = Fixture::new("includes", &[("Cargo.toml", "[workspace]\n")])?;
     for path in &outside {
@@ -646,12 +651,12 @@ fn every_file_lgwks_bot_includes_routes_the_bot_rows_on() -> TestResult {
         assert_eq!(
             written.get("bot").map(String::as_str),
             Some("true"),
-            "lgwks_bot includes {path}, so a change to it runs the bot rows"
+            "lgwks_runtime includes {path}, so a change to it runs the bot rows"
         );
         let own = written.get("own").ok_or("the step wrote no `own`")?;
         assert!(
-            own.contains(" lgwks-bot "),
-            "lgwks_bot includes {path}, so a change to it runs its `queue` rows: {own:?}"
+            own.contains(" lgwks-runtime "),
+            "lgwks_runtime includes {path}, so a change to it runs its `queue` rows: {own:?}"
         );
     }
     fixture.finish()

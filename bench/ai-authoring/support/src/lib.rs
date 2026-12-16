@@ -24,7 +24,7 @@
 //!
 //! The world is owned by the harness, never by the solution: a solution calls
 //! these methods and returns the numbers; the oracle reads the counters. Nothing
-//! here sleeps on a wall clock except through [`lgwks_bot::rt::time::sleep`].
+//! here sleeps on a wall clock except through [`lgwks_runtime::rt::time::sleep`].
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -301,7 +301,7 @@ impl Fetcher {
                 None => planned_delay(self.seed, u64::from(id)),
             },
         };
-        lgwks_bot::rt::time::sleep(delay).await;
+        lgwks_runtime::rt::time::sleep(delay).await;
         if self.failures.contains(&id) {
             self.counters.failure_seen.store(true, Ordering::Release);
             self.counters.failed.fetch_add(1, Ordering::AcqRel);
@@ -618,7 +618,7 @@ impl Stage {
             Some(override_delay) => override_delay,
             None => planned_delay(self.seed, name.plan_key()),
         };
-        lgwks_bot::rt::time::sleep(delay).await;
+        lgwks_runtime::rt::time::sleep(delay).await;
         if self.failures.contains(&name) {
             // A scripted failure is the run's own design, not a fault, so it
             // is recorded at debug rather than reported as a refusal.

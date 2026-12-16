@@ -2,7 +2,7 @@
 //!
 //! A flow that names a domain or an outside word asks the runtime to admit
 //! those uses once, up front, so a refused use fails before any step runs. The
-//! map entries are the `FlowShape` and `StepShape` values `lgwks_bot::script`
+//! map entries are the `FlowShape` and `StepShape` values `lgwks_runtime::script`
 //! reports a flow's structure through.
 
 use super::super::{FlowShape, Kind, StepShape};

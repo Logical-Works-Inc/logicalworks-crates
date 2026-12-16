@@ -158,12 +158,12 @@ fn relabeled(sites: &[Site], at: usize, label: &str) -> Vec<Site> {
 }
 
 /// A mini tree on disk, read, and the same tree cut so that its first two sites
-/// (the `lgwks_bot` and `lgwks_std` manifests) change.
+/// (the `lgwks_runtime` and `lgwks_std` manifests) change.
 pub(crate) fn mini_cut(root: &Path) -> Result<(Vec<Site>, Vec<Site>), Box<dyn Error>> {
     lay_down(root)?;
     let before = read_tree(root)?;
     let plan = [
-        ("lgwks_bot".to_owned(), "13.1.0".to_owned()),
+        ("lgwks_runtime".to_owned(), "13.1.0".to_owned()),
         ("lgwks_std".to_owned(), "8.1.0".to_owned()),
     ];
     let after = cut(&before, &plan)?;
@@ -385,7 +385,7 @@ fn sim_release_cut_a_dot_directory_and_a_nested_checkout_are_not_walked() -> Tes
         labels.iter().any(|label| label == "bench/Cargo.lock"),
         "{labels:?}"
     );
-    let run = run_binary(&root, &["lgwks_std", "8.1.0", "lgwks_bot", "13.1.0"])?;
+    let run = run_binary(&root, &["lgwks_std", "8.1.0", "lgwks_runtime", "13.1.0"])?;
     assert!(run.status.success(), "{}", String::from_utf8(run.stderr)?);
     for stray in strays {
         assert_eq!(
@@ -441,7 +441,7 @@ fn sim_release_cut_a_scaffold_that_lost_a_pin_is_drift_and_refuses_the_cut() -> 
     };
     let label = "crates/lgwks-deps/src/bin/lgwks/new.rs";
     let cases = [
-        ("const STD_VERSION: &str = \"8.0.1\";\n", "lgwks_bot"),
+        ("const STD_VERSION: &str = \"8.0.1\";\n", "lgwks_runtime"),
         (
             "const BOT_VERSION: &str = \"13.0.1\";\nconst STD_VERSIONS: &str = \"8.0.1\";\n",
             "lgwks_std",
@@ -449,14 +449,14 @@ fn sim_release_cut_a_scaffold_that_lost_a_pin_is_drift_and_refuses_the_cut() -> 
     ];
     for (text, missing) in cases {
         let sites = [
-            manifest("lgwks_bot", "13.0.1"),
+            manifest("lgwks_runtime", "13.0.1"),
             manifest("lgwks_std", "8.0.1"),
             Site::new(label, Kind::Scaffold, text),
         ];
         let want = [format!("{label}: no pin of {missing}")];
         let found: Vec<String> = drift(&sites, &members_of(&sites)?).into_iter().collect();
         assert_eq!(found, want, "the drift of {text:?}");
-        let refused = cut(&sites, &[("lgwks_bot".to_owned(), "13.1.0".to_owned())]);
+        let refused = cut(&sites, &[("lgwks_runtime".to_owned(), "13.1.0".to_owned())]);
         assert!(
             matches!(&refused, Err(CutError::Drift { problems }) if *problems == want),
             "{text:?}: {refused:?}"
@@ -508,7 +508,7 @@ fn sim_release_cut_binary_names_the_recovery_of_a_torn_cut() -> TestResult {
     }
     fs::write(&padded, lock)?;
     let held = on_disk(&root)?;
-    let arguments = ["lgwks_std", "8.1.0", "lgwks_bot", "13.1.0"];
+    let arguments = ["lgwks_std", "8.1.0", "lgwks_runtime", "13.1.0"];
     let torn = run_size_limited(&root, blocks, &arguments)?;
     let stderr = String::from_utf8(torn.stderr)?;
     assert_eq!(torn.status.code(), Some(1), "{stderr}");

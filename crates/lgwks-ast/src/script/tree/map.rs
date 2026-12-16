@@ -2,7 +2,7 @@
 //! program (#384).
 //!
 //! [`write_map`] prints any steps that implement [`MapStep`], so the script
-//! tool's map of a parsed [`super::Script`] and `lgwks_bot`'s `ARCHITECTURE`
+//! tool's map of a parsed [`super::Script`] and `lgwks_runtime`'s `ARCHITECTURE`
 //! come from the same lines of code and cannot drift apart.
 
 use std::fmt;
@@ -10,7 +10,7 @@ use std::fmt;
 use super::StepShape;
 
 /// A step as an architecture map shows it, whoever holds it: the tree
-/// [`parse`](super::super::parse) answers with, or the map `lgwks_bot::script`
+/// [`parse`](super::super::parse) answers with, or the map `lgwks_runtime::script`
 /// compiles from that tree into a program.
 ///
 /// # Examples
@@ -51,7 +51,7 @@ impl MapStep for StepShape {
 /// `  @<line>`.
 ///
 /// The one rendering of a map (#384): the script tool prints a parsed
-/// [`Script`](super::Script) through it and `lgwks_bot::script::Architecture` prints the
+/// [`Script`](super::Script) through it and `lgwks_runtime::script::Architecture` prints the
 /// compiled `ARCHITECTURE` through it, so the two cannot drift apart.
 ///
 /// # Errors

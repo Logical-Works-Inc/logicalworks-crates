@@ -37,7 +37,7 @@ struct Drawn {
 fn draw(stream: &mut Seeded) -> Result<Drawn, DrawError> {
     let name = match stream.below(4)? {
         0 => "lgwks_std",
-        1 => "lgwks_bot",
+        1 => "lgwks_runtime",
         2 => "a-b_c",
         _ => "x",
     };

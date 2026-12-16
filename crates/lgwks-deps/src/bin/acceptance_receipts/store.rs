@@ -412,7 +412,7 @@ mod tests {
             revision,
             platform: "Darwin-arm64",
             feature_set: "full",
-            package: "lgwks_bot",
+            package: "lgwks_runtime",
             command: "cargo nextest run",
             wall_seconds: 1.0,
             run_at: "2026-10-05T00:00:00Z",
@@ -507,7 +507,7 @@ mod tests {
         let store = connect(&fixture.path().join("receipts.sqlite"))?;
         store.plant(
             "INSERT INTO run (seq, revision, platform, feature_set, package, command, wall_seconds, run_at) \
-             VALUES (99, 'rev-partial', 'Darwin-arm64', 'full', 'lgwks_bot', 'cmd', 1.0, '2026-10-05T00:00:00Z');",
+             VALUES (99, 'rev-partial', 'Darwin-arm64', 'full', 'lgwks_runtime', 'cmd', 1.0, '2026-10-05T00:00:00Z');",
         )?;
         let refused = store
             .read_results("rev-partial", "full", "Darwin-arm64")

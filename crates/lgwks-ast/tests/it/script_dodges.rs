@@ -45,9 +45,9 @@ const TYPED: Verdict = Verdict::Refused("typed concurrency number");
 const ENDLESS: Verdict = Verdict::Refused("runs its loop forever");
 /// A `use` that renames a refused call.
 const RENAMES: Verdict = Verdict::Refused("`use` of `fs`");
-/// Accepted until #908 step 3, the allowlist.
+/// Accepted: the parser has no allowlist yet.
 const ALLOWLIST: Verdict = Verdict::Open("step 3, the allowlist");
-/// Accepted until #908 step 4, step keys.
+/// Accepted: the parser does not check step keys yet.
 const STEP_KEYS: Verdict = Verdict::Open("step 4, step keys");
 /// A thread stalled in place.
 const STALLS: Verdict = Verdict::Refused("stalls every sibling");

@@ -7,7 +7,7 @@ use std::future::Future;
 
 use lgwks_std::trace::info;
 
-use lgwks_bot::rt::supervise::Supervisor;
+use lgwks_runtime::rt::supervise::Supervisor;
 use tokio::task::JoinSet;
 
 use crate::alloc_count;
@@ -223,7 +223,7 @@ pub(crate) async fn allocation_attribution(
             "one CancellationToken::new (a root token)",
             "token",
             || async {
-                let _token = lgwks_bot::rt::sync::CancellationToken::new();
+                let _token = lgwks_runtime::rt::sync::CancellationToken::new();
             },
         )
         .await,
@@ -238,7 +238,7 @@ pub(crate) async fn allocation_attribution(
             "a root token plus one child (the spawn path)",
             "child token",
             || async {
-                let root = lgwks_bot::rt::sync::CancellationToken::new();
+                let root = lgwks_runtime::rt::sync::CancellationToken::new();
                 let _child = root.child_token();
             },
         )
@@ -246,7 +246,7 @@ pub(crate) async fn allocation_attribution(
     );
     windows.push(
         count_allocations(TASKS, 1, "one CancellationToken clone", "clone", || async {
-            let root = lgwks_bot::rt::sync::CancellationToken::new();
+            let root = lgwks_runtime::rt::sync::CancellationToken::new();
             let _kept = root.clone();
         })
         .await,
@@ -258,7 +258,7 @@ pub(crate) async fn allocation_attribution(
             "one cancellation race (run_until_cancelled)",
             "race",
             || async {
-                let root = lgwks_bot::rt::sync::CancellationToken::new();
+                let root = lgwks_runtime::rt::sync::CancellationToken::new();
                 let raced = root.run_until_cancelled(async {});
                 let _done = raced.await;
             },

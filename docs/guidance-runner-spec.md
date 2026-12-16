@@ -3,7 +3,7 @@
 Continued in: [Workstream A](guidance-runner-spec-workstream-a.md), [Workstream C](guidance-runner-spec-workstream-c.md), [Frontier sweep](guidance-runner-spec-frontier-sweep.md), [Brittleness sweep](guidance-runner-spec-brittleness-sweep.md), [Element resolution](guidance-runner-spec-element-resolution.md).
 
 Status: **landed, kept as the design record.** All three workstreams shipped:
-`lgwks_std::similarity`, `lgwks_bot::session` and `contract/INVARIANTS.toml`. The
+`lgwks_std::similarity`, `lgwks_runtime::session` and `contract/INVARIANTS.toml`. The
 corrections below are what the sweeps asked of them, and a correction with no code
 named in this tree is still a target: no `FlowSource` seam, no typed `Flaky`
 outcome and no `cargo-semver-checks` lane exist. `BotError::EffectIndeterminate`
@@ -11,7 +11,7 @@ answers brittleness correction 1.
 
 ## Purpose
 
-`lgwks_bot` executes four verbs (Observe, Evaluate, Execute, Query) on a
+`lgwks_runtime` executes four verbs (Observe, Evaluate, Execute, Query) on a
 change-detecting ECS schedule with proof-carrying authority. It is a substrate.
 It has no session, no dialogue state machine, no variable scope, and no
 declarative flow document, so it cannot carry the class of workload a digital

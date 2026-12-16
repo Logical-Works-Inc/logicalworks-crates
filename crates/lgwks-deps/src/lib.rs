@@ -11,7 +11,7 @@
 //! make the second half of that sentence mechanically true rather than a
 //! convention people remember.
 //!
-//! The supported interface is `script!` (`lgwks_bot::script!`). The gate, its
+//! The supported interface is `script!` (`lgwks_runtime::script!`). The gate, its
 //! register types and the storefront re-exports are the support code under it:
 //! each item is `#[doc(hidden)]`, still reachable by the sibling crates, by the
 //! `lgwks-deps` binaries and by this crate's own tests, and kept out of the
@@ -69,7 +69,7 @@
 //! engines: enable a storefront feature and import its engine through this
 //! crate (`bevy-app` exposes `lgwks_deps::bevy_app::App`). The re-exports are
 //! `#[doc(hidden)]`: reachable and audited, but outside the supported
-//! interface (#526). `tokio` is the engine behind `lgwks_bot::rt`; do NOT
+//! interface (#526). `tokio` is the engine behind `lgwks_runtime::rt`; do NOT
 //! `cargo add tokio` directly, since the gate refuses a second edge.
 //!
 //! ## Feature table
@@ -86,7 +86,7 @@
 //! |---|---|
 //! | `macro` | `proc-macro2` and `quote`, for a first-party proc-macro crate |
 //! | `script` | `proc-macro2` with span locations, for the `script!` parser |
-//! | `tokio` | the async engine behind `lgwks_bot`, runtime only |
+//! | `tokio` | the async engine behind `lgwks_runtime`, runtime only |
 //! | `tokio-time`, `tokio-sync`, `tokio-macros` | one tokio driver each, on top of `tokio` |
 //! | `tokio-io` | the reader and writer traits and their extensions, and stdio |
 //! | `tokio-net` | sockets; implies `tokio-io` |
@@ -233,7 +233,7 @@ pub use quote;
 /// The one authored `tokio` edge, re-exported for the storefront.
 ///
 /// `lgwks_deps` owns this edge so no other crate declares `tokio` directly
-/// (`INV-DEP-EDGE-OWNED`). `lgwks_bot` enables the `tokio` storefront feature
+/// (`INV-DEP-EDGE-OWNED`). `lgwks_runtime` enables the `tokio` storefront feature
 /// and reaches the engine through this re-export; a consumer that wants the
 /// engine without the bot enables the feature here.
 #[cfg(feature = "tokio")]
@@ -243,7 +243,7 @@ pub use tokio;
 /// The Bevy ECS substrate, selected through the storefront.
 ///
 /// `lgwks_deps` owns this edge so no other crate declares `bevy_ecs` directly
-/// (`INV-DEP-EDGE-OWNED`). `lgwks_bot` enables the `bevy-ecs` storefront feature
+/// (`INV-DEP-EDGE-OWNED`). `lgwks_runtime` enables the `bevy-ecs` storefront feature
 /// and reaches the crate through this re-export, which is the same rule the
 /// `tokio` edge follows.
 #[cfg(feature = "bevy-ecs")]
@@ -336,7 +336,7 @@ pub use jiff;
 #[cfg(feature = "sqlite")]
 #[doc(hidden)]
 pub use rusqlite;
-/// TLS terminated in process for `lgwks_bot`'s app edge (ADR 0107): the async
+/// TLS terminated in process for `lgwks_runtime`'s app edge (ADR 0107): the async
 /// stream over rustls on ring, which it re-exports as `tokio_rustls::rustls`.
 #[cfg(feature = "edge-tls")]
 #[doc(hidden)]
@@ -406,7 +406,7 @@ pub use llm_guard;
 /// The one authored AEAD edge, re-exported for the storefront.
 ///
 /// `lgwks_deps` owns this edge so no other crate declares `chacha20poly1305`
-/// directly (`INV-DEP-EDGE-OWNED`). `lgwks_bot` enables the `sealed-aead`
+/// directly (`INV-DEP-EDGE-OWNED`). `lgwks_runtime` enables the `sealed-aead`
 /// storefront feature and seals its journal and run-store records through this
 /// re-export; a consumer that wants the engine without the bot enables the
 /// feature here.

@@ -4,7 +4,7 @@
 //! them to the macro. The file is lexed by the same `proc_macro2` tokenizer the
 //! parser reads, whose `span-locations` keep each token's line and column in the
 //! file, and every `script ! <group>` in token position is one invocation: at
-//! any depth of nesting, under any path prefix (`lgwks_bot::script!`), with any
+//! any depth of nesting, under any path prefix (`lgwks_runtime::script!`), with any
 //! delimiter. A `script!` written inside a string, a comment or a doc comment is
 //! not a token, so it is not found, just as the compiler would not expand it.
 //!
@@ -29,7 +29,7 @@ use super::{Refusal, parse};
 /// ```
 /// use lgwks_ast::script::read_source;
 ///
-/// let source = "fn main() {\n    lgwks_bot::script! {\n        flow one() -> u8:\n            give back 1\n    }\n}\n";
+/// let source = "fn main() {\n    lgwks_runtime::script! {\n        flow one() -> u8:\n            give back 1\n    }\n}\n";
 /// let found = read_source(source)?;
 /// assert_eq!(found.len(), 1);
 /// assert_eq!(found[0].line(), 2);
@@ -54,7 +54,7 @@ impl Invocation {
     /// ```
     /// use lgwks_ast::script::read_source;
     ///
-    /// let source = "fn main() {\n    lgwks_bot::script! {\n        flow one() -> u8:\n            give back 1\n    }\n}\n";
+    /// let source = "fn main() {\n    lgwks_runtime::script! {\n        flow one() -> u8:\n            give back 1\n    }\n}\n";
     /// let found = read_source(source)?;
     /// assert_eq!(found[0].line(), 2);
     /// # Ok::<(), Box<dyn std::error::Error>>(())
@@ -71,9 +71,9 @@ impl Invocation {
     /// ```
     /// use lgwks_ast::script::read_source;
     ///
-    /// let source = "fn main() {\n    lgwks_bot::script! {\n        flow one() -> u8:\n            give back 1\n    }\n}\n";
+    /// let source = "fn main() {\n    lgwks_runtime::script! {\n        flow one() -> u8:\n            give back 1\n    }\n}\n";
     /// let found = read_source(source)?;
-    /// assert_eq!(found[0].column(), 15);
+    /// assert_eq!(found[0].column(), 19);
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     #[must_use]
@@ -92,7 +92,7 @@ impl Invocation {
     /// ```
     /// use lgwks_ast::script::read_source;
     ///
-    /// let source = "fn main() {\n    lgwks_bot::script! {\n        flow one() -> u8:\n            give back 1\n    }\n}\n";
+    /// let source = "fn main() {\n    lgwks_runtime::script! {\n        flow one() -> u8:\n            give back 1\n    }\n}\n";
     /// let found = read_source(source)?;
     /// let script = found[0].read().map_err(|refusal| refusal.to_string())?;
     /// assert_eq!(script.flows().len(), 1);
@@ -126,7 +126,7 @@ enum Next {
 /// ```
 /// use lgwks_ast::script::read_source;
 ///
-/// let source = "fn main() {\n    lgwks_bot::script! {\n        flow one() -> u8:\n            give back 1\n    }\n}\n";
+/// let source = "fn main() {\n    lgwks_runtime::script! {\n        flow one() -> u8:\n            give back 1\n    }\n}\n";
 /// let found = read_source(source)?;
 /// assert_eq!(found.len(), 1);
 /// assert!(read_source("let s = \"unterminated;").is_err());
