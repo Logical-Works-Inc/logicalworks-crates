@@ -23,11 +23,12 @@ breaks are listed explicitly under the crate.
   `map_prints_every_script_and_skips_build_output`,
   `sim_release_restart_moves_every_pin_of_a_renamed_package` and
   `sim_rename_majors_move_every_member_that_emits_the_renamed_paths`.
-- **Not claimed**: the crates.io upload, which the release cut does after the merge.
+- Published to crates.io on 2026-12-16 from `main` 241bfe36, tagged
+  `lgwks_runtime-v0.1.0`, `lgwks_ast-v7.0.0` and `lgwks_macros-v3.0.0`.
 
 ## Releases, newest first
 
-- lgwks_runtime 0.1.0 / lgwks_ast 7.0.0 / lgwks_macros 3.0.0 - 2026-12-15: [notes](CHANGELOG.md)
+- lgwks_runtime 0.1.0 / lgwks_ast 7.0.0 / lgwks_macros 3.0.0 - 2026-12-16: [notes](CHANGELOG.md)
 - lgwks_gpu 0.1.0 - 2026-12-15: [notes](docs/governance/ledger-2026-12-10.md)
 - lgwks_std 8.1.0 / lgwks_deps 9.4.0 / lgwks_auth 0.3.6 / lgwks_bot 13.1.0 - 2026-12-15: [notes](docs/governance/ledger-2026-12-10.md)
 - lgwks_std 8.0.1 / lgwks_ast 6.3.2 / lgwks_deps 9.3.3 / lgwks_auth 0.3.5 / lgwks_bot 13.0.1 - 2026-12-15: [notes](docs/governance/ledger-2026-12-10.md)
