@@ -545,6 +545,23 @@ pub(crate) fn pending_for(
     Ok(out)
 }
 
+/// The digest that names an app approval for `what`, and the run it parks
+/// under: the digest's first 32 hex characters, so the same tenant and
+/// `what` always reach the same pending record.
+///
+/// # Errors
+///
+/// A run id the digest's prefix cannot parse as.
+#[cfg(feature = "edge")]
+fn app_approval_name(tenant: &str, what: &str) -> Result<(Digest, RunId), FlowError> {
+    let naming = approval_digest(format!("lgwks.bot/app-approval:{tenant}:{what}").as_bytes());
+    let named: String = naming.to_hex().chars().take(32).collect();
+    let run = RunId::from_hex(&named).map_err(|cause| {
+        FlowError::failed(format!("an app approval's run could not be named: {cause}"))
+    })?;
+    Ok((naming, run))
+}
+
 /// Park an approval named `what` for `tenant` outside any run, decided
 /// through the same path as a flow's park.
 ///
@@ -568,11 +585,7 @@ pub(crate) fn park_app_approval(
     what: &str,
     limit: Duration,
 ) -> Result<ApprovalId, FlowError> {
-    let naming = approval_digest(format!("lgwks.bot/app-approval:{tenant}:{what}").as_bytes());
-    let named: String = naming.to_hex().chars().take(32).collect();
-    let run = RunId::from_hex(&named).map_err(|cause| {
-        FlowError::failed(format!("an app approval's run could not be named: {cause}"))
-    })?;
+    let (naming, run) = app_approval_name(tenant, what)?;
     let key = step_key(tenant, &format!("app/approval/{what}"));
     let id = ApprovalId::of(run, key);
     if let Some(stored) = store.lookup(tenant, run, key)?
@@ -614,5 +627,30 @@ pub(crate) fn park_app_approval(
         super::run_store::Appended::Recorded
         | super::run_store::Appended::AlreadyRecorded
         | super::run_store::Appended::Conflicting => Ok(id),
+    }
+}
+
+#[cfg(all(test, feature = "edge"))]
+mod kept_tag {
+    use super::FlowError;
+
+    /// Requirement: an app approval parks under the run a release before the
+    /// rename named (ADR 0052), so a pending approval parked then is still
+    /// found. The expected value is BLAKE3 over the same framed fields,
+    /// computed outside Rust.
+    #[test]
+    fn an_app_approval_is_named_as_a_release_named_it() -> Result<(), FlowError> {
+        let (naming, run) = super::app_approval_name("acme", "deploy")?;
+        assert_eq!(
+            naming.to_hex(),
+            "a8c9dec0df7e5c37d6b8b6a314e4a3faa495331a0f3bec9c70af60a73a3f1598",
+            "an app approval's naming digest moved"
+        );
+        assert_eq!(
+            run.id().to_hex(),
+            "a8c9dec0df7e5c37d6b8b6a314e4a3fa",
+            "an app approval's run moved"
+        );
+        Ok(())
     }
 }

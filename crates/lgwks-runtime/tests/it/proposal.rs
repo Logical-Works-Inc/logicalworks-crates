@@ -333,6 +333,9 @@ fn a_refusal_is_attributable_to_its_exact_bytes() -> TestResult {
 
 mod artifacts;
 mod checkpoint;
+/// The public API still hashes every persisted tag a release wrote.
+#[cfg(feature = "script")]
+mod kept_tags;
 mod model;
 mod outcomes;
 /// What a release wrote stays the same bytes: store tag, keys, ticket identity.

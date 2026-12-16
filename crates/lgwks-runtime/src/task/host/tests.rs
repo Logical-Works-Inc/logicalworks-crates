@@ -76,10 +76,12 @@ fn a_derived_identity_is_stable_per_run_and_distinct_across_runs() -> TestResult
     let host = host()?;
     let first = run_id('1')?;
     let second = run_id('2')?;
+    // BLAKE3 over the same framed fields, computed outside Rust: the bytes a
+    // release before the rename recorded (ADR 0052), so a stored run resumes.
     assert_eq!(
-        host.definition_for("probe", Some(&first)).digest(),
-        host.definition_for("probe", Some(&first)).digest(),
-        "one run's derived identity must not move between two readings"
+        host.definition_for("probe", Some(&first)).digest().to_hex(),
+        "67fe049d73c17f7b98feb41de887f7d422505469916d4704a74b0bf4ec9c00d8",
+        "one run's derived identity moved from the bytes a release recorded"
     );
     assert_ne!(
         host.definition_for("probe", Some(&first)).digest(),

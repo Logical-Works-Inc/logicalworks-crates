@@ -276,3 +276,24 @@ impl fmt::Display for StepKey {
         fmt::Display::fmt(&self.0, formatter)
     }
 }
+
+#[cfg(test)]
+mod kept_tag {
+    use super::step_key_in_run;
+    use crate::effect::RunId;
+
+    /// Requirement: an in-run step key is the bytes a release before the
+    /// rename wrote (ADR 0052), so a stored step is found again on resume. The
+    /// expected value is BLAKE3 over the same framed fields, computed outside
+    /// Rust.
+    #[test]
+    fn an_in_run_step_key_is_the_bytes_a_release_wrote() -> Result<(), crate::effect::IdError> {
+        let run = RunId::from_hex("00000000000000000000000000000007")?;
+        assert_eq!(
+            step_key_in_run("acme", run, "deploy/notify").to_hex(),
+            "a1221b1c124452c27e3e9c4239ed43358ff2bbeb29a9707a3d8cbc95a8057621",
+            "the in-run step key moved"
+        );
+        Ok(())
+    }
+}

@@ -429,3 +429,19 @@ fn same_intent(bytes: &[u8], digest: Digest, scope: &Scope) -> Result<(), FlowEr
     lgwks_std::trace::debug!(error = ?refusal.as_ref().err(), "same_intent: the resumed payload differs from the intent");
     refusal
 }
+
+#[cfg(test)]
+mod kept_tag {
+    /// Requirement: a send intent is the bytes a release before the rename
+    /// wrote (ADR 0052), so a resumed send recognises the intent it recorded.
+    /// The expected value is BLAKE3 over the same framed fields, computed
+    /// outside Rust.
+    #[test]
+    fn a_send_intent_is_the_bytes_a_release_wrote() {
+        assert_eq!(
+            super::intent_digest(b"hello").to_hex(),
+            "6a62e3ab0f84a2a8b006624b9794e953b73ce30c73c030a50691219a9ee57639",
+            "the send intent moved"
+        );
+    }
+}

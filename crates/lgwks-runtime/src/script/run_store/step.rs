@@ -221,3 +221,23 @@ where
         reason: format!("this step's value could not be archived: {cause}"),
     })
 }
+
+#[cfg(test)]
+mod kept_tag {
+    use crate::script::{FlowError, Scope, Tenant};
+
+    /// Requirement: a step's fallback definition is the bytes a release before
+    /// the rename recorded (ADR 0052), so a step stored then still replays. The
+    /// expected value is BLAKE3 over the same framed fields, computed outside
+    /// Rust.
+    #[test]
+    fn a_step_definition_is_the_bytes_a_release_wrote() -> Result<(), FlowError> {
+        let scope = Scope::root(Tenant::new("acme")?);
+        assert_eq!(
+            super::definition_of(&scope, "notify").digest().to_hex(),
+            "7fae88d448f92adcbe988b7ffaa11f47c99381c828a17fdef9876273dfe758ae",
+            "a step's fallback definition moved"
+        );
+        Ok(())
+    }
+}

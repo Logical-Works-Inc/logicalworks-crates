@@ -422,3 +422,19 @@ fn stage_probe(probe: &Path) -> Result<(), BarrierFailure> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod kept_tag {
+    /// Requirement: the start-gate probe writes the bytes a release before the
+    /// rename wrote (ADR 0052), so a probe file one left behind still reads as
+    /// ours and never as a foreign record. The expected value is BLAKE3 over the
+    /// probe, computed outside Rust.
+    #[test]
+    fn the_start_gate_probe_is_the_bytes_a_release_wrote() {
+        assert_eq!(
+            lgwks_std::hash::blake3(super::PROBE_BYTES).to_hex(),
+            "e2a312b82a1aeb658dccfa59b608c11870a3c3df4f3408129af4d4cdacce9c7f",
+            "the start-gate probe moved"
+        );
+    }
+}

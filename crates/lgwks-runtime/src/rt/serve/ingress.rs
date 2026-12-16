@@ -430,4 +430,33 @@ mod tests {
             "the body left the digest"
         );
     }
+
+    /// Requirement: a serve body's input digest and the fallback idempotency
+    /// key are the bytes a release before the rename wrote (ADR 0052), so a
+    /// stored receipt still answers its retry. Each expected value is BLAKE3
+    /// over the same framed fields, computed outside Rust.
+    #[test]
+    fn a_serve_digest_and_key_are_the_bytes_a_release_wrote() {
+        let input = ServeInput {
+            body: b"alpha".to_vec(),
+            tenant: String::from("acme"),
+            content_type: None,
+        };
+        assert_eq!(
+            crate::task::InputDigest::of(&input).to_hex(),
+            "90474764ac202c91253c934d16983cdb010a3aff39ff8dfd12be0a6b8b4eb71c",
+            "the serve-body schema moved"
+        );
+        assert_eq!(
+            super::idempotency_key(
+                &super::HeaderMap::new(),
+                "acme",
+                "POST",
+                "/orders",
+                b"alpha"
+            ),
+            "09f9072c5bb38952311f7ad654b60fc6713cf6fb5ced84c154ae4295da60c7a9",
+            "the serve key moved"
+        );
+    }
 }

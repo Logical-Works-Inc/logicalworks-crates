@@ -363,3 +363,23 @@ fn inspection_body(
 ) -> crate::verb::BoxFuture<'static, Result<Inspection, crate::script::FlowError>> {
     Box::pin(async move { Ok(job.inspect()) })
 }
+
+#[cfg(all(test, feature = "script"))]
+mod kept_tag {
+    use crate::inspect::{InspectRequest, inspect};
+    use crate::task::InputDigest;
+
+    /// Requirement: an inspection report digests as the input a release before
+    /// the rename admitted (ADR 0052), so the change filter still reads an
+    /// unchanged subject as unchanged. The expected value is BLAKE3 over the
+    /// schema and the subject's digest, computed outside Rust.
+    #[test]
+    fn an_inspection_digests_as_the_input_a_release_admitted() {
+        let report = inspect(&InspectRequest::new("total.rs", "let total = 1;"));
+        assert_eq!(
+            InputDigest::of(&report).to_hex(),
+            "fe473484cf3565a924c9dd7527c7d5d9075cdcf596a6ee30fb13d5add749cf1a",
+            "an inspection's admitted-input digest moved"
+        );
+    }
+}

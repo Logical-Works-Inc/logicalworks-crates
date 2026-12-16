@@ -418,3 +418,24 @@ where
         None => completing.await,
     }
 }
+
+#[cfg(test)]
+mod kept_tag {
+    use super::AskRequest;
+
+    /// Requirement: an ask's call digest is the bytes a release before the
+    /// rename wrote (ADR 0052), so a resumed run replays the answer it recorded
+    /// instead of paying the model again. The expected value is BLAKE3 over the
+    /// same framed fields, computed outside Rust.
+    #[test]
+    fn an_ask_call_digest_is_the_bytes_a_release_wrote() {
+        let request = AskRequest::default()
+            .prompt(b"summarise".to_vec())
+            .max_tokens(256);
+        assert_eq!(
+            super::call_digest(&request).to_hex(),
+            "2eb6b617daf9665c68dcb18d46ca34b797660f214ec8d61255faa99b45cc2d6e",
+            "the ask call digest moved"
+        );
+    }
+}

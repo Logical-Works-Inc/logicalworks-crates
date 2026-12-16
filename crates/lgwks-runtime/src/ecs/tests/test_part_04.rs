@@ -111,7 +111,9 @@ fn a_poll_first_turned_after_expiry_is_cut_off_when_still_pending() {
 /// starts, a source that yields once ahead of a wedged one always answers, and
 /// the wedged one is always the one cut off.
 ///
-/// The two cases above force the interleaving by hand; this one lets the real
+/// `an_expiry_inside_a_first_turn_does_not_stall_a_source_ready_on_its_next` and
+/// `a_poll_first_turned_after_expiry_is_cut_off_when_still_pending` force the
+/// interleaving by hand; this test lets the real
 /// reaper thread race the polling thread through [`bounded_wave`], the function
 /// `Bot::tick` awaits. Its outcome cannot depend on who wins the race, because a
 /// stall set that moves with the host's scheduling is the defect: on the code
@@ -155,4 +157,39 @@ fn a_yielding_source_ahead_of_a_wedge_always_answers_across_real_waves() {
         );
         assert!(armed, "wave {wave}: a pending poll started the reaper");
     }
+}
+
+/// Requirement: the ECS identities are the bytes a release before the rename
+/// wrote (ADR 0052), so a journal from that release still settles the same
+/// actions. Each expected value is BLAKE3 over the same framed fields,
+/// computed outside Rust and checked on BLAKE3's official vectors.
+#[test]
+fn the_ecs_identities_are_the_bytes_a_release_wrote() -> TestResult {
+    let stamp = crate::ecs::identity::derive_input_stamp(7);
+    assert_eq!(
+        lgwks_std::hex::encode(stamp),
+        "c8a05a54fab1e8d7b2ddbcdd5cd040ca",
+        "the input stamp moved"
+    );
+    assert_eq!(
+        crate::ecs::identity::derive_action_id("bot", 2, 3, "dom")
+            .id()
+            .to_hex(),
+        "1ca677f9445d950817c74325d2953d29",
+        "the action id moved"
+    );
+    let flow = crate::effect::FlowRevision::from_tagged("blake3_256", TEST_FLOW)?;
+    assert_eq!(
+        crate::ecs::identity::derive_action_digest(flow, 2, 3, &stamp).to_hex(),
+        "3ff0bd6f4043172f66a6babf06ece9cc235dcda2123dc905f4601cd1b1612d87",
+        "the action digest moved"
+    );
+    let output: &dyn std::any::Any = &7_u16;
+    let admitted = crate::ecs::work::identify_output::<Holds>(output);
+    assert_eq!(
+        lgwks_std::hex::encode(admitted.identity),
+        "878e8add50e816abdbb0901de9ed7788",
+        "an observed output's identity moved"
+    );
+    Ok(())
 }

@@ -394,3 +394,27 @@ impl RepairTicket {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod kept_tag {
+    use crate::cap::Cap;
+    use crate::effect::{IdError, RunId};
+
+    /// Requirement: a repair ticket keeps the identity a release before the
+    /// rename recorded (ADR 0052), so the ledger still refuses a ticket it
+    /// already applied. The needs are given out of order to hold the sort. The
+    /// expected value is BLAKE3 over the same framed fields, computed outside
+    /// Rust.
+    #[test]
+    fn a_repair_ticket_stamp_is_the_bytes_a_release_wrote() -> Result<(), IdError> {
+        let run = RunId::from_hex("00000000000000000000000000000007")?;
+        let needs = vec![Cap::new(Cap::NOTIFY), Cap::new(Cap::NET)];
+        let stamp = super::RepairTicket::of(run, "acme", 3, needs).stamp();
+        assert_eq!(
+            lgwks_std::hex::encode(stamp.identity),
+            "26a8499939d9174136e5e653d2e9a0d557968cf9861a69d288c96a6d8479b3ef",
+            "a repair ticket's identity moved"
+        );
+        Ok(())
+    }
+}

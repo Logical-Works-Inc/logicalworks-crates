@@ -467,3 +467,19 @@ async fn lapse(
     lgwks_std::trace::debug!(error = ?refusal.as_ref().err(), "lapse: returning an error to the caller");
     refusal
 }
+
+#[cfg(test)]
+mod kept_tag {
+    /// Requirement: an approval digest is the bytes a release before the rename
+    /// wrote (ADR 0052), so a parked approval still matches its archived input.
+    /// The expected value is BLAKE3 over the same framed fields, computed
+    /// outside Rust.
+    #[test]
+    fn an_approval_digest_is_the_bytes_a_release_wrote() {
+        assert_eq!(
+            super::approval_digest(b"archived").to_hex(),
+            "cf502fef2389eb0d9acad1f628ba890f1107f277f5a02b54d6a90fa24d6b9950",
+            "the approval digest moved"
+        );
+    }
+}
