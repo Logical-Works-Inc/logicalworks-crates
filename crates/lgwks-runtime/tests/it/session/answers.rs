@@ -60,7 +60,7 @@ fn option_routed_flow(
 fn routed_to(session: &Session) -> Option<String> {
     session.terminal().and_then(|terminal| match *terminal {
         Terminal::Referred { ref target } => Some(target.clone()),
-        _ => None,
+        Terminal::Completed | Terminal::HandedOff { .. } | Terminal::Refused { .. } | _ => None,
     })
 }
 

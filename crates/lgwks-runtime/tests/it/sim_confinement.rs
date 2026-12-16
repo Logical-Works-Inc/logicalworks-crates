@@ -179,7 +179,7 @@ fn shape_case(sim: &mut sim::Sim) -> TestResult {
                 "validation must agree with the model on {source:?}"
             );
         }
-        _ => {}
+        Confinement::Landlock(_) | Confinement::DenyBeneath(_) | _ => {}
     }
 
     if sim.rng().below(2) == 0 {

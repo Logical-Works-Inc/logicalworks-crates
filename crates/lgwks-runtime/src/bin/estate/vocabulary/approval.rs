@@ -148,9 +148,10 @@ fn check_release(driver: &Handle, host: &Host) -> Result<(), VocabularyError> {
     let Some(parked_error) = parked.error() else {
         return refuse(Section::Approval, "the park names its id");
     };
-    let id = match *parked_error {
-        FlowError::Parked { ref id, .. } => id.clone(),
-        _ => return refuse(Section::Approval, "the park names its id"),
+    let id = if let FlowError::Parked { ref id, .. } = *parked_error {
+        id.clone()
+    } else {
+        return refuse(Section::Approval, "the park names its id");
     };
     say(&format!("approval: parked as {id}"))?;
     let listed = host.pending(100)?;
@@ -183,9 +184,10 @@ fn check_denial(driver: &Handle, host: &Host) -> Result<(), VocabularyError> {
     let Some(denied_error) = parked_denied.error() else {
         return refuse(Section::Approval, "a denial starts from a park");
     };
-    let denied_id = match *denied_error {
-        FlowError::Parked { ref id, .. } => id.clone(),
-        _ => return refuse(Section::Approval, "a denial starts from a park"),
+    let denied_id = if let FlowError::Parked { ref id, .. } = *denied_error {
+        id.clone()
+    } else {
+        return refuse(Section::Approval, "a denial starts from a park");
     };
     let denied_digest = host
         .pending(100)?
@@ -225,9 +227,10 @@ fn check_gated(driver: &Handle, host: &Host) -> Result<(), VocabularyError> {
     let Some(guarded_error) = parked_guarded.error() else {
         return refuse(Section::Approval, "a gated run starts from a park");
     };
-    let guarded_id = match *guarded_error {
-        FlowError::Parked { ref id, .. } => id.clone(),
-        _ => return refuse(Section::Approval, "a gated run starts from a park"),
+    let guarded_id = if let FlowError::Parked { ref id, .. } = *guarded_error {
+        id.clone()
+    } else {
+        return refuse(Section::Approval, "a gated run starts from a park");
     };
     let guarded_digest = host
         .pending(100)?
@@ -282,9 +285,10 @@ fn check_open(driver: &Handle, host: &Host) -> Result<(), VocabularyError> {
     let Some(open_error) = parked_open.error() else {
         return refuse(Section::Approval, "an allowed run starts from a park");
     };
-    let open_id = match *open_error {
-        FlowError::Parked { ref id, .. } => id.clone(),
-        _ => return refuse(Section::Approval, "an allowed run starts from a park"),
+    let open_id = if let FlowError::Parked { ref id, .. } = *open_error {
+        id.clone()
+    } else {
+        return refuse(Section::Approval, "an allowed run starts from a park");
     };
     let open_digest = host
         .pending(100)?

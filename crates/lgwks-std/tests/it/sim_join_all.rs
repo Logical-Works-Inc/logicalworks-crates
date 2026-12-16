@@ -272,7 +272,10 @@ fn model_polls(plans: &[Plan]) -> Vec<usize> {
                 Some((opener, 0)) if opener < index => 1,
                 _ => 2,
             },
-            role => role.wakes().saturating_add(1),
+            role @ Role::Ready
+            | role @ Role::SelfWaker(_)
+            | role @ Role::DoubleWaker(_)
+            | role @ Role::Opener(_) => role.wakes().saturating_add(1),
         })
         .collect()
 }

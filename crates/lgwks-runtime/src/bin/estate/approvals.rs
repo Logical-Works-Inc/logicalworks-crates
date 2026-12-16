@@ -299,7 +299,7 @@ fn decide(host: &Host, options: &Options, out: &mut impl Write) -> Result<(), Ap
     };
     let decision = match verdict {
         ApprovalVerdict::Approve => ApprovalDecision::approve(by, digest),
-        _ => ApprovalDecision::deny(by, digest),
+        ApprovalVerdict::Deny | _ => ApprovalDecision::deny(by, digest),
     };
     match host.decide(id, decision) {
         Ok(()) => {
@@ -310,7 +310,7 @@ fn decide(host: &Host, options: &Options, out: &mut impl Write) -> Result<(), Ap
                     escape(id)?,
                     match verdict {
                         ApprovalVerdict::Approve => "approved",
-                        _ => "denied",
+                        ApprovalVerdict::Deny | _ => "denied",
                     },
                     escape(by)?,
                 )
@@ -321,7 +321,7 @@ fn decide(host: &Host, options: &Options, out: &mut impl Write) -> Result<(), Ap
                     "{} {} by {by}",
                     match verdict {
                         ApprovalVerdict::Approve => "approved",
-                        _ => "denied",
+                        ApprovalVerdict::Deny | _ => "denied",
                     },
                     id,
                 )

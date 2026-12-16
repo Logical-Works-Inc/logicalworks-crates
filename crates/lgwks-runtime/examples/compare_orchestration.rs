@@ -223,7 +223,7 @@ impl Ctx {
                 lgwks_std::trace::debug!(error = ?refusal.as_ref().err(), "attempt: returning an error to the caller");
                 return refusal;
             }
-            _ => {}
+            Scenario::Throughput | Scenario::FailFast | Scenario::Cancel | Scenario::Deadline => {}
         }
         if !served.0.insert(key) {
             self.probe.duplicates.fetch_add(1, Ordering::Relaxed);

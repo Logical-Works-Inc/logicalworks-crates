@@ -134,7 +134,7 @@ fn offset_of(error: &ParseError) -> Option<usize> {
         | ParseError::FractionWidth { at, .. }
         | ParseError::UnsupportedLeapSecond { at }
         | ParseError::MissingOffset { at } => Some(at),
-        _ => None,
+        ParseError::UnrepresentableInstant(_) | _ => None,
     }
 }
 

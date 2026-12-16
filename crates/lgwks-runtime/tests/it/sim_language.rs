@@ -167,7 +167,7 @@ fn decision(verdict: &Verdict, options: &[String]) -> Result<String, Box<dyn Err
             ref question,
             ref option,
         } => format!("stale {question} {option}"),
-        ref other => format!("{other:?}"),
+        ref other @ (Resolution::Degraded { .. } | _) => format!("{other:?}"),
     })
 }
 

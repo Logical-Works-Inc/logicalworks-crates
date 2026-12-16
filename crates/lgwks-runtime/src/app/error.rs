@@ -121,19 +121,10 @@ impl fmt::Display for AppError {
 
 impl std::error::Error for AppError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match *self {
-            Self::Spawn { ref cause } | Self::ServeIo { ref cause } => Some(cause),
-            Self::BadName { .. }
-            | Self::TooMany { .. }
-            | Self::PlanTooLarge { .. }
-            | Self::MalformedPlan { .. }
-            | Self::DuplicateRoute { .. }
-            | Self::MissingCaps { .. }
-            | Self::NoAuthenticator { .. }
-            | Self::BadBudget
-            | Self::BadLimits
-            | Self::Tls { .. }
-            | Self::Closed => None,
+        if let Self::Spawn { ref cause } | Self::ServeIo { ref cause } = *self {
+            Some(cause)
+        } else {
+            None
         }
     }
 }

@@ -421,7 +421,7 @@ fn justify(driver: &Handle, scope: &Scope) -> Result<(), VocabularyError> {
                 parked.rule
             ))?;
         }
-        _ => {
+        Verdict::Allow | Verdict::Slow { .. } | Verdict::Block { .. } | _ => {
             return refuse(Section::Justify, "zero admissions parks at once");
         }
     }
@@ -437,7 +437,7 @@ fn justify(driver: &Handle, scope: &Scope) -> Result<(), VocabularyError> {
                 return refuse(Section::Justify, "the block carries its reason code");
             }
         }
-        _ => {
+        Verdict::Allow | Verdict::Slow { .. } | Verdict::Park { .. } | _ => {
             return refuse(
                 Section::Justify,
                 "an empty allowance blocks with its reason code",

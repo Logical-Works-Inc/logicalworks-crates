@@ -263,7 +263,7 @@ fn decode_predicate_depth(raw: &JsonValue, depth: usize) -> Option<PayloadPredic
         return None;
     }
     let map = raw.object_value()?;
-    let pairs: [(&str, fn(String, JsonValue) -> PayloadPredicate); 2] =
+    let pairs: [(&str, PairBuilder); 2] =
         [("eq", PayloadPredicate::eq), ("neq", PayloadPredicate::neq)];
     for (operator, build) in pairs {
         match decode_pair_clause(map, operator) {
@@ -293,6 +293,9 @@ fn decode_predicate_depth(raw: &JsonValue, depth: usize) -> Option<PayloadPredic
     }
     None
 }
+
+/// Builds the predicate a pair operator names from its keypath and value.
+type PairBuilder = fn(String, JsonValue) -> PayloadPredicate;
 
 /// What one `eq` or `neq` key of a predicate holds.
 enum PairClause {

@@ -132,19 +132,18 @@ fn a_configured_ceiling_above_the_operators_is_refused_rather_than_clamped() -> 
     let refusal = Session::with_limits("unbounded", flow, unbounded)
         .err()
         .ok_or("a ceiling above the operator's was accepted")?;
-    match refusal {
-        SessionError::ResourceLimitAboveCeiling {
-            axis,
-            requested,
-            ceiling,
-        } => {
-            assert_eq!(axis, ResourceAxis::Session, "the refusal names the axis");
-            assert_eq!(requested, usize::MAX, "the ceiling that was asked for");
-            assert_eq!(ceiling, MAX_SESSION_BYTES, "the operator's hard ceiling");
-        }
-        other => {
-            return Err(format!("expected the ceiling refusal, got {other:?}").into());
-        }
+    if let SessionError::ResourceLimitAboveCeiling {
+        axis,
+        requested,
+        ceiling,
+    } = refusal
+    {
+        assert_eq!(axis, ResourceAxis::Session, "the refusal names the axis");
+        assert_eq!(requested, usize::MAX, "the ceiling that was asked for");
+        assert_eq!(ceiling, MAX_SESSION_BYTES, "the operator's hard ceiling");
+    } else {
+        let other = refusal;
+        return Err(format!("expected the ceiling refusal, got {other:?}").into());
     }
     // And an operator ceiling below the document's request wins, per axis.
     let document = speak_back_document(

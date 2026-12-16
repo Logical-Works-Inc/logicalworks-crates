@@ -227,31 +227,16 @@ where
 
 /// The part of the chain and key that rustls's `error` names.
 fn refusal_of(error: &rustls::Error) -> TlsRefusal {
-    match *error {
-        rustls::Error::InconsistentKeys(InconsistentKeys::KeyMismatch) => TlsRefusal::KeyMismatch,
-        rustls::Error::InvalidCertificate(_) => TlsRefusal::BadCertificate,
-        rustls::Error::General(_) => TlsRefusal::BadKey,
-        rustls::Error::InappropriateMessage { .. }
-        | rustls::Error::InappropriateHandshakeMessage { .. }
-        | rustls::Error::InvalidEncryptedClientHello(_)
-        | rustls::Error::InvalidMessage(_)
-        | rustls::Error::NoCertificatesPresented
-        | rustls::Error::UnsupportedNameType
-        | rustls::Error::DecryptError
-        | rustls::Error::EncryptError
-        | rustls::Error::PeerIncompatible(_)
-        | rustls::Error::PeerMisbehaved(_)
-        | rustls::Error::AlertReceived(_)
-        | rustls::Error::InvalidCertRevocationList(_)
-        | rustls::Error::FailedToGetCurrentTime
-        | rustls::Error::FailedToGetRandomBytes
-        | rustls::Error::HandshakeNotComplete
-        | rustls::Error::PeerSentOversizedRecord
-        | rustls::Error::NoApplicationProtocol
-        | rustls::Error::BadMaxFragmentSize
-        | rustls::Error::InconsistentKeys(_)
-        | rustls::Error::Other(_)
-        | _ => TlsRefusal::Unusable,
+    // `rustls::Error` is non-exhaustive: three causes are named, any other is
+    // `Unusable`.
+    if let rustls::Error::InconsistentKeys(InconsistentKeys::KeyMismatch) = *error {
+        TlsRefusal::KeyMismatch
+    } else if let rustls::Error::InvalidCertificate(_) = *error {
+        TlsRefusal::BadCertificate
+    } else if let rustls::Error::General(_) = *error {
+        TlsRefusal::BadKey
+    } else {
+        TlsRefusal::Unusable
     }
 }
 

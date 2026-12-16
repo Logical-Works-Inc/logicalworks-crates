@@ -92,7 +92,11 @@ impl Journal for TestJournal {
 fn tier_of(resolution: &Resolution) -> Option<MatchTier> {
     match *resolution {
         Resolution::Resolved { tier, .. } => Some(tier),
-        _ => None,
+        Resolution::Ambiguous { .. }
+        | Resolution::Absent { .. }
+        | Resolution::StaleAlias { .. }
+        | Resolution::Degraded { .. }
+        | _ => None,
     }
 }
 

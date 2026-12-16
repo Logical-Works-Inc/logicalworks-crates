@@ -182,7 +182,12 @@ fn kind_word(kind: FileKind) -> u64 {
         FileKind::File => 1,
         FileKind::Directory => 2,
         FileKind::Symlink => 3,
-        _ => 4,
+        FileKind::Fifo
+        | FileKind::CharDevice
+        | FileKind::BlockDevice
+        | FileKind::Socket
+        | FileKind::Unknown
+        | _ => 4,
     }
 }
 

@@ -93,7 +93,7 @@ fn input_past_the_ceiling_never_forks() -> TestResult {
         Err(error) => match error.downcast::<ProcessRunError>() {
             Ok(boxed) => match *boxed {
                 ProcessRunError::NotStarted { .. } => Ok(()),
-                refused => {
+                refused @ (ProcessRunError::Refused | ProcessRunError::AfterStart { .. } | _) => {
                     Err(format!("an input past the ceiling must not start: got {refused:?}").into())
                 }
             },

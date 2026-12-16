@@ -214,9 +214,11 @@ enum Polled {
 /// Classify a refused poll once, so the two verbs below share the reading of a
 /// pending answer rather than each decoding it.
 fn classify(failure: EcsError) -> Polled {
-    match failure {
-        failure @ EcsError::UnstableObservation { .. } => Polled::Pending(failure),
-        other => Polled::Unreadable(other),
+    if let failure @ EcsError::UnstableObservation { .. } = failure {
+        Polled::Pending(failure)
+    } else {
+        let other = failure;
+        Polled::Unreadable(other)
     }
 }
 
@@ -658,7 +660,7 @@ fn an_absent_store_is_unreadable_rather_than_unsettled() -> TestResult {
                 "the platform's own report is retained as the cause: {cause}"
             );
         }
-        other => {
+        other @ Polled::Settled(_) | other @ Polled::Pending(_) | other @ Polled::Unreadable(_) => {
             return refuse(format!(
                 "a file that does not exist must be unreadable, not {other:?}"
             ));

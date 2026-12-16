@@ -388,26 +388,25 @@ fn an_ask_candidate_too_wide_for_the_session_is_refused_at_load() -> TestResult 
     let refusal = single_ask_flow(VarType::String, vec![one_over.clone()])
         .err()
         .ok_or("a document offering a candidate wider than the shipped ceiling loaded")?;
-    match refusal {
-        SessionError::AskOptionTooLarge {
-            node,
-            variable,
-            option: offered,
-            bytes,
-            limit,
-        } => {
-            assert_eq!(node, "ask", "the refusal names the ask node");
-            assert_eq!(
-                variable, "answer",
-                "the refusal names the variable the ask writes"
-            );
-            assert_eq!(offered, one_over, "the refusal names the candidate");
-            assert_eq!(bytes, one_over.len(), "one byte over the shipped ceiling");
-            assert_eq!(limit, MAX_VALUE_BYTES, "the shipped value ceiling");
-        }
-        other => {
-            return Err(format!("expected the candidate refusal, got {other:?}").into());
-        }
+    if let SessionError::AskOptionTooLarge {
+        node,
+        variable,
+        option: offered,
+        bytes,
+        limit,
+    } = refusal
+    {
+        assert_eq!(node, "ask", "the refusal names the ask node");
+        assert_eq!(
+            variable, "answer",
+            "the refusal names the variable the ask writes"
+        );
+        assert_eq!(offered, one_over, "the refusal names the candidate");
+        assert_eq!(bytes, one_over.len(), "one byte over the shipped ceiling");
+        assert_eq!(limit, MAX_VALUE_BYTES, "the shipped value ceiling");
+    } else {
+        let other = refusal;
+        return Err(format!("expected the candidate refusal, got {other:?}").into());
     }
 
     // A tighter session ceiling refuses a candidate the shipped one accepts.
@@ -419,14 +418,12 @@ fn an_ask_candidate_too_wide_for_the_session_is_refused_at_load() -> TestResult 
     let refusal = Session::with_limits("narrow", narrow, tightened)
         .err()
         .ok_or("a candidate the session cannot store was accepted")?;
-    match refusal {
-        SessionError::AskOptionTooLarge { bytes, limit, .. } => {
-            assert_eq!(bytes, option.len(), "the candidate's stored width");
-            assert_eq!(limit, 32, "the ceiling the session applies");
-        }
-        other => {
-            return Err(format!("expected the candidate refusal, got {other:?}").into());
-        }
+    if let SessionError::AskOptionTooLarge { bytes, limit, .. } = refusal {
+        assert_eq!(bytes, option.len(), "the candidate's stored width");
+        assert_eq!(limit, 32, "the ceiling the session applies");
+    } else {
+        let other = refusal;
+        return Err(format!("expected the candidate refusal, got {other:?}").into());
     }
     Ok(())
 }
@@ -444,18 +441,16 @@ fn a_template_whose_literals_alone_exceed_the_ceiling_is_refused_at_load() -> Te
     let refusal = Session::with_limits("strict", flow.clone(), strict)
         .err()
         .ok_or("a template whose literals are over the ceiling was accepted")?;
-    match refusal {
-        SessionError::TemplateExpansionTooLarge { node, bytes, limit } => {
-            assert_eq!(node, "say", "the refusal names the template's node");
-            assert_eq!(
-                bytes, 100,
-                "the literal floor, which no render can go below"
-            );
-            assert_eq!(limit, 64, "the ceiling the session applies");
-        }
-        other => {
-            return Err(format!("expected the literal refusal, got {other:?}").into());
-        }
+    if let SessionError::TemplateExpansionTooLarge { node, bytes, limit } = refusal {
+        assert_eq!(node, "say", "the refusal names the template's node");
+        assert_eq!(
+            bytes, 100,
+            "the literal floor, which no render can go below"
+        );
+        assert_eq!(limit, 64, "the ceiling the session applies");
+    } else {
+        let other = refusal;
+        return Err(format!("expected the literal refusal, got {other:?}").into());
     }
     Session::with_limits("shipped", flow, ResourceLimits::shipped())?;
     Ok(())

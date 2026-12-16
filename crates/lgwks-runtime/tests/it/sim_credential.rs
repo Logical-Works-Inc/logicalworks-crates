@@ -213,28 +213,26 @@ fn scenario(sim: &mut Sim) -> Result<(), Box<dyn Error>> {
         ));
     }
     sim.record("no-retry");
-    match rejection {
-        EcsError::CredentialRejected { ref needs, .. } => {
-            // Exactly one need, re-granting exactly what the call required: an
-            // empty need set would pass an `all` check and repair nothing.
-            let mut sorted = draw.required.clone();
-            sorted.sort_unstable();
-            let repairable = matches!(
-                needs.needs(),
-                [Need::CredentialExpired { capabilities, .. }] if *capabilities == sorted
-            );
-            if !repairable {
-                return refuse(format!(
-                    "status {} is a credential refusal and must carry its repair",
-                    draw.status
-                ));
-            }
-        }
-        other => {
+    if let EcsError::CredentialRejected { ref needs, .. } = rejection {
+        // Exactly one need, re-granting exactly what the call required: an
+        // empty need set would pass an `all` check and repair nothing.
+        let mut sorted = draw.required.clone();
+        sorted.sort_unstable();
+        let repairable = matches!(
+            needs.needs(),
+            [Need::CredentialExpired { capabilities, .. }] if *capabilities == sorted
+        );
+        if !repairable {
             return refuse(format!(
-                "an upstream refusal is CredentialRejected, not {other}"
+                "status {} is a credential refusal and must carry its repair",
+                draw.status
             ));
         }
+    } else {
+        let other = rejection;
+        return refuse(format!(
+            "an upstream refusal is CredentialRejected, not {other}"
+        ));
     }
     Ok(())
 }

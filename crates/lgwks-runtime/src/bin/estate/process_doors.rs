@@ -99,10 +99,12 @@ fn deny_builders(mismatch: &mut Option<String>) {
                 record(mismatch, "the built denial must validate".to_owned());
             }
         }
-        _ => record(
-            mismatch,
-            "deny_beneath must build the deny variant".to_owned(),
-        ),
+        Confinement::None | Confinement::SandboxProfile(_) | Confinement::Landlock(_) | _ => {
+            record(
+                mismatch,
+                "deny_beneath must build the deny variant".to_owned(),
+            )
+        }
     }
 }
 

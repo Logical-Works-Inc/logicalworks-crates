@@ -556,9 +556,12 @@ fn sim_map_extend_matches_insert_one_by_one() {
             );
             let seen: Vec<(&str, &str)> = extended
                 .iter()
-                .filter_map(|(key, value)| match *value {
-                    Value::String(ref text) => Some((key, text.as_str())),
-                    _ => None,
+                .filter_map(|(key, value)| {
+                    if let Value::String(ref text) = *value {
+                        Some((key, text.as_str()))
+                    } else {
+                        None
+                    }
                 })
                 .collect();
             let wanted: Vec<(&str, &str)> = model

@@ -180,9 +180,55 @@ fn classify(failure: &FlowError) -> (&'static str, u8) {
             EcsError::Kernel(KernelError::EffectIndeterminate { .. }) => ("indeterminate", 3),
             EcsError::Kernel(KernelError::DomainError { .. })
             | EcsError::CredentialRejected { .. } => ("failed", 1),
-            _ => ("refused", 2),
+            EcsError::Kernel(_)
+            | EcsError::IncompleteSpec { .. }
+            | EcsError::UnregisteredDomain { .. }
+            | EcsError::DuplicateDomain { .. }
+            | EcsError::SpecTooLarge { .. }
+            | EcsError::MalformedSpec { .. }
+            | EcsError::UnsupportedSpecVersion { .. }
+            | EcsError::UnknownCondition { .. }
+            | EcsError::TickInsideRuntime
+            | EcsError::PollStalled { .. }
+            | EcsError::UnstableObservation { .. }
+            | EcsError::PollDeadlineUnbounded { .. }
+            | EcsError::PollDeadlineExceeded { .. }
+            | EcsError::EvaluateError { .. }
+            | EcsError::TypeMismatch { .. }
+            | EcsError::PendingTransition { .. }
+            | EcsError::NoSuchWork { .. }
+            | EcsError::EvidenceSuperseded { .. }
+            | EcsError::EvidenceStaleAttempt { .. }
+            | EcsError::EvidenceContradicted { .. }
+            | EcsError::EffectUnrecorded { .. }
+            | _ => ("refused", 2),
         },
-        _ => ("failed", 1),
+        FlowError::Cancelled { .. }
+        | FlowError::TimedOut { .. }
+        | FlowError::Exhausted { .. }
+        | FlowError::Throttled { .. }
+        | FlowError::Refused { .. }
+        | FlowError::Intervention { .. }
+        | FlowError::Failed { .. }
+        | FlowError::Transient { .. }
+        | FlowError::UndeclaredDomains { .. }
+        | FlowError::TooDeep { .. }
+        | FlowError::InvalidTenant { .. }
+        | FlowError::InvalidName { .. }
+        | FlowError::InvalidRequestKey { .. }
+        | FlowError::InvalidBusinessKey { .. }
+        | FlowError::InvalidBound { .. }
+        | FlowError::Incompatible { .. }
+        | FlowError::Justified { .. }
+        | FlowError::Graph { .. }
+        | FlowError::Parked { .. }
+        | FlowError::ApprovalDenied { .. }
+        | FlowError::ApprovalExpired { .. }
+        | FlowError::NeedsApproval { .. }
+        | FlowError::Store { .. }
+        | FlowError::RunInFlight { .. }
+        | FlowError::ResumesSaturated { .. }
+        | _ => ("failed", 1),
     }
 }
 

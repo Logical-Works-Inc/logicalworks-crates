@@ -235,7 +235,9 @@ fn sim_a_refusal_offset_is_a_boundary_at_the_bad_syntax() {
             let begins = pattern.get(offset..).and_then(|rest| rest.chars().next());
             let expected = match kind {
                 PatternErrorKind::DoubleStarPlacement => Some('*'),
-                _ => Some('['),
+                PatternErrorKind::UnclosedClass | PatternErrorKind::DescendingRange | _ => {
+                    Some('[')
+                }
             };
             assert_eq!(
                 begins, expected,

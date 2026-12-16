@@ -73,7 +73,9 @@ fn work_for(work: usize) {
 fn drained(pool: &BlockingPool) -> TestResult {
     match pool.shutdown(DRAIN) {
         PoolShutdown::Drained { .. } => Ok(()),
-        left => Err(format!("the pool did not drain: {left:?}").into()),
+        left @ (PoolShutdown::DeadlineExceeded { .. } | _) => {
+            Err(format!("the pool did not drain: {left:?}").into())
+        }
     }
 }
 

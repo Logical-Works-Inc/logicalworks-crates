@@ -722,6 +722,8 @@ fn check_plan(driver: &Handle, upstream: OnceUp) -> Result<(), VocabularyError> 
 fn void_outcome(outcome: &SendOutcome) -> Result<(), VocabularyError> {
     match *outcome {
         SendOutcome::Settled(EffectEvidence::Applied) => Ok(()),
-        _ => refuse(Section::Outside, "a direct send settles applied"),
+        SendOutcome::Settled(_) | SendOutcome::Unknown | _ => {
+            refuse(Section::Outside, "a direct send settles applied")
+        }
     }
 }
