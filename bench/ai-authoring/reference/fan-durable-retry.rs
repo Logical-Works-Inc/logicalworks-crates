@@ -19,10 +19,6 @@ pub async fn solve(
     ticket: String,
     cap: Duration,
 ) -> Result<String, RecoverError> {
-    std::fs::create_dir_all(&base).map_err(|error| {
-        ai_task_support::diagnostic(format_args!("durable-retry fan arm: create_dir_all failed: {error:?}"));
-        RecoverError::Deadline
-    })?;
     // A line already there means an earlier attempt applied and died before
     // answering: reconcile instead of duplicating.
     let applied_before = has_application(&base, &ticket).map_err(|error| {

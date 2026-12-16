@@ -19,10 +19,6 @@ pub async fn solve(
     tag: String,
     bound: Duration,
 ) -> Result<String, RecoverError> {
-    std::fs::create_dir_all(&location).map_err(|error| {
-        ai_task_support::diagnostic(format_args!("durable-retry mutant: create_dir_all failed: {error:?}"));
-        RecoverError::Deadline
-    })?;
     // The record is read and noted, but the append below runs whether or
     // not the line is already there.
     let already_applied = has_application(&location, &tag).map_err(|error| {

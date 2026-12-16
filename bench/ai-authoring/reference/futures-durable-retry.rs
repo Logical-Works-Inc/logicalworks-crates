@@ -18,10 +18,6 @@ pub async fn solve(
     key: String,
     deadline: Duration,
 ) -> Result<String, RecoverError> {
-    std::fs::create_dir_all(&effect_dir).map_err(|error| {
-        ai_task_support::diagnostic(format_args!("durable-retry futures arm: create_dir_all failed: {error:?}"));
-        RecoverError::Deadline
-    })?;
     // No read-before-apply: every call appends, so a recovery duplicates.
     append_application(&effect_dir, &key).map_err(|error| {
         ai_task_support::diagnostic(format_args!("durable-retry futures arm: append failed: {error:?}"));
