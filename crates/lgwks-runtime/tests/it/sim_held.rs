@@ -315,7 +315,7 @@ fn sim_apps_store_saboteur_every_verdict_matches_the_reference_model() -> TestRe
                     Verdict::Admitted(again) if again == id => {
                         reached.repeats = reached.repeats.saturating_add(1);
                     }
-                    other => {
+                    other @ Verdict::Admitted(_) | other @ Verdict::Bound(_) => {
                         return Err(seeded(
                             seed,
                             format!("step {step}: a repeat of a held plan answered {other:?}"),
@@ -408,7 +408,7 @@ fn sim_apps_store_double_clicker_a_held_plan_at_the_ceiling_is_admitted_again() 
             for &(n, ref id) in &held {
                 match rig.admit(&store, &tenant, n)? {
                     Verdict::Admitted(again) if again == *id => {}
-                    other => {
+                    other @ Verdict::Admitted(_) | other @ Verdict::Bound(_) => {
                         return Err(seeded(seed, format!("a held plan answered {other:?}")));
                     }
                 }
@@ -418,7 +418,7 @@ fn sim_apps_store_double_clicker_a_held_plan_at_the_ceiling_is_admitted_again() 
         for _ in 0..rounds {
             match rig.admit(&store, &tenant, extra)? {
                 Verdict::Bound(Reason::Tenant) => {}
-                other => {
+                other @ Verdict::Admitted(_) | other @ Verdict::Bound(_) => {
                     return Err(seeded(seed, format!("a 257th plan answered {other:?}")));
                 }
             }

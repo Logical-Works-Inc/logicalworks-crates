@@ -233,11 +233,11 @@ pub(super) fn sim_pulled_plug(seed: u64) -> Hash {
                 );
             }
             (true, Err(BotError::Script(FlowError::Store { source, .. }))) => {
-                match *source {
-                    StoreError::Corrupt { at: torn } => {
-                        assert_eq!(u64::try_from(plug), Ok(torn), "{at}: the torn frame");
-                    }
-                    ref other => return refuse(format!("{at}: the store said {other:?}")),
+                if let StoreError::Corrupt { at: torn } = *source {
+                    assert_eq!(u64::try_from(plug), Ok(torn), "{at}: the torn frame");
+                } else {
+                    let other = source;
+                    return refuse(format!("{at}: the store said {other:?}"));
                 }
                 assert!(
                     ran.iter().take(plug).all(|once| *once == 1),
@@ -264,24 +264,30 @@ fn sim_error_layers_pulled_plug_a_killed_run_reaches_the_caller_typed() -> TestR
 
 /// The clock readings a kernel failure carries.
 fn kernel_readings(error: &KernelError) -> Vec<Duration> {
-    match *error {
-        KernelError::CredentialExpired {
-            expired_at, now, ..
-        } => vec![expired_at, now],
-        _ => Vec::new(),
+    if let KernelError::CredentialExpired {
+        expired_at, now, ..
+    } = *error
+    {
+        vec![expired_at, now]
+    } else {
+        Vec::new()
     }
 }
 
 /// The clock readings a world failure carries.
 fn world_readings(error: &EcsError) -> Vec<Duration> {
-    match *error {
-        EcsError::Kernel(ref kernel) => kernel_readings(kernel),
-        EcsError::PollStalled { deadline, .. } | EcsError::PollDeadlineUnbounded { deadline } => {
-            vec![deadline]
-        }
-        EcsError::PollDeadlineExceeded { deadline, ceiling } => vec![deadline, ceiling],
-        _ => Vec::new(),
+    if let EcsError::Kernel(ref kernel) = *error {
+        return kernel_readings(kernel);
     }
+    if let EcsError::PollStalled { deadline, .. } | EcsError::PollDeadlineUnbounded { deadline } =
+        *error
+    {
+        return vec![deadline];
+    }
+    if let EcsError::PollDeadlineExceeded { deadline, ceiling } = *error {
+        return vec![deadline, ceiling];
+    }
+    Vec::new()
 }
 
 /// The clock readings any arm of `error` carries, in field order.
@@ -293,7 +299,7 @@ fn readings(error: &BotError) -> Vec<Duration> {
         BotError::World(ref world) => world_readings(world),
         BotError::Script(FlowError::Bot { ref source, .. }) => world_readings(source),
         BotError::Script(FlowError::TimedOut { after, .. }) => vec![after],
-        _ => Vec::new(),
+        BotError::Session(_) | BotError::Script(_) | _ => Vec::new(),
     }
 }
 

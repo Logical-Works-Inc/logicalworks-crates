@@ -361,7 +361,11 @@ fn over_the_ceiling_is_503_with_retry_after() -> Result<(), String> {
             }
             Ok(())
         }
-        _ => Err(String::from("a request past the ceiling did not shed")),
+        SimOutcome::Answered(_)
+        | SimOutcome::Conflict
+        | SimOutcome::Malformed
+        | SimOutcome::TooLarge
+        | SimOutcome::Replayed(_) => Err(String::from("a request past the ceiling did not shed")),
     }
 }
 
@@ -406,26 +410,27 @@ fn an_idempotent_retry_returns_the_first_result() -> Result<(), String> {
 fn a_malformed_body_is_400_naming_the_field() -> Result<(), String> {
     let mut edge = SimServe::empty();
     let body = b"no title here".to_vec();
-    match edge.submit("acme", SimRoute::Drafts, "key-bad", body.as_slice(), 0) {
-        SimOutcome::Malformed => {
-            if edge.runs != 0 {
-                return Err(format!(
-                    "a malformed body ran the handler {} times",
-                    edge.runs
-                ));
-            }
-            match SimServe::decode(body.as_slice()) {
-                Ok(_) => Err(String::from("a malformed body decoded")),
-                Err(message) => {
-                    if message.contains("title") {
-                        Ok(())
-                    } else {
-                        Err(format!("a malformed body names no field: {message}"))
-                    }
+    if let SimOutcome::Malformed =
+        edge.submit("acme", SimRoute::Drafts, "key-bad", body.as_slice(), 0)
+    {
+        if edge.runs != 0 {
+            return Err(format!(
+                "a malformed body ran the handler {} times",
+                edge.runs
+            ));
+        }
+        match SimServe::decode(body.as_slice()) {
+            Ok(_) => Err(String::from("a malformed body decoded")),
+            Err(message) => {
+                if message.contains("title") {
+                    Ok(())
+                } else {
+                    Err(format!("a malformed body names no field: {message}"))
                 }
             }
         }
-        _ => Err(String::from("a malformed body did not refuse")),
+    } else {
+        Err(String::from("a malformed body did not refuse"))
     }
 }
 
@@ -467,12 +472,20 @@ fn a_reused_key_with_a_different_body_conflicts() -> Result<(), String> {
                 0,
             ) {
                 SimOutcome::Replayed(_) => Ok(()),
-                _ => Err(String::from(
+                SimOutcome::Answered(_)
+                | SimOutcome::Conflict
+                | SimOutcome::Malformed
+                | SimOutcome::TooLarge
+                | SimOutcome::Shed => Err(String::from(
                     "the first input no longer replays after a conflict",
                 )),
             }
         }
-        _ => Err(String::from(
+        SimOutcome::Answered(_)
+        | SimOutcome::Malformed
+        | SimOutcome::TooLarge
+        | SimOutcome::Shed
+        | SimOutcome::Replayed(_) => Err(String::from(
             "a reused key with a different body did not conflict",
         )),
     }
@@ -487,23 +500,24 @@ fn a_claimed_key_never_runs_twice() -> Result<(), String> {
     let mut edge = SimServe::empty();
     let body = b"title:race".to_vec();
     edge.park("acme", SimRoute::Drafts, "key-race");
-    match edge.submit("acme", SimRoute::Drafts, "key-race", body.as_slice(), 0) {
-        SimOutcome::Shed => {
-            if edge.runs != 0 {
-                return Err(format!("a claimed key ran the body {} times", edge.runs));
-            }
-            edge.unpark("acme", SimRoute::Drafts, "key-race");
-            match edge.submit("acme", SimRoute::Drafts, "key-race", body.as_slice(), 0) {
-                SimOutcome::Answered(_) => {
-                    if edge.runs != 1 {
-                        return Err(format!("the unparked key ran {} times", edge.runs));
-                    }
-                    Ok(())
-                }
-                _ => Err(String::from("the unparked key did not answer")),
-            }
+    if let SimOutcome::Shed = edge.submit("acme", SimRoute::Drafts, "key-race", body.as_slice(), 0)
+    {
+        if edge.runs != 0 {
+            return Err(format!("a claimed key ran the body {} times", edge.runs));
         }
-        _ => Err(String::from("a claimed key did not shed")),
+        edge.unpark("acme", SimRoute::Drafts, "key-race");
+        if let SimOutcome::Answered(_) =
+            edge.submit("acme", SimRoute::Drafts, "key-race", body.as_slice(), 0)
+        {
+            if edge.runs != 1 {
+                return Err(format!("the unparked key ran {} times", edge.runs));
+            }
+            Ok(())
+        } else {
+            Err(String::from("the unparked key did not answer"))
+        }
+    } else {
+        Err(String::from("a claimed key did not shed"))
     }
 }
 
@@ -515,24 +529,27 @@ fn a_claimed_key_never_runs_twice() -> Result<(), String> {
 fn a_restart_reads_the_first_result_back() -> Result<(), String> {
     let mut edge = SimServe::empty();
     let body = b"title:crash".to_vec();
-    match edge.submit("acme", SimRoute::Drafts, "key-crash", body.as_slice(), 0) {
-        SimOutcome::Answered(_) => {}
-        _ => return Err(String::from("the first submit did not answer")),
+    if let SimOutcome::Answered(_) =
+        edge.submit("acme", SimRoute::Drafts, "key-crash", body.as_slice(), 0)
+    {
+    } else {
+        return Err(String::from("the first submit did not answer"));
     }
     edge.crash();
     match edge.read_back("acme", SimRoute::Drafts, "key-crash") {
         Some(replayed) => {
-            match edge.submit("acme", SimRoute::Drafts, "key-crash", body.as_slice(), 0) {
-                SimOutcome::Replayed(second) => {
-                    if second.body != replayed {
-                        return Err(String::from("a restart did not return the recorded result"));
-                    }
-                    if edge.runs != 1 {
-                        return Err(format!("a restart ran the body {} times", edge.runs));
-                    }
-                    Ok(())
+            if let SimOutcome::Replayed(second) =
+                edge.submit("acme", SimRoute::Drafts, "key-crash", body.as_slice(), 0)
+            {
+                if second.body != replayed {
+                    return Err(String::from("a restart did not return the recorded result"));
                 }
-                _ => Err(String::from("a restart did not replay the first answer")),
+                if edge.runs != 1 {
+                    return Err(format!("a restart ran the body {} times", edge.runs));
+                }
+                Ok(())
+            } else {
+                Err(String::from("a restart did not replay the first answer"))
             }
         }
         None => Err(String::from("a crash lost the durable record")),
@@ -548,17 +565,18 @@ fn an_oversized_body_never_reaches_the_handler() -> Result<(), String> {
     let mut edge = SimServe::empty();
     let mut body = b"title:".to_vec();
     body.resize(SIM_MAX_BODY_BYTES.saturating_add(1), b'x');
-    match edge.submit("acme", SimRoute::Drafts, "key-wide", body.as_slice(), 0) {
-        SimOutcome::TooLarge => {
-            if edge.runs != 0 {
-                return Err(format!(
-                    "an oversize body ran the handler {} times",
-                    edge.runs
-                ));
-            }
-            Ok(())
+    if let SimOutcome::TooLarge =
+        edge.submit("acme", SimRoute::Drafts, "key-wide", body.as_slice(), 0)
+    {
+        if edge.runs != 0 {
+            return Err(format!(
+                "an oversize body ran the handler {} times",
+                edge.runs
+            ));
         }
-        _ => Err(String::from("an oversize body was not refused")),
+        Ok(())
+    } else {
+        Err(String::from("an oversize body was not refused"))
     }
 }
 
@@ -570,9 +588,11 @@ fn an_oversized_body_never_reaches_the_handler() -> Result<(), String> {
 fn stop_counts_drained_and_cancelled() -> Result<(), String> {
     let mut edge = SimServe::empty();
     let body = b"title:draft".to_vec();
-    match edge.submit("acme", SimRoute::Drafts, "key-stop", body.as_slice(), 0) {
-        SimOutcome::Answered(_) => {}
-        _ => return Err(String::from("the first submit did not answer")),
+    if let SimOutcome::Answered(_) =
+        edge.submit("acme", SimRoute::Drafts, "key-stop", body.as_slice(), 0)
+    {
+    } else {
+        return Err(String::from("the first submit did not answer"));
     }
     edge.stop(2);
     if edge.drained != 1 {

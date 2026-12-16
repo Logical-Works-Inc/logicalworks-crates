@@ -65,7 +65,7 @@ fn settle_request(
         host_on(tenant, reopen(scratch)?)?.submit(&key, &parked, payload),
     )? {
         Submission::InFlight(in_flight) => in_flight.run(),
-        other => {
+        other @ (Submission::Executed(_) | Submission::Reattached(_) | _) => {
             let refusal = Err(format!(
                 "seed {}: a dropped waiter must leave the request in flight; got {other:?}",
                 sim_run.seed
@@ -108,7 +108,7 @@ fn settle_request(
         lgwks_runtime::script::block_on(reopened.submit(&key, &oversize_failure_task()?, payload))?;
     match after {
         Submission::InFlight(_) => {}
-        other => {
+        other @ (Submission::Executed(_) | Submission::Reattached(_) | _) => {
             let refusal = Err(format!(
                 "seed {}: a request whose verdict the store refused must stay unsettled, not \
              reattach to {other:?}",

@@ -65,25 +65,25 @@ pub(crate) fn park(host: &Host, payload: &[u8]) -> Result<String, Box<dyn std::e
         lgwks_std::trace::debug!("sealed pending fault: a parked run carried no error");
         return Err("a parked run names its id".into());
     };
-    match *error {
-        FlowError::Parked { ref id, .. } => Ok(id.clone()),
-        _ => {
-            lgwks_std::trace::debug!("sealed pending fault: a parked run named no id");
-            Err("a parked run names its id".into())
-        }
+    if let FlowError::Parked { ref id, .. } = *error {
+        Ok(id.clone())
+    } else {
+        lgwks_std::trace::debug!("sealed pending fault: a parked run named no id");
+        Err("a parked run names its id".into())
     }
 }
 
 /// Whether `error` is the store's typed transient key refusal.
 pub(crate) fn transient_key_refusal(error: &FlowError) -> bool {
-    match *error {
-        FlowError::Store { ref source, .. } => matches!(
+    if let FlowError::Store { ref source, .. } = *error {
+        matches!(
             **source,
             StoreError::SealedKey {
                 source: KeyError::Transient { .. }
             }
-        ),
-        _ => false,
+        )
+    } else {
+        false
     }
 }
 

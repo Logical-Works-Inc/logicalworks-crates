@@ -143,7 +143,7 @@ fn oracle(landed: &[EffectEvent]) -> Result<Vec<(EffectKey, AttemptStatus)>, Tes
                     )));
                 }
             },
-            _ => {
+            EffectEvent::OutcomeObserved { .. } | _ => {
                 lgwks_std::trace::debug!(%landed_event, "oracle: an unknown event");
                 return Err(TestCaseError::fail(format!(
                     "the oracle does not know the event {landed_event}"
@@ -247,9 +247,13 @@ fn the_property_catches_a_fold_that_reads_silence_as_not_applied() -> Outcome {
     fn optimistic(events: &[EffectEvent]) -> Vec<(EffectKey, AttemptStatus)> {
         shipped(events)
             .into_iter()
-            .map(|(key, status)| match status {
-                AttemptStatus::OutcomeUnknown => (key, AttemptStatus::NotApplied),
-                other => (key, other),
+            .map(|(key, status)| {
+                if let AttemptStatus::OutcomeUnknown = status {
+                    (key, AttemptStatus::NotApplied)
+                } else {
+                    let other = status;
+                    (key, other)
+                }
             })
             .collect()
     }

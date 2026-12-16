@@ -299,7 +299,7 @@ fn dropped_waiters_settle_under_the_same_run_for_every_seed_t17() -> TestResult 
             );
             let in_flight = match uncertain {
                 Submission::InFlight(in_flight) => in_flight.run(),
-                other => {
+                other @ (Submission::Executed(_) | Submission::Reattached(_) | _) => {
                     return Err(format!(
                         "seed {seed}: the dropped waiter leaves uncertainty: {other:?}"
                     )

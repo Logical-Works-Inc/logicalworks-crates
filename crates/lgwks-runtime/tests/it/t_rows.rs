@@ -379,17 +379,15 @@ fn one_request_key_serves_one_payload_t30() -> TestResult {
     let error = lgwks_runtime::script::block_on(host.submit(&key, &work, 2_u32))
         .err()
         .ok_or("a different payload under one key must be refused")?;
-    match error {
-        RequestError::Conflict(conflict) => {
-            assert_eq!(conflict.key().as_str(), "weekly-report", "naming the key");
-            assert_ne!(
-                conflict.existing(),
-                conflict.requested(),
-                "the two inputs must name two digests, or nothing conflicted"
-            );
-        }
-        other => return Err(format!("expected a typed conflict, got {other:?}").into()),
-    }
+    let RequestError::Conflict(ref conflict) = error else {
+        return Err(format!("expected a typed conflict, got {error:?}").into());
+    };
+    assert_eq!(conflict.key().as_str(), "weekly-report", "naming the key");
+    assert_ne!(
+        conflict.existing(),
+        conflict.requested(),
+        "the two inputs must name two digests, or nothing conflicted"
+    );
     assert_eq!(
         counter.get(),
         1,

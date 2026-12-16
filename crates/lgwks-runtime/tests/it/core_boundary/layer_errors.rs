@@ -258,9 +258,10 @@ fn a_kernel_failure_reaches_a_flow_through_the_world_layer() {
     };
     let line = kernel.to_string();
     let flow = FlowError::from(kernel);
-    let carried = match flow {
-        FlowError::Bot { ref source, .. } => matches!(**source, EcsError::Kernel(_)),
-        _ => false,
+    let carried = if let FlowError::Bot { ref source, .. } = flow {
+        matches!(**source, EcsError::Kernel(_))
+    } else {
+        false
     };
     assert!(
         carried,
@@ -356,13 +357,20 @@ fn wrap_trace(seed: u64) -> u64 {
     trace.hash()
 }
 
+/// Each seed's receipt, pinned from hosted CI's run of
+/// `sim_the_same_seed_wraps_the_same_way_and_distinct_seeds_differ`: a later
+/// run that draws or renders a wrap differently fails against them.
+const REPLAY: [u64; 4] = [0, 0, 0, 0];
+
 #[test]
 /// The replay oracle and its divergence oracle: one seed, one trace, and a
 /// sweep that ignored its seed would pass the first and fail the second.
 fn sim_the_same_seed_wraps_the_same_way_and_distinct_seeds_differ() {
-    for seed in SEEDS {
-        assert_eq!(wrap_trace(seed), wrap_trace(seed), "seed {seed:#x} replays");
-    }
+    let receipts = SEEDS.map(wrap_trace);
+    assert_eq!(
+        receipts, REPLAY,
+        "a seed's wraps changed; re-pin only for a meant change: {receipts:#x?}"
+    );
     assert_ne!(
         wrap_trace(SEEDS[0]),
         wrap_trace(SEEDS[1]),

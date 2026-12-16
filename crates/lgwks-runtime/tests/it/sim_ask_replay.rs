@@ -384,12 +384,14 @@ fn token_refusal(error: Option<&FlowError>) -> TestResult {
     let Some(error) = error else {
         return fail(String::from("a spent allowance is refused, never answered"));
     };
-    match *error {
-        FlowError::Justified { ref rule, .. } if rule == TOKEN_RULE => Ok(()),
-        ref other => fail(format!(
-            "a spent allowance is the token rule's refusal: {other:?}"
-        )),
+    if let FlowError::Justified { ref rule, .. } = *error
+        && rule == TOKEN_RULE
+    {
+        return Ok(());
     }
+    fail(format!(
+        "a spent allowance is the token rule's refusal: {error:?}"
+    ))
 }
 
 #[test]
@@ -583,11 +585,11 @@ fn sim_a_resume_under_another_prompt_is_refused_before_the_model() -> TestResult
         let Some(error) = resumed.error() else {
             return Err("a resume under another prompt is refused, never answered".into());
         };
-        let kind = match *error {
-            FlowError::Incompatible { ref drift, .. } => drift.kind(),
-            ref other => {
-                return Err(format!("another prompt is a typed drift, not {other:?}").into());
-            }
+        let kind = if let FlowError::Incompatible { ref drift, .. } = *error {
+            drift.kind()
+        } else {
+            let other = error;
+            return Err(format!("another prompt is a typed drift, not {other:?}").into());
         };
         assert_eq!(kind, "input", "the drift names the call's input");
         assert_eq!(model.calls(), 1, "a refused replay never calls the model");

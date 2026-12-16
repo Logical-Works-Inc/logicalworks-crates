@@ -227,13 +227,11 @@ fn sim_read_fault_on_pending_lookup_is_store(band: sim::Band) -> TestResult {
                 what: "a faulted lookup does not succeed",
             });
         };
-        match *error {
-            FlowError::Store { .. } => {}
-            _ => {
-                return Err(ApprovalSimError::Setup {
-                    what: "a faulted lookup is the store, not an absence",
-                });
-            }
+        if let FlowError::Store { .. } = *error {
+        } else {
+            return Err(ApprovalSimError::Setup {
+                what: "a faulted lookup is the store, not an absence",
+            });
         }
         drop(store);
         let recovered = host_on(scratch.path(), "acme")?;

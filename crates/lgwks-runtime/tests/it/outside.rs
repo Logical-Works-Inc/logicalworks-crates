@@ -123,12 +123,14 @@ fn seed_with(shape: Shape) -> Result<u64, OutsideError> {
 /// The status a [`FlowError::Exhausted`] names in its last failure, when it is
 /// one of the fetch failures.
 fn exhausted_last_status(error: &FlowError) -> Option<u16> {
-    match *error {
-        FlowError::Exhausted { ref last, .. } => match **last {
-            FlowError::Transient { ref reason, .. } => status_in(reason),
-            _ => None,
-        },
-        _ => None,
+    if let FlowError::Exhausted { ref last, .. } = *error {
+        if let FlowError::Transient { ref reason, .. } = **last {
+            status_in(reason)
+        } else {
+            None
+        }
+    } else {
+        None
     }
 }
 

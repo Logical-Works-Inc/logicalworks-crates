@@ -147,7 +147,7 @@ fn a_dropped_waiter_leaves_uncertainty_and_a_later_client_settles_it_t17() -> Te
     );
     let in_flight_run = match uncertain {
         Submission::InFlight(in_flight) => in_flight.run(),
-        other => {
+        other @ (Submission::Executed(_) | Submission::Reattached(_) | _) => {
             return Err(format!(
                 "a dropped waiter leaves the request in flight, with no report: got {other:?}"
             )
@@ -222,7 +222,7 @@ fn a_drained_host_reports_cleanup_and_uncertainty_as_two_facts_t17() -> TestResu
     // Uncertainty, read from the request alone.
     let run = match lgwks_runtime::script::block_on(owner.submit(&key, &parking, 4u32))? {
         Submission::InFlight(in_flight) => in_flight.run(),
-        other => {
+        other @ (Submission::Executed(_) | Submission::Reattached(_) | _) => {
             let refusal =
                 Err(format!("cleanup must not erase the uncertain request: got {other:?}").into());
             lgwks_std::trace::debug!(error = ?refusal.as_ref().err(), "a_drained_host_reports_cleanup_and_uncertainty_as_two_facts_t17: returning an error to the caller");
@@ -248,7 +248,7 @@ fn a_drained_host_reports_cleanup_and_uncertainty_as_two_facts_t17() -> TestResu
             run,
             "the successor reads the same uncertain run the owner left"
         ),
-        other => {
+        other @ (Submission::Executed(_) | Submission::Reattached(_) | _) => {
             let refusal = Err(format!(
                 "a drain must not settle the request by omission: got {other:?}"
             )

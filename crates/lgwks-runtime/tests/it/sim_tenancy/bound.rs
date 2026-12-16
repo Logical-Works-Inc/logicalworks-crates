@@ -68,7 +68,9 @@ fn sweep_bound(seed: u64, tenants: u32, queue_total: usize) -> Result<Sweep, Box
                         observed.supervisor_refused = observed.supervisor_refused.saturating_add(1);
                         trace.record_number("supervisor-refused-at", limit);
                     }
-                    _ => trace.record("an-arrival-was-admitted-with-a-spent-pool"),
+                    Arrival::Immediate(_) | _ => {
+                        trace.record("an-arrival-was-admitted-with-a-spent-pool")
+                    }
                 }
             }
             _ => {

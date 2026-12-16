@@ -416,9 +416,10 @@ fn attempt(
 /// and the clone is the one the clone-free rule permits because the value has to
 /// leave the borrow to be compared by value.
 fn drift_of(error: &FlowError) -> Option<Drift> {
-    match *error {
-        FlowError::Incompatible { ref drift, .. } => Some(drift.clone()),
-        _ => None,
+    if let FlowError::Incompatible { ref drift, .. } = *error {
+        Some(drift.clone())
+    } else {
+        None
     }
 }
 

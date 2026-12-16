@@ -53,19 +53,18 @@ fn a_partial_submission_is_reconciled_as_partial_and_never_reposted() -> TestRes
     let outcome = report
         .output()
         .ok_or("a partial submission is a reported outcome")?;
-    match *outcome {
-        ReviewOutcome::Partial {
-            applied, intended, ..
-        } => {
-            assert_eq!(
-                (applied, intended),
-                (1, 2),
-                "the partial state names what landed and what was intended: {outcome:?}"
-            );
-        }
-        ref other => {
-            return Err(format!("a partial submission must be Partial, not {other:?}").into());
-        }
+    if let ReviewOutcome::Partial {
+        applied, intended, ..
+    } = *outcome
+    {
+        assert_eq!(
+            (applied, intended),
+            (1, 2),
+            "the partial state names what landed and what was intended: {outcome:?}"
+        );
+    } else {
+        let other = outcome;
+        return Err(format!("a partial submission must be Partial, not {other:?}").into());
     }
     assert_eq!(
         scripted.creates()?,
@@ -90,29 +89,28 @@ fn a_lost_read_permission_reports_unverified_and_retains_the_review_id_t34() -> 
     let outcome = report
         .output()
         .ok_or("an unverified publication is a reported outcome")?;
-    match *outcome {
-        ReviewOutcome::Unverified {
-            review_id,
-            ref commit_id,
-            ref reason,
-        } => {
-            assert!(
-                review_id >= 9_001,
-                "the applied review id is retained as evidence: {review_id}"
-            );
-            assert_eq!(
-                commit_id.as_str(),
-                HEAD,
-                "and the reviewed commit is retained"
-            );
-            assert!(
-                reason.contains("permission"),
-                "the reason names what was lost: {reason}"
-            );
-        }
-        ref other => {
-            return Err(format!("lost read permission must be Unverified, not {other:?}").into());
-        }
+    if let ReviewOutcome::Unverified {
+        review_id,
+        ref commit_id,
+        ref reason,
+    } = *outcome
+    {
+        assert!(
+            review_id >= 9_001,
+            "the applied review id is retained as evidence: {review_id}"
+        );
+        assert_eq!(
+            commit_id.as_str(),
+            HEAD,
+            "and the reviewed commit is retained"
+        );
+        assert!(
+            reason.contains("permission"),
+            "the reason names what was lost: {reason}"
+        );
+    } else {
+        let other = outcome;
+        return Err(format!("lost read permission must be Unverified, not {other:?}").into());
     }
     assert_eq!(
         scripted.creates()?,

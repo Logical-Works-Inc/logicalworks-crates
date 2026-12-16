@@ -159,7 +159,11 @@ fn tally(
                 );
                 counts.refused = counts.refused.saturating_add(1);
             }
-            other => {
+            other @ (Disposition::Failed
+            | Disposition::DeadlineExceeded
+            | Disposition::Blocked
+            | Disposition::Parked
+            | _) => {
                 let refusal = Err(format!(
                     "flow {index} ended {other:?} under a cancel: {:?}",
                     report.error()

@@ -4,6 +4,16 @@
 
 use super::scripted_journal::{Receipts, ScriptedJournal};
 use super::*;
+use lgwks_runtime::effect::EffectKey;
+
+/// The key `event` observed an outcome for, if it is an outcome.
+fn outcome_key(event: &EffectEvent) -> Option<EffectKey> {
+    if let EffectEvent::OutcomeObserved { key, .. } = *event {
+        Some(key)
+    } else {
+        None
+    }
+}
 
 /// One external action invocation.
 struct ExternalCount(Rc<Cell<usize>>);
@@ -137,10 +147,7 @@ fn a_transient_journal_read_failure_is_not_reported_as_no_such_work() -> TestRes
     let events = recorded(&watch.store)?;
     let key = events
         .iter()
-        .find_map(|event| match *event {
-            EffectEvent::OutcomeObserved { key, .. } => Some(key),
-            _ => None,
-        })
+        .find_map(outcome_key)
         .ok_or("the first episode recorded an outcome")?;
     let appends_before = events.len();
 
@@ -219,10 +226,7 @@ fn a_readable_absent_outcome_is_still_no_such_work() -> TestResult {
     let events = recorded(&watch.store)?;
     let landed = events
         .iter()
-        .find_map(|event| match *event {
-            EffectEvent::OutcomeObserved { key, .. } => Some(key),
-            _ => None,
-        })
+        .find_map(outcome_key)
         .ok_or("the first episode recorded an outcome")?;
     // A key the journal never recorded an outcome for: same action, a later
     // attempt. The store is readable throughout.
@@ -251,10 +255,7 @@ fn a_readable_contradictory_outcome_is_still_contradicted() -> TestResult {
 
     let key = recorded(&watch.store)?
         .iter()
-        .find_map(|event| match *event {
-            EffectEvent::OutcomeObserved { key, .. } => Some(key),
-            _ => None,
-        })
+        .find_map(outcome_key)
         .ok_or("the first episode recorded an outcome")?;
 
     let mut second = watch.bot()?;

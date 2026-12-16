@@ -67,7 +67,7 @@ fn a_host_stop_mid_run_leaves_the_request_resumable() -> TestResult {
                 in_flight.records()
             );
         }
-        other => {
+        other @ (Submission::Executed(_) | Submission::Reattached(_) | _) => {
             return Err(format!(
                 "a host stop reattached as {:?}; a request whose run was stopped has no verdict of \
                  its own to reattach to",
@@ -157,7 +157,7 @@ fn a_refusal_before_admission_is_not_recorded_as_the_outcome() -> TestResult {
     let run = seen.run_id().ok_or("the healthy submission names a run")?;
     let in_flight = match seen {
         Submission::InFlight(in_flight) => in_flight,
-        other => {
+        other @ (Submission::Executed(_) | Submission::Reattached(_) | _) => {
             return Err(format!(
                 "a refusal before admission reattached as {:?}; a key nothing ever completed \
                  must stay completable",

@@ -83,13 +83,15 @@ fn a_spec_naming_the_inspection_source_without_bot_fs_is_an_admission_need() -> 
         .first()
         .cloned()
         .ok_or("the need set must carry the missing capability")?;
-    match need {
-        Need::MissingCapability { capability, .. } => assert_eq!(
+    if let Need::MissingCapability { capability, .. } = need {
+        assert_eq!(
             capability,
             Cap::fs(),
             "reading the artifact is a `bot.fs` read, refused at admission"
-        ),
-        other => return Err(format!("expected MissingCapability, got {other:?}").into()),
+        )
+    } else {
+        let other = need;
+        return Err(format!("expected MissingCapability, got {other:?}").into());
     }
     Ok(())
 }

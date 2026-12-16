@@ -311,21 +311,22 @@ fn a_subject_deeper_than_the_parser_admits_is_a_depth_budget_not_a_fault()
         "}".repeat(levels)
     );
     let report = inspect(&InspectRequest::new("src/lib.rs", &subject));
-    match report.verdict().clone() {
-        Verdict::Incomplete {
-            reason: IncompleteReason::DepthBudgetExceeded { reached, limit },
-        } => {
-            assert_eq!(
-                limit,
-                lgwks_ast::MAX_AST_DEPTH,
-                "the parser's bound is the one named"
-            );
-            assert!(
-                reached > limit,
-                "the witness is past the bound: {reached} > {limit}"
-            );
-        }
-        other => return Err(format!("expected a depth budget, got {other:?}").into()),
+    if let Verdict::Incomplete {
+        reason: IncompleteReason::DepthBudgetExceeded { reached, limit },
+    } = report.verdict().clone()
+    {
+        assert_eq!(
+            limit,
+            lgwks_ast::MAX_AST_DEPTH,
+            "the parser's bound is the one named"
+        );
+        assert!(
+            reached > limit,
+            "the witness is past the bound: {reached} > {limit}"
+        );
+    } else {
+        let other = report.verdict().clone();
+        return Err(format!("expected a depth budget, got {other:?}").into());
     }
     assert!(report.findings().is_empty(), "no tree, no finding");
     Ok(())

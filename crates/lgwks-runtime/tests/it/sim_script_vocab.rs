@@ -59,7 +59,7 @@ fn logged_rule(name: &'static str, inner: Rule, log: &Arc<Mutex<Vec<String>>>) -
             Verdict::Allow => "allow",
             Verdict::Slow { .. } => "slow",
             Verdict::Park { .. } => "park",
-            _ => "block",
+            Verdict::Block { .. } | _ => "block",
         };
         if let Ok(mut held) = logged.lock() {
             held.push(format!("{name}:{word}"));

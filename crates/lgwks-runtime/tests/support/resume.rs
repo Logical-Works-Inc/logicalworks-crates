@@ -90,11 +90,10 @@ pub(crate) fn boxed_body(scope: Scope, value: u32) -> BodyFuture {
 /// assert on the two numbers without re-matching.
 #[must_use]
 pub(crate) fn format_version(error: &lgwks_runtime::task::StoreError) -> Option<(u8, u8)> {
-    match error {
-        &lgwks_runtime::task::StoreError::FormatVersion { found, expected } => {
-            Some((found, expected))
-        }
-        _ => None,
+    if let &lgwks_runtime::task::StoreError::FormatVersion { found, expected } = error {
+        Some((found, expected))
+    } else {
+        None
     }
 }
 
@@ -113,9 +112,10 @@ pub(crate) fn format_version(error: &lgwks_runtime::task::StoreError) -> Option<
 /// copies of the same discrimination is the block the commit guard refuses.
 #[must_use]
 pub(crate) fn store_refusal(error: &FlowError) -> Option<&lgwks_runtime::task::StoreError> {
-    match *error {
-        FlowError::Store { ref source, .. } => Some(&**source),
-        _ => None,
+    if let FlowError::Store { ref source, .. } = *error {
+        Some(&**source)
+    } else {
+        None
     }
 }
 
@@ -132,7 +132,9 @@ pub(crate) fn disposition_code(disposition: lgwks_runtime::task::Disposition) ->
         lgwks_runtime::task::Disposition::Cancelled => 2,
         lgwks_runtime::task::Disposition::DeadlineExceeded => 3,
         lgwks_runtime::task::Disposition::Refused => 4,
-        _ => 255,
+        lgwks_runtime::task::Disposition::Blocked
+        | lgwks_runtime::task::Disposition::Parked
+        | _ => 255,
     }
 }
 

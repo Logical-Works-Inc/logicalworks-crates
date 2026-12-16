@@ -29,34 +29,33 @@ fn a_review_list_past_the_ceiling_is_refused_not_truncated() -> TestResult {
         .err()
         .ok_or("a list past the ceiling must be refused, not returned short")?;
 
-    match refused {
-        GhError::ReviewCeiling {
-            ref path,
+    if let GhError::ReviewCeiling {
+        ref path,
+        reviews,
+        ceiling,
+    } = refused
+    {
+        assert!(
+            path.contains("/reviews"),
+            "the refusal names the endpoint it came from: {path}"
+        );
+        assert_eq!(
             reviews,
-            ceiling,
-        } => {
-            assert!(
-                path.contains("/reviews"),
-                "the refusal names the endpoint it came from: {path}"
-            );
-            assert_eq!(
-                reviews,
-                usize::try_from(over)?,
-                "the refusal reports what the client actually returned, so a caller \
+            usize::try_from(over)?,
+            "the refusal reports what the client actually returned, so a caller \
                  can tell a long history from a short one"
-            );
-            assert_eq!(
-                ceiling,
-                lgwks_runtime::domain::gh::MAX_REVIEWS_PER_PULL,
-                "and the ceiling that refused it, which is a declared bound"
-            );
-        }
-        other => {
-            return Err(format!(
-                "a list past the ceiling must be ReviewCeiling, not {other:?} ({other})"
-            )
-            .into());
-        }
+        );
+        assert_eq!(
+            ceiling,
+            lgwks_runtime::domain::gh::MAX_REVIEWS_PER_PULL,
+            "and the ceiling that refused it, which is a declared bound"
+        );
+    } else {
+        let other = refused;
+        return Err(format!(
+            "a list past the ceiling must be ReviewCeiling, not {other:?} ({other})"
+        )
+        .into());
     }
     assert!(
         refused.to_string().contains("not returned"),

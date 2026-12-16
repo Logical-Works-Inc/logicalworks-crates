@@ -233,9 +233,10 @@ fn parked_id<O>(report: &Report<O>) -> Result<String, ApprovalTestError> {
     let Some(error) = report.error() else {
         return fail("a parked run names its id");
     };
-    match *error {
-        FlowError::Parked { ref id, .. } => Ok(id.clone()),
-        _ => fail("a parked run names its id"),
+    if let FlowError::Parked { ref id, .. } = *error {
+        Ok(id.clone())
+    } else {
+        fail("a parked run names its id")
     }
 }
 
@@ -513,23 +514,22 @@ fn a_park_past_the_ceiling_is_refused_before_the_body_runs() -> Result<(), Appro
             what: "a park past the ceiling is refused",
         });
     };
-    match *failed {
-        FlowError::Store { ref source, .. } => match **source {
+    if let FlowError::Store { ref source, .. } = *failed {
+        if !matches!(
+            **source,
             StoreError::Limit {
                 kind: StoreLimitKind::PendingApprovals,
                 ..
-            } => {}
-            _ => {
-                return Err(ApprovalTestError::Setup {
-                    what: "a park past the ceiling names PendingApprovals",
-                });
             }
-        },
-        _ => {
+        ) {
             return Err(ApprovalTestError::Setup {
-                what: "a park past the ceiling is refused",
+                what: "a park past the ceiling names PendingApprovals",
             });
         }
+    } else {
+        return Err(ApprovalTestError::Setup {
+            what: "a park past the ceiling is refused",
+        });
     }
     if noted().len() != 1 {
         return Err(ApprovalTestError::Setup {

@@ -225,7 +225,11 @@ fn simulate(reviewed: &str, fault: Fault, body: &str) -> Result<Trace, Box<dyn s
             receiver.apply(other.as_str(), &elsewhere)?;
             receiver.verified(&payload)
         }
-        _ => receiver.verified(&payload),
+        Fault::Clean
+        | Fault::HeadMoved
+        | Fault::ResponseLost
+        | Fault::CreateRefused
+        | Fault::DraftOnly => receiver.verified(&payload),
     };
 
     Ok(match found {
@@ -620,16 +624,18 @@ fn certainty_classification_r64() -> TestResult {
             ),
         };
         let shown = error.to_string();
-        let certainty = match lgwks_runtime::script::FlowError::from(error) {
-            lgwks_runtime::script::FlowError::Bot { ref source, .. } => match **source {
-                EcsError::Kernel(KernelError::DomainError { certainty, .. }) => certainty,
-                EcsError::Kernel(KernelError::EffectIndeterminate { .. }) => {
-                    DispatchCertainty::Unsettled
-                }
-                ref other => return Err(format!("{shown}: unexpected bot error {other}").into()),
-            },
-            other => return Err(format!("{shown}: not a bot error: {other}").into()),
+        let flow = lgwks_runtime::script::FlowError::from(error);
+        let lgwks_runtime::script::FlowError::Bot { ref source, .. } = flow else {
+            return Err(format!("{shown}: not a bot error: {flow}").into());
         };
+        let certainty =
+            if let EcsError::Kernel(KernelError::DomainError { certainty, .. }) = **source {
+                certainty
+            } else if let EcsError::Kernel(KernelError::EffectIndeterminate { .. }) = **source {
+                DispatchCertainty::Unsettled
+            } else {
+                return Err(format!("{shown}: unexpected bot error {source}").into());
+            };
         hashes.push(text_hash(&format!("{index}:{certainty:?}")));
         if sent_nothing {
             seen_refused = seen_refused.saturating_add(1);

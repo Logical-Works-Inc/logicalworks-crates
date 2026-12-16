@@ -111,11 +111,10 @@ struct Summariser {
 impl Provider for Summariser {
     fn dispatch(&self, tenant: &str, effect: &Effect) -> Option<Vec<u8>> {
         self.seen.fetch_add(1, Ordering::AcqRel);
-        match *effect {
-            Effect::Ask { ref prompt, .. } => {
-                Some(format!("{tenant}:{} chars", prompt.chars().count()).into_bytes())
-            }
-            _ => None,
+        if let Effect::Ask { ref prompt, .. } = *effect {
+            Some(format!("{tenant}:{} chars", prompt.chars().count()).into_bytes())
+        } else {
+            None
         }
     }
 }

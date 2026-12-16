@@ -123,20 +123,24 @@ fn sim_error_layers_wrong_order_every_route_lands_in_its_own_arm() -> TestResult
 
 /// The two names a store error carries: the other party, then the raiser.
 fn names_of(error: &BotError) -> Option<(&str, &str)> {
-    match *error {
-        BotError::Script(FlowError::Store { ref source, .. }) => match **source {
-            StoreError::ForeignTenant {
-                ref owner,
-                ref asked,
-            } => Some((owner, asked)),
-            StoreError::UnknownRun {
-                ref run,
-                ref tenant,
-            } => Some((run, tenant)),
-            _ => None,
-        },
-        _ => None,
+    let BotError::Script(FlowError::Store { ref source, .. }) = *error else {
+        return None;
+    };
+    if let StoreError::ForeignTenant {
+        ref owner,
+        ref asked,
+    } = **source
+    {
+        return Some((owner, asked));
     }
+    if let StoreError::UnknownRun {
+        ref run,
+        ref tenant,
+    } = **source
+    {
+        return Some((run, tenant));
+    }
+    None
 }
 
 /// One failure a tenant raised, and which tenant that was.
@@ -247,7 +251,11 @@ fn rewrap(error: BotError) -> BotError {
 fn demote(error: BotError) -> BotError {
     match error {
         BotError::Script(FlowError::Bot { source, .. }) => BotError::from(*source),
-        other => other,
+        other @ (BotError::Kernel(_)
+        | BotError::World(_)
+        | BotError::Session(_)
+        | BotError::Script(_)
+        | _) => other,
     }
 }
 
@@ -259,7 +267,7 @@ fn exhaust(error: BotError, attempts: u32) -> BotError {
             attempts,
             last: Box::new(last),
         }),
-        other => other,
+        other @ (BotError::Kernel(_) | BotError::World(_) | BotError::Session(_) | _) => other,
     }
 }
 

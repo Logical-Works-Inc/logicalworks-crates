@@ -180,7 +180,9 @@ fn scenario(seed: u64) -> Result<(Trace, Observed), Box<dyn Error>> {
                     // would be visible in the trace instead of silent, and a
                     // future `Arrival` variant lands here rather than breaking
                     // the build.
-                    _ => trace.record("an-arrival-was-admitted-with-a-spent-pool"),
+                    Arrival::Immediate(_) | Arrival::SupervisorFull { .. } | _ => {
+                        trace.record("an-arrival-was-admitted-with-a-spent-pool")
+                    }
                 }
             }
             Act::Abandon => {

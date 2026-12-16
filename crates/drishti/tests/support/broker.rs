@@ -265,7 +265,11 @@ impl Harness {
             .iter()
             .filter_map(|event| match *event.action() {
                 AuditAction::Route { ref signal_id, .. } => Some(signal_id.clone()),
-                _ => None,
+                AuditAction::Register(_)
+                | AuditAction::Revoke(_)
+                | AuditAction::Inspect(_)
+                | AuditAction::Emit(_)
+                | _ => None,
             })
             .collect()
     }

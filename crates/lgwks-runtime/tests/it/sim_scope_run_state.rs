@@ -117,11 +117,10 @@ fn promise_unmet(error: Option<&FlowError>) -> bool {
     let Some(error) = error else {
         return false;
     };
-    match *error {
-        FlowError::Store { ref source, .. } => {
-            matches!(**source, StoreError::PromiseUnmet { .. })
-        }
-        _ => false,
+    if let FlowError::Store { ref source, .. } = *error {
+        matches!(**source, StoreError::PromiseUnmet { .. })
+    } else {
+        false
     }
 }
 

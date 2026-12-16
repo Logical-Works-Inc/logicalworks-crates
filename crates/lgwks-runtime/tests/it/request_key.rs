@@ -146,23 +146,21 @@ fn same_key_with_a_different_payload_is_a_typed_conflict() -> TestResult {
     let error = lgwks_runtime::script::block_on(host.submit(&key, &work, 2u32))
         .err()
         .ok_or("a different payload under one key must be refused")?;
-    match error {
-        RequestError::Conflict(conflict) => {
-            assert_eq!(conflict.key().as_str(), "order-7");
-            assert_ne!(
-                conflict.existing(),
-                conflict.requested(),
-                "the two inputs must name two digests"
-            );
-            let rendered = conflict.to_string();
-            assert!(
-                rendered.contains(&conflict.existing().to_hex())
-                    && rendered.contains(&conflict.requested().to_hex()),
-                "the conflict names both digests: {rendered}"
-            );
-        }
-        other => return Err(format!("expected a typed conflict, got {other:?}").into()),
-    }
+    let RequestError::Conflict(ref conflict) = error else {
+        return Err(format!("expected a typed conflict, got {error:?}").into());
+    };
+    assert_eq!(conflict.key().as_str(), "order-7");
+    assert_ne!(
+        conflict.existing(),
+        conflict.requested(),
+        "the two inputs must name two digests"
+    );
+    let rendered = conflict.to_string();
+    assert!(
+        rendered.contains(&conflict.existing().to_hex())
+            && rendered.contains(&conflict.requested().to_hex()),
+        "the conflict names both digests: {rendered}"
+    );
     assert_eq!(counter.get(), 1, "a conflict runs no body");
     Ok(())
 }
@@ -266,7 +264,9 @@ fn a_dropped_client_leaves_the_request_in_flight_for_a_later_client_t17() -> Tes
                 "the reported count is the store's own"
             );
         }
-        other => return Err(format!("expected an in-flight report, got {other:?}").into()),
+        other @ (Submission::Executed(_) | Submission::Reattached(_) | _) => {
+            return Err(format!("expected an in-flight report, got {other:?}").into());
+        }
     }
     Ok(())
 }

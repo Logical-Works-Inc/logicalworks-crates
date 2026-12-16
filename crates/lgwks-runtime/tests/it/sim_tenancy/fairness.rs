@@ -177,7 +177,7 @@ fn boundary_deviation(
 /// ring at all, so the admission is released as it is granted and the ceiling is
 /// above what the sweep can reach.
 ///
-/// Two invariants, both O(1) and both checked after **every** grant:
+/// Two invariants, both checked after **every** grant:
 ///
 /// 1. **No starvation.** A backlogged tenant is served within one round -- the
 ///    total weight of the world's weights -- of the grants handed out since it

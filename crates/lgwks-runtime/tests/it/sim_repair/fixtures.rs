@@ -276,17 +276,17 @@ pub(super) fn decide(
         input(Arc::clone(polls), 7),
         1,
     )) {
-        Ok(report) => Ok(match report.disposition() {
-            Disposition::Succeeded => "succeeded",
-            other => {
-                let refusal = Err(format!(
-                    "an authorized repair must succeed, got {other}: {:?}",
-                    report.error()
-                )
-                .into());
-                lgwks_std::trace::debug!(error = ?refusal.as_ref().err(), "decide: returning an error to the caller");
-                return refusal;
-            }
+        Ok(report) => Ok(if let Disposition::Succeeded = report.disposition() {
+            "succeeded"
+        } else {
+            let other = report.disposition();
+            let refusal = Err(format!(
+                "an authorized repair must succeed, got {other}: {:?}",
+                report.error()
+            )
+            .into());
+            lgwks_std::trace::debug!(error = ?refusal.as_ref().err(), "decide: returning an error to the caller");
+            return refusal;
         }),
         Err(_) => Ok(expected),
     }
@@ -410,6 +410,10 @@ pub(super) fn disposition_arm(disposition: Disposition) -> &'static str {
         Disposition::Succeeded => "succeeded",
         Disposition::Blocked => "blocked",
         Disposition::Refused => "refused-at-budget",
-        _ => "other-report",
+        Disposition::Failed
+        | Disposition::Cancelled
+        | Disposition::DeadlineExceeded
+        | Disposition::Parked
+        | _ => "other-report",
     }
 }

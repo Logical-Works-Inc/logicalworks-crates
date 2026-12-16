@@ -236,7 +236,7 @@ fn a_killed_coordinators_lane_is_stopped_by_its_successor() -> TestResult {
 
     let descendants = match reap_orphaned_group(&leader)? {
         OrphanReap::Signalled { descendants } => descendants,
-        other => {
+        other @ (OrphanReap::LeaderGone | OrphanReap::LeaderReused { .. } | _) => {
             return Err(format!("the successor's reap of a live leader answered {other:?}").into());
         }
     };
@@ -343,7 +343,7 @@ fn a_record_naming_a_recycled_pid_signals_nothing_t21() -> TestResult {
                 named, holder,
                 "the refusal names the process that holds the pid now"
             ),
-            other => {
+            other @ (OrphanReap::Signalled { .. } | OrphanReap::LeaderGone | _) => {
                 let refusal = Err(format!(
                     "a record whose start disagrees with the pid's holder must be refused as \
                      reused, got {other:?}"

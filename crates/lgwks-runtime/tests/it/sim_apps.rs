@@ -236,7 +236,7 @@ fn the_admitted_plan_matches_the_compiled_graph_trace() -> TestResult {
             };
             match *outcome {
                 NodeOutcome::Ran(Ok(ref line)) => expected.push(line.clone()),
-                ref other => {
+                ref other @ (NodeOutcome::Ran(_) | NodeOutcome::Blocked { .. } | _) => {
                     return Err(seeded(
                         sim.seed,
                         format!("node {} never ran: {other:?}", op.name),
@@ -379,7 +379,7 @@ fn an_oversized_plan_is_refused() -> TestResult {
             {
                 sim.record("oversize 413");
             }
-            other => {
+            other @ (Outcome::Admitted(_) | Outcome::Refused(_) | _) => {
                 return Err(seeded(sim.seed, format!("oversize answered {other:?}")));
             }
         }
@@ -397,7 +397,9 @@ fn an_oversized_plan_is_refused() -> TestResult {
                 sim.record("overlong bound-exceeded");
                 Ok(())
             }
-            other => Err(seeded(sim.seed, format!("overlong answered {other:?}"))),
+            other @ (Outcome::Admitted(_) | Outcome::Refused(_) | _) => {
+                Err(seeded(sim.seed, format!("overlong answered {other:?}")))
+            }
         }
     })
 }

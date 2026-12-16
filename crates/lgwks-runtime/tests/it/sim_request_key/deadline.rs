@@ -95,7 +95,7 @@ fn deadline_request(
     let seen = lgwks_runtime::script::block_on(reopened.submit(&key, &work, payload))?;
     let recorded = match seen {
         Submission::Reattached(report) => report.disposition(),
-        other => {
+        other @ (Submission::Executed(_) | Submission::InFlight(_) | _) => {
             let refusal = Err(format!(
                 "a request that overran its budget reported {other:?} on a repeat; the \
              deadline is the request's own verdict and must be recorded"

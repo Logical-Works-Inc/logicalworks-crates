@@ -192,12 +192,14 @@ fn shred_is_irreversible_and_idempotent_across_a_restart() -> TestResult {
             assert_eq!(got, run, "the shred names its run");
             assert_eq!(key, erased_key, "the shred names its record");
         }
-        _ => return Err("a first shred is never a no-op".into()),
+        ShredOutcome::AlreadyErased { .. } | _ => {
+            return Err("a first shred is never a no-op".into());
+        }
     }
     erased_step(&store, "acme", run, erased_key)?;
     match store.shred_record("acme", run, erased_key)? {
         ShredOutcome::AlreadyErased { .. } => {}
-        _ => return Err("a second shred destroyed again".into()),
+        ShredOutcome::Shredded { .. } | _ => return Err("a second shred destroyed again".into()),
     }
     assert_eq!(
         live_step_bytes(&store, "acme", run, kept_key)?,
@@ -214,7 +216,9 @@ fn shred_is_irreversible_and_idempotent_across_a_restart() -> TestResult {
     assert_store_chain(&reopened)?;
     match reopened.shred_record("acme", run, erased_key)? {
         ShredOutcome::AlreadyErased { .. } => Ok(()),
-        _ => Err("shredding a destroyed record past a reopen is a no-op".into()),
+        ShredOutcome::Shredded { .. } | _ => {
+            Err("shredding a destroyed record past a reopen is a no-op".into())
+        }
     }
 }
 
@@ -241,7 +245,7 @@ fn a_torn_shred_leaves_live_or_erased_never_readable_without_a_key() -> TestResu
     use lgwks_runtime::task::ShredOutcome as Outcome;
     match store.shred_record("acme", run, first)? {
         Outcome::Shredded { .. } => {}
-        _ => return Err("a first shred shreds".into()),
+        Outcome::AlreadyErased { .. } | _ => return Err("a first shred shreds".into()),
     }
     let path = scratch.path().join("store.runstore");
     let file_bytes = std::fs::read(&path)?;
@@ -330,7 +334,11 @@ fn a_transient_provider_fault_neither_resurrects_nor_drops() -> TestResult {
     match store.read_sealed("acme", run, key) {
         Err(StoreError::SealedKey { source }) => match source {
             KeyError::Transient { .. } => {}
-            other => {
+            other @ (KeyError::Destroyed { .. }
+            | KeyError::Missing { .. }
+            | KeyError::Storage { .. }
+            | KeyError::Corrupt { .. }
+            | _) => {
                 return Err(format!("a transient fault reads as transient, not {other:?}").into());
             }
         },
@@ -632,7 +640,7 @@ fn sealed_journal_seals_shreds_and_verifies() -> TestResult {
     assert_journal_chain(&journal)?;
     match journal.shred_sealed(1)? {
         ShredOutcome::Shredded { sequence } => assert_eq!(sequence, 1),
-        _ => return Err("a first shred shreds".into()),
+        ShredOutcome::AlreadyErased { .. } | _ => return Err("a first shred shreds".into()),
     }
     let entries = journal.sealed_entries()?;
     if entries.len() != 2 {
@@ -666,7 +674,7 @@ fn sealed_journal_seals_shreds_and_verifies() -> TestResult {
     assert_journal_chain(&reopened)?;
     match reopened.shred_sealed(1)? {
         ShredOutcome::AlreadyErased { .. } => Ok(()),
-        _ => Err("a second shred is a no-op".into()),
+        ShredOutcome::Shredded { .. } | _ => Err("a second shred is a no-op".into()),
     }
 }
 

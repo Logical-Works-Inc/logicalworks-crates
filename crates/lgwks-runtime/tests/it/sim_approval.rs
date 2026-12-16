@@ -331,13 +331,12 @@ fn replay_seed(sim: &mut sim::Sim) -> Result<(), ApprovalSimError> {
                     what: "a first run parks",
                 });
             };
-            match *error {
-                FlowError::Parked { ref id, .. } => id.clone(),
-                _ => {
-                    return Err(ApprovalSimError::Setup {
-                        what: "a first run parks",
-                    });
-                }
+            if let FlowError::Parked { ref id, .. } = *error {
+                id.clone()
+            } else {
+                return Err(ApprovalSimError::Setup {
+                    what: "a first run parks",
+                });
             }
         };
         let run = report.run_id().ok_or(ApprovalSimError::Setup {

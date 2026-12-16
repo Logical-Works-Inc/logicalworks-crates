@@ -154,9 +154,11 @@ pub(crate) fn failed(report: &Report<OpenedIssue>) -> Result<&EcsError, String> 
             return Err(format!("expected a bot error, got {issue:?}"));
         }
     };
-    match *refusal {
-        FlowError::Bot { ref source, .. } => Ok(&**source),
-        ref other => Err(format!("expected a bot error, got {other:?}")),
+    if let FlowError::Bot { ref source, .. } = *refusal {
+        Ok(&**source)
+    } else {
+        let other = refusal;
+        Err(format!("expected a bot error, got {other:?}"))
     }
 }
 
@@ -319,12 +321,14 @@ fn a_run_without_the_issue_grant_is_blocked_before_gh_starts() -> TestResult {
         Err(refusal) => refusal,
         Ok(issue) => return Err(format!("expected a blocked run, got {issue:?}").into()),
     };
-    let short: Vec<Cap> = match *refusal {
-        FlowError::Blocked { ref deficit, .. } => deficit
+    let short: Vec<Cap> = if let FlowError::Blocked { ref deficit, .. } = *refusal {
+        deficit
             .shortages()
             .map(|shortage| shortage.required().clone())
-            .collect(),
-        ref other => return Err(format!("expected a blocked run, got {other:?}").into()),
+            .collect()
+    } else {
+        let other = refusal;
+        return Err(format!("expected a blocked run, got {other:?}").into());
     };
     assert_eq!(short, [Cap::new(ISSUE_CREATE)], "the write, by name, alone");
     Ok(())

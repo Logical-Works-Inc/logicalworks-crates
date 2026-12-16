@@ -26,23 +26,22 @@ fn a_renamed_repository_is_a_typed_move_naming_both_names() -> TestResult {
         .block_on(gh.snapshot(&pull()?))
         .err()
         .ok_or("a renamed repository must be refused, not silently followed")?;
-    match error {
-        GhError::MovedRepository {
-            ref requested,
-            ref canonical,
-        } => {
-            assert_eq!(
-                requested, "acme/widgets",
-                "the move names the repository the caller requested"
-            );
-            assert_eq!(
-                canonical, "acme/newrepo",
-                "and the canonical repository the answer named"
-            );
-        }
-        other => {
-            return Err(format!("expected a typed move, got {other:?} ({other})").into());
-        }
+    if let GhError::MovedRepository {
+        ref requested,
+        ref canonical,
+    } = error
+    {
+        assert_eq!(
+            requested, "acme/widgets",
+            "the move names the repository the caller requested"
+        );
+        assert_eq!(
+            canonical, "acme/newrepo",
+            "and the canonical repository the answer named"
+        );
+    } else {
+        let other = error;
+        return Err(format!("expected a typed move, got {other:?} ({other})").into());
     }
     Ok(())
 }
@@ -63,14 +62,14 @@ fn a_permission_refusal_is_a_typed_unauthorized_not_a_transport_failure() -> Tes
         !error.is_read_only_retryable(),
         "a permission refusal is not fixed by retrying: {error}"
     );
-    match error {
-        GhError::Unauthorized { status, .. } => assert_eq!(
+    if let GhError::Unauthorized { status, .. } = error {
+        assert_eq!(
             status, 403,
             "the refusal carries the status the client named: {status}"
-        ),
-        other => {
-            return Err(format!("expected Unauthorized, got {other:?} ({other})").into());
-        }
+        )
+    } else {
+        let other = error;
+        return Err(format!("expected Unauthorized, got {other:?} ({other})").into());
     }
     Ok(())
 }
@@ -114,14 +113,12 @@ fn a_diff_past_its_file_ceiling_is_a_typed_coverage_refusal() -> TestResult {
         error.is_coverage_incomplete(),
         "either diff ceiling is a coverage refusal: {error}"
     );
-    match error {
-        GhError::DiffFileCeiling { files, ceiling, .. } => {
-            assert_eq!(files, usize::try_from(over)?);
-            assert_eq!(ceiling, lgwks_runtime::domain::gh::MAX_DIFF_FILES_PER_PULL);
-        }
-        other => {
-            return Err(format!("expected DiffFileCeiling, got {other:?} ({other})").into());
-        }
+    if let GhError::DiffFileCeiling { files, ceiling, .. } = error {
+        assert_eq!(files, usize::try_from(over)?);
+        assert_eq!(ceiling, lgwks_runtime::domain::gh::MAX_DIFF_FILES_PER_PULL);
+    } else {
+        let other = error;
+        return Err(format!("expected DiffFileCeiling, got {other:?} ({other})").into());
     }
     Ok(())
 }

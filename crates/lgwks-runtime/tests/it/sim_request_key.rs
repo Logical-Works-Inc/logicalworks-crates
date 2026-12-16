@@ -156,7 +156,11 @@ fn collide_key<F: Fn(Scope, u32) -> BodyFuture>(
                 "the conflict names the refused input's digest"
             );
         }
-        other => {
+        other @ (RequestError::NoStore
+        | RequestError::Store(_)
+        | RequestError::Record(_)
+        | RequestError::IdCollision
+        | _) => {
             let refusal = Err(format!("expected a conflict, got {other:?}").into());
             lgwks_std::trace::debug!(error = ?refusal.as_ref().err(), "collision_scenario: returning an error to the caller");
             return refusal;
@@ -219,7 +223,7 @@ fn drop_scenario(sim_run: &mut sim::Sim) -> TestResult {
                 .trace
                 .record_number("records", u64::try_from(in_flight.records())?);
         }
-        other => {
+        other @ (Submission::Executed(_) | Submission::Reattached(_) | _) => {
             let refusal = Err(format!("expected an in-flight report, got {other:?}").into());
             lgwks_std::trace::debug!(error = ?refusal.as_ref().err(), "drop_scenario: returning an error to the caller");
             return refusal;

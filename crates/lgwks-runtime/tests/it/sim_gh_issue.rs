@@ -101,19 +101,23 @@ fn settled(
             }
         });
     }
-    match *failed(report)? {
-        EcsError::Kernel(KernelError::EffectIndeterminate { ref domain, .. })
-            if domain == "gh::issue" =>
-        {
-            Ok("indeterminate")
-        }
-        EcsError::Kernel(KernelError::DomainError {
-            ref domain,
-            ref cause,
-            ..
-        }) if domain == "gh::issue" && cause.contains("rejected by GitHub") => Ok("rejected"),
-        ref other => Err(format!("an unmodelled failure {other:?}")),
+    let error = failed(report)?;
+    if let EcsError::Kernel(KernelError::EffectIndeterminate { ref domain, .. }) = *error
+        && domain == "gh::issue"
+    {
+        return Ok("indeterminate");
     }
+    if let EcsError::Kernel(KernelError::DomainError {
+        ref domain,
+        ref cause,
+        ..
+    }) = *error
+        && domain == "gh::issue"
+        && cause.contains("rejected by GitHub")
+    {
+        return Ok("rejected");
+    }
+    Err(format!("an unmodelled failure {error:?}"))
 }
 
 /// One seed on a drawn receiver.

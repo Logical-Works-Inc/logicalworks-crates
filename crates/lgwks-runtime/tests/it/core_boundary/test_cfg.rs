@@ -146,13 +146,10 @@ pub(super) fn read_within(text: &str, deadline: Duration) -> Reading {
 /// The edge the scan names for a file the parser refused: a timeout says the
 /// file was too costly to parse, any other refusal that it is not Rust.
 pub(super) fn refusal_edge(relative: &str, refusal: &ParseError) -> String {
-    match *refusal {
-        ParseError::TimedOut { after, .. } => format!(
-            "{relative}: the Rust parse ran past its {after:?} deadline; every line is read"
-        ),
-        _ => {
-            format!("{relative}: the Rust grammar refused the file ({refusal}); every line is read")
-        }
+    if let ParseError::TimedOut { after, .. } = *refusal {
+        format!("{relative}: the Rust parse ran past its {after:?} deadline; every line is read")
+    } else {
+        format!("{relative}: the Rust grammar refused the file ({refusal}); every line is read")
     }
 }
 

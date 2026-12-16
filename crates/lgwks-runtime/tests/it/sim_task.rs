@@ -512,7 +512,7 @@ fn disposition_matches_the_fault(band: Band) -> TestResult {
                 Fault::Permanent => Disposition::Failed,
                 // An overrun never returns an error at all; the stop raised in
                 // the same body is what the `within` around it observes.
-                _ => Disposition::Cancelled,
+                Fault::Overrun | Fault::None => Disposition::Cancelled,
             },
             (Some(Event::Cancel), false) => Disposition::Cancelled,
             (Some(Event::Fault(fault)), _) => fault.expected(),

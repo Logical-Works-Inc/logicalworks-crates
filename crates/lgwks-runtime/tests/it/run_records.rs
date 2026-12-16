@@ -133,9 +133,12 @@ fn an_ephemeral_store_refuses_an_external_action() -> TestResult {
     })?;
     clear_trace();
     let report = lgwks_runtime::script::block_on(host.run(&posting, 7));
-    let refused = report.error().and_then(|error| match *error {
-        FlowError::Store { ref source, .. } => Some(&**source),
-        _ => None,
+    let refused = report.error().and_then(|error| {
+        if let FlowError::Store { ref source, .. } = *error {
+            Some(&**source)
+        } else {
+            None
+        }
     });
     assert!(
         matches!(

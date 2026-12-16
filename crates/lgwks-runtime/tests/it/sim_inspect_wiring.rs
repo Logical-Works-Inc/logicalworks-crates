@@ -193,15 +193,11 @@ fn sim_seeded_admission_needs_are_deterministic() -> TestResult<()> {
             .first()
             .cloned()
             .ok_or("the need set must carry the missing capability")?;
-        match need {
-            Need::MissingCapability { capability, .. } => {
-                assert_eq!(capability, Cap::fs(), "seed {seed}: the need is `bot.fs`");
-            }
-            other => {
-                return Err(
-                    format!("seed {seed}: expected MissingCapability, got {other:?}").into(),
-                );
-            }
+        if let Need::MissingCapability { capability, .. } = need {
+            assert_eq!(capability, Cap::fs(), "seed {seed}: the need is `bot.fs`");
+        } else {
+            let other = need;
+            return Err(format!("seed {seed}: expected MissingCapability, got {other:?}").into());
         }
     }
     Ok(())

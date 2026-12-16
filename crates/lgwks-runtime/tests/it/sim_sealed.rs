@@ -152,15 +152,15 @@ fn torn_shreds_keep_live_or_erased(band: Band) -> TestResult {
             );
             return Err("the seeded pick names no appended record".into());
         };
-        match store.shred_record("acme", run, id)? {
-            lgwks_runtime::task::ShredOutcome::Shredded { .. } => {}
-            _ => {
-                lgwks_std::trace::debug!(
-                    seed = sim.seed,
-                    "torn_shreds_keep_live_or_erased: a first shred shreds"
-                );
-                return Err(format!("seed {}: a first shred shreds", sim.seed).into());
-            }
+        if !matches!(
+            store.shred_record("acme", run, id)?,
+            lgwks_runtime::task::ShredOutcome::Shredded { .. }
+        ) {
+            lgwks_std::trace::debug!(
+                seed = sim.seed,
+                "torn_shreds_keep_live_or_erased: a first shred shreds"
+            );
+            return Err(format!("seed {}: a first shred shreds", sim.seed).into());
         }
         let file = dir.join("store.runstore");
         let file_bytes = std::fs::read(&file)?;
@@ -316,15 +316,15 @@ fn erased_and_unknown_fold_typed(band: Band) -> TestResult {
             let key = live_entry.0;
             let expected = &live_entry.1;
             if index.rem_euclid(2) == 0 {
-                match store.shred_record("acme", run, key)? {
-                    lgwks_runtime::task::ShredOutcome::Shredded { .. } => {}
-                    _ => {
-                        lgwks_std::trace::debug!(
-                            seed = sim.seed,
-                            "erased_and_unknown_fold_typed: a first shred shreds"
-                        );
-                        return Err(format!("seed {}: a first shred shreds", sim.seed).into());
-                    }
+                if !matches!(
+                    store.shred_record("acme", run, key)?,
+                    lgwks_runtime::task::ShredOutcome::Shredded { .. }
+                ) {
+                    lgwks_std::trace::debug!(
+                        seed = sim.seed,
+                        "erased_and_unknown_fold_typed: a first shred shreds"
+                    );
+                    return Err(format!("seed {}: a first shred shreds", sim.seed).into());
                 }
                 erased_step(&store, "acme", run, key)?;
                 erased_count = erased_count.saturating_add(1);
@@ -387,20 +387,20 @@ fn many_tenants_stay_isolated(band: Band) -> TestResult {
             if u32::try_from(index)?.rem_euclid(2) == 0 {
                 for live_entry in appended.iter() {
                     let key = live_entry.0;
-                    match store.shred_record(name, run, key)? {
-                        lgwks_runtime::task::ShredOutcome::Shredded { .. } => {}
-                        _ => {
-                            lgwks_std::trace::debug!(
-                                seed = sim.seed,
-                                tenant = name,
-                                "many_tenants_stay_isolated: a first shred shreds"
-                            );
-                            return Err(format!(
-                                "seed {} tenant {name}: a first shred shreds",
-                                sim.seed
-                            )
-                            .into());
-                        }
+                    if !matches!(
+                        store.shred_record(name, run, key)?,
+                        lgwks_runtime::task::ShredOutcome::Shredded { .. }
+                    ) {
+                        lgwks_std::trace::debug!(
+                            seed = sim.seed,
+                            tenant = name,
+                            "many_tenants_stay_isolated: a first shred shreds"
+                        );
+                        return Err(format!(
+                            "seed {} tenant {name}: a first shred shreds",
+                            sim.seed
+                        )
+                        .into());
                     }
                 }
             }
@@ -532,22 +532,20 @@ fn erasure_by_tenant_and_record(band: Band) -> TestResult {
                     let key = live_entry.0;
                     let expected = &live_entry.1;
                     if sim.rng().below(2) == 0 {
-                        match store.shred_record(&name, run, key)? {
-                            lgwks_runtime::task::ShredOutcome::Shredded { .. } => {
-                                erased_count = erased_count.saturating_add(1);
-                            }
-                            _ => {
-                                lgwks_std::trace::debug!(
-                                    seed = sim.seed,
-                                    tenant = name,
-                                    "erasure_by_tenant_and_record: a first shred shreds"
-                                );
-                                let refusal = format!(
-                                    "seed {} tenant {name}: a first shred shreds",
-                                    sim.seed
-                                );
-                                return Err(refusal.into());
-                            }
+                        if matches!(
+                            store.shred_record(&name, run, key)?,
+                            lgwks_runtime::task::ShredOutcome::Shredded { .. }
+                        ) {
+                            erased_count = erased_count.saturating_add(1);
+                        } else {
+                            lgwks_std::trace::debug!(
+                                seed = sim.seed,
+                                tenant = name,
+                                "erasure_by_tenant_and_record: a first shred shreds"
+                            );
+                            let refusal =
+                                format!("seed {} tenant {name}: a first shred shreds", sim.seed);
+                            return Err(refusal.into());
                         }
                     } else {
                         require_live(&store, &name, run, key, expected, "a kept record")?;

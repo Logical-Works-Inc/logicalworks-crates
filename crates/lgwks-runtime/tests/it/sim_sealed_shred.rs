@@ -193,7 +193,7 @@ fn sealed_impl_shred_fence_refuses_a_foreign_tenant_band_12() -> TestResult {
         )?;
         match store.shred_record("acme", run, key)? {
             ShredOutcome::Shredded { .. } => {}
-            other => {
+            other @ (ShredOutcome::AlreadyErased { .. } | _) => {
                 return Err(refuse_seeded(
                     sim.seed,
                     format!("the owner's shred answered {other:?}"),
@@ -204,7 +204,7 @@ fn sealed_impl_shred_fence_refuses_a_foreign_tenant_band_12() -> TestResult {
         // The run is now wholly erased: the fence still holds on the burn set.
         match store.shred_record("acme", run, key)? {
             ShredOutcome::AlreadyErased { .. } => {}
-            other => {
+            other @ (ShredOutcome::Shredded { .. } | _) => {
                 return Err(refuse_seeded(
                     sim.seed,
                     format!("the owner's second shred answered {other:?}"),

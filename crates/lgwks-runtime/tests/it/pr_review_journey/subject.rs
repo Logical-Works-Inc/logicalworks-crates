@@ -28,25 +28,24 @@ fn a_moved_head_is_a_typed_refusal_and_publishes_nothing_t32() -> TestResult {
     let outcome = report
         .output()
         .ok_or("a moved head is a reported outcome, not a run failure")?;
-    match *outcome {
-        ReviewOutcome::TargetMoved {
-            ref reviewed,
-            ref current,
-        } => {
-            assert_eq!(
-                reviewed.as_str(),
-                HEAD,
-                "the refusal names the commit that was actually reviewed"
-            );
-            assert_eq!(
-                current, MOVED_HEAD,
-                "and the commit the pull request now points at, so the caller \
+    if let ReviewOutcome::TargetMoved {
+        ref reviewed,
+        ref current,
+    } = *outcome
+    {
+        assert_eq!(
+            reviewed.as_str(),
+            HEAD,
+            "the refusal names the commit that was actually reviewed"
+        );
+        assert_eq!(
+            current, MOVED_HEAD,
+            "and the commit the pull request now points at, so the caller \
                  can decide whether to re-analyse"
-            );
-        }
-        ref other => {
-            return Err(format!("a moved head must be TargetMoved, not {other:?}").into());
-        }
+        );
+    } else {
+        let other = outcome;
+        return Err(format!("a moved head must be TargetMoved, not {other:?}").into());
     }
     assert_eq!(
         scripted.creates()?,
@@ -137,19 +136,19 @@ fn the_adapter_refuses_without_its_capability_before_starting_anything() -> Test
         .block_on(async { lgwks_runtime::verb::Query::query(&query, (auth, &())).await })
         .err()
         .ok_or("a query without bot.sys and bot.net must be denied")?;
-    match denied {
-        EcsError::Kernel(KernelError::CapabilityDenied { deficit }) => {
-            let missing: Vec<&str> = deficit
-                .shortages()
-                .map(|shortage| shortage.required().as_str())
-                .collect();
-            assert_eq!(
-                missing,
-                vec![lgwks_runtime::cap::Cap::SYS, lgwks_runtime::cap::Cap::NET],
-                "the denial names every capability the GitHub binding needs"
-            );
-        }
-        other => return Err(format!("expected a capability denial, got {other:?}").into()),
+    if let EcsError::Kernel(KernelError::CapabilityDenied { deficit }) = denied {
+        let missing: Vec<&str> = deficit
+            .shortages()
+            .map(|shortage| shortage.required().as_str())
+            .collect();
+        assert_eq!(
+            missing,
+            vec![lgwks_runtime::cap::Cap::SYS, lgwks_runtime::cap::Cap::NET],
+            "the denial names every capability the GitHub binding needs"
+        );
+    } else {
+        let other = denied;
+        return Err(format!("expected a capability denial, got {other:?}").into());
     }
     Ok(())
 }
@@ -257,20 +256,18 @@ fn a_renamed_repository_is_refused_and_never_silently_re_pointed() -> TestResult
     let outcome = report
         .output()
         .ok_or("a moved repository is a reported outcome")?;
-    match *outcome {
-        ReviewOutcome::Refused { ref reason } => {
-            assert!(
-                reason.contains("acme/widgets"),
-                "the refusal names the repository the caller requested: {reason}"
-            );
-            assert!(
-                reason.contains("acme/newrepo"),
-                "and the canonical repository the answer named: {reason}"
-            );
-        }
-        ref other => {
-            return Err(format!("a renamed repository must be Refused, not {other:?}").into());
-        }
+    if let ReviewOutcome::Refused { ref reason } = *outcome {
+        assert!(
+            reason.contains("acme/widgets"),
+            "the refusal names the repository the caller requested: {reason}"
+        );
+        assert!(
+            reason.contains("acme/newrepo"),
+            "and the canonical repository the answer named: {reason}"
+        );
+    } else {
+        let other = outcome;
+        return Err(format!("a renamed repository must be Refused, not {other:?}").into());
     }
     assert_eq!(
         scripted.creates()?,

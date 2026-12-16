@@ -246,9 +246,10 @@ struct EchoTenant;
 
 impl Provider for EchoTenant {
     fn dispatch(&self, tenant: &str, effect: &Effect) -> Option<Vec<u8>> {
-        match *effect {
-            Effect::Ask { .. } => Some(tenant.as_bytes().to_vec()),
-            _ => None,
+        if let Effect::Ask { .. } = *effect {
+            Some(tenant.as_bytes().to_vec())
+        } else {
+            None
         }
     }
 
@@ -327,7 +328,9 @@ fn app_command() -> Result<(), LoadError> {
                         *count = count.saturating_add(1);
                         vec![Effect::reply(200, count.to_string().into_bytes())]
                     }
-                    _ => vec![Effect::reply(503, Vec::new())],
+                    EffectResult::Refused(_) | EffectResult::Unavailable | _ => {
+                        vec![Effect::reply(503, Vec::new())]
+                    }
                 },
             ),
     )

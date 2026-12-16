@@ -26,7 +26,7 @@ fn destroy_is_irreversible_and_reprovisioning_is_refused(band: Band) -> TestResu
             let key = live_entry.0;
             match store.shred_record("acme", run, key)? {
                 lgwks_runtime::task::ShredOutcome::Shredded { .. } => {}
-                _ => {
+                lgwks_runtime::task::ShredOutcome::AlreadyErased { .. } | _ => {
                     lgwks_std::trace::debug!(
                         seed = sim.seed,
                         "destroy_is_irreversible_and_reprovisioning_is_refused: a first shred shreds"
@@ -45,7 +45,7 @@ fn destroy_is_irreversible_and_reprovisioning_is_refused(band: Band) -> TestResu
             erased_step(&reopened, "acme", run, key)?;
             match reopened.shred_record("acme", run, key)? {
                 lgwks_runtime::task::ShredOutcome::AlreadyErased { .. } => {}
-                _ => {
+                lgwks_runtime::task::ShredOutcome::Shredded { .. } | _ => {
                     lgwks_std::trace::debug!(
                         seed = sim.seed,
                         "destroy_is_irreversible_and_reprovisioning_is_refused: shredding a destroyed record past a reopen is a no-op"

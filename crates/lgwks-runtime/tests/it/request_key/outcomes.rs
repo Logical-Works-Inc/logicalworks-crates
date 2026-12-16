@@ -41,7 +41,7 @@ fn a_store_that_refuses_the_terminal_write_reports_the_refusal() -> TestResult {
     let seen = lgwks_runtime::script::block_on(settling.submit(&key, &parked, 1u32))?;
     let run = match seen {
         Submission::InFlight(in_flight) => in_flight.run(),
-        other => {
+        other @ (Submission::Executed(_) | Submission::Reattached(_) | _) => {
             return Err(format!(
                 "a dropped waiter must leave the request in flight; got {other:?}"
             )

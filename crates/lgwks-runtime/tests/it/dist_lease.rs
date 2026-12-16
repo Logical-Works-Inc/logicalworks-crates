@@ -50,7 +50,9 @@ fn is_stale_refusal(error: &DispatchError) -> Result<bool, String> {
         DispatchError::Store(ref cause) => {
             Err(format!("the fence must refuse, not the store: {cause}"))
         }
-        _ => Err("an unknown dispatch refusal".to_owned()),
+        DispatchError::Lease(_) | DispatchError::Unvalidated(_) | _ => {
+            Err("an unknown dispatch refusal".to_owned())
+        }
     }
 }
 

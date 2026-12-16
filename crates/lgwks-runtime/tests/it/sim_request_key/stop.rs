@@ -149,7 +149,7 @@ fn stop_request(
     let repeat = lgwks_runtime::script::block_on(reopened.submit(&key, &released, payload))?;
     let reattached = match repeat {
         Submission::Reattached(report) => report.disposition(),
-        other => {
+        other @ (Submission::Executed(_) | Submission::InFlight(_) | _) => {
             let refusal = Err(format!(
                 "a request driven to a verdict must record exactly one terminal; a later \
              submission saw {other:?}"

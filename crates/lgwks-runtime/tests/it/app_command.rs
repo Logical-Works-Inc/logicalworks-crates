@@ -104,7 +104,9 @@ fn held_app(provider: Held, deadline: Duration) -> App<u64> {
                     *count = count.saturating_add(1);
                     vec![Effect::reply(200, bytes.to_vec())]
                 }
-                _ => vec![Effect::reply(503, b"unavailable".to_vec())],
+                EffectResult::Refused(_) | EffectResult::Unavailable | _ => {
+                    vec![Effect::reply(503, b"unavailable".to_vec())]
+                }
             },
         )
 }

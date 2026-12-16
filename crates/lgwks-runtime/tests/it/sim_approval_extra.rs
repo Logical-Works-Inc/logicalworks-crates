@@ -99,11 +99,12 @@ pub(crate) fn parked_id_of(
             what: "a parked run names its id",
         });
     };
-    match *error {
-        FlowError::Parked { ref id, .. } => Ok(id.clone()),
-        _ => Err(ApprovalSimError::Setup {
+    if let FlowError::Parked { ref id, .. } = *error {
+        Ok(id.clone())
+    } else {
+        Err(ApprovalSimError::Setup {
             what: "a parked run names its id",
-        }),
+        })
     }
 }
 
@@ -375,23 +376,22 @@ fn sim_ceiling_at_exactly_n_and_n_plus_one(band: sim::Band) -> TestResult {
                 what: "a park past the ceiling is refused",
             });
         };
-        match *failed {
-            FlowError::Store { ref source, .. } => match **source {
+        if let FlowError::Store { ref source, .. } = *failed {
+            if !matches!(
+                **source,
                 StoreError::Limit {
                     kind: lgwks_runtime::task::StoreLimitKind::PendingApprovals,
                     ..
-                } => {}
-                _ => {
-                    return Err(ApprovalSimError::Setup {
-                        what: "a park past the ceiling names PendingApprovals",
-                    });
                 }
-            },
-            _ => {
+            ) {
                 return Err(ApprovalSimError::Setup {
-                    what: "a park past the ceiling is refused",
+                    what: "a park past the ceiling names PendingApprovals",
                 });
             }
+        } else {
+            return Err(ApprovalSimError::Setup {
+                what: "a park past the ceiling is refused",
+            });
         }
         sim.record("ceiling:n-then-refused");
         Ok(())

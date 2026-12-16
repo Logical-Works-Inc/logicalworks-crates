@@ -504,7 +504,7 @@ const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS rig_row (
 );
 ";
 
-/// The statements that store `rows`, in one transaction.
+/// The SQL that stores `rows`: the schema, then the rows between `BEGIN` and `COMMIT`.
 fn statements(facts: &RunFacts, rows: &[Row]) -> Result<String, std::fmt::Error> {
     let mut sql = String::from(SCHEMA);
     sql.push_str("BEGIN;\n");

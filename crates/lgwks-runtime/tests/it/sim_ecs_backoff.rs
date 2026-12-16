@@ -394,9 +394,12 @@ fn entries_that_fail_together_retry_apart() -> TestResult {
     let retries: Vec<Duration> = bot
         .pending()
         .iter()
-        .filter_map(|work| match *work.hold() {
-            TransitionHold::Failed { retry_at, .. } => Some(retry_at),
-            _ => None,
+        .filter_map(|work| {
+            if let TransitionHold::Failed { retry_at, .. } = *work.hold() {
+                Some(retry_at)
+            } else {
+                None
+            }
         })
         .collect();
     assert!(

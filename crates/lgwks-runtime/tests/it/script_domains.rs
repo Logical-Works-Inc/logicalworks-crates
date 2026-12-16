@@ -222,20 +222,24 @@ fn bare_host() -> Result<Host, Box<dyn Error>> {
 
 /// The `EcsError` a flow failed with, or why it did not fail with one.
 pub(crate) fn bot_error<O: std::fmt::Debug>(report: &Report<O>) -> Result<&EcsError, String> {
-    match *refusal(report)? {
-        FlowError::Bot { ref source, .. } => Ok(&**source),
-        ref other => Err(format!("expected a bot error, got {other:?}")),
+    if let FlowError::Bot { ref source, .. } = *refusal(report)? {
+        Ok(&**source)
+    } else {
+        let other = refusal(report)?;
+        Err(format!("expected a bot error, got {other:?}"))
     }
 }
 
 /// The capabilities a blocked run was short of, or why it was not blocked.
 pub(crate) fn blocked_on<O: std::fmt::Debug>(report: &Report<O>) -> Result<Vec<Cap>, String> {
-    match *refusal(report)? {
-        FlowError::Blocked { ref deficit, .. } => Ok(deficit
+    if let FlowError::Blocked { ref deficit, .. } = *refusal(report)? {
+        Ok(deficit
             .shortages()
             .map(|short| short.required().clone())
-            .collect()),
-        ref other => Err(format!("expected a blocked run, got {other:?}")),
+            .collect())
+    } else {
+        let other = refusal(report)?;
+        Err(format!("expected a blocked run, got {other:?}"))
     }
 }
 
@@ -249,9 +253,11 @@ fn refusal<O: std::fmt::Debug>(report: &Report<O>) -> Result<&FlowError, String>
 
 /// The needs of an `UndeclaredDomains` refusal.
 pub(crate) fn undeclared<O: std::fmt::Debug>(report: &Report<O>) -> Result<Vec<Need>, String> {
-    match *refusal(report)? {
-        FlowError::UndeclaredDomains { ref needs, .. } => Ok(needs.needs().to_vec()),
-        ref other => Err(format!("expected undeclared domains, got {other:?}")),
+    if let FlowError::UndeclaredDomains { ref needs, .. } = *refusal(report)? {
+        Ok(needs.needs().to_vec())
+    } else {
+        let other = refusal(report)?;
+        Err(format!("expected undeclared domains, got {other:?}"))
     }
 }
 

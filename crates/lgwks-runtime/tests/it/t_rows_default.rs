@@ -179,10 +179,13 @@ pub(crate) fn input_digest_of(value: u32) -> lgwks_std::hash::Digest {
 #[cfg(feature = "ephemeral")]
 pub(crate) fn incompatible_axis(error: Option<&FlowError>) -> Result<&'static str, Box<dyn Error>> {
     match error {
-        Some(error) => match *error {
-            FlowError::Incompatible { ref drift, .. } => Ok(drift.kind()),
-            _ => Err("expected a typed Incompatible drift, got a different failure".into()),
-        },
+        Some(error) => {
+            if let FlowError::Incompatible { ref drift, .. } = *error {
+                Ok(drift.kind())
+            } else {
+                Err("expected a typed Incompatible drift, got a different failure".into())
+            }
+        }
         None => Err("expected a typed Incompatible drift, the run succeeded".into()),
     }
 }

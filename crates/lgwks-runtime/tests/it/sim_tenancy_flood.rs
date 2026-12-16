@@ -263,7 +263,7 @@ impl World {
                     self.abandon(caller, &tenant, id);
                 }
             }
-            other => {
+            other @ (Arrival::Refused { .. } | Arrival::SupervisorFull { .. } | _) => {
                 return refused(format!(
                     "a {tenant:?} arrival was refused ({other:?}) inside bounds sized for every task"
                 ));
