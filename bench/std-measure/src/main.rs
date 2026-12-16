@@ -54,7 +54,7 @@ const COUNTEREXAMPLE_PATTERN: &str = "*a*";
 /// The six-token pattern #154's path-work oracle runs over.
 const SIX_TOKEN_PATTERN: &str = "*a**/b[0-9]?";
 
-fn main() -> Result<std::process::ExitCode, std::io::Error> {
+fn main() -> std::process::ExitCode {
     let rows = sweep();
     let mut text = String::new();
     text.push_str("# lgwks_std measurement harness results\n\n");
@@ -93,17 +93,17 @@ fn main() -> Result<std::process::ExitCode, std::io::Error> {
     );
 
     if let Err(error) = write_report(&text) {
-        report_failure(&format_args!("could not print the report: {error}"))?;
+        report_failure(&format_args!("could not print the report: {error}"));
     }
 
     let Some(output) = std::env::args().nth(1) else {
-        return Ok(std::process::ExitCode::SUCCESS);
+        return std::process::ExitCode::SUCCESS;
     };
     match std::fs::write(&output, &text) {
-        Ok(()) => Ok(std::process::ExitCode::SUCCESS),
+        Ok(()) => std::process::ExitCode::SUCCESS,
         Err(error) => {
-            report_failure(&format_args!("could not write {output}: {error}"))?;
-            Ok(std::process::ExitCode::from(2))
+            report_failure(&format_args!("could not write {output}: {error}"));
+            std::process::ExitCode::from(2)
         }
     }
 }
@@ -124,13 +124,16 @@ fn write_report(text: &str) -> std::io::Result<()> {
 /// Reports one harness failure on standard error.
 ///
 /// The reason a report could not be delivered is the one message a user acts
-/// on, so it is written through a locked handle. If standard error is also
-/// unwritable the error is returned, and `main` ends with it.
-fn report_failure(reason: &std::fmt::Arguments<'_>) -> std::io::Result<()> {
+/// on, so it is written through a locked handle. A dead standard error changes
+/// no exit code: the code says what reached the file, and only that
+/// (`sim_an_unwritable_output_with_a_dead_stderr_still_exits_two`,
+/// `sim_a_reader_that_hangs_up_on_both_streams_does_not_cost_the_file`).
+fn report_failure(reason: &std::fmt::Arguments<'_>) {
     use std::io::Write as _;
     let mut err = std::io::stderr().lock();
-    writeln!(err, "{reason}")?;
-    err.flush()
+    if let Err(unsaid) = writeln!(err, "{reason}").and_then(|()| err.flush()) {
+        lgwks_std::trace::warn!(%unsaid, %reason, "standard error is closed; the exit code carries the failure");
+    }
 }
 
 /// Runs every scenario and returns its rows in print order.
@@ -319,7 +322,9 @@ fn similarity_rows() -> Vec<Samples> {
     let text = match CheckedEvidence::new(vec![Box::new(EditDistance::new(64))], vec![1.0], 0.0) {
         Ok(policy) => policy,
         Err(reason) => {
-            skipped(&format!("harness edit-distance policy did not build: {reason}"));
+            skipped(&format!(
+                "harness edit-distance policy did not build: {reason}"
+            ));
             return Vec::new();
         }
     };
@@ -451,7 +456,10 @@ mod tests {
             small < large,
             "a longer walk reaches a larger delay (variation {variation})"
         );
-        assert_eq!(large, cap, "the walk stops at the cap (variation {variation})");
+        assert_eq!(
+            large, cap,
+            "the walk stops at the cap (variation {variation})"
+        );
         Ok(())
     }
 

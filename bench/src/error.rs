@@ -10,15 +10,14 @@ use std::fmt;
 use std::io;
 use std::path::PathBuf;
 
-use lgwks_runtime::broker::BrokerError;
-use lgwks_runtime::effect::{DigestError, IdError};
 use lgwks_runtime::app_error::BotError;
+use lgwks_runtime::broker::BrokerError;
 use lgwks_runtime::ecs::EcsError;
+use lgwks_runtime::effect::{DigestError, IdError};
 use lgwks_runtime::error::KernelError;
 use lgwks_std::trace::DebugInstallError;
 
 /// Why the rig stopped.
-#[derive(Debug)]
 pub(crate) enum BenchError {
     /// The bot refused to build, tick or check an authority.
     ///
@@ -63,6 +62,8 @@ pub(crate) enum BenchError {
     },
     /// `--scenario` was the last argument.
     MissingArg,
+    /// An argument that is no switch the rig knows.
+    UnknownFlag(String),
     /// The capability-scaling probe measured nothing.
     NoScalingPoints,
 }
@@ -120,8 +121,22 @@ impl fmt::Display for BenchError {
                 "FAIRNESS CHECK FAILED for '{scenario}': bot {what} {bot}, baseline {base}"
             ),
             Self::MissingArg => f.write_str("--scenario needs a scenario name"),
+            Self::UnknownFlag(ref given) => write!(
+                f,
+                "unknown flag {given}: the rig takes --capcheck-only, --alloc-report, --profile, \
+                 --scenario NAME, --scenario=NAME and --json=PATH"
+            ),
             Self::NoScalingPoints => f.write_str("the capability-scaling run produced no points"),
         }
+    }
+}
+
+// `main` returning `Err` prints the error's `Debug`, so `Debug` is the sentence
+// (`sim_a_scenario_flag_with_no_name_says_what_is_missing`); every wrapping
+// variant's `Display` already writes its cause.
+impl fmt::Debug for BenchError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(self, f)
     }
 }
 
@@ -138,6 +153,7 @@ impl std::error::Error for BenchError {
             Self::UnknownScenario { .. }
             | Self::Unfair { .. }
             | Self::MissingArg
+            | Self::UnknownFlag(_)
             | Self::NoScalingPoints => None,
         }
     }

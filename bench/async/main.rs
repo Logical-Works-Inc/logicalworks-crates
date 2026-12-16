@@ -72,6 +72,8 @@ pub(crate) use lgwks_std::trace::info;
 // alike — see that file's module docs for what a window reads.
 #[path = "../src/alloc_count.rs"]
 mod alloc_count;
+#[path = "../src/exit.rs"]
+mod exit;
 
 // ── The open-loop half ───────────────────────────────────────────────────────
 
@@ -429,7 +431,12 @@ fn dispatch(options: &Options) -> Result<(), BenchError> {
     default_suite(options)
 }
 
-fn main() -> Result<(), BenchError> {
+fn main() -> std::process::ExitCode {
+    exit::exit_code(run())
+}
+
+/// The whole run: install the trace, read the arguments, dispatch the mode.
+fn run() -> Result<(), BenchError> {
     // The report is this binary's output, and it goes through the estate's tracing
     // like every other line the workspace emits: levelled, filterable through
     // `LGWKS_LOG`, and written through a handle whose errors the subscriber owns

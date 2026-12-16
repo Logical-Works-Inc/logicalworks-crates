@@ -42,7 +42,7 @@ pub async fn solve(
     })?);
     let opened = std::time::Instant::now();
     // Attempts cover the deadline at a hundred milliseconds apart, capped at
-    // the thousand the bound allows: the elapsed check below enforces the
+    // the thousand the bound allows: the `opened.elapsed()` check enforces the
     // task's deadline, so exhaustion past the cap still reads as the
     // deadline it was derived from.
     let polls = u32::try_from(cap.as_millis() / 100 + 100)

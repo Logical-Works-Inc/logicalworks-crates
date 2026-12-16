@@ -39,13 +39,35 @@ pub fn applied_line(key: &str) -> String {
 /// A missing log means nothing was ever applied. Any other read failure
 /// propagates: proceeding without knowing would risk the duplicate the record
 /// exists to prevent.
+///
+/// # Errors
+///
+/// The read's own error, or [`std::io::ErrorKind::InvalidData`] when a line holds
+/// a byte no UTF-8 text can (`sim_an_unreadable_record_is_an_error_never_absence`).
+/// A line that only ends inside a character is a crash's cut, not garbage, and
+/// the lines after it still answer
+/// (`sim_a_line_cut_at_every_byte_still_leaves_the_next_append_findable`).
 pub fn has_application(dir: &Path, key: &str) -> std::io::Result<bool> {
     let wanted = format!("applied:{key}");
-    match std::fs::read_to_string(record_path(dir)) {
-        Ok(text) => Ok(text.lines().any(|line| line == wanted)),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
-        Err(error) => Err(error),
+    let bytes = match std::fs::read(record_path(dir)) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => {
+            lgwks_std::trace::debug!(%error, "durable: the record could not be read");
+            return Err(error);
+        }
+    };
+    let mut found = false;
+    for line in bytes.split(|byte| *byte == b'\n') {
+        if let Err(bad) = std::str::from_utf8(line)
+            && bad.error_len().is_some()
+        {
+            lgwks_std::trace::debug!(%bad, "durable: the record holds bytes no text can");
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, bad));
+        }
+        found |= line == wanted.as_bytes();
     }
+    Ok(found)
 }
 
 /// Append one application line, creating the log and its parent directories
@@ -60,7 +82,11 @@ pub fn has_application(dir: &Path, key: &str) -> std::io::Result<bool> {
 ///
 /// [`std::io::ErrorKind::InvalidInput`] for a key holding a line break: it would
 /// write a second record or read back as another key
-/// (`sim_no_key_can_make_the_record_claim_another_key`). Any I/O failure
+/// (`sim_no_key_can_make_the_record_claim_another_key`).
+/// [`std::io::ErrorKind::PermissionDenied`] when the record is a symbolic link,
+/// or is swapped for another file while it opens: the append would write through
+/// to whatever the link names
+/// (`sim_a_symlinked_record_never_writes_through_to_its_target`). Any I/O failure
 /// propagates.
 pub fn append_application(dir: &Path, key: &str) -> std::io::Result<()> {
     use std::io::{Read, Seek, SeekFrom, Write};
@@ -72,11 +98,14 @@ pub fn append_application(dir: &Path, key: &str) -> std::io::Result<()> {
         ));
     }
     std::fs::create_dir_all(dir)?;
+    let path = record_path(dir);
+    refuse_a_link(&path)?;
     let mut log = std::fs::OpenOptions::new()
         .create(true)
         .read(true)
         .append(true)
-        .open(record_path(dir))?;
+        .open(&path)?;
+    same_file(&log, &path)?;
     // Held until `log` drops: the torn-tail check and the append are one step, or
     // a writer that reads another's half-written line adds a stray break
     // (`sim_forty_parallel_retries_on_a_fresh_dir_tear_and_lose_nothing`).
@@ -91,6 +120,43 @@ pub fn append_application(dir: &Path, key: &str) -> std::io::Result<()> {
         }
     }
     log.write_all(line.as_bytes())
+}
+
+/// Refuse a record path that is a symbolic link; a missing path is fine.
+fn refuse_a_link(path: &Path) -> std::io::Result<()> {
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) if meta.file_type().is_symlink() => Err(linked(path)),
+        Ok(_) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
+/// Refuse when the file `log` opened is not the plain file now at `path`: a link
+/// swapped in between [`refuse_a_link`] and the open.
+#[cfg(unix)]
+fn same_file(log: &std::fs::File, path: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::MetadataExt;
+    let opened = log.metadata()?;
+    let named = std::fs::symlink_metadata(path)?;
+    let swapped = named.file_type().is_symlink()
+        || (opened.dev(), opened.ino()) != (named.dev(), named.ino());
+    if swapped { Err(linked(path)) } else { Ok(()) }
+}
+
+/// Off Unix, [`refuse_a_link`] is the whole guard.
+#[cfg(not(unix))]
+fn same_file(_log: &std::fs::File, path: &Path) -> std::io::Result<()> {
+    refuse_a_link(path)
+}
+
+/// The refusal for a record that is, or became, a link.
+fn linked(path: &Path) -> std::io::Error {
+    lgwks_std::trace::debug!(path = %path.display(), "durable: refusing a linked record");
+    std::io::Error::new(
+        std::io::ErrorKind::PermissionDenied,
+        format!("{} is a link, not the record", path.display()),
+    )
 }
 
 /// Whether the release file exists yet.

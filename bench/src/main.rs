@@ -38,7 +38,9 @@
 //! with the builders and tick loops every measurement shares, is `workload`;
 //! the one error every fallible step returns is `error`.
 
+mod cli;
 mod error;
+mod exit;
 mod fit;
 mod probes;
 mod profile;
@@ -51,8 +53,8 @@ use std::fmt::Write as _;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use lgwks_runtime::spec::Bot;
 use lgwks_runtime::journal::MAX_JOURNAL_EVENTS;
+use lgwks_runtime::spec::Bot;
 use lgwks_std::trace::info;
 
 use error::BenchError;
@@ -404,11 +406,7 @@ fn named_row(name: &str) -> Result<&'static Scenario, BenchError> {
 /// reaches the same results by skipping the work.
 fn fairness_gate(measurement: &Measurement) -> Result<(), BenchError> {
     let axes = [
-        (
-            "effects",
-            measurement.effects_bot,
-            measurement.effects_base,
-        ),
+        ("effects", measurement.effects_bot, measurement.effects_base),
         ("evaluations", measurement.evals_bot, measurement.evals_base),
     ];
     for (what, bot, base) in axes {
@@ -578,28 +576,6 @@ fn wide_scaling(rows: &[Measurement], human: &mut String) -> Result<(), BenchErr
     Ok(())
 }
 
-/// The scenario name `args` filter on, if any.
-///
-/// Both spellings, `--scenario NAME` and `--scenario=NAME`: the issue and
-/// `bench/README.md` write the first, and a command that silently ignored its
-/// filter would report every row without saying so.
-fn scenario_filter(args: &[String]) -> Result<Option<String>, BenchError> {
-    match args.iter().position(|arg| arg == "--scenario") {
-        Some(index) => match args.get(index.saturating_add(1)) {
-            Some(value) => Ok(Some(value.clone())),
-            None => {
-                let refusal = BenchError::MissingArg;
-                lgwks_std::trace::warn!(error = ?refusal, "main: refusing a filter with no name");
-                Err(refusal)
-            }
-        },
-        None => Ok(args
-            .iter()
-            .find_map(|arg| arg.strip_prefix("--scenario="))
-            .map(str::to_owned)),
-    }
-}
-
 /// Time `Auth::check` as the capability count grows, and append the section.
 fn scaling_section(human: &mut String) -> Result<Vec<(usize, f64)>, BenchError> {
     let scaling = probes::cap_check_scaling()?;
@@ -638,14 +614,24 @@ fn scaling_section(human: &mut String) -> Result<Vec<(usize, f64)>, BenchError> 
     Ok(scaling)
 }
 
-fn main() -> Result<(), BenchError> {
+fn main() -> std::process::ExitCode {
+    exit::exit_code(run())
+}
+
+/// The whole run: read the arguments, measure, report.
+fn run() -> Result<(), BenchError> {
     // The report goes through the estate's tracing, not `println!`: levelled,
     // filterable through `LGWKS_LOG`, and never a panic on a closed pipe.
     lgwks_std::trace::install_default("lgwks-bench")?;
     let args: Vec<String> = std::env::args().skip(1).collect();
+    cli::check_flags(&args)?;
     let run_timings = !args.iter().any(|arg| arg == "--capcheck-only");
-    let named_scenario = scenario_filter(&args)?;
+    let named_scenario = cli::scenario_filter(&args)?;
     let only = named_scenario.as_deref();
+    // Judged before any mode runs, so `--capcheck-only`, which reads no row,
+    // still refuses a mistyped name
+    // (`sim_a_mistyped_scenario_beside_capcheck_only_is_still_refused`).
+    selected(only)?;
 
     // Both doors are asked for together in the issue's verification command, and
     // a command that silently ran one of the two would report half a measurement
