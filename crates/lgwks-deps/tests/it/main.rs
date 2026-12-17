@@ -51,6 +51,11 @@ mod workflow_cond;
 #[path = "../support/workflow_flow.rs"]
 mod workflow_flow;
 
+/// A copy of the repository the gate reads, the gate's binary over it, and the merge step run
+/// under bash; it names no `lgwks`-feature helper, so it builds with the default features off.
+#[path = "../support/merge_box.rs"]
+mod merge_box;
+
 /// The estate's one seed substrate: the generator and the replay trace every
 /// workspace simulation draws from, so a seed means one stream in every crate.
 #[path = "../../../lgwks-runtime/tests/sim/seed.rs"]
@@ -148,9 +153,16 @@ mod sim_dependabot_merge;
 mod sim_dependabot_merge_bounds;
 /// The gate's binary over the merge workflow and the gate steps, broken one way at a time.
 mod sim_dependabot_merge_gate;
+/// The gate's binary over spellings and places the merge workflow's own tests did not name.
+mod sim_dependabot_merge_gate_evasion;
 /// The merge step's script, run under bash with a `gh` that records what it was given.
 #[cfg(unix)]
 mod sim_dependabot_merge_run;
+/// Who re-runs the bot's pull request, who else can read the secret, and the hold on `rustls`.
+mod sim_dependabot_merge_secret_scope;
+/// The merge step's script at the edges of its inputs: a blank secret, an address that is an option.
+#[cfg(unix)]
+mod sim_dependabot_merge_step_edges;
 mod sim_dependency_policy;
 /// Every indexed member held to the docs.rs lane under seeded drift.
 mod sim_docs_index;

@@ -458,7 +458,7 @@ fn token_problems(text: &str) -> Result<Vec<String>, Failure> {
     Ok(out)
 }
 
-/// Why the script is not an empty-secret guard and one `gh pr merge --auto "${PR}"`.
+/// Why the script is not an empty-secret guard and one `gh pr merge --auto -- "${PR}"`.
 fn script_problems(at: usize, script: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut merges = 0_usize;
@@ -475,7 +475,7 @@ fn script_problems(at: usize, script: &str) -> Vec<String> {
                 &format!("the script runs `{line}`, not the guard or `gh`"),
             ));
         }
-        if line.contains("GH_TOKEN") && line != r#"if [ -z "${GH_TOKEN}" ]; then"# {
+        if line.contains("GH_TOKEN") && line != r#"if [ -z "${GH_TOKEN//[[:space:]]/}" ]; then"# {
             out.push(flag(
                 at,
                 &format!("`{line}` reads the token outside the empty-secret guard"),
@@ -514,7 +514,7 @@ fn script_problems(at: usize, script: &str) -> Vec<String> {
 
 /// The control texts: each one a way the token reaches more than the one `gh` call.
 fn token_controls(text: &str) -> Result<Vec<(&'static str, String)>, Failure> {
-    let merge = r#"gh pr merge --auto "${PR}""#;
+    let merge = r#"gh pr merge --auto -- "${PR}""#;
     let secret = "${{ secrets.DEPENDABOT_MERGE_TOKEN }}";
     let timeout = "    timeout-minutes: 5\n";
     let after = |extra: &str| swapped(text, merge, &format!("{merge}\n          {extra}"));

@@ -16,7 +16,7 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 
-use crate::lgwks_scratch::Scratch;
+use crate::lock_fixture::Scratch;
 use crate::replay::{Failure, refuse};
 use crate::sim_dependabot_merge::{FILE, swapped};
 use crate::workflow_text::Verdict;
@@ -69,16 +69,16 @@ fn text_of(files: &Tree, rel: &str) -> Result<String, Failure> {
 
 /// Write `files` under a fresh directory and run the binary over it.
 fn judge(files: &Tree, label: &str) -> Result<Said, Failure> {
-    let scratch = Scratch::fresh(label)?;
+    let scratch = Scratch::new(label)?;
     for (rel, bytes) in files {
-        let target = scratch.dir().join(rel);
+        let target = scratch.path().join(rel);
         if let Some(parent) = target.parent() {
             fs::create_dir_all(parent)?;
         }
         fs::write(&target, bytes)?;
     }
     let output = Command::new(env!("CARGO_BIN_EXE_check-gate-parity"))
-        .arg(scratch.dir())
+        .arg(scratch.path())
         .output()?;
     Ok(Said {
         code: output.status.code(),

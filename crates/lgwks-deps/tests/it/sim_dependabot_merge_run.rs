@@ -13,7 +13,7 @@ use std::path::Path;
 use std::process::Command;
 use std::thread;
 
-use crate::lgwks_scratch::Scratch;
+use crate::lock_fixture::Scratch;
 use crate::replay::{Failure, refuse, replay_sweep};
 use crate::sim::Rng;
 use crate::sim_dependabot_merge::{committed, run_script};
@@ -167,8 +167,8 @@ fn go(
 /// The script, the scratch root with stubs staged, ready to run.
 fn staged(label: &str) -> Result<(String, Scratch), Failure> {
     let (_, script) = run_script(&committed()?)?;
-    let scratch = Scratch::fresh(label)?;
-    stage_bin(scratch.dir())?;
+    let scratch = Scratch::new(label)?;
+    stage_bin(scratch.path())?;
     Ok((script, scratch))
 }
 
@@ -216,7 +216,7 @@ fn sim_a_missing_secret_stops_the_step_before_any_gh_call_and_says_so() -> Verdi
     // merge with the built-in token and fail with a message that names nothing.
     let (script, scratch) = staged("merge-missing")?;
     for (label, token) in [("unset", None), ("empty", Some(""))] {
-        let seen = go(scratch.dir(), label, &script, token, URL, 0)?;
+        let seen = go(scratch.path(), label, &script, token, URL, 0)?;
         let said = format!("{}{}", seen.stdout, seen.stderr);
         if seen.code != Some(1) {
             return refuse(format!("{label}: exit {:?}, the promise is 1", seen.code));
@@ -285,7 +285,7 @@ fn sim_two_secrets_leave_an_outsider_the_same_trace_and_gh_gets_each_exactly() -
         for secret in [&one, &two] {
             runs = runs.saturating_add(1);
             let run = go(
-                scratch.dir(),
+                scratch.path(),
                 &format!("r{runs}"),
                 &script,
                 Some(secret),
@@ -348,13 +348,13 @@ fn sim_a_hostile_pull_request_address_stays_one_argument_and_runs_nothing() -> R
     // it must still arrive as exactly one argument, the same count as a clean one, and the
     // decoy files beside the script must be neither expanded into the call nor joined by a new one.
     let (script, scratch) = staged("merge-address")?;
-    let clean = go(scratch.dir(), "clean", &script, Some("tok"), URL, 0)?;
+    let clean = go(scratch.path(), "clean", &script, Some("tok"), URL, 0)?;
     let width = clean.calls.first().map(Vec::len);
     let mut runs = 0_u32;
     let mut check = |address: &str| -> Verdict {
         runs = runs.saturating_add(1);
         let seen = go(
-            scratch.dir(),
+            scratch.path(),
             &format!("a{runs}"),
             &script,
             Some("tok"),
@@ -402,7 +402,7 @@ fn sim_a_failed_merge_fails_the_step_with_gh_exit_code_once_and_visibly() -> Res
         let code = u8::try_from(rng.between(1, 255))?;
         runs = runs.saturating_add(1);
         let seen = go(
-            scratch.dir(),
+            scratch.path(),
             &format!("f{runs}"),
             &script,
             Some("tok"),
@@ -431,7 +431,7 @@ fn sim_forty_bot_pull_requests_at_once_each_merge_only_their_own_address_with_th
     // Monday, forty runs on one box at once: no run may see another's address or secret, and
     // each must make exactly one call.
     let (script, scratch) = staged("merge-forty")?;
-    let root = scratch.dir();
+    let root = scratch.path();
     let results = thread::scope(|scope| {
         let mut handles = Vec::new();
         for number in 0_u32..40 {

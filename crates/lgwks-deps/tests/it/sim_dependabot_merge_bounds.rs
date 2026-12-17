@@ -251,11 +251,12 @@ fn release(text: &str) -> Option<(u64, u64, u64)> {
 /// A `rustls` hold the bot reads: the row, the ecosystem and directory it sits under, its range.
 type Hold = (usize, String, String, String);
 
-/// The rustls holds in the bot's file, and how many rows name rustls under an `ignore:`.
-fn holds_of(bot: &str) -> (usize, Vec<Hold>) {
+/// The rustls holds in the bot's file, how many rows name rustls under an `ignore:`, and the
+/// directory of every cargo entry.
+fn holds_of(bot: &str) -> (usize, Vec<Hold>, Vec<String>) {
     let (mut ecosystem, mut directory) = (String::new(), String::new());
     let (mut ignoring, mut dependency) = (false, String::new());
-    let (mut mentions, mut held) = (0_usize, Vec::new());
+    let (mut mentions, mut held, mut cargo) = (0_usize, Vec::new(), Vec::new());
     for (at, row) in bot.lines().enumerate() {
         let body = code(row).trim_start().trim_start_matches("- ");
         let Some((key, value)) = body.split_once(':') else {
@@ -266,7 +267,12 @@ fn holds_of(bot: &str) -> (usize, Vec<Hold>) {
             (2, "package-ecosystem") => {
                 (ecosystem, directory, ignoring) = (value, String::new(), false);
             }
-            (4, "directory") => directory = value,
+            (4, "directory") => {
+                if ecosystem == "cargo" {
+                    cargo.push(value.clone());
+                }
+                directory = value;
+            }
             (4, other) => ignoring = other == "ignore",
             (6, "dependency-name") if ignoring => {
                 mentions = mentions.saturating_add(usize::from(value == "rustls"));
@@ -280,12 +286,26 @@ fn holds_of(bot: &str) -> (usize, Vec<Hold>) {
             _ => {}
         }
     }
-    (mentions, held)
+    (mentions, held, cargo)
 }
 
-/// Why the rustls hold does not do what it says, given the bot's file and the lock.
-fn hold_problems(bot: &str, lock: &str) -> Vec<String> {
-    let (mentions, held) = holds_of(bot);
+/// The rustls releases a lockfile holds.
+fn rustls_in(lock: &str) -> Vec<(u64, u64, u64)> {
+    let lines: Vec<&str> = lock.lines().collect();
+    lines
+        .iter()
+        .enumerate()
+        .filter(|&(_, line)| *line == "name = \"rustls\"")
+        .filter_map(|(at, _)| lines.get(at.saturating_add(1)))
+        .filter_map(|next| next.strip_prefix("version = \"")?.strip_suffix('"'))
+        .filter_map(release)
+        .collect()
+}
+
+/// Why the rustls hold does not do what it says, given the bot's file and the lockfile each
+/// entry's directory holds (`None` where there is none).
+fn hold_problems(bot: &str, lock_of: &dyn Fn(&str) -> Option<String>) -> Vec<String> {
+    let (mentions, held, cargo) = holds_of(bot);
     let mut out = Vec::new();
     if mentions != held.len() || held.is_empty() {
         out.push(format!(
@@ -293,20 +313,26 @@ fn hold_problems(bot: &str, lock: &str) -> Vec<String> {
             held.len()
         ));
     }
-    let lines: Vec<&str> = lock.lines().collect();
-    let locked: Vec<(u64, u64, u64)> = lines
-        .iter()
-        .enumerate()
-        .filter(|&(_, line)| *line == "name = \"rustls\"")
-        .filter_map(|(at, _)| lines.get(at.saturating_add(1)))
-        .filter_map(|next| next.strip_prefix("version = \"")?.strip_suffix('"'))
-        .filter_map(release)
-        .collect();
+    for dir in &cargo {
+        let locks_rustls = lock_of(dir).is_some_and(|lock| !rustls_in(&lock).is_empty());
+        if locks_rustls && !held.iter().any(|hold| hold.1 == "cargo" && hold.2 == *dir) {
+            out.push(format!(
+                "the cargo entry `{dir}` locks rustls and holds nothing"
+            ));
+        }
+    }
     for (at, eco, dir, floor) in held {
         let line = at.saturating_add(1);
-        if eco != "cargo" || dir != "/" {
-            out.push(format!("[bot:{line}] the hold sits under `{eco}` of `{dir}`, which does not read the root Cargo.lock"));
-        }
+        let lock = match lock_of(&dir) {
+            Some(lock) if eco == "cargo" => lock,
+            Some(_) | None => {
+                out.push(format!(
+                    "[bot:{line}] the hold sits under `{eco}` of `{dir}`, which reads no Cargo.lock"
+                ));
+                continue;
+            }
+        };
+        let locked = rustls_in(&lock);
         let Some(wanted) = floor.strip_prefix(">=").and_then(release) else {
             out.push(format!("[bot:{line}] `{floor}` is not a `>=` floor"));
             continue;
@@ -329,8 +355,10 @@ fn sim_the_rustls_hold_sits_in_the_entry_that_reads_it_and_the_lock_is_below_it(
         return refuse(format!("{BOT_FILE} is not in the committed tree"));
     };
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
-    let lock = fs::read_to_string(root.join("Cargo.lock"))?;
-    let clean = hold_problems(bot, &lock);
+    let lock_of = |dir: &str| {
+        fs::read_to_string(root.join(dir.trim_start_matches('/')).join("Cargo.lock")).ok()
+    };
+    let clean = hold_problems(bot, &lock_of);
     if !clean.is_empty() {
         return refuse(format!("the committed hold fails: {clean:?}"));
     }
@@ -340,8 +368,8 @@ fn sim_the_rustls_hold_sits_in_the_entry_that_reads_it_and_the_lock_is_below_it(
             swapped(bot, "    ignore:\n", "  ignore:\n")?,
         ),
         (
-            "the hold moved under the bench entry",
-            swapped(bot, "directory: \"/\"\n", "directory: \"/bench\"\n")?,
+            "the hold moved under an entry with no lockfile",
+            swapped(bot, "directory: \"/\"\n", "directory: \"/no-such-root\"\n")?,
         ),
         (
             "the floor sank below the lock",
@@ -352,7 +380,7 @@ fn sim_the_rustls_hold_sits_in_the_entry_that_reads_it_and_the_lock_is_below_it(
             swapped(bot, ">=0.23.48", "^0.23.48")?,
         ),
     ] {
-        if hold_problems(&broken, &lock).is_empty() {
+        if hold_problems(&broken, &lock_of).is_empty() {
             return refuse(format!("{story}: nothing was refused"));
         }
     }
