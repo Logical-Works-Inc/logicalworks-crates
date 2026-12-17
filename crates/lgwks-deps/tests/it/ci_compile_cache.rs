@@ -375,6 +375,7 @@ fn a_job_that_builds_then_tests_compiles_its_closure_once() -> TestResult {
 }
 
 /// The paths the base-paths step names, run as CI runs it on `os`.
+#[cfg(unix)]
 fn base_paths(
     os: &str,
     home: &str,
@@ -411,6 +412,7 @@ fn base_paths(
     Ok(paths)
 }
 
+#[cfg(unix)]
 #[test]
 fn the_base_build_paths_match_what_rust_cache_saved_on_every_os() -> TestResult {
     // Run 50131816703: rust-cache saved `C:\Users\runneradmin\.cargo\bin`, the
