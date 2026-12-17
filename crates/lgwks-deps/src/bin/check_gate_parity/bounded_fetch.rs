@@ -106,13 +106,22 @@ fn names(root: &Path, rel: &str) -> Result<Vec<String>, ParityError> {
     Ok(names)
 }
 
+/// Every workflow file under `root`, by path from it: each name GitHub runs, so a new file is
+/// read the day it lands (rules 5 and 12).
+pub(crate) fn workflow_files(root: &Path) -> Result<Vec<String>, ParityError> {
+    Ok(names(root, ".github/workflows")?
+        .into_iter()
+        .filter(|name| {
+            let lower = name.to_ascii_lowercase();
+            lower.ends_with(".yml") || lower.ends_with(".yaml")
+        })
+        .map(|name| format!(".github/workflows/{name}"))
+        .collect())
+}
+
 /// The rule-12 violations of every workflow and action committed under `root`.
 pub(crate) fn committed_problems(root: &Path) -> Result<Vec<String>, ParityError> {
-    let mut files: Vec<String> = names(root, ".github/workflows")?
-        .into_iter()
-        .filter(|name| name.ends_with(".yml") || name.ends_with(".yaml"))
-        .map(|name| format!(".github/workflows/{name}"))
-        .collect();
+    let mut files = workflow_files(root)?;
     for action in names(root, ".github/actions")? {
         files.extend(
             ["action.yml", "action.yaml"]

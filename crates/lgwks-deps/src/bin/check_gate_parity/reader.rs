@@ -13,6 +13,9 @@ pub(super) struct Step {
     pub(super) run: String,
     /// The name of the job the step belongs to.
     pub(super) job: String,
+    /// The step's `shell:`, or empty for the runner's default (rule 7 reads
+    /// pipefail off it: only `bash` sets it).
+    pub(super) shell: String,
 }
 
 /// One workflow job.
@@ -98,6 +101,11 @@ struct Reading {
     step_label: String,
     /// How many steps the job has started.
     step_count: usize,
+    /// The `shell:` of the step being read, or empty.
+    shell: String,
+    /// Whether the step being read has already pushed its `run:` as a step, so a
+    /// `shell:` after the `run:` still reaches it.
+    pushed: bool,
 }
 
 impl Reading {
@@ -118,6 +126,8 @@ impl Reading {
             findings: Vec::new(),
             step_label: String::new(),
             step_count: 0,
+            shell: String::new(),
+            pushed: false,
         }
     }
 
@@ -126,6 +136,19 @@ impl Reading {
         self.flush_run();
         self.step_label = label;
         self.step_count = self.step_count.saturating_add(1);
+        self.shell.clear();
+        self.pushed = false;
+    }
+
+    /// Records the `shell:` of the step being read, before or after its `run:`.
+    fn set_shell(&mut self, value: &str) {
+        self.flush_run();
+        self.shell = unquote(value);
+        if self.pushed
+            && let Some(step) = self.steps.last_mut()
+        {
+            step.shell.clone_from(&self.shell);
+        }
     }
 
     /// Records a neutering key of the step being read.
@@ -191,7 +214,14 @@ impl Reading {
                 None => format!("{}:run[{}]", self.id(), self.run_index),
             };
             let job = self.display_name();
-            self.steps.push(Step { name, run, job });
+            let shell = self.shell.clone();
+            self.steps.push(Step {
+                name,
+                run,
+                job,
+                shell,
+            });
+            self.pushed = true;
             self.run_index = self.run_index.saturating_add(1);
         }
         self.run_lines.clear();
@@ -344,6 +374,8 @@ pub(super) fn read_workflow(text: &str) -> Vec<Job> {
             state.begin_step(format!("#{}", state.step_count.saturating_add(1)));
             if let Some(what) = neutering(entry) {
                 state.note_step(what);
+            } else if let Some(value) = entry.strip_prefix("shell:") {
+                state.set_shell(value);
             } else if let Some(value) = entry.strip_prefix("run:") {
                 state.loose = true;
                 state.begin_run(value.trim_start());
@@ -358,6 +390,10 @@ pub(super) fn read_workflow(text: &str) -> Vec<Job> {
         if let Some(value) = keyed(raw, 8, "run") {
             state.flush_run();
             state.begin_run(value);
+            continue;
+        }
+        if let Some(value) = keyed(raw, 8, "shell") {
+            state.set_shell(value);
             continue;
         }
         if state.block != Block::Idle {

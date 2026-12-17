@@ -50,6 +50,7 @@
 mod bounded_fetch;
 #[cfg(test)]
 mod cache_budget;
+mod command;
 mod doc_path;
 mod lane_split;
 mod neuter;
@@ -58,6 +59,7 @@ mod partitions;
 mod platform_gates;
 mod reader;
 mod runners;
+mod shell;
 #[cfg(test)]
 mod sim_lane_split;
 #[cfg(test)]
@@ -169,8 +171,8 @@ fn command_parts(command: &str) -> Vec<String> {
 /// The logical lines of a step body, normalised.
 ///
 /// A `run: |` block keeps newlines and each line is its own command, except a
-/// wrapped option line belongs to the command before it. The one reading of a
-/// step body: the command segments below and rule 7 both start from it.
+/// wrapped option line belongs to the command before it. The command segments
+/// below start from it; rule 7 lexes the body whole (`shell`).
 fn logical_lines(run: &str) -> Vec<String> {
     let mut logical: Vec<String> = Vec::new();
     let mut current = String::new();
@@ -381,14 +383,17 @@ fn execute(root: &Path, out: &mut impl Write, err: &mut impl Write) -> Result<u8
     let mut problems = check_parity(&manifest_text, &workflow_text);
     problems.extend(doc_path::problems(&workflow_text));
     problems.extend(pin_problems(&manifest, "pages.yml", &pages_text));
-    problems.extend(self_hosted_problems("pages.yml", &pages_text));
     problems.extend(foreign_workflow_problems("pages.yml", &pages_text));
     problems.extend(wrapper::committed_problems(root)?);
     problems.extend(bounded_fetch::committed_problems(root)?);
     for rel in OTHER_WORKFLOWS_REL {
-        let text = read(&root.join(rel))?;
-        problems.extend(self_hosted_problems(rel, &text));
-        problems.extend(foreign_workflow_problems(rel, &text));
+        problems.extend(foreign_workflow_problems(rel, &read(&root.join(rel))?));
+    }
+    // Rule 5 reads every workflow file, listed or not; `check_parity` already read ci.yml.
+    for rel in bounded_fetch::workflow_files(root)? {
+        if rel != WORKFLOW_REL {
+            problems.extend(self_hosted_problems(&rel, &read(&root.join(&rel))?));
+        }
     }
     if !problems.is_empty() {
         writeln!(err, "gate parity refused: {} problem(s)", problems.len())?;

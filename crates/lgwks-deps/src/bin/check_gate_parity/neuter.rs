@@ -3,107 +3,227 @@
 //! Rule 2 reads `||` as `&&` so that `a || b` still shows both of its parts to
 //! the lane comparison. That made `cargo clippy ... || true` agree with its
 //! lane while the step could no longer fail (#911 item 4). A lane the workflow
-//! cannot fail is not enforced, so this rule refuses the spellings that make
-//! one: a command whose failure is swallowed, and an `if:` or
-//! `continue-on-error:` key that stops the job or step from running or from
-//! failing the run.
+//! cannot fail is not enforced, so this rule refuses a step the shell lets exit
+//! 0 after its check failed, and an `if:` or `continue-on-error:` key that stops
+//! the job or step from running or from failing the run.
+//!
+//! The body is lexed (`shell`) and each command judged by what it runs
+//! (`command`): a `||` whose fallback cannot fail, a final command that cannot,
+//! `set +e`, a check sent to the background or piped with no pipefail, and an
+//! `if !` that only reports. Not judged: an external program that always exits
+//! 0 (`|| ls`), and an `if` with no `!` whose `else` only reports.
 
 use std::collections::BTreeMap;
 
+use super::command::{
+    Status, assigned, command_at, commands, fails_loudly, from, name_of, runs, status, upto,
+};
+use super::is_gate_step;
 use super::reader::Job;
-use super::{is_gate_step, logical_lines};
+use super::shell::{self, Op, Token, Word};
 
-/// The commands that succeed whatever ran before them and whatever arguments
-/// they take; `exit 0` is the one other form.
-const SUCCESS_FORMS: [&str; 2] = ["true", ":"];
-
-/// The words that run the command after them as it is, so `|| command true`
-/// is `|| true`.
-const PASS_THROUGH: [&str; 4] = ["builtin", "command", "env", "exec"];
-
-/// The text of `text` before the first `separator`.
-fn before<'a>(text: &'a str, separator: &str) -> &'a str {
-    match text.split_once(separator) {
-        Some((head, _)) => head,
-        None => text,
+/// The words joined as the report shows them.
+fn shown(words: &[&Word]) -> String {
+    let text: Vec<&str> = words.iter().map(|word| word.text.as_str()).collect();
+    if text.is_empty() {
+        "a bare redirect".to_owned()
+    } else {
+        text.join(" ")
     }
 }
 
-/// The last `/`-separated part of `word`: `true` names one command in any directory.
-fn leaf(word: &str) -> &str {
-    match word.rsplit_once('/') {
-        Some((_, last)) => last,
-        None => word,
-    }
-}
-
-/// Whether `operand` is a command that always succeeds, once the braces and
-/// parentheses that group it, the quotes around each word, the directory of
-/// each word and the pass-through words before the command are set aside.
-fn always_succeeds(operand: &str) -> bool {
-    let bare = operand
-        .trim_matches(|ch: char| matches!(ch, '(' | ')' | '{' | '}' | ';') || ch.is_whitespace());
-    let mut words = bare
-        .split_whitespace()
-        .map(|word| leaf(word.trim_matches(|ch| matches!(ch, '\'' | '"'))))
-        .skip_while(|word| {
-            PASS_THROUGH.contains(word) || word.starts_with('-') || word.contains('=')
-        });
-    match words.next() {
-        Some("exit") => words.next() == Some("0"),
-        Some(name) => SUCCESS_FORMS.contains(&name),
-        None => false,
-    }
-}
-
-/// Whether `command` only prints: `echo` and `printf` exit 0 whatever they
-/// say, so a `|| echo failed` reports the failure and then swallows it.
-fn only_prints(command: &str) -> bool {
-    let first = command.split_whitespace().next();
-    matches!(first, Some("echo" | "printf"))
-}
-
-/// The command whose status a `||` operand leaves: in a `{ ..; }` or `( .. )`
-/// group the last command inside it, otherwise the command up to the `;` that
-/// ends the list.
-fn operand_status(piece: &str) -> &str {
-    let operand = before(piece, "&&").trim_start();
-    let Some(group) = operand
-        .strip_prefix('{')
-        .or_else(|| operand.strip_prefix('('))
-    else {
-        return before(operand, ";");
-    };
-    let inside = before(before(group, "}"), ")");
-    match inside
-        .split(';')
-        .map(str::trim)
-        .rfind(|command| !command.is_empty())
+/// The command whose status the `||` fallback starting at `rest` leaves: a
+/// group's last command, or the simple command itself.
+fn fallback(rest: &[Token]) -> Vec<&Word> {
+    let rest = match rest
+        .iter()
+        .position(|token| token.op() != Some(Op::Newline))
     {
-        Some(last) => last,
-        None => inside,
+        Some(start) => from(rest, start),
+        None => rest,
+    };
+    if rest.first().and_then(Token::op) != Some(Op::Open) {
+        return command_at(rest);
     }
+    let mut open = 0_usize;
+    let close = rest.iter().position(|token| {
+        match token.op() {
+            Some(Op::Open) => open = open.saturating_add(1),
+            Some(Op::Close) => open = open.saturating_sub(1),
+            Some(_) | None => {}
+        }
+        open == 0
+    });
+    let inside = match close {
+        Some(close) => upto(from(rest, 1), close.saturating_sub(1)),
+        None => from(rest, 1),
+    };
+    let mut all = commands(inside);
+    let Some(last) = all.pop() else {
+        return Vec::new();
+    };
+    last
 }
 
-/// What swallows the failure of a step body, if anything: the operand of a `||`
-/// that always succeeds or only prints, or a last command that always succeeds.
-fn neutered_command(run: &str) -> Option<String> {
-    let lines = logical_lines(run);
-    for line in &lines {
-        for piece in line.split("||").skip(1) {
-            let status = operand_status(piece);
-            if always_succeeds(status) || only_prints(status) {
-                return Some(format!("`|| {}`", status.trim()));
+/// The first `||` in `tokens` whose fallback cannot fail.
+fn swallowed(tokens: &[Token]) -> Option<String> {
+    tokens.iter().enumerate().find_map(|(index, token)| {
+        if token.op() != Some(Op::Or) {
+            return None;
+        }
+        let words = fallback(from(tokens, index.saturating_add(1)));
+        (status(&words, 0) != Status::Fails).then(|| format!("it ends in `|| {}`", shown(&words)))
+    })
+}
+
+/// Whether `tokens` has a `|` outside the patterns of a `case`.
+fn pipes(tokens: &[Token]) -> bool {
+    let mut pattern = false;
+    let mut cased = false;
+    for token in tokens {
+        match *token {
+            Token::Word(ref word) if word.keyword && word.text == "case" => cased = true,
+            Token::Word(ref word) if cased && word.text == "in" => {
+                cased = false;
+                pattern = true;
             }
+            Token::Word(ref word) if word.keyword && word.text == "esac" => pattern = false,
+            Token::Op(Op::Close) if pattern => pattern = false,
+            Token::Op(Op::CaseEnd) => pattern = true,
+            Token::Op(Op::Pipe) if !pattern => return true,
+            Token::Word(_) | Token::Op(_) => {}
         }
     }
-    let last = lines.last()?.trim_end_matches([';', ' ']);
-    let tail = match last.rsplit_once(';') {
-        Some((_, tail)) => tail,
-        None => last,
-    };
-    if always_succeeds(tail) {
-        return Some(format!("a final `{}`", tail.trim()));
+    false
+}
+
+/// Whether `token` is the reserved word `text`.
+fn is_keyword(token: &Token, text: &str) -> bool {
+    token
+        .word()
+        .is_some_and(|word| word.keyword && word.text == text)
+}
+
+/// Whether `top` has an `if !` or `elif !` that never fails in its block: no
+/// `exit` or `return` with a non-zero code and no `false`. A condition that is
+/// an assignment its block assigns again is a fallback value, not a check
+/// (ci.yml "Classify the change"), and passes.
+fn reporting_if(top: &[Token]) -> bool {
+    top.iter().enumerate().any(|(index, token)| {
+        let rest = from(top, index.saturating_add(1));
+        let opens = is_keyword(token, "if") || is_keyword(token, "elif");
+        if !opens || !rest.first().is_some_and(|next| is_keyword(next, "!")) {
+            return false;
+        }
+        let mut open = 1_usize;
+        let end = rest.iter().position(|inner| {
+            if is_keyword(inner, "if") {
+                open = open.saturating_add(1);
+            } else if is_keyword(inner, "fi") {
+                open = open.saturating_sub(1);
+            }
+            open == 0
+        });
+        let block = match end {
+            Some(end) => upto(rest, end),
+            None => rest,
+        };
+        if commands(block).iter().any(|words| fails_loudly(words)) {
+            return false;
+        }
+        let condition = command_at(from(rest, 1));
+        let names: Vec<&str> = condition.iter().filter_map(|word| assigned(word)).collect();
+        let refills = !names.is_empty()
+            && names.len() == condition.len()
+            && from(block, condition.len().saturating_add(1))
+                .iter()
+                .filter_map(Token::word)
+                .any(|word| assigned(word).is_some_and(|name| names.contains(&name)));
+        !refills
+    })
+}
+
+/// Whether a `set` in `all` turns errexit off: `set +e` (alone or in a cluster)
+/// or `set +o errexit`.
+fn errexit_off(all: &[Vec<&Word>]) -> bool {
+    all.iter().filter(|words| runs(words, "set")).any(|words| {
+        let named = words.windows(2).any(
+            |pair| matches!(*pair, [flag, value] if flag.text == "+o" && value.text == "errexit"),
+        );
+        let cluster = words.iter().any(|word| {
+            word.text.starts_with('+') && !word.text.starts_with("+o") && word.text.contains('e')
+        });
+        named || cluster
+    })
+}
+
+/// Whether the step runs with pipefail: its `shell:` is `bash` (GitHub runs it
+/// `-eo pipefail`) or names pipefail, or a `set -o pipefail` in `all` turns it on.
+fn pipefail(all: &[Vec<&Word>], shell_name: &str) -> bool {
+    shell_name == "bash"
+        || shell_name.contains("pipefail")
+        || all.iter().filter(|words| runs(words, "set")).any(|words| {
+            words.windows(2).any(|pair| {
+                matches!(*pair, [flag, value]
+                    if flag.text.starts_with('-') && flag.text.contains('o') && value.text == "pipefail")
+            })
+        })
+}
+
+/// Why the body `run` of a step run by `shell_name` can exit 0 after its check
+/// failed, if it can.
+fn neutered(run: &str, shell_name: &str) -> Option<String> {
+    let lexed = shell::lex(run);
+    let top = lexed.scripts.first()?;
+    if lexed.too_deep {
+        return Some("it nests `$( )` deeper than the gate reads".to_owned());
+    }
+    let all = commands(top);
+    let passes_status = all.last().is_some_and(|words| match name_of(words) {
+        Some(("exit", operands)) => operands.first().is_some_and(|code| code.dynamic),
+        Some(_) | None => false,
+    });
+    if let Some(reason) = lexed.scripts.iter().find_map(|script| swallowed(script)) {
+        return Some(reason);
+    }
+    if let Some(last) = all.last()
+        && !passes_status
+        && status(last, 0) == Status::Succeeds
+    {
+        return Some(format!("a final `{}`", shown(last)));
+    }
+    if errexit_off(&all) && !passes_status {
+        return Some("it turns errexit off with `set +e`".to_owned());
+    }
+    let background = lexed.scripts.iter().any(|script| {
+        script
+            .iter()
+            .any(|token| token.op() == Some(Op::Background))
+    });
+    let waits = all
+        .iter()
+        .any(|words| runs(words, "wait") && words.iter().skip(1).any(|word| word.dynamic));
+    if background && !waits {
+        return Some(
+            "it sends a command to the background with `&` and never waits for it".to_owned(),
+        );
+    }
+    // A `$( )` in an argument loses its status whatever pipefail says; only an
+    // assignment takes it, so only then does a pipe inside it decide the step.
+    let assigns = all.iter().any(|words| {
+        words.iter().all(|word| assigned(word).is_some())
+            && words.iter().any(|word| word.text.contains("$()"))
+    });
+    let piped =
+        pipes(top) || (assigns && from(&lexed.scripts, 1).iter().any(|script| pipes(script)));
+    if piped && !pipefail(&all, shell_name) {
+        return Some(
+            "it pipes a command with `|` and has no pipefail, so the last command's status is the step's"
+                .to_owned(),
+        );
+    }
+    if !passes_status && reporting_if(top) {
+        return Some("an `if !` in it only reports the failure".to_owned());
     }
     None
 }
@@ -121,17 +241,17 @@ pub(super) fn problems(jobs: &[Job], claimed: &BTreeMap<String, String>) -> Vec<
         }
         for step in &job.steps {
             let gate = is_gate_step(step) || claimed.contains_key(step.name.as_str());
-            if gate && let Some(form) = neutered_command(&step.run) {
+            if gate && let Some(reason) = neutered(&step.run, &step.shell) {
                 found.push(format!(
-                    "ci.yml step {:?} (job {:?}) cannot fail: it ends in {form}",
+                    "ci.yml step {:?} (job {:?}) cannot fail: {reason}",
                     step.name, job.name
                 ));
             }
         }
         for run in &job.loose_runs {
-            if let Some(form) = neutered_command(run) {
+            if let Some(reason) = neutered(run, "") {
                 found.push(format!(
-                    "ci.yml job {:?} has a `- run:` step that cannot fail: it ends in {form}",
+                    "ci.yml job {:?} has a `- run:` step that cannot fail: {reason}",
                     job.name
                 ));
             }
@@ -143,6 +263,7 @@ pub(super) fn problems(jobs: &[Job], claimed: &BTreeMap<String, String>) -> Vec<
 #[cfg(test)]
 mod tests {
     use super::super::check_parity;
+    use super::neutered;
 
     /// A one-lane table: `cargo fmt --all -- --check` is the `Check formatting`
     /// step, local and in CI.
@@ -342,5 +463,67 @@ mod tests {
         assert_eq!(refusals(job, steps), Vec::<String>::new());
         let exit_one = format_step("", "cargo fmt --all -- --check || exit 1");
         assert_eq!(refusals("", &exit_one), Vec::<String>::new());
+    }
+
+    /// The shapes ci.yml uses that still fail the step pass: a pipe under
+    /// pipefail, a waited background job, `set +e` with the status passed on,
+    /// a fallback value, an `if !` that exits, a `case` pattern list, a test of
+    /// a run-time value, and a fallback that is a real program.
+    #[test]
+    fn the_shapes_that_still_fail_the_step_pass() {
+        for (run, shell_name) in [
+            ("set -euo pipefail\ncargo fmt --check | tee fmt.log", ""),
+            ("cargo fmt --check | tee fmt.log", "bash"),
+            ("cargo fmt --check &\npid=$!\nwait \"$pid\"", ""),
+            (
+                "set +e\ncargo fmt --check\nstatus=$?\necho done\nexit \"$status\"",
+                "",
+            ),
+            (
+                "if ! files=\"$(gh api x)\"; then echo warn; files=\"\"; fi",
+                "",
+            ),
+            ("if ! cargo fmt --check; then echo bad >&2; exit 1; fi", ""),
+            (
+                "case \"$f\" in\n  a|b) kind=x ;;\n  *) kind=y ;;\nesac\ncargo fmt --check",
+                "",
+            ),
+            ("test \"$LEGS\" = success || test \"$LEGS\" = skipped", ""),
+            (
+                "command -v sqlite3 >/dev/null || { sudo apt-get install -y sqlite3; }",
+                "",
+            ),
+            ("date -u 2>/dev/null || date -j", ""),
+            (
+                "cargo metadata >/dev/null ||\n{ echo stale >&2; exit 1; } &&\ncargo fmt --check",
+                "",
+            ),
+            ("x=$(git rev-parse HEAD) || exit 1", ""),
+        ] {
+            assert_eq!(neutered(run, shell_name), None, "{run:?}");
+        }
+    }
+
+    /// The spellings a list of forms missed are judged by what they run: a
+    /// wrapper, a shell's `-c`, `eval`, an exit code that wraps to 0 or is read
+    /// at run time, a compound fallback, a swallow inside `$( )`, `|&`,
+    /// `set +o errexit` and an `elif !` that only reports.
+    #[test]
+    fn a_swallow_in_any_spelling_is_refused() {
+        for run in [
+            "cargo fmt --check || nice -n 5 /bin/true",
+            "cargo fmt --check || sudo -u root true",
+            "cargo fmt --check || bash -o pipefail -c 'exit 256'",
+            "cargo fmt --check || eval 'echo x; :'",
+            "cargo fmt --check || exit \"$code\"",
+            "cargo fmt --check || if true; then :; fi",
+            "x=\"$(cargo fmt --check || true)\"",
+            "x=\"$(cargo fmt --check | cat)\"",
+            "cargo fmt --check |& cat",
+            "set +o errexit\ncargo fmt --check\necho done",
+            "if cargo x; then :; elif ! cargo fmt --check; then echo bad; fi",
+        ] {
+            assert!(neutered(run, "").is_some(), "{run:?}");
+        }
     }
 }
