@@ -13,8 +13,9 @@ use std::collections::BTreeMap;
 use super::reader::Job;
 use super::{is_gate_step, logical_lines};
 
-/// The commands that succeed whatever ran before them.
-const SUCCESS_FORMS: [&str; 5] = ["true", "/bin/true", "/usr/bin/true", ":", "exit 0"];
+/// The commands that succeed whatever ran before them; `true` under any
+/// directory counts, so the path a runner keeps it in does not matter.
+const SUCCESS_FORMS: [&str; 3] = ["true", ":", "exit 0"];
 
 /// The text of `text` before the first `separator`.
 fn before<'a>(text: &'a str, separator: &str) -> &'a str {
@@ -29,7 +30,11 @@ fn before<'a>(text: &'a str, separator: &str) -> &'a str {
 fn always_succeeds(operand: &str) -> bool {
     let bare = operand
         .trim_matches(|ch: char| matches!(ch, '(' | ')' | '{' | '}' | ';') || ch.is_whitespace());
-    SUCCESS_FORMS.contains(&bare)
+    let name = match bare.rsplit_once('/') {
+        Some((_, leaf)) if !bare.contains(char::is_whitespace) => leaf,
+        _ => bare,
+    };
+    SUCCESS_FORMS.contains(&name)
 }
 
 /// Whether `command` only prints: `echo` and `printf` exit 0 whatever they

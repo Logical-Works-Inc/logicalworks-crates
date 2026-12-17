@@ -36,6 +36,12 @@ updates:
     commit-message:
       prefix: "chore(deps)"
     open-pull-requests-limit: 10
+    # rustls 0.23.48 deprecates the ring provider (no post-quantum key
+    # exchange); its replacement, aws-lc-rs, needs the C toolchain ADR 0015
+    # declines. Held until the Director picks the provider.
+    ignore:
+      - dependency-name: "rustls"
+        versions: [">=0.23.48"]
     groups:
       rust-patch-minor:
         patterns: ["*"]
@@ -84,12 +90,12 @@ updates:
       prefix: "chore(deps)"
     open-pull-requests-limit: 5
 
-  # `actions/checkout`, `actions/upload-artifact`, `actions/download-artifact`
-  # and the composite action the workflows call. A pinned action is a
-  # dependency with a tag for a version, so it is reviewed the same way; a
-  # major here is a runner-contract change, so it stays its own group.
+  # The actions the workflows pin, and the actions the composite actions under
+  # `.github/actions/` pin. A pinned action is a dependency with a tag for a
+  # version, so it is reviewed the same way; a major here is a runner-contract
+  # change, so it stays its own group.
   - package-ecosystem: github-actions
-    directory: "/"
+    directories: ["/", "/.github/actions/*"]
     schedule:
       interval: weekly
       day: monday

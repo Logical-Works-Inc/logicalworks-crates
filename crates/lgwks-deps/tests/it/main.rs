@@ -35,6 +35,18 @@ mod redirecting_env;
 #[path = "../support/stub_index.rs"]
 mod stub_index;
 
+/// The workflow files read as text: calls, steps, jobs and the needs between them.
+#[path = "../support/workflow_text.rs"]
+mod workflow_text;
+
+/// A job's matrix rows and the `if:` of a step read three-valued.
+#[path = "../support/workflow_cond.rs"]
+mod workflow_cond;
+
+/// What each job uploads, what each job downloads, and the checkouts between.
+#[path = "../support/workflow_flow.rs"]
+mod workflow_flow;
+
 /// The estate's one seed substrate: the generator and the replay trace every
 /// workspace simulation draws from, so a seed means one stream in every crate.
 #[path = "../../../lgwks-runtime/tests/sim/seed.rs"]
@@ -181,6 +193,18 @@ mod sim_skill_hygiene;
 #[cfg(feature = "sqlite")]
 mod sim_sqlite_first_open;
 mod sim_vendor_coverage;
+/// One exact release of every action in every file, and a hash that is the release it says.
+mod sim_workflow_action_pins;
+/// No two matrix rows upload one artifact name.
+mod sim_workflow_artifacts;
+/// The update bot reads every directory a remote `uses:` lives in.
+mod sim_workflow_bot;
+/// A download waits for the job that uploads it and survives a checkout.
+mod sim_workflow_reads;
+/// No workflow token passes its ceiling, and no fork's code runs in its context.
+mod sim_workflow_trust;
+/// A `with:` key is an input its pinned action declares.
+mod sim_workflow_with_inputs;
 /// It reads the rows `sim_pr_routing` parses.
 #[cfg(unix)]
 mod sim_workspace_slices;

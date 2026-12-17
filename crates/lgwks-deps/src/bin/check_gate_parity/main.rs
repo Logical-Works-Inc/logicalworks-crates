@@ -86,10 +86,10 @@ const WORKFLOW_REL: &str = ".github/workflows/ci.yml";
 /// through the same action as `ci.yml`, so its pin is held to the manifest too.
 const PAGES_REL: &str = ".github/workflows/pages.yml";
 
-/// The workflows only rules 5 and 7 read: the logical_ci verdict (ADR 0029),
-/// the consumer gate other repositories call, the cache budget (ADR 0041) and
-/// the build of the Linux test image (ADR 0115).
-const OTHER_WORKFLOWS_REL: [&str; 4] = [
+/// The workflows only rules 5 and 7 read: logical_ci (ADR 0029), the consumer gate, the
+/// cache budget (ADR 0041), the Linux test image (ADR 0115) and the Dependabot merge.
+const OTHER_WORKFLOWS_REL: [&str; 5] = [
+    ".github/workflows/dependabot-merge.yml",
     ".github/workflows/logical_ci.yml",
     ".github/workflows/consumer-gate.yml",
     ".github/workflows/cache-budget.yml",
