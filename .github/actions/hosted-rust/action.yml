@@ -270,9 +270,14 @@ runs:
         home="${CARGO_HOME:-$HOME/.cargo}"
         target="${GITHUB_WORKSPACE}/target"
         if [ "${WORKSPACE}" != "." ]; then target="${GITHUB_WORKSPACE}/${WORKSPACE}/target"; fi
+        paths=$(printf '%s\n' "${home}/bin" "${home}/.crates.toml" "${home}/.crates2.json" "${home}/registry" "${home}/git" "${target}")
+        # rust-cache writes each path through Node's path.join, and actions/cache
+        # hashes the strings: one `/` on Windows is another version, so no restore
+        # (run 50131816703, #1362; test the_base_build_paths_match_what_rust_cache_saved_on_every_os).
+        if [ "${RUNNER_OS}" = "Windows" ]; then paths=$(printf '%s\n' "${paths}" | tr '/' '\\'); fi
         {
           echo "paths<<LGWKS_PATHS"
-          printf '%s\n' "${home}/bin" "${home}/.crates.toml" "${home}/.crates2.json" "${home}/registry" "${home}/git" "${target}"
+          printf '%s\n' "${paths}"
           echo "LGWKS_PATHS"
         } >> "${GITHUB_OUTPUT}"
     - name: Restore main's nearest dependency build under a moved lockfile
