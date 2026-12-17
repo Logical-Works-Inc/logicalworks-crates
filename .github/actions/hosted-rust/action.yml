@@ -267,12 +267,39 @@ runs:
         WORKSPACE: ${{ inputs.workspace }}
       run: |
         set -euo pipefail
-        home="${CARGO_HOME:-$HOME/.cargo}"
-        target="${GITHUB_WORKSPACE}/target"
-        if [ "${WORKSPACE}" != "." ]; then target="${GITHUB_WORKSPACE}/${WORKSPACE}/target"; fi
+        # rust-cache writes each path through Node's path.join, and actions/cache
+        # hashes the strings: one `/` on Windows, a doubled separator or a `.`
+        # segment is another version, so no restore (run 50131816703, #1362).
+        # norm is path.join's normalisation (tests: sim_base_paths).
+        windows=false
+        if [ "${RUNNER_OS}" = "Windows" ]; then windows=true; fi
+        norm() {
+          local p="$1" out="" seg
+          local -a segs
+          if "${windows}"; then p="${p//\\//}"; fi
+          IFS=/ read -r -a segs <<< "${p}"
+          for seg in "${segs[@]}"; do
+            case "${seg}" in
+              '' | .) ;;
+              ..) if [ "${out}" != "/${segs[0]}" ] || ! "${windows}"; then out="${out%/*}"; fi ;;
+              *) out="${out}/${seg}" ;;
+            esac
+          done
+          if "${windows}"; then printf '%s\n' "${out#/}" | tr '/' '\\'
+          elif [ "${p:0:1}" = / ]; then printf '%s\n' "${out:-/}"
+          else printf '%s\n' "${out#/}"; fi
+        }
+        # rust-cache's CARGO_HOME || join(os.homedir(), ".cargo"); homedir is USERPROFILE on Windows.
+        home="${CARGO_HOME:-}"
+        if [ -z "${home}" ] && "${windows}"; then home="${USERPROFILE}/.cargo"; fi
+        if [ -z "${home}" ]; then home="${HOME}/.cargo"; fi
+        # rust-cache resolves the workspace against the checkout, then joins `target`.
+        root="${GITHUB_WORKSPACE}/${WORKSPACE}"
+        case "${WORKSPACE}" in /* | [A-Za-z]:*) root="${WORKSPACE}" ;; esac
+        paths=$(for leaf in bin .crates.toml .crates2.json registry git; do norm "${home}/${leaf}"; done; norm "${root}/target")
         {
           echo "paths<<LGWKS_PATHS"
-          printf '%s\n' "${home}/bin" "${home}/.crates.toml" "${home}/.crates2.json" "${home}/registry" "${home}/git" "${target}"
+          printf '%s\n' "${paths}"
           echo "LGWKS_PATHS"
         } >> "${GITHUB_OUTPUT}"
     - name: Restore main's nearest dependency build under a moved lockfile

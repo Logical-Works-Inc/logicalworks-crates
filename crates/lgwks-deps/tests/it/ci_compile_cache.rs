@@ -373,3 +373,78 @@ fn a_job_that_builds_then_tests_compiles_its_closure_once() -> TestResult {
     assert_eq!(twice_compiled(&broken), ["gpu-native"]);
     Ok(())
 }
+
+/// The paths the base-paths step names, run as CI runs it on `os`.
+#[cfg(unix)]
+fn base_paths(
+    os: &str,
+    home: &str,
+    root: &str,
+    workspace: &str,
+) -> Result<Vec<String>, Box<dyn Error>> {
+    let action = fs::read_to_string(repo().join(".github/actions/hosted-rust/action.yml"))?;
+    let body =
+        crate::ci_two_speed::step_body(&action, "Name the paths of main's dependency build")?;
+    let output =
+        Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("base-paths-{os}-{}", workspace.len()));
+    fs::write(&output, "")?;
+    let status = std::process::Command::new("/bin/bash")
+        .arg("-c")
+        .arg(body)
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("RUNNER_OS", os)
+        .env("CARGO_HOME", home)
+        .env("GITHUB_WORKSPACE", root)
+        .env("WORKSPACE", workspace)
+        .env("GITHUB_OUTPUT", &output)
+        .status()?;
+    assert!(status.success(), "the step failed on {os}: {status}");
+    let written = fs::read_to_string(&output)?;
+    let paths = written
+        .lines()
+        .skip_while(|line| *line != "paths<<LGWKS_PATHS")
+        .skip(1)
+        .take_while(|line| *line != "LGWKS_PATHS")
+        .map(str::to_owned)
+        .collect();
+    fs::remove_file(&output)?;
+    Ok(paths)
+}
+
+#[cfg(unix)]
+#[test]
+fn the_base_build_paths_match_what_rust_cache_saved_on_every_os() -> TestResult {
+    // Run 50131816703: rust-cache saved `C:\Users\runneradmin\.cargo\bin`, the
+    // restore asked for `C:\Users\runneradmin\.cargo/bin`, and actions/cache
+    // hashes the strings, so no Windows job restored main's build (#1362).
+    let leaves = ["bin", ".crates.toml", ".crates2.json", "registry", "git"];
+    let expect = |sep: &str, home: &str, target: &[&str]| {
+        let mut paths: Vec<String> = leaves
+            .iter()
+            .map(|leaf| format!("{home}{sep}{leaf}"))
+            .collect();
+        paths.push(target.join(sep));
+        paths
+    };
+    let (home, root) = (
+        r"C:\Users\runneradmin\.cargo",
+        r"D:\a\logicalworks-crates\logicalworks-crates",
+    );
+    assert_eq!(
+        base_paths("Windows", home, root, ".")?,
+        expect("\\", home, &[root, "target"])
+    );
+    assert_eq!(
+        base_paths("Windows", home, root, "bench/async")?,
+        expect("\\", home, &[root, "bench", "async", "target"])
+    );
+    let (home, root) = ("/runner/.cargo", "/runner/work/r/r");
+    for os in ["Linux", "macOS"] {
+        assert_eq!(
+            base_paths(os, home, root, ".")?,
+            expect("/", home, &[root, "target"])
+        );
+    }
+    Ok(())
+}
