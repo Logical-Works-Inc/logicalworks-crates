@@ -45,6 +45,8 @@ mod seed_helpers;
 
 /// The pages an agent starts from, held to the tree.
 mod agent_start_page;
+/// An agent's worktree, held out of the checkout's status.
+mod agent_worktrees;
 /// `CHANGELOG.md`'s release rows, held to the manifests.
 mod changelog_rows;
 /// A page for people, held to one statement per sentence with nothing sold.
