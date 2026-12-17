@@ -20,9 +20,10 @@
 //!      text of the check exists once.
 //!   4. Toolchain agreement. Every `toolchain:` pin in `ci.yml` and `pages.yml`
 //!      is the manifest's `toolchain.rust` or `toolchain.release` (ADR 0066).
-//!   5. Hosted runners only. No `runs-on:` of any workflow names
-//!      `self-hosted`: the repository is public, so a self-hosted runner would
-//!      execute a fork's pull request on the machine that hosts it (province#9,
+//!   5. Hosted runners only. No line of any workflow names `self-hosted` in any
+//!      case, and a `runs-on:` expression reads only a matrix value: the
+//!      repository is public, so a self-hosted runner would execute a fork's
+//!      pull request on the machine that hosts it (province#9,
 //!      INV-CI-RUNNER-CLASS-1).
 //!   6. One home per moved test. Every `test(...)` selector of the `app-builds`
 //!      lane is excluded by the `tests` lane and run by an `apps` row of ci.yml,
@@ -56,6 +57,7 @@ mod partitions;
 #[cfg(test)]
 mod platform_gates;
 mod reader;
+mod runners;
 #[cfg(test)]
 mod sim_lane_split;
 #[cfg(test)]
@@ -74,6 +76,7 @@ use std::process::ExitCode;
 
 use lane_split::split_problems;
 use reader::{Manifest, Step, read_manifest, read_workflow};
+use runners::self_hosted_problems;
 use workflow_calls::foreign_workflow_problems;
 
 /// The lane table, relative to the repository root.
@@ -263,21 +266,6 @@ fn pin_problems(manifest: &Manifest, workflow: &str, text: &str) -> Vec<String> 
         ));
     }
     problems
-}
-
-/// The rule-5 violations of one workflow: every `runs-on:` line that names a
-/// self-hosted runner, by line number.
-fn self_hosted_problems(workflow: &str, text: &str) -> Vec<String> {
-    text.lines()
-        .zip(1_usize..)
-        .filter(|&(line, _)| {
-            let line = line.trim_start();
-            line.starts_with("runs-on:") && line.contains("self-hosted")
-        })
-        .map(|(_, number)| {
-            format!("{workflow}:{number} routes a job to a self-hosted runner; every job is hosted")
-        })
-        .collect()
 }
 
 /// The rule violations between the lane table and the workflow. Empty means they agree.

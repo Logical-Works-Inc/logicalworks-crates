@@ -39,6 +39,10 @@ mod stub_index;
 #[path = "../support/workflow_text.rs"]
 mod workflow_text;
 
+/// A workflow's `if:` and `group:` expressions, evaluated over an event written for a story.
+#[path = "../support/gh_expr.rs"]
+mod gh_expr;
+
 /// A job's matrix rows and the `if:` of a step read three-valued.
 #[path = "../support/workflow_cond.rs"]
 mod workflow_cond;
@@ -138,6 +142,15 @@ mod sim_census_runtime;
 mod sim_check_report;
 #[cfg(unix)]
 mod sim_churn_slot;
+/// Only the bot's pull requests reach the merge token, and the token reaches one `gh` call.
+mod sim_dependabot_merge;
+/// The merge workflow's group, triggers, time bound and the dependency hold it leans on.
+mod sim_dependabot_merge_bounds;
+/// The gate's binary over the merge workflow and the gate steps, broken one way at a time.
+mod sim_dependabot_merge_gate;
+/// The merge step's script, run under bash with a `gh` that records what it was given.
+#[cfg(unix)]
+mod sim_dependabot_merge_run;
 mod sim_dependency_policy;
 /// Every indexed member held to the docs.rs lane under seeded drift.
 mod sim_docs_index;

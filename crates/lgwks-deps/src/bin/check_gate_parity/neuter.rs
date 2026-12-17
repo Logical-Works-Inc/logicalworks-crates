@@ -13,9 +13,13 @@ use std::collections::BTreeMap;
 use super::reader::Job;
 use super::{is_gate_step, logical_lines};
 
-/// The commands that succeed whatever ran before them; `true` under any
-/// directory counts, so the path a runner keeps it in does not matter.
-const SUCCESS_FORMS: [&str; 3] = ["true", ":", "exit 0"];
+/// The commands that succeed whatever ran before them and whatever arguments
+/// they take; `exit 0` is the one other form.
+const SUCCESS_FORMS: [&str; 2] = ["true", ":"];
+
+/// The words that run the command after them as it is, so `|| command true`
+/// is `|| true`.
+const PASS_THROUGH: [&str; 4] = ["builtin", "command", "env", "exec"];
 
 /// The text of `text` before the first `separator`.
 fn before<'a>(text: &'a str, separator: &str) -> &'a str {
@@ -25,16 +29,31 @@ fn before<'a>(text: &'a str, separator: &str) -> &'a str {
     }
 }
 
+/// The last `/`-separated part of `word`: `true` names one command in any directory.
+fn leaf(word: &str) -> &str {
+    match word.rsplit_once('/') {
+        Some((_, last)) => last,
+        None => word,
+    }
+}
+
 /// Whether `operand` is a command that always succeeds, once the braces and
-/// parentheses that group it are set aside.
+/// parentheses that group it, the quotes around each word, the directory of
+/// each word and the pass-through words before the command are set aside.
 fn always_succeeds(operand: &str) -> bool {
     let bare = operand
         .trim_matches(|ch: char| matches!(ch, '(' | ')' | '{' | '}' | ';') || ch.is_whitespace());
-    let name = match bare.rsplit_once('/') {
-        Some((_, leaf)) if !bare.contains(char::is_whitespace) => leaf,
-        _ => bare,
-    };
-    SUCCESS_FORMS.contains(&name)
+    let mut words = bare
+        .split_whitespace()
+        .map(|word| leaf(word.trim_matches(|ch| matches!(ch, '\'' | '"'))))
+        .skip_while(|word| {
+            PASS_THROUGH.contains(word) || word.starts_with('-') || word.contains('=')
+        });
+    match words.next() {
+        Some("exit") => words.next() == Some("0"),
+        Some(name) => SUCCESS_FORMS.contains(&name),
+        None => false,
+    }
 }
 
 /// Whether `command` only prints: `echo` and `printf` exit 0 whatever they
