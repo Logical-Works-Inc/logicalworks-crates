@@ -26,29 +26,30 @@ pub(crate) fn matrix_rows(rows: &[&str], job: &Job) -> Result<Vec<Row>, String> 
     for (index, key, value) in children(rows, at, 6) {
         if key == "include" && value.is_empty() {
             for (_row, item) in items(rows, index, 8) {
-                let Some(row) = flow_map(&item) else {
-                    return Err(format!(
+                let row = flow_map(&item).ok_or_else(|| {
+                    format!(
                         "job {}: matrix row `{item}` is not a flow mapping",
                         job.name
-                    ));
-                };
+                    )
+                })?;
                 include.push(row);
             }
-        } else if let Some(list) = flow_list(&value) {
-            axes.push((key, list));
         } else {
-            return Err(format!(
-                "job {}: matrix key `{key}` is a form this reader refuses",
-                job.name
-            ));
+            let list = flow_list(&value).ok_or_else(|| {
+                format!(
+                    "job {}: matrix key `{key}` is a form this reader refuses",
+                    job.name
+                )
+            })?;
+            axes.push((key, list));
         }
     }
     if !include.is_empty() && axes.is_empty() {
         return Ok(include);
     }
-    if !include.is_empty() || axes.is_empty() {
-        return Err(format!("job {}: matrix mixes forms or is empty", job.name));
-    }
+    (include.is_empty() && !axes.is_empty())
+        .then_some(())
+        .ok_or_else(|| format!("job {}: matrix mixes forms or is empty", job.name))?;
     let mut product = vec![Row::new()];
     for axis in &axes {
         let (key, values) = (&axis.0, &axis.1);

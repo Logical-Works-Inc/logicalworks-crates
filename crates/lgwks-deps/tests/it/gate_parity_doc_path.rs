@@ -15,18 +15,28 @@ use std::process::Command;
 
 type TestResult = Result<(), Box<dyn Error>>;
 
-/// Every file the binary reads, relative to the repository root.
-const READS: [&str; 9] = [
-    "scripts/gate-lanes.toml",
-    ".github/workflows/ci.yml",
-    ".github/workflows/ci-image.yml",
-    ".github/workflows/pages.yml",
-    ".github/workflows/logical_ci.yml",
-    ".github/workflows/consumer-gate.yml",
-    ".github/workflows/cache-budget.yml",
-    ".github/actions/hosted-rust/action.yml",
-    ".cargo/config.toml",
-];
+/// Every file the binary may read, relative to the repository root: the lane
+/// table, the cargo config and the whole `.github` tree, so a workflow the
+/// binary learns to read is never missing from the copy.
+fn reads(repo: &Path) -> Result<Vec<String>, Box<dyn Error>> {
+    let mut found = vec![
+        "scripts/gate-lanes.toml".to_owned(),
+        ".cargo/config.toml".to_owned(),
+    ];
+    let mut dirs = vec![".github".to_owned()];
+    while let Some(dir) = dirs.pop() {
+        for entry in fs::read_dir(repo.join(&dir))? {
+            let entry = entry?;
+            let rel = format!("{dir}/{}", entry.file_name().to_string_lossy());
+            if entry.file_type()?.is_dir() {
+                dirs.push(rel);
+            } else {
+                found.push(rel);
+            }
+        }
+    }
+    Ok(found)
+}
 
 /// The workflow the cases change.
 const WORKFLOW: &str = ".github/workflows/ci.yml";
@@ -39,12 +49,12 @@ fn judge(case: &str, from: &str, to: &str) -> Result<(Option<i32>, String), Box<
     if root.exists() {
         fs::remove_dir_all(&root)?;
     }
-    for rel in READS {
-        let target = root.join(rel);
+    for rel in reads(&repo)? {
+        let target = root.join(&rel);
         if let Some(parent) = target.parent() {
             fs::create_dir_all(parent)?;
         }
-        let text = fs::read_to_string(repo.join(rel))?;
+        let text = fs::read_to_string(repo.join(&rel))?;
         if rel == WORKFLOW {
             assert!(
                 text.contains(from),

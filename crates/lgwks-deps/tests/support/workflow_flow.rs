@@ -103,9 +103,10 @@ pub(crate) fn publications(tree: &Tree) -> Result<Vec<Published>, String> {
             let text = or_empty(tree.get(&step.file).cloned());
             let rows = rows_of(&text);
             let jobs = jobs_of(&rows);
-            let Some(job) = jobs.iter().find(|job| job.name == step.job) else {
-                return Err(format!("job {} is not in {}", step.job, step.file));
-            };
+            let job = jobs
+                .iter()
+                .find(|job| job.name == step.job)
+                .ok_or_else(|| format!("job {} is not in {}", step.job, step.file))?;
             matrices.insert(key.clone(), matrix_rows(&rows, job)?);
         }
         let Some(matrix) = matrices.get(&key) else {
