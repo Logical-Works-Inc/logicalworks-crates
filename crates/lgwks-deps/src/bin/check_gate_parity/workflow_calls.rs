@@ -572,14 +572,12 @@ mod tests {
     /// The paths rust-cache saves, in its order: a restore naming any other
     /// set computes another cache version and finds none of its entries. The
     /// target is the job's workspace's own (`inputs.workspace`).
-    const RUST_CACHE_PATHS: &str = "\"${home}/bin\" \"${home}/.crates.toml\" \
-        \"${home}/.crates2.json\" \"${home}/registry\" \"${home}/git\" \
-        \"${target}\"";
+    const RUST_CACHE_PATHS: &str = "for leaf in bin .crates.toml .crates2.json registry git; \
+        do norm \"${home}/${leaf}\"; done; norm \"${root}/target\"";
 
     /// The target rust-cache saves for a job's workspace, the root's or a
     /// nested one's.
-    const WORKSPACE_TARGET: &str = "target=\"${GITHUB_WORKSPACE}/target\"\n        \
-        if [ \"${WORKSPACE}\" != \".\" ]; then target=\"${GITHUB_WORKSPACE}/${WORKSPACE}/target\"; fi";
+    const WORKSPACE_TARGET: &str = "root=\"${GITHUB_WORKSPACE}/${WORKSPACE}\"";
 
     /// What keeps a pull request whose lockfile moved off a cold build (ADR
     /// 0036): after rust-cache's step, a read-only restore of main's newest
@@ -651,14 +649,14 @@ mod tests {
                 "hosted-rust restores a base build where rust-cache already hit or on main",
             ),
             (
-                "\"${home}/registry\" \"${home}/git\"",
-                "\"${home}/git\" \"${home}/registry\"",
+                "registry git; do",
+                "git registry; do",
                 "hosted-rust's base build names other paths than rust-cache",
             ),
             // Run 45426215266: the bench's own target was never cached.
             (
-                "target=\"${GITHUB_WORKSPACE}/${WORKSPACE}/target\"",
-                "target=\"${GITHUB_WORKSPACE}/target\"",
+                "root=\"${GITHUB_WORKSPACE}/${WORKSPACE}\"",
+                "root=\"${GITHUB_WORKSPACE}\"",
                 "hosted-rust's base build names other paths than rust-cache",
             ),
             (
