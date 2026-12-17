@@ -8,11 +8,15 @@ use crate::StageName;
 
 /// Why a `pipeline` run did not publish its artifact.
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum PipelineError {
     /// The overall deadline passed before the run resolved.
     Deadline,
     /// The run was cancelled before it could resolve.
     Cancelled,
     /// A stage failed, naming the stage.
-    Stage { name: StageName },
+    Stage {
+        /// The stage that failed.
+        name: StageName,
+    },
 }

@@ -51,12 +51,12 @@ struct Span {
 /// is not a fence.
 fn fence_run(body: &str) -> Option<(char, usize, &str)> {
     let rest = body.trim_start_matches(' ');
-    if body.len() - rest.len() > 3 {
+    if body.len().saturating_sub(rest.len()) > 3 {
         return None;
     }
     let glyph = rest.chars().next().filter(|found| matches!(found, '`' | '~'))?;
     let tail = rest.trim_start_matches(glyph);
-    let width = rest.len() - tail.len();
+    let width = rest.len().saturating_sub(tail.len());
     (width >= 3).then_some((glyph, width, tail))
 }
 
@@ -70,7 +70,7 @@ fn locate(doc: &str) -> Result<Span, DocFault> {
     let mut at = 0_usize;
     for line in doc.split_inclusive('\n') {
         let begin = at;
-        at += line.len();
+        at = at.saturating_add(line.len());
         let body = line.trim_end_matches(['\n', '\r']);
         match (open, fence_run(body)) {
             (Some(fence), Some((glyph, width, tail)))
@@ -81,12 +81,12 @@ fn locate(doc: &str) -> Result<Span, DocFault> {
             (Some(_), _) => {}
             (None, Some((glyph, width, _))) => open = Some(Fence { glyph, width }),
             (None, None) if body.trim() == START => {
-                starts += 1;
+                starts = starts.saturating_add(1);
                 let eol = if line.ends_with("\r\n") { "\r\n" } else { "\n" };
-                first_start.get_or_insert((begin + line.len(), eol));
+                first_start.get_or_insert((begin.saturating_add(line.len()), eol));
             }
             (None, None) if body.trim() == END => {
-                ends += 1;
+                ends = ends.saturating_add(1);
                 first_end.get_or_insert(begin);
             }
             (None, None) => {}
@@ -129,7 +129,11 @@ fn locate(doc: &str) -> Result<Span, DocFault> {
 /// The [`DocFault`] that names what is wrong with the markers.
 pub(crate) fn splice(doc: &str, table: &str) -> Result<String, DocFault> {
     let span = locate(doc)?;
-    let mut out = String::with_capacity(doc.len() + table.len() + table.lines().count() * 2);
+    let mut out = String::with_capacity(
+        doc.len()
+            .saturating_add(table.len())
+            .saturating_add(table.lines().count().saturating_mul(2)),
+    );
     let (mut at, mut filled) = (0_usize, false);
     for line in doc.split_inclusive('\n') {
         if at >= span.after_start && !filled {
@@ -142,7 +146,7 @@ pub(crate) fn splice(doc: &str, table: &str) -> Result<String, DocFault> {
         if at < span.after_start || at >= span.end {
             out.push_str(line);
         }
-        at += line.len();
+        at = at.saturating_add(line.len());
     }
     Ok(out)
 }

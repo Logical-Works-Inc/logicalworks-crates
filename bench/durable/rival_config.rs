@@ -138,8 +138,8 @@ fn open_brackets(value: &str) -> i32 {
     for character in value.chars() {
         match character {
             '"' => quoted = !quoted,
-            '[' if !quoted => depth += 1,
-            ']' if !quoted => depth -= 1,
+            '[' if !quoted => depth = depth.saturating_add(1),
+            ']' if !quoted => depth = depth.saturating_sub(1),
             _ => {}
         }
     }
@@ -164,7 +164,7 @@ impl Dump {
         for raw in text.lines() {
             let line = raw.trim();
             if open > 0 {
-                open += open_brackets(without_comment(line));
+                open = open.saturating_add(open_brackets(without_comment(line)));
                 continue;
             }
             if line.is_empty() || line.starts_with('#') {
@@ -192,7 +192,9 @@ impl Dump {
             let (key, value) = line.split_once('=').ok_or_else(malformed)?;
             let key = key.trim();
             let value = without_comment(value.trim());
-            let bare = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
+            let bare = |character: char| {
+                character.is_ascii_alphanumeric() || character == '-' || character == '_'
+            };
             if key.is_empty() || !key.chars().all(bare) || value.is_empty() {
                 lgwks_std::trace::debug!(line, "a dump line is not a bare key and a value");
                 return Err(malformed());

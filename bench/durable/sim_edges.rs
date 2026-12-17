@@ -47,10 +47,10 @@ fn sim_report_fat_finger_code_lines_count_only_what_was_written_as_code() -> Tes
         let (mut source, mut written) = (String::new(), 0_usize);
         for _ in 0..dice.pick(80)? {
             if dice.roll(2)? == 0 {
-                source.push_str(NOISE[dice.pick(NOISE.len())?]);
+                source.push_str(dice.choose(&NOISE)?);
             } else {
-                source.push_str(CODE[dice.pick(CODE.len())?]);
-                written += 1;
+                source.push_str(dice.choose(&CODE)?);
+                written = written.saturating_add(1);
             }
             source.push_str(ending);
         }
@@ -70,7 +70,7 @@ fn ensure(holds: bool, message: impl FnOnce() -> String) -> TestResult {
 /// Shuffle `items` in place on the dice: the wrong-order fool's hand.
 fn shuffle<T>(dice: &mut Dice, items: &mut [T]) -> TestResult {
     for at in (1..items.len()).rev() {
-        let other = dice.pick(at + 1)?;
+        let other = dice.pick(at.saturating_add(1))?;
         items.swap(at, other);
     }
     Ok(())
@@ -83,7 +83,7 @@ fn hostile_value(dice: &mut Dice) -> Result<u64, String> {
         0 => dice.roll(5)?,
         1 => {
             let below_top = dice.roll(3)?;
-            u64::MAX - below_top
+            u64::MAX.saturating_sub(below_top)
         }
         _ => dice.roll(u64::MAX)?,
     };
@@ -136,7 +136,7 @@ fn sim_stats_giant_and_empty_percentiles_are_ordered_members_of_the_sample() -> 
             ("p95", summary.p95, 950),
             ("p99", summary.p99, 990),
         ] {
-            let need = (length * per_mille).div_ceil(1_000).max(1);
+            let need = length.saturating_mul(per_mille).div_ceil(1_000).max(1);
             let at_or_below = samples.iter().filter(|sample| **sample <= value).count();
             let below = samples.iter().filter(|sample| **sample < value).count();
             ensure(samples.binary_search(&value).is_ok(), || {
@@ -166,7 +166,7 @@ fn ps_model(answer: &str) -> Option<u64> {
     for byte in digits.bytes() {
         kibibytes = kibibytes
             .checked_mul(10)?
-            .checked_add(u64::from(byte - b'0'))?;
+            .checked_add(u64::from(byte.saturating_sub(b'0')))?;
     }
     kibibytes.checked_mul(1_024)
 }
@@ -190,9 +190,9 @@ fn sim_stats_weird_bytes_parse_ps_matches_a_digit_by_digit_model() -> TestResult
         }
         for _ in 0..length {
             if dice.roll(5)? == 0 {
-                answer.push(ODD[dice.pick(ODD.len())?]);
+                answer.push(*dice.choose(&ODD)?);
             } else {
-                answer.push(DIGITS[dice.pick(DIGITS.len())?]);
+                answer.push(*dice.choose(&DIGITS)?);
             }
         }
         let got = match parse_ps(&answer) {
@@ -223,7 +223,7 @@ fn sim_stats_weird_bytes_parse_ps_matches_a_digit_by_digit_model() -> TestResult
 /// rounding of the sub-second part, and saturation that comes too early.
 #[test]
 fn sim_stats_clock_fool_micros_saturate_exactly_where_wide_arithmetic_overflows() -> TestResult {
-    const EDGE: u64 = u64::MAX / 1_000_000;
+    const EDGE: u64 = u64::MAX.div_euclid(1_000_000);
     ensure(micros(Duration::MAX) == u64::MAX, || {
         "the largest duration wraps".to_owned()
     })?;
@@ -236,7 +236,7 @@ fn sim_stats_clock_fool_micros_saturate_exactly_where_wide_arithmetic_overflows(
         for slot in &mut pair {
             let secs = match dice.roll(3)? {
                 0 => dice.roll(10_000)?,
-                1 => EDGE - 1_000 + dice.roll(2_000)?,
+                1 => EDGE.saturating_sub(1_000).saturating_add(dice.roll(2_000)?),
                 _ => dice.roll(u64::MAX)?,
             };
             *slot = Duration::new(secs, dice.small(1_000_000_000)?);
@@ -249,10 +249,11 @@ fn sim_stats_clock_fool_micros_saturate_exactly_where_wide_arithmetic_overflows(
                 format!("seed {seed}: {duration:?} read {read} micros, wide reads {wide}")
             })?;
         }
-        let [short, long] = if pair[0] <= pair[1] {
+        let [first, second] = pair;
+        let [short, long] = if first <= second {
             pair
         } else {
-            [pair[1], pair[0]]
+            [second, first]
         };
         ensure(micros(short) <= micros(long), || {
             format!("seed {seed}: {long:?} reads fewer micros than {short:?}")
@@ -284,27 +285,28 @@ fn recovered(runs: u32) -> Vec<(&'static str, u32)> {
 /// once, as the model does, and a clean log checks every pair.
 fn double_clicked_log(seed: u64) -> Result<u64, String> {
     let mut dice = Dice::new(seed);
-    let runs = 1 + dice.small(60)?;
+    let runs = dice.small(60)?.saturating_add(1);
     let mut lines = complete_log(runs);
     let mut repeated = 0_usize;
     for at in 0..lines.len() {
         if dice.roll(8)? == 0 {
-            repeated += 1;
+            repeated = repeated.saturating_add(1);
             for _ in 0..=dice.roll(3)? {
-                let copy = lines[at].clone();
+                let copy = lines.get(at).ok_or("a line vanished")?.clone();
                 lines.push(copy);
             }
         }
     }
     for _ in 0..dice.roll(5)? {
-        lines.push(["", "   ", "\t"][dice.pick(3)?].to_owned());
+        let blank = *dice.choose(&["", "   ", "\t"])?;
+        lines.push(blank.to_owned());
     }
     shuffle(&mut dice, &mut lines)?;
     let log = lines.join("\n");
     let mut trace = Trace::new();
     match check_steps(&log, &recovered(runs)) {
         Ok(checked) => {
-            let all = u64::from(runs) * 9;
+            let all = u64::from(runs).saturating_mul(9);
             ensure(repeated == 0 && checked == all, || {
                 format!("seed {seed}: {repeated} repeats passed, {checked} of {all} checked")
             })?;
@@ -349,14 +351,16 @@ fn sim_steps_neighbour_a_step_logged_under_the_other_tenant_never_counts() -> Te
     let [alpha, beta] = TENANTS;
     for seed in 0..300_u64 {
         let mut dice = Dice::new(seed);
-        let runs = 1 + dice.small(40)?;
+        let runs = dice.small(40)?.saturating_add(1);
         let mut lines = complete_log(runs);
         let stolen = dice.pick(lines.len())?;
-        let ordinal = u32::try_from(stolen / LOGGED_STEPS.len()).map_err(text)?;
-        let step = LOGGED_STEPS[stolen % LOGGED_STEPS.len()];
+        let ordinal = u32::try_from(stolen.div_euclid(LOGGED_STEPS.len())).map_err(text)?;
+        let step = *LOGGED_STEPS
+            .get(stolen.rem_euclid(LOGGED_STEPS.len()))
+            .ok_or("a step past the list")?;
         let owner = tenant_of(ordinal);
         let thief = if owner == alpha { beta } else { alpha };
-        lines[stolen] = format!("{thief} {ordinal} {step}");
+        *lines.get_mut(stolen).ok_or("a line past the log")? = format!("{thief} {ordinal} {step}");
         shuffle(&mut dice, &mut lines)?;
         match check_steps(&lines.join("\n"), &recovered(runs)) {
             Err(BenchError::StepMissing {
@@ -401,10 +405,10 @@ fn sim_steps_fat_finger_one_bad_line_is_refused_and_quoted() -> TestResult {
     ];
     for seed in 0..300_u64 {
         let mut dice = Dice::new(seed);
-        let runs = 1 + dice.small(30)?;
+        let runs = dice.small(30)?.saturating_add(1);
         let mut lines = complete_log(runs);
-        let bad = BAD[dice.pick(BAD.len())?];
-        let at = dice.pick(lines.len() + 1)?;
+        let bad = *dice.choose(&BAD)?;
+        let at = dice.pick(lines.len().saturating_add(1))?;
         lines.insert(at, bad.to_owned());
         match check_steps(&lines.join("\n"), &recovered(runs)) {
             Err(BenchError::MalformedRecord { file, line: quoted }) => {
@@ -439,7 +443,7 @@ fn sim_pool_monkey_every_job_number_is_handed_out_exactly_once() -> TestResult {
             let came = done.len();
             format!("seed {seed}: {total} jobs on {workers} workers came back as {came} results")
         })?;
-        let items: Vec<u64> = (0..total).map(|at| u64::from(at) * 7 + 3).collect();
+        let items: Vec<u64> = (0..total).map(|at| u64::from(at).saturating_mul(7).saturating_add(3)).collect();
         let mut mapped = pool_over(&items, workers, |item| Ok(*item)).map_err(line)?;
         mapped.sort_unstable();
         ensure(mapped == items, || {
@@ -457,8 +461,8 @@ fn sim_pool_monkey_every_job_number_is_handed_out_exactly_once() -> TestResult {
 fn sim_pool_saboteur_one_failing_job_is_the_answer_and_nothing_ran_twice() -> TestResult {
     for seed in 0..40_u64 {
         let mut dice = Dice::new(seed);
-        let total = 100 + dice.small(9_901)?;
-        let workers = 1 + dice.small(64)?;
+        let total = dice.small(9_901)?.saturating_add(100);
+        let workers = dice.small(64)?.saturating_add(1);
         let fails = dice.small(total)?;
         let expected = usize::try_from(fails).map_err(text)?;
         let ran: Vec<AtomicU32> = (0..total).map(|_| AtomicU32::new(0)).collect();
@@ -542,9 +546,9 @@ fn sim_report_fat_finger_bot_version_reads_only_the_package_table() -> TestResul
         if with_package {
             let mut package = vec!["[package]".to_owned()];
             for _ in 0..dice.roll(4)? {
-                package.push(JUNK[dice.pick(JUNK.len())?].to_owned());
+                package.push((*dice.choose(&JUNK)?).to_owned());
             }
-            let spacing = SPACING[dice.pick(SPACING.len())?];
+            let spacing = *dice.choose(&SPACING)?;
             package.push(format!("{spacing}\"{version}\""));
             tables.push(package);
         }

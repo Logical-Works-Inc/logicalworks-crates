@@ -23,6 +23,7 @@ use lgwks_runtime::verb::{EffectLifetime, Evaluate, Execute, Observe};
 
 use crate::error::BenchError;
 use crate::scenarios::Scenario;
+use crate::stats::widen;
 
 // ── The workload ─────────────────────────────────────────────────────────────
 
@@ -35,10 +36,12 @@ use crate::scenarios::Scenario;
 pub(super) struct Clock(Rc<Cell<u64>>);
 
 impl Clock {
+    /// A clock at tick zero.
     pub(super) fn new() -> Self {
         Self(Rc::new(Cell::new(0)))
     }
 
+    /// Move every source to `tick`.
     pub(super) fn set(&self, tick: u64) {
         self.0.set(tick);
     }
@@ -50,7 +53,9 @@ impl Clock {
 /// tick in a hundred (steady state). The change *rate* is therefore a knob on
 /// the scenario rather than a property of a random seed.
 struct Source {
+    /// The tick counter the value derives from.
     clock: Clock,
+    /// Ticks between one value change and the next; zero reads as one.
     period: u64,
 }
 
@@ -63,7 +68,7 @@ impl Observe for Source {
 
     async fn poll(&self, _call: (Auth, ())) -> Result<u64, EcsError> {
         let period = if self.period == 0 { 1 } else { self.period };
-        Ok(self.clock.0.get() / period)
+        Ok(self.clock.0.get().div_euclid(period))
     }
 
     /// The value, as a revision.
@@ -83,7 +88,7 @@ impl Observe for Source {
     /// the substrate commits (`docs/bot-on-ecs.md` §4).
     fn revision(&self) -> Option<u64> {
         let period = if self.period == 0 { 1 } else { self.period };
-        Some(self.clock.0.get() / period)
+        Some(self.clock.0.get().div_euclid(period))
     }
 
     fn domain_id(&self) -> &'static str {
@@ -187,12 +192,16 @@ impl Evaluate<u64> for Even {
 /// being guaranteed. Whatever the bot costs above this is the price of the
 /// guarantees, and that price is the interesting number.
 pub(super) struct HandRolled {
+    /// Ticks between one value change and the next; zero reads as one.
     period: u64,
+    /// Entries walked when the value moved.
     entries: usize,
+    /// The value the last tick saw.
     prior: Option<u64>,
 }
 
 impl HandRolled {
+    /// A chain that has seen no tick.
     fn new(period: u64, entries: usize) -> Self {
         Self {
             period,
@@ -210,16 +219,16 @@ impl HandRolled {
     /// corner cannot pass the fairness gate unnoticed.
     fn tick(&mut self, tick: u64, evals: &Cell<u64>) -> u64 {
         let period = if self.period == 0 { 1 } else { self.period };
-        let value = tick / period;
+        let value = tick.div_euclid(period);
         if self.prior == Some(value) {
             return 0;
         }
         self.prior = Some(value);
-        let mut fired = 0;
+        let mut fired = 0_u64;
         for _ in 0..self.entries {
             evals.set(evals.get().saturating_add(1));
             if value.is_multiple_of(2) {
-                fired += 1;
+                fired = fired.saturating_add(1);
             }
         }
         fired
@@ -228,6 +237,8 @@ impl HandRolled {
 
 // ── Building both engines ────────────────────────────────────────────────────
 
+/// Build the bot `scenario` describes, over `clock`, counting into `tally` and
+/// `evals`.
 pub(super) fn build_bot(
     scenario: &Scenario,
     clock: &Clock,
@@ -239,7 +250,7 @@ pub(super) fn build_bot(
         period: scenario.period,
     });
     for _ in 0..scenario.entries {
-        builder = builder.on(Even(evals.clone()), Tally(tally.clone()));
+        builder = builder.on(Even(Rc::clone(evals)), Tally(Rc::clone(tally)));
     }
     for _ in 1..scenario.sources {
         builder = builder.observe(Source {
@@ -247,12 +258,13 @@ pub(super) fn build_bot(
             period: scenario.period,
         });
         for _ in 0..scenario.entries {
-            builder = builder.on(Even(evals.clone()), Tally(tally.clone()));
+            builder = builder.on(Even(Rc::clone(evals)), Tally(Rc::clone(tally)));
         }
     }
     Ok(builder.with_effects(effects()?).build(&GrantSet::empty())?)
 }
 
+/// Build the hand-rolled chains `scenario` describes.
 pub(super) fn build_handrolled(scenario: &Scenario) -> Vec<HandRolled> {
     (0..scenario.sources)
         .map(|_| HandRolled::new(scenario.period, scenario.entries))
@@ -275,7 +287,7 @@ pub(super) fn run_bot_ticks(
     let mut fired = 0u64;
     for _ in 0..ticks {
         clock.set(*tick);
-        fired = fired.saturating_add(bot.tick()? as u64);
+        fired = fired.saturating_add(widen(bot.tick()?));
         *tick = tick.saturating_add(1);
     }
     Ok(fired)
@@ -290,7 +302,12 @@ pub(super) fn run_base_ticks(
 ) -> u64 {
     let mut fired = 0u64;
     for _ in 0..ticks {
-        fired = fired.saturating_add(chains.iter_mut().map(|c| c.tick(*tick, evals)).sum::<u64>());
+        fired = fired.saturating_add(
+            chains
+                .iter_mut()
+                .map(|chain| chain.tick(*tick, evals))
+                .sum::<u64>(),
+        );
         *tick = tick.saturating_add(1);
     }
     fired

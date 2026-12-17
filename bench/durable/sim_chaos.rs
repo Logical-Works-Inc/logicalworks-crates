@@ -11,7 +11,7 @@ use lgwks_runtime::rt::runtime::block_on;
 use lgwks_runtime::script::ApprovalDecision;
 
 use crate::args::{self, DEFAULT_ROUNDS, DEFAULT_RUNS, MAX_RECOVER_RUNS, MAX_ROUNDS, MAX_RUNS};
-use crate::fleet::{Parking, Rig, parking_of};
+use crate::fleet::{Fleet, Parking, Rig, parking_of};
 use crate::measure::measure;
 use crate::sim_kit::{
     Bench, Dice, TestResult, Trace, finish, line, parked, replays, sim_clock, text, value_is_right,
@@ -51,7 +51,7 @@ fn drive(rig: &Rig, ordinal: u32, run: RunId) -> Result<Option<u64>, String> {
 /// bytes survive the fewer bodies run again.
 fn sweep(seed: u64) -> Result<u64, String> {
     let mut dice = Dice::new(seed);
-    let ordinal = 2 * dice.small(3)?;
+    let ordinal = dice.small(3)?.saturating_mul(2);
     let source = Bench::new(seed, 6, 0)?;
     let run = {
         let fleet = source.open()?;
@@ -65,7 +65,7 @@ fn sweep(seed: u64) -> Result<u64, String> {
     let mut previous = usize::MAX;
     for cut in 0..=10_usize {
         let kept = whole
-            .get(..whole.len() * cut / 10)
+            .get(..whole.len().saturating_mul(cut).div_euclid(10))
             .ok_or("a cut past the end")?;
         let replay = Bench::new(seed, 6, 0)?;
         std::fs::write(replay.store("alpha"), kept).map_err(text)?;
@@ -113,7 +113,7 @@ fn sim_store_pulled_plug_a_cut_at_every_tenth_resumes_without_rerunning() -> Tes
 /// the runs that parked, tenant by tenant, and every one finishes with its value.
 fn gone(seed: u64) -> Result<u64, String> {
     let mut dice = Dice::new(seed);
-    let total = 3 + dice.small(8)?;
+    let total = dice.small(8)?.saturating_add(3);
     let bench = Bench::new(seed, total, 0)?;
     let mut known: HashMap<RunId, u32> = HashMap::new();
     {
@@ -135,7 +135,7 @@ fn gone(seed: u64) -> Result<u64, String> {
                 return Err(format!("run {ordinal} came back under the other tenant"));
             }
             finish(rig, ordinal, &parking_of(item)).map_err(line)?;
-            listed_in_all += 1;
+            listed_in_all = listed_in_all.saturating_add(1);
         }
     }
     if listed_in_all != total {
@@ -187,7 +187,7 @@ fn wound(original: &[u8], dice: &mut Dice) -> Result<Vec<u8>, String> {
 /// wrong value, or a step body run twice, is the failure.
 fn wounded(seed: u64) -> Result<u64, String> {
     let mut dice = Dice::new(seed);
-    let ordinal = 2 * dice.small(2)?;
+    let ordinal = dice.small(2)?.saturating_mul(2);
     let source = Bench::new(seed, 4, 0)?;
     let run = {
         let fleet = source.open()?;
@@ -221,7 +221,7 @@ fn sim_store_saboteur_a_wounded_file_never_resumes_to_a_wrong_value() -> TestRes
 #[test]
 fn sim_store_saboteur_one_tenants_file_under_the_others_name_is_not_theirs() -> TestResult {
     let mut dice = Dice::new(52);
-    let ordinal = 2 * dice.small(3)?;
+    let ordinal = dice.small(3)?.saturating_mul(2);
     let source = Bench::new(52, 6, 0)?;
     let run = {
         let fleet = source.open()?;
@@ -230,7 +230,7 @@ fn sim_store_saboteur_one_tenants_file_under_the_others_name_is_not_theirs() -> 
     let swapped = Bench::new(52, 6, 0)?;
     std::fs::copy(source.store("alpha"), swapped.store("beta")).map_err(text)?;
     if let Ok(fleet) = swapped.open() {
-        let [_, beta] = fleet.rigs();
+        let [_, ref beta] = *fleet.rigs();
         if let Ok(listed) = beta.host.pending(100) {
             assert!(
                 listed.iter().all(|item| item.run() != run),
@@ -248,7 +248,7 @@ fn sim_store_saboteur_one_tenants_file_under_the_others_name_is_not_theirs() -> 
 #[test]
 fn sim_workdir_saboteur_removes_everything_a_run_wrote() -> TestResult {
     let mut dice = Dice::new(4);
-    let runs = 1 + dice.small(6)?;
+    let runs = dice.small(6)?.saturating_add(1);
     let path = {
         let scratch = Workdir::create(None).map_err(line)?;
         measure(
@@ -292,6 +292,60 @@ struct Known {
     parking: Parking,
     /// The model's stage.
     stage: Stage,
+}
+
+/// Resume the run the monkey picked: a run with no decision must not finish, a
+/// decided one must.
+fn resume_known(fleet: &Fleet, run: &mut Known) -> Result<(), String> {
+    let rig = fleet.rig(run.ordinal);
+    let report = block_on(rig.host.resume(run.parking.run, &rig.task, run.ordinal));
+    let right = value_is_right(report.output(), run.ordinal)?;
+    match (run.stage, right) {
+        (Stage::Parked, true) => {
+            lgwks_std::trace::debug!(ordinal = run.ordinal, "a run finished without a decision");
+            return Err("finished without a decision".to_owned());
+        }
+        (Stage::Decided, false) => {
+            lgwks_std::trace::debug!(ordinal = run.ordinal, "a decided run did not finish");
+            return Err("a decided run did not finish".to_owned());
+        }
+        (Stage::Decided, true) => run.stage = Stage::Done,
+        (Stage::Parked | Stage::Done, _) => {}
+    }
+    Ok(())
+}
+
+/// Each tenant's listing holds exactly the model's undecided runs of that tenant.
+fn check_listing(fleet: &Fleet, known: &[Known]) -> Result<(), String> {
+    for (index, rig) in fleet.rigs().iter().enumerate() {
+        let listed: HashSet<RunId> = rig
+            .host
+            .pending(1_000)
+            .map_err(text)?
+            .iter()
+            .map(|item| item.run())
+            .collect();
+        let model: HashSet<RunId> = known
+            .iter()
+            .filter(|run| run.stage == Stage::Parked)
+            .filter(|run| usize::from(!run.ordinal.is_multiple_of(2)) == index)
+            .map(|run| run.parking.run)
+            .collect();
+        if listed != model {
+            lgwks_std::trace::debug!(
+                index,
+                listed = listed.len(),
+                model = model.len(),
+                "a tenant's listing differs from the model"
+            );
+            return Err(format!(
+                "tenant {index}: listed {} runs, model {}",
+                listed.len(),
+                model.len()
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// A thousand seeded moves over parked runs: start, decide, resume, list, and
@@ -347,59 +401,12 @@ fn monkey(seed: u64) -> Result<u64, String> {
             }
             41..=70 => {
                 if let Some(run) = known.get_mut(at) {
-                    let rig = fleet.rig(run.ordinal);
-                    let report = block_on(rig.host.resume(run.parking.run, &rig.task, run.ordinal));
-                    let right = value_is_right(report.output(), run.ordinal)?;
-                    match (run.stage, right) {
-                        (Stage::Parked, true) => {
-                            lgwks_std::trace::debug!(
-                                ordinal = run.ordinal,
-                                "a run finished without a decision"
-                            );
-                            return Err("finished without a decision".to_owned());
-                        }
-                        (Stage::Decided, false) => {
-                            lgwks_std::trace::debug!(
-                                ordinal = run.ordinal,
-                                "a decided run did not finish"
-                            );
-                            return Err("a decided run did not finish".to_owned());
-                        }
-                        (Stage::Decided, true) => run.stage = Stage::Done,
-                        (Stage::Parked | Stage::Done, _) => {}
-                    }
+                    resume_known(fleet, run)?;
                     trace.note("resume");
                 }
             }
             _ => {
-                for (index, rig) in fleet.rigs().iter().enumerate() {
-                    let listed: HashSet<RunId> = rig
-                        .host
-                        .pending(1_000)
-                        .map_err(text)?
-                        .iter()
-                        .map(|item| item.run())
-                        .collect();
-                    let model: HashSet<RunId> = known
-                        .iter()
-                        .filter(|run| run.stage == Stage::Parked)
-                        .filter(|run| usize::from(!run.ordinal.is_multiple_of(2)) == index)
-                        .map(|run| run.parking.run)
-                        .collect();
-                    if listed != model {
-                        lgwks_std::trace::debug!(
-                            index,
-                            listed = listed.len(),
-                            model = model.len(),
-                            "a tenant's listing differs from the model"
-                        );
-                        return Err(format!(
-                            "tenant {index}: listed {} runs, model {}",
-                            listed.len(),
-                            model.len()
-                        ));
-                    }
-                }
+                check_listing(fleet, &known)?;
                 trace.note("list");
             }
         }
@@ -422,7 +429,7 @@ fn monkey(seed: u64) -> Result<u64, String> {
         .iter()
         .filter(|run| run.stage == Stage::Parked)
         .count();
-    if done + left != known.len() {
+    if done.saturating_add(left) != known.len() {
         lgwks_std::trace::debug!(started = known.len(), done, left, "the model lost a run");
         return Err(format!(
             "{} started, {done} done, {left} parked",
@@ -447,14 +454,14 @@ fn model_parse(tokens: &[&str]) -> Result<(u64, bool), &'static str> {
     let (mut json, mut recover, mut child, mut dir) = (false, false, false, false);
     let mut at = 0;
     while let Some(token) = tokens.get(at) {
-        at += 1;
+        at = at.saturating_add(1);
         match *token {
             "--json" => json = true,
             "--recover" => recover = true,
             "--park-child" => child = true,
             "--runs" | "--seed" | "--recover-rounds" | "--work-dir" => {
                 let value = tokens.get(at).ok_or("MissingValue")?;
-                at += 1;
+                at = at.saturating_add(1);
                 if *token == "--work-dir" {
                     dir = true;
                     continue;
@@ -535,7 +542,7 @@ fn sim_args_fat_finger_random_command_lines_match_the_model() -> TestResult {
     ];
     let mut dice = Dice::new(404);
     for _ in 0..400 {
-        let length = 1 + dice.pick(6)?;
+        let length = dice.pick(6)?.saturating_add(1);
         let mut tokens = Vec::new();
         for _ in 0..length {
             tokens.push(

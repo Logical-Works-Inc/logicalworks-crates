@@ -30,7 +30,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
-use ai_task_support::recovery::{Ledger, UnitError, World};
+use ai_task_support::recovery::{Ledger, World};
 use lgwks_runtime::effect::RunId;
 use lgwks_runtime::script::{FlowError, Scope};
 use lgwks_runtime::task::{Disposition, Host, task};
@@ -119,7 +119,8 @@ fn recovery_task(
                 let value = world
                     .unit(&scope, index)
                     .await
-                    .map_err(|UnitError::Unit { index }| {
+                    .map_err(|error| {
+                        let index = error.index();
                         *lock(&failed) = Some(index);
                         FlowError::failed(format!("unit {index} failed"))
                     })?;

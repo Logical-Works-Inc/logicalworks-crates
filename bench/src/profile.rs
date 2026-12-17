@@ -26,7 +26,9 @@ use crate::{Clock, build_bot, selected};
 
 /// One scenario's stage breakdown, plus what the instrument cost on it.
 struct StageRow {
+    /// The scenario's name.
     name: &'static str,
+    /// The per-stage breakdown the profiled windows accumulated.
     profile: TickProfile,
     /// ns/tick through `tick()`, measured on the same workload.
     plain_ns: f64,
@@ -89,7 +91,7 @@ fn per_tick_ns(elapsed: Duration, ticks: u64) -> f64 {
     if ticks == 0 {
         return f64::NAN;
     }
-    (elapsed.as_secs_f64() / ticks as f64) * 1e9
+    (elapsed.as_secs_f64() / stats::float(ticks)) * 1e9
 }
 
 /// The per-stage table, for every scenario `only` selects.
@@ -175,11 +177,11 @@ fn clock_read_ns() -> f64 {
     let start = Instant::now();
     let mut sink = 0u64;
     for _ in 0..READS {
-        sink = sink.wrapping_add(Instant::now().elapsed().subsec_nanos() as u64);
+        sink = sink.wrapping_add(u64::from(Instant::now().elapsed().subsec_nanos()));
     }
     // The sink is read so the loop cannot be optimized away, and the sum is
     // deliberately meaningless: what is measured is the elapsed time around it.
-    let elapsed = (start.elapsed().as_secs_f64() / READS as f64) * 1e9;
+    let elapsed = (start.elapsed().as_secs_f64() / stats::float(READS)) * 1e9;
     std::hint::black_box(sink);
     elapsed
 }

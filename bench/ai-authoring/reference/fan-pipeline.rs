@@ -17,12 +17,10 @@ pub enum PipelineError {
     Cancelled,
 }
 
-/// The stage a failed run names. `StageError` has one shape; matching it keeps the
-/// error read rather than discarded.
+/// The stage a failed run names; reading it keeps the error read rather than
+/// discarded.
 fn failed_stage(error: StageError) -> StageName {
-    match error {
-        StageError::Stage { name } => name,
-    }
+    error.name()
 }
 
 pub async fn solve(stage: Stage, deadline: Duration) -> Result<Published, PipelineError> {

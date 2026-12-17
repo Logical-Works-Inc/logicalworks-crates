@@ -94,7 +94,7 @@ fn emit(text: &str) -> Result<(), BenchError> {
 /// text, Markdown with `--markdown`, or one JSON document with `--json`.
 fn table(args: &Args, clock: &Clock) -> Result<(), BenchError> {
     // A doc that cannot take the table is refused before the run, not after it.
-    if let Some(path) = &args.write_doc {
+    if let Some(path) = args.write_doc.as_ref() {
         doc::check(path)?;
     }
     let work = Workdir::create(args.work_dir.as_deref())?;
@@ -113,7 +113,7 @@ fn table(args: &Args, clock: &Clock) -> Result<(), BenchError> {
         report::table_text(&measured)
     })?;
     // The report is out before the doc is touched, so a refused write loses no run.
-    if let Some(path) = &args.write_doc {
+    if let Some(path) = args.write_doc.as_ref() {
         doc::write(path, &report::table_markdown(&measured))?;
         progress(&format!("wrote the table into {}", path.display()))?;
     }
@@ -151,7 +151,7 @@ fn run() -> Result<(), BenchError> {
                 "recovering {} parked runs over {} rounds",
                 args.runs, args.rounds
             ))?;
-            let doc = recover::recover(&args, work.path(), clock, &mut progress)?;
+            let doc = recover::recover(&args, work.path(), &clock, &mut progress)?;
             emit(&if args.json {
                 report::json(&doc)?
             } else {

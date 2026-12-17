@@ -38,7 +38,9 @@
 //! with the builders and tick loops every measurement shares, is `workload`;
 //! the one error every fallible step returns is `error`.
 
+mod cli;
 mod error;
+mod exit;
 mod fit;
 mod probes;
 mod profile;
@@ -51,8 +53,8 @@ use std::fmt::Write as _;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use lgwks_runtime::spec::Bot;
 use lgwks_runtime::journal::MAX_JOURNAL_EVENTS;
+use lgwks_runtime::spec::Bot;
 use lgwks_std::trace::info;
 
 use error::BenchError;
@@ -88,17 +90,25 @@ mod alloc_count;
 
 /// One scenario's paired result.
 struct Measurement {
+    /// The scenario's name.
     name: &'static str,
+    /// Why the scenario is in the set.
     intent: &'static str,
     /// Per-round bot duration, seconds.
     bot: Vec<f64>,
     /// Per-round baseline duration, seconds, paired with `bot` by index.
     base: Vec<f64>,
+    /// Timed ticks in one round.
     ticks_per_round: u64,
+    /// Effects the bot fired over the whole run.
     effects_bot: u64,
+    /// Effects the baseline fired over the whole run.
     effects_base: u64,
+    /// Condition evaluations the bot made over the whole run.
     evals_bot: u64,
+    /// Condition evaluations the baseline made over the whole run.
     evals_base: u64,
+    /// What admitting the bot cost.
     build_bot: Duration,
     /// Events the bot's own journal retained after the busiest round, and the
     /// crate's declared ceiling on them.
@@ -109,6 +119,7 @@ struct Measurement {
     /// reached, and the ceiling together, so no reader is told a number nobody
     /// ran).
     journal_events: usize,
+    /// The journal's declared ceiling on retained events.
     journal_ceiling: usize,
 }
 
@@ -281,15 +292,15 @@ fn alloc_row(out: &mut String, scenario: &Scenario) -> Result<(), BenchError> {
         base_allocs = base_allocs.saturating_add(allocs);
     }
 
-    let ticks = scenario.ticks_per_round as f64 * ALLOC_ROUNDS as f64;
+    let ticks = stats::float(scenario.ticks_per_round) * stats::float(stats::widen(ALLOC_ROUNDS));
     writeln!(
         out,
         "  {:<20} {:>10.1}   {:>10.1}   {:>10.1}   {:>19.1}",
         scenario.name,
-        bot_allocs as f64 / ticks,
-        bot_bytes as f64 / ticks,
-        bot_bytes as f64 / bot_allocs.max(1) as f64,
-        base_allocs as f64 / ticks,
+        stats::float(bot_allocs) / ticks,
+        stats::float(bot_bytes) / ticks,
+        stats::float(bot_bytes) / stats::float(bot_allocs.max(1)),
+        stats::float(base_allocs) / ticks,
     )?;
     Ok(())
 }
@@ -327,7 +338,7 @@ fn alloc_report(only: Option<&str>) -> Result<String, BenchError> {
         // scenario's shape to another scenario's mean.
         return Ok(out);
     }
-    let scenario = &SCENARIOS[1];
+    let scenario = named_row(TRACE_SCENARIO)?;
     let clock = Clock::new();
     let tally = Rc::new(Cell::new(0u64));
     let evals = Rc::new(Cell::new(0u64));
@@ -366,22 +377,51 @@ fn selected(only: Option<&str>) -> Result<Vec<&'static Scenario>, BenchError> {
     let Some(name) = only else {
         return Ok(SCENARIOS.iter().collect());
     };
-    match scenarios::named(name) {
-        Some(scenario) => Ok(vec![scenario]),
-        None => {
-            let known = SCENARIOS
-                .iter()
-                .map(|scenario| scenario.name)
-                .collect::<Vec<_>>()
-                .join(", ");
-            let refusal = BenchError::UnknownScenario {
-                name: name.to_owned(),
-                known,
+    named_row(name).map(|scenario| vec![scenario])
+}
+
+/// The scenario the per-tick allocation trace and the determinism probe run on.
+const TRACE_SCENARIO: &str = "steady-64x100";
+
+/// The scenario `name` names, or the refusal that lists the names the table holds.
+fn named_row(name: &str) -> Result<&'static Scenario, BenchError> {
+    scenarios::named(name).ok_or_else(|| {
+        let known = SCENARIOS
+            .iter()
+            .map(|scenario| scenario.name)
+            .collect::<Vec<_>>()
+            .join(", ");
+        let refusal = BenchError::UnknownScenario {
+            name: name.to_owned(),
+            known,
+        };
+        lgwks_std::trace::debug!(error = ?refusal, "selected: refusing an unknown scenario name");
+        refusal
+    })
+}
+
+/// THE FAIRNESS GATE, on both axes. A ratio between two engines doing different
+/// amounts of work is not a measurement, so refuse to report one. Effects catch a
+/// baseline that produces different results; evaluations catch a baseline that
+/// reaches the same results by skipping the work.
+fn fairness_gate(measurement: &Measurement) -> Result<(), BenchError> {
+    let axes = [
+        ("effects", measurement.effects_bot, measurement.effects_base),
+        ("evaluations", measurement.evals_bot, measurement.evals_base),
+    ];
+    for (what, bot, base) in axes {
+        if bot != base {
+            let refusal = BenchError::Unfair {
+                scenario: measurement.name,
+                what,
+                bot,
+                base,
             };
-            lgwks_std::trace::debug!(error = ?refusal, "selected: refusing an unknown scenario name");
-            Err(refusal)
+            lgwks_std::trace::debug!(error = ?refusal, "main: returning an error to the caller");
+            return Err(refusal);
         }
     }
+    Ok(())
 }
 
 /// Measure one scenario, refuse an unfair comparison, and append its human and JSON rows.
@@ -390,61 +430,36 @@ fn scenario_report(
     human: &mut String,
     json: &mut String,
 ) -> Result<Measurement, BenchError> {
-    let m = measure(scenario)?;
+    let measured = measure(scenario)?;
+    fairness_gate(&measured)?;
 
-    // THE FAIRNESS GATE, on both axes. A ratio between two engines doing
-    // different amounts of work is not a measurement, so refuse to report
-    // one. Effects catch a baseline that produces different results;
-    // evaluations catch a baseline that reaches the same results by
-    // skipping the work.
-    if m.effects_bot != m.effects_base {
-        let refusal = BenchError::Unfair {
-            scenario: m.name,
-            what: "effects",
-            bot: m.effects_bot,
-            base: m.effects_base,
-        };
-        lgwks_std::trace::debug!(error = ?refusal, "main: returning an error to the caller");
-        return Err(refusal);
-    }
-    if m.evals_bot != m.evals_base {
-        let refusal = BenchError::Unfair {
-            scenario: m.name,
-            what: "evaluations",
-            bot: m.evals_bot,
-            base: m.evals_base,
-        };
-        lgwks_std::trace::debug!(error = ?refusal, "main: returning an error to the caller");
-        return Err(refusal);
-    }
-
-    let mut ratios: Vec<f64> = m
+    let mut ratios: Vec<f64> = measured
         .bot
         .iter()
-        .zip(m.base.iter())
-        .map(|(b, r)| if *r > 0.0 { b / r } else { f64::NAN })
+        .zip(measured.base.iter())
+        .map(|(&bot, &base)| if base > 0.0 { bot / base } else { f64::NAN })
         .collect();
 
-    let ticks = m.ticks_per_round as f64;
-    let mut bot_tps: Vec<f64> = m.bot.iter().map(|d| ticks / d).collect();
-    let mut base_tps: Vec<f64> = m.base.iter().map(|d| ticks / d).collect();
+    let ticks = stats::float(measured.ticks_per_round);
+    let mut bot_tps: Vec<f64> = measured.bot.iter().map(|&round| ticks / round).collect();
+    let mut base_tps: Vec<f64> = measured.base.iter().map(|&round| ticks / round).collect();
 
     let ratio_median = stats::median(&mut ratios);
     let (ci_lo, ci_hi) = stats::bootstrap_median_ci(&ratios, 10_000, 0.95, 0x5EED_1234);
     let bot_median_tps = stats::median(&mut bot_tps);
     let base_median_tps = stats::median(&mut base_tps);
 
-    writeln!(human, "scenario  {}", m.name)?;
-    writeln!(human, "  intent  {}", m.intent)?;
+    writeln!(human, "scenario  {}", measured.name)?;
+    writeln!(human, "  intent  {}", measured.intent)?;
     writeln!(
         human,
         "  workload  {} sources x {} entries, {} ticks/round x {} rounds",
-        scenario.sources, scenario.entries, m.ticks_per_round, scenario.rounds
+        scenario.sources, scenario.entries, measured.ticks_per_round, scenario.rounds
     )?;
     writeln!(
         human,
         "  fairness  {} effects and {} condition evaluations, identical in both engines",
-        m.effects_bot, m.evals_bot
+        measured.effects_bot, measured.evals_bot
     )?;
     writeln!(
         human,
@@ -473,13 +488,13 @@ fn scenario_report(
     writeln!(
         human,
         "  journal   {} events retained after the busiest round, ceiling {}",
-        m.journal_events, m.journal_ceiling
+        measured.journal_events, measured.journal_ceiling
     )?;
     writeln!(
         human,
         "  build     {} chains admitted in {:.3} ms\n",
         scenario.sources,
-        m.build_bot.as_secs_f64() * 1e3
+        measured.build_bot.as_secs_f64() * 1e3
     )?;
 
     writeln!(
@@ -489,33 +504,33 @@ fn scenario_report(
          \"bot_ticks_per_sec\": {:.1}, \"baseline_ticks_per_sec\": {:.1}, \
          \"ratio_median\": {:.4}, \"ratio_ci95\": [{:.4}, {:.4}], \
          \"journal_events\": {}, \"journal_ceiling\": {}, \"build_ms\": {:.4} }},",
-        m.name,
+        measured.name,
         scenario.sources,
         scenario.entries,
-        m.ticks_per_round,
+        measured.ticks_per_round,
         scenario.rounds,
-        m.effects_bot,
-        m.evals_bot,
+        measured.effects_bot,
+        measured.evals_bot,
         bot_median_tps,
         base_median_tps,
         ratio_median,
         ci_lo,
         ci_hi,
-        m.journal_events,
-        m.journal_ceiling,
-        m.build_bot.as_secs_f64() * 1e3
+        measured.journal_events,
+        measured.journal_ceiling,
+        measured.build_bot.as_secs_f64() * 1e3
     )?;
-    Ok(m)
+    Ok(measured)
 }
 
 /// One measured row's ns/tick, the figure the slope is fitted on.
-fn ns_per_tick(m: &Measurement) -> f64 {
-    let mut rounds = m.bot.clone();
+fn ns_per_tick(measured: &Measurement) -> f64 {
+    let mut rounds = measured.bot.clone();
     let median = stats::median(&mut rounds);
-    if m.ticks_per_round == 0 {
+    if measured.ticks_per_round == 0 {
         return f64::NAN;
     }
-    (median / m.ticks_per_round as f64) * 1e9
+    (median / stats::float(measured.ticks_per_round)) * 1e9
 }
 
 /// The slope of ns/tick against source count over the `wide-*` rows in `rows`.
@@ -529,7 +544,12 @@ fn wide_scaling(rows: &[Measurement], human: &mut String) -> Result<(), BenchErr
         .iter()
         .filter(|row| row.name.starts_with("wide-"))
         .filter_map(|row| {
-            scenarios::named(row.name).map(|scenario| (scenario.sources as f64, ns_per_tick(row)))
+            scenarios::named(row.name).map(|scenario| {
+                (
+                    stats::float(stats::widen(scenario.sources)),
+                    ns_per_tick(row),
+                )
+            })
         })
         .collect();
     if points.len() < 2 {
@@ -556,36 +576,68 @@ fn wide_scaling(rows: &[Measurement], human: &mut String) -> Result<(), BenchErr
     Ok(())
 }
 
-fn main() -> Result<(), BenchError> {
+/// Time `Auth::check` as the capability count grows, and append the section.
+fn scaling_section(human: &mut String) -> Result<Vec<(usize, f64)>, BenchError> {
+    let scaling = probes::cap_check_scaling()?;
+    writeln!(
+        human,
+        "capability-check scaling -- Auth::check as required-capability count grows"
+    )?;
+    writeln!(human, "  required   ns/call    ns per required cap")?;
+    for &(count, ns) in &scaling {
+        writeln!(
+            human,
+            "  {:>8}   {:>7.2}    {:>18.3}",
+            count,
+            ns,
+            ns / stats::float(stats::widen(count))
+        )?;
+    }
+    // A scaling line needs both ends; a run that produced no points has no growth
+    // to report, and inventing one (a 1.0 or a NaN) would print a number nobody
+    // measured.
+    let (Some(&(first_caps, first_ns)), Some(&(last_caps, last_ns))) =
+        (scaling.first(), scaling.last())
+    else {
+        let refusal = BenchError::NoScalingPoints;
+        lgwks_std::trace::warn!(error = ?refusal, "capability scaling: no points to report");
+        return Err(refusal);
+    };
+    let growth = stats::float(stats::widen(last_caps)) / stats::float(stats::widen(first_caps));
+    writeln!(
+        human,
+        "  growth    {:.1}x cost for {:.0}x capabilities (quadratic would be {:.0}x)\n",
+        last_ns / first_ns,
+        growth,
+        growth * growth
+    )?;
+    Ok(scaling)
+}
+
+fn main() -> std::process::ExitCode {
+    exit::exit_code(run())
+}
+
+/// The whole run: read the arguments, measure, report.
+fn run() -> Result<(), BenchError> {
     // The report goes through the estate's tracing, not `println!`: levelled,
     // filterable through `LGWKS_LOG`, and never a panic on a closed pipe.
     lgwks_std::trace::install_default("lgwks-bench")?;
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let run_timings = !args.iter().any(|a| a == "--capcheck-only");
-    // Both spellings, `--scenario NAME` and `--scenario=NAME`: the issue and
-    // `bench/README.md` write the first, and a command that silently ignored its
-    // filter would report every row without saying so.
-    let named_scenario = match args.iter().position(|a| a == "--scenario") {
-        Some(index) => match args.get(index.saturating_add(1)) {
-            Some(value) => Some(value.clone()),
-            None => {
-                let refusal = BenchError::MissingArg;
-                lgwks_std::trace::warn!(error = ?refusal, "main: refusing a filter with no name");
-                return Err(refusal);
-            }
-        },
-        None => args
-            .iter()
-            .find_map(|a| a.strip_prefix("--scenario="))
-            .map(str::to_owned),
-    };
+    cli::check_flags(&args)?;
+    let run_timings = !args.iter().any(|arg| arg == "--capcheck-only");
+    let named_scenario = cli::scenario_filter(&args)?;
     let only = named_scenario.as_deref();
+    // Judged before any mode runs, so `--capcheck-only`, which reads no row,
+    // still refuses a mistyped name
+    // (`sim_a_mistyped_scenario_beside_capcheck_only_is_still_refused`).
+    selected(only)?;
 
     // Both doors are asked for together in the issue's verification command, and
     // a command that silently ran one of the two would report half a measurement
     // under a name that names both.
-    let want_alloc = args.iter().any(|a| a == "--alloc-report");
-    let want_profile = args.iter().any(|a| a == "--profile");
+    let want_alloc = args.iter().any(|arg| arg == "--alloc-report");
+    let want_profile = args.iter().any(|arg| arg == "--profile");
     if want_alloc || want_profile {
         if want_alloc {
             info!("{}", alloc_report(only)?);
@@ -612,40 +664,7 @@ fn main() -> Result<(), BenchError> {
         }
     }
 
-    // Capability-check scaling.
-    let scaling = probes::cap_check_scaling()?;
-    writeln!(
-        human,
-        "capability-check scaling -- Auth::check as required-capability count grows"
-    )?;
-    writeln!(human, "  required   ns/call    ns per required cap")?;
-    for (count, ns) in &scaling {
-        writeln!(
-            human,
-            "  {:>8}   {:>7.2}    {:>18.3}",
-            count,
-            ns,
-            ns / (*count as f64)
-        )?;
-    }
-    // A scaling line needs both ends; a run that produced no points has no growth
-    // to report, and inventing one (a 1.0 or a NaN) would print a number nobody
-    // measured.
-    let (Some(&(first_caps, first_ns)), Some(&(last_caps, last_ns))) =
-        (scaling.first(), scaling.last())
-    else {
-        let refusal = BenchError::NoScalingPoints;
-        lgwks_std::trace::warn!(error = ?refusal, "capability scaling: no points to report");
-        return Err(refusal);
-    };
-    let growth = last_caps as f64 / first_caps as f64;
-    writeln!(
-        human,
-        "  growth    {:.1}x cost for {:.0}x capabilities (quadratic would be {:.0}x)\n",
-        last_ns / first_ns,
-        growth,
-        growth * growth
-    )?;
+    let scaling = scaling_section(&mut human)?;
 
     // Build cost.
     let build_1 = probes::build_cost(1)?;
@@ -658,7 +677,7 @@ fn main() -> Result<(), BenchError> {
     )?;
 
     // Determinism.
-    let (deterministic, fired) = probes::determinism_probe(&SCENARIOS[1], 500)?;
+    let (deterministic, fired) = probes::determinism_probe(named_row(TRACE_SCENARIO)?, 500)?;
     writeln!(
         human,
         "determinism probe (500 ticks, replayed)\n  identical per-tick effect sequence: {}\n  total effects: {}\n",
@@ -669,21 +688,22 @@ fn main() -> Result<(), BenchError> {
     // The slope over the wide rows, after the rows it is fitted on.
     wide_scaling(&rows, &mut human)?;
 
-    json.push_str(&format!(
+    write!(
+        json,
         "  \"cap_check_scaling\": [{}],\n  \"determinism\": {},\n  \"build_ms_1\": {:.4},\n  \"build_ms_64\": {:.4}\n}}\n",
         scaling
             .iter()
-            .map(|(c, ns)| format!("{{\"caps\": {c}, \"ns_per_call\": {ns:.3}}}"))
+            .map(|&(caps, ns)| format!("{{\"caps\": {caps}, \"ns_per_call\": {ns:.3}}}"))
             .collect::<Vec<_>>()
             .join(", "),
         deterministic,
         build_1.as_secs_f64() * 1e3,
         build_64.as_secs_f64() * 1e3
-    ));
+    )?;
 
     info!("{human}");
 
-    if let Some(path) = args.iter().find(|a| a.starts_with("--json=")) {
+    if let Some(path) = args.iter().find(|arg| arg.starts_with("--json=")) {
         let path = path.trim_start_matches("--json=");
         std::fs::write(path, &json).map_err(|cause| BenchError::Io {
             path: std::path::PathBuf::from(path),

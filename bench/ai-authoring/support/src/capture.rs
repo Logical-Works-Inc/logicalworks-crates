@@ -6,6 +6,7 @@
 
 /// Why a capture did not return its result.
 #[derive(Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum CaptureError {
     /// The program could not be started at all, naming why. A failure after
     /// the child started is never reported here.
@@ -20,8 +21,11 @@ pub enum CaptureError {
 /// anything was cut.
 #[derive(Debug, PartialEq, Eq)]
 pub struct CaptureResult {
+    /// The retained head bytes.
     head: Vec<u8>,
+    /// The exact number of bytes the child wrote.
     total_bytes: u64,
+    /// Whether anything was cut from the head.
     truncated: bool,
 }
 

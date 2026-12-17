@@ -9,6 +9,7 @@ use lgwks_std::trace::info;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
+use crate::async_stats::float;
 use crate::driver::{Arrival, DepthTrace, count_arrival, intended_at, sample_queue, wait_until};
 use crate::engine::{Admission, BaselineEngine, EngineBox, FacadeEngine, Side};
 use crate::gate::{GateRefusal, work_units_match};
@@ -53,14 +54,18 @@ impl PhaseLabel {
 pub(crate) struct Phase {
     /// What this phase is.
     pub(crate) label: PhaseLabel,
+    /// Arrivals per second this phase offers.
     pub(crate) offered_rate: u64,
+    /// How long this phase offers load.
     pub(crate) window: Duration,
 }
 
 /// What one overload run measured.
 #[derive(Debug)]
 pub(crate) struct RecoveryRun {
+    /// Which side ran.
     pub(crate) side: Side,
+    /// The in-flight ceiling the run held.
     pub(crate) bound: usize,
     /// The p99 the side served at 0.5× the knee, before any overload.
     pub(crate) baseline_p99_nanos: u64,
@@ -75,11 +80,15 @@ pub(crate) struct RecoveryRun {
     pub(crate) recovered: Duration,
     /// The p99 of the first window that was back inside the baseline.
     pub(crate) recovered_p99_nanos: u64,
-    /// The conservation counters of the whole run.
+    /// Arrivals the whole run offered.
     pub(crate) offered: u64,
+    /// Arrivals the door admitted.
     pub(crate) admitted: u64,
+    /// Arrivals the door refused.
     pub(crate) refused: u64,
+    /// Admitted bodies that ran to completion.
     pub(crate) completed: u64,
+    /// Work units the bodies' own counter holds.
     pub(crate) work_units: u64,
 }
 
@@ -134,75 +143,80 @@ pub(crate) struct OverloadShape {
     pub(crate) recovery_seconds: Duration,
 }
 
-/// Drive one side through a baseline phase, an overload phase and a recovery phase,
-/// and report what it took to come back.
-///
-/// The phases are the issue's: a steady baseline at 0.5× the knee, then 2× the knee
-/// long enough to build a queue, then back down to 0.5×. Two readings come out: how
-/// long the drain took, and how long until a whole window's p99 was back inside the
-/// baseline's. The conservation counters come from the same gate as every other run,
-/// so "nothing was lost or duplicated while it recovered" is checked rather than
-/// assumed.
-async fn overload_run(side: Side, shape: OverloadShape) -> Result<RecoveryRun, GateRefusal> {
-    let OverloadShape {
-        bound,
-        knee_rate,
-        body_micros,
-        baseline_window,
-        overload_window,
-        recovery_seconds: _,
-    } = shape;
-    let half = (knee_rate / 2).max(1);
-    let twice = knee_rate.saturating_mul(2);
-    let recovery_window = recovery_window_of(shape);
-    let phases = [
-        Phase {
-            label: PhaseLabel::Baseline,
-            offered_rate: half,
-            window: baseline_window,
-        },
-        Phase {
-            label: PhaseLabel::Overload,
-            offered_rate: twice,
-            window: overload_window,
-        },
-        Phase {
-            label: PhaseLabel::Recovery,
-            offered_rate: half,
-            window: recovery_window,
-        },
-    ];
+/// Everything one overload run carries from phase to phase: the engine, the counters
+/// and the readings the phases hand to one another.
+struct Run {
+    /// Which side this run drives.
+    side: Side,
+    /// The in-flight ceiling.
+    bound: usize,
+    /// The rate the overload phase offers.
+    overload_rate: u64,
+    /// The engine under test.
+    engine: EngineBox,
+    /// The counter every body's work unit bumps.
+    work: Arc<AtomicU64>,
+    /// The recorder shards the bodies write their latency into.
+    recorders: RecorderSet,
+    /// The queue-depth trace of the arrivals so far.
+    depth: DepthTrace,
+    /// The service cost each body runs.
+    body_micros: u64,
+    /// Arrivals offered across all phases.
+    offered: u64,
+    /// Arrivals admitted across all phases.
+    admitted: u64,
+    /// Arrivals refused across all phases.
+    refused: u64,
+    /// The p99 the baseline phase read.
+    baseline_p99: u64,
+    /// The instant the overload stopped offering: every recovery reading is measured
+    /// from here, so "back to baseline" includes the drain rather than starting after
+    /// it.
+    overload_stopped: Instant,
+    /// Deepest queue the overload reached.
+    overload_peak_queue: usize,
+    /// How long the drain after the overload took.
+    drain: Duration,
+    /// How long until a whole window's p99 was back inside the baseline's.
+    recovered: Duration,
+    /// The p99 of that window, or `0` while none has been.
+    recovered_p99: u64,
+}
 
-    info!(
-        "\n{} at bound {bound}: baseline {} s at {half}/s, overload {} s at {twice}/s, \
-         recovery {} s at {half}/s",
-        side.as_str(),
-        baseline_window.as_secs(),
-        overload_window.as_secs(),
-        recovery_window.as_secs()
-    );
+impl Run {
+    /// A run of `side` at `bound`, with nothing offered yet.
+    fn new(side: Side, shape: OverloadShape, overload_rate: u64) -> Self {
+        let bound = shape.bound;
+        let engine = match side {
+            Side::Facade => EngineBox::Facade(FacadeEngine::new(bound, Admission::Backpressure)),
+            Side::Baseline => {
+                EngineBox::Baseline(BaselineEngine::new(bound, Admission::Backpressure))
+            }
+        };
+        Self {
+            side,
+            bound,
+            overload_rate,
+            engine,
+            work: Arc::new(AtomicU64::new(0)),
+            recorders: RecorderSet::new(),
+            depth: DepthTrace::new(),
+            body_micros: shape.body_micros,
+            offered: 0,
+            admitted: 0,
+            refused: 0,
+            baseline_p99: 0,
+            overload_stopped: Instant::now(),
+            overload_peak_queue: 0,
+            drain: Duration::ZERO,
+            recovered: Duration::ZERO,
+            recovered_p99: 0,
+        }
+    }
 
-    let mut engine = match side {
-        Side::Facade => EngineBox::Facade(FacadeEngine::new(bound, Admission::Backpressure)),
-        Side::Baseline => EngineBox::Baseline(BaselineEngine::new(bound, Admission::Backpressure)),
-    };
-    let work = Arc::new(AtomicU64::new(0));
-    let recorders = RecorderSet::new();
-    let mut depth = DepthTrace::new();
-    let mut offered = 0_u64;
-    let mut admitted = 0_u64;
-    let mut refused = 0_u64;
-    let mut baseline_p99 = 0_u64;
-    // The instant the overload stopped offering: every recovery reading is measured
-    // from here, so "back to baseline" includes the drain rather than starting after
-    // it.
-    let mut overload_stopped = Instant::now();
-    let mut overload_peak_queue = 0_usize;
-    let mut drain = Duration::ZERO;
-    let mut recovered = Duration::ZERO;
-    let mut recovered_p99 = 0_u64;
-
-    for phase in phases {
+    /// Offer one phase's arrivals until its window ends, and return how many it offered.
+    async fn offer(&mut self, phase: Phase) -> u64 {
         let period = period_nanos(phase.offered_rate);
         let t0 = Instant::now();
         // **The arrival index restarts at every phase**, while the tallies do not.
@@ -217,148 +231,221 @@ async fn overload_run(side: Side, shape: OverloadShape) -> Result<RecoveryRun, G
         // recovered; the rig had stopped offering.
         let mut phase_offered = 0_u64;
         while t0.elapsed() < phase.window {
-            engine.reap();
-            let intended = intended_at(t0, phase_offered, period);
+            self.engine.reap();
+            let Some(intended) = intended_at(t0, phase_offered, period) else {
+                lgwks_std::trace::debug!(
+                    "offer: the schedule passed the last instant the clock holds"
+                );
+                break;
+            };
             wait_until(intended).await;
             phase_offered = phase_offered.saturating_add(1);
-            offered = offered.saturating_add(1);
-            let arrival = Arrival::mint(&work, &recorders, intended, body_micros);
-            let placed = engine.admit(arrival).await;
-            count_arrival(placed, &mut admitted, &mut refused);
-            let next_intended = intended_at(t0, phase_offered, period);
+            self.offered = self.offered.saturating_add(1);
+            let arrival = Arrival::mint(&self.work, &self.recorders, intended, self.body_micros);
+            let placed = self.engine.admit(arrival).await;
+            count_arrival(placed, &mut self.admitted, &mut self.refused);
+            let Some(next_intended) = intended_at(t0, phase_offered, period) else {
+                lgwks_std::trace::debug!(
+                    "offer: the next arrival passed the last instant the clock holds"
+                );
+                break;
+            };
             sample_queue(
                 Instant::now(),
                 next_intended,
                 period,
-                engine.in_flight(),
-                &mut depth,
+                self.engine.in_flight(),
+                &mut self.depth,
             );
-            let queue = depth.peak;
-            match phase.label {
-                PhaseLabel::Overload => {
-                    overload_peak_queue = overload_peak_queue.max(queue);
-                }
-                // The baseline phase has nothing to watch for: it is the reading the
-                // other two are compared against.
-                PhaseLabel::Baseline => {}
-                // The recovery phase watches for the one fact it is measuring: a whole
-                // window has served a p99 inside the baseline's. The window is bounded by
-                // the phase's own end, which `RECOVERY_LIMIT` clamps, so a host that never
-                // recovers reports that rather than hanging.
-                //
-                // **It does not wait for an empty engine.** That condition was here and it
-                // is unsatisfiable by construction: the phase keeps offering load at
-                // `0.5x` the knee, so the engine is never idle and the check could never
-                // fire. The drain is measured separately and timed, immediately after the
-                // overload stops, and *including* the drain in this reading is the whole
-                // point of measuring recovery from `overload_stopped` — so requiring the
-                // engine to be empty as well made the one reading that should include the
-                // drain the one reading that excluded it.
-                PhaseLabel::Recovery => {
-                    if recovered_p99 == 0 && t0.elapsed() >= RECOVERY_WINDOW {
-                        let window = Recorder::merged(recorders.shards());
-                        // A window below `RECOVERY_MIN_SAMPLES` has a p99 that is the
-                        // maximum of a handful of samples; reading it as "recovered"
-                        // would report noise as a measurement, so the window is
-                        // discarded and the next one is read instead.
-                        let window_p99 = if window.count() >= RECOVERY_MIN_SAMPLES {
-                            window.quantile_nanos(0.99)
-                        } else {
-                            0
-                        };
-                        if window_p99 != 0 && window_p99 <= baseline_p99 {
-                            recovered_p99 = window_p99;
-                            recovered = Instant::now().saturating_duration_since(overload_stopped);
-                        }
-                        recorders.reset();
-                    }
-                }
-            }
+            self.watch(phase.label, t0);
         }
+        phase_offered
+    }
 
-        let histogram = Recorder::merged(recorders.shards());
-        let p99 = histogram.quantile_nanos(0.99);
+    /// What each phase watches for after an arrival.
+    fn watch(&mut self, label: PhaseLabel, t0: Instant) {
+        match label {
+            PhaseLabel::Overload => {
+                self.overload_peak_queue = self.overload_peak_queue.max(self.depth.peak);
+            }
+            // The baseline phase has nothing to watch for: it is the reading the
+            // other two are compared against.
+            PhaseLabel::Baseline => {}
+            PhaseLabel::Recovery => self.watch_recovery(t0),
+        }
+    }
+
+    /// The recovery phase watches for the one fact it is measuring: a whole window has
+    /// served a p99 inside the baseline's. The window is bounded by the phase's own end,
+    /// which `RECOVERY_LIMIT` clamps, so a host that never recovers reports that rather
+    /// than hanging.
+    ///
+    /// **It does not wait for an empty engine.** That condition was here and it is
+    /// unsatisfiable by construction: the phase keeps offering load at `0.5x` the knee, so
+    /// the engine is never idle and the check could never fire. The drain is measured
+    /// separately and timed, immediately after the overload stops, and *including* the
+    /// drain in this reading is the whole point of measuring recovery from
+    /// `overload_stopped` — so requiring the engine to be empty as well made the one
+    /// reading that should include the drain the one reading that excluded it.
+    fn watch_recovery(&mut self, t0: Instant) {
+        if self.recovered_p99 != 0 || t0.elapsed() < RECOVERY_WINDOW {
+            return;
+        }
+        let window = Recorder::merged(self.recorders.shards());
+        // A window below `RECOVERY_MIN_SAMPLES` has a p99 that is the maximum of a
+        // handful of samples; reading it as "recovered" would report noise as a
+        // measurement, so the window is discarded and the next one is read instead.
+        let window_p99 = if window.count() >= RECOVERY_MIN_SAMPLES {
+            window.quantile_nanos(0.99)
+        } else {
+            0
+        };
+        if window_p99 != 0 && window_p99 <= self.baseline_p99 {
+            self.recovered_p99 = window_p99;
+            self.recovered = Instant::now().saturating_duration_since(self.overload_stopped);
+        }
+        self.recorders.reset();
+    }
+
+    /// Read one finished phase: record what it measured and, after the overload, drain.
+    async fn close(&mut self, phase: Phase, phase_offered: u64) {
+        let p99 = Recorder::merged(self.recorders.shards()).quantile_nanos(0.99);
         match phase.label {
             PhaseLabel::Baseline => {
-                baseline_p99 = p99;
+                self.baseline_p99 = p99;
                 info!(
                     "  baseline  {} offered  {} admitted  p99 {:.3} ms",
                     phase_offered,
-                    admitted,
-                    p99 as f64 / 1_000_000.0
+                    self.admitted,
+                    float(p99) / 1_000_000.0
                 );
             }
             PhaseLabel::Overload => {
                 info!(
                     "  overload  {} offered  {} admitted  {} refused  p99 {:.3} ms  peak \
-                     queue {overload_peak_queue}",
+                     queue {}",
                     phase_offered,
-                    admitted,
-                    refused,
-                    p99 as f64 / 1_000_000.0
+                    self.admitted,
+                    self.refused,
+                    float(p99) / 1_000_000.0,
+                    self.overload_peak_queue
                 );
                 // Drain from here, timed: the overload's queue is what has to go.
-                overload_stopped = Instant::now();
-                let drain_started = overload_stopped;
-                engine.drain().await;
-                drain = drain_started.elapsed();
+                self.overload_stopped = Instant::now();
+                let drain_started = self.overload_stopped;
+                self.engine.drain().await;
+                self.drain = drain_started.elapsed();
             }
-            PhaseLabel::Recovery => {
-                if recovered_p99 == 0 {
-                    info!(
-                        "  recovery  drained in {:.3} ms  p99 did NOT return to the baseline \
-                         {:.3} ms within the {} s phase — reported as not recovered rather \
-                         than as a number",
-                        drain.as_secs_f64() * 1_000.0,
-                        baseline_p99 as f64 / 1_000_000.0,
-                        phase.window.as_secs()
-                    );
-                } else {
-                    info!(
-                        "  recovery  drained in {:.3} ms  p99 back to baseline after {:.3} ms \
-                         ({} ms inside)",
-                        drain.as_secs_f64() * 1_000.0,
-                        recovered.as_secs_f64() * 1_000.0,
-                        recovered_p99 as f64 / 1_000_000.0
-                    );
-                }
-            }
+            PhaseLabel::Recovery => self.report_recovery(phase.window),
         }
         if phase.label != PhaseLabel::Recovery {
-            recorders.reset();
+            self.recorders.reset();
         }
     }
 
-    engine.drain().await;
-    let (completed, cancelled, aborted) = engine.terminals();
-    if cancelled != 0 || aborted != 0 {
-        let refusal = Err(GateRefusal::Dropped {
-            label: format!("{} overload run", side.as_str()),
-            cancelled,
-            aborted,
-        });
-        lgwks_std::trace::debug!(error = ?refusal.as_ref().err(), "overload_run: returning an error to the caller");
-        return refusal;
+    /// Say whether the recovery phase saw the p99 come back.
+    fn report_recovery(&self, window: Duration) {
+        if self.recovered_p99 == 0 {
+            info!(
+                "  recovery  drained in {:.3} ms  p99 did NOT return to the baseline \
+                 {:.3} ms within the {} s phase — reported as not recovered rather \
+                 than as a number",
+                self.drain.as_secs_f64() * 1_000.0,
+                float(self.baseline_p99) / 1_000_000.0,
+                window.as_secs()
+            );
+        } else {
+            info!(
+                "  recovery  drained in {:.3} ms  p99 back to baseline after {:.3} ms \
+                 ({} ms inside)",
+                self.drain.as_secs_f64() * 1_000.0,
+                self.recovered.as_secs_f64() * 1_000.0,
+                float(self.recovered_p99) / 1_000_000.0
+            );
+        }
     }
-    let work_units = work.load(Ordering::SeqCst);
-    let run = RecoveryRun {
-        side,
-        bound,
-        baseline_p99_nanos: baseline_p99,
-        overload_rate: twice,
-        overload_peak_queue,
-        drain,
-        recovered,
-        recovered_p99_nanos: recovered_p99,
-        offered,
-        admitted,
-        refused,
-        completed,
-        work_units,
-    };
-    // The same conservation gate as every other run, on the same counters.
-    RecoveryRun::conserved(&run)?;
-    Ok(run)
+
+    /// Drain what is left, refuse a run that lost or duplicated a body, and report.
+    async fn finish(mut self) -> Result<RecoveryRun, GateRefusal> {
+        self.engine.drain().await;
+        let (completed, cancelled, aborted) = self.engine.terminals();
+        if cancelled != 0 || aborted != 0 {
+            let refusal = Err(GateRefusal::Dropped {
+                label: format!("{} overload run", self.side.as_str()),
+                cancelled,
+                aborted,
+            });
+            lgwks_std::trace::debug!(error = ?refusal.as_ref().err(), "overload_run: returning an error to the caller");
+            return refusal;
+        }
+        let run = RecoveryRun {
+            side: self.side,
+            bound: self.bound,
+            baseline_p99_nanos: self.baseline_p99,
+            overload_rate: self.overload_rate,
+            overload_peak_queue: self.overload_peak_queue,
+            drain: self.drain,
+            recovered: self.recovered,
+            recovered_p99_nanos: self.recovered_p99,
+            offered: self.offered,
+            admitted: self.admitted,
+            refused: self.refused,
+            completed,
+            work_units: self.work.load(Ordering::SeqCst),
+        };
+        // The same conservation gate as every other run, on the same counters.
+        RecoveryRun::conserved(&run)?;
+        Ok(run)
+    }
+}
+
+/// Drive one side through a baseline phase, an overload phase and a recovery phase,
+/// and report what it took to come back.
+///
+/// The phases are the issue's: a steady baseline at 0.5× the knee, then 2× the knee
+/// long enough to build a queue, then back down to 0.5×. Two readings come out: how
+/// long the drain took, and how long until a whole window's p99 was back inside the
+/// baseline's. The conservation counters come from the same gate as every other run,
+/// so "nothing was lost or duplicated while it recovered" is checked rather than
+/// assumed.
+async fn overload_run(side: Side, shape: OverloadShape) -> Result<RecoveryRun, GateRefusal> {
+    let half = shape.knee_rate.div_euclid(2).max(1);
+    let twice = shape.knee_rate.saturating_mul(2);
+    let recovery_window = recovery_window_of(shape);
+    let phases = [
+        Phase {
+            label: PhaseLabel::Baseline,
+            offered_rate: half,
+            window: shape.baseline_window,
+        },
+        Phase {
+            label: PhaseLabel::Overload,
+            offered_rate: twice,
+            window: shape.overload_window,
+        },
+        Phase {
+            label: PhaseLabel::Recovery,
+            offered_rate: half,
+            window: recovery_window,
+        },
+    ];
+
+    info!(
+        "\n{} at bound {}: baseline {} s at {half}/s, overload {} s at {twice}/s, \
+         recovery {} s at {half}/s",
+        side.as_str(),
+        shape.bound,
+        shape.baseline_window.as_secs(),
+        shape.overload_window.as_secs(),
+        recovery_window.as_secs()
+    );
+
+    let mut run = Run::new(side, shape, twice);
+    for phase in phases {
+        let phase_offered = run.offer(phase).await;
+        run.close(phase, phase_offered).await;
+    }
+    run.finish().await
 }
 
 impl RecoveryRun {
@@ -421,9 +508,9 @@ pub(crate) async fn overload_and_recovery(
     for side in Side::ALL {
         let run = overload_run(side, shape).await?;
         print_row(&[
-            side.as_str().to_string(),
+            side.as_str().to_owned(),
             bound.to_string(),
-            format!("{:.3} ms", run.baseline_p99_nanos as f64 / 1_000_000.0),
+            format!("{:.3} ms", float(run.baseline_p99_nanos) / 1_000_000.0),
             run.overload_rate.to_string(),
             run.overload_peak_queue.to_string(),
             format!("{:.1} ms", run.drain.as_secs_f64() * 1_000.0),

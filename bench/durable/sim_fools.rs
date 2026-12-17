@@ -22,8 +22,8 @@ use crate::flow::flow_task;
 use crate::measure::measure;
 use crate::sim::reference;
 use crate::sim_kit::{
-    Bench, Dice, TestResult, Trace, driven, finish, line, parked, replays, sim_clock, text,
-    value_is_right, zero_digest,
+    Bench, Dice, TestResult, Trace, driven, finish, line, panic_text, parked, replays, sim_clock,
+    text, value_is_right, zero_digest,
 };
 use crate::workdir::Workdir;
 use crate::world::{ATTEMPTS, Call, LOGGED_STEPS, Latencies, World, expected};
@@ -84,7 +84,7 @@ fn sim_fleet_double_clicker_decides_one_approval_twice() -> TestResult {
 fn click_resume(seed: u64) -> Result<u64, String> {
     let mut dice = Dice::new(seed);
     let ordinal = dice.small(4)?;
-    let again = 1 + dice.small(3)?;
+    let again = dice.small(3)?.saturating_add(1);
     let bench = Bench::new(seed, 4, 0)?;
     let fleet = bench.open()?;
     let rig = fleet.rig(ordinal);
@@ -128,17 +128,20 @@ fn sim_fleet_double_clicker_races_eight_resumes_of_one_run() -> TestResult {
         )
         .map_err(text)?;
     let seen: Vec<Option<u64>> = std::thread::scope(|scope| {
-        let racers: Vec<_> = (0..RACERS)
-            .map(|_| {
-                scope.spawn(|| {
-                    let report = block_on(rig.host.resume(parking.run, &rig.task, ordinal));
-                    report.output().copied()
-                })
-            })
-            .collect();
+        let mut racers = Vec::with_capacity(RACERS);
+        for _ in 0..RACERS {
+            racers.push(scope.spawn(|| {
+                let report = block_on(rig.host.resume(parking.run, &rig.task, ordinal));
+                report.output().copied()
+            }));
+        }
         racers
             .into_iter()
-            .map(|racer| racer.join().map_err(|_| "a racer panicked".to_owned()))
+            .map(|racer| {
+                racer
+                    .join()
+                    .map_err(|payload| format!("a racer panicked: {}", panic_text(payload.as_ref())))
+            })
             .collect::<Result<Vec<_>, _>>()
     })?;
     let valued: Vec<u64> = seen.iter().flatten().copied().collect();
@@ -209,7 +212,7 @@ fn sim_fleet_wrong_order_resumes_a_run_nobody_started() -> TestResult {
     let mut dice = Dice::new(13);
     for round in 0..3 {
         let ordinal = dice.small(4)?;
-        let bench = Bench::new(13 + round, 4, 0)?;
+        let bench = Bench::new(13_u64.saturating_add(round), 4, 0)?;
         let fleet = bench.open()?;
         let rig = fleet.rig(ordinal);
         let ghost = RunId::mint().map_err(|error| format!("{error:?}"))?;
@@ -238,7 +241,7 @@ fn sim_fleet_wrong_order_resumes_a_run_nobody_started() -> TestResult {
 fn resume_early(seed: u64) -> Result<u64, String> {
     let mut dice = Dice::new(seed);
     let ordinal = dice.small(5)?;
-    let eager = 1 + dice.small(4)?;
+    let eager = dice.small(4)?.saturating_add(1);
     let bench = Bench::new(seed, 5, 0)?;
     let fleet = bench.open()?;
     let rig = fleet.rig(ordinal);
@@ -345,15 +348,15 @@ fn sim_args_giant_and_empty_every_bound_and_one_past() -> TestResult {
             0,
             1,
             2,
-            high - 1,
+            high.saturating_sub(1),
             high,
-            high + 1,
-            high * 10,
+            high.saturating_add(1),
+            high.saturating_mul(10),
             u64::from(u32::MAX),
             u64::MAX,
         ];
         for _ in 0..200 {
-            probes.push(dice.roll(high * 3)?);
+            probes.push(dice.roll(high.saturating_mul(3))?);
         }
         for probe in probes {
             let mut words: Vec<OsString> = before.iter().map(OsString::from).collect();
@@ -377,14 +380,14 @@ fn sim_args_giant_and_empty_every_bound_and_one_past() -> TestResult {
 #[test]
 fn sim_fleet_giant_and_empty_pending_limits_from_zero_to_max() -> TestResult {
     let mut dice = Dice::new(31);
-    let total = 4 + dice.small(5)?;
+    let total = dice.small(5)?.saturating_add(4);
     let bench = Bench::new(31, total, 0)?;
     let fleet = bench.open()?;
     let mut held = [0_usize; 2];
     for ordinal in 0..total {
         parked(fleet.rig(ordinal), ordinal).map_err(line)?;
         if let Some(count) = held.get_mut(usize::from(!ordinal.is_multiple_of(2))) {
-            *count += 1;
+            *count = count.saturating_add(1);
         }
     }
     for limit in [0, 1, 2, 3, 100, usize::MAX] {
@@ -402,7 +405,7 @@ fn sim_fleet_giant_and_empty_pending_limits_from_zero_to_max() -> TestResult {
 /// path tricks, signs and floats. The model: a count flag takes whole ASCII digits
 /// inside its bound, anything not UTF-8 is `NotUnicode`, `--work-dir` takes any text.
 #[test]
-fn sim_args_weird_bytes_are_refused_typed_and_never_panic() -> TestResult {
+fn sim_args_weird_bytes_are_refused_typed_and_never_panic() {
     let mut weird: Vec<OsString> = [
         "\0",
         "5\0",
@@ -446,7 +449,6 @@ fn sim_args_weird_bytes_are_refused_typed_and_never_panic() -> TestResult {
             assert_eq!(parsed.is_ok(), wants, "{flag} {spelled:?}: {parsed:?}");
         }
     }
-    Ok(())
 }
 
 /// A work directory named with NUL, a missing parent, `..` through nothing, or a
@@ -536,13 +538,13 @@ fn sim_world_liar_upstream_total_failure_ends_typed_and_counted() -> TestResult 
         .map_err(text)?;
     let tally = receiver
         .recv_timeout(Duration::from_secs(60))
-        .map_err(|_| "the measurement hung".to_owned())??;
+        .map_err(|error| format!("the measurement hung: {error}"))??;
     worker
         .join()
-        .map_err(|_| "the worker panicked".to_owned())?
+        .map_err(|payload| format!("the worker panicked: {}", panic_text(payload.as_ref())))?
         .map_err(text)?;
     assert_eq!(tally.0, 0, "a run finished though every attempt failed");
-    assert_eq!(u64::from(RUNS), tally.1 + tally.2);
+    assert_eq!(u64::from(RUNS), tally.1.saturating_add(tally.2));
     Ok(())
 }
 
@@ -565,15 +567,15 @@ fn sim_world_liar_upstream_attempts_never_exceed_the_policy() -> TestResult {
             None,
         )
         .map_err(line)?;
-        let calls = u64::from(RUNS) * 2;
+        let calls = u64::from(RUNS).saturating_mul(2);
         let top = u64::from(ATTEMPTS.get());
         assert!(
-            tally.retries <= calls * (top - 1),
+            tally.retries <= calls.saturating_mul(top.saturating_sub(1)),
             "{percent}%: {}",
             tally.retries
         );
         assert!(
-            tally.injected <= calls * top,
+            tally.injected <= calls.saturating_mul(top),
             "{percent}%: {}",
             tally.injected
         );
@@ -607,14 +609,14 @@ fn sim_world_liar_upstream_failure_rate_matches_the_declared_percent() -> TestRe
         Ok((u64::try_from(failing).map_err(text)?, world))
     };
     let (some, world) = share(20)?;
-    let wanted = u64::from(RUNS) * 20 / 100;
+    let wanted = u64::from(RUNS).saturating_mul(20).div_euclid(100);
     assert!(
-        some.abs_diff(wanted) <= u64::from(RUNS) * 5 / 100,
+        some.abs_diff(wanted) <= u64::from(RUNS).saturating_mul(5).div_euclid(100),
         "{some} of {RUNS}"
     );
     assert_eq!(share(0)?.0, 0);
     assert_eq!(share(100)?.0, u64::from(RUNS));
-    let outside = block_on(world.call(Call::Outside, RUNS + 7, 1));
+    let outside = block_on(world.call(Call::Outside, RUNS.saturating_add(7), 1));
     assert!(outside.is_err(), "a run outside the plan was answered");
     assert_eq!(world.injected(), 0);
     Ok(())
@@ -630,7 +632,7 @@ fn sim_world_clock_fool_zero_and_tiny_latencies_agree_on_counters() -> TestResul
         model: Duration::from_micros(1),
         approval: Duration::from_micros(1),
     };
-    let mut seeds = 0;
+    let mut seeds = 0_u32;
     for seed in 1..=300_u64 {
         let world =
             World::plan(seed, RUNS, 10, Latencies::ZERO, sim_clock(), None).map_err(line)?;
@@ -638,10 +640,10 @@ fn sim_world_clock_fool_zero_and_tiny_latencies_agree_on_counters() -> TestResul
         if by_tenant.iter().any(|need| *need > 6) {
             continue;
         }
-        let a_dir = Workdir::create(None).map_err(line)?;
-        let b_dir = Workdir::create(None).map_err(line)?;
-        let a = measure(
-            a_dir.path(),
+        let zero_dir = Workdir::create(None).map_err(line)?;
+        let tiny_dir = Workdir::create(None).map_err(line)?;
+        let zero = measure(
+            zero_dir.path(),
             RUNS,
             seed,
             10,
@@ -651,15 +653,15 @@ fn sim_world_clock_fool_zero_and_tiny_latencies_agree_on_counters() -> TestResul
         )
         .map_err(line)?;
         let clock = sim_clock();
-        let b = driven(&clock, || {
-            measure(b_dir.path(), RUNS, seed, 10, tiny, clock.clone(), None)
+        let waited = driven(&clock, || {
+            measure(tiny_dir.path(), RUNS, seed, 10, tiny, clock.clone(), None)
         })
         .map_err(line)?;
         assert_eq!(
-            (a.retries, a.injected, a.exhausted),
-            (b.retries, b.injected, b.exhausted)
+            (zero.retries, zero.injected, zero.exhausted),
+            (waited.retries, waited.injected, waited.exhausted)
         );
-        seeds += 1;
+        seeds = seeds.saturating_add(1);
         if seeds == 3 {
             return Ok(());
         }
@@ -693,14 +695,15 @@ fn sim_fleet_clock_fool_a_slow_human_decides_after_a_pause() -> TestResult {
 #[test]
 fn sim_fleet_neighbour_a_noisy_tenant_leaves_the_quiet_one_exact() -> TestResult {
     let mut dice = Dice::new(73);
-    let noisy = 20 + dice.small(10)?;
-    let bench = Bench::new(73, 2 * noisy + 2, 0)?;
+    let noisy = dice.small(10)?.saturating_add(20);
+    let bench = Bench::new(73, noisy.saturating_mul(2).saturating_add(2), 0)?;
     let fleet = bench.open()?;
     for step in 0..noisy {
-        parked(fleet.rig(2 * step), 2 * step).map_err(line)?;
+        let ordinal = step.saturating_mul(2);
+        parked(fleet.rig(ordinal), ordinal).map_err(line)?;
     }
     let quiet = parked(fleet.rig(1), 1).map_err(line)?;
-    let [alpha, beta] = fleet.rigs();
+    let [ref alpha, ref beta] = *fleet.rigs();
     let noisy_held = usize::try_from(noisy).map_err(text)?;
     assert_eq!(alpha.host.pending(1_000).map_err(text)?.len(), noisy_held);
     assert_eq!(beta.host.pending(1_000).map_err(text)?.len(), 1);
@@ -721,10 +724,10 @@ fn sim_fleet_neighbour_a_noisy_tenant_leaves_the_quiet_one_exact() -> TestResult
 #[test]
 fn sim_fleet_neighbour_a_foreign_run_id_never_resumes_under_the_other_tenant() -> TestResult {
     let mut dice = Dice::new(88);
-    let ordinal = 2 * dice.small(3)?;
+    let ordinal = dice.small(3)?.saturating_mul(2);
     let bench = Bench::new(88, 6, 0)?;
     let fleet = bench.open()?;
-    let [alpha, beta] = fleet.rigs();
+    let [ref alpha, ref beta] = *fleet.rigs();
     let mine = parked(alpha, ordinal).map_err(line)?;
     let held = bench.step_counts()?;
     let stolen = block_on(beta.host.resume(mine.run, &beta.task, ordinal));

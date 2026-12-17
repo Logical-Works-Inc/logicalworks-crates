@@ -194,7 +194,22 @@ impl Error for RivalError {
         match *self {
             Self::Spawn { ref source, .. } | Self::PortBind { ref source } => Some(source),
             // The rest name a fact the rig observed: there is no deeper cause.
-            _ => None,
+            Self::ConfigPath { .. }
+            | Self::DumpFailed { .. }
+            | Self::DumpMalformed { .. }
+            | Self::DumpDuplicate { .. }
+            | Self::DumpMissing { .. }
+            | Self::UnknownProvider { .. }
+            | Self::DurabilityOff { .. }
+            | Self::NotBoolean { .. }
+            | Self::NotReady { .. }
+            | Self::Http { .. }
+            | Self::Status { .. }
+            | Self::AttachMalformed { .. }
+            | Self::Inconsistent { .. }
+            | Self::Notices { .. }
+            | Self::WaitTimeout { .. }
+            | Self::WorkerRecord { .. } => None,
         }
     }
 }

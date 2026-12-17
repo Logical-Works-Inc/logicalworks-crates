@@ -21,7 +21,7 @@
 //! [`PartialEq`]: std::cmp::PartialEq
 //! [`Eq`]: std::cmp::Eq
 
-//! The 64-bit FNV-1a prime, used to hash a whole sample vector into one value.
+/// The 64-bit FNV-1a prime, used to hash a whole sample vector into one value.
 const FNV_PRIME: u64 = 1_099_511_628_211;
 
 /// The 64-bit FNV-1a offset basis.
@@ -37,15 +37,20 @@ const FNV_BASIS: u64 = 14_695_981_039_346_656_037;
 /// to a small one, which would be a fabricated fast call.
 fn saturating_nanos(elapsed_nanos: u128) -> u64 {
     let clamped = elapsed_nanos.min(u128::from(u64::MAX));
-    let bytes = clamped.to_le_bytes();
-    let mut low = [0_u8; size_of::<u64>()];
-    low.copy_from_slice(&bytes[..size_of::<u64>()]);
-    u64::from_le_bytes(low)
+    let [b0, b1, b2, b3, b4, b5, b6, b7, ..] = clamped.to_le_bytes();
+    u64::from_le_bytes([b0, b1, b2, b3, b4, b5, b6, b7])
+}
+
+/// Counts `samples` as a `u64`, so ranks need no `usize` conversion.
+fn tally(samples: &[u64]) -> u64 {
+    samples
+        .iter()
+        .fold(0_u64, |count, _sample| count.saturating_add(1))
 }
 
 /// One measured scenario: every raw sample plus the row it produced.
 #[derive(Clone)]
-pub struct Samples {
+pub(super) struct Samples {
     /// The scenario's name as printed and written to the results file.
     label: String,
     /// The raw per-call durations in nanoseconds, one per timed call.
@@ -68,35 +73,37 @@ impl Samples {
     /// p200 (or `u64::MAX`) is the largest: a rank request outside `0..=100`
     /// names the end of the vector rather than a sample that does not exist.
     #[must_use]
-    pub fn percentile(&self, percent: u64) -> Option<u64> {
+    fn percentile(&self, percent: u64) -> Option<u64> {
         // An empty set has no rank to name. `checked_mul` guards the one
         // product here that could overflow a `u64` sample count, and every
-        // `?` below is that same refusal: no rank, no sample, no number.
-        let count = u64::try_from(self.raw.len()).ok()?;
+        // `?` below is that same refusal: no rank, no sample, no number. The
+        // sample is found by its `u64` position, so no `usize` conversion is
+        // needed anywhere in the ranking.
+        let count = tally(&self.raw);
         let rank = percent.min(100).checked_mul(count)?.div_ceil(100).max(1);
-        let index = usize::try_from(rank.checked_sub(1)?).ok()?;
+        let wanted = rank.checked_sub(1)?;
         let mut ordered = self.raw.clone();
         ordered.sort_unstable();
-        ordered.get(index).copied()
+        ordered
+            .into_iter()
+            .zip(0_u64..)
+            .find_map(|(sample, position)| (position == wanted).then_some(sample))
     }
 
     /// Returns the arithmetic mean in nanoseconds, or [`None`] if nothing was
     /// measured.
     ///
     /// The sum accumulates at `u128` so a set of `u64` samples cannot overflow
-    /// it, and the quotient is converted back only once; a mean that did not
-    /// fit a `u64` would be a clock bug, so it is refused rather than clamped.
+    /// it. The mean of `u64` samples never exceeds the largest of them, so the
+    /// narrowing back to `u64` loses nothing.
     #[must_use]
-    pub fn mean(&self) -> Option<u64> {
-        let count = u128::try_from(self.raw.len()).ok()?;
-        if count == 0 {
-            return None;
-        }
+    fn mean(&self) -> Option<u64> {
+        let count = u128::from(tally(&self.raw));
         let mut total: u128 = 0;
         for sample in &self.raw {
             total = total.saturating_add(u128::from(*sample));
         }
-        u64::try_from(total / count).ok()
+        total.checked_div(count).map(saturating_nanos)
     }
 
     /// Folds every raw sample into one trace hash.
@@ -105,7 +112,7 @@ impl Samples {
     /// percentile without being the same measurement; the raw vector does not.
     /// The hash is what makes that difference visible in the results file.
     #[must_use]
-    pub fn trace_hash(&self) -> u64 {
+    fn trace_hash(&self) -> u64 {
         let mut hash = FNV_BASIS;
         for sample in &self.raw {
             hash = hash.wrapping_mul(FNV_PRIME).wrapping_add(*sample);
@@ -118,9 +125,12 @@ impl Samples {
     /// `work` is handed the iteration index so the measured call can change its
     /// input: a loop calling the same pure function with the same arguments is
     /// a measurement of the loop, not of the call.
-    pub fn timed(label: &str, iterations: usize, mut work: impl FnMut(usize)) -> Self {
+    ///
+    /// At most `2^32` calls are made: the index is a `u32`, and a request past
+    /// that ends the sweep rather than wrapping the index.
+    pub(super) fn timed(label: &str, iterations: usize, mut work: impl FnMut(u32)) -> Self {
         let mut raw = Vec::with_capacity(iterations);
-        for index in 0..iterations {
+        for index in (0..=u32::MAX).take(iterations) {
             let start = std::time::Instant::now();
             work(index);
             // `u64` nanoseconds is 584 years, so the saturating branch below is
@@ -135,14 +145,14 @@ impl Samples {
         }
     }
 
-    /// Appends the row this scenario contributes to the printed table.
+    /// Renders the row this scenario contributes to the printed table.
     ///
     /// Every duration column goes through [`cell`], so a statistic that could
     /// not be computed is printed as `-` in the same column a real number
     /// would occupy. A row that collected nothing therefore reads as absent
     /// rather than as the fastest measurement in the table.
-    pub fn write_row(&self, out: &mut String) {
-        out.push_str(&format!(
+    pub(super) fn render_row(&self) -> String {
+        format!(
             "{:<34} {:>8} {:>9} {:>9} {:>9} {:>9} {:#018x}\n",
             self.label,
             self.raw.len(),
@@ -151,7 +161,7 @@ impl Samples {
             cell(self.percentile(99)),
             cell(self.mean()),
             self.trace_hash(),
-        ))
+        )
     }
 }
 
@@ -169,19 +179,19 @@ fn cell(value: Option<u64>) -> String {
     }
 }
 
-/// Prints the table header the rows are appended to.
-pub fn write_header(out: &mut String) {
-    out.push_str(&format!(
+/// Renders the table header the rows follow.
+pub(super) fn render_header() -> String {
+    format!(
         "{:<34} {:>8} {:>9} {:>9} {:>9} {:>9} {:>18}\n",
         "scenario", "samples", "p50 ns", "p95 ns", "p99 ns", "mean ns", "trace"
-    ));
+    )
 }
 
 /// Formats the machine description the results file records beside the numbers.
 ///
 /// A benchmark number without the machine that produced it is not evidence, so
 /// this is written into the file rather than kept in the reader's memory.
-pub fn machine_description() -> String {
+pub(super) fn machine_description() -> String {
     let os = std::env::consts::OS;
     let arch = std::env::consts::ARCH;
     // A machine whose core count the OS would not report is recorded as
@@ -238,8 +248,7 @@ mod tests {
         // rather than as four zeroes a reader would compare against. The row is
         // compared column-wise: the sample count is legitimately `0` (zero
         // calls were timed) and the trace is a hexadecimal string.
-        let mut row = String::new();
-        samples.write_row(&mut row);
+        let row = samples.render_row();
         let columns: Vec<&str> = row.split_whitespace().collect();
         assert_eq!(
             columns,
@@ -350,8 +359,7 @@ mod tests {
             label: "shape".to_owned(),
             raw: vec![7, 3, 11, 5],
         };
-        let mut row = String::new();
-        samples.write_row(&mut row);
+        let row = samples.render_row();
         // [7, 3, 11, 5] ranks to [3, 5, 7, 11]: p50 is the 2nd smallest (5),
         // p95 and p99 both round up to the 4th (11), and the mean is 26/4 = 6.
         assert_eq!(
@@ -389,7 +397,7 @@ mod tests {
 /// same trace hash.
 #[cfg(test)]
 mod sim {
-    use super::{FNV_BASIS, FNV_PRIME, Samples};
+    use super::{FNV_BASIS, FNV_PRIME, Samples, saturating_nanos, tally};
 
     /// The seed every scenario in this module replays from unless it names its
     /// own. Fixed so a failure is reproducible without a rerun.
@@ -418,12 +426,12 @@ mod sim {
         /// Returns one sample in `1..=1_000` nanoseconds, the range a timer
         /// reads for a cheap call.
         fn sample(&mut self) -> u64 {
-            self.next() % 1_000 + 1
+            (self.next() % 1_000).saturating_add(1)
         }
     }
 
     /// Builds the sample vector for `seed` at `count` samples.
-    fn vector(seed: u64, count: usize) -> Vec<u64> {
+    fn vector(seed: u64, count: u64) -> Vec<u64> {
         let mut rng = Rng::new(seed);
         (0..count).map(|_| rng.sample()).collect()
     }
@@ -438,26 +446,22 @@ mod sim {
         }
         let mut ordered = raw.to_vec();
         ordered.sort_unstable();
-        let count = ordered.len();
-        // The rank is walked with `usize` arithmetic throughout so no sample
-        // count is ever narrowed or widened; `percent` is already clamped
-        // above 100, so the conversion cannot fail.
-        let percent = match usize::try_from(percent.min(100)) {
-            Ok(percent) => percent,
-            Err(_overflow) => return None,
-        };
+        let count = tally(&ordered);
+        // The rank is walked in `u64` throughout, with positions counted by a
+        // `u64` range, so no sample count is ever narrowed or widened.
+        let percent = percent.min(100);
         // The `ceil(p * n / 100)`-th smallest, one-based, walked one sample at a
         // time: count how many samples it takes for the running proportion to
         // reach `percent`, then read that position. The count starts at one so
         // p0 lands on the first sample rather than falling off the front, and
         // p100 needs the whole vector to reach the full proportion.
-        let mut reached = 1_usize;
+        let mut reached = 1_u64;
         let mut chosen = None;
-        for (position, sample) in ordered.iter().enumerate() {
-            while percent.saturating_mul(count) > 100_usize.saturating_mul(reached) {
-                reached += 1;
+        for (sample, position) in ordered.iter().zip(1_u64..) {
+            while percent.saturating_mul(count) > 100_u64.saturating_mul(reached) {
+                reached = reached.saturating_add(1);
             }
-            if reached == position + 1 {
+            if reached == position {
                 chosen = Some(*sample);
                 break;
             }
@@ -472,10 +476,10 @@ mod sim {
         }
         let mut total: u128 = 0;
         for sample in raw {
-            total += u128::from(*sample);
+            total = total.saturating_add(u128::from(*sample));
         }
-        let count = u128::try_from(raw.len()).ok()?;
-        u64::try_from(total / count).ok()
+        let count = u128::from(tally(raw));
+        total.checked_div(count).map(saturating_nanos)
     }
 
     /// The reference trace hash, folded over the same values in the same order.
@@ -494,7 +498,7 @@ mod sim {
         // rests on, so it is checked across the shape space the harness
         // produces: sizes straddling the rank boundaries, at every printed rank
         // and its neighbours, plus the clamped ends.
-        let sizes = [1_usize, 2, 3, 7, 99, 100, 101, 1_000];
+        let sizes = [1_u64, 2, 3, 7, 99, 100, 101, 1_000];
         let ranks = [0_u64, 1, 25, 50, 95, 99, 100, 101, 200, u64::MAX];
         for count in sizes {
             let raw = vector(SEED, count);
@@ -613,11 +617,7 @@ mod sim {
         // particular counts or particular draws is caught inside a single run.
         let mut hashes = Vec::with_capacity(64);
         for seed in 0_u64..64 {
-            let Some(count) = usize::try_from(seed % 37 + 1).ok() else {
-                return Err(format!(
-                    "seed {seed:#x}: derived a count that is not a usize"
-                ));
-            };
+            let count = (seed % 37).saturating_add(1);
             let raw = vector(SEED.wrapping_add(seed), count);
             let samples = Samples {
                 label: "batch".to_owned(),
@@ -665,8 +665,7 @@ mod sim {
         assert_eq!(samples.percentile(50), None);
         assert_eq!(samples.mean(), None);
         assert_eq!(samples.trace_hash(), FNV_BASIS);
-        let mut row = String::new();
-        samples.write_row(&mut row);
+        let row = samples.render_row();
         assert_eq!(
             row.matches('-').count(),
             4,

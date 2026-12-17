@@ -101,7 +101,7 @@ impl Fleet {
     ///
     /// [`BenchError::Flow`], [`BenchError::Store`] or [`BenchError::Host`] with
     /// the stage that refused.
-    pub(crate) fn open(store_dir: &Path, world: Arc<World>) -> Result<Self, BenchError> {
+    pub(crate) fn open(store_dir: &Path, world: &Arc<World>) -> Result<Self, BenchError> {
         let rig = |tenant: &str| -> Result<Rig, BenchError> {
             let host = Host::builder(tenant)
                 .map_err(|source| BenchError::Flow {
@@ -118,7 +118,7 @@ impl Fleet {
                     stage: "build",
                     source,
                 })?;
-            let task = flow_task(Arc::clone(&world)).map_err(|source| BenchError::Flow {
+            let task = flow_task(Arc::clone(world)).map_err(|source| BenchError::Flow {
                 stage: "flow task",
                 source,
             })?;
@@ -136,7 +136,7 @@ impl Fleet {
 
     /// The rig run `ordinal` belongs to, the one of [`tenant_of`].
     pub(crate) fn rig(&self, ordinal: u32) -> &Rig {
-        let [alpha, beta] = &self.rigs;
+        let [ref alpha, ref beta] = self.rigs;
         if ordinal.is_multiple_of(2) {
             alpha
         } else {
@@ -202,25 +202,27 @@ pub(crate) async fn start(rig: &Rig, ordinal: u32) -> Result<Started, BenchError
         checked(ordinal, &report)?;
         return Ok(Started::Finished(Finish::Done));
     }
-    match (report.disposition(), report.error()) {
-        (Disposition::Parked, Some(FlowError::Parked { id, digest, .. })) => {
-            let run = report.run_id().ok_or_else(|| failed(ordinal, &report))?;
-            let digest =
-                Digest::from_hex(digest).map_err(|source| BenchError::Digest { source })?;
-            Ok(Started::Parked(Parking {
-                run,
-                id: id.clone(),
-                digest,
-            }))
-        }
-        (_, Some(FlowError::Throttled { .. })) => {
-            Ok(Started::Finished(Finish::Lost(Loss::Throttled)))
-        }
-        (_, Some(FlowError::Exhausted { .. })) => {
-            Ok(Started::Finished(Finish::Lost(Loss::Exhausted)))
-        }
-        _ => Err(failed(ordinal, &report)),
+    let Some(error) = report.error() else {
+        lgwks_std::trace::debug!(ordinal, "a run failed with no flow error on its report");
+        return Err(failed(ordinal, &report));
+    };
+    let parked = matches!(report.disposition(), Disposition::Parked);
+    if parked && let FlowError::Parked { ref id, ref digest, .. } = *error {
+        let run = report.run_id().ok_or_else(|| failed(ordinal, &report))?;
+        let digest = Digest::from_hex(digest).map_err(|source| BenchError::Digest { source })?;
+        return Ok(Started::Parked(Parking {
+            run,
+            id: id.clone(),
+            digest,
+        }));
     }
+    if matches!(*error, FlowError::Throttled { .. }) {
+        return Ok(Started::Finished(Finish::Lost(Loss::Throttled)));
+    }
+    if matches!(*error, FlowError::Exhausted { .. }) {
+        return Ok(Started::Finished(Finish::Lost(Loss::Exhausted)));
+    }
+    Err(failed(ordinal, &report))
 }
 
 /// Grant a parked approval after `delay` on the rig's clock, then resume the run

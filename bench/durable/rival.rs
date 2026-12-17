@@ -33,9 +33,9 @@ use crate::report::{Envelope, Recovery, RowDoc, TableDoc, Workload, code_lines};
 use crate::rival_config::{Durability, check_durability, config_text, pick_ports};
 use crate::rival_error::RivalError;
 use crate::rival_http::{Attached, Wire, until};
-use crate::rival_proc::{Notices, Outcome, Owned, pump, resident_of};
+use crate::rival_proc::{Notices, Outcome, Owned, pump};
 use crate::rival_wire::{key_of, parse_key, parse_plan};
-use crate::stats::{Summary, micros};
+use crate::stats::{Summary, micros, resident_of};
 use crate::world::{FAILURE_PERCENT, Latencies, World, expected};
 
 /// The Restate worker's own source, counted at build time for the code-size line.
@@ -144,8 +144,8 @@ pub(crate) fn parse_attempts(text: &str) -> Result<(u64, u64), RivalError> {
             lgwks_std::trace::debug!(line, "an attempt line contradicts itself");
             return Err(bad());
         }
-        retries += u64::from(attempt >= 2);
-        injected += u64::from(failed);
+        retries = retries.saturating_add(u64::from(attempt >= 2));
+        injected = injected.saturating_add(u64::from(failed));
     }
     Ok((retries, injected))
 }
@@ -261,7 +261,7 @@ impl Rig {
         let ports = pick_ports()?;
         let text: String = plan
             .iter()
-            .map(|(outside, model)| format!("{outside} {model}\n"))
+            .map(|&(outside, model)| format!("{outside} {model}\n"))
             .collect();
         let plan_file = write_file(dir, PLAN_FILE, &text)?;
         if parse_plan(&text).as_deref() != Some(plan) {
@@ -553,9 +553,9 @@ pub(crate) fn flow(args: &Args, dir: &Path, clock: &Clock) -> Result<(RowDoc, u6
         match sample.finish {
             Finish::Done => {
                 latencies.push(sample.micros);
-                finished += 1;
+                finished = finished.saturating_add(1);
             }
-            Finish::Lost(_) => exhausted += 1,
+            Finish::Lost(_) => exhausted = exhausted.saturating_add(1),
         }
     }
     let latency = Summary::of(&mut latencies);
@@ -667,7 +667,7 @@ pub(crate) fn recover(
         let (parked, took, checked) = round(index, args, root, clock, &mut restarts)?;
         progress(&format!(
             "restate round {} of {}: {parked} runs parked, {took} us from kill to done",
-            index + 1,
+            index.saturating_add(1),
             args.rounds
         ))?;
         parked_per_round.push(parked);
@@ -712,7 +712,7 @@ pub(crate) fn rows(
         progress(&format!("measuring the {} row: {} runs", row.name(), args.runs))?;
         // The deploy samples of an engine with a server: its start, then each restart.
         let mut deploys: Vec<u64> = Vec::new();
-        let mut doc = match row {
+        let mut doc = match *row {
             Row::Lgwks => RowDoc::of_lgwks(&measure::flow(args, &dir, clock.clone())?),
             Row::Restate => {
                 let (started, deployed_us) = flow(args, &dir, clock)?;
@@ -726,8 +726,8 @@ pub(crate) fn rows(
                 context: "making a recovery directory",
                 source,
             })?;
-            doc.recovery = Some(match row {
-                Row::Lgwks => recover_lgwks(args, &rounds, clock.clone(), progress)?.recovery,
+            doc.recovery = Some(match *row {
+                Row::Lgwks => recover_lgwks(args, &rounds, clock, progress)?.recovery,
                 Row::Restate => {
                     let (recovery, restarts) = recover(args, &rounds, clock, progress)?;
                     deploys.extend(restarts);

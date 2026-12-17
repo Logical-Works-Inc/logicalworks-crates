@@ -89,7 +89,7 @@ pub(crate) enum FloodError {
 
 impl std::fmt::Display for FloodError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
+        match *self {
             Self::Tenant(_) => f.write_str("a flood-split tenant name was refused"),
             Self::Refused { tenant, .. } => write!(f, "the {tenant} was refused"),
             Self::Count(_) => f.write_str("the submission count does not fit in u64"),
@@ -108,17 +108,17 @@ impl std::fmt::Display for FloodError {
 
 impl std::error::Error for FloodError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Tenant(source) => Some(source),
-            Self::Refused { source, .. } => Some(source),
-            Self::Count(source) => Some(source),
+        match *self {
+            Self::Tenant(ref source) => Some(source),
+            Self::Refused { ref source, .. } => Some(source),
+            Self::Count(ref source) => Some(source),
             Self::LostTasks { .. } | Self::Empty(_) => None,
         }
     }
 }
 
 /// The neighbour's measured body: fixed arithmetic, sunk so it is not removed.
-async fn neighbour_work() {
+fn neighbour_work() {
     let mut accumulator: u64 = 0;
     for step in 0..2_000_u64 {
         accumulator = accumulator.wrapping_add(step.wrapping_mul(2_654_435_761));
@@ -148,7 +148,7 @@ async fn arm(neighbour: &Tenant, attacker: &Tenant, flood: usize) -> Result<Arm,
         let (arrivals_before, nanos_before, _, _) = supervisor.admission_cost();
         let started = Instant::now();
         supervisor
-            .spawn_for(neighbour, |_token| neighbour_work())
+            .spawn_for(neighbour, |_token| async { neighbour_work() })
             .await
             .map_err(|source| FloodError::Refused {
                 tenant: "neighbour",
@@ -201,7 +201,7 @@ fn rank(sorted: &[u128], nth: usize) -> Result<u128, FloodError> {
 }
 
 /// Run `rounds` paired rounds and report both ratios' p50/p95/p99 and range.
-pub async fn flood_split(rounds: usize) -> Result<(), FloodError> {
+pub(crate) async fn flood_split(rounds: usize) -> Result<(), FloodError> {
     let neighbour = Tenant::new("neighbour").map_err(FloodError::Tenant)?;
     let attacker = Tenant::new("attacker").map_err(FloodError::Tenant)?;
     let mut throughput = Vec::with_capacity(rounds);

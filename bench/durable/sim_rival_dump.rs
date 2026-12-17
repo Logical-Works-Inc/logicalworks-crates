@@ -70,14 +70,9 @@ fn reference(provider: &str, wal: Option<&str>, fsync: Option<&str>) -> Verdict 
     }
 }
 
-/// A refusal as a message.
-fn text_of(error: RivalError) -> String {
-    format!("{error}")
-}
-
 /// What the parser's answer comes to.
 fn verdict_of(dump_text: &str) -> Result<Verdict, String> {
-    let dump = Dump::parse(dump_text).map_err(text_of)?;
+    let dump = Dump::parse(dump_text).map_err(text)?;
     Ok(match durability(&dump) {
         Ok(_) => Verdict::Measured,
         Err(RivalError::DurabilityOff { .. }) => Verdict::Off,
@@ -146,7 +141,7 @@ fn dump_of(
         vec!["[ingress]".to_owned(), "kafka-clusters = []".to_owned()],
     ];
     for at in (1..blocks.len()).rev() {
-        let other = dice.pick(at + 1)?;
+        let other = dice.pick(at.saturating_add(1))?;
         blocks.swap(at, other);
     }
     let mut out = String::new();
@@ -204,7 +199,8 @@ fn sim_dump_config_decision_matches_the_reference_table() -> TestResult {
             if want != got {
                 return Err(format!("seed {seed} round {round}: want {want:?}, got {got:?}\n{dump}"));
             }
-            *seen.entry(format!("{want:?}")).or_insert(0) += 1;
+            let count = seen.entry(format!("{want:?}")).or_insert(0);
+            *count = count.saturating_add(1);
         }
     }
     for kind in ["Measured", "Off", "NotBoolean", "Missing", "Unknown"] {
@@ -263,15 +259,15 @@ fn sim_duplicates_and_junk_are_refused_typed() {
 #[test]
 fn the_real_dump_shape_reads_and_prints_its_setting() -> TestResult {
     let real = "roles = [\n\"http-ingress\",\n\"worker\",\n]\n[bifrost]\ndefault-provider = \"replicated\"\n[bifrost.local]\nrocksdb-disable-wal = false\nrocksdb-disable-wal-fsync = false\n[log-server]\nrocksdb-disable-wal-fsync = false\n";
-    let dump = Dump::parse(real).map_err(text_of)?;
-    let found = durability(&dump).map_err(text_of)?;
+    let dump = Dump::parse(real).map_err(text)?;
+    let found = durability(&dump).map_err(text)?;
     assert_eq!(found.line(), "wal on, fsync on (log-server, provider replicated)");
     let inactive = real.replace(
         "rocksdb-disable-wal = false\nrocksdb-disable-wal-fsync = false\n[log-server]",
         "rocksdb-disable-wal = true\nrocksdb-disable-wal-fsync = true\n[log-server]",
     );
     assert_ne!(inactive, real);
-    let dump = Dump::parse(&inactive).map_err(text_of)?;
+    let dump = Dump::parse(&inactive).map_err(text)?;
     assert!(durability(&dump).is_ok());
     Ok(())
 }
@@ -305,8 +301,8 @@ fn sim_config_text_refuses_hostile_paths_and_binds_loopback() -> TestResult {
             name.push_str(alphabet.get(dice.pick(alphabet.len())?).ok_or("the draw left the alphabet")?);
         }
         let path = PathBuf::from(format!("/work/{name}"));
-        let written = config_text(&path, &ports).map_err(text_of)?;
-        let dump = Dump::parse(&written).map_err(text_of)?;
+        let written = config_text(&path, &ports).map_err(text)?;
+        let dump = Dump::parse(&written).map_err(text)?;
         assert_eq!(dump.get("", "base-dir"), Some(format!("'{}'", path.display()).as_str()));
         for (section, port) in [("", 1_000), ("ingress", 2_000), ("admin", 3_000)] {
             let bound = dump.get(section, "bind-address").ok_or("no bind-address")?;
@@ -327,7 +323,7 @@ fn sim_picked_ports_are_distinct_and_nonzero() -> TestResult {
         let mut all = [ports.node, ports.ingress, ports.admin, ports.worker];
         all.sort_unstable();
         assert!(all.iter().all(|port| *port != 0));
-        assert!(all.windows(2).all(|pair| pair[0] != pair[1]), "{all:?}");
+        assert!(all.windows(2).all(|pair| pair.first() != pair.get(1)),"{all:?}");
     }
     Ok(())
 }

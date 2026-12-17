@@ -8,6 +8,7 @@
 
 use std::cell::Cell;
 use std::collections::{BTreeSet, HashSet};
+use std::fmt::Write as _;
 use std::io::Cursor;
 use std::time::Duration;
 
@@ -16,12 +17,7 @@ use crate::rival_error::RivalError;
 use crate::rival_http::{Attached, parse_attach, until};
 use crate::rival_proc::{Notices, Outcome, pump};
 use crate::rival_wire::{key_of, parse_key, parse_plan};
-use crate::sim_kit::{Dice, TestResult};
-
-/// A refusal as a message.
-fn text_of(error: RivalError) -> String {
-    format!("{error}")
-}
+use crate::sim_kit::{Dice, TestResult, text};
 
 /// A key reads back to what made it, over seeded tenants (dashes and digits in
 /// them included) and the ends of the run-number range.
@@ -30,7 +26,7 @@ fn sim_keys_read_back_to_their_tenant_and_run() -> TestResult {
     let mut dice = Dice::new(5);
     let parts = ["alpha", "beta", "a-b", "x-1", "7", "é", "-"];
     for _ in 0..500 {
-        let tenant = *parts.get(dice.pick(parts.len())?).ok_or("draw")?;
+        let tenant = *dice.choose(&parts)?;
         let ordinal = match dice.pick(4)? {
             0 => 0,
             1 => u32::MAX,
@@ -71,9 +67,9 @@ fn sim_plan_files_read_back_or_refuse_whole() -> TestResult {
         let plan: Vec<(u32, u32)> = (0..dice.pick(40)?)
             .map(|_| Ok((dice.small(6)?, dice.small(6)?)))
             .collect::<Result<_, String>>()?;
-        let text: String = plan.iter().map(|(a, b)| format!("{a} {b}\n")).collect();
-        assert_eq!(parse_plan(&text), Some(plan.clone()));
-        let crlf = text.replace('\n', "\r\n");
+        let written: String = plan.iter().map(|&(first, second)| format!("{first} {second}\n")).collect();
+        assert_eq!(parse_plan(&written), Some(plan.clone()));
+        let crlf = written.replace('\n', "\r\n");
         assert_eq!(parse_plan(&crlf), Some(plan));
     }
     for bad in ["1", "1 2 3", "a b", "-1 2", "1  2", " 1 2", "1 2 ", "99999999999 1", "1 2\n\n3 4\n"] {
@@ -124,15 +120,15 @@ fn sim_attach_answers_are_classed_like_the_reference() -> TestResult {
     for _ in 0..3_000 {
         let (status, body, want) = attach_case(&mut dice)?;
         let got = parse_attach(status, &body);
-        let class = match &got {
-            Ok(Attached::Done(value)) => Class::Done(*value),
+        let class = match got {
+            Ok(Attached::Done(value)) => Class::Done(value),
             Ok(Attached::Failed { .. }) => Class::Failed,
             Err(RivalError::Status { .. }) => Class::Status,
             Err(RivalError::AttachMalformed { .. }) => Class::Malformed,
-            Err(other) => return Err(format!("an unexpected refusal: {other}")),
+            Err(ref other) => return Err(format!("an unexpected refusal: {other}")),
         };
         assert_eq!(class, want, "{status} {:?}", String::from_utf8_lossy(&body));
-        if let Err(RivalError::AttachMalformed { body: kept, .. }) = &got {
+        if let Err(RivalError::AttachMalformed { body: ref kept, .. }) = got {
             assert!(kept.chars().count() <= 200);
         }
     }
@@ -162,7 +158,7 @@ fn notice_stream(dice: &mut Dice, keys: &[String]) -> Result<(Vec<u8>, Heard), S
         lost: HashSet::new(),
     };
     for _ in 0..dice.pick(30)? {
-        let key = keys.get(dice.pick(keys.len())?).ok_or("draw")?;
+        let key = dice.choose(keys)?;
         let end = if dice.pick(2)? == 0 { "\r\n" } else { "\n" };
         match dice.pick(8)? {
             0..=2 => {
@@ -195,7 +191,7 @@ fn sim_notices_are_heard_like_the_reference_model() -> TestResult {
     for round in 0..600 {
         let (bytes, heard) = notice_stream(&mut dice, &keys)?;
         let notices = Notices::default();
-        pump(Cursor::new(bytes.clone()), &notices).map_err(text_of)?;
+        pump(Cursor::new(bytes.clone()), &notices).map_err(text)?;
         for key in &keys {
             let want = if heard.lost.contains(key) {
                 Some(Outcome::Lost)
@@ -221,8 +217,8 @@ fn sim_notices_are_heard_like_the_reference_model() -> TestResult {
 #[test]
 fn a_taken_notice_is_not_heard_twice() -> TestResult {
     let notices = Notices::default();
-    pump(Cursor::new(b"parked alpha-4\n".to_vec()), &notices).map_err(text_of)?;
-    assert_eq!(notices.wait_for("alpha-4", Duration::ZERO).map_err(text_of)?, Outcome::Parked);
+    pump(Cursor::new(b"parked alpha-4\n".to_vec()), &notices).map_err(text)?;
+    assert_eq!(notices.wait_for("alpha-4", Duration::ZERO).map_err(text)?, Outcome::Parked);
     assert!(notices.wait_for("alpha-4", Duration::ZERO).is_err());
     Ok(())
 }
@@ -234,33 +230,36 @@ fn a_taken_notice_is_not_heard_twice() -> TestResult {
 fn sim_until_is_bounded_and_keeps_the_last_cause() -> TestResult {
     let mut dice = Dice::new(41);
     for round in 0..1_000 {
-        let tries = 1 + dice.small(8)?;
-        let script: Vec<u32> = (0..tries + 3).map(|_| dice.small(6)).collect::<Result<_, _>>()?;
+        let tries = dice.small(8)?.saturating_add(1);
+        let script: Vec<u32> = (0..tries.saturating_add(3)).map(|_| dice.small(6)).collect::<Result<_, _>>()?;
         // 0 means yes, 1 an error, anything else a no.
         let calls = Cell::new(0_u32);
         let pauses = Cell::new(0_u32);
-        let pause = |_gap: Duration| pauses.set(pauses.get() + 1);
+        let pause = |_gap: Duration| pauses.set(pauses.get().saturating_add(1));
         let got = until("a test door", tries, Duration::from_millis(1), &pause, || {
             let at = calls.get();
-            calls.set(at + 1);
-            let step = usize::try_from(at).ok().and_then(|index| script.get(index));
+            calls.set(at.saturating_add(1));
+            let step = script
+                .iter()
+                .zip(0_u32..)
+                .find_map(|(&step, index)| (index == at).then_some(step));
             match step {
                 Some(0) => Ok(true),
                 Some(1) => Err(RivalError::Notices { reason: "an error" }),
                 _ => Ok(false),
             }
         });
-        let window: Vec<u32> = script.iter().copied().take(usize::try_from(tries).map_err(|e| e.to_string())?).collect();
+        let window: Vec<u32> = script.iter().copied().take(usize::try_from(tries).map_err(text)?).collect();
         let first_yes = window.iter().position(|step| *step == 0);
         match first_yes {
             Some(at) => {
                 assert!(got.is_ok(), "round {round}");
-                assert_eq!(calls.get() as usize, at + 1);
-                assert_eq!(pauses.get() as usize, at);
+                assert_eq!(usize::try_from(calls.get()).map_err(text)?, at.saturating_add(1));
+                assert_eq!(usize::try_from(pauses.get()).map_err(text)?, at);
             }
             None => {
                 assert_eq!(calls.get(), tries, "round {round}");
-                assert_eq!(pauses.get(), tries - 1);
+                assert_eq!(pauses.get(), tries.saturating_sub(1));
                 let kept_error = window.contains(&1);
                 match got {
                     Err(RivalError::Notices { .. }) => assert!(kept_error, "round {round}"),
@@ -285,7 +284,7 @@ fn sim_attempt_logs_count_like_the_model() -> TestResult {
         let mut seen: BTreeSet<(u32, u32)> = BTreeSet::new();
         for _ in 0..dice.pick(60)? {
             let run = dice.small(50)?;
-            let attempt = 1 + dice.small(5)?;
+            let attempt = dice.small(5)?.saturating_add(1);
             if !seen.insert((run, attempt)) {
                 continue;
             }
@@ -293,11 +292,12 @@ fn sim_attempt_logs_count_like_the_model() -> TestResult {
             if !fails && attempt < 2 {
                 continue;
             }
-            log.push_str(&format!("{} s3-outside {attempt} {}\n", key_of("alpha", run), if fails { "failed" } else { "ok" }));
-            retries += u64::from(attempt >= 2);
-            failed += u64::from(fails);
+            let verdict = if fails { "failed" } else { "ok" };
+            writeln!(log, "{} s3-outside {attempt} {verdict}", key_of("alpha", run)).map_err(text)?;
+            retries = retries.saturating_add(u64::from(attempt >= 2));
+            failed = failed.saturating_add(u64::from(fails));
         }
-        assert_eq!(parse_attempts(&log).map_err(text_of)?, (retries, failed), "round {round}");
+        assert_eq!(parse_attempts(&log).map_err(text)?, (retries, failed), "round {round}");
     }
     for bad in [
         "alpha-1 s3-outside 1 ok\n",
@@ -318,12 +318,12 @@ fn sim_attempt_logs_count_like_the_model() -> TestResult {
 /// takes, and a manifest without the pin is refused.
 #[test]
 fn the_sdk_version_is_the_manifest_pin() -> TestResult {
-    let real = sdk_version(include_str!("../Cargo.toml")).map_err(|e| e.line())?;
+    let real = sdk_version(include_str!("../Cargo.toml")).map_err(|error| error.line())?;
     assert_eq!(real, "0.13.0");
     let spaced = "[dependencies]\n  restate-sdk = \"=1.2.3\" # gap: x\n";
-    assert_eq!(sdk_version(spaced).map_err(|e| e.line())?, "1.2.3");
+    assert_eq!(sdk_version(spaced).map_err(|error| error.line())?, "1.2.3");
     let table = "[dependencies]\nrestate-sdk = { version = \"=4.5.6\", default-features = false, features = [\"x\"] } # gap\n";
-    assert_eq!(sdk_version(table).map_err(|e| e.line())?, "4.5.6");
+    assert_eq!(sdk_version(table).map_err(|error| error.line())?, "4.5.6");
     for bad in [
         "",
         "restate-sdk = \"1.2.3\"\n",

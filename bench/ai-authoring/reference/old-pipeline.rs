@@ -21,9 +21,7 @@ async fn run_stage(stage: Stage, name: StageName) -> Result<Artifact, PipelineEr
     stage
         .run(name)
         .await
-        .map_err(|error| match error {
-            StageError::Stage { name } => PipelineError::Stage { name },
-        })
+        .map_err(|error: StageError| PipelineError::Stage { name: error.name() })
 }
 
 pub async fn solve(stage: Stage, deadline: Duration) -> Result<Published, PipelineError> {

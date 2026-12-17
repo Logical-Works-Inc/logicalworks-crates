@@ -42,11 +42,23 @@ fn planned_delay(seed: u64, index: u32) -> Duration {
 
 /// Why a durable unit did not produce its value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum UnitError {    /// The unit at this index was configured to fail.
+#[non_exhaustive]
+pub enum UnitError {
+    /// The unit at this index was configured to fail.
     Unit {
         /// The unit's index, which is its identity.
         index: u32,
     },
+}
+
+impl UnitError {
+    /// The index of the unit that failed.
+    #[must_use]
+    pub const fn index(self) -> u32 {
+        match self {
+            Self::Unit { index } => index,
+        }
+    }
 }
 
 impl fmt::Display for UnitError {
@@ -66,6 +78,7 @@ impl std::error::Error for UnitError {}
 /// copies drift. New references re-export this; model authors write their own
 /// from the prompt.
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum RecoveryError {
     /// The overall deadline passed before the total resolved.
     Deadline,
@@ -74,7 +87,10 @@ pub enum RecoveryError {
     /// The run has no repair ledger to resume against.
     NoLedger,
     /// A unit failed, naming the unit's index.
-    Unit { index: u32 },
+    Unit {
+        /// The failed unit's index.
+        index: u32,
+    },
 }
 
 /// A point-in-time reading of the unit instrumentation.
@@ -115,8 +131,15 @@ impl UnitStats {
     /// and replayed.
     #[must_use]
     pub fn runs(&self, index: u32) -> Option<u32> {
-        let index = usize::try_from(index).ok()?;
-        self.body_runs.get(index).copied()
+        match usize::try_from(index) {
+            Ok(position) => self.body_runs.get(position).copied(),
+            Err(error) => {
+                crate::diagnostic(format_args!(
+                    "unit {index} cannot index a counter on this target: {error}"
+                ));
+                None
+            }
+        }
     }
 
     /// The per-index body-run counters, in index order.
@@ -183,24 +206,19 @@ impl UnitCounters {
     /// that never happened.
     fn count_body(&self, index: u32) -> Result<(), FlowError> {
         let counters = self.lock();
-        let counted = match usize::try_from(index) {
-            Ok(index) => match counters.get(index) {
-                Some(slot) => {
-                    slot.fetch_add(1, Ordering::AcqRel);
-                    true
-                }
-                None => false,
-            },
-            Err(_overflow) => false,
-        };
-        if counted {
-            Ok(())
-        } else {
-            Err(FlowError::failed(format_args!(
+        let position = usize::try_from(index).map_err(|error| {
+            FlowError::failed(format_args!(
+                "unit {index} cannot index a counter on this target: {error}"
+            ))
+        })?;
+        let slot = counters.get(position).ok_or_else(|| {
+            FlowError::failed(format_args!(
                 "unit {index} has no counter in a world of {} units",
                 counters.len()
-            )))
-        }
+            ))
+        })?;
+        slot.fetch_add(1, Ordering::AcqRel);
+        Ok(())
     }
 }
 
@@ -245,7 +263,7 @@ pub fn unit_step(index: u32) -> String {
 ///
 /// Cloneable and shareable: cloning shares every counter, so a solution that
 /// moves clones into concurrent futures is observed as one world.
-#[derive(Clone)]
+#[derive(Debug, Clone)]
 pub struct World {
     /// The shared unit instrumentation.
     units: Arc<UnitCounters>,

@@ -119,7 +119,12 @@ impl std::error::Error for PoolError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match *self {
             Self::Io { ref source, .. } => Some(source),
-            _ => None,
+            Self::Http { .. }
+            | Self::Status { .. }
+            | Self::EmptyBurst { .. }
+            | Self::Overran { .. }
+            | Self::Panicked { .. }
+            | Self::Poisoned => None,
         }
     }
 }
@@ -172,9 +177,15 @@ struct Burst {
 }
 
 /// Sort a copy and read one quantile, or `None` when there is nothing to read.
-fn quantile(sorted: &[u128], ratio: f64) -> Option<u128> {
+///
+/// The rank is `round(last * percent / 100)`, worked in integers so no float
+/// rounds a half-way rank the wrong way.
+fn quantile(sorted: &[u128], percent: usize) -> Option<u128> {
     let last = sorted.len().checked_sub(1)?;
-    let at = (last as f64 * ratio).round() as usize;
+    let at = last
+        .saturating_mul(percent)
+        .saturating_add(50)
+        .div_euclid(100);
     sorted.get(at.min(last)).copied()
 }
 
@@ -182,7 +193,7 @@ fn quantile(sorted: &[u128], ratio: f64) -> Option<u128> {
 ///
 /// A panic payload can carry anything the fixture thread formatted, so the
 /// failure names the fixture instead of echoing the payload.
-fn panic_message(payload: Box<dyn std::any::Any + Send>) -> String {
+fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
     match payload.downcast_ref::<&str>() {
         Some(text) => (*text).to_owned(),
         None => match payload.downcast_ref::<String>() {
@@ -197,9 +208,9 @@ fn report(name: &'static str, burst: &Burst) -> Result<(u128, u128, u128), PoolE
     let mut sorted = burst.latencies_us.clone();
     sorted.sort_unstable();
     let (Some(p50), Some(p95), Some(p99)) = (
-        quantile(&sorted, 0.50),
-        quantile(&sorted, 0.95),
-        quantile(&sorted, 0.99),
+        quantile(&sorted, 50),
+        quantile(&sorted, 95),
+        quantile(&sorted, 99),
     ) else {
         lgwks_std::trace::error!(name, "the burst recorded no latencies");
         return Err(PoolError::EmptyBurst { burst: name });
@@ -238,11 +249,129 @@ fn join_fixture(
     match handle.join() {
         Ok(served) => served.map_err(io("serving the bench fixture")),
         Err(payload) => {
-            let message = panic_message(payload);
+            let message = panic_message(payload.as_ref());
             lgwks_std::trace::error!(thread = thread.as_str(), %message, "a bench fixture thread panicked");
             Err(PoolError::Panicked { thread, message })
         }
     }
+}
+
+/// The connection threads the fixture server started, kept to be joined.
+type Handlers = Arc<std::sync::Mutex<Vec<std::thread::JoinHandle<std::io::Result<()>>>>>;
+
+/// Start the fixture server: accept connections until `stop`, one thread each.
+fn spawn_server(
+    listener: TcpListener,
+    accepts: Arc<AtomicUsize>,
+    served: Arc<AtomicUsize>,
+    stop: Arc<AtomicBool>,
+    handlers: Handlers,
+) -> Result<std::thread::JoinHandle<std::io::Result<()>>, PoolError> {
+    std::thread::Builder::new()
+        .name("lgwks-bench-http-pool-server".to_owned())
+        .spawn(move || -> std::io::Result<()> {
+            for stream in listener.incoming() {
+                if stop.load(Ordering::SeqCst) {
+                    return Ok(());
+                }
+                let stream = stream?;
+                accepts.fetch_add(1, Ordering::SeqCst);
+                let served = Arc::clone(&served);
+                let handler = std::thread::Builder::new()
+                    .name("lgwks-bench-http-pool-conn".to_owned())
+                    .spawn(move || serve_connection(stream, &served))?;
+                let Ok(mut held) = handlers.lock() else {
+                    lgwks_std::trace::error!("bench handler list poisoned");
+                    return Err(std::io::Error::other(
+                        "bench handler list poisoned: the fixture cannot track its threads",
+                    ));
+                };
+                held.push(handler);
+            }
+            Ok(())
+        })
+        .map_err(io("starting the fixture server"))
+}
+
+/// Warm up the process-global TLS and allocator state so the measured bursts do
+/// not pay for first use.
+///
+/// The warm client is dropped right away: a pooled client that lived on would
+/// hold its keep-alive connection open and the server thread serving it would
+/// never join.
+fn warm_up(url: &str) -> Result<(), PoolError> {
+    let warm = lgwks_std::http::Client::new(lgwks_std::http::Options::default())
+        .map_err(http("building the warm-up client"))?;
+    let warmed = warm
+        .get_with(url, warm.options())
+        .map_err(http("the warm-up request"))?;
+    if warmed.status() != 200 {
+        lgwks_std::trace::error!(status = warmed.status(), "the warm-up request failed");
+        return Err(PoolError::Status {
+            burst: "warm-up",
+            status: warmed.status().to_string(),
+        });
+    }
+    Ok(())
+}
+
+/// The burst through one pooled client, whose pool is pinned to the values
+/// `PoolConfig::default` carries (ureq's own): the burst measures pooling
+/// behavior, so the configuration it measures is written down, not inherited
+/// silently.
+fn pooled_burst(url: &str, accepts: &AtomicUsize, requests: usize) -> Result<Burst, PoolError> {
+    let pool = lgwks_std::http::PoolConfig::default()
+        .max_idle_connections(10)
+        .max_idle_connections_per_host(3)
+        .max_idle_age(Duration::from_secs(15));
+    let before = accepts.load(Ordering::SeqCst);
+    let client = lgwks_std::http::Client::with_pool(lgwks_std::http::Options::default(), pool)
+        .map_err(http("building the pooled client"))?;
+    let mut latencies_us = Vec::with_capacity(requests);
+    for _ in 0..requests {
+        let started = Instant::now();
+        let response = client
+            .get_with(url, client.options())
+            .map_err(http("a pooled request"))?;
+        if response.status() != 200 {
+            lgwks_std::trace::error!(status = response.status(), "pooled burst saw a failure");
+            return Err(PoolError::Status {
+                burst: "pooled",
+                status: response.status().to_string(),
+            });
+        }
+        latencies_us.push(started.elapsed().as_micros());
+    }
+    drop(client);
+    Ok(Burst {
+        latencies_us,
+        accepts: accepts.load(Ordering::SeqCst).saturating_sub(before),
+    })
+}
+
+/// The burst through the one-shot free function, one agent per call.
+fn one_shot_burst(url: &str, accepts: &AtomicUsize, requests: usize) -> Result<Burst, PoolError> {
+    let before = accepts.load(Ordering::SeqCst);
+    let mut latencies_us = Vec::with_capacity(requests);
+    for _ in 0..requests {
+        let started = Instant::now();
+        let response = lgwks_std::http::get(url).map_err(http("a one-shot request"))?;
+        if response.status() != 200 {
+            lgwks_std::trace::error!(
+                status = response.status(),
+                "one-shot burst saw a failure"
+            );
+            return Err(PoolError::Status {
+                burst: "one-shot",
+                status: response.status().to_string(),
+            });
+        }
+        latencies_us.push(started.elapsed().as_micros());
+    }
+    Ok(Burst {
+        latencies_us,
+        accepts: accepts.load(Ordering::SeqCst).saturating_sub(before),
+    })
 }
 
 fn main() -> Result<(), PoolError> {
@@ -259,126 +388,25 @@ fn main() -> Result<(), PoolError> {
     let stop = Arc::new(AtomicBool::new(false));
     let url = format!("http://{bound}/");
 
-    let handlers: Arc<std::sync::Mutex<Vec<std::thread::JoinHandle<std::io::Result<()>>>>> =
-        Arc::new(std::sync::Mutex::new(Vec::new()));
-    let server = std::thread::Builder::new()
-        .name("lgwks-bench-http-pool-server".to_owned())
-        .spawn({
-            let accepts = Arc::clone(&accepts);
-            let served = Arc::clone(&served);
-            let stop = Arc::clone(&stop);
-            let handlers = Arc::clone(&handlers);
-            move || -> std::io::Result<()> {
-                for stream in listener.incoming() {
-                    if stop.load(Ordering::SeqCst) {
-                        return Ok(());
-                    }
-                    let stream = stream?;
-                    accepts.fetch_add(1, Ordering::SeqCst);
-                    let served = Arc::clone(&served);
-                    let handler = std::thread::Builder::new()
-                        .name("lgwks-bench-http-pool-conn".to_owned())
-                        .spawn(move || serve_connection(stream, &served))?;
-                    let Ok(mut held) = handlers.lock() else {
-                        lgwks_std::trace::error!("bench handler list poisoned");
-                        return Err(std::io::Error::other(
-                            "bench handler list poisoned: the fixture cannot track its threads",
-                        ));
-                    };
-                    held.push(handler);
-                }
-                Ok(())
-            }
-        })
-        .map_err(io("starting the fixture server"))?;
+    let handlers: Handlers = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let server = spawn_server(
+        listener,
+        Arc::clone(&accepts),
+        Arc::clone(&served),
+        Arc::clone(&stop),
+        Arc::clone(&handlers),
+    )?;
 
-    // Warm up the process-global TLS and allocator state so the measured
-    // bursts do not pay for first use. The warm client is dropped right
-    // away: a pooled client that lived on would hold its keep-alive
-    // connection open and the server thread serving it would never join.
-    let warm = lgwks_std::http::Client::new(lgwks_std::http::Options::default())
-        .map_err(http("building the warm-up client"))?;
-    {
-        let warmed = warm
-            .get_with(&url, warm.options())
-            .map_err(http("the warm-up request"))?;
-        if warmed.status() != 200 {
-            lgwks_std::trace::error!(status = warmed.status(), "the warm-up request failed");
-            return Err(PoolError::Status {
-                burst: "warm-up",
-                status: warmed.status().to_string(),
-            });
-        }
-        let _client = warm;
-    }
-
-    // The pool under measurement, pinned to the values
-    // `PoolConfig::default` carries (ureq's own): the burst below measures
-    // pooling behavior, so the configuration it measures is written down,
-    // not inherited silently.
-    let pool = lgwks_std::http::PoolConfig::default()
-        .max_idle_connections(10)
-        .max_idle_connections_per_host(3)
-        .max_idle_age(Duration::from_secs(15));
-
-    let pooled = |requests: usize| -> Result<Burst, PoolError> {
-        let before = accepts.load(Ordering::SeqCst);
-        let client = lgwks_std::http::Client::with_pool(lgwks_std::http::Options::default(), pool)
-            .map_err(http("building the pooled client"))?;
-        let mut latencies_us = Vec::with_capacity(requests);
-        for _ in 0..requests {
-            let started = Instant::now();
-            let response = client
-                .get_with(&url, client.options())
-                .map_err(http("a pooled request"))?;
-            if response.status() != 200 {
-                lgwks_std::trace::error!(status = response.status(), "pooled burst saw a failure");
-                return Err(PoolError::Status {
-                    burst: "pooled",
-                    status: response.status().to_string(),
-                });
-            }
-            latencies_us.push(started.elapsed().as_micros());
-        }
-        drop(client);
-        Ok(Burst {
-            latencies_us,
-            accepts: accepts.load(Ordering::SeqCst).saturating_sub(before),
-        })
-    };
-
-    let one_shot = |requests: usize| -> Result<Burst, PoolError> {
-        let before = accepts.load(Ordering::SeqCst);
-        let mut latencies_us = Vec::with_capacity(requests);
-        for _ in 0..requests {
-            let started = Instant::now();
-            let response = lgwks_std::http::get(&url).map_err(http("a one-shot request"))?;
-            if response.status() != 200 {
-                lgwks_std::trace::error!(
-                    status = response.status(),
-                    "one-shot burst saw a failure"
-                );
-                return Err(PoolError::Status {
-                    burst: "one-shot",
-                    status: response.status().to_string(),
-                });
-            }
-            latencies_us.push(started.elapsed().as_micros());
-        }
-        Ok(Burst {
-            latencies_us,
-            accepts: accepts.load(Ordering::SeqCst).saturating_sub(before),
-        })
-    };
+    warm_up(&url)?;
 
     let timeout = Duration::from_secs(120);
-    let deadline = Instant::now() + timeout;
-    let pooled = pooled(requests)?;
-    if Instant::now() > deadline {
+    let started = Instant::now();
+    let pooled = pooled_burst(&url, &accepts, requests)?;
+    if started.elapsed() > timeout {
         lgwks_std::trace::error!(?timeout, "pooled burst overran its deadline");
         return Err(PoolError::Overran { deadline: timeout });
     }
-    let single = one_shot(requests)?;
+    let single = one_shot_burst(&url, &accepts, requests)?;
 
     say(&format!(
         "keep-alive burst of {requests} sequential GETs, loopback, this host:"

@@ -248,8 +248,13 @@ impl DebugConfig {
         })?;
         let service_name = self.service_name.clone();
         let format = self.format;
+        // A failed event write is reported by `tracing-subscriber` through
+        // `eprintln!`, which panics when standard error is the stream that failed
+        // (a closed pipe, a full disk): the process would die for a log line
+        // (`a_dead_standard_error_never_panics_a_traced_process`).
         let builder = tracing_subscriber::fmt()
             .with_writer(std::io::stderr)
+            .log_internal_errors(false)
             .with_env_filter(filter)
             .with_ansi(self.ansi)
             .with_target(self.shown.targets)

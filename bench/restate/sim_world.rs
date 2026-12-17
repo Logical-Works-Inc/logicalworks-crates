@@ -62,27 +62,28 @@ fn sim_local_steps_log_one_line_per_execution() -> Result<(), String> {
     for seed in 1..=25_u64 {
         let scratch = Scratch::new(&format!("steps-{seed}"))?;
         let plan = scratch.0.join("plan.txt");
-        std::fs::write(&plan, "0 0\n".repeat(8)).map_err(|e| e.to_string())?;
+        std::fs::write(&plan, "0 0\n".repeat(8)).map_err(|error| error.to_string())?;
         let (steps, attempts) = (scratch.0.join("exec.log"), scratch.0.join("attempts.log"));
-        let world = World::load(&plan, Some(&steps), &attempts, clock()).map_err(|e| e.to_string())?;
+        let world = World::load(&plan, Some(&steps), &attempts, clock()).map_err(|error| error.to_string())?;
         let mut stream = Seeded::from_seed(seed);
         let mut model = std::collections::BTreeMap::new();
         for _ in 0..200 {
-            let ordinal = u32::try_from(stream.below(8).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
-            let at = usize::try_from(stream.below(5).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
-            let step = [LOGGED[0], LOGGED[1], LOGGED[3], LOGGED[4], LOGGED[6]][at];
+            let ordinal = u32::try_from(stream.below(8).map_err(|error| error.to_string())?).map_err(|error| error.to_string())?;
+            let at = usize::try_from(stream.below(5).map_err(|error| error.to_string())?).map_err(|error| error.to_string())?;
+            let logged = [LOGGED[0], LOGGED[1], LOGGED[3], LOGGED[4], LOGGED[6]];
+            let step = logged.get(at).copied().ok_or_else(|| format!("step {at} is not logged"))?;
             let tenant = if ordinal % 2 == 0 { "alpha" } else { "beta" };
-            world.ran(tenant, ordinal, step).map_err(|e| e.to_string())?;
+            world.ran(tenant, ordinal, step).map_err(|error| error.to_string())?;
             *model.entry(format!("{tenant} {ordinal} {step}")).or_insert(0_u32) += 1;
         }
-        let log = std::fs::read_to_string(&steps).map_err(|e| e.to_string())?;
+        let log = std::fs::read_to_string(&steps).map_err(|error| error.to_string())?;
         let mut seen = std::collections::BTreeMap::new();
         for line in log.lines() {
             assert_eq!(line.split(' ').count(), 3, "{line}");
             *seen.entry(line.to_owned()).or_insert(0_u32) += 1;
         }
         assert_eq!(seen, model, "seed {seed}");
-        assert!(!attempts.exists() || std::fs::read_to_string(&attempts).map_err(|e| e.to_string())?.is_empty());
+        assert!(!attempts.exists() || std::fs::read_to_string(&attempts).map_err(|error| error.to_string())?.is_empty());
     }
     Ok(())
 }
@@ -93,10 +94,10 @@ fn sim_local_steps_log_one_line_per_execution() -> Result<(), String> {
 fn a_world_without_a_step_log_writes_none() -> Result<(), String> {
     let scratch = Scratch::new("nosteps")?;
     let plan = scratch.0.join("plan.txt");
-    std::fs::write(&plan, "0 0\n").map_err(|e| e.to_string())?;
+    std::fs::write(&plan, "0 0\n").map_err(|error| error.to_string())?;
     let attempts = scratch.0.join("attempts.log");
-    let world = World::load(&plan, None, &attempts, clock()).map_err(|e| e.to_string())?;
-    world.ran("alpha", 0, LOGGED[0]).map_err(|e| e.to_string())?;
+    let world = World::load(&plan, None, &attempts, clock()).map_err(|error| error.to_string())?;
+    world.ran("alpha", 0, LOGGED[0]).map_err(|error| error.to_string())?;
     assert!(!scratch.0.join("exec.log").exists());
     Ok(())
 }
@@ -109,26 +110,26 @@ fn a_world_without_a_step_log_writes_none() -> Result<(), String> {
 fn a_call_waits_on_the_world_clock_and_not_on_real_time() -> Result<(), String> {
     let scratch = Scratch::new("clock")?;
     let plan = scratch.0.join("plan.txt");
-    std::fs::write(&plan, "0 0\n").map_err(|e| e.to_string())?;
+    std::fs::write(&plan, "0 0\n").map_err(|error| error.to_string())?;
     for (call, latency, step, want) in [
         (Call::Outside, Duration::from_millis(2), "s3-outside", 1_u64),
         (Call::Model, Duration::from_millis(20), "s6-model", 2_u64),
     ] {
         let clock = clock();
         let attempts = scratch.0.join(format!("attempts-{step}.log"));
-        let world = World::load(&plan, None, &attempts, clock.clone()).map_err(|e| e.to_string())?;
+        let world = World::load(&plan, None, &attempts, clock.clone()).map_err(|error| error.to_string())?;
         let mut waiting = std::pin::pin!(world.call(call, "alpha", 0, step));
         let mut context = Context::from_waker(Waker::noop());
         assert!(waiting.as_mut().poll(&mut context).is_pending(), "{step}");
         assert!(clock.has_waiters(), "{step} is not parked on the clock");
         clock
             .advance(latency.saturating_sub(Duration::from_nanos(1)))
-            .map_err(|e| e.to_string())?;
+            .map_err(|error| error.to_string())?;
         assert!(waiting.as_mut().poll(&mut context).is_pending(), "{step}: one ns short answered");
-        clock.advance(Duration::from_nanos(1)).map_err(|e| e.to_string())?;
+        clock.advance(Duration::from_nanos(1)).map_err(|error| error.to_string())?;
         match waiting.as_mut().poll(&mut context) {
             Poll::Ready(Ok(value)) => assert_eq!(value, want, "{step}"),
-            other => return Err(format!("{step}: the advance onto the latency gave {other:?}")),
+            other @ (Poll::Ready(Err(_)) | Poll::Pending) => return Err(format!("{step}: the advance onto the latency gave {other:?}")),
         }
     }
     Ok(())
@@ -142,7 +143,7 @@ fn sim_hostile_plan_files_are_refused_typed() -> Result<(), String> {
     let attempts = scratch.0.join("attempts.log");
     for (at, bad) in ["1 2 3\n", "-1 2\n", "x y\n", "1\n", "0 0\n1  1\n"].iter().enumerate() {
         let plan = scratch.0.join(format!("plan-{at}.txt"));
-        std::fs::write(&plan, bad).map_err(|e| e.to_string())?;
+        std::fs::write(&plan, bad).map_err(|error| error.to_string())?;
         let refused = World::load(&plan, None, &attempts, clock());
         assert!(matches!(refused, Err(WorldError::PlanMalformed)), "{bad:?}");
     }

@@ -20,7 +20,7 @@ use crate::fleet::{Finish, Fleet, grant_and_resume, tenant_of};
 use crate::measure::{flow, measure};
 use crate::recover::check_steps;
 use crate::report::{flow_text, json};
-use crate::sim_kit::{TestResult, driven, line, parked, sim_clock};
+use crate::sim_kit::{TestResult, driven, line, parked, sim_clock, text};
 use crate::workdir::Workdir;
 use crate::world::{ATTEMPTS, AppendLog, FAILURE_PERCENT, Faults, Latencies, World};
 
@@ -28,11 +28,11 @@ use crate::world::{ATTEMPTS, AppendLog, FAILURE_PERCENT, Faults, Latencies, Worl
 /// whether the run is given up on the exhausted call.
 fn per_run(plan: Faults) -> (u64, u64, bool) {
     let top = u64::from(ATTEMPTS.get());
-    let (mut injected, mut retries) = (0, 0);
+    let (mut injected, mut retries) = (0_u64, 0_u64);
     for failing in [plan.outside, plan.model] {
         let failing = u64::from(failing);
-        injected += failing;
-        retries += failing.min(top - 1);
+        injected = injected.saturating_add(failing);
+        retries = retries.saturating_add(failing.min(top.saturating_sub(1)));
         if failing >= top {
             return (injected, retries, true);
         }
@@ -43,16 +43,16 @@ fn per_run(plan: Faults) -> (u64, u64, bool) {
 /// The reference for a whole plan: injected, retries, exhausted runs, and the
 /// retries each tenant needs.
 pub(crate) fn reference(plans: &[Faults]) -> (u64, u64, u64, [u64; 2]) {
-    let (mut injected, mut retries, mut exhausted) = (0, 0, 0);
+    let (mut injected, mut retries, mut exhausted) = (0_u64, 0_u64, 0_u64);
     let mut by_tenant = [0_u64; 2];
     for (at, plan) in plans.iter().enumerate() {
         let (shot, taken, gave_up) = per_run(*plan);
-        injected += shot;
-        retries += taken;
-        exhausted += u64::from(gave_up);
-        let slot = usize::from(at % 2 == 1);
+        injected = injected.saturating_add(shot);
+        retries = retries.saturating_add(taken);
+        exhausted = exhausted.saturating_add(u64::from(gave_up));
+        let slot = usize::from(at.rem_euclid(2) == 1);
         if let Some(sum) = by_tenant.get_mut(slot) {
-            *sum += taken;
+            *sum = sum.saturating_add(taken);
         }
     }
     (injected, retries, exhausted, by_tenant)
@@ -64,12 +64,13 @@ pub(crate) fn reference(plans: &[Faults]) -> (u64, u64, u64, [u64; 2]) {
 fn the_model_gives_up_exactly_at_the_attempt_count() {
     let top = ATTEMPTS.get();
     let wide = u64::from(top);
+    let (last, last_wide) = (top.saturating_sub(1), wide.saturating_sub(1));
     let cases = [
-        ((top - 1, 0), (wide - 1, wide - 1, false)),
-        ((top, 0), (wide, wide - 1, true)),
-        ((top, top), (wide, wide - 1, true)),
-        ((0, top), (wide, wide - 1, true)),
-        ((2, top - 2), (wide, wide, false)),
+        ((last, 0), (last_wide, last_wide, false)),
+        ((top, 0), (wide, last_wide, true)),
+        ((top, top), (wide, last_wide, true)),
+        ((0, top), (wide, last_wide, true)),
+        ((2, top.saturating_sub(2)), (wide, wide, false)),
         ((0, 0), (0, 0, false)),
     ];
     for ((outside, model), want) in cases {
@@ -94,7 +95,7 @@ fn sim_counters_match_the_plan_and_repeat() -> TestResult {
     const WANT: u32 = 4;
     let (mut checked, mut at_reserve, mut seed) = (0, false, 0_u64);
     while (checked < WANT || !at_reserve) && seed < 400 {
-        seed += 1;
+        seed = seed.saturating_add(1);
         let world =
             World::plan(seed, RUNS, 10, Latencies::ZERO, sim_clock(), None).map_err(line)?;
         let (injected, retries, exhausted, by_tenant) = reference(world.plans());
@@ -119,13 +120,13 @@ fn sim_counters_match_the_plan_and_repeat() -> TestResult {
             assert_eq!(tally.exhausted, exhausted, "exhausted, seed {seed}");
             assert_eq!(tally.throttled, 0, "throttled, seed {seed}");
             assert_eq!(
-                u64::from(tally.finished) + tally.exhausted,
+                u64::from(tally.finished).saturating_add(tally.exhausted),
                 u64::from(RUNS),
                 "every run is counted, seed {seed}"
             );
-            assert_eq!(tally.latencies_us.len(), tally.finished as usize);
+            assert_eq!(tally.latencies_us.len(), usize::try_from(tally.finished).map_err(text)?);
         }
-        checked += 1;
+        checked = checked.saturating_add(1);
     }
     if checked >= WANT && at_reserve {
         Ok(())
@@ -160,10 +161,10 @@ fn sim_a_clean_plan_finishes_every_run_with_no_retry() -> TestResult {
 fn sim_saturation_is_counted_and_never_lost() -> TestResult {
     const RUNS: u32 = 60;
     let mut stream = Seeded::from_seed(11);
-    let mut given_up = 0;
+    let mut given_up = 0_u64;
     for _ in 0..4 {
-        let seed = stream.below(1_000).map_err(|e| e.to_string())?;
-        let percent = 60 + stream.below(35).map_err(|e| e.to_string())?;
+        let seed = stream.below(1_000).map_err(text)?;
+        let percent = stream.below(35).map_err(text)?.saturating_add(60);
         let dir = Workdir::create(None).map_err(line)?;
         let tally = measure(
             dir.path(),
@@ -175,10 +176,11 @@ fn sim_saturation_is_counted_and_never_lost() -> TestResult {
             None,
         )
         .map_err(line)?;
-        let all = u64::from(tally.finished) + tally.throttled + tally.exhausted;
+        let lost = tally.throttled.saturating_add(tally.exhausted);
+        let all = u64::from(tally.finished).saturating_add(lost);
         assert_eq!(all, u64::from(RUNS), "seed {seed} percent {percent}");
-        assert_eq!(tally.latencies_us.len(), tally.finished as usize);
-        given_up += tally.throttled + tally.exhausted;
+        assert_eq!(tally.latencies_us.len(), usize::try_from(tally.finished).map_err(text)?);
+        given_up = given_up.saturating_add(lost);
     }
     assert!(given_up > 0, "a 60% or worse failure rate gave nothing up");
     Ok(())
@@ -191,17 +193,16 @@ fn sim_saturation_is_counted_and_never_lost() -> TestResult {
 fn sim_two_tenants_with_one_ordinal_stay_apart() -> TestResult {
     let mut stream = Seeded::from_seed(5);
     for _ in 0..3 {
-        let ordinal = u32::try_from(stream.below(8).map_err(|e| e.to_string())?)
-            .map_err(|e| e.to_string())?;
+        let ordinal = u32::try_from(stream.below(8).map_err(text)?).map_err(text)?;
         let dir = Workdir::create(None).map_err(line)?;
         let world = World::plan(1, 8, 0, Latencies::ZERO, sim_clock(), None).map_err(line)?;
-        let fleet = Fleet::open(dir.path(), Arc::new(world)).map_err(line)?;
-        let [alpha, beta] = fleet.rigs();
+        let fleet = Fleet::open(dir.path(), &Arc::new(world)).map_err(line)?;
+        let [ref alpha, ref beta] = *fleet.rigs();
         let first = parked(alpha, ordinal).map_err(line)?;
         let second = parked(beta, ordinal).map_err(line)?;
         assert_ne!(first.run, second.run);
         for (rig, mine) in [(alpha, &first), (beta, &second)] {
-            let listed = rig.host.pending(100).map_err(|e| e.to_string())?;
+            let listed = rig.host.pending(100).map_err(text)?;
             assert_eq!(listed.len(), 1);
             assert_eq!(listed.first().map(|found| found.run()), Some(mine.run));
         }
@@ -236,7 +237,7 @@ fn sim_no_step_runs_twice_without_a_crash() -> TestResult {
             Some(steps),
         )
         .map_err(line)?;
-        let log = std::fs::read_to_string(&log_path).map_err(|e| e.to_string())?;
+        let log = std::fs::read_to_string(&log_path).map_err(text)?;
         check_steps(&log, &[]).map_err(line)?;
         assert!(
             log.lines().count() >= 30,
@@ -260,10 +261,11 @@ fn sim_text_and_json_of_a_real_run_agree() -> TestResult {
         let clock = sim_clock();
         let doc = driven(&clock, || flow(&parsed, dir.path(), clock.clone())).map_err(line)?;
         let value = lgwks_std::json::from_str::<Value>(&json(&doc).map_err(line)?)
-            .map_err(|e| e.to_string())?;
-        let text = flow_text(&doc);
+            .map_err(text)?;
+        let rendered = flow_text(&doc);
         let find = |key: &str| {
-            text.lines()
+            rendered
+                .lines()
                 .find_map(|row| row.strip_prefix(key))
                 .map(str::to_owned)
         };
@@ -275,10 +277,13 @@ fn sim_text_and_json_of_a_real_run_agree() -> TestResult {
             "exhausted_runs",
             "peak_rss_bytes",
         ] {
-            let number = value[key].as_u64().map(|n| n.to_string());
+            let number = value.get(key).and_then(Value::as_u64).map(|found| found.to_string());
             assert_eq!(find(&format!("{key}: ")), number, "{key} seed {seed}");
         }
-        assert_eq!(value["samples"].as_u64(), u64::try_from(doc.samples).ok());
+        assert_eq!(
+            value.get("samples").and_then(Value::as_u64),
+            Some(u64::try_from(doc.samples).map_err(text)?)
+        );
         assert!(doc.peak_rss_bytes > 0, "no resident set, seed {seed}");
         assert!(doc.latency_us.p50 > 0, "a zero median, seed {seed}");
         assert!(doc.latency_us.p50 <= doc.latency_us.p95);

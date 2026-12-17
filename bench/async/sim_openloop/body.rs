@@ -54,7 +54,7 @@ enum BodyError {
 
 impl std::fmt::Debug for BodyError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
+        match *self {
             Self::AboveTarget {
                 bound,
                 body,
@@ -78,7 +78,7 @@ impl std::fmt::Debug for BodyError {
             Self::LadderNotIncreasing {
                 bound,
                 target,
-                ladder,
+                ref ladder,
             } => write!(
                 f,
                 "bound {bound} at a {target}/s target produced a non-increasing ladder {ladder:?}"
@@ -151,7 +151,7 @@ fn sim_the_derived_body_puts_every_ceiling_at_the_declared_target() -> Result<()
                 });
             }
             let ladder = crate::sweep_ladder(bound, body);
-            if !ladder.windows(2).all(|pair| pair[0] < pair[1]) {
+            if !ladder.windows(2).all(|pair| pair.first() < pair.last()) {
                 return Err(BodyError::LadderNotIncreasing {
                     bound,
                     target,

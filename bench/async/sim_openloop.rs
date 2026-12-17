@@ -73,7 +73,7 @@ const PERMITS_PER_SECOND: u64 = 200_000;
 fn quiet(bound: usize, seed: u64) -> SimSpec {
     SimSpec {
         offered_rate: crate::widen(bound)
-            .saturating_mul(PERMITS_PER_SECOND / 10)
+            .saturating_mul(PERMITS_PER_SECOND.div_euclid(10))
             .max(1),
         arrivals: 512,
         bound,
@@ -198,7 +198,7 @@ fn sim_the_live_ladder_brackets_the_knee_or_declares_itself_capped() -> Result<(
                 crate::SWEEP_MULTIPLIERS.len()
             );
             assert!(
-                ladder.windows(2).all(|pair| pair[0] < pair[1]),
+                ladder.windows(2).all(|pair| pair.first() < pair.last()),
                 "bound {bound} at {body_micros}us produced a non-increasing ladder {ladder:?}: \
                  two adjacent rungs resolved to the same rate, so the deduplication did not run"
             );
@@ -662,7 +662,7 @@ fn sim_a_recorder_reports_the_percentiles_it_was_given() {
         let reported = slot_value(slot);
         let error = reported.abs_diff(*value);
         assert!(
-            error <= 1 + value / crate::openloop::SUB_BUCKETS as u64,
+            error <= 1_u64.saturating_add(value.div_euclid(crate::openloop::SUB_BUCKETS_WIDE)),
             "{value}ns reported as {reported}ns: the quantization bound is \
              1/SUB_BUCKETS plus a nanosecond, got an error of {error}ns"
         );
@@ -723,7 +723,7 @@ fn sim_a_sample_past_the_ceiling_lands_in_the_top_bucket() {
 }
 
 #[test]
-fn sim_a_sharded_recorder_equals_an_unsharded_one() {
+fn sim_a_sharded_recorder_equals_an_unsharded_one() -> Result<(), &'static str> {
     // The live driver records through 16 shards from every worker thread. A merge
     // that lost or double-counted a bucket would quietly move a p99, so the
     // sharded path is compared against the single-shard path on the same values.
@@ -741,23 +741,29 @@ fn sim_a_sharded_recorder_equals_an_unsharded_one() {
         4_096,
         "the merge lost or duplicated samples"
     );
-    let want_median = sorted[sorted.len() / 2];
+    let want_median = *sorted
+        .get(sorted.len().div_euclid(2))
+        .ok_or("the sorted values have no median")?;
     let got_median = merged.quantile_nanos(0.50);
     assert!(
-        got_median.abs_diff(want_median) <= want_median / crate::openloop::SUB_BUCKETS as u64 + 1,
+        got_median.abs_diff(want_median)
+            <= want_median
+                .div_euclid(crate::openloop::SUB_BUCKETS_WIDE)
+                .saturating_add(1),
         "the merged median {got_median}ns is not within the quantization bound of \
          the sorted median {want_median}ns"
     );
     assert_eq!(
-        merged.min_nanos(),
-        sorted[0],
+        Some(&merged.min_nanos()),
+        sorted.first(),
         "the merge must report the exact minimum, not a bucketed one"
     );
     assert_eq!(
-        merged.max_nanos(),
-        sorted[sorted.len() - 1],
+        Some(&merged.max_nanos()),
+        sorted.last(),
         "the merge must report the exact maximum, not a bucketed one"
     );
+    Ok(())
 }
 
 #[test]

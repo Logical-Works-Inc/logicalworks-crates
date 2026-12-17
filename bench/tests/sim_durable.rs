@@ -67,7 +67,7 @@ fn sim_cli_fat_finger_every_bad_invocation_is_one_typed_stderr_line() -> TestRes
     let mut dice = Seeded::from_seed(8);
     for _ in 0..16 {
         let pick = usize::try_from(dice.below(8)?)?;
-        let (args, kind) = bad.get(pick).ok_or("a case past the pool")?;
+        let &(args, kind) = bad.get(pick).ok_or("a case past the pool")?;
         assert_usage_refusal(&run(args)?, kind)?;
     }
     Ok(())
@@ -82,7 +82,7 @@ fn sim_cli_weird_bytes_a_non_utf8_argument_is_refused_typed() -> TestResult {
     for _ in 0..4 {
         let mut bytes = vec![b'-', b'-'];
         for _ in 0..=dice.below(5)? {
-            bytes.push(0x80 + u8::try_from(dice.below(0x40)?)?);
+            bytes.push(0x80_u8.saturating_add(u8::try_from(dice.below(0x40)?)?));
         }
         let out = run(&[OsString::from_vec(bytes)])?;
         assert_usage_refusal(&out, "NotUnicode")?;
@@ -118,8 +118,8 @@ fn sim_cli_double_clicker_one_seed_twice_gives_one_plan() -> TestResult {
         let (first, second) = (document(&run(&words)?)?, document(&run(&words)?)?);
         for key in ["failures_injected", "retries", "samples", "throttled_runs"] {
             assert_eq!(
-                first[key].as_u64(),
-                second[key].as_u64(),
+                first.get(key).and_then(Value::as_u64),
+                second.get(key).and_then(Value::as_u64),
                 "{key} seed {seed}"
             );
         }
@@ -133,7 +133,7 @@ fn sim_cli_double_clicker_one_seed_twice_gives_one_plan() -> TestResult {
 #[test]
 fn sim_cli_pulled_plug_a_real_kill_resumes_every_parked_run_once() -> TestResult {
     let mut dice = Seeded::from_seed(60);
-    let runs = (10 + dice.below(21)?).to_string();
+    let runs = 10_u64.saturating_add(dice.below(21)?).to_string();
     let seed = dice.below(1_000)?.to_string();
     let out = run(&[
         "--recover",
@@ -146,9 +146,10 @@ fn sim_cli_pulled_plug_a_real_kill_resumes_every_parked_run_once() -> TestResult
         "--json",
     ])?;
     let doc = document(&out)?;
-    let recovery = &doc["recovery"];
-    let parked: Vec<u64> = recovery["parked_runs_per_round"]
-        .as_array()
+    let recovery = doc.get("recovery").ok_or("no recovery section")?;
+    let parked: Vec<u64> = recovery
+        .get("parked_runs_per_round")
+        .and_then(Value::as_array)
         .ok_or("no parked list")?
         .iter()
         .map(|each| each.as_u64().ok_or("a parked count is not a number"))
@@ -160,12 +161,20 @@ fn sim_cli_pulled_plug_a_real_kill_resumes_every_parked_run_once() -> TestResult
         parked.iter().all(|count| 0 < *count && *count <= asked),
         "{parked:?}"
     );
-    assert_eq!(recovery["resumed_runs"].as_u64(), Some(total));
     assert_eq!(
-        recovery["steps_checked"].as_u64(),
-        Some(total * STEPS_PER_RUN)
+        recovery.get("resumed_runs").and_then(Value::as_u64),
+        Some(total)
     );
-    assert_eq!(recovery["duplicate_step_executions"].as_u64(), Some(0));
+    assert_eq!(
+        recovery.get("steps_checked").and_then(Value::as_u64),
+        Some(total.saturating_mul(STEPS_PER_RUN))
+    );
+    assert_eq!(
+        recovery
+            .get("duplicate_step_executions")
+            .and_then(Value::as_u64),
+        Some(0)
+    );
     Ok(())
 }
 

@@ -5,14 +5,15 @@
 
 use std::sync::Arc;
 
-use crate::widen;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
+use crate::async_stats::float;
 use crate::engine::{Admission, BaselineEngine, Engine, FacadeEngine, Side};
 use crate::gate::SideRun;
 use crate::openloop::{Recorder, RecorderSet, intended_arrival, period_nanos};
 use crate::support::{CPU_BODY_SEED, body_unit, cpu_hash_rounds, nanos, narrow};
+use crate::widen;
 /// Queue-depth samples kept per open-loop run.
 ///
 /// Bounded, because a run is a measurement and a measurement's own storage is a cost
@@ -69,8 +70,11 @@ pub(crate) struct OpenLoopSpec {
 /// A bounded queue-depth trace, plus the two facts a reader needs from it.
 #[derive(Debug, Default)]
 pub(crate) struct DepthTrace {
+    /// The depths kept, up to the cap.
     pub(crate) samples: Vec<usize>,
+    /// Depths past the cap, counted and not kept.
     pub(crate) dropped: u64,
+    /// The deepest queue seen, kept or not.
     pub(crate) peak: usize,
 }
 
@@ -100,7 +104,7 @@ impl DepthTrace {
             return 0.0;
         }
         let total: u64 = self.samples.iter().map(|depth| widen(*depth)).sum();
-        (total as f64) / (self.samples.len() as f64)
+        float(total) / float(widen(self.samples.len()))
     }
 }
 
@@ -133,7 +137,7 @@ pub(crate) fn sample_queue(
     depth: &mut DepthTrace,
 ) -> Duration {
     let lag = now.saturating_duration_since(next_intended);
-    let waiting = nanos(lag) / period.max(1);
+    let waiting = nanos(lag).div_euclid(period.max(1));
     depth.push(narrow(waiting.saturating_add(in_flight)));
     lag
 }
@@ -156,9 +160,10 @@ fn latency_nanos(intended: Instant) -> u64 {
     nanos(intended.elapsed())
 }
 
-/// The intended instant for arrival `index` of a schedule that began at `t0`.
-pub(crate) fn intended_at(t0: Instant, index: u64, period: u64) -> Instant {
-    t0 + intended_arrival(index, period, 0)
+/// The intended instant for arrival `index` of a schedule that began at `t0`, or
+/// [`None`] when it lies past the last instant the clock can represent.
+pub(crate) fn intended_at(t0: Instant, index: u64, period: u64) -> Option<Instant> {
+    t0.checked_add(intended_arrival(index, period, 0))
 }
 
 /// One arrival's identity: what its body runs on, and where its latency starts.
@@ -348,7 +353,13 @@ async fn open_loop_run<E: Engine>(
             break;
         }
         engine.reap();
-        let intended = intended_at(t0, offered, period);
+        let Some(intended) = intended_at(t0, offered, period) else {
+            lgwks_std::trace::debug!(
+                offered,
+                "open_loop_run: the schedule passed the clock's range"
+            );
+            break;
+        };
         wait_until(intended).await;
         offered = offered.saturating_add(1);
         // The negative control's decision, made once per arrival so an honest run
@@ -373,7 +384,13 @@ async fn open_loop_run<E: Engine>(
             true
         };
         count_arrival(placed, &mut admitted, &mut refused);
-        let next_intended = intended_at(t0, offered, period);
+        let Some(next_intended) = intended_at(t0, offered, period) else {
+            lgwks_std::trace::debug!(
+                offered,
+                "open_loop_run: the schedule passed the clock's range"
+            );
+            break;
+        };
         max_lag = max_lag.max(sample_queue(
             Instant::now(),
             next_intended,

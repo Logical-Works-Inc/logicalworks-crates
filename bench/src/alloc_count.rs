@@ -16,105 +16,93 @@
 //! work pays, and the bytes say whether those allocations are small handovers or
 //! large buffers.
 //!
-//! # Why counting is switched, not always-on
+//! # Windows, and what the counter costs
 //!
-//! The counters are behind a flag. Counting on every allocation path is a
-//! relaxed atomic add, and it is **not free**: leaving it on during a timed run
-//! would attribute the counter's own cost to the code under test, which is how a
-//! measurement instrument ends up reporting its overhead as a result. Both rigs
-//! therefore count in a window separate from every timed round, and the flag is
-//! only ever flipped between phases, never inside one.
+//! The estate's allocator (`lgwks_deps::stats_alloc`) counts on every
+//! allocation path for the whole process; it has no off switch, and a relaxed
+//! atomic add per allocation is **not free**. Timed rounds therefore carry that
+//! cost, equally for every rig. A window is a read of the allocator's totals at
+//! [`start`] and at [`stop`]: the difference is what the window allocated, and
+//! the windows are only opened between phases, never inside one. A realloc
+//! counts once and adds the bytes it grew by, not the new size.
 
-use std::alloc::{GlobalAlloc, Layout, System};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::alloc::System;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-/// Allocations counted since the last [`reset`].
+use lgwks_deps::stats_alloc::{INSTRUMENTED_SYSTEM, StatsAlloc};
+
+/// The process's global allocator: `System` behind the estate's counting edge,
+/// which owns the `GlobalAlloc` impl so this file holds no unsafe code.
+#[global_allocator]
+static ALLOCATOR: &StatsAlloc<System> = &INSTRUMENTED_SYSTEM;
+
+/// Allocations counted inside closed windows since the last [`reset`].
 static ALLOCS: AtomicU64 = AtomicU64::new(0);
 
-/// Bytes requested across those allocations.
+/// Bytes allocated across those windows.
 static BYTES: AtomicU64 = AtomicU64::new(0);
 
-/// Whether the counters are live. Relaxed: the flag is flipped between
+/// The allocator's own allocation total when the open window began.
+static MARK_ALLOCS: AtomicU64 = AtomicU64::new(0);
+
+/// The allocator's own byte total when the open window began.
+static MARK_BYTES: AtomicU64 = AtomicU64::new(0);
+
+/// Whether a window is open. Relaxed: windows open and close between
 /// measurement phases only.
-static COUNTING: AtomicU64 = AtomicU64::new(0);
+static OPEN: AtomicBool = AtomicBool::new(false);
 
-/// The counting allocator.
-pub struct Counting;
+/// `value` as `u64`, byte by byte: no cast, no allocation.
+fn widen(value: usize) -> u64 {
+    let mut total = 0_u64;
+    for &byte in value.to_le_bytes().iter().rev() {
+        total = (total << 8) | u64::from(byte);
+    }
+    total
+}
 
-impl Counting {
-    /// Whether the counters are live.
-    fn on() -> bool {
-        COUNTING.load(Ordering::Relaxed) == 1
+/// `(allocations, bytes)` the allocator has counted since the process began.
+/// A realloc is one allocation and adds the bytes it grew by.
+fn lifetime() -> (u64, u64) {
+    let stats = ALLOCATOR.stats();
+    (
+        widen(stats.allocations.saturating_add(stats.reallocations)),
+        widen(stats.bytes_allocated),
+    )
+}
+
+/// Open a counting window.
+pub(crate) fn start() {
+    let (allocs, bytes) = lifetime();
+    MARK_ALLOCS.store(allocs, Ordering::Relaxed);
+    MARK_BYTES.store(bytes, Ordering::Relaxed);
+    OPEN.store(true, Ordering::Relaxed);
+}
+
+/// Close the open window and add what it counted to the totals.
+pub(crate) fn stop() {
+    if OPEN.swap(false, Ordering::Relaxed) {
+        let (allocs, bytes) = lifetime();
+        ALLOCS.fetch_add(
+            allocs.saturating_sub(MARK_ALLOCS.load(Ordering::Relaxed)),
+            Ordering::Relaxed,
+        );
+        BYTES.fetch_add(
+            bytes.saturating_sub(MARK_BYTES.load(Ordering::Relaxed)),
+            Ordering::Relaxed,
+        );
     }
 }
 
-// SAFETY: every method forwards to `System` unchanged, so the allocator
-// contract (`alloc`/`dealloc`/`realloc` paired on the same `Layout`) is the
-// system allocator's. The only addition is a counter increment, which allocates
-// nothing and touches no memory the caller owns.
-unsafe impl GlobalAlloc for Counting {
-    /// # Safety
-    /// `layout` is forwarded verbatim from the caller.
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        if Self::on() {
-            ALLOCS.fetch_add(1, Ordering::Relaxed);
-            BYTES.fetch_add(layout.size() as u64, Ordering::Relaxed);
-        }
-        // SAFETY: `layout` is forwarded verbatim.
-        unsafe { System.alloc(layout) }
-    }
-
-    /// # Safety
-    /// `ptr` and `layout` are forwarded verbatim from the caller, which obtained
-    /// them from this allocator's `alloc`/`realloc`.
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        // SAFETY: forwarded verbatim.
-        unsafe { System.dealloc(ptr, layout) }
-    }
-
-    /// # Safety
-    /// `ptr`, `layout` and `new_size` are forwarded verbatim.
-    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        if Self::on() {
-            ALLOCS.fetch_add(1, Ordering::Relaxed);
-            // The *new* size, not the delta: an allocator that grew reports the
-            // larger figure, and a rig that reported the delta would understate
-            // a growing workload. The approximation is stated here rather than
-            // left for a reader to discover in a number.
-            BYTES.fetch_add(new_size as u64, Ordering::Relaxed);
-        }
-        // SAFETY: forwarded verbatim.
-        unsafe { System.realloc(ptr, layout, new_size) }
-    }
-}
-
-/// Install this allocator as the process's global one.
-///
-/// A caller invokes it once. It is a function rather than a `#[global_allocator]`
-/// item because a `global_allocator` static may appear once per crate, and the
-/// two rigs are separate crates that include this file by path.
-#[global_allocator]
-static ALLOCATOR: Counting = Counting;
-
-/// Turn counting on.
-pub fn start() {
-    COUNTING.store(1, Ordering::Relaxed);
-}
-
-/// Turn counting off.
-pub fn stop() {
-    COUNTING.store(0, Ordering::Relaxed);
-}
-
-/// Zero both counters, so a rig can read a window of its own.
-pub fn reset() {
+/// Zero both totals, so a rig can read a window of its own.
+pub(crate) fn reset() {
     ALLOCS.store(0, Ordering::Relaxed);
     BYTES.store(0, Ordering::Relaxed);
 }
 
-/// `(allocations, bytes)` counted so far.
+/// `(allocations, bytes)` counted in closed windows so far.
 #[must_use]
-pub fn snapshot() -> (u64, u64) {
+pub(crate) fn snapshot() -> (u64, u64) {
     (
         ALLOCS.load(Ordering::Relaxed),
         BYTES.load(Ordering::Relaxed),

@@ -81,11 +81,16 @@ pub(crate) fn parse_attach(status: u16, body: &[u8]) -> Result<Attached, RivalEr
         lgwks_std::trace::debug!(%source, "an attach failure body is not JSON");
         malformed()
     })?;
-    let (Some(code), Some(message)) = (value["code"].as_u64(), value["message"].as_str()) else {
+    let (Some(code), Some(message)) = (
+        value.get("code").and_then(Value::as_u64),
+        value.get("message").and_then(Value::as_str),
+    ) else {
         lgwks_std::trace::debug!(status, "an attach failure has no code and message");
         return Err(malformed());
     };
-    if value["source"].as_str() != Some("invocation") || code != u64::from(status) || status == 404
+    if value.get("source").and_then(Value::as_str) != Some("invocation")
+        || code != u64::from(status)
+        || status == 404
     {
         lgwks_std::trace::debug!(status, "an attach failure is not the run's own");
         return Err(RivalError::Status {
@@ -279,7 +284,7 @@ pub(crate) fn until(
             Ok(false) => {}
             Err(error) => last = Some(error),
         }
-        if attempt + 1 < tries {
+        if attempt.saturating_add(1) < tries {
             pause(gap);
         }
     }

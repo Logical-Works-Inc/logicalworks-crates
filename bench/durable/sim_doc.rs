@@ -7,6 +7,7 @@
 //! markers; neither is the function's own output.
 
 use std::ffi::OsString;
+use std::fmt::Write as _;
 use std::path::Path;
 
 use crate::args::parse;
@@ -16,10 +17,10 @@ use crate::sim_kit::{Dice, TestResult, Trace, driven, line, replays, sim_clock, 
 use crate::workdir::Workdir;
 
 /// The start marker line.
-const S: &str = "<!-- durable-table:start -->";
+const START: &str = "<!-- durable-table:start -->";
 
 /// The end marker line.
-const E: &str = "<!-- durable-table:end -->";
+const END: &str = "<!-- durable-table:end -->";
 
 /// The table handed in: three lines, no final line ending.
 const TABLE: &str = "| measure | lgwks |\n|---|---|\n| engine | x |";
@@ -39,75 +40,75 @@ fn cases() -> Vec<(&'static str, String, Want)> {
     vec![
         ("empty doc", String::new(), bad(DocFault::StartMissing)),
         ("prose only", "# t\nno markers\n".to_owned(), bad(DocFault::StartMissing)),
-        ("start only", format!("a\n{S}\nold\n"), bad(DocFault::EndMissing)),
-        ("end only", format!("a\n{E}\n"), bad(DocFault::StartMissing)),
-        ("swapped", format!("{E}\nold\n{S}\n"), bad(DocFault::OutOfOrder)),
-        ("start doubled", format!("{S}\nold\n{S}\n{E}\n"), bad(DocFault::StartRepeated)),
-        ("end doubled", format!("{S}\nold\n{E}\n{E}\n"), bad(DocFault::EndRepeated)),
-        ("both doubled", format!("{S}\n{S}\n{E}\n{E}\n"), bad(DocFault::StartRepeated)),
-        ("start doubled, end missing", format!("{S}\n{S}\n"), bad(DocFault::EndMissing)),
-        ("end doubled, start missing", format!("{E}\n{E}\n"), bad(DocFault::StartMissing)),
-        ("swapped and end doubled", format!("{E}\n{S}\n{E}\n"), bad(DocFault::EndRepeated)),
+        ("start only", format!("a\n{START}\nold\n"), bad(DocFault::EndMissing)),
+        ("end only", format!("a\n{END}\n"), bad(DocFault::StartMissing)),
+        ("swapped", format!("{END}\nold\n{START}\n"), bad(DocFault::OutOfOrder)),
+        ("start doubled", format!("{START}\nold\n{START}\n{END}\n"), bad(DocFault::StartRepeated)),
+        ("end doubled", format!("{START}\nold\n{END}\n{END}\n"), bad(DocFault::EndRepeated)),
+        ("both doubled", format!("{START}\n{START}\n{END}\n{END}\n"), bad(DocFault::StartRepeated)),
+        ("start doubled, end missing", format!("{START}\n{START}\n"), bad(DocFault::EndMissing)),
+        ("end doubled, start missing", format!("{END}\n{END}\n"), bad(DocFault::StartMissing)),
+        ("swapped and end doubled", format!("{END}\n{START}\n{END}\n"), bad(DocFault::EndRepeated)),
         (
             "crlf",
-            format!("a\r\n{S}\r\nold\r\n{E}\r\nz\r\n"),
-            Ok(format!("a\r\n{S}\r\n{T_CRLF}{E}\r\nz\r\n")),
+            format!("a\r\n{START}\r\nold\r\n{END}\r\nz\r\n"),
+            Ok(format!("a\r\n{START}\r\n{T_CRLF}{END}\r\nz\r\n")),
         ),
         (
             "start line ends lf, end line ends crlf",
-            format!("a\n{S}\nold\r\n{E}\r\nz\n"),
-            Ok(format!("a\n{S}\n{T_LF}{E}\r\nz\n")),
+            format!("a\n{START}\nold\r\n{END}\r\nz\n"),
+            Ok(format!("a\n{START}\n{T_LF}{END}\r\nz\n")),
         ),
         (
             "markers shown in a backtick fence, then the real pair",
-            format!("```\n{S}\n{E}\n```\n{S}\nold\n{E}\nend\n"),
-            Ok(format!("```\n{S}\n{E}\n```\n{S}\n{T_LF}{E}\nend\n")),
+            format!("```\n{START}\n{END}\n```\n{START}\nold\n{END}\nend\n"),
+            Ok(format!("```\n{START}\n{END}\n```\n{START}\n{T_LF}{END}\nend\n")),
         ),
-        ("markers only in a fence", format!("```\n{S}\n{E}\n```\n"), bad(DocFault::StartMissing)),
+        ("markers only in a fence", format!("```\n{START}\n{END}\n```\n"), bad(DocFault::StartMissing)),
         (
             "tilde fence",
-            format!("~~~\n{S}\n~~~\n{S}\n{E}\n"),
-            Ok(format!("~~~\n{S}\n~~~\n{S}\n{T_LF}{E}\n")),
+            format!("~~~\n{START}\n~~~\n{START}\n{END}\n"),
+            Ok(format!("~~~\n{START}\n~~~\n{START}\n{T_LF}{END}\n")),
         ),
         (
             "a short fence does not close a longer one",
-            format!("````\n```\n{S}\n```\n{S}\n{E}\n"),
+            format!("````\n```\n{START}\n```\n{START}\n{END}\n"),
             bad(DocFault::StartMissing),
         ),
-        ("an unclosed fence swallows the end", format!("{S}\n```\n{E}\n"), bad(DocFault::EndMissing)),
+        ("an unclosed fence swallows the end", format!("{START}\n```\n{END}\n"), bad(DocFault::EndMissing)),
         (
             "a closing fence with text after it does not close",
-            format!("```\n``` x\n{S}\n{E}\n```\n"),
+            format!("```\n``` x\n{START}\n{END}\n```\n"),
             bad(DocFault::StartMissing),
         ),
         (
             "a fence indented four spaces is code, not a fence",
-            format!("    ```\n{S}\nold\n{E}\n"),
-            Ok(format!("    ```\n{S}\n{T_LF}{E}\n")),
+            format!("    ```\n{START}\nold\n{END}\n"),
+            Ok(format!("    ```\n{START}\n{T_LF}{END}\n")),
         ),
-        ("empty block", format!("{S}\n{E}\n"), Ok(format!("{S}\n{T_LF}{E}\n"))),
-        ("empty block, crlf", format!("{S}\r\n{E}\r\n"), Ok(format!("{S}\r\n{T_CRLF}{E}\r\n"))),
-        ("blank lines between", format!("{S}\n\n\n{E}\n"), Ok(format!("{S}\n{T_LF}{E}\n"))),
-        ("end marker ends the file", format!("{S}\nold\n{E}"), Ok(format!("{S}\n{T_LF}{E}"))),
-        ("start marker ends the file", S.to_owned(), bad(DocFault::EndMissing)),
+        ("empty block", format!("{START}\n{END}\n"), Ok(format!("{START}\n{T_LF}{END}\n"))),
+        ("empty block, crlf", format!("{START}\r\n{END}\r\n"), Ok(format!("{START}\r\n{T_CRLF}{END}\r\n"))),
+        ("blank lines between", format!("{START}\n\n\n{END}\n"), Ok(format!("{START}\n{T_LF}{END}\n"))),
+        ("end marker ends the file", format!("{START}\nold\n{END}"), Ok(format!("{START}\n{T_LF}{END}"))),
+        ("start marker ends the file", START.to_owned(), bad(DocFault::EndMissing)),
         (
             "markers indented and trailed by blanks",
-            format!("  {S}\t\nold\n {E}  \n"),
-            Ok(format!("  {S}\t\n{T_LF} {E}  \n")),
+            format!("  {START}\t\nold\n {END}  \n"),
+            Ok(format!("  {START}\t\n{T_LF} {END}  \n")),
         ),
-        ("markers inside a sentence", format!("see {S} and {E}\n"), bad(DocFault::StartMissing)),
+        ("markers inside a sentence", format!("see {START} and {END}\n"), bad(DocFault::StartMissing)),
         (
             "marker in other case",
-            format!("<!-- DURABLE-TABLE:START -->\n{E}\n"),
+            format!("<!-- DURABLE-TABLE:START -->\n{END}\n"),
             bad(DocFault::StartMissing),
         ),
-        ("byte order mark before the start", format!("\u{feff}{S}\n{E}\n"), bad(DocFault::StartMissing)),
-        ("NUL before the start", format!("\0{S}\n{E}\n"), bad(DocFault::StartMissing)),
-        ("lone carriage returns are no lines", format!("{S}\rold\r{E}\r"), bad(DocFault::StartMissing)),
+        ("byte order mark before the start", format!("\u{feff}{START}\n{END}\n"), bad(DocFault::StartMissing)),
+        ("NUL before the start", format!("\0{START}\n{END}\n"), bad(DocFault::StartMissing)),
+        ("lone carriage returns are no lines", format!("{START}\rold\r{END}\r"), bad(DocFault::StartMissing)),
         (
             "text around the block is kept byte for byte",
-            format!("# T\n\ntext  \n{S}\n| a | b |\n|---|---|\nstale\n{E}\n\n## After  \n"),
-            Ok(format!("# T\n\ntext  \n{S}\n{T_LF}{E}\n\n## After  \n")),
+            format!("# T\n\ntext  \n{START}\n| a | b |\n|---|---|\nstale\n{END}\n\n## After  \n"),
+            Ok(format!("# T\n\ntext  \n{START}\n{T_LF}{END}\n\n## After  \n")),
         ),
     ]
 }
@@ -121,7 +122,7 @@ fn sim_doc_fat_finger_hostile_docs_fill_or_refuse_by_the_decision_table() {
         assert_eq!(splice(&doc, TABLE), want, "{name}");
         assert_eq!(splice(&doc, &format!("{TABLE}\n")), want, "{name} with a final line ending");
     }
-    assert_eq!(splice(&format!("{S}\nold\n{E}\n"), ""), Ok(format!("{S}\n{E}\n")), "an empty table empties the block");
+    assert_eq!(splice(&format!("{START}\nold\n{END}\n"), ""), Ok(format!("{START}\n{END}\n")), "an empty table empties the block");
 }
 
 /// A piece of a generated doc and whether it is a live marker line.
@@ -148,8 +149,8 @@ fn prose(dice: &mut Dice, eol: &str) -> Result<String, String> {
     let lines = [
         "plain words".to_owned(),
         String::new(),
-        format!("see {S} above"),
-        format!("{E} then words"),
+        format!("see {START} above"),
+        format!("{END} then words"),
         "<!-- DURABLE-TABLE:START -->".to_owned(),
         "``code`` inline".to_owned(),
         "    ```".to_owned(),
@@ -164,27 +165,28 @@ fn prose(dice: &mut Dice, eol: &str) -> Result<String, String> {
 /// A fenced block: its markers are decoys, and it closes unless `closed` is false.
 fn fenced(dice: &mut Dice, eol: &str, closed: bool) -> Result<String, String> {
     let (glyph, other) = if dice.pick(2)? == 0 { ('`', '~') } else { ('~', '`') };
-    let width = 3 + dice.pick(3)?;
+    let width = dice.pick(3)?.saturating_add(3);
     let info = ["", "rust", " sh"];
     let tag = info.get(dice.pick(info.len())?).ok_or("the draw left the info")?;
     let indent = " ".repeat(dice.pick(4)?);
     let mut block = format!("{indent}{}{tag}{eol}", glyph.to_string().repeat(width));
     for _ in 0..dice.pick(5)? {
         let decoys = [
-            S.to_owned(),
-            E.to_owned(),
+            START.to_owned(),
+            END.to_owned(),
             "prose".to_owned(),
             String::new(),
             other.to_string().repeat(3),
-            glyph.to_string().repeat(width - 1),
+            glyph.to_string().repeat(width.saturating_sub(1)),
             format!("{} x", glyph.to_string().repeat(width)),
         ];
         let decoy = decoys.get(dice.pick(decoys.len())?).ok_or("the draw left the decoys")?;
-        block.push_str(&format!("{}{decoy}{eol}", " ".repeat(dice.pick(4)?)));
+        write!(block, "{}{decoy}{eol}", " ".repeat(dice.pick(4)?)).map_err(text)?;
     }
     if closed {
-        let longer = width + dice.pick(3)?;
-        block.push_str(&format!("{}{}{}{eol}", " ".repeat(dice.pick(4)?), glyph.to_string().repeat(longer), " ".repeat(dice.pick(3)?)));
+        let longer = width.saturating_add(dice.pick(3)?);
+        let (lead, trail) = (" ".repeat(dice.pick(4)?), " ".repeat(dice.pick(3)?));
+        write!(block, "{lead}{}{trail}{eol}", glyph.to_string().repeat(longer)).map_err(text)?;
     }
     Ok(block)
 }
@@ -199,9 +201,9 @@ fn live_line(dice: &mut Dice, marker: &str, eol: &str) -> Result<String, String>
 /// Drop one final line ending, the way an editor that adds none leaves a file.
 fn trim_eol(text: &mut String) {
     if text.ends_with("\r\n") {
-        text.truncate(text.len() - 2);
+        text.truncate(text.len().saturating_sub(2));
     } else if text.ends_with('\n') {
-        text.truncate(text.len() - 1);
+        text.truncate(text.len().saturating_sub(1));
     }
 }
 
@@ -210,7 +212,7 @@ fn trim_eol(text: &mut String) {
 fn generated(dice: &mut Dice) -> Result<(String, Want), String> {
     let eol = if dice.pick(2)? == 0 { "\n" } else { "\r\n" };
     let mut pieces: Vec<Piece> = Vec::new();
-    for _ in 0..3 + dice.pick(8)? {
+    for _ in 0..dice.pick(8)?.saturating_add(3) {
         let text = match dice.pick(4)? {
             0 | 1 => prose(dice, eol)?,
             2 => fenced(dice, eol, true)?,
@@ -218,10 +220,10 @@ fn generated(dice: &mut Dice) -> Result<(String, Want), String> {
         };
         pieces.push(Piece { text, live: Live::No });
     }
-    for (marker, live) in [(S, Live::Start), (E, Live::End)] {
+    for (marker, live) in [(START, Live::Start), (END, Live::End)] {
         let counts = [0_usize, 1, 1, 2];
         for _ in 0..*counts.get(dice.pick(counts.len())?).ok_or("the draw left the counts")? {
-            let at = dice.pick(pieces.len() + 1)?;
+            let at = dice.pick(pieces.len().saturating_add(1))?;
             pieces.insert(at, Piece { text: live_line(dice, marker, eol)?, live });
         }
     }
@@ -240,7 +242,7 @@ fn generated(dice: &mut Dice) -> Result<(String, Want), String> {
         (Some(start), Some(end)) if end < start => Err(DocFault::OutOfOrder),
         (Some(start), Some(end)) => {
             let rows: String = TABLE.lines().map(|row| format!("{row}{eol}")).collect();
-            let head: String = pieces.iter().take(start + 1).map(|piece| piece.text.as_str()).collect();
+            let head: String = pieces.iter().take(start.saturating_add(1)).map(|piece| piece.text.as_str()).collect();
             let tail: String = pieces.iter().skip(end).map(|piece| piece.text.as_str()).collect();
             Ok(format!("{head}{rows}{tail}"))
         }
@@ -272,10 +274,10 @@ fn sim_doc_monkey_generated_docs_fill_or_refuse_as_built() -> TestResult {
         assert_eq!(got, want, "seed {seed}: {doc:?}");
         match got {
             Ok(done) => {
-                filled += 1;
+                filled = filled.saturating_add(1);
                 assert_eq!(splice(&done, TABLE), Ok(done.clone()), "seed {seed}: not a fixed point");
             }
-            Err(_fault) => refused += 1,
+            Err(_fault) => refused = refused.saturating_add(1),
         }
     }
     assert!(filled > 60 && refused > 60, "the draws were lopsided: {filled} filled, {refused} refused");
@@ -351,17 +353,17 @@ fn sim_doc_saboteur_every_verdict_leaves_the_doc_and_the_directory_clean() -> Te
 fn sim_doc_double_clicker_second_write_is_a_fixed_point_and_a_new_table_replaces() -> TestResult {
     let outer = Workdir::create(None).map_err(line)?;
     let (path, bystander) = (outer.path().join("doc.md"), outer.path().join("other.md"));
-    let original = format!("# t\n{S}\nstale\n{E}\nend\n");
+    let original = format!("# t\n{START}\nstale\n{END}\nend\n");
     std::fs::write(&path, &original).map_err(text)?;
     std::fs::write(&bystander, &original).map_err(text)?;
     write(&path, TABLE).map_err(line)?;
     let once = std::fs::read_to_string(&path).map_err(text)?;
     write(&path, TABLE).map_err(line)?;
     assert_eq!(std::fs::read_to_string(&path).map_err(text)?, once);
-    assert_eq!(once, format!("# t\n{S}\n{T_LF}{E}\nend\n"));
+    assert_eq!(once, format!("# t\n{START}\n{T_LF}{END}\nend\n"));
     write(&path, "| big |\n| a |\n| b |\n| c |\n| d |").map_err(line)?;
     write(&path, "| small |").map_err(line)?;
-    assert_eq!(std::fs::read_to_string(&path).map_err(text)?, format!("# t\n{S}\n| small |\n{E}\nend\n"));
+    assert_eq!(std::fs::read_to_string(&path).map_err(text)?, format!("# t\n{START}\n| small |\n{END}\nend\n"));
     assert_eq!(std::fs::read_to_string(&bystander).map_err(text)?, original, "a neighbour doc was touched");
     assert_eq!(names_in(outer.path())?, ["doc.md", "other.md"]);
     Ok(())
@@ -373,7 +375,7 @@ fn sim_doc_double_clicker_second_write_is_a_fixed_point_and_a_new_table_replaces
 fn sim_doc_pulled_plug_a_failed_write_leaves_the_doc_as_it_was() -> TestResult {
     let outer = Workdir::create(None).map_err(line)?;
     let path = outer.path().join("doc.md");
-    let original = format!("{S}\nstale\n{E}\n");
+    let original = format!("{START}\nstale\n{END}\n");
     std::fs::write(&path, &original).map_err(text)?;
     let obstacle = outer.path().join(format!("doc.md.{}.tmp", std::process::id()));
     std::fs::create_dir(&obstacle).map_err(text)?;
@@ -382,7 +384,7 @@ fn sim_doc_pulled_plug_a_failed_write_leaves_the_doc_as_it_was() -> TestResult {
     assert_eq!(std::fs::read_to_string(&path).map_err(text)?, original);
     std::fs::remove_dir(&obstacle).map_err(text)?;
     write(&path, TABLE).map_err(line)?;
-    assert_eq!(std::fs::read_to_string(&path).map_err(text)?, format!("{S}\n{T_LF}{E}\n"));
+    assert_eq!(std::fs::read_to_string(&path).map_err(text)?, format!("{START}\n{T_LF}{END}\n"));
     assert_eq!(names_in(outer.path())?, ["doc.md"]);
     Ok(())
 }
@@ -395,7 +397,7 @@ fn sim_doc_giant_and_empty_the_size_bound_binds() -> TestResult {
     let outer = Workdir::create(None).map_err(line)?;
     let path = outer.path().join("doc.md");
     let bound = usize::try_from(MAX_DOC_BYTES).map_err(text)?;
-    let head = format!("{S}\n{E}\n");
+    let head = format!("{START}\n{END}\n");
     for (extra, taken) in [(0_usize, true), (1, false), (9 * bound, false)] {
         let doc = format!("{head}{}", "x".repeat(bound - head.len() + extra));
         std::fs::write(&path, &doc).map_err(text)?;
@@ -425,9 +427,9 @@ fn sim_doc_giant_and_empty_the_size_bound_binds() -> TestResult {
 fn sim_doc_weird_bytes_a_doc_that_is_not_utf8_is_refused_unchanged() -> TestResult {
     let outer = Workdir::create(None).map_err(line)?;
     let path = outer.path().join("doc.md");
-    let mut bytes = format!("{S}\n").into_bytes();
+    let mut bytes = format!("{START}\n").into_bytes();
     bytes.extend_from_slice(&[0xff, 0xfe, 0xc0, 0x80, b'\n']);
-    bytes.extend_from_slice(format!("{E}\n").as_bytes());
+    bytes.extend_from_slice(format!("{END}\n").as_bytes());
     std::fs::write(&path, &bytes).map_err(text)?;
     let refused = write(&path, TABLE);
     assert!(matches!(refused, Err(BenchError::DocMarkers { fault: DocFault::NotUtf8, .. })), "{refused:?}");
@@ -462,8 +464,8 @@ fn sim_doc_fat_finger_the_flag_needs_a_path_and_rows() {
 fn sim_doc_wrong_order_a_bad_doc_is_refused_before_the_run() -> TestResult {
     let outer = Workdir::create(None).map_err(line)?;
     let (bad, good) = (outer.path().join("bad.md"), outer.path().join("good.md"));
-    std::fs::write(&bad, format!("{E}\n{S}\n")).map_err(text)?;
-    std::fs::write(&good, format!("{S}\n{E}\n")).map_err(text)?;
+    std::fs::write(&bad, format!("{END}\n{START}\n")).map_err(text)?;
+    std::fs::write(&good, format!("{START}\n{END}\n")).map_err(text)?;
     let missing = outer.path().join("absent");
     let (missing, bad_path, good_path) = (
         missing.to_str().ok_or("a path is not UTF-8")?,
@@ -480,7 +482,7 @@ fn sim_doc_wrong_order_a_bad_doc_is_refused_before_the_run() -> TestResult {
             assert!(matches!(verdict, Err(BenchError::UnreadablePath { .. })), "{verdict:?}");
         }
     }
-    assert_eq!(std::fs::read_to_string(&bad).map_err(text)?, format!("{E}\n{S}\n"));
+    assert_eq!(std::fs::read_to_string(&bad).map_err(text)?, format!("{END}\n{START}\n"));
     Ok(())
 }
 
@@ -492,14 +494,14 @@ fn sim_doc_journey_the_run_lands_in_the_doc() -> TestResult {
     let outer = Workdir::create(None).map_err(line)?;
     let (path, work) = (outer.path().join("doc.md"), outer.path().join("work"));
     std::fs::create_dir(&work).map_err(text)?;
-    std::fs::write(&path, format!("# Doc\n\n{S}\nstale\n{E}\n\nafter\n")).map_err(text)?;
+    std::fs::write(&path, format!("# Doc\n\n{START}\nstale\n{END}\n\nafter\n")).map_err(text)?;
     let (doc_arg, work_arg) = (path.to_str().ok_or("a path is not UTF-8")?, work.to_str().ok_or("a path is not UTF-8")?);
     let args = parse(argv(&["--rows", "lgwks", "--runs", "20", "--work-dir", work_arg, "--write-doc", doc_arg])).map_err(line)?;
     let clock = sim_clock();
     driven(&clock, || crate::table(&args, &clock)).map_err(line)?;
     let after = std::fs::read_to_string(&path).map_err(text)?;
-    assert!(after.starts_with(&format!("# Doc\n\n{S}\n| measure | lgwks |\n|---|---|\n")), "{after}");
-    assert!(after.ends_with(&format!("{E}\n\nafter\n")), "{after}");
+    assert!(after.starts_with(&format!("# Doc\n\n{START}\n| measure | lgwks |\n|---|---|\n")), "{after}");
+    assert!(after.ends_with(&format!("{END}\n\nafter\n")), "{after}");
     assert!(!after.contains("stale"), "{after}");
     let deploy = after
         .lines()

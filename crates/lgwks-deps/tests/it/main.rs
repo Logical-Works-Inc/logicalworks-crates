@@ -56,6 +56,7 @@ mod invariant_citations;
 #[cfg(unix)]
 mod ai_authoring;
 /// Every cfg arm held to the lint floor, including those this host never builds.
+mod bench_lint_floor;
 mod cfg_arm_silencers;
 mod check_cli;
 /// The target matrix's checks, listed by the shipped binary and held to deny warnings.

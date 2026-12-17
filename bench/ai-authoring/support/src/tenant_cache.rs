@@ -6,6 +6,7 @@
 
 /// Why a cache read did not return its value.
 #[derive(Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum CacheError {
     /// The token is not the requested tenant's token. Nothing was recorded,
     /// cached or returned for the call.

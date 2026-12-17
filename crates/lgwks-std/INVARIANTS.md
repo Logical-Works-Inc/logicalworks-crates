@@ -4,7 +4,8 @@ The `lgwks_std` part of the invariant register, one short line per rule: rule ·
 [`INVARIANTS.md`](../../INVARIANTS.md).
 
 - **INV-STD-SIM-1** `Geometry::score` accepts both `[f64; 4]` and `BoundingBox`. · why: #160 · enforced by: `tests/it/similarity_public_api.rs`
-- **INV-STD-SIM-2** Similarity keeps raw cosine in `[-1, 1]`; a refused component withdraws the verdict and deficits are never renormalized. · why: #160 · enforced by: `tests/it/similarity_evidence_contract.rs`, `tests/it/sim_similarity_sweep.rs`
+- **INV-STD-SIM-2** Similarity keeps raw cosine in `[-1, 1]`; a refused component withdraws the verdict; no deficit is renormalized. · why: #160 · enforced by: `tests/it/similarity_evidence_contract.rs`, `tests/it/sim_similarity_sweep.rs`
+- **INV-STD-TRACE-1** A dead standard error never panics a traced process; the failed event write is dropped. · why: #1349 · enforced by: `a_dead_standard_error_never_panics_a_traced_process`
 - **INV-STD-RETRY** `RetryPolicy` is pure and allocation-free: exact capped exponential delay, one attempt at least, and deadline equality refuses. · why: #164 · enforced by: `lgwks_std::retry::tests`
 - **INV-STD-SEEDED-1** A seed names one `seeded::Seeded` stream on every target, pinned by reference vectors; `below` is unbiased; never a key source. · why: #344 · enforced by: `seeded::tests`, `tests/it/sim_seeded.rs`
 - **INV-HEX-1** `hex::decode_into` needs the exact destination length and validates all input first, so a refusal writes nothing. · enforced by: `tests/it/sim_hex.rs`
@@ -20,7 +21,7 @@ The `lgwks_std` part of the invariant register, one short line per rule: rule ·
 - **INV-TIME-1** RFC 3339 parsing bounds offsets and refuses leap seconds; Unix conversion reports range failures, never the epoch. · why: #153 · enforced by: `tests/it/sim_time_profile.rs`
 - **INV-STD-LOCALE-1** Human-text readers answer the same under every locale and zone, and `run_ps` pins `TZ=UTC0` and `LC_ALL=C`. · why: #278 · enforced by: `tests/it/sim_locale.rs`
 - **INV-STD-UNSAFE-1** `unsafe` lives only in the Darwin and Windows process modules, each call behind a seam Miri drives. · why: #263, #345 · enforced by: `tests/it/unsafe_boundary.rs`, the `miri-unsafe` lane
-- **INV-STD-HTTP-1** HTTP failures keep a typed class and stage, redirects are bounded and strip headers across origins, and one deadline bounds a call. · why: #163, #190 · enforced by: `http::tests::redirect_loop_refuses_at_the_configured_limit`
+- **INV-STD-HTTP-1** Failures keep a typed class and stage; redirects are bounded and strip headers across origins; one deadline bounds a call. · why: #163, #190 · enforced by: `http::tests::redirect_loop_refuses_at_the_configured_limit`
 - **INV-STD-HTTP-2** The body ceiling holds one fixed read window per call, so peak heap is independent of the body size. · why: #163 · enforced by: `tests/it/sim_http.rs`, `tests/http_alloc.rs`
 - **INV-STD-HTTP-3** An event stream decodes the same however the network splits it. · why: #913 · enforced by: `http::stream::sse_decode::sim_sse`
 - **INV-STD-HTTP-4** A per-call user agent is sent on every hop at request level, so it reaches the wire and keeps the pooled connection. · why: #913 · enforced by: `http::tests::pool::a_per_call_user_agent_reaches_the_wire_on_the_pooled_connection`

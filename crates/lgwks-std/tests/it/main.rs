@@ -150,6 +150,8 @@ mod sim_tenant_isolation;
 mod sim_time_profile;
 #[cfg(feature = "trace")]
 mod sim_trace;
+#[cfg(all(unix, feature = "trace-install"))]
+mod sim_trace_dead_stderr;
 mod sim_wire;
 mod similarity_evidence_contract;
 mod similarity_public_api;

@@ -3,7 +3,9 @@
 //!
 //! Nothing here judges. Every oracle lives in the test that uses the kit.
 
-use std::collections::HashMap;
+use std::any::Any;
+use std::borrow::Borrow;
+use std::collections::BTreeMap;
 use std::fmt::Display;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -23,8 +25,19 @@ use crate::world::{AppendLog, Latencies, World, expected};
 pub(crate) type TestResult = Result<(), String>;
 
 /// A failure as the one line it would print.
-pub(crate) fn line(error: BenchError) -> String {
-    error.line()
+pub(crate) fn line<E: Borrow<BenchError>>(error: E) -> String {
+    error.borrow().line()
+}
+
+/// What a thread's panic carried, as the message a test fails with.
+pub(crate) fn panic_text(payload: &(dyn Any + Send)) -> String {
+    if let Some(message) = payload.downcast_ref::<&str>() {
+        (*message).to_owned()
+    } else if let Some(message) = payload.downcast_ref::<String>() {
+        message.clone()
+    } else {
+        "a panic with no text".to_owned()
+    }
 }
 
 /// Any displayable failure as a message.
@@ -88,6 +101,14 @@ impl Dice {
     /// A number below `bound`, as a `u32`.
     pub(crate) fn small(&mut self, bound: u32) -> Result<u32, String> {
         u32::try_from(self.roll(u64::from(bound))?).map_err(text)
+    }
+
+    /// One of `items`, drawn evenly; an empty list is the refusal.
+    pub(crate) fn choose<'items, T>(&mut self, items: &'items [T]) -> Result<&'items T, String> {
+        let at = self.pick(items.len())?;
+        items
+            .get(at)
+            .ok_or_else(|| format!("the draw {at} left a list of {}", items.len()))
     }
 
     /// A position below `bound`.
@@ -160,7 +181,7 @@ impl Bench {
 
     /// Open both tenants' hosts over this bench's stores, as a restarted process would.
     pub(crate) fn open(&self) -> Result<Fleet, String> {
-        Fleet::open(self.dir.path(), Arc::clone(&self.world)).map_err(line)
+        Fleet::open(self.dir.path(), &self.world).map_err(line)
     }
 
     /// The run-store file of `tenant`.
@@ -169,12 +190,12 @@ impl Bench {
     }
 
     /// How many times each step body ran, keyed by its log line.
-    pub(crate) fn step_counts(&self) -> Result<HashMap<String, u32>, String> {
+    pub(crate) fn step_counts(&self) -> Result<BTreeMap<String, u32>, String> {
         let log = std::fs::read_to_string(&self.log).map_err(text)?;
-        let mut counts = HashMap::new();
+        let mut counts = BTreeMap::new();
         for row in log.lines().filter(|row| !row.trim().is_empty()) {
             let seen = counts.entry(row.to_owned()).or_insert(0_u32);
-            *seen += 1;
+            *seen = seen.saturating_add(1);
         }
         Ok(counts)
     }

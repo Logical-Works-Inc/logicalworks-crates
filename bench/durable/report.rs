@@ -394,13 +394,13 @@ pub(crate) struct TableDoc {
 
 /// Milliseconds with one decimal, from microseconds.
 fn ms(us: u64) -> String {
-    format!("{}.{}", us / 1_000, us % 1_000 / 100)
+    format!("{}.{}", us.div_euclid(1_000), (us % 1_000).div_euclid(100))
 }
 
 /// Megabytes with one decimal, from bytes.
 fn mb(bytes: u64) -> String {
-    let tenths = bytes / 100_000;
-    format!("{}.{}", tenths / 10, tenths % 10)
+    let tenths = bytes.div_euclid(100_000);
+    format!("{}.{}", tenths.div_euclid(10), tenths % 10)
 }
 
 /// The measures of a table, one line each: its label and one cell per row.
@@ -427,8 +427,14 @@ fn table_lines(doc: &TableDoc) -> Vec<(&'static str, Vec<String>)> {
         (
             "latency p50 / p95 / p99 (max)",
             each(&|row| {
-                let l = &row.latency_us;
-                format!("{} / {} / {} ms ({})", ms(l.p50), ms(l.p95), ms(l.p99), ms(l.max))
+                let latency = &row.latency_us;
+                format!(
+                    "{} / {} / {} ms ({})",
+                    ms(latency.p50),
+                    ms(latency.p95),
+                    ms(latency.p99),
+                    ms(latency.max)
+                )
             }),
         ),
         (
@@ -551,7 +557,7 @@ mod tests {
         let mut stream = Seeded::from_seed(seed);
         let mut draw = |bound| stream.below(bound).map_err(|error| error.to_string());
         let mut samples: Vec<u64> = Vec::new();
-        for _ in 0..draw(60)? + 1 {
+        for _ in 0..draw(60)?.saturating_add(1) {
             samples.push(draw(90_000)?);
         }
         let latency_us = Summary::of(&mut samples);
@@ -559,7 +565,7 @@ mod tests {
             Envelope::new("lgwks-bench-durable --runs 7", seed, 7).map_err(|error| error.line())?;
         let syncs = draw(500)?;
         let staged = draw(900)?;
-        let centi_rate = draw(100_000)?;
+        let centi_rate = u32::try_from(draw(100_000)?).map_err(|error| error.to_string())?;
         let retries = draw(99)?;
         let failures_injected = draw(99)?;
         let throttled_runs = draw(9)?;
@@ -576,12 +582,12 @@ mod tests {
             samples: latency_us.samples,
             latency_us,
             deploy_us,
-            throughput_runs_per_s: centi_rate as f64 / 100.0,
+            throughput_runs_per_s: f64::from(centi_rate) / 100.0,
             retries,
             failures_injected,
             throttled_runs,
             exhausted_runs,
-            peak_rss_bytes: resident + 1,
+            peak_rss_bytes: resident.saturating_add(1),
             peak_rss_source: "test",
             flow_code_lines: flow_code_lines(),
         })
@@ -606,7 +612,8 @@ mod tests {
                     .find_map(|line| line.strip_prefix(key))
                     .map(str::to_owned)
             };
-            let number = |key: &str| value[key].as_u64().map(|found| found.to_string());
+            let number =
+                |key: &str| value.get(key).and_then(Value::as_u64).map(|found| found.to_string());
             for key in [
                 "samples",
                 "retries",
@@ -618,14 +625,23 @@ mod tests {
             ] {
                 assert_eq!(line(&format!("{key}: ")), number(key), "{key} seed {seed}");
             }
-            let rate = value["throughput_runs_per_s"]
-                .as_f64()
+            let rate = value
+                .get("throughput_runs_per_s")
+                .and_then(Value::as_f64)
                 .map(|found| found.to_string());
             assert_eq!(line("throughput_runs_per_s: "), rate, "seed {seed}");
-            let p99 = value["latency_us"]["p99"].as_u64().ok_or("no p99")?;
+            let p99 = value
+                .get("latency_us")
+                .and_then(|latency| latency.get("p99"))
+                .and_then(Value::as_u64)
+                .ok_or("no p99")?;
             let text_p99 = line("latency_us: ").ok_or("no latency line")?;
             assert!(text_p99.contains(&format!("p99={p99} ")), "{text_p99}");
-            let deployed = value["deploy_us"]["p50"].as_u64().ok_or("no deploy p50")?;
+            let deployed = value
+                .get("deploy_us")
+                .and_then(|deploy| deploy.get("p50"))
+                .and_then(Value::as_u64)
+                .ok_or("no deploy p50")?;
             let text_deploy = line("deploy_us: ").ok_or("no deploy line")?;
             assert!(text_deploy.starts_with("samples=1 "), "{text_deploy}");
             assert!(text_deploy.contains(&format!("p50={deployed} ")), "{text_deploy}");
@@ -638,10 +654,13 @@ mod tests {
     fn a_document_names_host_version_command_and_seed() -> TestResult {
         let value = parsed(&seeded_doc(3)?)?;
         for key in ["host", "lgwks_runtime_version", "command", "tool"] {
-            assert!(value[key].is_string(), "{key} missing");
+            assert!(
+                value.get(key).is_some_and(Value::is_string),
+                "{key} missing"
+            );
         }
-        assert_eq!(value["seed"].as_u64(), Some(3));
-        assert_eq!(value["mode"].as_str(), Some("flow"));
+        assert_eq!(value.get("seed").and_then(Value::as_u64), Some(3));
+        assert_eq!(value.get("mode").and_then(Value::as_str), Some("flow"));
         Ok(())
     }
 
@@ -650,7 +669,7 @@ mod tests {
     #[test]
     fn the_version_comes_from_the_package_table_only() -> TestResult {
         let manifest = "[dependencies]\nx = { version = \"9.9.9\" }\nversion = \"7.7.7\"\n[package]\nname = \"x\"\nversion = \"1.2.3\"\n[features]\nversion = \"4.4.4\"\n";
-        assert_eq!(bot_version(manifest).map_err(|e| e.line())?, "1.2.3");
+        assert_eq!(bot_version(manifest).map_err(|error| error.line())?, "1.2.3");
         assert!(matches!(
             bot_version("[package]\nname = \"x\"\n"),
             Err(BenchError::MalformedRecord { .. })

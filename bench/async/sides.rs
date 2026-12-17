@@ -250,7 +250,7 @@ pub(crate) async fn measure(
     }
 
     Ok(ScenarioResult {
-        name: name.to_string(),
+        name: name.to_owned(),
         total,
         bound,
         facade,

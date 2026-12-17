@@ -14,7 +14,7 @@ use crate::report::{
     Durability, Envelope, FlowDoc, Recovery, RowDoc, TableDoc, Workload, json, table_markdown,
     table_text,
 };
-use crate::sim_kit::{Dice, TestResult, Trace, replays};
+use crate::sim_kit::{Dice, TestResult, Trace, replays, text};
 use crate::stats::Summary;
 use crate::world::Latencies;
 
@@ -36,7 +36,7 @@ fn summary(dice: &mut Dice) -> Result<Summary, String> {
 fn row(dice: &mut Dice, name: &'static str, recovering: bool) -> Result<RowDoc, String> {
     let latency_us = summary(dice)?;
     let recovery = if recovering {
-        let rounds = 1 + dice.pick(5)?;
+        let rounds = dice.pick(5)?.saturating_add(1);
         Some(Recovery {
             rounds,
             parked_runs_per_round: vec![dice.small(900)?; rounds],
@@ -52,7 +52,7 @@ fn row(dice: &mut Dice, name: &'static str, recovering: bool) -> Result<RowDoc, 
     let engine = format!("{name} engine {}", dice.small(99)?);
     let tenancy = format!("{name} keeps tenants apart by {}", dice.small(9)?);
     let durability = format!("{name} flushes {}", dice.small(9)?);
-    let runs = 1 + dice.small(5_000)?;
+    let runs = dice.small(5_000)?.saturating_add(1);
     let throughput = dice.roll(1_000_000)?;
     let peak_rss_bytes = dice.roll(1 << 32)?;
     let retries = dice.roll(900)?;
@@ -70,7 +70,7 @@ fn row(dice: &mut Dice, name: &'static str, recovering: bool) -> Result<RowDoc, 
         runs,
         samples: latency_us.samples,
         latency_us,
-        throughput_runs_per_s: throughput as f64 / 100.0,
+        throughput_runs_per_s: f64::from(u32::try_from(throughput).map_err(text)?) / 100.0,
         peak_rss_bytes,
         retries,
         failures_injected,
@@ -97,7 +97,7 @@ fn table(dice: &mut Dice, seed: u64) -> Result<TableDoc, String> {
         .map(|name| row(dice, name, recovering))
         .collect::<Result<Vec<_>, _>>()?;
     Ok(TableDoc {
-        envelope: Envelope::new("lgwks-bench-durable --rows x", seed, 100).map_err(|e| e.line())?,
+        envelope: Envelope::new("lgwks-bench-durable --rows x", seed, 100).map_err(|error| error.line())?,
         mode: "table",
         tenants: TENANTS.len(),
         workers: WORKERS,
@@ -108,8 +108,18 @@ fn table(dice: &mut Dice, seed: u64) -> Result<TableDoc, String> {
 
 /// Milliseconds with one decimal, by a second route.
 fn tenths_of_ms(us: u64) -> String {
-    let tenths = us / 100;
-    format!("{}.{}", tenths / 10, tenths % 10)
+    let tenths = us.div_euclid(100);
+    format!("{}.{}", tenths.div_euclid(10), tenths.rem_euclid(10))
+}
+
+/// Row `at` of a table's JSON.
+fn json_row(value: &Value, at: usize) -> Option<&Value> {
+    value.get("rows").and_then(Value::as_array).and_then(|rows| rows.get(at))
+}
+
+/// The value under `keys` in `value`, one object key per step.
+fn dig<'v>(value: Option<&'v Value>, keys: &[&str]) -> Option<&'v Value> {
+    keys.iter().try_fold(value?, |here, key| here.get(key))
 }
 
 /// The cells of the line whose label is `label`.
@@ -134,19 +144,23 @@ fn sim_table_text_markdown_and_json_agree_with_the_rows() -> TestResult {
         let markdown = table_markdown(&doc);
         let lines: Vec<&str> = markdown.lines().collect();
         assert_eq!(lines.len(), 2 + MEASURES, "seed {seed}");
-        let pipes = doc.rows.len() + 2;
+        let pipes = doc.rows.len().saturating_add(2);
         for line in &lines {
             assert_eq!(line.matches('|').count(), pipes, "seed {seed}: {line}");
         }
-        let value = lgwks_std::json::from_str::<Value>(&json(&doc).map_err(|e| e.line())?)
-            .map_err(|e| e.to_string())?;
-        let text = table_text(&doc);
+        let value = lgwks_std::json::from_str::<Value>(&json(&doc).map_err(|error| error.line())?)
+            .map_err(text)?;
+        let rendered = table_text(&doc);
         for (at, row) in doc.rows.iter().enumerate() {
             assert_eq!(cells(&markdown, "engine")?.get(at), Some(&row.engine.as_str()), "seed {seed}");
-            assert_eq!(value["rows"][at]["row"].as_str(), Some(row.row));
-            assert_eq!(value["rows"][at]["samples"].as_u64(), u64::try_from(row.samples).ok());
-            assert_eq!(value["rows"][at]["latency_us"]["p99"].as_u64(), Some(row.latency_us.p99));
-            assert_eq!(value["rows"][at]["retries"].as_u64(), Some(row.retries));
+            let here = json_row(&value, at);
+            assert_eq!(dig(here, &["row"]).and_then(Value::as_str), Some(row.row));
+            assert_eq!(
+                dig(here, &["samples"]).and_then(Value::as_u64),
+                Some(u64::try_from(row.samples).map_err(text)?)
+            );
+            assert_eq!(dig(here, &["latency_us", "p99"]).and_then(Value::as_u64), Some(row.latency_us.p99));
+            assert_eq!(dig(here, &["retries"]).and_then(Value::as_u64), Some(row.retries));
             let latency = cells(&markdown, "latency p50 / p95 / p99 (max)")?;
             let want = format!(
                 "{} / {} / {} ms ({})",
@@ -156,30 +170,40 @@ fn sim_table_text_markdown_and_json_agree_with_the_rows() -> TestResult {
                 tenths_of_ms(row.latency_us.max)
             );
             assert_eq!(latency.get(at), Some(&want.as_str()), "seed {seed}");
-            assert!(text.contains(&format!("{}={}", row.row, row.engine)), "seed {seed}");
+            assert!(rendered.contains(&format!("{}={}", row.row, row.engine)), "seed {seed}");
             let (deployed, count) = (row.deploy_us.p50, row.deploy_us.samples);
             let noun = if count == 1 { "sample" } else { "samples" };
             let want = format!("{} ms p50 ({count} {noun})", tenths_of_ms(deployed));
             assert_eq!(cells(&markdown, DEPLOY)?.get(at), Some(&want.as_str()), "seed {seed}");
-            assert!(text.contains(&format!("{}={want}", row.row)), "seed {seed}: {text}");
-            assert_eq!(value["rows"][at]["deploy_us"]["p50"].as_u64(), Some(deployed), "seed {seed}");
-            assert_eq!(value["rows"][at]["deploy_us"]["samples"].as_u64(), u64::try_from(count).ok(), "seed {seed}");
-            assert!(value["rows"][at]["cold_build"].is_null(), "the old field is back, seed {seed}");
+            assert!(rendered.contains(&format!("{}={want}", row.row)), "seed {seed}: {rendered}");
+            assert_eq!(dig(here, &["deploy_us", "p50"]).and_then(Value::as_u64), Some(deployed), "seed {seed}");
+            assert_eq!(
+                dig(here, &["deploy_us", "samples"]).and_then(Value::as_u64),
+                Some(u64::try_from(count).map_err(text)?),
+                "seed {seed}"
+            );
+            assert!(
+                dig(here, &["cold_build"]).is_none_or(Value::is_null),
+                "the old field is back, seed {seed}"
+            );
             let recovery = cells(&markdown, "step bodies run twice after recovery (checked)")?;
-            match &row.recovery {
+            match row.recovery.as_ref() {
                 Some(found) => {
                     let want = format!("0 ({})", found.steps_checked);
                     assert_eq!(recovery.get(at), Some(&want.as_str()));
-                    assert_eq!(value["rows"][at]["recovery"]["rounds"].as_u64(), u64::try_from(found.rounds).ok());
+                    assert_eq!(
+                        dig(here, &["recovery", "rounds"]).and_then(Value::as_u64),
+                        Some(u64::try_from(found.rounds).map_err(text)?)
+                    );
                 }
                 None => {
                     assert_eq!(recovery.get(at), Some(&"not run"));
-                    assert!(value["rows"][at]["recovery"].is_null());
+                    assert!(dig(here, &["recovery"]).is_none_or(Value::is_null));
                 }
             }
         }
-        assert_eq!(value["rows"].as_array().map(Vec::len), Some(doc.rows.len()));
-        assert_eq!(value["mode"].as_str(), Some("table"));
+        assert_eq!(value.get("rows").and_then(Value::as_array).map(Vec::len), Some(doc.rows.len()));
+        assert_eq!(value.get("mode").and_then(Value::as_str), Some("table"));
         assert!(!markdown.contains("cold build"), "seed {seed}: the cold build row is back");
         assert!(!markdown.contains("not measured"), "seed {seed}");
     }
@@ -195,7 +219,7 @@ fn the_deploy_cell_reads_p50_and_the_sample_count() -> TestResult {
         let mut one = row(&mut dice, "lgwks", false)?;
         one.deploy_us = Summary { samples, p50, p95: p50, p99: p50, max: p50 };
         Ok(TableDoc {
-            envelope: Envelope::new("c", 5, 1).map_err(|e| e.line())?,
+            envelope: Envelope::new("c", 5, 1).map_err(|error| error.line())?,
             mode: "table",
             tenants: 2,
             workers: 64,
@@ -214,10 +238,14 @@ fn the_deploy_cell_reads_p50_and_the_sample_count() -> TestResult {
         let doc = table_of(samples, p50)?;
         assert_eq!(cells(&table_markdown(&doc), DEPLOY)?, vec![cell]);
         assert!(table_text(&doc).contains(&format!("{DEPLOY}: lgwks={cell}")), "{cell}");
-        let value = lgwks_std::json::from_str::<Value>(&json(&doc).map_err(|e| e.line())?)
-            .map_err(|e| e.to_string())?;
-        assert_eq!(value["rows"][0]["deploy_us"]["p50"].as_u64(), Some(p50));
-        assert_eq!(value["rows"][0]["deploy_us"]["samples"].as_u64(), u64::try_from(samples).ok());
+        let value = lgwks_std::json::from_str::<Value>(&json(&doc).map_err(|error| error.line())?)
+            .map_err(text)?;
+        let here = json_row(&value, 0);
+        assert_eq!(dig(here, &["deploy_us", "p50"]).and_then(Value::as_u64), Some(p50));
+        assert_eq!(
+            dig(here, &["deploy_us", "samples"]).and_then(Value::as_u64),
+            Some(u64::try_from(samples).map_err(text)?)
+        );
     }
     Ok(())
 }
@@ -228,10 +256,10 @@ fn the_deploy_cell_reads_p50_and_the_sample_count() -> TestResult {
 fn sim_rows_keep_their_numbers_when_the_order_flips() -> TestResult {
     for seed in 1..=60_u64 {
         let mut dice = Dice::new(seed);
-        let (a, b) = (row(&mut dice, "lgwks", false)?, row(&mut dice, "restate", false)?);
+        let (lgwks, restate) = (row(&mut dice, "lgwks", false)?, row(&mut dice, "restate", false)?);
         let make = |rows: Vec<RowDoc>| -> Result<TableDoc, String> {
             Ok(TableDoc {
-                envelope: Envelope::new("c", seed, 1).map_err(|e| e.line())?,
+                envelope: Envelope::new("c", seed, 1).map_err(|error| error.line())?,
                 mode: "table",
                 tenants: 2,
                 workers: 64,
@@ -239,8 +267,8 @@ fn sim_rows_keep_their_numbers_when_the_order_flips() -> TestResult {
                 rows,
             })
         };
-        let forward = table_markdown(&make(vec![a.clone(), b.clone()])?);
-        let reverse = table_markdown(&make(vec![b, a])?);
+        let forward = table_markdown(&make(vec![lgwks.clone(), restate.clone()])?);
+        let reverse = table_markdown(&make(vec![restate, lgwks])?);
         for label in ["engine", "durability", "throughput", "application code lines of the flow"] {
             let (mut first, second) = (cells(&forward, label)?, cells(&reverse, label)?);
             first.reverse();
@@ -260,7 +288,7 @@ fn sim_table_renderings_replay_from_one_seed() -> TestResult {
             let doc = table(&mut dice, seed)?;
             trace.note(&table_text(&doc));
             trace.note(&table_markdown(&doc));
-            trace.note(&json(&doc).map_err(|e| e.line())?);
+            trace.note(&json(&doc).map_err(|error| error.line())?);
         }
         Ok(trace.hash())
     }
@@ -278,7 +306,7 @@ fn the_lgwks_row_carries_the_flow_reports_numbers() -> TestResult {
     let latency_us = summary(&mut dice)?;
     let deploy_us = Summary::of(&mut [4_321]);
     let flow = FlowDoc {
-        envelope: Envelope::new("lgwks-bench-durable", 1, 77).map_err(|e| e.line())?,
+        envelope: Envelope::new("lgwks-bench-durable", 1, 77).map_err(|error| error.line())?,
         mode: "flow",
         tenants: 2,
         workers: 64,
@@ -365,7 +393,7 @@ fn sim_rows_flags_parse_like_the_model() -> TestResult {
     for _ in 0..6_000 {
         let mut words: Vec<&str> = Vec::new();
         for _ in 0..dice.pick(6)? {
-            words.push(vocabulary.get(dice.pick(vocabulary.len())?).ok_or("draw")?);
+            words.push(*dice.choose(&vocabulary)?);
         }
         match (parse(argv(&words)), model(&words)) {
             (Ok(args), Some((rows, markdown, server, doc))) => {
@@ -375,7 +403,7 @@ fn sim_rows_flags_parse_like_the_model() -> TestResult {
                     (rows, markdown, server, doc),
                     "{words:?}"
                 );
-                parsed += 1;
+                parsed = parsed.saturating_add(1);
             }
             (Err(error), None) => assert_eq!(error.exit_code(), 2, "{words:?}"),
             (got, want) => return Err(format!("{words:?}: parsed {got:?}, model {want:?}")),

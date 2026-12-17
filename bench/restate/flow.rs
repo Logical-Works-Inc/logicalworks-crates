@@ -134,6 +134,6 @@ impl DurableFlow {
         payload: u64,
     ) -> Result<(), HandlerError> {
         ctx.resolve_promise::<u64>(APPROVED, payload);
-        Ok(())
+        std::future::ready(Ok(())).await
     }
 }

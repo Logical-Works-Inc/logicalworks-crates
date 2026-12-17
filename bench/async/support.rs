@@ -10,23 +10,30 @@ use std::time::Duration;
 
 use lgwks_runtime::rt::supervise::Supervisor;
 use lgwks_std::trace::info;
-// Every count this rig converts between `usize` and `u64` is lossless on the 64-bit
-// hosts it is built for, and this assertion makes any other width a compile error
-// rather than a silent clamp hidden at a conversion site.
-const _: () = assert!(
-    usize::BITS == u64::BITS,
-    "the rig's count conversions assume a 64-bit usize"
-);
 
-/// A count as the `u64` every tally and receipt carries. Lossless: see the
-/// assertion above.
-pub(crate) const fn widen(count: usize) -> u64 {
-    count as u64
-}
+use crate::async_stats::float;
+pub(crate) use crate::async_stats::{narrow, widen};
 
-/// A `u64` count as a `usize` length. Lossless: see the assertion above.
-pub(crate) const fn narrow(count: u64) -> usize {
-    count as usize
+/// `value` truncated toward zero as a `u64`: a negative or NaN reads as 0 and a
+/// value past `u64::MAX` saturates, which is what `value as u64` does.
+///
+/// Read from the bits instead of cast, because a float-to-integer cast has no
+/// checked form: the biased exponent says how far the 53-bit significand shifts.
+pub(crate) fn whole(value: f64) -> u64 {
+    let bits = value.to_bits();
+    let [top, next, ..] = bits.to_be_bytes();
+    let exponent = (u32::from(top & 0x7f) << 4) | u32::from(next >> 4);
+    if value.is_nan() || value.is_sign_negative() || exponent < 1023 {
+        return 0;
+    }
+    let power = exponent.saturating_sub(1023);
+    if power >= u64::BITS {
+        return u64::MAX;
+    }
+    let significand = (bits & 0x000f_ffff_ffff_ffff) | (1 << 52);
+    significand
+        .unbounded_shl(power.saturating_sub(52))
+        .unbounded_shr(52_u32.saturating_sub(power))
 }
 
 /// A duration in whole nanoseconds, saturating at `u64::MAX` (584 years) rather
@@ -149,8 +156,8 @@ pub(crate) fn calibrate_cpu_ns_per_round() -> f64 {
     for _ in 0..3 {
         let start = std::time::Instant::now();
         std::hint::black_box(cpu_hash_rounds(CPU_BODY_SEED, CALIBRATION_ROUNDS));
-        let nanos = start.elapsed().as_nanos() as f64;
-        best = best.min(nanos / CALIBRATION_ROUNDS as f64);
+        let elapsed = float(nanos(start.elapsed()));
+        best = best.min(elapsed / float(CALIBRATION_ROUNDS));
     }
     best.max(0.1)
 }
@@ -159,9 +166,11 @@ pub(crate) fn calibrate_cpu_ns_per_round() -> f64 {
 /// least one: the declared cost of a round-pinned CPU body, so the ladder
 /// derives its capacity from what the bodies actually burn.
 pub(crate) fn cpu_body_micros(rounds: u64, ns_per_round: f64) -> u64 {
-    ((rounds as f64 * ns_per_round.max(0.1)) / 1_000.0)
-        .ceil()
-        .max(1.0) as u64
+    whole(
+        ((float(rounds) * ns_per_round.max(0.1)) / 1_000.0)
+            .ceil()
+            .max(1.0),
+    )
 }
 
 /// Parse `--body-kind`: `timer` (the scheduler binds) or `cpu` (the cores do).
@@ -206,15 +215,17 @@ pub(crate) mod tokio_util_cancel {
 
     /// A parent/child token with the propagation the facade's has.
     #[derive(Clone, Debug)]
-    pub struct Token {
+    pub(crate) struct Token {
+        /// The one sender every child shares.
         sender: Arc<watch::Sender<bool>>,
+        /// This token's own view of the flag.
         receiver: watch::Receiver<bool>,
     }
 
     impl Token {
         /// A fresh uncancelled token.
         #[must_use]
-        pub fn new() -> Self {
+        pub(crate) fn new() -> Self {
             let (sender, receiver) = watch::channel(false);
             Self {
                 sender: Arc::new(sender),
@@ -224,7 +235,7 @@ pub(crate) mod tokio_util_cancel {
 
         /// A token cancelled when this one is.
         #[must_use]
-        pub fn child(&self) -> Self {
+        pub(crate) fn child(&self) -> Self {
             Self {
                 sender: Arc::clone(&self.sender),
                 receiver: self.receiver.clone(),
@@ -234,7 +245,7 @@ pub(crate) mod tokio_util_cancel {
 
     /// Mint a fresh cancellation token, unrelated to any other, so one benchmark lane's cancel never reaches another lane.
     #[must_use]
-    pub fn token() -> Token {
+    pub(crate) fn token() -> Token {
         Token::new()
     }
 }
@@ -309,7 +320,7 @@ pub(crate) fn host_load_average() -> (Option<String>, &'static str) {
         let average = read
             .as_deref()
             .and_then(|line| line.split_whitespace().next())
-            .map(str::to_string);
+            .map(str::to_owned);
         match average {
             Some(average) => (Some(average), "/proc/loadavg"),
             None => (None, "/proc/loadavg unreadable"),
@@ -335,7 +346,7 @@ pub(crate) fn host_load_average() -> (Option<String>, &'static str) {
             Ok(output) if output.status.success() => String::from_utf8_lossy(&output.stdout)
                 .split(|character: char| character.is_whitespace() || character == '{')
                 .find(|token| token.parse::<f64>().is_ok())
-                .map(str::to_string),
+                .map(str::to_owned),
             _ => None,
         };
         match read {
@@ -360,7 +371,7 @@ pub(crate) fn print_columns(columns: &[&str]) {
     print_row(
         &columns
             .iter()
-            .map(|name| (*name).to_string())
+            .map(|name| (*name).to_owned())
             .collect::<Vec<_>>(),
     );
 }
@@ -370,7 +381,7 @@ pub(crate) fn print_columns(columns: &[&str]) {
 /// One renderer for every latency the rig prints, so no table reports the same
 /// measurement in two scales and lets a reader compare them by eye.
 pub(crate) fn micros(nanos: u64) -> String {
-    format!("{:.1}", nanos as f64 / 1_000.0)
+    format!("{:.1}", float(nanos) / 1_000.0)
 }
 
 /// The `runtime_workers` and `host_cores_visible` cells every results file carries.
@@ -380,11 +391,14 @@ pub(crate) fn micros(nanos: u64) -> String {
 pub(crate) fn worker_and_core_cells(workers: Option<usize>) -> (String, usize) {
     let workers = match workers {
         Some(count) => count.to_string(),
-        None => "null".to_string(),
+        None => "null".to_owned(),
     };
     let cores = match std::thread::available_parallelism() {
         Ok(cores) => cores.get(),
-        Err(_) => 0,
+        Err(error) => {
+            lgwks_std::trace::debug!(%error, "the host's parallelism is unreadable; the cell reads 0");
+            0
+        }
     };
     (workers, cores)
 }
