@@ -3,7 +3,17 @@
 //!
 //! It is not a general YAML parser. It reads exactly the constructs the file
 //! uses, and the parity check's own mutation tests are what show a missed
-//! construct: a reader that dropped a step would fail them.
+//! construct: a reader that dropped a step would fail them. A `run:` it cannot
+//! read as the runner does is a finding, never a body read some other way.
+
+mod condition;
+mod scalar;
+
+use condition::Truth;
+use scalar::{Header, Quoted, State, Style};
+
+/// The indent of a step's keys, and so of the `run:` whose value it reads.
+const KEY_INDENT: usize = 8;
 
 /// One workflow step that runs a command.
 pub(super) struct Step {
@@ -35,15 +45,19 @@ pub(super) struct Job {
     pub(super) shell: String,
 }
 
-/// Whether a block `run:` is being collected, and how it joins its lines.
+/// Whether a `run:` is being collected, and how it joins its lines.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Block {
-    /// No block is being collected.
+    /// Nothing is being collected.
     Idle,
     /// A block that keeps its lines (`|`).
     Literal,
     /// A block that folds its lines into one (`>`).
     Folded,
+    /// A plain scalar, which folds the more-indented lines after it.
+    Plain,
+    /// A quoted scalar, which may span lines.
+    Quoted,
 }
 
 /// Where the `run:` of the step being read went once it was read whole.
@@ -73,8 +87,12 @@ struct Reading {
     pending_name: Option<String>,
     /// The lines of the `run:` body so far.
     run_lines: Vec<String>,
-    /// Whether a block `run:` is being collected, and how it joins its lines.
+    /// Whether a `run:` is being collected, and how it joins its lines.
     block: Block,
+    /// The indent of the block's lines, 0 until the first line sets it.
+    indent: usize,
+    /// The quoted scalar being collected.
+    quote: Option<Quoted>,
     /// How many run steps the job has had.
     run_index: usize,
     /// Whether the `run:` being collected opened a `- run:` step.
@@ -118,6 +136,8 @@ impl Reading {
             pending_name: None,
             run_lines: Vec::new(),
             block: Block::Idle,
+            indent: 0,
+            quote: None,
             run_index: 0,
             loose: false,
             loose_runs: Vec::new(),
@@ -164,20 +184,108 @@ impl Reading {
             .push(format!("step {:?} has {what}", self.step_label));
     }
 
-    /// Starts collecting a `run:` whose value is `value`: a block header opens
-    /// a block, anything else is the whole body.
+    /// Starts collecting a `run:` whose value is `value`, as YAML reads it: a
+    /// block header opens a block, a quote opens a quoted scalar, anything else
+    /// is a plain scalar that the more-indented lines after it continue.
     fn begin_run(&mut self, value: &str) {
-        if matches!(value, "" | "|" | "|-" | ">" | ">-" | "|+" | ">+") {
-            self.block = if value.starts_with('>') {
-                Block::Folded
-            } else {
-                Block::Literal
-            };
-            self.run_lines.clear();
-        } else {
-            self.run_lines = vec![value.to_owned()];
-            self.block = Block::Idle;
+        self.run_lines.clear();
+        self.indent = 0;
+        self.quote = None;
+        let value = value.trim();
+        match scalar::header(value) {
+            Header::Block(style, indent) => {
+                self.block = match style {
+                    Style::Literal => Block::Literal,
+                    Style::Folded => Block::Folded,
+                };
+                if indent > 0 {
+                    self.indent = KEY_INDENT.saturating_add(indent);
+                }
+            }
+            Header::Bad => {
+                self.unreadable();
+                self.block = Block::Literal;
+            }
+            Header::Other => self.begin_flow(value),
+        }
+    }
+
+    /// Starts a quoted or plain scalar.
+    fn begin_flow(&mut self, value: &str) {
+        for mark in ['"', '\''] {
+            if let Some(rest) = value.strip_prefix(mark) {
+                self.quote = Some(Quoted::open(mark, rest));
+                self.block = Block::Quoted;
+                self.settle_quote();
+                return;
+            }
+        }
+        let text = match value.split_once(" #") {
+            Some((before, _)) => before.trim(),
+            None if value.starts_with('#') => "",
+            None => value,
+        };
+        if text.starts_with(['&', '*', '!', '%', '@', '`', '[', '{']) {
+            self.unreadable();
+        }
+        if !text.is_empty() {
+            self.run_lines.push(text.to_owned());
+        }
+        self.block = Block::Plain;
+    }
+
+    /// Ends the quoted scalar once it has closed or gone bad.
+    fn settle_quote(&mut self) {
+        match self.quote.as_ref().map(Quoted::state) {
+            Some(State::Closed) => self.flush_run(),
+            Some(State::Bad) => {
+                self.unreadable();
+                self.flush_run();
+            }
+            Some(State::Open) | None => {}
+        }
+    }
+
+    /// Records a `run:` of the step being read that the reader does not read.
+    fn unreadable(&mut self) {
+        self.note_step(
+            "a `run:` the gate does not read as the runner does: an alias, tag, flow \
+             collection, block header or escape it does not know, or a quote it never closes",
+        );
+    }
+
+    /// Reads one line of the `run:` being collected, or ends it.
+    fn collect(&mut self, raw: &str) {
+        if self.block == Block::Quoted {
+            if let Some(quote) = self.quote.as_mut() {
+                quote.feed(raw);
+            }
+            self.settle_quote();
+            return;
+        }
+        let text = raw.trim_start_matches(' ');
+        let pad = raw.len().saturating_sub(text.len());
+        if text.trim().is_empty() {
+            self.run_lines.push(String::new());
+        } else if pad <= KEY_INDENT || (self.block == Block::Plain && text.starts_with('#')) {
             self.flush_run();
+        } else if self.block == Block::Plain {
+            let (line, ended) = match text.split_once(" #") {
+                Some((before, _)) => (before.trim(), true),
+                None => (text.trim(), false),
+            };
+            self.run_lines.push(line.to_owned());
+            if ended {
+                self.flush_run();
+            }
+        } else {
+            if self.indent == 0 {
+                self.indent = pad;
+            }
+            match raw.get(self.indent..) {
+                Some(body) if pad >= self.indent => self.run_lines.push(body.to_owned()),
+                Some(_) | None => self.flush_run(),
+            }
         }
     }
 
@@ -203,15 +311,18 @@ impl Reading {
         if self.block == Block::Idle && self.run_lines.is_empty() {
             return;
         }
-        let run = if self.block == Block::Folded {
-            self.run_lines
-                .iter()
-                .map(|line| line.trim_end())
-                .filter(|line| !line.is_empty())
-                .collect::<Vec<_>>()
-                .join(" ")
-        } else {
-            self.run_lines.join("\n")
+        let run = match self.block {
+            Block::Folded | Block::Plain => scalar::fold(&self.run_lines),
+            Block::Quoted => match self.quote.take() {
+                Some(quote) => {
+                    if quote.state() == State::Open {
+                        self.unreadable();
+                    }
+                    quote.text().to_owned()
+                }
+                None => String::new(),
+            },
+            Block::Literal | Block::Idle => self.run_lines.join("\n"),
         };
         let job = self.display_name();
         let shell = self.shell.clone();
@@ -346,42 +457,22 @@ fn unquote(value: &str) -> String {
         .to_owned()
 }
 
-/// A scalar as GitHub reads it in an `if:` or a boolean key: the comment gone,
-/// the quotes gone, a `${{ ... }}` wrapper gone and the spaces collapsed.
-fn expression(value: &str) -> String {
-    let value = match value.split_once(" #") {
-        Some((before, _)) => before,
-        None => value,
-    };
-    let bare = unquote(value);
-    let inner = match bare
-        .strip_prefix("${{")
-        .and_then(|rest| rest.strip_suffix("}}"))
-    {
-        Some(inner) => inner,
-        None => bare.as_str(),
-    };
-    unquote(inner)
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .to_ascii_lowercase()
-}
-
-/// Whether an `if:` value is false whatever the run's context holds.
-fn never_runs(value: &str) -> bool {
-    let condition = expression(value);
-    matches!(condition.as_str(), "false" | "0") || condition.starts_with("false &&")
-}
-
 /// What a `key: value` mapping line does to its job or step when it keeps the
-/// lane from running (`if:` always false) or from failing the run
-/// (`continue-on-error: true`); nothing for any other key.
+/// lane from running (an `if:` that is false in every run) or from failing the
+/// run (a `continue-on-error:` that is not provably false); nothing for any
+/// other key. An `if:` it cannot read at all is refused too, since it may be
+/// either.
 fn neutering(text: &str) -> Option<&'static str> {
     let (key, value) = text.split_once(':')?;
     match key.trim() {
-        "if" if never_runs(value) => Some("an `if:` that is always false"),
-        "continue-on-error" if expression(value) == "true" => Some("`continue-on-error: true`"),
+        "if" if condition::truth(value) == Truth::False => {
+            Some("an `if:` that is always false, so it never runs")
+        }
+        "if" if condition::unread(value) => Some("an `if:` the gate cannot read"),
+        "continue-on-error" if condition::truth(value) != Truth::False => Some(
+            "a `continue-on-error:` the gate cannot prove false (`continue-on-error: true` \
+             reports a failed step green)",
+        ),
         _ => None,
     }
 }
@@ -485,13 +576,7 @@ pub(super) fn read_workflow(text: &str) -> Vec<Job> {
             continue;
         }
         if state.block != Block::Idle {
-            if let Some(body) = raw.strip_prefix("          ") {
-                state.run_lines.push(body.to_owned());
-            } else if raw.trim().is_empty() {
-                state.run_lines.push(String::new());
-            } else {
-                state.flush_run();
-            }
+            state.collect(raw);
         }
     }
     state.finish()

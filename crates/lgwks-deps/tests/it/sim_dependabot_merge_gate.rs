@@ -282,7 +282,7 @@ fn sim_no_spelling_of_true_after_a_gate_step_gets_past_the_gate() -> Verdict {
             ));
         }
     }
-    let real = swapped(&text, step, &step.replace('\n', " || cargo --version\n"))?;
+    let real = swapped(&text, step, &step.replace('\n', " || exit 1\n"))?;
     let said = judge(&with(&files, CI, &real), "gate-neuter-real")?;
     if named(&said) {
         missed.push(format!(

@@ -8,55 +8,35 @@
 //! the job or step from running or from failing the run.
 //!
 //! The body is lexed (`shell`) and each command judged by what it runs
-//! (`command`): a `||` whose fallback cannot fail, a final command that cannot,
-//! `set +e`, a check sent to the background or piped with no pipefail, a check
-//! errexit ignores with more to run (`errexit`), a shell without errexit or not
-//! bash, and an `if !` that only reports. Not judged: an external program that
-//! always exits 0 (`|| ls`), and an `if` with no `!` whose `else` only reports.
+//! (`command`): a `||` after a check whose fallback is not `false` or an `exit`
+//! or `return` with a non-zero code (`swallow`), a check inside `$( )`, `<( )`
+//! or `>( )` whose status is discarded, a check in any condition but a lone
+//! `if !` whose `then` arm ends loudly, a `trap` whose handler exits 0, an
+//! `exit` with a code that is not provably the failed status (`verdict`), a
+//! nested `sh -c` or `eval` body judged the same way, a final command that
+//! cannot fail, `set +e`, any background job (`&` or `coproc`), a
+//! check piped with no pipefail, a check errexit ignores with more to run
+//! (`errexit`), a shell without errexit or not bash, an `if !` that only
+//! reports, and any part of bash outside what the gate reads (`grammar`). What
+//! the gate cannot prove safe it refuses.
+
+mod grammar;
+mod swallow;
+mod verdict;
 
 use std::collections::BTreeMap;
 
 use super::command::{
-    Defs, Status, assigned, command_at, commands, fails_loudly, from, group, name_of, runs, status,
-    upto,
+    Defs, Nested, Status, assigned, command_at, commands, fails_loudly, from, name_of, nested,
+    pieces, runs, status, upto,
 };
 use super::errexit::{list_count, masked, shell_flags, shown, turns_on};
 use super::is_gate_step;
 use super::reader::{Job, Step};
 use super::shell::{self, Op, Token, Word};
 
-/// The command whose status the `||` fallback starting at `rest` leaves: a
-/// group's last command, or the simple command itself.
-fn fallback(rest: &[Token]) -> Vec<&Word> {
-    let rest = match rest
-        .iter()
-        .position(|token| token.op() != Some(Op::Newline))
-    {
-        Some(start) => from(rest, start),
-        None => rest,
-    };
-    if rest.first().and_then(Token::op) != Some(Op::Open) {
-        return command_at(rest);
-    }
-    let mut all = commands(group(rest));
-    let Some(last) = all.pop() else {
-        return Vec::new();
-    };
-    last
-}
-
-/// The first `||` in `tokens` whose fallback cannot fail, a function `defs`
-/// holds being judged by its body.
-fn swallowed(tokens: &[Token], defs: &Defs<'_>) -> Option<String> {
-    tokens.iter().enumerate().find_map(|(index, token)| {
-        if token.op() != Some(Op::Or) {
-            return None;
-        }
-        let words = fallback(from(tokens, index.saturating_add(1)));
-        (status(&words, 0, defs) != Status::Fails)
-            .then(|| format!("it ends in `|| {}`", shown(&words)))
-    })
-}
+/// How many `sh -c` and `eval` bodies deep a body is read.
+const MAX_NESTING: usize = 8;
 
 /// Whether `tokens` has a `|` outside the patterns of a `case`.
 fn pipes(tokens: &[Token]) -> bool {
@@ -89,7 +69,9 @@ fn is_keyword(token: &Token, text: &str) -> bool {
 /// Whether `top` has an `if !` or `elif !` that never fails in its block: no
 /// `exit` or `return` with a non-zero code and no `false`. A condition that is
 /// an assignment its block assigns again is a fallback value, not a check
-/// (ci.yml "Classify the change"), and passes.
+/// (ci.yml "Classify the change"), and passes. A failure record the `then` arm
+/// sets for a later `exit "$var"` is refused: bash can clear it in too many
+/// ways (a reset function, a subshell, a pipe, `let`, arrays, `trap`) to prove.
 fn reporting_if(top: &[Token]) -> bool {
     top.iter().enumerate().any(|(index, token)| {
         let rest = from(top, index.saturating_add(1));
@@ -110,7 +92,7 @@ fn reporting_if(top: &[Token]) -> bool {
             Some(end) => upto(rest, end),
             None => rest,
         };
-        if commands(block).iter().any(|words| fails_loudly(words)) {
+        if ends_loudly(block) {
             return false;
         }
         let condition = command_at(from(rest, 1));
@@ -139,9 +121,44 @@ fn errexit_off(all: &[Vec<&Word>]) -> bool {
     })
 }
 
+/// Why the nested script `body` of `how` can exit 0 after its check failed, if
+/// it can: `sh -c` runs it in a shell of its own with its own flags, `eval` in
+/// this one.
+fn nested_reason(how: &Nested<'_>, shell_name: &str, depth: usize) -> Option<String> {
+    let (body, name, dynamic) = match *how {
+        Nested::Shell(ref options, script) => (
+            script.text.clone(),
+            format!("sh {} {{0}}", options.join(" ")),
+            script.dynamic,
+        ),
+        Nested::Eval(ref operands) => {
+            let texts: Vec<&str> = operands.iter().map(|word| word.text.as_str()).collect();
+            (
+                texts.join(" "),
+                shell_name.to_owned(),
+                operands.iter().any(|word| word.dynamic),
+            )
+        }
+    };
+    if dynamic || depth >= MAX_NESTING {
+        return Some(
+            "it runs a `sh -c` or `eval` script the gate cannot read: filled in at run time or \
+             nested too deep"
+                .to_owned(),
+        );
+    }
+    judge(&body, &name, depth.saturating_add(1))
+        .map(|reason| format!("in a nested script, {reason}"))
+}
+
 /// Why the body `run` of a step run by `shell_name` can exit 0 after its check
 /// failed, if it can.
 fn neutered(run: &str, shell_name: &str) -> Option<String> {
+    judge(run, shell_name, 0)
+}
+
+/// [`neutered`] for a body `depth` nested scripts down.
+fn judge(run: &str, shell_name: &str, depth: usize) -> Option<String> {
     let Some(flags) = shell_flags(shell_name) else {
         return Some(format!(
             "it runs under `{shell_name}`, which the gate does not read as bash"
@@ -168,7 +185,21 @@ fn neutered(run: &str, shell_name: &str) -> Option<String> {
     if let Some(reason) = lexed
         .scripts
         .iter()
-        .find_map(|script| swallowed(script, &defs))
+        .find_map(|script| swallow::fallbacks(script, &defs))
+        .or_else(|| grammar::refused(&lexed.scripts, &defs))
+        .or_else(|| swallow::discarded(&lexed.scripts, &defs))
+        .or_else(|| swallow::trapped(&all, &defs))
+        .or_else(|| swallow::conditioned(top, &defs))
+        .or_else(|| verdict::dynamic_exit(&all, &defs, errexit_off(&all)))
+        .or_else(|| {
+            lexed
+                .scripts
+                .iter()
+                .flat_map(|script| commands(script))
+                .find_map(|words| {
+                    nested(&words).and_then(|how| nested_reason(&how, shell_name, depth))
+                })
+        })
     {
         return Some(reason);
     }
@@ -190,18 +221,8 @@ fn neutered(run: &str, shell_name: &str) -> Option<String> {
             "its shell `{shell_name}` runs without errexit, so only the last command's status is the step's"
         ));
     }
-    let background = lexed.scripts.iter().any(|script| {
-        script
-            .iter()
-            .any(|token| token.op() == Some(Op::Background))
-    });
-    let waits = all
-        .iter()
-        .any(|words| runs(words, "wait") && words.iter().skip(1).any(|word| word.dynamic));
-    if background && !waits {
-        return Some(
-            "it sends a command to the background with `&` and never waits for it".to_owned(),
-        );
+    if let Some(reason) = unwaited(&lexed.scripts) {
+        return Some(reason);
     }
     // A `$( )` in an argument loses its status whatever pipefail says; only an
     // assignment takes it, so only then does a pipe inside it decide the step.
@@ -218,13 +239,63 @@ fn neutered(run: &str, shell_name: &str) -> Option<String> {
                 .to_owned(),
         );
     }
-    if !passes_status && let Some(reason) = masked(top, &defs) {
+    if let Some(reason) = masked(top, &defs) {
         return Some(reason);
     }
-    if !passes_status && reporting_if(top) {
+    if reporting_if(top) {
         return Some("an `if !` in it only reports the failure".to_owned());
     }
     None
+}
+
+/// Why a background job's status can miss the step, if it can. Bash hands a
+/// job's status only to a `wait` on its own pid that runs after it, before the
+/// pid's name is reused: order, reuse and reach are more than the gate reads,
+/// so a gate step sends nothing to the background, by `&` or by `coproc`.
+fn unwaited(scripts: &[Vec<Token>]) -> Option<String> {
+    let mut parts = scripts.iter().flat_map(|script| pieces(script));
+    parts
+        .find(|piece| {
+            piece.1 == Some(Op::Background)
+                || swallow::trimmed(&piece.0)
+                    .first()
+                    .is_some_and(|word| word.text == "coproc")
+        })
+        .map(|piece| {
+            format!(
+                "it sends `{}` to the background, and the gate cannot prove a `wait` takes its status",
+                shown(&piece.0)
+            )
+        })
+}
+
+/// Whether `block`, an `if !` from its condition to its `fi`, is one the gate
+/// can prove fails: a lone `then` arm (no `elif`, `else`, branch or loop) of
+/// data commands that cannot leave (`echo`, `printf`...) and then `exit N`,
+/// `return N` or `false` on its own. Anything else could skip the loud end.
+fn ends_loudly(block: &[Token]) -> bool {
+    let branches = block.iter().filter_map(Token::word).any(|word| {
+        word.keyword
+            && matches!(
+                word.text.as_str(),
+                "if" | "elif" | "else" | "case" | "for" | "while" | "until" | "select"
+            )
+    });
+    let mut parts = pieces(block);
+    parts.retain(|piece| !piece.0.is_empty());
+    let joined = |op: Option<Op>| matches!(op, Some(Op::And | Op::Or | Op::Pipe | Op::Background));
+    let Some((last, before)) = parts.split_last() else {
+        return false;
+    };
+    let quiet = before
+        .iter()
+        .skip(1)
+        .all(|piece| !joined(piece.1) && swallow::is_data(swallow::trimmed(&piece.0)));
+    !branches
+        && quiet
+        && before.first().is_some_and(|condition| !joined(condition.1))
+        && !joined(last.1)
+        && fails_loudly(swallow::trimmed(&last.0))
 }
 
 /// The shell `step` runs under: its own `shell:`, else its job's default.
@@ -272,6 +343,27 @@ pub(super) fn problems(jobs: &[Job], claimed: &BTreeMap<String, String>) -> Vec<
 mod tests {
     use super::super::check_parity;
     use super::neutered;
+
+    /// A failure record an `if !` sets for a later `exit "$failed"` is refused
+    /// in every spelling: bash clears it through a reset function, a second
+    /// call, a subshell, a pipe, an array, arithmetic, `trap` or an `exit 0`.
+    #[test]
+    fn a_failure_record_for_a_later_exit_is_refused() {
+        for run in [
+            "failed=0\nif ! cargo fmt --check; then failed=1; fi\nexit \"$failed\"",
+            "set -u\nfailed=0\nexecute() {\n  if ! \"$@\"; then\n    failed=1\n  fi\n}\nexecute cargo fmt --check\nexit \"$failed\"",
+            "x() {\n  failed=0\n  if ! \"$@\"; then failed=1; fi\n}\nx cargo fmt --check\nx cargo test\nexit \"$failed\"",
+            "failed=0\nr() { failed=0; }\nif ! cargo fmt --check; then failed=1; fi\nr\nexit \"$failed\"",
+            "failed=0\n( if ! cargo fmt --check; then failed=1; fi )\nexit \"$failed\"",
+            "failed=0\n{ if ! cargo fmt --check; then failed=1; fi; } | cat\nexit \"$failed\"",
+            "failed=0\nif ! cargo fmt --check; then failed=1; fi\nfailed[0]=0\nexit \"$failed\"",
+            "failed=0\nif ! cargo fmt --check; then failed=1; fi\n: $((failed=0))\nexit \"$failed\"",
+            "failed=0\nif ! cargo fmt --check; then failed=1; fi\ntrap ': $((failed=0))' DEBUG\nexit \"$failed\"",
+            "failed=0\nif ! cargo fmt --check; then failed=1; exit 0; fi\nexit \"$failed\"",
+        ] {
+            assert!(neutered(run, "").is_some(), "{run:?}");
+        }
+    }
 
     /// A one-lane table: `cargo fmt --all -- --check` is the `Check formatting`
     /// step, local and in CI.
@@ -482,7 +574,10 @@ mod tests {
         for (run, shell_name) in [
             ("set -euo pipefail\ncargo fmt --check | tee fmt.log", ""),
             ("cargo fmt --check | tee fmt.log", "bash"),
-            ("cargo fmt --check &\npid=$!\nwait \"$pid\"", ""),
+            (
+                "x=$(cargo metadata --no-deps | jq -r .x)\ntest \"$x\" = y",
+                "bash",
+            ),
             (
                 "set +e\ncargo fmt --check\nstatus=$?\necho done\nexit \"$status\"",
                 "",
@@ -502,11 +597,17 @@ mod tests {
                 "",
             ),
             ("date -u 2>/dev/null || date -j", ""),
+            ("x=$(git rev-parse HEAD) || exit 1", ""),
+            ("if ! cargo fmt --check; then exit 1; fi", ""),
             (
-                "cargo metadata >/dev/null ||\n{ echo stale >&2; exit 1; } &&\ncargo fmt --check",
+                "if ! cargo fmt --check; then\n  echo \"::error::fmt\"\n  exit 1\nfi\ncargo test",
                 "",
             ),
-            ("x=$(git rev-parse HEAD) || exit 1", ""),
+            ("test \"$(uname)\" = Linux\ncargo fmt --check", ""),
+            (
+                "while IFS= read -r file; do cargo fmt --check -- \"$file\"; done < files.txt",
+                "",
+            ),
         ] {
             assert_eq!(neutered(run, shell_name), None, "{run:?}");
         }
@@ -515,7 +616,8 @@ mod tests {
     /// The spellings a list of forms missed are judged by what they run: a
     /// wrapper, a shell's `-c`, `eval`, an exit code that wraps to 0 or is read
     /// at run time, a compound fallback, a swallow inside `$( )`, `|&`,
-    /// `set +o errexit` and an `elif !` that only reports.
+    /// `set +o errexit`, an `elif !` that only reports and an `exit "$?"` that
+    /// carries only the command before it.
     #[test]
     fn a_swallow_in_any_spelling_is_refused() {
         for run in [
@@ -530,8 +632,92 @@ mod tests {
             "cargo fmt --check |& cat",
             "set +o errexit\ncargo fmt --check\necho done",
             "if cargo x; then :; elif ! cargo fmt --check; then echo bad; fi",
+            "if ! cargo fmt --check; then echo bad; fi\ncargo test\nexit \"$?\"",
+            "cargo fmt --check && echo ok\ncat <<'EOF'\n\"\nEOF\nexit \"$?\"",
+            "failed=0\nif ! cargo fmt --check; then echo bad; fi\nif ! cargo test; then failed=1; fi\nexit \"$failed\"",
+            "failed=0\nif ! cargo fmt --check; then failed=256; fi\nexit \"$failed\"",
+            "failed=0\nif ! cargo fmt --check; then echo failed=1; fi\nexit \"$failed\"",
+            "failed=0\nif ! cargo fmt --check; then failed=1; fi\nfailed=0\nexit \"$failed\"",
+            "failed=0\nif ! cargo fmt --check; then (failed=1); fi\nexit \"$failed\"",
+            "failed=0\nif ! cargo fmt --check; then failed=1 true; fi\nexit \"$failed\"",
+            "failed=0\nif ! cargo fmt --check; then f() { failed=1; }; fi\nexit \"$failed\"",
+            "failed=0\nif ! cargo fmt --check; then failed=1; failed=0; fi\nexit \"$failed\"",
+            "failed=0\nif ! cargo fmt --check; then failed=1; fi\nunset failed\nexit \"$failed\"",
+            "for x in a b; do failed=0; if ! cargo fmt --check; then failed=1; fi; done\nexit \"$failed\"",
+            "f() { local failed; if ! cargo fmt --check; then failed=1; fi; }\nf\nexit \"$failed\"",
+            "failed=0\nif ! cargo fmt --check; then failed=0; else failed=1; fi\nexit \"$failed\"",
+            "! cargo fmt --check\nexit \"$?\"",
         ] {
             assert!(neutered(run, "").is_some(), "{run:?}");
+        }
+    }
+
+    /// A check whose status bash drops on the way to the step's: a condition
+    /// that only picks a branch or ends a loop, a process substitution, a
+    /// `$( )` a test reads, and a background job no `wait` names alone.
+    #[test]
+    fn a_check_whose_status_bash_discards_is_refused() {
+        for run in [
+            "if cargo fmt --check; then echo ok; fi",
+            "if cargo fmt --check; then :; fi\necho done",
+            "if cargo x; then :; elif cargo fmt --check; then :; else exit 1; fi",
+            "if ! cargo fmt --check && cargo test; then exit 1; fi",
+            "while cargo fmt --check; do break; done",
+            "until cargo fmt --check; do break; done",
+            "while ! cargo fmt --check; do exit 0; done",
+            "until cargo fmt --check; do sleep 1; done",
+            "cat <(cargo fmt --check)",
+            "tee >(cargo fmt --check) </dev/null",
+            "x=<(cargo fmt --check)",
+            "test -z \"$(cargo fmt --check >/dev/null)\"",
+            "[ -z \"$(cargo fmt --check)\" ]",
+            "cargo fmt --check &\nsleep 0 &\nwait $!",
+            "cargo fmt --check &\npid=$!\nsleep 0 &\nwait $!",
+            "cargo fmt --check & a=$!\ncargo test & b=$!\nwait $a $b",
+            "cargo fmt --check &\nwait",
+            "cargo fmt --check &\npid=$!\nwait \"$pid\"",
+            "cargo fmt --check & a=$!\ncargo test & a=$!\nwait $a",
+            "wait $a\ncargo fmt --check & a=$!\ncargo test",
+            "cargo fmt --check & a=$!\n[ -n \"\" ] && wait $a\ncargo test",
+            "if cargo fmt --check; then :; else exit 1; fi",
+            "if cargo fmt --check; then :; else echo failed || exit 1; fi",
+            "if cargo fmt --check && cargo test; true; then :; else exit 1; fi",
+            "if ! cargo fmt --check; then echo bad || exit 1; fi",
+            "if ! cargo fmt --check; then [ -n \"\" ] && exit 1; fi\ncargo test",
+            "if ! cargo fmt --check; then if [ -z \"\" ]; then :; else exit 1; fi; fi",
+            "x=$(cargo fmt --check && cargo test; echo)",
+            "x=$(cargo fmt --check\necho)",
+            "if ! cargo fmt --check; then echo bad; elif true; then :; else exit 1; fi\ncargo test",
+            "if ! cargo fmt --check; then echo bad; else exit 1; fi\ncargo test",
+            "if ! cargo fmt --check; then exit 0; exit 1; fi\ncargo test",
+            "if ! cargo fmt --check; then exec true; exit 1; fi",
+            "for i in 1; do if ! cargo fmt --check; then break; exit 1; fi; done\ncargo test",
+            "f() { cargo fmt --check; true; }\nx=$(f)\ncargo test",
+            "coproc cargo fmt --check\ncargo test",
+            "{ cargo fmt --check; } && x=1; { cargo test; }",
+            "cargo fmt --check && x=1\ncargo test",
+            "{ cargo fmt --check; } && x=${y:-\"}\"}; { cargo test; }",
+        ] {
+            assert!(neutered(run, "").is_some(), "{run:?}");
+        }
+    }
+
+    /// Rule 2 finds a lane's command anywhere the shell runs it, so a lane run
+    /// as an `if` condition agrees with its lane; rule 7 must refuse the step.
+    #[test]
+    fn a_lane_run_only_as_a_condition_is_refused() {
+        for run in [
+            "if cargo fmt --all -- --check; then echo ok; fi",
+            "until cargo fmt --all -- --check; do break; done",
+            "cat <(cargo fmt --all -- --check)",
+        ] {
+            let step = format_step("", run);
+            assert!(
+                refusals("", &step)
+                    .iter()
+                    .any(|problem| problem.contains("cannot fail")),
+                "{run:?}"
+            );
         }
     }
 }
