@@ -379,10 +379,10 @@ fn sim_a_merge_workflow_the_gate_cannot_read_stops_it_naming_the_file() -> Verdi
     // leaves a dangling link: the gate must stop on the file it could not read, never pass over
     // a tree whose merge workflow it did not judge.
     let (files, _) = ground()?;
-    let mut bytes = files.clone();
+    let mut bytes = files;
     bytes.insert(FILE.to_owned(), b"name: x\nruns-on: \xff\xfe\n".to_vec());
     require_closed(&bytes, "not UTF-8", |_root| Ok(()))?;
-    let mut gone = files.clone();
+    let mut gone = bytes;
     gone.remove(FILE);
     require_closed(&gone, "a directory", |root| {
         std::fs::create_dir_all(root.join(FILE))?;
@@ -398,6 +398,7 @@ fn sim_a_merge_workflow_the_gate_cannot_read_stops_it_naming_the_file() -> Verdi
             std::os::unix::fs::symlink("/nonexistent/dependabot-merge.yml", at)?;
             Ok(())
         })?;
+        let files = tree()?;
         require_closed(&files, "a file nobody may read", |root| {
             use std::os::unix::fs::PermissionsExt;
             let at = root.join(FILE);
