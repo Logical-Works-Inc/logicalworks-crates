@@ -103,18 +103,33 @@ fn value<'text>(line: &'text str, key: &str) -> Option<&'text str> {
     Some(rest.trim().trim_matches(['"', '\'']))
 }
 
-/// The pins among the direct children of the step's own `with:` mapping. A key's
-/// column is past a leading `- `, so a step that opens with `with:` holds its
-/// siblings (`env:`) out; a line deeper than the first child is a block scalar's text.
+/// The column a line's key starts at, past its indent and a leading `- `.
+fn key_column(line: &str) -> usize {
+    line.len().saturating_sub(key_text(line).len())
+}
+
+/// The index and value of the step's own `key`: a line at the column the step's
+/// `- ` opens, never a key nested in a mapping or written in a block scalar.
+fn own<'text>(step: &[&'text str], key: &str) -> Option<(usize, &'text str)> {
+    let column = key_column(step.first()?);
+    step.iter().enumerate().find_map(|(at, line)| {
+        (key_column(line) == column).then_some(())?;
+        Some((at, value(line, key)?))
+    })
+}
+
+/// The pins among the direct children of the step's own `with:` mapping; a line
+/// deeper than the first child is a block scalar's text.
 fn with_pins(step: &[&str]) -> Vec<String> {
-    let mut lines = step
-        .iter()
-        .skip_while(|line| value(line, "with:") != Some(""));
-    let Some(key) = lines.next() else {
+    let Some((at, "")) = own(step, "with:") else {
         return Vec::new();
     };
-    let column = key.len().saturating_sub(key_text(key).len());
-    let inner: Vec<&str> = lines
+    let Some(column) = step.first().map(|line| key_column(line)) else {
+        return Vec::new();
+    };
+    let inner: Vec<&str> = step
+        .iter()
+        .skip(at.saturating_add(1))
         .filter(|line| !line.trim().is_empty())
         .take_while(|line| indent(line) > column)
         .copied()
@@ -152,9 +167,7 @@ fn release_job_problems(manifest: &Manifest, name: &str, text: &str) -> Vec<Stri
         let hosted: Vec<Vec<&str>> = steps(&block)
             .into_iter()
             .filter(|step| {
-                step.iter().any(|line| {
-                    value(line, "uses:").is_some_and(|used| used == "./.github/actions/hosted-rust")
-                })
+                own(step, "uses:").is_some_and(|(_, used)| used == "./.github/actions/hosted-rust")
             })
             .collect();
         if hosted.is_empty() {
@@ -285,7 +298,8 @@ mod tests {
 
     /// The pin counts only in the hosted-rust step's own `with:`: one moved to
     /// another step, to the step's or the job's `env:`, under a `with:` that opens
-    /// the step, inside a block scalar, or a second hosted-rust step with none
+    /// the step, inside a block scalar, behind a nested `with:` in a block scalar,
+    /// or a second hosted-rust step with none
     /// (however its `uses:` is commented) leaves an input that resolves to the nightly.
     #[test]
     fn a_release_pin_counts_only_in_the_hosted_rust_with() {
@@ -316,6 +330,11 @@ mod tests {
                 "      - uses: ./.github/actions/hosted-rust # note\n        with:\n          cache-key: x\n\
                  \x20     - run: cargo doc\n",
             ),
+            lost.replace(
+                "        with:\n          cache-key: docs\n",
+                "        env:\n          NOTE: |\n            with:\n              toolchain: \"1.2.3\"\n\
+                 \x20       with:\n          cache-key: docs\n",
+            ),
         ];
         for (case, text) in elsewhere.iter().enumerate() {
             assert!(
@@ -325,6 +344,16 @@ mod tests {
                 "case {case} must be refused: {text}"
             );
         }
+        let quoted = GOOD.replace(
+            "      - run: cargo doc\n",
+            "      - run: cargo doc\n        env:\n          NOTE: |\n\
+             \x20           uses: ./.github/actions/hosted-rust\n",
+        );
+        assert_eq!(
+            problems(&manifest, "ci.yml", &quoted),
+            Vec::<String>::new(),
+            "a `uses:` inside a block scalar is text, not the step's own key"
+        );
         let no_step = GOOD.replace(
             "./.github/actions/hosted-rust",
             "dtolnay/rust-toolchain@stable",
