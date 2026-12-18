@@ -159,13 +159,19 @@ struct Committed {
 
 impl Committed {
     fn read() -> Result<Self, Box<dyn Error>> {
+        let dockerfile = read(".github/ci-image/Dockerfile")?;
+        let lanes = read("scripts/gate-lanes.toml")?;
+        let toolchain = read("rust-toolchain.toml")?;
+        let action = read(".github/actions/hosted-rust/action.yml")?;
+        let ci = read(".github/workflows/ci.yml")?;
+        let image = read(".github/workflows/ci-image.yml")?;
         Ok(Self {
-            dockerfile: read(".github/ci-image/Dockerfile")?,
-            lanes: read("scripts/gate-lanes.toml")?,
-            toolchain: read("rust-toolchain.toml")?,
-            action: read(".github/actions/hosted-rust/action.yml")?,
-            ci: read(".github/workflows/ci.yml")?,
-            image: read(".github/workflows/ci-image.yml")?,
+            dockerfile,
+            lanes,
+            toolchain,
+            action,
+            ci,
+            image,
         })
     }
 
