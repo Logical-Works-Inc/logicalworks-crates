@@ -14,7 +14,8 @@ use std::path::{Path, PathBuf};
 use crate::ci_two_speed::step_body;
 use crate::replay::{Failure, refuse};
 use crate::ws_layer_world::{
-    MEMBER_FILES, RECORD, Ran, action, fixture, git, repo_file, run, tool_dir, touch, unpacked,
+    MEMBER_FILES, RECORD, Ran, action, fixture, git, make_layer, mtime, repo_file, run, set_time,
+    tool_dir, touch, unpacked,
 };
 
 /// The packing step, in the kache-report action.
@@ -33,6 +34,21 @@ fn pack(scratch: &Path, ws: &str, front: &[PathBuf]) -> Result<(Ran, PathBuf), F
     let body = step_body(&action("kache-report")?, PACK)?;
     Ok((run(scratch, &body, &env, front)?, layer))
 }
+
+/// The same pack, in a job whose lay exported `more`.
+fn pack_with(scratch: &Path, ws: &str, more: &[(&str, String)]) -> Result<(Ran, PathBuf), Failure> {
+    let layer = scratch.join("temp").join("lgwks-ws-layer.tar");
+    let mut env = vec![
+        ("LGWKS_WS_LAYER", layer.display().to_string()),
+        ("LGWKS_WS_ROOT", ws.to_owned()),
+    ];
+    env.extend(more.iter().cloned());
+    let body = step_body(&action("kache-report")?, PACK)?;
+    Ok((run(scratch, &body, &env, &[])?, layer))
+}
+
+/// The lay step, in the hosted-rust action.
+const LAY: &str = "Lay main's workspace crates over the dependency build";
 
 /// Whether the step said it saved a layer.
 fn saved(ran: &Ran) -> bool {
@@ -276,6 +292,91 @@ fn every_row_that_takes_the_layer_ends_with_the_job_that_saves_it() -> Result<()
     if !orphans.is_empty() {
         return refuse(format!(
             "jobs that take a layer and never save one: {orphans:?}"
+        ));
+    }
+    Ok(())
+}
+
+/// The files of a unit main built at an earlier commit, laid and never used again here.
+const STALE: [&str; 3] = [
+    "debug/deps/libalpha_core-00112233aabbccdd.rlib",
+    "debug/.fingerprint/alpha_core-00112233aabbccdd/lib-alpha_core",
+    "debug/build/alpha_core/aabbccdd00112233/fingerprint/lib-alpha_core",
+];
+
+/// The fingerprint files cargo reads of the units this job uses: the old layout's and the new.
+const USED: [&str; 2] = [
+    "debug/.fingerprint/alpha_core-0123456789abcdef/lib-alpha_core.json",
+    "debug/build/alpha_core/0123456789abcdef/fingerprint/lib-alpha_core",
+];
+
+#[test]
+fn a_laid_unit_this_job_never_used_is_never_packed_again() -> Result<(), Failure> {
+    // Main lays commit A's units, and this commit needs another feature set, so cargo never reads
+    // A's unit of alpha_core. Packed again under this commit's record, A's unit is dated fresh
+    // against a source it was not built from, and a later row tests A's code (risk review,
+    // finding 1); every lockfile bump would also add a full copy of the units (finding 2).
+    let scratch = fixture("unused", "ws", |_, _| Ok(()))?;
+    let mut files: Vec<(&str, Vec<u8>, u64)> = STALE.iter().map(|rel| (*rel, vec![1], 1)).collect();
+    files.extend(
+        MEMBER_FILES
+            .iter()
+            .chain(USED.iter())
+            .map(|rel| (*rel, vec![2], 1)),
+    );
+    let layer = make_layer(&scratch, &files, true)?;
+    let env = [
+        ("WORKSPACE", "ws".to_owned()),
+        ("LAYER", layer.display().to_string()),
+        ("MATCHED", "v0-ws-k-1".to_owned()),
+        ("SAVE", "true".to_owned()),
+        ("KEY", "v0-ws-k-2".to_owned()),
+    ];
+    let laid = run(
+        &scratch,
+        &step_body(&action("hosted-rust")?, LAY)?,
+        &env,
+        &[],
+    )?;
+    let exported: Vec<(String, String)> = laid
+        .exported
+        .lines()
+        .filter_map(|line| line.split_once('='))
+        .map(|(name, value)| (name.to_owned(), value.to_owned()))
+        .collect();
+    let named = |name: &str| {
+        exported
+            .iter()
+            .find(|pair| pair.0 == name)
+            .map(|pair| pair.1.clone())
+    };
+    let (Some(stamp), Some(on_use)) =
+        (named("LGWKS_WS_LAID"), named("CARGO_UNSTABLE_MTIME_ON_USE"))
+    else {
+        return refuse(format!("the lay exported {:?}", laid.exported));
+    };
+    if !laid.success || on_use != "true" {
+        return refuse(format!("lay ok {}, mtime-on-use {on_use:?}", laid.success));
+    }
+    // Cargo with mtime-on-use dates the fingerprint of every unit it reads, and nothing else.
+    let read = mtime(Path::new(&stamp))?
+        .checked_add(5)
+        .ok_or("time overflow")?;
+    let target = scratch.join("checkout/ws/target");
+    for rel in USED.iter().chain(MEMBER_FILES.iter()) {
+        set_time(&target.join(rel), read)?;
+    }
+    let (packed, out) = pack_with(&scratch, "ws", &[("LGWKS_WS_LAID", stamp)])?;
+    let (_, held) = unpacked(&out, "unused")?;
+    fs::remove_dir_all(&scratch)?;
+    let mut want = members_and_record();
+    want.extend(USED.iter().map(|rel| (*rel).to_owned()));
+    if !packed.success || held != want {
+        let extra: Vec<_> = held.difference(&want).collect();
+        let missing: Vec<_> = want.difference(&held).collect();
+        return refuse(format!(
+            "ok {}: extra {extra:?}, missing {missing:?}",
+            packed.success
         ));
     }
     Ok(())

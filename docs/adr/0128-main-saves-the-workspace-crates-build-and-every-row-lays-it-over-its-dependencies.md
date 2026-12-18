@@ -64,7 +64,8 @@ Ours turns the workspace compile of a pull request from 155 s into 2 s on a matc
    every other tracked file takes the second after the layer and rebuilds. Links are never dated. A layer that cannot
    be read whole is deleted, and the row builds as today.
 2. On a `main` push `kache-report` packs the units of every workspace package and target name, plus the record
-   (`git ls-files -s`), and saves it. A dirty tree packs nothing.
+   (`git ls-files -s`), and saves it. A dirty tree packs nothing. After a lay, cargo runs with mtime-on-use and the
+   pack keeps only the units whose fingerprint it read, so a unit no build checked never enters a newer record.
 3. An `it_group` row neither reads nor saves a layer: its cfg is outside cargo's fingerprint, so one group's units
    would pass for another's.
 4. `cache-budget.yml` reads the repository cap from the API (30 GB from 2026-12-18), keeps the newest layer of each
@@ -81,8 +82,8 @@ Ours turns the workspace compile of a pull request from 155 s into 2 s on a matc
 
 ## Consequences
 
-- The layers add about 1 GB at zstd -3 across 7 families, against a full 10 GB cap. Under pressure they go first, so a
-  row falls back to today's build. Raising the cap (30 GB approved; the enterprise ceiling blocks it) removes this.
+- The layers add about 1 GB at zstd -3 across 7 families, beside 9.7 GB of dependency caches. Under pressure they go first, so a
+  row falls back to today's build. The repository cap is 30 GB from 2026-12-18 (enterprise ceiling 50 GB).
 - A pull request's first row after a toolchain bump still builds cold; the next `main` push saves its layer.
 - One unit (`lgwks_std`) rebuilt in 2 s for a reason the fingerprint log did not name.
 

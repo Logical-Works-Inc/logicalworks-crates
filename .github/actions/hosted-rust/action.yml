@@ -390,6 +390,14 @@ runs:
             find "${target}" -type f -newer "${marker}" -delete
             echo "workspace layer ${MATCHED}: unreadable, so none is laid"
           else
+            # Cargo with mtime-on-use dates the fingerprint of each unit it reads after
+            # this stamp, and the pack keeps only those: a laid unit no build here
+            # used was never checked against this commit's sources.
+            used="${RUNNER_TEMP}/lgwks-ws-laid"
+            touch -t "${laid_at}" "${used}"
+            if [ "${SAVE}" = true ]; then
+              { echo "LGWKS_WS_LAID=${used}"; echo "CARGO_UNSTABLE_MTIME_ON_USE=true"; } >> "${GITHUB_ENV}"
+            fi
             record="${target}/.lgwks-ws-sources"
             now="${RUNNER_TEMP}/lgwks-ws-now"
             same="${RUNNER_TEMP}/lgwks-ws-same"
