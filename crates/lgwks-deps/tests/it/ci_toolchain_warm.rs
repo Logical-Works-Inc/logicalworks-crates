@@ -270,6 +270,34 @@ fn a_warm_run_moves_the_nightly_jobs_and_leaves_the_release_on_stable() -> TestR
     Ok(())
 }
 
+/// A warm run whose nightly fails to build the unbumped tree (a deny lint that
+/// fires under it, a moved API) has compiled part of the dependency build. Saved,
+/// that part is an exact hit for the bump's own key, so the bump never falls back
+/// to main's whole build and rust-cache never saves over it until Cargo.lock
+/// moves. So a warm run saves only a build that passed; any other run keeps
+/// saving its partial build, which the next main push replaces.
+#[test]
+fn a_warm_run_that_fails_saves_no_dependency_build() -> TestResult {
+    let action = read(".github/actions/hosted-rust/action.yml")?;
+    let step: Vec<&str> = action
+        .lines()
+        .skip_while(|line| line.trim() != "- name: Cache the registry and the dependency build")
+        .skip(1)
+        .take_while(|line| !line.trim_start().starts_with("- "))
+        .collect();
+    let saves: Vec<&str> = step
+        .iter()
+        .map(|line| line.trim())
+        .filter(|line| line.starts_with("cache-on-failure:"))
+        .collect();
+    assert_eq!(
+        saves,
+        ["cache-on-failure: ${{ steps.warm.outputs.toolchain == '' }}"],
+        "the rust-cache step saves a failed build only when the run warms nothing"
+    );
+    Ok(())
+}
+
 /// cache-budget.yml keeps a warm set by its run's title, `warm <nightly>`;
 /// a run that names no toolchain gets an empty name, so GitHub keeps its own.
 #[test]
@@ -287,6 +315,15 @@ fn a_warm_run_carries_the_name_the_pruner_reads() -> TestResult {
             r#"select(.display_title | test("\\Awarm nightly-[0-9]{4}-[0-9]{2}-[0-9]{2}\\z"))"#
         ),
         "cache-budget.yml finds the warm run by that name"
+    );
+    // The pruner counts a warm as installed by a step named `Pin Rust nightly`
+    // that passed; a rename would stop every warm set from being kept.
+    assert!(
+        budget.contains(r#"select(.name == "Pin Rust nightly" and .conclusion == "success")"#)
+            && ci.contains(
+                "\n      - name: Pin Rust nightly\n        uses: ./.github/actions/hosted-rust\n"
+            ),
+        "the pruner reads the name ci.yml gives its hosted-rust step"
     );
     Ok(())
 }
