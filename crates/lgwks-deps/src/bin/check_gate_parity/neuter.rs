@@ -69,9 +69,10 @@ fn is_keyword(token: &Token, text: &str) -> bool {
 /// Whether `top` has an `if !` or `elif !` that never fails in its block: no
 /// `exit` or `return` with a non-zero code and no `false`. A condition that is
 /// an assignment its block assigns again is a fallback value, not a check
-/// (ci.yml "Classify the change"), and passes. So does a block whose `then`
-/// arm sets `record`, the variable the step's final `exit` reads, non-zero.
-fn reporting_if(top: &[Token], record: Option<&str>) -> bool {
+/// (ci.yml "Classify the change"), and passes. A failure record the `then` arm
+/// sets for a later `exit "$var"` is refused: bash can clear it in too many
+/// ways (a reset function, a subshell, a pipe, `let`, arrays, `trap`) to prove.
+fn reporting_if(top: &[Token]) -> bool {
     top.iter().enumerate().any(|(index, token)| {
         let rest = from(top, index.saturating_add(1));
         let opens = is_keyword(token, "if") || is_keyword(token, "elif");
@@ -91,9 +92,7 @@ fn reporting_if(top: &[Token], record: Option<&str>) -> bool {
             Some(end) => upto(rest, end),
             None => rest,
         };
-        if ends_loudly(block)
-            || record.is_some_and(|name| verdict::records(top, index, block, name))
-        {
+        if ends_loudly(block) {
             return false;
         }
         let condition = command_at(from(rest, 1));
@@ -243,18 +242,7 @@ fn judge(run: &str, shell_name: &str, depth: usize) -> Option<String> {
     if let Some(reason) = masked(top, &defs) {
         return Some(reason);
     }
-    // The variable a final `exit "$failed"` reads; an `exit "$?"` reads only
-    // the command before it.
-    let record = all.last().and_then(|words| match name_of(words) {
-        Some(("exit", operands)) => operands
-            .first()
-            .filter(|code| code.dynamic)
-            .and_then(|code| code.text.strip_prefix('$'))
-            .map(|name| name.trim_start_matches('{').trim_end_matches('}'))
-            .filter(|name| *name != "?"),
-        Some(_) | None => None,
-    });
-    if reporting_if(top, record) {
+    if reporting_if(top) {
         return Some("an `if !` in it only reports the failure".to_owned());
     }
     None
@@ -356,18 +344,24 @@ mod tests {
     use super::super::check_parity;
     use super::neutered;
 
-    /// An `if !` whose `then` arm sets a failure record in plain commands, on
-    /// one line or many, at top level or in a function, fails the step through
-    /// a final `exit "$failed"`: the shape of ci.yml's grammar-matrix step.
+    /// A failure record an `if !` sets for a later `exit "$failed"` is refused
+    /// in every spelling: bash clears it through a reset function, a second
+    /// call, a subshell, a pipe, an array, arithmetic, `trap` or an `exit 0`.
     #[test]
-    fn a_record_the_then_arm_sets_fails_the_step() {
+    fn a_failure_record_for_a_later_exit_is_refused() {
         for run in [
             "failed=0\nif ! cargo fmt --check; then failed=1; fi\nexit \"$failed\"",
-            "failed=0\nif ! cargo fmt --check; then\n  echo bad\n  failed=1\nfi\nexit \"$failed\"",
-            "failed=0\nx() {\n  if ! \"$@\"; then\n    failed=1\n  fi\n  echo end\n}\nx cargo fmt --check\nexit \"$failed\"",
-            "set -u\nfailed=0\nexecute() {\n  echo \"::group::$*\"\n  if ! \"$@\"; then\n    echo \"::error::m failed: $*\"\n    failed=1\n  fi\n  echo \"::endgroup::\"\n}\nexecute cargo fmt --check\nexit \"$failed\"",
+            "set -u\nfailed=0\nexecute() {\n  if ! \"$@\"; then\n    failed=1\n  fi\n}\nexecute cargo fmt --check\nexit \"$failed\"",
+            "x() {\n  failed=0\n  if ! \"$@\"; then failed=1; fi\n}\nx cargo fmt --check\nx cargo test\nexit \"$failed\"",
+            "failed=0\nr() { failed=0; }\nif ! cargo fmt --check; then failed=1; fi\nr\nexit \"$failed\"",
+            "failed=0\n( if ! cargo fmt --check; then failed=1; fi )\nexit \"$failed\"",
+            "failed=0\n{ if ! cargo fmt --check; then failed=1; fi; } | cat\nexit \"$failed\"",
+            "failed=0\nif ! cargo fmt --check; then failed=1; fi\nfailed[0]=0\nexit \"$failed\"",
+            "failed=0\nif ! cargo fmt --check; then failed=1; fi\n: $((failed=0))\nexit \"$failed\"",
+            "failed=0\nif ! cargo fmt --check; then failed=1; fi\ntrap ': $((failed=0))' DEBUG\nexit \"$failed\"",
+            "failed=0\nif ! cargo fmt --check; then failed=1; exit 0; fi\nexit \"$failed\"",
         ] {
-            assert_eq!(neutered(run, ""), None, "{run:?}");
+            assert!(neutered(run, "").is_some(), "{run:?}");
         }
     }
 

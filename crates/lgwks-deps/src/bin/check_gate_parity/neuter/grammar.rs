@@ -479,7 +479,7 @@ mod tests {
             "\"$RUNNER_TEMP/lci/run-${PLATFORM}\" ci --json > out.json",
             "kind_of() { case \"$1\" in a) kind=x ;; *) kind=y ;; esac; }\nkind_of a\ncargo fmt --check",
             "execute() { cargo \"$@\"; }\nexecute fmt --check",
-            "set -u\nfailed=0\nexecute() {\n  echo \"::group::$*\"\n  if ! \"$@\"; then\n    echo \"::error::failed: $*\"\n    failed=1\n  fi\n  echo \"::endgroup::\"\n}\nexecute cargo test --locked -p lgwks_ast --lib\nexecute cargo test --locked -p lgwks_ast --lib --all-features\nexit \"$failed\"",
+            "set -u\ncargo test --locked -p lgwks_ast --lib\n# Every grammar.\ncargo test --locked -p lgwks_ast --lib \\\n  --all-features",
             "find . -name '*.rs' > files.txt\ncargo fmt --check",
             "export PATH=\"$HOME/bin:$PATH\"\ncargo fmt --check",
             "echo \"ENVIRONMENT=ci\" >> \"$GITHUB_ENV\"\ncargo fmt --check",

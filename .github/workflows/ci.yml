@@ -1429,26 +1429,18 @@ jobs:
         # per grammar in milliseconds. Assertions are unchanged.
         env:
           CARGO_PROFILE_TEST_OPT_LEVEL: "0"
+        # Plain commands under bash's -e: the first failure fails the step,
+        # which rule 7 of check-gate-parity can prove without reading a record.
         run: |
           set -u
-          failed=0
-          execute() {
-            echo "::group::$*"
-            if ! "$@"; then
-              echo "::error::lgwks-ast grammar matrix failed: $*"
-              failed=1
-            fi
-            echo "::endgroup::"
-          }
-          execute cargo test --locked -p lgwks_ast --lib --no-default-features
+          cargo test --locked -p lgwks_ast --lib --no-default-features
           # The parser with no grammar compiled (#367).
-          execute cargo test --locked -p lgwks_ast --lib --no-default-features --features parser
-          execute cargo test --locked -p lgwks_ast --lib
+          cargo test --locked -p lgwks_ast --lib --no-default-features --features parser
+          cargo test --locked -p lgwks_ast --lib
           # Every standalone grammar, one build.
-          execute cargo test --locked -p lgwks_ast --lib --no-default-features \
+          cargo test --locked -p lgwks_ast --lib --no-default-features \
             --features lang-bash,lang-c,lang-cpp,lang-csharp,lang-css,lang-dart,lang-elixir,lang-go,lang-haskell,lang-hcl,lang-html,lang-java,lang-javascript,lang-json,lang-kotlin,lang-lua,lang-md,lang-nix,lang-php,lang-python,lang-ruby,lang-rust,lang-scala,lang-solidity,lang-swift,lang-tsx,lang-typescript,lang-yaml
-          execute cargo test --locked -p lgwks_ast --lib --all-features
-          exit "$failed"
+          cargo test --locked -p lgwks_ast --lib --all-features
       - name: Upload the compile cache
         if: ${{ always() }}
         uses: ./.github/actions/kache-report
