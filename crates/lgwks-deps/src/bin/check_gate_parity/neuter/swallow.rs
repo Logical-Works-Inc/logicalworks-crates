@@ -45,7 +45,7 @@ pub(super) fn trimmed<'list, 'word>(words: &'list [&'word Word]) -> &'list [&'wo
 }
 
 /// Whether `words` makes data or tests it, so its failure is no check's.
-fn is_data(words: &[&Word]) -> bool {
+pub(super) fn is_data(words: &[&Word]) -> bool {
     is_test(words)
         || match name_of(words) {
             Some((name, _)) => DATA.contains(&name),
@@ -128,7 +128,7 @@ pub(super) fn fallbacks(tokens: &[Token], defs: &Defs<'_>) -> Option<String> {
 /// `>( )` whose status it discards and that runs something other than data.
 /// Only an assignment passes the last `$( )`'s status on; a test reads only
 /// the output, so a check it runs there fails into an empty string.
-pub(super) fn discarded(scripts: &[Vec<Token>]) -> Option<String> {
+pub(super) fn discarded(scripts: &[Vec<Token>], defs: &Defs<'_>) -> Option<String> {
     scripts.iter().find_map(|script| {
         commands(script).into_iter().find_map(|line| {
             let words = trimmed(&line);
@@ -141,7 +141,11 @@ pub(super) fn discarded(scripts: &[Vec<Token>]) -> Option<String> {
                     .filter(|word| !word.text.contains(PROCESS))
                     .and_then(|word| word.subs.last())
                     .copied()
-                    .filter(|sub| scripts.get(*sub).is_some_and(|body| one_pipeline(body)))
+                    .filter(|sub| {
+                        scripts
+                            .get(*sub)
+                            .is_some_and(|body| one_pipeline(body, defs))
+                    })
             } else {
                 None
             };
@@ -169,10 +173,14 @@ pub(super) fn discarded(scripts: &[Vec<Token>]) -> Option<String> {
 
 /// Whether `body` is one pipeline of simple commands, so its status is its
 /// last command's (with pipefail, any command's). Bash runs `$( )` without
-/// errexit, so a check before `;`, `&&` or a newline there is never read.
-fn one_pipeline(body: &[Token]) -> bool {
+/// errexit, so a check before `;`, `&&` or a newline there is never read, and
+/// a function of `defs` called there runs its whole body that way.
+fn one_pipeline(body: &[Token], defs: &Defs<'_>) -> bool {
     let mut parts = pieces(body);
     parts.retain(|piece| !piece.0.is_empty());
+    if parts.iter().any(|piece| defs.defines(trimmed(&piece.0))) {
+        return false;
+    }
     let compound = body.iter().filter_map(Token::word).any(|word| {
         word.keyword
             && (OPENERS.contains(&word.text.as_str()) || COMPOUND.contains(&word.text.as_str()))

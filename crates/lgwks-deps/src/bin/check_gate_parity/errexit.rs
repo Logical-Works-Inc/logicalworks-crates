@@ -286,6 +286,43 @@ fn runs_after(top: &[Token], end: usize) -> bool {
     false
 }
 
+/// Whether a group, subshell or compound command ends just before `top[at]`:
+/// `before` cannot see into one, and errexit ignores every command in it. A
+/// group that is a `||` fallback is judged by `swallow::fallbacks` instead.
+fn hidden_before(top: &[Token], at: usize) -> bool {
+    let Some(left) = at.checked_sub(1).and_then(|prior| top.get(prior)) else {
+        return false;
+    };
+    if left
+        .word()
+        .is_some_and(|word| word.keyword && matches!(word.text.as_str(), "fi" | "done" | "esac"))
+    {
+        return true;
+    }
+    if left.op() != Some(Op::Close) {
+        return false;
+    }
+    let head = upto(top, at);
+    let mut depth = 0_usize;
+    let opened = head.iter().rposition(|token| {
+        match token.op() {
+            Some(Op::Close) => depth = depth.saturating_add(1),
+            Some(Op::Open) => depth = depth.saturating_sub(1),
+            Some(_) | None => {}
+        }
+        depth == 0 && token.op() == Some(Op::Open)
+    });
+    let fallback = opened.is_some_and(|open| {
+        upto(head, open)
+            .iter()
+            .rev()
+            .find(|token| token.op() != Some(Op::Newline))
+            .and_then(Token::op)
+            == Some(Op::Or)
+    });
+    !fallback
+}
+
 /// The simple command that ends right before `top[at]`, its leading reserved
 /// words (`then`, `do`, `else`, `time`) set aside.
 fn before(top: &[Token], at: usize) -> Vec<&Word> {
@@ -368,7 +405,8 @@ pub(super) fn masked(top: &[Token], defs: &Defs<'_>) -> Option<String> {
             }
             Some(Op::And) if !in_condition => {
                 let words = before(top, index);
-                let checks = status(&words, 0, defs) == Status::Fails && !is_test(&words);
+                let checks = hidden_before(top, index)
+                    || (status(&words, 0, defs) == Status::Fails && !is_test(&words));
                 if checks && list_end(top, index).is_some_and(|end| runs_after(top, end)) {
                     return Some(format!(
                         "errexit ignores a failed `{}` before `&&`, and the step runs on",

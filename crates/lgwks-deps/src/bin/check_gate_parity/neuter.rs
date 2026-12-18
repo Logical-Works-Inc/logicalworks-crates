@@ -10,11 +10,11 @@
 //! The body is lexed (`shell`) and each command judged by what it runs
 //! (`command`): a `||` after a check whose fallback is not `false` or an `exit`
 //! or `return` with a non-zero code (`swallow`), a check inside `$( )`, `<( )`
-//! or `>( )` whose status is discarded, a check in a loop condition or in an
-//! `if` condition no loud `else` answers, a `trap` whose handler exits 0, an
+//! or `>( )` whose status is discarded, a check in any condition but a lone
+//! `if !` whose `then` arm ends loudly, a `trap` whose handler exits 0, an
 //! `exit` with a code that is not provably the failed status (`verdict`), a
 //! nested `sh -c` or `eval` body judged the same way, a final command that
-//! cannot fail, `set +e`, a background job no `wait` takes by its own pid, a
+//! cannot fail, `set +e`, any background job (`&` or `coproc`), a
 //! check piped with no pipefail, a check errexit ignores with more to run
 //! (`errexit`), a shell without errexit or not bash, and an `if !` that only
 //! reports. What the gate cannot prove safe it refuses.
@@ -182,7 +182,7 @@ fn judge(run: &str, shell_name: &str, depth: usize) -> Option<String> {
         .scripts
         .iter()
         .find_map(|script| swallow::fallbacks(script, &defs))
-        .or_else(|| swallow::discarded(&lexed.scripts))
+        .or_else(|| swallow::discarded(&lexed.scripts, &defs))
         .or_else(|| swallow::trapped(&all, &defs))
         .or_else(|| swallow::conditioned(top, &defs))
         .or_else(|| verdict::dynamic_exit(&all, &defs, errexit_off(&all)))
@@ -246,11 +246,16 @@ fn judge(run: &str, shell_name: &str, depth: usize) -> Option<String> {
 /// Why a background job's status can miss the step, if it can. Bash hands a
 /// job's status only to a `wait` on its own pid that runs after it, before the
 /// pid's name is reused: order, reuse and reach are more than the gate reads,
-/// so a gate step sends nothing to the background.
+/// so a gate step sends nothing to the background, by `&` or by `coproc`.
 fn unwaited(scripts: &[Vec<Token>]) -> Option<String> {
     let mut parts = scripts.iter().flat_map(|script| pieces(script));
     parts
-        .find(|piece| piece.1 == Some(Op::Background))
+        .find(|piece| {
+            piece.1 == Some(Op::Background)
+                || swallow::trimmed(&piece.0)
+                    .first()
+                    .is_some_and(|word| word.text == "coproc")
+        })
         .map(|piece| {
             format!(
                 "it sends `{}` to the background, and the gate cannot prove a `wait` takes its status",
@@ -259,30 +264,33 @@ fn unwaited(scripts: &[Vec<Token>]) -> Option<String> {
         })
 }
 
-/// Whether `block`, the commands an `if` runs, always ends in a command that
-/// fails loudly: its last command is `exit N`, `return N` or `false`, run on
-/// its own after `;` or a newline, and no branch or loop in it can skip it.
+/// Whether `block`, an `if !` from its condition to its `fi`, is one the gate
+/// can prove fails: a lone `then` arm (no `elif`, `else`, branch or loop) of
+/// data commands that cannot leave (`echo`, `printf`...) and then `exit N`,
+/// `return N` or `false` on its own. Anything else could skip the loud end.
 fn ends_loudly(block: &[Token]) -> bool {
     let branches = block.iter().filter_map(Token::word).any(|word| {
         word.keyword
             && matches!(
                 word.text.as_str(),
-                "if" | "case" | "for" | "while" | "until" | "select"
+                "if" | "elif" | "else" | "case" | "for" | "while" | "until" | "select"
             )
     });
     let mut parts = pieces(block);
     parts.retain(|piece| !piece.0.is_empty());
     let joined = |op: Option<Op>| matches!(op, Some(Op::And | Op::Or | Op::Pipe | Op::Background));
-    let alone = parts
+    let Some((last, before)) = parts.split_last() else {
+        return false;
+    };
+    let quiet = before
         .iter()
-        .rev()
-        .nth(1)
-        .is_none_or(|before| !joined(before.1));
+        .skip(1)
+        .all(|piece| !joined(piece.1) && swallow::is_data(swallow::trimmed(&piece.0)));
     !branches
-        && alone
-        && parts
-            .last()
-            .is_some_and(|last| !joined(last.1) && fails_loudly(swallow::trimmed(&last.0)))
+        && quiet
+        && before.first().is_some_and(|condition| !joined(condition.1))
+        && !joined(last.1)
+        && fails_loudly(swallow::trimmed(&last.0))
 }
 
 /// The shell `step` runs under: its own `shell:`, else its job's default.
@@ -569,6 +577,10 @@ mod tests {
             ),
             ("x=$(git rev-parse HEAD) || exit 1", ""),
             ("if ! cargo fmt --check; then exit 1; fi", ""),
+            (
+                "if ! cargo fmt --check; then\n  echo \"::error::fmt\"\n  exit 1\nfi\ncargo test",
+                "",
+            ),
             ("test \"$(uname)\" = Linux\ncargo fmt --check", ""),
             (
                 "while IFS= read -r file; do cargo fmt --check -- \"$file\"; done < files.txt",
@@ -637,6 +649,16 @@ mod tests {
             "if ! cargo fmt --check; then if [ -z \"\" ]; then :; else exit 1; fi; fi",
             "x=$(cargo fmt --check && cargo test; echo)",
             "x=$(cargo fmt --check\necho)",
+            "if ! cargo fmt --check; then echo bad; elif true; then :; else exit 1; fi\ncargo test",
+            "if ! cargo fmt --check; then echo bad; else exit 1; fi\ncargo test",
+            "if ! cargo fmt --check; then exit 0; exit 1; fi\ncargo test",
+            "if ! cargo fmt --check; then exec true; exit 1; fi",
+            "for i in 1; do if ! cargo fmt --check; then break; exit 1; fi; done\ncargo test",
+            "f() { cargo fmt --check; true; }\nx=$(f)\ncargo test",
+            "coproc cargo fmt --check\ncargo test",
+            "{ cargo fmt --check; } && x=1; { cargo test; }",
+            "cargo fmt --check && x=1\ncargo test",
+            "{ cargo fmt --check; } && x=${y:-\"}\"}; { cargo test; }",
         ] {
             assert!(neutered(run, "").is_some(), "{run:?}");
         }
