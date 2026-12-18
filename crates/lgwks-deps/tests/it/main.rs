@@ -149,6 +149,9 @@ mod retired_names;
 mod sdk_surface;
 /// The ADR index held to the record directory under seeded faults.
 mod sim_adr_index;
+/// `stop_run`'s reaper, held to the run it stopped and nothing else.
+#[cfg(all(feature = "lgwks", target_os = "linux"))]
+mod sim_run_reaper;
 // The wrapper's journeys run `/bin/sh` and a program that reads a pipe.
 mod sim_advisories_audit;
 mod sim_advisories_cli;
