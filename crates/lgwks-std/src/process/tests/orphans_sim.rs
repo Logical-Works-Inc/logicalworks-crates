@@ -11,12 +11,16 @@
 //! waits on a child nobody killed; and a lifeline mid-release, whose group
 //! (its `rm`, its release programs) is stopped as one and never named, even
 //! when a member outlives the group kill and is adopted after its lifeline
-//! ended (#1337: `the test left 1 live processes: 81903 (sh)`).
+//! ended (#1337: `the test left 1 live processes: 81903 (sh)`); and a lifeline
+//! that finishes its release within the grace, which must remove its lease
+//! record before the census judges the temp dir (#1370: `residue: the test
+//! left 1 entries in its TMPDIR: lgwks-leases-0`).
 
 use crate::process::orphans::{Host, MAX_ROUNDS, Orphans, sweep};
 use crate::seeded::Seeded;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
+use std::time::Duration;
 
 /// What a sim reports when a precondition did not hold.
 type SimResult = Result<(), Box<dyn std::error::Error>>;
@@ -52,6 +56,13 @@ struct World {
     /// Whether a group kill ends the lifeline first and leaves its release
     /// work running, to be adopted in a later round, as the kernel may.
     lingers: bool,
+    /// Whether a dead test's lifeline finishes its release within the grace.
+    finishes: bool,
+    /// Each lifeline whose lease record is still on disk: it removes the
+    /// record as its last release step.
+    records: BTreeSet<i32>,
+    /// Each group the sweep waited on, in order.
+    waits: Vec<i32>,
     /// The next pid a fork takes.
     next: i32,
 }
@@ -105,11 +116,19 @@ impl World {
         } else {
             None
         };
+        let records = procs
+            .iter()
+            .filter(|&(_, proc)| proc.alive && proc.lifeline)
+            .map(|(pid, _)| *pid)
+            .collect();
         Ok(Self {
             procs,
             refuses,
             bomb: below(&mut draw, 16)? == 0,
             lingers: below(&mut draw, 2)? == 0,
+            finishes: below(&mut draw, 2)? == 0,
+            records,
+            waits: Vec::new(),
             next: 1_000,
         })
     }
@@ -193,6 +212,30 @@ impl Host for World {
         self.procs.get(&pid).map(|proc| proc.group)
     }
 
+    fn ends_within(&mut self, group: i32, _bound: Duration) -> bool {
+        self.waits.push(group);
+        let finishes = self.finishes
+            && self
+                .procs
+                .get(&group)
+                .is_some_and(|leader| leader.alive && leader.lifeline);
+        if !finishes {
+            return false;
+        }
+        // The lifeline waits for its release work, removes its record, ends.
+        let members: Vec<i32> = self
+            .procs
+            .iter()
+            .filter(|&(pid, proc)| proc.group == group && (*pid == group || proc.parent != WRAPPER))
+            .map(|(pid, _)| *pid)
+            .collect();
+        for pid in members {
+            self.end(pid);
+        }
+        let _removed = self.records.remove(&group);
+        true
+    }
+
     fn kill_group(&mut self, group: i32) -> io::Result<()> {
         // A lingering group ends its lifeline and what was already adopted;
         // the members still under the lifeline outlive the kill.
@@ -236,8 +279,20 @@ impl Host for World {
 fn judge(seed: u64) -> io::Result<Orphans> {
     let mut world = World::draw(seed)?;
     let owed = owed_set(&world.procs);
-    let (refuses, bomb) = (world.refuses, world.bomb);
+    let (refuses, bomb, finishes) = (world.refuses, world.bomb, world.finishes);
+    let lifelines = world.records.clone();
     let found = sweep(&mut world);
+    let waited: BTreeSet<i32> = world.waits.iter().copied().collect();
+    assert_eq!(
+        waited.len(),
+        world.waits.len(),
+        "seed {seed}: one group waited on twice: {:?}",
+        world.waits
+    );
+    assert!(
+        waited.is_subset(&lifelines),
+        "seed {seed}: waited on {waited:?}, live lifelines {lifelines:?}"
+    );
     let named: Vec<i32> = found
         .survivors()
         .iter()
@@ -271,6 +326,15 @@ fn judge(seed: u64) -> io::Result<Orphans> {
             world.procs
         );
         assert_eq!(found.is_clean(), owed.is_empty(), "seed {seed}");
+        // #1370: a lifeline killed before its last step leaves its record,
+        // which the census then fails a passing test for.
+        if finishes {
+            assert!(
+                world.records.is_empty(),
+                "seed {seed}: lifelines {:?} were killed before they released",
+                world.records
+            );
+        }
     }
     Ok(found)
 }
@@ -335,6 +399,9 @@ fn a_census_verdict_counts_and_names_each_survivor() {
         refuses: None,
         bomb: false,
         lingers: false,
+        finishes: false,
+        records: BTreeSet::from([9]),
+        waits: Vec::new(),
         next: 1_000,
     };
     let verdict = sweep(&mut world).to_string();
