@@ -20,9 +20,10 @@
 //!      text of the check exists once.
 //!   4. Toolchain agreement. Every `toolchain:` pin in `ci.yml` and `pages.yml`
 //!      is the manifest's `toolchain.rust` or `toolchain.release` (ADR 0066).
-//!   5. Hosted runners only. No `runs-on:` of any workflow names
-//!      `self-hosted`: the repository is public, so a self-hosted runner would
-//!      execute a fork's pull request on the machine that hosts it (province#9,
+//!   5. Hosted runners only. No line of any workflow names `self-hosted` in any
+//!      case, and a `runs-on:` expression reads only a matrix value: the
+//!      repository is public, so a self-hosted runner would execute a fork's
+//!      pull request on the machine that hosts it (province#9,
 //!      INV-CI-RUNNER-CLASS-1).
 //!   6. One home per moved test. Every `test(...)` selector of the `app-builds`
 //!      lane is excluded by the `tests` lane and run by an `apps` row of ci.yml,
@@ -49,13 +50,18 @@
 mod bounded_fetch;
 #[cfg(test)]
 mod cache_budget;
+mod command;
 mod doc_path;
+mod errexit;
 mod lane_split;
+mod lanes;
 mod neuter;
 mod partitions;
 #[cfg(test)]
 mod platform_gates;
 mod reader;
+mod runners;
+mod shell;
 #[cfg(test)]
 mod sim_lane_split;
 #[cfg(test)]
@@ -73,7 +79,9 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use lane_split::split_problems;
-use reader::{Manifest, Step, read_manifest, read_workflow};
+use lanes::{Manifest, read_manifest};
+use reader::{Step, read_workflow};
+use runners::self_hosted_problems;
 use workflow_calls::foreign_workflow_problems;
 
 /// The lane table, relative to the repository root.
@@ -86,10 +94,10 @@ const WORKFLOW_REL: &str = ".github/workflows/ci.yml";
 /// through the same action as `ci.yml`, so its pin is held to the manifest too.
 const PAGES_REL: &str = ".github/workflows/pages.yml";
 
-/// The workflows only rules 5 and 7 read: the logical_ci verdict (ADR 0029),
-/// the consumer gate other repositories call, the cache budget (ADR 0041) and
-/// the build of the Linux test image (ADR 0115).
-const OTHER_WORKFLOWS_REL: [&str; 4] = [
+/// The workflows only rules 5 and 7 read: logical_ci (ADR 0029), the consumer gate, the
+/// cache budget (ADR 0041), the Linux test image (ADR 0115) and the Dependabot merge.
+const OTHER_WORKFLOWS_REL: [&str; 5] = [
+    ".github/workflows/dependabot-merge.yml",
     ".github/workflows/logical_ci.yml",
     ".github/workflows/consumer-gate.yml",
     ".github/workflows/cache-budget.yml",
@@ -166,8 +174,8 @@ fn command_parts(command: &str) -> Vec<String> {
 /// The logical lines of a step body, normalised.
 ///
 /// A `run: |` block keeps newlines and each line is its own command, except a
-/// wrapped option line belongs to the command before it. The one reading of a
-/// step body: the command segments below and rule 7 both start from it.
+/// wrapped option line belongs to the command before it. The command segments
+/// below start from it; rule 7 lexes the body whole (`shell`).
 fn logical_lines(run: &str) -> Vec<String> {
     let mut logical: Vec<String> = Vec::new();
     let mut current = String::new();
@@ -265,21 +273,6 @@ fn pin_problems(manifest: &Manifest, workflow: &str, text: &str) -> Vec<String> 
     problems
 }
 
-/// The rule-5 violations of one workflow: every `runs-on:` line that names a
-/// self-hosted runner, by line number.
-fn self_hosted_problems(workflow: &str, text: &str) -> Vec<String> {
-    text.lines()
-        .zip(1_usize..)
-        .filter(|&(line, _)| {
-            let line = line.trim_start();
-            line.starts_with("runs-on:") && line.contains("self-hosted")
-        })
-        .map(|(_, number)| {
-            format!("{workflow}:{number} routes a job to a self-hosted runner; every job is hosted")
-        })
-        .collect()
-}
-
 /// The rule violations between the lane table and the workflow. Empty means they agree.
 fn check_parity(manifest_text: &str, workflow_text: &str) -> Vec<String> {
     let mut problems: Vec<String> = Vec::new();
@@ -342,8 +335,9 @@ fn check_parity(manifest_text: &str, workflow_text: &str) -> Vec<String> {
                 && lane.surfaces.iter().any(|surface| surface == "local")
             {
                 let segments = step_segments(&step.run);
+                let commands = command::run_commands(&step.run);
                 for part in command_parts(command) {
-                    if !segments.contains(&part) {
+                    if !segments.contains(&part) && !commands.contains(&part) {
                         let shown: Vec<&String> = segments.iter().take(4).collect();
                         problems.push(format!(
                             "{}: command part {part:?} is not a command of ci.yml step {ci_step:?} \
@@ -393,14 +387,17 @@ fn execute(root: &Path, out: &mut impl Write, err: &mut impl Write) -> Result<u8
     let mut problems = check_parity(&manifest_text, &workflow_text);
     problems.extend(doc_path::problems(&workflow_text));
     problems.extend(pin_problems(&manifest, "pages.yml", &pages_text));
-    problems.extend(self_hosted_problems("pages.yml", &pages_text));
     problems.extend(foreign_workflow_problems("pages.yml", &pages_text));
     problems.extend(wrapper::committed_problems(root)?);
     problems.extend(bounded_fetch::committed_problems(root)?);
     for rel in OTHER_WORKFLOWS_REL {
-        let text = read(&root.join(rel))?;
-        problems.extend(self_hosted_problems(rel, &text));
-        problems.extend(foreign_workflow_problems(rel, &text));
+        problems.extend(foreign_workflow_problems(rel, &read(&root.join(rel))?));
+    }
+    // Rule 5 reads every workflow file, listed or not; `check_parity` already read ci.yml.
+    for rel in bounded_fetch::workflow_files(root)? {
+        if rel != WORKFLOW_REL {
+            problems.extend(self_hosted_problems(&rel, &read(&root.join(&rel))?));
+        }
     }
     if !problems.is_empty() {
         writeln!(err, "gate parity refused: {} problem(s)", problems.len())?;

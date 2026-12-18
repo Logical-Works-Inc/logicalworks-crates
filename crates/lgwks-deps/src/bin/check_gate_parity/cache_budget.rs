@@ -14,6 +14,15 @@ use crate::{OTHER_WORKFLOWS_REL, PAGES_REL, WORKFLOW_REL};
 
 type TestResult = Result<(), Box<dyn Error>>;
 
+/// Fails the test with `what` unless `holds`.
+pub(crate) fn ensure(holds: bool, what: impl Into<String>) -> TestResult {
+    if holds {
+        Ok(())
+    } else {
+        Err(what.into().into())
+    }
+}
+
 /// The jobs that do not save their dependency build: each compiled within
 /// 150 s cold on run 43397802234, half the 300 s wall, so none sets it. The
 /// value is the `save-cache` input each passes at the `nth` use of its key; a
@@ -177,13 +186,18 @@ fn judge(
 fn the_cache_holds_only_the_builds_that_set_the_wall() -> TestResult {
     let action = std::fs::read_to_string(root().join(".github/actions/hosted-rust/action.yml"))?;
     let workflows = committed()?;
-    assert_eq!(judge(&action, &workflows, None), Vec::<String>::new());
+    let clean = judge(&action, &workflows, None);
+    ensure(
+        clean.is_empty(),
+        format!("the committed workflows lose the budget: {clean:?}"),
+    )?;
     let broken_action = action.replacen(" && inputs.save-cache == 'true'", "", 1);
-    assert_ne!(broken_action, action, "the save condition must exist");
-    assert_eq!(
-        judge(&broken_action, &workflows, None),
-        vec!["hosted-rust saves every job's build, whatever its cold time".to_owned()]
-    );
+    ensure(broken_action != action, "the save condition must exist")?;
+    let saved = judge(&broken_action, &workflows, None);
+    ensure(
+        saved == ["hosted-rust saves every job's build, whatever its cold time"],
+        format!("an unconditional save is not named: {saved:?}"),
+    )?;
     let controls = [
         (
             "ci.yml",
@@ -238,12 +252,15 @@ fn the_cache_holds_only_the_builds_that_set_the_wall() -> TestResult {
         let found = workflows
             .iter()
             .any(|pair| pair.0 == file && pair.1.contains(from));
-        assert!(found, "the text the control mutates must exist: {from}");
+        ensure(
+            found,
+            format!("the text the control mutates must exist: {from}"),
+        )?;
         let problems = judge(&action, &workflows, Some((file, from, to)));
-        assert!(
+        ensure(
             problems.iter().any(|problem| problem == named),
-            "{named}: {problems:?}"
-        );
+            format!("{named}: {problems:?}"),
+        )?;
     }
     Ok(())
 }

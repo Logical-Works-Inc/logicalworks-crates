@@ -7,7 +7,7 @@
 
 use std::collections::BTreeSet;
 
-use super::reader::read_manifest;
+use super::lanes::read_manifest;
 
 /// The lane whose tests the split moved out of the workspace lane.
 pub(super) const MOVED_LANE: &str = "app-builds";

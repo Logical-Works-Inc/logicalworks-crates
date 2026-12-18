@@ -188,9 +188,8 @@ jobs:
           # ci_changes.rs holds every such include to this list.
           rustdoc_input() {
             case "$1" in
-              crates/*/src/*|crates/*/Cargo.toml|crates/*/*.md|skills/*) return 0 ;;
-              Cargo.toml|Cargo.lock|rust-toolchain*|.cargo/*|scripts/doc-lanes.sh|.github/workflows/ci.yml|.github/actions/*) return 0 ;;
-              *) return 1 ;;
+              crates/*/src/*|crates/*/Cargo.toml|crates/*/*.md|skills/*) docs=true ;;
+              Cargo.toml|Cargo.lock|rust-toolchain*|.cargo/*|scripts/doc-lanes.sh|.github/workflows/ci.yml|.github/actions/*) docs=true ;;
             esac
           }
           # `own` names each crate a changed path lies in, `lgwks-runtime` for every path `kind_of` routes to
@@ -222,7 +221,7 @@ jobs:
           if [ -z "${files}" ]; then code=true; bot=true; docs=true; own=" all "; fi
           while IFS= read -r file; do
             if [ -z "${file}" ]; then continue; fi
-            if rustdoc_input "${file}"; then docs=true; fi
+            rustdoc_input "${file}"
             own_of "${file}"
             if [ -n "${owner}" ]; then own_add "${owner}"; fi
             kind_of "${file}"
@@ -232,10 +231,14 @@ jobs:
               page) ;;
             esac
           done <<< "${files}"
-          sum="$(git ls-files --stage -z | while IFS= read -r -d '' entry; do
+          staged="$(mktemp)"
+          git ls-files --stage -z > "${staged}"
+          bot_entries=""
+          while IFS= read -r -d '' entry; do
             kind_of "${entry#*$'\t'}"
-            if [ "${kind}" = bot ]; then printf '%s\n' "${entry}"; fi
-          done | sha256sum)"
+            if [ "${kind}" = bot ]; then bot_entries="${bot_entries}${entry}"$'\n'; fi
+          done < "${staged}"
+          sum="$(printf '%s' "${bot_entries}" | sha256sum)"
           {
             echo "code=${code}"
             echo "bot=${bot}"
@@ -313,7 +316,9 @@ jobs:
       # named in no shard would never run, so the job refuses it.
       - name: Every lgwks_runtime test target is in a bot shard
         run: |
-          test "$(cargo metadata --locked --format-version 1 --no-deps | jq -r '[.packages[] | select(.name == "lgwks_runtime") | .targets[] | select(.kind == ["test"]) | .name] | sort | join(" ")')" = "ecs_tick heap_baseline it process_job sim_deep_cancel sim_review_path t03_non_yielding"
+          set -euo pipefail
+          targets=$(cargo metadata --locked --format-version 1 --no-deps | jq -r '[.packages[] | select(.name == "lgwks_runtime") | .targets[] | select(.kind == ["test"]) | .name] | sort | join(" ")')
+          test "$targets" = "ecs_tick heap_baseline it process_job sim_deep_cancel sim_review_path t03_non_yielding"
       - name: Upload the compile cache
         if: ${{ always() }}
         uses: ./.github/actions/kache-report
@@ -577,7 +582,7 @@ jobs:
       - name: Prepare the checkout
         if: env.ROUTED == 'true'
         run: |
-          command -v sqlite3 >/dev/null || { apt-get -qq update && apt-get -qq install -y sqlite3; }
+          command -v sqlite3 >/dev/null || { apt-get -qq update; apt-get -qq install -y sqlite3; }
           if [ -n "$RUST_IT_GROUP_RUSTC" ]; then rustc --edition 2024 -O -o "$RUST_IT_GROUP_RUSTC" scripts/it_group_rustc.rs; fi
       - name: Build the suite
         if: env.ROUTED == 'true'
@@ -861,9 +866,8 @@ jobs:
           components: clippy, rustfmt
           nextest: "true"
       - name: Verify lockfile is up-to-date
-        run: >
-          cargo metadata --locked --format-version 1 >/dev/null ||
-          { echo 'Lockfile out of date: run cargo update --workspace and commit Cargo.lock' >&2; exit 1; } &&
+        run: |
+          cargo metadata --locked --format-version 1 >/dev/null || { echo 'Lockfile out of date: run cargo update --workspace and commit Cargo.lock' >&2; exit 1; }
           locks=$(git ls-files '*Cargo.lock') && test -n "$locks" &&
           for f in $locks; do if ! cargo metadata --locked --format-version 1 --manifest-path "${f%.lock}.toml" >/dev/null; then echo "stale lockfile $f: run cargo update --workspace --manifest-path ${f%.lock}.toml" >&2; exit 1; fi; done
       - name: Check formatting
@@ -1425,26 +1429,18 @@ jobs:
         # per grammar in milliseconds. Assertions are unchanged.
         env:
           CARGO_PROFILE_TEST_OPT_LEVEL: "0"
+        # Plain commands under bash's -e: the first failure fails the step,
+        # which rule 7 of check-gate-parity can prove without reading a record.
         run: |
           set -u
-          failed=0
-          execute() {
-            echo "::group::$*"
-            if ! "$@"; then
-              echo "::error::lgwks-ast grammar matrix failed: $*"
-              failed=1
-            fi
-            echo "::endgroup::"
-          }
-          execute cargo test --locked -p lgwks_ast --lib --no-default-features
+          cargo test --locked -p lgwks_ast --lib --no-default-features
           # The parser with no grammar compiled (#367).
-          execute cargo test --locked -p lgwks_ast --lib --no-default-features --features parser
-          execute cargo test --locked -p lgwks_ast --lib
+          cargo test --locked -p lgwks_ast --lib --no-default-features --features parser
+          cargo test --locked -p lgwks_ast --lib
           # Every standalone grammar, one build.
-          execute cargo test --locked -p lgwks_ast --lib --no-default-features \
+          cargo test --locked -p lgwks_ast --lib --no-default-features \
             --features lang-bash,lang-c,lang-cpp,lang-csharp,lang-css,lang-dart,lang-elixir,lang-go,lang-haskell,lang-hcl,lang-html,lang-java,lang-javascript,lang-json,lang-kotlin,lang-lua,lang-md,lang-nix,lang-php,lang-python,lang-ruby,lang-rust,lang-scala,lang-solidity,lang-swift,lang-tsx,lang-typescript,lang-yaml
-          execute cargo test --locked -p lgwks_ast --lib --all-features
-          exit "$failed"
+          cargo test --locked -p lgwks_ast --lib --all-features
       - name: Upload the compile cache
         if: ${{ always() }}
         uses: ./.github/actions/kache-report
@@ -1481,6 +1477,11 @@ jobs:
     strategy:
       matrix:
         os: [windows-latest, ubuntu-24.04-arm]
+    # Windows runs a step with no `shell:` under pwsh, which the gate cannot read
+    # (INV-CI-NEUTER-1); bash runs it with errexit and pipefail on every leg.
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v7.0.1
       - name: Pin Rust nightly
@@ -1516,6 +1517,10 @@ jobs:
       # and `cargo metadata --locked` took 23 s and 25 s there against 10 s with
       # CARGO_HOME on D:, where the workspace already is (run 39108008198).
       CARGO_HOME: D:\cargo-home
+    # As appcui-native-hosted: bash, not Windows' default pwsh (INV-CI-NEUTER-1).
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v7.0.1
       - name: Pin Rust nightly
@@ -1558,6 +1563,10 @@ jobs:
         os: [macos-15, windows-latest]
     env:
       RUSTC_WORKSPACE_WRAPPER: ""
+    # As appcui-native-hosted: bash, not Windows' default pwsh (INV-CI-NEUTER-1).
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v7.0.1
       - name: Pin Rust nightly

@@ -1,0 +1,35 @@
+name: Dependabot merge
+
+# Puts every Dependabot pull request into the merge queue, so an update lands
+# with no human once the required checks pass; a red one waits there for its
+# fix. GitHub refuses the built-in token for a merge queue, so the token is the
+# secret DEPENDABOT_MERGE_TOKEN, stored for both Dependabot and Actions runs.
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize]
+
+permissions: {}
+
+concurrency:
+  group: dependabot-merge-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  enqueue:
+    # The author and the actor are both the bot: a person's push to the bot's
+    # branch waits for a person to queue it. A re-run keeps github.actor.
+    if: github.event.pull_request.user.login == 'dependabot[bot]' && github.actor == 'dependabot[bot]'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
+    steps:
+      - name: Enqueue once the required checks pass
+        env:
+          GH_TOKEN: ${{ secrets.DEPENDABOT_MERGE_TOKEN }}
+          PR: ${{ github.event.pull_request.html_url }}
+        run: |
+          if [ -z "${GH_TOKEN//[[:space:]]/}" ]; then
+            echo "::error::the secret DEPENDABOT_MERGE_TOKEN is missing"
+            exit 1
+          fi
+          gh pr merge --auto -- "${PR}"

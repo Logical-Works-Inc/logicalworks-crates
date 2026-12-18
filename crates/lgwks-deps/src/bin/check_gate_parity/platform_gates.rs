@@ -12,6 +12,7 @@ use std::error::Error;
 use std::path::{Path, PathBuf};
 
 use crate::WORKFLOW_REL;
+use crate::cache_budget::ensure;
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -239,32 +240,40 @@ fn the_platform_rows_run_only_the_platform_gates() -> TestResult {
     let ci = std::fs::read_to_string(root().join(WORKFLOW_REL))?;
     let full = std::fs::read_to_string(root().join("docs/acceptance/t-rows.toml"))?;
     let darwin = std::fs::read_to_string(root().join("docs/acceptance/t-rows-darwin.toml"))?;
-    assert_eq!(platform_problems(&ci, &full, &darwin), Vec::<String>::new());
+    let clean = platform_problems(&ci, &full, &darwin);
+    ensure(
+        clean.is_empty(),
+        format!("the committed workflow: {clean:?}"),
+    )?;
     // Ten counts: three seam rows (two lgwks_std slices and the process
     // binaries), four `_tNN` rows, the Apple ML storefront leg, AppCUI's
     // macOS backend and lgwks_gpu's Metal window (ADR 0123). ADR 0042 counted
     // eleven; the two gpui legs left with ADR 0097.
-    assert_eq!(macos_jobs(&ci), 10);
+    let jobs = macos_jobs(&ci);
+    ensure(jobs == 10, format!("{jobs} macOS jobs, want 10"))?;
     let listed = ci.replacen(
         "os: [windows-latest, ubuntu-24.04-arm]",
         "os: [windows-latest, macos-15]",
         1,
     );
-    assert_ne!(listed, ci, "the AppCUI os list must exist");
-    assert_eq!(macos_jobs(&listed), 11, "a list item on macos-15 is a job");
+    ensure(listed != ci, "the AppCUI os list must exist")?;
+    ensure(
+        macos_jobs(&listed) == 11,
+        "a list item on macos-15 is a job",
+    )?;
     let suite_rows = suite_rows(&ci).ok_or("the Linux suite rows must exist")?;
     let on_macos = ci.replacen(
         suite_rows,
         &suite_rows.replacen("ubuntu-24.04-arm", "macos-15", 1),
         1,
     );
-    assert_ne!(on_macos, ci, "the Linux suite rows must exist");
-    assert!(
+    ensure(on_macos != ci, "the Linux suite rows must exist")?;
+    ensure(
         platform_problems(&on_macos, &full, &darwin)
             .iter()
             .any(|problem| problem.starts_with("ci.yml starts ")),
-        "the Linux suites moved to macOS pass the cap"
-    );
+        "the Linux suites moved to macOS pass the cap",
+    )?;
     let controls = [
         (
             "ci",
@@ -302,28 +311,30 @@ fn the_platform_rows_run_only_the_platform_gates() -> TestResult {
             "ci" => (ci.replacen(from, to, 1), darwin.clone()),
             _ => (ci.clone(), darwin.replacen(from, to, 1)),
         };
-        assert!(
+        ensure(
             ci_text != ci || darwin_text != darwin,
-            "the text the control mutates must exist: {from}"
-        );
+            format!("the text the control mutates must exist: {from}"),
+        )?;
         let problems = platform_problems(&ci_text, &full, &darwin_text);
-        assert!(
+        ensure(
             problems.iter().any(|problem| problem == named),
-            "{named}: {problems:?}"
-        );
+            format!("{named}: {problems:?}"),
+        )?;
     }
     let dropped = darwin.replacen(
         "  \"it::t_rows::a_one_declaration_one_call_returns_a_typed_value_t01\",\n",
         "",
         1,
     );
-    assert_ne!(dropped, darwin, "the T01 test must be named");
-    assert!(
+    ensure(dropped != darwin, "the T01 test must be named")?;
+    ensure(
         platform_problems(&ci, &full, &dropped)
             .iter()
             .any(|problem| problem.starts_with("t-rows-darwin.toml's T01 names ")),
-        "a row-named test the Darwin map drops is named"
-    );
-    assert!(row_named("it::t_rows::x_t01") && !row_named("it::t_rows::x_t1") && !row_named("_t0x"));
-    Ok(())
+        "a row-named test the Darwin map drops is named",
+    )?;
+    ensure(
+        row_named("it::t_rows::x_t01") && !row_named("it::t_rows::x_t1") && !row_named("_t0x"),
+        "a row name ends in _t and two digits",
+    )
 }

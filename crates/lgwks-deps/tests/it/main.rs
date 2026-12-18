@@ -35,6 +35,27 @@ mod redirecting_env;
 #[path = "../support/stub_index.rs"]
 mod stub_index;
 
+/// The workflow files read as text: calls, steps, jobs and the needs between them.
+#[path = "../support/workflow_text.rs"]
+mod workflow_text;
+
+/// A workflow's `if:` and `group:` expressions, evaluated over an event written for a story.
+#[path = "../support/gh_expr.rs"]
+mod gh_expr;
+
+/// A job's matrix rows and the `if:` of a step read three-valued.
+#[path = "../support/workflow_cond.rs"]
+mod workflow_cond;
+
+/// What each job uploads, what each job downloads, and the checkouts between.
+#[path = "../support/workflow_flow.rs"]
+mod workflow_flow;
+
+/// A copy of the repository the gate reads, the gate's binary over it, and the merge step run
+/// under bash; it names no `lgwks`-feature helper, so it builds with the default features off.
+#[path = "../support/merge_box.rs"]
+mod merge_box;
+
 /// The estate's one seed substrate: the generator and the replay trace every
 /// workspace simulation draws from, so a seed means one stream in every crate.
 #[path = "../../../lgwks-runtime/tests/sim/seed.rs"]
@@ -131,10 +152,39 @@ mod sim_census_runtime;
 mod sim_check_report;
 #[cfg(unix)]
 mod sim_churn_slot;
+/// Only the bot's pull requests reach the merge token, and the token reaches one `gh` call.
+mod sim_dependabot_merge;
+/// The merge workflow's group, triggers, time bound and the dependency hold it leans on.
+mod sim_dependabot_merge_bounds;
+/// The gate's binary over the merge workflow and the gate steps, broken one way at a time.
+mod sim_dependabot_merge_gate;
+/// The gate's binary over spellings and places the merge workflow's own tests did not name.
+mod sim_dependabot_merge_gate_evasion;
+/// The gate's binary over the shells and labels the merge workflow's risk review found.
+mod sim_dependabot_merge_gate_review;
+/// The merge step's script, run under bash with a `gh` that records what it was given.
+#[cfg(unix)]
+mod sim_dependabot_merge_run;
+/// Who re-runs the bot's pull request, who else can read the secret, and the hold on `rustls`.
+mod sim_dependabot_merge_secret_scope;
+/// The merge step's script at the edges of its inputs: a blank secret, an address that is an option.
+#[cfg(unix)]
+mod sim_dependabot_merge_step_edges;
 mod sim_dependency_policy;
 /// Every indexed member held to the docs.rs lane under seeded drift.
 mod sim_docs_index;
 mod sim_freshness_cli;
+/// The gate's binary held to a real bash: a step body it passes exits non-zero after a failed check.
+#[cfg(unix)]
+mod sim_gate_shell_adversary;
+/// The gate's binary over `set` lines, branches and arms, against a bash with errexit on or off.
+#[cfg(unix)]
+mod sim_gate_shell_errexit;
+/// The gate's binary over the `run:` spellings YAML folds, seeded bodies, and oversized steps.
+#[cfg(unix)]
+mod sim_gate_shell_family;
+/// The gate's binary over the step and job keys that skip or forgive a check, and the curl deadline.
+mod sim_gate_workflow_keys;
 mod sim_invariant_register;
 mod sim_job_limits;
 #[cfg(feature = "lgwks")]
@@ -186,6 +236,18 @@ mod sim_skill_hygiene;
 #[cfg(feature = "sqlite")]
 mod sim_sqlite_first_open;
 mod sim_vendor_coverage;
+/// One exact release of every action in every file, and a hash that is the release it says.
+mod sim_workflow_action_pins;
+/// No two matrix rows upload one artifact name.
+mod sim_workflow_artifacts;
+/// The update bot reads every directory a remote `uses:` lives in.
+mod sim_workflow_bot;
+/// A download waits for the job that uploads it and survives a checkout.
+mod sim_workflow_reads;
+/// No workflow token passes its ceiling, and no fork's code runs in its context.
+mod sim_workflow_trust;
+/// A `with:` key is an input its pinned action declares.
+mod sim_workflow_with_inputs;
 /// It reads the rows `sim_pr_routing` parses.
 #[cfg(unix)]
 mod sim_workspace_slices;
