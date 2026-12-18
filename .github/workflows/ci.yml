@@ -1,4 +1,6 @@
 name: ci
+# cache-budget.yml finds a warm run by this name; any other run keeps GitHub's own.
+run-name: ${{ inputs.toolchain && format('warm {0}', inputs.toolchain) || '' }}
 on:
   # A pull request already runs this matrix for its head commit, so triggering
   # on every branch push ran every job a second time for the same tree. A branch

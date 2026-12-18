@@ -269,3 +269,22 @@ fn a_warm_run_moves_the_nightly_jobs_and_leaves_the_release_on_stable() -> TestR
     }
     Ok(())
 }
+
+/// cache-budget.yml keeps a warm set by its run's title, `warm <nightly>`;
+/// a run that names no toolchain gets an empty name, so GitHub keeps its own.
+#[test]
+fn a_warm_run_carries_the_name_the_pruner_reads() -> TestResult {
+    let ci = read(".github/workflows/ci.yml")?;
+    assert!(
+        ci.contains(
+            "\nrun-name: ${{ inputs.toolchain && format('warm {0}', inputs.toolchain) || '' }}\n"
+        ),
+        "ci.yml names a warm run `warm <nightly>`"
+    );
+    let budget = read(".github/workflows/cache-budget.yml")?;
+    assert!(
+        budget.contains("select(.display_title | startswith(\"warm nightly-\"))"),
+        "cache-budget.yml finds the warm run by that name"
+    );
+    Ok(())
+}

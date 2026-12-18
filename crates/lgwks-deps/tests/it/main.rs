@@ -159,6 +159,9 @@ mod sim_agent_start_page;
 /// The paths of main's dependency build, held to what rust-cache saved, run under bash.
 #[cfg(unix)]
 mod sim_base_paths;
+/// The cache pruner against a fake `gh`: a warm set lives until its bump lands.
+#[cfg(unix)]
+mod sim_cache_budget_warm;
 /// The runtime census held to its own totals and to the source tree.
 mod sim_census_runtime;
 /// `check`'s report layer held fail-closed in both output modes.
