@@ -2,7 +2,7 @@
 
 This page draws the search and retrieval part of the workspace: `lgwks_search` answers web queries from any pluggable provider through a shared, identity-free cache, and `lgwks_rag` retrieves over the user's own data on the user's device.
 Moving them in brought the workspace lint floor, which reshaped `lgwks_std`'s file-open flags, so that node is drawn too. The other crates are recorded in their own ADRs, and both crates here build only on `lgwks_std` and the `lgwks_deps` storefront.
-The GPU window, the dependency storefront, the toolchain pins and the CI gate are drawn as well, because four open records (ADR 0123 to 0125, ADR 0127) decide them. ADR 0126 moves retrieval onto Qdrant. ADR 0052 gives the durable runtime its name, `lgwks_runtime`.
+The GPU window, the dependency storefront, the toolchain pins and the CI gate are drawn as well, because five open records (ADR 0123 to 0125, ADR 0127, ADR 0128) decide them. ADR 0126 moves retrieval onto Qdrant. ADR 0052 gives the durable runtime its name, `lgwks_runtime`.
 
 ```mermaid
 graph LR
@@ -19,6 +19,7 @@ graph LR
   search --> storefront[lgwks_storefront]
   gpu[lgwks_gpu: gpui 0.3.0] --> toolchain[rust-version 1.100.1]
   ci[CI gate: pull request rows, then the merge queue] --> toolchain
+  ci --> cicache[(Actions cache: dependencies + workspace layer)]
   runtime[lgwks_runtime: durable runs] --> journal[(Effect journal: fsynced file)]
   runtime --> flags
 ```
@@ -42,6 +43,7 @@ graph LR
 | runtime | keep the old name (a bot is one use of the runtime); `lgwks_runtime`, a facade over the crates of ADR 0052, at 0.1.0 | `lgwks_runtime` at 0.1.0 | a consumer has to name a crate below the facade | 0052 |
 | journal | one fsync per record, 3 per external effect at about 3 ms each; one fsync per batch (group commit) | one fsync per record | a tick spends more than half its time in journal syncs | |
 | ci | yield and owner rows with the full suite in the merge queue, about 72 runner-minutes; postsubmit with auto-revert, 17 of 19 main runs red; crate-graph selection, 7% fewer rows; the layout tuned, about 95 runner-minutes | yield and owner rows with the full suite in the merge queue | a `queue` row evicts more than 1 in 10 queued pull requests in a week | 0127 |
+| cicache | a workspace layer with a source-time reset, 155 s to 2 s; content freshness, every switch rebuilds 52 units; kache for workspace units, 229 s against 63 s; build once from an archive, about 200 s serial | a workspace layer with a source-time reset | a laid row compiles more than 3 workspace units on a change that touches none | 0128 |
 
 The profile reranks web hits on the device, and the server never sees it.
 `lgwks_gpu` builds GPUI on macOS and Windows. Linux builds its plain parts, because gpui's Linux backend needs system fontconfig, xkbcommon and Wayland or X11 headers that the Linux gate host lacks.

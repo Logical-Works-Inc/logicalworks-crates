@@ -6,10 +6,68 @@ description: >
   upload queue up to 30 s to drain into the shared store, so a `main` or
   merge-queue job does not end with outputs unpublished. The stop runs last:
   `stats` starts a daemon when none runs (run 45441661494). A job that never
-  started kache says so and passes.
+  started kache says so and passes. On a main job that took the workspace layer
+  (hosted-rust's `workspace-cache`), it first packs and saves that layer.
 runs:
   using: composite
   steps:
+    # Every file cargo wrote for a workspace package or target, under any
+    # profile and triple, and the blob of each source it was built from. A
+    # file's crate is the name before its 16-hex hash, under `deps`,
+    # `.fingerprint`, `build` or `examples`, or the file's own name when cargo
+    # uplifted it; a `lib` prefix and dashes are cargo's spelling of the same
+    # name (ADR 0128; tests: sim_workspace_layer). rust-cache deletes these
+    # files when it saves, after this step.
+    - name: Pack the workspace crates' build
+      id: ws-pack
+      shell: bash
+      run: |
+        set -euo pipefail
+        if [ -z "${LGWKS_WS_LAYER:-}" ]; then
+          exit 0
+        fi
+        root="${LGWKS_WS_ROOT}"
+        if [ ! -d "${root}/target" ]; then
+          echo "workspace layer: the job built nothing"
+          exit 0
+        fi
+        # A container's root does not own the checkout, and git refuses it unless told it is safe.
+        g() { git -c safe.directory="${GITHUB_WORKSPACE:-${PWD}}" -c core.quotepath=off "$@"; }
+        # A source edited during the job would be recorded at a blob it was not built from.
+        if ! g diff --quiet; then
+          echo "workspace layer: a tracked file changed during the job, or git could not read the checkout; none is saved"
+          exit 0
+        fi
+        names="${RUNNER_TEMP}/lgwks-ws-names"
+        cargo metadata --no-deps --format-version 1 --locked --offline --manifest-path "${root}/Cargo.toml" \
+          | jq -r '.packages[] | .name, .targets[].name' | tr '-' '_' | LC_ALL=C sort -u > "${names}"
+        files="${RUNNER_TEMP}/lgwks-ws-files"
+        (cd "${root}/target" && find . -type f) | awk -v names="${names}" '
+          BEGIN {
+            while ((getline name < names) > 0) want[name] = 1
+            hash = "-"; for (i = 0; i < 16; i++) hash = hash "[0-9a-f]"; hash = hash "$"
+          }
+          {
+            n = split($0, part, "/"); unit = part[n]
+            for (i = 2; i < n; i++) if (part[i] ~ /^(deps|\.fingerprint|build|examples)$/) { unit = part[i + 1]; break }
+            sub(/\..*$/, "", unit); sub(hash, "", unit); gsub(/-/, "_", unit)
+            if ((unit in want) || (unit ~ /^lib/ && (substr(unit, 4) in want))) print
+          }' > "${files}"
+        if [ ! -s "${files}" ]; then
+          echo "workspace layer: no workspace crate was built"
+          exit 0
+        fi
+        g ls-files -s > "${root}/target/.lgwks-ws-sources"
+        echo "./.lgwks-ws-sources" >> "${files}"
+        (cd "${root}/target" && tar -cf - -T -) < "${files}" > "${LGWKS_WS_LAYER}"
+        echo "workspace layer: $(wc -l < "${files}") files, $(du -k "${LGWKS_WS_LAYER}" | cut -f1) KiB"
+        echo "layer=true" >> "${GITHUB_OUTPUT}"
+    - name: Save the workspace crates' build
+      if: steps.ws-pack.outputs.layer == 'true'
+      uses: actions/cache/save@v6
+      with:
+        path: ${{ env.LGWKS_WS_LAYER }}
+        key: ${{ env.LGWKS_WS_KEY }}
     - name: Drain kache's uploads and report the hit rate
       shell: bash
       run: |

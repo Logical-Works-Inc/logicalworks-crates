@@ -62,6 +62,18 @@ inputs:
       so it saves nothing and leaves the room to the jobs that do (ADR 0041).
     required: false
     default: "true"
+  workspace-cache:
+    description: >
+      Whether the job lays main's build of the workspace crates over its
+      dependency build, and on main saves its own (ADR 0128). rust-cache saves
+      dependencies alone, so every row compiled every workspace crate again:
+      222 s of the all-targets job and 73 to 101 s of each Linux shard in queue
+      run 50282535625. Off by default, since each build takes room under the
+      cache cap. A row whose workspace wrapper passes a cfg cargo does not
+      fingerprint (an `it` group row) would read another group's build, so it
+      stays off.
+    required: false
+    default: "false"
 runs:
   using: composite
   steps:
@@ -318,6 +330,64 @@ runs:
       if: steps.base-paths.outcome == 'success'
       shell: bash
       run: echo "base build ${{ steps.base-build.outputs.cache-matched-key || 'none' }}"
+    # rust-cache deletes the workspace crates' files before it saves, so its
+    # entry is the dependency build alone. Main packs those files at the job's
+    # end (kache-report) under a key that moves with each commit, and a run
+    # lays the nearest one over its dependency build (ADR 0128). The key holds
+    # the dependency key, so a layer is first sought over its own dependencies.
+    - name: Restore main's build of the workspace crates
+      if: inputs.caches == 'true' && inputs.workspace-cache == 'true'
+      id: ws-layer
+      uses: actions/cache/restore@v6
+      with:
+        path: ${{ runner.temp }}/lgwks-ws-layer.tar
+        key: v0-ws-${{ inputs.cache-key }}-${{ runner.os }}-${{ steps.deps-key.outputs.hash }}-${{ github.sha }}
+        restore-keys: |
+          v0-ws-${{ inputs.cache-key }}-${{ runner.os }}-${{ steps.deps-key.outputs.hash }}-
+          v0-ws-${{ inputs.cache-key }}-${{ runner.os }}-${{ steps.deps-key.outputs.base }}-
+          v0-ws-${{ inputs.cache-key }}-${{ runner.os }}-
+    # Cargo calls a source fresh when it is older than the build. Checkout
+    # wrote every file now, so a source whose blob equals the one the layer was
+    # built from takes a time before any build, and every other one keeps the
+    # checkout's time and compiles. Content freshness would need no such step,
+    # but switching to it rebuilt all 52 units of a target (toronto,
+    # 2026-12-18), so every dependency entry would go cold once.
+    - name: Lay main's workspace crates over the dependency build
+      if: steps.ws-layer.outcome == 'success'
+      shell: bash
+      env:
+        WORKSPACE: ${{ inputs.workspace }}
+        LAYER: ${{ runner.temp }}/lgwks-ws-layer.tar
+        MATCHED: ${{ steps.ws-layer.outputs.cache-matched-key }}
+        SAVE: ${{ github.ref == 'refs/heads/main' && inputs.save-cache == 'true' }}
+        KEY: v0-ws-${{ inputs.cache-key }}-${{ runner.os }}-${{ steps.deps-key.outputs.hash }}-${{ github.sha }}
+      run: |
+        set -euo pipefail
+        if [ -n "${MATCHED}" ] && [ -s "${LAYER}" ]; then
+          mkdir -p "${WORKSPACE}/target"
+          # tar reads stdin: GNU tar takes the `D:` of a Windows path for a remote host.
+          (cd "${WORKSPACE}/target" && tar -xf -) < "${LAYER}"
+          record="${WORKSPACE}/target/.lgwks-ws-sources"
+          same="${RUNNER_TEMP}/lgwks-ws-same"
+          : > "${same}"
+          now="${RUNNER_TEMP}/lgwks-ws-now"
+          # A container's root does not own the checkout, and git refuses it unless told it is safe.
+          if [ -s "${record}" ] && git -c safe.directory="${GITHUB_WORKSPACE:-${PWD}}" -c core.quotepath=off ls-files -s > "${now}"; then
+            LC_ALL=C sort "${record}" | LC_ALL=C comm -12 - <(LC_ALL=C sort "${now}") | cut -f2- > "${same}"
+          fi
+          # -c creates no file: a path the record names but checkout lacks stays absent.
+          if [ -s "${same}" ]; then tr '\n' '\0' < "${same}" | xargs -0 touch -c -t 200001010000; fi
+          echo "workspace layer ${MATCHED}: $(wc -l < "${same}") sources unchanged since its build"
+        else
+          echo "workspace layer: none for this build"
+        fi
+        if [ "${SAVE}" = true ]; then
+          {
+            echo "LGWKS_WS_LAYER=${LAYER}"
+            echo "LGWKS_WS_KEY=${KEY}"
+            echo "LGWKS_WS_ROOT=${WORKSPACE}"
+          } >> "${GITHUB_ENV}"
+        fi
     # kache (kunobi-ninja/kache, Apache-2.0) keys each rustc output, bins, test
     # binaries, build scripts and clippy runs included, by its inputs, and
     # shares it through one OCI store in GHCR, which has no 10 GiB cap (ADR
