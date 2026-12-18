@@ -119,6 +119,11 @@ mod published_consumer_rows;
 #[path = "../support/lgwks_scratch.rs"]
 mod lgwks_scratch;
 
+/// A runner's world for the `Install kache` step: fake tools and the step run against them.
+#[cfg(unix)]
+#[path = "../support/kache_world.rs"]
+mod kache_world;
+
 mod gate_consumer;
 mod gate_ownership;
 /// The doc tests held off the one critical path, by the shipped parity binary.
@@ -192,6 +197,15 @@ mod sim_gate_shell_family;
 mod sim_gate_workflow_keys;
 mod sim_invariant_register;
 mod sim_job_limits;
+/// The kache install step run under bash against a model of the release server.
+#[cfg(unix)]
+mod sim_kache_install;
+/// The docs' kache release numbers held to the release the install step downloads.
+#[cfg(unix)]
+mod sim_kache_pin_docs;
+/// The kache wrapper step run under bash: one writer per build, none for a pull request.
+#[cfg(unix)]
+mod sim_kache_wrapper;
 #[cfg(feature = "lgwks")]
 mod sim_lgwks_access;
 #[cfg(feature = "lgwks")]
