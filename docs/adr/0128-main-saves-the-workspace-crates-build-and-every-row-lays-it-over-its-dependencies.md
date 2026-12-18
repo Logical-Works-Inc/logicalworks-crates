@@ -1,6 +1,8 @@
 # ADR 0128: main saves the workspace crates' build, and every row lays it over its dependencies
 
-Status: **proposed**, 2026-12-18.
+Status: **accepted**, 2026-12-18.
+Approved-By: AskUserQuestion f167ddaf-a9cb-55a9-a4bd-71eb1a966693/toolu_01KD4KKLwa2Tm9ez6fqgxeGQ
+Director answer: "Accept ADR 0128 (Recommended)"
 Node: cicache
 Decision: a `main` push packs what cargo wrote for the workspace crates, keyed by row family, dependency hash and
 commit; a pull request or queue row restores the nearest one and resets the time of each unchanged source.
@@ -57,14 +59,17 @@ Ours turns the workspace compile of a pull request from 155 s into 2 s on a matc
 ## Decision
 
 1. `hosted-rust` takes `workspace-cache`. It restores `v0-ws-<family>-<os>-<deps hash>-<commit>` by prefix, unpacks it
-   over the dependency build, and sets each tracked source whose blob matches the layer's record to 2000-01-01, so cargo
-   reads it as older than its unit. A changed source keeps its checkout time and rebuilds.
+   over the dependency build, and dates every laid file one instant two seconds ago, whatever clock saved it. Each
+   tracked source whose blob matches the layer's record takes 2000-01-01, so cargo reads it as older than its unit;
+   every other tracked file takes the second after the layer and rebuilds. Links are never dated. A layer that cannot
+   be read whole is deleted, and the row builds as today.
 2. On a `main` push `kache-report` packs the units of every workspace package and target name, plus the record
    (`git ls-files -s`), and saves it. A dirty tree packs nothing.
 3. An `it_group` row neither reads nor saves a layer: its cfg is outside cargo's fingerprint, so one group's units
    would pass for another's.
-4. `cache-budget.yml` reads the repository cap from the API, keeps the newest layer of each family, and sheds layers
-   oldest first before it fails on dependency caches.
+4. `cache-budget.yml` reads the repository cap from the API (30 GB from 2026-12-18), keeps the newest layer of each
+   family, and, once every saving workflow ran on one commit, sheds layers oldest first before it fails on dependency
+   caches.
 
 ## Alternatives rejected
 

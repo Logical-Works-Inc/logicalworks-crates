@@ -39,27 +39,40 @@ runs:
           exit 0
         fi
         names="${RUNNER_TEMP}/lgwks-ws-names"
+        # jq.exe ends each line in a carriage return, which no file name carries.
         cargo metadata --no-deps --format-version 1 --locked --offline --manifest-path "${root}/Cargo.toml" \
-          | jq -r '.packages[] | .name, .targets[].name' | tr '-' '_' | LC_ALL=C sort -u > "${names}"
+          | jq -r '.packages[] | .name, .targets[].name' | tr -d '\r' | tr '-' '_' | LC_ALL=C sort -u > "${names}"
+        units() {
+          awk -v names="${names}" '
+            BEGIN {
+              while ((getline name < names) > 0) want[name] = 1
+              hash = "-"; for (i = 0; i < 16; i++) hash = hash "[0-9a-f]"; hash = hash "$"
+            }
+            {
+              n = split($0, part, "/"); unit = part[n]
+              for (i = 2; i < n; i++) if (part[i] ~ /^(deps|\.fingerprint|build|examples)$/) { unit = part[i + 1]; break }
+              sub(/\..*$/, "", unit); sub(hash, "", unit); gsub(/-/, "_", unit)
+              if ((unit in want) || (unit ~ /^lib/ && (substr(unit, 4) in want))) print
+            }'
+        }
+        # The list is one name a line: a workspace unit holding a name with a
+        # newline cannot be listed whole, and a unit laid without it is wrong.
+        odd="${RUNNER_TEMP}/lgwks-ws-odd"
+        (cd "${root}/target" && find . -type f -name $'*\n*' -print0) | tr '\n\0' '?\n' | units > "${odd}"
+        if [ -s "${odd}" ]; then
+          echo "workspace layer: a workspace crate's build wrote a file named with a newline; none is saved"
+          exit 0
+        fi
         files="${RUNNER_TEMP}/lgwks-ws-files"
-        (cd "${root}/target" && find . -type f) | awk -v names="${names}" '
-          BEGIN {
-            while ((getline name < names) > 0) want[name] = 1
-            hash = "-"; for (i = 0; i < 16; i++) hash = hash "[0-9a-f]"; hash = hash "$"
-          }
-          {
-            n = split($0, part, "/"); unit = part[n]
-            for (i = 2; i < n; i++) if (part[i] ~ /^(deps|\.fingerprint|build|examples)$/) { unit = part[i + 1]; break }
-            sub(/\..*$/, "", unit); sub(hash, "", unit); gsub(/-/, "_", unit)
-            if ((unit in want) || (unit ~ /^lib/ && (substr(unit, 4) in want))) print
-          }' > "${files}"
+        (cd "${root}/target" && find . -type f ! -name $'*\n*') | units > "${files}"
         if [ ! -s "${files}" ]; then
           echo "workspace layer: no workspace crate was built"
           exit 0
         fi
         g ls-files -s > "${root}/target/.lgwks-ws-sources"
         echo "./.lgwks-ws-sources" >> "${files}"
-        (cd "${root}/target" && tar -cf - -T -) < "${files}" > "${LGWKS_WS_LAYER}"
+        # A list read with quoting would take `back\slash.rs` for another name.
+        (cd "${root}/target" && tar --verbatim-files-from -cf - -T -) < "${files}" > "${LGWKS_WS_LAYER}"
         echo "workspace layer: $(wc -l < "${files}") files, $(du -k "${LGWKS_WS_LAYER}" | cut -f1) KiB"
         echo "layer=true" >> "${GITHUB_OUTPUT}"
     - name: Save the workspace crates' build

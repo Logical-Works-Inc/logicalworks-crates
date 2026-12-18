@@ -346,12 +346,15 @@ runs:
           v0-ws-${{ inputs.cache-key }}-${{ runner.os }}-${{ steps.deps-key.outputs.hash }}-
           v0-ws-${{ inputs.cache-key }}-${{ runner.os }}-${{ steps.deps-key.outputs.base }}-
           v0-ws-${{ inputs.cache-key }}-${{ runner.os }}-
-    # Cargo calls a source fresh when it is older than the build. Checkout
-    # wrote every file now, so a source whose blob equals the one the layer was
-    # built from takes a time before any build, and every other one keeps the
-    # checkout's time and compiles. Content freshness would need no such step,
-    # but switching to it rebuilt all 52 units of a target (toronto,
-    # 2026-12-18), so every dependency entry would go cold once.
+    # Cargo calls a unit fresh when no source or dependency is newer than it.
+    # Every laid file takes one instant two seconds ago, whatever clock saved
+    # the layer, so no laid unit outdates another or what this job builds. A
+    # source whose blob equals the one the layer was built from takes a time
+    # before any build; every other tracked file takes the second after the
+    # layer, so its unit compiles. Links are never dated: touch follows them.
+    # Content freshness would need no such step, but switching to it rebuilt
+    # all 52 units of a target (toronto, 2026-12-18), so every dependency
+    # entry would go cold once.
     - name: Lay main's workspace crates over the dependency build
       if: steps.ws-layer.outcome == 'success'
       shell: bash
@@ -364,20 +367,50 @@ runs:
       run: |
         set -euo pipefail
         if [ -n "${MATCHED}" ] && [ -s "${LAYER}" ]; then
-          mkdir -p "${WORKSPACE}/target"
+          target="${WORKSPACE}/target"
+          mkdir -p "${target}"
+          stamp() { date -u -d "@$1" +%Y%m%d%H%M.%S 2>/dev/null || date -u -r "$1" +%Y%m%d%H%M.%S; }
+          export TZ=UTC0
+          laid="$(( $(date +%s) - 2 ))"
+          laid_at="$(stamp "${laid}")"
+          marker="${RUNNER_TEMP}/lgwks-ws-marker"
+          touch -t "$(stamp "$(( laid - 1 ))")" "${marker}"
+          # -m writes each file at the time it is written, after the marker, so
+          # a layer cut short leaves files `find -newer` names for deletion.
           # tar reads stdin: GNU tar takes the `D:` of a Windows path for a remote host.
-          (cd "${WORKSPACE}/target" && tar -xf -) < "${LAYER}"
-          record="${WORKSPACE}/target/.lgwks-ws-sources"
-          same="${RUNNER_TEMP}/lgwks-ws-same"
-          : > "${same}"
-          now="${RUNNER_TEMP}/lgwks-ws-now"
-          # A container's root does not own the checkout, and git refuses it unless told it is safe.
-          if [ -s "${record}" ] && git -c safe.directory="${GITHUB_WORKSPACE:-${PWD}}" -c core.quotepath=off ls-files -s > "${now}"; then
-            LC_ALL=C sort "${record}" | LC_ALL=C comm -12 - <(LC_ALL=C sort "${now}") | cut -f2- > "${same}"
+          set +e
+          (
+            set -euo pipefail
+            (cd "${target}" && tar -xmf -) < "${LAYER}"
+            find "${target}" -type f -newer "${marker}" -exec touch -c -h -t "${laid_at}" -- {} +
+          )
+          status=$?
+          set -e
+          if [ "${status}" -ne 0 ]; then
+            find "${target}" -type f -newer "${marker}" -delete
+            echo "workspace layer ${MATCHED}: unreadable, so none is laid"
+          else
+            record="${target}/.lgwks-ws-sources"
+            now="${RUNNER_TEMP}/lgwks-ws-now"
+            same="${RUNNER_TEMP}/lgwks-ws-same"
+            changed="${RUNNER_TEMP}/lgwks-ws-changed"
+            files() { awk '$1 != "120000" && $1 != "160000"' "$1" | LC_ALL=C sort; }
+            # A container's root does not own the checkout, and git refuses it unless told it is safe.
+            if [ -s "${record}" ] && git -c safe.directory="${GITHUB_WORKSPACE:-${PWD}}" -c core.quotepath=off ls-files -s > "${now}"; then
+              LC_ALL=C comm -12 <(files "${record}") <(files "${now}") | cut -f2- > "${same}"
+              LC_ALL=C comm -13 <(files "${record}") <(files "${now}") | cut -f2- > "${changed}"
+              # -c creates no file: a path the record names but checkout lacks stays absent.
+              if [ -s "${same}" ]; then tr '\n' '\0' < "${same}" | xargs -0 touch -c -h -t 200001010000.00 --; fi
+              if [ -s "${changed}" ]; then
+                tr '\n' '\0' < "${changed}" | xargs -0 touch -c -h -t "$(stamp "$(( laid + 1 ))")" --
+              fi
+              echo "workspace layer ${MATCHED}: $(wc -l < "${same}") sources unchanged since its build, $(wc -l < "${changed}") changed"
+            else
+              # Without the record nothing proves a source unchanged: every laid unit rebuilds.
+              find "${target}" -type f -newer "${marker}" -exec touch -c -h -t 200001010000.00 -- {} +
+              echo "workspace layer ${MATCHED}: no record of its sources, so every unit rebuilds"
+            fi
           fi
-          # -c creates no file: a path the record names but checkout lacks stays absent.
-          if [ -s "${same}" ]; then tr '\n' '\0' < "${same}" | xargs -0 touch -c -t 200001010000; fi
-          echo "workspace layer ${MATCHED}: $(wc -l < "${same}") sources unchanged since its build"
         else
           echo "workspace layer: none for this build"
         fi
