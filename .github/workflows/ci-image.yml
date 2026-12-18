@@ -64,7 +64,7 @@ jobs:
             *"no such manifest"* | *"manifest unknown"*) ;;
             *) echo "::error::cannot tell whether ${IMAGE} exists: ${answer}"; exit 1 ;;
           esac
-          pinned="$(awk -F'"' '/^channel/ { print $2 }' rust-toolchain.toml)"
+          pinned="$(awk -F'"' '/^channel[[:space:]]*=/ { print $2 }' rust-toolchain.toml)"
           docker build --pull --build-arg NIGHTLY="${pinned}" -t "${IMAGE}" .github/ci-image
           docker run --rm "${IMAGE}" sh -c "rustc +${pinned} --version && cargo +${pinned} clippy --version && cargo-nextest nextest --version && sqlite3 --version && setpriv --version && jq --version"
           docker push "${IMAGE}"

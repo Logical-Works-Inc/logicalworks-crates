@@ -63,7 +63,7 @@ const TAG_HASH: &str = "sum=\"$(cat .github/ci-image/Dockerfile rust-toolchain.t
 
 /// How `ci-image.yml` hands the image the nightly `rust-toolchain.toml` names.
 const NIGHTLY_ARG: [&str; 2] = [
-    "pinned=\"$(awk -F'\"' '/^channel/ { print $2 }' rust-toolchain.toml)\"",
+    "pinned=\"$(awk -F'\"' '/^channel[[:space:]]*=/ { print $2 }' rust-toolchain.toml)\"",
     "--build-arg NIGHTLY=\"${pinned}\"",
 ];
 

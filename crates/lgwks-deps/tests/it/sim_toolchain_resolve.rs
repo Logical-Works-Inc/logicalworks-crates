@@ -11,7 +11,7 @@
 use crate::replay::{refuse, replay_sweep};
 use crate::sim::Rng;
 use crate::toolchain_box::{
-    Scratch, TestResult, another, nightly, pinned_body, release, resolve_body, toolchain_toml,
+    Scratch, TestResult, another, nightly, pinned_body, read, release, resolve_body, toolchain_toml,
 };
 
 /// Seeds per sweep. Each seed spawns a bash.
@@ -145,8 +145,16 @@ fn lanes_text(rng: &mut Rng, release: &str) -> String {
         ""
     };
     let comment = if rng.coin() { " # the stable" } else { "" };
+    // A longer key that starts with `release` sits beside it, as the committed
+    // table's `release_jobs` does (run 50212029036 read both as the release).
+    let longer = "release_jobs = [\"ci.yml docs\", \"pages.yml deploy\"]\nreleased=\"9.9.9\"\n";
+    let (above, below) = if rng.coin() {
+        (longer, "")
+    } else {
+        ("", longer)
+    };
     let text = format!(
-        "{before}[toolchain]\n# release = \"3.3.3\"\nrust = \"nightly-2020-01-01\"\nrelease = \"{release}\"{comment}\n\n[[lane]]\nid = \"x\"\nrelease = \"7.7.7\"\n"
+        "{before}[toolchain]\n# release = \"3.3.3\"\n{above}rust = \"nightly-2020-01-01\"\nrelease = \"{release}\"{comment}\n{below}\n[[lane]]\nid = \"x\"\nrelease = \"7.7.7\"\n"
     );
     if rng.coin() {
         text.replace('\n', "\r\n")
@@ -205,6 +213,33 @@ fn pinned_scratch(
         "if [ \"$1\" = toolchain ] && [ \"$2\" = list ]; then cat installed; fi\n",
     )?;
     Ok((scratch, held))
+}
+
+#[test]
+fn the_pinned_step_admits_the_committed_release() -> TestResult {
+    // Story: the docs job asks for the release the committed lane table names,
+    // on the committed rust-toolchain.toml, and builds on it.
+    let lanes = read("scripts/gate-lanes.toml")?;
+    let Some(release_pin) = lanes
+        .lines()
+        .find_map(|line| line.strip_prefix("release = \""))
+        .and_then(|rest| rest.split('"').next())
+    else {
+        return refuse("scripts/gate-lanes.toml names no `release = \"...\"`".to_owned());
+    };
+    let scratch = Scratch::new("committed-release")?;
+    scratch.put("rust-toolchain.toml", &read("rust-toolchain.toml")?)?;
+    scratch.put("scripts/gate-lanes.toml", &lanes)?;
+    scratch.logging_bin("rustup", "")?;
+    let ran = scratch.run(&pinned_body()?, &[("PIN", release_pin)])?;
+    scratch.finish()?;
+    if ran.code != Some(0) || ran.env_file != format!("RUSTUP_TOOLCHAIN={release_pin}\n") {
+        return refuse(format!(
+            "the committed release {release_pin:?} must be admitted: code {:?}, env {:?}, stdout {:?}",
+            ran.code, ran.env_file, ran.stdout
+        ));
+    }
+    Ok(())
 }
 
 #[test]

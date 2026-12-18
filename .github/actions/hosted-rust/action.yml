@@ -78,7 +78,7 @@ runs:
         set -euo pipefail
         pin="${ASKED}"
         if [ -z "${pin}" ]; then
-          pin="$(awk -F'"' '/^channel/ { print $2 }' rust-toolchain.toml)"
+          pin="$(awk -F'"' '/^channel[[:space:]]*=/ { print $2 }' rust-toolchain.toml)"
         fi
         if [ -z "${pin}" ]; then
           echo "::error::no toolchain was passed and rust-toolchain.toml names no channel"
@@ -156,8 +156,9 @@ runs:
         # `[toolchain] release`, the stable, instead (ADR 0066): rustup reads
         # RUSTUP_TOOLCHAIN before rust-toolchain.toml, so every later step of
         # the job builds on stable. Any third toolchain is refused here.
-        pinned="$(awk -F'"' '/^channel/ { print $2 }' rust-toolchain.toml)"
-        release="$(awk -F'"' '/^\[toolchain\]/ { on = 1; next } /^\[/ { on = 0 } on && /^release/ { print $2 }' scripts/gate-lanes.toml)"
+        # A key is read only before its `=`: `release_jobs` shares the prefix (run 50212029036).
+        pinned="$(awk -F'"' '/^channel[[:space:]]*=/ { print $2 }' rust-toolchain.toml)"
+        release="$(awk -F'"' '/^\[toolchain\]/ { on = 1; next } /^\[/ { on = 0 } on && /^release[[:space:]]*=/ { print $2 }' scripts/gate-lanes.toml)"
         if [ "${PIN}" = "${release}" ]; then
           echo "RUSTUP_TOOLCHAIN=${release}" >> "${GITHUB_ENV}"
         elif [ "${pinned}" != "${PIN}" ]; then

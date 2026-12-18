@@ -58,9 +58,64 @@ pub(crate) fn pin_problems(manifest: &Manifest, name: &str, text: &str) -> Vec<S
     )]
 }
 
-/// Each job of the workflow `name` that `release_jobs` names and that pins no
-/// toolchain, or that the workflow lacks. A pin of another version is
-/// `pin_problems`'s to name.
+/// The indent of `line`, in spaces.
+fn indent(line: &str) -> usize {
+    line.len().saturating_sub(line.trim_start().len())
+}
+
+/// The steps of a job's block, each the lines of one `- ` item of its `steps:`.
+fn steps<'text>(block: &[&'text str]) -> Vec<Vec<&'text str>> {
+    let body: Vec<&str> = block
+        .iter()
+        .skip_while(|line| line.trim() != "steps:")
+        .skip(1)
+        .copied()
+        .collect();
+    let Some(item) = body.iter().find(|line| line.trim_start().starts_with("- ")) else {
+        return Vec::new();
+    };
+    let at = indent(item);
+    let mut found: Vec<Vec<&str>> = Vec::new();
+    for line in body {
+        let opens = indent(line) == at && line.trim_start().starts_with("- ");
+        match found.last_mut() {
+            Some(step) if !opens => step.push(line),
+            _ if opens => found.push(vec![line]),
+            _ => {}
+        }
+    }
+    found
+}
+
+/// The value of `key` in one line of a step, past a leading `- `.
+fn value<'text>(line: &'text str, key: &str) -> Option<&'text str> {
+    let line = line.trim_start();
+    let line = match line.strip_prefix("- ") {
+        Some(item) => item,
+        None => line,
+    };
+    Some(line.strip_prefix(key)?.trim().trim_matches(['"', '\'']))
+}
+
+/// The pins in the step's own `with:` mapping: the lines under it, indented past it.
+fn with_pins(step: &[&str]) -> Vec<String> {
+    let mut lines = step
+        .iter()
+        .skip_while(|line| value(line, "with:") != Some(""));
+    let Some(key) = lines.next() else {
+        return Vec::new();
+    };
+    let inner: Vec<&str> = lines
+        .take_while(|line| line.trim().is_empty() || indent(line) > indent(key))
+        .copied()
+        .collect();
+    toolchain_pins(&inner.join("\n"))
+}
+
+/// Each job of the workflow `name` that `release_jobs` names and that the
+/// workflow lacks, that runs no hosted-rust step, or whose hosted-rust step's
+/// own `with:` does not pin `release`: hosted-rust resolves an empty input to
+/// the nightly, so a pin anywhere else (another step, an `env:`) pins nothing.
 fn release_job_problems(manifest: &Manifest, name: &str, text: &str) -> Vec<String> {
     let release = manifest.release.as_str();
     let mut found = Vec::new();
@@ -71,15 +126,34 @@ fn release_job_problems(manifest: &Manifest, name: &str, text: &str) -> Vec<Stri
         else {
             continue;
         };
-        match job_block(text, job) {
-            None => found.push(format!(
+        let Some(block) = job_block(text, job) else {
+            found.push(format!(
                 "{name} has no job {job:?}, which release_jobs names"
-            )),
-            Some(block) if toolchain_pins(&block.join("\n")).is_empty() => found.push(format!(
-                "{name} job {job:?} pins no toolchain, so it builds the release's proof on the \
-                 nightly; it must pin toolchain.release {release:?}"
-            )),
-            Some(_) => {}
+            ));
+            continue;
+        };
+        let hosted: Vec<Vec<&str>> = steps(&block)
+            .into_iter()
+            .filter(|step| {
+                step.iter().any(|line| {
+                    value(line, "uses:").is_some_and(|used| used == "./.github/actions/hosted-rust")
+                })
+            })
+            .collect();
+        if hosted.is_empty() {
+            found.push(format!(
+                "{name} job {job:?} runs no hosted-rust step, so nothing pins toolchain.release {release:?}"
+            ));
+        }
+        let unpinned = |step: &Vec<&str>| {
+            let pins = with_pins(step);
+            pins.is_empty() || pins.iter().any(|pin| pin != release)
+        };
+        if hosted.iter().any(unpinned) {
+            found.push(format!(
+                "{name} job {job:?} runs a hosted-rust step whose own `with:` does not pin \
+                 toolchain.release {release:?}, so it builds the release's proof on the nightly"
+            ));
         }
     }
     found
@@ -147,30 +221,32 @@ mod tests {
         assert_eq!(job_block(text, "gone"), None);
     }
 
+    /// A release job with its one hosted-rust step pinning the release.
+    const GOOD: &str = "jobs:\n  ship:\n    env:\n      A: b\n    steps:\n      - uses: actions/checkout@v6\n\
+                        \x20       with:\n          fetch-depth: 1\n      - name: Pin\n\
+                        \x20       uses: ./.github/actions/hosted-rust\n        with:\n\
+                        \x20         toolchain: \"1.2.3\"\n          cache-key: docs\n      - run: cargo doc\n\
+                        \x20 other:\n    steps: []\n";
+
+    const UNPINNED: &str = "ci.yml job \"ship\" runs a hosted-rust step whose own `with:` does not \
+                            pin toolchain.release \"1.2.3\", so it builds the release's proof on the nightly";
+
     /// A release job that loses its pin, a pin of the nightly in any job, and a
     /// release job the workflow lacks are each refused by name.
     #[test]
     fn a_release_job_without_its_pin_is_refused() {
         let manifest = read_manifest(MANIFEST);
-        let good =
-            "jobs:\n  ship:\n    with:\n      toolchain: \"1.2.3\"\n  other:\n    with: {}\n";
-        assert_eq!(problems(&manifest, "ci.yml", good), Vec::<String>::new());
-        let lost = good.replace("      toolchain: \"1.2.3\"\n", "");
-        assert_eq!(
-            problems(&manifest, "ci.yml", &lost),
-            [
-                "ci.yml job \"ship\" pins no toolchain, so it builds the release's proof on the \
-              nightly; it must pin toolchain.release \"1.2.3\""
-            ]
-        );
+        assert_eq!(problems(&manifest, "ci.yml", GOOD), Vec::<String>::new());
+        let lost = GOOD.replace("          toolchain: \"1.2.3\"\n", "");
+        assert_eq!(problems(&manifest, "ci.yml", &lost), [UNPINNED]);
         let moved = format!("{lost}      toolchain: \"1.2.3\"\n");
         assert_eq!(
             problems(&manifest, "ci.yml", &moved).len(),
             1,
             "a pin in another job"
         );
-        let nightly = good.replace(
-            "other:\n    with: {}",
+        let nightly = GOOD.replace(
+            "other:\n    steps: []",
             "other:\n    with:\n      toolchain: nightly-2026-01-01",
         );
         assert_eq!(
@@ -187,6 +263,47 @@ mod tests {
         assert_eq!(
             problems(&manifest, "pages.yml", &lost),
             Vec::<String>::new()
+        );
+    }
+
+    /// The pin counts only in the hosted-rust step's own `with:`: one moved to
+    /// another step, to the step's or the job's `env:`, or a second hosted-rust
+    /// step with none leaves an input that resolves to the nightly.
+    #[test]
+    fn a_release_pin_counts_only_in_the_hosted_rust_with() {
+        let manifest = read_manifest(MANIFEST);
+        let pin = "          toolchain: \"1.2.3\"\n";
+        let lost = GOOD.replace(pin, "");
+        let elsewhere = [
+            lost.replace("          fetch-depth: 1\n", &format!("          fetch-depth: 1\n{pin}")),
+            lost.replace("      A: b\n", "      A: b\n      toolchain: \"1.2.3\"\n"),
+            lost.replace(
+                "        with:\n          cache-key",
+                "        env:\n          toolchain: \"1.2.3\"\n        with:\n          cache-key",
+            ),
+            GOOD.replace(
+                "      - run: cargo doc\n",
+                "      - uses: ./.github/actions/hosted-rust\n        with:\n          cache-key: x\n      - run: cargo doc\n",
+            ),
+            GOOD.replace("          toolchain: \"1.2.3\"", "          toolchain: \"1.2.4\""),
+        ];
+        for (case, text) in elsewhere.iter().enumerate() {
+            assert!(
+                problems(&manifest, "ci.yml", text)
+                    .iter()
+                    .any(|problem| problem == UNPINNED),
+                "case {case} must be refused: {text}"
+            );
+        }
+        let no_step = GOOD.replace(
+            "./.github/actions/hosted-rust",
+            "dtolnay/rust-toolchain@stable",
+        );
+        assert_eq!(
+            problems(&manifest, "ci.yml", &no_step),
+            [
+                "ci.yml job \"ship\" runs no hosted-rust step, so nothing pins toolchain.release \"1.2.3\""
+            ]
         );
     }
 }
