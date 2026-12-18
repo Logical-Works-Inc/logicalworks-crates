@@ -6,7 +6,7 @@
 //! 96.7% hit rate the run still took 337 to 372 s against the 330 s limit; the
 //! docs.rs row took 309 s where a warm one takes 71 s. Requirement proved: a
 //! `main` run dispatched with `toolchain` rewrites the channel exactly as the
-//! bump does, before any key or image tag is taken, so it saves the bump's own
+//! bump does, before any cache key is taken, so it saves the bump's own
 //! keys; a value that is not a dated nightly changes nothing; a warm run moves
 //! the nightly jobs to the warmed nightly and leaves a release job on stable.
 
@@ -169,9 +169,10 @@ fn only_a_dispatched_run_can_warm() -> TestResult {
     let action = read(WARM)?;
     assert!(
         action.contains(
-            "if: github.event_name == 'workflow_dispatch' && github.event.inputs.toolchain != ''"
+            "if: github.event_name == 'workflow_dispatch' && github.event.inputs.toolchain != '' \
+             && github.ref == 'refs/heads/main'"
         ),
-        "the step runs on a dispatch that names a toolchain alone"
+        "the step runs on a dispatch on main that names a toolchain alone"
     );
     assert!(action.contains("WARM: ${{ github.event.inputs.toolchain }}"));
     let ci = read(".github/workflows/ci.yml")?;
@@ -189,11 +190,11 @@ fn only_a_dispatched_run_can_warm() -> TestResult {
     Ok(())
 }
 
-/// Every key a job restores by, and the image tag, is taken after the warm
-/// step: it is the first step of `hosted-rust`, and the `changes` job runs it
-/// before it takes the image tag.
+/// Every key a job restores by is taken after the warm step: it is the first
+/// step of `hosted-rust`. The image tag is the Dockerfile's hash, which a warm
+/// leaves alone, so the `changes` job never warms.
 #[test]
-fn the_warm_step_runs_before_every_key_and_the_image_tag() -> TestResult {
+fn the_warm_step_runs_before_every_key() -> TestResult {
     let uses = "uses: ./.github/actions/warm-toolchain";
     let action = read(".github/actions/hosted-rust/action.yml")?;
     let steps = action
@@ -218,17 +219,10 @@ fn the_warm_step_runs_before_every_key_and_the_image_tag() -> TestResult {
         "the warm step is hosted-rust's first: {first}"
     );
     let ci = read(".github/workflows/ci.yml")?;
-    let changes = ci
-        .split("\n  changes:\n")
-        .nth(1)
-        .ok_or("ci.yml has no changes job")?;
-    let warm_at = changes.find(uses).ok_or("the changes job never warms")?;
-    let image_at = changes
-        .find("name: Set up the CI image the Linux rows run in")
-        .ok_or("the changes job sets no image")?;
-    assert!(
-        warm_at < image_at,
-        "the changes job warms before it tags the image"
+    assert_eq!(
+        ci.matches(uses).count(),
+        0,
+        "ci.yml warms only through hosted-rust"
     );
     Ok(())
 }

@@ -122,6 +122,11 @@ mod lgwks_scratch;
 #[path = "../support/kache_world.rs"]
 mod kache_world;
 
+/// A runner's world for the toolchain warm: its steps under bash, a fake `rustup`, a calendar.
+#[cfg(unix)]
+#[path = "../support/warm_world.rs"]
+mod warm_world;
+
 mod gate_consumer;
 mod gate_ownership;
 /// The doc tests held off the one critical path, by the shipped parity binary.
@@ -252,6 +257,12 @@ mod sim_seed_draws;
 mod sim_skill_hygiene;
 #[cfg(feature = "sqlite")]
 mod sim_sqlite_first_open;
+/// The toolchain warm step under bash: a real nightly bumps the date alone, anything else is refused.
+#[cfg(unix)]
+mod sim_toolchain_warm;
+/// What a warm run does to the jobs after it: events, landings, the resolve step, the dispatch form.
+#[cfg(unix)]
+mod sim_toolchain_warm_run;
 mod sim_vendor_coverage;
 /// One exact release of every action in every file, and a hash that is the release it says.
 mod sim_workflow_action_pins;
