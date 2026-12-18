@@ -78,6 +78,10 @@ fn sim_a_check_left_in_a_branch_with_an_else_is_judged_by_what_runs_after_the_br
                 "echo done",
             ],
         ),
+        plain(
+            "the check is the last command of a loop body: the next pass hides it",
+            &["for x in a b; do", &both, "done"],
+        ),
     ];
     let good = vec![
         plain(
@@ -107,8 +111,8 @@ fn sim_a_check_left_in_a_branch_with_an_else_is_judged_by_what_runs_after_the_br
             &["if true; then", &both, "else", "echo no", "fi"],
         ),
         plain(
-            "the check is the last command of a loop body and the loop ends the step",
-            &["for x in a; do", &both, "done"],
+            "each check is its own command in a loop body and the loop ends the step",
+            &["for x in a b; do", FMT, BENCH, "done"],
         ),
     ];
     hold(

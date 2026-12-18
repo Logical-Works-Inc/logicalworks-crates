@@ -69,8 +69,9 @@ fn is_keyword(token: &Token, text: &str) -> bool {
 /// Whether `top` has an `if !` or `elif !` that never fails in its block: no
 /// `exit` or `return` with a non-zero code and no `false`. A condition that is
 /// an assignment its block assigns again is a fallback value, not a check
-/// (ci.yml "Classify the change"), and passes.
-fn reporting_if(top: &[Token]) -> bool {
+/// (ci.yml "Classify the change"), and passes. So does a block whose `then`
+/// arm sets `record`, the variable the step's final `exit` reads, non-zero.
+fn reporting_if(top: &[Token], record: Option<&str>) -> bool {
     top.iter().enumerate().any(|(index, token)| {
         let rest = from(top, index.saturating_add(1));
         let opens = is_keyword(token, "if") || is_keyword(token, "elif");
@@ -90,7 +91,7 @@ fn reporting_if(top: &[Token]) -> bool {
             Some(end) => upto(rest, end),
             None => rest,
         };
-        if ends_loudly(block) {
+        if ends_loudly(block) || record.is_some_and(|name| records(block, name)) {
             return false;
         }
         let condition = command_at(from(rest, 1));
@@ -103,6 +104,28 @@ fn reporting_if(top: &[Token]) -> bool {
                 .any(|word| assigned(word).is_some_and(|name| names.contains(&name)));
         !refills
     })
+}
+
+/// Whether the `then` arm of `block`, an `if` up to its `fi`, assigns `name` a
+/// non-zero literal before any `else` or `elif`.
+fn records(block: &[Token], name: &str) -> bool {
+    block
+        .iter()
+        .skip_while(|token| !is_keyword(token, "then"))
+        .take_while(|token| !is_keyword(token, "else") && !is_keyword(token, "elif"))
+        .filter_map(Token::word)
+        .filter(|word| !word.dynamic && assigned(word) == Some(name))
+        .filter_map(|word| word.text.split_once('=').map(|(_, value)| value))
+        .any(failing_code)
+}
+
+/// Whether `value` is a decimal exit code from 1 to 255: `exit` keeps a code
+/// modulo 256, so 256 and longer spellings are not proven to fail.
+fn failing_code(value: &str) -> bool {
+    (1..=3).contains(&value.len())
+        && value.bytes().all(|byte| byte.is_ascii_digit())
+        && value.bytes().any(|byte| byte != b'0')
+        && (value.len() < 3 || value <= "255")
 }
 
 /// Whether a `set` in `all` turns errexit off: `set +e` (alone or in a cluster)
@@ -240,15 +263,18 @@ fn judge(run: &str, shell_name: &str, depth: usize) -> Option<String> {
     if let Some(reason) = masked(top, &defs) {
         return Some(reason);
     }
-    // An `exit "$failed"` that `dynamic_exit` proves carries what the `if !`
-    // recorded; an `exit "$?"` carries only the command before it.
-    let exits_with_record = all.last().is_some_and(|words| match name_of(words) {
+    // The variable a final `exit "$failed"` reads; an `exit "$?"` reads only
+    // the command before it.
+    let record = all.last().and_then(|words| match name_of(words) {
         Some(("exit", operands)) => operands
             .first()
-            .is_some_and(|code| code.dynamic && code.text != "$?"),
-        Some(_) | None => false,
+            .filter(|code| code.dynamic)
+            .and_then(|code| code.text.strip_prefix('$'))
+            .map(|name| name.trim_start_matches('{').trim_end_matches('}'))
+            .filter(|name| *name != "?"),
+        Some(_) | None => None,
     });
-    if !exits_with_record && reporting_if(top) {
+    if reporting_if(top, record) {
         return Some("an `if !` in it only reports the failure".to_owned());
     }
     None
@@ -619,6 +645,10 @@ mod tests {
             "if cargo x; then :; elif ! cargo fmt --check; then echo bad; fi",
             "if ! cargo fmt --check; then echo bad; fi\ncargo test\nexit \"$?\"",
             "cargo fmt --check && echo ok\ncat <<'EOF'\n\"\nEOF\nexit \"$?\"",
+            "failed=0\nif ! cargo fmt --check; then echo bad; fi\nif ! cargo test; then failed=1; fi\nexit \"$failed\"",
+            "failed=0\nif ! cargo fmt --check; then failed=256; fi\nexit \"$failed\"",
+            "failed=0\nif ! cargo fmt --check; then failed=0; else failed=1; fi\nexit \"$failed\"",
+            "! cargo fmt --check\nexit \"$?\"",
         ] {
             assert!(neutered(run, "").is_some(), "{run:?}");
         }

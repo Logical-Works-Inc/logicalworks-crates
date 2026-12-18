@@ -90,17 +90,98 @@ const REFUSED: [&str; 27] = [
 
 /// Whether `word` hands a child shell code from its environment the gate does
 /// not read: a `BASH_FUNC_` function, or the script `BASH_ENV` or `ENV` names.
+/// Any word naming one, as `${BASH_ENV:=./e.sh}` does, counts.
 fn env_code(word: &Word) -> bool {
-    let text = word.text.as_str();
-    text.starts_with("BASH_FUNC_")
-        || ["BASH_ENV", "ENV"].iter().any(|name| {
-            text.strip_prefix(name)
-                .is_some_and(|rest| rest.is_empty() || rest.starts_with('='))
-        })
+    word.text
+        .split(|ch: char| !(ch.is_ascii_alphanumeric() || ch == '_'))
+        .any(|name| name.starts_with("BASH_FUNC_") || name == "BASH_ENV" || name == "ENV")
 }
 
 /// The builtins that export a name to child shells; with `-f`, a function.
 const EXPORTS: [&str; 5] = ["export", "declare", "typeset", "readonly", "local"];
+
+/// The builtins that assign a variable they take by name, beside `EXPORTS`.
+const ASSIGNS: [&str; 7] = [
+    "printf",
+    "read",
+    "mapfile",
+    "readarray",
+    "getopts",
+    "let",
+    "wait",
+];
+
+/// Whether `name` is a plain shell name, written out in full.
+fn plain(name: &str) -> bool {
+    let mut chars = name.chars();
+    chars
+        .next()
+        .is_some_and(|first| first.is_ascii_alphabetic() || first == '_')
+        && chars.all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+}
+
+/// Whether `text` is filled in at run time: an expansion or a substitution.
+fn computed(text: &str) -> bool {
+    text.contains('$') || text.contains('`')
+}
+
+/// The name an `EXPORTS` operand such as `x=1` or `x+=1` assigns.
+fn operand_name(text: &str) -> &str {
+    let name = match text.split_once('=') {
+        Some((name, _)) => name,
+        None => text,
+    };
+    match name.strip_suffix('+') {
+        Some(stem) => stem,
+        None => name,
+    }
+}
+
+/// Whether the `printf` operand at `at` is `-v` naming a variable the gate
+/// cannot read: `-vname` or `-v name` where the name is not plain, or a `-v`
+/// with no name after it.
+fn printf_unread(operands: &[&Word], at: usize) -> bool {
+    let Some(rest) = operands
+        .get(at)
+        .and_then(|word| word.text.strip_prefix("-v"))
+    else {
+        return false;
+    };
+    if rest.is_empty() {
+        !operands
+            .get(at.saturating_add(1))
+            .is_some_and(|next| plain(&next.text))
+    } else {
+        !plain(rest)
+    }
+}
+
+/// Whether a builtin `name` called with `operands` assigns a variable whose
+/// name the gate cannot read: a nameref (`-n`), or a name filled in at run
+/// time, so `x=ENV; export "BASH_$x=./e.sh"` cannot set `BASH_ENV` unseen.
+fn assigns_unread(name: &str, operands: &[&Word]) -> bool {
+    let flag = |word: &&&Word| word.text.starts_with('-');
+    if EXPORTS.contains(&name) {
+        operands
+            .iter()
+            .filter(flag)
+            .any(|word| word.text.contains('n'))
+            || operands
+                .iter()
+                .filter(|word| !flag(word))
+                .any(|word| !plain(operand_name(&word.text)))
+    } else if name == "printf" {
+        (0..operands.len()).any(|at| printf_unread(operands, at))
+    } else if name == "let" {
+        operands.iter().any(|word| {
+            word.text
+                .split_once('=')
+                .is_some_and(|pair| computed(pair.0))
+        })
+    } else {
+        ASSIGNS.contains(&name) && operands.iter().any(|word| computed(&word.text))
+    }
+}
 
 /// Whether `text`, a command name filled in at run time, holds a `/` outside
 /// any `${ }`, so it names a file and never a builtin or a function.
@@ -161,6 +242,11 @@ fn unread(words: &[&Word], dispatched: &[&Word]) -> Option<String> {
                 "`{}` exports a function to child shells the gate reads without it",
                 shown(words)
             ))
+        } else if assigns_unread(name, head.1) {
+            Some(format!(
+                "`{}` assigns a variable whose name is filled in at run time, which the gate does not read",
+                shown(words)
+            ))
         } else {
             None
         }
@@ -171,12 +257,7 @@ fn unread(words: &[&Word], dispatched: &[&Word]) -> Option<String> {
 /// no command the gate reads as data or reads through, and not `cargo`, the
 /// command the lanes compare.
 fn free_name(name: &str) -> bool {
-    let mut chars = name.chars();
-    let plain = chars
-        .next()
-        .is_some_and(|first| first.is_ascii_alphabetic() || first == '_')
-        && chars.all(|ch| ch.is_ascii_alphanumeric() || ch == '_');
-    plain
+    plain(name)
         && !BUILTINS.contains(&name)
         && !DATA.contains(&name)
         && !reads_through(name)
@@ -316,6 +397,12 @@ mod tests {
             "export BASH_ENV=./e.sh\nbash -c 'cargo fmt --check'",
             "export ENV=./e.sh\nsh -c 'cargo fmt --check'",
             "export BASH_ENV\nbash -c 'cargo fmt --check'",
+            "x=ENV\nexport \"BASH_$x=./e.sh\"\nbash -c 'cargo fmt --check'",
+            "declare -n r=BASH_ENV\nr=./e.sh\nexport r\nbash -c 'cargo fmt --check'",
+            "x=ENV\nprintf -v \"BASH_$x\" ./e.sh\nexport -p\nbash -c 'cargo fmt --check'",
+            "x=ENV\nread -r \"BASH_$x\" <<< ./e.sh\nbash -c 'cargo fmt --check'",
+            "set -a\n: \"${BASH_ENV:=./e.sh}\"\nbash -c 'cargo fmt --check'",
+            "local -n r=x\ncargo fmt --check",
         ] {
             assert!(neutered(run, "").is_some(), "{run:?}");
         }

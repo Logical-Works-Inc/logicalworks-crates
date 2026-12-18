@@ -255,8 +255,9 @@ pub(super) fn compound(top: &[Token], at: usize) -> Compound<'_> {
 /// Whether a command runs after the list that `top[end]` ends, so the step's
 /// status is no longer that list's. A compound command hands a list's status
 /// on to what follows it; an `&&` or `||` after it reads that status again,
-/// and an `exit "$?"` next ends the step with it.
-fn runs_after(top: &[Token], end: usize) -> bool {
+/// and an `exit "$?"` next ends the step with it when `passes_on` (never
+/// after a `!`, which inverts it). A loop body runs again after its last list.
+fn runs_after(top: &[Token], end: usize, passes_on: bool) -> bool {
     let exits_with_status = |at: usize| {
         let word = |offset: usize| top.get(at.saturating_add(offset)).and_then(Token::word);
         word(0).is_some_and(|exit| exit.keyword && exit.text == "exit")
@@ -267,6 +268,9 @@ fn runs_after(top: &[Token], end: usize) -> bool {
     };
     let mut at = end;
     while let Some(token) = top.get(at) {
+        if keyword_in(token, &["done"]) {
+            return true;
+        }
         if keyword_in(token, &["else", "elif"]) {
             at = closing(top, at);
             continue;
@@ -286,7 +290,7 @@ fn runs_after(top: &[Token], end: usize) -> bool {
                 return false;
             }
         } else if at != end && token.word().is_some() && !keyword_in(token, &PARTS) {
-            return !exits_with_status(at);
+            return !(passes_on && exits_with_status(at));
         }
         at = at.saturating_add(1);
     }
@@ -371,7 +375,7 @@ pub(super) fn masked(top: &[Token], defs: &Defs<'_>) -> Option<String> {
                     conditions.pop();
                 }
                 "!" if !in_condition
-                    && list_end(top, index).is_some_and(|end| runs_after(top, end)) =>
+                    && list_end(top, index).is_some_and(|end| runs_after(top, end, false)) =>
                 {
                     let negated = command_at(from(top, index.saturating_add(1)));
                     return Some(format!(
@@ -397,7 +401,7 @@ pub(super) fn masked(top: &[Token], defs: &Defs<'_>) -> Option<String> {
             Some(Op::And) if !in_condition => {
                 let words = before(top, index);
                 let checks = status(&words, 0, defs) == Status::Fails && !is_test(&words);
-                if checks && list_end(top, index).is_some_and(|end| runs_after(top, end)) {
+                if checks && list_end(top, index).is_some_and(|end| runs_after(top, end, true)) {
                     return Some(format!(
                         "errexit ignores a failed `{}` before `&&`, and the step runs on",
                         shown(&words)
@@ -451,6 +455,8 @@ mod tests {
             "cargo fmt --check && echo ok\ncat <<'EOF'\n\"\nEOF\nexit \"$?\"",
             "cargo fmt --check && y\nexit \"$?\" 2",
             "cargo fmt --check && y\nexit \"$?\" && true",
+            "! cargo fmt --check\nexit \"$?\"",
+            "for a in fmt test; do cargo \"$a\" --all -- --check && echo ok; done",
         ] {
             assert!(masks(run).is_some(), "{run:?}");
         }
