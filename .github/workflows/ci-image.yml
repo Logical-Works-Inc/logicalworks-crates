@@ -54,10 +54,16 @@ jobs:
           IMAGE: ${{ steps.tag.outputs.image }}
         run: |
           set -euo pipefail
-          if docker manifest inspect "${IMAGE}" >/dev/null 2>&1; then
+          if answer="$(docker manifest inspect "${IMAGE}" 2>&1 >/dev/null)"; then
             echo "${IMAGE} exists; nothing to build"
             exit 0
           fi
+          # Only the registry's own "no such tag" makes a tag new: a timeout or a
+          # 5xx would rebuild and push over an image main's rows run in.
+          case "${answer}" in
+            *"no such manifest"* | *"manifest unknown"*) ;;
+            *) echo "::error::cannot tell whether ${IMAGE} exists: ${answer}"; exit 1 ;;
+          esac
           pinned="$(awk -F'"' '/^channel/ { print $2 }' rust-toolchain.toml)"
           docker build --pull --build-arg NIGHTLY="${pinned}" -t "${IMAGE}" .github/ci-image
           docker run --rm "${IMAGE}" sh -c "rustc +${pinned} --version && cargo +${pinned} clippy --version && cargo-nextest nextest --version && sqlite3 --version && setpriv --version && jq --version"

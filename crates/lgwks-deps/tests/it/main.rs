@@ -35,6 +35,11 @@ mod redirecting_env;
 #[path = "../support/stub_index.rs"]
 mod stub_index;
 
+/// The scratch a workflow step runs in under bash, and the toolchain names the journeys draw.
+#[cfg(unix)]
+#[path = "../support/toolchain_box.rs"]
+mod toolchain_box;
+
 /// The workflow files read as text: calls, steps, jobs and the needs between them.
 #[path = "../support/workflow_text.rs"]
 mod workflow_text;
@@ -224,6 +229,15 @@ mod sim_seed_draws;
 mod sim_skill_hygiene;
 #[cfg(feature = "sqlite")]
 mod sim_sqlite_first_open;
+/// The parity gate and the local runner over a tree whose workflows pin no nightly.
+#[cfg(unix)]
+mod sim_toolchain_gate;
+/// The CI image's tag and build once the nightly comes from `rust-toolchain.toml`.
+#[cfg(unix)]
+mod sim_toolchain_image;
+/// The `hosted-rust` action's resolve and install steps once the nightly is named in `rust-toolchain.toml` alone.
+#[cfg(unix)]
+mod sim_toolchain_resolve;
 mod sim_vendor_coverage;
 /// One exact release of every action in every file, and a hash that is the release it says.
 mod sim_workflow_action_pins;

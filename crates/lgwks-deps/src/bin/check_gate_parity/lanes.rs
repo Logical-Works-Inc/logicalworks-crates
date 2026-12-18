@@ -28,6 +28,8 @@ pub(super) struct Manifest {
     /// `[toolchain] release`, the stable toolchain release jobs pin, or empty
     /// when absent.
     pub(super) release: String,
+    /// `[toolchain] release_jobs`: each `"<workflow> <job>"` that must pin `release`.
+    pub(super) release_jobs: Vec<String>,
     /// How many lanes gate a merge: every lane but one that says `required = false`.
     pub(super) required: usize,
     /// Every lane, in order.
@@ -66,14 +68,17 @@ fn lane(table: &Table) -> Lane {
 /// Reads `[toolchain] release` and every `[[lane]]` of the lane table.
 pub(super) fn read_manifest(source: &str) -> Manifest {
     let tables = read_tables(source);
-    let release = tables
+    let toolchain = tables
         .iter()
-        .filter(|table| !table.array && table.path == "toolchain")
-        .find_map(|table| text(table, "release"));
+        .find(|table| !table.array && table.path == "toolchain");
     Manifest {
-        release: match release {
+        release: match toolchain.and_then(|table| text(table, "release")) {
             Some(release) => release.to_owned(),
             None => String::new(),
+        },
+        release_jobs: match toolchain.and_then(|table| list(table, "release_jobs")) {
+            Some(jobs) => jobs.to_vec(),
+            None => Vec::new(),
         },
         required: tables
             .iter()

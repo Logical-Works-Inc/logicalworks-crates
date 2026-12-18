@@ -58,6 +58,7 @@ mod lane_split;
 mod lanes;
 mod neuter;
 mod partitions;
+mod pins;
 #[cfg(test)]
 mod platform_gates;
 mod reader;
@@ -80,7 +81,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use lane_split::split_problems;
-use lanes::{Manifest, read_manifest};
+use lanes::read_manifest;
 use reader::{Step, read_workflow};
 use runners::self_hosted_problems;
 use workflow_calls::foreign_workflow_problems;
@@ -222,52 +223,6 @@ fn is_gate_step(step: &Step) -> bool {
         .any(|prefix| step.name.starts_with(prefix))
 }
 
-/// Every `toolchain: "<version>"` pin in the workflow text.
-fn toolchain_pins(workflow: &str) -> Vec<String> {
-    let mut pins = Vec::new();
-    for (start, _) in workflow.match_indices("toolchain:") {
-        let Some(rest) = workflow.get(start.saturating_add("toolchain:".len())..) else {
-            continue;
-        };
-        let rest = rest.trim_start();
-        if !rest.starts_with(['"', '\'']) {
-            continue;
-        }
-        let Some(body) = rest.get(1..) else {
-            continue;
-        };
-        if let Some(end) = body.find(['"', '\''])
-            && let Some(version) = body.get(..end)
-            && !version.is_empty()
-        {
-            pins.push(version.to_owned());
-        }
-    }
-    pins
-}
-
-/// The rule-4 violations of one workflow: it pins a toolchain other than
-/// `toolchain.release`, the stable release jobs build on (ADR 0066). The nightly
-/// every other job builds on is named in `rust-toolchain.toml` alone, which
-/// hosted-rust reads, so a Dependabot bump of that one file moves every job.
-///
-/// Every pin, not any pin: one job left on another toolchain builds a different
-/// compiler's output while the manifest names another.
-fn pin_problems(manifest: &Manifest, workflow: &str, text: &str) -> Vec<String> {
-    let release = manifest.release.as_str();
-    let drifted: BTreeSet<String> = toolchain_pins(text)
-        .into_iter()
-        .filter(|pin| pin.as_str() != release)
-        .collect();
-    if drifted.is_empty() {
-        return Vec::new();
-    }
-    vec![format!(
-        "{workflow} pins {drifted:?}, but a workflow may pin only toolchain.release {release:?}; \
-         the nightly is named in rust-toolchain.toml alone"
-    )]
-}
-
 /// The rule violations between the lane table and the workflow. Empty means they agree.
 fn check_parity(manifest_text: &str, workflow_text: &str) -> Vec<String> {
     let mut problems: Vec<String> = Vec::new();
@@ -364,7 +319,6 @@ fn check_parity(manifest_text: &str, workflow_text: &str) -> Vec<String> {
         ));
     }
 
-    problems.extend(pin_problems(&manifest, "ci.yml", workflow_text));
     problems.extend(self_hosted_problems("ci.yml", workflow_text));
     problems.extend(foreign_workflow_problems("ci.yml", workflow_text));
     problems.extend(partitions::problems("ci.yml", workflow_text));
@@ -381,7 +335,7 @@ fn execute(root: &Path, out: &mut impl Write, err: &mut impl Write) -> Result<u8
     let manifest = read_manifest(&manifest_text);
     let mut problems = check_parity(&manifest_text, &workflow_text);
     problems.extend(doc_path::problems(&workflow_text));
-    problems.extend(pin_problems(&manifest, "pages.yml", &pages_text));
+    problems.extend(pins::committed_problems(root, &manifest)?);
     problems.extend(foreign_workflow_problems("pages.yml", &pages_text));
     problems.extend(wrapper::committed_problems(root)?);
     problems.extend(bounded_fetch::committed_problems(root)?);
@@ -442,8 +396,7 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::{
-        MANIFEST_REL, PAGES_REL, WORKFLOW_REL, check_parity, pin_problems, self_hosted_problems,
-        step_segments,
+        MANIFEST_REL, PAGES_REL, WORKFLOW_REL, check_parity, self_hosted_problems, step_segments,
     };
     use std::error::Error;
     use std::path::{Path, PathBuf};
@@ -631,57 +584,13 @@ mod tests {
             mutated, manifest,
             "the mutation must actually change the manifest"
         );
-        let problems = check_parity(&mutated, &workflow);
+        let problems =
+            super::pins::pin_problems(&super::read_manifest(&mutated), "ci.yml", &workflow);
         assert!(!problems.is_empty(), "a toolchain drift must break parity");
         assert!(
             problems.iter().any(|problem| problem.contains("toolchain")),
             "{problems:?}"
         );
-        Ok(())
-    }
-
-    #[test]
-    fn one_drifted_job_pin_fails() -> TestResult {
-        let (manifest, workflow) = files()?;
-        let pin = pinned(&manifest)?;
-        let mutated = workflow.replacen(
-            &format!("toolchain: \"{pin}\""),
-            "toolchain: \"0.0.0-drifted\"",
-            1,
-        );
-        assert_ne!(mutated, workflow, "the mutation must change the workflow");
-        assert!(
-            mutated.contains(&format!("toolchain: \"{pin}\"")),
-            "the other jobs still agree"
-        );
-        let problems = check_parity(&manifest, &mutated);
-        assert!(
-            problems
-                .iter()
-                .any(|problem| problem.contains("0.0.0-drifted")),
-            "{problems:?}"
-        );
-        Ok(())
-    }
-
-    /// #1282: the nightly is named in rust-toolchain.toml alone, so a workflow
-    /// that pins it is refused by name, and one that pins nothing is clean.
-    #[test]
-    fn a_workflow_that_pins_the_nightly_is_refused_by_name() -> TestResult {
-        let (manifest, workflow) = files()?;
-        let (read, release) = (super::read_manifest(&manifest), pinned(&manifest)?);
-        let toolchain = std::fs::read_to_string(root().join("rust-toolchain.toml"))?;
-        let channel = toolchain.split('"').nth(1).ok_or("no channel")?;
-        let mutated = workflow.replacen(&format!("\"{release}\""), &format!("\"{channel}\""), 1);
-        assert_eq!(
-            pin_problems(&read, "ci.yml", &mutated),
-            vec![format!(
-                "ci.yml pins {{\"{channel}\"}}, but a workflow may pin only toolchain.release \
-                 \"{release}\"; the nightly is named in rust-toolchain.toml alone"
-            )]
-        );
-        let stripped = workflow.replace("toolchain: \"", "tool-chain: \"");
-        assert!(pin_problems(&read, "ci.yml", &stripped).is_empty());
         Ok(())
     }
 

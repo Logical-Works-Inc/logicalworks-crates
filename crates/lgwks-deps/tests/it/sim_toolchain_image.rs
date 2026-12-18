@@ -33,6 +33,9 @@ const BUILT: &str = "ghcr.io/logical-works-inc/lgwks-ci:0123456789abcdef";
 /// Seeds per sweep. Each seed spawns many bash processes.
 const SEEDS: u64 = 20;
 
+/// Seeds of the build journey, which runs the Dockerfile step twice per seed.
+const BUILD_SEEDS: u64 = 5;
+
 /// The Dockerfile's one instruction that installs the nightly, as the shell line
 /// Docker would run: the `RUN` that uses `${NIGHTLY}`, its continuations joined.
 fn dockerfile_nightly_run(dockerfile: &str) -> Result<String, Box<dyn Error>> {
@@ -46,7 +49,12 @@ fn dockerfile_nightly_run(dockerfile: &str) -> Result<String, Box<dyn Error>> {
                 last.push_str(trimmed.trim_start().trim_end_matches('\\'));
             }
         } else if trimmed.starts_with("RUN ") {
-            instructions.push(trimmed.trim_start_matches("RUN ").trim_end_matches('\\').to_owned());
+            instructions.push(
+                trimmed
+                    .trim_start_matches("RUN ")
+                    .trim_end_matches('\\')
+                    .to_owned(),
+            );
         }
         open = trimmed.ends_with('\\') && (open || trimmed.starts_with("RUN "));
     }
@@ -68,6 +76,7 @@ fn image_scratch(case: &str, channel: &str) -> Result<Scratch, Box<dyn Error>> {
     scratch.put("exists", "")?;
     scratch.put("nightly-run", &dockerfile_nightly_run(&dockerfile)?)?;
     scratch.logging_bin("rustup", ":\n")?;
+    scratch.logging_bin("timeout", "shift\nexec \"$@\"\n")?;
     scratch.logging_bin(
         "docker",
         &format!(
@@ -100,7 +109,12 @@ fn image_tag(scratch: &Scratch) -> Result<String, Box<dyn Error>> {
     let body = step_body(&read(IMAGE_WORKFLOW)?, "Name the image by its inputs")?;
     let ran = scratch.run(&body, &[])?;
     assert_eq!(ran.code, Some(0), "naming the image: {}", ran.stderr);
-    assert_eq!(ran.output.lines().count(), 1, "one line is the whole output: {:?}", ran.output);
+    assert_eq!(
+        ran.output.lines().count(),
+        1,
+        "one line is the whole output: {:?}",
+        ran.output
+    );
     let tag = ran
         .output
         .strip_prefix("image=")
@@ -117,17 +131,34 @@ fn ci_lookup(scratch: &Scratch, token: &str) -> Result<Ran, Box<dyn Error>> {
 
 /// The tag a lookup asked the registry about.
 fn asked_tag(ran: &Ran) -> Option<String> {
-    ran.with_head("docker", &["manifest"]).first().and_then(|args| args.last().cloned())
+    ran.with_head("docker", &["manifest"])
+        .first()
+        .and_then(|args| args.last().cloned())
+}
+
+/// Whether the lookup bounded its one registry question: a half-open registry
+/// must not hold a job for the length of a TCP timeout.
+fn bounded(ran: &Ran) -> bool {
+    let waits = ran.with_head("timeout", &[]);
+    waits.len() == 1
+        && waits.first().is_some_and(|args| {
+            args.first()
+                .and_then(|secs| secs.parse::<u32>().ok())
+                .is_some_and(|secs| secs <= 60)
+                && args.get(1).map(String::as_str) == Some("docker")
+        })
 }
 
 /// Whether `tag` is the repository and sixteen lowercase hex digits.
 fn wellformed(tag: &str) -> bool {
-    tag.strip_prefix(IMAGE_PREFIX)
-        .is_some_and(|hex| hex.len() == 16 && hex.chars().all(|ch| matches!(ch, '0'..='9' | 'a'..='f')))
+    tag.strip_prefix(IMAGE_PREFIX).is_some_and(|hex| {
+        hex.len() == 16 && hex.chars().all(|ch| matches!(ch, '0'..='9' | 'a'..='f'))
+    })
 }
 
 #[test]
-fn sim_the_workflow_that_builds_the_image_and_the_one_that_looks_for_it_name_one_tag() -> TestResult {
+fn sim_the_workflow_that_builds_the_image_and_the_one_that_looks_for_it_name_one_tag() -> TestResult
+{
     // Story: a person bumps one date. The image workflow builds under a tag, the
     // Linux rows look for a tag, and the two must be the same string or every row
     // falls back to the stock image and installs for 90 s. The tag moves with
@@ -145,9 +176,15 @@ fn sim_the_workflow_that_builds_the_image_and_the_one_that_looks_for_it_name_one
         }
         scratch.put("exists", &format!("{tag_one}\n"))?;
         let found = ci_lookup(&scratch, &token)?;
-        let leaked = [&found.stdout, &found.stderr, &found.output].iter().any(|text| text.contains(&token))
-            || found.calls.iter().any(|(_, args)| args.iter().any(|arg| arg.contains(&token)));
+        let leaked = [&found.stdout, &found.stderr, &found.output]
+            .iter()
+            .any(|text| text.contains(&token))
+            || found
+                .calls
+                .iter()
+                .any(|call| call.args.iter().any(|arg| arg.contains(&token)));
         if found.code != Some(0)
+            || !bounded(&found)
             || found.output != format!("image={tag_one}\nbaked=true\n")
             || found.with_head("docker", &["manifest"]).len() != 1
             || asked_tag(&found).as_deref() != Some(tag_one.as_str())
@@ -156,6 +193,15 @@ fn sim_the_workflow_that_builds_the_image_and_the_one_that_looks_for_it_name_one
             return refuse(format!(
                 "a built tag is not found: code {:?}, output {:?}, calls {:?}, leaked {leaked}",
                 found.code, found.output, found.calls
+            ));
+        }
+
+        scratch.put("login-fails", "")?;
+        let refused_login = ci_lookup(&scratch, &token)?;
+        if refused_login.code != Some(0) || refused_login.output != found.output {
+            return refuse(format!(
+                "a registry that refuses the login stops the lookup: {:?} {:?}",
+                refused_login.code, refused_login.output
             ));
         }
 
@@ -198,7 +244,10 @@ fn sim_the_workflow_that_builds_the_image_and_the_one_that_looks_for_it_name_one
 
 /// Runs the image workflow's build step for `image` over the scratch.
 fn build(scratch: &Scratch, image: &str) -> Result<Ran, Box<dyn Error>> {
-    let body = step_body(&read(IMAGE_WORKFLOW)?, "Build, run once and push the image when its tag is new")?;
+    let body = step_body(
+        &read(IMAGE_WORKFLOW)?,
+        "Build, run once and push the image when its tag is new",
+    )?;
     scratch.run(&body, &[("IMAGE", image)])
 }
 
@@ -208,17 +257,21 @@ fn sim_a_new_tag_is_built_with_the_channel_run_once_and_pushed_in_that_order() -
     // channel the file names (its Dockerfile argument is that string and nothing
     // else), the finished image is run before it is pushed, and a tag that
     // already exists is never built or pushed again.
-    replay_sweep("build-order", SEEDS / 4, |rng, trace| {
+    replay_sweep("build-order", BUILD_SEEDS, |rng, trace| {
         let channel = nightly(rng);
         let scratch = image_scratch("build-order", &channel)?;
         let ran = build(&scratch, BUILT)?;
         let verbs = ran.verbs("docker");
         let installs = ran.with_head("rustup", &["toolchain", "install"]);
         let wanted_arg = format!("NIGHTLY={channel}");
-        let arg_ok = ran.with_head("docker", &["build"]).first().is_some_and(|args| {
-            args.windows(2).any(|pair| pair == ["--build-arg", wanted_arg.as_str()])
-                && args.windows(2).any(|pair| pair == ["-t", BUILT])
-        });
+        let arg_ok = ran
+            .with_head("docker", &["build"])
+            .first()
+            .is_some_and(|args| {
+                args.windows(2)
+                    .any(|pair| pair == ["--build-arg", wanted_arg.as_str()])
+                    && args.windows(2).any(|pair| pair == ["-t", BUILT])
+            });
         let smoke = format!("rustc +{channel} --version");
         let ran_in_image = ran
             .with_head("docker", &["run"])
@@ -227,8 +280,12 @@ fn sim_a_new_tag_is_built_with_the_channel_run_once_and_pushed_in_that_order() -
         let components_ok = installs.first().is_some_and(|args| {
             args.get(2) == Some(&channel)
                 && args.windows(2).any(|pair| pair == ["--profile", "minimal"])
-                && args.windows(2).any(|pair| pair == ["--component", "clippy"])
-                && args.windows(2).any(|pair| pair == ["--component", "rustfmt"])
+                && args
+                    .windows(2)
+                    .any(|pair| pair == ["--component", "clippy"])
+                && args
+                    .windows(2)
+                    .any(|pair| pair == ["--component", "rustfmt"])
         });
         trace.record(&format!("{channel} {verbs:?}"));
         if ran.code != Some(0)
@@ -264,7 +321,10 @@ fn a_build_that_cannot_prove_the_image_pushes_nothing() -> TestResult {
     // smoke run. Nothing is pushed, the step is red, and no empty channel is
     // ever handed to rustup to install.
     let blank = "[toolchain]\ncomponents = [\"clippy\"]\n";
-    for (case, toml, flag) in [("no-channel", Some(blank), None), ("smoke-fails", None, Some("run-fails"))] {
+    for (case, toml, flag) in [
+        ("no-channel", Some(blank), None),
+        ("smoke-fails", None, Some("run-fails")),
+    ] {
         let scratch = image_scratch(case, "nightly-2026-11-12")?;
         if let Some(text) = toml {
             scratch.put("rust-toolchain.toml", text)?;
@@ -275,13 +335,25 @@ fn a_build_that_cannot_prove_the_image_pushes_nothing() -> TestResult {
         let ran = build(&scratch, BUILT)?;
         scratch.finish()?;
         let verbs = ran.verbs("docker");
-        assert_ne!(ran.code, Some(0), "{case}: the step must be red: {:?}", ran.calls);
-        assert!(!verbs.iter().any(|verb| verb == "push"), "{case}: nothing is pushed: {verbs:?}");
+        assert_ne!(
+            ran.code,
+            Some(0),
+            "{case}: the step must be red: {:?}",
+            ran.calls
+        );
+        assert!(
+            !verbs.iter().any(|verb| verb == "push"),
+            "{case}: nothing is pushed: {verbs:?}"
+        );
         let empty_install = ran
             .with_head("rustup", &["toolchain", "install"])
             .iter()
             .any(|args| args.get(2).is_none_or(String::is_empty));
-        assert!(!empty_install, "{case}: no toolchain is installed from an empty channel: {:?}", ran.calls);
+        assert!(
+            !empty_install,
+            "{case}: no toolchain is installed from an empty channel: {:?}",
+            ran.calls
+        );
     }
     Ok(())
 }
@@ -301,5 +373,39 @@ fn a_registry_that_errors_does_not_make_the_tag_new() -> TestResult {
         !verbs.iter().any(|verb| verb == "push" || verb == "build"),
         "an unanswered existence check must not rebuild or replace the image: {verbs:?}"
     );
+    Ok(())
+}
+
+#[test]
+fn a_bump_of_the_one_file_starts_the_image_build() -> TestResult {
+    // Story: Dependabot bumps rust-toolchain.toml and nothing else. If the image
+    // workflow does not run on that path, no image is ever built under the new
+    // tag and every Linux row of every later run falls back to the stock image
+    // and installs for 90 s, with nothing red to say so.
+    let text = read(IMAGE_WORKFLOW)?;
+    let on: Vec<&str> = text
+        .lines()
+        .skip_while(|line| line.trim_end() != "on:")
+        .skip(1)
+        .take_while(|line| line.starts_with(' ') || line.is_empty())
+        .collect();
+    for trigger in ["push:", "pull_request:"] {
+        let block: Vec<&str> = on
+            .iter()
+            .copied()
+            .skip_while(|line| line.trim() != trigger)
+            .skip(1)
+            .take_while(|line| line.starts_with("    "))
+            .collect();
+        for path in ["rust-toolchain.toml", ".github/ci-image/Dockerfile"] {
+            let listed = block.iter().any(|line| {
+                line.trim()
+                    .trim_start_matches("- ")
+                    .trim_matches(['"', '\''])
+                    == path
+            });
+            assert!(listed, "{trigger} must list {path}: {block:?}");
+        }
+    }
     Ok(())
 }

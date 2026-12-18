@@ -82,8 +82,9 @@ Refines ADR 0028, the budget the toolchain serves, and ADR 0029, whose job now p
 ## Verification
 
 - `check-gate-parity` accepts the release pin and names a third version:
-  `a_release_pin_is_accepted_and_a_third_pin_is_refused`; a drifted nightly pin is named by
-  `one_drifted_job_pin_fails` and `a_toolchain_mismatch_fails`.
+  `a_release_pin_is_accepted_and_a_third_pin_is_refused`; a drifted pin is named by
+  `a_toolchain_mismatch_fails`, and a release job that loses its pin by
+  `a_release_job_without_its_pin_is_refused`.
 - `hosted-rust` fails a job whose pin is neither `rust-toolchain.toml`'s channel nor `[toolchain] release`.
 - The `std-first` lane refuses a guessed binary path and passes a binary that re-runs itself:
   `a_binary_path_guessed_from_current_exe_is_a_finding`.

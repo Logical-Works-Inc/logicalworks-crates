@@ -1,0 +1,192 @@
+//! Rule 4: the toolchain pins of every workflow (ADR 0066).
+//!
+//! The nightly every job builds on is named in `rust-toolchain.toml` alone, which
+//! hosted-rust reads when a job passes no `toolchain`, so a Dependabot bump of
+//! that one file moves every job. A workflow may pin only `[toolchain] release`,
+//! and each job `release_jobs` names must pin it: with no pin it builds the
+//! release's proof on the nightly and goes green.
+
+use std::collections::BTreeSet;
+use std::path::Path;
+
+use crate::bounded_fetch::workflow_files;
+use crate::lanes::Manifest;
+use crate::{ParityError, read};
+
+/// The value of every `toolchain:` key in the workflow, quoted or not, without a
+/// trailing comment. An empty value opens a mapping (an input's declaration) and
+/// a `${{ ... }}` value is an expression; neither is a pin.
+fn toolchain_pins(workflow: &str) -> Vec<String> {
+    workflow
+        .lines()
+        .filter_map(|line| line.trim_start().strip_prefix("toolchain:"))
+        .filter_map(|value| value.split(" #").next())
+        .map(|value| value.trim().trim_matches(['"', '\'']))
+        .filter(|value| !value.is_empty() && !value.starts_with("${{"))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The lines of job `job` in `workflow`: from its `  <job>:` key to the next key
+/// at the same indent, or `None` when the workflow has no such job.
+fn job_block<'text>(workflow: &'text str, job: &str) -> Option<Vec<&'text str>> {
+    let key = format!("  {job}:");
+    let mut lines = workflow.lines().skip_while(|line| line.trim_end() != key);
+    lines.next()?;
+    Some(
+        lines
+            .take_while(|line| !line.starts_with("  ") || line.starts_with("   "))
+            .collect(),
+    )
+}
+
+/// The pins of the workflow `name` (its file name) other than
+/// `toolchain.release`. Every pin, not any pin: one job left on another
+/// toolchain builds a different compiler's output while the manifest names another.
+pub(crate) fn pin_problems(manifest: &Manifest, name: &str, text: &str) -> Vec<String> {
+    let release = manifest.release.as_str();
+    let drifted: BTreeSet<String> = toolchain_pins(text)
+        .into_iter()
+        .filter(|pin| pin.as_str() != release)
+        .collect();
+    if drifted.is_empty() {
+        return Vec::new();
+    }
+    vec![format!(
+        "{name} pins {drifted:?}, but a workflow may pin only toolchain.release {release:?}; \
+         the nightly is named in rust-toolchain.toml alone"
+    )]
+}
+
+/// Each job of the workflow `name` that `release_jobs` names and that pins no
+/// toolchain, or that the workflow lacks. A pin of another version is
+/// `pin_problems`'s to name.
+fn release_job_problems(manifest: &Manifest, name: &str, text: &str) -> Vec<String> {
+    let release = manifest.release.as_str();
+    let mut found = Vec::new();
+    for entry in &manifest.release_jobs {
+        let Some(job) = entry
+            .strip_prefix(name)
+            .and_then(|rest| rest.strip_prefix(' '))
+        else {
+            continue;
+        };
+        match job_block(text, job) {
+            None => found.push(format!(
+                "{name} has no job {job:?}, which release_jobs names"
+            )),
+            Some(block) if toolchain_pins(&block.join("\n")).is_empty() => found.push(format!(
+                "{name} job {job:?} pins no toolchain, so it builds the release's proof on the \
+                 nightly; it must pin toolchain.release {release:?}"
+            )),
+            Some(_) => {}
+        }
+    }
+    found
+}
+
+/// The rule-4 violations of every workflow committed under `root`, and each
+/// `release_jobs` entry that names no workflow there.
+pub(crate) fn committed_problems(
+    root: &Path,
+    manifest: &Manifest,
+) -> Result<Vec<String>, ParityError> {
+    let mut found = Vec::new();
+    let mut names = Vec::new();
+    for rel in workflow_files(root)? {
+        let name = rel.trim_start_matches(".github/workflows/").to_owned();
+        let text = read(&root.join(&rel))?;
+        found.extend(pin_problems(manifest, &name, &text));
+        found.extend(release_job_problems(manifest, &name, &text));
+        names.push(name);
+    }
+    for entry in &manifest.release_jobs {
+        if !names
+            .iter()
+            .any(|name| entry.starts_with(&format!("{name} ")))
+        {
+            found.push(format!(
+                "release_jobs names {entry:?}, which no workflow holds"
+            ));
+        }
+    }
+    Ok(found)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{job_block, pin_problems, release_job_problems, toolchain_pins};
+    use crate::lanes::{Manifest, read_manifest};
+
+    /// Both rules over one workflow, as `committed_problems` runs them.
+    fn problems(manifest: &Manifest, name: &str, text: &str) -> Vec<String> {
+        let mut found = pin_problems(manifest, name, text);
+        found.extend(release_job_problems(manifest, name, text));
+        found
+    }
+
+    const MANIFEST: &str = "[toolchain]\nrelease = \"1.2.3\"\nrelease_jobs = [\"ci.yml ship\"]\n";
+
+    /// Every spelling YAML allows is one pin; an input's mapping and an
+    /// expression are not.
+    #[test]
+    fn every_spelling_of_a_pin_is_read() {
+        let text = "a:\n  toolchain: \"x\"\n  toolchain: 'y'\n  toolchain: z # old\n\
+                    toolchain:\n  toolchain: ${{ inputs.toolchain }}\n";
+        assert_eq!(toolchain_pins(text), ["x", "y", "z"]);
+    }
+
+    /// A job's block ends at the next job, and a missing job is `None`.
+    #[test]
+    fn a_job_block_ends_at_the_next_job() {
+        let text = "jobs:\n  ship:\n    steps:\n      - run: a\n\n  next:\n    steps: []\n";
+        assert_eq!(
+            job_block(text, "ship"),
+            Some(vec!["    steps:", "      - run: a", ""])
+        );
+        assert_eq!(job_block(text, "gone"), None);
+    }
+
+    /// A release job that loses its pin, a pin of the nightly in any job, and a
+    /// release job the workflow lacks are each refused by name.
+    #[test]
+    fn a_release_job_without_its_pin_is_refused() {
+        let manifest = read_manifest(MANIFEST);
+        let good =
+            "jobs:\n  ship:\n    with:\n      toolchain: \"1.2.3\"\n  other:\n    with: {}\n";
+        assert_eq!(problems(&manifest, "ci.yml", good), Vec::<String>::new());
+        let lost = good.replace("      toolchain: \"1.2.3\"\n", "");
+        assert_eq!(
+            problems(&manifest, "ci.yml", &lost),
+            [
+                "ci.yml job \"ship\" pins no toolchain, so it builds the release's proof on the \
+              nightly; it must pin toolchain.release \"1.2.3\""
+            ]
+        );
+        let moved = format!("{lost}      toolchain: \"1.2.3\"\n");
+        assert_eq!(
+            problems(&manifest, "ci.yml", &moved).len(),
+            1,
+            "a pin in another job"
+        );
+        let nightly = good.replace(
+            "other:\n    with: {}",
+            "other:\n    with:\n      toolchain: nightly-2026-01-01",
+        );
+        assert_eq!(
+            problems(&manifest, "ci.yml", &nightly),
+            [
+                "ci.yml pins {\"nightly-2026-01-01\"}, but a workflow may pin only toolchain.release \
+              \"1.2.3\"; the nightly is named in rust-toolchain.toml alone"
+            ]
+        );
+        assert_eq!(
+            problems(&manifest, "ci.yml", "jobs:\n  other: {}\n"),
+            ["ci.yml has no job \"ship\", which release_jobs names"]
+        );
+        assert_eq!(
+            problems(&manifest, "pages.yml", &lost),
+            Vec::<String>::new()
+        );
+    }
+}

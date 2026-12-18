@@ -16,7 +16,9 @@ use std::process::Command;
 
 use crate::replay::{refuse, replay_sweep};
 use crate::sim::Rng;
-use crate::toolchain_box::{Scratch, TestResult, another, nightly, pinned_body, read, repo, resolve_body};
+use crate::toolchain_box::{
+    Scratch, TestResult, another, nightly, pinned_body, read, repo, resolve_body,
+};
 
 /// The release pin a job that ships carries.
 const RELEASE_PIN: &str = "toolchain: \"1.100.1\"";
@@ -98,7 +100,9 @@ impl Tree {
 
     /// The gate's verdict.
     fn parity(&self) -> Result<Outcome, Box<dyn Error>> {
-        let output = Command::new(env!("CARGO_BIN_EXE_check-gate-parity")).arg(&self.root).output()?;
+        let output = Command::new(env!("CARGO_BIN_EXE_check-gate-parity"))
+            .arg(&self.root)
+            .output()?;
         Ok(Outcome {
             code: output.status.code(),
             stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
@@ -125,7 +129,10 @@ impl Tree {
             .filter_map(|line| line.split_whitespace().last())
             .filter(|word| matches!(*word, "required" | "optional"))
             .collect();
-        Ok((kinds.len(), kinds.iter().filter(|word| **word == "required").count()))
+        Ok((
+            kinds.len(),
+            kinds.iter().filter(|word| **word == "required").count(),
+        ))
     }
 
     /// Removes the copy.
@@ -137,7 +144,9 @@ impl Tree {
 
 /// The counts the gate printed: lanes declared, lanes required.
 fn gate_counts(stdout: &str) -> Option<(usize, usize)> {
-    let line = stdout.lines().find(|line| line.starts_with("gate parity: "))?;
+    let line = stdout
+        .lines()
+        .find(|line| line.starts_with("gate parity: "))?;
     let words: Vec<&str> = line.split_whitespace().collect();
     let declared = words.get(2)?.parse().ok()?;
     let at = words.iter().position(|word| *word == "required,")?;
@@ -169,15 +178,31 @@ fn the_committed_tree_passes_and_both_readers_count_the_same_lanes() -> TestResu
     let verdict = tree.parity()?;
     let listed = tree.listed()?;
     tree.finish()?;
-    assert_eq!(verdict.code, Some(0), "the committed tree passes: {}", verdict.stderr);
-    assert_eq!(gate_counts(&verdict.stdout), Some(listed), "gate and ci-local count alike: {:?}", verdict.stdout);
-    assert!(verdict.stdout.contains("toolchain agree"), "the verdict says what agreed: {:?}", verdict.stdout);
+    assert_eq!(
+        verdict.code,
+        Some(0),
+        "the committed tree passes: {}",
+        verdict.stderr
+    );
+    assert_eq!(
+        gate_counts(&verdict.stdout),
+        Some(listed),
+        "gate and ci-local count alike: {:?}",
+        verdict.stdout
+    );
+    assert!(
+        verdict.stdout.contains("toolchain agree"),
+        "the verdict says what agreed: {:?}",
+        verdict.stdout
+    );
     Ok(())
 }
 
 /// A local-only lane `index` that says `line` about whether it gates a merge.
 fn lane(index: u32, line: &str) -> String {
-    format!("\n[[lane]]\nid = \"zz-sim-{index}\"\nsurfaces = \"local\"\ncommand = \"true\"\n{line}\n")
+    format!(
+        "\n[[lane]]\nid = \"zz-sim-{index}\"\nsurfaces = \"local\"\ncommand = \"true\"\n{line}\n"
+    )
 }
 
 #[test]
@@ -212,7 +237,12 @@ fn sim_a_lane_gates_a_merge_by_the_same_words_in_the_gate_and_the_runner() -> Te
         let low = base_required.saturating_add(sure);
         let high = low.saturating_add(unsure);
         trace.record(&format!("{extra} {sure} {unsure} {listed:?}"));
-        if verdict.code != Some(0) || counts != Some(listed) || listed.0 != total || listed.1 < low || listed.1 > high {
+        if verdict.code != Some(0)
+            || counts != Some(listed)
+            || listed.0 != total
+            || listed.1 < low
+            || listed.1 > high
+        {
             return refuse(format!(
                 "added {added:?}: gate {:?} {counts:?}, runner {listed:?}, wanted total {total} and required {low}..={high}: {}",
                 verdict.code, verdict.stderr
@@ -252,16 +282,22 @@ fn a_job_that_ships_cannot_lose_its_release_pin_without_the_gate_saying_so() -> 
         (".github/workflows/pages.yml", "pages.yml", 0),
     ];
     let mut silent = Vec::new();
-    for (index, (file, short, nth)) in committed.iter().enumerate() {
+    for (index, (file, short, nth)) in committed.into_iter().enumerate() {
         let tree = Tree::new(&format!("lost-pin-{index}"))?;
-        tree.edit(file, |text| without_nth(text, RELEASE_PIN, *nth))?;
+        tree.edit(file, |text| without_nth(text, RELEASE_PIN, nth))?;
         let verdict = tree.parity()?;
         tree.finish()?;
         if verdict.code != Some(1) || !verdict.stderr.contains(short) {
-            silent.push(format!("{file} pin #{nth}: code {:?}, stderr {:?}", verdict.code, verdict.stderr));
+            silent.push(format!(
+                "{file} pin #{nth}: code {:?}, stderr {:?}",
+                verdict.code, verdict.stderr
+            ));
         }
     }
-    assert!(silent.is_empty(), "a lost release pin went through: {silent:#?}");
+    assert!(
+        silent.is_empty(),
+        "a lost release pin went through: {silent:#?}"
+    );
     Ok(())
 }
 
@@ -301,11 +337,15 @@ fn sim_a_pin_to_any_nightly_is_refused_in_every_workflow_that_installs_rust() ->
             (format!("toolchain: \"{stale}\""), stale.clone()),
             (format!("toolchain: '{stale}'"), stale.clone()),
             (format!("toolchain: {stale}"), stale.clone()),
-            (format!("toolchain: \"{stale}\" # kept for the old image"), stale.clone()),
+            (
+                format!("toolchain: \"{stale}\" # kept for the old image"),
+                stale,
+            ),
             (format!("toolchain: \"{current}\""), current.clone()),
         ];
         for (file, anchor) in spots {
-            for (spelling, name) in &spellings {
+            for entry in &spellings {
+                let (spelling, name) = (&entry.0, &entry.1);
                 let tree = Tree::new("stale-pin")?;
                 tree.edit(file, |text| insert_above(text, anchor, spelling))?;
                 let verdict = tree.parity()?;
@@ -320,14 +360,21 @@ fn sim_a_pin_to_any_nightly_is_refused_in_every_workflow_that_installs_rust() ->
             let verdict = tree.parity()?;
             tree.finish()?;
             if verdict.code != Some(0) {
-                return refuse(format!("{file}: the release pin was refused: {}", verdict.stderr));
+                return refuse(format!(
+                    "{file}: the release pin was refused: {}",
+                    verdict.stderr
+                ));
             }
         }
         Ok(())
     })?;
     missed.sort_unstable();
     missed.dedup();
-    assert!(missed.is_empty(), "a pin the gate let through:\n{}", missed.join("\n"));
+    assert!(
+        missed.is_empty(),
+        "a pin the gate let through:\n{}",
+        missed.join("\n")
+    );
     Ok(())
 }
 
@@ -354,13 +401,28 @@ fn every_toolchain_a_workflow_passes_is_the_quoted_release() -> TestResult {
             let Some(value) = line.trim_start().strip_prefix("toolchain:") else {
                 continue;
             };
-            let literal = value.split('#').next().ok_or("a line splits into at least one part")?.trim();
+            let literal = value
+                .split('#')
+                .next()
+                .ok_or("a line splits into at least one part")?
+                .trim();
+            // A reusable workflow may declare its own `toolchain` input and forward it.
+            if literal.is_empty() || literal.starts_with("${{ inputs.") {
+                continue;
+            }
             if literal != format!("\"{release}\"") {
-                bad.push(format!("{}:{}: {line}", path.display(), number.saturating_add(1)));
+                bad.push(format!(
+                    "{}:{}: {line}",
+                    path.display(),
+                    number.saturating_add(1)
+                ));
             }
         }
     }
-    assert!(bad.is_empty(), "a workflow pins something but the quoted release {release}: {bad:#?}");
+    assert!(
+        bad.is_empty(),
+        "a workflow pins something but the quoted release {release}: {bad:#?}"
+    );
     Ok(())
 }
 
@@ -377,26 +439,64 @@ fn bumping_the_one_date_moves_every_reader_together() -> TestResult {
     tree.edit("rust-toolchain.toml", |text| text.replace(&before, &after))?;
     let verdict = tree.parity()?;
     let listed = tree.listed()?;
-    assert_eq!(verdict.code, Some(0), "the gate after a bump: {}", verdict.stderr);
-    assert_eq!(gate_counts(&verdict.stdout), Some(listed), "the counts after a bump");
+    assert_eq!(
+        verdict.code,
+        Some(0),
+        "the gate after a bump: {}",
+        verdict.stderr
+    );
+    assert_eq!(
+        gate_counts(&verdict.stdout),
+        Some(listed),
+        "the counts after a bump"
+    );
 
     let scratch = Scratch::new("bump")?;
-    scratch.put("rust-toolchain.toml", &fs::read_to_string(tree.root.join("rust-toolchain.toml"))?)?;
-    scratch.put("scripts/gate-lanes.toml", &fs::read_to_string(tree.root.join("scripts/gate-lanes.toml"))?)?;
-    scratch.put("installed", &format!("{before}-x86_64-unknown-linux-gnu\n{after}-x86_64-unknown-linux-gnu\n"))?;
-    scratch.logging_bin("rustup", "if [ \"$1\" = toolchain ] && [ \"$2\" = list ]; then cat installed; fi\n")?;
+    scratch.put(
+        "rust-toolchain.toml",
+        &fs::read_to_string(tree.root.join("rust-toolchain.toml"))?,
+    )?;
+    scratch.put(
+        "scripts/gate-lanes.toml",
+        &fs::read_to_string(tree.root.join("scripts/gate-lanes.toml"))?,
+    )?;
+    scratch.put(
+        "installed",
+        &format!("{before}-x86_64-unknown-linux-gnu\n{after}-x86_64-unknown-linux-gnu\n"),
+    )?;
+    scratch.logging_bin(
+        "rustup",
+        "if [ \"$1\" = toolchain ] && [ \"$2\" = list ]; then cat installed; fi\n",
+    )?;
     let resolved = scratch.run(&resolve_body()?, &[("ASKED", "")])?;
-    assert_eq!(resolved.output, format!("toolchain={after}\n"), "the action resolves the new date");
+    assert_eq!(
+        resolved.output,
+        format!("toolchain={after}\n"),
+        "the action resolves the new date"
+    );
     let installed = scratch.run(&pinned_body()?, &[("PIN", &after)])?;
-    assert_eq!(installed.code, Some(0), "the new date installs: {}", installed.stdout);
+    assert_eq!(
+        installed.code,
+        Some(0),
+        "the new date installs: {}",
+        installed.stdout
+    );
     assert_eq!(
         installed.uninstalled(),
         vec![format!("{before}-x86_64-unknown-linux-gnu")],
         "the old date is removed and the new one kept"
     );
     let stale = scratch.run(&pinned_body()?, &[("PIN", &before)])?;
-    assert_eq!(stale.code, Some(1), "a job still asking for the old date is refused");
-    assert!(stale.verbs("rustup").is_empty(), "and rustup is not touched: {:?}", stale.calls);
+    assert_eq!(
+        stale.code,
+        Some(1),
+        "a job still asking for the old date is refused"
+    );
+    assert!(
+        stale.verbs("rustup").is_empty(),
+        "and rustup is not touched: {:?}",
+        stale.calls
+    );
     scratch.finish()?;
     tree.finish()
 }

@@ -48,9 +48,12 @@
 # Every pull request and every local lane builds on the dated nightly
 # `rust-toolchain.toml` names, for the parallel front end; that file alone names
 # it, so a Dependabot bump of it moves every job. `release` is stable: the jobs
-# that prove a release build on it, as a consumer does (ADR 0066).
+# that prove a release build on it, as a consumer does (ADR 0066), and
+# `release_jobs` names them as "<workflow> <job>": with no pin, hosted-rust
+# installs the nightly, so each must pin `release` or the gate refuses it.
 [toolchain]
 release = "1.100.1"
+release_jobs = ["ci.yml package_smoke", "ci.yml docs", "pages.yml deploy"]
 
 # ── shared: one command, both surfaces ──────────────────────────────────────
 

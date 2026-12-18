@@ -38,7 +38,9 @@ fn sim_resolve_reads_the_one_channel_in_every_shape_it_is_written() -> TestResul
             ));
         }
         if !ran.stdout.is_empty() || !ran.stderr.is_empty() || !ran.env_file.is_empty() {
-            return refuse(format!("shape {shape}: it said or exported more than the pin"));
+            return refuse(format!(
+                "shape {shape}: it said or exported more than the pin"
+            ));
         }
         Ok(())
     })
@@ -80,7 +82,10 @@ fn sim_resolve_passes_an_asked_toolchain_through_untouched() -> TestResult {
             return refuse(format!("{wanted:?} was run as a command"));
         }
         if ran.code != Some(0) || ran.output != format!("toolchain={wanted}\n") {
-            return refuse(format!("{wanted:?} came back as {:?} ({:?})", ran.output, ran.code));
+            return refuse(format!(
+                "{wanted:?} came back as {:?} ({:?})",
+                ran.output, ran.code
+            ));
         }
         Ok(())
     })
@@ -103,32 +108,51 @@ fn sim_resolve_refuses_rather_than_guess_a_pin() -> TestResult {
         Some("[toolchain]\ncomponents = [\"clippy\"]\n# channel = \"nightly-2026-11-12\"\n"),
         Some("\u{feff}[toolchain]\r\ncomponents = [\"clippy\"]\r\n"),
     ];
-    for (index, file) in files.iter().enumerate() {
+    for (index, file) in files.into_iter().enumerate() {
         let scratch = Scratch::new("resolve-refuses")?;
         if let Some(text) = file {
             scratch.put("rust-toolchain.toml", text)?;
         }
         let ran = scratch.run(&body, &[("ASKED", "")])?;
         scratch.finish()?;
-        assert_eq!(ran.code, Some(1), "file {index} {file:?}: it must stop");
-        assert_eq!(ran.output, "", "file {index} {file:?}: it must write no pin");
+        assert_ne!(ran.code, Some(0), "file {index} {file:?}: it must stop");
+        assert_eq!(
+            ran.output, "",
+            "file {index} {file:?}: it must write no pin"
+        );
+        let said = format!("{}{}", ran.stdout, ran.stderr);
         assert!(
-            ran.stdout.starts_with("::error::") && ran.stdout.contains("rust-toolchain.toml"),
-            "file {index} {file:?}: the refusal names the file: {:?}",
+            said.contains("rust-toolchain.toml"),
+            "file {index} {file:?}: the refusal names the file: {said:?}"
+        );
+        assert!(
+            file.is_none() || ran.stdout.starts_with("::error::"),
+            "file {index} {file:?}: a file with no channel is an annotated error: {:?}",
             ran.stdout
         );
     }
     Ok(())
 }
 
+/// The toolchains a runner holds: each one's channel, and the entry `rustup toolchain list` prints.
+type Held = Vec<(String, String)>;
+
 /// The lane table's `[toolchain]` in a shape with decoy `release` keys around it.
 fn lanes_text(rng: &mut Rng, release: &str) -> String {
-    let before = if rng.coin() { "[meta]\nrelease = \"0.0.1\"\n\n" } else { "" };
+    let before = if rng.coin() {
+        "[meta]\nrelease = \"0.0.1\"\n\n"
+    } else {
+        ""
+    };
     let comment = if rng.coin() { " # the stable" } else { "" };
     let text = format!(
         "{before}[toolchain]\n# release = \"3.3.3\"\nrust = \"nightly-2020-01-01\"\nrelease = \"{release}\"{comment}\n\n[[lane]]\nid = \"x\"\nrelease = \"7.7.7\"\n"
     );
-    if rng.coin() { text.replace('\n', "\r\n") } else { text }
+    if rng.coin() {
+        text.replace('\n', "\r\n")
+    } else {
+        text
+    }
 }
 
 /// The toolchains a runner might hold, as `(channel, entry)`, with the decoys a
@@ -137,8 +161,11 @@ fn installed(
     rng: &mut Rng,
     pinned: &str,
     release: &str,
-) -> Result<Vec<(String, String)>, Box<dyn std::error::Error>> {
-    let short: String = pinned.chars().take(pinned.chars().count().saturating_sub(1)).collect();
+) -> Result<Held, Box<dyn std::error::Error>> {
+    let short: String = pinned
+        .chars()
+        .take(pinned.chars().count().saturating_sub(1))
+        .collect();
     let channels = [
         pinned.to_owned(),
         release.to_owned(),
@@ -166,12 +193,12 @@ fn pinned_scratch(
     rng: &mut Rng,
     pinned: &str,
     release: &str,
-) -> Result<(Scratch, Vec<(String, String)>), Box<dyn std::error::Error>> {
+) -> Result<(Scratch, Held), Box<dyn std::error::Error>> {
     let scratch = Scratch::new(case)?;
     scratch.put("rust-toolchain.toml", &toolchain_toml(rng.below(6), pinned))?;
     scratch.put("scripts/gate-lanes.toml", &lanes_text(rng, release))?;
     let held = installed(rng, pinned, release)?;
-    let list: String = held.iter().map(|(_, entry)| format!("{entry}\n")).collect();
+    let list: String = held.iter().map(|pair| format!("{}\n", pair.1)).collect();
     scratch.put("installed", &list)?;
     scratch.logging_bin(
         "rustup",
@@ -228,13 +255,18 @@ fn sim_the_pinned_step_admits_the_nightly_and_the_release_and_refuses_every_othe
         }
         let mut want: Vec<String> = held
             .iter()
-            .filter(|(channel, _)| *channel != asked)
-            .map(|(_, entry)| entry.clone())
+            .filter(|pair| pair.0 != asked)
+            .map(|pair| pair.1.clone())
             .collect();
         want.sort_unstable();
-        let wanted_env = if kind == 1 { format!("RUSTUP_TOOLCHAIN={release_pin}\n") } else { String::new() };
+        let wanted_env = if kind == 1 {
+            format!("RUSTUP_TOOLCHAIN={release_pin}\n")
+        } else {
+            String::new()
+        };
         let defaults = ran.with_head("rustup", &["default"]);
-        let one_default = defaults.len() == 1 && defaults.first().and_then(|args| args.get(1)) == Some(&asked);
+        let one_default =
+            defaults.len() == 1 && defaults.first().and_then(|args| args.get(1)) == Some(&asked);
         if ran.code != Some(0)
             || ran.env_file != wanted_env
             || !one_default

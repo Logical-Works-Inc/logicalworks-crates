@@ -16,10 +16,10 @@ use std::collections::BTreeSet;
 
 use lgwks_std::seeded::Seeded;
 
+use super::lanes::Manifest;
+use super::pins::pin_problems;
 use super::sim_lane_split::{SimError, read_repo};
-use super::{
-    MANIFEST_REL, Manifest, PAGES_REL, WORKFLOW_REL, pin_problems, read_manifest, wrapper,
-};
+use super::{MANIFEST_REL, PAGES_REL, WORKFLOW_REL, read_manifest, wrapper};
 
 /// What every test here returns.
 type TestResult = Result<(), SimError>;

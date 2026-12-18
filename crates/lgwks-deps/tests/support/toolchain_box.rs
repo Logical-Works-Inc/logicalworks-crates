@@ -63,14 +63,22 @@ pub(crate) fn another(name: &str) -> Result<String, Box<dyn Error>> {
 pub(crate) fn toolchain_toml(shape: u32, channel: &str) -> String {
     let lf = match shape {
         2 => format!("# the one source\n[toolchain]\nchannel=\"{channel}\"\n"),
-        3 => format!("[toolchain]\nchannel = \"{channel}\" # bump with care\ncomponents = [\"clippy\"]\n"),
+        3 => format!(
+            "[toolchain]\nchannel = \"{channel}\" # bump with care\ncomponents = [\"clippy\"]\n"
+        ),
         4 => format!("[toolchain]\nchannel = \"{channel}\""),
         5 => format!(
             "[toolchain]\ncomponents = [\"clippy\"]\n# channel = \"nightly-2020-01-01\"\nchannel = \"{channel}\"\n"
         ),
-        _ => format!("[toolchain]\nchannel = \"{channel}\"\ncomponents = [\"clippy\", \"rustfmt\"]\n"),
+        _ => format!(
+            "[toolchain]\nchannel = \"{channel}\"\ncomponents = [\"clippy\", \"rustfmt\"]\n"
+        ),
     };
-    if shape == 1 { lf.replace('\n', "\r\n") } else { lf }
+    if shape == 1 {
+        lf.replace('\n', "\r\n")
+    } else {
+        lf
+    }
 }
 
 /// What one bash run left behind.
@@ -86,7 +94,16 @@ pub(crate) struct Ran {
     /// What the run appended to `GITHUB_ENV`.
     pub(crate) env_file: String,
     /// Every call a fake made: the program and its arguments, in order.
-    pub(crate) calls: Vec<(String, Vec<String>)>,
+    pub(crate) calls: Vec<Call>,
+}
+
+/// One call a fake got.
+#[derive(Debug)]
+pub(crate) struct Call {
+    /// The program the fake stands for.
+    pub(crate) name: String,
+    /// Its arguments, each one element.
+    pub(crate) args: Vec<String>,
 }
 
 impl Ran {
@@ -94,8 +111,8 @@ impl Ran {
     pub(crate) fn verbs(&self, tool: &str) -> Vec<String> {
         self.calls
             .iter()
-            .filter(|(name, _)| name == tool)
-            .filter_map(|(_, args)| args.first().cloned())
+            .filter(|call| call.name == tool)
+            .filter_map(|call| call.args.first().cloned())
             .collect()
     }
 
@@ -103,12 +120,12 @@ impl Ran {
     pub(crate) fn with_head(&self, tool: &str, head: &[&str]) -> Vec<&Vec<String>> {
         self.calls
             .iter()
-            .filter(|(name, args)| {
-                name == tool
-                    && args.len() >= head.len()
-                    && args.iter().zip(head).all(|(have, want)| have == want)
+            .filter(|call| {
+                call.name == tool
+                    && call.args.len() >= head.len()
+                    && call.args.iter().zip(head).all(|(have, want)| have == want)
             })
-            .map(|(_, args)| args)
+            .map(|call| &call.args)
             .collect()
     }
 
@@ -125,16 +142,22 @@ impl Ran {
 }
 
 /// One call line of a fake: `name[arg][arg]`.
-fn parse_call(line: &str) -> (String, Vec<String>) {
+fn parse_call(line: &str) -> Call {
     match line.split_once('[') {
         Some((name, rest)) => {
             let inner = match rest.strip_suffix(']') {
                 Some(cut) => cut,
                 None => rest,
             };
-            (name.to_owned(), inner.split("][").map(str::to_owned).collect())
+            Call {
+                name: name.to_owned(),
+                args: inner.split("][").map(str::to_owned).collect(),
+            }
         }
-        None => (line.to_owned(), Vec::new()),
+        None => Call {
+            name: line.to_owned(),
+            args: Vec::new(),
+        },
     }
 }
 
@@ -204,7 +227,10 @@ impl Scratch {
             .arg(body)
             .current_dir(&self.root)
             .env_clear()
-            .env("PATH", format!("{}:/usr/bin:/bin", self.root.join("bin").display()))
+            .env(
+                "PATH",
+                format!("{}:/usr/bin:/bin", self.root.join("bin").display()),
+            )
             .env("GITHUB_OUTPUT", self.root.join("out"))
             .env("GITHUB_ENV", self.root.join("genv"))
             .env("GITHUB_ACTOR", "octo")
