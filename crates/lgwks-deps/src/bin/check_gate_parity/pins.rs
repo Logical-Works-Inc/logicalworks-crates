@@ -120,8 +120,9 @@ fn own<'text>(step: &[&'text str], key: &str) -> Option<(usize, &'text str)> {
     })
 }
 
-/// The pins among the direct children of the step's own `with:` mapping; a line
-/// deeper than the first child is a block scalar's text.
+/// The values of the `toolchain:` keys among the direct children of the step's
+/// own block `with:`; a line deeper than the first child is a block scalar's text,
+/// and text inside another key's value is never a pin. A flow `with: {..}` pins nothing.
 fn with_pins(step: &[&str]) -> Vec<String> {
     let Some((at, "")) = own(step, "with:") else {
         return Vec::new();
@@ -143,7 +144,12 @@ fn with_pins(step: &[&str]) -> Vec<String> {
         .into_iter()
         .filter(|line| indent(line) == child)
         .collect();
-    toolchain_pins(&direct.join("\n"))
+    direct
+        .iter()
+        .filter_map(|line| value(line, "toolchain:"))
+        .filter(|pin| !pin.is_empty() && !pin.starts_with('$'))
+        .map(str::to_owned)
+        .collect()
 }
 
 /// Each job of the workflow `name` that `release_jobs` names and that the
@@ -337,6 +343,12 @@ mod tests {
                 "        with:\n          cache-key: docs\n",
                 "        env:\n          NOTE: |\n            with:\n              toolchain: \"1.2.3\"\n\
                  \x20       with:\n          cache-key: docs\n",
+            ),
+            lost.replace("cache-key: docs", "cache-key: \"docs,toolchain: 1.2.3\""),
+            lost.replace("cache-key: docs", "cache-key: \"docs{toolchain: 1.2.3\""),
+            lost.replace(
+                "        with:\n          cache-key: docs\n",
+                "        with: { cache-key: \"a,toolchain: 1.2.3\" }\n",
             ),
         ];
         for (case, text) in elsewhere.iter().enumerate() {
