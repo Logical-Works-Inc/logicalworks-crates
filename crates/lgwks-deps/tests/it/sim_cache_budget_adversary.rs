@@ -90,26 +90,42 @@ struct Pruned {
 }
 
 /// The `gh` the step calls, in bash alone: the listing less what was deleted, the cap or a
-/// refusal, one run per workflow or none, and each delete appended to `deleted`.
+/// refusal, one push run per workflow or none and no warm run, as GitHub lists runs and
+/// through the step's own `--jq` filter, and each delete appended to `deleted`.
 const GH: &str = r#"#!/bin/bash
 sim="${SIM_DIR}"
 all=" $* "
+unset runs
 listed() { local line; while IFS= read -r line; do [ "${line}" = "$2" ] && return 0; done < "$1"; return 1; }
+run() {
+  local at sha
+  if [ -f "$1" ]; then
+    read -r at sha < "$1"
+    printf '{"conclusion":"success","run_started_at":"%s","head_sha":"%s"}' "${at}" "${sha}"
+  fi
+}
 case "${all}" in
+  *"event=workflow_dispatch"*) runs="" ;;
+  *"/workflows/ci.yml/runs?"*) runs="$(run "${sim}/run-ci")" ;;
+  *"/workflows/logical_ci.yml/runs?"*) runs="$(run "${sim}/run-logical")" ;;
   *" -X DELETE "*)
     id="${all##*/caches/}"; id="${id%% *}"
     printf '%s\n' "${id}" >> "${sim}/deleted"; exit 0 ;;
   *"/cache/storage-limit "*)
     if [ -f "${sim}/limit" ]; then cat "${sim}/limit"; exit 0; fi
     echo "HTTP 403: Resource not accessible by integration" >&2; exit 1 ;;
-  *"/workflows/ci.yml/runs?"*) if [ -f "${sim}/run-ci" ]; then cat "${sim}/run-ci"; fi; exit 0 ;;
-  *"/workflows/logical_ci.yml/runs?"*) if [ -f "${sim}/run-logical" ]; then cat "${sim}/run-logical"; fi; exit 0 ;;
   *"/caches?per_page=100 "*)
     while IFS=$'\t' read -r id json; do
       listed "${sim}/deleted" "${id}" || printf '%s\n' "${json}"
     done < "${sim}/entries"
     exit 0 ;;
 esac
+if [ -n "${runs+set}" ]; then
+  filter=""; prev=""
+  for arg in "$@"; do if [ "${prev}" = --jq ]; then filter="${arg}"; fi; prev="${arg}"; done
+  printf '{"workflow_runs":[%s]}' "${runs}" | jq -r "${filter}"
+  exit
+fi
 echo "unexpected gh call: $*" >&2
 exit 2
 "#;

@@ -1,4 +1,6 @@
 name: ci
+# cache-budget.yml finds a warm run by this name; any other run keeps GitHub's own.
+run-name: ${{ inputs.toolchain && format('warm {0}', inputs.toolchain) || '' }}
 on:
   # A pull request already runs this matrix for its head commit, so triggering
   # on every branch push ran every job a second time for the same tree. A branch
@@ -22,6 +24,14 @@ on:
   # `gh workflow run ci.yml --ref main` starts it; a run on `main` takes the
   # `main` paths of the file (the cache saves, the receipts upload).
   workflow_dispatch:
+    inputs:
+      toolchain:
+        # .github/actions/warm-toolchain: a run on `main` saves a toolchain
+        # bump's caches before the bump queues (#1365).
+        description: A dated nightly to warm the caches for, such as nightly-YYYY-MM-DD.
+        required: false
+        default: ""
+        type: string
 
 # WORKFLOW.md §12 is this workflow's specification: the nine axes it is held
 # to, the budget, and the measurements behind the layout below.

@@ -81,14 +81,24 @@ inputs:
 runs:
   using: composite
   steps:
+    - name: Warm a toolchain bump on a dispatched main run
+      id: warm
+      uses: ./.github/actions/warm-toolchain
+    # A warm run rewrites rust-toolchain.toml, so a nightly job that names no
+    # toolchain reads the nightly it warms; a release job keeps its stable,
+    # since the bump leaves that pin where it is.
     - name: Resolve the toolchain
       id: pin
       shell: bash
       env:
         ASKED: ${{ inputs.toolchain }}
+        WARM: ${{ steps.warm.outputs.toolchain }}
       run: |
         set -euo pipefail
         pin="${ASKED}"
+        case "${ASKED}" in
+          ""|nightly-*) if [ -n "${WARM}" ]; then pin="${WARM}"; fi ;;
+        esac
         if [ -z "${pin}" ]; then
           pin="$(awk -v sq="'" '/^[[:space:]]*\[/ { on = ($0 ~ /^[[:space:]]*\[toolchain\][[:space:]]*(#.*)?$/); next } on && /^[[:space:]]*channel[[:space:]]*=/ { v = $0; sub(/^[^=]*=[[:space:]]*/, "", v); q = substr(v, 1, 1); v = substr(v, 2); n = index(v, q); if ((q == "\"" || q == sq) && n > 1) { print substr(v, 1, n - 1); exit } }' rust-toolchain.toml)"
         fi
@@ -285,7 +295,9 @@ runs:
         # cold, so a second run's cache hit proves nothing. A job whose build
         # does not set the wall saves nothing either (`save-cache`, ADR 0041).
         save-if: ${{ github.ref == 'refs/heads/main' && inputs.save-cache == 'true' }}
-        cache-on-failure: "true"
+        # A warm run that fails built only part of the bump's dependencies; saved,
+        # that part would be the bump's exact hit and never be replaced.
+        cache-on-failure: ${{ steps.warm.outputs.toolchain == '' }}
     # A pull request that moves a registry package misses the exact key, and
     # every shard compiled cold: #923 added loom to Cargo.lock, slice 6 built
     # for 2 m 34 s against main's 44 s, and the run walled at 312 s (run

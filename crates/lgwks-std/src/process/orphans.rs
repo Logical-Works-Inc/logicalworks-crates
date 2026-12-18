@@ -10,10 +10,15 @@
 
 use std::fmt;
 use std::io;
+use std::time::Duration;
 
 /// How many kill rounds a sweep takes before it calls the tree unstoppable: a
 /// tree that adopts a fresh child every round is a fork bomb, not a leak.
 pub(crate) const MAX_ROUNDS: usize = 64;
+
+/// How long a dead test's lifeline has to finish its release before its group
+/// is killed: its `rm` takes milliseconds, a `hdiutil detach` seconds (#1370).
+const RELEASE_GRACE: Duration = Duration::from_secs(5);
 
 /// Survivors a verdict names; the rest are counted.
 const NAMED: usize = 16;
@@ -30,6 +35,9 @@ pub(crate) trait Host {
     fn group(&mut self, pid: i32) -> Option<i32>;
     /// Send `pid` SIGKILL.
     fn kill(&mut self, pid: i32) -> io::Result<()>;
+    /// Whether the lifeline leading `group` ends on its own within `bound`;
+    /// `false` when it is still running then or cannot be watched.
+    fn ends_within(&mut self, group: i32, bound: Duration) -> bool;
     /// Send every process in group `group` SIGKILL.
     fn kill_group(&mut self, group: i32) -> io::Result<()>;
     /// Reap one ended child, waiting for one to end; `None` when none is left.
@@ -145,11 +153,17 @@ pub(crate) fn sweep(host: &mut impl Host) -> Orphans {
             // released is the ledger's (ADR 0087, ADR 0090). A member the
             // group kill had not yet ended is adopted in a later round, after
             // its lifeline is gone, so its group is remembered here (#1337).
+            // The lifeline first gets a bounded grace to finish: killed
+            // mid-release, it leaves its lease record behind as residue (#1370).
             let stopped = match host.lifeline_group(pid) {
-                Some(group) => {
-                    let _first = released.insert(group);
-                    host.kill_group(group)
+                Some(group) if released.insert(group) && host.ends_within(group, RELEASE_GRACE) => {
+                    if pid == group {
+                        Ok(())
+                    } else {
+                        host.kill(pid)
+                    }
                 }
+                Some(group) => host.kill_group(group),
                 None if host
                     .group(pid)
                     .is_some_and(|group| released.contains(&group)) =>
@@ -237,6 +251,26 @@ impl Host for Kernel {
 
     fn kill(&mut self, pid: i32) -> io::Result<()> {
         super::kill_process(pid)
+    }
+
+    fn ends_within(&mut self, group: i32, bound: Duration) -> bool {
+        use std::os::fd::AsFd;
+        let ended = super::pid_from_raw(group)
+            .and_then(|pid| {
+                rustix::process::pidfd_open(pid, rustix::process::PidfdFlags::empty())
+                    .map_err(super::errno_to_io)
+            })
+            .and_then(|fd| super::readable_within(fd.as_fd(), bound));
+        match ended {
+            Ok(ended) => ended,
+            Err(error) => {
+                #[cfg(feature = "trace")]
+                crate::trace::debug!(%error, group, "census: the lifeline cannot be watched; its group is killed");
+                #[cfg(not(feature = "trace"))]
+                drop(error);
+                false
+            }
+        }
     }
 
     fn kill_group(&mut self, group: i32) -> io::Result<()> {

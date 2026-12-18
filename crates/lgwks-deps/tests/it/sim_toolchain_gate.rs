@@ -468,7 +468,7 @@ fn bumping_the_one_date_moves_every_reader_together() -> TestResult {
         "rustup",
         "if [ \"$1\" = toolchain ] && [ \"$2\" = list ]; then cat installed; fi\n",
     )?;
-    let resolved = scratch.run(&resolve_body()?, &[("ASKED", "")])?;
+    let resolved = scratch.run(&resolve_body()?, &[("WARM", ""), ("ASKED", "")])?;
     assert_eq!(
         resolved.output,
         format!("toolchain={after}\n"),

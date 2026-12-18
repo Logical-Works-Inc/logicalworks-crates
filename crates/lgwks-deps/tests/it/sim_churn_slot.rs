@@ -584,6 +584,41 @@ fn the_census_fails_a_program_that_leaves_a_live_process() -> Result<(), Failure
     })
 }
 
+/// Catches a census that kills a dead test's lifeline before it finishes its
+/// release, then fails the passing test for the lease record the lifeline was
+/// about to remove (#1370: `residue: the test left 1 entries in its TMPDIR:
+/// lgwks-leases-0`). The lifeline leads its own group under its real
+/// `argv[0]` and releases 0.3 s after its test exits, inside the census grace.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_census_lets_a_dead_tests_lifeline_finish_its_release() -> Result<(), Failure> {
+    let dir = scratch("release", 0)?;
+    let base = dir.join("base");
+    fs::create_dir(&base)?;
+    // `setsid`, not `set -m`: with no terminal, bash keeps jobs in its group.
+    // The test ends once its lifeline is up, as a real one is before it ends.
+    let script = r#": > "$TMPDIR/lgwks-leases-0"
+setsid bash -c 'exec -a lgwks-lifeline sh -c ": > \"\$TMPDIR/up\"; sleep 0.3; rm -f \"\$TMPDIR/lgwks-leases-0\" \"\$TMPDIR/up\""' &
+n=0; while [ ! -e "$TMPDIR/up" ] && [ $n -lt 2000000 ]; do n=$((n+1)); done; exit 0"#;
+    let output = wrapper(&dir, 2)
+        .env("TMPDIR", &base)
+        .env("LWC_CHURN_TMP", "inherit")
+        .args(["bash", "-c", script])
+        .output()?;
+    let said = String::from_utf8(output.stderr)?;
+    clear(&dir);
+    if output.status.code() != Some(0) {
+        return refuse(format!(
+            "the wrapper failed a test whose lifeline released: {:?}: {said:?}",
+            output.status
+        ));
+    }
+    if said.contains("residue") || said.contains("live processes") {
+        return refuse(format!("the census judged a released lifeline: {said:?}"));
+    }
+    Ok(())
+}
+
 #[test]
 fn a_program_that_has_exited_leaves_no_slot_held() -> Result<(), Failure> {
     replay_sweep("released", SEEDS, |rng, trace: &mut Trace| {

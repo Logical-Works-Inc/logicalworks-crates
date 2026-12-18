@@ -337,6 +337,8 @@ pub(crate) fn stop_run(
     port: u16,
     deadline: std::time::Duration,
 ) -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    let tree = run_tree(child);
     let closed = close_run(child, port, deadline);
     let tmp = run_tmp(dir);
     let step = std::time::Duration::from_millis(50);
@@ -350,45 +352,72 @@ pub(crate) fn stop_run(
     closed?;
     // Off Linux nothing is adopted, and no census runs (ADR 0082).
     #[cfg(target_os = "linux")]
-    reap_adopted()?;
+    reap_adopted(&tree?, deadline)?;
     Ok(())
 }
 
 /// On Linux the test is the subreaper of what `lgwks run` starts, so the
 /// watchdog a killed run leaves behind to stop the app is adopted here.
 #[cfg(target_os = "linux")]
-fn adopt_orphans() -> Result<(), String> {
+pub(crate) fn adopt_orphans() -> Result<(), String> {
     lgwks_std::process::enable_child_subreaper().map_err(|error| {
         lgwks_std::trace::debug!(%error, "lgwks-test: the subreaper flag was refused");
         format!("the test could not adopt the run's orphans: {error}")
     })
 }
 
-/// Reaps each process the killed run left with this test, as it ends. The
-/// watchdog ends once the app's groups are gone, up to one 100 ms tick after
-/// them, so without this the census names it (ADR 0082).
+/// The run's descendants while it still lives: the only pids its stop may
+/// reap, since every other child of this process is a parallel test's.
 #[cfg(target_os = "linux")]
-fn reap_adopted() -> Result<(), String> {
-    let left = lgwks_std::process::own_children().map_err(|error| {
-        lgwks_std::trace::debug!(%error, "lgwks-test: the test's children could not be listed");
-        format!("the test's children could not be listed: {error}")
-    })?;
-    for pid in left {
-        match lgwks_std::process::reap_until(pid) {
-            Ok(status) => lgwks_std::trace::debug!(pid, %status, "lgwks-test: reaped an adoptee"),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                lgwks_std::trace::debug!(
-                    pid,
-                    "lgwks-test: the adoptee was reaped while another was awaited"
-                );
-            }
-            Err(error) => {
-                lgwks_std::trace::debug!(pid, %error, "lgwks-test: an adoptee could not be reaped");
-                return Err(format!("{pid} could not be reaped: {error}"));
-            }
+fn run_tree(child: &std::process::Child) -> Result<Vec<i32>, String> {
+    let root = i32::try_from(child.id()).map_err(|error| format!("the run's pid: {error}"))?;
+    match lgwks_std::process::capture_descendants(root) {
+        Ok(tree) => Ok(tree.pids().to_vec()),
+        Err(error) => {
+            lgwks_std::trace::debug!(%error, "lgwks-test: the run's tree could not be read");
+            Err(format!("the run's tree could not be read: {error}"))
         }
     }
-    Ok(())
+}
+
+/// Reaps each of `run`'s pids this test adopted, by its pid, as it ends,
+/// until none is left a child here or `deadline` passes. The watchdog ends
+/// once the app's groups are gone, up to one 100 ms tick after them, so
+/// without this the census names it (ADR 0082). A wait for any child would
+/// take a parallel test's status (`No child processes`).
+#[cfg(target_os = "linux")]
+pub(crate) fn reap_adopted(run: &[i32], deadline: std::time::Duration) -> Result<(), String> {
+    let mut held = Ok(std::collections::BTreeSet::new());
+    let step = std::time::Duration::from_millis(50);
+    poll_ready(deadline, step, || {
+        held = match lgwks_std::process::reap_descendants(run) {
+            Ok(reaped) => {
+                lgwks_std::trace::debug!(?reaped, "lgwks-test: reaped the run's adoptees");
+                lgwks_std::process::adopted_descendants(run)
+            }
+            Err(error) => Err(error),
+        };
+        match held.as_ref() {
+            Ok(left) => left.is_empty(),
+            Err(error) => {
+                lgwks_std::trace::debug!(%error, "lgwks-test: a refused reap ends the poll");
+                true
+            }
+        }
+    });
+    match held {
+        Ok(left) if left.is_empty() => Ok(()),
+        Ok(left) => {
+            lgwks_std::trace::debug!(?left, "lgwks-test: the run's adoptees outlived the stop");
+            Err(format!(
+                "the run's adoptees {left:?} still ran after {deadline:?}"
+            ))
+        }
+        Err(error) => {
+            lgwks_std::trace::debug!(%error, "lgwks-test: the run's adoptees could not be reaped");
+            Err(format!("the run's adoptees could not be reaped: {error}"))
+        }
+    }
 }
 
 /// Kill `lgwks run` and require `port` shut within `deadline`.

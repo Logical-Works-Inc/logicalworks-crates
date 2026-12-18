@@ -28,7 +28,7 @@ fn sim_resolve_reads_the_one_channel_in_every_shape_it_is_written() -> TestResul
         let shape = rng.below(6);
         let scratch = Scratch::new("resolve-shapes")?;
         scratch.put("rust-toolchain.toml", &toolchain_toml(shape, &channel))?;
-        let ran = scratch.run(&body, &[("ASKED", "")])?;
+        let ran = scratch.run(&body, &[("WARM", ""), ("ASKED", "")])?;
         trace.record(&format!("{shape} {channel} {:?}", ran.code));
         scratch.finish()?;
         if ran.code != Some(0) || ran.output != format!("toolchain={channel}\n") {
@@ -74,7 +74,7 @@ fn sim_resolve_passes_an_asked_toolchain_through_untouched() -> TestResult {
             let other = nightly(rng);
             scratch.put("rust-toolchain.toml", &toolchain_toml(0, &other))?;
         }
-        let ran = scratch.run(&body, &[("ASKED", &wanted)])?;
+        let ran = scratch.run(&body, &[("WARM", ""), ("ASKED", &wanted)])?;
         let pwned = scratch.has("PWNED");
         trace.record(&format!("{wanted} {:?}", ran.code));
         scratch.finish()?;
@@ -112,7 +112,7 @@ fn sim_resolve_refuses_rather_than_guess_a_pin() -> TestResult {
         if let Some(text) = file {
             scratch.put("rust-toolchain.toml", text)?;
         }
-        let ran = scratch.run(&body, &[("ASKED", "")])?;
+        let ran = scratch.run(&body, &[("WARM", ""), ("ASKED", "")])?;
         scratch.finish()?;
         assert_ne!(ran.code, Some(0), "file {index} {file:?}: it must stop");
         assert_eq!(

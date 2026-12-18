@@ -41,6 +41,9 @@ jobs:
       BUDGET_BYTES: "9663676416"
       # The workflows whose jobs save a dependency build from main.
       SAVING_WORKFLOWS: ci.yml logical_ci.yml
+      # A warm run's set outlives at most this many main pushes that do not
+      # carry its toolchain, so a bump that never lands frees the budget.
+      WARM_PUSHES: "3"
     steps:
       - name: Delete the entries no current main run uses
         run: |
@@ -62,9 +65,11 @@ jobs:
           # and GitHub evicted the doc-tests build (run 45918166278, #1165).
           cutoff=""
           shas=""
+          warm=""
           for workflow in ${SAVING_WORKFLOWS}; do
-            run="$(gh api "${api}/workflows/${workflow}/runs?branch=main&event=push&status=completed&per_page=20" \
-              --jq '[.workflow_runs[] | select(.conclusion == "success" or .conclusion == "failure")][0] | select(. != null) | "\(.run_started_at) \(.head_sha)"')"
+            runs="$(gh api "${api}/workflows/${workflow}/runs?branch=main&event=push&status=completed&per_page=20" \
+              --jq '[.workflow_runs[] | select(.conclusion == "success" or .conclusion == "failure")]')"
+            run="$(printf '%s' "${runs}" | jq -r '.[0] | select(. != null) | "\(.run_started_at) \(.head_sha)"')"
             if [ -z "${run}" ]; then
               echo "::notice::${workflow} has no main run that ran its jobs, so no entry is pruned by use"
               cutoff=""
@@ -73,6 +78,53 @@ jobs:
             fi
             started="${run% *}"
             shas="${run#* } ${shas}"
+            # A warm run (.github/actions/warm-toolchain, named `warm <nightly>`)
+            # saved a toolchain bump's set before the bump queues. Until a main
+            # push carries that nightly, the cutoff keeps what it touched, or a
+            # push that lands first would prune it and the bump queues cold.
+            if [ "${workflow}" = ci.yml ]; then
+              warm=""
+              candidates="$(gh api "${api}/workflows/${workflow}/runs?branch=main&event=workflow_dispatch&status=completed&per_page=20" \
+                --jq '.workflow_runs[] | select(.conclusion | IN("success", "failure"))
+                  | select(.display_title | test("\\Awarm nightly-[0-9]{4}-[0-9]{2}-[0-9]{2}\\z"))
+                  | [.id, .head_sha, .run_started_at, .display_title] | @tsv')"
+              # Newest first, the first warm whose nightly some job installed: a
+              # refused or uninstallable nightly fails `Pin Rust nightly` in
+              # every job and saves nothing, so it never holds the cutoff. The
+              # loop reads fd 3, so no command inside can drain its rows.
+              while IFS=$'\t' read -r -u 3 id warm_sha at title; do
+                if [ -z "${id}" ]; then continue; fi
+                pinned="$(gh api "${api}/runs/${id}/jobs?per_page=100" \
+                  --jq '[.jobs[].steps[]? | select(.name == "Pin Rust nightly" and .conclusion == "success")] | length')"
+                if [ "${pinned}" -gt 0 ]; then
+                  warm="${at} ${title}"
+                  break
+                fi
+              done 3<<< "${candidates}"
+              if [ -n "${warm}" ]; then
+                warm_started="${warm%% *}"
+                pin="${warm##* }"
+                since="$(printf '%s' "${runs}" | jq --arg at "${warm_started}" '[.[] | select(.run_started_at > $at)] | length')"
+                channel="$(gh api "repos/${GITHUB_REPOSITORY}/contents/rust-toolchain.toml?ref=${run#* }" --jq '.content | @base64d' \
+                  | awk '/^[[:space:]]*channel[[:space:]]*=/ { print; exit }')"
+                # The dependency key hashes Cargo.lock (hosted-rust `deps-key`):
+                # a push that moved it left the warm set a key no bump restores.
+                lock_then="$(gh api "repos/${GITHUB_REPOSITORY}/contents/Cargo.lock?ref=${warm_sha}" --jq .sha)"
+                lock_now="$(gh api "repos/${GITHUB_REPOSITORY}/contents/Cargo.lock?ref=${run#* }" --jq .sha)"
+                if [ "${since}" -lt "${WARM_PUSHES}" ] && [[ "${channel}" != *"${pin}"* ]] && [ "${lock_then}" = "${lock_now}" ]; then
+                  echo "keeping the ${pin} warm set from the run started ${warm_started}"
+                  # Main saves only on a push, so a layer made between the warm's
+                  # start and the next push's start is the warm's: the shed keeps it.
+                  warm_until="$(printf '%s' "${runs}" | jq -r --arg at "${warm_started}" \
+                    '[.[] | select(.run_started_at > $at) | .run_started_at] | min // ""')"
+                  if [[ "${warm_started}" < "${started}" ]]; then
+                    started="${warm_started}"
+                  fi
+                else
+                  warm=""
+                fi
+              fi
+            fi
             if [ -z "${cutoff}" ] || [[ "${started}" < "${cutoff}" ]]; then
               cutoff="${started}"
             fi
@@ -89,13 +141,13 @@ jobs:
               or (.id as $id | any($replaced[]; . == $id))
               or ($cutoff != "" and (.last_accessed_at | stamp) < ($cutoff | stamp)))
             | "\(.id)\t\(.size_in_bytes)\t\(.ref)\t\(.key)"' "${RUNNER_TEMP}/caches.json" > "${RUNNER_TEMP}/prune.tsv"
-          while IFS=$'\t' read -r id size ref key; do
+          while IFS=$'\t' read -r -u 3 id size ref key; do
             if gh api -X DELETE "${api}/caches/${id}" --silent; then
               echo "deleted ${key} on ${ref} (${size} bytes)"
             else
               echo "::warning::${key} on ${ref} was not deleted; GitHub may have evicted it first"
             fi
-          done < "${RUNNER_TEMP}/prune.tsv"
+          done 3< "${RUNNER_TEMP}/prune.tsv"
           gh api --paginate "${api}/caches?per_page=100" --jq '.actions_caches[]' | jq -s . > "${RUNNER_TEMP}/caches.json"
           total="$(jq '[.[].size_in_bytes] | add // 0' "${RUNNER_TEMP}/caches.json")"
           echo "cache: ${total} bytes in $(jq length "${RUNNER_TEMP}/caches.json") entries, budget ${BUDGET_BYTES}"
@@ -107,14 +159,25 @@ jobs:
             echo "::notice::the saving workflows last passed on different commits; the budget is held on the next run"
             exit 0
           fi
-          jq -r '[.[] | select(.key | startswith("v0-ws-"))] | sort_by(.created_at) | .[]
-            | "\(.id)\t\(.size_in_bytes)\t\(.key)"' "${RUNNER_TEMP}/caches.json" > "${RUNNER_TEMP}/layers.tsv"
-          while [ "${total}" -gt "${BUDGET_BYTES}" ] && IFS=$'\t' read -r id size key; do
+          jq -r --arg from "${warm:+${warm_started}}" --arg until "${warm:+${warm_until}}" '
+            def stamp: sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601;
+            [.[] | select(.key | startswith("v0-ws-"))
+              | select($from == "" or (.created_at | stamp) < ($from | stamp)
+                or ($until != "" and (.created_at | stamp) >= ($until | stamp)))]
+            | sort_by(.created_at) | .[] | "\(.id)\t\(.size_in_bytes)\t\(.key)"' \
+            "${RUNNER_TEMP}/caches.json" > "${RUNNER_TEMP}/layers.tsv"
+          while [ "${total}" -gt "${BUDGET_BYTES}" ] && IFS=$'\t' read -r -u 3 id size key; do
             if gh api -X DELETE "${api}/caches/${id}" --silent; then
               total=$(( total - size ))
               echo "deleted the workspace layer ${key} (${size} bytes) to hold the budget"
             fi
-          done < "${RUNNER_TEMP}/layers.tsv"
+          done 3< "${RUNNER_TEMP}/layers.tsv"
+          # A warm set beside main's is two toolchains' sets for one bump; the
+          # bump retires the old one, so the budget is held once a push carries it.
+          if [ -n "${warm}" ]; then
+            echo "::notice::a warm set waits for its bump; the budget is held once a main push carries it"
+            exit 0
+          fi
           if [ "${total}" -gt "${BUDGET_BYTES}" ]; then
             echo "::error::the current set holds ${total} bytes, past the ${BUDGET_BYTES}-byte budget (ADR 0041); the largest entries:"
             jq -r 'sort_by(-.size_in_bytes) | .[:20][] | "\(.size_in_bytes)\t\(.key)"' "${RUNNER_TEMP}/caches.json"

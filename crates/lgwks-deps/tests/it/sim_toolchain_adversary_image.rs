@@ -632,7 +632,7 @@ fn judge(
         "rustup",
         "if [ \"$1\" = toolchain ] && [ \"$2\" = list ]; then cat installed; fi\n",
     )?;
-    let resolved = scratch.run(&resolve_body()?, &[("ASKED", "")])?;
+    let resolved = scratch.run(&resolve_body()?, &[("WARM", ""), ("ASKED", "")])?;
     let admitted = scratch.run(&pinned_body()?, &[("PIN", real)])?;
     let refused = scratch.run(&pinned_body()?, &[("PIN", other)])?;
     scratch.finish()?;

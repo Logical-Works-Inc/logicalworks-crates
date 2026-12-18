@@ -101,6 +101,9 @@ mod ci_compile_cache;
 mod ci_image;
 /// The shipped `ci-receipt` binary, driven on real failed-job logs.
 mod ci_receipt_cli;
+/// A toolchain bump warmed on `main` before it queues.
+#[cfg(unix)]
+mod ci_toolchain_warm;
 /// The pull-request and merge-queue speeds of ci.yml, and the verdict between them.
 #[cfg(unix)]
 mod ci_two_speed;
@@ -124,6 +127,14 @@ mod lgwks_scratch;
 #[path = "../support/kache_world.rs"]
 mod kache_world;
 
+/// A cache store, a run history and a fake `gh`, and the pruner's step run against them.
+#[cfg(unix)]
+#[path = "../support/prune_world.rs"]
+mod prune_world;
+/// A runner's world for the toolchain warm: its steps under bash, a fake `rustup`, a calendar.
+#[cfg(unix)]
+#[path = "../support/warm_world.rs"]
+mod warm_world;
 /// A checkout, a layer and the workspace layer's steps run under bash, for the adversary families.
 #[cfg(unix)]
 #[path = "../support/ws_layer_world.rs"]
@@ -154,6 +165,9 @@ mod retired_names;
 mod sdk_surface;
 /// The ADR index held to the record directory under seeded faults.
 mod sim_adr_index;
+/// `stop_run`'s reaper, held to the run it stopped and nothing else.
+#[cfg(all(feature = "lgwks", target_os = "linux"))]
+mod sim_run_reaper;
 // The wrapper's journeys run `/bin/sh` and a program that reads a pipe.
 mod sim_advisories_audit;
 mod sim_advisories_cli;
@@ -167,6 +181,9 @@ mod sim_cache_budget_adversary;
 /// The cache pruner's step over the workspace layers and the budget, against a stand-in `gh`.
 #[cfg(unix)]
 mod sim_cache_budget_layers;
+/// The cache pruner against a fake `gh`: a warm set lives until its bump lands.
+#[cfg(unix)]
+mod sim_cache_budget_warm;
 /// The runtime census held to its own totals and to the source tree.
 mod sim_census_runtime;
 /// `check`'s report layer held fail-closed in both output modes.
@@ -289,7 +306,19 @@ mod sim_toolchain_stranger_reader;
 /// The toolchain gate over every spelling of a local action's path the runner follows.
 #[cfg(unix)]
 mod sim_toolchain_stranger_uses;
+/// The toolchain warm step under bash: a real nightly bumps the date alone, anything else is refused.
+#[cfg(unix)]
+mod sim_toolchain_warm;
+/// What a warm run does to the jobs after it: events, landings, the resolve step, the dispatch form.
+#[cfg(unix)]
+mod sim_toolchain_warm_run;
 mod sim_vendor_coverage;
+/// The cache pruner over failed reads, evictions, copies, a draining `gh` and drawn histories.
+#[cfg(unix)]
+mod sim_warm_prune_adversary;
+/// The warm step over toolchain files of any bytes and years no nightly had.
+#[cfg(unix)]
+mod sim_warm_step_adversary;
 /// One exact release of every action in every file, and a hash that is the release it says.
 mod sim_workflow_action_pins;
 /// No two matrix rows upload one artifact name.
