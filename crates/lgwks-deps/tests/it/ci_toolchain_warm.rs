@@ -283,7 +283,9 @@ fn a_warm_run_carries_the_name_the_pruner_reads() -> TestResult {
     );
     let budget = read(".github/workflows/cache-budget.yml")?;
     assert!(
-        budget.contains("select(.display_title | startswith(\"warm nightly-\"))"),
+        budget.contains(
+            r#"select(.display_title | test("\\Awarm nightly-[0-9]{4}-[0-9]{2}-[0-9]{2}\\z"))"#
+        ),
         "cache-budget.yml finds the warm run by that name"
     );
     Ok(())

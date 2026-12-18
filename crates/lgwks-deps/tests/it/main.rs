@@ -122,6 +122,10 @@ mod lgwks_scratch;
 #[path = "../support/kache_world.rs"]
 mod kache_world;
 
+/// A cache store, a run history and a fake `gh`, and the pruner's step run against them.
+#[cfg(unix)]
+#[path = "../support/prune_world.rs"]
+mod prune_world;
 /// A runner's world for the toolchain warm: its steps under bash, a fake `rustup`, a calendar.
 #[cfg(unix)]
 #[path = "../support/warm_world.rs"]
@@ -277,6 +281,12 @@ mod sim_toolchain_warm;
 #[cfg(unix)]
 mod sim_toolchain_warm_run;
 mod sim_vendor_coverage;
+/// The cache pruner over failed reads, evictions, copies, a draining `gh` and drawn histories.
+#[cfg(unix)]
+mod sim_warm_prune_adversary;
+/// The warm step over toolchain files of any bytes and years no nightly had.
+#[cfg(unix)]
+mod sim_warm_step_adversary;
 /// One exact release of every action in every file, and a hash that is the release it says.
 mod sim_workflow_action_pins;
 /// No two matrix rows upload one artifact name.

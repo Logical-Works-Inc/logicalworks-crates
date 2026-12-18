@@ -194,7 +194,7 @@ pub(crate) fn date_parts(text: &str) -> Option<(u32, u32, u32)> {
     Some((year.parse().ok()?, month.parse().ok()?, day.parse().ok()?))
 }
 
-/// The oracle: whether `value` is `nightly-` and a date the calendar has.
+/// The oracle: whether `value` is `nightly-` and a date the calendar has, from 2014 on.
 pub(crate) fn is_real_nightly(value: &str) -> bool {
     let Some(rest) = value.strip_prefix("nightly-") else {
         return false;
@@ -202,7 +202,7 @@ pub(crate) fn is_real_nightly(value: &str) -> bool {
     let Some((year, month, day)) = date_parts(rest) else {
         return false;
     };
-    year >= 1000 && (1..=12).contains(&month) && (1..=days_in(year, month)).contains(&day)
+    year >= 2014 && (1..=12).contains(&month) && (1..=days_in(year, month)).contains(&day)
 }
 
 /// A real nightly's date text, drawn.

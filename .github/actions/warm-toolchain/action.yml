@@ -39,7 +39,8 @@ runs:
           2) if (( year % 4 == 0 && (year % 100 != 0 || year % 400 == 0) )); then last=29; else last=28; fi ;;
           *) last=0 ;;
         esac
-        if (( day < 1 || day > last )); then
+        # Dated nightlies begin in 2014 (static.rust-lang.org/dist); an earlier year is a typo.
+        if (( year < 2014 || day < 1 || day > last )); then
           refuse "toolchain must be a dated nightly such as nightly-2026-12-14"
         fi
         if [ ! -f rust-toolchain.toml ]; then
