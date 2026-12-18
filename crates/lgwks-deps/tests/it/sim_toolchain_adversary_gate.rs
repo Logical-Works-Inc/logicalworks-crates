@@ -544,6 +544,123 @@ fn sim_a_release_job_with_lists_and_dashed_scalars_in_its_yaml_still_passes() ->
     settle(tree, "the committed tree passes", silent)
 }
 
+/// Drops the `toolchain:` lines of the job's hosted-rust step, so the step falls
+/// back to the nightly; says whether any went.
+fn strip_pin(lines: &mut Vec<String>, job: &str) -> bool {
+    let Some((spans, index, _)) = hosted(lines, job) else {
+        return false;
+    };
+    let Some(step) = spans.get(index) else {
+        return false;
+    };
+    let before = lines.len();
+    let kept: Vec<String> = lines
+        .iter()
+        .enumerate()
+        .filter(|entry| !(step.contains(&entry.0) && key_text(entry.1).starts_with("toolchain:")))
+        .map(|entry| entry.1.clone())
+        .collect();
+    *lines = kept;
+    lines.len() != before
+}
+
+/// A block scalar whose text is a pinned hosted-rust step under `steps:`, written
+/// from column `pad`.
+fn decoy(pad: usize, pin: &str) -> Vec<String> {
+    let lines = [
+        "steps:",
+        "  - uses: ./.github/actions/hosted-rust",
+        "    with:",
+        &format!("      toolchain: \"{pin}\""),
+    ];
+    let lead = " ".repeat(pad);
+    lines.iter().map(|line| format!("{lead}{line}")).collect()
+}
+
+/// The job with its real pin gone and a job-level `env:` value that reads as a
+/// pinned `steps:` list, ahead of the real `steps:`.
+fn decoy_steps(text: &str, job: &str, pin: &str) -> String {
+    let mut lines = lines_of(text);
+    if !strip_pin(&mut lines, job) {
+        return text.to_owned();
+    }
+    let Some(span) = job_span(&lines, job) else {
+        return text.to_owned();
+    };
+    let Some(at) = span
+        .clone()
+        .find(|at| lines.get(*at).is_some_and(|line| line.trim() == "steps:"))
+    else {
+        return text.to_owned();
+    };
+    let Some(pad) = lines.get(at).map(|line| indent(line)) else {
+        return text.to_owned();
+    };
+    let env = (span.start..at).find(|row| {
+        lines
+            .get(*row)
+            .is_some_and(|line| indent(line) == pad && line.trim() == "env:")
+    });
+    let lead = " ".repeat(pad);
+    let mut block = vec![format!("{lead}  NOTE: |")];
+    block.extend(decoy(pad.saturating_add(4), pin));
+    let place = match env {
+        Some(row) => row.saturating_add(1),
+        None => {
+            block.insert(0, format!("{lead}env:"));
+            at
+        }
+    };
+    lines.splice(place..place, block);
+    joined(&lines)
+}
+
+/// The job with its real pin gone and a top-level `run-name:` block scalar ahead of
+/// `jobs:` that reads as a job of the same name with a pinned step.
+fn decoy_job(text: &str, job: &str, pin: &str) -> String {
+    let mut lines = lines_of(text);
+    if !strip_pin(&mut lines, job) {
+        return text.to_owned();
+    }
+    let Some(at) = lines.iter().position(|line| line == "jobs:") else {
+        return text.to_owned();
+    };
+    let mut block = vec!["run-name: |".to_owned(), format!("  {job}:")];
+    block.extend(decoy(4, pin));
+    lines.splice(at..at, block);
+    joined(&lines)
+}
+
+#[test]
+fn sim_a_pin_inside_a_block_scalar_never_stands_in_for_the_release_step() -> TestResult {
+    // Story: an agent deletes the stable pin from a release job's hosted-rust step
+    // and leaves, in a job-level `env:` value or a top-level `run-name:`, text that
+    // reads as `steps:` (or as the whole job) with a pinned hosted-rust step. The
+    // runner sees one string; the real step resolves to the nightly and the release
+    // proof goes green on it. The gate must read keys only where YAML puts them and
+    // refuse the job, naming it.
+    let pin = release()?;
+    let tree = Tree::new("adv-decoy")?;
+    let mut silent = Vec::new();
+    for &(file, job, short) in &RELEASE_SITES {
+        silent.extend(probe(
+            &tree,
+            file,
+            &format!("{file} {job} with a decoy steps: in env"),
+            &[short, job, "does not pin"],
+            |text| decoy_steps(text, job, &pin),
+        )?);
+        silent.extend(probe(
+            &tree,
+            file,
+            &format!("{file} {job} with a decoy job in run-name"),
+            &[short, job, "does not pin"],
+            |text| decoy_job(text, job, &pin),
+        )?);
+    }
+    settle(tree, "the committed tree passes", silent)
+}
+
 /// A composite action that pins `pin` through hosted-rust.
 fn pinning_action(pin: &str) -> String {
     format!(

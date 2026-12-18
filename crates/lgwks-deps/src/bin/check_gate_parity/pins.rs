@@ -66,15 +66,45 @@ fn toolchain_pins(workflow: &str) -> Vec<String> {
     pins
 }
 
+/// Whether `line` holds YAML structure: neither blank nor only a comment.
+fn structural(line: &str) -> bool {
+    let text = line.trim_start();
+    !text.is_empty() && !text.starts_with('#')
+}
+
 /// The lines of job `job` in `workflow`: from its `  <job>:` key to the next key
-/// at the same indent, or `None` when the workflow has no such job.
+/// at the same indent, or `None` unless the workflow has one top-level `jobs:` and
+/// one such key in it. Keys are read only in the `jobs:` section, at its own
+/// indent: a block scalar's text there is deeper, so it never reads as a job.
 fn job_block<'text>(workflow: &'text str, job: &str) -> Option<Vec<&'text str>> {
+    let mut tops = workflow
+        .lines()
+        .enumerate()
+        .filter(|entry| entry.1.trim_end() == "jobs:");
+    let (start, _) = tops.next()?;
+    if tops.next().is_some() {
+        return None;
+    }
+    let section: Vec<&str> = workflow
+        .lines()
+        .skip(start.checked_add(1)?)
+        .take_while(|line| !structural(line) || line.starts_with(' '))
+        .collect();
     let key = format!("  {job}:");
-    let mut lines = workflow.lines().skip_while(|line| line.trim_end() != key);
-    lines.next()?;
+    let mut keys = section
+        .iter()
+        .enumerate()
+        .filter(|entry| entry.1.trim_end() == key);
+    let (at, _) = keys.next()?;
+    if keys.next().is_some() {
+        return None;
+    }
     Some(
-        lines
-            .take_while(|line| !line.starts_with("  ") || line.starts_with("   "))
+        section
+            .iter()
+            .skip(at.checked_add(1)?)
+            .take_while(|line| !structural(line) || line.starts_with("   "))
+            .copied()
             .collect(),
     )
 }
@@ -103,11 +133,32 @@ fn indent(line: &str) -> usize {
 }
 
 /// The steps of a job's block, each the lines of one `- ` item of its `steps:`.
+/// `steps:` counts only at the job's own key indent, and only once: a block
+/// scalar's text sits deeper, and a job with two `steps:` keys yields no steps, so
+/// the caller refuses it.
 fn steps<'text>(block: &[&'text str]) -> Vec<Vec<&'text str>> {
+    let Some(child) = block
+        .iter()
+        .find(|line| structural(line))
+        .map(|line| indent(line))
+    else {
+        return Vec::new();
+    };
+    let mut keys = block
+        .iter()
+        .enumerate()
+        .filter(|entry| indent(entry.1) == child && entry.1.trim() == "steps:");
+    let (Some((at, _)), None) = (keys.next(), keys.next()) else {
+        return Vec::new();
+    };
     let body: Vec<&str> = block
         .iter()
-        .skip_while(|line| line.trim() != "steps:")
-        .skip(1)
+        .skip(at.saturating_add(1))
+        .take_while(|line| {
+            !structural(line)
+                || indent(line) > child
+                || (indent(line) == child && line.trim_start().starts_with("- "))
+        })
         .copied()
         .collect();
     let Some(item) = body.iter().find(|line| line.trim_start().starts_with("- ")) else {
@@ -205,7 +256,7 @@ fn release_job_problems(manifest: &Manifest, name: &str, text: &str) -> Vec<Stri
         };
         let Some(block) = job_block(text, job) else {
             found.push(format!(
-                "{name} has no job {job:?}, which release_jobs names"
+                "{name} has no single job {job:?} under one `jobs:` key, which release_jobs names"
             ));
             continue;
         };
@@ -360,8 +411,20 @@ mod tests {
         );
         assert_eq!(
             problems(&manifest, "ci.yml", "jobs:\n  other: {}\n"),
-            ["ci.yml has no job \"ship\", which release_jobs names"]
+            ["ci.yml has no single job \"ship\" under one `jobs:` key, which release_jobs names"]
         );
+        for twice in [
+            "jobs:\n  ship:\n    steps: []\n  ship:\n    steps: []\n",
+            "jobs:\n  ship:\n    steps: []\njobs:\n  ship:\n    steps: []\n",
+        ] {
+            assert_eq!(
+                problems(&manifest, "ci.yml", twice),
+                [
+                    "ci.yml has no single job \"ship\" under one `jobs:` key, which release_jobs names"
+                ],
+                "{twice}"
+            );
+        }
         assert_eq!(
             problems(&manifest, "pages.yml", &lost),
             Vec::<String>::new()
