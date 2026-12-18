@@ -40,19 +40,28 @@ const FAMILIES: [&str; 3] = [
 ];
 
 /// The `gh` the step calls: the seed's entries less those deleted, a cap or a
-/// refusal, one run per workflow that started at 10:00, and each delete
+/// refusal, one push run per workflow that started at 10:00 and no warm run, as
+/// GitHub lists runs and through the step's own `--jq` filter, and each delete
 /// appended to `deleted`.
 const GH: &str = r#"#!/bin/bash
 sim="${SIM_DIR}"
+unset runs
 case " $* " in
   *" -X DELETE "*) all="$*"; id="${all##*/caches/}"; printf '%s\n' "${id%% *}" >> "${sim}/deleted"; exit 0 ;;
   *"/cache/storage-limit "*) if [ -s "${sim}/limit" ]; then cat "${sim}/limit"; exit 0; fi
     echo "HTTP 403: Resource not accessible by integration" >&2; exit 1 ;;
-  *"/runs?"*) echo "2026-12-18T10:00:00Z 0123abcd"; exit 0 ;;
+  *"event=workflow_dispatch"*) runs="" ;;
+  *"/runs?"*) runs='{"conclusion":"success","run_started_at":"2026-12-18T10:00:00Z","head_sha":"0123abcd"}' ;;
   *"/caches?per_page=100 "*)
     awk -F'\t' 'FILENAME == ARGV[1] { gone[$1] = 1; next } !($1 in gone) { print $2 }' \
       "${sim}/deleted" "${sim}/entries"; exit 0 ;;
 esac
+if [ -n "${runs+set}" ]; then
+  filter=""; prev=""
+  for arg in "$@"; do if [ "${prev}" = --jq ]; then filter="${arg}"; fi; prev="${arg}"; done
+  printf '{"workflow_runs":[%s]}' "${runs}" | jq -r "${filter}"
+  exit
+fi
 echo "unexpected gh call: $*" >&2
 exit 2
 "#;

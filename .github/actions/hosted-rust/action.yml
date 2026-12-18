@@ -77,6 +77,24 @@ inputs:
 runs:
   using: composite
   steps:
+    - name: Warm a toolchain bump on a dispatched main run
+      id: warm
+      uses: ./.github/actions/warm-toolchain
+    # A warm run moves every nightly job to the nightly it warms; a release job
+    # keeps its stable, since the bump leaves that pin where it is.
+    - name: Resolve the toolchain
+      id: pin
+      shell: bash
+      env:
+        ASKED: ${{ inputs.toolchain }}
+        WARM: ${{ steps.warm.outputs.toolchain }}
+      run: |
+        set -euo pipefail
+        pin="${ASKED}"
+        case "${ASKED}" in
+          nightly-*) if [ -n "${WARM}" ]; then pin="${WARM}"; fi ;;
+        esac
+        echo "toolchain=${pin}" >> "${GITHUB_OUTPUT}"
     # `.cargo/config.toml` runs every build through clippy-driver, so every
     # toolchain carries clippy whatever a caller passes: the stable Pages job
     # passed none and cargo exited 1 with no message (check-gate-parity rule 10).
@@ -88,7 +106,7 @@ runs:
       id: baked
       shell: bash
       env:
-        PIN: ${{ inputs.toolchain }}
+        PIN: ${{ steps.pin.outputs.toolchain }}
         WANT: clippy${{ inputs.components != '' && ',' || '' }}${{ inputs.components }}
         NEXTEST_WANT: "0.9.149"
       run: |
@@ -125,7 +143,7 @@ runs:
       if: steps.baked.outputs.toolchain != 'true'
       uses: dtolnay/rust-toolchain@stable
       with:
-        toolchain: ${{ inputs.toolchain }}
+        toolchain: ${{ steps.pin.outputs.toolchain }}
         components: clippy${{ inputs.components != '' && ',' || '' }}${{ inputs.components }}
     # The toolchain action exports `CARGO_TERM_COLOR=always`, and the dependency key
     # below hashes every `CARGO*` variable, so a row that skips the action sets the
@@ -140,6 +158,8 @@ runs:
     # added stable beside the pin and the std-full job compiled cold).
     - name: Set up the pinned toolchain alone
       shell: bash
+      env:
+        PIN: ${{ steps.pin.outputs.toolchain }}
       run: |
         set -euo pipefail
         # The pin is stated three times (rust-toolchain.toml, the lane table's
@@ -150,16 +170,16 @@ runs:
         # later step of the job builds on stable.
         pinned="$(awk -F'"' '/^channel/ { print $2 }' rust-toolchain.toml)"
         release="$(awk -F'"' '/^\[toolchain\]/ { on = 1; next } /^\[/ { on = 0 } on && /^release/ { print $2 }' scripts/gate-lanes.toml)"
-        if [ "${{ inputs.toolchain }}" = "${release}" ]; then
+        if [ "${PIN}" = "${release}" ]; then
           echo "RUSTUP_TOOLCHAIN=${release}" >> "${GITHUB_ENV}"
-        elif [ "${pinned}" != "${{ inputs.toolchain }}" ]; then
-          echo "::error::rust-toolchain.toml pins '${pinned}' and the release is '${release}', the gate pins ${{ inputs.toolchain }}"
+        elif [ "${pinned}" != "${PIN}" ]; then
+          echo "::error::rust-toolchain.toml pins '${pinned}' and the release is '${release}', the gate pins ${PIN}"
           exit 1
         fi
-        rustup default "${{ inputs.toolchain }}"
+        rustup default "${PIN}"
         for installed in $(rustup toolchain list --quiet); do
           case "${installed}" in
-            "${{ inputs.toolchain }}"-*) ;;
+            "${PIN}"-*) ;;
             *) rustup toolchain uninstall "${installed}" ;;
           esac
         done
@@ -170,7 +190,7 @@ runs:
     # every job, and a caught panic aborted (SIGABRT) because the test profile
     # inherits `[profile.dev]` (run 44384552848, ADR 0066).
     - name: Set up the nightly's parallel front end
-      if: startsWith(inputs.toolchain, 'nightly-')
+      if: startsWith(steps.pin.outputs.toolchain, 'nightly-')
       shell: bash
       run: |
         set -euo pipefail
@@ -259,7 +279,9 @@ runs:
         # cold, so a second run's cache hit proves nothing. A job whose build
         # does not set the wall saves nothing either (`save-cache`, ADR 0041).
         save-if: ${{ github.ref == 'refs/heads/main' && inputs.save-cache == 'true' }}
-        cache-on-failure: "true"
+        # A warm run that fails built only part of the bump's dependencies; saved,
+        # that part would be the bump's exact hit and never be replaced.
+        cache-on-failure: ${{ steps.warm.outputs.toolchain == '' }}
     # A pull request that moves a registry package misses the exact key, and
     # every shard compiled cold: #923 added loom to Cargo.lock, slice 6 built
     # for 2 m 34 s against main's 44 s, and the run walled at 312 s (run

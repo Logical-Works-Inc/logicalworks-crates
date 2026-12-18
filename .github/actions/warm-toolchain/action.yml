@@ -1,0 +1,73 @@
+name: Warm a toolchain bump
+description: >
+  On a `main` run dispatched with `toolchain`, sets the channel of
+  rust-toolchain.toml to that dated nightly before any cache key is taken, so the run saves the keys a bump of that file restores. Only `main`
+  saves the dependency cache, and a bump's merge queue otherwise compiles every
+  job cold: 337 to 372 s against the 330 s limit (#1365, runs 50282629924 to
+  50296485574). Any other run leaves the file as committed.
+outputs:
+  toolchain:
+    description: The dated nightly the run warms, or empty on any other run.
+    value: ${{ steps.take.outputs.toolchain }}
+runs:
+  using: composite
+  steps:
+    - name: Take the toolchain a warm run names
+      id: take
+      if: github.event_name == 'workflow_dispatch' && github.event.inputs.toolchain != '' && github.ref == 'refs/heads/main'
+      shell: bash
+      env:
+        WARM: ${{ github.event.inputs.toolchain }}
+      run: |
+        set -euo pipefail
+        export LC_ALL=C
+        if [ -z "${WARM}" ]; then
+          exit 0
+        fi
+        refuse() {
+          echo "::error::$1"
+          exit 1
+        }
+        # A dated nightly the calendar has: the value goes into a TOML string and a cache key.
+        if ! [[ "${WARM}" =~ ^nightly-([0-9]{4})-([0-9]{2})-([0-9]{2})$ ]]; then
+          refuse "toolchain must be a dated nightly such as nightly-2026-12-14"
+        fi
+        year=$((10#${BASH_REMATCH[1]})) month=$((10#${BASH_REMATCH[2]})) day=$((10#${BASH_REMATCH[3]}))
+        case "${month}" in
+          1|3|5|7|8|10|12) last=31 ;;
+          4|6|9|11) last=30 ;;
+          2) if (( year % 4 == 0 && (year % 100 != 0 || year % 400 == 0) )); then last=29; else last=28; fi ;;
+          *) last=0 ;;
+        esac
+        # Dated nightlies begin in 2014 (static.rust-lang.org/dist); an earlier year is a typo.
+        if (( year < 2014 || day < 1 || day > last )); then
+          refuse "toolchain must be a dated nightly such as nightly-2026-12-14"
+        fi
+        if [ ! -f rust-toolchain.toml ]; then
+          refuse "there is no rust-toolchain.toml to warm"
+        fi
+        # Only the first channel's quoted value changes; every other byte is kept.
+        dq='^([[:space:]]*channel[[:space:]]*=[[:space:]]*")([^"]*)(".*)$'
+        sq="^([[:space:]]*channel[[:space:]]*=[[:space:]]*')([^']*)('.*)\$"
+        text="$(cat rust-toolchain.toml; printf .)"
+        text="${text%.}"
+        out="" found=0
+        while [ -n "${text}" ]; do
+          line="${text%%$'\n'*}"
+          if [ "${line}" = "${text}" ]; then
+            end="" text=""
+          else
+            end=$'\n' text="${text#*$'\n'}"
+          fi
+          if [ "${found}" -eq 0 ] && { [[ "${line}" =~ ${dq} ]] || [[ "${line}" =~ ${sq} ]]; }; then
+            line="${BASH_REMATCH[1]}${WARM}${BASH_REMATCH[3]}" found=1
+          fi
+          out+="${line}${end}"
+        done
+        if [ "${found}" -eq 0 ]; then
+          refuse "rust-toolchain.toml has no quoted channel to warm"
+        fi
+        printf '%s' "${out}" > rust-toolchain.toml.warm
+        mv -f rust-toolchain.toml.warm rust-toolchain.toml
+        echo "toolchain=${WARM}" >> "${GITHUB_OUTPUT}"
+        echo "warming ${WARM}"
