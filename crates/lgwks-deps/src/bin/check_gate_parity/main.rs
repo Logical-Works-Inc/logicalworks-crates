@@ -19,7 +19,8 @@
 //!      `cargo run --locked -p lgwks_deps --bin ci-local -- --lane <id>`, so the
 //!      text of the check exists once.
 //!   4. Toolchain agreement. Every `toolchain:` pin in `ci.yml` and `pages.yml`
-//!      is the manifest's `toolchain.rust` or `toolchain.release` (ADR 0066).
+//!      is the manifest's `toolchain.release`; the nightly is named in
+//!      `rust-toolchain.toml` alone (ADR 0066).
 //!   5. Hosted runners only. No line of any workflow names `self-hosted` in any
 //!      case, and a `runs-on:` expression reads only a matrix value: the
 //!      repository is public, so a self-hosted runner would execute a fork's
@@ -245,32 +246,26 @@ fn toolchain_pins(workflow: &str) -> Vec<String> {
     pins
 }
 
-/// The rule-4 violations of one workflow: it pins no toolchain, or pins one that
-/// is neither `toolchain.rust`, the nightly, nor `toolchain.release`, the stable
-/// (ADR 0066). A table that names no `rust` holds no workflow to a pin.
+/// The rule-4 violations of one workflow: it pins a toolchain other than
+/// `toolchain.release`, the stable release jobs build on (ADR 0066). The nightly
+/// every other job builds on is named in `rust-toolchain.toml` alone, which
+/// hosted-rust reads, so a Dependabot bump of that one file moves every job.
 ///
-/// Every pin, not any pin: one job left on an older toolchain builds a different
+/// Every pin, not any pin: one job left on another toolchain builds a different
 /// compiler's output while the manifest names another.
 fn pin_problems(manifest: &Manifest, workflow: &str, text: &str) -> Vec<String> {
-    let (rust, release) = (manifest.rust.as_str(), manifest.release.as_str());
-    let mut problems = Vec::new();
-    if rust.is_empty() {
-        return problems;
-    }
-    let pins = toolchain_pins(text);
-    if pins.is_empty() {
-        problems.push(format!("{workflow} installs no pinned toolchain"));
-    }
-    let drifted: BTreeSet<&String> = pins
-        .iter()
-        .filter(|pin| pin.as_str() != rust && pin.as_str() != release)
+    let release = manifest.release.as_str();
+    let drifted: BTreeSet<String> = toolchain_pins(text)
+        .into_iter()
+        .filter(|pin| pin.as_str() != release)
         .collect();
-    if !drifted.is_empty() {
-        problems.push(format!(
-            "toolchain.rust is {rust:?} and toolchain.release {release:?}, but {workflow} also pins {drifted:?}"
-        ));
+    if drifted.is_empty() {
+        return Vec::new();
     }
-    problems
+    vec![format!(
+        "{workflow} pins {drifted:?}, but a workflow may pin only toolchain.release {release:?}; \
+         the nightly is named in rust-toolchain.toml alone"
+    )]
 }
 
 /// The rule violations between the lane table and the workflow. Empty means they agree.
@@ -416,9 +411,10 @@ fn execute(root: &Path, out: &mut impl Write, err: &mut impl Write) -> Result<u8
         .count();
     writeln!(
         out,
-        "gate parity: {} lane(s) declared, {shared} shared between local and ci; lane ids, \
-         commands and toolchain agree",
-        manifest.lanes.len()
+        "gate parity: {} lane(s) declared, {} required, {shared} shared between local and ci; \
+         lane ids, commands and toolchain agree",
+        manifest.lanes.len(),
+        manifest.required
     )?;
     Ok(0)
 }
@@ -467,16 +463,13 @@ mod tests {
         ))
     }
 
-    /// The `rust = "..."` pin of a lane table.
+    /// The `release = "..."` pin of a lane table, refused when it names none.
     fn pinned(manifest: &str) -> Result<String, Box<dyn Error>> {
-        let start = manifest
-            .find("rust = \"")
-            .ok_or("the manifest pins no rust")?;
-        let rest = manifest
-            .get(start.saturating_add("rust = \"".len())..)
-            .ok_or("the pin is cut off")?;
-        let end = rest.find('"').ok_or("the pin is unterminated")?;
-        Ok(rest.get(..end).ok_or("the pin is cut off")?.to_owned())
+        let release = super::read_manifest(manifest).release;
+        if release.is_empty() {
+            return Err("the manifest pins no release".into());
+        }
+        Ok(release)
     }
 
     #[test]
@@ -629,8 +622,11 @@ mod tests {
     fn a_toolchain_mismatch_fails() -> TestResult {
         let (manifest, workflow) = files()?;
         let pin = pinned(&manifest)?;
-        let mutated =
-            manifest.replacen(&format!("rust = \"{pin}\""), "rust = \"0.0.0-mismatch\"", 1);
+        let mutated = manifest.replacen(
+            &format!("release = \"{pin}\""),
+            "release = \"0.0.0-mismatch\"",
+            1,
+        );
         assert_ne!(
             mutated, manifest,
             "the mutation must actually change the manifest"
@@ -668,16 +664,24 @@ mod tests {
         Ok(())
     }
 
+    /// #1282: the nightly is named in rust-toolchain.toml alone, so a workflow
+    /// that pins it is refused by name, and one that pins nothing is clean.
     #[test]
-    fn a_workflow_with_no_pin_is_refused_by_name() -> TestResult {
+    fn a_workflow_that_pins_the_nightly_is_refused_by_name() -> TestResult {
         let (manifest, workflow) = files()?;
-        let stripped = workflow.replace("toolchain: \"", "tool-chain: \"");
-        assert_ne!(stripped, workflow, "the mutation must remove every pin");
+        let (read, release) = (super::read_manifest(&manifest), pinned(&manifest)?);
+        let toolchain = std::fs::read_to_string(root().join("rust-toolchain.toml"))?;
+        let channel = toolchain.split('"').nth(1).ok_or("no channel")?;
+        let mutated = workflow.replacen(&format!("\"{release}\""), &format!("\"{channel}\""), 1);
         assert_eq!(
-            pin_problems(&super::read_manifest(&manifest), "ci.yml", &stripped),
-            vec!["ci.yml installs no pinned toolchain".to_owned()],
-            "a workflow with no pin is named, and nothing else is said"
+            pin_problems(&read, "ci.yml", &mutated),
+            vec![format!(
+                "ci.yml pins {{\"{channel}\"}}, but a workflow may pin only toolchain.release \
+                 \"{release}\"; the nightly is named in rust-toolchain.toml alone"
+            )]
         );
+        let stripped = workflow.replace("toolchain: \"", "tool-chain: \"");
+        assert!(pin_problems(&read, "ci.yml", &stripped).is_empty());
         Ok(())
     }
 

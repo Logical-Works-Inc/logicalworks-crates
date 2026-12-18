@@ -1,10 +1,12 @@
 # The image the Linux suites run in (ADR 0115): the `rust:<release>-trixie` the
 # suites already ran in (its util-linux 2.41 `setpriv` applies Landlock, #337),
-# plus the pinned nightly with the components `rust-toolchain.toml` names,
+# plus the nightly `rust-toolchain.toml` names, with its components,
 # cargo-nextest and sqlite3. A row that starts here installs none of them.
 #
-# The tag is the first 16 hex digits of this file's SHA-256, so a pin that
-# moves is a new tag and a tag never changes meaning. `ci-image.yml` builds a
+# The nightly is named in `rust-toolchain.toml` alone and arrives as the
+# NIGHTLY build argument; the tag is the first 16 hex digits of the SHA-256 of
+# this file and that one, so a pin that moves is a new tag and a tag never
+# changes meaning. `ci-image.yml` builds a
 # tag that does not exist yet; `ci.yml` runs a row in the tag it can pull and
 # falls back to the plain `rust` image, which `hosted-rust` then installs into.
 # The base is named by the digest of its multi-arch index, so the tag of this image
@@ -12,7 +14,7 @@
 # `tests/it/ci_image.rs` holds that digest and the pins below to the files they repeat.
 FROM rust:1.100.1-trixie@sha256:df62ac7989cb1de3fe91497ed50fdb5148534baafcb75bdabef0a5f7b965f7a2
 
-ARG NIGHTLY=nightly-2026-11-12
+ARG NIGHTLY
 ARG NEXTEST=0.9.149
 
 LABEL org.opencontainers.image.source="https://github.com/Logical-Works-Inc/logicalworks-crates"
@@ -22,7 +24,8 @@ RUN apt-get update -qq \
  && apt-get install -y -qq --no-install-recommends sqlite3 jq unzip \
  && rm -rf /var/lib/apt/lists/*
 
-RUN rustup toolchain install "${NIGHTLY}" --profile minimal --component clippy --component rustfmt
+RUN test -n "${NIGHTLY}" \
+ && rustup toolchain install "${NIGHTLY}" --profile minimal --component clippy --component rustfmt
 
 # The prebuilt release, checked against the SHA-256 of the tarball as fetched on
 # 2026-12-08, as `hosted-rust` checks kache: a swapped file never runs.

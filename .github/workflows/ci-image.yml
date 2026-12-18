@@ -1,7 +1,9 @@
 name: ci-image
 # Builds the image the Linux suites of ci.yml run in (ADR 0115). The tag is the
-# first 16 hex digits of the Dockerfile's SHA-256, the formula `ci.yml` uses to
-# look for it, so a tag that exists is never built again and never changes.
+# first 16 hex digits of the SHA-256 of the Dockerfile and rust-toolchain.toml,
+# the formula `ci.yml` uses to look for it, so a tag that exists is never built
+# again and never changes. The nightly comes from rust-toolchain.toml alone, as
+# a build argument, so a Dependabot bump of that file builds a new image.
 # `ci.yml` runs a row in the plain `rust` image until the tag it wants exists,
 # so a pull request that moves a pin is never held for this build.
 on:
@@ -10,10 +12,12 @@ on:
     paths:
       - .github/ci-image/Dockerfile
       - .github/workflows/ci-image.yml
+      - rust-toolchain.toml
   pull_request:
     paths:
       - .github/ci-image/Dockerfile
       - .github/workflows/ci-image.yml
+      - rust-toolchain.toml
   workflow_dispatch:
 
 permissions:
@@ -37,7 +41,7 @@ jobs:
         id: tag
         run: |
           set -euo pipefail
-          sum="$(sha256sum .github/ci-image/Dockerfile)"
+          sum="$(cat .github/ci-image/Dockerfile rust-toolchain.toml | sha256sum)"
           echo "image=ghcr.io/logical-works-inc/lgwks-ci:${sum:0:16}" >> "${GITHUB_OUTPUT}"
       - name: Log in to GHCR
         env:
@@ -54,8 +58,8 @@ jobs:
             echo "${IMAGE} exists; nothing to build"
             exit 0
           fi
-          docker build --pull -t "${IMAGE}" .github/ci-image
           pinned="$(awk -F'"' '/^channel/ { print $2 }' rust-toolchain.toml)"
+          docker build --pull --build-arg NIGHTLY="${pinned}" -t "${IMAGE}" .github/ci-image
           docker run --rm "${IMAGE}" sh -c "rustc +${pinned} --version && cargo +${pinned} clippy --version && cargo-nextest nextest --version && sqlite3 --version && setpriv --version && jq --version"
           docker push "${IMAGE}"
           docker image inspect "${IMAGE}" --format 'pushed {{.Id}} {{.Size}} bytes'

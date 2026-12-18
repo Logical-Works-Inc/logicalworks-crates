@@ -1,9 +1,11 @@
 //! Reading the lane table the parity check holds the workflow to: its
-//! `[toolchain]` and `[[lane]]` entries.
-//!
-//! It is not a general TOML parser. It reads exactly the constructs the file
-//! uses, and the parity check's own mutation tests are what show a missed
-//! construct: a reader that dropped a lane would fail them.
+//! `[toolchain]` and `[[lane]]` entries, through the one TOML reader the gate
+//! binaries share.
+
+#[path = "../shared/toml_subset.rs"]
+mod toml_subset;
+
+use toml_subset::{Table, list, raw, read_tables, text};
 
 /// One `[[lane]]` entry of the lane table.
 pub(super) struct Lane {
@@ -23,276 +25,79 @@ pub(super) struct Lane {
 
 /// The lane table.
 pub(super) struct Manifest {
-    /// `[toolchain] rust`, or empty when absent.
-    pub(super) rust: String,
     /// `[toolchain] release`, the stable toolchain release jobs pin, or empty
     /// when absent.
     pub(super) release: String,
+    /// How many lanes gate a merge: every lane but one that says `required = false`.
+    pub(super) required: usize,
     /// Every lane, in order.
     pub(super) lanes: Vec<Lane>,
 }
 
-/// Where the lane reader is.
-enum Table {
-    /// Before any table, or in one the check does not read.
-    Other,
-    /// Inside `[toolchain]`.
-    Toolchain,
-    /// Inside the latest `[[lane]]`.
-    Lane,
+/// The string under `key`, owned.
+fn owned(table: &Table, key: &str) -> Option<String> {
+    text(table, key).map(str::to_owned)
 }
 
-/// A TOML basic string's text from `raw` (escapes undone), with line
-/// continuations folded for the multi-line form.
-fn unescape(raw: &str, multiline: bool) -> String {
-    let mut out = String::new();
-    let mut chars = raw.chars().peekable();
-    while let Some(ch) = chars.next() {
-        if ch != '\\' {
-            out.push(ch);
-            continue;
-        }
-        match chars.next() {
-            Some('n') => out.push('\n'),
-            Some('t') => out.push('\t'),
-            Some('r') => out.push('\r'),
-            Some('"') => out.push('"'),
-            Some('\\') => out.push('\\'),
-            Some('\n') if multiline => {
-                while chars.peek().is_some_and(|next| next.is_whitespace()) {
-                    chars.next();
-                }
-            }
-            Some(other) => {
-                out.push('\\');
-                out.push(other);
-            }
-            None => out.push('\\'),
-        }
-    }
-    out
-}
-
-/// The text of a one-line basic string at the front of `rest` (after its opening
-/// quote), and what follows it.
-fn basic_string(rest: &str) -> Option<(String, &str)> {
-    let mut escaped = false;
-    for (index, ch) in rest.char_indices() {
-        if escaped {
-            escaped = false;
-        } else if ch == '\\' {
-            escaped = true;
-        } else if ch == '"' {
-            let body = rest.get(..index)?;
-            let after = rest.get(index.saturating_add(1)..)?;
-            return Some((unescape(body, false), after));
-        }
-    }
-    None
-}
-
-/// The byte index of an unescaped closing `"""` in `text`.
-fn closing_triple(text: &str) -> Option<usize> {
-    let mut escaped = false;
-    for (index, ch) in text.char_indices() {
-        if escaped {
-            escaped = false;
-        } else if ch == '\\' {
-            escaped = true;
-        } else if ch == '"' && text.get(index..)?.starts_with("\"\"\"") {
-            return Some(index);
-        }
-    }
-    None
-}
-
-/// The byte index of the closing `'''` of a literal string, which has no escapes.
-fn closing_literal(text: &str) -> Option<usize> {
-    text.find("'''")
-}
-
-/// The kind of multi-line string being read.
-#[derive(Clone, Copy)]
-enum Multiline {
-    /// `"""`: escapes apply.
-    Basic,
-    /// `'''`: the text is taken as written.
-    Literal,
-}
-
-/// The strings a multi-line string holds, starting after its opening quotes.
-fn read_multiline(lines: &[&str], cursor: &mut usize, after: &str, kind: Multiline) -> Vec<String> {
-    let close = match kind {
-        Multiline::Basic => closing_triple,
-        Multiline::Literal => closing_literal,
+/// One `[[lane]]` table as the check reads it; `surfaces` is `local` when unset,
+/// and either a spaced string or an array.
+fn lane(table: &Table) -> Lane {
+    let written: Vec<&str> = match (text(table, "surfaces"), list(table, "surfaces")) {
+        (Some(spaced), _) => spaced.split_whitespace().collect(),
+        (None, Some(items)) => items
+            .iter()
+            .flat_map(|item| item.split_whitespace())
+            .collect(),
+        (None, None) => vec!["local"],
     };
-    let mut body = String::new();
-    let mut current = after;
-    loop {
-        if let Some(end) = close(current) {
-            if let Some(piece) = current.get(..end) {
-                body.push_str(piece);
-            }
-            break;
-        }
-        body.push_str(current);
-        body.push('\n');
-        *cursor = cursor.saturating_add(1);
-        match lines.get(*cursor) {
-            Some(next) => current = next,
-            None => break,
-        }
-    }
-    let trimmed = match body.strip_prefix('\n') {
-        Some(rest) => rest,
-        None => &body,
-    };
-    match kind {
-        Multiline::Basic => vec![unescape(trimmed, true)],
-        Multiline::Literal => vec![trimmed.to_owned()],
+    Lane {
+        id: match text(table, "id") {
+            Some(id) => id.to_owned(),
+            None => String::new(),
+        },
+        surfaces: written.into_iter().map(str::to_owned).collect(),
+        command: owned(table, "command"),
+        builtin: owned(table, "builtin"),
+        ci_step: owned(table, "ci_step"),
+        ci_job: owned(table, "ci_job"),
     }
 }
 
-/// The strings of an array that starts at `first`, which may continue over lines.
-fn read_array(lines: &[&str], cursor: &mut usize, first: &str) -> Vec<String> {
-    let mut strings = Vec::new();
-    let mut current = first;
-    loop {
-        let mut rest = current;
-        while let Some(open) = rest.find('"') {
-            let Some(tail) = rest.get(open.saturating_add(1)..) else {
-                break;
-            };
-            match basic_string(tail) {
-                Some((text, after)) => {
-                    strings.push(text);
-                    rest = after;
-                }
-                None => break,
-            }
-        }
-        if current.contains(']') {
-            break;
-        }
-        *cursor = cursor.saturating_add(1);
-        match lines.get(*cursor) {
-            Some(next) => current = next,
-            None => break,
-        }
+/// Reads `[toolchain] release` and every `[[lane]]` of the lane table.
+pub(super) fn read_manifest(source: &str) -> Manifest {
+    let tables = read_tables(source);
+    let release = tables
+        .iter()
+        .filter(|table| !table.array && table.path == "toolchain")
+        .find_map(|table| text(table, "release"));
+    Manifest {
+        release: match release {
+            Some(release) => release.to_owned(),
+            None => String::new(),
+        },
+        required: tables
+            .iter()
+            .filter(|table| table.array && table.path == "lane")
+            .filter(|table| raw(table, "required") != Some("false"))
+            .count(),
+        lanes: tables
+            .iter()
+            .filter(|table| table.array && table.path == "lane")
+            .map(lane)
+            .collect(),
     }
-    strings
 }
 
-/// Reads the value after `=` on `lines[*cursor]`, advancing `cursor` past every
-/// line a multi-line string or array consumes. Non-string values read as none.
-fn read_value(lines: &[&str], cursor: &mut usize, first: &str) -> Vec<String> {
-    let first = first.trim_start();
-    if let Some(after) = first.strip_prefix("\"\"\"") {
-        return read_multiline(lines, cursor, after, Multiline::Basic);
+#[cfg(test)]
+mod tests {
+    /// A lane gates a merge unless it says `required = false`, as `ci-local`
+    /// reads it; a quoted "false" is not the boolean.
+    #[test]
+    fn a_lane_is_required_unless_it_says_false() {
+        let manifest = super::read_manifest(
+            "[[lane]]\nid = \"a\"\n[[lane]]\nid = \"b\"\nrequired = false\n\
+             [[lane]]\nid = \"c\"\nrequired = true\n[[lane]]\nid = \"d\"\nrequired = \"false\"\n",
+        );
+        assert_eq!((manifest.lanes.len(), manifest.required), (4, 3));
     }
-    if let Some(after) = first.strip_prefix("'''") {
-        return read_multiline(lines, cursor, after, Multiline::Literal);
-    }
-    if let Some(after) = first.strip_prefix('\'') {
-        return match after.find('\'').and_then(|end| after.get(..end)) {
-            Some(text) => vec![text.to_owned()],
-            None => Vec::new(),
-        };
-    }
-    if let Some(after) = first.strip_prefix('"') {
-        return match basic_string(after) {
-            Some((text, _)) => vec![text],
-            None => Vec::new(),
-        };
-    }
-    if first.starts_with('[') {
-        return read_array(lines, cursor, first);
-    }
-    Vec::new()
-}
-
-/// Reads `[toolchain] rust` and `release`, and every `[[lane]]` of the lane table.
-pub(super) fn read_manifest(text: &str) -> Manifest {
-    let lines: Vec<&str> = text.lines().collect();
-    let mut manifest = Manifest {
-        rust: String::new(),
-        release: String::new(),
-        lanes: Vec::new(),
-    };
-    let mut table = Table::Other;
-    let mut cursor = 0_usize;
-    while let Some(line) = lines.get(cursor) {
-        let trimmed = line.trim();
-        if trimmed.is_empty() || trimmed.starts_with('#') {
-            cursor = cursor.saturating_add(1);
-            continue;
-        }
-        if trimmed == "[[lane]]" {
-            manifest.lanes.push(Lane {
-                id: String::new(),
-                surfaces: vec!["local".to_owned()],
-                command: None,
-                builtin: None,
-                ci_step: None,
-                ci_job: None,
-            });
-            table = Table::Lane;
-            cursor = cursor.saturating_add(1);
-            continue;
-        }
-        if trimmed.starts_with('[') && trimmed.ends_with(']') {
-            table = if trimmed == "[toolchain]" {
-                Table::Toolchain
-            } else {
-                Table::Other
-            };
-            cursor = cursor.saturating_add(1);
-            continue;
-        }
-        let Some((key, value_text)) = trimmed.split_once('=') else {
-            cursor = cursor.saturating_add(1);
-            continue;
-        };
-        let key = key.trim();
-        let strings = read_value(&lines, &mut cursor, value_text);
-        let first = strings.first().cloned();
-        match table {
-            Table::Toolchain if key == "rust" => {
-                if let Some(rust) = first {
-                    manifest.rust = rust;
-                }
-            }
-            Table::Toolchain if key == "release" => {
-                if let Some(release) = first {
-                    manifest.release = release;
-                }
-            }
-            Table::Lane => {
-                if let Some(lane) = manifest.lanes.last_mut() {
-                    match key {
-                        "id" => {
-                            if let Some(id) = first {
-                                lane.id = id;
-                            }
-                        }
-                        "surfaces" => {
-                            lane.surfaces = strings
-                                .iter()
-                                .flat_map(|text| text.split_whitespace())
-                                .map(str::to_owned)
-                                .collect();
-                        }
-                        "command" => lane.command = first,
-                        "builtin" => lane.builtin = first,
-                        "ci_step" => lane.ci_step = first,
-                        "ci_job" => lane.ci_job = first,
-                        _ => {}
-                    }
-                }
-            }
-            Table::Toolchain | Table::Other => {}
-        }
-        cursor = cursor.saturating_add(1);
-    }
-    manifest
 }

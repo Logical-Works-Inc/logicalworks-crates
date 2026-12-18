@@ -6,7 +6,8 @@
 //! 5,878 job-seconds, and every row paid both. The nextest project documents
 //! the fix: build the toolchain into the image once and run partitions of the
 //! build (https://nexte.st/docs/ci-features/archiving/). Requirement proved:
-//! the image holds the pins the workflow and the action repeat, `ci.yml` runs
+//! the image holds the nightly `rust-toolchain.toml` alone names (#1282) and
+//! the pins the workflow and the action repeat, `ci.yml` runs
 //! a row in the tag it can pull and falls back to the plain Rust image when it
 //! cannot, `hosted-rust` installs only what the image lacks, and the image is
 //! built only for a tag that does not exist, only from this repository.
@@ -53,7 +54,18 @@ struct Pins<'files> {
     toolchain: &'files str,
     action: &'files str,
     ci: &'files str,
+    image: &'files str,
 }
+
+/// How `ci.yml` and `ci-image.yml` both name the tag: a hash of the two files
+/// the image is built from, so a nightly bump is a new tag.
+const TAG_HASH: &str = "sum=\"$(cat .github/ci-image/Dockerfile rust-toolchain.toml | sha256sum)\"";
+
+/// How `ci-image.yml` hands the image the nightly `rust-toolchain.toml` names.
+const NIGHTLY_ARG: [&str; 2] = [
+    "pinned=\"$(awk -F'\"' '/^channel/ { print $2 }' rust-toolchain.toml)\"",
+    "--build-arg NIGHTLY=\"${pinned}\"",
+];
 
 /// Every way the files let the image drift from what they repeat, by name.
 fn drift(pins: &Pins<'_>) -> Vec<String> {
@@ -63,27 +75,20 @@ fn drift(pins: &Pins<'_>) -> Vec<String> {
         toolchain,
         action,
         ci,
+        image,
     } = *pins;
     let mut found = Vec::new();
-    let (Ok(release), Ok(nightly), Ok(channel)) = (
-        quoted(lanes, "release"),
-        quoted(lanes, "rust"),
-        quoted(toolchain, "channel"),
-    ) else {
+    let (Ok(release), Ok(_)) = (quoted(lanes, "release"), quoted(toolchain, "channel")) else {
         return vec!["a pin file names no toolchain".to_owned()];
     };
-    if channel != nightly {
-        found.push(format!(
-            "rust-toolchain.toml pins {channel}, the lanes {nightly}"
-        ));
-    }
     if !dockerfile.contains(&format!("\nFROM rust:{release}-trixie@{BASE_DIGEST}\n")) {
         found.push(format!(
             "the image is not built FROM rust:{release}-trixie@{BASE_DIGEST}"
         ));
     }
-    if !dockerfile.contains(&format!("\nARG NIGHTLY={nightly}\n")) {
-        found.push(format!("the image does not bake {nightly}"));
+    if !dockerfile.contains("\nARG NIGHTLY\n") || !NIGHTLY_ARG.iter().all(|arg| image.contains(arg))
+    {
+        found.push("the image does not take the nightly from rust-toolchain.toml".to_owned());
     }
     let nextest = action
         .lines()
@@ -124,41 +129,116 @@ fn drift(pins: &Pins<'_>) -> Vec<String> {
             "the image step falls back to nothing but rust:{release}-trixie@{BASE_DIGEST}"
         ));
     }
-    if !ci.contains("sha256sum .github/ci-image/Dockerfile") || !ci.contains("${sum:0:16}") {
-        found.push("ci.yml does not name the tag by the Dockerfile's hash".to_owned());
+    for (name, text) in [("ci.yml", ci), ("ci-image.yml", image)] {
+        if !text.contains(TAG_HASH) || !text.contains("${sum:0:16}") {
+            found.push(format!(
+                "{name} does not name the tag by the hash of the Dockerfile and rust-toolchain.toml"
+            ));
+        }
     }
     found
 }
 
+/// The committed files the image's pins are held to, read whole.
+struct Committed {
+    dockerfile: String,
+    lanes: String,
+    toolchain: String,
+    action: String,
+    ci: String,
+    image: String,
+}
+
+impl Committed {
+    fn read() -> Result<Self, Box<dyn Error>> {
+        Ok(Self {
+            dockerfile: read(".github/ci-image/Dockerfile")?,
+            lanes: read("scripts/gate-lanes.toml")?,
+            toolchain: read("rust-toolchain.toml")?,
+            action: read(".github/actions/hosted-rust/action.yml")?,
+            ci: read(".github/workflows/ci.yml")?,
+            image: read(".github/workflows/ci-image.yml")?,
+        })
+    }
+
+    fn pins(&self) -> Pins<'_> {
+        Pins {
+            dockerfile: &self.dockerfile,
+            lanes: &self.lanes,
+            toolchain: &self.toolchain,
+            action: &self.action,
+            ci: &self.ci,
+            image: &self.image,
+        }
+    }
+}
+
+/// #1282: the image's tag hashes `rust-toolchain.toml` in both workflows, and
+/// the image takes its nightly from that file, so a bump of it is a new image.
 #[test]
-fn the_image_pins_what_hosted_rust_installs() -> TestResult {
-    let dockerfile = read(".github/ci-image/Dockerfile")?;
-    let lanes = read("scripts/gate-lanes.toml")?;
-    let toolchain = read("rust-toolchain.toml")?;
-    let action = read(".github/actions/hosted-rust/action.yml")?;
-    let ci = read(".github/workflows/ci.yml")?;
-    let committed = Pins {
-        dockerfile: &dockerfile,
-        lanes: &lanes,
-        toolchain: &toolchain,
-        action: &action,
-        ci: &ci,
-    };
+fn the_image_follows_rust_toolchain_toml() -> TestResult {
+    let files = Committed::read()?;
+    let committed = files.pins();
+    let (ci, image) = (&files.ci, &files.image);
     assert_eq!(
         drift(&committed),
         Vec::<String>::new(),
         "the committed files"
     );
-    let image = read(".github/workflows/ci-image.yml")?;
+    for (name, unhashed) in [("ci.yml", ci), ("ci-image.yml", image)] {
+        let broken = unhashed.replacen("Dockerfile rust-toolchain.toml |", "Dockerfile |", 1);
+        assert_ne!(&broken, unhashed, "the control edits a real line of {name}");
+        let pins = match name {
+            "ci.yml" => Pins {
+                ci: &broken,
+                ..committed
+            },
+            _ => Pins {
+                image: &broken,
+                ..committed
+            },
+        };
+        let found = drift(&pins);
+        assert!(
+            found
+                .iter()
+                .any(|problem| problem.contains(&format!("{name} does not name the tag"))),
+            "{found:?}"
+        );
+    }
+    let unpassed = image.replacen(" --build-arg NIGHTLY=\"${pinned}\"", "", 1);
+    assert_ne!(
+        &unpassed, image,
+        "the control edits a real line of ci-image.yml"
+    );
+    let found = drift(&Pins {
+        image: &unpassed,
+        ..committed
+    });
     assert!(
-        image.contains("sha256sum .github/ci-image/Dockerfile") && image.contains("${sum:0:16}"),
-        "ci-image.yml names the tag the way ci.yml looks for it"
+        found
+            .iter()
+            .any(|problem| problem.contains("does not take the nightly")),
+        "{found:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn the_image_pins_what_hosted_rust_installs() -> TestResult {
+    let files = Committed::read()?;
+    let committed = files.pins();
+    let (dockerfile, ci) = (&files.dockerfile, &files.ci);
+    assert_eq!(
+        drift(&committed),
+        Vec::<String>::new(),
+        "the committed files"
     );
     let controls = [
         (
-            "ARG NIGHTLY=nightly-2026-11-12",
-            "ARG NIGHTLY=nightly-2026-11-11",
-            "does not bake",
+            "\nARG NIGHTLY\n",
+            "\nARG NIGHTLY=nightly-2026-11-11\n",
+            "does not take the nightly",
         ),
         (
             "FROM rust:1.100.1-trixie",
@@ -183,7 +263,7 @@ fn the_image_pins_what_hosted_rust_installs() -> TestResult {
     ];
     for (from, to, named) in controls {
         let broken = dockerfile.replacen(from, to, 1);
-        assert_ne!(broken, dockerfile, "the control edits a real line: {from}");
+        assert_ne!(&broken, dockerfile, "the control edits a real line: {from}");
         let found = drift(&Pins {
             dockerfile: &broken,
             ..committed
@@ -198,7 +278,7 @@ fn the_image_pins_what_hosted_rust_installs() -> TestResult {
         "image: \"rust:1.100.1-trixie\"",
         1,
     );
-    assert_ne!(loose, ci, "the control edits a real line");
+    assert_ne!(&loose, ci, "the control edits a real line");
     let found = drift(&Pins {
         ci: &loose,
         ..committed
@@ -209,6 +289,49 @@ fn the_image_pins_what_hosted_rust_installs() -> TestResult {
             .any(|problem| problem.contains("take its image")),
         "{found:?}"
     );
+    Ok(())
+}
+
+/// Every file under `dir`, at any depth, whose bytes hold `needle`, sorted.
+fn naming(dir: &Path, needle: &str) -> Result<Vec<PathBuf>, Box<dyn Error>> {
+    let mut found = Vec::new();
+    let mut pending = vec![dir.to_path_buf()];
+    while let Some(next) = pending.pop() {
+        for entry in fs::read_dir(&next)? {
+            let path = entry?.path();
+            if path.is_dir() {
+                pending.push(path);
+            } else if fs::read(&path)?
+                .windows(needle.len())
+                .any(|window| window == needle.as_bytes())
+            {
+                found.push(path);
+            }
+        }
+    }
+    found.sort();
+    Ok(found)
+}
+
+/// Source: Dependabot PR 1282, which bumped `rust-toolchain.toml` alone while
+/// twenty workflow pins, the lane table and the image still named the old
+/// nightly, so the bump went red. The nightly is named in that one file: no
+/// workflow, action, image or script repeats it, and a second copy is found.
+#[test]
+fn the_nightly_is_named_in_rust_toolchain_toml_alone() -> TestResult {
+    let channel = quoted(&read("rust-toolchain.toml")?, "channel")?.to_owned();
+    let mut copies = naming(&repo().join(".github"), &channel)?;
+    copies.extend(naming(&repo().join("scripts"), &channel)?);
+    assert_eq!(copies, Vec::<PathBuf>::new(), "files that repeat {channel}");
+    let scratch = Bare::new("second-nightly")?;
+    let copy = scratch.root.join("bin").join("ci.yml");
+    fs::write(&copy, format!("          toolchain: \"{channel}\"\n"))?;
+    assert_eq!(
+        naming(&scratch.root, &channel)?,
+        vec![copy],
+        "a second copy is found"
+    );
+    fs::remove_dir_all(&scratch.root)?;
     Ok(())
 }
 
@@ -407,6 +530,7 @@ fn a_row_runs_in_the_baked_tag_it_can_pull_and_in_the_plain_image_when_it_cannot
     let lanes = read("scripts/gate-lanes.toml")?;
     let release = quoted(&lanes, "release")?;
     let dockerfile = read(".github/ci-image/Dockerfile")?;
+    let toolchain = read("rust-toolchain.toml")?;
     let tag = "ghcr.io/logical-works-inc/lgwks-ci:";
     for (case, answers, baked) in [
         ("published", 0, true),
@@ -428,6 +552,7 @@ fn a_row_runs_in_the_baked_tag_it_can_pull_and_in_the_plain_image_when_it_cannot
         let dir = bare.root.join(".github/ci-image");
         fs::create_dir_all(&dir)?;
         fs::write(dir.join("Dockerfile"), &dockerfile)?;
+        fs::write(bare.root.join("rust-toolchain.toml"), &toolchain)?;
         let written = bare.run(&body, &[])?;
         let image = written.get("image").ok_or("the step names no image")?;
         if baked {

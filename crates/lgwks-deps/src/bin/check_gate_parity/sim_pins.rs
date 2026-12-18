@@ -2,9 +2,10 @@
 //! pins, sets it to a version the manifest does not name, and the checker must
 //! name that version in that workflow and say nothing about the other one.
 //!
-//! Source: the drift rule 4 exists for (dependabot PR 730 moved
-//! `rust-toolchain.toml` alone and left twenty pins behind) and the one pin the
-//! checker could not see, `pages.yml`, which it never read. The draw is
+//! Source: the drift rule 4 exists for (dependabot PRs 730 and 1282 moved
+//! `rust-toolchain.toml` alone and left twenty pins behind, so the nightly now
+//! lives there alone) and the one pin the checker could not see, `pages.yml`,
+//! which it never read. The draw is
 //! `lgwks_std::seeded`, so a failing seed replays exactly: no clock, no hash
 //! order and no thread is in the sweep.
 //!
@@ -12,53 +13,13 @@
 //! the toolchain must carry the wrapper `.cargo/config.toml` runs.
 
 use std::collections::BTreeSet;
-use std::error::Error;
-use std::fmt;
-use std::io;
-use std::path::Path;
 
-use lgwks_std::seeded::{DrawError, Seeded};
+use lgwks_std::seeded::Seeded;
 
+use super::sim_lane_split::{SimError, read_repo};
 use super::{
     MANIFEST_REL, Manifest, PAGES_REL, WORKFLOW_REL, pin_problems, read_manifest, wrapper,
 };
-
-/// Why a simulation could not read or draw what it needs.
-#[derive(Debug)]
-enum SimError {
-    /// A repository file could not be read.
-    Read(io::Error),
-    /// The seeded stream refused a draw.
-    Draw(DrawError),
-    /// The workflow text is not shaped as a drift assumes.
-    Shape(&'static str),
-}
-
-impl fmt::Display for SimError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match *self {
-            Self::Read(ref cause) => write!(formatter, "reading a repository file: {cause}"),
-            Self::Draw(ref cause) => write!(formatter, "the seeded stream refused: {cause}"),
-            Self::Shape(what) => {
-                write!(formatter, "the workflow is not shaped for a drift: {what}")
-            }
-        }
-    }
-}
-
-impl Error for SimError {}
-
-impl From<io::Error> for SimError {
-    fn from(cause: io::Error) -> Self {
-        Self::Read(cause)
-    }
-}
-
-impl From<DrawError> for SimError {
-    fn from(cause: DrawError) -> Self {
-        Self::Draw(cause)
-    }
-}
 
 /// What every test here returns.
 type TestResult = Result<(), SimError>;
@@ -78,12 +39,6 @@ struct Drift {
     mutated: String,
     /// The version no manifest names.
     bogus: String,
-}
-
-/// A committed file of the repository, by its path from the root.
-fn read_repo(rel: &str) -> Result<String, SimError> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    Ok(std::fs::read_to_string(root.join(rel))?)
 }
 
 /// A workflow the checker holds to the manifest.
@@ -211,15 +166,15 @@ fn sim_one_drifted_pin_in_either_workflow_is_named_and_the_other_stays_clean() -
     Ok(())
 }
 
-/// ADR 0066: pull requests build on the nightly `rust`, the jobs that prove a
-/// release on the stable `release`. A workflow pinning either is clean; a third
-/// version is named, and only it.
+/// ADR 0066: pull requests build on the nightly `rust-toolchain.toml` names,
+/// the jobs that prove a release on the stable `release`. A workflow pinning the
+/// stable is clean; any other version is named, and only it.
 #[test]
 fn a_release_pin_is_accepted_and_a_third_pin_is_refused() -> TestResult {
     let pins = read_manifest(&read_repo(MANIFEST_REL)?);
     assert!(
-        !pins.release.is_empty() && pins.release != pins.rust,
-        "the lane table names a stable release toolchain beside the nightly"
+        !pins.release.is_empty(),
+        "the lane table names a stable release toolchain"
     );
     let release_only = format!("{MARKER}{}\"\n", pins.release);
     assert_eq!(
