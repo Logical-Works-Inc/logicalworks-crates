@@ -96,6 +96,9 @@ mod ci_compile_cache;
 mod ci_image;
 /// The shipped `ci-receipt` binary, driven on real failed-job logs.
 mod ci_receipt_cli;
+/// A toolchain bump warmed on `main` before it queues.
+#[cfg(unix)]
+mod ci_toolchain_warm;
 /// The pull-request and merge-queue speeds of ci.yml, and the verdict between them.
 #[cfg(unix)]
 mod ci_two_speed;

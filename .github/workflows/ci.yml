@@ -22,6 +22,14 @@ on:
   # `gh workflow run ci.yml --ref main` starts it; a run on `main` takes the
   # `main` paths of the file (the cache saves, the receipts upload).
   workflow_dispatch:
+    inputs:
+      toolchain:
+        # .github/actions/warm-toolchain: `main` saves a bump's caches before
+        # the bump queues; the Dependabot workflow dispatches it.
+        description: A dated nightly to warm the caches for, such as nightly-2026-12-14.
+        required: false
+        default: ""
+        type: string
 
 # WORKFLOW.md §12 is this workflow's specification: the nine axes it is held
 # to, the budget, and the measurements behind the layout below.
@@ -123,6 +131,9 @@ jobs:
       own: ${{ steps.classify.outputs.own }}
     steps:
       - uses: actions/checkout@v7.0.1
+      # Before the image tag is taken, so a warm run asks for the image the bump will.
+      - name: Warm a toolchain bump on a dispatched main run
+        uses: ./.github/actions/warm-toolchain
       # ADR 0115: the Linux rows run in an image that holds the pinned nightly,
       # nextest and sqlite3. Its tag is the Dockerfile's hash, the formula
       # `ci-image.yml` builds it by. A tag the registry does not answer for,
