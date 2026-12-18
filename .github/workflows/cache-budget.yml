@@ -6,7 +6,11 @@ name: cache-budget
 # the builds that set the wall (`save-cache` in hosted-rust); this deletes
 # every entry the latest completed main runs did not touch, so a moved
 # lockfile's old set never sits beside the new one, and it fails, naming the
-# largest entries, when the current set alone passes the budget.
+# largest entries, when the current set alone passes the budget. Main also
+# saves one workspace layer per commit (`v0-ws-`, ADR 0128): only the newest of
+# each key family is kept, and layers are shed oldest first before the budget
+# fails, since main remakes one on its next push and a dependency build costs
+# every job its cold compile.
 on:
   workflow_run:
     workflows: [ci, logical_ci]
@@ -31,7 +35,9 @@ jobs:
     timeout-minutes: 5
     env:
       GH_TOKEN: ${{ github.token }}
-      # 9 GiB: one GiB under GitHub's cap, so a run's saves never evict.
+      # 9 GiB: one GiB under GitHub's cap, so a run's saves never evict. The
+      # step reads the repository's cap and keeps that one GiB under it; this is
+      # the budget when the cap cannot be read.
       BUDGET_BYTES: "9663676416"
       # The workflows whose jobs save a dependency build from main.
       SAVING_WORKFLOWS: ci.yml logical_ci.yml
@@ -43,6 +49,14 @@ jobs:
         run: |
           set -euo pipefail
           api="repos/${GITHUB_REPOSITORY}/actions"
+          limit="$(gh api "${api}/cache/storage-limit" --jq '.max_cache_size_gb' 2>/dev/null || true)"
+          # Read as decimal (bash takes `010` for octal 8) and bounded, so a
+          # cap no plan offers cannot wrap the budget negative.
+          if [[ "${limit}" =~ ^[0-9]{1,6}$ ]] && (( 10#${limit} > 1 && 10#${limit} <= 100000 )); then
+            BUDGET_BYTES=$(( (10#${limit} - 1) * 1073741824 ))
+          else
+            echo "::notice::the cache cap could not be read; the budget stays ${BUDGET_BYTES} bytes"
+          fi
           # Each saving workflow's latest main run that ran its jobs, failed
           # included: every job restores before it runs and rust-cache saves on
           # failure, so an entry it restored or saved was touched at or after
@@ -109,10 +123,15 @@ jobs:
             fi
           done
           gh api --paginate "${api}/caches?per_page=100" --jq '.actions_caches[]' | jq -s . > "${RUNNER_TEMP}/caches.json"
-          # A pull request's entry and a main entry no current run touched.
+          # A pull request's entry, a main entry no current run touched, and a
+          # workspace layer a newer commit's layer of its family replaced: the
+          # family is the key without its last field, the commit.
           jq -r --arg cutoff "${cutoff}" '
             def stamp: sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601;
-            .[] | select(.ref != "refs/heads/main"
+            ([.[] | select(.ref == "refs/heads/main" and (.key | startswith("v0-ws-")))]
+              | group_by(.key | sub("-[^-]*$"; "")) | map(sort_by(.created_at) | .[:-1][].id)) as $replaced
+            | .[] | select(.ref != "refs/heads/main"
+              or (.id as $id | any($replaced[]; . == $id))
               or ($cutoff != "" and (.last_accessed_at | stamp) < ($cutoff | stamp)))
             | "\(.id)\t\(.size_in_bytes)\t\(.ref)\t\(.key)"' "${RUNNER_TEMP}/caches.json" > "${RUNNER_TEMP}/prune.tsv"
           while IFS=$'\t' read -r id size ref key; do
@@ -126,14 +145,23 @@ jobs:
           total="$(jq '[.[].size_in_bytes] | add // 0' "${RUNNER_TEMP}/caches.json")"
           echo "cache: ${total} bytes in $(jq length "${RUNNER_TEMP}/caches.json") entries, budget ${BUDGET_BYTES}"
           # Until every saving workflow has passed on one commit, the old set
-          # is still the latest some workflow touched, and the next run prunes it.
+          # is still the latest some workflow touched, and the next run prunes
+          # it; a layer shed against that total would be lost for nothing.
           distinct="$(printf '%s\n' ${shas} | sort -u | wc -l)"
           if [ -z "${cutoff}" ] || [ "${distinct}" -ne 1 ]; then
             echo "::notice::the saving workflows last passed on different commits; the budget is held on the next run"
             exit 0
           fi
-          # Two full sets cannot fit beside each other: GitHub evicts main's
-          # older set by last use as the warm run saves, and the bump retires it.
+          jq -r '[.[] | select(.key | startswith("v0-ws-"))] | sort_by(.created_at) | .[]
+            | "\(.id)\t\(.size_in_bytes)\t\(.key)"' "${RUNNER_TEMP}/caches.json" > "${RUNNER_TEMP}/layers.tsv"
+          while [ "${total}" -gt "${BUDGET_BYTES}" ] && IFS=$'\t' read -r id size key; do
+            if gh api -X DELETE "${api}/caches/${id}" --silent; then
+              total=$(( total - size ))
+              echo "deleted the workspace layer ${key} (${size} bytes) to hold the budget"
+            fi
+          done < "${RUNNER_TEMP}/layers.tsv"
+          # A warm set beside main's is two toolchains' sets for one bump; the
+          # bump retires the old one, so the budget is held once a push carries it.
           if [ -n "${warm}" ]; then
             echo "::notice::a warm set waits for its bump; the budget is held once a main push carries it"
             exit 0

@@ -66,4 +66,8 @@ Every architecture decision in this repository is a record here, and the record 
 | [0049](0049-a-run-carries-its-store-definition-and-effect-policy-on-its-scope.md) | A run carries its store, definition and effect policy on its scope |
 | [0050](0050-request-options-debug-names-headers-without-values.md) | Request options Debug names headers without values |
 
-Records 0051 on are in [the second part of the index](index/part-2.md).
+Records 0051 to 0127 are in [the second part of the index](index/part-2.md), which is full. Later records:
+
+| Record | Decision |
+|---|---|
+| [0128](0128-main-saves-the-workspace-crates-build-and-every-row-lays-it-over-its-dependencies.md) | Main saves the workspace crates' build, and every row lays it over its dependencies |

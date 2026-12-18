@@ -590,7 +590,8 @@ mod tests {
         }
         let (Some(cache), Some(base)) = (
             action.find("id: rust-cache\n"),
-            action.find("uses: actions/cache/restore@"),
+            // By its id: the workspace layer (ADR 0128) is a second restore.
+            action.find("id: base-build\n      uses: actions/cache/restore@"),
         ) else {
             problems.push("hosted-rust restores no base build after rust-cache".to_owned());
             return problems;

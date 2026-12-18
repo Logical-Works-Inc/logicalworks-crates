@@ -305,6 +305,9 @@ jobs:
           # another rustc, so this job restored it and compiled all 218 crates
           # cold on every run (runs 45430022570, 45434287873, ADR 0086).
           cache-key: all-targets
+          # Main's build of the workspace crates: 222 s of this job compiled
+          # them again (queue run 50282535625, ADR 0128).
+          workspace-cache: "true"
       # `--timings` records what each unit costs, the measurement every cut to
       # the cold build is judged by. The job proves every target compiles and
       # links; it runs nothing, so it builds under `ci-bot` (dependencies at
@@ -587,6 +590,10 @@ jobs:
           # slice built in 229 s against 63 s without (run 49572501339), past the
           # queue's 5-minute limit (ADR 0127).
           kache: ${{ github.event_name == 'push' && 'true' || 'false' }}
+          # A shard compiled the workspace crates for 73 to 101 s (queue run
+          # 50282535625). A group row's cfg is not in cargo's fingerprint, so
+          # one group's layer would pass for another's (ADR 0128).
+          workspace-cache: ${{ matrix.it_group && 'false' || 'true' }}
           nextest: "true"
       # A group row compiles its workspace wrapper before any cargo call.
       - name: Prepare the checkout
