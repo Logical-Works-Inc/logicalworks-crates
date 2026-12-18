@@ -32,11 +32,32 @@ const CALLS: [(&str, &str); 12] = [
     ("a backslash path", "- uses: .\\ci\\steps"),
 ];
 
-/// Local paths no committed action answers to, as `(label, line, needle)`.
-const LOST: [(&str, &str, &str); 3] = [
+/// Local paths no committed action answers to, and `uses` values in a form the
+/// gate does not read, as `(label, line, needle)`.
+const LOST: [(&str, &str, &str); 7] = [
     ("no such directory", "- uses: ./ci/missing", "ci/missing"),
     ("a climb out of the repo", "- uses: ./../steps", "../steps"),
     ("in a flow mapping", "- {uses: ./ci/gone}", "ci/gone"),
+    (
+        "the value on the next line",
+        "- uses:\n        ./ci/steps",
+        "does not read",
+    ),
+    (
+        "a folded block scalar",
+        "- uses: >-\n        ./ci/steps",
+        "does not read",
+    ),
+    ("an alias", "- uses: *step", "does not read"),
+    ("a tag", "- uses: !!str ./ci/steps", "does not read"),
+];
+
+/// Paths a plain block scalar carries whole, as `(label, line, directory)`: YAML
+/// keeps the blank or the comma inside the value, so the runner runs that
+/// directory and never the decoy at `ci/steps`.
+const WHOLE: [(&str, &str, &str); 2] = [
+    ("a blank in the path", "- uses: ./ci/steps x", "ci/steps x"),
+    ("a comma in the path", "- uses: ./ci/steps,x", "ci/steps,x"),
 ];
 
 /// A composite action that runs hosted-rust pinned to `pin`.
@@ -117,4 +138,35 @@ fn sim_a_local_action_the_gate_cannot_find_is_a_refusal_that_names_it() -> TestR
     fs::remove_file(tree.root.join(".github/workflows/zz-sim.yml"))?;
     tree.finish()?;
     settle(missed, "a local action the gate skipped without a word")
+}
+
+#[test]
+fn sim_a_path_with_a_blank_or_a_comma_is_read_whole_never_cut_to_a_decoy() -> TestResult {
+    // Story: an agent puts its steps in `ci/steps x` and pins last month's nightly
+    // there, beside a clean `ci/steps` that pins the release. YAML reads
+    // `- uses: ./ci/steps x` as one plain scalar, so the runner runs the stale
+    // action; a reader that cuts the value at the blank judges the decoy and
+    // calls the tree green. The gate must judge the directory the runner runs.
+    let mut missed = Vec::new();
+    let (current, release) = (read("rust-toolchain.toml")?, release_pin()?);
+    let tree = Tree::new("stranger-uses-whole")?;
+    replay_sweep("local-uses-whole", 1, |rng: &mut Rng, trace| {
+        let stale = another(&nightly(rng))?;
+        if current.contains(&stale) {
+            return refuse(format!("{stale} is the channel rust-toolchain.toml names"));
+        }
+        for (label, call, dir) in WHOLE {
+            put(&tree, "ci/steps/action.yml", &composite(&release))?;
+            put(&tree, &format!("{dir}/action.yml"), &composite(&stale))?;
+            put(&tree, ".github/workflows/zz-sim.yml", &caller(call))?;
+            let verdict = tree.parity()?;
+            trace.record(&format!("{label} {:?}", verdict.code));
+            missed.extend(unrefused(&format!("{label} ({call})"), &verdict, &[&stale]));
+            fs::remove_dir_all(tree.root.join("ci"))?;
+        }
+        Ok(())
+    })?;
+    fs::remove_file(tree.root.join(".github/workflows/zz-sim.yml"))?;
+    tree.finish()?;
+    settle(missed, "a path the gate cut short and judged a decoy for")
 }

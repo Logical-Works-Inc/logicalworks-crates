@@ -284,17 +284,34 @@ pub(crate) fn workflow_files(root: &Path) -> Result<Vec<String>, ParityError> {
 /// The names a composite action's file may take.
 const ACTION_NAMES: [&str; 2] = ["action.yml", "action.yaml"];
 
-/// Each local value a `uses` key holds in `text`, in block or flow style, its key
-/// quoted or bare: every value that starts with `.`, which the runner joins to the
-/// workspace as written.
-fn local_uses(text: &str) -> Vec<&str> {
+/// A `uses` key's value as the gate reads it.
+enum Uses<'a> {
+    /// A path the runner joins to the workspace, as written.
+    Local(&'a str),
+    /// A value written in a form outside the one this reader admits: empty on the
+    /// key's line, a block scalar, an anchor, an alias or a tag. Never guessed at.
+    Unread(&'a str),
+}
+
+/// Each `uses` key in `text` the reader can tell is local or cannot read, in block
+/// or flow style, its key quoted or bare. The grammar is closed: a block value is
+/// the whole rest of its line, as YAML reads a plain scalar there, so a blank or a
+/// comma stays inside the path; a flow value ends at `,` or `}`.
+fn uses_values(text: &str) -> Vec<Uses<'_>> {
     let mut values = Vec::new();
     for line in text.lines().map(uncommented) {
         for (at, _) in line.match_indices("uses") {
-            let opens = match line.get(..at).and_then(|head| head.chars().next_back()) {
-                None => true,
-                Some(ch) => matches!(ch, ' ' | '\t' | '-' | '{' | ',' | '"' | '\''),
+            let Some(head) = line.get(..at) else {
+                continue;
             };
+            let bare = match head.strip_suffix(['"', '\'']) {
+                Some(unquoted) => unquoted,
+                None => head,
+            };
+            let bare = bare.trim_end();
+            if !(bare.is_empty() || bare.ends_with(['-', '{', ','])) {
+                continue;
+            }
             let Some(tail) = line.get(at..).and_then(|tail| tail.strip_prefix("uses")) else {
                 continue;
             };
@@ -305,12 +322,21 @@ fn local_uses(text: &str) -> Vec<&str> {
             let Some(value) = tail.trim_start().strip_prefix(':') else {
                 continue;
             };
-            let value = value.trim_start().split([' ', '\t', ',', '}']).next();
-            if let Some(value) = value.map(|value| value.trim_matches(['"', '\'']))
-                && opens
-                && value.starts_with('.')
-            {
-                values.push(value);
+            let value = if head.contains('{') {
+                value.split([',', '}']).next()
+            } else {
+                Some(value)
+            };
+            let Some(value) = value.map(str::trim) else {
+                continue;
+            };
+            if value.is_empty() || value.starts_with(['>', '|', '*', '&', '!']) {
+                values.push(Uses::Unread(value));
+                continue;
+            }
+            let value = value.trim_matches(['"', '\'']);
+            if value.starts_with('.') {
+                values.push(Uses::Local(value));
             }
         }
     }
@@ -374,7 +400,18 @@ pub(crate) fn action_files(root: &Path) -> Result<Actions, ParityError> {
             continue;
         }
         let text = read(&root.join(&caller))?;
-        for value in local_uses(&text) {
+        for found_value in uses_values(&text) {
+            let value = match found_value {
+                Uses::Local(value) => value,
+                Uses::Unread(raw) => {
+                    lost.push(format!(
+                        "{caller}: `uses: {raw}` is a form the gate does not read (a value on \
+                         the next line, a block scalar, an anchor, an alias or a tag); write the \
+                         value on the key's line"
+                    ));
+                    continue;
+                }
+            };
             let reached: Vec<String> = match resolve(value) {
                 Some(dir) if workflows.contains(&dir) => continue,
                 Some(dir) => ACTION_NAMES
