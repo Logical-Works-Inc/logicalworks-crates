@@ -4,9 +4,9 @@
 //! or the sum of variables that each capture one check's `$?` and cover every
 //! check of the body. Anything else (`exit "${X:-0}"`, `exit $code`) can be 0.
 
-use super::super::command::{Defs, Status, assigned, resolved, status};
+use super::super::command::{Defs, Status, assigned, commands, from, resolved, status};
 use super::super::errexit::{is_test, shown};
-use super::super::shell::Word;
+use super::super::shell::{OPENERS, Op, Token, Word};
 use super::swallow::{COMPOUND, trimmed};
 
 /// Whether `text` is a variable name.
@@ -161,4 +161,81 @@ pub(super) fn dynamic_exit(
             )
         })
     })
+}
+
+/// Whether `value` is a decimal exit code from 1 to 255: `exit` keeps a code
+/// modulo 256, so 256 and longer spellings are not proven to fail.
+fn failing_code(value: &str) -> bool {
+    (1..=3).contains(&value.len())
+        && value.bytes().all(|byte| byte.is_ascii_digit())
+        && value.bytes().any(|byte| byte != b'0')
+        && (value.len() < 3 || value <= "255")
+}
+
+/// Whether `token` is the reserved word `text`.
+fn keyword(token: &Token, text: &str) -> bool {
+    token
+        .word()
+        .is_some_and(|word| word.keyword && word.text == text)
+}
+
+/// Whether `word` is a reserved word where bash reads one: `Word::keyword`
+/// marks every word in command position, `echo` and `failed=1` too.
+fn reserved(word: &Word) -> bool {
+    let text = word.text.as_str();
+    word.keyword
+        && (OPENERS.contains(&text)
+            || COMPOUND.contains(&text)
+            || ["function", "[[", "coproc"].contains(&text))
+}
+
+/// Whether the `then` arm of `block`, an `if !` that opens at `top[start]`,
+/// leaves `name` non-zero in the step's own shell, so a final `exit "$name"`
+/// fails. The arm is plain commands joined by `;` or newlines (no group,
+/// subshell, function or nested block) whose last assignment to `name` is a
+/// literal 1..255 in a command of assignments alone. Nothing after the `if`
+/// outside the arm assigns `name`, no loop runs it again, and no command takes
+/// `name` as an operand (`local`, `unset`, `read`, a prefix assignment).
+pub(super) fn records(top: &[Token], start: usize, block: &[Token], name: &str) -> bool {
+    let arm: Vec<&Token> = block
+        .iter()
+        .skip_while(|token| !keyword(token, "then"))
+        .skip(1)
+        .take_while(|token| !keyword(token, "else") && !keyword(token, "elif"))
+        .collect();
+    let plain_arm = arm.iter().all(|token| match **token {
+        Token::Word(ref word) => !reserved(word),
+        Token::Op(Op::Semi | Op::Newline) => true,
+        Token::Op(_) => false,
+    });
+    let names_it = |word: &&Word| assigned(word) == Some(name);
+    let looped = top.iter().any(|token| {
+        ["for", "while", "until", "select"]
+            .iter()
+            .any(|loop_word| keyword(token, loop_word))
+    });
+    let after = from(top, start)
+        .iter()
+        .filter_map(Token::word)
+        .filter(names_it)
+        .count();
+    let inside = arm
+        .iter()
+        .filter_map(|token| token.word())
+        .filter(names_it)
+        .count();
+    // A command's leading reserved words (`then`, `do`, `!`) are not operands:
+    // `then failed=1` is one piece that assigns alone.
+    let operand = commands(top).iter().any(|words| {
+        let mut own = words.iter().skip_while(|word| reserved(word));
+        !own.clone().all(|word| assigned(word).is_some())
+            && own.any(|word| names_it(word) || word.text == name)
+    });
+    let last = arm
+        .iter()
+        .filter_map(|token| token.word())
+        .rfind(names_it)
+        .and_then(|word| word.text.split_once('='))
+        .is_some_and(|(_, value)| failing_code(value));
+    plain_arm && !looped && after == inside && !operand && last
 }

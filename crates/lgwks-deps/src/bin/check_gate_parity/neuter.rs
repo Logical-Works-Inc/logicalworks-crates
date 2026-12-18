@@ -91,7 +91,9 @@ fn reporting_if(top: &[Token], record: Option<&str>) -> bool {
             Some(end) => upto(rest, end),
             None => rest,
         };
-        if ends_loudly(block) || record.is_some_and(|name| records(block, name)) {
+        if ends_loudly(block)
+            || record.is_some_and(|name| verdict::records(top, index, block, name))
+        {
             return false;
         }
         let condition = command_at(from(rest, 1));
@@ -104,28 +106,6 @@ fn reporting_if(top: &[Token], record: Option<&str>) -> bool {
                 .any(|word| assigned(word).is_some_and(|name| names.contains(&name)));
         !refills
     })
-}
-
-/// Whether the `then` arm of `block`, an `if` up to its `fi`, assigns `name` a
-/// non-zero literal before any `else` or `elif`.
-fn records(block: &[Token], name: &str) -> bool {
-    block
-        .iter()
-        .skip_while(|token| !is_keyword(token, "then"))
-        .take_while(|token| !is_keyword(token, "else") && !is_keyword(token, "elif"))
-        .filter_map(Token::word)
-        .filter(|word| !word.dynamic && assigned(word) == Some(name))
-        .filter_map(|word| word.text.split_once('=').map(|(_, value)| value))
-        .any(failing_code)
-}
-
-/// Whether `value` is a decimal exit code from 1 to 255: `exit` keeps a code
-/// modulo 256, so 256 and longer spellings are not proven to fail.
-fn failing_code(value: &str) -> bool {
-    (1..=3).contains(&value.len())
-        && value.bytes().all(|byte| byte.is_ascii_digit())
-        && value.bytes().any(|byte| byte != b'0')
-        && (value.len() < 3 || value <= "255")
 }
 
 /// Whether a `set` in `all` turns errexit off: `set +e` (alone or in a cluster)
@@ -375,6 +355,21 @@ pub(super) fn problems(jobs: &[Job], claimed: &BTreeMap<String, String>) -> Vec<
 mod tests {
     use super::super::check_parity;
     use super::neutered;
+
+    /// An `if !` whose `then` arm sets a failure record in plain commands, on
+    /// one line or many, at top level or in a function, fails the step through
+    /// a final `exit "$failed"`: the shape of ci.yml's grammar-matrix step.
+    #[test]
+    fn a_record_the_then_arm_sets_fails_the_step() {
+        for run in [
+            "failed=0\nif ! cargo fmt --check; then failed=1; fi\nexit \"$failed\"",
+            "failed=0\nif ! cargo fmt --check; then\n  echo bad\n  failed=1\nfi\nexit \"$failed\"",
+            "failed=0\nx() {\n  if ! \"$@\"; then\n    failed=1\n  fi\n  echo end\n}\nx cargo fmt --check\nexit \"$failed\"",
+            "set -u\nfailed=0\nexecute() {\n  echo \"::group::$*\"\n  if ! \"$@\"; then\n    echo \"::error::m failed: $*\"\n    failed=1\n  fi\n  echo \"::endgroup::\"\n}\nexecute cargo fmt --check\nexit \"$failed\"",
+        ] {
+            assert_eq!(neutered(run, ""), None, "{run:?}");
+        }
+    }
 
     /// A one-lane table: `cargo fmt --all -- --check` is the `Check formatting`
     /// step, local and in CI.
@@ -647,6 +642,15 @@ mod tests {
             "cargo fmt --check && echo ok\ncat <<'EOF'\n\"\nEOF\nexit \"$?\"",
             "failed=0\nif ! cargo fmt --check; then echo bad; fi\nif ! cargo test; then failed=1; fi\nexit \"$failed\"",
             "failed=0\nif ! cargo fmt --check; then failed=256; fi\nexit \"$failed\"",
+            "failed=0\nif ! cargo fmt --check; then echo failed=1; fi\nexit \"$failed\"",
+            "failed=0\nif ! cargo fmt --check; then failed=1; fi\nfailed=0\nexit \"$failed\"",
+            "failed=0\nif ! cargo fmt --check; then (failed=1); fi\nexit \"$failed\"",
+            "failed=0\nif ! cargo fmt --check; then failed=1 true; fi\nexit \"$failed\"",
+            "failed=0\nif ! cargo fmt --check; then f() { failed=1; }; fi\nexit \"$failed\"",
+            "failed=0\nif ! cargo fmt --check; then failed=1; failed=0; fi\nexit \"$failed\"",
+            "failed=0\nif ! cargo fmt --check; then failed=1; fi\nunset failed\nexit \"$failed\"",
+            "for x in a b; do failed=0; if ! cargo fmt --check; then failed=1; fi; done\nexit \"$failed\"",
+            "f() { local failed; if ! cargo fmt --check; then failed=1; fi; }\nf\nexit \"$failed\"",
             "failed=0\nif ! cargo fmt --check; then failed=0; else failed=1; fi\nexit \"$failed\"",
             "! cargo fmt --check\nexit \"$?\"",
         ] {

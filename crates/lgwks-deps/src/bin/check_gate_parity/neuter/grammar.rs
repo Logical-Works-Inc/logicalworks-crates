@@ -158,7 +158,8 @@ fn printf_unread(operands: &[&Word], at: usize) -> bool {
 
 /// Whether a builtin `name` called with `operands` assigns a variable whose
 /// name the gate cannot read: a nameref (`-n`), or a name filled in at run
-/// time, so `x=ENV; export "BASH_$x=./e.sh"` cannot set `BASH_ENV` unseen.
+/// time, so `x=ENV; export "BASH_$x=./e.sh"` and `env "BASH_${x}V=./e.sh"`
+/// cannot set `BASH_ENV` unseen. `env` is a program, not a builtin.
 fn assigns_unread(name: &str, operands: &[&Word]) -> bool {
     let flag = |word: &&&Word| word.text.starts_with('-');
     if EXPORTS.contains(&name) {
@@ -172,7 +173,7 @@ fn assigns_unread(name: &str, operands: &[&Word]) -> bool {
                 .any(|word| !plain(operand_name(&word.text)))
     } else if name == "printf" {
         (0..operands.len()).any(|at| printf_unread(operands, at))
-    } else if name == "let" {
+    } else if name == "let" || name == "env" {
         operands.iter().any(|word| {
             word.text
                 .split_once('=')
@@ -331,6 +332,17 @@ pub(super) fn refused(scripts: &[Vec<Token>], defs: &Defs<'_>) -> Option<String>
             word.text
         ));
     }
+    if let Some(word) = scripts
+        .iter()
+        .flatten()
+        .filter_map(Token::word)
+        .find(|word| word.text.contains("${!"))
+    {
+        return Some(format!(
+            "`{}` reads or assigns a variable whose name is filled in at run time, which the gate does not read",
+            word.text
+        ));
+    }
     let mut dispatched = Vec::new();
     let mut dispatchers = Vec::new();
     for (name, body) in defs.bodies() {
@@ -403,6 +415,9 @@ mod tests {
             "x=ENV\nread -r \"BASH_$x\" <<< ./e.sh\nbash -c 'cargo fmt --check'",
             "set -a\n: \"${BASH_ENV:=./e.sh}\"\nbash -c 'cargo fmt --check'",
             "local -n r=x\ncargo fmt --check",
+            "x=EN\ny=BASH_${x}V\nset -a\n: \"${!y:=./e.sh}\"\nbash -c 'cargo fmt --check'",
+            "x=EN\nenv \"BASH_${x}V=./e.sh\" bash -c 'cargo fmt --check'",
+            "x=EN\nenv -u HOME \"BASH_${x}V=./e.sh\" bash -c 'cargo fmt --check'",
         ] {
             assert!(neutered(run, "").is_some(), "{run:?}");
         }
