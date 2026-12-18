@@ -124,6 +124,14 @@ fn drift(pins: &Pins<'_>) -> Vec<String> {
     if ci.contains("image: \"rust:") {
         found.push("a containered job names the plain Rust image itself".to_owned());
     }
+    // A fallback row's `credentials` came to '' and GitHub refused the template
+    // of every Linux row (run 50206924493); the runner logs in to ghcr.io with
+    // the job token itself when none are given (actions/runner#990).
+    if ci.contains("credentials:") {
+        found.push(
+            "a containered job passes credentials, which a fallback row cannot parse".to_owned(),
+        );
+    }
     if !ci.contains(&format!("image=\"rust:{release}-trixie@{BASE_DIGEST}\"")) {
         found.push(format!(
             "the image step falls back to nothing but rust:{release}-trixie@{BASE_DIGEST}"
@@ -287,6 +295,22 @@ fn the_image_pins_what_hosted_rust_installs() -> TestResult {
         found
             .iter()
             .any(|problem| problem.contains("take its image")),
+        "{found:?}"
+    );
+    let logged = ci.replacen(
+        "      image: ${{ needs.changes.outputs.image }}\n",
+        "      image: ${{ needs.changes.outputs.image }}\n      credentials: ${{ null }}\n",
+        1,
+    );
+    assert_ne!(&logged, ci, "the control edits a real line");
+    let found = drift(&Pins {
+        ci: &logged,
+        ..committed
+    });
+    assert!(
+        found
+            .iter()
+            .any(|problem| problem.contains("passes credentials")),
         "{found:?}"
     );
     Ok(())

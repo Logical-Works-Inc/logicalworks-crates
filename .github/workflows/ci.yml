@@ -141,7 +141,8 @@ jobs:
           is_baked=false
           # The package is private until an org owner sets it public, and a
           # private package answers an anonymous pull 401 (run 48148744040). The
-          # job's own token reads it, here and in the rows' `container.credentials`.
+          # job's own token reads it here; in a row the runner logs in with that
+          # token itself when no credentials are given (actions/runner#990).
           printf '%s' "${TOKEN}" | docker login ghcr.io -u "${GITHUB_ACTOR}" --password-stdin >/dev/null 2>&1 || true
           if timeout 20 docker manifest inspect "${baked}" >/dev/null 2>&1; then image="${baked}"; is_baked=true; fi
           echo "image=${image}" >> "${GITHUB_OUTPUT}"
@@ -337,7 +338,6 @@ jobs:
       packages: write
     container:
       image: ${{ needs.changes.outputs.image }}
-      credentials: ${{ needs.changes.outputs.baked == 'true' && fromJSON(format('{{"username":"{0}","password":"{1}"}}', github.actor, secrets.GITHUB_TOKEN)) || null }}
       options: "--init --tmpfs /tmp:rw,exec,nosuid,size=6g"
     timeout-minutes: ${{ github.event_name == 'pull_request' && 5 || 15 }}
     env:
@@ -450,7 +450,6 @@ jobs:
     runs-on: ubuntu-24.04-arm
     container:
       image: ${{ needs.changes.outputs.image }}
-      credentials: ${{ needs.changes.outputs.baked == 'true' && fromJSON(format('{{"username":"{0}","password":"{1}"}}', github.actor, secrets.GITHUB_TOKEN)) || null }}
       options: "--init --tmpfs /tmp:rw,exec,nosuid,size=6g"
     timeout-minutes: ${{ github.event_name == 'pull_request' && 5 || 15 }}
     strategy:
