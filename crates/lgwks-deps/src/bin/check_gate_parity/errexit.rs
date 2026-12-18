@@ -199,6 +199,61 @@ fn esac(top: &[Token], at: usize) -> usize {
     top.len()
 }
 
+/// The parts of the `if`, `while` or `until` that a reserved word opens.
+pub(super) struct Compound<'tokens> {
+    /// Each condition: after `if`, `elif`, `while` or `until`.
+    pub(super) conditions: Vec<&'tokens [Token]>,
+    /// Each block after `then` or `do`.
+    pub(super) blocks: Vec<&'tokens [Token]>,
+    /// The block after `else`, if there is one.
+    pub(super) otherwise: Option<&'tokens [Token]>,
+}
+
+/// The parts of the compound command that `top[at]` opens. A `case` inside is
+/// skipped whole, since its patterns' `)` read as closes.
+pub(super) fn compound(top: &[Token], at: usize) -> Compound<'_> {
+    let mut parts = Compound {
+        conditions: Vec::new(),
+        blocks: Vec::new(),
+        otherwise: None,
+    };
+    let mut depth = 0_usize;
+    let mut start = at.saturating_add(1);
+    let mut part = "if";
+    let mut index = start;
+    while let Some(token) = top.get(index) {
+        if depth == 0 && keyword_in(token, &PARTS) {
+            let segment = from(upto(top, index), start);
+            match part {
+                "else" => parts.otherwise = Some(segment),
+                "then" | "do" => parts.blocks.push(segment),
+                _ => parts.conditions.push(segment),
+            }
+            let Some(word) = token.word() else {
+                return parts;
+            };
+            if matches!(word.text.as_str(), "fi" | "done" | "esac") {
+                return parts;
+            }
+            part = match word.text.as_str() {
+                "then" => "then",
+                "do" => "do",
+                "else" => "else",
+                _ => "if",
+            };
+            start = index.saturating_add(1);
+        } else if keyword_in(token, &["case"]) {
+            index = esac(top, index);
+        } else if opens(token) {
+            depth = depth.saturating_add(1);
+        } else if closes(token) {
+            depth = depth.saturating_sub(1);
+        }
+        index = index.saturating_add(1);
+    }
+    parts
+}
+
 /// Whether a command runs after the list that `top[end]` ends, so the step's
 /// status is no longer that list's. A compound command hands a list's status
 /// on to what follows it; an `&&` or `||` after it reads that status again.

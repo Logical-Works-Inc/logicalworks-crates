@@ -188,9 +188,8 @@ jobs:
           # ci_changes.rs holds every such include to this list.
           rustdoc_input() {
             case "$1" in
-              crates/*/src/*|crates/*/Cargo.toml|crates/*/*.md|skills/*) return 0 ;;
-              Cargo.toml|Cargo.lock|rust-toolchain*|.cargo/*|scripts/doc-lanes.sh|.github/workflows/ci.yml|.github/actions/*) return 0 ;;
-              *) return 1 ;;
+              crates/*/src/*|crates/*/Cargo.toml|crates/*/*.md|skills/*) docs=true ;;
+              Cargo.toml|Cargo.lock|rust-toolchain*|.cargo/*|scripts/doc-lanes.sh|.github/workflows/ci.yml|.github/actions/*) docs=true ;;
             esac
           }
           # `own` names each crate a changed path lies in, `lgwks-runtime` for every path `kind_of` routes to
@@ -222,7 +221,7 @@ jobs:
           if [ -z "${files}" ]; then code=true; bot=true; docs=true; own=" all "; fi
           while IFS= read -r file; do
             if [ -z "${file}" ]; then continue; fi
-            if rustdoc_input "${file}"; then docs=true; fi
+            rustdoc_input "${file}"
             own_of "${file}"
             if [ -n "${owner}" ]; then own_add "${owner}"; fi
             kind_of "${file}"
@@ -313,7 +312,9 @@ jobs:
       # named in no shard would never run, so the job refuses it.
       - name: Every lgwks_runtime test target is in a bot shard
         run: |
-          test "$(cargo metadata --locked --format-version 1 --no-deps | jq -r '[.packages[] | select(.name == "lgwks_runtime") | .targets[] | select(.kind == ["test"]) | .name] | sort | join(" ")')" = "ecs_tick heap_baseline it process_job sim_deep_cancel sim_review_path t03_non_yielding"
+          set -euo pipefail
+          targets=$(cargo metadata --locked --format-version 1 --no-deps | jq -r '[.packages[] | select(.name == "lgwks_runtime") | .targets[] | select(.kind == ["test"]) | .name] | sort | join(" ")')
+          test "$targets" = "ecs_tick heap_baseline it process_job sim_deep_cancel sim_review_path t03_non_yielding"
       - name: Upload the compile cache
         if: ${{ always() }}
         uses: ./.github/actions/kache-report

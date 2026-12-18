@@ -12,6 +12,9 @@ use std::str::Chars;
 /// so nesting cannot hide a command from the rule.
 const MAX_DEPTH: usize = 32;
 
+/// The text a process substitution (`<( )` or `>( )`) leaves in its word.
+pub(super) const PROCESS: &str = "<()";
+
 /// The reserved words after which the shell expects a command.
 pub(super) const OPENERS: [&str; 9] = [
     "if", "then", "else", "elif", "do", "while", "until", "!", "time",
@@ -217,6 +220,9 @@ impl<'text> Lexer<'text> {
                 '"' => self.double(&mut word, depth),
                 '$' => self.dollar(&mut word, depth, false),
                 '`' => self.backtick(&mut word, depth),
+                '<' | '>' if self.chars.next_if_eq(&'(').is_some() => {
+                    self.process(&mut word, depth);
+                }
                 '|' | '&' | ';' | '(' | ')' | '<' | '>' => {
                     if matches!(ch, '<' | '>') && word.is_fd() {
                         word = Partial::default();
@@ -491,15 +497,8 @@ impl<'text> Lexer<'text> {
             word.dynamic = true;
             if self.chars.next_if_eq(&'(').is_some() {
                 self.arithmetic(word, depth);
-            } else if depth >= MAX_DEPTH {
-                self.too_deep = true;
-                self.unreadable |= !self.skip_balanced('(', ')', 1);
-                word.text.push_str("$()");
             } else {
-                let body = self.script(depth.saturating_add(1), End::Paren);
-                self.inner.push(body);
-                word.subs.push(self.inner.len());
-                word.text.push_str("$()");
+                self.substitution(word, depth, "$()");
             }
         } else if !in_double && self.chars.next_if_eq(&'\'').is_some() {
             word.quoted = true;
@@ -536,6 +535,28 @@ impl<'text> Lexer<'text> {
         } else {
             word.text.push('$');
         }
+    }
+
+    /// Reads a substitution's script after its `(`, to the `)` that closes it,
+    /// and marks `word` with `marker`.
+    fn substitution(&mut self, word: &mut Partial, depth: usize, marker: &str) {
+        if depth >= MAX_DEPTH {
+            self.too_deep = true;
+            self.unreadable |= !self.skip_balanced('(', ')', 1);
+        } else {
+            let body = self.script(depth.saturating_add(1), End::Paren);
+            self.inner.push(body);
+            word.subs.push(self.inner.len());
+        }
+        word.text.push_str(marker);
+    }
+
+    /// Reads a process substitution after its `<(` or `>(`. Bash never reads
+    /// its status, so [`PROCESS`] marks it and no assignment keeps it.
+    fn process(&mut self, word: &mut Partial, depth: usize) {
+        word.started = true;
+        word.dynamic = true;
+        self.substitution(word, depth, PROCESS);
     }
 
     /// Reads a backtick substitution, after its opening backtick: the body, with

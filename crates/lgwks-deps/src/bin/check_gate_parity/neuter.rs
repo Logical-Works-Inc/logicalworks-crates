@@ -9,14 +9,15 @@
 //!
 //! The body is lexed (`shell`) and each command judged by what it runs
 //! (`command`): a `||` after a check whose fallback is not `false` or an `exit`
-//! or `return` with a non-zero code (`swallow`), a check inside `$( )` whose
-//! status is discarded, a `trap` whose handler exits 0, an `exit` with a code
-//! that is not provably the failed status (`verdict`), a nested `sh -c` or
-//! `eval` body judged the same way, a final command that cannot fail, `set +e`,
-//! a check sent to the background or piped with no pipefail, a check errexit
-//! ignores with more to run (`errexit`), a shell without errexit or not bash,
-//! and an `if !` that only reports. Not judged: an `if` with no `!` whose
-//! `else` only reports. What the gate cannot prove safe it refuses.
+//! or `return` with a non-zero code (`swallow`), a check inside `$( )`, `<( )`
+//! or `>( )` whose status is discarded, a check in a loop condition or in an
+//! `if` condition no loud `else` answers, a `trap` whose handler exits 0, an
+//! `exit` with a code that is not provably the failed status (`verdict`), a
+//! nested `sh -c` or `eval` body judged the same way, a final command that
+//! cannot fail, `set +e`, a background job no `wait` takes by its own pid, a
+//! check piped with no pipefail, a check errexit ignores with more to run
+//! (`errexit`), a shell without errexit or not bash, and an `if !` that only
+//! reports. What the gate cannot prove safe it refuses.
 
 mod swallow;
 mod verdict;
@@ -25,7 +26,7 @@ use std::collections::BTreeMap;
 
 use super::command::{
     Defs, Nested, Status, assigned, command_at, commands, fails_loudly, from, name_of, nested,
-    runs, status, upto,
+    pieces, runs, status, upto,
 };
 use super::errexit::{list_count, masked, shell_flags, shown, turns_on};
 use super::is_gate_step;
@@ -183,6 +184,7 @@ fn judge(run: &str, shell_name: &str, depth: usize) -> Option<String> {
         .find_map(|script| swallow::fallbacks(script, &defs))
         .or_else(|| swallow::discarded(&lexed.scripts))
         .or_else(|| swallow::trapped(&all, &defs))
+        .or_else(|| swallow::conditioned(top, &defs))
         .or_else(|| verdict::dynamic_exit(&all, &defs, errexit_off(&all)))
         .or_else(|| {
             lexed
@@ -214,18 +216,8 @@ fn judge(run: &str, shell_name: &str, depth: usize) -> Option<String> {
             "its shell `{shell_name}` runs without errexit, so only the last command's status is the step's"
         ));
     }
-    let background = lexed.scripts.iter().any(|script| {
-        script
-            .iter()
-            .any(|token| token.op() == Some(Op::Background))
-    });
-    let waits = all
-        .iter()
-        .any(|words| runs(words, "wait") && words.iter().skip(1).any(|word| word.dynamic));
-    if background && !waits {
-        return Some(
-            "it sends a command to the background with `&` and never waits for it".to_owned(),
-        );
+    if let Some(reason) = unwaited(&lexed.scripts) {
+        return Some(reason);
     }
     // A `$( )` in an argument loses its status whatever pipefail says; only an
     // assignment takes it, so only then does a pipe inside it decide the step.
@@ -249,6 +241,50 @@ fn judge(run: &str, shell_name: &str, depth: usize) -> Option<String> {
         return Some("an `if !` in it only reports the failure".to_owned());
     }
     None
+}
+
+/// Why a background job's status can miss the step, if it can. Bash hands a
+/// job's status only to a `wait` on that job's own pid: a bare `wait` returns
+/// 0, `wait $!` reads the newest job and `wait $a $b` only the last pid. So each
+/// `&` in the top script is followed at once by `NAME=$!`, and some `wait`
+/// takes `$NAME` as its sole operand.
+fn unwaited(scripts: &[Vec<Token>]) -> Option<String> {
+    let backgrounds = |script: &Vec<Token>| {
+        script
+            .iter()
+            .any(|token| token.op() == Some(Op::Background))
+    };
+    if from(scripts, 1).iter().any(backgrounds) {
+        return Some("it sends a command to the background inside `$( )`".to_owned());
+    }
+    let mut parts = pieces(scripts.first()?);
+    parts.retain(|piece| !piece.0.is_empty());
+    let waited: Vec<&str> = parts
+        .iter()
+        .filter(|piece| runs(&piece.0, "wait") && piece.0.len() == 2)
+        .filter_map(|piece| piece.0.get(1).map(|pid| pid.text.as_str()))
+        .collect();
+    parts
+        .iter()
+        .enumerate()
+        .filter(|indexed| indexed.1.1 == Some(Op::Background))
+        .find_map(|indexed| {
+            let saved = parts
+                .get(indexed.0.saturating_add(1))
+                .filter(|next| next.0.len() == 1)
+                .and_then(|next| next.0.first())
+                .and_then(|only| only.text.strip_suffix("=$!"))
+                .filter(|name| {
+                    waited.contains(&format!("${name}").as_str())
+                        || waited.contains(&format!("${{{name}}}").as_str())
+                });
+            saved.is_none().then(|| {
+                format!(
+                    "it sends `{}` to the background and never waits on its own pid",
+                    shown(&indexed.1.0)
+                )
+            })
+        })
 }
 
 /// The shell `step` runs under: its own `shell:`, else its job's default.
@@ -531,6 +567,20 @@ mod tests {
                 "",
             ),
             ("x=$(git rev-parse HEAD) || exit 1", ""),
+            ("if cargo fmt --check; then :; else exit 1; fi", ""),
+            (
+                "if cargo fmt --check && cargo test; then :; else exit 1; fi",
+                "",
+            ),
+            (
+                "cargo fmt --check & a=$!\ncargo test & b=$!\nwait \"$a\"\nwait \"${b}\"",
+                "",
+            ),
+            ("test \"$(uname)\" = Linux\ncargo fmt --check", ""),
+            (
+                "while IFS= read -r file; do cargo fmt --check -- \"$file\"; done < files.txt",
+                "",
+            ),
         ] {
             assert_eq!(neutered(run, shell_name), None, "{run:?}");
         }
@@ -556,6 +606,53 @@ mod tests {
             "if cargo x; then :; elif ! cargo fmt --check; then echo bad; fi",
         ] {
             assert!(neutered(run, "").is_some(), "{run:?}");
+        }
+    }
+
+    /// A check whose status bash drops on the way to the step's: a condition
+    /// that only picks a branch or ends a loop, a process substitution, a
+    /// `$( )` a test reads, and a background job no `wait` names alone.
+    #[test]
+    fn a_check_whose_status_bash_discards_is_refused() {
+        for run in [
+            "if cargo fmt --check; then echo ok; fi",
+            "if cargo fmt --check; then :; fi\necho done",
+            "if cargo x; then :; elif cargo fmt --check; then :; else exit 1; fi",
+            "if ! cargo fmt --check && cargo test; then exit 1; fi",
+            "while cargo fmt --check; do break; done",
+            "until cargo fmt --check; do break; done",
+            "while ! cargo fmt --check; do exit 0; done",
+            "until cargo fmt --check; do sleep 1; done",
+            "cat <(cargo fmt --check)",
+            "tee >(cargo fmt --check) </dev/null",
+            "x=<(cargo fmt --check)",
+            "test -z \"$(cargo fmt --check >/dev/null)\"",
+            "[ -z \"$(cargo fmt --check)\" ]",
+            "cargo fmt --check &\nsleep 0 &\nwait $!",
+            "cargo fmt --check &\npid=$!\nsleep 0 &\nwait $!",
+            "cargo fmt --check & a=$!\ncargo test & b=$!\nwait $a $b",
+            "cargo fmt --check &\nwait",
+        ] {
+            assert!(neutered(run, "").is_some(), "{run:?}");
+        }
+    }
+
+    /// Rule 2 finds a lane's command anywhere the shell runs it, so a lane run
+    /// as an `if` condition agrees with its lane; rule 7 must refuse the step.
+    #[test]
+    fn a_lane_run_only_as_a_condition_is_refused() {
+        for run in [
+            "if cargo fmt --all -- --check; then echo ok; fi",
+            "until cargo fmt --all -- --check; do break; done",
+            "cat <(cargo fmt --all -- --check)",
+        ] {
+            let step = format_step("", run);
+            assert!(
+                refusals("", &step)
+                    .iter()
+                    .any(|problem| problem.contains("cannot fail")),
+                "{run:?}"
+            );
         }
     }
 }

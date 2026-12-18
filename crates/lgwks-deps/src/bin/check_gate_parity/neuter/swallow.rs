@@ -4,14 +4,17 @@
 //! gate cannot prove otherwise it refuses.
 
 use super::super::command::{
-    Defs, assigned, cannot_succeed, command_at, commands, from, group, name_of, resolved, upto,
+    Defs, Status, assigned, cannot_succeed, command_at, commands, fails_loudly, from, group,
+    name_of, resolved, status, upto,
 };
-use super::super::errexit::{is_test, shown};
-use super::super::shell::{self, OPENERS, Op, Token, Word};
+use super::super::errexit::{compound, is_test, shown};
+use super::super::shell::{self, OPENERS, Op, PROCESS, Token, Word};
 
-/// The commands that only produce data. A `||` after one, and a `$( )` made of
-/// them, is no swallow of a gate check.
-const DATA: [&str; 12] = [
+/// The commands that only produce data. A `||` after one, a `$( )` made of
+/// them and a loop that runs while `read` takes a line, is no swallow of a gate
+/// check.
+const DATA: [&str; 13] = [
+    "read",
     "date",
     "seq",
     "wc",
@@ -121,22 +124,22 @@ pub(super) fn fallbacks(tokens: &[Token], defs: &Defs<'_>) -> Option<String> {
     None
 }
 
-/// The first command of `scripts` that takes a `$( )` or backtick whose status
-/// it discards and that runs something other than data. Only an assignment
-/// passes the last substitution's status on, and a test reads the value.
+/// The first command of `scripts` that takes a `$( )`, backtick, `<( )` or
+/// `>( )` whose status it discards and that runs something other than data.
+/// Only an assignment passes the last `$( )`'s status on; a test reads only
+/// the output, so a check it runs there fails into an empty string.
 pub(super) fn discarded(scripts: &[Vec<Token>]) -> Option<String> {
     scripts.iter().find_map(|script| {
         commands(script).into_iter().find_map(|line| {
             let words = trimmed(&line);
-            if is_test(words) {
-                return None;
-            }
             let assigns = words.iter().all(|word| assigned(word).is_some());
             let keeps = if assigns {
                 words
                     .iter()
                     .rev()
-                    .find_map(|word| word.subs.last())
+                    .find(|word| !word.subs.is_empty())
+                    .filter(|word| !word.text.contains(PROCESS))
+                    .and_then(|word| word.subs.last())
                     .copied()
             } else {
                 None
@@ -159,6 +162,51 @@ pub(super) fn discarded(scripts: &[Vec<Token>]) -> Option<String> {
                         shown(words)
                     ))
                 })
+        })
+    })
+}
+
+/// The first check in `condition` whose failure bash only reads as false.
+fn check_in<'tokens>(condition: &'tokens [Token], defs: &Defs<'_>) -> Option<Vec<&'tokens Word>> {
+    commands(condition).into_iter().find(|words| {
+        let words = trimmed(words);
+        !is_data(words) && status(words, 0, defs) == Status::Fails
+    })
+}
+
+/// Why a check in an `if`, `while` or `until` condition can fail with the step
+/// green, if one can. Bash reads a condition's status only to pick a branch or
+/// end a loop, so a check there reaches the step only as the one condition of
+/// an `if` whose `else` fails loudly, or as the lone negated command of an `if
+/// !`, which `reporting_if` judges. A loop that retries a check until it passes
+/// ends green after it failed, so no loop condition may run one.
+pub(super) fn conditioned(top: &[Token], defs: &Defs<'_>) -> Option<String> {
+    top.iter().enumerate().find_map(|(index, token)| {
+        let kind = token.word().filter(|word| word.keyword)?.text.as_str();
+        if !matches!(kind, "if" | "while" | "until") {
+            return None;
+        }
+        let parts = compound(top, index);
+        let loud = parts.otherwise.is_some_and(|block| {
+            commands(block)
+                .iter()
+                .any(|words| fails_loudly(trimmed(words)))
+        });
+        parts.conditions.iter().find_map(|condition| {
+            let check = check_in(condition, defs)?;
+            let negated = condition
+                .iter()
+                .find(|token| token.op() != Some(Op::Newline))
+                .and_then(Token::word)
+                .is_some_and(|word| word.keyword && word.text == "!")
+                && commands(condition).len() == 1;
+            let reaches = kind == "if" && (negated || (parts.conditions.len() == 1 && loud));
+            (!reaches).then(|| {
+                format!(
+                    "bash reads `{}` in an `{kind}` condition only to choose what runs next",
+                    shown(trimmed(&check))
+                )
+            })
         })
     })
 }
