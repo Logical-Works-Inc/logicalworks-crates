@@ -215,6 +215,11 @@ impl<'tokens> Defs<'tokens> {
             })
     }
 
+    /// Each function the script defines, in order: its name and its body's commands.
+    pub(super) fn bodies(&self) -> impl Iterator<Item = (&'tokens str, &[Vec<&'tokens Word>])> {
+        self.bodies.iter().map(|def| (def.0, def.1.as_slice()))
+    }
+
     /// Whether `words` calls a function this script defines.
     pub(super) fn defines(&self, words: &[&Word]) -> bool {
         name_of(words).is_some_and(|found| self.commands_of(found.0).is_some())
@@ -462,14 +467,34 @@ pub(super) fn nested<'word>(words: &[&'word Word]) -> Option<Nested<'word>> {
 pub(super) fn resolved<'list, 'word>(
     words: &'list [&'word Word],
 ) -> Option<(&'word str, &'list [&'word Word])> {
+    heads(words).last().map(|head| (leaf(&head.0.text), head.1))
+}
+
+/// Whether the gate reads a command named `name` through to what it runs: a
+/// wrapper or a shell.
+pub(super) fn reads_through(name: &str) -> bool {
+    SHELLS.contains(&name) || WRAPPERS.iter().any(|wrapper| wrapper.0 == name)
+}
+
+/// The command word of `words` and of each command a wrapper before it runs,
+/// outermost first, each with its operands.
+pub(super) fn heads<'list, 'word>(
+    words: &'list [&'word Word],
+) -> Vec<(&'word Word, &'list [&'word Word])> {
+    let mut found = Vec::new();
     let mut rest = words;
-    loop {
-        let (name, operands) = name_of(rest)?;
+    while let Some(start) = rest.iter().position(|word| assigned(word).is_none()) {
+        let Some((first, operands)) = from(rest, start).split_first() else {
+            break;
+        };
+        found.push((*first, operands));
+        let name = leaf(&first.text);
         match WRAPPERS.iter().find(|wrapper| wrapper.0 == name) {
             Some(&(_, takes)) => rest = unwrapped(name, takes, operands),
-            None => return Some((name, operands)),
+            None => break,
         }
     }
+    found
 }
 
 /// Whether `words` cannot exit 0 when it runs as the fallback of a failed

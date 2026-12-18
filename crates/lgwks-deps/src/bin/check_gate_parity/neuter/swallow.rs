@@ -13,7 +13,7 @@ use super::super::shell::{self, OPENERS, Op, PROCESS, Token, Word};
 /// The commands that only produce data. A `||` after one, a `$( )` made of
 /// them and a loop that runs while `read` takes a line, is no swallow of a gate
 /// check.
-const DATA: [&str; 13] = [
+pub(super) const DATA: [&str; 13] = [
     "read",
     "date",
     "seq",

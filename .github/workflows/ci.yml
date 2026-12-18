@@ -866,9 +866,8 @@ jobs:
           components: clippy, rustfmt
           nextest: "true"
       - name: Verify lockfile is up-to-date
-        run: >
-          cargo metadata --locked --format-version 1 >/dev/null ||
-          { echo 'Lockfile out of date: run cargo update --workspace and commit Cargo.lock' >&2; exit 1; } &&
+        run: |
+          cargo metadata --locked --format-version 1 >/dev/null || { echo 'Lockfile out of date: run cargo update --workspace and commit Cargo.lock' >&2; exit 1; }
           locks=$(git ls-files '*Cargo.lock') && test -n "$locks" &&
           for f in $locks; do if ! cargo metadata --locked --format-version 1 --manifest-path "${f%.lock}.toml" >/dev/null; then echo "stale lockfile $f: run cargo update --workspace --manifest-path ${f%.lock}.toml" >&2; exit 1; fi; done
       - name: Check formatting

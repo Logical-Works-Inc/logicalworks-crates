@@ -16,9 +16,11 @@
 //! nested `sh -c` or `eval` body judged the same way, a final command that
 //! cannot fail, `set +e`, any background job (`&` or `coproc`), a
 //! check piped with no pipefail, a check errexit ignores with more to run
-//! (`errexit`), a shell without errexit or not bash, and an `if !` that only
-//! reports. What the gate cannot prove safe it refuses.
+//! (`errexit`), a shell without errexit or not bash, an `if !` that only
+//! reports, and any part of bash outside what the gate reads (`grammar`). What
+//! the gate cannot prove safe it refuses.
 
+mod grammar;
 mod swallow;
 mod verdict;
 
@@ -182,6 +184,7 @@ fn judge(run: &str, shell_name: &str, depth: usize) -> Option<String> {
         .scripts
         .iter()
         .find_map(|script| swallow::fallbacks(script, &defs))
+        .or_else(|| grammar::refused(&lexed.scripts, &defs))
         .or_else(|| swallow::discarded(&lexed.scripts, &defs))
         .or_else(|| swallow::trapped(&all, &defs))
         .or_else(|| swallow::conditioned(top, &defs))
@@ -571,10 +574,6 @@ mod tests {
                 "",
             ),
             ("date -u 2>/dev/null || date -j", ""),
-            (
-                "cargo metadata >/dev/null ||\n{ echo stale >&2; exit 1; } &&\ncargo fmt --check",
-                "",
-            ),
             ("x=$(git rev-parse HEAD) || exit 1", ""),
             ("if ! cargo fmt --check; then exit 1; fi", ""),
             (

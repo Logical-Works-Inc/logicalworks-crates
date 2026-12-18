@@ -286,41 +286,27 @@ fn runs_after(top: &[Token], end: usize) -> bool {
     false
 }
 
-/// Whether a group, subshell or compound command ends just before `top[at]`:
-/// `before` cannot see into one, and errexit ignores every command in it. A
-/// group that is a `||` fallback is judged by `swallow::fallbacks` instead.
+/// Whether a group, subshell or compound command ends just before `top[at]`,
+/// its redirects set aside: `before` cannot see into one, and errexit ignores
+/// every command in it.
 fn hidden_before(top: &[Token], at: usize) -> bool {
-    let Some(left) = at.checked_sub(1).and_then(|prior| top.get(prior)) else {
-        return false;
-    };
-    if left
-        .word()
-        .is_some_and(|word| word.keyword && matches!(word.text.as_str(), "fi" | "done" | "esac"))
-    {
-        return true;
-    }
-    if left.op() != Some(Op::Close) {
-        return false;
-    }
-    let head = upto(top, at);
-    let mut depth = 0_usize;
-    let opened = head.iter().rposition(|token| {
-        match token.op() {
-            Some(Op::Close) => depth = depth.saturating_add(1),
-            Some(Op::Open) => depth = depth.saturating_sub(1),
-            Some(_) | None => {}
+    let mut end = at;
+    while let (Some(target), Some(redirect)) = (end.checked_sub(1), end.checked_sub(2)) {
+        let redirected = top.get(redirect).and_then(Token::op) == Some(Op::Redirect)
+            && top.get(target).is_some_and(|token| token.word().is_some());
+        if !redirected {
+            break;
         }
-        depth == 0 && token.op() == Some(Op::Open)
-    });
-    let fallback = opened.is_some_and(|open| {
-        upto(head, open)
-            .iter()
-            .rev()
-            .find(|token| token.op() != Some(Op::Newline))
-            .and_then(Token::op)
-            == Some(Op::Or)
-    });
-    !fallback
+        end = redirect;
+    }
+    end.checked_sub(1)
+        .and_then(|prior| top.get(prior))
+        .is_some_and(|left| {
+            left.op() == Some(Op::Close)
+                || left.word().is_some_and(|word| {
+                    word.keyword && matches!(word.text.as_str(), "fi" | "done" | "esac")
+                })
+        })
 }
 
 /// The simple command that ends right before `top[at]`, its leading reserved
@@ -358,7 +344,8 @@ pub(super) fn is_test(words: &[&Word]) -> bool {
 
 /// Why errexit lets `top` run on after a failed check, if it does: a command
 /// that can fail before `&&`, or a `!` pipeline, outside a condition and with a
-/// command after its list. A function body runs only where it is called, where
+/// command after its list, or a group or compound command before `&&` or `||`
+/// anywhere. A function body runs only where it is called, where
 /// [`status`] follows it, so it is not read here.
 pub(super) fn masked(top: &[Token], defs: &Defs<'_>) -> Option<String> {
     let bodies = function_bodies(top);
@@ -403,10 +390,16 @@ pub(super) fn masked(top: &[Token], defs: &Defs<'_>) -> Option<String> {
             Some(Op::Close) => {
                 conditions.pop();
             }
+            Some(Op::And | Op::Or) if !in_condition && hidden_before(top, index) => {
+                return Some(
+                    "errexit ignores every command of a group or compound command before \
+                     `&&` or `||`, and its status is only its last command's"
+                        .to_owned(),
+                );
+            }
             Some(Op::And) if !in_condition => {
                 let words = before(top, index);
-                let checks = hidden_before(top, index)
-                    || (status(&words, 0, defs) == Status::Fails && !is_test(&words));
+                let checks = status(&words, 0, defs) == Status::Fails && !is_test(&words);
                 if checks && list_end(top, index).is_some_and(|end| runs_after(top, end)) {
                     return Some(format!(
                         "errexit ignores a failed `{}` before `&&`, and the step runs on",
@@ -455,6 +448,7 @@ mod tests {
             "if x; then cargo fmt --check && y; fi\necho done",
             "cd crates && cargo fmt --check\ncargo test",
             "{ cargo fmt --check && y; }\necho done",
+            "{ cargo fmt --check && y; } || exit 1",
         ] {
             assert!(masks(run).is_some(), "{run:?}");
         }
@@ -466,7 +460,6 @@ mod tests {
             "while ! cargo x; do sleep 1; done\necho done",
             "cargo fmt --check && y || exit 1\necho done",
             "f() { cargo fmt --check && y; }\nf",
-            "{ cargo fmt --check && y; } || exit 1",
             "if x; then cargo fmt --check && y\nelse z\nfi",
             "case $a in\n  b) cargo fmt --check && y ;;\n  *) z ;;\nesac",
         ] {
