@@ -87,17 +87,25 @@ fn steps<'text>(block: &[&'text str]) -> Vec<Vec<&'text str>> {
     found
 }
 
-/// The value of `key` in one line of a step, past a leading `- `.
-fn value<'text>(line: &'text str, key: &str) -> Option<&'text str> {
+/// The key text of one line of a step: past its indent and a leading `-`.
+fn key_text(line: &str) -> &str {
     let line = line.trim_start();
-    let line = match line.strip_prefix("- ") {
-        Some(item) => item,
+    match line.strip_prefix('-') {
+        Some(item) => item.trim_start(),
         None => line,
-    };
-    Some(line.strip_prefix(key)?.trim().trim_matches(['"', '\'']))
+    }
 }
 
-/// The pins in the step's own `with:` mapping: the lines under it, indented past it.
+/// The value of `key` in one line of a step, without quotes or a trailing comment.
+fn value<'text>(line: &'text str, key: &str) -> Option<&'text str> {
+    let rest = key_text(line).strip_prefix(key)?;
+    let rest = rest.split(" #").next()?;
+    Some(rest.trim().trim_matches(['"', '\'']))
+}
+
+/// The pins among the direct children of the step's own `with:` mapping. A key's
+/// column is past a leading `- `, so a step that opens with `with:` holds its
+/// siblings (`env:`) out; a line deeper than the first child is a block scalar's text.
 fn with_pins(step: &[&str]) -> Vec<String> {
     let mut lines = step
         .iter()
@@ -105,11 +113,20 @@ fn with_pins(step: &[&str]) -> Vec<String> {
     let Some(key) = lines.next() else {
         return Vec::new();
     };
+    let column = key.len().saturating_sub(key_text(key).len());
     let inner: Vec<&str> = lines
-        .take_while(|line| line.trim().is_empty() || indent(line) > indent(key))
+        .filter(|line| !line.trim().is_empty())
+        .take_while(|line| indent(line) > column)
         .copied()
         .collect();
-    toolchain_pins(&inner.join("\n"))
+    let Some(child) = inner.first().map(|line| indent(line)) else {
+        return Vec::new();
+    };
+    let direct: Vec<&str> = inner
+        .into_iter()
+        .filter(|line| indent(line) == child)
+        .collect();
+    toolchain_pins(&direct.join("\n"))
 }
 
 /// Each job of the workflow `name` that `release_jobs` names and that the
@@ -267,8 +284,9 @@ mod tests {
     }
 
     /// The pin counts only in the hosted-rust step's own `with:`: one moved to
-    /// another step, to the step's or the job's `env:`, or a second hosted-rust
-    /// step with none leaves an input that resolves to the nightly.
+    /// another step, to the step's or the job's `env:`, under a `with:` that opens
+    /// the step, inside a block scalar, or a second hosted-rust step with none
+    /// (however its `uses:` is commented) leaves an input that resolves to the nightly.
     #[test]
     fn a_release_pin_counts_only_in_the_hosted_rust_with() {
         let manifest = read_manifest(MANIFEST);
@@ -286,6 +304,18 @@ mod tests {
                 "      - uses: ./.github/actions/hosted-rust\n        with:\n          cache-key: x\n      - run: cargo doc\n",
             ),
             GOOD.replace("          toolchain: \"1.2.3\"", "          toolchain: \"1.2.4\""),
+            GOOD.replace(
+                "      - name: Pin\n        uses: ./.github/actions/hosted-rust\n        with:\n\
+                 \x20         toolchain: \"1.2.3\"\n          cache-key: docs\n",
+                "      - with:\n          cache-key: docs\n        env:\n          toolchain: \"1.2.3\"\n\
+                 \x20       uses: ./.github/actions/hosted-rust\n",
+            ),
+            lost.replace("          cache-key: docs\n", "          cache-key: |\n            toolchain: \"1.2.3\"\n"),
+            GOOD.replace(
+                "      - run: cargo doc\n",
+                "      - uses: ./.github/actions/hosted-rust # note\n        with:\n          cache-key: x\n\
+                 \x20     - run: cargo doc\n",
+            ),
         ];
         for (case, text) in elsewhere.iter().enumerate() {
             assert!(
