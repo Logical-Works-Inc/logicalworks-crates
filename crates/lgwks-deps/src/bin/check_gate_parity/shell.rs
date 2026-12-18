@@ -51,6 +51,8 @@ pub(super) struct Word {
     pub(super) dynamic: bool,
     /// Whether it stands unquoted where a command starts, so a reserved word there is one.
     pub(super) keyword: bool,
+    /// The indexes in [`Lexed::scripts`] of the `$( )` and backtick bodies in it, in order.
+    pub(super) subs: Vec<usize>,
 }
 
 /// One token of a script.
@@ -122,6 +124,8 @@ struct Partial {
     quoted: bool,
     /// Whether the word has begun: `''` is an empty word, not none.
     started: bool,
+    /// The substitutions in it, as [`Word::subs`].
+    subs: Vec<usize>,
 }
 
 impl Partial {
@@ -186,11 +190,12 @@ impl<'text> Lexer<'text> {
         let mut word = Partial::default();
         let mut at_start = true;
         let mut parens = 0_usize;
+        let mut cases: Vec<Case> = Vec::new();
         while let Some(ch) = self.chars.next() {
             match ch {
-                ' ' | '\t' | '\r' => end_word(&mut tokens, &mut word, &mut at_start),
+                ' ' | '\t' | '\r' => end_word(&mut tokens, &mut word, &mut at_start, &mut cases),
                 '\n' => {
-                    end_word(&mut tokens, &mut word, &mut at_start);
+                    end_word(&mut tokens, &mut word, &mut at_start, &mut cases);
                     tokens.push(Token::Op(Op::Newline));
                     at_start = true;
                     self.here_bodies(depth);
@@ -210,13 +215,13 @@ impl<'text> Lexer<'text> {
                     self.unreadable |= self.chars.next().is_none();
                 }
                 '"' => self.double(&mut word, depth),
-                '$' => self.dollar(&mut word, depth),
+                '$' => self.dollar(&mut word, depth, false),
                 '`' => self.backtick(&mut word, depth),
                 '|' | '&' | ';' | '(' | ')' | '<' | '>' => {
                     if matches!(ch, '<' | '>') && word.is_fd() {
                         word = Partial::default();
                     } else {
-                        end_word(&mut tokens, &mut word, &mut at_start);
+                        end_word(&mut tokens, &mut word, &mut at_start, &mut cases);
                     }
                     if ch == '<' && self.chars.next_if_eq(&'<').is_some() {
                         tokens.push(Token::Op(Op::Redirect));
@@ -226,13 +231,14 @@ impl<'text> Lexer<'text> {
                         }
                         continue;
                     }
-                    if ch == ')' {
+                    let pattern = cases.last() == Some(&Case::Pattern);
+                    if ch == ')' && !pattern {
                         if parens == 0 && end == End::Paren {
                             return tokens;
                         }
                         parens = parens.saturating_sub(1);
                     }
-                    if ch == '(' {
+                    if ch == '(' && !pattern {
                         parens = parens.saturating_add(1);
                     }
                     let op = self.operator(ch);
@@ -240,11 +246,22 @@ impl<'text> Lexer<'text> {
                     if op != Op::Redirect {
                         at_start = op != Op::Close || function_head(&tokens);
                     }
+                    let arm = match (op, cases.last().copied()) {
+                        (Op::Close, Some(Case::Pattern)) => Some(Case::Body),
+                        (Op::CaseEnd, Some(Case::Body)) => Some(Case::Pattern),
+                        _ => None,
+                    };
+                    if let Some(arm) = arm
+                        && let Some(state) = cases.last_mut()
+                    {
+                        *state = arm;
+                        at_start |= arm == Case::Body;
+                    }
                 }
                 other => word.push(other),
             }
         }
-        end_word(&mut tokens, &mut word, &mut at_start);
+        end_word(&mut tokens, &mut word, &mut at_start, &mut cases);
         self.unreadable |= end == End::Paren;
         tokens
     }
@@ -291,6 +308,7 @@ impl<'text> Lexer<'text> {
             text: delimiter,
             dynamic: false,
             keyword: false,
+            subs: Vec::new(),
         }
     }
 
@@ -343,7 +361,7 @@ impl<'text> Lexer<'text> {
                 '\\' => {
                     inner.chars.next();
                 }
-                '$' if inner.chars.peek() != Some(&'\'') => inner.dollar(&mut word, depth),
+                '$' => inner.dollar(&mut word, depth, true),
                 '`' => inner.backtick(&mut word, depth),
                 _ => {}
             }
@@ -405,8 +423,58 @@ impl<'text> Lexer<'text> {
                     }
                     None => word.text.push('\\'),
                 },
-                '$' => self.dollar(word, depth),
+                '$' => self.dollar(word, depth, true),
                 '`' => self.backtick(word, depth),
+                other => word.text.push(other),
+            }
+        }
+        self.unreadable = true;
+    }
+
+    /// Reads a parameter expansion's word, after its `${`, to the `}` that
+    /// closes it. Quotes nest inside it as they do in bash: a `}` in `"..."` (or
+    /// in `'...'` when the expansion is not itself double-quoted, where `'` is
+    /// plain text) closes nothing, and a `$( )`, backtick or inner `${ }` is read
+    /// whole. One that never closes leaves the text unreadable.
+    fn parameter(&mut self, word: &mut Partial, depth: usize, in_double: bool) {
+        if depth >= MAX_DEPTH {
+            self.too_deep = true;
+            self.unreadable = true;
+            return;
+        }
+        let mut open = 1_usize;
+        while let Some(ch) = self.chars.next() {
+            match ch {
+                '\\' => {
+                    word.text.push(ch);
+                    if let Some(next) = self.chars.next() {
+                        word.text.push(next);
+                    }
+                }
+                '\'' if !in_double => {
+                    word.text.push(ch);
+                    while let Some(inner) = self.chars.next_if(|peek| *peek != '\'') {
+                        word.text.push(inner);
+                    }
+                    match self.chars.next() {
+                        Some(close) => word.text.push(close),
+                        None => break,
+                    }
+                }
+                '"' => self.double(word, depth.saturating_add(1)),
+                '$' => self.dollar(word, depth.saturating_add(1), in_double),
+                '`' => self.backtick(word, depth.saturating_add(1)),
+                '{' => {
+                    open = open.saturating_add(1);
+                    word.text.push(ch);
+                }
+                '}' => {
+                    open = open.saturating_sub(1);
+                    word.text.push(ch);
+                    if open == 0 {
+                        return;
+                    }
+                }
                 other => word.text.push(other),
             }
         }
@@ -415,14 +483,14 @@ impl<'text> Lexer<'text> {
 
     /// Reads what follows a `$`: a command substitution is lexed as a script of
     /// its own, an arithmetic or parameter expansion is kept as text, and `$'…'`
-    /// is a quote whose backslash escapes the next character.
-    fn dollar(&mut self, word: &mut Partial, depth: usize) {
+    /// is a quote whose backslash escapes the next character. `in_double` says
+    /// the `$` is inside double quotes, where `$'` is no quote.
+    fn dollar(&mut self, word: &mut Partial, depth: usize, in_double: bool) {
         word.started = true;
         if self.chars.next_if_eq(&'(').is_some() {
             word.dynamic = true;
             if self.chars.next_if_eq(&'(').is_some() {
-                self.unreadable |= !self.skip_balanced('(', ')', 2);
-                word.text.push_str("$(())");
+                self.arithmetic(word, depth);
             } else if depth >= MAX_DEPTH {
                 self.too_deep = true;
                 self.unreadable |= !self.skip_balanced('(', ')', 1);
@@ -430,9 +498,10 @@ impl<'text> Lexer<'text> {
             } else {
                 let body = self.script(depth.saturating_add(1), End::Paren);
                 self.inner.push(body);
+                word.subs.push(self.inner.len());
                 word.text.push_str("$()");
             }
-        } else if self.chars.next_if_eq(&'\'').is_some() {
+        } else if !in_double && self.chars.next_if_eq(&'\'').is_some() {
             word.quoted = true;
             while let Some(ch) = self.chars.next() {
                 match ch {
@@ -448,19 +517,7 @@ impl<'text> Lexer<'text> {
         } else if self.chars.next_if_eq(&'{').is_some() {
             word.dynamic = true;
             word.text.push_str("${");
-            let mut open = 1_usize;
-            for ch in self.chars.by_ref() {
-                open = match ch {
-                    '{' => open.saturating_add(1),
-                    '}' => open.saturating_sub(1),
-                    _ => open,
-                };
-                word.text.push(ch);
-                if open == 0 {
-                    break;
-                }
-            }
-            self.unreadable |= open > 0;
+            self.parameter(word, depth, in_double);
         } else if let Some(first) = self
             .chars
             .next_if(|next| next.is_ascii_alphanumeric() || "_?@*#!$-".contains(*next))
@@ -513,10 +570,34 @@ impl<'text> Lexer<'text> {
         }
         let mut inner = Lexer::new(&body);
         let script = inner.script(depth.saturating_add(1), End::Text);
+        word.subs.push(self.inner.len().saturating_add(1));
         self.inner.push(script);
         self.inner.append(&mut inner.inner);
         self.too_deep |= inner.too_deep;
         self.unreadable |= inner.unreadable || !inner.heredocs.is_empty();
+    }
+
+    /// Reads an arithmetic expansion after its `$((`, to its `))`, keeping its
+    /// text so a verdict sum names its variables. A `$( )` or backtick in it
+    /// runs, so each is read as a script.
+    fn arithmetic(&mut self, word: &mut Partial, depth: usize) {
+        word.text.push_str("$((");
+        let mut open = 2_usize;
+        while open > 0
+            && let Some(ch) = self.chars.next()
+        {
+            match ch {
+                '(' => open = open.saturating_add(1),
+                ')' => open = open.saturating_sub(1),
+                _ => {}
+            }
+            match ch {
+                '$' => self.dollar(word, depth.saturating_add(1), true),
+                '`' => self.backtick(word, depth.saturating_add(1)),
+                other => word.text.push(other),
+            }
+        }
+        self.unreadable |= open > 0;
     }
 
     /// Skips to the close that balances `open` openings already read; whether it
@@ -549,10 +630,45 @@ fn function_head(tokens: &[Token]) -> bool {
     )
 }
 
+/// Where a `case` the script is inside stands.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Case {
+    /// Between `case` and `in`.
+    Head,
+    /// Reading the patterns of an arm, up to the `)` that ends them.
+    Pattern,
+    /// Reading an arm's commands, up to its `;;`.
+    Body,
+}
+
+/// Follows the `case` words of `tokens`, whose last token was just read.
+fn track_case(tokens: &[Token], cases: &mut Vec<Case>) {
+    let Some(word) = tokens.last().and_then(Token::word) else {
+        return;
+    };
+    match (word.text.as_str(), word.keyword, cases.last().copied()) {
+        ("case", true, _) => cases.push(Case::Head),
+        ("in", _, Some(Case::Head)) => {
+            if let Some(state) = cases.last_mut() {
+                *state = Case::Pattern;
+            }
+        }
+        ("esac", true, Some(Case::Body | Case::Pattern)) => {
+            cases.pop();
+        }
+        _ => {}
+    }
+}
+
 /// Ends the word being read, if one began: a `{` or `}` where a command starts
 /// is a group's brace, anything else a word. The name after `function` leaves
 /// a command start behind it, so the body's `{` is a brace.
-fn end_word(tokens: &mut Vec<Token>, word: &mut Partial, at_start: &mut bool) {
+fn end_word(
+    tokens: &mut Vec<Token>,
+    word: &mut Partial,
+    at_start: &mut bool,
+    cases: &mut Vec<Case>,
+) {
     if !word.started {
         return;
     }
@@ -569,6 +685,7 @@ fn end_word(tokens: &mut Vec<Token>, word: &mut Partial, at_start: &mut bool) {
             text: done.text,
             dynamic: done.dynamic,
             keyword,
+            subs: done.subs,
         }),
     };
     *at_start = named
@@ -577,80 +694,8 @@ fn end_word(tokens: &mut Vec<Token>, word: &mut Partial, at_start: &mut bool) {
             Token::Word(ref word) => word.keyword && OPENERS.contains(&word.text.as_str()),
         };
     tokens.push(token);
+    track_case(tokens, cases);
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{Op, Token, lex};
-
-    /// The words of `text`'s top-level script, operators as their names.
-    fn shape(text: &str) -> Vec<String> {
-        let lexed = lex(text);
-        let Some(top) = lexed.scripts.first() else {
-            return Vec::new();
-        };
-        top.iter()
-            .map(|token| match *token {
-                Token::Word(ref word) => word.text.clone(),
-                Token::Op(op) => format!("<{op:?}>"),
-            })
-            .collect()
-    }
-
-    /// Quotes, escapes, comments, redirects and the operators read as the shell reads them.
-    #[test]
-    fn the_shell_reads_words_and_operators_as_bash_does() {
-        assert_eq!(
-            shape("a 'b c' \"d|e\" f\\ g # h || i"),
-            ["a", "b c", "d|e", "f g"]
-        );
-        assert_eq!(
-            shape("x 2>/dev/null || y>&2 && z &"),
-            [
-                "x",
-                "<Redirect>",
-                "/dev/null",
-                "<Or>",
-                "y",
-                "<Redirect>",
-                "2",
-                "<And>",
-                "z",
-                "<Background>"
-            ]
-        );
-        assert_eq!(
-            shape("{ a; } | b\n( c ) ;; d"),
-            [
-                "<Open>",
-                "a",
-                "<Semi>",
-                "<Close>",
-                "<Pipe>",
-                "b",
-                "<Newline>",
-                "<Open>",
-                "c",
-                "<Close>",
-                "<CaseEnd>",
-                "d"
-            ]
-        );
-        assert_eq!(shape("echo {a} x}"), ["echo", "{a}", "x}"]);
-    }
-
-    /// A `$( )` body is a script of its own, so its pipes and `||` are read;
-    /// `${ }` and `$(( ))` are text; nesting past the bound is reported.
-    #[test]
-    fn a_command_substitution_is_read_as_its_own_script() {
-        let lexed = lex("x=\"$(a | b ${c:-)} $((1+(2))))\" y");
-        assert_eq!(lexed.scripts.len(), 2);
-        let inner = lexed
-            .scripts
-            .get(1)
-            .map(|script| script.contains(&Token::Op(Op::Pipe)));
-        assert_eq!(inner, Some(true));
-        let deep = format!("{}x{}", "$(".repeat(40), ")".repeat(40));
-        assert!(lex(&deep).too_deep);
-    }
-}
+mod tests;

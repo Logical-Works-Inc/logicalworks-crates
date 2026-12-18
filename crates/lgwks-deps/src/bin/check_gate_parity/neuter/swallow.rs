@@ -1,0 +1,200 @@
+//! Where a failed check's status can be dropped on its way to the step's: a
+//! `||` fallback that can exit 0, a check inside `$( )` or backticks whose
+//! status the command discards, and a `trap` whose handler exits 0. What the
+//! gate cannot prove otherwise it refuses.
+
+use super::super::command::{
+    Defs, assigned, cannot_succeed, command_at, commands, from, group, name_of, resolved, upto,
+};
+use super::super::errexit::{is_test, shown};
+use super::super::shell::{self, OPENERS, Op, Token, Word};
+
+/// The commands that only produce data. A `||` after one, and a `$( )` made of
+/// them, is no swallow of a gate check.
+const DATA: [&str; 12] = [
+    "date",
+    "seq",
+    "wc",
+    "jq",
+    "tr",
+    "printf",
+    "echo",
+    "sha256sum",
+    "uname",
+    "basename",
+    "dirname",
+    "cat",
+];
+
+/// The reserved words that open, close or head a compound command: not a
+/// command that runs anything.
+pub(super) const COMPOUND: [&str; 9] = [
+    "for", "while", "until", "case", "select", "in", "fi", "done", "esac",
+];
+
+/// `words` without the reserved words (`if`, `then`, `!`...) before its command.
+pub(super) fn trimmed<'list, 'word>(words: &'list [&'word Word]) -> &'list [&'word Word] {
+    let skip = words
+        .iter()
+        .take_while(|word| word.keyword && OPENERS.contains(&word.text.as_str()))
+        .count();
+    from(words, skip)
+}
+
+/// Whether `words` makes data or tests it, so its failure is no check's.
+fn is_data(words: &[&Word]) -> bool {
+    is_test(words)
+        || match name_of(words) {
+            Some((name, _)) => DATA.contains(&name),
+            None => words.iter().all(|word| word.subs.is_empty()),
+        }
+}
+
+/// Whether `words` can end the shell or its function with status 0: an `exit`
+/// or `return` that is not a failure, `eval`, `source`, `.` or `exec`, or a
+/// call to a function of `defs` that can.
+fn may_leave(words: &[&Word], defs: &Defs<'_>) -> bool {
+    match name_of(trimmed(words)) {
+        Some(("exit" | "return", _)) => !cannot_succeed(trimmed(words), defs, false),
+        Some(("eval" | "source" | "." | "exec", _)) => true,
+        Some((called, _)) => defs.may_exit(called, &mut Vec::new()),
+        None => false,
+    }
+}
+
+/// What the `||` fallback starting at `rest` runs if it can exit 0: a group's
+/// commands count, so `{ exit 0; false; }` and `{ true; }` both do.
+fn leaves_zero(rest: &[Token], defs: &Defs<'_>) -> Option<String> {
+    let rest = match rest
+        .iter()
+        .position(|token| token.op() != Some(Op::Newline))
+    {
+        Some(start) => from(rest, start),
+        None => rest,
+    };
+    if rest.first().and_then(Token::op) != Some(Op::Open) {
+        let words = command_at(rest);
+        return (!cannot_succeed(&words, defs, true)).then(|| shown(&words));
+    }
+    let mut inside = commands(group(rest));
+    let Some(last) = inside.pop() else {
+        return Some("an empty group".to_owned());
+    };
+    if let Some(early) = inside.iter().find(|words| may_leave(words, defs)) {
+        return Some(shown(early));
+    }
+    (!cannot_succeed(trimmed(&last), defs, inside.is_empty())).then(|| shown(trimmed(&last)))
+}
+
+/// Whether the newline at `tokens[index]` continues a list an operator left open.
+fn continues(tokens: &[Token], index: usize) -> bool {
+    index
+        .checked_sub(1)
+        .and_then(|before| tokens.get(before))
+        .and_then(Token::op)
+        .is_some_and(|op| matches!(op, Op::And | Op::Or | Op::Pipe))
+}
+
+/// The first `||` in `tokens` after a gate check whose fallback can exit 0, a
+/// function `defs` holds being judged by its body. A list of tests and data
+/// commands has no check to swallow (`test -f a || test -f b`).
+pub(super) fn fallbacks(tokens: &[Token], defs: &Defs<'_>) -> Option<String> {
+    let mut start = 0_usize;
+    for (index, token) in tokens.iter().enumerate() {
+        match token.op() {
+            Some(Op::Or) => {
+                let list = commands(from(upto(tokens, index), start));
+                let exempt = !list.is_empty() && list.iter().all(|words| is_data(trimmed(words)));
+                if !exempt
+                    && let Some(ran) = leaves_zero(from(tokens, index.saturating_add(1)), defs)
+                {
+                    return Some(format!("it ends in `|| {ran}`"));
+                }
+            }
+            Some(Op::Semi | Op::Background | Op::CaseEnd | Op::Open | Op::Close) => {
+                start = index.saturating_add(1);
+            }
+            Some(Op::Newline) if !continues(tokens, index) => start = index.saturating_add(1),
+            Some(Op::Newline | Op::And | Op::Pipe | Op::Redirect) | None => {}
+        }
+    }
+    None
+}
+
+/// The first command of `scripts` that takes a `$( )` or backtick whose status
+/// it discards and that runs something other than data. Only an assignment
+/// passes the last substitution's status on, and a test reads the value.
+pub(super) fn discarded(scripts: &[Vec<Token>]) -> Option<String> {
+    scripts.iter().find_map(|script| {
+        commands(script).into_iter().find_map(|line| {
+            let words = trimmed(&line);
+            if is_test(words) {
+                return None;
+            }
+            let assigns = words.iter().all(|word| assigned(word).is_some());
+            let keeps = if assigns {
+                words
+                    .iter()
+                    .rev()
+                    .find_map(|word| word.subs.last())
+                    .copied()
+            } else {
+                None
+            };
+            words
+                .iter()
+                .flat_map(|word| word.subs.iter().copied())
+                .filter(|sub| Some(*sub) != keeps)
+                .find_map(|sub| {
+                    let body = commands(scripts.get(sub)?);
+                    let check = body.iter().map(|inner| trimmed(inner)).find(|inner| {
+                        !is_data(inner)
+                            && !inner.first().is_some_and(|word| {
+                                word.keyword && COMPOUND.contains(&word.text.as_str())
+                            })
+                    })?;
+                    Some(format!(
+                        "it runs `{}` inside `$( )` in `{}`, which discards its status",
+                        shown(check),
+                        shown(words)
+                    ))
+                })
+        })
+    })
+}
+
+/// Why `handler`, a trap's action, can end the shell with status 0, if it can.
+fn handler_exits(handler: &Word, defs: &Defs<'_>) -> Option<&'static str> {
+    if handler.dynamic {
+        return Some("is filled in at run time");
+    }
+    let lexed = shell::lex(&handler.text);
+    if lexed.too_deep || lexed.unreadable {
+        return Some("the gate does not read whole");
+    }
+    let top = lexed.scripts.first()?;
+    commands(top)
+        .iter()
+        .any(|words| may_leave(words, defs))
+        .then_some("can exit 0")
+}
+
+/// The first `trap` in `all` whose handler can end the shell with status 0, so
+/// a failed check ends green; one that only cleans up or reports leaves the
+/// failed status alone.
+pub(super) fn trapped(all: &[Vec<&Word>], defs: &Defs<'_>) -> Option<String> {
+    all.iter().find_map(|words| {
+        let (name, operands) = resolved(words)?;
+        if name != "trap" {
+            return None;
+        }
+        let action = operands
+            .iter()
+            .find(|word| !word.text.starts_with('-') || word.text == "-")?;
+        if action.text.is_empty() || action.text == "-" {
+            return None;
+        }
+        handler_exits(action, defs)
+            .map(|why| format!("it sets `trap {}` whose handler {why}", action.text))
+    })
+}

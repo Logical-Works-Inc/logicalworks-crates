@@ -8,55 +8,32 @@
 //! the job or step from running or from failing the run.
 //!
 //! The body is lexed (`shell`) and each command judged by what it runs
-//! (`command`): a `||` whose fallback cannot fail, a final command that cannot,
-//! `set +e`, a check sent to the background or piped with no pipefail, a check
-//! errexit ignores with more to run (`errexit`), a shell without errexit or not
-//! bash, and an `if !` that only reports. Not judged: an external program that
-//! always exits 0 (`|| ls`), and an `if` with no `!` whose `else` only reports.
+//! (`command`): a `||` after a check whose fallback is not `false` or an `exit`
+//! or `return` with a non-zero code (`swallow`), a check inside `$( )` whose
+//! status is discarded, a `trap` whose handler exits 0, an `exit` with a code
+//! that is not provably the failed status (`verdict`), a nested `sh -c` or
+//! `eval` body judged the same way, a final command that cannot fail, `set +e`,
+//! a check sent to the background or piped with no pipefail, a check errexit
+//! ignores with more to run (`errexit`), a shell without errexit or not bash,
+//! and an `if !` that only reports. Not judged: an `if` with no `!` whose
+//! `else` only reports. What the gate cannot prove safe it refuses.
+
+mod swallow;
+mod verdict;
 
 use std::collections::BTreeMap;
 
 use super::command::{
-    Defs, Status, assigned, command_at, commands, fails_loudly, from, group, name_of, runs, status,
-    upto,
+    Defs, Nested, Status, assigned, command_at, commands, fails_loudly, from, name_of, nested,
+    runs, status, upto,
 };
 use super::errexit::{list_count, masked, shell_flags, shown, turns_on};
 use super::is_gate_step;
 use super::reader::{Job, Step};
 use super::shell::{self, Op, Token, Word};
 
-/// The command whose status the `||` fallback starting at `rest` leaves: a
-/// group's last command, or the simple command itself.
-fn fallback(rest: &[Token]) -> Vec<&Word> {
-    let rest = match rest
-        .iter()
-        .position(|token| token.op() != Some(Op::Newline))
-    {
-        Some(start) => from(rest, start),
-        None => rest,
-    };
-    if rest.first().and_then(Token::op) != Some(Op::Open) {
-        return command_at(rest);
-    }
-    let mut all = commands(group(rest));
-    let Some(last) = all.pop() else {
-        return Vec::new();
-    };
-    last
-}
-
-/// The first `||` in `tokens` whose fallback cannot fail, a function `defs`
-/// holds being judged by its body.
-fn swallowed(tokens: &[Token], defs: &Defs<'_>) -> Option<String> {
-    tokens.iter().enumerate().find_map(|(index, token)| {
-        if token.op() != Some(Op::Or) {
-            return None;
-        }
-        let words = fallback(from(tokens, index.saturating_add(1)));
-        (status(&words, 0, defs) != Status::Fails)
-            .then(|| format!("it ends in `|| {}`", shown(&words)))
-    })
-}
+/// How many `sh -c` and `eval` bodies deep a body is read.
+const MAX_NESTING: usize = 8;
 
 /// Whether `tokens` has a `|` outside the patterns of a `case`.
 fn pipes(tokens: &[Token]) -> bool {
@@ -139,9 +116,44 @@ fn errexit_off(all: &[Vec<&Word>]) -> bool {
     })
 }
 
+/// Why the nested script `body` of `how` can exit 0 after its check failed, if
+/// it can: `sh -c` runs it in a shell of its own with its own flags, `eval` in
+/// this one.
+fn nested_reason(how: &Nested<'_>, shell_name: &str, depth: usize) -> Option<String> {
+    let (body, name, dynamic) = match *how {
+        Nested::Shell(ref options, script) => (
+            script.text.clone(),
+            format!("sh {} {{0}}", options.join(" ")),
+            script.dynamic,
+        ),
+        Nested::Eval(ref operands) => {
+            let texts: Vec<&str> = operands.iter().map(|word| word.text.as_str()).collect();
+            (
+                texts.join(" "),
+                shell_name.to_owned(),
+                operands.iter().any(|word| word.dynamic),
+            )
+        }
+    };
+    if dynamic || depth >= MAX_NESTING {
+        return Some(
+            "it runs a `sh -c` or `eval` script the gate cannot read: filled in at run time or \
+             nested too deep"
+                .to_owned(),
+        );
+    }
+    judge(&body, &name, depth.saturating_add(1))
+        .map(|reason| format!("in a nested script, {reason}"))
+}
+
 /// Why the body `run` of a step run by `shell_name` can exit 0 after its check
 /// failed, if it can.
 fn neutered(run: &str, shell_name: &str) -> Option<String> {
+    judge(run, shell_name, 0)
+}
+
+/// [`neutered`] for a body `depth` nested scripts down.
+fn judge(run: &str, shell_name: &str, depth: usize) -> Option<String> {
     let Some(flags) = shell_flags(shell_name) else {
         return Some(format!(
             "it runs under `{shell_name}`, which the gate does not read as bash"
@@ -168,7 +180,19 @@ fn neutered(run: &str, shell_name: &str) -> Option<String> {
     if let Some(reason) = lexed
         .scripts
         .iter()
-        .find_map(|script| swallowed(script, &defs))
+        .find_map(|script| swallow::fallbacks(script, &defs))
+        .or_else(|| swallow::discarded(&lexed.scripts))
+        .or_else(|| swallow::trapped(&all, &defs))
+        .or_else(|| verdict::dynamic_exit(&all, &defs, errexit_off(&all)))
+        .or_else(|| {
+            lexed
+                .scripts
+                .iter()
+                .flat_map(|script| commands(script))
+                .find_map(|words| {
+                    nested(&words).and_then(|how| nested_reason(&how, shell_name, depth))
+                })
+        })
     {
         return Some(reason);
     }

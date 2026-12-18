@@ -174,6 +174,17 @@ mod sim_dependency_policy;
 /// Every indexed member held to the docs.rs lane under seeded drift.
 mod sim_docs_index;
 mod sim_freshness_cli;
+/// The gate's binary held to a real bash: a step body it passes exits non-zero after a failed check.
+#[cfg(unix)]
+mod sim_gate_shell_adversary;
+/// The gate's binary over `set` lines, branches and arms, against a bash with errexit on or off.
+#[cfg(unix)]
+mod sim_gate_shell_errexit;
+/// The gate's binary over the `run:` spellings YAML folds, seeded bodies, and oversized steps.
+#[cfg(unix)]
+mod sim_gate_shell_family;
+/// The gate's binary over the step and job keys that skip or forgive a check, and the curl deadline.
+mod sim_gate_workflow_keys;
 mod sim_invariant_register;
 mod sim_job_limits;
 #[cfg(feature = "lgwks")]

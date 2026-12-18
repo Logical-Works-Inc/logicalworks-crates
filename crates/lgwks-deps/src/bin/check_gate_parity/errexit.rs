@@ -254,7 +254,7 @@ fn before(top: &[Token], at: usize) -> Vec<&Word> {
 
 /// Whether `words` is a test (`test`, `[`, `[[`, `command -v`): a guard whose
 /// failure only skips what follows `&&`.
-fn is_test(words: &[&Word]) -> bool {
+pub(super) fn is_test(words: &[&Word]) -> bool {
     match name_of(words) {
         Some(("test" | "[" | "[[", _)) => true,
         Some(("command", operands)) => operands

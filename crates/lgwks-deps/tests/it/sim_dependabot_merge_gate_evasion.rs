@@ -504,7 +504,7 @@ fn sim_a_gate_step_whose_failure_is_swallowed_by_any_other_spelling_is_refused()
     let real = swapped(
         &text,
         FMT_STEP,
-        &format!("        run: {FMT_COMMAND} || cargo --version\n"),
+        &format!("        run: {FMT_COMMAND} || exit 1\n"),
     )?;
     let said = judge(&with(&files, CI, &real), "evasion-neuter-real")?;
     if said.stderr.contains("cannot fail") {

@@ -143,11 +143,11 @@ pub(super) fn pieces(tokens: &[Token]) -> Vec<(Vec<&Word>, Option<Op>)> {
     found
 }
 
-/// The functions a script defines, each with the last command of its body,
-/// whose status a call returns.
+/// The functions a script defines, each with its body's commands; a call
+/// returns the status of the last.
 pub(super) struct Defs<'tokens> {
-    /// Each definition in order, `(name, last command)`; a later one replaces an earlier.
-    bodies: Vec<(&'tokens str, Vec<&'tokens Word>)>,
+    /// Each definition in order, `(name, commands)`; a later one replaces an earlier.
+    bodies: Vec<(&'tokens str, Vec<Vec<&'tokens Word>>)>,
 }
 
 impl<'tokens> Defs<'tokens> {
@@ -162,23 +162,62 @@ impl<'tokens> Defs<'tokens> {
         let mut bodies = Vec::new();
         for tokens in scripts {
             for (index, token) in tokens.iter().enumerate() {
-                if let Some((name, open)) = definition(tokens, index, token)
-                    && let Some(last) = commands(group(from(tokens, open))).pop()
-                {
-                    bodies.push((name, last));
+                if let Some((name, open)) = definition(tokens, index, token) {
+                    let inside = commands(group(from(tokens, open)));
+                    if !inside.is_empty() {
+                        bodies.push((name, inside));
+                    }
                 }
             }
         }
         Self { bodies }
     }
 
-    /// The last command of the body of the function named `name`, if one is defined.
-    fn body(&self, name: &str) -> Option<&[&'tokens Word]> {
+    /// The commands of the body of the function named `name`, if one is defined.
+    fn commands_of(&self, name: &str) -> Option<&[Vec<&'tokens Word>]> {
         self.bodies
             .iter()
             .rev()
             .find(|def| def.0 == name)
             .map(|def| def.1.as_slice())
+    }
+
+    /// The last command of the body of the function named `name`, if one is defined.
+    fn body(&self, name: &str) -> Option<&[&'tokens Word]> {
+        self.commands_of(name)?.last().map(Vec::as_slice)
+    }
+
+    /// Whether the function `name` can exit the shell with status 0 or return
+    /// it, through its own `exit` or `return` or a function it calls. `seen`
+    /// holds the functions already followed, each once, so a cycle ends.
+    pub(super) fn may_exit<'name>(
+        &'name self,
+        name: &'name str,
+        seen: &mut Vec<&'name str>,
+    ) -> bool {
+        let Some(body) = self.commands_of(name) else {
+            return false;
+        };
+        if seen.contains(&name) {
+            return false;
+        }
+        seen.push(name);
+        body.iter()
+            .enumerate()
+            .any(|(index, words)| match name_of(words) {
+                Some(("exit" | "return", operands)) => {
+                    let carries = operands.first().is_none_or(|code| code.dynamic);
+                    exit_status(operands.first().copied()) != Status::Fails
+                        || (carries && index > 0)
+                }
+                Some((called, _)) => self.may_exit(called, seen),
+                None => false,
+            })
+    }
+
+    /// Whether `words` calls a function this script defines.
+    pub(super) fn defines(&self, words: &[&Word]) -> bool {
+        name_of(words).is_some_and(|found| self.commands_of(found.0).is_some())
     }
 }
 
@@ -367,24 +406,101 @@ pub(super) fn status(words: &[&Word], depth: usize, defs: &Defs<'_>) -> Status {
 /// The status of `sh -c <script>`: the script's last command's, or one that
 /// can fail when the shell runs a file or a script filled at run time.
 fn shell_c(operands: &[&Word], depth: usize) -> Status {
+    match shell_script(operands) {
+        Some((_, script)) if !script.dynamic => script_status(&script.text, depth, &Defs::none()),
+        Some(_) | None => Status::Fails,
+    }
+}
+
+/// The option words and the `-c` script of a shell run with `operands`; none
+/// when it runs a file or reads its script from input.
+fn shell_script<'word>(operands: &[&'word Word]) -> Option<(Vec<&'word str>, &'word Word)> {
     let mut rest = operands;
+    let mut options = Vec::new();
     let mut script_flag = false;
-    while let Some((word, tail)) = rest.split_first() {
+    while let Some((&word, tail)) = rest.split_first() {
         let text = word.text.as_str();
         if text == "-o" || text == "+o" {
+            options.push(text);
+            if let Some(&value) = tail.first() {
+                options.push(value.text.as_str());
+            }
             rest = from(tail, 1);
         } else if text.len() > 1 && (text.starts_with('-') || text.starts_with('+')) {
             script_flag |= text.starts_with('-') && !text.starts_with("--") && text.contains('c');
+            options.push(text);
             rest = tail;
         } else {
             break;
         }
     }
-    match rest.first() {
-        Some(script) if script_flag && !script.dynamic => {
-            script_status(&script.text, depth, &Defs::none())
+    let script = rest.first().copied()?;
+    script_flag.then_some((options, script))
+}
+
+/// A script a command runs in a shell of its own or by `eval`.
+pub(super) enum Nested<'word> {
+    /// `sh -c script`: its option words and the script.
+    Shell(Vec<&'word str>, &'word Word),
+    /// `eval operands`: the operands, which bash joins with spaces.
+    Eval(Vec<&'word Word>),
+}
+
+/// The script `words` runs through any wrappers (`nice sh -c ...`), if it is a
+/// shell's `-c` or an `eval`.
+pub(super) fn nested<'word>(words: &[&'word Word]) -> Option<Nested<'word>> {
+    let (name, operands) = resolved(words)?;
+    if SHELLS.contains(&name) {
+        shell_script(operands).map(|(options, script)| Nested::Shell(options, script))
+    } else {
+        (name == "eval").then(|| Nested::Eval(operands.to_vec()))
+    }
+}
+
+/// The command name of `words` and its operands once the wrappers before it
+/// (`nice`, `env`, `sudo`...) and their options are set aside.
+pub(super) fn resolved<'list, 'word>(
+    words: &'list [&'word Word],
+) -> Option<(&'word str, &'list [&'word Word])> {
+    let mut rest = words;
+    loop {
+        let (name, operands) = name_of(rest)?;
+        match WRAPPERS.iter().find(|wrapper| wrapper.0 == name) {
+            Some(&(_, takes)) => rest = unwrapped(name, takes, operands),
+            None => return Some((name, operands)),
         }
-        Some(_) | None => Status::Fails,
+    }
+}
+
+/// Whether `words` cannot exit 0 when it runs as the fallback of a failed
+/// check: `false`, or `exit` or `return` with a literal non-zero code or a
+/// status passed on (none, or `$?`), and not shadowed by a function of `defs`.
+pub(super) fn cannot_succeed(words: &[&Word], defs: &Defs<'_>, first: bool) -> bool {
+    ends_failing(words, defs, first, 0)
+}
+
+/// `cannot_succeed`, following a call of a function `defs` define: its last
+/// command must end failing and nothing in its body may exit or return 0.
+/// `first` says `words` runs right after the failed check, so a bare `exit` or
+/// `$?` still carries the check's status; after any other command it is 0.
+fn ends_failing(words: &[&Word], defs: &Defs<'_>, first: bool, depth: usize) -> bool {
+    if depth >= MAX_DEPTH {
+        return false;
+    }
+    match name_of(words) {
+        Some((called, _)) if defs.defines(words) => {
+            let alone = defs.commands_of(called).is_some_and(|body| body.len() == 1);
+            !defs.may_exit(called, &mut Vec::new())
+                && defs.body(called).is_some_and(|last| {
+                    ends_failing(last, defs, first && alone, depth.saturating_add(1))
+                })
+        }
+        Some(("false", _)) => true,
+        Some(("exit" | "return", operands)) => match operands.first().copied() {
+            Some(code) if !code.dynamic => exit_status(Some(code)) == Status::Fails,
+            Some(_) | None => first && exit_status(operands.first().copied()) == Status::Fails,
+        },
+        Some(_) | None => false,
     }
 }
 
