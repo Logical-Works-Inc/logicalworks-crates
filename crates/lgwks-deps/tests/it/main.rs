@@ -119,6 +119,11 @@ mod lgwks_scratch;
 #[path = "../support/kache_world.rs"]
 mod kache_world;
 
+/// A checkout, a layer and the workspace layer's steps run under bash, for the adversary families.
+#[cfg(unix)]
+#[path = "../support/ws_layer_world.rs"]
+mod ws_layer_world;
+
 mod gate_consumer;
 mod gate_ownership;
 /// The doc tests held off the one critical path, by the shipped parity binary.
@@ -151,6 +156,12 @@ mod sim_agent_start_page;
 /// The paths of main's dependency build, held to what rust-cache saved, run under bash.
 #[cfg(unix)]
 mod sim_base_paths;
+/// The pruner over a deferred verdict, a liar's cap, shed order and families the first family missed.
+#[cfg(unix)]
+mod sim_cache_budget_adversary;
+/// The cache pruner's step over the workspace layers and the budget, against a stand-in `gh`.
+#[cfg(unix)]
+mod sim_cache_budget_layers;
 /// The runtime census held to its own totals and to the source tree.
 mod sim_census_runtime;
 /// `check`'s report layer held fail-closed in both output modes.
@@ -262,6 +273,15 @@ mod sim_workflow_reads;
 mod sim_workflow_trust;
 /// A `with:` key is an input its pinned action declares.
 mod sim_workflow_with_inputs;
+/// The workspace layer's pack and lay steps, run under bash with a real `cargo metadata`.
+#[cfg(unix)]
+mod sim_workspace_layer;
+/// The lay step over clocks, links, names and caches the first family did not draw.
+#[cfg(unix)]
+mod sim_workspace_layer_lay_adversary;
+/// The pack step over runners, names and trees the first family did not draw.
+#[cfg(unix)]
+mod sim_workspace_layer_pack_adversary;
 /// It reads the rows `sim_pr_routing` parses.
 #[cfg(unix)]
 mod sim_workspace_slices;
