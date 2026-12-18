@@ -90,7 +90,7 @@ fn probe(
     let verdict = tree.parity()?;
     reset(tree, file)?;
     if !landed {
-        return Err(format!("{label}: the edit found nothing to change").into());
+        return refuse(format!("{label}: the edit found nothing to change"));
     }
     Ok(unrefused(label, &verdict, needles))
 }
