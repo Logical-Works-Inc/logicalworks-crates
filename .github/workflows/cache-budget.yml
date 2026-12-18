@@ -69,15 +69,32 @@ jobs:
             # push carries that nightly, the cutoff keeps what it touched, or a
             # push that lands first would prune it and the bump queues cold.
             if [ "${workflow}" = ci.yml ]; then
-              warm="$(gh api "${api}/workflows/${workflow}/runs?branch=main&event=workflow_dispatch&status=completed&per_page=20" \
-                --jq '[.workflow_runs[] | select(.conclusion | IN("success", "failure")) | select(.display_title | startswith("warm nightly-"))][0] | select(. != null) | "\(.run_started_at) \(.display_title)"')"
+              warm=""
+              candidates="$(gh api "${api}/workflows/${workflow}/runs?branch=main&event=workflow_dispatch&status=completed&per_page=20" \
+                --jq '.workflow_runs[] | select(.conclusion | IN("success", "failure")) | select(.display_title | startswith("warm nightly-")) | "\(.id) \(.head_sha) \(.run_started_at) \(.display_title)"')"
+              # Newest first, the first warm whose nightly some job installed: a
+              # refused or uninstallable nightly fails `Pin Rust nightly` in
+              # every job and saves nothing, so it never holds the cutoff.
+              while read -r id warm_sha at title; do
+                if [ -z "${id}" ]; then continue; fi
+                pinned="$(gh api "${api}/runs/${id}/jobs?per_page=100" \
+                  --jq '[.jobs[].steps[]? | select(.name == "Pin Rust nightly" and .conclusion == "success")] | length')"
+                if [ "${pinned}" -gt 0 ]; then
+                  warm="${at} ${title}"
+                  break
+                fi
+              done <<< "${candidates}"
               if [ -n "${warm}" ]; then
                 warm_started="${warm%% *}"
                 pin="${warm##* }"
                 since="$(printf '%s' "${runs}" | jq --arg at "${warm_started}" '[.[] | select(.run_started_at > $at)] | length')"
                 channel="$(gh api "repos/${GITHUB_REPOSITORY}/contents/rust-toolchain.toml?ref=${run#* }" --jq '.content | @base64d' \
                   | awk '/^[[:space:]]*channel[[:space:]]*=/ { print; exit }')"
-                if [ "${since}" -lt "${WARM_PUSHES}" ] && [[ "${channel}" != *"${pin}"* ]]; then
+                # The dependency key hashes Cargo.lock (hosted-rust `deps-key`):
+                # a push that moved it left the warm set a key no bump restores.
+                lock_then="$(gh api "repos/${GITHUB_REPOSITORY}/contents/Cargo.lock?ref=${warm_sha}" --jq .sha)"
+                lock_now="$(gh api "repos/${GITHUB_REPOSITORY}/contents/Cargo.lock?ref=${run#* }" --jq .sha)"
+                if [ "${since}" -lt "${WARM_PUSHES}" ] && [[ "${channel}" != *"${pin}"* ]] && [ "${lock_then}" = "${lock_now}" ]; then
                   echo "keeping the ${pin} warm set from the run started ${warm_started}"
                   if [[ "${warm_started}" < "${started}" ]]; then
                     started="${warm_started}"
