@@ -253,21 +253,25 @@ pub(crate) fn test_pki(seed: u64) -> Result<TestPki, String> {
     let mut rng = SeededRng(Seeded::from_seed(seed));
     let use_rng = &mut rng;
 
-    // The CA: EC, self-signed, valid for the window the defaults carry.
+    // The CA: EC P-256, self-signed, valid for the window the defaults carry.
+    // Both keys name P-256: `sec1_with_params` rebuilds a P-256 SEC1 key, and
+    // rcgen 0.14.12 moved `KeyPair::generate` to P-384.
     let mut ca_params = rcgen::CertificateParams::default();
     ca_params.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
     ca_params
         .distinguished_name
         .push(rcgen::DnType::CommonName, "lgwks test ca");
-    let ca_key = rcgen::KeyPair::generate().map_err(|error| format!("test PKI: {error:?}"))?;
+    let ca_key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256)
+        .map_err(|error| format!("test PKI: {error:?}"))?;
     let ca_cert = ca_params
         .self_signed(&ca_key)
         .map_err(|error| format!("test PKI: {error:?}"))?;
     let ca_issuer = rcgen::Issuer::from_params(&ca_params, ca_key);
     let ca_der = ca_cert.der().to_vec();
 
-    // The server: EC, localhost and loopback SANs, signed by the CA.
-    let server_key = rcgen::KeyPair::generate().map_err(|error| format!("test PKI: {error:?}"))?;
+    // The server: EC P-256, localhost and loopback SANs, signed by the CA.
+    let server_key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256)
+        .map_err(|error| format!("test PKI: {error:?}"))?;
     let server_key_pkcs8_der = server_key.serialized_der().to_vec();
     let mut server_params =
         rcgen::CertificateParams::new(vec!["localhost".to_owned(), "127.0.0.1".to_owned()])

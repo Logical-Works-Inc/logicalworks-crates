@@ -51,3 +51,7 @@ target/nextest/
 
 # release-pins holds this lock file under the repository root while it writes.
 /.release-pins.lock
+
+# Claude Code checks out each agent's worktree here. A worktree is its own branch,
+# landed by its own pull request, so it is never part of this tree's status.
+/.claude/worktrees/

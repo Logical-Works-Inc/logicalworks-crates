@@ -66,6 +66,8 @@ mod seed_helpers;
 
 /// The pages an agent starts from, held to the tree.
 mod agent_start_page;
+/// An agent's worktree, held out of the checkout's status.
+mod agent_worktrees;
 /// `CHANGELOG.md`'s release rows, held to the manifests.
 mod changelog_rows;
 /// A page for people, held to one statement per sentence with nothing sold.
@@ -141,6 +143,9 @@ mod sim_adr_index;
 mod sim_advisories_audit;
 mod sim_advisories_cli;
 mod sim_agent_start_page;
+/// The paths of main's dependency build, held to what rust-cache saved, run under bash.
+#[cfg(unix)]
+mod sim_base_paths;
 /// The runtime census held to its own totals and to the source tree.
 mod sim_census_runtime;
 /// `check`'s report layer held fail-closed in both output modes.
