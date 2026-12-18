@@ -16,34 +16,36 @@ use std::path::Path;
 
 type TestResult = Result<(), Box<dyn Error>>;
 
-/// The kache release the action installs.
-const VERSION: &str = "2.3.0";
+/// The kache release the action installs. 2.3.0 forced every `merge_group`
+/// build read-only whatever `KACHE_GITHUB_WRITES` said, so the queue uploaded
+/// nothing (runs 50267775609 and 50273048504: "Uploaded 0 B"); 2.3.1 reads it.
+const VERSION: &str = "2.3.1";
 
 /// Each release asset and its SHA-256, from the release's own `.sha256` files.
 const ASSETS: [(&str, &str); 6] = [
     (
         "kache-aarch64-unknown-linux-musl.tar.gz",
-        "c3f8dfeef93659eabbb00f7d58cdf882e33560ae61306bb784158ccfa7d02bd5",
+        "fdd3a658844ce57c391d23073d250e54a1fc164f291736c8d18775644438475f",
     ),
     (
         "kache-x86_64-unknown-linux-musl.tar.gz",
-        "60b6c507a1bfd396baba8670e0612feb5dda2c8460c8f02644328dde64359701",
+        "6f1ff3f9faf5a9bb0e38501c5bfe9ab5b4a980834f1c835d09ad5b0fdf9b6ab9",
     ),
     (
         "kache-aarch64-apple-darwin.tar.gz",
-        "66a078e0cb85f80a80a365b61a646791d6fe27f2000832194cadf06deddd6438",
+        "be22d302c40238b3a75f9695ad18022e5a3ae328300c274a1386c46ba0e6b8d1",
     ),
     (
         "kache-x86_64-apple-darwin.tar.gz",
-        "45e33861306133dfd970de7301ed1e560b2db18f999528e2416556064e3e3719",
+        "6fba60e6d43ccdf44a7304504289548816f7201c9e913fed06879111dd35ccbf",
     ),
     (
         "kache-x86_64-pc-windows-msvc.zip",
-        "07b723787880c0de128f6e9d1f52ee4f96948a574f108c574a4f58728daacf59",
+        "daf0f08e3b624e77c8e85a92261d7be6f382596c43dc065e8aafc2fe6f1aedcb",
     ),
     (
         "kache-aarch64-pc-windows-msvc.zip",
-        "943013b221d867742cb4dd2a8e157e323f9d0f2f3edf16daae98f47a57c61a4a",
+        "c27cfe13fdbfcc1c3ee14b8ecdff0b981163fd040a9e55fe8c59aa247b7589c0",
     ),
 ];
 
@@ -219,9 +221,9 @@ const CONTROLS: [(&str, &str, &str, &str); 18] = [
     ),
     (
         "action",
+        "KACHE_VERSION: \"2.3.1\"",
         "KACHE_VERSION: \"2.3.0\"",
-        "KACHE_VERSION: \"2.2.0\"",
-        "hosted-rust does not pin kache 2.3.0",
+        "hosted-rust does not pin kache 2.3.1",
     ),
     (
         "action",
@@ -231,7 +233,7 @@ const CONTROLS: [(&str, &str, &str, &str); 18] = [
     ),
     (
         "action",
-        "c3f8dfeef93659eabbb00f7d58cdf882e33560ae61306bb784158ccfa7d02bd5",
+        "fdd3a658844ce57c391d23073d250e54a1fc164f291736c8d18775644438475f",
         "0000000000000000000000000000000000000000000000000000000000000000",
         "hosted-rust does not pin kache-aarch64-unknown-linux-musl.tar.gz to its checksum",
     ),
