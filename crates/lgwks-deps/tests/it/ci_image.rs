@@ -614,6 +614,10 @@ fn publish_problems(text: &str) -> Vec<String> {
             "github.event.pull_request.head.repo.full_name == github.repository",
             "a fork's pull request builds an image",
         ),
+        (
+            "github.actor != 'dependabot[bot]'",
+            "a Dependabot pull request, whose token is read-only, pushes an image",
+        ),
         ("docker manifest inspect", "an existing tag is built again"),
         (
             "docker run --rm",
@@ -652,6 +656,11 @@ fn the_image_workflow_builds_a_new_tag_once_and_only_from_this_repository() -> T
             "github.event.pull_request.head.repo.full_name == github.repository",
             "true",
             "a fork's pull request",
+        ),
+        (
+            "github.actor != 'dependabot[bot]'",
+            "true",
+            "a Dependabot pull request",
         ),
         ("packages: write", "packages: read", "cannot push"),
         ("docker run --rm", "docker run", "pushed before it is run"),

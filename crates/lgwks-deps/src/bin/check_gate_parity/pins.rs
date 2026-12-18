@@ -13,16 +13,18 @@ use crate::bounded_fetch::workflow_files;
 use crate::lanes::Manifest;
 use crate::{ParityError, read};
 
-/// The value of every `toolchain:` key in the workflow, quoted or not, without a
-/// trailing comment. An empty value opens a mapping (an input's declaration) and
-/// a `${{ ... }}` value is an expression; neither is a pin.
+/// The value of every `toolchain:` key in the workflow, block or flow mapping,
+/// quoted or not, without a trailing comment. An empty value opens a mapping (an
+/// input's declaration) and a `$` value is an expression, cut at its `{`; neither is a pin.
 fn toolchain_pins(workflow: &str) -> Vec<String> {
     workflow
         .lines()
-        .filter_map(|line| line.trim_start().strip_prefix("toolchain:"))
-        .filter_map(|value| value.split(" #").next())
+        .flat_map(|line| line.split(['{', ',']))
+        .filter_map(|part| part.trim_start().strip_prefix("toolchain:"))
+        .filter_map(|value| value.split([' ', '}']).find(|word| !word.is_empty()))
+        .filter(|value| !value.starts_with('#'))
         .map(|value| value.trim().trim_matches(['"', '\'']))
-        .filter(|value| !value.is_empty() && !value.starts_with("${{"))
+        .filter(|value| !value.is_empty() && !value.starts_with('$'))
         .map(str::to_owned)
         .collect()
 }
@@ -236,8 +238,9 @@ mod tests {
     #[test]
     fn every_spelling_of_a_pin_is_read() {
         let text = "a:\n  toolchain: \"x\"\n  toolchain: 'y'\n  toolchain: z # old\n\
-                    toolchain:\n  toolchain: ${{ inputs.toolchain }}\n";
-        assert_eq!(toolchain_pins(text), ["x", "y", "z"]);
+                    toolchain:\n  toolchain: ${{ inputs.toolchain }}\n\
+                    \x20 with: { cache-key: k, toolchain: \"w\" }\n  with: {toolchain: v}\n";
+        assert_eq!(toolchain_pins(text), ["x", "y", "z", "w", "v"]);
     }
 
     /// A job's block ends at the next job, and a missing job is `None`.
