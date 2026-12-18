@@ -160,6 +160,8 @@ mod sim_dependabot_merge_bounds;
 mod sim_dependabot_merge_gate;
 /// The gate's binary over spellings and places the merge workflow's own tests did not name.
 mod sim_dependabot_merge_gate_evasion;
+/// The gate's binary over the shells and labels the merge workflow's risk review found.
+mod sim_dependabot_merge_gate_review;
 /// The merge step's script, run under bash with a `gh` that records what it was given.
 #[cfg(unix)]
 mod sim_dependabot_merge_run;

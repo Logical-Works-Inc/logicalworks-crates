@@ -577,7 +577,7 @@ jobs:
       - name: Prepare the checkout
         if: env.ROUTED == 'true'
         run: |
-          command -v sqlite3 >/dev/null || { apt-get -qq update && apt-get -qq install -y sqlite3; }
+          command -v sqlite3 >/dev/null || { apt-get -qq update; apt-get -qq install -y sqlite3; }
           if [ -n "$RUST_IT_GROUP_RUSTC" ]; then rustc --edition 2024 -O -o "$RUST_IT_GROUP_RUSTC" scripts/it_group_rustc.rs; fi
       - name: Build the suite
         if: env.ROUTED == 'true'
@@ -1481,6 +1481,11 @@ jobs:
     strategy:
       matrix:
         os: [windows-latest, ubuntu-24.04-arm]
+    # Windows runs a step with no `shell:` under pwsh, which the gate cannot read
+    # (INV-CI-NEUTER-1); bash runs it with errexit and pipefail on every leg.
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v7.0.1
       - name: Pin Rust nightly
@@ -1516,6 +1521,10 @@ jobs:
       # and `cargo metadata --locked` took 23 s and 25 s there against 10 s with
       # CARGO_HOME on D:, where the workspace already is (run 39108008198).
       CARGO_HOME: D:\cargo-home
+    # As appcui-native-hosted: bash, not Windows' default pwsh (INV-CI-NEUTER-1).
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v7.0.1
       - name: Pin Rust nightly
@@ -1558,6 +1567,10 @@ jobs:
         os: [macos-15, windows-latest]
     env:
       RUSTC_WORKSPACE_WRAPPER: ""
+    # As appcui-native-hosted: bash, not Windows' default pwsh (INV-CI-NEUTER-1).
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v7.0.1
       - name: Pin Rust nightly

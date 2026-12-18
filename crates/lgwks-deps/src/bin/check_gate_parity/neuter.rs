@@ -9,28 +9,21 @@
 //!
 //! The body is lexed (`shell`) and each command judged by what it runs
 //! (`command`): a `||` whose fallback cannot fail, a final command that cannot,
-//! `set +e`, a check sent to the background or piped with no pipefail, and an
-//! `if !` that only reports. Not judged: an external program that always exits
-//! 0 (`|| ls`), and an `if` with no `!` whose `else` only reports.
+//! `set +e`, a check sent to the background or piped with no pipefail, a check
+//! errexit ignores with more to run (`errexit`), a shell without errexit or not
+//! bash, and an `if !` that only reports. Not judged: an external program that
+//! always exits 0 (`|| ls`), and an `if` with no `!` whose `else` only reports.
 
 use std::collections::BTreeMap;
 
 use super::command::{
-    Status, assigned, command_at, commands, fails_loudly, from, name_of, runs, status, upto,
+    Defs, Status, assigned, command_at, commands, fails_loudly, from, group, name_of, runs, status,
+    upto,
 };
+use super::errexit::{list_count, masked, shell_flags, shown, turns_on};
 use super::is_gate_step;
-use super::reader::Job;
+use super::reader::{Job, Step};
 use super::shell::{self, Op, Token, Word};
-
-/// The words joined as the report shows them.
-fn shown(words: &[&Word]) -> String {
-    let text: Vec<&str> = words.iter().map(|word| word.text.as_str()).collect();
-    if text.is_empty() {
-        "a bare redirect".to_owned()
-    } else {
-        text.join(" ")
-    }
-}
 
 /// The command whose status the `||` fallback starting at `rest` leaves: a
 /// group's last command, or the simple command itself.
@@ -45,34 +38,23 @@ fn fallback(rest: &[Token]) -> Vec<&Word> {
     if rest.first().and_then(Token::op) != Some(Op::Open) {
         return command_at(rest);
     }
-    let mut open = 0_usize;
-    let close = rest.iter().position(|token| {
-        match token.op() {
-            Some(Op::Open) => open = open.saturating_add(1),
-            Some(Op::Close) => open = open.saturating_sub(1),
-            Some(_) | None => {}
-        }
-        open == 0
-    });
-    let inside = match close {
-        Some(close) => upto(from(rest, 1), close.saturating_sub(1)),
-        None => from(rest, 1),
-    };
-    let mut all = commands(inside);
+    let mut all = commands(group(rest));
     let Some(last) = all.pop() else {
         return Vec::new();
     };
     last
 }
 
-/// The first `||` in `tokens` whose fallback cannot fail.
-fn swallowed(tokens: &[Token]) -> Option<String> {
+/// The first `||` in `tokens` whose fallback cannot fail, a function `defs`
+/// holds being judged by its body.
+fn swallowed(tokens: &[Token], defs: &Defs<'_>) -> Option<String> {
     tokens.iter().enumerate().find_map(|(index, token)| {
         if token.op() != Some(Op::Or) {
             return None;
         }
         let words = fallback(from(tokens, index.saturating_add(1)));
-        (status(&words, 0) != Status::Fails).then(|| format!("it ends in `|| {}`", shown(&words)))
+        (status(&words, 0, defs) != Status::Fails)
+            .then(|| format!("it ends in `|| {}`", shown(&words)))
     })
 }
 
@@ -157,43 +139,56 @@ fn errexit_off(all: &[Vec<&Word>]) -> bool {
     })
 }
 
-/// Whether the step runs with pipefail: its `shell:` is `bash` (GitHub runs it
-/// `-eo pipefail`) or names pipefail, or a `set -o pipefail` in `all` turns it on.
-fn pipefail(all: &[Vec<&Word>], shell_name: &str) -> bool {
-    shell_name == "bash"
-        || shell_name.contains("pipefail")
-        || all.iter().filter(|words| runs(words, "set")).any(|words| {
-            words.windows(2).any(|pair| {
-                matches!(*pair, [flag, value]
-                    if flag.text.starts_with('-') && flag.text.contains('o') && value.text == "pipefail")
-            })
-        })
-}
-
 /// Why the body `run` of a step run by `shell_name` can exit 0 after its check
 /// failed, if it can.
 fn neutered(run: &str, shell_name: &str) -> Option<String> {
+    let Some(flags) = shell_flags(shell_name) else {
+        return Some(format!(
+            "it runs under `{shell_name}`, which the gate does not read as bash"
+        ));
+    };
     let lexed = shell::lex(run);
     let top = lexed.scripts.first()?;
     if lexed.too_deep {
         return Some("it nests `$( )` deeper than the gate reads".to_owned());
     }
+    if lexed.unreadable {
+        return Some(
+            "the gate cannot read part of it as bash does: a quote, `$( )`, `${ }`, backtick or \
+             here-document it never closes"
+                .to_owned(),
+        );
+    }
+    let defs = Defs::of(&lexed.scripts);
     let all = commands(top);
     let passes_status = all.last().is_some_and(|words| match name_of(words) {
         Some(("exit", operands)) => operands.first().is_some_and(|code| code.dynamic),
         Some(_) | None => false,
     });
-    if let Some(reason) = lexed.scripts.iter().find_map(|script| swallowed(script)) {
+    if let Some(reason) = lexed
+        .scripts
+        .iter()
+        .find_map(|script| swallowed(script, &defs))
+    {
         return Some(reason);
     }
     if let Some(last) = all.last()
         && !passes_status
-        && status(last, 0) == Status::Succeeds
+        && status(last, 0, &defs) == Status::Succeeds
     {
         return Some(format!("a final `{}`", shown(last)));
     }
     if errexit_off(&all) && !passes_status {
         return Some("it turns errexit off with `set +e`".to_owned());
+    }
+    let errexit = flags.errexit
+        || all
+            .first()
+            .is_some_and(|words| turns_on(words, Some('e'), "errexit"));
+    if !errexit && list_count(top) > 1 {
+        return Some(format!(
+            "its shell `{shell_name}` runs without errexit, so only the last command's status is the step's"
+        ));
     }
     let background = lexed.scripts.iter().any(|script| {
         script
@@ -216,16 +211,29 @@ fn neutered(run: &str, shell_name: &str) -> Option<String> {
     });
     let piped =
         pipes(top) || (assigns && from(&lexed.scripts, 1).iter().any(|script| pipes(script)));
-    if piped && !pipefail(&all, shell_name) {
+    let pipefail = flags.pipefail || all.iter().any(|words| turns_on(words, None, "pipefail"));
+    if piped && !pipefail {
         return Some(
             "it pipes a command with `|` and has no pipefail, so the last command's status is the step's"
                 .to_owned(),
         );
     }
+    if !passes_status && let Some(reason) = masked(top, &defs) {
+        return Some(reason);
+    }
     if !passes_status && reporting_if(top) {
         return Some("an `if !` in it only reports the failure".to_owned());
     }
     None
+}
+
+/// The shell `step` runs under: its own `shell:`, else its job's default.
+fn shell_of<'job>(step: &'job Step, job: &'job Job) -> &'job str {
+    if step.shell.is_empty() {
+        &job.shell
+    } else {
+        &step.shell
+    }
 }
 
 /// The rule-7 violations of a workflow's jobs. Empty means no lane is neutered.
@@ -241,15 +249,15 @@ pub(super) fn problems(jobs: &[Job], claimed: &BTreeMap<String, String>) -> Vec<
         }
         for step in &job.steps {
             let gate = is_gate_step(step) || claimed.contains_key(step.name.as_str());
-            if gate && let Some(reason) = neutered(&step.run, &step.shell) {
+            if gate && let Some(reason) = neutered(&step.run, shell_of(step, job)) {
                 found.push(format!(
                     "ci.yml step {:?} (job {:?}) cannot fail: {reason}",
                     step.name, job.name
                 ));
             }
         }
-        for run in &job.loose_runs {
-            if let Some(reason) = neutered(run, "") {
+        for step in &job.loose_runs {
+            if let Some(reason) = neutered(&step.run, shell_of(step, job)) {
                 found.push(format!(
                     "ci.yml job {:?} has a `- run:` step that cannot fail: {reason}",
                     job.name

@@ -32,21 +32,16 @@ fn guard() -> Result<String, Failure> {
 #[test]
 fn sim_a_person_re_running_the_bots_pull_request_still_enqueues_it() -> Verdict {
     // The enqueue fails on a Tuesday (the queue was off for an hour), the Director presses
-    // "Re-run all jobs" on the bot's pull request: the actor, the triggering actor and the sender
-    // are now a person, the author is still the bot. A condition that learned to ask who is
-    // acting would leave the pull request red forever; every action the workflow listens to must
-    // still run the job.
+    // "Re-run all jobs" on the bot's pull request. A re-run replays the original event, so the
+    // author, the sender and `github.actor` stay the bot and only `github.triggering_actor` is
+    // the person (GitHub's contexts reference: "Any workflow re-runs will use the privileges of
+    // github.actor"). A condition that asked who pressed the button would leave the pull request
+    // red forever; every action the workflow listens to must still run the job.
     let guard = guard()?;
     for action in ["opened", "reopened", "synchronize"] {
         for person in ["the-director", "Dependabot", "github-actions[bot]"] {
             let mut event = pull_request_event(BOT, 7, Decoy::Bare);
-            for path in [
-                "github.actor",
-                "github.triggering_actor",
-                "github.event.sender.login",
-            ] {
-                put(&mut event, path, person);
-            }
+            put(&mut event, "github.triggering_actor", person);
             put(&mut event, "github.event.action", action);
             if !condition(&guard, &event)? {
                 return refuse(format!(

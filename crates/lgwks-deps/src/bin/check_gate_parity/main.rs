@@ -52,7 +52,9 @@ mod bounded_fetch;
 mod cache_budget;
 mod command;
 mod doc_path;
+mod errexit;
 mod lane_split;
+mod lanes;
 mod neuter;
 mod partitions;
 #[cfg(test)]
@@ -77,7 +79,8 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use lane_split::split_problems;
-use reader::{Manifest, Step, read_manifest, read_workflow};
+use lanes::{Manifest, read_manifest};
+use reader::{Step, read_workflow};
 use runners::self_hosted_problems;
 use workflow_calls::foreign_workflow_problems;
 
@@ -332,8 +335,9 @@ fn check_parity(manifest_text: &str, workflow_text: &str) -> Vec<String> {
                 && lane.surfaces.iter().any(|surface| surface == "local")
             {
                 let segments = step_segments(&step.run);
+                let commands = command::run_commands(&step.run);
                 for part in command_parts(command) {
-                    if !segments.contains(&part) {
+                    if !segments.contains(&part) && !commands.contains(&part) {
                         let shown: Vec<&String> = segments.iter().take(4).collect();
                         problems.push(format!(
                             "{}: command part {part:?} is not a command of ci.yml step {ci_step:?} \

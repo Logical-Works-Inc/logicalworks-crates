@@ -17,7 +17,9 @@ concurrency:
 
 jobs:
   enqueue:
-    if: github.event.pull_request.user.login == 'dependabot[bot]'
+    # The author and the actor are both the bot: a person's push to the bot's
+    # branch waits for a person to queue it. A re-run keeps github.actor.
+    if: github.event.pull_request.user.login == 'dependabot[bot]' && github.actor == 'dependabot[bot]'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 5
     steps:

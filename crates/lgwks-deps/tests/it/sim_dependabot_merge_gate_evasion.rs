@@ -287,7 +287,8 @@ const BAD_AND_GOOD: [(&str, &str, &str); 7] = [
     (
         "a block list",
         "runs-on:\n      - self-hosted\n      - linux",
-        "runs-on:\n      - ubuntu-24.04\n      - linux",
+        // Not `ubuntu-24.04` beside `linux`: a self-hosted runner holding both labels takes it.
+        "runs-on:\n      - ubuntu-24.04",
     ),
     (
         "a labels key",

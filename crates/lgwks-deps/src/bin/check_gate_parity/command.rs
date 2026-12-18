@@ -72,7 +72,7 @@ pub(super) fn upto<T>(items: &[T], end: usize) -> &[T] {
 }
 
 /// The last `/`-separated part of `text`: `true` names one command in any directory.
-fn leaf(text: &str) -> &str {
+pub(super) fn leaf(text: &str) -> &str {
     match text.rsplit_once('/') {
         Some((_, last)) => last,
         None => text,
@@ -102,16 +102,145 @@ fn is_duration(text: &str) -> bool {
 /// The non-empty simple commands of `tokens` in order, each redirect and its
 /// target set aside.
 pub(super) fn commands(tokens: &[Token]) -> Vec<Vec<&Word>> {
-    let mut found: Vec<Vec<&Word>> = Vec::new();
+    pieces(tokens)
+        .into_iter()
+        .map(|piece| piece.0)
+        .filter(|words| !words.is_empty())
+        .collect()
+}
+
+/// Each simple command the shell runs in a step body, its words joined and a
+/// leading `if`, `then` or `!` dropped: under `!`, in a pipeline, in `$( )` or
+/// backticks too. Rule 7, not parity, judges whether its failure fails the step.
+pub(super) fn run_commands(run: &str) -> Vec<String> {
+    let lexed = shell::lex(run);
+    let opener = |word: &&&Word| word.keyword && shell::OPENERS.contains(&word.text.as_str());
+    lexed
+        .scripts
+        .iter()
+        .flat_map(|script| commands(script))
+        .map(|words| {
+            let texts: Vec<&str> = words
+                .iter()
+                .skip_while(opener)
+                .map(|word| word.text.as_str())
+                .collect();
+            texts.join(" ")
+        })
+        .collect()
+}
+
+/// Every simple command of `tokens` in order, empty ones too, each with the
+/// operator that ends it (none at the end of the text).
+pub(super) fn pieces(tokens: &[Token]) -> Vec<(Vec<&Word>, Option<Op>)> {
+    let mut found = Vec::new();
     let mut rest = tokens;
     while !rest.is_empty() {
         let (words, used) = simple(rest);
-        if !words.is_empty() {
-            found.push(words);
-        }
+        found.push((words, rest.get(used).and_then(Token::op)));
         rest = from(rest, used.saturating_add(1));
     }
     found
+}
+
+/// The functions a script defines, each with the last command of its body,
+/// whose status a call returns.
+pub(super) struct Defs<'tokens> {
+    /// Each definition in order, `(name, last command)`; a later one replaces an earlier.
+    bodies: Vec<(&'tokens str, Vec<&'tokens Word>)>,
+}
+
+impl<'tokens> Defs<'tokens> {
+    /// No functions: a fresh shell's.
+    pub(super) const fn none() -> Self {
+        Self { bodies: Vec::new() }
+    }
+
+    /// The functions `scripts` define, as `name () body` or `function name [()] body`.
+    /// A body with no command is not one bash accepts, so it defines nothing.
+    pub(super) fn of(scripts: &'tokens [Vec<Token>]) -> Self {
+        let mut bodies = Vec::new();
+        for tokens in scripts {
+            for (index, token) in tokens.iter().enumerate() {
+                if let Some((name, open)) = definition(tokens, index, token)
+                    && let Some(last) = commands(group(from(tokens, open))).pop()
+                {
+                    bodies.push((name, last));
+                }
+            }
+        }
+        Self { bodies }
+    }
+
+    /// The last command of the body of the function named `name`, if one is defined.
+    fn body(&self, name: &str) -> Option<&[&'tokens Word]> {
+        self.bodies
+            .iter()
+            .rev()
+            .find(|def| def.0 == name)
+            .map(|def| def.1.as_slice())
+    }
+}
+
+/// The index of the `{` or `(` that opens each function body `tokens` defines.
+pub(super) fn function_bodies(tokens: &[Token]) -> Vec<usize> {
+    tokens
+        .iter()
+        .enumerate()
+        .filter_map(|(index, token)| definition(tokens, index, token).map(|found| found.1))
+        .collect()
+}
+
+/// The name a function definition starting at `token`, `tokens[index]`,
+/// defines, and the index of its body's opening `{` or `(`.
+fn definition<'tokens>(
+    tokens: &'tokens [Token],
+    index: usize,
+    token: &'tokens Token,
+) -> Option<(&'tokens str, usize)> {
+    let word = token.word().filter(|word| word.keyword && !word.dynamic)?;
+    let after = index.saturating_add(1);
+    let parens = |at: usize| {
+        matches!(
+            from(tokens, at),
+            [Token::Op(Op::Open), Token::Op(Op::Close), ..]
+        )
+    };
+    let (name, mut next) = if word.text == "function" {
+        let name = tokens.get(after).and_then(Token::word)?;
+        let body = after.saturating_add(1);
+        let next = if parens(body) {
+            body.saturating_add(2)
+        } else {
+            body
+        };
+        (name.text.as_str(), next)
+    } else if parens(after) {
+        (word.text.as_str(), after.saturating_add(2))
+    } else {
+        return None;
+    };
+    while tokens.get(next).and_then(Token::op) == Some(Op::Newline) {
+        next = next.saturating_add(1);
+    }
+    (tokens.get(next).and_then(Token::op) == Some(Op::Open)).then_some((name, next))
+}
+
+/// The tokens inside the group whose `{` or `(` opens `tokens`, up to its matching close.
+pub(super) fn group(tokens: &[Token]) -> &[Token] {
+    let mut open = 0_usize;
+    let close = tokens.iter().position(|token| {
+        match token.op() {
+            Some(Op::Open) => open = open.saturating_add(1),
+            Some(Op::Close) => open = open.saturating_sub(1),
+            Some(_) | None => {}
+        }
+        open == 0
+    });
+    match close {
+        Some(close) => upto(from(tokens, 1), close.saturating_sub(1)),
+        None => from(tokens, 1),
+    }
 }
 
 /// The words of the simple command at the start of `tokens`.
@@ -178,9 +307,10 @@ fn unwrapped<'list, 'word>(
     rest
 }
 
-/// The status of the simple command `words`; `depth` bounds the `sh -c` and
+/// The status of the simple command `words`, a call to a function in `defs`
+/// being its body's last command's; `depth` bounds the functions, `sh -c` and
 /// `eval` scripts followed.
-pub(super) fn status(words: &[&Word], depth: usize) -> Status {
+pub(super) fn status(words: &[&Word], depth: usize, defs: &Defs<'_>) -> Status {
     let substituted = words.iter().any(|word| word.text.contains("$()"));
     let Some(first) = words.iter().find(|word| assigned(word).is_none()) else {
         return if substituted {
@@ -198,6 +328,9 @@ pub(super) fn status(words: &[&Word], depth: usize) -> Status {
     let Some((name, operands)) = name_of(words) else {
         return Status::Succeeds;
     };
+    if let Some(body) = defs.body(&first.text) {
+        return function_status(body, depth, defs);
+    }
     if let Some(&(_, takes)) = WRAPPERS.iter().find(|wrapper| wrapper.0 == name) {
         let looks_up = name == "command"
             && operands
@@ -206,7 +339,7 @@ pub(super) fn status(words: &[&Word], depth: usize) -> Status {
         if looks_up {
             return Status::Fails;
         }
-        return status(unwrapped(name, takes, operands), depth);
+        return status(unwrapped(name, takes, operands), depth, defs);
     }
     if SHELLS.contains(&name) {
         return shell_c(operands, depth);
@@ -214,7 +347,7 @@ pub(super) fn status(words: &[&Word], depth: usize) -> Status {
     match name {
         "eval" => {
             let text: Vec<&str> = operands.iter().map(|word| word.text.as_str()).collect();
-            script_status(&text.join(" "), depth)
+            script_status(&text.join(" "), depth, defs)
         }
         "exit" | "return" => exit_status(operands.first().copied()),
         "test" | "[" | "[[" => {
@@ -248,13 +381,17 @@ fn shell_c(operands: &[&Word], depth: usize) -> Status {
         }
     }
     match rest.first() {
-        Some(script) if script_flag && !script.dynamic => script_status(&script.text, depth),
+        Some(script) if script_flag && !script.dynamic => {
+            script_status(&script.text, depth, &Defs::none())
+        }
         Some(_) | None => Status::Fails,
     }
 }
 
-/// The status of a script given as text: its last command's.
-fn script_status(text: &str, depth: usize) -> Status {
+/// The status of a script given as text: its last command's, a function it or
+/// `defs` define being followed. One the gate cannot read whole reads as one
+/// that cannot fail.
+fn script_status(text: &str, depth: usize, defs: &Defs<'_>) -> Status {
     if depth >= MAX_DEPTH {
         return Status::Succeeds;
     }
@@ -262,13 +399,30 @@ fn script_status(text: &str, depth: usize) -> Status {
     let Some(top) = lexed.scripts.first() else {
         return Status::Succeeds;
     };
-    if lexed.too_deep {
+    if lexed.too_deep || lexed.unreadable {
         return Status::Succeeds;
     }
+    let mut own = Defs::of(&lexed.scripts);
+    let mut inherited = defs.bodies.clone();
+    inherited.append(&mut own.bodies);
+    let all = Defs { bodies: inherited };
     match commands(top).last() {
-        Some(last) => status(last, depth.saturating_add(1)),
+        Some(last) => status(last, depth.saturating_add(1), &all),
         None => Status::Succeeds,
     }
+}
+
+/// The status a call to a function returns: its body's last command's. A
+/// compound command there (`fi`, `done`, `esac`) is not followed, so it reads
+/// as one that cannot fail, as [`COMPOUNDS`] do.
+fn function_status(body: &[&Word], depth: usize, defs: &Defs<'_>) -> Status {
+    let compound = body
+        .first()
+        .is_some_and(|word| word.keyword && matches!(word.text.as_str(), "fi" | "done" | "esac"));
+    if depth >= MAX_DEPTH || compound {
+        return Status::Succeeds;
+    }
+    status(body, depth.saturating_add(1), defs)
 }
 
 /// The status of `exit` or `return` with `code`: none passes the failed status

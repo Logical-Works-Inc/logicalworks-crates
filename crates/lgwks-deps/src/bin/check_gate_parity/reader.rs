@@ -1,9 +1,9 @@
-//! Reading the two files the parity check compares: the workflow's jobs and
-//! steps, and the lane table's `[toolchain]` and `[[lane]]` entries.
+//! Reading the workflow the parity check compares with the lane table: its
+//! jobs, their command steps and the shell each step runs under.
 //!
-//! Neither is a general parser. Each reads exactly the constructs its file
+//! It is not a general YAML parser. It reads exactly the constructs the file
 //! uses, and the parity check's own mutation tests are what show a missed
-//! construct: a reader that dropped a step or a lane would fail them.
+//! construct: a reader that dropped a step would fail them.
 
 /// One workflow step that runs a command.
 pub(super) struct Step {
@@ -13,8 +13,7 @@ pub(super) struct Step {
     pub(super) run: String,
     /// The name of the job the step belongs to.
     pub(super) job: String,
-    /// The step's `shell:`, or empty for the runner's default (rule 7 reads
-    /// pipefail off it: only `bash` sets it).
+    /// The step's `shell:`, or empty when it names none and its job's applies.
     pub(super) shell: String,
 }
 
@@ -28,36 +27,12 @@ pub(super) struct Job {
     /// from running or from failing: an `if:` that is always false and a
     /// `continue-on-error: true`, each worded for the report (rule 7).
     pub(super) findings: Vec<String>,
-    /// The `run:` bodies of steps that open with `- run:`: no name to key a lane
-    /// on, so they sit outside `steps`, and rule 7 reads them all the same.
-    pub(super) loose_runs: Vec<String>,
-}
-
-/// One `[[lane]]` entry of the lane table.
-pub(super) struct Lane {
-    /// The stable lane name.
-    pub(super) id: String,
-    /// The surfaces the lane belongs to: `local`, `ci`, or both.
-    pub(super) surfaces: Vec<String>,
-    /// The exact shell command, if the lane carries one.
-    pub(super) command: Option<String>,
-    /// The name of a check implemented inside the coordinator.
-    pub(super) builtin: Option<String>,
-    /// The workflow step that runs the lane.
-    pub(super) ci_step: Option<String>,
-    /// The workflow job that runs the lane as unnamed steps.
-    pub(super) ci_job: Option<String>,
-}
-
-/// The lane table.
-pub(super) struct Manifest {
-    /// `[toolchain] rust`, or empty when absent.
-    pub(super) rust: String,
-    /// `[toolchain] release`, the stable toolchain release jobs pin, or empty
-    /// when absent.
-    pub(super) release: String,
-    /// Every lane, in order.
-    pub(super) lanes: Vec<Lane>,
+    /// The steps that open with `- run:`: no name to key a lane on, so they sit
+    /// outside `steps`, and rule 7 reads them all the same.
+    pub(super) loose_runs: Vec<Step>,
+    /// The shell a step that names none runs under: the job's `defaults`, else
+    /// the workflow's, else `pwsh` on a Windows runner, else empty (bash).
+    pub(super) shell: String,
 }
 
 /// Whether a block `run:` is being collected, and how it joins its lines.
@@ -71,6 +46,17 @@ enum Block {
     Folded,
 }
 
+/// Where the `run:` of the step being read went once it was read whole.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Pushed {
+    /// Not yet read whole.
+    Nothing,
+    /// To the job's named steps.
+    Named,
+    /// To the job's `- run:` steps.
+    Loose,
+}
+
 /// The state of the step being read.
 struct Reading {
     /// The jobs finished so far.
@@ -81,7 +67,7 @@ struct Reading {
     job_name: String,
     /// The current job's steps so far.
     steps: Vec<Step>,
-    /// Whether the `steps:` list has started.
+    /// Whether the line is inside the job's `steps:` list.
     in_steps: bool,
     /// The name of the step whose `run:` is next.
     pending_name: Option<String>,
@@ -93,8 +79,8 @@ struct Reading {
     run_index: usize,
     /// Whether the `run:` being collected opened a `- run:` step.
     loose: bool,
-    /// The bodies of the `- run:` steps so far.
-    loose_runs: Vec<String>,
+    /// The `- run:` steps so far.
+    loose_runs: Vec<Step>,
     /// The neutering keys found in the current job so far.
     findings: Vec<String>,
     /// How the report names the step being read.
@@ -103,9 +89,21 @@ struct Reading {
     step_count: usize,
     /// The `shell:` of the step being read, or empty.
     shell: String,
-    /// Whether the step being read has already pushed its `run:` as a step, so a
-    /// `shell:` after the `run:` still reaches it.
-    pushed: bool,
+    /// Where the step being read pushed its `run:`, so a `shell:` after the
+    /// `run:` still reaches it.
+    pushed: Pushed,
+    /// The workflow key the line is under (`jobs`, `defaults`, `on`).
+    top: String,
+    /// The job key the line is under (`runs-on`, `defaults`, `steps`).
+    job_key: String,
+    /// The workflow's `defaults: run: shell:`, or empty.
+    workflow_shell: String,
+    /// The current job's `defaults: run: shell:`, or empty.
+    job_shell: String,
+    /// Whether the current job's `runs-on` or `strategy` names a Windows runner.
+    windows: bool,
+    /// Whether each finished job names a Windows runner, in order.
+    windows_jobs: Vec<bool>,
 }
 
 impl Reading {
@@ -127,7 +125,13 @@ impl Reading {
             step_label: String::new(),
             step_count: 0,
             shell: String::new(),
-            pushed: false,
+            pushed: Pushed::Nothing,
+            top: String::new(),
+            job_key: String::new(),
+            workflow_shell: String::new(),
+            job_shell: String::new(),
+            windows: false,
+            windows_jobs: Vec::new(),
         }
     }
 
@@ -137,16 +141,19 @@ impl Reading {
         self.step_label = label;
         self.step_count = self.step_count.saturating_add(1);
         self.shell.clear();
-        self.pushed = false;
+        self.pushed = Pushed::Nothing;
     }
 
     /// Records the `shell:` of the step being read, before or after its `run:`.
     fn set_shell(&mut self, value: &str) {
         self.flush_run();
         self.shell = unquote(value);
-        if self.pushed
-            && let Some(step) = self.steps.last_mut()
-        {
+        let step = match self.pushed {
+            Pushed::Named => self.steps.last_mut(),
+            Pushed::Loose => self.loose_runs.last_mut(),
+            Pushed::Nothing => None,
+        };
+        if let Some(step) = step {
             step.shell.clone_from(&self.shell);
         }
     }
@@ -206,22 +213,29 @@ impl Reading {
         } else {
             self.run_lines.join("\n")
         };
+        let job = self.display_name();
+        let shell = self.shell.clone();
         if self.loose {
-            self.loose_runs.push(run);
+            let name = self.step_label.clone();
+            self.loose_runs.push(Step {
+                name,
+                run,
+                job,
+                shell,
+            });
+            self.pushed = Pushed::Loose;
         } else {
             let name = match self.pending_name.take() {
                 Some(name) => name,
                 None => format!("{}:run[{}]", self.id(), self.run_index),
             };
-            let job = self.display_name();
-            let shell = self.shell.clone();
             self.steps.push(Step {
                 name,
                 run,
                 job,
                 shell,
             });
-            self.pushed = true;
+            self.pushed = Pushed::Named;
             self.run_index = self.run_index.saturating_add(1);
         }
         self.run_lines.clear();
@@ -239,25 +253,79 @@ impl Reading {
         let steps = std::mem::take(&mut self.steps);
         let findings = std::mem::take(&mut self.findings);
         let loose_runs = std::mem::take(&mut self.loose_runs);
+        let shell = std::mem::take(&mut self.job_shell);
         self.jobs.push(Job {
             name,
             steps,
             findings,
             loose_runs,
+            shell,
         });
+        self.windows_jobs.push(self.windows);
+        self.windows = false;
+        self.job_key.clear();
         self.job_id = None;
     }
+
+    /// Reads a job line outside its `steps:` list: the job's `defaults` shell
+    /// and whether its runner is Windows.
+    fn job_line(&mut self, raw: &str) {
+        if self.job_key == "defaults" {
+            if let Some(value) = keyed(raw, 8, "shell") {
+                self.job_shell = unquote(value);
+            }
+        } else if matches!(self.job_key.as_str(), "runs-on" | "strategy") && names_windows(raw) {
+            self.windows = true;
+        }
+    }
+
+    /// The jobs read, each job's default shell resolved once the workflow's
+    /// own `defaults`, which may follow the jobs, is known.
+    fn finish(mut self) -> Vec<Job> {
+        self.flush_job();
+        for (job, windows) in self.jobs.iter_mut().zip(self.windows_jobs) {
+            if !job.shell.is_empty() {
+                continue;
+            }
+            if !self.workflow_shell.is_empty() {
+                job.shell.clone_from(&self.workflow_shell);
+            } else if windows {
+                "pwsh".clone_into(&mut job.shell);
+            }
+        }
+        self.jobs
+    }
+}
+
+/// The key of a mapping line indented exactly `indent` spaces, `key:` with
+/// anything after the colon; not a list item, a comment or a quoted key.
+fn key_at(line: &str, indent: usize) -> Option<&str> {
+    if line.get(..indent)?.chars().any(|ch| ch != ' ') {
+        return None;
+    }
+    let (key, _) = line.get(indent..)?.split_once(':')?;
+    let valid = !key.is_empty()
+        && key
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-');
+    valid.then_some(key)
 }
 
 /// The id of a job header line, `  <id>:` and nothing else.
 fn job_header(line: &str) -> Option<&str> {
-    let rest = line.strip_prefix("  ")?;
-    let id = rest.trim_end().strip_suffix(':')?;
-    let valid = !id.is_empty()
-        && id
-            .chars()
-            .all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-');
-    if valid { Some(id) } else { None }
+    let id = key_at(line, 2)?;
+    (line.trim_end().len() == id.len().saturating_add(3)).then_some(id)
+}
+
+/// Whether `line`, its comment gone, names a Windows runner label:
+/// `windows-latest`, `windows-2025` or a bare `windows`.
+fn names_windows(line: &str) -> bool {
+    let line = match line.split_once('#') {
+        Some((before, _)) => before,
+        None => line,
+    };
+    line.split(|ch: char| !(ch.is_ascii_alphanumeric() || ch == '-' || ch == '.'))
+        .any(|token| token == "windows" || token.starts_with("windows-"))
 }
 
 /// The value after `key:` on a line indented exactly `indent` spaces.
@@ -328,10 +396,24 @@ fn neutering_at(line: &str, indent: usize) -> Option<&'static str> {
     neutering(rest)
 }
 
-/// Reads the workflow's jobs and their command steps.
+/// Reads the workflow's jobs, their command steps and their default shells.
 pub(super) fn read_workflow(text: &str) -> Vec<Job> {
     let mut state = Reading::new();
     for raw in text.lines() {
+        if let Some(key) = key_at(raw, 0) {
+            state.flush_job();
+            key.clone_into(&mut state.top);
+            continue;
+        }
+        if state.top == "defaults" {
+            if let Some(value) = keyed(raw, 4, "shell") {
+                state.workflow_shell = unquote(value);
+            }
+            continue;
+        }
+        if state.top != "jobs" {
+            continue;
+        }
         if let Some(id) = job_header(raw) {
             state.flush_job();
             state.job_id = Some(id.to_owned());
@@ -345,6 +427,11 @@ pub(super) fn read_workflow(text: &str) -> Vec<Job> {
         }
         if state.job_id.is_none() {
             continue;
+        }
+        if let Some(key) = key_at(raw, 4) {
+            state.flush_run();
+            key.clone_into(&mut state.job_key);
+            state.in_steps = false;
         }
         if let Some(value) = keyed(raw, 4, "name")
             && !value.is_empty()
@@ -361,6 +448,7 @@ pub(super) fn read_workflow(text: &str) -> Vec<Job> {
             continue;
         }
         if !state.in_steps {
+            state.job_line(raw);
             continue;
         }
         if let Some(value) = raw.strip_prefix("      - name:")
@@ -406,271 +494,5 @@ pub(super) fn read_workflow(text: &str) -> Vec<Job> {
             }
         }
     }
-    state.flush_job();
-    state.jobs
-}
-
-/// Where the lane reader is.
-enum Table {
-    /// Before any table, or in one the check does not read.
-    Other,
-    /// Inside `[toolchain]`.
-    Toolchain,
-    /// Inside the latest `[[lane]]`.
-    Lane,
-}
-
-/// A TOML basic string's text from `raw` (escapes undone), with line
-/// continuations folded for the multi-line form.
-fn unescape(raw: &str, multiline: bool) -> String {
-    let mut out = String::new();
-    let mut chars = raw.chars().peekable();
-    while let Some(ch) = chars.next() {
-        if ch != '\\' {
-            out.push(ch);
-            continue;
-        }
-        match chars.next() {
-            Some('n') => out.push('\n'),
-            Some('t') => out.push('\t'),
-            Some('r') => out.push('\r'),
-            Some('"') => out.push('"'),
-            Some('\\') => out.push('\\'),
-            Some('\n') if multiline => {
-                while chars.peek().is_some_and(|next| next.is_whitespace()) {
-                    chars.next();
-                }
-            }
-            Some(other) => {
-                out.push('\\');
-                out.push(other);
-            }
-            None => out.push('\\'),
-        }
-    }
-    out
-}
-
-/// The text of a one-line basic string at the front of `rest` (after its opening
-/// quote), and what follows it.
-fn basic_string(rest: &str) -> Option<(String, &str)> {
-    let mut escaped = false;
-    for (index, ch) in rest.char_indices() {
-        if escaped {
-            escaped = false;
-        } else if ch == '\\' {
-            escaped = true;
-        } else if ch == '"' {
-            let body = rest.get(..index)?;
-            let after = rest.get(index.saturating_add(1)..)?;
-            return Some((unescape(body, false), after));
-        }
-    }
-    None
-}
-
-/// The byte index of an unescaped closing `"""` in `text`.
-fn closing_triple(text: &str) -> Option<usize> {
-    let mut escaped = false;
-    for (index, ch) in text.char_indices() {
-        if escaped {
-            escaped = false;
-        } else if ch == '\\' {
-            escaped = true;
-        } else if ch == '"' && text.get(index..)?.starts_with("\"\"\"") {
-            return Some(index);
-        }
-    }
-    None
-}
-
-/// The byte index of the closing `'''` of a literal string, which has no escapes.
-fn closing_literal(text: &str) -> Option<usize> {
-    text.find("'''")
-}
-
-/// The kind of multi-line string being read.
-#[derive(Clone, Copy)]
-enum Multiline {
-    /// `"""`: escapes apply.
-    Basic,
-    /// `'''`: the text is taken as written.
-    Literal,
-}
-
-/// The strings a multi-line string holds, starting after its opening quotes.
-fn read_multiline(lines: &[&str], cursor: &mut usize, after: &str, kind: Multiline) -> Vec<String> {
-    let close = match kind {
-        Multiline::Basic => closing_triple,
-        Multiline::Literal => closing_literal,
-    };
-    let mut body = String::new();
-    let mut current = after;
-    loop {
-        if let Some(end) = close(current) {
-            if let Some(piece) = current.get(..end) {
-                body.push_str(piece);
-            }
-            break;
-        }
-        body.push_str(current);
-        body.push('\n');
-        *cursor = cursor.saturating_add(1);
-        match lines.get(*cursor) {
-            Some(next) => current = next,
-            None => break,
-        }
-    }
-    let trimmed = match body.strip_prefix('\n') {
-        Some(rest) => rest,
-        None => &body,
-    };
-    match kind {
-        Multiline::Basic => vec![unescape(trimmed, true)],
-        Multiline::Literal => vec![trimmed.to_owned()],
-    }
-}
-
-/// The strings of an array that starts at `first`, which may continue over lines.
-fn read_array(lines: &[&str], cursor: &mut usize, first: &str) -> Vec<String> {
-    let mut strings = Vec::new();
-    let mut current = first;
-    loop {
-        let mut rest = current;
-        while let Some(open) = rest.find('"') {
-            let Some(tail) = rest.get(open.saturating_add(1)..) else {
-                break;
-            };
-            match basic_string(tail) {
-                Some((text, after)) => {
-                    strings.push(text);
-                    rest = after;
-                }
-                None => break,
-            }
-        }
-        if current.contains(']') {
-            break;
-        }
-        *cursor = cursor.saturating_add(1);
-        match lines.get(*cursor) {
-            Some(next) => current = next,
-            None => break,
-        }
-    }
-    strings
-}
-
-/// Reads the value after `=` on `lines[*cursor]`, advancing `cursor` past every
-/// line a multi-line string or array consumes. Non-string values read as none.
-fn read_value(lines: &[&str], cursor: &mut usize, first: &str) -> Vec<String> {
-    let first = first.trim_start();
-    if let Some(after) = first.strip_prefix("\"\"\"") {
-        return read_multiline(lines, cursor, after, Multiline::Basic);
-    }
-    if let Some(after) = first.strip_prefix("'''") {
-        return read_multiline(lines, cursor, after, Multiline::Literal);
-    }
-    if let Some(after) = first.strip_prefix('\'') {
-        return match after.find('\'').and_then(|end| after.get(..end)) {
-            Some(text) => vec![text.to_owned()],
-            None => Vec::new(),
-        };
-    }
-    if let Some(after) = first.strip_prefix('"') {
-        return match basic_string(after) {
-            Some((text, _)) => vec![text],
-            None => Vec::new(),
-        };
-    }
-    if first.starts_with('[') {
-        return read_array(lines, cursor, first);
-    }
-    Vec::new()
-}
-
-/// Reads `[toolchain] rust` and `release`, and every `[[lane]]` of the lane table.
-pub(super) fn read_manifest(text: &str) -> Manifest {
-    let lines: Vec<&str> = text.lines().collect();
-    let mut manifest = Manifest {
-        rust: String::new(),
-        release: String::new(),
-        lanes: Vec::new(),
-    };
-    let mut table = Table::Other;
-    let mut cursor = 0_usize;
-    while let Some(line) = lines.get(cursor) {
-        let trimmed = line.trim();
-        if trimmed.is_empty() || trimmed.starts_with('#') {
-            cursor = cursor.saturating_add(1);
-            continue;
-        }
-        if trimmed == "[[lane]]" {
-            manifest.lanes.push(Lane {
-                id: String::new(),
-                surfaces: vec!["local".to_owned()],
-                command: None,
-                builtin: None,
-                ci_step: None,
-                ci_job: None,
-            });
-            table = Table::Lane;
-            cursor = cursor.saturating_add(1);
-            continue;
-        }
-        if trimmed.starts_with('[') && trimmed.ends_with(']') {
-            table = if trimmed == "[toolchain]" {
-                Table::Toolchain
-            } else {
-                Table::Other
-            };
-            cursor = cursor.saturating_add(1);
-            continue;
-        }
-        let Some((key, value_text)) = trimmed.split_once('=') else {
-            cursor = cursor.saturating_add(1);
-            continue;
-        };
-        let key = key.trim();
-        let strings = read_value(&lines, &mut cursor, value_text);
-        let first = strings.first().cloned();
-        match table {
-            Table::Toolchain if key == "rust" => {
-                if let Some(rust) = first {
-                    manifest.rust = rust;
-                }
-            }
-            Table::Toolchain if key == "release" => {
-                if let Some(release) = first {
-                    manifest.release = release;
-                }
-            }
-            Table::Lane => {
-                if let Some(lane) = manifest.lanes.last_mut() {
-                    match key {
-                        "id" => {
-                            if let Some(id) = first {
-                                lane.id = id;
-                            }
-                        }
-                        "surfaces" => {
-                            lane.surfaces = strings
-                                .iter()
-                                .flat_map(|text| text.split_whitespace())
-                                .map(str::to_owned)
-                                .collect();
-                        }
-                        "command" => lane.command = first,
-                        "builtin" => lane.builtin = first,
-                        "ci_step" => lane.ci_step = first,
-                        "ci_job" => lane.ci_job = first,
-                        _ => {}
-                    }
-                }
-            }
-            Table::Toolchain | Table::Other => {}
-        }
-        cursor = cursor.saturating_add(1);
-    }
-    manifest
+    state.finish()
 }

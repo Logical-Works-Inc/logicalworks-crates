@@ -50,7 +50,7 @@ pub(crate) fn swapped(text: &str, from: &str, to: &str) -> Result<String, Failur
 /// How much of an event looks like the bot while the author is somebody else.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Decoy {
-    /// Nothing but the author.
+    /// The author acting alone: the actor, the triggering actor and the sender are the author.
     Bare,
     /// The actor, the triggering actor and the sender are the bot.
     Actor,
@@ -67,14 +67,13 @@ pub(crate) fn pull_request_event(login: &str, number: i64, decoy: Decoy) -> Ctx 
         "github.event.pull_request.number".to_owned(),
         Val::Num(number),
     );
-    if decoy != Decoy::Bare {
-        for path in [
-            "github.actor",
-            "github.triggering_actor",
-            "github.event.sender.login",
-        ] {
-            put(&mut ctx, path, BOT);
-        }
+    let actor = if decoy == Decoy::Bare { login } else { BOT };
+    for path in [
+        "github.actor",
+        "github.triggering_actor",
+        "github.event.sender.login",
+    ] {
+        put(&mut ctx, path, actor);
     }
     if decoy == Decoy::Everything {
         for path in [
@@ -211,8 +210,8 @@ fn sim_only_a_pull_request_the_bot_authored_reaches_the_merge_token() -> Verdict
     )?;
     let open = swapped(&text, " == 'dependabot[bot]'", "")?;
     let lax = job_condition(&open)?;
-    if condition(&lax, &pull_request_event("mallory", 9, Decoy::Bare))?
-        == condition(&guard, &pull_request_event("mallory", 9, Decoy::Bare))?
+    if condition(&lax, &pull_request_event("mallory", 9, Decoy::Actor))?
+        == condition(&guard, &pull_request_event("mallory", 9, Decoy::Actor))?
     {
         return refuse("the reader cannot tell a condition that admits everyone");
     }
@@ -245,6 +244,36 @@ fn sim_only_a_pull_request_the_bot_authored_reaches_the_merge_token() -> Verdict
         trace.record_number("ran", u8::from(ran));
         Ok(())
     })
+}
+
+#[test]
+fn sim_a_person_pushing_to_the_bots_branch_does_not_reach_the_merge_token() -> Verdict {
+    // A maintainer pushes a fix onto a Dependabot branch: the author is still the bot, but the
+    // push is the person's, so the merge waits for a person to queue it. The control drops the
+    // actor half of the guard and must then let the push through, or the test sees nothing.
+    let text = committed()?;
+    let guard = job_condition(&text)?;
+    let mut pushed = pull_request_event(BOT, 11, Decoy::Bare);
+    for path in [
+        "github.actor",
+        "github.triggering_actor",
+        "github.event.sender.login",
+    ] {
+        put(&mut pushed, path, "alice");
+    }
+    ensure_runs(
+        &guard,
+        &pushed,
+        false,
+        "a person's push to the bot's branch",
+    )?;
+    let author_only = swapped(&text, " && github.actor == 'dependabot[bot]'", "")?;
+    ensure_runs(
+        &job_condition(&author_only)?,
+        &pushed,
+        true,
+        "the guard without its actor half",
+    )
 }
 
 // -- the token ---------------------------------------------------------------------------

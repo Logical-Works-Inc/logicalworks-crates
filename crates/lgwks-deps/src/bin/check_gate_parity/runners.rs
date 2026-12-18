@@ -215,10 +215,12 @@ fn hosted_problem(found: Option<&[&str]>) -> Option<String> {
              matrix value"
                 .to_owned(),
         ),
-        Some(found) if !found.iter().any(|one| hosted(one)) => {
-            Some("names no GitHub-hosted label (ubuntu-, macos- or windows-)".to_owned())
-        }
-        Some(_) => None,
+        Some(found) => found.iter().find(|one| !hosted(one)).map(|one| {
+            format!(
+                "names {one:?}, which is not a GitHub-hosted label; a job runs only where every \
+                 label matches, so each must be one GitHub hosts"
+            )
+        }),
     }
 }
 
@@ -261,12 +263,41 @@ fn unquote(token: &str) -> &str {
     token
 }
 
-/// Whether `label` names a runner GitHub hosts, matched ignoring case as GitHub does.
+/// Whether `label` is one GitHub hosts, matched ignoring case as GitHub does:
+/// `ubuntu-(latest|slim|NN.NN)[-arm]`, `macos-(latest|NN)[-intel|-large|-xlarge]` or
+/// `windows-(latest|YYYY|11-arm)`. A larger runner's custom name is refused, since a
+/// self-hosted one can take the same name.
 fn hosted(label: &str) -> bool {
     let lower = label.to_ascii_lowercase();
-    ["ubuntu-", "macos-", "windows-"]
-        .iter()
-        .any(|prefix| lower.starts_with(prefix))
+    if let Some(rest) = lower.strip_prefix("ubuntu-") {
+        let base = match rest.strip_suffix("-arm") {
+            Some(base) => base,
+            None => rest,
+        };
+        let release = base
+            .split_once('.')
+            .is_some_and(|(year, month)| digits(year, 2) && digits(month, 2));
+        return matches!(base, "latest" | "slim") || release;
+    }
+    if let Some(rest) = lower.strip_prefix("macos-") {
+        let base = ["-intel", "-large", "-xlarge"]
+            .iter()
+            .find_map(|size| rest.strip_suffix(size));
+        let base = match base {
+            Some(base) => base,
+            None => rest,
+        };
+        return base == "latest" || digits(base, 2);
+    }
+    if let Some(rest) = lower.strip_prefix("windows-") {
+        return matches!(rest, "latest" | "11-arm") || digits(rest, 4);
+    }
+    false
+}
+
+/// Whether `part` is exactly `len` ASCII digits.
+fn digits(part: &str, len: usize) -> bool {
+    part.len() == len && part.bytes().all(|byte| byte.is_ascii_digit())
 }
 
 /// The key K of a value that is exactly `${{ matrix.K }}`.
@@ -456,6 +487,9 @@ mod tests {
             "a:\n  strategy:\n    matrix:\n      os: [macos-15, lab]\n  runs-on: ${{ matrix.os }}\n",
             "a:\n  strategy:\n    matrix: ${{ fromJSON(vars.M) }}\n  runs-on: ${{ matrix.os }}\n",
             "a:\n  strategy:\n    matrix:\n      include:\n        - { os: *mine }\n  runs-on: ${{ matrix.os }}\n",
+            "runs-on:\n  - ubuntu-24.04\n  - linux\n",
+            "runs-on: ubuntu-24.04-gpu\n",
+            "runs-on: [windows-latest, big]\n",
         ];
         for text in refused {
             assert!(!self_hosted_problems("w.yml", text).is_empty(), "{text:?}");
@@ -463,7 +497,6 @@ mod tests {
         let hosted = [
             "runs-on: ubuntu-24.04-arm\n",
             "# no self-hosted runner here\nruns-on: macos-15 # never self-hosted\n",
-            "runs-on:\n  - ubuntu-24.04\n  - linux\n",
             "runs-on:\n  labels:\n    - windows-latest\n",
             "a:\n  runs-on: ${{ matrix.os }}\n  strategy:\n    matrix:\n      os: [macos-15, windows-latest]\n",
             "a:\n  runs-on: ${{ matrix.os }}\n  strategy:\n    matrix:\n      include:\n        - { part: x, os: ubuntu-24.04-arm, n: \"slice:1/6\" }\n        # a note\n        - part: y\n          os: macos-15\n",
