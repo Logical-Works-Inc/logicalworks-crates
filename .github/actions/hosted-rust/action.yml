@@ -168,9 +168,14 @@ runs:
         # `[toolchain] release`, the stable, instead (ADR 0066): rustup reads
         # RUSTUP_TOOLCHAIN before rust-toolchain.toml, so every later step of
         # the job builds on stable. Any third toolchain is refused here.
-        # A key is read only before its `=`: `release_jobs` shares the prefix (run 50212029036).
-        pinned="$(awk -v sq="'" '/^[[:space:]]*\[/ { on = ($0 ~ /^[[:space:]]*\[toolchain\][[:space:]]*(#.*)?$/); next } on && /^[[:space:]]*channel[[:space:]]*=/ { v = $0; sub(/^[^=]*=[[:space:]]*/, "", v); q = substr(v, 1, 1); v = substr(v, 2); n = index(v, q); if ((q == "\"" || q == sq) && n > 1) { print substr(v, 1, n - 1); exit } }' rust-toolchain.toml)"
-        release="$(awk -F'"' '/^\[toolchain\]/ { on = 1; next } /^\[/ { on = 0 } on && /^release[[:space:]]*=/ { print $2 }' scripts/gate-lanes.toml)"
+        # One reader for both files, so the release the gate passes is the one read here:
+        # the `[toolchain]` table's `key`, indented or not, quoted either way. A key is
+        # read only before its `=`: `release_jobs` shares the prefix (run 50212029036).
+        toolchain_value() {
+          awk -v key="$2" -v sq="'" '/^[[:space:]]*\[/ { on = ($0 ~ /^[[:space:]]*\[[[:space:]]*toolchain[[:space:]]*\][[:space:]]*(#.*)?$/); next } on && $0 ~ ("^[[:space:]]*" key "[[:space:]]*=") { v = $0; sub(/^[^=]*=[[:space:]]*/, "", v); q = substr(v, 1, 1); v = substr(v, 2); n = index(v, q); if ((q == "\"" || q == sq) && n > 1) { print substr(v, 1, n - 1); exit } }' "$1"
+        }
+        pinned="$(toolchain_value rust-toolchain.toml channel)"
+        release="$(toolchain_value scripts/gate-lanes.toml release)"
         if [ "${PIN}" = "${release}" ]; then
           echo "RUSTUP_TOOLCHAIN=${release}" >> "${GITHUB_ENV}"
         elif [ "${pinned}" != "${PIN}" ]; then

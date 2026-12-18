@@ -280,6 +280,12 @@ mod sim_toolchain_image;
 /// The `hosted-rust` action's resolve and install steps once the nightly is named in `rust-toolchain.toml` alone.
 #[cfg(unix)]
 mod sim_toolchain_resolve;
+/// The toolchain gate and install step over composite actions in odd places, key cases, comments, empty pins, extra steps, CRLF and a second reader of the lane table.
+#[cfg(unix)]
+mod sim_toolchain_stranger;
+/// The toolchain gate over the install step's reader of the lane table, an unreadable workflow and steps written flush with their key.
+#[cfg(unix)]
+mod sim_toolchain_stranger_reader;
 mod sim_vendor_coverage;
 /// One exact release of every action in every file, and a hash that is the release it says.
 mod sim_workflow_action_pins;

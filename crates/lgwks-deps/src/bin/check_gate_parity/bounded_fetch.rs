@@ -4,14 +4,15 @@
 //! 45910843702 one job's fetch of the kache release hung 120 s before GitHub
 //! answered 504, and the run walled at 323 s against its 300 s limit with every
 //! test green. A fetch with `--max-time` fails inside its bound, so its retry
-//! starts at once. Every file under `.github/workflows` and every
-//! `.github/actions/*/action.yml` is read, so a new workflow is held the day it
+//! starts at once. Every file under `.github/workflows` and every composite
+//! action `action_files` finds is read, so a new workflow is held the day it
 //! lands. Lines are read with their numbers, so `logical_lines` (which drops
 //! them) is not this reader. The cases are in `bounded_fetch/sim_bounded_fetch.rs`.
 
 #[cfg(test)]
 mod sim_bounded_fetch;
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 
@@ -279,19 +280,66 @@ pub(crate) fn workflow_files(root: &Path) -> Result<Vec<String>, ParityError> {
         .collect())
 }
 
-/// Every composite action file under `root`, by path from it: the runner runs its steps for
-/// each workflow that calls it, so a rule over workflow text reads these too (rules 4 and 12).
+/// The names a composite action's file may take.
+const ACTION_NAMES: [&str; 2] = ["action.yml", "action.yaml"];
+
+/// The directory, from the repo root, of each local action `text` calls by
+/// `uses: ./<dir>`; `""` is the root. A path that climbs out with `..` is skipped.
+fn local_uses(text: &str) -> Vec<String> {
+    text.lines()
+        .filter_map(|line| {
+            let line = line.trim_start();
+            let line = match line.strip_prefix('-') {
+                Some(item) => item.trim_start(),
+                None => line,
+            };
+            let value = line.strip_prefix("uses:")?.trim_start();
+            let value = value.split([' ', '\t']).next()?.trim_matches(['"', '\'']);
+            let dir = value.strip_prefix("./")?.trim_end_matches('/');
+            (!dir.split('/').any(|part| part == "..")).then(|| dir.to_owned())
+        })
+        .collect()
+}
+
+/// Every composite action file under `root`, by path from it: each one under
+/// `.github/actions` at any depth, and each one a workflow or action calls by
+/// `uses: ./<dir>` wherever it sits. The runner runs its steps for each workflow
+/// that calls it, so a rule over workflow text reads these too (rules 4 and 12).
+/// A symlinked directory is not walked, so a link loop cannot hold the walk.
 pub(crate) fn action_files(root: &Path) -> Result<Vec<String>, ParityError> {
-    let mut files = Vec::new();
-    for action in names(root, ".github/actions")? {
-        files.extend(
-            ["action.yml", "action.yaml"]
-                .map(|name| format!(".github/actions/{action}/{name}"))
-                .into_iter()
-                .filter(|rel| root.join(rel).is_file()),
-        );
+    let mut found = BTreeSet::new();
+    let mut dirs = vec![".github/actions".to_owned()];
+    while let Some(dir) = dirs.pop() {
+        for name in names(root, &dir)? {
+            let rel = format!("{dir}/{name}");
+            let path = root.join(&rel);
+            if ACTION_NAMES.contains(&name.as_str()) && path.is_file() {
+                found.insert(rel);
+            } else if path.is_dir() && !path.is_symlink() {
+                dirs.push(rel);
+            }
+        }
     }
-    Ok(files)
+    let mut callers = workflow_files(root)?;
+    callers.extend(found.iter().cloned());
+    let mut read_already = BTreeSet::new();
+    while let Some(caller) = callers.pop() {
+        if !read_already.insert(caller.clone()) {
+            continue;
+        }
+        for dir in local_uses(&read(&root.join(&caller))?) {
+            for name in ACTION_NAMES {
+                let rel = match dir.as_str() {
+                    "" => name.to_owned(),
+                    dir => format!("{dir}/{name}"),
+                };
+                if root.join(&rel).is_file() && found.insert(rel.clone()) {
+                    callers.push(rel);
+                }
+            }
+        }
+    }
+    Ok(found.into_iter().collect())
 }
 
 /// The rule-12 violations of every workflow and action committed under `root`.

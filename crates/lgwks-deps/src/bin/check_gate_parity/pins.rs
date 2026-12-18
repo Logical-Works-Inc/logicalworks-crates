@@ -13,15 +13,35 @@ use crate::bounded_fetch::{action_files, workflow_files};
 use crate::lanes::Manifest;
 use crate::{ParityError, read};
 
+/// `text` before its YAML comment, which opens at a `#` that starts the text or
+/// follows a space or a tab.
+fn uncommented(text: &str) -> &str {
+    let mut prev = ' ';
+    let opens = text.char_indices().find(|&(_, ch)| {
+        let comment = ch == '#' && matches!(prev, ' ' | '\t');
+        prev = ch;
+        comment
+    });
+    match opens.and_then(|(at, _)| text.get(..at)) {
+        Some(kept) => kept,
+        None => text,
+    }
+}
+
 /// The text after a `toolchain` key and its colon, in every spelling YAML reads as
-/// that key: quoted or not, with blanks before the colon.
+/// that key: quoted or not, with blanks before the colon. Any letter case counts,
+/// so a key the runner may bind to the input is never let through unread.
 fn after_key(part: &str) -> Option<&str> {
     let key = part.trim_start();
     let (key, quote) = match key.strip_prefix(['"', '\'']) {
         Some(inner) => (inner, key.get(..1)),
         None => (key, None),
     };
-    let mut rest = key.strip_prefix("toolchain")?;
+    let name = "toolchain";
+    if !key.get(..name.len())?.eq_ignore_ascii_case(name) {
+        return None;
+    }
+    let mut rest = key.get(name.len()..)?;
     if let Some(mark) = quote {
         rest = rest.strip_prefix(mark)?;
     }
@@ -29,14 +49,15 @@ fn after_key(part: &str) -> Option<&str> {
 }
 
 /// The plain scalar on the line after `at` when it sits deeper than that line and
-/// is no mapping key: YAML's spelling of a value on the next line.
+/// is no mapping key: YAML's spelling of a value on the next line. A comment line
+/// between them is skipped, as YAML skips it.
 fn next_line_value<'text>(lines: &[&'text str], at: usize) -> Option<&'text str> {
     let line = lines.get(at)?;
     let next = lines
         .iter()
         .skip(at.saturating_add(1))
-        .find(|text| !text.trim().is_empty())?;
-    let text = next.split(" #").next()?.trim();
+        .find(|text| structural(text))?;
+    let text = uncommented(next).trim();
     (indent(next) > indent(line) && !text.ends_with(':') && !text.contains(": ")).then_some(text)
 }
 
@@ -49,9 +70,10 @@ fn toolchain_pins(workflow: &str) -> Vec<String> {
     let mut pins = Vec::new();
     for (at, line) in lines.iter().enumerate() {
         for rest in line.split(['{', ',']).filter_map(after_key) {
-            let word = rest.split([' ', '}']).find(|word| !word.is_empty());
+            let word = uncommented(rest)
+                .split([' ', '\t', '}'])
+                .find(|word| !word.is_empty());
             let value = match word {
-                Some(word) if word.starts_with('#') => next_line_value(&lines, at),
                 Some(word) => Some(word),
                 None => next_line_value(&lines, at),
             };
@@ -189,8 +211,7 @@ fn key_text(line: &str) -> &str {
 /// The value of `key` in one line of a step, without quotes or a trailing comment.
 fn value<'text>(line: &'text str, key: &str) -> Option<&'text str> {
     let rest = key_text(line).strip_prefix(key)?;
-    let rest = rest.split(" #").next()?;
-    Some(rest.trim().trim_matches(['"', '\'']))
+    Some(uncommented(rest).trim().trim_matches(['"', '\'']))
 }
 
 /// The column a line's key starts at, past its indent and a leading `- `.
@@ -209,8 +230,10 @@ fn own<'text>(step: &[&'text str], key: &str) -> Option<(usize, &'text str)> {
 }
 
 /// The values of the `toolchain:` keys among the direct children of the step's
-/// own block `with:`; a line deeper than the first child is a block scalar's text,
-/// and text inside another key's value is never a pin. A flow `with: {..}` pins nothing.
+/// own block `with:`, each on its key's line or as the plain scalar on the next; a
+/// line deeper than the first child is a block scalar's text, a comment or blank
+/// line is no line of YAML, and text inside another key's value is never a pin. A
+/// flow `with: {..}` pins nothing.
 fn with_pins(step: &[&str]) -> Vec<String> {
     let Some((at, "")) = own(step, "with:") else {
         return Vec::new();
@@ -221,20 +244,22 @@ fn with_pins(step: &[&str]) -> Vec<String> {
     let inner: Vec<&str> = step
         .iter()
         .skip(at.saturating_add(1))
-        .filter(|line| !line.trim().is_empty())
+        .filter(|line| structural(line))
         .take_while(|line| indent(line) > column)
         .copied()
         .collect();
     let Some(child) = inner.first().map(|line| indent(line)) else {
         return Vec::new();
     };
-    let direct: Vec<&str> = inner
-        .into_iter()
-        .filter(|line| indent(line) == child)
-        .collect();
-    direct
+    inner
         .iter()
-        .filter_map(|line| value(line, "toolchain:"))
+        .enumerate()
+        .filter(|entry| indent(entry.1) == child)
+        .filter_map(|(at, line)| match value(line, "toolchain:")? {
+            "" => next_line_value(&inner, at),
+            pin => Some(pin),
+        })
+        .map(|pin| pin.trim_matches(['"', '\'']))
         .filter(|pin| !pin.is_empty() && !pin.starts_with('$'))
         .map(str::to_owned)
         .collect()
