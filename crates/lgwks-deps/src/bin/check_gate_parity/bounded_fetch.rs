@@ -279,9 +279,10 @@ pub(crate) fn workflow_files(root: &Path) -> Result<Vec<String>, ParityError> {
         .collect())
 }
 
-/// The rule-12 violations of every workflow and action committed under `root`.
-pub(crate) fn committed_problems(root: &Path) -> Result<Vec<String>, ParityError> {
-    let mut files = workflow_files(root)?;
+/// Every composite action file under `root`, by path from it: the runner runs its steps for
+/// each workflow that calls it, so a rule over workflow text reads these too (rules 4 and 12).
+pub(crate) fn action_files(root: &Path) -> Result<Vec<String>, ParityError> {
+    let mut files = Vec::new();
     for action in names(root, ".github/actions")? {
         files.extend(
             ["action.yml", "action.yaml"]
@@ -290,6 +291,13 @@ pub(crate) fn committed_problems(root: &Path) -> Result<Vec<String>, ParityError
                 .filter(|rel| root.join(rel).is_file()),
         );
     }
+    Ok(files)
+}
+
+/// The rule-12 violations of every workflow and action committed under `root`.
+pub(crate) fn committed_problems(root: &Path) -> Result<Vec<String>, ParityError> {
+    let mut files = workflow_files(root)?;
+    files.extend(action_files(root)?);
     let mut found = Vec::new();
     for rel in files {
         found.extend(problems(&rel, &read(&root.join(&rel))?));

@@ -93,18 +93,17 @@ fn sim_resolve_passes_an_asked_toolchain_through_untouched() -> TestResult {
 
 #[test]
 fn sim_resolve_refuses_rather_than_guess_a_pin() -> TestResult {
-    // Story: the file is missing, empty, names no channel, or names one in a
-    // spelling the step cannot read (a single-quoted literal, an indented key, a
-    // commented line). The step stops with an error that names the file and
-    // writes no pin, so no job builds on a toolchain nobody chose.
+    // Story: the file is missing, empty, names no channel, names one only outside
+    // `[toolchain]`, or only on a commented line. The step stops with an error that
+    // names the file and writes no pin, so no job builds on a toolchain nobody chose.
     let body = resolve_body()?;
     let files: [Option<&str>; 8] = [
         None,
         Some(""),
         Some("[toolchain]\n"),
         Some("[toolchain]\nchannel = \"\"\n"),
-        Some("[toolchain]\nchannel = 'nightly-2026-11-12'\n"),
-        Some("[toolchain]\n  channel = \"nightly-2026-11-12\"\n"),
+        Some("channel = \"nightly-2026-11-12\"\n[toolchain]\n"),
+        Some("[metadata]\nchannel = \"nightly-2026-11-12\"\n"),
         Some("[toolchain]\ncomponents = [\"clippy\"]\n# channel = \"nightly-2026-11-12\"\n"),
         Some("\u{feff}[toolchain]\r\ncomponents = [\"clippy\"]\r\n"),
     ];

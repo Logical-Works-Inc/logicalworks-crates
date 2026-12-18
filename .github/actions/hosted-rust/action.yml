@@ -78,7 +78,7 @@ runs:
         set -euo pipefail
         pin="${ASKED}"
         if [ -z "${pin}" ]; then
-          pin="$(awk -F'"' '/^channel[[:space:]]*=/ { print $2 }' rust-toolchain.toml)"
+          pin="$(awk -v sq="'" '/^[[:space:]]*\[/ { on = ($0 ~ /^[[:space:]]*\[toolchain\][[:space:]]*(#.*)?$/); next } on && /^[[:space:]]*channel[[:space:]]*=/ { v = $0; sub(/^[^=]*=[[:space:]]*/, "", v); q = substr(v, 1, 1); v = substr(v, 2); n = index(v, q); if ((q == "\"" || q == sq) && n > 1) { print substr(v, 1, n - 1); exit } }' rust-toolchain.toml)"
         fi
         if [ -z "${pin}" ]; then
           echo "::error::no toolchain was passed and rust-toolchain.toml names no channel"
@@ -157,7 +157,7 @@ runs:
         # RUSTUP_TOOLCHAIN before rust-toolchain.toml, so every later step of
         # the job builds on stable. Any third toolchain is refused here.
         # A key is read only before its `=`: `release_jobs` shares the prefix (run 50212029036).
-        pinned="$(awk -F'"' '/^channel[[:space:]]*=/ { print $2 }' rust-toolchain.toml)"
+        pinned="$(awk -v sq="'" '/^[[:space:]]*\[/ { on = ($0 ~ /^[[:space:]]*\[toolchain\][[:space:]]*(#.*)?$/); next } on && /^[[:space:]]*channel[[:space:]]*=/ { v = $0; sub(/^[^=]*=[[:space:]]*/, "", v); q = substr(v, 1, 1); v = substr(v, 2); n = index(v, q); if ((q == "\"" || q == sq) && n > 1) { print substr(v, 1, n - 1); exit } }' rust-toolchain.toml)"
         release="$(awk -F'"' '/^\[toolchain\]/ { on = 1; next } /^\[/ { on = 0 } on && /^release[[:space:]]*=/ { print $2 }' scripts/gate-lanes.toml)"
         if [ "${PIN}" = "${release}" ]; then
           echo "RUSTUP_TOOLCHAIN=${release}" >> "${GITHUB_ENV}"

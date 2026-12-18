@@ -240,6 +240,12 @@ mod sim_seed_draws;
 mod sim_skill_hygiene;
 #[cfg(feature = "sqlite")]
 mod sim_sqlite_first_open;
+/// The parity gate over trees whose release pins are switched off, built before, or hidden in spellings and files rule 4 may not read.
+#[cfg(unix)]
+mod sim_toolchain_adversary_gate;
+/// The CI image's registry check, its job's events, its lookup and its routing, under hostile registries and events.
+#[cfg(unix)]
+mod sim_toolchain_adversary_image;
 /// The parity gate and the local runner over a tree whose workflows pin no nightly.
 #[cfg(unix)]
 mod sim_toolchain_gate;

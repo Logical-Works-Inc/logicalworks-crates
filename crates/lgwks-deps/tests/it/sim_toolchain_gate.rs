@@ -41,24 +41,24 @@ const REQUIRED_SPELLINGS: [(&str, Option<bool>); 11] = [
 ];
 
 /// A copy of what the gate and the local runner read.
-struct Tree {
+pub(crate) struct Tree {
     /// The copy's root.
-    root: PathBuf,
+    pub(crate) root: PathBuf,
 }
 
 /// What a shipped binary printed.
-struct Outcome {
+pub(crate) struct Outcome {
     /// The exit code.
-    code: Option<i32>,
+    pub(crate) code: Option<i32>,
     /// Standard output.
-    stdout: String,
+    pub(crate) stdout: String,
     /// Standard error.
-    stderr: String,
+    pub(crate) stderr: String,
 }
 
 impl Tree {
     /// Copies the lane table, the cargo config, the toolchain file and `.github`.
-    fn new(case: &str) -> Result<Self, Box<dyn Error>> {
+    pub(crate) fn new(case: &str) -> Result<Self, Box<dyn Error>> {
         let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("one-source-tree-{case}"));
         if root.exists() {
             fs::remove_dir_all(&root)?;
@@ -91,7 +91,7 @@ impl Tree {
     }
 
     /// Rewrites one file through `edit`.
-    fn edit(&self, rel: &str, edit: impl FnOnce(&str) -> String) -> TestResult {
+    pub(crate) fn edit(&self, rel: &str, edit: impl FnOnce(&str) -> String) -> TestResult {
         let path = self.root.join(rel);
         let text = fs::read_to_string(&path)?;
         fs::write(path, edit(&text))?;
@@ -99,7 +99,7 @@ impl Tree {
     }
 
     /// The gate's verdict.
-    fn parity(&self) -> Result<Outcome, Box<dyn Error>> {
+    pub(crate) fn parity(&self) -> Result<Outcome, Box<dyn Error>> {
         let output = Command::new(env!("CARGO_BIN_EXE_check-gate-parity"))
             .arg(&self.root)
             .output()?;
@@ -136,7 +136,7 @@ impl Tree {
     }
 
     /// Removes the copy.
-    fn finish(self) -> TestResult {
+    pub(crate) fn finish(self) -> TestResult {
         fs::remove_dir_all(&self.root)?;
         Ok(())
     }

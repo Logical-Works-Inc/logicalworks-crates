@@ -1,4 +1,4 @@
-//! Rule 4: the toolchain pins of every workflow (ADR 0066).
+//! Rule 4: the toolchain pins of every workflow and composite action (ADR 0066).
 //!
 //! The nightly every job builds on is named in `rust-toolchain.toml` alone, which
 //! hosted-rust reads when a job passes no `toolchain`, so a Dependabot bump of
@@ -9,24 +9,61 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use crate::bounded_fetch::workflow_files;
+use crate::bounded_fetch::{action_files, workflow_files};
 use crate::lanes::Manifest;
 use crate::{ParityError, read};
 
-/// The value of every `toolchain:` key in the workflow, block or flow mapping,
-/// quoted or not, without a trailing comment. An empty value opens a mapping (an
-/// input's declaration) and a `$` value is an expression, cut at its `{`; neither is a pin.
+/// The text after a `toolchain` key and its colon, in every spelling YAML reads as
+/// that key: quoted or not, with blanks before the colon.
+fn after_key(part: &str) -> Option<&str> {
+    let key = part.trim_start();
+    let (key, quote) = match key.strip_prefix(['"', '\'']) {
+        Some(inner) => (inner, key.get(..1)),
+        None => (key, None),
+    };
+    let mut rest = key.strip_prefix("toolchain")?;
+    if let Some(mark) = quote {
+        rest = rest.strip_prefix(mark)?;
+    }
+    rest.trim_start().strip_prefix(':')
+}
+
+/// The plain scalar on the line after `at` when it sits deeper than that line and
+/// is no mapping key: YAML's spelling of a value on the next line.
+fn next_line_value<'text>(lines: &[&'text str], at: usize) -> Option<&'text str> {
+    let line = lines.get(at)?;
+    let next = lines
+        .iter()
+        .skip(at.saturating_add(1))
+        .find(|text| !text.trim().is_empty())?;
+    let text = next.split(" #").next()?.trim();
+    (indent(next) > indent(line) && !text.ends_with(':') && !text.contains(": ")).then_some(text)
+}
+
+/// The value of every `toolchain` key in the workflow, block or flow mapping,
+/// quoted or not, on its line or the next, without a trailing comment. A key
+/// whose next line is a mapping is an input's declaration, and a `$` value is an
+/// expression, cut at its `{`; neither is a pin.
 fn toolchain_pins(workflow: &str) -> Vec<String> {
-    workflow
-        .lines()
-        .flat_map(|line| line.split(['{', ',']))
-        .filter_map(|part| part.trim_start().strip_prefix("toolchain:"))
-        .filter_map(|value| value.split([' ', '}']).find(|word| !word.is_empty()))
-        .filter(|value| !value.starts_with('#'))
-        .map(|value| value.trim().trim_matches(['"', '\'']))
-        .filter(|value| !value.is_empty() && !value.starts_with('$'))
-        .map(str::to_owned)
-        .collect()
+    let lines: Vec<&str> = workflow.lines().collect();
+    let mut pins = Vec::new();
+    for (at, line) in lines.iter().enumerate() {
+        for rest in line.split(['{', ',']).filter_map(after_key) {
+            let word = rest.split([' ', '}']).find(|word| !word.is_empty());
+            let value = match word {
+                Some(word) if word.starts_with('#') => next_line_value(&lines, at),
+                Some(word) => Some(word),
+                None => next_line_value(&lines, at),
+            };
+            pins.extend(
+                value
+                    .map(|value| value.trim().trim_matches(['"', '\'']))
+                    .filter(|value| !value.is_empty() && !value.starts_with('$'))
+                    .map(str::to_owned),
+            );
+        }
+    }
+    pins
 }
 
 /// The lines of job `job` in `workflow`: from its `  <job>:` key to the next key
@@ -172,12 +209,35 @@ fn release_job_problems(manifest: &Manifest, name: &str, text: &str) -> Vec<Stri
             ));
             continue;
         };
-        let hosted: Vec<Vec<&str>> = steps(&block)
-            .into_iter()
-            .filter(|step| {
-                own(step, "uses:").is_some_and(|(_, used)| used == "./.github/actions/hosted-rust")
-            })
-            .collect();
+        let all = steps(&block);
+        let is_hosted = |step: &Vec<&str>| {
+            own(step, "uses:").is_some_and(|(_, used)| used == "./.github/actions/hosted-rust")
+        };
+        // Only a checkout may run before the pin: any other step builds on the nightly.
+        let before = match all.iter().position(is_hosted) {
+            Some(first) => all.get(..first),
+            None => None,
+        };
+        let early = before.into_iter().flatten().any(|step| {
+            !own(step, "uses:").is_some_and(|(_, used)| used.starts_with("actions/checkout@"))
+        });
+        if early {
+            found.push(format!(
+                "{name} job {job:?} runs a step before its hosted-rust step pins \
+                 toolchain.release {release:?}, so that step builds on the nightly"
+            ));
+        }
+        let hosted: Vec<Vec<&str>> = all.into_iter().filter(|step| is_hosted(step)).collect();
+        // A step that may be skipped or may fail quietly installs nothing for the steps after it.
+        if hosted
+            .iter()
+            .any(|step| own(step, "if:").is_some() || own(step, "continue-on-error:").is_some())
+        {
+            found.push(format!(
+                "{name} job {job:?} runs its hosted-rust step under `if:` or \
+                 `continue-on-error:`, so the release {release:?} may never be installed"
+            ));
+        }
         if hosted.is_empty() {
             found.push(format!(
                 "{name} job {job:?} runs no hosted-rust step, so nothing pins toolchain.release {release:?}"
@@ -211,6 +271,9 @@ pub(crate) fn committed_problems(
         found.extend(pin_problems(manifest, &name, &text));
         found.extend(release_job_problems(manifest, &name, &text));
         names.push(name);
+    }
+    for rel in action_files(root)? {
+        found.extend(pin_problems(manifest, &rel, &read(&root.join(&rel))?));
     }
     for entry in &manifest.release_jobs {
         if !names

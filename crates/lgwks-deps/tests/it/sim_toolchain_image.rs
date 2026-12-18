@@ -16,19 +16,19 @@ use crate::replay::{refuse, replay_sweep};
 use crate::toolchain_box::{Ran, Scratch, TestResult, another, nightly, read, toolchain_toml};
 
 /// The workflow that builds the image.
-const IMAGE_WORKFLOW: &str = ".github/workflows/ci-image.yml";
+pub(crate) const IMAGE_WORKFLOW: &str = ".github/workflows/ci-image.yml";
 
 /// The workflow whose Linux rows run in it.
-const CI: &str = ".github/workflows/ci.yml";
+pub(crate) const CI: &str = ".github/workflows/ci.yml";
 
 /// The Dockerfile the tag hashes.
-const DOCKERFILE: &str = ".github/ci-image/Dockerfile";
+pub(crate) const DOCKERFILE: &str = ".github/ci-image/Dockerfile";
 
 /// The tag's registry and repository.
 const IMAGE_PREFIX: &str = "ghcr.io/logical-works-inc/lgwks-ci:";
 
 /// An image name for the build cases.
-const BUILT: &str = "ghcr.io/logical-works-inc/lgwks-ci:0123456789abcdef";
+pub(crate) const BUILT: &str = "ghcr.io/logical-works-inc/lgwks-ci:0123456789abcdef";
 
 /// Seeds per sweep. Each seed spawns many bash processes.
 const SEEDS: u64 = 20;
@@ -38,7 +38,7 @@ const BUILD_SEEDS: u64 = 5;
 
 /// The Dockerfile's one instruction that installs the nightly, as the shell line
 /// Docker would run: the `RUN` that uses `${NIGHTLY}`, its continuations joined.
-fn dockerfile_nightly_run(dockerfile: &str) -> Result<String, Box<dyn Error>> {
+pub(crate) fn dockerfile_nightly_run(dockerfile: &str) -> Result<String, Box<dyn Error>> {
     let mut instructions: Vec<String> = Vec::new();
     let mut open = false;
     for line in dockerfile.lines() {
@@ -68,7 +68,7 @@ fn dockerfile_nightly_run(dockerfile: &str) -> Result<String, Box<dyn Error>> {
 /// `manifest inspect` for the tags listed in `exists`, builds by running the
 /// Dockerfile's nightly instruction with `NIGHTLY` set as `--build-arg` sets it,
 /// and logs everything.
-fn image_scratch(case: &str, channel: &str) -> Result<Scratch, Box<dyn Error>> {
+pub(crate) fn image_scratch(case: &str, channel: &str) -> Result<Scratch, Box<dyn Error>> {
     let scratch = Scratch::new(case)?;
     let dockerfile = read(DOCKERFILE)?;
     scratch.put(DOCKERFILE, &dockerfile)?;
@@ -105,7 +105,7 @@ esac
 }
 
 /// The tag the image workflow names for the scratch.
-fn image_tag(scratch: &Scratch) -> Result<String, Box<dyn Error>> {
+pub(crate) fn image_tag(scratch: &Scratch) -> Result<String, Box<dyn Error>> {
     let body = step_body(&read(IMAGE_WORKFLOW)?, "Name the image by its inputs")?;
     let ran = scratch.run(&body, &[])?;
     assert_eq!(ran.code, Some(0), "naming the image: {}", ran.stderr);
@@ -124,7 +124,7 @@ fn image_tag(scratch: &Scratch) -> Result<String, Box<dyn Error>> {
 }
 
 /// Runs the `ci.yml` step that looks for the baked image.
-fn ci_lookup(scratch: &Scratch, token: &str) -> Result<Ran, Box<dyn Error>> {
+pub(crate) fn ci_lookup(scratch: &Scratch, token: &str) -> Result<Ran, Box<dyn Error>> {
     let body = step_body(&read(CI)?, "Set up the CI image the Linux rows run in")?;
     scratch.run(&body, &[("TOKEN", token)])
 }
@@ -243,7 +243,7 @@ fn sim_the_workflow_that_builds_the_image_and_the_one_that_looks_for_it_name_one
 }
 
 /// Runs the image workflow's build step for `image` over the scratch.
-fn build(scratch: &Scratch, image: &str) -> Result<Ran, Box<dyn Error>> {
+pub(crate) fn build(scratch: &Scratch, image: &str) -> Result<Ran, Box<dyn Error>> {
     let body = step_body(
         &read(IMAGE_WORKFLOW)?,
         "Build, run once and push the image when its tag is new",
