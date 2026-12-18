@@ -8,7 +8,7 @@
 //! status of the command they run, `setsid` and `find -exec`, and are refused
 //! by name: the one declared limit, since no gate reads every program.
 
-use super::super::command::{Defs, commands, heads, leaf, reads_through};
+use super::super::command::{Defs, commands, compound_bodied, heads, leaf, reads_through};
 use super::super::errexit::shown;
 use super::super::shell::{Token, Word};
 use super::swallow::{DATA, trimmed};
@@ -81,12 +81,23 @@ const BUILTINS: [&str; 61] = [
 /// The builtins and keywords the gate does not read: each runs a script it
 /// cannot see (`eval`, `source`, `.`), replaces the shell (`exec`), runs or
 /// moves a job (`coproc`, `bg`, `fg`, `disown`), or rebinds a name (`alias`,
-/// `enable`). The rest have no place in a gate step.
-const REFUSED: [&str; 26] = [
+/// `enable`, `hash -p`). The rest have no place in a gate step.
+const REFUSED: [&str; 27] = [
     ".", "alias", "bg", "bind", "caller", "compgen", "complete", "compopt", "coproc", "dirs",
-    "disown", "enable", "eval", "exec", "fc", "fg", "help", "history", "jobs", "logout", "popd",
-    "pushd", "select", "source", "suspend", "times",
+    "disown", "enable", "eval", "exec", "fc", "fg", "hash", "help", "history", "jobs", "logout",
+    "popd", "pushd", "select", "source", "suspend", "times",
 ];
+
+/// Whether `word` hands a child shell code from its environment the gate does
+/// not read: a `BASH_FUNC_` function, or the script `BASH_ENV` or `ENV` names.
+fn env_code(word: &Word) -> bool {
+    let text = word.text.as_str();
+    text.starts_with("BASH_FUNC_")
+        || ["BASH_ENV", "ENV"].iter().any(|name| {
+            text.strip_prefix(name)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with('='))
+        })
+}
 
 /// The builtins that export a name to child shells; with `-f`, a function.
 const EXPORTS: [&str; 5] = ["export", "declare", "typeset", "readonly", "local"];
@@ -223,6 +234,22 @@ fn unreadable_call(operands: &[&Word], defs: &Defs<'_>) -> Option<String> {
 
 /// Why `scripts` uses a part of bash the gate does not read, if it does.
 pub(super) fn refused(scripts: &[Vec<Token>], defs: &Defs<'_>) -> Option<String> {
+    if let Some(name) = scripts.iter().find_map(|tokens| compound_bodied(tokens)) {
+        return Some(format!(
+            "it defines a function `{name}` whose body is no `{{ }}` or `( )` group, which the gate does not read"
+        ));
+    }
+    if let Some(word) = scripts
+        .iter()
+        .flatten()
+        .filter_map(Token::word)
+        .find(|word| env_code(word))
+    {
+        return Some(format!(
+            "`{}` hands a child shell code from its environment, which the gate does not read",
+            word.text
+        ));
+    }
     let mut dispatched = Vec::new();
     let mut dispatchers = Vec::new();
     for (name, body) in defs.bodies() {
@@ -278,6 +305,17 @@ mod tests {
             "alias cargo=true\ncargo fmt --check",
             "cargo fmt --check & disown\ncargo test",
             "select x in a; do cargo fmt --check; done\ncargo test",
+            "g() if true; then cargo fmt --check; true; fi\nx=$(g)\ncargo test",
+            "g() for item in 1; do cargo fmt --check; true; done\ng\ncargo test",
+            "g() case x in x) cargo fmt --check; true;; esac\ng\ncargo test",
+            "function g if true; then cargo fmt --check; true; fi\ng\ncargo test",
+            "echo() if true; then exit 0; fi\nif ! cargo fmt --check; then echo bad; exit 1; fi",
+            "hash -p /bin/true cargo\ncargo fmt --check",
+            "env 'BASH_FUNC_cargo%%=() { :; }' bash -c 'cargo fmt --check'",
+            "BASH_ENV=./e.sh bash -c 'cargo fmt --check'",
+            "export BASH_ENV=./e.sh\nbash -c 'cargo fmt --check'",
+            "export ENV=./e.sh\nsh -c 'cargo fmt --check'",
+            "export BASH_ENV\nbash -c 'cargo fmt --check'",
         ] {
             assert!(neutered(run, "").is_some(), "{run:?}");
         }
@@ -325,6 +363,8 @@ mod tests {
             "for item in 1 2; do cargo fmt --check; done && cargo test",
             "for item in 1 2; do cargo fmt --check; done || exit 1",
             "{ cargo fmt --check; true; } && cargo test",
+            "{ cargo fmt --check; true; } <<< x && x=1\ncargo test",
+            "{ cargo fmt --check; true; } <<EOF && x=1\nhi\nEOF\ncargo test",
         ] {
             assert!(neutered(run, "").is_some(), "{run:?}");
         }
@@ -340,6 +380,7 @@ mod tests {
             "set -u\nfailed=0\nexecute() {\n  echo \"::group::$*\"\n  if ! \"$@\"; then\n    echo \"::error::failed: $*\"\n    failed=1\n  fi\n  echo \"::endgroup::\"\n}\nexecute cargo test --locked -p lgwks_ast --lib\nexecute cargo test --locked -p lgwks_ast --lib --all-features\nexit \"$failed\"",
             "find . -name '*.rs' > files.txt\ncargo fmt --check",
             "export PATH=\"$HOME/bin:$PATH\"\ncargo fmt --check",
+            "echo \"ENVIRONMENT=ci\" >> \"$GITHUB_ENV\"\ncargo fmt --check",
         ] {
             assert_eq!(neutered(run, ""), None, "{run:?}");
         }

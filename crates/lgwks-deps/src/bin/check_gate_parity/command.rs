@@ -226,18 +226,29 @@ impl<'tokens> Defs<'tokens> {
     }
 }
 
-/// The index of the `{` or `(` that opens each function body `tokens` defines.
-pub(super) fn function_bodies(tokens: &[Token]) -> Vec<usize> {
-    tokens
-        .iter()
-        .enumerate()
-        .filter_map(|(index, token)| definition(tokens, index, token).map(|found| found.1))
-        .collect()
-}
-
 /// The name a function definition starting at `token`, `tokens[index]`,
 /// defines, and the index of its body's opening `{` or `(`.
 fn definition<'tokens>(
+    tokens: &'tokens [Token],
+    index: usize,
+    token: &'tokens Token,
+) -> Option<(&'tokens str, usize)> {
+    let (name, next) = definition_head(tokens, index, token)?;
+    (tokens.get(next).and_then(Token::op) == Some(Op::Open)).then_some((name, next))
+}
+
+/// The name of a function `tokens` defines with a body that is no `{ }` or
+/// `( )` group (`f() if ...; fi`), which [`Defs`] does not read.
+pub(super) fn compound_bodied(tokens: &[Token]) -> Option<&str> {
+    tokens.iter().enumerate().find_map(|(index, token)| {
+        let (name, next) = definition_head(tokens, index, token)?;
+        (tokens.get(next).and_then(Token::op) != Some(Op::Open)).then_some(name)
+    })
+}
+
+/// The name a function definition starting at `token`, `tokens[index]`,
+/// names, and the index of the first token of its body.
+fn definition_head<'tokens>(
     tokens: &'tokens [Token],
     index: usize,
     token: &'tokens Token,
@@ -267,7 +278,7 @@ fn definition<'tokens>(
     while tokens.get(next).and_then(Token::op) == Some(Op::Newline) {
         next = next.saturating_add(1);
     }
-    (tokens.get(next).and_then(Token::op) == Some(Op::Open)).then_some((name, next))
+    Some((name, next))
 }
 
 /// The tokens inside the group whose `{` or `(` opens `tokens`, up to its matching close.

@@ -8,9 +8,7 @@
 //! status does not exit either. So a check before `&&`, or after `!`, followed
 //! by more commands leaves the step's status to those commands.
 
-use super::command::{
-    Defs, Status, command_at, from, function_bodies, group, leaf, name_of, runs, status, upto,
-};
+use super::command::{Defs, Status, command_at, from, leaf, name_of, runs, status, upto};
 use super::shell::{Op, Token, Word};
 
 /// The reserved words that open a compound command; `{` and `(` open one too.
@@ -256,8 +254,17 @@ pub(super) fn compound(top: &[Token], at: usize) -> Compound<'_> {
 
 /// Whether a command runs after the list that `top[end]` ends, so the step's
 /// status is no longer that list's. A compound command hands a list's status
-/// on to what follows it; an `&&` or `||` after it reads that status again.
+/// on to what follows it; an `&&` or `||` after it reads that status again,
+/// and an `exit "$?"` next ends the step with it.
 fn runs_after(top: &[Token], end: usize) -> bool {
+    let exits_with_status = |at: usize| {
+        let word = |offset: usize| top.get(at.saturating_add(offset)).and_then(Token::word);
+        word(0).is_some_and(|exit| exit.keyword && exit.text == "exit")
+            && word(1).is_some_and(|code| code.text == "$?")
+            && top
+                .get(at.saturating_add(2))
+                .is_none_or(|next| matches!(next.op(), Some(Op::Newline | Op::Semi)))
+    };
     let mut at = end;
     while let Some(token) = top.get(at) {
         if keyword_in(token, &["else", "elif"]) {
@@ -279,7 +286,7 @@ fn runs_after(top: &[Token], end: usize) -> bool {
                 return false;
             }
         } else if at != end && token.word().is_some() && !keyword_in(token, &PARTS) {
-            return true;
+            return !exits_with_status(at);
         }
         at = at.saturating_add(1);
     }
@@ -345,21 +352,11 @@ pub(super) fn is_test(words: &[&Word]) -> bool {
 /// Why errexit lets `top` run on after a failed check, if it does: a command
 /// that can fail before `&&`, or a `!` pipeline, outside a condition and with a
 /// command after its list, or a group or compound command before `&&` or `||`
-/// anywhere. A function body runs only where it is called, where
-/// [`status`] follows it, so it is not read here.
+/// anywhere, function bodies included: [`status`] reads only a body's last
+/// command.
 pub(super) fn masked(top: &[Token], defs: &Defs<'_>) -> Option<String> {
-    let bodies = function_bodies(top);
     let mut conditions: Vec<bool> = Vec::new();
-    let mut resume = 0_usize;
     for (index, token) in top.iter().enumerate() {
-        if index < resume {
-            continue;
-        }
-        if bodies.contains(&index) {
-            let inside = group(from(top, index)).len();
-            resume = index.saturating_add(inside).saturating_add(2);
-            continue;
-        }
         let in_condition = conditions.contains(&true);
         if let Some(word) = token.word().filter(|word| word.keyword) {
             match word.text.as_str() {
@@ -437,8 +434,8 @@ mod tests {
     }
 
     /// A check before `&&` or after `!` with more to run is masked; a test, a
-    /// condition, a list that ends the step, a `||` fallback and a function body
-    /// are not.
+    /// condition, a list that ends the step or hands its status to `exit "$?"`,
+    /// and a `||` fallback are not.
     #[test]
     fn errexit_masks_only_what_it_ignores_with_more_to_run() {
         for run in [
@@ -449,6 +446,11 @@ mod tests {
             "cd crates && cargo fmt --check\ncargo test",
             "{ cargo fmt --check && y; }\necho done",
             "{ cargo fmt --check && y; } || exit 1",
+            "f() { cargo fmt --check && x=1; y=2; }\nf\ncargo test",
+            "f() { cargo fmt --check && y; }\nf",
+            "cargo fmt --check && echo ok\ncat <<'EOF'\n\"\nEOF\nexit \"$?\"",
+            "cargo fmt --check && y\nexit \"$?\" 2",
+            "cargo fmt --check && y\nexit \"$?\" && true",
         ] {
             assert!(masks(run).is_some(), "{run:?}");
         }
@@ -459,7 +461,9 @@ mod tests {
             "if [ -f a ] && cargo x; then y; fi\necho done",
             "while ! cargo x; do sleep 1; done\necho done",
             "cargo fmt --check && y || exit 1\necho done",
-            "f() { cargo fmt --check && y; }\nf",
+            "cargo fmt --check && y\nexit \"$?\"",
+            "cargo fmt --check && y; exit $?",
+            "if x; then cargo fmt --check && y; fi\nexit \"$?\"",
             "if x; then cargo fmt --check && y\nelse z\nfi",
             "case $a in\n  b) cargo fmt --check && y ;;\n  *) z ;;\nesac",
         ] {

@@ -237,10 +237,18 @@ fn judge(run: &str, shell_name: &str, depth: usize) -> Option<String> {
                 .to_owned(),
         );
     }
-    if !passes_status && let Some(reason) = masked(top, &defs) {
+    if let Some(reason) = masked(top, &defs) {
         return Some(reason);
     }
-    if !passes_status && reporting_if(top) {
+    // An `exit "$failed"` that `dynamic_exit` proves carries what the `if !`
+    // recorded; an `exit "$?"` carries only the command before it.
+    let exits_with_record = all.last().is_some_and(|words| match name_of(words) {
+        Some(("exit", operands)) => operands
+            .first()
+            .is_some_and(|code| code.dynamic && code.text != "$?"),
+        Some(_) | None => false,
+    });
+    if !exits_with_record && reporting_if(top) {
         return Some("an `if !` in it only reports the failure".to_owned());
     }
     None
@@ -593,7 +601,8 @@ mod tests {
     /// The spellings a list of forms missed are judged by what they run: a
     /// wrapper, a shell's `-c`, `eval`, an exit code that wraps to 0 or is read
     /// at run time, a compound fallback, a swallow inside `$( )`, `|&`,
-    /// `set +o errexit` and an `elif !` that only reports.
+    /// `set +o errexit`, an `elif !` that only reports and an `exit "$?"` that
+    /// carries only the command before it.
     #[test]
     fn a_swallow_in_any_spelling_is_refused() {
         for run in [
@@ -608,6 +617,8 @@ mod tests {
             "cargo fmt --check |& cat",
             "set +o errexit\ncargo fmt --check\necho done",
             "if cargo x; then :; elif ! cargo fmt --check; then echo bad; fi",
+            "if ! cargo fmt --check; then echo bad; fi\ncargo test\nexit \"$?\"",
+            "cargo fmt --check && echo ok\ncat <<'EOF'\n\"\nEOF\nexit \"$?\"",
         ] {
             assert!(neutered(run, "").is_some(), "{run:?}");
         }
