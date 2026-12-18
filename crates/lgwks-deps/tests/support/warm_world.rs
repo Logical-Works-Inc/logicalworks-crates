@@ -466,18 +466,20 @@ pub(crate) fn land(
     )?;
     ok &= ran.ok;
     said.push_str(&ran.said);
+    let baked = output_of(&fs::read_to_string(&baked_path)?, "toolchain");
+    let log = fs::read_to_string(job.state.join("log"))?;
+    let env_file = fs::read_to_string(&env_path)?;
+    let file = fs::read_to_string(job.root.join("rust-toolchain.toml"))?;
+    let installed = fs::read_to_string(job.state.join("installed"))?;
     Ok(Landed {
         ok,
         said,
         pin,
-        baked: output_of(&fs::read_to_string(&baked_path)?, "toolchain"),
-        log: fs::read_to_string(job.state.join("log"))?,
-        env_file: fs::read_to_string(&env_path)?,
-        file: fs::read_to_string(job.root.join("rust-toolchain.toml"))?,
-        installed: fs::read_to_string(job.state.join("installed"))?
-            .lines()
-            .map(str::to_owned)
-            .collect(),
+        baked,
+        log,
+        env_file,
+        file,
+        installed: installed.lines().map(str::to_owned).collect(),
     })
 }
 
