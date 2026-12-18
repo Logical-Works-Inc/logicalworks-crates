@@ -15,7 +15,7 @@ use crate::{ParityError, read};
 
 /// `text` before its YAML comment, which opens at a `#` that starts the text or
 /// follows a space or a tab.
-fn uncommented(text: &str) -> &str {
+pub(crate) fn uncommented(text: &str) -> &str {
     let mut prev = ' ';
     let opens = text.char_indices().find(|&(_, ch)| {
         let comment = ch == '#' && matches!(prev, ' ' | '\t');
@@ -348,7 +348,7 @@ pub(crate) fn committed_problems(
         found.extend(release_job_problems(manifest, &name, &text));
         names.push(name);
     }
-    for rel in action_files(root)? {
+    for rel in action_files(root)?.files {
         found.extend(pin_problems(manifest, &rel, &read(&root.join(&rel))?));
     }
     for entry in &manifest.release_jobs {

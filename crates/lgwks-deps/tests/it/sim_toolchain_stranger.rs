@@ -43,7 +43,7 @@ pub(crate) fn release_pin() -> Result<String, Box<dyn Error>> {
 }
 
 /// Writes `text` as `rel` in the copy, making the directories above it.
-fn put(tree: &Tree, rel: &str, text: &str) -> TestResult {
+pub(crate) fn put(tree: &Tree, rel: &str, text: &str) -> TestResult {
     let target = tree.root.join(rel);
     fs::create_dir_all(target.parent().ok_or("a file with no directory")?)?;
     fs::write(&target, text)?;

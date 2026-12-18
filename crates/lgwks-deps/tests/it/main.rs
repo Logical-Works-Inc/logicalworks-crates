@@ -286,6 +286,9 @@ mod sim_toolchain_stranger;
 /// The toolchain gate over the install step's reader of the lane table, an unreadable workflow and steps written flush with their key.
 #[cfg(unix)]
 mod sim_toolchain_stranger_reader;
+/// The toolchain gate over every spelling of a local action's path the runner follows.
+#[cfg(unix)]
+mod sim_toolchain_stranger_uses;
 mod sim_vendor_coverage;
 /// One exact release of every action in every file, and a hash that is the release it says.
 mod sim_workflow_action_pins;

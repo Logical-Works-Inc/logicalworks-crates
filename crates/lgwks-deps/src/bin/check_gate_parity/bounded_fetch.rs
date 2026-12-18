@@ -16,6 +16,7 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 
+use crate::pins::uncommented;
 use crate::{ParityError, fail, read};
 
 /// The short options that take a value (`curl --help all`): a word after one is
@@ -283,30 +284,73 @@ pub(crate) fn workflow_files(root: &Path) -> Result<Vec<String>, ParityError> {
 /// The names a composite action's file may take.
 const ACTION_NAMES: [&str; 2] = ["action.yml", "action.yaml"];
 
-/// The directory, from the repo root, of each local action `text` calls by
-/// `uses: ./<dir>`; `""` is the root. A path that climbs out with `..` is skipped.
-fn local_uses(text: &str) -> Vec<String> {
-    text.lines()
-        .filter_map(|line| {
-            let line = line.trim_start();
-            let line = match line.strip_prefix('-') {
-                Some(item) => item.trim_start(),
-                None => line,
+/// Each local value a `uses` key holds in `text`, in block or flow style, its key
+/// quoted or bare: every value that starts with `.`, which the runner joins to the
+/// workspace as written.
+fn local_uses(text: &str) -> Vec<&str> {
+    let mut values = Vec::new();
+    for line in text.lines().map(uncommented) {
+        for (at, _) in line.match_indices("uses") {
+            let opens = match line.get(..at).and_then(|head| head.chars().next_back()) {
+                None => true,
+                Some(ch) => matches!(ch, ' ' | '\t' | '-' | '{' | ',' | '"' | '\''),
             };
-            let value = line.strip_prefix("uses:")?.trim_start();
-            let value = value.split([' ', '\t']).next()?.trim_matches(['"', '\'']);
-            let dir = value.strip_prefix("./")?.trim_end_matches('/');
-            (!dir.split('/').any(|part| part == "..")).then(|| dir.to_owned())
-        })
-        .collect()
+            let Some(tail) = line.get(at..).and_then(|tail| tail.strip_prefix("uses")) else {
+                continue;
+            };
+            let tail = match tail.strip_prefix(['"', '\'']) {
+                Some(unquoted) => unquoted,
+                None => tail,
+            };
+            let Some(value) = tail.trim_start().strip_prefix(':') else {
+                continue;
+            };
+            let value = value.trim_start().split([' ', '\t', ',', '}']).next();
+            if let Some(value) = value.map(|value| value.trim_matches(['"', '\'']))
+                && opens
+                && value.starts_with('.')
+            {
+                values.push(value);
+            }
+        }
+    }
+    values
+}
+
+/// The path from the repo root a local `uses:` value reaches, joined the way the
+/// runner joins it: blank and `.` segments drop, `..` climbs, either slash
+/// separates. `None` when it climbs out of the repo; `""` is the root.
+fn resolve(value: &str) -> Option<String> {
+    let mut parts: Vec<&str> = Vec::new();
+    for part in value.split(['/', '\\']) {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop()?;
+            }
+            part => parts.push(part),
+        }
+    }
+    Some(parts.join("/"))
+}
+
+/// The composite actions the workflows reach, and each local call the gate cannot
+/// follow to a file it reads.
+pub(crate) struct Actions {
+    /// Each composite action file, by path from the root.
+    pub(crate) files: Vec<String>,
+    /// One problem per local `uses:` that names no action file in the repo.
+    pub(crate) lost: Vec<String>,
 }
 
 /// Every composite action file under `root`, by path from it: each one under
-/// `.github/actions` at any depth, and each one a workflow or action calls by
-/// `uses: ./<dir>` wherever it sits. The runner runs its steps for each workflow
+/// `.github/actions` at any depth, and each one a workflow or action calls by a
+/// local `uses:` wherever it sits. The runner runs its steps for each workflow
 /// that calls it, so a rule over workflow text reads these too (rules 4 and 12).
-/// A symlinked directory is not walked, so a link loop cannot hold the walk.
-pub(crate) fn action_files(root: &Path) -> Result<Vec<String>, ParityError> {
+/// A local call that reaches no action file is lost, never skipped: the gate has
+/// judged none of its steps. A symlinked directory is not walked, so a link loop
+/// cannot hold the walk.
+pub(crate) fn action_files(root: &Path) -> Result<Actions, ParityError> {
     let mut found = BTreeSet::new();
     let mut dirs = vec![".github/actions".to_owned()];
     while let Some(dir) = dirs.pop() {
@@ -320,33 +364,56 @@ pub(crate) fn action_files(root: &Path) -> Result<Vec<String>, ParityError> {
             }
         }
     }
-    let mut callers = workflow_files(root)?;
+    let workflows = workflow_files(root)?;
+    let mut callers = workflows.clone();
     callers.extend(found.iter().cloned());
+    let mut lost = Vec::new();
     let mut read_already = BTreeSet::new();
     while let Some(caller) = callers.pop() {
         if !read_already.insert(caller.clone()) {
             continue;
         }
-        for dir in local_uses(&read(&root.join(&caller))?) {
-            for name in ACTION_NAMES {
-                let rel = match dir.as_str() {
-                    "" => name.to_owned(),
-                    dir => format!("{dir}/{name}"),
-                };
-                if root.join(&rel).is_file() && found.insert(rel.clone()) {
+        let text = read(&root.join(&caller))?;
+        for value in local_uses(&text) {
+            let reached: Vec<String> = match resolve(value) {
+                Some(dir) if workflows.contains(&dir) => continue,
+                Some(dir) => ACTION_NAMES
+                    .iter()
+                    .map(|name| match dir.as_str() {
+                        "" => (*name).to_owned(),
+                        dir => format!("{dir}/{name}"),
+                    })
+                    .filter(|rel| root.join(rel).is_file())
+                    .collect(),
+                None => Vec::new(),
+            };
+            if reached.is_empty() {
+                lost.push(format!(
+                    "{caller}: `uses: {value}` reaches no action.yml or action.yaml inside the \
+                     repo, so the gate cannot judge its steps; point it at a committed action"
+                ));
+            }
+            for rel in reached {
+                if found.insert(rel.clone()) {
                     callers.push(rel);
                 }
             }
         }
     }
-    Ok(found.into_iter().collect())
+    lost.sort_unstable();
+    lost.dedup();
+    Ok(Actions {
+        files: found.into_iter().collect(),
+        lost,
+    })
 }
 
 /// The rule-12 violations of every workflow and action committed under `root`.
 pub(crate) fn committed_problems(root: &Path) -> Result<Vec<String>, ParityError> {
     let mut files = workflow_files(root)?;
-    files.extend(action_files(root)?);
-    let mut found = Vec::new();
+    let actions = action_files(root)?;
+    files.extend(actions.files);
+    let mut found = actions.lost;
     for rel in files {
         found.extend(problems(&rel, &read(&root.join(&rel))?));
     }
