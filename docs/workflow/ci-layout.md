@@ -16,8 +16,8 @@ measurement of the same thing, with its run id.
 
 | Measure | Bound | Source |
 |---|---|---|
-| Wall clock of a run, warm or cold | ≤ 5 min | Director 2026-10-26 ("CI FAILING IF OVER 5 MINUTES") and 2026-11-03 (every gate under 5 min, cold and warm); held by the `ci-wall` step of the required row |
-| Wall clock of one job | ≤ 5 min on a pull request, ≤ 15 min in the queue and on `main` (ADR 0127) | `timeout-minutes` on every job, held by `sim_every_wrong_job_limit_is_refused_by_name` |
+| Wall clock of a run, warm or cold | ≤ 5 min | Director 2026-10-26 and 2026-11-03; the `ci-wall` step |
+| Wall clock of one job | ≤ 5 min on a pull request, ≤ 15 min in the queue and on `main` | `sim_job_limits` |
 | Outcome | every lane passes | Director: "U CANNOT CLAIM SPEED OF CODE IF UR FUCKING CI DOESNT PASS" |
 
 *Wall clock* is the attempt's `run_started_at` to the required row's last step,
@@ -35,9 +35,9 @@ fork's pull request on the Director's Mac.
 
 | Runner | Jobs |
 |---|---|
-| `ubuntu-24.04-arm` (4 vCPU) | the Linux shards (in the baked `lgwks-ci` image on `rust:1.100.1-trixie`, ADR 0115; util-linux 2.41 `setpriv` applies Landlock, #337), the workspace build and simulation evidence, the evidence job, gate, advisories, std-full, no-default, docs, feature matrix, target matrix, portable storefront legs, the timing gates, Pages, both check rows |
-| `macos-15` (3 vCPU) | the platform gates alone, 11 jobs a run (ADR 0042): lgwks_std's Darwin seams and lgwks_runtime's process binaries (through `churn-slot`, INV-CI-SLOT-1), the `_tNN` rows of the Darwin receipt, the Metal storefront, AppCUI; `ld64.lld` is the toolchain's `rust-lld` |
-| `windows-latest` | the platform gates alone: process containment and the `_tNN` rows of the Windows receipt, AppCUI Windows |
+| `ubuntu-24.04-arm` (4 vCPU) | the Linux shards in the baked `lgwks-ci` image (ADR 0115) and every other job |
+| `macos-15` (3 vCPU) | the platform gates alone, 11 jobs a run (ADR 0042); `ld64.lld` is `rust-lld` |
+| `windows-latest` | the platform gates alone: process containment, the Windows receipt, AppCUI |
 
 ### A docs-only change
 
@@ -89,7 +89,7 @@ One owner per layer, both in `hosted-rust`:
 
 The app journeys (lane `app-builds`) have rows of their own, `apps run e2e`,
 `apps run json`, `apps clippy` and `apps gate`; each nests a cargo build of a whole app.
-- **kache** (2.3.0, checksum-pinned) holds every rustc output in one GHCR store,
+- **kache** (2.3.1, checksum-pinned) holds every rustc output in one GHCR store,
   `ghcr.io/logical-works-inc/kache-cache`. `main` and the merge queue write it; a
   pull request reads it. Each compiling job ends with `kache-report`, which prints
   the hit rate (ADR 0086). A job passes `kache: "false"` when its hits cost more
@@ -105,14 +105,14 @@ never `cargo install`.
 
 | Axis | Requirement on the CI | Evidence |
 |---|---|---|
-| Frontier | Measured against the 13-instance self-hosted layout it replaces: main 41569522596 passed at 280 s warm, and cold pushes failed at 289 to 364 s. | the PR's before/after table, `ci-runs.md` |
-| Hyperscale | Every resource is bounded: `timeout-minutes` on every job, nextest `slow-timeout` with `terminate-after` on every test, artifacts with a retention, caches saved from one ref. Shards add runners, not load on one machine. | `ci.yml`, `.config/nextest.toml` |
-| Idiomatic | One definition of the gate: `scripts/gate-lanes.toml`. CI steps carry the lane commands verbatim and `check-gate-parity` refuses drift. Standard actions only. | `cargo run --locked -p lgwks_deps --bin check-gate-parity` |
-| Generalized | Every lane runs on every pull request that changes code: every feature set, the target matrix, WASI, all 28 grammars, macOS, Linux and Windows. A docs-only change runs the gate lanes (ADR 0011). | the counts `check-gate-parity` prints |
-| Decoupled | A shard builds and runs alone; the check rows and the receipt read what other jobs wrote and build nothing. | `needs:` in `ci.yml` |
-| Ephemeral | A hosted runner is destroyed after its job. The caches are caches: losing one costs a cold build and never changes an outcome. | `hosted-rust` |
-| Portable | arm64 Linux natively and in trixie, arm64 macOS, x86_64 Windows, and `cargo check` across the declared target matrix. The wall check reads GNU and BSD `date`. | `check-target-matrix`, the `ci-wall` lane |
-| Multi-tenant | Runs of different pull requests share no machine and no writer; a pull request's runs supersede rather than race, and only main writes a cache. | `concurrency:` in `ci.yml` |
+| Frontier | Self-hosted layout it replaced: 280 s warm (41569522596); cold failed at 289-364 s. | `ci-runs.md` |
+| Hyperscale | Every job, test, artifact and cache is bounded; shards add runners. | `ci.yml`, nextest config |
+| Idiomatic | One gate, `scripts/gate-lanes.toml`; `check-gate-parity` refuses drift. | `check-gate-parity` |
+| Generalized | Every lane on every code change: features, targets, WASI, 28 grammars, 3 OSes. | parity counts |
+| Decoupled | A shard builds and runs alone; the check rows build nothing. | `needs:` in `ci.yml` |
+| Ephemeral | A runner dies after its job; a lost cache costs a cold build, never an outcome. | `hosted-rust` |
+| Portable | arm64 Linux and macOS, x86_64 Windows, the target matrix; GNU and BSD `date`. | `check-target-matrix` |
+| Multi-tenant | Pull requests share no machine, supersede rather than race, and write no cache. | `concurrency:` |
 | Fastest | ≤ 5 min wall, cold and warm, on passing runs. | the required row's `ci-wall` step |
 
 ### Runs
