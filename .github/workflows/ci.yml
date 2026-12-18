@@ -231,10 +231,14 @@ jobs:
               page) ;;
             esac
           done <<< "${files}"
-          sum="$(git ls-files --stage -z | while IFS= read -r -d '' entry; do
+          staged="$(mktemp)"
+          git ls-files --stage -z > "${staged}"
+          bot_entries=""
+          while IFS= read -r -d '' entry; do
             kind_of "${entry#*$'\t'}"
-            if [ "${kind}" = bot ]; then printf '%s\n' "${entry}"; fi
-          done | sha256sum)"
+            if [ "${kind}" = bot ]; then bot_entries="${bot_entries}${entry}"$'\n'; fi
+          done < "${staged}"
+          sum="$(printf '%s' "${bot_entries}" | sha256sum)"
           {
             echo "code=${code}"
             echo "bot=${bot}"

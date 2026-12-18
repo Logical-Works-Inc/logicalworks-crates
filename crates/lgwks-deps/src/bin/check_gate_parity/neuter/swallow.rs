@@ -4,8 +4,8 @@
 //! gate cannot prove otherwise it refuses.
 
 use super::super::command::{
-    Defs, Status, assigned, cannot_succeed, command_at, commands, fails_loudly, from, group,
-    name_of, resolved, status, upto,
+    Defs, Status, assigned, cannot_succeed, command_at, commands, from, group, name_of, pieces,
+    resolved, status, upto,
 };
 use super::super::errexit::{compound, is_test, shown};
 use super::super::shell::{self, OPENERS, Op, PROCESS, Token, Word};
@@ -141,6 +141,7 @@ pub(super) fn discarded(scripts: &[Vec<Token>]) -> Option<String> {
                     .filter(|word| !word.text.contains(PROCESS))
                     .and_then(|word| word.subs.last())
                     .copied()
+                    .filter(|sub| scripts.get(*sub).is_some_and(|body| one_pipeline(body)))
             } else {
                 None
             };
@@ -166,6 +167,24 @@ pub(super) fn discarded(scripts: &[Vec<Token>]) -> Option<String> {
     })
 }
 
+/// Whether `body` is one pipeline of simple commands, so its status is its
+/// last command's (with pipefail, any command's). Bash runs `$( )` without
+/// errexit, so a check before `;`, `&&` or a newline there is never read.
+fn one_pipeline(body: &[Token]) -> bool {
+    let mut parts = pieces(body);
+    parts.retain(|piece| !piece.0.is_empty());
+    let compound = body.iter().filter_map(Token::word).any(|word| {
+        word.keyword
+            && (OPENERS.contains(&word.text.as_str()) || COMPOUND.contains(&word.text.as_str()))
+    });
+    let piped = parts
+        .iter()
+        .rev()
+        .skip(1)
+        .all(|piece| piece.1 == Some(Op::Pipe));
+    !compound && piped
+}
+
 /// The first check in `condition` whose failure bash only reads as false.
 fn check_in<'tokens>(condition: &'tokens [Token], defs: &Defs<'_>) -> Option<Vec<&'tokens Word>> {
     commands(condition).into_iter().find(|words| {
@@ -176,38 +195,34 @@ fn check_in<'tokens>(condition: &'tokens [Token], defs: &Defs<'_>) -> Option<Vec
 
 /// Why a check in an `if`, `while` or `until` condition can fail with the step
 /// green, if one can. Bash reads a condition's status only to pick a branch or
-/// end a loop, so a check there reaches the step only as the one condition of
-/// an `if` whose `else` fails loudly, or as the lone negated command of an `if
-/// !`, which `reporting_if` judges. A loop that retries a check until it passes
-/// ends green after it failed, so no loop condition may run one.
+/// end a loop, so a check there reaches the step only as the lone negated
+/// command of an `if !`, whose block `reporting_if` holds to ending loudly. A
+/// loop that retries a check until it passes ends green after it failed.
 pub(super) fn conditioned(top: &[Token], defs: &Defs<'_>) -> Option<String> {
     top.iter().enumerate().find_map(|(index, token)| {
         let kind = token.word().filter(|word| word.keyword)?.text.as_str();
         if !matches!(kind, "if" | "while" | "until") {
             return None;
         }
-        let parts = compound(top, index);
-        let loud = parts.otherwise.is_some_and(|block| {
-            commands(block)
-                .iter()
-                .any(|words| fails_loudly(trimmed(words)))
-        });
-        parts.conditions.iter().find_map(|condition| {
-            let check = check_in(condition, defs)?;
-            let negated = condition
-                .iter()
-                .find(|token| token.op() != Some(Op::Newline))
-                .and_then(Token::word)
-                .is_some_and(|word| word.keyword && word.text == "!")
-                && commands(condition).len() == 1;
-            let reaches = kind == "if" && (negated || (parts.conditions.len() == 1 && loud));
-            (!reaches).then(|| {
-                format!(
-                    "bash reads `{}` in an `{kind}` condition only to choose what runs next",
-                    shown(trimmed(&check))
-                )
+        compound(top, index)
+            .conditions
+            .iter()
+            .find_map(|condition| {
+                let check = check_in(condition, defs)?;
+                let negated = condition
+                    .iter()
+                    .find(|token| token.op() != Some(Op::Newline))
+                    .and_then(Token::word)
+                    .is_some_and(|word| word.keyword && word.text == "!")
+                    && commands(condition).len() == 1;
+                let reaches = kind == "if" && negated;
+                (!reaches).then(|| {
+                    format!(
+                        "bash reads `{}` in an `{kind}` condition only to choose what runs next",
+                        shown(trimmed(&check))
+                    )
+                })
             })
-        })
     })
 }
 

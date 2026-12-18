@@ -88,7 +88,7 @@ fn reporting_if(top: &[Token]) -> bool {
             Some(end) => upto(rest, end),
             None => rest,
         };
-        if commands(block).iter().any(|words| fails_loudly(words)) {
+        if ends_loudly(block) {
             return false;
         }
         let condition = command_at(from(rest, 1));
@@ -244,47 +244,45 @@ fn judge(run: &str, shell_name: &str, depth: usize) -> Option<String> {
 }
 
 /// Why a background job's status can miss the step, if it can. Bash hands a
-/// job's status only to a `wait` on that job's own pid: a bare `wait` returns
-/// 0, `wait $!` reads the newest job and `wait $a $b` only the last pid. So each
-/// `&` in the top script is followed at once by `NAME=$!`, and some `wait`
-/// takes `$NAME` as its sole operand.
+/// job's status only to a `wait` on its own pid that runs after it, before the
+/// pid's name is reused: order, reuse and reach are more than the gate reads,
+/// so a gate step sends nothing to the background.
 fn unwaited(scripts: &[Vec<Token>]) -> Option<String> {
-    let backgrounds = |script: &Vec<Token>| {
-        script
-            .iter()
-            .any(|token| token.op() == Some(Op::Background))
-    };
-    if from(scripts, 1).iter().any(backgrounds) {
-        return Some("it sends a command to the background inside `$( )`".to_owned());
-    }
-    let mut parts = pieces(scripts.first()?);
-    parts.retain(|piece| !piece.0.is_empty());
-    let waited: Vec<&str> = parts
-        .iter()
-        .filter(|piece| runs(&piece.0, "wait") && piece.0.len() == 2)
-        .filter_map(|piece| piece.0.get(1).map(|pid| pid.text.as_str()))
-        .collect();
+    let mut parts = scripts.iter().flat_map(|script| pieces(script));
     parts
-        .iter()
-        .enumerate()
-        .filter(|indexed| indexed.1.1 == Some(Op::Background))
-        .find_map(|indexed| {
-            let saved = parts
-                .get(indexed.0.saturating_add(1))
-                .filter(|next| next.0.len() == 1)
-                .and_then(|next| next.0.first())
-                .and_then(|only| only.text.strip_suffix("=$!"))
-                .filter(|name| {
-                    waited.contains(&format!("${name}").as_str())
-                        || waited.contains(&format!("${{{name}}}").as_str())
-                });
-            saved.is_none().then(|| {
-                format!(
-                    "it sends `{}` to the background and never waits on its own pid",
-                    shown(&indexed.1.0)
-                )
-            })
+        .find(|piece| piece.1 == Some(Op::Background))
+        .map(|piece| {
+            format!(
+                "it sends `{}` to the background, and the gate cannot prove a `wait` takes its status",
+                shown(&piece.0)
+            )
         })
+}
+
+/// Whether `block`, the commands an `if` runs, always ends in a command that
+/// fails loudly: its last command is `exit N`, `return N` or `false`, run on
+/// its own after `;` or a newline, and no branch or loop in it can skip it.
+fn ends_loudly(block: &[Token]) -> bool {
+    let branches = block.iter().filter_map(Token::word).any(|word| {
+        word.keyword
+            && matches!(
+                word.text.as_str(),
+                "if" | "case" | "for" | "while" | "until" | "select"
+            )
+    });
+    let mut parts = pieces(block);
+    parts.retain(|piece| !piece.0.is_empty());
+    let joined = |op: Option<Op>| matches!(op, Some(Op::And | Op::Or | Op::Pipe | Op::Background));
+    let alone = parts
+        .iter()
+        .rev()
+        .nth(1)
+        .is_none_or(|before| !joined(before.1));
+    !branches
+        && alone
+        && parts
+            .last()
+            .is_some_and(|last| !joined(last.1) && fails_loudly(swallow::trimmed(&last.0)))
 }
 
 /// The shell `step` runs under: its own `shell:`, else its job's default.
@@ -542,7 +540,10 @@ mod tests {
         for (run, shell_name) in [
             ("set -euo pipefail\ncargo fmt --check | tee fmt.log", ""),
             ("cargo fmt --check | tee fmt.log", "bash"),
-            ("cargo fmt --check &\npid=$!\nwait \"$pid\"", ""),
+            (
+                "x=$(cargo metadata --no-deps | jq -r .x)\ntest \"$x\" = y",
+                "bash",
+            ),
             (
                 "set +e\ncargo fmt --check\nstatus=$?\necho done\nexit \"$status\"",
                 "",
@@ -567,15 +568,7 @@ mod tests {
                 "",
             ),
             ("x=$(git rev-parse HEAD) || exit 1", ""),
-            ("if cargo fmt --check; then :; else exit 1; fi", ""),
-            (
-                "if cargo fmt --check && cargo test; then :; else exit 1; fi",
-                "",
-            ),
-            (
-                "cargo fmt --check & a=$!\ncargo test & b=$!\nwait \"$a\"\nwait \"${b}\"",
-                "",
-            ),
+            ("if ! cargo fmt --check; then exit 1; fi", ""),
             ("test \"$(uname)\" = Linux\ncargo fmt --check", ""),
             (
                 "while IFS= read -r file; do cargo fmt --check -- \"$file\"; done < files.txt",
@@ -632,6 +625,18 @@ mod tests {
             "cargo fmt --check &\npid=$!\nsleep 0 &\nwait $!",
             "cargo fmt --check & a=$!\ncargo test & b=$!\nwait $a $b",
             "cargo fmt --check &\nwait",
+            "cargo fmt --check &\npid=$!\nwait \"$pid\"",
+            "cargo fmt --check & a=$!\ncargo test & a=$!\nwait $a",
+            "wait $a\ncargo fmt --check & a=$!\ncargo test",
+            "cargo fmt --check & a=$!\n[ -n \"\" ] && wait $a\ncargo test",
+            "if cargo fmt --check; then :; else exit 1; fi",
+            "if cargo fmt --check; then :; else echo failed || exit 1; fi",
+            "if cargo fmt --check && cargo test; true; then :; else exit 1; fi",
+            "if ! cargo fmt --check; then echo bad || exit 1; fi",
+            "if ! cargo fmt --check; then [ -n \"\" ] && exit 1; fi\ncargo test",
+            "if ! cargo fmt --check; then if [ -z \"\" ]; then :; else exit 1; fi; fi",
+            "x=$(cargo fmt --check && cargo test; echo)",
+            "x=$(cargo fmt --check\necho)",
         ] {
             assert!(neutered(run, "").is_some(), "{run:?}");
         }
