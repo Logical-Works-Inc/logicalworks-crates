@@ -320,7 +320,7 @@ fn sim_bounded_fetch_names_each_refused_value_in_each_value_place() -> Result<()
 }
 
 /// Each line is a `curl` a past round let through or nearly did.
-const MUST_HIT: [&str; 96] = [
+const MUST_HIT: [&str; 98] = [
     "$'\\u0063'url x",
     "$'\\U00000063'url x",
     "printf '\\0143'url x",
@@ -417,6 +417,8 @@ const MUST_HIT: [&str; 96] = [
     "echo '`'; bin/c`x`?rl x",
     "`x`*rl x",
     "?url x",
+    "/usr/bin/[czkwxygjmpZKQXJ][uzkwxygjmpZKQXJ][rzkwxygjmpZKQXJ][lzkwxygjmpZKQXJ] -fsSL https://example.invalid/x",
+    "[czkwxygjmpZKQXJ]${x:-}[uzkwxygjmpZKQXJ][rzkwxygjmpZKQXJ][lzkwxygjmpZKQXJ] x",
 ];
 
 /// Each past escape is named on its own line, alone and among the others.
@@ -427,6 +429,31 @@ fn sim_bounded_fetch_names_each_past_escape_alone_and_together() -> Result<(), F
     }
     let want: BTreeSet<usize> = (1..=MUST_HIT.len()).collect();
     assert_eq!(named(&MUST_HIT.join("\n"))?, want, "the cases joined");
+    Ok(())
+}
+
+/// A word whose brace lists outgrow the read, or that is longer than the read
+/// takes, is named with its own message, not as a `curl`; one that holds no
+/// letter of the name and no glob is read without expanding.
+#[test]
+fn sim_bounded_fetch_names_a_word_too_large_to_read_on_its_own() -> Result<(), Fault> {
+    let bomb = format!("x={}url", "{a,b}".repeat(40));
+    let json = format!(
+        "v='[{}]'",
+        "{\"url\":\"a\",\"n\":[1,2],\"m\":{\"k\":3}},".repeat(3000)
+    );
+    for text in [bomb, json] {
+        let found = problems("f.yml", &format!("steps:\n{text}\nnext\n"));
+        assert_eq!(found.len(), 1, "{found:?}");
+        let only = found
+            .first()
+            .ok_or_else(|| Fault::Unread("no problem".into()))?;
+        assert!(only.starts_with("f.yml:2 "), "{only}");
+        assert!(only.contains("expand past what rule 12 reads"), "{only}");
+        assert!(!only.contains("outside the one bounded spelling"), "{only}");
+    }
+    let digits = format!("x={}", "{0,1}".repeat(40));
+    assert!(named(&digits)?.is_empty(), "{digits}");
     Ok(())
 }
 

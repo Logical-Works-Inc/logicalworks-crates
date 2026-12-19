@@ -5,19 +5,32 @@
 //! `*(..)`, `+(..)` and `!(..)` into `*`. Each path part of each result is read as
 //! a glob against the sixteen case spellings of the name (`component`).
 
-/// Words one token may expand to, counted as they are made, before it counts as
-/// naming the name: the bound on both the work and the words held at once.
-const MOST_STEPS: usize = 4096;
+use std::collections::BTreeMap;
 
-/// Four-char words that share no letter with the name at any place, in both cases.
-const UNRELATED: [[char; 4]; 6] = [
-    ['z', 'z', 'z', 'z'],
-    ['k', 'k', 'k', 'k'],
-    ['w', 'x', 'y', 'z'],
-    ['g', 'j', 'm', 'p'],
-    ['Z', 'Z', 'Z', 'Z'],
-    ['K', 'Q', 'X', 'J'],
-];
+/// Chars the words of one token may hold in all, counted as each word is made:
+/// the bound on the words held at once and on the work.
+const MOST_CHARS: usize = 1 << 16;
+
+/// The longest token expanded. No expansion lengthens a word, so this also bounds
+/// each word `group` scans.
+const MOST_TOKEN: usize = 4096;
+
+/// The portable file name chars (POSIX.1-2017, 3.282): what a glob part is
+/// weighed against to tell a part that aims at a name from one that asks for
+/// files in general.
+const FILENAME: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-";
+
+/// What the expansions of one token hold.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Reading {
+    /// No path part that aims at the name.
+    Clear,
+    /// A path part that aims at the name.
+    Curl,
+    /// More than `MOST_TOKEN` chars, or expansions past `MOST_CHARS`: too large
+    /// to read, so the line is refused with its own message.
+    Vast,
+}
 
 /// The offset of the `close` that balances the `open` that `chars` starts with.
 pub(super) fn balanced(
@@ -39,36 +52,40 @@ pub(super) fn balanced(
     None
 }
 
-/// Whether some expansion of `token` has a path part a `curl` matches. A word
-/// whose expansion passes `MOST_STEPS` counts as a match.
-pub(super) fn names_curl(token: Vec<char>) -> bool {
+/// Whether some expansion of `token` has a path part that aims at the name. A
+/// token with no letter of the name, no `?`, `*` or `[`, and no `..` of a
+/// sequence expands only to its own chars, so it is `Clear` unexpanded.
+pub(super) fn names_curl(token: Vec<char>) -> Reading {
+    let wild = token.iter().any(|ch| "curlCURL?*[".contains(*ch));
+    if !wild && !token.windows(2).any(|pair| pair == ['.', '.']) {
+        return Reading::Clear;
+    }
+    if token.len() > MOST_TOKEN {
+        return Reading::Vast;
+    }
     let variants = variants();
+    let mut spent = token.len();
     let mut pending = vec![token];
-    let mut steps = 0_usize;
     while let Some(word) = pending.pop() {
-        steps = steps.saturating_add(1);
-        if steps > MOST_STEPS {
-            return true;
-        }
         if let Some(found) = group(&word) {
-            steps = steps.saturating_add(found.alternatives.len());
-            if steps > MOST_STEPS {
-                return true;
-            }
             for alternative in &found.alternatives {
-                match splice(&word, &found, alternative) {
-                    Some(spliced) => pending.push(spliced),
-                    None => return true,
+                let Some(spliced) = splice(&word, &found, alternative) else {
+                    return Reading::Curl;
+                };
+                spent = spent.saturating_add(spliced.len().max(1));
+                if spent > MOST_CHARS {
+                    return Reading::Vast;
                 }
+                pending.push(spliced);
             }
         } else if word
             .split(|ch| *ch == '/')
             .any(|part| component(part, &variants))
         {
-            return true;
+            return Reading::Curl;
         }
     }
-    false
+    Reading::Clear
 }
 
 /// The most chars `slot` reads of a bracket expression or letter sequence.
@@ -79,8 +96,8 @@ pub(super) const MOST_SLOT: usize = 256;
 pub(super) struct Slot {
     /// For each place of the name, whether the slot takes its letter in either case.
     pub(super) places: [bool; 4],
-    /// Whether it refuses a char of `UNRELATED`: a slot that takes them all asks
-    /// for files in general, as `component` reads it.
+    /// Whether it refuses a char of `FILENAME`: a slot that takes them all asks
+    /// for files in general, as `*` does.
     pub(super) specific: bool,
     /// Its length in chars.
     pub(super) len: usize,
@@ -109,7 +126,7 @@ pub(super) fn slot(chars: &[char]) -> Option<Slot> {
 fn stands(admits: impl Fn(char) -> bool, len: usize) -> Slot {
     Slot {
         places: ['c', 'u', 'r', 'l'].map(|low| admits(low) || admits(low.to_ascii_uppercase())),
-        specific: UNRELATED.iter().flatten().any(|ch| !admits(*ch)),
+        specific: FILENAME.chars().any(|ch| !admits(ch)),
         len,
     }
 }
@@ -256,15 +273,97 @@ fn variants() -> Vec<[char; 4]> {
 }
 
 /// Whether the path part `part`, read as a glob, aims at the name: it matches one
-/// of `variants` and misses one of `UNRELATED`. A part that matches every
-/// `UNRELATED` word, such as `*` or `*[!0-9a-f]*`, asks the filesystem for files in
-/// general, which `bounded_fetch.rs` declares.
+/// of `variants` and is not `general`.
 fn component(part: &[char], variants: &[[char; 4]]) -> bool {
     let elements = pattern(part);
     variants
         .iter()
         .any(|variant| matches_all(&elements, variant))
-        && !UNRELATED.iter().all(|word| matches_all(&elements, word))
+        && general(&elements) != Some(true)
+}
+
+/// Whether the glob `elements` matches at least half of the four-char names over
+/// `FILENAME`, as `*` and `*[!0-9a-f]*` do. Such a part asks the filesystem for
+/// files in general: the file it names is set by the directory, not by the glob,
+/// which `bounded_fetch.rs` declares. The names are counted four chars at a time
+/// over the sets of glob places a prefix can reach, with a run of `*` read as one
+/// and one char standing for each class of chars the elements take alike.
+fn general(elements: &[Element]) -> Option<bool> {
+    let mut kept: Vec<&Element> = Vec::new();
+    for element in elements {
+        let repeat = matches!(*element, Element::Star)
+            && kept
+                .last()
+                .is_some_and(|last| matches!(**last, Element::Star));
+        if !repeat {
+            kept.push(element);
+        }
+    }
+    let mut classes: BTreeMap<Vec<bool>, (char, u64)> = BTreeMap::new();
+    for ch in FILENAME.chars() {
+        let sign = kept.iter().map(|element| element.admits(ch)).collect();
+        let entry = classes.entry(sign).or_insert((ch, 0));
+        entry.1 = entry.1.saturating_add(1);
+    }
+    let mut start = vec![false; kept.len().saturating_add(1)];
+    *start.first_mut()? = true;
+    let mut sets = BTreeMap::from([(close(&kept, start), 1_u64)]);
+    for _ in 0..4 {
+        let mut next: BTreeMap<Vec<bool>, u64> = BTreeMap::new();
+        for (set, count) in &sets {
+            for (ch, size) in classes.values() {
+                let after = step(&kept, set, *ch);
+                if after.contains(&true) {
+                    let cell = next.entry(after).or_insert(0);
+                    *cell = cell.saturating_add(count.saturating_mul(*size));
+                }
+            }
+        }
+        sets = next;
+    }
+    let matched = sets
+        .iter()
+        .filter(|(set, _)| set.last() == Some(&true))
+        .fold(0_u64, |sum, (_, count)| sum.saturating_add(*count));
+    let chars = classes
+        .values()
+        .fold(0_u64, |sum, class| sum.saturating_add(class.1));
+    Some(matched.saturating_mul(2) >= chars.checked_pow(4)?)
+}
+
+/// The glob places `kept` reaches from `set` on reading `ch`: a `*` keeps its
+/// place, any other element that takes `ch` moves past itself.
+fn step(kept: &[&Element], set: &[bool], ch: char) -> Vec<bool> {
+    let mut next = vec![false; set.len()];
+    for (at, element) in kept.iter().enumerate() {
+        if set.get(at) != Some(&true) {
+            continue;
+        }
+        let to = if matches!(**element, Element::Star) {
+            at
+        } else if element.admits(ch) {
+            at.saturating_add(1)
+        } else {
+            continue;
+        };
+        if let Some(cell) = next.get_mut(to) {
+            *cell = true;
+        }
+    }
+    close(kept, next)
+}
+
+/// `set` with the place after each reached `*` added, as a `*` may take no chars.
+fn close(kept: &[&Element], mut set: Vec<bool>) -> Vec<bool> {
+    for (at, element) in kept.iter().enumerate() {
+        if matches!(**element, Element::Star)
+            && set.get(at) == Some(&true)
+            && let Some(cell) = set.get_mut(at.saturating_add(1))
+        {
+            *cell = true;
+        }
+    }
+    set
 }
 
 /// One element of a glob.

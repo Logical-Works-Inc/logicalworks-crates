@@ -16,9 +16,10 @@
 //!
 //! The rule reads spelling, never run-time values. Outside it, and named here: a
 //! command built at run time (a variable's value, `eval`, `$(...)` output, a
-//! `${{ }}` function, file or network content, `printf`, a glob that matches any
-//! four-letter name, or one pieced across quotes or expansions that pins a single
-//! letter, as `c$()*` does); the count of URLs, each with its own deadline, that a
+//! `${{ }}` function, file or network content, `printf`, a glob that matches at
+//! least half the four-char names over the portable file name chars, or one
+//! pieced across quotes or expansions that pins a single letter, as `c$()*`
+//! does); the count of URLs, each with its own deadline, that a
 //! loop, `xargs`, `find -exec`, a YAML fold that runs the next line on, or an
 //! outer shell that splits a quoted value makes; the binary `PATH` finds for the
 //! name; other fetchers; shells other than bash; a file outside the read set that
@@ -45,9 +46,19 @@ use crate::{ParityError, fail, read};
 const TREES: [&str; 2] = [".github/actions", "scripts"];
 
 /// The rule-12 violations of `text`, the file at `rel`: one per line that holds a
-/// `curl` outside the bounded spelling.
+/// `curl` outside the bounded spelling, and one per line holding a word whose
+/// expansions are too large to read for one.
 pub(crate) fn problems(rel: &str, text: &str) -> Vec<String> {
-    spelling::hits(text)
+    let found = spelling::hits(text);
+    let vast = found.vast.into_iter().map(|line| {
+        format!(
+            "{rel}:{line} has a word whose brace lists, sequences or extglobs expand past what \
+             rule 12 reads for a `curl`; split the word, or keep the data outside .github and \
+             scripts"
+        )
+    });
+    found
+        .curl
         .into_iter()
         .map(|line| {
             format!(
@@ -59,6 +70,7 @@ pub(crate) fn problems(rel: &str, text: &str) -> Vec<String> {
                  that names it"
             )
         })
+        .chain(vast)
         .collect()
 }
 

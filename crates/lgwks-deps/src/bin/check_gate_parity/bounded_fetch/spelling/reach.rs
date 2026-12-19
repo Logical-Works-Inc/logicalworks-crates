@@ -59,7 +59,7 @@ type Cells = [[Option<usize>; ROW]; RANKS];
 
 /// What a reading has matched: a count of the name's letters, and how many of
 /// them, up to `SURE`, came from a literal letter or from a slot that refuses a char
-/// of `glob::UNRELATED`. A reading with fewer asks for files in general.
+/// of `glob::FILENAME`. A reading with fewer asks for files in general.
 #[derive(Clone, Copy)]
 struct State {
     /// The letters of the name matched.

@@ -15,7 +15,7 @@
 
 use std::collections::BTreeSet;
 
-use super::glob::{balanced, names_curl};
+use super::glob::{Reading, balanced, names_curl};
 
 mod reach;
 
@@ -39,8 +39,17 @@ const FORMS: [(&str, u32, usize); 5] = [
     ("", 8, 3),
 ];
 
-/// The 1-based lines holding a `curl` outside the bounded spelling.
-pub(super) fn hits(text: &str) -> BTreeSet<usize> {
+/// The 1-based lines rule 12 refuses, by why.
+#[derive(Debug, Default)]
+pub(super) struct Hits {
+    /// Lines holding a `curl` outside the bounded spelling.
+    pub(super) curl: BTreeSet<usize>,
+    /// Lines holding a word whose expansions are too large to read for one.
+    pub(super) vast: BTreeSet<usize>,
+}
+
+/// The lines of `text` rule 12 refuses.
+pub(super) fn hits(text: &str) -> Hits {
     let raw = marks(text);
     let mut masked = raw.clone();
     for (at, window) in raw.windows(4).enumerate() {
@@ -51,11 +60,11 @@ pub(super) fn hits(text: &str) -> BTreeSet<usize> {
             }
         }
     }
-    let mut found = BTreeSet::new();
-    escapes(&masked, &mut found);
+    let mut found = Hits::default();
+    escapes(&masked, &mut found.curl);
     let joined = literal(&masked);
     for view in [&masked, &joined] {
-        reach::hits(view, &mut found);
+        reach::hits(view, &mut found.curl);
         globs(view, &mut found);
     }
     found
@@ -457,8 +466,8 @@ fn expression(marks: &[Mark], at: usize) -> Option<(Vec<Mark>, usize)> {
 
 /// Records the line of each word that a glob, brace list or extglob could turn
 /// into a path with a `curl` part, in any case. Quotes and backslashes are dropped
-/// first.
-fn globs(marks: &[Mark], found: &mut BTreeSet<usize>) {
+/// first. A word too large to expand goes to `found.vast`.
+fn globs(marks: &[Mark], found: &mut Hits) {
     let plain: Vec<Mark> = marks
         .iter()
         .filter(|mark| !matches!(mark.ch, '\'' | '"' | '\\'))
@@ -491,8 +500,17 @@ fn globs(marks: &[Mark], found: &mut BTreeSet<usize>) {
             at = at.saturating_add(1);
             continue;
         }
-        if (grouped || token.iter().any(|ch| "{*?[".contains(*ch))) && names_curl(token) {
-            found.insert(first.line);
+        if !grouped && !token.iter().any(|ch| "{*?[".contains(*ch)) {
+            continue;
+        }
+        match names_curl(token) {
+            Reading::Clear => {}
+            Reading::Curl => {
+                found.curl.insert(first.line);
+            }
+            Reading::Vast => {
+                found.vast.insert(first.line);
+            }
         }
     }
 }
