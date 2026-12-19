@@ -339,7 +339,7 @@ const MUST_HIT: [&str; 98] = [
     "c[]u]rl x",
     "c[u-]rl x",
     "@(c|x)@(u|x)rl x",
-    "x{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b} y",
+    "x{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{c,u}rl y",
     "c${x:-u}rl -fsS https://example.invalid/x",
     "c${x:-?}rl x",
     "c${x/#/u}rl x",
