@@ -320,7 +320,7 @@ fn sim_bounded_fetch_names_each_refused_value_in_each_value_place() -> Result<()
 }
 
 /// Each line is a `curl` a past round let through or nearly did.
-const MUST_HIT: [&str; 98] = [
+const MUST_HIT: [&str; 101] = [
     "$'\\u0063'url x",
     "$'\\U00000063'url x",
     "printf '\\0143'url x",
@@ -336,6 +336,9 @@ const MUST_HIT: [&str; 98] = [
     "c[!x]rl x",
     "c[t-v]rl x",
     "c[[:alpha:]]rl x",
+    "/usr/bin/[c[:digit:]][u[:digit:]][r[:digit:]][l[:digit:]] -fsSL https://example.invalid/x",
+    "/usr/bin/[c[:space:]]*[l[:punct:]] x",
+    "[c[:nope:]][u[:nope:]]rl x",
     "c[]u]rl x",
     "c[u-]rl x",
     "@(c|x)@(u|x)rl x",

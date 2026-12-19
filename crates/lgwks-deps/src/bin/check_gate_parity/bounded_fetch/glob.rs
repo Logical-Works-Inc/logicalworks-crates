@@ -110,7 +110,9 @@ pub(super) fn slot(chars: &[char]) -> Option<Slot> {
     match window.first().copied()? {
         '[' => {
             let (element, after) = bracket(window, 0)?;
-            Some(stands(|ch| element.admits(ch), after))
+            let mut found = stands(|ch| element.admits(ch), after);
+            found.specific = found.specific || element.unknown();
+            Some(found)
         }
         '{' => {
             let close = window.iter().position(|ch| *ch == '}')?;
@@ -279,7 +281,7 @@ fn component(part: &[char], variants: &[[char; 4]]) -> bool {
     variants
         .iter()
         .any(|variant| matches_all(&elements, variant))
-        && general(&elements) != Some(true)
+        && (elements.iter().any(Element::unknown) || general(&elements) != Some(true))
 }
 
 /// Whether the glob `elements` matches at least half of the four-char names over
@@ -391,8 +393,11 @@ enum Item {
     Single(char),
     /// A range of chars, ends included.
     Range(char, char),
-    /// A `[:class:]`, read as every char.
-    Every,
+    /// A `[:class:]` bash names, with its ASCII members.
+    Posix(fn(&char) -> bool),
+    /// A `[:class:]` bash does not name: read as every char, and the part it
+    /// stands in as aiming at the name, so no reading of an odd class hides one.
+    Unknown,
 }
 
 impl Item {
@@ -401,12 +406,23 @@ impl Item {
         match self {
             Item::Single(want) => want == ch,
             Item::Range(low, high) => (low..=high).contains(&ch),
-            Item::Every => true,
+            Item::Posix(member) => member(&ch),
+            Item::Unknown => true,
         }
     }
 }
 
 impl Element {
+    /// Whether the element is a bracket expression holding an unknown class.
+    fn unknown(&self) -> bool {
+        match *self {
+            Element::Star | Element::Any | Element::Lit(_) => false,
+            Element::Class { ref items, .. } => {
+                items.iter().any(|item| matches!(*item, Item::Unknown))
+            }
+        }
+    }
+
     /// Whether a one-char element admits `ch`.
     fn admits(&self, ch: char) -> bool {
         match *self {
@@ -440,6 +456,29 @@ fn pattern(part: &[char]) -> Vec<Element> {
     out
 }
 
+/// The class bash names `name`, by the ASCII members it holds in the C locale.
+fn posix(name: &[char]) -> Item {
+    let name: String = name.iter().collect();
+    let member: fn(&char) -> bool = match name.as_str() {
+        "alnum" => char::is_ascii_alphanumeric,
+        "alpha" => char::is_ascii_alphabetic,
+        "ascii" => char::is_ascii,
+        "blank" => |ch| matches!(*ch, ' ' | '\t'),
+        "cntrl" => char::is_ascii_control,
+        "digit" => char::is_ascii_digit,
+        "graph" => char::is_ascii_graphic,
+        "lower" => char::is_ascii_lowercase,
+        "print" => |ch| ch.is_ascii_graphic() || *ch == ' ',
+        "punct" => char::is_ascii_punctuation,
+        "space" => |ch| ch.is_ascii_whitespace() || *ch == '\u{b}',
+        "upper" => char::is_ascii_uppercase,
+        "word" => |ch| ch.is_ascii_alphanumeric() || *ch == '_',
+        "xdigit" => char::is_ascii_hexdigit,
+        _ => return Item::Unknown,
+    };
+    Item::Posix(member)
+}
+
 /// Where the `[:class:]` that opens at `at` closes.
 fn class_end(part: &[char], at: usize) -> Option<usize> {
     if part.get(at.saturating_add(1)).copied() != Some(':') {
@@ -469,7 +508,7 @@ fn bracket(part: &[char], at: usize) -> Option<(Element, usize)> {
         if ch == '['
             && let Some(close) = class_end(part, next)
         {
-            items.push(Item::Every);
+            items.push(posix(part.get(next.saturating_add(2)..close)?));
             next = close.saturating_add(2);
             continue;
         }
