@@ -3,10 +3,11 @@
 //!
 //! Source: rule 7 of `check-gate-parity` promises no `ci.yml` gate step is skipped or forgiven
 //! (INV-CI-NEUTER-1: `if: false`, `continue-on-error`), and rule 12 promises every `curl` a
-//! workflow runs has `--max-time`. The gate reads those keys as text, so an author who spells a
-//! constant as an expression, or a deadline as zero, is the reader's worst day. Each journey is
-//! the committed repository with one line edited, judged by the binary a person runs; a
-//! refusal must exit 1, print nothing on stdout and name what it refused.
+//! workflow runs is the one bounded spelling, whose `--max-time` is 1 to 300 s. The gate reads
+//! those keys as text, so an author who spells a constant as an expression, or a deadline as
+//! zero, is the reader's worst day. Each journey is the committed repository with one line
+//! edited, judged by the binary a person runs; a refusal must exit 1, print nothing on stdout
+//! and name what it refused.
 
 use crate::merge_box::{
     Said, Tree, judge, none_missed, passed, refused_naming, text_of, tree, with,
@@ -25,7 +26,8 @@ const FMT_STEP: &str = "        run: cargo fmt --all -- --check && cargo fmt --m
 const GATE_JOB: &str = "    name: Gate checks\n    runs-on: ubuntu-24.04-arm\n";
 
 /// The artifact listing fetch, which carries its deadline as committed.
-const FETCH: &str = "curl -fsS --max-time 20 --retry 3";
+const FETCH: &str =
+    "curl -q --globoff --max-time 20 --fail --silent --show-error --retry 3 --retry-max-time 90";
 
 /// The committed tree, which must pass, and the text of `ci.yml`.
 fn ground() -> Result<(Tree, String), Failure> {
@@ -196,13 +198,30 @@ fn sim_a_continue_on_error_spelled_as_an_expression_does_not_forgive_a_gate_step
     )
 }
 
-/// The artifact fetch edited to each curl a person or an agent could write with no deadline.
+/// The artifact fetch edited to each curl a person or an agent could write with no deadline,
+/// or with one in another spelling than the bounded one.
 const UNBOUNDED: &[(&str, &str)] = &[
     ("the deadline deleted", "curl -fsS --retry 3"),
     ("an absolute path to curl", "/usr/bin/curl -fsS --retry 3"),
     (
         "a zero deadline, which curl reads as none",
-        "curl -fsS --max-time 0 --retry 3",
+        "curl -q --globoff --max-time 0 --fail --silent --show-error --retry 3 --retry-max-time 90",
+    ),
+    (
+        "a deadline past five minutes",
+        "curl -q --globoff --max-time 301 --fail --silent --show-error --retry 3 --retry-max-time 90",
+    ),
+    (
+        "a retry with no retry deadline",
+        "curl -q --globoff --max-time 20 --fail --silent --show-error --retry 3",
+    ),
+    (
+        "the bounded spelling with a valued option that swallows a word",
+        "curl -q --globoff --max-time 20 --fail --silent --show-error --stderr --retry 3 --retry-max-time 90",
+    ),
+    (
+        "the bounded spelling reading a config file",
+        "curl -q --globoff --max-time 20 --fail --silent --show-error -K \"/tmp/c\" --retry 3 --retry-max-time 90",
     ),
     ("a zero short deadline", "curl -fsS -m 0 --retry 3"),
     (
@@ -219,27 +238,33 @@ const UNBOUNDED: &[(&str, &str)] = &[
     ),
     ("curl behind `command`", "command curl -fsS --retry 3"),
     ("curl behind `sudo`", "sudo curl -fsS --retry 3"),
+    ("a real deadline, short flag", "curl -fsS -m 20 --retry 3"),
+    (
+        "a real deadline, equals sign",
+        "curl -fsS --max-time=20 --retry 3",
+    ),
+    ("a real deadline, glued", "curl -fsS -m20 --retry 3"),
+    ("a real deadline in a cluster", "curl -fsSm 20 --retry 3"),
+    (
+        "the swallow review found",
+        "curl -fsSL --mail-rcpt-allowfails -e -m20 --retry 3",
+    ),
 ];
 
-/// Fetches that carry a real deadline in a spelling curl reads.
+/// The bounded spelling, with and without its optional parts.
 const BOUNDED: &[(&str, &str)] = &[
+    ("the committed fetch", FETCH),
     (
-        "the committed long flag",
-        "curl -fsS --max-time 20 --retry 3",
-    ),
-    ("the short flag", "curl -fsS -m 20 --retry 3"),
-    ("an equals sign", "curl -fsS --max-time=20 --retry 3"),
-    (
-        "a fraction of a second",
-        "curl -fsS --max-time 20.5 --retry 3",
+        "the longest deadlines",
+        "curl -q --globoff --max-time 300 --fail --silent --show-error --retry 5 --retry-all-errors --retry-max-time 300",
     ),
     (
-        "the short flag glued to its value",
-        "curl -fsS -m20 --retry 3",
+        "the shortest deadline and no retry",
+        "curl -q --globoff --max-time 1 --fail --silent --show-error",
     ),
     (
-        "the short flag at the end of a cluster",
-        "curl -fsSm 20 --retry 3",
+        "a retry on every error, following redirects",
+        "curl -q --globoff --max-time 20 --fail --silent --show-error --retry 1 --retry-all-errors --retry-max-time 1 --location",
     ),
 ];
 
@@ -252,8 +277,8 @@ fn fetching(text: &str, fetch: &str) -> Result<String, Failure> {
 fn sim_a_curl_with_no_real_deadline_is_refused_naming_the_line() -> Verdict {
     // The fetch that hung 120 s on run 45910843702 gets "a deadline" its way: deleted, spelled
     // with an absolute path, set to zero (which curl reads as no limit), or hidden inside a
-    // header whose text is the flag. None of those stops a stalled server; each is refused with
-    // the line that holds it.
+    // header whose text is the flag. None of those stops a stalled server, and a real deadline
+    // in another spelling is refused too, so one reading holds; each names the line.
     let (files, text) = ground()?;
     let mut cases = Vec::new();
     for &(story, fetch) in UNBOUNDED {
@@ -263,7 +288,9 @@ fn sim_a_curl_with_no_real_deadline_is_refused_naming_the_line() -> Verdict {
     let mut missed = Vec::new();
     for (story, edited) in cases {
         let said = judge(&with(&files, CI, &edited), "keys-curl")?;
-        if !(refused_naming(&said, "no `--max-time`") && said.stderr.contains("ci.yml:")) {
+        if !(refused_naming(&said, "outside the one bounded spelling")
+            && said.stderr.contains("ci.yml:"))
+        {
             missed.push(format!(
                 "{story}: exit {:?}, stdout {:?}, stderr {:?}",
                 said.code, said.stdout, said.stderr
@@ -275,8 +302,8 @@ fn sim_a_curl_with_no_real_deadline_is_refused_naming_the_line() -> Verdict {
 
 #[test]
 fn sim_a_curl_with_a_deadline_curl_reads_is_not_refused() -> Verdict {
-    // The gate must not teach agents to dodge it: every spelling curl accepts for a whole-transfer
-    // deadline passes, including the short flag glued to its value and at the end of a cluster.
+    // The gate must not teach agents to dodge it: the bounded spelling passes with each of its
+    // optional parts and at each end of its deadline range.
     let (files, text) = ground()?;
     let mut cases = Vec::new();
     for &(story, fetch) in BOUNDED {

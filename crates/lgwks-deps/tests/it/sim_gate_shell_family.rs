@@ -9,7 +9,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::merge_box::{Tree, judge, none_missed, passed, text_of, tree, with};
+use crate::merge_box::{Tree, judge, judge_each, none_missed, passed, text_of, tree, with};
 use crate::replay::{Failure, refuse, replay_sweep};
 use crate::sim::Rng;
 use crate::sim_dependabot_merge::swapped;
@@ -353,11 +353,16 @@ fn sim_no_generated_body_the_gate_passes_ends_green_after_a_failed_check() -> Ve
     let mut unsound: BTreeMap<String, u32> = BTreeMap::new();
     let mut greens = 0_u32;
     replay_sweep("generated step bodies", 30, |rng, trace| {
+        let mut drawn = Vec::new();
+        let mut trees = Vec::new();
         for _ in 0..8 {
             let body = generated_body(rng)?;
             let shell = rng.coin().then_some("bash");
             let edited = swapped(&text, FMT_STEP, &loose_step(shell, &body))?;
-            let said = judge(&with(&files, CI, &edited), "adv-family")?;
+            trees.push(with(&files, CI, &edited));
+            drawn.push((body, shell));
+        }
+        for ((body, shell), said) in drawn.into_iter().zip(judge_each(&trees, "adv-family")?) {
             let green = passed(&said);
             trace.record(&body);
             trace.record(if green { "green" } else { "refused" });

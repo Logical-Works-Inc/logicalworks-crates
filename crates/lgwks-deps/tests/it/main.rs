@@ -35,6 +35,11 @@ mod redirecting_env;
 #[path = "../support/stub_index.rs"]
 mod stub_index;
 
+/// The scratch a workflow step runs in under bash, and the toolchain names the journeys draw.
+#[cfg(unix)]
+#[path = "../support/toolchain_box.rs"]
+mod toolchain_box;
+
 /// The workflow files read as text: calls, steps, jobs and the needs between them.
 #[path = "../support/workflow_text.rs"]
 mod workflow_text;
@@ -89,11 +94,16 @@ mod ci_cache_budget;
 /// The `Classify the change` step of ci.yml, run under bash with a fake `gh`.
 #[cfg(unix)]
 mod ci_changes;
+/// A stalled checkout fetch gives up and retries before its job is cancelled.
+mod ci_checkout_stall;
 /// Every compiling CI job runs rustc through kache and its one shared store.
 mod ci_compile_cache;
 /// The baked image the Linux rows run in, and the install steps it lets a row skip.
 #[cfg(unix)]
 mod ci_image;
+/// A release job's cargo records all name the release's compiler.
+#[cfg(target_os = "linux")]
+mod ci_one_toolchain_mark;
 /// The shipped `ci-receipt` binary, driven on real failed-job logs.
 mod ci_receipt_cli;
 /// A toolchain bump warmed on `main` before it queues.
@@ -277,12 +287,48 @@ mod sim_seed_draws;
 mod sim_skill_hygiene;
 #[cfg(feature = "sqlite")]
 mod sim_sqlite_first_open;
+/// The parity gate over trees whose release pins are switched off, built before, or hidden in spellings and files rule 4 may not read.
+#[cfg(unix)]
+mod sim_toolchain_adversary_gate;
+/// The CI image's registry check, its job's events, its lookup and its routing, under hostile registries and events.
+#[cfg(unix)]
+mod sim_toolchain_adversary_image;
+/// The parity gate and the local runner over a tree whose workflows pin no nightly.
+#[cfg(unix)]
+mod sim_toolchain_gate;
+/// The CI image's tag and build once the nightly comes from `rust-toolchain.toml`.
+#[cfg(unix)]
+mod sim_toolchain_image;
+/// The `hosted-rust` action's resolve and install steps once the nightly is named in `rust-toolchain.toml` alone.
+#[cfg(unix)]
+mod sim_toolchain_resolve;
+/// The toolchain gate and install step over composite actions in odd places, key cases, comments, empty pins, extra steps, CRLF and a second reader of the lane table.
+#[cfg(unix)]
+mod sim_toolchain_stranger;
+/// The toolchain gate over the install step's reader of the lane table, an unreadable workflow and steps written flush with their key.
+#[cfg(unix)]
+mod sim_toolchain_stranger_reader;
+/// The toolchain gate over every spelling of a local action's path the runner follows.
+#[cfg(unix)]
+mod sim_toolchain_stranger_uses;
+/// Every reader of the toolchain file and the warm over drawn files: decoy tables, refusals in the runner's words, the pin check, and the warm's faults.
+#[cfg(unix)]
+mod sim_toolchain_table_readers;
 /// The toolchain warm step under bash: a real nightly bumps the date alone, anything else is refused.
 #[cfg(unix)]
 mod sim_toolchain_warm;
 /// What a warm run does to the jobs after it: events, landings, the resolve step, the dispatch form.
 #[cfg(unix)]
 mod sim_toolchain_warm_run;
+/// The toolchain gate over escaped paths, last-wins deadlines, a reformatted lane table, a hand-typed channel and a nightly in an expression.
+#[cfg(unix)]
+mod sim_toolchain_worst_day;
+/// The gate's `curl` deadline rule over a zero deadline, a swallowed deadline and a hidden fetch.
+#[cfg(unix)]
+mod sim_toolchain_worst_day_curl;
+/// The steps that read `rust-toolchain.toml` over files whose first channel is another table's.
+#[cfg(unix)]
+mod sim_toolchain_worst_day_readers;
 mod sim_vendor_coverage;
 /// The cache pruner over failed reads, evictions, copies, a draining `gh` and drawn histories.
 #[cfg(unix)]

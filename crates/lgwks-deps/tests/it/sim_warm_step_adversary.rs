@@ -36,6 +36,12 @@ fn torture_file(rng: &mut Rng, value: &str) -> Result<(Vec<u8>, Vec<u8>), Failur
         before.extend_from_slice(&text);
         after.extend_from_slice(&text);
     }
+    // rustup reads `channel` only inside `[toolchain]`, so the warm rewrites it there.
+    let header = rng.pick_named("endings", &endings)?;
+    for part in [&mut before, &mut after] {
+        part.extend_from_slice(b"[toolchain]");
+        part.extend_from_slice(header);
+    }
     let blanks: [&[u8]; 4] = [b"", b" ", b"\t", b"\x0b\x0c"];
     let lead = *rng.pick_named("lead", &blanks)?;
     let gap_a = *rng.pick_named("gap", &blanks)?;
@@ -142,7 +148,7 @@ fn sim_a_typo_year_is_refused_as_no_dated_nightly() -> Result<(), Failure> {
         let said = &warmed.said;
         assert!(!warmed.ok, "{asked} was taken: {said}");
         assert!(
-            said.contains("::error::toolchain must be a dated nightly such as nightly-2026-12-14"),
+            said.contains("::error::toolchain must be a dated nightly such as nightly-YYYY-MM-DD"),
             "{asked}: refused for the wrong reason: {said}"
         );
         assert_eq!(warmed.file.as_deref(), Some(original.as_slice()), "{asked}");
@@ -194,7 +200,7 @@ fn sim_the_century_rule_of_the_leap_day_is_kept_in_both_directions() -> Result<(
             assert!(!warmed.ok, "{asked} is no day and was taken: {said}");
             assert!(
                 said.contains(
-                    "::error::toolchain must be a dated nightly such as nightly-2026-12-14"
+                    "::error::toolchain must be a dated nightly such as nightly-YYYY-MM-DD"
                 ),
                 "{asked}: refused for the wrong reason: {said}"
             );

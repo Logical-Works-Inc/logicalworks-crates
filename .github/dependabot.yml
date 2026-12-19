@@ -114,12 +114,10 @@ updates:
         patterns: ["*"]
         update-types: ["major"]
 
-  # The compiler is a pin, not a requirement: `rust-toolchain.toml` names the
-  # channel, `scripts/gate-lanes.toml` repeats it under `[toolchain]`, and every
-  # job of `.github/workflows/ci.yml` and `pages.yml` names it in the hosted-rust
-  # step, whose check fails when they disagree. A PR from here therefore arrives
-  # red by design: moving the channel means moving all of them together and
-  # re-taking the gate's measurements, which is the review.
+  # The compiler is a pin, not a requirement: `rust-toolchain.toml` alone names
+  # the nightly (ADR 0066), and hosted-rust installs what it names, so a bump of
+  # that one file moves every job. check-gate-parity refuses a nightly pinned in
+  # any workflow or action (rule 4).
   - package-ecosystem: rust-toolchain
     directory: "/"
     schedule:

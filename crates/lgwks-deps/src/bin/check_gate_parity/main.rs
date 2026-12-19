@@ -19,7 +19,35 @@
 //!      `cargo run --locked -p lgwks_deps --bin ci-local -- --lane <id>`, so the
 //!      text of the check exists once.
 //!   4. Toolchain agreement. Every `toolchain:` pin in `ci.yml` and `pages.yml`
-//!      is the manifest's `toolchain.rust` or `toolchain.release` (ADR 0066).
+//!      is the manifest's `toolchain.release`; the nightly is named in
+//!      `rust-toolchain.toml` alone (ADR 0066). hosted-rust keeps its pin alone
+//!      and turns rustup's auto-install off. Each job `release_jobs` names pins
+//!      the release, uses known actions alone with plain keys, and ends its
+//!      build in one-toolchain, which fails the job unless rustup holds the
+//!      release alone, no compiler variable is set and the `rustc` on `PATH` is
+//!      the release's (`release_jobs.rs`). The proof is what cargo recorded:
+//!      one-toolchain fails the job when a record cargo wrote after
+//!      hosted-rust's build-start mark names another `rustc`
+//!      (`ci_one_toolchain_mark`). The lexical rules below refuse early what
+//!      they can spell; they do not claim to read every file a job runs. A
+//!      release job and its workflow's
+//!      top-level `env:` and `defaults:` name no path past `.github/actions`,
+//!      `scripts` and `target`, and no name built at run time. No workflow, action file but those
+//!      two, script or root `.cargo/config.toml` runs a rustup verb outside the
+//!      read-only set or with its verb past its line (a fold, a pipe, `$(..)`,
+//!      a variable), names a `RUSTUP_` variable, runs the rustup installer,
+//!      writes a `+<toolchain>` word other than the release or a named
+//!      exception, sets `RUSTC`, `RUSTDOC` or their `build.` keys, or names
+//!      `GITHUB_PATH`; outside a workflow job `release_jobs` leaves out, none
+//!      sets a cargo wrapper or `PATH` but a named exception (`overrides.rs`,
+//!      in their spellings). A name built at run time, a cargo
+//!      config or toolchain file below the root or written by a step, a
+//!      toolchain fetched past rustup, code cargo compiles and runs (build
+//!      scripts, tests, proc macros) and a read-tree script that hands cargo a
+//!      `crates` path pass the lexical rules; a build with another compiler
+//!      that any of them starts still fails the record check. `rustc` run
+//!      without cargo, a build dir outside the roots one-toolchain reads, and a
+//!      step that rewrites cargo's records are issue #1377.
 //!   5. Hosted runners only. No line of any workflow names `self-hosted` in any
 //!      case, and a `runs-on:` expression reads only a matrix value: the
 //!      repository is public, so a self-hosted runner would execute a fork's
@@ -43,7 +71,7 @@
 //!  10. The wrapper ships with the toolchain: the hosted action installs `clippy`
 //!      on every toolchain, for the `clippy-driver` the cargo config runs (`wrapper.rs`).
 //!  11. Only the required row waits on the doc tests, whose cache key is their own (#1095).
-//!  12. Every `curl` of every workflow and action has a `--max-time` (`bounded_fetch.rs`).
+//!  12. Every `curl` a workflow, an action or a script runs is the one bounded spelling (`bounded_fetch.rs`).
 //!
 //! Usage: `check-gate-parity [ROOT]`. Exit 0 when all rules hold.
 
@@ -56,10 +84,13 @@ mod errexit;
 mod lane_split;
 mod lanes;
 mod neuter;
+mod overrides;
 mod partitions;
+mod pins;
 #[cfg(test)]
 mod platform_gates;
 mod reader;
+mod release_jobs;
 mod runners;
 mod shell;
 #[cfg(test)]
@@ -79,7 +110,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use lane_split::split_problems;
-use lanes::{Manifest, read_manifest};
+use lanes::read_manifest;
 use reader::{Step, read_workflow};
 use runners::self_hosted_problems;
 use workflow_calls::foreign_workflow_problems;
@@ -221,58 +252,6 @@ fn is_gate_step(step: &Step) -> bool {
         .any(|prefix| step.name.starts_with(prefix))
 }
 
-/// Every `toolchain: "<version>"` pin in the workflow text.
-fn toolchain_pins(workflow: &str) -> Vec<String> {
-    let mut pins = Vec::new();
-    for (start, _) in workflow.match_indices("toolchain:") {
-        let Some(rest) = workflow.get(start.saturating_add("toolchain:".len())..) else {
-            continue;
-        };
-        let rest = rest.trim_start();
-        if !rest.starts_with(['"', '\'']) {
-            continue;
-        }
-        let Some(body) = rest.get(1..) else {
-            continue;
-        };
-        if let Some(end) = body.find(['"', '\''])
-            && let Some(version) = body.get(..end)
-            && !version.is_empty()
-        {
-            pins.push(version.to_owned());
-        }
-    }
-    pins
-}
-
-/// The rule-4 violations of one workflow: it pins no toolchain, or pins one that
-/// is neither `toolchain.rust`, the nightly, nor `toolchain.release`, the stable
-/// (ADR 0066). A table that names no `rust` holds no workflow to a pin.
-///
-/// Every pin, not any pin: one job left on an older toolchain builds a different
-/// compiler's output while the manifest names another.
-fn pin_problems(manifest: &Manifest, workflow: &str, text: &str) -> Vec<String> {
-    let (rust, release) = (manifest.rust.as_str(), manifest.release.as_str());
-    let mut problems = Vec::new();
-    if rust.is_empty() {
-        return problems;
-    }
-    let pins = toolchain_pins(text);
-    if pins.is_empty() {
-        problems.push(format!("{workflow} installs no pinned toolchain"));
-    }
-    let drifted: BTreeSet<&String> = pins
-        .iter()
-        .filter(|pin| pin.as_str() != rust && pin.as_str() != release)
-        .collect();
-    if !drifted.is_empty() {
-        problems.push(format!(
-            "toolchain.rust is {rust:?} and toolchain.release {release:?}, but {workflow} also pins {drifted:?}"
-        ));
-    }
-    problems
-}
-
 /// The rule violations between the lane table and the workflow. Empty means they agree.
 fn check_parity(manifest_text: &str, workflow_text: &str) -> Vec<String> {
     let mut problems: Vec<String> = Vec::new();
@@ -369,7 +348,6 @@ fn check_parity(manifest_text: &str, workflow_text: &str) -> Vec<String> {
         ));
     }
 
-    problems.extend(pin_problems(&manifest, "ci.yml", workflow_text));
     problems.extend(self_hosted_problems("ci.yml", workflow_text));
     problems.extend(foreign_workflow_problems("ci.yml", workflow_text));
     problems.extend(partitions::problems("ci.yml", workflow_text));
@@ -386,7 +364,7 @@ fn execute(root: &Path, out: &mut impl Write, err: &mut impl Write) -> Result<u8
     let manifest = read_manifest(&manifest_text);
     let mut problems = check_parity(&manifest_text, &workflow_text);
     problems.extend(doc_path::problems(&workflow_text));
-    problems.extend(pin_problems(&manifest, "pages.yml", &pages_text));
+    problems.extend(pins::committed_problems(root, &manifest)?);
     problems.extend(foreign_workflow_problems("pages.yml", &pages_text));
     problems.extend(wrapper::committed_problems(root)?);
     problems.extend(bounded_fetch::committed_problems(root)?);
@@ -416,9 +394,10 @@ fn execute(root: &Path, out: &mut impl Write, err: &mut impl Write) -> Result<u8
         .count();
     writeln!(
         out,
-        "gate parity: {} lane(s) declared, {shared} shared between local and ci; lane ids, \
-         commands and toolchain agree",
-        manifest.lanes.len()
+        "gate parity: {} lane(s) declared, {} required, {shared} shared between local and ci; \
+         lane ids, commands and toolchain agree",
+        manifest.lanes.len(),
+        manifest.required
     )?;
     Ok(0)
 }
@@ -446,8 +425,7 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::{
-        MANIFEST_REL, PAGES_REL, WORKFLOW_REL, check_parity, pin_problems, self_hosted_problems,
-        step_segments,
+        MANIFEST_REL, PAGES_REL, WORKFLOW_REL, check_parity, self_hosted_problems, step_segments,
     };
     use std::error::Error;
     use std::path::{Path, PathBuf};
@@ -467,16 +445,13 @@ mod tests {
         ))
     }
 
-    /// The `rust = "..."` pin of a lane table.
+    /// The `release = "..."` pin of a lane table, refused when it names none.
     fn pinned(manifest: &str) -> Result<String, Box<dyn Error>> {
-        let start = manifest
-            .find("rust = \"")
-            .ok_or("the manifest pins no rust")?;
-        let rest = manifest
-            .get(start.saturating_add("rust = \"".len())..)
-            .ok_or("the pin is cut off")?;
-        let end = rest.find('"').ok_or("the pin is unterminated")?;
-        Ok(rest.get(..end).ok_or("the pin is cut off")?.to_owned())
+        let release = super::read_manifest(manifest).release;
+        if release.is_empty() {
+            return Err("the manifest pins no release".into());
+        }
+        Ok(release)
     }
 
     #[test]
@@ -629,54 +604,21 @@ mod tests {
     fn a_toolchain_mismatch_fails() -> TestResult {
         let (manifest, workflow) = files()?;
         let pin = pinned(&manifest)?;
-        let mutated =
-            manifest.replacen(&format!("rust = \"{pin}\""), "rust = \"0.0.0-mismatch\"", 1);
+        let mutated = manifest.replacen(
+            &format!("release = \"{pin}\""),
+            "release = \"0.0.0-mismatch\"",
+            1,
+        );
         assert_ne!(
             mutated, manifest,
             "the mutation must actually change the manifest"
         );
-        let problems = check_parity(&mutated, &workflow);
+        let problems =
+            super::pins::pin_problems(&super::read_manifest(&mutated), "ci.yml", &workflow);
         assert!(!problems.is_empty(), "a toolchain drift must break parity");
         assert!(
             problems.iter().any(|problem| problem.contains("toolchain")),
             "{problems:?}"
-        );
-        Ok(())
-    }
-
-    #[test]
-    fn one_drifted_job_pin_fails() -> TestResult {
-        let (manifest, workflow) = files()?;
-        let pin = pinned(&manifest)?;
-        let mutated = workflow.replacen(
-            &format!("toolchain: \"{pin}\""),
-            "toolchain: \"0.0.0-drifted\"",
-            1,
-        );
-        assert_ne!(mutated, workflow, "the mutation must change the workflow");
-        assert!(
-            mutated.contains(&format!("toolchain: \"{pin}\"")),
-            "the other jobs still agree"
-        );
-        let problems = check_parity(&manifest, &mutated);
-        assert!(
-            problems
-                .iter()
-                .any(|problem| problem.contains("0.0.0-drifted")),
-            "{problems:?}"
-        );
-        Ok(())
-    }
-
-    #[test]
-    fn a_workflow_with_no_pin_is_refused_by_name() -> TestResult {
-        let (manifest, workflow) = files()?;
-        let stripped = workflow.replace("toolchain: \"", "tool-chain: \"");
-        assert_ne!(stripped, workflow, "the mutation must remove every pin");
-        assert_eq!(
-            pin_problems(&super::read_manifest(&manifest), "ci.yml", &stripped),
-            vec!["ci.yml installs no pinned toolchain".to_owned()],
-            "a workflow with no pin is named, and nothing else is said"
         );
         Ok(())
     }

@@ -1,9 +1,11 @@
 //! Reading the lane table the parity check holds the workflow to: its
-//! `[toolchain]` and `[[lane]]` entries.
-//!
-//! It is not a general TOML parser. It reads exactly the constructs the file
-//! uses, and the parity check's own mutation tests are what show a missed
-//! construct: a reader that dropped a lane would fail them.
+//! `[toolchain]` and `[[lane]]` entries, through the one TOML reader the gate
+//! binaries share.
+
+#[path = "../shared/toml_subset.rs"]
+mod toml_subset;
+
+use toml_subset::{Table, list, raw, read_tables, text};
 
 /// One `[[lane]]` entry of the lane table.
 pub(super) struct Lane {
@@ -23,276 +25,239 @@ pub(super) struct Lane {
 
 /// The lane table.
 pub(super) struct Manifest {
-    /// `[toolchain] rust`, or empty when absent.
-    pub(super) rust: String,
     /// `[toolchain] release`, the stable toolchain release jobs pin, or empty
     /// when absent.
     pub(super) release: String,
+    /// `[toolchain] release_jobs`: each `"<workflow> <job>"` that must pin `release`.
+    pub(super) release_jobs: Vec<String>,
+    /// Each way `[toolchain]` fails to name the release and its jobs: no list, an
+    /// empty one, a second one, or an entry that is no `"<workflow> <job>"`. A table
+    /// that names no job holds none to its pin, so this is refused, never read as none.
+    pub(super) faults: Vec<String>,
+    /// How many lanes gate a merge: every lane but one that says `required = false`.
+    pub(super) required: usize,
     /// Every lane, in order.
     pub(super) lanes: Vec<Lane>,
 }
 
-/// Where the lane reader is.
-enum Table {
-    /// Before any table, or in one the check does not read.
-    Other,
-    /// Inside `[toolchain]`.
-    Toolchain,
-    /// Inside the latest `[[lane]]`.
-    Lane,
+/// The string under `key`, owned.
+fn owned(table: &Table, key: &str) -> Option<String> {
+    text(table, key).map(str::to_owned)
 }
 
-/// A TOML basic string's text from `raw` (escapes undone), with line
-/// continuations folded for the multi-line form.
-fn unescape(raw: &str, multiline: bool) -> String {
-    let mut out = String::new();
-    let mut chars = raw.chars().peekable();
-    while let Some(ch) = chars.next() {
-        if ch != '\\' {
-            out.push(ch);
-            continue;
-        }
-        match chars.next() {
-            Some('n') => out.push('\n'),
-            Some('t') => out.push('\t'),
-            Some('r') => out.push('\r'),
-            Some('"') => out.push('"'),
-            Some('\\') => out.push('\\'),
-            Some('\n') if multiline => {
-                while chars.peek().is_some_and(|next| next.is_whitespace()) {
-                    chars.next();
-                }
-            }
-            Some(other) => {
-                out.push('\\');
-                out.push(other);
-            }
-            None => out.push('\\'),
-        }
-    }
-    out
-}
-
-/// The text of a one-line basic string at the front of `rest` (after its opening
-/// quote), and what follows it.
-fn basic_string(rest: &str) -> Option<(String, &str)> {
-    let mut escaped = false;
-    for (index, ch) in rest.char_indices() {
-        if escaped {
-            escaped = false;
-        } else if ch == '\\' {
-            escaped = true;
-        } else if ch == '"' {
-            let body = rest.get(..index)?;
-            let after = rest.get(index.saturating_add(1)..)?;
-            return Some((unescape(body, false), after));
-        }
-    }
-    None
-}
-
-/// The byte index of an unescaped closing `"""` in `text`.
-fn closing_triple(text: &str) -> Option<usize> {
-    let mut escaped = false;
-    for (index, ch) in text.char_indices() {
-        if escaped {
-            escaped = false;
-        } else if ch == '\\' {
-            escaped = true;
-        } else if ch == '"' && text.get(index..)?.starts_with("\"\"\"") {
-            return Some(index);
-        }
-    }
-    None
-}
-
-/// The byte index of the closing `'''` of a literal string, which has no escapes.
-fn closing_literal(text: &str) -> Option<usize> {
-    text.find("'''")
-}
-
-/// The kind of multi-line string being read.
-#[derive(Clone, Copy)]
-enum Multiline {
-    /// `"""`: escapes apply.
-    Basic,
-    /// `'''`: the text is taken as written.
-    Literal,
-}
-
-/// The strings a multi-line string holds, starting after its opening quotes.
-fn read_multiline(lines: &[&str], cursor: &mut usize, after: &str, kind: Multiline) -> Vec<String> {
-    let close = match kind {
-        Multiline::Basic => closing_triple,
-        Multiline::Literal => closing_literal,
+/// One `[[lane]]` table as the check reads it; `surfaces` is `local` when unset,
+/// and either a spaced string or an array.
+fn lane(table: &Table) -> Lane {
+    let written: Vec<&str> = match (text(table, "surfaces"), list(table, "surfaces")) {
+        (Some(spaced), _) => spaced.split_whitespace().collect(),
+        (None, Some(items)) => items
+            .iter()
+            .flat_map(|item| item.split_whitespace())
+            .collect(),
+        (None, None) => vec!["local"],
     };
-    let mut body = String::new();
-    let mut current = after;
-    loop {
-        if let Some(end) = close(current) {
-            if let Some(piece) = current.get(..end) {
-                body.push_str(piece);
-            }
-            break;
-        }
-        body.push_str(current);
-        body.push('\n');
-        *cursor = cursor.saturating_add(1);
-        match lines.get(*cursor) {
-            Some(next) => current = next,
-            None => break,
-        }
+    Lane {
+        id: match text(table, "id") {
+            Some(id) => id.to_owned(),
+            None => String::new(),
+        },
+        surfaces: written.into_iter().map(str::to_owned).collect(),
+        command: owned(table, "command"),
+        builtin: owned(table, "builtin"),
+        ci_step: owned(table, "ci_step"),
+        ci_job: owned(table, "ci_job"),
     }
-    let trimmed = match body.strip_prefix('\n') {
-        Some(rest) => rest,
-        None => &body,
+}
+
+/// Each way `toolchain`, the lane table's `[toolchain]`, fails to name the release
+/// and the jobs that pin it, as [`Manifest::faults`] lists them.
+fn toolchain_faults(toolchain: Option<&Table>) -> Vec<String> {
+    let mut faults = Vec::new();
+    let Some(table) = toolchain else {
+        return vec!["scripts/gate-lanes.toml has no [toolchain] table".to_owned()];
     };
-    match kind {
-        Multiline::Basic => vec![unescape(trimmed, true)],
-        Multiline::Literal => vec![trimmed.to_owned()],
+    if text(table, "release").is_none_or(str::is_empty) {
+        faults.push("scripts/gate-lanes.toml [toolchain] names no `release`".to_owned());
+    }
+    let written = keyed(table, "release_jobs");
+    let jobs = match (written, list(table, "release_jobs")) {
+        (1, Some(jobs)) => jobs,
+        _ => {
+            faults.push(format!(
+                "scripts/gate-lanes.toml [toolchain] must hold `release_jobs` once, as a list of \
+                 \"<workflow> <job>\" strings; it holds {written} such keys, so no release job \
+                 is held to its pin"
+            ));
+            return faults;
+        }
+    };
+    if jobs.is_empty() {
+        faults.push(
+            "scripts/gate-lanes.toml [toolchain] release_jobs names no job, so no release job \
+             is held to its pin"
+                .to_owned(),
+        );
+    }
+    for job in jobs
+        .iter()
+        .filter(|job| job.split_once(' ').is_none_or(|(_, name)| name.is_empty()))
+    {
+        faults.push(format!(
+            "scripts/gate-lanes.toml [toolchain] release_jobs entry {job:?} is no \"<workflow> <job>\""
+        ));
+    }
+    faults
+}
+
+/// How many times `table` writes `key`: a reader that takes the first of two
+/// would let the second, unread, decide for rustup or the runner.
+fn keyed(table: &Table, key: &str) -> usize {
+    table
+        .entries
+        .iter()
+        .filter(|entry| entry.key == key)
+        .count()
+}
+
+/// Whether `date` is a real `YYYY-MM-DD` day of the Gregorian calendar.
+fn calendar_day(date: &str) -> bool {
+    let parts: Vec<&str> = date.split('-').collect();
+    let &[year, month, day] = parts.as_slice() else {
+        return false;
+    };
+    let digits = |part: &str, width: usize| {
+        part.len() == width && part.bytes().all(|byte| byte.is_ascii_digit())
+    };
+    if !(digits(year, 4) && digits(month, 2) && digits(day, 2)) {
+        return false;
+    }
+    let (Ok(year), Ok(month), Ok(day)) = (
+        year.parse::<u32>(),
+        month.parse::<u32>(),
+        day.parse::<u32>(),
+    ) else {
+        return false;
+    };
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    let last = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if leap => 29,
+        2 => 28,
+        _ => 0,
+    };
+    (1..=last).contains(&day)
+}
+
+/// Each way `rust-toolchain.toml`, read as `source` (`None` when absent), fails to
+/// name one dated nightly in its `[toolchain]` table: a bare channel such as
+/// `nightly` or `stable` resolves to whatever it means on the day a job runs, so
+/// no bump is reviewed and every cache key moves under the runs.
+pub(super) fn channel_faults(source: Option<&str>) -> Vec<String> {
+    let Some(source) = source else {
+        return vec!["rust-toolchain.toml is missing, so no file names the nightly".to_owned()];
+    };
+    let tables = read_tables(source);
+    let mut toolchains = tables
+        .iter()
+        .filter(|table| !table.array && table.path == "toolchain");
+    let (Some(table), None) = (toolchains.next(), toolchains.next()) else {
+        return vec!["rust-toolchain.toml must hold one [toolchain] table".to_owned()];
+    };
+    let written = keyed(table, "channel");
+    let channel = match (written, text(table, "channel")) {
+        (1, Some(channel)) => channel,
+        _ => {
+            return vec![format!(
+                "rust-toolchain.toml [toolchain] must set `channel` once, as a string; it sets it \
+                 {written} times"
+            )];
+        }
+    };
+    match channel.strip_prefix("nightly-") {
+        Some(date) if calendar_day(date) => Vec::new(),
+        _ => vec![format!(
+            "rust-toolchain.toml names channel {channel:?}, which is no dated nightly \
+             `nightly-YYYY-MM-DD` on a real day"
+        )],
     }
 }
 
-/// The strings of an array that starts at `first`, which may continue over lines.
-fn read_array(lines: &[&str], cursor: &mut usize, first: &str) -> Vec<String> {
-    let mut strings = Vec::new();
-    let mut current = first;
-    loop {
-        let mut rest = current;
-        while let Some(open) = rest.find('"') {
-            let Some(tail) = rest.get(open.saturating_add(1)..) else {
-                break;
-            };
-            match basic_string(tail) {
-                Some((text, after)) => {
-                    strings.push(text);
-                    rest = after;
-                }
-                None => break,
-            }
-        }
-        if current.contains(']') {
-            break;
-        }
-        *cursor = cursor.saturating_add(1);
-        match lines.get(*cursor) {
-            Some(next) => current = next,
-            None => break,
-        }
-    }
-    strings
-}
-
-/// Reads the value after `=` on `lines[*cursor]`, advancing `cursor` past every
-/// line a multi-line string or array consumes. Non-string values read as none.
-fn read_value(lines: &[&str], cursor: &mut usize, first: &str) -> Vec<String> {
-    let first = first.trim_start();
-    if let Some(after) = first.strip_prefix("\"\"\"") {
-        return read_multiline(lines, cursor, after, Multiline::Basic);
-    }
-    if let Some(after) = first.strip_prefix("'''") {
-        return read_multiline(lines, cursor, after, Multiline::Literal);
-    }
-    if let Some(after) = first.strip_prefix('\'') {
-        return match after.find('\'').and_then(|end| after.get(..end)) {
-            Some(text) => vec![text.to_owned()],
+/// Reads `[toolchain] release` and every `[[lane]]` of the lane table.
+pub(super) fn read_manifest(source: &str) -> Manifest {
+    let tables = read_tables(source);
+    let toolchain = tables
+        .iter()
+        .find(|table| !table.array && table.path == "toolchain");
+    Manifest {
+        faults: toolchain_faults(toolchain),
+        release: match toolchain.and_then(|table| text(table, "release")) {
+            Some(release) => release.to_owned(),
+            None => String::new(),
+        },
+        release_jobs: match toolchain.and_then(|table| list(table, "release_jobs")) {
+            Some(jobs) => jobs.to_vec(),
             None => Vec::new(),
-        };
+        },
+        required: tables
+            .iter()
+            .filter(|table| table.array && table.path == "lane")
+            .filter(|table| raw(table, "required") != Some("false"))
+            .count(),
+        lanes: tables
+            .iter()
+            .filter(|table| table.array && table.path == "lane")
+            .map(lane)
+            .collect(),
     }
-    if let Some(after) = first.strip_prefix('"') {
-        return match basic_string(after) {
-            Some((text, _)) => vec![text],
-            None => Vec::new(),
-        };
-    }
-    if first.starts_with('[') {
-        return read_array(lines, cursor, first);
-    }
-    Vec::new()
 }
 
-/// Reads `[toolchain] rust` and `release`, and every `[[lane]]` of the lane table.
-pub(super) fn read_manifest(text: &str) -> Manifest {
-    let lines: Vec<&str> = text.lines().collect();
-    let mut manifest = Manifest {
-        rust: String::new(),
-        release: String::new(),
-        lanes: Vec::new(),
-    };
-    let mut table = Table::Other;
-    let mut cursor = 0_usize;
-    while let Some(line) = lines.get(cursor) {
-        let trimmed = line.trim();
-        if trimmed.is_empty() || trimmed.starts_with('#') {
-            cursor = cursor.saturating_add(1);
-            continue;
-        }
-        if trimmed == "[[lane]]" {
-            manifest.lanes.push(Lane {
-                id: String::new(),
-                surfaces: vec!["local".to_owned()],
-                command: None,
-                builtin: None,
-                ci_step: None,
-                ci_job: None,
-            });
-            table = Table::Lane;
-            cursor = cursor.saturating_add(1);
-            continue;
-        }
-        if trimmed.starts_with('[') && trimmed.ends_with(']') {
-            table = if trimmed == "[toolchain]" {
-                Table::Toolchain
-            } else {
-                Table::Other
-            };
-            cursor = cursor.saturating_add(1);
-            continue;
-        }
-        let Some((key, value_text)) = trimmed.split_once('=') else {
-            cursor = cursor.saturating_add(1);
-            continue;
-        };
-        let key = key.trim();
-        let strings = read_value(&lines, &mut cursor, value_text);
-        let first = strings.first().cloned();
-        match table {
-            Table::Toolchain if key == "rust" => {
-                if let Some(rust) = first {
-                    manifest.rust = rust;
-                }
-            }
-            Table::Toolchain if key == "release" => {
-                if let Some(release) = first {
-                    manifest.release = release;
-                }
-            }
-            Table::Lane => {
-                if let Some(lane) = manifest.lanes.last_mut() {
-                    match key {
-                        "id" => {
-                            if let Some(id) = first {
-                                lane.id = id;
-                            }
-                        }
-                        "surfaces" => {
-                            lane.surfaces = strings
-                                .iter()
-                                .flat_map(|text| text.split_whitespace())
-                                .map(str::to_owned)
-                                .collect();
-                        }
-                        "command" => lane.command = first,
-                        "builtin" => lane.builtin = first,
-                        "ci_step" => lane.ci_step = first,
-                        "ci_job" => lane.ci_job = first,
-                        _ => {}
-                    }
-                }
-            }
-            Table::Toolchain | Table::Other => {}
-        }
-        cursor = cursor.saturating_add(1);
+#[cfg(test)]
+mod tests {
+    /// A lane gates a merge unless it says `required = false`, as `ci-local`
+    /// reads it; a quoted "false" is not the boolean.
+    #[test]
+    fn a_lane_is_required_unless_it_says_false() {
+        let manifest = super::read_manifest(
+            "[[lane]]\nid = \"a\"\n[[lane]]\nid = \"b\"\nrequired = false\n\
+             [[lane]]\nid = \"c\"\nrequired = true\n[[lane]]\nid = \"d\"\nrequired = \"false\"\n",
+        );
+        assert_eq!((manifest.lanes.len(), manifest.required), (4, 3));
     }
-    manifest
+
+    /// Only a dated nightly on a real calendar day passes; 2028-02-29 is a leap day.
+    #[test]
+    fn only_a_dated_nightly_on_a_real_day_is_a_channel() {
+        let file = |channel: &str| format!("[toolchain]\nchannel = \"{channel}\"\n");
+        for good in [
+            "nightly-2026-12-14",
+            "nightly-2028-02-29",
+            "nightly-2000-02-29",
+        ] {
+            assert!(
+                super::channel_faults(Some(&file(good))).is_empty(),
+                "{good}"
+            );
+        }
+        for bad in [
+            "nightly",
+            "stable",
+            "nightly-2026-02-29",
+            "nightly-1900-02-29",
+            "nightly-2026-13-01",
+            "nightly-2026-12-00",
+            "nightly-2026-1-01",
+            "nightly-+026-12-14",
+            "1.100.1",
+        ] {
+            assert!(!super::channel_faults(Some(&file(bad))).is_empty(), "{bad}");
+        }
+        assert!(!super::channel_faults(None).is_empty());
+        assert!(
+            !super::channel_faults(Some(
+                "[toolchain]\nchannel = \"nightly-2026-12-14\"\nchannel = \"stable\"\n"
+            ))
+            .is_empty()
+        );
+    }
 }

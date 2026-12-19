@@ -31,7 +31,7 @@
 #   needs     prerequisites checked before the lane runs. A missing one makes a
 #             required lane `blocked` rather than silently absent.
 #             Recognised: `script:<path>` (must exist and be executable),
-#             `bin:<name>` (must be on PATH), `os:<name>`.
+#             `bin:<name>` (must be on `$PATH`), `os:<name>`.
 #   platforms Host names (`darwin`, `linux`, `win32`) this lane applies to. A host outside
 #             the list reports the lane `skip` (out of scope) rather than
 #             failing it. Omitted means every host.
@@ -45,12 +45,15 @@
 #             every CI job shares one machine, so lanes that build one feature
 #             set run in one job rather than each compiling it again.
 
-# `rust` builds every pull request and every local lane: a dated nightly, for the
-# parallel front end and cranelift. `release` is stable: the jobs that prove a
-# release build on it, as a consumer does (ADR 0066).
+# Every pull request and every local lane builds on the dated nightly
+# `rust-toolchain.toml` names, for the parallel front end; that file alone names
+# it, so a Dependabot bump of it moves every job. `release` is stable: the jobs
+# that prove a release build on it, as a consumer does (ADR 0066), and
+# `release_jobs` names them as "<workflow> <job>": with no pin, hosted-rust
+# installs the nightly, so each must pin `release` or the gate refuses it.
 [toolchain]
-rust = "nightly-2026-11-12"
 release = "1.100.1"
+release_jobs = ["ci.yml package_smoke", "ci.yml docs", "pages.yml deploy"]
 
 # ── shared: one command, both surfaces ──────────────────────────────────────
 
@@ -310,7 +313,7 @@ required = true
 # missed one the wait had seen (run 45448206410).
 command = '''set -euo pipefail
 for attempt in $(seq 1 60); do
-  listed="$(curl -fsS --retry 3 -H "Authorization: Bearer ${TOKEN}" "${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts?per_page=100" | tr -d ' \n')"
+  listed="$(curl -q --globoff --max-time 20 --fail --silent --show-error --retry 3 --retry-max-time 90 --header "Authorization: Bearer ${TOKEN}" -- "${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts?per_page=100" | tr -d ' \n')"
   missing=""
   for suite in ${SUITES:-workspace bot-rest bot-it-scale bot-it-surface bot-it-refusals bot-it-g1 bot-it-g2 bot-it-g3 bot-it-g4 bot-it-g5 bot-it-g6 bot-it-g7 bot-it-g8}; do
     case "${listed}" in *"\"name\":\"nextest-listing-${suite}-Linux\""*) ;; *) missing="${missing} ${suite}" ;; esac
@@ -323,7 +326,7 @@ for attempt in $(seq 1 60); do
       id="${before##*\"id\":}"
       id="${id%%,*}"
       mkdir -p "${dir}"
-      curl -fsSL --retry 3 -H "Authorization: Bearer ${TOKEN}" -o /tmp/listing.zip "${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/actions/artifacts/${id}/zip"
+      curl -q --globoff --max-time 30 --fail --silent --show-error --retry 5 --retry-all-errors --retry-max-time 180 --location --header "Authorization: Bearer ${TOKEN}" --output "/tmp/listing.zip" -- "${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/actions/artifacts/${id}/zip"
       unzip -o -q /tmp/listing.zip -d "${dir}"
       test -s "${file}"
     done
@@ -884,7 +887,7 @@ id = "wasi-boundary"
 group = "check"
 surfaces = "local ci"
 required = false
-# The CI step adds the target with rustup and then runs exactly this command
+# The CI step runs `rustup target add` and then exactly this command
 # with the defaults on: the bot's default set is `script` — the token-stream
 # reader, no grammar — and that is the portable boundary the step builds and the
 # T22 row asserts on (ADR 0003). Measured 2026-10-22: 55 s, exit 0.
@@ -894,7 +897,7 @@ RUSTFLAGS="" cargo check --locked --manifest-path crates/lgwks-runtime/Cargo.tom
 """
 ci_step = "Check lgwks-runtime WASI runtime boundary"
 needs = ["bin:rustup"]
-reason = "needs rustup and the wasm32-wasip1 target; skip by name when either is absent"
+reason = "needs bin:rustup and the wasm32-wasip1 target; skip by name when either is absent"
 
 [[lane]]
 id = "grammar-matrix"

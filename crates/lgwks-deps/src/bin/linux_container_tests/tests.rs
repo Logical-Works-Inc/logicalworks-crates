@@ -8,8 +8,8 @@ use std::path::PathBuf;
 use crate::execute;
 use crate::plan::{
     Cap, Container, Names, SUITES, container_script, container_triple, dockerfile, host_triple,
-    names, nextest_platform, nextest_version, owner, rustflags_variable, shell_line, slug,
-    suite_commands, target_rustflags, toolchain_channel,
+    names, nextest_version, owner, rustflags_variable, shell_line, slug, suite_commands,
+    target_rustflags, toolchain_channel,
 };
 use crate::vps;
 
@@ -308,13 +308,6 @@ fn the_machine_is_read_the_way_rustc_and_nextest_print_it() {
     );
     assert_eq!(nextest_version(""), None, "no output");
     assert_eq!(
-        nextest_platform("aarch64"),
-        Some("linux-arm"),
-        "an Apple silicon host"
-    );
-    assert_eq!(nextest_platform("x86_64"), Some("linux"), "an Intel host");
-    assert_eq!(nextest_platform("riscv64"), None, "no nextest build");
-    assert_eq!(
         container_triple("arm64"),
         "aarch64-unknown-linux-gnu",
         "uname's spelling"
@@ -354,7 +347,7 @@ fn an_argument_reaches_the_shell_as_one_word() {
 #[test]
 fn the_script_sweeps_installs_nextest_and_then_runs_every_command() -> TestResult {
     let commands = suite_commands("appcui", None).ok_or("no appcui suite")?;
-    let script = container_script("0.9.104", "linux-arm", &commands);
+    let script = container_script("0.9.104", &commands);
     let lines: Vec<&str> = script.lines().collect();
     assert_eq!(
         lines.first(),
@@ -366,9 +359,10 @@ fn the_script_sweeps_installs_nextest_and_then_runs_every_command() -> TestResul
         "a partial unpack is found by its missing .cargo-ok"
     );
     assert!(
-        script.contains("https://get.nexte.st/0.9.104/linux-arm"),
-        "the host's nextest version and archive"
+        script.contains("--root /opt/tools --version '=0.9.104' cargo-nextest"),
+        "the host's nextest version, built into the tools volume"
     );
+    assert!(!script.contains("://"), "the script names no download host");
     let version = lines
         .iter()
         .position(|line| *line == "rustc --version")

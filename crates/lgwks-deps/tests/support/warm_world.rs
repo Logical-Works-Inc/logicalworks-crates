@@ -255,7 +255,7 @@ fn bare_value(rest: &str) -> String {
 }
 
 /// Each `./.github/actions/hosted-rust` step of the workflows: where, and the
-/// `toolchain:` it passes.
+/// `toolchain:` it passes, "" when it passes none.
 pub(crate) fn callers() -> Result<Vec<(String, String)>, Failure> {
     let mut found = Vec::new();
     let mut files: Vec<PathBuf> = Vec::new();
@@ -270,7 +270,8 @@ pub(crate) fn callers() -> Result<Vec<(String, String)>, Failure> {
             let Some(key) = row.find("uses: ./.github/actions/hosted-rust") else {
                 continue;
             };
-            let mut value = None;
+            // A step that passes no toolchain runs the committed nightly; "" names it.
+            let mut value = String::new();
             for next in rows.iter().skip(at.saturating_add(1)) {
                 let trimmed = next.trim();
                 if trimmed.is_empty() || trimmed.starts_with('#') {
@@ -280,14 +281,11 @@ pub(crate) fn callers() -> Result<Vec<(String, String)>, Failure> {
                     break;
                 }
                 if let Some(rest) = trimmed.strip_prefix("toolchain:") {
-                    value = Some(bare_value(rest));
+                    value = bare_value(rest);
                 }
             }
             let place = format!("{}:{}", file.display(), at.saturating_add(1));
-            let Some(toolchain) = value else {
-                return refuse(format!("{place}: a hosted-rust step passes no toolchain"));
-            };
-            found.push((place, toolchain));
+            found.push((place, value));
         }
     }
     Ok(found)

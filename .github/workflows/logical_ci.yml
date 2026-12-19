@@ -29,6 +29,12 @@ concurrency:
   group: logical-ci-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+env:
+  # A fetch that sends under 1 KB/s for 20 s fails, and actions/checkout retries it;
+  # unbounded, one stalled fetch held a row 299 s to its cancel (run 50424030760).
+  GIT_HTTP_LOW_SPEED_LIMIT: "1000"
+  GIT_HTTP_LOW_SPEED_TIME: "20"
+
 jobs:
   gate:
     name: logical_ci
@@ -94,14 +100,13 @@ jobs:
       # `.cargo/config.toml` links macOS builds with /opt/homebrew/bin/ld64.lld,
       # which a bare runner lacks, so every compile the engine started failed
       # within 30 s and A02 sealed NO-GO (run 43242590489). This step is the
-      # repository's, not gate.yml's: it pins the nightly every pull request
-      # builds on (ADR 0066), links the toolchain's rust-lld there, and
-      # restores main's dependency build.
+      # repository's, not gate.yml's: it installs the nightly rust-toolchain.toml
+      # names for every pull request (ADR 0066), links the toolchain's rust-lld
+      # there, and restores main's dependency build.
       - name: Prepare this repository's Rust
         continue-on-error: true
         uses: ./.github/actions/hosted-rust
         with:
-          toolchain: "nightly-2026-11-12"
           cache-key: logical-ci
           nextest: "true"
       # ci-it's dependency levels for the test profile: `package."*"` has no
@@ -118,7 +123,7 @@ jobs:
       # nextest's filterset and probes `cargo nextest --version` first, so a
       # runner without it seals A02 UNMEASURED in 142 ms on every run
       # (#923, run 43232168262). A runner that already holds that nextest
-      # keeps it: writing over a binary its other jobs run failed with curl 56
+      # keeps it: writing over a binary its other jobs run failed with a receive error (exit 56)
       # (logical_ci#213 selftest).
       - name: Find the tools the runner already holds
         id: tools

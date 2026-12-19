@@ -22,7 +22,7 @@ use crate::warm_world::{
 const SEEDS: u64 = 64;
 
 /// The refusal a value that is not a dated nightly meets.
-const REFUSAL: &str = "::error::toolchain must be a dated nightly such as nightly-2026-12-14";
+const REFUSAL: &str = "::error::toolchain must be a dated nightly such as nightly-YYYY-MM-DD";
 
 /// A file shape: which of four extras surround the channel line, one bit each.
 struct Shape {

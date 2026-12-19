@@ -18,9 +18,10 @@ use lgwks_std::seeded::{DrawError, Seeded};
 use super::lane_split::{LEFT_LANE, MOVED_LANE, split_problems, test_selectors};
 use super::{MANIFEST_REL, WORKFLOW_REL, read_manifest};
 
-/// Why a simulation could not read or draw what it needs.
+/// Why a simulation could not read or draw what it needs; the one error every
+/// seeded sim of this binary returns.
 #[derive(Debug)]
-enum SimError {
+pub(super) enum SimError {
     /// A repository file could not be read.
     Read(io::Error),
     /// The seeded stream refused a draw.
@@ -74,7 +75,7 @@ enum Edit {
 }
 
 /// A committed file of the repository, by its path from the root.
-fn read_repo(rel: &str) -> Result<String, SimError> {
+pub(super) fn read_repo(rel: &str) -> Result<String, SimError> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     Ok(std::fs::read_to_string(root.join(rel))?)
 }

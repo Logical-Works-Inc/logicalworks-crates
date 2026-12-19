@@ -115,9 +115,9 @@ fn put(root: &Path, relative: &str, text: &str) -> TestResult {
     Ok(())
 }
 
-/// The lane table of a fixture: a toolchain pin and the given lane blocks.
+/// The lane table of a fixture: a release pin and the given lane blocks.
 fn manifest(blocks: &[&str]) -> String {
-    format!("[toolchain]\nrust = \"0.0.0\"\n\n{}", blocks.join("\n"))
+    format!("[toolchain]\nrelease = \"0.0.0\"\n\n{}", blocks.join("\n"))
 }
 
 /// Commits everything in `root` with plumbing, so no repository hook runs.

@@ -12,8 +12,12 @@ description: >
   compiled in CI. WORKFLOW.md §12 is the specification.
 inputs:
   toolchain:
-    description: The toolchain the gate pins (scripts/gate-lanes.toml `[toolchain]`).
-    required: true
+    description: >
+      Empty for the nightly `rust-toolchain.toml` names, the one file that names
+      it, so a Dependabot bump of that file moves every job. A release job
+      passes scripts/gate-lanes.toml `[toolchain] release`, the stable (ADR 0066).
+    required: false
+    default: ""
   cache-key:
     description: >
       The rust-cache shared key: the `group` of scripts/gate-lanes.toml whose
@@ -80,8 +84,9 @@ runs:
     - name: Warm a toolchain bump on a dispatched main run
       id: warm
       uses: ./.github/actions/warm-toolchain
-    # A warm run moves every nightly job to the nightly it warms; a release job
-    # keeps its stable, since the bump leaves that pin where it is.
+    # A warm run rewrites rust-toolchain.toml, so a nightly job that names no
+    # toolchain reads the nightly it warms; a release job keeps its stable,
+    # since the bump leaves that pin where it is.
     - name: Resolve the toolchain
       id: pin
       shell: bash
@@ -92,8 +97,21 @@ runs:
         set -euo pipefail
         pin="${ASKED}"
         case "${ASKED}" in
-          nightly-*) if [ -n "${WARM}" ]; then pin="${WARM}"; fi ;;
+          ""|nightly-*) if [ -n "${WARM}" ]; then pin="${WARM}"; fi ;;
         esac
+        if [ -z "${pin}" ] && [ ! -f rust-toolchain.toml ]; then
+          echo "::error::no toolchain was passed and there is no rust-toolchain.toml"
+          exit 1
+        fi
+        # A multi-line string can hold a `[toolchain]` header, and rustup's file needs none: refuse it.
+        if [ -z "${pin}" ] && ! pin="$(awk -v sq="'" 'index($0, "\"\"\"") || index($0, sq sq sq) { exit 1 } /^[[:space:]]*\[/ { on = ($0 ~ /^[[:space:]]*\[toolchain\][[:space:]]*(#.*)?$/); next } on && /^[[:space:]]*channel[[:space:]]*=/ { v = $0; sub(/^[^=]*=[[:space:]]*/, "", v); q = substr(v, 1, 1); v = substr(v, 2); n = index(v, q); if ((q == "\"" || q == sq) && n > 1) { print substr(v, 1, n - 1); exit } }' rust-toolchain.toml)"; then
+          echo "::error::rust-toolchain.toml holds a multi-line string, so its tables cannot be read line by line"
+          exit 1
+        fi
+        if [ -z "${pin}" ]; then
+          echo "::error::no toolchain was passed and rust-toolchain.toml names no channel"
+          exit 1
+        fi
         echo "toolchain=${pin}" >> "${GITHUB_OUTPUT}"
     # `.cargo/config.toml` runs every build through clippy-driver, so every
     # toolchain carries clippy whatever a caller passes: the stable Pages job
@@ -162,18 +180,27 @@ runs:
         PIN: ${{ steps.pin.outputs.toolchain }}
       run: |
         set -euo pipefail
-        # The pin is stated three times (rust-toolchain.toml, the lane table's
-        # `[toolchain]`, every `toolchain:` of the workflows) and the parity
-        # check holds the last two together; this holds the first to them. A
-        # release job pins `[toolchain] release`, the stable, instead (ADR 0066):
-        # rustup reads RUSTUP_TOOLCHAIN before rust-toolchain.toml, so every
-        # later step of the job builds on stable.
-        pinned="$(awk -F'"' '/^channel/ { print $2 }' rust-toolchain.toml)"
-        release="$(awk -F'"' '/^\[toolchain\]/ { on = 1; next } /^\[/ { on = 0 } on && /^release/ { print $2 }' scripts/gate-lanes.toml)"
+        # The nightly is named in rust-toolchain.toml alone. A release job pins
+        # `[toolchain] release`, the stable, instead (ADR 0066): rustup reads
+        # RUSTUP_TOOLCHAIN before rust-toolchain.toml, so every later step of
+        # the job builds on stable. Any third toolchain is refused here.
+        # One reader for both files, so the release the gate passes is the one read here:
+        # the `[toolchain]` table's `key`, indented or not, quoted either way. A key is
+        # read only before its `=`: `release_jobs` shares the prefix (run 50212029036).
+        toolchain_value() {
+          awk -v key="$2" -v sq="'" '/^[[:space:]]*\[/ { on = ($0 ~ /^[[:space:]]*\[[[:space:]]*toolchain[[:space:]]*\][[:space:]]*(#.*)?$/); next } on && $0 ~ ("^[[:space:]]*" key "[[:space:]]*=") { v = $0; sub(/^[^=]*=[[:space:]]*/, "", v); q = substr(v, 1, 1); v = substr(v, 2); n = index(v, q); if ((q == "\"" || q == sq) && n > 1) { print substr(v, 1, n - 1); exit } }' "$1"
+        }
+        # The same refusal as the resolve step: a multi-line string can hold a decoy header.
+        if grep -qF -e '"""' -e "'''" rust-toolchain.toml; then
+          echo "::error::rust-toolchain.toml holds a multi-line string, so its tables cannot be read line by line"
+          exit 1
+        fi
+        pinned="$(toolchain_value rust-toolchain.toml channel)"
+        release="$(toolchain_value scripts/gate-lanes.toml release)"
         if [ "${PIN}" = "${release}" ]; then
           echo "RUSTUP_TOOLCHAIN=${release}" >> "${GITHUB_ENV}"
         elif [ "${pinned}" != "${PIN}" ]; then
-          echo "::error::rust-toolchain.toml pins '${pinned}' and the release is '${release}', the gate pins ${PIN}"
+          echo "::error::rust-toolchain.toml pins '${pinned}' and the release is '${release}', the job asked for '${PIN}'"
           exit 1
         fi
         rustup default "${PIN}"
@@ -183,6 +210,9 @@ runs:
             *) rustup toolchain uninstall "${installed}" ;;
           esac
         done
+        # A later `+<toolchain>` or `rustup run` now fails instead of installing a
+        # second toolchain; one-toolchain proves none arrived another way.
+        rustup set auto-install disable
     # On the nightly every pull request builds with the parallel front end, one
     # thread per core (nightly defaults to 2). Cranelift is off: on these arm64
     # runners a cranelift crate leaves `fp-armv8` off where LLVM's std has it on,
@@ -254,9 +284,8 @@ runs:
         # restore falls back to the group's newest entry.
         base=none
         base_lock="${RUNNER_TEMP}/base-Cargo.lock"
-        if [ -n "${BASE_SHA}" ] && curl -fsS --max-time 10 --retry 2 \
-            -H "Authorization: Bearer ${GH_TOKEN}" -H "Accept: application/vnd.github.raw" \
-            -o "${base_lock}" "${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/contents/${lock#./}?ref=${BASE_SHA}"; then
+        base_url="${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/contents/${lock#./}?ref=${BASE_SHA}"
+        if [ -n "${BASE_SHA}" ] && curl -q --globoff --max-time 10 --fail --silent --show-error --retry 2 --retry-max-time 30 --header "Authorization: Bearer ${GH_TOKEN}" --header "Accept: application/vnd.github.raw" --output "${base_lock}" -- "${base_url}"; then
           base="$(key "${base_lock}")"
         fi
         echo "base deps key ${base}"
@@ -479,8 +508,8 @@ runs:
         # Each try is bounded: on run 45910843702 one fetch hung 120 s before a
         # 504 and walled the run at 323 s. The asset is a few MB, so 30 s is
         # many times a healthy fetch, and `--retry-all-errors` retries a timeout.
-        curl -fsSL --max-time 30 --retry 5 --retry-all-errors -o "${dir}/${asset}" \
-          "https://github.com/kunobi-ninja/kache/releases/download/v${KACHE_VERSION}/${asset}"
+        src="https://github.com/kunobi-ninja/kache/releases/download/v${KACHE_VERSION}/${asset}"
+        curl -q --globoff --max-time 30 --fail --silent --show-error --retry 5 --retry-all-errors --retry-max-time 180 --location --output "${dir}/${asset}" -- "${src}"
         # From stdin: Git Bash's sha256sum escapes a path that holds a
         # backslash and prints `\` before the hash (run 45522616196).
         if command -v sha256sum >/dev/null 2>&1; then got="$(sha256sum < "${dir}/${asset}")"; else got="$(shasum -a 256 < "${dir}/${asset}")"; fi
@@ -579,9 +608,20 @@ runs:
           echo "install-action failed or was rate-limited; attempting direct prebuilt fallback"
           mkdir -p "${CARGO_HOME:-$HOME/.cargo}/bin"
           if [ "${{ runner.os }}" = "Linux" ]; then
-            curl -fsSL --max-time 60 https://get.nexte.st/latest/linux | tar -xz -C "${CARGO_HOME:-$HOME/.cargo}/bin" 2>/dev/null || true
+            curl -q --globoff --max-time 60 --fail --silent --show-error --location -- "https://get.nexte.st/latest/linux" | tar -xz -C "${CARGO_HOME:-$HOME/.cargo}/bin" 2>/dev/null || true
           elif [ "${{ runner.os }}" = "macOS" ]; then
-            curl -fsSL --max-time 60 https://get.nexte.st/latest/mac | tar -xz -C "${CARGO_HOME:-$HOME/.cargo}/bin" 2>/dev/null || true
+            curl -q --globoff --max-time 60 --fail --silent --show-error --location -- "https://get.nexte.st/latest/mac" | tar -xz -C "${CARGO_HOME:-$HOME/.cargo}/bin" 2>/dev/null || true
           fi
         fi
         cargo-nextest --version || cargo nextest --version
+    # The last step: every cache is restored and laid, so a cargo record newer
+    # than this mark is one of the job's own builds, which one-toolchain reads.
+    # A second hosted-rust in the job keeps the first mark, so a build between
+    # the two is still read.
+    - name: Mark where the job's own builds start
+      shell: bash
+      run: |
+        mark="${RUNNER_TEMP}/lgwks-build-start"
+        if [ ! -e "${mark}" ]; then
+          touch "${mark}"
+        fi

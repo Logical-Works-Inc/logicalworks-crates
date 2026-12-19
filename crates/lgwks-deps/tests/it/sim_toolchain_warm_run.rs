@@ -17,8 +17,8 @@ use crate::gh_expr::{Ctx, condition, put};
 use crate::replay::{Failure, refuse, replay_sweep};
 use crate::sim::{Rng, Trace};
 use crate::warm_world::{
-    HOSTED_ACTION, Scratch, WARM_ACTION, WARM_STEP, bash, callers, land, output_of, read,
-    real_date, repo, step_if, verdict,
+    HOSTED_ACTION, Scratch, WARM_ACTION, WARM_STEP, bash, callers, committed_channel, land,
+    output_of, read, real_date, repo, step_if, verdict,
 };
 
 /// Seeds per sweep.
@@ -57,29 +57,23 @@ fn sim_every_hosted_rust_job_of_a_warm_run_lands_on_the_warmed_nightly_or_its_re
     // hosted-rust job resolves, installs and prunes toolchains in a fresh
     // runner, and the one that lands on the wrong pin compiles cold or fails.
     let release = release_pin()?;
+    // A nightly job names no toolchain: rust-toolchain.toml alone names the nightly.
+    let nightly = committed_channel()?;
     let asked: BTreeSet<String> = callers()?.into_iter().map(|(_, value)| value).collect();
-    let nightlies: Vec<&String> = asked
-        .iter()
-        .filter(|value| value.starts_with("nightly-"))
-        .collect();
-    let (Some(nightly), 1) = (nightlies.first(), nightlies.len()) else {
-        return refuse(format!(
-            "the callers ask for {nightlies:?}; one nightly was expected"
-        ));
-    };
-    let nightly = (*nightly).clone();
     let mut problems = Vec::new();
     let strangers: Vec<&String> = asked
         .iter()
-        .filter(|value| **value != nightly && **value != release)
+        .filter(|value| !value.is_empty() && **value != release)
         .collect();
     if !strangers.is_empty() {
         problems.push(format!(
-            "callers ask for {strangers:?}, not the pin or the release"
+            "callers ask for {strangers:?}, not the release or no toolchain"
         ));
     }
-    if !asked.contains(&nightly) || !asked.contains(&release) {
-        problems.push(format!("callers ask for {asked:?}; expected both pins"));
+    if !asked.contains("") || !asked.contains(&release) {
+        problems.push(format!(
+            "callers ask for {asked:?}; expected a nightly job and a release job"
+        ));
     }
     verdict(&problems)?;
     replay_sweep("warm_landing", SEEDS, |rng: &mut Rng, trace: &mut Trace| {
@@ -89,8 +83,14 @@ fn sim_every_hosted_rust_job_of_a_warm_run_lands_on_the_warmed_nightly_or_its_re
             for warmed in [None, Some(warm.as_str())] {
                 let listing = image_listing(&nightly, &release);
                 let got = land("landing", &nightly, ask, warmed, &listing)?;
-                let moves = warmed.is_some() && ask.starts_with("nightly-");
-                let want = if moves { warm.as_str() } else { ask.as_str() };
+                let moves = warmed.is_some() && ask.is_empty();
+                let want = if moves {
+                    warm.as_str()
+                } else if ask.is_empty() {
+                    nightly.as_str()
+                } else {
+                    ask.as_str()
+                };
                 let label = format!("asked {ask}, warm {warmed:?}");
                 if !got.ok {
                     problems.push(format!("{label}: a step failed: {}", got.said));
@@ -222,7 +222,12 @@ fn sim_the_resolve_step_moves_a_dated_nightly_alone_and_writes_one_line() -> Res
             } else {
                 String::new()
             };
+            let committed = format!("nightly-{}", real_date(rng));
             let scratch = Scratch::new("resolve")?;
+            fs::write(
+                scratch.root.join("rust-toolchain.toml"),
+                format!("[toolchain]\nchannel = \"{committed}\"\n"),
+            )?;
             let out = scratch.root.join("out");
             fs::write(&out, "")?;
             let out_path = out.display().to_string();
@@ -236,8 +241,12 @@ fn sim_the_resolve_step_moves_a_dated_nightly_alone_and_writes_one_line() -> Res
                 ],
                 None,
             )?;
-            let want = if crate::warm_world::is_real_nightly(&asked) && !warm.is_empty() {
+            // No ask means the committed nightly, so a warm moves it like a dated ask.
+            let nightly = asked.is_empty() || crate::warm_world::is_real_nightly(&asked);
+            let want = if nightly && !warm.is_empty() {
                 &warm
+            } else if asked.is_empty() {
+                &committed
             } else {
                 &asked
             };

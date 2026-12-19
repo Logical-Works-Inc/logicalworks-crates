@@ -19,8 +19,9 @@ consumer installs is still built by their stable compiler, so a release must pro
 
 ## Decision
 
-1. `[toolchain] rust` is a dated nightly, `nightly-2026-11-12`. `rust-toolchain.toml` names it, so every local
-   build and every pull request job uses it.
+1. The nightly is dated, and `rust-toolchain.toml` alone names it, so every local build and every pull request
+   job uses it. `hosted-rust` reads it when a job passes no toolchain, and the CI image takes it as a build
+   argument (#1282).
 2. `[toolchain] release` is stable, `1.100.0`. Package smoke, the docs and release gates, Pages and the consumer
    gate pin it. `hosted-rust` exports `RUSTUP_TOOLCHAIN` for that pin, which rustup reads before
    `rust-toolchain.toml`. A release publishes with `cargo +1.100.0 publish --locked`.
@@ -28,7 +29,7 @@ consumer installs is still built by their stable compiler, so a release must pro
    `$CARGO_HOME/config.toml`. The repository config holds no nightly key, so a stable build reads none.
 4. The docs.rs lane runs `cargo doc` with no `+toolchain`, so it documents on the dated pin. `+nightly` outranks
    `rust-toolchain.toml`; the runner holds only the pin, so rustup fetched an undated nightly with no backend.
-5. Rule 4 of `check-gate-parity` accepts a pin of `rust` or of `release`, and names any third version.
+5. Rule 4 of `check-gate-parity` accepts a workflow pin of `release` alone, and names any other version.
 6. The Linux container images move to `rust:1.100.0-trixie`. They carry rustup, and `hosted-rust` installs the pin.
 7. No test depends on what a toolchain bump moves. The nightly broke three that did. A test found `estate` by
    walking up from its own binary, and the build-dir layout moved it. A test held a `rust:1.99.1-trixie`
@@ -67,8 +68,8 @@ consumer installs is still built by their stable compiler, so a release must pro
   pathfinder_simd 0.5.6, which gpui pulls in, ends in an ICE. Upstream's fix, servo/pathfinder `cf7c998`, is
   unreleased, and the deps register refuses a `[patch]`. The pin moves past it once a release carries the fix
   (#1089).
-- A nightly bump is one commit: `rust-toolchain.toml`, `[toolchain] rust` and every nightly `toolchain:` move
-  together, and rule 4 refuses a half-done one.
+- A nightly bump is one line of `rust-toolchain.toml`, so a Dependabot bump is whole. The test
+  `the_nightly_is_named_in_rust_toolchain_toml_alone` refuses a second copy under `.github/` or `scripts/`.
 - At opt-level 0 the tests a dependency runs slowed. The hostile parse took 91.7 s against 24.0 s, and the run
   wall read 307 s (run 44411709686). With the three crates at opt-level 3, on the Mac the hostile parse went
   from 51.4 s to 18.5 s and the sign sim from 21.3 s to 6.2 s. The three crates cost 28 s of compile.
@@ -81,8 +82,9 @@ Refines ADR 0028, the budget the toolchain serves, and ADR 0029, whose job now p
 ## Verification
 
 - `check-gate-parity` accepts the release pin and names a third version:
-  `a_release_pin_is_accepted_and_a_third_pin_is_refused`; a drifted nightly pin is named by
-  `one_drifted_job_pin_fails` and `a_toolchain_mismatch_fails`.
+  `a_release_pin_is_accepted_and_a_third_pin_is_refused`; a drifted pin is named by
+  `a_toolchain_mismatch_fails`, and a release job that loses its pin by
+  `a_release_job_without_its_pin_is_refused`.
 - `hosted-rust` fails a job whose pin is neither `rust-toolchain.toml`'s channel nor `[toolchain] release`.
 - The `std-first` lane refuses a guessed binary path and passes a binary that re-runs itself:
   `a_binary_path_guessed_from_current_exe_is_a_finding`.

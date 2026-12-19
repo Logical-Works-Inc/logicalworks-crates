@@ -69,7 +69,8 @@ pub(super) struct Lane {
 
 /// The lane table.
 pub(super) struct Manifest {
-    /// `[toolchain] rust`, or `unspecified`.
+    /// The `channel` of `rust-toolchain.toml`, the one file that names the
+    /// nightly, or `unspecified` when the root holds none.
     pub(super) rust: String,
     /// Every lane, in order.
     pub(super) lanes: Vec<Lane>,
@@ -151,12 +152,18 @@ fn build_lane(table: &Table, place: &str, seen: &mut BTreeSet<String>) -> Result
 /// Reads and validates the lane table under `root`.
 pub(super) fn load_lanes(root: &Path) -> Result<Manifest, GateError> {
     let tables = read_tables(&read(&root.join(MANIFEST_REL))?);
-    let rust = match tables
-        .iter()
-        .find(|table| table.path == "toolchain")
-        .and_then(|table| text(table, "rust"))
-    {
-        Some(pinned) => pinned.to_owned(),
+    let toolchain = root.join("rust-toolchain.toml");
+    let channel = if toolchain.is_file() {
+        read_tables(&read(&toolchain)?)
+            .iter()
+            .find(|table| table.path == "toolchain")
+            .and_then(|table| text(table, "channel"))
+            .map(str::to_owned)
+    } else {
+        None
+    };
+    let rust = match channel {
+        Some(pinned) => pinned,
         None => "unspecified".to_owned(),
     };
     let mut lanes = Vec::new();

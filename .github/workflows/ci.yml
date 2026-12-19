@@ -28,7 +28,7 @@ on:
       toolchain:
         # .github/actions/warm-toolchain: a run on `main` saves a toolchain
         # bump's caches before the bump queues (#1365).
-        description: A dated nightly to warm the caches for, such as nightly-2026-12-14.
+        description: A dated nightly to warm the caches for, such as nightly-YYYY-MM-DD.
         required: false
         default: ""
         type: string
@@ -105,6 +105,10 @@ env:
   # One warning fails the run, in every job and every cargo command (Director
   # 2026-10-28: "YOU WILL EDIT CI.YML TO FAIL ON A SINGLE CLIPPY WARNING").
   CARGO_BUILD_WARNINGS: deny
+  # A fetch that sends under 1 KB/s for 20 s fails, and actions/checkout retries it;
+  # unbounded, one stalled fetch held a row 299 s to its cancel (run 50424030760).
+  GIT_HTTP_LOW_SPEED_LIMIT: "1000"
+  GIT_HTTP_LOW_SPEED_TIME: "20"
 
 jobs:
   # ADR 0011: a pull request that changes only reader-facing Markdown builds
@@ -134,8 +138,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
       # ADR 0115: the Linux rows run in an image that holds the pinned nightly,
-      # nextest and sqlite3. Its tag is the Dockerfile's hash, the formula
-      # `ci-image.yml` builds it by. A tag the registry does not answer for,
+      # nextest and sqlite3. Its tag hashes the Dockerfile and rust-toolchain.toml,
+      # the two files `ci-image.yml` builds it from, by the same formula. A tag the registry does not answer for,
       # asked anonymously as a job container pulls, falls back to the plain
       # image the rows ran in before, and `hosted-rust` installs into it: a pull
       # request that moves a pin is never held for the image build.
@@ -145,13 +149,14 @@ jobs:
           TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          sum="$(sha256sum .github/ci-image/Dockerfile)"
+          sum="$(cat .github/ci-image/Dockerfile rust-toolchain.toml | sha256sum)"
           baked="ghcr.io/logical-works-inc/lgwks-ci:${sum:0:16}"
           image="rust:1.100.1-trixie@sha256:df62ac7989cb1de3fe91497ed50fdb5148534baafcb75bdabef0a5f7b965f7a2"
           is_baked=false
           # The package is private until an org owner sets it public, and a
           # private package answers an anonymous pull 401 (run 48148744040). The
-          # job's own token reads it, here and in the rows' `container.credentials`.
+          # job's own token reads it here; in a row the runner logs in with that
+          # token itself when no credentials are given (actions/runner#990).
           printf '%s' "${TOKEN}" | docker login ghcr.io -u "${GITHUB_ACTOR}" --password-stdin >/dev/null 2>&1 || true
           if timeout 20 docker manifest inspect "${baked}" >/dev/null 2>&1; then image="${baked}"; is_baked=true; fi
           echo "image=${image}" >> "${GITHUB_OUTPUT}"
@@ -300,7 +305,6 @@ jobs:
       - name: Pin Rust nightly
         uses: ./.github/actions/hosted-rust
         with:
-          toolchain: "nightly-2026-11-12"
           # Its own key: `workspace` is the container build of workspace_build,
           # another rustc, so this job restored it and compiled all 218 crates
           # cold on every run (runs 45430022570, 45434287873, ADR 0086).
@@ -356,7 +360,6 @@ jobs:
       packages: write
     container:
       image: ${{ needs.changes.outputs.image }}
-      credentials: ${{ needs.changes.outputs.baked == 'true' && fromJSON(format('{{"username":"{0}","password":"{1}"}}', github.actor, secrets.GITHUB_TOKEN)) || null }}
       options: "--init --tmpfs /tmp:rw,exec,nosuid,size=6g"
     timeout-minutes: ${{ github.event_name == 'pull_request' && 5 || 15 }}
     env:
@@ -367,7 +370,6 @@ jobs:
       - name: Pin Rust nightly
         uses: ./.github/actions/hosted-rust
         with:
-          toolchain: "nightly-2026-11-12"
           cache-key: workspace
           nextest: "true"
       - name: Build the simulation lane
@@ -387,7 +389,7 @@ jobs:
       # listing was created at 17:27:08, the wait saw it at 17:27:09.15, and
       # the download listed 12 of 13 at 17:27:09.49 (run 45448206410). A zip
       # fetched the moment its artifact is listed can still answer 404, which
-      # curl's plain --retry never retries (PR #1188, 2026-12-01), so every
+      # a plain retry never retries (PR #1188, 2026-12-01), so every
       # error is retried.
       - name: Wait for and fetch the Linux suite listings
         env:
@@ -396,7 +398,7 @@ jobs:
         run: |
           set -euo pipefail
           for attempt in $(seq 1 60); do
-            listed="$(curl -fsS --max-time 20 --retry 3 -H "Authorization: Bearer ${TOKEN}" "${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts?per_page=100" | tr -d ' \n')"
+            listed="$(curl -q --globoff --max-time 20 --fail --silent --show-error --retry 3 --retry-max-time 90 --header "Authorization: Bearer ${TOKEN}" -- "${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts?per_page=100" | tr -d ' \n')"
             missing=""
             for suite in ${SUITES:-workspace auth search-rag bot-rest bot-it-scale bot-it-surface bot-it-refusals bot-it-g1 bot-it-g2 bot-it-g3 bot-it-g4 bot-it-g5 bot-it-g6 bot-it-g7 bot-it-g8}; do
               case "${listed}" in *"\"name\":\"nextest-listing-${suite}-Linux\""*) ;; *) missing="${missing} ${suite}" ;; esac
@@ -412,7 +414,7 @@ jobs:
                 id="${before##*\"id\":}"
                 id="${id%%,*}"
                 mkdir -p "${dir}"
-                curl -fsSL --max-time 30 --retry 5 --retry-delay 1 --retry-all-errors -H "Authorization: Bearer ${TOKEN}" -o /tmp/listing.zip "${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/actions/artifacts/${id}/zip"
+                curl -q --globoff --max-time 30 --fail --silent --show-error --retry 5 --retry-all-errors --retry-max-time 180 --location --header "Authorization: Bearer ${TOKEN}" --output "/tmp/listing.zip" -- "${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/actions/artifacts/${id}/zip"
                 unzip -o -q /tmp/listing.zip -d "${dir}"
                 test -s "${file}"
               done
@@ -470,7 +472,6 @@ jobs:
     runs-on: ubuntu-24.04-arm
     container:
       image: ${{ needs.changes.outputs.image }}
-      credentials: ${{ needs.changes.outputs.baked == 'true' && fromJSON(format('{{"username":"{0}","password":"{1}"}}', github.actor, secrets.GITHUB_TOKEN)) || null }}
       options: "--init --tmpfs /tmp:rw,exec,nosuid,size=6g"
     timeout-minutes: ${{ github.event_name == 'pull_request' && 5 || 15 }}
     strategy:
@@ -582,7 +583,6 @@ jobs:
         if: env.ROUTED == 'true'
         uses: ./.github/actions/hosted-rust
         with:
-          toolchain: "nightly-2026-11-12"
           cache-key: ${{ matrix.it_group && 'bot-it' || matrix.archive }}
           # A pull request only reads the store, and each hit is a 1.1 to 1.4 s
           # download; a row's nested builds and a check-only leg ran 2x faster
@@ -722,7 +722,6 @@ jobs:
       - name: Pin Rust nightly
         uses: ./.github/actions/hosted-rust
         with:
-          toolchain: "nightly-2026-11-12"
           cache-key: ${{ matrix.archive }}
           nextest: "true"
       - name: Run all workspace tests
@@ -772,7 +771,6 @@ jobs:
       - name: Pin Rust nightly
         uses: ./.github/actions/hosted-rust
         with:
-          toolchain: "nightly-2026-11-12"
           cache-key: workspace
           nextest: "true"
       - name: Install the acceptance-receipts binary
@@ -825,7 +823,6 @@ jobs:
       - name: Pin Rust nightly
         uses: ./.github/actions/hosted-rust
         with:
-          toolchain: "nightly-2026-11-12"
           cache-key: doc-tests
       - name: Doc tests
         run: cargo test --workspace --doc --locked
@@ -855,6 +852,10 @@ jobs:
           cache-key: workspace-stable
       - name: Run package smoke test
         run: ./scripts/lgwks-std-package-smoke.sh
+      - name: Prove one toolchain built the job
+        uses: ./.github/actions/one-toolchain
+        with:
+          toolchain: "1.100.1"
       - name: Upload the compile cache
         if: ${{ always() }}
         uses: ./.github/actions/kache-report
@@ -877,7 +878,6 @@ jobs:
       - name: Pin Rust nightly
         uses: ./.github/actions/hosted-rust
         with:
-          toolchain: "nightly-2026-11-12"
           cache-key: gate
           save-cache: "false"
           components: clippy, rustfmt
@@ -1013,7 +1013,6 @@ jobs:
       - name: Pin Rust nightly
         uses: ./.github/actions/hosted-rust
         with:
-          toolchain: "nightly-2026-11-12"
           cache-key: std-full
           nextest: "true"
       - name: Build lgwks-std full-feature tests
@@ -1053,7 +1052,6 @@ jobs:
       - name: Pin Rust nightly
         uses: ./.github/actions/hosted-rust
         with:
-          toolchain: "nightly-2026-11-12"
           cache-key: bot-nodefault
           save-cache: "false"
           nextest: "true"
@@ -1089,7 +1087,6 @@ jobs:
       - name: Pin Rust nightly
         uses: ./.github/actions/hosted-rust
         with:
-          toolchain: "nightly-2026-11-12"
           cache-key: clippy-${{ matrix.part }}
           # Every part checks within 107 s cold (run 43397802234), so none
           # sets the wall and none saves (ADR 0041).
@@ -1209,6 +1206,10 @@ jobs:
         # lane builds.
         if: matrix.lane == 'default'
         run: ./scripts/doc-lanes.sh default
+      - name: Prove one toolchain built the job
+        uses: ./.github/actions/one-toolchain
+        with:
+          toolchain: "1.100.1"
       - name: Upload the compile cache
         if: ${{ always() }}
         uses: ./.github/actions/kache-report
@@ -1244,7 +1245,6 @@ jobs:
       - name: Pin Rust nightly
         uses: ./.github/actions/hosted-rust
         with:
-          toolchain: "nightly-2026-11-12"
           cache-key: ${{ matrix.cache }}
           # The deps part compiles 48 s cold; the others pass 150 s (ADR 0041).
           save-cache: ${{ matrix.cache != 'storefront-deps' }}
@@ -1299,12 +1299,11 @@ jobs:
       - name: Pin Rust nightly
         uses: ./.github/actions/hosted-rust
         with:
-          toolchain: "nightly-2026-11-12"
           cache-key: targets
           save-cache: "false"
       - name: Check lgwks-std across the declared target matrix
         # `cargo check --target <t>` for every declared target and crate. The
-        # runner installs the target with rustup first, requires the Rust-only
+        # runner first installs the target with `rustup target add`, requires the Rust-only
         # surface everywhere, and records with its exact error any check this
         # runner has no C toolchain to reach (ADR 0003, "the target veto").
         # MATRIX_TARGETS names the targets this leg checks (unset, the runner
@@ -1335,7 +1334,6 @@ jobs:
       - name: Pin Rust nightly
         uses: ./.github/actions/hosted-rust
         with:
-          toolchain: "nightly-2026-11-12"
           cache-key: timing
           save-cache: "false"
       - name: Digest constant-time equality (dudect)
@@ -1363,7 +1361,6 @@ jobs:
       - name: Pin Rust nightly
         uses: ./.github/actions/hosted-rust
         with:
-          toolchain: "nightly-2026-11-12"
           cache-key: bench-async
           workspace: bench/async
       - name: Async fairness gate and concurrency ladder
@@ -1395,7 +1392,6 @@ jobs:
       - name: Pin Rust nightly
         uses: ./.github/actions/hosted-rust
         with:
-          toolchain: "nightly-2026-11-12"
           cache-key: feature-${{ matrix.part }}
           # lgwks-ast and docs.rs pass 150 s cold; the lgwks-runtime parts finish
           # within 145 s and save nothing (ADR 0041).
@@ -1474,7 +1470,6 @@ jobs:
       - name: Pin Rust nightly
         uses: ./.github/actions/hosted-rust
         with:
-          toolchain: "nightly-2026-11-12"
           cache-key: appcui
           components: clippy
       - run: cargo test --locked -p lgwks_deps --no-default-features --features appcui --lib
@@ -1504,7 +1499,6 @@ jobs:
       - name: Pin Rust nightly
         uses: ./.github/actions/hosted-rust
         with:
-          toolchain: "nightly-2026-11-12"
           cache-key: appcui
           # Windows compiles 275 s cold and saves; Linux, 130 s (ADR 0041).
           save-cache: ${{ runner.os == 'Windows' }}
@@ -1543,7 +1537,6 @@ jobs:
       - name: Pin Rust nightly
         uses: ./.github/actions/hosted-rust
         with:
-          toolchain: "nightly-2026-11-12"
           cache-key: process-windows-dev
           nextest: "true"
       - name: Run the Windows containment and row tests
@@ -1589,7 +1582,6 @@ jobs:
       - name: Pin Rust nightly
         uses: ./.github/actions/hosted-rust
         with:
-          toolchain: "nightly-2026-11-12"
           cache-key: gpu-native
           components: clippy
           nextest: "true"

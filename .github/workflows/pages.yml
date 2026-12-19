@@ -18,6 +18,12 @@ concurrency:
   group: pages
   cancel-in-progress: true
 
+env:
+  # A fetch that sends under 1 KB/s for 20 s fails, and actions/checkout retries it;
+  # unbounded, one stalled fetch held a row 299 s to its cancel (run 50424030760).
+  GIT_HTTP_LOW_SPEED_LIMIT: "1000"
+  GIT_HTTP_LOW_SPEED_TIME: "20"
+
 jobs:
   deploy:
     name: Publish the project page
@@ -56,6 +62,10 @@ jobs:
           fi
       - name: Render the page
         run: cargo run --locked -q -p lgwks_deps --bin render-site -- target/site
+      - name: Prove one toolchain built the job
+        uses: ./.github/actions/one-toolchain
+        with:
+          toolchain: "1.100.1"
       - uses: actions/configure-pages@v6
         if: steps.site.outputs.exists == 'true'
       - uses: actions/upload-pages-artifact@v5

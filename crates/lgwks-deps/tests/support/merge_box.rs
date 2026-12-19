@@ -27,11 +27,16 @@ pub(crate) struct Said {
     pub(crate) stderr: String,
 }
 
-/// The whole `.github` tree, the lane table and the cargo config of the committed repository.
+/// The whole `.github` tree, the lane table, the cargo config and the toolchain file of the
+/// committed repository.
 pub(crate) fn tree() -> Result<Tree, Failure> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
     let mut found = Tree::new();
-    for rel in ["scripts/gate-lanes.toml", ".cargo/config.toml"] {
+    for rel in [
+        "scripts/gate-lanes.toml",
+        ".cargo/config.toml",
+        "rust-toolchain.toml",
+    ] {
         found.insert(rel.to_owned(), fs::read(root.join(rel))?);
     }
     let mut pending = vec![".github".to_owned()];
@@ -104,6 +109,32 @@ pub(crate) fn judge_then(
 /// Run the gate's binary over a copy holding `files`.
 pub(crate) fn judge(files: &Tree, label: &str) -> Result<Said, Failure> {
     judge_then(files, label, |_root| Ok(()))
+}
+
+/// Run the gate's binary over a copy of each of `trees` at once, one process per tree,
+/// and answer in the order of `trees`, so a seeded journey replays the same.
+#[cfg(unix)]
+pub(crate) fn judge_each(trees: &[Tree], label: &str) -> Result<Vec<Said>, Failure> {
+    let answers: Vec<Result<Said, String>> = std::thread::scope(|scope| {
+        let mut running = Vec::with_capacity(trees.len());
+        for files in trees {
+            running
+                .push(scope.spawn(move || judge(files, label).map_err(|error| error.to_string())));
+        }
+        let mut answers = Vec::with_capacity(running.len());
+        for handle in running {
+            answers.push(match handle.join() {
+                Ok(answer) => answer,
+                Err(panic) => Err(format!("a judging thread panicked: {panic:?}")),
+            });
+        }
+        answers
+    });
+    let mut said = Vec::with_capacity(answers.len());
+    for answer in answers {
+        said.push(answer?);
+    }
+    Ok(said)
 }
 
 /// Whether `said` is the gate's refusal that names `needle`: exit 1, nothing on stdout.
