@@ -47,13 +47,20 @@ pub(crate) fn release(rng: &mut Rng) -> String {
     format!("1.{minor}.{patch}")
 }
 
-/// Another nightly: the same one with its day moved a fortnight on.
+/// Another nightly: the same month with its day a fortnight away, on when the
+/// day is 14 or less and back otherwise, so any real day maps to another real
+/// day in `1..=28`, the repository's own pin included.
 pub(crate) fn another(name: &str) -> Result<String, Box<dyn Error>> {
     let count = name.chars().count();
     let head: String = name.chars().take(count.saturating_sub(2)).collect();
     let tail: String = name.chars().skip(count.saturating_sub(2)).collect();
     let day: u32 = tail.parse()?;
-    Ok(format!("{head}{:02}", day.saturating_add(14)))
+    let moved = if day <= 14 {
+        day.saturating_add(14)
+    } else {
+        day.saturating_sub(14)
+    };
+    Ok(format!("{head}{moved:02}"))
 }
 
 /// A `rust-toolchain.toml` that names `channel` in one of the shapes a person or
