@@ -97,6 +97,12 @@ impl Job {
     /// Runs the compiler step with the job's directories and `extra`, and returns
     /// whether it exited 0.
     fn run(&self, extra: &[(&str, &str)]) -> Result<bool, Box<dyn Error>> {
+        Ok(self.said(extra)?.0)
+    }
+
+    /// Runs the compiler step as `run` does, and returns whether it exited 0 and
+    /// what it printed on stdout.
+    fn said(&self, extra: &[(&str, &str)]) -> Result<(bool, String), Box<dyn Error>> {
         let body = step_body(&read(ONE)?, STEP)?;
         let path = format!(
             "{}:{}",
@@ -117,13 +123,15 @@ impl Job {
             .env("RUNNER_TEMP", at("runner"))
             .env("TMPDIR", at("tmp"))
             .env("FAKE_MARK", RELEASE);
-        Ok(shell
+        let out = shell
             .envs(extra.iter().copied())
             .stdin(Stdio::null())
-            .stdout(Stdio::null())
             .stderr(Stdio::null())
-            .status()?
-            .success())
+            .output()?;
+        Ok((
+            out.status.success(),
+            String::from_utf8_lossy(&out.stdout).into_owned(),
+        ))
     }
 }
 
@@ -328,6 +336,46 @@ fn a_root_that_is_a_symlink_is_walked() -> TestResult {
     assert!(
         !job.run(&[("TMPDIR", &tmpdir)])?,
         "a TMPDIR that links to another dir must be walked"
+    );
+    Ok(())
+}
+
+/// GNU `find` over a tree a daemon prunes as it walks: an entry gone before find
+/// reads it fails the walk unless `-ignore_readdir_race` is given (`FAKE_RACE`),
+/// or the walk fails for a cause no option forgives (`FAKE_BROKEN`).
+const RACING_FIND: &str = r#"#!/usr/bin/env bash
+real="$(PATH="${PATH#*:}" command -v find)"
+forgiven=""
+for arg in "$@"; do
+  if [ "${arg}" = "-ignore_readdir_race" ]; then forgiven=1; fi
+done
+"${real}" "$@" || exit "$?"
+if [ -n "${FAKE_RACE:-}" ] && [ -z "${forgiven}" ]; then
+  echo "find: '.tmpzZgBuM': No such file or directory" >&2
+  exit 1
+fi
+if [ -n "${FAKE_BROKEN:-}" ]; then exit 1; fi
+"#;
+
+#[test]
+fn a_temp_dir_a_daemon_deletes_mid_walk_does_not_fail_the_job() -> TestResult {
+    let job = Job::new("racing-walk")?;
+    let find = job.root.join("bin/find");
+    fs::write(&find, RACING_FIND)?;
+    fs::set_permissions(&find, fs::Permissions::from_mode(0o755))?;
+    job.print(
+        "ws/target/release/.fingerprint/a-1/lib-a.json",
+        &record(RELEASE),
+    )?;
+    assert!(
+        job.run(&[("FAKE_RACE", "1")])?,
+        "an entry kache deleted during the walk is not a failed walk"
+    );
+    let (passed, said) = job.said(&[("FAKE_BROKEN", "1")])?;
+    assert!(!passed, "a walk that fails must fail the job");
+    assert!(
+        said.contains("::error::cannot walk"),
+        "a failed walk must say so, not exit silently: {said}"
     );
     Ok(())
 }

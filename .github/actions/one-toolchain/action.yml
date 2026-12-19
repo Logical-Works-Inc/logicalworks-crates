@@ -56,7 +56,8 @@ runs:
     # release's hash; a record newer than the mark that names another hash came
     # from another compiler. A build dir outside these roots or behind a link
     # inside one, and a step that rewrites cargo's records or the mark, are
-    # issue #1377.
+    # issue #1377. A daemon still running (kache) deletes its temp dirs during
+    # the walk, so an entry gone before find reads it is not an error.
     - name: Refuse a build by another compiler
       shell: bash
       env:
@@ -68,7 +69,7 @@ runs:
           exit 1
         }
         prints() {
-          find -H "$@" \( -type d ! -readable -prune \) -o \( \( -path '*/.fingerprint/*/*.json' -o -path '*/build/*/fingerprint/*.json' \) \( -type f -o -type l \) -newer "${START}" -print0 \)
+          find -H "$@" -ignore_readdir_race \( -type d ! -readable -prune \) -o \( \( -path '*/.fingerprint/*/*.json' -o -path '*/build/*/fingerprint/*.json' \) \( -type f -o -type l \) -newer "${START}" -print0 \)
         }
         compiler() {
           local head
@@ -89,7 +90,7 @@ runs:
           --manifest-path "${probe}/Cargo.toml" --target-dir "${probe}/target" \
           || fail "cargo could not build the probe crate"
         list="${temp}/lgwks-build-prints"
-        prints "${probe}/target" > "${list}"
+        prints "${probe}/target" > "${list}" || fail "cannot walk the probe's target dir"
         mark=""
         while IFS= read -r -d '' print; do
           hash="$(compiler "${print}")" || fail "cannot read ${print}"
@@ -109,7 +110,7 @@ runs:
             roots+=("${root}")
           fi
         done
-        prints "${roots[@]}" | sort -zu > "${list}"
+        prints "${roots[@]}" | sort -zu > "${list}" || fail "cannot walk the job's roots for cargo records"
         checked=0
         while IFS= read -r -d '' print; do
           hash="$(compiler "${print}")" || fail "cannot read ${print}"

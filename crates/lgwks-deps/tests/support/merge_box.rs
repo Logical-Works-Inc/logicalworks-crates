@@ -113,6 +113,7 @@ pub(crate) fn judge(files: &Tree, label: &str) -> Result<Said, Failure> {
 
 /// Run the gate's binary over a copy of each of `trees` at once, one process per tree,
 /// and answer in the order of `trees`, so a seeded journey replays the same.
+#[cfg(unix)]
 pub(crate) fn judge_each(trees: &[Tree], label: &str) -> Result<Vec<Said>, Failure> {
     let answers: Vec<Result<Said, String>> = std::thread::scope(|scope| {
         let mut running = Vec::with_capacity(trees.len());
