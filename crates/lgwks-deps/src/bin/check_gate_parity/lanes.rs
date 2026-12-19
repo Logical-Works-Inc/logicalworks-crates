@@ -183,11 +183,11 @@ fn pin_shape_faults(source: &str) -> Vec<String> {
             header = true;
             continue;
         }
-        let entry = body.split_once(" = ").filter(|(key, value)| {
+        let entry = body.split_once(" = ").filter(|&(key, value)| {
             header
-                && PIN_KEYS.contains(key)
-                && !seen.contains(key)
-                && match *key {
+                && PIN_KEYS.contains(&key)
+                && !seen.contains(&key)
+                && match key {
                     "components" | "targets" => value
                         .strip_prefix('[')
                         .and_then(|list| list.strip_suffix(']'))
@@ -340,7 +340,7 @@ mod tests {
             format!("[toolchain]\n\"channel\" = \"{pin}\"\n"),
             format!("[toolchain]\nchannel=\"{pin}\"\n"),
             format!("[toolchain]\nchannel = '{pin}'\n"),
-            format!("[toolchain]\nchannel = \"nightly-2026-12-1\\u0034\"\n"),
+            String::from("[toolchain]\nchannel = \"nightly-2026-12-1\\u0034\"\n"),
             format!("[toolchain]\nchannel = \"{pin}\"\npath = \"/tmp\"\n"),
             format!("[toolchain]\nchannel = \"{pin}\"\n[toolchain]\nchannel = \"{pin}\"\n"),
             format!("[metadata]\nname = \"x\"\n[toolchain]\nchannel = \"{pin}\"\n"),
