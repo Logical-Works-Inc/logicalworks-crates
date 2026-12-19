@@ -58,16 +58,18 @@ fn plant_all(case: &Case) -> Result<Planted, Box<dyn Error>> {
     fs::create_dir(&outside)?;
     let victim = plant(&outside, OsStr::new("victim"), "keep me\n")?;
     let victim_two = plant(&outside, OsStr::new("victim-two"), "keep me too\n")?;
-    let removed: Vec<OsString> = vec![
+    let removed: Vec<OsString> = [
         OsString::from("1-1-0.lease-staged"),
         OsString::from("2-2-0.lease-staged"),
         OsString::from(".lease-staged"),
         OsString::from("9-9-0.lease-staged"),
         OsString::from("torn.lease-staged"),
         OsString::from("new\nline.lease-staged"),
-        OsString::from_vec(b"\xff\xfe-bytes.lease-staged".to_vec()),
         OsString::from(format!("{}.lease-staged", "l".repeat(200))),
-    ];
+    ]
+    .into_iter()
+    .chain(not_utf8(b"\xff\xfe-bytes.lease-staged"))
+    .collect();
     for (n, name) in removed.iter().enumerate() {
         let text = match n {
             0 => format!("{HEADER}\n"),
@@ -345,4 +347,10 @@ fn sim_ledger_staged_a_second_name_for_a_live_record_never_takes_the_record() ->
     let left = shown_in(&leases)?;
     assert!(left.is_empty(), "names survived: {left:?}");
     Ok(())
+}
+
+/// A name that is not UTF-8, on a volume that stores one: APFS refuses it
+/// with EILSEQ, so there the planted set leaves it out.
+fn not_utf8(bytes: &[u8]) -> Option<OsString> {
+    (!cfg!(target_vendor = "apple")).then(|| OsString::from_vec(bytes.to_vec()))
 }
