@@ -486,14 +486,14 @@ fn sim_ledger_staged_a_record_made_under_a_strict_umask_is_still_swept() -> Test
 #[cfg(target_os = "macos")]
 #[test]
 fn sim_ledger_staged_a_volume_that_cannot_hard_link_still_takes_a_hold() -> TestResult {
-    /// The attached image, detached and removed when it drops.
-    struct Volume(std::path::PathBuf);
+    /// The image directory and its mount point, detached and removed when it drops.
+    struct Volume(std::path::PathBuf, std::path::PathBuf);
 
     impl Drop for Volume {
         fn drop(&mut self) {
             let detached = std::process::Command::new("hdiutil")
                 .args(["detach", "-force", "-quiet"])
-                .arg(self.0.join("mnt"))
+                .arg(&self.1)
                 .status();
             if !matches!(detached, Ok(status) if status.success()) {
                 lgwks_std::trace::debug!(?detached, "a FAT image could not be detached");
@@ -505,37 +505,32 @@ fn sim_ledger_staged_a_volume_that_cannot_hard_link_still_takes_a_hold() -> Test
     }
 
     let root = std::env::temp_dir().join(format!("lgwks-staged-fat-{}", std::process::id()));
-    fs::create_dir_all(root.join("mnt"))?;
-    let volume = Volume(root);
+    fs::create_dir_all(&root)?;
+    // A FAT label is at most 11 characters; the pid keeps parallel runs apart.
+    let label = format!("LG{}", std::process::id() % 1_000_000_000);
+    let volume = Volume(root, std::path::Path::new("/Volumes").join(&label));
     let image = volume.0.join("fat.sparseimage");
     let made = std::process::Command::new("hdiutil")
         .args([
-            "create", "-quiet", "-size", "8m", "-fs", "MS-DOS", "-volname", "LGFAT",
+            "create", "-quiet", "-size", "8m", "-fs", "MS-DOS", "-volname",
         ])
+        .arg(&label)
         .args(["-type", "SPARSE"])
         .arg(&image)
         .status()?;
     assert!(made.success(), "a FAT image could not be made");
-    // A hosted runner can refuse an attach while its disk arbitration is busy
-    // (queue run 50538522856), so it is tried three times and every refusal
-    // is shown whole.
-    let mut refusals = Vec::new();
-    for _ in 0..3 {
-        let attached = std::process::Command::new("hdiutil")
-            .args(["attach", "-nobrowse", "-mountpoint"])
-            .arg(volume.0.join("mnt"))
-            .arg(&image)
-            .output()?;
-        if attached.status.success() {
-            break;
-        }
-        refusals.push(String::from_utf8_lossy(&attached.stderr).into_owned());
-    }
+    // A hosted runner refuses a mount point outside /Volumes (queue run
+    // 50540300883: "Permission denied"), so the image mounts by its label.
+    let attached = std::process::Command::new("hdiutil")
+        .args(["attach", "-nobrowse"])
+        .arg(&image)
+        .output()?;
     assert!(
-        refusals.len() < 3,
-        "a FAT image could not be attached: {refusals:#?}"
+        attached.status.success(),
+        "a FAT image could not be attached: {}",
+        String::from_utf8_lossy(&attached.stderr)
     );
-    let leases = volume.0.join("mnt").join("leases");
+    let leases = volume.1.join("leases");
     std::os::unix::fs::DirBuilderExt::mode(&mut fs::DirBuilder::new(), 0o700).create(&leases)?;
     let case = Case::new("fat")?;
     let mut owner = Owner::start(&case, ENTRY, "fat", (&leases, None))?;
