@@ -398,11 +398,13 @@ runs:
       run: |
         set -euo pipefail
         present=none
-        rest="${BASE#"v0-rust-${CACHE_KEY}-"}"
-        rest="${rest#kache-}"
+        family="${BASE#"v0-rust-${CACHE_KEY}-"}"
+        rest="${family#kache-}"
+        # Listed, not a range: a UTF-8 collation lets `[0-9a-f]` match a full-width digit.
+        hex='[0123456789abcdef]'
         if [ "${EXACT}" = true ]; then
           present="${HASH}"
-        elif [ "${rest}" != "${BASE}" ] && [[ "${rest}" =~ ^[0-9a-f]{12}- ]]; then
+        elif [ "${family}" != "${BASE}" ] && [[ "${rest}" =~ ^${hex}{12}- ]]; then
           present="${rest:0:12}"
         fi
         echo "dependency build in the target: ${present}"
@@ -411,9 +413,9 @@ runs:
     # entry is the dependency build alone. Main packs those files at the job's
     # end (kache-report) under a key that moves with each commit, and a run
     # lays the newest one compiled against the dependency build it holds (ADR
-    # 0128). `none` matches no layer, and the workspace builds cold.
+    # 0128). Over no named build nothing is restored, and the workspace builds cold.
     - name: Restore main's build of the workspace crates
-      if: inputs.caches == 'true' && inputs.workspace-cache == 'true'
+      if: steps.present.outcome == 'success' && steps.present.outputs.hash != 'none'
       id: ws-layer
       uses: actions/cache/restore@v6
       with:
@@ -431,7 +433,7 @@ runs:
     # all 52 units of a target (toronto, 2026-12-18), so every dependency
     # entry would go cold once.
     - name: Lay main's workspace crates over the dependency build
-      if: steps.ws-layer.outcome == 'success'
+      if: steps.present.outcome == 'success'
       shell: bash
       env:
         WORKSPACE: ${{ inputs.workspace }}

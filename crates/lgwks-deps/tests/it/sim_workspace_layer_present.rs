@@ -62,8 +62,8 @@ fn present(label: &str, exact: &str, matched: &str) -> Result<String, Failure> {
         .lines()
         .filter_map(|line| line.strip_prefix("hash="))
         .collect();
-    match named.as_slice() {
-        [one] => Ok((*one).to_owned()),
+    match *named.as_slice() {
+        [one] => Ok(one.to_owned()),
         _ => refuse(format!("{label}: the step wrote {:?}", ran.output)),
     }
 }
@@ -113,7 +113,7 @@ fn the_build_a_target_holds_is_named_from_the_entry_restored_and_nothing_else()
         ),
         ("no-entry", "false", String::new(), "none"),
         ("cache-off", "", String::new(), "none"),
-        ("cache-off-with-base", "", kache.clone(), OLD),
+        ("cache-off-with-base", "", kache, OLD),
         (
             "other-family",
             "false",
@@ -164,9 +164,9 @@ fn the_build_a_target_holds_is_named_from_the_entry_restored_and_nothing_else()
             OLD,
         ),
     ];
-    for (label, exact, matched, want) in &cases {
-        let got = present(label, exact, matched)?;
-        if got != *want {
+    for (label, exact, matched, want) in cases {
+        let got = present(label, exact, &matched)?;
+        if got != want {
             return refuse(format!("{label}: named {got:?}, the target holds {want:?}"));
         }
     }
