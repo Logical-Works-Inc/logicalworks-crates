@@ -149,6 +149,69 @@ fn calendar_day(date: &str) -> bool {
     (1..=last).contains(&day)
 }
 
+/// The keys a pin file may set, each once, on one line.
+const PIN_KEYS: [&str; 4] = ["channel", "components", "targets", "profile"];
+
+/// A quoted TOML basic string with no escape or inner quote, as text.
+fn plain_string(value: &str) -> Option<&str> {
+    let inner = value.strip_prefix('"')?.strip_suffix('"')?;
+    (!inner.contains(['"', '\\'])).then_some(inner)
+}
+
+/// Each line of `source` outside the one form every reader takes alike: blank
+/// lines, `#` comments, the header `[toolchain]` once, then bare `key = value`
+/// lines of [`PIN_KEYS`], each once, with plain strings. TOML lets the header,
+/// keys and strings be spelled ways the gate's subset reader does not resolve as
+/// rustup does (a quoted header, a second table, an escape, `path` beside
+/// `channel`, a byte-order mark), so the gate refuses every other spelling
+/// (#1388; `sim_a_green_gate_never_stands_over_a_file_rustup_reads_as_another_nightly`).
+fn pin_shape_faults(source: &str) -> Vec<String> {
+    let mut faults = Vec::new();
+    let mut header = false;
+    let mut seen: Vec<&str> = Vec::new();
+    for (index, line) in source.split('\n').enumerate() {
+        let number = index.saturating_add(1);
+        let trimmed = line.trim_matches([' ', '\t', '\r']);
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let body = match trimmed.split_once(" #") {
+            Some((body, _)) => body.trim_end_matches([' ', '\t']),
+            None => trimmed,
+        };
+        if body == "[toolchain]" && !header && seen.is_empty() {
+            header = true;
+            continue;
+        }
+        let entry = body.split_once(" = ").filter(|&(key, value)| {
+            header
+                && PIN_KEYS.contains(&key)
+                && !seen.contains(&key)
+                && match key {
+                    "components" | "targets" => value
+                        .strip_prefix('[')
+                        .and_then(|list| list.strip_suffix(']'))
+                        .is_some_and(|list| {
+                            list.split(',')
+                                .map(str::trim)
+                                .filter(|item| !item.is_empty())
+                                .all(|item| plain_string(item).is_some())
+                        }),
+                    _ => plain_string(value).is_some(),
+                }
+        });
+        match entry {
+            Some((key, _)) => seen.push(key),
+            None => faults.push(format!(
+                "rust-toolchain.toml line {number} ({trimmed:?}) is outside the one form \
+                 every reader takes alike: `[toolchain]` once, then `key = \"value\"` lines \
+                 of channel, components, targets or profile, each once"
+            )),
+        }
+    }
+    faults
+}
+
 /// Each way `rust-toolchain.toml`, read as `source` (`None` when absent), fails to
 /// name one dated nightly in its `[toolchain]` table: a bare channel such as
 /// `nightly` or `stable` resolves to whatever it means on the day a job runs, so
@@ -157,6 +220,10 @@ pub(super) fn channel_faults(source: Option<&str>) -> Vec<String> {
     let Some(source) = source else {
         return vec!["rust-toolchain.toml is missing, so no file names the nightly".to_owned()];
     };
+    let shape = pin_shape_faults(source);
+    if !shape.is_empty() {
+        return shape;
+    }
     let tables = read_tables(source);
     let mut toolchains = tables
         .iter()
@@ -253,6 +320,37 @@ mod tests {
             assert!(!super::channel_faults(Some(&file(bad))).is_empty(), "{bad}");
         }
         assert!(!super::channel_faults(None).is_empty());
+        let pin = "nightly-2026-12-14";
+        for good in [
+            format!("[toolchain]\nchannel = \"{pin}\"\ncomponents = [\"clippy\", \"rustfmt\"]\n"),
+            format!(
+                "# pin\n[toolchain] # note\r\nchannel = \"{pin}\" # note\r\nprofile = \"minimal\""
+            ),
+        ] {
+            assert_eq!(
+                super::channel_faults(Some(&good)),
+                Vec::<String>::new(),
+                "{good:?}"
+            );
+        }
+        for bad in [
+            format!("\u{feff}[toolchain]\nchannel = \"{pin}\"\n"),
+            format!("[ toolchain ]\nchannel = \"{pin}\"\n"),
+            format!("[\"toolchain\"]\nchannel = \"{pin}\"\n"),
+            format!("[toolchain]\n\"channel\" = \"{pin}\"\n"),
+            format!("[toolchain]\nchannel=\"{pin}\"\n"),
+            format!("[toolchain]\nchannel = '{pin}'\n"),
+            String::from("[toolchain]\nchannel = \"nightly-2026-12-1\\u0034\"\n"),
+            format!("[toolchain]\nchannel = \"{pin}\"\npath = \"/tmp\"\n"),
+            format!("[toolchain]\nchannel = \"{pin}\"\n[toolchain]\nchannel = \"{pin}\"\n"),
+            format!("[metadata]\nname = \"x\"\n[toolchain]\nchannel = \"{pin}\"\n"),
+            format!("toolchain.channel = \"{pin}\"\n"),
+            format!("[toolchain]\nchannel = \"{pin}\"\n[profile.ci]\nchannel = \"{pin}\"\n"),
+            format!("[toolchain]\nchannel = \"{pin}\"\ncomponents = [\n  \"clippy\",\n]\n"),
+            format!("[toolchain]\nchannel = \"\"\"{pin}\"\"\"\n"),
+        ] {
+            assert!(!super::channel_faults(Some(&bad)).is_empty(), "{bad:?}");
+        }
         assert!(
             !super::channel_faults(Some(
                 "[toolchain]\nchannel = \"nightly-2026-12-14\"\nchannel = \"stable\"\n"
