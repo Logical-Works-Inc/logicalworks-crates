@@ -152,6 +152,18 @@ impl Pinned {
         }
     }
 
+    /// Give the file `from` the second name `to`, refused with `AlreadyExists`
+    /// when `to` is taken: `link(2)` never replaces, so no live record is lost.
+    pub(super) fn link(&self, from: &OsStr, to: &OsStr) -> io::Result<()> {
+        Ok(rustix::fs::linkat(
+            &self.0,
+            from,
+            &self.0,
+            to,
+            AtFlags::empty(),
+        )?)
+    }
+
     /// Remove the record `name`.
     pub(super) fn remove(&self, name: &OsStr) -> io::Result<()> {
         Ok(rustix::fs::unlinkat(&self.0, name, AtFlags::empty())?)
