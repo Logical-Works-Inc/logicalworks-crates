@@ -434,7 +434,8 @@ fn sim_bounded_fetch_names_each_past_escape_alone_and_together() -> Result<(), F
 
 /// A word whose brace lists outgrow the read, or that is longer than the read
 /// takes, is named with its own message, not as a `curl`; one that holds no
-/// letter of the name and no glob is read without expanding.
+/// letter of the name and no glob is read without expanding. A long run of `*`
+/// is read as one: alone it asks for files in general, before `url` it aims.
 #[test]
 fn sim_bounded_fetch_names_a_word_too_large_to_read_on_its_own() -> Result<(), Fault> {
     let bomb = format!("x={}url", "{a,b}".repeat(40));
@@ -454,6 +455,12 @@ fn sim_bounded_fetch_names_a_word_too_large_to_read_on_its_own() -> Result<(), F
     }
     let digits = format!("x={}", "{0,1}".repeat(40));
     assert!(named(&digits)?.is_empty(), "{digits}");
+    let stars = "*".repeat(4000);
+    assert!(named(&format!("ls {stars}"))?.is_empty(), "stars alone");
+    assert!(
+        !named(&format!("/usr/bin/{stars}url x"))?.is_empty(),
+        "stars before url"
+    );
     Ok(())
 }
 

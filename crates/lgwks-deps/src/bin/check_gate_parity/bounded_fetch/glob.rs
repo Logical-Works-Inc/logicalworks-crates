@@ -311,11 +311,11 @@ fn general(elements: &[Element]) -> Option<bool> {
     for _ in 0..4 {
         let mut next: BTreeMap<Vec<bool>, u64> = BTreeMap::new();
         for (set, count) in &sets {
-            for (ch, size) in classes.values() {
-                let after = step(&kept, set, *ch);
+            for &(ch, size) in classes.values() {
+                let after = step(&kept, set, ch);
                 if after.contains(&true) {
                     let cell = next.entry(after).or_insert(0);
-                    *cell = cell.saturating_add(count.saturating_mul(*size));
+                    *cell = cell.saturating_add(count.saturating_mul(size));
                 }
             }
         }
@@ -323,7 +323,7 @@ fn general(elements: &[Element]) -> Option<bool> {
     }
     let matched = sets
         .iter()
-        .filter(|(set, _)| set.last() == Some(&true))
+        .filter(|&(set, _)| set.last() == Some(&true))
         .fold(0_u64, |sum, (_, count)| sum.saturating_add(*count));
     let chars = classes
         .values()
