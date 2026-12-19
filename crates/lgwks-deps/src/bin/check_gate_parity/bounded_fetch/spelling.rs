@@ -53,8 +53,7 @@ pub(super) fn hits(text: &str) -> Hits {
     let raw = marks(text);
     let mut masked = raw.clone();
     for (at, window) in raw.windows(4).enumerate() {
-        let name: String = window.iter().map(|mark| mark.ch).collect();
-        if name == "curl" && bounded(&raw, at) {
+        if window.iter().map(|mark| mark.ch).eq("curl".chars()) && bounded(&raw, at) {
             for mark in masked.iter_mut().skip(at).take(4) {
                 mark.ch = ' ';
             }
@@ -479,7 +478,9 @@ fn globs(marks: &[Mark], found: &mut Hits) {
         let mut grouped = false;
         while let Some(mark) = plain.get(at).copied() {
             let open = at.saturating_add(1);
-            if "?*+@!".contains(mark.ch) && plain.get(open).is_some_and(|peek| peek.ch == '(') {
+            if matches!(mark.ch, '?' | '*' | '+' | '@' | '!')
+                && plain.get(open).is_some_and(|peek| peek.ch == '(')
+            {
                 let close = balanced(plain.iter().skip(open).map(|peek| peek.ch), '(', ')');
                 if let Some(group) =
                     close.and_then(|offset| plain.get(at..=open.saturating_add(offset)))
@@ -490,7 +491,8 @@ fn globs(marks: &[Mark], found: &mut Hits) {
                     continue;
                 }
             }
-            if mark.ch.is_whitespace() || ";&|<>()".contains(mark.ch) {
+            if mark.ch.is_whitespace() || matches!(mark.ch, ';' | '&' | '|' | '<' | '>' | '(' | ')')
+            {
                 break;
             }
             token.push(mark.ch);
@@ -500,7 +502,7 @@ fn globs(marks: &[Mark], found: &mut Hits) {
             at = at.saturating_add(1);
             continue;
         }
-        if !grouped && !token.iter().any(|ch| "{*?[".contains(*ch)) {
+        if !grouped && !token.iter().any(|ch| matches!(*ch, '{' | '*' | '?' | '[')) {
             continue;
         }
         match names_curl(token) {

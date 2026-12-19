@@ -15,7 +15,7 @@
 //! The work is linear in the text: each char is read once per state, a name or
 //! operator run once per `$`, and a slot at most `glob::MOST_SLOT` chars.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::super::glob::{MOST_SLOT, slot};
 use super::{Mark, name_len};
@@ -48,6 +48,39 @@ const CLOSERS: [char; 7] = [')', '|', '}', ',', '`', ']', '/'];
 /// The count of specific letters that makes a reading name `curl`: `*l` or `c*`
 /// asks for files in general, as `glob::component` reads `*`, and `c*l` does not.
 const SURE: usize = 2;
+
+/// Whether `Scan::read` or the start of a name acts on `ch`: a letter of the name
+/// in either case, a char of `DROPPED` or `EXTGLOB`, or an opener. Any other char
+/// ends every reading that stands before it, so the scan passes it with no work.
+fn acts(ch: char) -> bool {
+    matches!(
+        ch,
+        'c' | 'C'
+            | 'u'
+            | 'U'
+            | 'r'
+            | 'R'
+            | 'l'
+            | 'L'
+            | '\\'
+            | '"'
+            | '\''
+            | '$'
+            | '('
+            | ')'
+            | '{'
+            | '}'
+            | '*'
+            | '`'
+            | '@'
+            | '?'
+            | '|'
+            | ','
+            | '['
+            | '!'
+            | '+'
+    )
+}
 
 /// The rows of `Cells`: no specific letter up to `SURE`.
 const RANKS: usize = SURE.saturating_add(1);
@@ -99,7 +132,7 @@ fn each(cells: Cells) -> impl Iterator<Item = (State, usize)> {
 pub(super) fn hits(marks: &[Mark], found: &mut BTreeSet<usize>) {
     let mut scan = Scan {
         chars: marks.iter().map(|mark| mark.ch).collect(),
-        reach: vec![[[None; ROW]; RANKS]; marks.len().saturating_add(1)],
+        reach: BTreeMap::new(),
         waiting: [[[None; ROW]; RANKS]; CLOSERS.len()],
         found,
     };
@@ -109,9 +142,13 @@ pub(super) fn hits(marks: &[Mark], found: &mut BTreeSet<usize>) {
     };
     for (at, mark) in marks.iter().enumerate() {
         scan.land(at, mark.ch);
-        let Some(mut held) = scan.reach.get(at).copied() else {
+        let mut held = [[None; ROW]; RANKS];
+        if let Some(cells) = scan.reach.remove(&at) {
+            held = cells;
+        }
+        if !acts(mark.ch) {
             continue;
-        };
+        }
         let Some(first) = cell(&mut held, start) else {
             continue;
         };
@@ -161,10 +198,11 @@ fn parameter(chars: &[char], at: usize) -> (usize, bool) {
 struct Scan<'found> {
     /// The text.
     chars: Vec<char>,
-    /// For each index, the states some reading holds just before its char. The
-    /// general state of no letters means a reading stands at the start of a path
-    /// part there, where a glob can stand for the first letters.
-    reach: Vec<Cells>,
+    /// For each index a reading reaches, the states it holds just before its char,
+    /// kept only while some state is live so the table is as small as the live
+    /// readings. The general state of no letters means a reading stands at the
+    /// start of a path part there, where a glob can stand for the first letters.
+    reach: BTreeMap<usize, Cells>,
     /// For each of `CLOSERS`, the states that land just after any later one of it.
     waiting: [Cells; CLOSERS.len()],
     /// The lines of the names found.
@@ -179,7 +217,9 @@ impl Scan<'_> {
             if state.specific >= SURE {
                 self.found.insert(line);
             }
-        } else if let Some(one) = self.reach.get_mut(at).and_then(|cells| cell(cells, state)) {
+        } else if at <= self.chars.len()
+            && let Some(one) = cell(self.reach.entry(at).or_insert([[None; ROW]; RANKS]), state)
+        {
             keep(one, line);
         }
     }

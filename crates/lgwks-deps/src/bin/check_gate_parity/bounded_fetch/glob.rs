@@ -274,14 +274,15 @@ fn variants() -> Vec<[char; 4]> {
     out
 }
 
-/// Whether the path part `part`, read as a glob, aims at the name: it matches one
-/// of `variants` and is not `general`.
+/// Whether the path part `part`, read as a glob, aims at the name: it holds a
+/// `Malformed` member, or it matches one of `variants` and is not `general`.
 fn component(part: &[char], variants: &[[char; 4]]) -> bool {
     let elements = pattern(part);
-    variants
-        .iter()
-        .any(|variant| matches_all(&elements, variant))
-        && (elements.iter().any(Element::unknown) || general(&elements) != Some(true))
+    elements.iter().any(Element::malformed)
+        || (variants
+            .iter()
+            .any(|variant| matches_all(&elements, variant))
+            && (elements.iter().any(Element::unknown) || general(&elements) != Some(true)))
 }
 
 /// Whether the glob `elements` matches at least half of the four-char names over
@@ -395,9 +396,12 @@ enum Item {
     Range(char, char),
     /// A `[:class:]` bash names, with its ASCII members.
     Posix(fn(&char) -> bool),
-    /// A `[:class:]` bash does not name: read as every char, and the part it
-    /// stands in as aiming at the name, so no reading of an odd class hides one.
+    /// A `[:..:]`, `[=..=]` or `[...]` form this reader does not pin to its
+    /// chars. Its bracket admits every char in either polarity and aims at the
+    /// name, so no reading bash gives the form hides one (`MUST_HIT`).
     Unknown,
+    /// A form bash bounds two ways (`member`): the whole path part aims.
+    Malformed,
 }
 
 impl Item {
@@ -407,29 +411,41 @@ impl Item {
             Item::Single(want) => want == ch,
             Item::Range(low, high) => (low..=high).contains(&ch),
             Item::Posix(member) => member(&ch),
-            Item::Unknown => true,
+            Item::Unknown | Item::Malformed => true,
         }
     }
 }
 
 impl Element {
-    /// Whether the element is a bracket expression holding an unknown class.
+    /// Whether the element is a bracket expression holding an `Unknown` or a
+    /// `Malformed` member.
     fn unknown(&self) -> bool {
         match *self {
             Element::Star | Element::Any | Element::Lit(_) => false,
+            Element::Class { ref items, .. } => items
+                .iter()
+                .any(|item| matches!(*item, Item::Unknown | Item::Malformed)),
+        }
+    }
+
+    /// Whether the element is a bracket expression holding a `Malformed` member.
+    fn malformed(&self) -> bool {
+        match *self {
+            Element::Star | Element::Any | Element::Lit(_) => false,
             Element::Class { ref items, .. } => {
-                items.iter().any(|item| matches!(*item, Item::Unknown))
+                items.iter().any(|item| matches!(*item, Item::Malformed))
             }
         }
     }
 
-    /// Whether a one-char element admits `ch`.
+    /// Whether a one-char element admits `ch`. A bracket holding an `Unknown` or
+    /// a `Malformed` member admits every char, negated or not.
     fn admits(&self, ch: char) -> bool {
         match *self {
             Element::Star | Element::Any => true,
             Element::Lit(want) => want == ch,
             Element::Class { negated, ref items } => {
-                items.iter().any(|item| item.holds(ch)) != negated
+                self.unknown() || items.iter().any(|item| item.holds(ch)) != negated
             }
         }
     }
@@ -479,18 +495,90 @@ fn posix(name: &[char]) -> Item {
     Item::Posix(member)
 }
 
-/// Where the `[:class:]` that opens at `at` closes.
-fn class_end(part: &[char], at: usize) -> Option<usize> {
-    if part.get(at.saturating_add(1)).copied() != Some(':') {
-        return None;
-    }
-    (at.saturating_add(2)..part.len()).find(|pos| {
-        part.get(*pos).copied() == Some(':')
-            && part.get(pos.saturating_add(1)).copied() == Some(']')
-    })
+/// How a member of a bracket expression joins a range.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Join {
+    /// A plain char: a range end.
+    Plain,
+    /// A `[.c.]`: a range end bash compares by the locale collation.
+    Symbol,
+    /// A `[:name:]` or `[=c=]`: never a range end.
+    Never,
 }
 
-/// The bracket expression at the `[` at `at`, and the index after its `]`.
+/// The name inside the `[:..:]`, `[=..=]` or `[....]` whose `[` is at `at`,
+/// and the index after its close; `None` where it never closes.
+fn form(part: &[char], at: usize, kind: char) -> Option<(&[char], usize)> {
+    let body = at.saturating_add(2);
+    let close = (body..part.len()).find(|pos| {
+        part.get(*pos).copied() == Some(kind)
+            && part.get(pos.saturating_add(1)).copied() == Some(']')
+    })?;
+    Some((part.get(body..close)?, close.saturating_add(2)))
+}
+
+/// The member at `at` of a bracket expression, how it joins a range, and the
+/// index after it. bash reads `[:name:]` as a class, and one char in `[=c=]` or
+/// `[.c.]` as that char. A class it does not name and a symbol of more chars are
+/// `Unknown`; a form that never closes, or an `[=..=]` not of one char, is one
+/// bash bounds differently as it matches and as it skips, so it is `Malformed`.
+fn member(part: &[char], at: usize) -> Option<(Item, Join, usize)> {
+    let ch = part.get(at).copied()?;
+    let after = at.saturating_add(1);
+    let opens = part.get(after).copied().filter(|_| ch == '[');
+    let Some(kind @ (':' | '=' | '.')) = opens else {
+        return Some((Item::Single(ch), Join::Plain, after));
+    };
+    let Some((name, end)) = form(part, at, kind) else {
+        return Some((Item::Malformed, Join::Never, after));
+    };
+    let item = match (kind, name) {
+        (':', _) => posix(name),
+        (_, &[one]) => Item::Single(one),
+        ('=', _) => Item::Malformed,
+        _ => Item::Unknown,
+    };
+    let join = if kind == '.' {
+        Join::Symbol
+    } else {
+        Join::Never
+    };
+    Some((item, join, end))
+}
+
+/// The range `low`-`high`. bash compares plain ASCII ends by code point under
+/// `globasciiranges`, its default; ends of two kinds (case, digit, other) or
+/// past ASCII, or a `[.c.]` end it compares by collation, are `Unknown`. An
+/// `[:name:]` or `[=c=]` end is a `[` bash reads as it matches and nests as it
+/// skips, so it is `Malformed`.
+fn range(low: Item, low_join: Join, high: Item, high_join: Join) -> Item {
+    let kind = |ch: char| {
+        if ch.is_ascii_lowercase() {
+            1_u8
+        } else if ch.is_ascii_uppercase() {
+            2
+        } else if ch.is_ascii_digit() {
+            3
+        } else {
+            0
+        }
+    };
+    match (low, high) {
+        _ if high_join == Join::Never || matches!(high, Item::Malformed) => Item::Malformed,
+        (Item::Single(start), Item::Single(stop))
+            if low_join == Join::Plain
+                && high_join == Join::Plain
+                && kind(start) != 0
+                && kind(start) == kind(stop) =>
+        {
+            Item::Range(start, stop)
+        }
+        _ => Item::Unknown,
+    }
+}
+
+/// The bracket expression at the `[` at `at`, and the index after its `]`. A
+/// `Malformed` member ends the read there, as the part it stands in aims.
 fn bracket(part: &[char], at: usize) -> Option<(Element, usize)> {
     let mut next = at.saturating_add(1);
     let negated = matches!(part.get(next).copied(), Some('!' | '^'));
@@ -500,29 +588,28 @@ fn bracket(part: &[char], at: usize) -> Option<(Element, usize)> {
     let mut items = Vec::new();
     let mut first = true;
     loop {
-        let ch = part.get(next).copied()?;
-        if ch == ']' && !first {
+        if part.get(next).copied()? == ']' && !first {
             return Some((Element::Class { negated, items }, next.saturating_add(1)));
         }
         first = false;
-        if ch == '['
-            && let Some(close) = class_end(part, next)
+        let (low, low_join, after) = member(part, next)?;
+        next = after;
+        let top = next.saturating_add(1);
+        let item = if low_join != Join::Never
+            && part.get(next).copied() == Some('-')
+            && part.get(top).is_some_and(|ch| *ch != ']')
         {
-            items.push(posix(part.get(next.saturating_add(2)..close)?));
-            next = close.saturating_add(2);
-            continue;
+            let (high, high_join, end) = member(part, top)?;
+            next = end;
+            range(low, low_join, high, high_join)
+        } else {
+            low
+        };
+        if matches!(item, Item::Malformed) {
+            let items = vec![Item::Malformed];
+            return Some((Element::Class { negated, items }, next));
         }
-        let dash = part.get(next.saturating_add(1)).copied() == Some('-');
-        match part.get(next.saturating_add(2)).copied() {
-            Some(top) if dash && top != ']' => {
-                items.push(Item::Range(ch, top));
-                next = next.saturating_add(3);
-            }
-            Some(_) | None => {
-                items.push(Item::Single(ch));
-                next = next.saturating_add(1);
-            }
-        }
+        items.push(item);
     }
 }
 

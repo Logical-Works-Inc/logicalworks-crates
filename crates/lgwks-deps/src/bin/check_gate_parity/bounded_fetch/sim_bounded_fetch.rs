@@ -320,7 +320,7 @@ fn sim_bounded_fetch_names_each_refused_value_in_each_value_place() -> Result<()
 }
 
 /// Each line is a `curl` a past round let through or nearly did.
-const MUST_HIT: [&str; 101] = [
+const MUST_HIT: [&str; 110] = [
     "$'\\u0063'url x",
     "$'\\U00000063'url x",
     "printf '\\0143'url x",
@@ -422,6 +422,15 @@ const MUST_HIT: [&str; 101] = [
     "?url x",
     "/usr/bin/[czkwxygjmpZKQXJ][uzkwxygjmpZKQXJ][rzkwxygjmpZKQXJ][lzkwxygjmpZKQXJ] -fsSL https://example.invalid/x",
     "[czkwxygjmpZKQXJ]${x:-}[uzkwxygjmpZKQXJ][rzkwxygjmpZKQXJ][lzkwxygjmpZKQXJ] x",
+    "/usr/bin/[![:nope:]][![:nope:]]rl -fsSL https://example.invalid/x",
+    "[^[:nope:]]url x",
+    "/usr/bin/c[[=u=]]rl -fsSL https://example.invalid/x",
+    "/usr/bin/[[.c.]][[.u.]][[.r.]][[.l.]] -fsSL https://example.invalid/x",
+    "c[[.a.]-[.z.]]rl x",
+    "c[![.a.]-[.b.]]rl x",
+    "c[A-z]rl x",
+    "c[[=uu=]]rl x",
+    "c[[:alpha]rl x",
 ];
 
 /// Each past escape is named on its own line, alone and among the others.
@@ -432,6 +441,73 @@ fn sim_bounded_fetch_names_each_past_escape_alone_and_together() -> Result<(), F
     }
     let want: BTreeSet<usize> = (1..=MUST_HIT.len()).collect();
     assert_eq!(named(&MUST_HIT.join("\n"))?, want, "the cases joined");
+    Ok(())
+}
+
+/// How bash reads one letter of the name through a bracket form.
+#[derive(Clone, Copy, Debug)]
+enum Reading {
+    /// The form holds the letter.
+    Holds,
+    /// The form holds no letter of the name, in either case.
+    Misses,
+    /// bash reads the form more than one way, so it is named in either polarity.
+    Either,
+}
+
+/// Each bracket form, as it reads `letter`: the classes, equivalence classes,
+/// collating symbols and ranges bash parses, well formed and not.
+fn bracket_forms(letter: char) -> [(String, Reading); 13] {
+    [
+        ("[:alpha:]".to_owned(), Reading::Holds),
+        ("[:digit:]".to_owned(), Reading::Misses),
+        ("[:nope:]".to_owned(), Reading::Either),
+        (format!("[={letter}=]"), Reading::Holds),
+        ("[=0=]".to_owned(), Reading::Misses),
+        (format!("[.{letter}.]"), Reading::Holds),
+        ("[.0.]".to_owned(), Reading::Misses),
+        (format!("[.{letter}{letter}.]"), Reading::Either),
+        (format!("[={letter}{letter}=]"), Reading::Either),
+        ("[:alpha".to_owned(), Reading::Either),
+        (format!("{letter}-{letter}"), Reading::Holds),
+        ("0-1".to_owned(), Reading::Misses),
+        (format!("[.{letter}.]-[.{letter}.]"), Reading::Either),
+    ]
+}
+
+/// Each bracket form, in each polarity and in the place of each letter, is named
+/// exactly when a reading bash gives it admits that letter.
+#[test]
+fn sim_bounded_fetch_reads_each_bracket_form_in_each_polarity_and_place() -> Result<(), Fault> {
+    for (place, letter) in "curl".chars().enumerate() {
+        for (form, reading) in bracket_forms(letter) {
+            for negation in ["", "!", "^"] {
+                let word: String = "curl"
+                    .chars()
+                    .enumerate()
+                    .map(|(at, ch)| {
+                        if at == place {
+                            format!("[{negation}{form}]")
+                        } else {
+                            ch.to_string()
+                        }
+                    })
+                    .collect();
+                let text = format!("/usr/bin/{word} x");
+                let hit = match reading {
+                    Reading::Holds => negation.is_empty(),
+                    Reading::Misses => !negation.is_empty(),
+                    Reading::Either => true,
+                };
+                let want = if hit {
+                    BTreeSet::from([1])
+                } else {
+                    BTreeSet::new()
+                };
+                assert_eq!(named(&text)?, want, "{text}");
+            }
+        }
+    }
     Ok(())
 }
 
