@@ -7,19 +7,12 @@
 //! checked by pattern, so every hostile input below must end with no dispatch and no rerun.
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
-use std::path::Path;
 use std::process::Command;
 
+use crate::dependabot_rig::{FILE, NIGHTLY, executable, scripts, words};
 use crate::lock_fixture::Scratch;
 use crate::replay::{Failure, refuse};
 use crate::workflow_text;
-
-/// The workflow under test.
-const FILE: &str = ".github/workflows/dependabot-warm.yml";
-
-/// The nightly a bump asks for.
-const NIGHTLY: &str = "nightly-2026-12-19";
 
 /// Heads of the pull requests the fake repository holds.
 const HEAD_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -88,84 +81,11 @@ impl Seen {
     }
 }
 
-/// Leading spaces of `row`.
-fn indent(row: &str) -> usize {
-    row.len().saturating_sub(row.trim_start_matches(' ').len())
-}
-
-/// `line` without its first `cut` bytes; a blank line is empty.
-fn dedent(line: &str, cut: usize) -> Result<&str, Failure> {
-    if line.trim().is_empty() {
-        return Ok("");
-    }
-    match line.get(cut..) {
-        Some(rest) => Ok(rest),
-        None => refuse(format!(
-            "{FILE}: {line:?} is shorter than its block's indent"
-        )),
-    }
-}
-
-/// Every `run: |` block of the committed workflow, in file order, dedented.
-fn scripts() -> Result<Vec<String>, Failure> {
-    let Some(text) = workflow_text::committed()?.remove(FILE) else {
-        return refuse(format!("{FILE} is not in the committed tree"));
-    };
-    let rows: Vec<&str> = text.lines().collect();
-    let mut found = Vec::new();
-    for (at, row) in rows.iter().enumerate() {
-        if row.trim() != "run: |" {
-            continue;
-        }
-        let body: Vec<&str> = rows
-            .iter()
-            .skip(at.saturating_add(1))
-            .take_while(|line| line.trim().is_empty() || indent(line) > indent(row))
-            .copied()
-            .collect();
-        let Some(cut) = body
-            .iter()
-            .filter(|line| !line.trim().is_empty())
-            .map(|line| indent(line))
-            .min()
-        else {
-            return refuse(format!("{FILE}: an empty run block"));
-        };
-        let lines = body
-            .iter()
-            .map(|line| dedent(line, cut))
-            .collect::<Result<Vec<&str>, Failure>>()?;
-        found.push(format!("{}\n", lines.join("\n")));
-    }
-    if found.len() != 2 {
-        return refuse(format!(
-            "{FILE}: {} run blocks, want warm and retest",
-            found.len()
-        ));
-    }
-    Ok(found)
-}
-
 /// The script of job `index` (0 `warm`, 1 `retest`).
 fn script(index: usize) -> Result<String, Failure> {
     match scripts()?.into_iter().nth(index) {
         Some(body) => Ok(body),
         None => refuse(format!("{FILE}: no run block {index}")),
-    }
-}
-
-/// Write `body` as an executable.
-fn executable(path: &Path, body: &str) -> Result<(), Failure> {
-    fs::write(path, body)?;
-    fs::set_permissions(path, fs::Permissions::from_mode(0o755))?;
-    Ok(())
-}
-
-/// The arguments one call recorded.
-fn words(record: &str) -> Vec<String> {
-    match record.strip_suffix('\0') {
-        Some(inner) => inner.split('\0').map(str::to_owned).collect(),
-        None => Vec::new(),
     }
 }
 
@@ -190,7 +110,7 @@ fn go(body: &str, env: &[(&str, &str)], files: &[(&str, &str)]) -> Result<Seen, 
             &format!("#!/bin/sh\n: > \"$FAKE_LOG/tripwire.{name}\"\nexit 99\n"),
         )?;
     }
-    for (name, text) in files {
+    for &(name, text) in files {
         fs::write(fake.join(name), text)?;
     }
     let step = root.join("step.sh");
@@ -207,7 +127,7 @@ fn go(body: &str, env: &[(&str, &str)], files: &[(&str, &str)]) -> Result<Seen, 
         .env("GH_TOKEN", "token-for-the-test")
         .env("FAKE_LOG", &log)
         .env("FAKE_DIR", &fake);
-    for (key, value) in env {
+    for &(key, value) in env {
         command.env(key, value);
     }
     let output = command.output()?;
@@ -376,7 +296,7 @@ fn repository() -> Vec<(String, String)> {
 fn retest(title: &str, files: &[(String, String)]) -> Result<Seen, Failure> {
     let borrowed: Vec<(&str, &str)> = files
         .iter()
-        .map(|(name, text)| (name.as_str(), text.as_str()))
+        .map(|pair| (pair.0.as_str(), pair.1.as_str()))
         .collect();
     go(&script(1)?, &[("TITLE", title)], &borrowed)
 }
@@ -405,7 +325,7 @@ fn sim_a_warm_run_retests_only_the_failed_bumps_to_its_nightly() -> Result<(), F
         ));
     }
     let mut clean = repository();
-    clean.retain(|(name, _)| name != "prs");
+    clean.retain(|pair| pair.0 != "prs");
     clean.push(("prs".to_owned(), format!("7 {HEAD_A}\n9 {HEAD_C}\n")));
     let calm = retest(&title, &clean)?;
     if calm.code != Some(0) || calm.of(["run", "rerun"]) != [&rerun("11")] {
