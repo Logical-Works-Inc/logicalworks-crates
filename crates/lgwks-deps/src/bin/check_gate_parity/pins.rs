@@ -386,10 +386,13 @@ pub(crate) fn committed_problems(
         let text = read(&root.join(&rel))?;
         found.extend(pin_problems(manifest, &name, &text));
         found.extend(release_job_problems(manifest, &name, &text));
+        found.extend(crate::overrides::override_problems(manifest, &name, &text));
         names.push(name);
     }
     for rel in action_files(root)?.files {
-        found.extend(pin_problems(manifest, &rel, &read(&root.join(&rel))?));
+        let text = read(&root.join(&rel))?;
+        found.extend(pin_problems(manifest, &rel, &text));
+        found.extend(crate::overrides::override_problems(manifest, &rel, &text));
     }
     for entry in &manifest.release_jobs {
         if !names

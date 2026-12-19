@@ -20,7 +20,9 @@
 //!      text of the check exists once.
 //!   4. Toolchain agreement. Every `toolchain:` pin in `ci.yml` and `pages.yml`
 //!      is the manifest's `toolchain.release`; the nightly is named in
-//!      `rust-toolchain.toml` alone (ADR 0066).
+//!      `rust-toolchain.toml` alone (ADR 0066). No file but hosted-rust selects
+//!      a toolchain another way: a `RUSTUP_` variable, a `+<toolchain>` word
+//!      or `rustup default`, `override` or `run` (`overrides.rs`).
 //!   5. Hosted runners only. No line of any workflow names `self-hosted` in any
 //!      case, and a `runs-on:` expression reads only a matrix value: the
 //!      repository is public, so a self-hosted runner would execute a fork's
@@ -57,6 +59,7 @@ mod errexit;
 mod lane_split;
 mod lanes;
 mod neuter;
+mod overrides;
 mod partitions;
 mod pins;
 #[cfg(test)]
