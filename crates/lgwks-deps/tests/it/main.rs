@@ -91,11 +91,11 @@ mod check_cli;
 mod check_target_matrix_cli;
 /// A red main never turns the cache pruner off.
 mod ci_cache_budget;
-/// A stalled checkout fetch gives up and retries before its job is cancelled.
-mod ci_checkout_stall;
 /// The `Classify the change` step of ci.yml, run under bash with a fake `gh`.
 #[cfg(unix)]
 mod ci_changes;
+/// A stalled checkout fetch gives up and retries before its job is cancelled.
+mod ci_checkout_stall;
 /// Every compiling CI job runs rustc through kache and its one shared store.
 mod ci_compile_cache;
 /// The baked image the Linux rows run in, and the install steps it lets a row skip.

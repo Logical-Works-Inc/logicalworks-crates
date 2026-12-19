@@ -1,16 +1,38 @@
-//! Rule 12: every `curl` a workflow or an action runs has a deadline.
+//! Rule 12: every `curl` that CI runs from this repo is bounded in time.
 //!
-//! `curl` waits as long as a server holds the connection open. On run
-//! 45910843702 one job's fetch of the kache release hung 120 s before GitHub
-//! answered 504, and the run walled at 323 s against its 300 s limit with every
-//! test green. A fetch with `--max-time` fails inside its bound, so its retry
-//! starts at once. Every file under `.github/workflows` and every composite
-//! action `action_files` finds is read, so a new workflow is held the day it
-//! lands. Lines are read with their numbers, so `logical_lines` (which drops
-//! them) is not this reader. The cases are in `bounded_fetch/sim_bounded_fetch.rs`.
+//! `curl` waits as long as a server holds the connection open. On run 45910843702
+//! one job's fetch of the kache release hung 120 s before GitHub answered 504, and
+//! the run walled at 323 s against its 300 s limit with every test green. So the
+//! name may appear in the read set only as one spelling (`spelling.rs`): `-q`
+//! first, so no `.curlrc` adds an option; `--globoff --max-time T`, T in 1..=300;
+//! a closed list of options; then `--` and one quoted URL, all on one line. Such a
+//! fetch ends within T s, or with `--retry` N in 1..=5, within `--retry-max-time`
+//! plus one backoff wait of at most 2^(N-1) s plus T: curl decides on a retry only
+//! while `--retry-max-time` has not passed, and drops a `Retry-After` past it.
+//! Every other `curl` in the read set is a problem, in code, a string or a
+//! comment, so no quoting state is read and none can be misread. The read set is
+//! every workflow, every composite action
+//! `action_files` finds, and every file under `TREES`.
+//!
+//! The rule reads spelling, never run-time values. Outside it, and named here: a
+//! command built at run time (a variable's value, `eval`, `$(...)` output, a
+//! `${{ }}` function, file or network content, `printf`, a glob that matches any
+//! four-letter name, or one pieced across quotes or expansions that pins a single
+//! letter, as `c$()*` does); the count of URLs, each with its own deadline, that a
+//! loop, `xargs`, `find -exec`, a YAML fold that runs the next line on, or an
+//! outer shell that splits a quoted value makes; the binary `PATH` finds for the
+//! name; other fetchers; shells other than bash; a file outside the read set that
+//! a step runs, such as a file beside an action that sits outside
+//! `.github/actions`; programs under `crates/`; and `.github/ci-image/Dockerfile`,
+//! whose build reads only that directory under the 15-minute `timeout-minutes` of
+//! `ci-image.yml`.
+//! The cases are in `bounded_fetch/sim_bounded_fetch.rs`.
 
 #[cfg(test)]
 mod sim_bounded_fetch;
+
+mod glob;
+mod spelling;
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -19,372 +41,64 @@ use std::path::Path;
 use crate::pins::uncommented;
 use crate::{ParityError, fail, read};
 
-/// The short options of curl 8.7.1 that take no value (`curl --help all`). Every
-/// other letter is read as taking one, so a letter this list lacks can only hide a
-/// deadline from the gate and refuse a fetch, never invent a deadline.
-const SHORT_BARE: &str = "012346#:aBfgGIijJkLlMnNOpqRsSvVZ";
+/// The trees CI runs files from beside the workflows, read whole at any depth.
+const TREES: [&str; 2] = [".github/actions", "scripts"];
 
-/// The long options of curl 8.7.1 that take no value; each also has a `--no-` form.
-/// Every other long option is read as taking the next word, closed the same way.
-const LONG_BARE: &[&str] = &[
-    "alpn",
-    "anyauth",
-    "append",
-    "basic",
-    "buffer",
-    "ca-native",
-    "cert-status",
-    "clobber",
-    "compressed",
-    "compressed-ssh",
-    "create-dirs",
-    "crlf",
-    "digest",
-    "disable",
-    "disable-eprt",
-    "disable-epsv",
-    "disallow-username-in-url",
-    "doh-cert-status",
-    "doh-insecure",
-    "fail",
-    "fail-early",
-    "fail-with-body",
-    "false-start",
-    "form-escape",
-    "ftp-create-dirs",
-    "ftp-pasv",
-    "ftp-pret",
-    "ftp-skip-pasv-ip",
-    "ftp-ssl-ccc",
-    "ftp-ssl-control",
-    "get",
-    "globoff",
-    "haproxy-protocol",
-    "head",
-    "http0.9",
-    "http1.0",
-    "http1.1",
-    "http2",
-    "http2-prior-knowledge",
-    "http3",
-    "http3-only",
-    "ignore-content-length",
-    "include",
-    "insecure",
-    "ipv4",
-    "ipv6",
-    "junk-session-cookies",
-    "keepalive",
-    "list-only",
-    "location",
-    "location-trusted",
-    "manual",
-    "metalink",
-    "mptcp",
-    "negotiate",
-    "netrc",
-    "netrc-optional",
-    "next",
-    "npn",
-    "ntlm",
-    "ntlm-wb",
-    "parallel",
-    "parallel-immediate",
-    "path-as-is",
-    "post301",
-    "post302",
-    "post303",
-    "progress-bar",
-    "progress-meter",
-    "proxy-anyauth",
-    "proxy-basic",
-    "proxy-ca-native",
-    "proxy-digest",
-    "proxy-http2",
-    "proxy-insecure",
-    "proxy-negotiate",
-    "proxy-ntlm",
-    "proxy-ssl-allow-beast",
-    "proxy-ssl-auto-client-cert",
-    "proxy-tlsv1",
-    "proxytunnel",
-    "raw",
-    "remote-header-name",
-    "remote-name",
-    "remote-name-all",
-    "remote-time",
-    "remove-on-error",
-    "retry-all-errors",
-    "retry-connrefused",
-    "sasl-ir",
-    "sessionid",
-    "show-error",
-    "silent",
-    "skip-existing",
-    "socks5-basic",
-    "socks5-gssapi",
-    "socks5-gssapi-nec",
-    "ssl",
-    "ssl-allow-beast",
-    "ssl-auto-client-cert",
-    "ssl-no-revoke",
-    "ssl-reqd",
-    "ssl-revoke-best-effort",
-    "sslv2",
-    "sslv3",
-    "styled-output",
-    "suppress-connect-headers",
-    "tcp-fastopen",
-    "tcp-nodelay",
-    "tftp-no-options",
-    "tlsv1",
-    "tlsv1.0",
-    "tlsv1.1",
-    "tlsv1.2",
-    "tlsv1.3",
-    "tr-encoding",
-    "trace-ids",
-    "trace-time",
-    "use-ascii",
-    "verbose",
-    "version",
-    "xattr",
-];
-
-/// `line` without a YAML or shell comment. A `#` opens one only where a shell reads
-/// it so: outside quotes, at the start of the line or after a blank, so the
-/// `#` in `echo "run #1"; curl ...` hides nothing after it.
-fn code(line: &str) -> &str {
-    let mut quote: Option<char> = None;
-    let mut escaped = false;
-    let mut blank_before = true;
-    for (at, ch) in line.char_indices() {
-        if quote.is_none()
-            && !escaped
-            && ch == '#'
-            && blank_before
-            && let Some(before) = line.get(..at)
-        {
-            return before;
-        }
-        match quote {
-            Some('"') if escaped => escaped = false,
-            Some('"') if ch == '\\' => escaped = true,
-            Some(mark) if ch == mark => quote = None,
-            Some(_) => {}
-            None if escaped => escaped = false,
-            None if ch == '\\' => escaped = true,
-            None if matches!(ch, '\'' | '"') => quote = Some(ch),
-            None => {}
-        }
-        blank_before = ch.is_whitespace();
-    }
-    line
+/// The rule-12 violations of `text`, the file at `rel`: one per line that holds a
+/// `curl` outside the bounded spelling.
+pub(crate) fn problems(rel: &str, text: &str) -> Vec<String> {
+    spelling::hits(text)
+        .into_iter()
+        .map(|line| {
+            format!(
+                "{rel}:{line} has a `curl` outside the one bounded spelling (`curl -q --globoff \
+                 --max-time <1-300> --fail --silent --show-error [--retry <1-5> \
+                 [--retry-all-errors] --retry-max-time <1-300>] [--location] [--header \"v\"]... \
+                 [--user-agent \"v\"] [--output \"v\"] -- \"url\"`), so a stalled server can hold \
+                 the job past its wall (run 45910843702); spell it that way, and reword a comment \
+                 that names it"
+            )
+        })
+        .collect()
 }
 
-/// The commands of `text` as a shell reads them: split at `| ; & ( ) \``,
-/// words split at blanks, with quotes and backslashes resolved so a quoted
-/// argument is one word whatever it holds.
-fn commands(text: &str) -> Vec<Vec<String>> {
-    let mut found: Vec<Vec<String>> = Vec::new();
-    let mut words: Vec<String> = Vec::new();
-    let mut word = String::new();
-    let mut open = false;
-    let mut quote: Option<char> = None;
-    let mut chars = text.chars();
-    while let Some(ch) = chars.next() {
-        if let Some(mark) = quote {
-            if ch == mark {
-                quote = None;
-            } else if ch == '\\' && mark == '"' {
-                match chars.next() {
-                    Some(next) if matches!(next, '"' | '\\' | '$' | '`') => word.push(next),
-                    Some(next) => {
-                        word.push('\\');
-                        word.push(next);
-                    }
-                    None => word.push('\\'),
-                }
-            } else {
-                word.push(ch);
-            }
-            continue;
-        }
-        match ch {
-            '\'' | '"' => {
-                quote = Some(ch);
-                open = true;
-            }
-            '\\' => {
-                open = true;
-                if let Some(next) = chars.next() {
-                    word.push(next);
-                }
-            }
-            _ if ch.is_whitespace() || matches!(ch, '|' | ';' | '&' | '(' | ')' | '`') => {
-                if open {
-                    words.push(std::mem::take(&mut word));
-                    open = false;
-                }
-                if !ch.is_whitespace() && !words.is_empty() {
-                    found.push(std::mem::take(&mut words));
-                }
-            }
-            _ => {
-                word.push(ch);
-                open = true;
-            }
-        }
-    }
-    if open {
-        words.push(word);
-    }
-    if !words.is_empty() {
-        found.push(words);
-    }
-    found
-}
-
-/// Whether `word` names `curl`: the last path component, split at either slash, is
-/// `curl` or, as a Windows runner finds it, `curl.exe` in any case.
-fn is_curl(word: &str) -> bool {
-    let mut parts = word.rsplit(['/', '\\']);
-    parts
-        .next()
-        .is_some_and(|name| name == "curl" || name.eq_ignore_ascii_case("curl.exe"))
-}
-
-/// Whether `value` is a deadline curl accepts: decimal digits with at most one
-/// point and a digit that is not zero. A value this reads wrong (an exponent, a
-/// `$VAR`) is refused, never taken as a bound.
-fn positive(value: &str) -> bool {
-    value.matches('.').count() <= 1
-        && value.chars().all(|ch| ch.is_ascii_digit() || ch == '.')
-        && value.chars().any(|ch| matches!(ch, '1'..='9'))
-}
-
-/// Whether `name` is a long option that takes no value, or the `--no-` form of one.
-fn bare_long(name: &str) -> bool {
-    LONG_BARE.contains(&name)
-        || name
-            .strip_prefix("no-")
-            .is_some_and(|rest| LONG_BARE.contains(&rest))
-}
-
-/// The next word, taken as the value of the option before it. When that word would
-/// set a deadline were the option bare, the deadline reads as none: an option the
-/// bare lists lack can then hide a deadline and refuse a fetch, never invent one.
-fn swallow<'a>(
-    args: &mut impl Iterator<Item = &'a String>,
-    last: &mut Option<bool>,
-) -> Option<&'a str> {
-    let word = args.next()?;
-    let short = word.strip_prefix('-').filter(|rest| !rest.starts_with('-'));
-    if word == "--max-time"
-        || word.starts_with("--max-time=")
-        || short.is_some_and(|flags| flags.contains('m'))
-    {
-        *last = Some(false);
-    }
-    Some(word.as_str())
-}
-
-/// Whether the arguments of one `curl` hold a real deadline as curl reads them: the
-/// last `--max-time N`, `--max-time=N`, `-m N`, `-mN` or `m` in a short cluster
-/// (`-fsSm 20`) wins, and zero is no limit. Every option outside the bare lists
-/// takes the next word, so `--stderr --max-time 5` names a file, not a deadline.
-fn bounds(args: &[String]) -> bool {
-    let mut last: Option<bool> = None;
-    let mut args = args.iter();
-    while let Some(arg) = args.next() {
-        if arg == "--" {
-            break;
-        }
-        if let Some(long) = arg.strip_prefix("--") {
-            let (name, attached) = match long.split_once('=') {
-                Some((name, value)) => (name, Some(value)),
-                None => (long, None),
-            };
-            if attached.is_none() && bare_long(name) {
+/// Every regular file under `TREES` by path from `root`, and a problem for each
+/// entry the walk does not read: a link or a special file. A tree the repo lacks
+/// holds nothing to run.
+fn tree_files(root: &Path) -> Result<(BTreeSet<String>, Vec<String>), ParityError> {
+    let mut files = BTreeSet::new();
+    let mut unread = Vec::new();
+    let mut dirs: Vec<String> = TREES.iter().map(|tree| (*tree).to_owned()).collect();
+    while let Some(dir) = dirs.pop() {
+        let path = root.join(&dir);
+        let kind = match path.symlink_metadata() {
+            Ok(meta) => meta.file_type(),
+            Err(cause)
+                if cause.kind() == std::io::ErrorKind::NotFound
+                    && TREES.contains(&dir.as_str()) =>
+            {
                 continue;
             }
-            let value = attached.or_else(|| swallow(&mut args, &mut last));
-            if name == "max-time" {
-                last = Some(value.is_some_and(positive));
+            Err(cause) => {
+                return fail(ParityError::Io { path, cause }, "bounded_fetch::tree_files");
             }
-        } else if let Some(cluster) = arg.strip_prefix('-') {
-            let mut flags = cluster.chars();
-            while let Some(flag) = flags.next() {
-                if SHORT_BARE.contains(flag) {
-                    continue;
-                }
-                let attached: String = flags.by_ref().collect();
-                let value = if attached.is_empty() {
-                    swallow(&mut args, &mut last)
-                } else {
-                    Some(attached.as_str())
-                };
-                if flag == 'm' {
-                    last = Some(value.is_some_and(positive));
-                }
-            }
-        }
-    }
-    last == Some(true)
-}
-
-/// Whether one command of a list or pipeline runs a `curl` with no deadline.
-/// Each `curl` word opens its own command, so one bound never covers the next.
-/// A word that holds blanks before the first `curl` is a script handed to
-/// another program (`bash -c "curl ..."`), and is read the same way.
-fn unbounded(words: &[String]) -> bool {
-    let mut args: Vec<String> = Vec::new();
-    let mut open = false;
-    for word in words {
-        if is_curl(word) {
-            if open && !bounds(&args) {
-                return true;
-            }
-            open = true;
-            args.clear();
-        } else if open {
-            args.push(word.clone());
-        } else if word.contains(char::is_whitespace)
-            && commands(word).iter().any(|inner| unbounded(inner))
-        {
-            return true;
-        }
-    }
-    open && !bounds(&args)
-}
-
-/// The rule-12 violations of `text`, the file at `rel`: one per logical line
-/// (backslash continuations joined) that holds a `curl` with no deadline,
-/// named by the line it starts on.
-pub(crate) fn problems(rel: &str, text: &str) -> Vec<String> {
-    let mut found = Vec::new();
-    let mut lines = text.lines().enumerate();
-    while let Some((index, line)) = lines.next() {
-        let mut command = code(line).to_owned();
-        while command.trim_end().ends_with('\\') {
-            let Some((_, next)) = lines.next() else {
-                break;
-            };
-            command = format!(
-                "{} {}",
-                command.trim_end().trim_end_matches('\\'),
-                code(next)
+        };
+        if kind.is_file() {
+            files.insert(dir);
+        } else if kind.is_dir() {
+            dirs.extend(
+                names(root, &dir)?
+                    .into_iter()
+                    .map(|name| format!("{dir}/{name}")),
             );
-        }
-        if commands(&command).iter().any(|words| unbounded(words)) {
-            found.push(format!(
-                "{rel}:{} has a `curl` with no `--max-time`, so a stalled server holds the job \
-                 past its wall (run 45910843702); bound every fetch",
-                index.saturating_add(1)
+        } else {
+            unread.push(format!(
+                "{dir} is a link or a special file, which rule 12 does not follow; commit the file \
+                 in place"
             ));
         }
     }
-    found
+    Ok((files, unread))
 }
 
 /// The names in `root`/`rel`, sorted so the verdict is the same on every host.
@@ -629,12 +343,14 @@ pub(crate) fn action_files(root: &Path) -> Result<Actions, ParityError> {
     })
 }
 
-/// The rule-12 violations of every workflow and action committed under `root`.
+/// The rule-12 violations of every file in the read set under `root`, each file
+/// read once.
 pub(crate) fn committed_problems(root: &Path) -> Result<Vec<String>, ParityError> {
-    let mut files = workflow_files(root)?;
     let actions = action_files(root)?;
+    let (mut files, mut found) = tree_files(root)?;
+    files.extend(workflow_files(root)?);
     files.extend(actions.files);
-    let mut found = actions.lost;
+    found.extend(actions.lost);
     for rel in files {
         found.extend(problems(&rel, &read(&root.join(&rel))?));
     }

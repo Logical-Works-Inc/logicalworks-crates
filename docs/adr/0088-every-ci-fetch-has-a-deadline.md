@@ -18,9 +18,10 @@ asset in under a second. The fetch had `--retry 5` but no `--max-time`, so each 
 ## Decision
 
 1. Every `curl` has a `--max-time`. The kache asset gets 30 s a try, with `--retry-all-errors`, which retries a timeout.
-2. Rule 12 refuses a `curl` with no `--max-time` or `-m`. It joins backslash continuations, ignores comments, and judges
-   each `curl` of a line alone, so one bound never covers the next. It reads every file under `.github/workflows` and
-   every `.github/actions/*/action.yml`, so a new workflow is held the day it lands.
+2. Rule 12 allows the name `curl` in one spelling only: `curl -q --globoff --max-time T`, T from 1 to 300, then a closed
+   list of options, `--` and one quoted URL (#1375). Any other `curl`, in code, a string or a comment, is refused, so
+   no quoting state is read and none can be misread. It reads every workflow, every action a workflow reaches and every
+   file under `.github/actions` and `scripts`, so a new file is held the day it lands.
 
 ## Alternatives rejected
 

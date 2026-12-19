@@ -55,7 +55,7 @@ use std::process::{Command, ExitCode, ExitStatus, Stdio};
 
 use plan::{
     Container, Run, SUITES, container_script, container_triple, dockerfile, host_triple, names,
-    nextest_platform, nextest_version, owner, rustflags_variable, suite_commands, target_rustflags,
+    nextest_version, owner, rustflags_variable, suite_commands, target_rustflags,
     toolchain_channel,
 };
 
@@ -247,11 +247,15 @@ fn read(path: &Path) -> Result<String, Failure> {
     }
 }
 
-/// The value of an environment variable, when set and not empty.
-fn setting(name: &str) -> Option<String> {
+/// The value of an environment variable, when set and not empty; a value that
+/// is not UTF-8 is an error, never read as unset.
+fn setting(name: &str) -> Result<Option<String>, Failure> {
     match std::env::var(name) {
-        Ok(found) if !found.is_empty() => Some(found),
-        Ok(_) | Err(_) => None,
+        Ok(found) if !found.is_empty() => Ok(Some(found)),
+        Ok(_) | Err(std::env::VarError::NotPresent) => Ok(None),
+        Err(error @ std::env::VarError::NotUnicode(_)) => {
+            fail(format!("{name}: {error}"), "setting")
+        }
     }
 }
 
@@ -281,9 +285,6 @@ fn run_in_container(suites: &[String], runs: &[Run]) -> Result<u8, Failure> {
         );
     };
     let arch = std::env::consts::ARCH;
-    let Some(platform) = nextest_platform(arch) else {
-        return fail(format!("no nextest build for {arch}"), "run_in_container");
-    };
     let version = printed("rustc", &["-vV"])?;
     let Some(host) = host_triple(&version) else {
         return fail("`rustc -vV` names no host".to_owned(), "run_in_container");
@@ -297,18 +298,18 @@ fn run_in_container(suites: &[String], runs: &[Run]) -> Result<u8, Failure> {
     if cfg!(target_os = "macos") {
         require_orbstack()?;
     }
-    let runner = setting("RUNNER_NAME");
+    let runner = setting("RUNNER_NAME")?;
     let docker_names = names(&toolchain, &owner(runner.as_deref()), suites);
     build_tools_image(&docker_names.image, &docker_names.tools_image)?;
     let flags_variable = rustflags_variable(&container_triple(arch));
-    let test_debug = match setting("CARGO_PROFILE_TEST_DEBUG") {
+    let test_debug = match setting("CARGO_PROFILE_TEST_DEBUG")? {
         Some(found) => found,
         None => "line-tables-only".to_owned(),
     };
     let root_text = root.display().to_string();
     let config_text = config.as_deref().map(|path| path.display().to_string());
     for run in runs {
-        let script = container_script(nextest, platform, &run.commands);
+        let script = container_script(nextest, &run.commands);
         let container = Container {
             names: &docker_names,
             root: &root_text,
@@ -353,7 +354,7 @@ fn execute(arguments: &[String]) -> Result<u8, Failure> {
     } else {
         arguments.to_vec()
     };
-    let partition = setting("PARTITION");
+    let partition = setting("PARTITION")?;
     let mut commands = Vec::new();
     for suite in &suites {
         match suite_commands(suite, partition.as_deref()) {

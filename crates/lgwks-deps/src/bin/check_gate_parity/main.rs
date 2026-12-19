@@ -44,7 +44,7 @@
 //!  10. The wrapper ships with the toolchain: the hosted action installs `clippy`
 //!      on every toolchain, for the `clippy-driver` the cargo config runs (`wrapper.rs`).
 //!  11. Only the required row waits on the doc tests, whose cache key is their own (#1095).
-//!  12. Every `curl` of every workflow and action has a `--max-time` (`bounded_fetch.rs`).
+//!  12. Every `curl` a workflow, an action or a script runs is the one bounded spelling (`bounded_fetch.rs`).
 //!
 //! Usage: `check-gate-parity [ROOT]`. Exit 0 when all rules hold.
 

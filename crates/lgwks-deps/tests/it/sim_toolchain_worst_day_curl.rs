@@ -3,7 +3,7 @@
 //! a fetch hidden after a quoted `#` or spelled `curl.exe`.
 //!
 //! Source: #1282 (PR #1365). Requirement proved: whatever spelling the runner reads
-//! as a `curl`, the gate judges the deadline curl itself applies.
+//! as a `curl`, the gate passes only the one bounded spelling, `BOUNDED`.
 
 use std::error::Error;
 use std::fs;
@@ -73,6 +73,15 @@ fn column(table: &[(&str, &str)]) -> Vec<String> {
 /// The address every story fetches.
 const URL: &str = "https://example.invalid/x";
 
+/// The words of the one bounded spelling before its value list.
+const BOUNDED: &str = "curl -q --globoff --max-time 20 --fail --silent --show-error";
+
+/// The bounded spelling with `options` before its `--`.
+fn bounded(options: &str) -> String {
+    let gap = if options.is_empty() { "" } else { " " };
+    format!("{BOUNDED}{gap}{options} -- \"{URL}\"")
+}
+
 #[test]
 fn sim_a_curl_whose_last_deadline_is_zero_is_refused_and_one_whose_last_is_real_is_not()
 -> TestResult {
@@ -80,7 +89,8 @@ fn sim_a_curl_whose_last_deadline_is_zero_is_refused_and_one_whose_last_is_real_
     // in the same command, adds `--max-time 0` "while debugging". curl takes the
     // last value and zero means no limit, so the fetch can hold the job past its
     // wall; a reader that stops at the first positive deadline calls it bounded.
-    // The mirror, a zero first and a real deadline last, is bounded and passes.
+    // Only the one bounded spelling passes, so the mirror, a zero first and a real
+    // deadline last, is refused too, and the bounded spelling with a zero is refused.
     let wins = [
         format!("curl -fsSL -m 20 -m 0 {URL}"),
         format!("curl -fsSL --max-time 20 --max-time 0 {URL}"),
@@ -97,12 +107,19 @@ fn sim_a_curl_whose_last_deadline_is_zero_is_refused_and_one_whose_last_is_real_
         format!("curl -fsSL -m 20 --proxy-tlsv1 -fsSm 0 {URL}"),
         format!("curl -fsSL -m 20 --metalink --max-time 0 {URL}"),
         format!("curl -fsSL -m 20 --a-flag-of-a-later-curl --max-time 0 {URL}"),
-    ];
-    let real = [
         format!("curl -fsSL -m 0 -m 20 {URL}"),
         format!("curl -fsSL --max-time 0 --max-time 20 {URL}"),
         format!("curl -fsSL -m 0 --max-time=20 {URL}"),
         format!("curl -fsSL --max-time 20 {URL}"),
+        bounded("--max-time 0"),
+        bounded("-m 0"),
+        bounded("").replace("--max-time 20", "--max-time 0"),
+        bounded("").replace("--max-time 20", "--max-time 301"),
+    ];
+    let real = [
+        bounded(""),
+        bounded("--retry 5 --retry-all-errors --retry-max-time 120 --location"),
+        bounded("--location --header \"Accept: x\" --output \"/tmp/x\""),
     ];
     let tree = Tree::new("worst-day-last-wins")?;
     let mut missed = judge_curls(&tree, "mixed", &wins, &real)?;
@@ -240,15 +257,22 @@ fn sim_a_valued_curl_option_swallows_the_flag_after_it_and_the_fetch_stays_unbou
     // file to write to, so `--max-time` is that file name and `5` is a second URL.
     // The fetch has no deadline, yet a reader that does not know `--stderr` takes a
     // value sees `--max-time 5`. curl 8.7.1 has about a hundred such options, and
-    // the short `-D` and `-U` are two more. With the value given before the
-    // deadline every one is bounded and passes.
+    // the short `-D` and `-U` are two more. The gate passes none of them: the
+    // bounded spelling takes no option but its own, given a value or not, so one
+    // put into it is refused as well, and so is the swallow review found,
+    // `--mail-rcpt-allowfails -e -m20`.
     let mut swallowed = Vec::new();
     let mut given = Vec::new();
     let flags = VALUED_LONG.iter().map(|name| format!("--{name}"));
     for flag in flags.chain(["-D", "-U"].map(str::to_owned)) {
         swallowed.push(format!("curl {flag} --max-time 5 {URL}"));
-        given.push(format!("curl {flag} v --max-time 5 {URL}"));
+        swallowed.push(format!("curl {flag} v --max-time 5 {URL}"));
+        if !["--output", "--header", "--user-agent"].contains(&flag.as_str()) {
+            swallowed.push(bounded(&format!("{flag} \"v\"")));
+        }
     }
+    swallowed.push(format!("curl -fsSL --mail-rcpt-allowfails -e -m20 {URL}"));
+    given.push(bounded(""));
     let tree = Tree::new("worst-day-valued")?;
     let missed = judge_curls(&tree, "options", &swallowed, &given)?;
     fs::remove_file(tree.root.join(".github/workflows/zz-curl.yml"))?;
@@ -303,16 +327,24 @@ fn sim_a_curl_after_a_quoted_hash_or_spelled_curl_exe_is_still_a_curl_with_no_de
     // deadline; a step on a Windows runner calls `curl.exe`. A reader that cuts the
     // line at the first ` #` (a shell keeps it inside the quotes) or matches the
     // word `curl` alone never sees the fetch, and it stalls past the wall exactly
-    // as run 45910843702 did. The same lines with a deadline pass.
+    // as run 45910843702 did. The same lines in the bounded spelling pass, but for
+    // `curl.exe`, which is not that spelling.
     let tree = Tree::new("worst-day-hash")?;
     let mut bare = vec![format!("curl -fsSL {URL}")];
     bare.extend(column(&HIDDEN_CURLS));
     let mut missed = judge_curls(&tree, "hidden", &bare, &[])?;
-    let timed: Vec<String> = bare
+    let (windows, timed): (Vec<String>, Vec<String>) = bare
         .iter()
-        .map(|line| line.replace("-fsSL", "-fsSL --max-time 20"))
-        .collect();
-    missed.extend(judge_curls(&tree, "with deadlines", &[], &timed)?);
+        .map(|line| line.replace(&format!("-fsSL {URL}"), &format!("-- \"{URL}\"")))
+        .map(|line| line.replace("curl -- ", &format!("{BOUNDED} -- ")))
+        .map(|line| {
+            line.replace(
+                "curl.exe -- ",
+                &format!("curl.exe{} -- ", BOUNDED.trim_start_matches("curl")),
+            )
+        })
+        .partition(|line| line.contains("curl.exe"));
+    missed.extend(judge_curls(&tree, "bounded", &windows, &timed)?);
     fs::remove_file(tree.root.join(".github/workflows/zz-curl.yml"))?;
     tree.finish()?;
     settle(missed, "a curl with no deadline got past rule 12 unseen")

@@ -98,15 +98,6 @@ pub(crate) fn nextest_version(output: &str) -> Option<&str> {
     output.lines().next()?.split_whitespace().nth(1)
 }
 
-/// The nextest release archive that suits a machine architecture.
-pub(crate) fn nextest_platform(arch: &str) -> Option<&'static str> {
-    match arch {
-        "aarch64" | "arm64" => Some("linux-arm"),
-        "x86_64" => Some("linux"),
-        _ => None,
-    }
-}
-
 /// The Linux triple that the container builds for.
 pub(crate) fn container_triple(arch: &str) -> String {
     let arch = if arch == "arm64" { "aarch64" } else { arch };
@@ -324,18 +315,19 @@ pub(crate) fn shell_line(command: &[String]) -> String {
 /// cargo never repairs one, so the next unpack fails with `File exists` (run
 /// 37673046041: tree-sitter-nix). The sweep removes the partials before
 /// anything builds: a directory with its `.cargo-ok` is a complete unpack and
-/// stays. The nextest the host runs is installed into the tools volume when
-/// the volume holds another version.
-pub(crate) fn container_script(nextest: &str, platform: &str, commands: &[Vec<String>]) -> String {
+/// stays. The nextest the host runs is built from the registry into the tools
+/// volume when the volume holds another version, so the script names no
+/// download host.
+pub(crate) fn container_script(nextest: &str, commands: &[Vec<String>]) -> String {
     let mut lines = vec![
         "set -euo pipefail".to_owned(),
         format!(
             "if [ -d {REGISTRY_SOURCES} ]; then find {REGISTRY_SOURCES} -mindepth 2 -maxdepth 2 -type d ! -exec test -e '{{}}/.cargo-ok' ';' -exec sh -c 'echo \"linux-container-tests: removing partial unpack $1\"; rm -rf \"$1\"' sh '{{}}' ';'; fi"
         ),
         format!(
-            "if [ \"$(/opt/tools/cargo-nextest --version 2>/dev/null | awk 'NR==1 {{print $2}}')\" != '{nextest}' ]; then curl -fsSL 'https://get.nexte.st/{nextest}/{platform}' | tar -xz -C /opt/tools; fi"
+            "if [ \"$(/opt/tools/bin/cargo-nextest --version 2>/dev/null | awk 'NR==1 {{print $2}}')\" != '{nextest}' ]; then cargo install --locked --quiet --root /opt/tools --version '={nextest}' cargo-nextest; fi"
         ),
-        "export PATH=/opt/tools:$PATH".to_owned(),
+        "export PATH=/opt/tools/bin:$PATH".to_owned(),
         "rustc --version".to_owned(),
     ];
     lines.extend(commands.iter().map(|command| shell_line(command)));
