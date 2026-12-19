@@ -301,11 +301,13 @@ fn one_fleet(seed: u64, plan: &Plan) -> Result<Vec<String>, Box<dyn Error>> {
             taken.get_mut(index),
             plan.owners.get(index),
         ) else {
+            lgwks_std::trace::debug!(index, "a fleet plan: returning an error to the caller");
             return Err(format!("the plan names owner {index}, past the fleet").into());
         };
         let step = *slot;
         *slot = slot.saturating_add(1);
         let Some(&take) = drawn.0.get(step) else {
+            lgwks_std::trace::debug!(index, "a fleet plan: returning an error to the caller");
             return Err(format!("the plan ran owner {index} past its steps").into());
         };
         problems.extend(step_owner(owner, take)?);

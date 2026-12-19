@@ -271,6 +271,8 @@ fn create(dir: &Path, boot: Option<&str>) -> io::Result<(File, PathBuf)> {
             }
             Err(error) => {
                 pinned.discard(OsStr::new(&staged));
+                #[cfg(feature = "trace")]
+                crate::trace::debug!(%error, path = %path.display(), "ledger: a staged record could not take its name");
                 return Err(error);
             }
         }

@@ -21,9 +21,11 @@ use crate::seeded_bytes::poll_within;
 pub(crate) fn sweep_clean(case: &Case, tag: &str, leases: &Path) -> Result<Swept, Box<dyn Error>> {
     let swept = run_sweeper(case, ENTRY, tag, leases)?;
     if !swept.held() {
+        lgwks_std::trace::debug!(tag, "sweep_clean: returning an error to the caller");
         return Err(format!("{tag}: the sweeper said {:?}, ok {}", swept.said, swept.ok).into());
     }
     if !wait_record_gone(leases, swept.pid)? {
+        lgwks_std::trace::debug!(tag, "sweep_clean: returning an error to the caller");
         return Err(format!("{tag}: the sweeper's own record was never removed").into());
     }
     Ok(swept)

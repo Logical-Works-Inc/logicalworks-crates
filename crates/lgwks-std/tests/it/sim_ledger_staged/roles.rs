@@ -247,7 +247,10 @@ impl Pipe {
                     .extend_from_slice(chunk.get(..n).ok_or("a read past its buffer")?),
                 Err(error) if error.kind() == ErrorKind::WouldBlock => break,
                 Err(error) if error.kind() == ErrorKind::Interrupted => {}
-                Err(error) => return Err(error.into()),
+                Err(error) => {
+                    lgwks_std::trace::debug!(%error, "a pipe read: returning an error to the caller");
+                    return Err(error.into());
+                }
             }
         }
         Ok(())
@@ -315,6 +318,7 @@ impl Owner {
         };
         let first = owner.hear()?;
         if first != "ready" {
+            lgwks_std::trace::debug!(tag, "Owner::start: returning an error to the caller");
             return Err(format!("{tag}: said {first:?} before it was ready").into());
         }
         Ok(owner)
@@ -333,6 +337,7 @@ impl Owner {
         let heard = poll_within(HEARD, || {
             let line = says.line()?;
             if line.is_none() && says.ended {
+                lgwks_std::trace::debug!("Owner::hear: returning an error to the caller");
                 return Err("its stdout closed".into());
             }
             Ok(line)
@@ -420,6 +425,7 @@ pub(crate) fn run_sweeper(
     let status = child.wait()?;
     ended?;
     if !finished {
+        lgwks_std::trace::debug!(tag, "a sweeper: returning an error to the caller");
         return Err(format!("{tag}: a sweep did not end").into());
     }
     Ok(Swept {
