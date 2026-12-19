@@ -99,9 +99,14 @@ runs:
         case "${ASKED}" in
           ""|nightly-*) if [ -n "${WARM}" ]; then pin="${WARM}"; fi ;;
         esac
-        if [ -z "${pin}" ]; then
-          # A multi-line string can hold a `[toolchain]` header, and rustup's file needs none: refuse it.
-          pin="$(awk -v sq="'" 'index($0, "\"\"\"") || index($0, sq sq sq) { exit 1 } /^[[:space:]]*\[/ { on = ($0 ~ /^[[:space:]]*\[toolchain\][[:space:]]*(#.*)?$/); next } on && /^[[:space:]]*channel[[:space:]]*=/ { v = $0; sub(/^[^=]*=[[:space:]]*/, "", v); q = substr(v, 1, 1); v = substr(v, 2); n = index(v, q); if ((q == "\"" || q == sq) && n > 1) { print substr(v, 1, n - 1); exit } }' rust-toolchain.toml)"
+        if [ -z "${pin}" ] && [ ! -f rust-toolchain.toml ]; then
+          echo "::error::no toolchain was passed and there is no rust-toolchain.toml"
+          exit 1
+        fi
+        # A multi-line string can hold a `[toolchain]` header, and rustup's file needs none: refuse it.
+        if [ -z "${pin}" ] && ! pin="$(awk -v sq="'" 'index($0, "\"\"\"") || index($0, sq sq sq) { exit 1 } /^[[:space:]]*\[/ { on = ($0 ~ /^[[:space:]]*\[toolchain\][[:space:]]*(#.*)?$/); next } on && /^[[:space:]]*channel[[:space:]]*=/ { v = $0; sub(/^[^=]*=[[:space:]]*/, "", v); q = substr(v, 1, 1); v = substr(v, 2); n = index(v, q); if ((q == "\"" || q == sq) && n > 1) { print substr(v, 1, n - 1); exit } }' rust-toolchain.toml)"; then
+          echo "::error::rust-toolchain.toml holds a multi-line string, so its tables cannot be read line by line"
+          exit 1
         fi
         if [ -z "${pin}" ]; then
           echo "::error::no toolchain was passed and rust-toolchain.toml names no channel"
@@ -185,6 +190,11 @@ runs:
         toolchain_value() {
           awk -v key="$2" -v sq="'" '/^[[:space:]]*\[/ { on = ($0 ~ /^[[:space:]]*\[[[:space:]]*toolchain[[:space:]]*\][[:space:]]*(#.*)?$/); next } on && $0 ~ ("^[[:space:]]*" key "[[:space:]]*=") { v = $0; sub(/^[^=]*=[[:space:]]*/, "", v); q = substr(v, 1, 1); v = substr(v, 2); n = index(v, q); if ((q == "\"" || q == sq) && n > 1) { print substr(v, 1, n - 1); exit } }' "$1"
         }
+        # The same refusal as the resolve step: a multi-line string can hold a decoy header.
+        if grep -qF -e '"""' -e "'''" rust-toolchain.toml; then
+          echo "::error::rust-toolchain.toml holds a multi-line string, so its tables cannot be read line by line"
+          exit 1
+        fi
         pinned="$(toolchain_value rust-toolchain.toml channel)"
         release="$(toolchain_value scripts/gate-lanes.toml release)"
         if [ "${PIN}" = "${release}" ]; then

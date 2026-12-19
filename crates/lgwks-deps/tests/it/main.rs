@@ -306,6 +306,9 @@ mod sim_toolchain_stranger_reader;
 /// The toolchain gate over every spelling of a local action's path the runner follows.
 #[cfg(unix)]
 mod sim_toolchain_stranger_uses;
+/// Every reader of the toolchain file and the warm over drawn files: decoy tables, refusals in the runner's words, the pin check, and the warm's faults.
+#[cfg(unix)]
+mod sim_toolchain_table_readers;
 /// The toolchain warm step under bash: a real nightly bumps the date alone, anything else is refused.
 #[cfg(unix)]
 mod sim_toolchain_warm;
