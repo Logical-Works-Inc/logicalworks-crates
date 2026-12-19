@@ -270,12 +270,15 @@ fn a_warm_run_moves_the_nightly_jobs_and_leaves_the_release_on_stable() -> TestR
     Ok(())
 }
 
-/// A cold row runs near its time budget, so a job can compile its whole build
-/// and still fail: the docs.rs row of warm run 50515789390 took 307.8 s of 300.
-/// A run that saved only on success left that row cold in the merge queue,
-/// where it failed again. So every run, warm or not, saves a failed job's build.
+/// A warm run whose nightly fails to build the unbumped tree (a deny lint that
+/// fires under it, a moved API) has compiled part of the dependency build. Saved,
+/// that part is an exact hit for the bump's own key, so the bump never falls back
+/// to main's whole build and rust-cache never saves over it until Cargo.lock
+/// moves. So a warm run saves only a build that passed, or one ci-local vouches
+/// for (`cache_grant`); any other run keeps saving its partial build, which the
+/// next main push replaces.
 #[test]
-fn every_run_saves_the_build_of_a_failed_job() -> TestResult {
+fn a_warm_run_that_fails_saves_no_dependency_build() -> TestResult {
     let action = read(".github/actions/hosted-rust/action.yml")?;
     let step: Vec<&str> = action
         .lines()
@@ -290,8 +293,8 @@ fn every_run_saves_the_build_of_a_failed_job() -> TestResult {
         .collect();
     assert_eq!(
         saves,
-        ["cache-on-failure: \"true\""],
-        "the rust-cache step saves the build of a failed job on every run"
+        ["cache-on-failure: ${{ steps.warm.outputs.toolchain == '' }}"],
+        "the rust-cache step saves a failed build only when the run warms nothing"
     );
     Ok(())
 }

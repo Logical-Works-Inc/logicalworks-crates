@@ -308,13 +308,11 @@ runs:
         # cold, so a second run's cache hit proves nothing. A job whose build
         # does not set the wall saves nothing either (`save-cache`, ADR 0041).
         save-if: ${{ github.ref == 'refs/heads/main' && inputs.save-cache == 'true' }}
-        # Every run saves a failed job's build. A cold row runs near its time
-        # budget: the docs.rs row compiled its whole build, failed 307.8 s
-        # against 300 and saved nothing in warm run 50515789390, so its merge
-        # queue row stayed cold and failed too. A partial build saved by a run
-        # whose compile failed costs less: an edit to rust-toolchain.toml or
-        # Cargo.lock moves the key, and the next build replaces it.
-        cache-on-failure: "true"
+        # A warm run that fails built only part of the bump's dependencies; saved,
+        # that part would be the bump's exact hit and never be replaced. A warm
+        # job whose ci-local lanes all passed and broke only the wall budget
+        # built everything, so ci-local turns saving back on (`cache_grant`).
+        cache-on-failure: ${{ steps.warm.outputs.toolchain == '' }}
     # A pull request that moves a registry package misses the exact key, and
     # every shard compiled cold: #923 added loom to Cargo.lock, slice 6 built
     # for 2 m 34 s against main's 44 s, and the run walled at 312 s (run
