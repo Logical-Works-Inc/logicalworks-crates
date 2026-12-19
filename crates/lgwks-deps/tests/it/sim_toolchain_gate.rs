@@ -427,6 +427,20 @@ fn every_toolchain_a_workflow_passes_is_the_quoted_release() -> TestResult {
 }
 
 #[test]
+fn another_nightly_is_a_different_real_day_for_every_pinned_day() -> TestResult {
+    // Story: Dependabot moves the pin to the 19th, and the bump test asks for
+    // another nightly; day 33 is no day, so the gate refused the bump itself.
+    for day in 1..=31_u32 {
+        let pinned = format!("nightly-2027-02-{day:02}");
+        let moved = another(&pinned)?;
+        let tail: u32 = moved.rsplit('-').next().ok_or("a dated name")?.parse()?;
+        assert_ne!(moved, pinned, "day {day} must move");
+        assert!((1..=28).contains(&tail), "{pinned} moved to {moved}");
+    }
+    Ok(())
+}
+
+#[test]
 fn bumping_the_one_date_moves_every_reader_together() -> TestResult {
     // Story: the Director changes the date in rust-toolchain.toml and nothing else,
     // as the issue promises. The gate still passes, the local runner still lists
