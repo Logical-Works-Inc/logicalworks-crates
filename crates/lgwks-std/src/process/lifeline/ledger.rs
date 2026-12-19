@@ -40,6 +40,10 @@ pub(super) const PATH_VAR: &str = "LGWKS_LEASE_PATH";
 /// The suffix of a record file.
 const SUFFIX: &str = ".lease";
 
+/// The suffix of a record still being made: a sweep never reads one as a
+/// record, and removes one only once no owner holds its lock (#1385).
+const STAGED: &str = ".lease-staged";
+
 /// The first line of every record.
 const HEADER: &str = "lgwks-lease 1";
 
@@ -218,11 +222,20 @@ fn create(dir: &Path, boot: Option<&str>) -> io::Result<(File, PathBuf)> {
         Ok(since) => since.as_nanos(),
         Err(before) => before.duration().as_nanos(),
     };
+    let head = match boot {
+        Some(boot) => format!("{HEADER}\nboot {boot}\n"),
+        None => format!("{HEADER}\n"),
+    };
+    // A record is made under a staged name, locked and headed, and only then
+    // linked to its record name. Made under the record name, a sweep in
+    // another process could lock it before its owner did and take it for
+    // dead, and the owner lost its record (#1385).
     for attempt in 0..16_u32 {
         let pid = std::process::id();
+        let staged = format!("{pid}-{nanos}-{attempt}{STAGED}");
         let name = format!("{pid}-{nanos}-{attempt}{SUFFIX}");
         let path = dir.join(&name);
-        let mut file = match pinned.create(OsStr::new(&name)) {
+        let mut file = match pinned.create(OsStr::new(&staged)) {
             Ok(file) => file,
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
             Err(error) => {
@@ -231,22 +244,38 @@ fn create(dir: &Path, boot: Option<&str>) -> io::Result<(File, PathBuf)> {
                 return Err(error);
             }
         };
-        if let Err(error) = file.try_lock() {
-            #[cfg(feature = "trace")]
-            crate::trace::debug!(%error, path = %path.display(), "ledger: a fresh record could not be locked");
-            let shown = path.display();
-            return Err(refuse(
-                io::ErrorKind::WouldBlock,
-                format!("ledger: a fresh record {shown} could not be locked: {error}"),
-            ));
+        match file.try_lock() {
+            Ok(()) => {}
+            // A sweep holds the staged file and removes it: the next name.
+            Err(fs::TryLockError::WouldBlock) => continue,
+            Err(fs::TryLockError::Error(error)) => {
+                #[cfg(feature = "trace")]
+                crate::trace::debug!(%error, path = %path.display(), "ledger: a fresh record could not be locked");
+                let shown = path.display();
+                return Err(refuse(
+                    io::ErrorKind::WouldBlock,
+                    format!("ledger: a fresh record {shown} could not be locked: {error}"),
+                ));
+            }
         }
-        let head = match boot {
-            Some(boot) => format!("{HEADER}\nboot {boot}\n"),
-            None => format!("{HEADER}\n"),
-        };
         file.write_all(head.as_bytes())?;
         durable(&file)?;
-        return Ok((file, path));
+        match pinned.settle(OsStr::new(&staged), OsStr::new(&name)) {
+            Ok(()) => return Ok((file, path)),
+            // A peer removed the staged file: the next name.
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            // The name is taken: the next name.
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                pinned.discard(OsStr::new(&staged));
+                continue;
+            }
+            Err(error) => {
+                pinned.discard(OsStr::new(&staged));
+                #[cfg(feature = "trace")]
+                crate::trace::debug!(%error, path = %path.display(), "ledger: a staged record could not take its name");
+                return Err(error);
+            }
+        }
     }
     Err(refuse(
         io::ErrorKind::AlreadyExists,
@@ -691,6 +720,23 @@ pub(super) fn sweep(dir: &Path, boot: Option<&str>, host: &impl Host) -> Swept {
         match pinned.remove(&record.name) {
             Ok(()) => swept.records = swept.records.saturating_add(1),
             Err(error) => note(&error, "a swept record's removal"),
+        }
+    }
+    // A staged record holds no lease: one no owner locks was left by a
+    // creator that died or moved on, and is only removed.
+    for name in pinned.names(STAGED, MAX_RECORDS) {
+        let file = match pinned.record(&name) {
+            Ok(file) => file,
+            Err(error) => {
+                note(&error, "a staged record open");
+                continue;
+            }
+        };
+        if file.try_lock().is_ok()
+            && pinned.names_file(&file, &name)
+            && let Err(error) = pinned.remove(&name)
+        {
+            note(&error, "a staged record's removal");
         }
     }
     swept

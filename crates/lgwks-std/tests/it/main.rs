@@ -113,6 +113,7 @@ mod sim_join_all;
 mod sim_json;
 mod sim_kernel_owners;
 mod sim_leb128;
+mod sim_ledger_staged;
 #[cfg(feature = "legacy")]
 mod sim_legacy_access;
 #[cfg(feature = "legacy")]
