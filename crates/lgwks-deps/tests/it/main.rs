@@ -132,6 +132,14 @@ mod lgwks_scratch;
 #[path = "../support/kache_world.rs"]
 mod kache_world;
 
+/// A fake repository's `gh`, kept in files, for the warm workflow's simulations.
+#[cfg(unix)]
+#[path = "../support/dependabot_fake_gh.rs"]
+mod dependabot_fake_gh;
+/// A repository, a runner and the warm workflow's two scripts, for the simulations.
+#[cfg(unix)]
+#[path = "../support/dependabot_rig.rs"]
+mod dependabot_rig;
 /// A cache store, a run history and a fake `gh`, and the pruner's step run against them.
 #[cfg(unix)]
 #[path = "../support/prune_world.rs"]
@@ -213,6 +221,18 @@ mod sim_dependabot_merge_secret_scope;
 /// The merge step's script at the edges of its inputs: a blank secret, an address that is an option.
 #[cfg(unix)]
 mod sim_dependabot_merge_step_edges;
+/// The Dependabot warm workflow's scripts under bash, with a recording `gh` (#1382).
+#[cfg(unix)]
+mod sim_dependabot_warm;
+/// Mangled values, the guards and the names that join the warm workflow's files.
+#[cfg(unix)]
+mod sim_dependabot_warm_hostile;
+/// Drawn repositories for the warm workflow, judged by a model written from the story.
+#[cfg(unix)]
+mod sim_dependabot_warm_model;
+/// The warm workflow against a repository that answers like GitHub does.
+#[cfg(unix)]
+mod sim_dependabot_warm_world;
 mod sim_dependency_policy;
 /// Every indexed member held to the docs.rs lane under seeded drift.
 mod sim_docs_index;

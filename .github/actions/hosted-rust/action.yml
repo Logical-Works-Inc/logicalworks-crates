@@ -309,7 +309,9 @@ runs:
         # does not set the wall saves nothing either (`save-cache`, ADR 0041).
         save-if: ${{ github.ref == 'refs/heads/main' && inputs.save-cache == 'true' }}
         # A warm run that fails built only part of the bump's dependencies; saved,
-        # that part would be the bump's exact hit and never be replaced.
+        # that part would be the bump's exact hit and never be replaced. A warm
+        # job whose ci-local lanes all passed and broke only the wall budget
+        # built everything, so ci-local turns saving back on (`cache_grant`).
         cache-on-failure: ${{ steps.warm.outputs.toolchain == '' }}
     # A pull request that moves a registry package misses the exact key, and
     # every shard compiled cold: #923 added loom to Cargo.lock, slice 6 built

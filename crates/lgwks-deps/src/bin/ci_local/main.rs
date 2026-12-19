@@ -42,6 +42,7 @@
 //! the run took longer than [`WALL_BUDGET`]; 2 usage or manifest error.
 
 mod builtins;
+mod cache_grant;
 #[path = "../shared/children.rs"]
 mod children;
 #[path = "../shared/console.rs"]
@@ -563,6 +564,7 @@ pub(crate) fn run(arguments: &[String], console: &Console) -> u8 {
         .iter()
         .filter(|result| matches!(result.status, Status::Fail | Status::Blocked))
         .collect();
+    cache_grant::settle(console, !refused.is_empty(), slow);
     if refused.is_empty() {
         return u8::from(slow);
     }

@@ -274,8 +274,9 @@ fn a_warm_run_moves_the_nightly_jobs_and_leaves_the_release_on_stable() -> TestR
 /// fires under it, a moved API) has compiled part of the dependency build. Saved,
 /// that part is an exact hit for the bump's own key, so the bump never falls back
 /// to main's whole build and rust-cache never saves over it until Cargo.lock
-/// moves. So a warm run saves only a build that passed; any other run keeps
-/// saving its partial build, which the next main push replaces.
+/// moves. So a warm run saves only a build that passed, or one ci-local vouches
+/// for (`cache_grant`); any other run keeps saving its partial build, which the
+/// next main push replaces.
 #[test]
 fn a_warm_run_that_fails_saves_no_dependency_build() -> TestResult {
     let action = read(".github/actions/hosted-rust/action.yml")?;
