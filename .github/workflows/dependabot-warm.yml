@@ -1,0 +1,140 @@
+name: dependabot-warm
+
+# A toolchain bump changes every dependency cache key, so each row of its pull
+# request compiles every dependency cold and passes the 5-minute limit (#1382,
+# run 50489070386). `warm` asks ci.yml for its warm run of the bumped nightly
+# on main (#1371), which saves the caches the rows look up. `retest` runs the
+# bump's failed jobs again once that warm run ends in success or failure: a cold
+# row can pass its time budget and fail, yet it saves its build (run
+# 50515789390, docs.rs at 307.8 s of 300). No job checks out or runs pull
+# request code: only a dated nightly, checked by pattern, crosses.
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize]
+    paths: [rust-toolchain.toml]
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+    branches: [main]
+
+permissions: {}
+
+concurrency:
+  group: dependabot-warm-${{ github.event.pull_request.number || github.event.workflow_run.id }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  warm:
+    # The author and the actor are both the bot, as in dependabot-merge.yml.
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.user.login == 'dependabot[bot]' &&
+      github.actor == 'dependabot[bot]'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - name: Ask for the warm run of the bumped nightly
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if ! [[ "${HEAD}" =~ ^[0123456789abcdef]{40}$ ]]; then
+            echo "::error::the pull request has no plain head commit"
+            exit 1
+          fi
+          channel=$(gh api -H 'Accept: application/vnd.github.raw+json' \
+            "repos/${GITHUB_REPOSITORY}/contents/rust-toolchain.toml?ref=${HEAD}" \
+            | LC_ALL=C sed -n 's/^channel = "\(nightly-[0123456789]\{4\}-[0123456789]\{2\}-[0123456789]\{2\}\)"$/\1/p')
+          if ! [[ "${channel}" =~ ^nightly-[0123456789]{4}-[0123456789]{2}-[0123456789]{2}$ ]]; then
+            echo "::notice::rust-toolchain.toml names no single dated nightly; nothing to warm"
+            exit 0
+          fi
+          export TITLE="warm ${channel}"
+          held=$(gh run list --repo "${GITHUB_REPOSITORY}" --workflow ci.yml --event workflow_dispatch \
+            --branch main --limit 100 --json displayTitle,status,conclusion \
+            --jq '[.[] | select(.displayTitle == env.TITLE and (.status != "completed" or .conclusion == "success"))] | length')
+          if [ "${held}" != 0 ]; then
+            echo "${TITLE} is already running or done"
+            exit 0
+          fi
+          gh workflow run ci.yml --repo "${GITHUB_REPOSITORY}" --ref main -f toolchain="${channel}"
+          echo "asked for ${TITLE}"
+
+  retest:
+    if: >-
+      github.event_name == 'workflow_run' &&
+      github.event.workflow_run.event == 'workflow_dispatch' &&
+      (github.event.workflow_run.conclusion == 'success' || github.event.workflow_run.conclusion == 'failure') &&
+      startsWith(github.event.workflow_run.display_title, 'warm nightly-')
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Run the failed jobs of each bump to the warmed nightly again
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TITLE: ${{ github.event.workflow_run.display_title }}
+        run: |
+          channel="${TITLE#warm }"
+          if ! [[ "${channel}" =~ ^nightly-[0123456789]{4}-[0123456789]{2}-[0123456789]{2}$ ]]; then
+            echo "::notice::the run title names no dated nightly"
+            exit 0
+          fi
+          prs=$(gh pr list --repo "${GITHUB_REPOSITORY}" --author 'app/dependabot' --state open \
+            --limit 100 --json number,headRefOid --jq '.[] | "\(.number) \(.headRefOid)"')
+          failed=0
+          # The list arrives on fd 3, so no gh call inside can read it from stdin.
+          while read -r number head <&3; do
+            [ -n "${number}" ] || continue
+            if ! [[ "${number}" =~ ^[0123456789]+$ && "${head}" =~ ^[0123456789abcdef]{40}$ ]]; then
+              echo "::warning::a pull request has no plain number and head commit"
+              continue
+            fi
+            # One pull request's error is counted, not allowed to skip the rest.
+            if ! asked=$(gh api -H 'Accept: application/vnd.github.raw+json' \
+              "repos/${GITHUB_REPOSITORY}/contents/rust-toolchain.toml?ref=${head}" \
+              | LC_ALL=C sed -n 's/^channel = "\(nightly-[0123456789]\{4\}-[0123456789]\{2\}-[0123456789]\{2\}\)"$/\1/p'); then
+              echo "::error::pull request ${number}: its rust-toolchain.toml could not be read"
+              failed=$((failed + 1))
+              continue
+            fi
+            [ "${asked}" = "${channel}" ] || continue
+            if ! run=$(gh run list --repo "${GITHUB_REPOSITORY}" --workflow ci.yml --event pull_request \
+              --commit "${head}" --limit 1 --json databaseId,status,conclusion \
+              --jq '.[] | "\(.databaseId) \(.status) \(.conclusion)"'); then
+              echo "::error::pull request ${number}: its ci runs could not be listed"
+              failed=$((failed + 1))
+              continue
+            fi
+            read -r id status conclusion <<< "${run}"
+            if ! [[ "${id}" =~ ^[0123456789]+$ ]]; then
+              echo "pull request ${number}: no ci run for ${head}"
+              continue
+            fi
+            case "${status}:${conclusion}" in
+              completed:failure | completed:cancelled | completed:timed_out)
+                if gh run rerun "${id}" --failed --repo "${GITHUB_REPOSITORY}"; then
+                  echo "pull request ${number}: run ${id} runs its failed jobs again"
+                else
+                  echo "::error::pull request ${number}: run ${id} could not run again"
+                  failed=$((failed + 1))
+                fi
+                ;;
+              *) echo "pull request ${number}: run ${id} is ${status} ${conclusion}" ;;
+            esac
+          done 3<<< "${prs}"
+          if [ "${failed}" != 0 ]; then
+            echo "::error::${failed} pull request(s) could not be run again"
+            exit 1
+          fi

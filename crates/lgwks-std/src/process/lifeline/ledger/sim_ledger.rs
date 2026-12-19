@@ -563,3 +563,69 @@ fn sim_ledger_reads_the_image_a_device_is_attached_from() {
     assert_eq!(image_in(info, "/dev/disk1"), None);
     assert_eq!(image_in(info, "/dev/disk6s"), None);
 }
+
+/// Records made beside a sweep that runs without a pause.
+const RACED_CREATES: u32 = 400;
+
+/// Source: in CI a smoke test's lease record fell back to its TMPDIR (run
+/// 50524595120, `residue: ... lgwks-leases-0`): a parallel test's sweep locked
+/// the fresh record before its creator did, so the create was refused (#1385).
+/// Requirement: a sweep running beside record creation never refuses a create
+/// and never takes a live owner's record, and a dead creator's staged file is
+/// removed by the next sweep.
+#[test]
+fn sim_ledger_a_sweep_beside_a_create_never_takes_the_fresh_record() -> io::Result<()> {
+    use std::os::unix::fs::PermissionsExt as _;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let dir = private_dir("lgwks-ledger-race")?;
+    let stop = AtomicBool::new(false);
+    let mut failures = Vec::new();
+    std::thread::scope(|scope| {
+        let sweeper = scope.spawn(|| {
+            let host = Model {
+                calls: RefCell::new(Vec::new()),
+                images: BTreeMap::new(),
+            };
+            while !stop.load(Ordering::Relaxed) {
+                sweep(&dir.0, Some(BOOT), &host);
+            }
+        });
+        for round in 0..RACED_CREATES {
+            match super::create(&dir.0, Some(BOOT)) {
+                Ok((file, path)) if path.is_file() => drop(file),
+                Ok((_, path)) => failures.push(format!("{round}: {} was taken", path.display())),
+                Err(error) => failures.push(format!("{round}: refused: {error}")),
+            }
+        }
+        stop.store(true, Ordering::Relaxed);
+        if sweeper.join().is_err() {
+            failures.push("the sweeper panicked".to_owned());
+        }
+    });
+    assert!(failures.is_empty(), "{failures:#?}");
+    let host = Model {
+        calls: RefCell::new(Vec::new()),
+        images: BTreeMap::new(),
+    };
+    let (live, path) = super::create(&dir.0, Some(BOOT))?;
+    fs::write(dir.0.join("1-1-0.lease-staged"), "lgwks-lease 1\n")?;
+    fs::set_permissions(
+        dir.0.join("1-1-0.lease-staged"),
+        fs::Permissions::from_mode(0o600),
+    )?;
+    sweep(&dir.0, Some(BOOT), &host);
+    let mut left: Vec<String> = fs::read_dir(&dir.0)?
+        .map(|entry| entry.map(|entry| entry.file_name().to_string_lossy().into_owned()))
+        .collect::<io::Result<_>>()?;
+    left.sort();
+    let own = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned());
+    assert_eq!(
+        left,
+        own.into_iter().collect::<Vec<_>>(),
+        "only the live record is left"
+    );
+    drop(live);
+    Ok(())
+}
