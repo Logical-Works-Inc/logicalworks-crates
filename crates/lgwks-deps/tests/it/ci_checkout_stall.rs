@@ -192,7 +192,8 @@ fn a_stalled_server_ends_git_within_the_workflow_bound() -> TestResult {
     let (limit, time) = bound(&ci).ok_or("ci.yml sets no stall bound")?;
     let listener = TcpListener::bind("127.0.0.1:0")?;
     let port = listener.local_addr()?.port();
-    let home = std::env::temp_dir().join(format!("lgwks-stall-{}-{port}", std::process::id()));
+    let nonce = u64::from_le_bytes(lgwks_std::random::bytes::<8>()?);
+    let home = std::env::temp_dir().join(format!("lgwks-stall-{nonce:016x}"));
     std::thread::scope(|scope| -> TestResult {
         // Hold the connection open, reading and never writing, until git leaves.
         // The read deadline bounds a peer that never closes.
