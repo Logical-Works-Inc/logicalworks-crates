@@ -210,6 +210,9 @@ runs:
             *) rustup toolchain uninstall "${installed}" ;;
           esac
         done
+        # A later `+<toolchain>` or `rustup run` now fails instead of installing a
+        # second toolchain; one-toolchain proves none arrived another way.
+        rustup set auto-install disable
     # On the nightly every pull request builds with the parallel front end, one
     # thread per core (nightly defaults to 2). Cranelift is off: on these arm64
     # runners a cranelift crate leaves `fp-armv8` off where LLVM's std has it on,

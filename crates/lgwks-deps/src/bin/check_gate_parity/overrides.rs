@@ -1,34 +1,86 @@
-//! Rule 4, its second half: no workflow or composite action selects a
-//! toolchain past rule 4's `toolchain:` pins.
+//! Rule 4, its second half: no workflow, composite action, script or cargo
+//! config selects a toolchain or a compiler past rule 4's `toolchain:` pins.
 //!
-//! rustup obeys a `+<toolchain>` argument and the `RUSTUP_TOOLCHAIN` variable
-//! before `rust-toolchain.toml`, and `rustup default`, `override` and `run` move
-//! the toolchain later commands build on. Any of them in a release job builds
-//! the release's proof on a toolchain the gate never read. hosted-rust is the
-//! one owner of selection: it resolves the pin from its input or
-//! `rust-toolchain.toml` alone (`sim_toolchain_worst_day_readers`). Every other
-//! file is read whole, comments too, after its quotes and backslashes are
-//! dropped, so `"+"nightly`, `RUSTUP_\TOOLCHAIN` and a key in any letter case
-//! read as rustup reads them. A name built at run time (`RUS${x}TUP_TOOLCHAIN`)
-//! is no text and stays outside this rule: #1377.
+//! The closure is at run time. hosted-rust, the one owner of selection,
+//! uninstalls every toolchain but its pin and turns rustup's auto-install off,
+//! and this rule refuses hosted-rust without that line. A release job then ends
+//! its build in one-toolchain (`release_jobs.rs` requires it), which fails the
+//! job unless rustup holds the release alone, no compiler variable is set, and
+//! the `rustc` on `PATH` is the release's. So a second toolchain a command,
+//! action or script installed, or a job-wide path to another compiler, fails it.
+//!
+//! Text is read to refuse what one step could do and undo before that proof.
+//! Every workflow, composite action but hosted-rust and one-toolchain, file
+//! under `scripts/` and the root's `.cargo/config.toml` is read whole, comments
+//! too, after quotes and backslashes are dropped. Refused: each rustup verb outside `READ_ONLY` (the
+//! first word after `rustup` that is no flag, across `\` continuations); each
+//! `RUSTUP_` variable; the rustup installer; each `+` word that can name a
+//! toolchain, a path included; any use but a read or an empty value of a
+//! `SELECTING` name or `build.` key; any mention of `GITHUB_PATH`; and the
+//! same for a `STEERING` name (cargo's wrappers, `PATH`) outside a workflow's
+//! jobs `release_jobs` does not name. A name built at run time, a cargo config
+//! written by a step, and a toolchain fetched past rustup are #1377.
 
 use crate::lanes::Manifest;
 
-/// The `+<toolchain>` words a named job may pass besides `+<release>`, each as
-/// (workflow, job, word). `miri_unsafe` runs Miri, which needs a dated nightly
-/// of its own and builds no artifact; `image` proves the CI image carries the
-/// channel it read from `rust-toolchain.toml`. An entry whose job
-/// `release_jobs` names counts for nothing.
+/// The words a named job may pass besides `+<release>`, each as (file, job,
+/// word): a `+<toolchain>` word, `rustup <verb>` or a `STEERING` name. A file
+/// outside the workflows has no jobs, and its entry names the job `""`.
+/// `miri_unsafe` and the `miri` lane of `scripts/gate-lanes.toml` run Miri,
+/// which installs a dated nightly of its own and builds no artifact; `image`
+/// proves the CI image carries the channel it read from `rust-toolchain.toml`.
+/// `.cargo/config.toml` runs clippy-driver ahead of each workspace compile;
+/// `scripts/ci-local.sh` sets `PATH` for a local run no release job makes. An
+/// entry whose job `release_jobs` names counts for nothing.
 const EXCEPTIONS: &[(&str, &str, &str)] = &[
     ("ci.yml", "miri_unsafe", "+nightly-2026-10-01"),
+    ("ci.yml", "miri_unsafe", "rustup toolchain"),
     ("ci-image.yml", "image", "+${pinned}"),
+    ("scripts/gate-lanes.toml", "", "+nightly-2026-10-01"),
+    ("scripts/gate-lanes.toml", "", "rustup toolchain"),
+    (".cargo/config.toml", "", "RUSTC_WORKSPACE_WRAPPER"),
+    ("scripts/ci-local.sh", "", "PATH"),
 ];
 
 /// The commands whose `+` flag is no toolchain: `chmod +x` and `set +e`.
 const PLUS_FLAGS: &[&str] = &["chmod", "set"];
 
-/// The rustup verbs that select the toolchain later commands build on.
-const SELECTING: &[&str] = &["default", "override", "run"];
+/// The rustup verbs that neither install, remove nor select a toolchain, nor
+/// change rustup's settings. Any other verb, an expansion included, is refused:
+/// `default`, `install`, `override`, `run`, `self`, `set`, `uninstall`,
+/// `update` and each verb rustup adds later.
+const READ_ONLY: &[&str] = &[
+    "check",
+    "completions",
+    "component",
+    "doc",
+    "help",
+    "man",
+    "show",
+    "target",
+    "which",
+];
+
+/// The one `rustup toolchain` verb that changes nothing.
+const TOOLCHAIN_READ: &str = "list";
+
+/// Where the reading of a rustup command's verb stands within one line.
+#[derive(Clone, Copy)]
+enum Verb {
+    /// No rustup command is open.
+    Closed,
+    /// A `rustup` word was read; its verb is the next word that is no flag.
+    Due,
+    /// `rustup toolchain` was read; its verb is the next word that is no flag.
+    Toolchain,
+}
+
+/// The action a release job ends in. It reads the names this rule refuses
+/// others to set, and builds nothing, so it is read by nothing here.
+const PROOF_REL: &str = ".github/actions/one-toolchain/action.yml";
+
+/// The line hosted-rust runs after it uninstalls every toolchain but its pin.
+const NO_AUTO_INSTALL: &str = "rustup set auto-install disable";
 
 /// The job each line of `text` sits in: from a `  <job>:` key under the
 /// top-level `jobs:` to the next such key or top-level key.
@@ -51,17 +103,22 @@ fn jobs_by_line(text: &str) -> Vec<Option<&str>> {
     found
 }
 
+/// The word `words` puts where a backtick or an operator ended a command.
+const BREAK: &str = ";";
+
 /// The words of `line` as a shell reads them once quoting is gone: quotes and
-/// backslashes join what they split, and a backtick or an operator ends a word.
+/// backslashes join what they split, and a backtick or an operator is a `BREAK`.
 fn words(line: &str) -> Vec<String> {
-    let flat: String = line
-        .chars()
-        .filter(|&ch| !matches!(ch, '"' | '\'' | '\\'))
-        .map(|ch| match ch {
-            '`' | ';' | '&' | '|' | '(' | ')' | '<' | '>' => ' ',
-            other => other,
-        })
-        .collect();
+    let mut flat = String::with_capacity(line.len());
+    for ch in line.chars().filter(|&ch| !matches!(ch, '"' | '\'' | '\\')) {
+        if matches!(ch, '`' | ';' | '&' | '|' | '(' | ')' | '<' | '>') {
+            flat.push(' ');
+            flat.push_str(BREAK);
+            flat.push(' ');
+        } else {
+            flat.push(ch);
+        }
+    }
     flat.split_whitespace().map(str::to_owned).collect()
 }
 
@@ -73,12 +130,49 @@ fn command(word: &str) -> &str {
     }
 }
 
-/// Whether `word` names a toolchain to rustup: a `+` and then a name or an
-/// expansion. `+=`, `+%s` (date) and a lone `+` name none.
+/// Whether `word` can name a toolchain to rustup: a `+` and then anything but
+/// `=` (`+=`), `%` (`date +%s`), `+` or `-`, or digits alone (`tail -n +2`).
+/// A name, an expansion and a path (`+/opt/x`, `+./x`, `+~/x`) all can.
 fn names_toolchain(word: &str) -> bool {
-    word.strip_prefix('+')
-        .and_then(|rest| rest.chars().next())
-        .is_some_and(|first| first.is_ascii_alphanumeric() || matches!(first, '$' | '{' | '_'))
+    let Some(rest) = word.strip_prefix('+') else {
+        return false;
+    };
+    let Some(first) = rest.chars().next() else {
+        return false;
+    };
+    !matches!(first, '=' | '%' | '+' | '-') && !rest.chars().all(|ch| ch.is_ascii_digit())
+}
+
+/// The shell lines of `text`, each a line and the lines its trailing `\`
+/// continues, with the index of its first line.
+fn logical_lines(text: &str) -> Vec<(usize, String)> {
+    let mut joined = Vec::new();
+    let mut open: Option<(usize, String)> = None;
+    for (at, line) in text.lines().enumerate() {
+        let (start, mut held) = match open.take() {
+            Some(pending) => pending,
+            None => (at, String::new()),
+        };
+        held.push(' ');
+        held.push_str(line);
+        if line.trim_end().ends_with('\\') {
+            open = Some((start, held));
+        } else {
+            joined.push((start, held));
+        }
+    }
+    joined.extend(open);
+    joined
+}
+
+/// Whether `release_jobs` names `job` of the workflow `name`.
+fn release_job(manifest: &Manifest, name: &str, job: &str) -> bool {
+    manifest.release_jobs.iter().any(|entry| {
+        entry
+            .strip_prefix(name)
+            .and_then(|rest| rest.strip_prefix(' '))
+            == Some(job)
+    })
 }
 
 /// Whether `word`, a `+` word of `job` in the workflow `name`, selects only the
@@ -87,34 +181,183 @@ fn allowed(manifest: &Manifest, name: &str, job: Option<&str>, word: &str) -> bo
     if word.strip_prefix('+') == Some(manifest.release.as_str()) {
         return true;
     }
-    let Some(job) = job else {
-        return false;
+    let fits = |listed: &str| match job {
+        Some(job) => listed == job && !release_job(manifest, name, job),
+        None => listed.is_empty(),
     };
-    let release_job = manifest.release_jobs.iter().any(|entry| {
-        entry
-            .strip_prefix(name)
-            .and_then(|rest| rest.strip_prefix(' '))
-            == Some(job)
-    });
-    !release_job
-        && EXCEPTIONS
-            .iter()
-            .any(|&(file, named, spelled)| file == name && named == job && spelled == word)
+    EXCEPTIONS
+        .iter()
+        .any(|&(file, listed, spelled)| file == name && spelled == word && fits(listed))
+}
+
+/// The variables and `build.` keys that name the compiler cargo runs (the
+/// cargo book, "Environment variables" and "Configuration"), compared with `-`
+/// as `_` and in any case.
+const SELECTING: &[&str] = &[
+    "RUSTC",
+    "RUSTDOC",
+    "CARGO_BUILD_RUSTC",
+    "CARGO_BUILD_RUSTDOC",
+];
+
+/// The variables that put a program ahead of the compiler: cargo's wrappers,
+/// in any case, and `PATH`, as Linux spells it.
+const STEERING: &[&str] = &[
+    "RUSTC_WRAPPER",
+    "RUSTC_WORKSPACE_WRAPPER",
+    "CARGO_BUILD_RUSTC_WRAPPER",
+    "CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER",
+    "PATH",
+];
+
+/// The file of the runner's that puts a directory ahead of every later step's
+/// `PATH`.
+const RUNNER_PATH: &str = "GITHUB_PATH";
+
+/// How one mention of a name is used. Anything not shown to be a read, an
+/// empty value or the compiler run as a command counts as setting it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mention {
+    /// `$NAME`, or `${NAME}` and its `-`, `+` and `?` forms.
+    Read,
+    /// `NAME=` with no value, or a YAML key whose value is `""` or `''`.
+    Empty,
+    /// `rustc` or `rustdoc`, lower case and no key, run as a command.
+    Command,
+    /// Any other use, which may set it.
+    Sets,
+}
+
+/// How the name at `start..end` of `flat` is used; `raw` is the line before
+/// its quotes were dropped.
+fn mention(raw: &str, flat: &str, start: usize, end: usize) -> Mention {
+    let (Some(before), Some(word), Some(rest)) =
+        (flat.get(..start), flat.get(start..end), flat.get(end..))
+    else {
+        return Mention::Sets;
+    };
+    let assigns = ["=", ":=", "+="].iter().any(|op| rest.starts_with(op));
+    if before.ends_with('$') || before.ends_with("${") {
+        return if before.ends_with("${") && assigns {
+            Mention::Sets
+        } else {
+            Mention::Read
+        };
+    }
+    let ends = |text: &str| {
+        text.chars()
+            .next()
+            .is_none_or(|ch| ch.is_whitespace() || matches!(ch, ';' | '&' | '|' | ')' | '`'))
+    };
+    if let Some(value) = rest.strip_prefix('=') {
+        return if ends(value) {
+            Mention::Empty
+        } else {
+            Mention::Sets
+        };
+    }
+    if let Some(value) = rest.strip_prefix(':') {
+        let raw = raw.trim_end();
+        let quoted = raw.ends_with(": \"\"") || raw.ends_with(": ''");
+        return if value.trim().is_empty() && quoted {
+            Mention::Empty
+        } else {
+            Mention::Sets
+        };
+    }
+    let keyed = before.ends_with(['.', ':']) || assigns || rest.trim_start().starts_with('=');
+    if matches!(word, "rustc" | "rustdoc") && !keyed {
+        Mention::Command
+    } else {
+        Mention::Sets
+    }
+}
+
+/// Each line of `name` that points cargo at another compiler or program: sets
+/// a `SELECTING` name anywhere, a `STEERING` name outside a workflow's other
+/// jobs or a named exception, or names `RUNNER_PATH` at all.
+fn compiler_problems(
+    manifest: &Manifest,
+    name: &str,
+    job: Option<&str>,
+    number: usize,
+    raw: &str,
+) -> Vec<String> {
+    let flat: String = raw
+        .chars()
+        .filter(|&ch| !matches!(ch, '"' | '\'' | '\\'))
+        .collect();
+    let strict = match job {
+        Some(job) => name.contains('/') || release_job(manifest, name, job),
+        None => true,
+    };
+    let mut found = Vec::new();
+    let mut start = None;
+    for (at, ch) in flat.char_indices().chain([(flat.len(), ' ')]) {
+        let inside = ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-');
+        match (start, inside) {
+            (None, true) => start = Some(at),
+            (Some(from), false) => {
+                start = None;
+                let Some(word) = flat.get(from..at) else {
+                    continue;
+                };
+                let key = word.trim_start_matches('-').replace('-', "_");
+                let upper = key.to_ascii_uppercase();
+                let used = mention(raw, &flat, from, at);
+                if upper == RUNNER_PATH {
+                    found.push(format!(
+                        "{name}:{number} names {RUNNER_PATH}, which puts a directory ahead of \
+                         rustup's proxies in every later step; only hosted-rust may"
+                    ));
+                } else if SELECTING.contains(&upper.as_str())
+                    && !matches!(used, Mention::Read | Mention::Empty | Mention::Command)
+                {
+                    found.push(format!(
+                        "{name}:{number} sets {word}, which selects a compiler past \
+                         rust-toolchain.toml; only rustup's proxies may"
+                    ));
+                } else if ((STEERING.contains(&upper.as_str()) && upper != "PATH") || key == "PATH")
+                    && strict
+                    && !matches!(used, Mention::Read | Mention::Empty)
+                    && !allowed(manifest, name, job, &upper)
+                {
+                    found.push(format!(
+                        "{name}:{number} sets {word}, which puts a program ahead of the compiler \
+                         a release job builds with; only hosted-rust or a named exception may"
+                    ));
+                }
+            }
+            (Some(_), true) | (None, false) => {}
+        }
+    }
+    found
 }
 
 /// Each line of the workflow or action `name` that selects a toolchain outside
 /// hosted-rust: a `RUSTUP_` variable, a `+<toolchain>` word other than the
-/// release or a named exception, or a selecting rustup verb.
+/// release or a named exception, or a rustup verb `SELECTING` names. hosted-rust
+/// itself owes the line that turns auto-install off.
 pub(crate) fn override_problems(manifest: &Manifest, name: &str, text: &str) -> Vec<String> {
-    if name == crate::wrapper::ACTION_REL {
+    if name == PROOF_REL {
         return Vec::new();
+    }
+    if name == crate::wrapper::ACTION_REL {
+        if text.lines().any(|line| line.trim() == NO_AUTO_INSTALL) {
+            return Vec::new();
+        }
+        return vec![format!(
+            "{name} never runs `{NO_AUTO_INSTALL}` on a line of its own, so a `+<toolchain>` \
+             or `rustup run` in a later step installs a toolchain the gate never read"
+        )];
     }
     let jobs = jobs_by_line(text);
     let mut found = Vec::new();
-    for (at, line) in text.lines().enumerate() {
+    for (at, line) in logical_lines(text) {
         let number = at.saturating_add(1);
         let job = jobs.get(at).copied().flatten();
-        let said = words(line);
+        found.extend(compiler_problems(manifest, name, job, number, &line));
+        let said = words(&line);
         if said
             .iter()
             .any(|word| word.to_ascii_lowercase().contains("rustup_"))
@@ -125,7 +368,13 @@ pub(crate) fn override_problems(manifest: &Manifest, name: &str, text: &str) -> 
             ));
         }
         let mut previous: Option<&str> = None;
+        let mut verb = Verb::Closed;
         for word in &said {
+            if word == BREAK {
+                verb = Verb::Closed;
+                previous = None;
+                continue;
+            }
             let flag = previous.is_some_and(|cmd| PLUS_FLAGS.contains(&cmd));
             if names_toolchain(word) && !flag && !allowed(manifest, name, job, word) {
                 found.push(format!(
@@ -134,11 +383,40 @@ pub(crate) fn override_problems(manifest: &Manifest, name: &str, text: &str) -> 
                     manifest.release
                 ));
             }
-            if previous == Some("rustup") && SELECTING.contains(&word.as_str()) {
+            // A flag, a `+` word or a file descriptor (`2>/dev/null`) is no verb.
+            let spoken =
+                !word.starts_with(['-', '+']) && !word.chars().all(|ch| ch.is_ascii_digit());
+            let (next, refused) = match verb {
+                Verb::Due if spoken && word == "toolchain" => (Verb::Toolchain, None),
+                Verb::Due if spoken => (
+                    Verb::Closed,
+                    (!READ_ONLY.contains(&word.as_str())).then(|| format!("rustup {word}")),
+                ),
+                Verb::Toolchain if spoken => (
+                    Verb::Closed,
+                    (word != TOOLCHAIN_READ).then(|| format!("rustup toolchain {word}")),
+                ),
+                Verb::Due | Verb::Toolchain | Verb::Closed => (verb, None),
+            };
+            verb = next;
+            if let Some(spelled) = refused {
+                let head: Vec<&str> = spelled.split(' ').take(2).collect();
+                if !allowed(manifest, name, job, &head.join(" ")) {
+                    found.push(format!(
+                        "{name}:{number} runs `{spelled}`, which can install, remove or select a \
+                         toolchain or change rustup's settings; only hosted-rust does"
+                    ));
+                }
+            }
+            let lower = word.to_ascii_lowercase();
+            if lower.contains("rustup-init") || lower.contains("sh.rustup.rs") {
                 found.push(format!(
-                    "{name}:{number} runs `rustup {word}`, which moves the toolchain \
-                     later steps build on; only hosted-rust selects one"
+                    "{name}:{number} runs the rustup installer, which installs a toolchain \
+                     past rust-toolchain.toml; only hosted-rust selects one"
                 ));
+            }
+            if command(word) == "rustup" {
+                verb = Verb::Due;
             }
             previous = Some(command(word));
         }
@@ -147,114 +425,4 @@ pub(crate) fn override_problems(manifest: &Manifest, name: &str, text: &str) -> 
 }
 
 #[cfg(test)]
-mod tests {
-    use super::override_problems;
-    use crate::lanes::read_manifest;
-
-    /// A manifest whose release jobs are `ship` and `miri_unsafe`.
-    const MANIFEST: &str = "[toolchain]\nrelease = \"1.2.3\"\n\
-                            release_jobs = [\"ci.yml ship\", \"ci.yml miri_unsafe\"]\n";
-
-    /// A manifest whose one release job is `ship`.
-    const OPEN: &str = "[toolchain]\nrelease = \"1.2.3\"\nrelease_jobs = [\"ci.yml ship\"]\n";
-
-    /// A release job that builds with no override, the release by `+`, and the
-    /// words whose `+` names no toolchain.
-    const CLEAN: &str = "jobs:\n  ship:\n    steps:\n      - run: |\n          set +e\n\
-                         \x20         chmod +x bin/tool\n          cargo +1.2.3 build\n\
-                         \x20         rustup toolchain install nightly-2026-10-01\n\
-                         \x20         t=$(date +%s); sum += 1; echo a + b\n";
-
-    /// The problems rule 4's second half names in `text`, read as `name`.
-    fn refused(manifest: &str, name: &str, text: &str) -> Vec<String> {
-        override_problems(&read_manifest(manifest), name, text)
-    }
-
-    /// No override passes, and hosted-rust, the one owner of selection, is never read.
-    #[test]
-    fn a_build_with_no_override_passes() {
-        assert_eq!(refused(MANIFEST, "ci.yml", CLEAN), Vec::<String>::new());
-        let owner = "run: |\n  echo RUSTUP_TOOLCHAIN=x\n  rustup default x\n";
-        assert!(refused(MANIFEST, crate::wrapper::ACTION_REL, owner).is_empty());
-    }
-
-    /// Each spelling of each override, in a release job's script, an env map at
-    /// any level, a composite action and a comment, is refused by its line.
-    #[test]
-    fn every_spelling_of_an_override_is_refused() {
-        let shells = [
-            "cargo +nightly-2026-01-01 build",
-            "cargo \"+nightly\" build",
-            "cargo +\"nightly\" build",
-            "cargo '+'nightly build",
-            "bin/cargo +stable test",
-            "x=$(rustc +beta --version)",
-            "a && cargo +${{ inputs.toolchain }} build",
-            "`rustc +${NIGHTLY}`",
-            "rustup +nightly component add miri",
-            "export RUSTUP_TOOLCHAIN=nightly",
-            "echo \"RUSTUP_TOOLCHAIN=nightly\" >> \"$GITHUB_ENV\"",
-            "echo RUSTUP_\\TOOLCHAIN=nightly >> $GITHUB_ENV",
-            "echo \"RUSTUP_\"\"TOOLCHAIN=nightly\" >> $GITHUB_ENV",
-            "v=TOOLCHAIN; echo RUSTUP_$v=nightly >> $GITHUB_ENV",
-            "rustup default nightly",
-            "./bin/rustup override set nightly",
-            "rustup run nightly cargo build",
-            "# cargo +nightly build",
-        ];
-        for shell in shells {
-            let text = format!("jobs:\n  ship:\n    steps:\n      - run: |\n          {shell}\n");
-            let found = refused(MANIFEST, "ci.yml", &text);
-            assert_eq!(found.len(), 1, "{shell}: {found:?}");
-            assert!(
-                found.iter().all(|problem| problem.starts_with("ci.yml:5 ")),
-                "{found:?}"
-            );
-        }
-        for key in [
-            "RUSTUP_TOOLCHAIN",
-            "rustup_toolchain",
-            "\"RUSTUP_TOOLCHAIN\"",
-            "'Rustup_Toolchain'",
-        ] {
-            for text in [
-                format!("env:\n  {key}: nightly\njobs:\n  ship: {{}}\n"),
-                format!("jobs:\n  ship:\n    env:\n      {key}: nightly\n"),
-                format!("jobs:\n  ship:\n    steps:\n      - env: {{ {key}: nightly }}\n"),
-            ] {
-                assert_eq!(refused(MANIFEST, "ci.yml", &text).len(), 1, "{text}");
-            }
-        }
-        let action = "runs:\n  steps:\n    - run: cargo +nightly t\n";
-        assert_eq!(
-            refused(MANIFEST, ".github/actions/other/action.yml", action),
-            [
-                ".github/actions/other/action.yml:3 passes \"+nightly\", which selects a toolchain \
-              past rust-toolchain.toml; only +1.2.3 or a named exception may"
-            ]
-        );
-    }
-
-    /// A named exception counts only in its own workflow and job, and never in a
-    /// job `release_jobs` names; the release's `+` counts anywhere.
-    #[test]
-    fn an_exception_counts_only_in_its_job_outside_every_release_job() {
-        let miri = |manifest: &str, job: &str, file: &str| {
-            let text = format!(
-                "jobs:\n  {job}:\n    steps:\n      - run: cargo +nightly-2026-10-01 miri test\n"
-            );
-            refused(manifest, file, &text).len()
-        };
-        assert_eq!(miri(OPEN, "miri_unsafe", "ci.yml"), 0);
-        assert_eq!(miri(MANIFEST, "miri_unsafe", "ci.yml"), 1, "a release job");
-        assert_eq!(miri(OPEN, "other", "ci.yml"), 1);
-        assert_eq!(miri(OPEN, "miri_unsafe", "pages.yml"), 1);
-        let image = "jobs:\n  image:\n    steps:\n      - run: rustc +${pinned} --version\n";
-        assert!(refused(OPEN, "ci-image.yml", image).is_empty());
-        let other = image.replace("${pinned}", "${other}");
-        assert_eq!(refused(OPEN, "ci-image.yml", &other).len(), 1);
-        let moved = "jobs:\n  image:\n    steps: []\n  late:\n    steps:\n      - run: rustc +${pinned} x\n";
-        assert_eq!(refused(OPEN, "ci-image.yml", moved).len(), 1, "a later job");
-        assert!(refused(OPEN, "ci.yml", "env:\n  A: cargo +1.2.3 b\n").is_empty());
-    }
-}
+mod tests;

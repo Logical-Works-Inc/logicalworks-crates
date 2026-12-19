@@ -77,7 +77,7 @@ pub(crate) fn problems(rel: &str, text: &str) -> Vec<String> {
 /// Every regular file under `TREES` by path from `root`, and a problem for each
 /// entry the walk does not read: a link or a special file. A tree the repo lacks
 /// holds nothing to run.
-fn tree_files(root: &Path) -> Result<(BTreeSet<String>, Vec<String>), ParityError> {
+pub(crate) fn tree_files(root: &Path) -> Result<(BTreeSet<String>, Vec<String>), ParityError> {
     let mut files = BTreeSet::new();
     let mut unread = Vec::new();
     let mut dirs: Vec<String> = TREES.iter().map(|tree| (*tree).to_owned()).collect();

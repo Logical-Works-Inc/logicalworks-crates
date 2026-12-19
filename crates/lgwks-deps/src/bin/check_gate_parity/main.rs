@@ -20,9 +20,21 @@
 //!      text of the check exists once.
 //!   4. Toolchain agreement. Every `toolchain:` pin in `ci.yml` and `pages.yml`
 //!      is the manifest's `toolchain.release`; the nightly is named in
-//!      `rust-toolchain.toml` alone (ADR 0066). No file but hosted-rust selects
-//!      a toolchain another way: a `RUSTUP_` variable, a `+<toolchain>` word
-//!      or `rustup default`, `override` or `run` (`overrides.rs`).
+//!      `rust-toolchain.toml` alone (ADR 0066). hosted-rust keeps its pin alone
+//!      and turns rustup's auto-install off. Each job `release_jobs` names pins
+//!      the release, uses known actions alone with plain keys, and ends its
+//!      build in one-toolchain, which fails the job unless rustup holds the
+//!      release alone, no compiler variable is set and the `rustc` on `PATH` is
+//!      the release's (`release_jobs.rs`). No workflow, action file but those
+//!      two, script or root `.cargo/config.toml` runs a rustup verb outside the
+//!      read-only set, names a `RUSTUP_` variable, runs the rustup installer,
+//!      writes a `+<toolchain>` word other than the release or a named
+//!      exception, sets `RUSTC`, `RUSTDOC` or their `build.` keys, or names
+//!      `GITHUB_PATH`; outside a workflow job `release_jobs` leaves out, none
+//!      sets a cargo wrapper or `PATH` but a named exception (`overrides.rs`,
+//!      in their spellings). A name built at run time, a cargo
+//!      config or toolchain file below the root or written by a step, and a
+//!      toolchain fetched past rustup are issue #1377.
 //!   5. Hosted runners only. No line of any workflow names `self-hosted` in any
 //!      case, and a `runs-on:` expression reads only a matrix value: the
 //!      repository is public, so a self-hosted runner would execute a fork's
@@ -65,6 +77,7 @@ mod pins;
 #[cfg(test)]
 mod platform_gates;
 mod reader;
+mod release_jobs;
 mod runners;
 mod shell;
 #[cfg(test)]

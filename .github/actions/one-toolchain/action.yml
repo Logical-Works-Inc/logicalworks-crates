@@ -1,0 +1,47 @@
+name: One toolchain built the job
+description: >
+  Ends the build of a job that `release_jobs` names. hosted-rust left the
+  release alone and turned rustup's auto-install off, so a later step that
+  installed a second toolchain, through any command, action or script, left it
+  in rustup's list. This step fails the job unless that list holds the release
+  alone, no variable points cargo at another compiler, and the `rustc` on
+  `PATH` is the release's (check-gate-parity rule 4, `release_jobs.rs`).
+inputs:
+  toolchain:
+    description: The release the job's hosted-rust step pinned.
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Refuse a second toolchain or compiler
+      shell: bash
+      env:
+        PIN: ${{ inputs.toolchain }}
+      run: |
+        set -euo pipefail
+        fail() {
+          echo "::error::$1"
+          exit 1
+        }
+        [ -n "${PIN}" ] || fail "the job passed no toolchain to prove"
+        for name in RUSTC RUSTDOC CARGO_BUILD_RUSTC CARGO_BUILD_RUSTDOC; do
+          [ -z "${!name:-}" ] || fail "${name} is set, so cargo may have run another compiler"
+        done
+        if [ -n "${RUSTUP_TOOLCHAIN:-}" ] && [ "${RUSTUP_TOOLCHAIN}" != "${PIN}" ]; then
+          fail "RUSTUP_TOOLCHAIN is ${RUSTUP_TOOLCHAIN}, not ${PIN}"
+        fi
+        host="$(rustc -vV | sed -n 's/^host: //p')"
+        [ -n "${host}" ] || fail "rustc names no host"
+        want="${PIN}-${host}"
+        listed="$(rustup toolchain list --quiet)"
+        echo "rustup holds: ${listed}"
+        [ -n "${listed}" ] || fail "rustup holds no toolchain, so the job did not build on ${PIN}"
+        while IFS= read -r installed; do
+          installed="${installed%% *}"
+          [ "${installed}" = "${want}" ] || fail "rustup holds ${installed} beside ${want}"
+        done <<< "${listed}"
+        release="$(rustup which --toolchain "${want}" rustc)"
+        sysroot="$(rustc --print sysroot)"
+        [ "${sysroot}" = "$(dirname "$(dirname "${release}")")" ] \
+          || fail "the rustc on PATH runs from ${sysroot}, not ${want}"
+        echo "one toolchain built the job: ${want}"

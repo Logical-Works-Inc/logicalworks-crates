@@ -852,6 +852,10 @@ jobs:
           cache-key: workspace-stable
       - name: Run package smoke test
         run: ./scripts/lgwks-std-package-smoke.sh
+      - name: Prove one toolchain built the job
+        uses: ./.github/actions/one-toolchain
+        with:
+          toolchain: "1.100.1"
       - name: Upload the compile cache
         if: ${{ always() }}
         uses: ./.github/actions/kache-report
@@ -1202,6 +1206,10 @@ jobs:
         # lane builds.
         if: matrix.lane == 'default'
         run: ./scripts/doc-lanes.sh default
+      - name: Prove one toolchain built the job
+        uses: ./.github/actions/one-toolchain
+        with:
+          toolchain: "1.100.1"
       - name: Upload the compile cache
         if: ${{ always() }}
         uses: ./.github/actions/kache-report
@@ -1295,7 +1303,7 @@ jobs:
           save-cache: "false"
       - name: Check lgwks-std across the declared target matrix
         # `cargo check --target <t>` for every declared target and crate. The
-        # runner installs the target with rustup first, requires the Rust-only
+        # runner first installs the target with `rustup target add`, requires the Rust-only
         # surface everywhere, and records with its exact error any check this
         # runner has no C toolchain to reach (ADR 0003, "the target veto").
         # MATRIX_TARGETS names the targets this leg checks (unset, the runner

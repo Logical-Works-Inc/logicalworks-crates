@@ -31,7 +31,7 @@
 #   needs     prerequisites checked before the lane runs. A missing one makes a
 #             required lane `blocked` rather than silently absent.
 #             Recognised: `script:<path>` (must exist and be executable),
-#             `bin:<name>` (must be on PATH), `os:<name>`.
+#             `bin:<name>` (must be on `$PATH`), `os:<name>`.
 #   platforms Host names (`darwin`, `linux`, `win32`) this lane applies to. A host outside
 #             the list reports the lane `skip` (out of scope) rather than
 #             failing it. Omitted means every host.
@@ -887,7 +887,7 @@ id = "wasi-boundary"
 group = "check"
 surfaces = "local ci"
 required = false
-# The CI step adds the target with rustup and then runs exactly this command
+# The CI step runs `rustup target add` and then exactly this command
 # with the defaults on: the bot's default set is `script` — the token-stream
 # reader, no grammar — and that is the portable boundary the step builds and the
 # T22 row asserts on (ADR 0003). Measured 2026-10-22: 55 s, exit 0.
@@ -897,7 +897,7 @@ RUSTFLAGS="" cargo check --locked --manifest-path crates/lgwks-runtime/Cargo.tom
 """
 ci_step = "Check lgwks-runtime WASI runtime boundary"
 needs = ["bin:rustup"]
-reason = "needs rustup and the wasm32-wasip1 target; skip by name when either is absent"
+reason = "needs `rustup` and the wasm32-wasip1 target; skip by name when either is absent"
 
 [[lane]]
 id = "grammar-matrix"
