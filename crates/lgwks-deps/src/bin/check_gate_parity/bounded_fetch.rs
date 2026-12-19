@@ -19,61 +19,160 @@ use std::path::Path;
 use crate::pins::uncommented;
 use crate::{ParityError, fail, read};
 
-/// The short options that take a value (`curl --help all`): a word after one is
-/// that value, never a flag. `m` is the deadline.
-const SHORT_VALUED: &str = "AbcCdeEFHKmoPQrtTuwxXyYz";
+/// The short options of curl 8.7.1 that take no value (`curl --help all`). Every
+/// other letter is read as taking one, so a letter this list lacks can only hide a
+/// deadline from the gate and refuse a fetch, never invent a deadline.
+const SHORT_BARE: &str = "012346#:aBfgGIijJkLlMnNOpqRsSvVZ";
 
-/// The long options that take a value; one spelled `--name=value` carries it.
-const LONG_VALUED: &[&str] = &[
-    "cacert",
-    "cert",
-    "config",
-    "connect-timeout",
-    "continue-at",
-    "cookie",
-    "cookie-jar",
-    "data",
-    "data-ascii",
-    "data-binary",
-    "data-raw",
-    "data-urlencode",
-    "dump-header",
-    "form",
-    "form-string",
-    "header",
-    "json",
-    "key",
-    "limit-rate",
-    "max-filesize",
-    "max-redirs",
-    "output",
-    "proxy",
-    "range",
-    "referer",
-    "request",
-    "resolve",
-    "retry",
-    "retry-delay",
-    "retry-max-time",
-    "time-cond",
-    "upload-file",
-    "url",
-    "user",
-    "user-agent",
-    "write-out",
-    "speed-time",
+/// The long options of curl 8.7.1 that take no value; each also has a `--no-` form.
+/// Every other long option is read as taking the next word, closed the same way.
+const LONG_BARE: &[&str] = &[
+    "alpn",
+    "anyauth",
+    "append",
+    "basic",
+    "buffer",
+    "ca-native",
+    "cert-status",
+    "compressed",
+    "compressed-ssh",
+    "create-dirs",
+    "crlf",
+    "digest",
+    "disable",
+    "disable-eprt",
+    "disable-epsv",
+    "disallow-username-in-url",
+    "doh-cert-status",
+    "doh-insecure",
+    "fail",
+    "fail-early",
+    "fail-with-body",
+    "false-start",
+    "form-escape",
+    "ftp-create-dirs",
+    "ftp-pasv",
+    "ftp-pret",
+    "ftp-skip-pasv-ip",
+    "ftp-ssl-ccc",
+    "ftp-ssl-control",
+    "get",
+    "globoff",
+    "haproxy-protocol",
+    "head",
+    "http0.9",
+    "http1.0",
+    "http1.1",
+    "http2",
+    "http2-prior-knowledge",
+    "http3",
+    "http3-only",
+    "ignore-content-length",
+    "include",
+    "insecure",
+    "ipv4",
+    "ipv6",
+    "junk-session-cookies",
+    "keepalive",
+    "list-only",
+    "location",
+    "location-trusted",
+    "manual",
+    "mptcp",
+    "negotiate",
+    "netrc",
+    "netrc-optional",
+    "next",
+    "npn",
+    "ntlm",
+    "ntlm-wb",
+    "parallel",
+    "parallel-immediate",
+    "path-as-is",
+    "post301",
+    "post302",
+    "post303",
+    "progress-bar",
+    "progress-meter",
+    "proxy-anyauth",
+    "proxy-basic",
+    "proxy-ca-native",
+    "proxy-digest",
+    "proxy-http2",
+    "proxy-insecure",
+    "proxy-negotiate",
+    "proxy-ntlm",
+    "proxy-ssl-allow-beast",
+    "proxy-ssl-auto-client-cert",
+    "proxytunnel",
+    "raw",
+    "remote-header-name",
+    "remote-name",
+    "remote-name-all",
+    "remote-time",
+    "remove-on-error",
+    "retry-all-errors",
+    "retry-connrefused",
+    "sasl-ir",
+    "sessionid",
+    "show-error",
+    "silent",
+    "skip-existing",
+    "socks5-basic",
+    "socks5-gssapi",
+    "socks5-gssapi-nec",
+    "ssl",
+    "ssl-allow-beast",
+    "ssl-auto-client-cert",
+    "ssl-no-revoke",
+    "ssl-reqd",
+    "ssl-revoke-best-effort",
+    "sslv2",
+    "sslv3",
+    "styled-output",
+    "suppress-connect-headers",
+    "tcp-fastopen",
+    "tcp-nodelay",
+    "tlsv1",
+    "tlsv1.0",
+    "tlsv1.1",
+    "tlsv1.2",
+    "tlsv1.3",
+    "tr-encoding",
+    "trace-time",
+    "use-ascii",
+    "verbose",
+    "version",
+    "xattr",
 ];
 
-/// `line` without a YAML or shell comment: a whole-line `#`, or a ` #` that
-/// opens a word.
+/// `line` without a YAML or shell comment. A `#` opens one only where a shell reads
+/// it so: outside quotes, at the start of the line or after a blank, so the
+/// `#` in `echo "run #1"; curl ...` hides nothing after it.
 fn code(line: &str) -> &str {
-    if line.trim_start().starts_with('#') {
-        return "";
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    let mut blank_before = true;
+    for (at, ch) in line.char_indices() {
+        if quote.is_none()
+            && !escaped
+            && ch == '#'
+            && blank_before
+            && let Some(before) = line.get(..at)
+        {
+            return before;
+        }
+        match quote {
+            Some(mark) if ch == mark => quote = None,
+            Some(_) => {}
+            None if escaped => escaped = false,
+            None if ch == '\\' => escaped = true,
+            None if matches!(ch, '\'' | '"') => quote = Some(ch),
+            None => {}
+        }
+        blank_before = ch.is_whitespace();
     }
-    match line.split_once(" #") {
-        Some((before, _)) => before,
-        None => line,
-    }
+    line
 }
 
 /// The commands of `text` as a shell reads them: split at `| ; & ( ) \``,
@@ -139,9 +238,13 @@ fn commands(text: &str) -> Vec<Vec<String>> {
     found
 }
 
-/// Whether `word` names `curl`: the last path component is `curl`.
+/// Whether `word` names `curl`: the last path component, split at either slash, is
+/// `curl` or, as a Windows runner finds it, `curl.exe` in any case.
 fn is_curl(word: &str) -> bool {
-    word.rsplit('/').next() == Some("curl")
+    let mut parts = word.rsplit(['/', '\\']);
+    parts
+        .next()
+        .is_some_and(|name| name == "curl" || name.eq_ignore_ascii_case("curl.exe"))
 }
 
 /// Whether `value` is a deadline curl accepts: decimal digits with at most one
@@ -153,30 +256,41 @@ fn positive(value: &str) -> bool {
         && value.chars().any(|ch| matches!(ch, '1'..='9'))
 }
 
-/// Whether the arguments of one `curl` hold a real deadline: `--max-time N`,
-/// `--max-time=N`, `-m N`, `-mN` or `m` closing a short cluster (`-fsSm 20`).
-/// The value of any other option is skipped, so `-H "X: --max-time"` is a header.
+/// Whether `name` is a long option that takes no value, or the `--no-` form of one.
+fn bare_long(name: &str) -> bool {
+    LONG_BARE.contains(&name)
+        || name
+            .strip_prefix("no-")
+            .is_some_and(|rest| LONG_BARE.contains(&rest))
+}
+
+/// Whether the arguments of one `curl` hold a real deadline as curl reads them: the
+/// last `--max-time N`, `--max-time=N`, `-m N`, `-mN` or `m` in a short cluster
+/// (`-fsSm 20`) wins, and zero is no limit. Every option outside the bare lists
+/// takes the next word, so `--stderr --max-time 5` names a file, not a deadline.
 fn bounds(args: &[String]) -> bool {
+    let mut last: Option<bool> = None;
     let mut args = args.iter();
     while let Some(arg) = args.next() {
+        if arg == "--" {
+            break;
+        }
         if let Some(long) = arg.strip_prefix("--") {
-            match long.split_once('=') {
-                Some(("max-time", value)) if positive(value) => return true,
-                Some(_) => {}
-                None if long == "max-time" => {
-                    if args.next().is_some_and(|value| positive(value)) {
-                        return true;
-                    }
-                }
-                None if LONG_VALUED.contains(&long) => {
-                    args.next();
-                }
-                None => {}
+            let (name, attached) = match long.split_once('=') {
+                Some((name, value)) => (name, Some(value)),
+                None => (long, None),
+            };
+            if attached.is_none() && bare_long(name) {
+                continue;
+            }
+            let value = attached.or_else(|| args.next().map(String::as_str));
+            if name == "max-time" {
+                last = Some(value.is_some_and(positive));
             }
         } else if let Some(cluster) = arg.strip_prefix('-') {
             let mut flags = cluster.chars();
             while let Some(flag) = flags.next() {
-                if !SHORT_VALUED.contains(flag) {
+                if SHORT_BARE.contains(flag) {
                     continue;
                 }
                 let attached: String = flags.by_ref().collect();
@@ -185,13 +299,13 @@ fn bounds(args: &[String]) -> bool {
                 } else {
                     Some(attached.as_str())
                 };
-                if flag == 'm' && value.is_some_and(positive) {
-                    return true;
+                if flag == 'm' {
+                    last = Some(value.is_some_and(positive));
                 }
             }
         }
     }
-    false
+    last == Some(true)
 }
 
 /// Whether one command of a list or pipeline runs a `curl` with no deadline.
@@ -293,13 +407,39 @@ enum Uses<'a> {
     Unread(&'a str),
 }
 
+/// Whether the line after `at` carries on a block value of `at`: the next line that
+/// is neither blank nor a comment sits deeper than the key, as a plain scalar's
+/// next line does in YAML.
+fn runs_on(lines: &[&str], at: usize, key: usize) -> bool {
+    lines
+        .iter()
+        .skip(at.saturating_add(1))
+        .map(|line| line.trim_start())
+        .zip(lines.iter().skip(at.saturating_add(1)))
+        .find(|&(text, _)| !text.is_empty() && !text.starts_with('#'))
+        .is_some_and(|(text, line)| line.len().saturating_sub(text.len()) > key)
+}
+
+/// A quoted value read whole: the text inside the quotes it opens with, or `None`
+/// when the quote does not close at the end, holds an escape (`\` in double quotes,
+/// `''` in single), or holds its own quote mark.
+fn quoted(value: &str) -> Option<&str> {
+    let mark = value.chars().next()?;
+    let inner = value.strip_prefix(mark)?.strip_suffix(mark)?;
+    let escapes = inner.contains(mark) || (mark == '"' && inner.contains('\\'));
+    (!escapes).then_some(inner)
+}
+
 /// Each `uses` key in `text` the reader can tell is local or cannot read, in block
 /// or flow style, its key quoted or bare. The grammar is closed: a block value is
-/// the whole rest of its line, as YAML reads a plain scalar there, so a blank or a
-/// comma stays inside the path; a flow value ends at `,` or `}`.
+/// the whole rest of its line, as YAML reads a plain scalar there, so a blank, a
+/// comma or a quote mark that does not open it stays inside the path; a flow value
+/// ends at `,` or `}`. A value that runs on to the next line, or a quoted one with
+/// an escape or no closing quote, is unread, never cut to the part on the line.
 fn uses_values(text: &str) -> Vec<Uses<'_>> {
     let mut values = Vec::new();
-    for line in text.lines().map(uncommented) {
+    let lines: Vec<&str> = text.lines().collect();
+    for (index, line) in lines.iter().map(|line| uncommented(line)).enumerate() {
         for (at, _) in line.match_indices("uses") {
             let Some(head) = line.get(..at) else {
                 continue;
@@ -322,7 +462,8 @@ fn uses_values(text: &str) -> Vec<Uses<'_>> {
             let Some(value) = tail.trim_start().strip_prefix(':') else {
                 continue;
             };
-            let value = if head.contains('{') {
+            let flow = head.contains('{');
+            let value = if flow {
                 value.split([',', '}']).next()
             } else {
                 Some(value)
@@ -330,11 +471,29 @@ fn uses_values(text: &str) -> Vec<Uses<'_>> {
             let Some(value) = value.map(str::trim) else {
                 continue;
             };
-            if value.is_empty() || value.starts_with(['>', '|', '*', '&', '!']) {
+            let key = if head.ends_with(['"', '\'']) {
+                at.saturating_sub(1)
+            } else {
+                at
+            };
+            let unread = value.is_empty()
+                || value.starts_with(['>', '|', '*', '&', '!'])
+                || (!flow && runs_on(&lines, index, key));
+            if unread {
                 values.push(Uses::Unread(value));
                 continue;
             }
-            let value = value.trim_matches(['"', '\'']);
+            let value = if value.starts_with(['"', '\'']) {
+                match quoted(value) {
+                    Some(inner) => inner,
+                    None => {
+                        values.push(Uses::Unread(value));
+                        continue;
+                    }
+                }
+            } else {
+                value
+            };
             if value.starts_with('.') {
                 values.push(Uses::Local(value));
             }

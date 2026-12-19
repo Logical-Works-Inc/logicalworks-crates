@@ -1,10 +1,10 @@
 //! The one-source-of-the-nightly gate over the days the first families did not draw:
-//! a path YAML writes in an escape, a `curl` whose last deadline is zero, a lane
-//! table a person reformats or empties, a channel typed by hand, a nightly named in
-//! an expression.
+//! a path YAML writes in an escape, a lane table a person reformats or empties, a
+//! channel typed by hand, a nightly named in an expression. The `curl` days live in
+//! `sim_toolchain_worst_day_curl`.
 //!
 //! Source: #1282 (PR #1365). Requirement proved: whatever spelling the runner reads
-//! as a local action or as a `curl`, the gate judges what the runner runs; a lane
+//! as a local action, the gate judges what the runner runs; a lane
 //! table that stops naming the release jobs is never a silent pass; a workflow
 //! never names a nightly in an expression; a toolchain file that is no dated
 //! nightly is stopped before a job builds on it.
@@ -32,7 +32,11 @@ const SIM: &str = ".github/workflows/zz-sim.yml";
 
 /// The committed channel, the release, and a fresh copy of the tree for `case`.
 fn world(case: &str) -> Result<(String, String, Tree), Box<dyn Error>> {
-    Ok((read("rust-toolchain.toml")?, release_pin()?, Tree::new(case)?))
+    Ok((
+        read("rust-toolchain.toml")?,
+        release_pin()?,
+        Tree::new(case)?,
+    ))
 }
 
 /// A nightly the committed toolchain file does not name.
@@ -76,24 +80,53 @@ fn unjudged(label: &str, call: &str, stale: &str, verdict: &Outcome) -> Option<S
 /// the gate's reader never sees as local, as `(label, line)`.
 const ESCAPED: [(&str, &str); 4] = [
     ("a hex escape for the dot", "- uses: \"\\x2e/ci/steps\""),
-    ("a 4-digit escape for the dot", "- uses: \"\\u002e/ci/steps\""),
-    ("an 8-digit escape for the dot", "- uses: \"\\U0000002E/ci/steps\""),
-    ("an escape for a letter inside", "- uses: \"./ci/ste\\x70s\""),
+    (
+        "a 4-digit escape for the dot",
+        "- uses: \"\\u002e/ci/steps\"",
+    ),
+    (
+        "an 8-digit escape for the dot",
+        "- uses: \"\\U0000002E/ci/steps\"",
+    ),
+    (
+        "an escape for a letter inside",
+        "- uses: \"./ci/ste\\x70s\"",
+    ),
 ];
 
 /// A `uses` the runner reads as one directory and a line-by-line reader as
 /// another, as `(label, call, directory the runner runs, decoy the cut value names)`.
 const SPLIT: [(&str, &str, &str, &str); 5] = [
-    ("a plain value that runs on", "- uses: ./ci/steps\n          x", "ci/steps x", "ci/steps"),
-    ("a quote left on a plain path", "- uses: ./ci/steps'", "ci/steps'", "ci/steps"),
-    ("a double quote left on one", "- uses: ./ci/steps\"", "ci/steps\"", "ci/steps"),
+    (
+        "a plain value that runs on",
+        "- uses: ./ci/steps\n          x",
+        "ci/steps x",
+        "ci/steps",
+    ),
+    (
+        "a quote left on a plain path",
+        "- uses: ./ci/steps'",
+        "ci/steps'",
+        "ci/steps",
+    ),
+    (
+        "a double quote left on one",
+        "- uses: ./ci/steps\"",
+        "ci/steps\"",
+        "ci/steps",
+    ),
     (
         "a double-quoted value folded by a backslash",
         "- uses: \"./ci/\\\n          steps x\"",
         "ci/steps x",
         "ci",
     ),
-    ("a single-quoted value that runs on", "- uses: './ci/steps\n          x'", "ci/steps x", "ci/steps"),
+    (
+        "a single-quoted value that runs on",
+        "- uses: './ci/steps\n          x'",
+        "ci/steps x",
+        "ci/steps",
+    ),
 ];
 
 #[test]
@@ -142,8 +175,16 @@ fn sim_a_local_path_the_runner_reads_past_the_line_is_not_cut_to_a_decoy() -> Te
     replay_sweep("split-uses", 2, |rng: &mut Rng, trace| {
         let stale = stale_draw(rng, &current)?;
         for (label, call, real, decoy) in SPLIT {
-            put(&tree, &format!("{real}/action.yml"), &action_pinning(&stale))?;
-            put(&tree, &format!("{decoy}/action.yml"), &action_pinning(&release))?;
+            put(
+                &tree,
+                &format!("{real}/action.yml"),
+                &action_pinning(&stale),
+            )?;
+            put(
+                &tree,
+                &format!("{decoy}/action.yml"),
+                &action_pinning(&release),
+            )?;
             put(&tree, SIM, &calling(call))?;
             let verdict = tree.parity()?;
             trace.record(&format!("{label} {:?}", verdict.code));
@@ -155,167 +196,6 @@ fn sim_a_local_path_the_runner_reads_past_the_line_is_not_cut_to_a_decoy() -> Te
     fs::remove_file(tree.root.join(SIM))?;
     tree.finish()?;
     settle(missed, "a path the gate cut short and judged a decoy for")
-}
-
-/// The first line of a `run:` block in [`fetching`], counted from 1.
-const FIRST_LINE: usize = 10;
-
-/// A workflow `zz-curl` whose one job runs `lines` as one `run: |` block.
-fn fetching(lines: &[String]) -> String {
-    let head = "name: zz-curl\non:\n  workflow_dispatch:\njobs:\n  sim:\n    runs-on: ubuntu-24.04-arm\n";
-    let body: String = lines.iter().map(|line| format!("          {line}\n")).collect();
-    format!("{head}    steps:\n      - uses: actions/checkout@v7.0.1\n      - run: |\n{body}")
-}
-
-/// Judges one workflow of `refused` then `allowed` command lines: each refused
-/// line is named by its number in the refusal, no allowed line is, and the exit
-/// is `1` exactly when something was refused. Returns what went wrong.
-fn judge_curls(
-    tree: &Tree,
-    label: &str,
-    refused: &[String],
-    allowed: &[String],
-) -> Result<Vec<String>, Box<dyn Error>> {
-    let all: Vec<String> = refused.iter().chain(allowed).cloned().collect();
-    put(tree, ".github/workflows/zz-curl.yml", &fetching(&all))?;
-    let verdict = tree.parity()?;
-    let mut missed = Vec::new();
-    for (index, line) in all.iter().enumerate() {
-        let at = FIRST_LINE.saturating_add(index);
-        let named = verdict
-            .stderr
-            .contains(&format!("zz-curl.yml:{at} has a `curl`"));
-        if named != (index < refused.len()) {
-            missed.push(format!(
-                "{label}: `{line}` (line {at}) was {}",
-                if named { "refused though it has a deadline" } else { "let through with none" }
-            ));
-        }
-    }
-    let want = i32::from(!refused.is_empty());
-    if verdict.code != Some(want) {
-        missed.push(format!(
-            "{label}: exit {:?}, wanted {want}, stderr {:?}",
-            verdict.code, verdict.stderr
-        ));
-    }
-    Ok(missed)
-}
-
-/// The command lines of a `(label, line)` table, owned.
-fn column(table: &[(&str, &str)]) -> Vec<String> {
-    table.iter().map(|&(_, line)| line.to_owned()).collect()
-}
-
-/// The address every story fetches.
-const URL: &str = "https://example.invalid/x";
-
-#[test]
-fn sim_a_curl_whose_last_deadline_is_zero_is_refused_and_one_whose_last_is_real_is_not() -> TestResult {
-    // Story: an agent tuning a flaky download keeps the committed `-m 20` and, later
-    // in the same command, adds `--max-time 0` "while debugging". curl takes the
-    // last value and zero means no limit, so the fetch can hold the job past its
-    // wall; a reader that stops at the first positive deadline calls it bounded.
-    // The mirror, a zero first and a real deadline last, is bounded and passes.
-    let wins = [
-        format!("curl -fsSL -m 20 -m 0 {URL}"),
-        format!("curl -fsSL --max-time 20 --max-time 0 {URL}"),
-        format!("curl -fsSL --max-time=20 --max-time=0 {URL}"),
-        format!("curl -fsSL -m20 -m0 {URL}"),
-        format!("curl -fsSL -m 20 --max-time 0 {URL}"),
-        format!("curl -fsSL -m 20 {URL} -m 0"),
-        format!("curl -m 20 -fsSm 0 {URL}"),
-    ];
-    let real = [
-        format!("curl -fsSL -m 0 -m 20 {URL}"),
-        format!("curl -fsSL --max-time 0 --max-time 20 {URL}"),
-        format!("curl -fsSL -m 0 --max-time=20 {URL}"),
-        format!("curl -fsSL --max-time 20 {URL}"),
-    ];
-    let tree = Tree::new("worst-day-last-wins")?;
-    let mut missed = judge_curls(&tree, "mixed", &wins, &real)?;
-    missed.extend(judge_curls(&tree, "bounded alone", &[], &real)?);
-    fs::remove_file(tree.root.join(".github/workflows/zz-curl.yml"))?;
-    let committed = tree.parity()?;
-    tree.finish()?;
-    assert_eq!(committed.code, Some(0), "the committed tree: {}", committed.stderr);
-    settle(missed, "a fetch whose last deadline is none was judged bounded")
-}
-
-/// Options of curl 8.7.1 (`curl --help all`) that take a value, most of them
-/// missing from the gate's list, and a few it knows.
-const VALUED_LONG: [&str; 106] = [
-    "abstract-unix-socket", "alt-svc", "aws-sigv4", "capath", "cert-type", "ciphers",
-    "connect-to", "create-file-mode", "crlfile", "curves", "delegation", "dns-interface",
-    "dns-ipv4-addr", "dns-ipv6-addr", "dns-servers", "doh-url", "egd-file", "engine",
-    "etag-compare", "etag-save", "expect100-timeout", "ftp-account", "ftp-alternative-to-user",
-    "ftp-method", "ftp-port", "ftp-ssl-ccc-mode", "happy-eyeballs-timeout-ms",
-    "haproxy-clientip", "hostpubmd5", "hostpubsha256", "hsts", "interface", "ipfs-gateway",
-    "keepalive-time", "key-type", "krb", "libcurl", "local-port", "login-options", "mail-auth",
-    "mail-from", "mail-rcpt", "netrc-file", "noproxy", "oauth2-bearer", "output-dir",
-    "parallel-max", "pass", "pinnedpubkey", "proto", "proto-default", "proto-redir",
-    "proxy-cacert", "proxy-capath", "proxy-cert", "proxy-cert-type", "proxy-ciphers",
-    "proxy-crlfile", "proxy-header", "proxy-key", "proxy-key-type", "proxy-pass",
-    "proxy-pinnedpubkey", "proxy-service-name", "proxy-tls13-ciphers", "proxy-tlsauthtype",
-    "proxy-tlspassword", "proxy-tlsuser", "proxy-user", "pubkey", "quote", "random-file",
-    "rate", "request-target", "sasl-authzid", "service-name", "socks4", "socks4a", "socks5",
-    "socks5-gssapi-service", "socks5-hostname", "speed-limit", "stderr", "telnet-option",
-    "tftp-blksize", "tls-max", "tls13-ciphers", "tlsauthtype", "tlspassword", "tlsuser",
-    "trace", "trace-ascii", "trace-config", "unix-socket", "url-query", "variable",
-    "cacert", "output", "header", "data", "user-agent", "write-out", "resolve", "retry",
-    "limit-rate", "range",
-];
-
-#[test]
-fn sim_a_valued_curl_option_swallows_the_flag_after_it_and_the_fetch_stays_unbounded() -> TestResult {
-    // Story: `curl --stderr --max-time 5 URL`: `--stderr` takes the next word as the
-    // file to write to, so `--max-time` is that file name and `5` is a second URL.
-    // The fetch has no deadline, yet a reader that does not know `--stderr` takes a
-    // value sees `--max-time 5`. curl 8.7.1 has about a hundred such options, and
-    // the short `-D` and `-U` are two more. With the value given before the
-    // deadline every one is bounded and passes.
-    let mut swallowed = Vec::new();
-    let mut given = Vec::new();
-    let flags = VALUED_LONG.iter().map(|name| format!("--{name}"));
-    for flag in flags.chain(["-D", "-U"].map(str::to_owned)) {
-        swallowed.push(format!("curl {flag} --max-time 5 {URL}"));
-        given.push(format!("curl {flag} v --max-time 5 {URL}"));
-    }
-    let tree = Tree::new("worst-day-valued")?;
-    let missed = judge_curls(&tree, "options", &swallowed, &given)?;
-    fs::remove_file(tree.root.join(".github/workflows/zz-curl.yml"))?;
-    tree.finish()?;
-    settle(missed, "a valued option's swallowed deadline was taken for a deadline")
-}
-
-/// Fetches written after a `#` a shell keeps inside a word, or for a Windows runner.
-const HIDDEN_CURLS: [(&str, &str); 8] = [
-    ("a double-quoted hash", "echo \"run #1\"; curl -fsSL https://example.invalid/x"),
-    ("a single-quoted hash", "echo 'job #2' && curl -fsSL https://example.invalid/x"),
-    ("a hash in a grep", "git log --grep \"fix #12\" ; curl -fsSL https://example.invalid/x"),
-    ("a hash in a printf", "printf '%s\\n' \"a #b\" | curl -fsSL https://example.invalid/x"),
-    ("a hash in a here-string", "cat <<< \"tag #9\" && curl -fsSL https://example.invalid/x"),
-    ("curl.exe", "curl.exe -fsSL https://example.invalid/x"),
-    ("curl.exe by a path", "/c/Windows/System32/curl.exe -fsSL https://example.invalid/x"),
-    ("curl.exe after a pipe", "echo go | curl.exe -fsSL https://example.invalid/x"),
-];
-
-#[test]
-fn sim_a_curl_after_a_quoted_hash_or_spelled_curl_exe_is_still_a_curl_with_no_deadline() -> TestResult {
-    // Story: an `echo` cites "#1365" and the same line goes on to fetch with no
-    // deadline; a step on a Windows runner calls `curl.exe`. A reader that cuts the
-    // line at the first ` #` (a shell keeps it inside the quotes) or matches the
-    // word `curl` alone never sees the fetch, and it stalls past the wall exactly
-    // as run 45910843702 did. The same lines with a deadline pass.
-    let tree = Tree::new("worst-day-hash")?;
-    let mut bare = vec![format!("curl -fsSL {URL}")];
-    bare.extend(column(&HIDDEN_CURLS));
-    let mut missed = judge_curls(&tree, "hidden", &bare, &[])?;
-    let timed: Vec<String> = bare.iter().map(|line| line.replace("-fsSL", "-fsSL --max-time 20")).collect();
-    missed.extend(judge_curls(&tree, "with deadlines", &[], &timed)?);
-    fs::remove_file(tree.root.join(".github/workflows/zz-curl.yml"))?;
-    tree.finish()?;
-    settle(missed, "a curl with no deadline got past rule 12 unseen")
 }
 
 /// Spellings of the release-job list that TOML reads as the same three jobs, as
@@ -337,7 +217,11 @@ const SHAPES: [(&str, bool, &str); 9] = [
         false,
         "release_jobs = [\n    \"ci.yml package_smoke\", # the \"smoke\" job ]\n    \"ci.yml docs\",\n    \"pages.yml deploy\",\n]",
     ),
-    ("single quotes", false, "release_jobs = ['ci.yml package_smoke', 'ci.yml docs', 'pages.yml deploy']"),
+    (
+        "single quotes",
+        false,
+        "release_jobs = ['ci.yml package_smoke', 'ci.yml docs', 'pages.yml deploy']",
+    ),
     (
         "tabs around the equals sign",
         false,
@@ -364,18 +248,32 @@ fn sim_every_toml_spelling_of_the_release_jobs_still_holds_each_job_to_its_pin()
     // still passes and a job that loses its pin is refused by name; a reader that
     // loses the list turns the protection off and says nothing.
     let table = read("scripts/gate-lanes.toml")?;
-    assert!(table.contains(JOBS_LINE), "the lane table's release_jobs line moved");
+    assert!(
+        table.contains(JOBS_LINE),
+        "the lane table's release_jobs line moved"
+    );
     let tree = Tree::new("worst-day-shapes")?;
     let mut missed = Vec::new();
     for (shape, crlf, line) in SHAPES {
         tree.edit("scripts/gate-lanes.toml", |text| {
             let edited = text.replace(JOBS_LINE, line);
-            if crlf { edited.replace('\n', "\r\n") } else { edited }
+            if crlf {
+                edited.replace('\n', "\r\n")
+            } else {
+                edited
+            }
         })?;
-        missed.extend(unadmitted(&format!("{shape}, every pin as committed"), &tree.parity()?));
+        missed.extend(unadmitted(
+            &format!("{shape}, every pin as committed"),
+            &tree.parity()?,
+        ));
         for (rel, job, short) in SITES {
             let committed = read(rel)?;
-            put(&tree, rel, &respelled(&committed, job, PIN_LINE, "toolchain: \"\""))?;
+            put(
+                &tree,
+                rel,
+                &respelled(&committed, job, PIN_LINE, "toolchain: \"\""),
+            )?;
             let verdict = tree.parity()?;
             missed.extend(unrefused(
                 &format!("{shape}, {job} left unpinned"),
@@ -393,16 +291,28 @@ fn sim_every_toml_spelling_of_the_release_jobs_still_holds_each_job_to_its_pin()
 /// Edits of the `release_jobs` line that leave no release job named.
 const SILENT: [(&str, &str); 8] = [
     ("an empty list", "release_jobs = []"),
-    ("a string where the list was", "release_jobs = \"ci.yml package_smoke, ci.yml docs, pages.yml deploy\""),
-    ("the key mistyped", "release_job = [\"ci.yml package_smoke\", \"ci.yml docs\", \"pages.yml deploy\"]"),
-    ("the key in capitals", "Release_Jobs = [\"ci.yml package_smoke\", \"ci.yml docs\", \"pages.yml deploy\"]"),
+    (
+        "a string where the list was",
+        "release_jobs = \"ci.yml package_smoke, ci.yml docs, pages.yml deploy\"",
+    ),
+    (
+        "the key mistyped",
+        "release_job = [\"ci.yml package_smoke\", \"ci.yml docs\", \"pages.yml deploy\"]",
+    ),
+    (
+        "the key in capitals",
+        "Release_Jobs = [\"ci.yml package_smoke\", \"ci.yml docs\", \"pages.yml deploy\"]",
+    ),
     ("the key deleted", ""),
     ("numbers where the names were", "release_jobs = [1, 2, 3]"),
     (
         "an empty list above the list",
         "release_jobs = []\nrelease_jobs = [\"ci.yml package_smoke\", \"ci.yml docs\", \"pages.yml deploy\"]",
     ),
-    ("an inline table", "release_jobs = { docs = \"ci.yml docs\" }"),
+    (
+        "an inline table",
+        "release_jobs = { docs = \"ci.yml docs\" }",
+    ),
 ];
 
 #[test]
@@ -413,14 +323,19 @@ fn sim_a_lane_table_that_names_no_release_job_never_lets_a_lost_pin_go_by() -> T
     // Whatever the table says, a tree whose `docs` job lost its pin is refused: by
     // the pin, or by a table that no longer names the jobs it shipped with.
     let table = read("scripts/gate-lanes.toml")?;
-    assert!(table.contains(JOBS_LINE), "the lane table's release_jobs line moved");
+    assert!(
+        table.contains(JOBS_LINE),
+        "the lane table's release_jobs line moved"
+    );
     let committed = read(".github/workflows/ci.yml")?;
     let lost = respelled(&committed, "docs", PIN_LINE, "toolchain: \"\"");
     assert_ne!(lost, committed, "the docs pin moved");
     let tree = Tree::new("worst-day-silent")?;
     let mut missed = Vec::new();
     for (label, line) in SILENT {
-        tree.edit("scripts/gate-lanes.toml", |text| text.replace(JOBS_LINE, line))?;
+        tree.edit("scripts/gate-lanes.toml", |text| {
+            text.replace(JOBS_LINE, line)
+        })?;
         let kept = tree.parity()?;
         put(&tree, ".github/workflows/ci.yml", &lost)?;
         let verdict = tree.parity()?;
@@ -434,7 +349,10 @@ fn sim_a_lane_table_that_names_no_release_job_never_lets_a_lost_pin_go_by() -> T
         }
     }
     tree.finish()?;
-    settle(missed, "a lane table that named no release job passed a lost pin")
+    settle(
+        missed,
+        "a lane table that named no release job passed a lost pin",
+    )
 }
 
 /// Channels typed by hand into `rust-toolchain.toml`, none a dated nightly.
@@ -449,7 +367,8 @@ const FLOATING: [&str; 7] = [
 ];
 
 #[test]
-fn sim_a_toolchain_file_that_names_no_dated_nightly_is_stopped_before_a_job_builds_on_it() -> TestResult {
+fn sim_a_toolchain_file_that_names_no_dated_nightly_is_stopped_before_a_job_builds_on_it()
+-> TestResult {
     // Story: an agent asked to "stop CI breaking on nightly" sets the channel to
     // `stable`, to bare `nightly`, or drops the day of the date. Every job that
     // passes no toolchain then resolves that string and installs whatever it means
@@ -459,23 +378,49 @@ fn sim_a_toolchain_file_that_names_no_dated_nightly_is_stopped_before_a_job_buil
     let mut missed = Vec::new();
     for dated in ["nightly-2027-03-09", "nightly-2026-12-14"] {
         put(&tree, "rust-toolchain.toml", &toolchain_toml(0, dated))?;
-        missed.extend(unadmitted(&format!("a dated nightly {dated}"), &tree.parity()?));
+        missed.extend(unadmitted(
+            &format!("a dated nightly {dated}"),
+            &tree.parity()?,
+        ));
     }
     for channel in FLOATING {
         put(&tree, "rust-toolchain.toml", &toolchain_toml(0, channel))?;
-        missed.extend(unrefused(&format!("channel {channel:?}"), &tree.parity()?, &["rust-toolchain.toml"]));
+        missed.extend(unrefused(
+            &format!("channel {channel:?}"),
+            &tree.parity()?,
+            &["rust-toolchain.toml"],
+        ));
     }
     tree.finish()?;
-    settle(missed, "a channel that is no dated nightly got through the gate")
+    settle(
+        missed,
+        "a channel that is no dated nightly got through the gate",
+    )
 }
 
 /// What a job passes as `toolchain:` and the `env:` block it needs, each naming a
 /// nightly the toolchain file never mentions, as `(label, env block, value)`.
 const EXPRESSIONS: [(&str, &str, &str); 4] = [
-    ("through a workflow variable", "env:\n  NIGHTLY: nightly-2020-01-01\n", "${{ env.NIGHTLY }}"),
-    ("a literal in an expression", "", "${{ 'nightly-2020-01-01' }}"),
-    ("a format call", "", "${{ format('nightly-{0}', '2020-01-01') }}"),
-    ("a ternary", "", "${{ github.event_name == 'push' && 'nightly-2020-01-01' || '1.100.1' }}"),
+    (
+        "through a workflow variable",
+        "env:\n  NIGHTLY: nightly-2020-01-01\n",
+        "${{ env.NIGHTLY }}",
+    ),
+    (
+        "a literal in an expression",
+        "",
+        "${{ 'nightly-2020-01-01' }}",
+    ),
+    (
+        "a format call",
+        "",
+        "${{ format('nightly-{0}', '2020-01-01') }}",
+    ),
+    (
+        "a ternary",
+        "",
+        "${{ github.event_name == 'push' && 'nightly-2020-01-01' || '1.100.1' }}",
+    ),
 ];
 
 #[test]
@@ -489,13 +434,18 @@ fn sim_a_nightly_named_inside_an_expression_is_still_a_nightly_a_workflow_names(
     let flow = |env: &str, value: &str| {
         let on = "on:\n  workflow_dispatch:\n    inputs:\n      toolchain:\n        default: ''\n";
         let job = "jobs:\n  sim:\n    runs-on: ubuntu-24.04-arm\n    steps:\n      - uses: actions/checkout@v7.0.1\n      - uses: ./.github/actions/hosted-rust\n        with:\n";
-        format!("name: zz-expr\n{on}{env}{job}          toolchain: {value}\n          cache-key: sim\n")
+        format!(
+            "name: zz-expr\n{on}{env}{job}          toolchain: {value}\n          cache-key: sim\n"
+        )
     };
     let tree = Tree::new("worst-day-expr")?;
     let rel = ".github/workflows/zz-expr.yml";
     let mut missed = Vec::new();
     for (label, text) in [
-        ("the input passed through", flow("", "${{ inputs.toolchain }}")),
+        (
+            "the input passed through",
+            flow("", "${{ inputs.toolchain }}"),
+        ),
         ("the release pinned", flow("", "\"1.100.1\"")),
     ] {
         put(&tree, rel, &text)?;
@@ -516,7 +466,8 @@ fn said(verdict: &Outcome) -> (Option<i32>, String) {
 }
 
 #[test]
-fn sim_a_note_beside_an_action_and_a_table_that_is_no_lane_change_nothing_the_gate_reports() -> TestResult {
+fn sim_a_note_beside_an_action_and_a_table_that_is_no_lane_change_nothing_the_gate_reports()
+-> TestResult {
     // Story: an agent files a README that quotes a stale pin under `.github/actions`,
     // a directory named `action.yml` that holds the real action file, and a `[[note]]`
     // table in the lane table. The README is no action, so the gate reads nothing in
@@ -528,23 +479,40 @@ fn sim_a_note_beside_an_action_and_a_table_that_is_no_lane_change_nothing_the_ga
     let mut missed = Vec::new();
     replay_sweep("notes", 2, |rng: &mut Rng, trace| {
         let stale = stale_draw(rng, &current)?;
-        put(&tree, ".github/actions/zz/README.md", &action_pinning(&stale))?;
+        put(
+            &tree,
+            ".github/actions/zz/README.md",
+            &action_pinning(&stale),
+        )?;
         let readme = said(&tree.parity()?);
         trace.record(&format!("readme {:?}", readme.0));
         if readme != committed {
             missed.push(format!("a README read as an action: {readme:?}"));
         }
         fs::remove_file(tree.root.join(".github/actions/zz/README.md"))?;
-        put(&tree, ".github/actions/zz/action.yml/action.yml", &action_pinning(&stale))?;
-        missed.extend(unrefused("a stale pin in a directory named action.yml", &tree.parity()?, &[&stale]));
+        put(
+            &tree,
+            ".github/actions/zz/action.yml/action.yml",
+            &action_pinning(&stale),
+        )?;
+        missed.extend(unrefused(
+            "a stale pin in a directory named action.yml",
+            &tree.parity()?,
+            &[&stale],
+        ));
         fs::remove_dir_all(tree.root.join(".github/actions/zz"))?;
         Ok(())
     })?;
-    tree.edit("scripts/gate-lanes.toml", |text| format!("{text}\n[[note]]\ntext = \"x\"\n"))?;
+    tree.edit("scripts/gate-lanes.toml", |text| {
+        format!("{text}\n[[note]]\ntext = \"x\"\n")
+    })?;
     let noted = said(&tree.parity()?);
     if noted != committed {
         missed.push(format!("a [[note]] table moved the counts: {noted:?}"));
     }
     tree.finish()?;
-    settle(missed, "something that is no action or no lane changed what the gate reports")
+    settle(
+        missed,
+        "something that is no action or no lane changed what the gate reports",
+    )
 }

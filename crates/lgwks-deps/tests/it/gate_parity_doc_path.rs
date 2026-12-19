@@ -15,27 +15,10 @@ use std::process::Command;
 
 type TestResult = Result<(), Box<dyn Error>>;
 
-/// Every file the binary may read, relative to the repository root: the lane
-/// table, the cargo config and the whole `.github` tree, so a workflow the
-/// binary learns to read is never missing from the copy.
-fn reads(repo: &Path) -> Result<Vec<String>, Box<dyn Error>> {
-    let mut found = vec![
-        "scripts/gate-lanes.toml".to_owned(),
-        ".cargo/config.toml".to_owned(),
-    ];
-    let mut dirs = vec![".github".to_owned()];
-    while let Some(dir) = dirs.pop() {
-        for entry in fs::read_dir(repo.join(&dir))? {
-            let entry = entry?;
-            let rel = format!("{dir}/{}", entry.file_name().to_string_lossy());
-            if entry.file_type()?.is_dir() {
-                dirs.push(rel);
-            } else {
-                found.push(rel);
-            }
-        }
-    }
-    Ok(found)
+/// Every file the binary may read, relative to the repository root, as the one
+/// shared copy lists them, so a file the binary learns to read is never missing.
+fn reads() -> Result<Vec<String>, Box<dyn Error>> {
+    Ok(crate::merge_box::tree()?.into_keys().collect())
 }
 
 /// The workflow the cases change.
@@ -49,7 +32,7 @@ fn judge(case: &str, from: &str, to: &str) -> Result<(Option<i32>, String), Box<
     if root.exists() {
         fs::remove_dir_all(&root)?;
     }
-    for rel in reads(&repo)? {
+    for rel in reads()? {
         let target = root.join(&rel);
         if let Some(parent) = target.parent() {
             fs::create_dir_all(parent)?;

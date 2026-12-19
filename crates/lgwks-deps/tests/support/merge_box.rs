@@ -27,11 +27,16 @@ pub(crate) struct Said {
     pub(crate) stderr: String,
 }
 
-/// The whole `.github` tree, the lane table and the cargo config of the committed repository.
+/// The whole `.github` tree, the lane table, the cargo config and the toolchain file of the
+/// committed repository.
 pub(crate) fn tree() -> Result<Tree, Failure> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
     let mut found = Tree::new();
-    for rel in ["scripts/gate-lanes.toml", ".cargo/config.toml"] {
+    for rel in [
+        "scripts/gate-lanes.toml",
+        ".cargo/config.toml",
+        "rust-toolchain.toml",
+    ] {
         found.insert(rel.to_owned(), fs::read(root.join(rel))?);
     }
     let mut pending = vec![".github".to_owned()];

@@ -15,13 +15,34 @@ use crate::warm_world::{self, Scratch as WarmScratch, real_date, warm_in};
 /// Files that name a decoy channel `{D}` beside the real one `{R}`, as `(label, text)`.
 /// The first is the committed shape.
 const FILES: [(&str, &str); 9] = [
-    ("the committed shape", "[toolchain]\nchannel = \"{R}\"\ncomponents = [\"clippy\"]\n"),
-    ("a metadata table above", "[metadata]\nchannel = \"{D}\"\n\n[toolchain]\nchannel = \"{R}\"\n"),
-    ("an array of tables above", "[[bin]]\nchannel = \"{D}\"\n[toolchain]\nchannel = \"{R}\"\n"),
-    ("a sub-table below", "[toolchain]\nchannel = \"{R}\"\n[toolchain.extra]\nchannel = \"{D}\"\n"),
-    ("a table that is not the toolchain", "[other]\nchannel = 'ignored'\n[toolchain]\nchannel = '{R}'\n"),
-    ("a key that only starts like channel", "[toolchain]\nchannels = \"{D}\"\nchannel = \"{R}\"\n"),
-    ("a note after the header", "[toolchain] # the one source\nchannel\t=\t\"{R}\" # not \"{D}\"\n"),
+    (
+        "the committed shape",
+        "[toolchain]\nchannel = \"{R}\"\ncomponents = [\"clippy\"]\n",
+    ),
+    (
+        "a metadata table above",
+        "[metadata]\nchannel = \"{D}\"\n\n[toolchain]\nchannel = \"{R}\"\n",
+    ),
+    (
+        "an array of tables above",
+        "[[bin]]\nchannel = \"{D}\"\n[toolchain]\nchannel = \"{R}\"\n",
+    ),
+    (
+        "a sub-table below",
+        "[toolchain]\nchannel = \"{R}\"\n[toolchain.extra]\nchannel = \"{D}\"\n",
+    ),
+    (
+        "a table that is not the toolchain",
+        "[other]\nchannel = 'ignored'\n[toolchain]\nchannel = '{R}'\n",
+    ),
+    (
+        "a key that only starts like channel",
+        "[toolchain]\nchannels = \"{D}\"\nchannel = \"{R}\"\n",
+    ),
+    (
+        "a note after the header",
+        "[toolchain] # the one source\nchannel\t=\t\"{R}\" # not \"{D}\"\n",
+    ),
     (
         "a header written inside a multi-line string",
         "[metadata]\nnote = \"\"\"\n[toolchain]\nchannel = \"{D}\"\n\"\"\"\n\n[toolchain]\nchannel = \"{R}\"\n",
@@ -49,7 +70,8 @@ fn drawn(rng: &mut Rng) -> Result<(String, String, String), Box<dyn std::error::
 }
 
 #[test]
-fn sim_a_warm_changes_the_channel_of_the_toolchain_table_or_refuses_and_touches_nothing() -> TestResult {
+fn sim_a_warm_changes_the_channel_of_the_toolchain_table_or_refuses_and_touches_nothing()
+-> TestResult {
     // Story: a dispatch on main warms a bump while the toolchain file carries another
     // table above the real one, or a header copied into a string. The warm rewrites the
     // first `channel` it meets, so the decoy moves and the real channel stays, and every

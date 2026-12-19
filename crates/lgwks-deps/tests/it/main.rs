@@ -315,6 +315,7 @@ mod sim_toolchain_warm_run;
 /// The toolchain gate over escaped paths, last-wins deadlines, a reformatted lane table, a hand-typed channel and a nightly in an expression.
 #[cfg(unix)]
 mod sim_toolchain_worst_day;
+mod sim_toolchain_worst_day_curl;
 /// The steps that read `rust-toolchain.toml` over files whose first channel is another table's.
 #[cfg(unix)]
 mod sim_toolchain_worst_day_readers;

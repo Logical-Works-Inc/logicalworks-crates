@@ -36,6 +36,12 @@ fn torture_file(rng: &mut Rng, value: &str) -> Result<(Vec<u8>, Vec<u8>), Failur
         before.extend_from_slice(&text);
         after.extend_from_slice(&text);
     }
+    // rustup reads `channel` only inside `[toolchain]`, so the warm rewrites it there.
+    let header = rng.pick_named("endings", &endings)?;
+    for part in [&mut before, &mut after] {
+        part.extend_from_slice(b"[toolchain]");
+        part.extend_from_slice(header);
+    }
     let blanks: [&[u8]; 4] = [b"", b" ", b"\t", b"\x0b\x0c"];
     let lead = *rng.pick_named("lead", &blanks)?;
     let gap_a = *rng.pick_named("gap", &blanks)?;
