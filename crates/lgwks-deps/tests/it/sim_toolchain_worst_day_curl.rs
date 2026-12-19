@@ -89,6 +89,14 @@ fn sim_a_curl_whose_last_deadline_is_zero_is_refused_and_one_whose_last_is_real_
         format!("curl -fsSL -m 20 --max-time 0 {URL}"),
         format!("curl -fsSL -m 20 {URL} -m 0"),
         format!("curl -m 20 -fsSm 0 {URL}"),
+        // A bare option the gate does not know must not swallow the deadline after it.
+        format!("curl -fsSL --max-time 20 --no-clobber --max-time 0 {URL}"),
+        format!("curl -fsSL -m 20 --clobber -m 0 {URL}"),
+        format!("curl -fsSL -m 20 --trace-ids --max-time=0 {URL}"),
+        format!("curl -fsSL -m 20 --tftp-no-options -m0 {URL}"),
+        format!("curl -fsSL -m 20 --proxy-tlsv1 -fsSm 0 {URL}"),
+        format!("curl -fsSL -m 20 --metalink --max-time 0 {URL}"),
+        format!("curl -fsSL -m 20 --a-flag-of-a-later-curl --max-time 0 {URL}"),
     ];
     let real = [
         format!("curl -fsSL -m 0 -m 20 {URL}"),
@@ -252,7 +260,11 @@ fn sim_a_valued_curl_option_swallows_the_flag_after_it_and_the_fetch_stays_unbou
 }
 
 /// Fetches written after a `#` a shell keeps inside a word, or for a Windows runner.
-const HIDDEN_CURLS: [(&str, &str); 8] = [
+const HIDDEN_CURLS: [(&str, &str); 9] = [
+    (
+        "an escaped quote before a hash",
+        "echo \"say \\\" #1\"; curl -fsSL https://example.invalid/x",
+    ),
     (
         "a double-quoted hash",
         "echo \"run #1\"; curl -fsSL https://example.invalid/x",

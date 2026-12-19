@@ -34,6 +34,7 @@ const LONG_BARE: &[&str] = &[
     "buffer",
     "ca-native",
     "cert-status",
+    "clobber",
     "compressed",
     "compressed-ssh",
     "create-dirs",
@@ -78,6 +79,7 @@ const LONG_BARE: &[&str] = &[
     "location",
     "location-trusted",
     "manual",
+    "metalink",
     "mptcp",
     "negotiate",
     "netrc",
@@ -104,6 +106,7 @@ const LONG_BARE: &[&str] = &[
     "proxy-ntlm",
     "proxy-ssl-allow-beast",
     "proxy-ssl-auto-client-cert",
+    "proxy-tlsv1",
     "proxytunnel",
     "raw",
     "remote-header-name",
@@ -133,12 +136,14 @@ const LONG_BARE: &[&str] = &[
     "suppress-connect-headers",
     "tcp-fastopen",
     "tcp-nodelay",
+    "tftp-no-options",
     "tlsv1",
     "tlsv1.0",
     "tlsv1.1",
     "tlsv1.2",
     "tlsv1.3",
     "tr-encoding",
+    "trace-ids",
     "trace-time",
     "use-ascii",
     "verbose",
@@ -163,6 +168,8 @@ fn code(line: &str) -> &str {
             return before;
         }
         match quote {
+            Some('"') if escaped => escaped = false,
+            Some('"') if ch == '\\' => escaped = true,
             Some(mark) if ch == mark => quote = None,
             Some(_) => {}
             None if escaped => escaped = false,
@@ -264,6 +271,24 @@ fn bare_long(name: &str) -> bool {
             .is_some_and(|rest| LONG_BARE.contains(&rest))
 }
 
+/// The next word, taken as the value of the option before it. When that word would
+/// set a deadline were the option bare, the deadline reads as none: an option the
+/// bare lists lack can then hide a deadline and refuse a fetch, never invent one.
+fn swallow<'a>(
+    args: &mut impl Iterator<Item = &'a String>,
+    last: &mut Option<bool>,
+) -> Option<&'a str> {
+    let word = args.next()?;
+    let short = word.strip_prefix('-').filter(|rest| !rest.starts_with('-'));
+    if word == "--max-time"
+        || word.starts_with("--max-time=")
+        || short.is_some_and(|flags| flags.contains('m'))
+    {
+        *last = Some(false);
+    }
+    Some(word.as_str())
+}
+
 /// Whether the arguments of one `curl` hold a real deadline as curl reads them: the
 /// last `--max-time N`, `--max-time=N`, `-m N`, `-mN` or `m` in a short cluster
 /// (`-fsSm 20`) wins, and zero is no limit. Every option outside the bare lists
@@ -283,7 +308,7 @@ fn bounds(args: &[String]) -> bool {
             if attached.is_none() && bare_long(name) {
                 continue;
             }
-            let value = attached.or_else(|| args.next().map(String::as_str));
+            let value = attached.or_else(|| swallow(&mut args, &mut last));
             if name == "max-time" {
                 last = Some(value.is_some_and(positive));
             }
@@ -295,7 +320,7 @@ fn bounds(args: &[String]) -> bool {
                 }
                 let attached: String = flags.by_ref().collect();
                 let value = if attached.is_empty() {
-                    args.next().map(String::as_str)
+                    swallow(&mut args, &mut last)
                 } else {
                     Some(attached.as_str())
                 };
