@@ -71,8 +71,8 @@ fn tree_files(root: &Path) -> Result<(BTreeSet<String>, Vec<String>), ParityErro
     let mut dirs: Vec<String> = TREES.iter().map(|tree| (*tree).to_owned()).collect();
     while let Some(dir) = dirs.pop() {
         let path = root.join(&dir);
-        let kind = match path.symlink_metadata() {
-            Ok(meta) => meta.file_type(),
+        let meta = match path.symlink_metadata() {
+            Ok(meta) => meta,
             Err(cause)
                 if cause.kind() == std::io::ErrorKind::NotFound
                     && TREES.contains(&dir.as_str()) =>
@@ -83,9 +83,9 @@ fn tree_files(root: &Path) -> Result<(BTreeSet<String>, Vec<String>), ParityErro
                 return fail(ParityError::Io { path, cause }, "bounded_fetch::tree_files");
             }
         };
-        if kind.is_file() {
+        if meta.is_file() {
             files.insert(dir);
-        } else if kind.is_dir() {
+        } else if meta.is_dir() {
             dirs.extend(
                 names(root, &dir)?
                     .into_iter()

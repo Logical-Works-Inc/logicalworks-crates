@@ -509,3 +509,38 @@ fn sim_bounded_fetch_holds_for_every_committed_workflow_action_and_script()
     assert!(found.is_empty(), "{found:#?}");
     Ok(())
 }
+
+/// The walk reads each regular file under `TREES` and refuses a special file by
+/// name: a socket is neither read as a file nor skipped.
+#[cfg(unix)]
+#[test]
+fn sim_bounded_fetch_refuses_a_special_file_and_reads_each_regular_one()
+-> Result<(), Box<dyn std::error::Error>> {
+    let nonce = u64::from_le_bytes(lgwks_std::random::bytes::<8>()?);
+    let root = std::env::temp_dir().join(format!("lgwks-r12-{nonce:016x}"));
+    std::fs::create_dir_all(root.join(".github/workflows"))?;
+    std::fs::create_dir_all(root.join(".github/actions"))?;
+    std::fs::create_dir_all(root.join("scripts"))?;
+    std::fs::write(
+        root.join("scripts/fetch.sh"),
+        "curl https://example.invalid/x\n",
+    )?;
+    let socket = std::os::unix::net::UnixListener::bind(root.join("scripts/a.sock"))?;
+    let found = committed_problems(&root);
+    drop(socket);
+    std::fs::remove_dir_all(&root)?;
+    let found = found?;
+    assert_eq!(found.len(), 2, "{found:#?}");
+    assert!(
+        found
+            .iter()
+            .any(|line| line.contains("scripts/a.sock is a link or a special file")),
+        "{found:#?}"
+    );
+    assert!(
+        found.iter().any(|line| line.contains("scripts/fetch.sh")
+            && line.contains("outside the one bounded spelling")),
+        "{found:#?}"
+    );
+    Ok(())
+}
