@@ -516,12 +516,25 @@ fn sim_ledger_staged_a_volume_that_cannot_hard_link_still_takes_a_hold() -> Test
         .arg(&image)
         .status()?;
     assert!(made.success(), "a FAT image could not be made");
-    let attached = std::process::Command::new("hdiutil")
-        .args(["attach", "-quiet", "-nobrowse", "-mountpoint"])
-        .arg(volume.0.join("mnt"))
-        .arg(&image)
-        .status()?;
-    assert!(attached.success(), "a FAT image could not be attached");
+    // A hosted runner can refuse an attach while its disk arbitration is busy
+    // (queue run 50538522856), so it is tried three times and every refusal
+    // is shown whole.
+    let mut refusals = Vec::new();
+    for _ in 0..3 {
+        let attached = std::process::Command::new("hdiutil")
+            .args(["attach", "-nobrowse", "-mountpoint"])
+            .arg(volume.0.join("mnt"))
+            .arg(&image)
+            .output()?;
+        if attached.status.success() {
+            break;
+        }
+        refusals.push(String::from_utf8_lossy(&attached.stderr).into_owned());
+    }
+    assert!(
+        refusals.len() < 3,
+        "a FAT image could not be attached: {refusals:#?}"
+    );
     let leases = volume.0.join("mnt").join("leases");
     std::os::unix::fs::DirBuilderExt::mode(&mut fs::DirBuilder::new(), 0o700).create(&leases)?;
     let case = Case::new("fat")?;
