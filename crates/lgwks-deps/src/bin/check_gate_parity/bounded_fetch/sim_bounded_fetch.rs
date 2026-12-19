@@ -487,7 +487,8 @@ fn sim_bounded_fetch_passes_the_spellings_ci_writes() -> Result<(), Fault> {
     for case in PASS {
         assert!(named(case)?.is_empty(), "{case}");
     }
-    assert!(named(&PASS.join("\n"))?.is_empty(), "the cases joined");
+    let joined = named(&PASS.join("\n"))?;
+    assert!(joined.is_empty(), "the cases joined name lines {joined:?}");
     Ok(())
 }
 

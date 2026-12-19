@@ -15,10 +15,10 @@ use crate::toolchain_box::TestResult;
 /// The first line of a `run:` block in [`fetching`], counted from 1.
 const FIRST_LINE: usize = 10;
 
-/// A workflow `zz-curl` whose one job runs `lines` as one `run: |` block.
+/// A workflow `zz-fetch` whose one job runs `lines` as one `run: |` block.
 fn fetching(lines: &[String]) -> String {
     let head =
-        "name: zz-curl\non:\n  workflow_dispatch:\njobs:\n  sim:\n    runs-on: ubuntu-24.04-arm\n";
+        "name: zz-fetch\non:\n  workflow_dispatch:\njobs:\n  sim:\n    runs-on: ubuntu-24.04-arm\n";
     let body: String = lines
         .iter()
         .map(|line| format!("          {line}\n"))
