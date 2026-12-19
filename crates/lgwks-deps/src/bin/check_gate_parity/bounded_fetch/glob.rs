@@ -15,6 +15,9 @@ const MOST_CHARS: usize = 1 << 16;
 /// each word `group` scans.
 const MOST_TOKEN: usize = 4096;
 
+/// The length of the name.
+const NAME_LEN: usize = 4;
+
 /// The portable file name chars (POSIX.1-2017, 3.282): what a glob part is
 /// weighed against to tell a part that aims at a name from one that asks for
 /// files in general.
@@ -56,7 +59,12 @@ pub(super) fn balanced(
 /// token with no letter of the name, no `?`, `*` or `[`, and no `..` of a
 /// sequence expands only to its own chars, so it is `Clear` unexpanded.
 pub(super) fn names_curl(token: Vec<char>) -> Reading {
-    let wild = token.iter().any(|ch| "curlCURL?*[".contains(*ch));
+    let wild = token.iter().any(|ch| {
+        matches!(
+            *ch,
+            'c' | 'u' | 'r' | 'l' | 'C' | 'U' | 'R' | 'L' | '?' | '*' | '['
+        )
+    });
     if !wild && !token.windows(2).any(|pair| pair == ['.', '.']) {
         return Reading::Clear;
     }
@@ -276,12 +284,19 @@ fn variants() -> Vec<[char; 4]> {
 
 /// Whether the path part `part`, read as a glob, aims at the name: it holds a
 /// `Malformed` member, or it matches one of `variants` and is not `general`.
+/// Each element but `*` takes exactly one char, so a part with more than four of
+/// them matches no four-char name.
 fn component(part: &[char], variants: &[[char; 4]]) -> bool {
     let elements = pattern(part);
+    let fixed = elements
+        .iter()
+        .filter(|element| !matches!(**element, Element::Star))
+        .count();
     elements.iter().any(Element::malformed)
-        || (variants
-            .iter()
-            .any(|variant| matches_all(&elements, variant))
+        || (fixed <= NAME_LEN
+            && variants
+                .iter()
+                .any(|variant| matches_all(&elements, variant))
             && (elements.iter().any(Element::unknown) || general(&elements) != Some(true)))
 }
 

@@ -53,7 +53,16 @@ pub(super) fn hits(text: &str) -> Hits {
     let raw = marks(text);
     let mut masked = raw.clone();
     for (at, window) in raw.windows(4).enumerate() {
-        if window.iter().map(|mark| mark.ch).eq("curl".chars()) && bounded(&raw, at) {
+        if matches!(
+            *window,
+            [
+                Mark { ch: 'c', .. },
+                Mark { ch: 'u', .. },
+                Mark { ch: 'r', .. },
+                Mark { ch: 'l', .. }
+            ]
+        ) && bounded(&raw, at)
+        {
             for mark in masked.iter_mut().skip(at).take(4) {
                 mark.ch = ' ';
             }
@@ -61,10 +70,11 @@ pub(super) fn hits(text: &str) -> Hits {
     }
     let mut found = Hits::default();
     escapes(&masked, &mut found.curl);
-    let joined = literal(&masked);
-    for view in [&masked, &joined] {
-        reach::hits(view, &mut found.curl);
-        globs(view, &mut found);
+    reach::hits(&masked, &mut found.curl);
+    globs(&masked, &mut found);
+    if let Some(joined) = literal(&masked) {
+        reach::hits(&joined, &mut found.curl);
+        globs(&joined, &mut found);
     }
     found
 }
@@ -412,31 +422,36 @@ fn grammar(words: &[Word]) -> bool {
 }
 
 /// `marks` with each closed `${{ }}` expression replaced by its single-quoted
-/// literals, joined, as GitHub would join them in `${{ 'c' }}url`.
-fn literal(marks: &[Mark]) -> Vec<Mark> {
+/// literals, joined, as GitHub would join them in `${{ 'c' }}url`; `None` when
+/// `marks` holds no closed expression, so the joined view would be `marks` again.
+fn literal(marks: &[Mark]) -> Option<Vec<Mark>> {
     let mut out = Vec::with_capacity(marks.len());
+    let mut joined = false;
     let mut at = 0_usize;
     while let Some(mark) = marks.get(at).copied() {
         if let Some((strings, after)) = expression(marks, at) {
             out.extend(strings);
+            joined = true;
             at = after;
         } else {
             out.push(mark);
             at = at.saturating_add(1);
         }
     }
-    out
+    joined.then_some(out)
 }
 
 /// The joined single-quoted literals of the `${{ }}` expression at `at`, and the
 /// index after its `}}`; `None` where no closed expression starts there.
 fn expression(marks: &[Mark], at: usize) -> Option<(Vec<Mark>, usize)> {
-    let opener: String = marks
-        .get(at..at.saturating_add(3))?
-        .iter()
-        .map(|mark| mark.ch)
-        .collect();
-    if opener != "${{" {
+    if !matches!(
+        *marks.get(at..at.saturating_add(3))?,
+        [
+            Mark { ch: '$', .. },
+            Mark { ch: '{', .. },
+            Mark { ch: '{', .. }
+        ]
+    ) {
         return None;
     }
     let mut strings = Vec::new();

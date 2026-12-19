@@ -111,6 +111,31 @@ pub(crate) fn judge(files: &Tree, label: &str) -> Result<Said, Failure> {
     judge_then(files, label, |_root| Ok(()))
 }
 
+/// Run the gate's binary over a copy of each of `trees` at once, one process per tree,
+/// and answer in the order of `trees`, so a seeded journey replays the same.
+pub(crate) fn judge_each(trees: &[Tree], label: &str) -> Result<Vec<Said>, Failure> {
+    let answers: Vec<Result<Said, String>> = std::thread::scope(|scope| {
+        let mut running = Vec::with_capacity(trees.len());
+        for files in trees {
+            running
+                .push(scope.spawn(move || judge(files, label).map_err(|error| error.to_string())));
+        }
+        let mut answers = Vec::with_capacity(running.len());
+        for handle in running {
+            answers.push(match handle.join() {
+                Ok(answer) => answer,
+                Err(panic) => Err(format!("a judging thread panicked: {panic:?}")),
+            });
+        }
+        answers
+    });
+    let mut said = Vec::with_capacity(answers.len());
+    for answer in answers {
+        said.push(answer?);
+    }
+    Ok(said)
+}
+
 /// Whether `said` is the gate's refusal that names `needle`: exit 1, nothing on stdout.
 pub(crate) fn refused_naming(said: &Said, needle: &str) -> bool {
     said.code == Some(1) && said.stdout.is_empty() && said.stderr.contains(needle)

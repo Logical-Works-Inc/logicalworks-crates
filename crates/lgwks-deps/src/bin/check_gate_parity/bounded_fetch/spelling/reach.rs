@@ -18,7 +18,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::super::glob::{MOST_SLOT, slot};
-use super::{Mark, name_len};
+use super::{Mark, blank, name_len};
 
 /// The name in lower case.
 const NAME: [char; 4] = ['c', 'u', 'r', 'l'];
@@ -26,21 +26,35 @@ const NAME: [char; 4] = ['c', 'u', 'r', 'l'];
 /// The letter counts a state can hold, from none to the whole name.
 const ROW: usize = NAME.len().saturating_add(1);
 
-/// Chars a reading may drop: quoting, escaping, the `$` of `$''`, and the `*`,
-/// braces, parentheses and backtick that can vanish between letters. A `[`, `]`,
-/// `,` or lone `?` never vanishes in bash, so reading one as gone would find names
-/// in every regular expression.
-const DROPPED: &str = "\\\"'$(){}*`";
+/// Whether a reading may drop `ch`: quoting, escaping, the `$` of `$''`, and the
+/// `*`, braces, parentheses and backtick that can vanish between letters. A `[`,
+/// `]`, `,` or lone `?` never vanishes in bash, so reading one as gone would find
+/// names in every regular expression.
+fn dropped(ch: char) -> bool {
+    matches!(
+        ch,
+        '\\' | '"' | '\'' | '$' | '(' | ')' | '{' | '}' | '*' | '`'
+    )
+}
 
-/// The extglob marks a reading may drop when a `(` follows.
-const EXTGLOB: &str = "@?";
+/// Whether `ch` is an extglob mark a reading may drop when a `(` follows.
+fn extglob_mark(ch: char) -> bool {
+    matches!(ch, '@' | '?')
+}
 
-/// The operator chars of `${x:-w}`, `${x:=w}`, `${x:+w}`, `${x#p}`, `${x%p}`,
-/// `${x/p/r}`, `${x^}`, `${x,}` and `${x~}`, skipped after the parameter.
-const OPERATORS: &str = ":-=+#%/^,~";
+/// Whether `ch` is an operator char of `${x:-w}`, `${x:=w}`, `${x:+w}`, `${x#p}`,
+/// `${x%p}`, `${x/p/r}`, `${x^}`, `${x,}` or `${x~}`, skipped after the parameter.
+fn operator(ch: char) -> bool {
+    matches!(
+        ch,
+        ':' | '-' | '=' | '+' | '#' | '%' | '/' | '^' | ',' | '~'
+    )
+}
 
-/// The special parameters of `$@` and `${@}`.
-const SPECIAL: &str = "@*#?$!-";
+/// Whether `ch` is a special parameter of `$@` and `${@}`.
+fn special(ch: char) -> bool {
+    matches!(ch, '@' | '*' | '#' | '?' | '$' | '!' | '-')
+}
 
 /// The chars a jump lands after.
 const CLOSERS: [char; 7] = [')', '|', '}', ',', '`', ']', '/'];
@@ -50,7 +64,7 @@ const CLOSERS: [char; 7] = [')', '|', '}', ',', '`', ']', '/'];
 const SURE: usize = 2;
 
 /// Whether `Scan::read` or the start of a name acts on `ch`: a letter of the name
-/// in either case, a char of `DROPPED` or `EXTGLOB`, or an opener. Any other char
+/// in either case, a char `dropped` or `extglob_mark` takes, or an opener. Any other char
 /// ends every reading that stands before it, so the scan passes it with no work.
 fn acts(ch: char) -> bool {
     matches!(
@@ -119,13 +133,15 @@ fn cell(cells: &mut Cells, state: State) -> Option<&mut Option<usize>> {
     cells.get_mut(state.specific)?.get_mut(state.letters)
 }
 
-/// Each state `cells` holds, with its line.
-fn each(cells: Cells) -> impl Iterator<Item = (State, usize)> {
-    cells.into_iter().enumerate().flat_map(|(specific, row)| {
-        row.into_iter()
-            .enumerate()
-            .filter_map(move |(letters, line)| Some((State { letters, specific }, line?)))
-    })
+/// Calls `visit` with each state `cells` holds and its line, row by row.
+fn each(cells: &Cells, mut visit: impl FnMut(State, usize)) {
+    for (specific, row) in cells.iter().enumerate() {
+        for (letters, line) in row.iter().enumerate() {
+            if let Some(line) = *line {
+                visit(State { letters, specific }, line);
+            }
+        }
+    }
 }
 
 /// Records the line of the `c` of each name some reading of `marks` spells.
@@ -142,12 +158,14 @@ pub(super) fn hits(marks: &[Mark], found: &mut BTreeSet<usize>) {
     };
     for (at, mark) in marks.iter().enumerate() {
         scan.land(at, mark.ch);
-        let mut held = [[None; ROW]; RANKS];
-        if let Some(cells) = scan.reach.remove(&at) {
-            held = cells;
-        }
+        let carried = scan.take(at);
         if !acts(mark.ch) {
             continue;
+        }
+        let mut held = [[None; ROW]; RANKS];
+        let reached = carried.is_some();
+        if let Some(cells) = carried {
+            held = cells;
         }
         let Some(first) = cell(&mut held, start) else {
             continue;
@@ -157,9 +175,13 @@ pub(super) fn hits(marks: &[Mark], found: &mut BTreeSet<usize>) {
         if !fresh && mark.ch.eq_ignore_ascii_case(&'c') {
             scan.hold(at.saturating_add(1), start.on(true), mark.line);
         }
-        for (state, line) in each(held) {
-            let line = if state.letters == 0 { mark.line } else { line };
-            scan.read(at, mark.ch, state, line);
+        if reached {
+            each(&held, |state, line| {
+                let line = if state.letters == 0 { mark.line } else { line };
+                scan.read(at, mark.ch, state, line);
+            });
+        } else if fresh {
+            scan.read(at, mark.ch, start, mark.line);
         }
     }
 }
@@ -183,11 +205,11 @@ fn parameter(chars: &[char], at: usize) -> (usize, bool) {
         .take_while(|ch| ch.is_ascii_alphanumeric() || **ch == '_')
         .count();
     end = end.saturating_add(word);
-    if word == 0 && chars.get(end).is_some_and(|ch| SPECIAL.contains(*ch)) {
+    if word == 0 && chars.get(end).copied().is_some_and(special) {
         end = end.saturating_add(1);
     }
     let mut replaces = false;
-    while let Some(ch) = chars.get(end).copied().filter(|ch| OPERATORS.contains(*ch)) {
+    while let Some(ch) = chars.get(end).copied().filter(|ch| operator(*ch)) {
         replaces = replaces || ch == '/';
         end = end.saturating_add(1);
     }
@@ -224,8 +246,26 @@ impl Scan<'_> {
         }
     }
 
-    /// Lands each state waiting on the char `ch` at `at` just after it.
+    /// Takes the states held just before the char at `at`, dropping any held
+    /// before an earlier char, which no reading can reach again.
+    fn take(&mut self, at: usize) -> Option<Cells> {
+        let mut taken = None;
+        while let Some(entry) = self.reach.first_entry().filter(|entry| *entry.key() <= at) {
+            let here = *entry.key() == at;
+            let cells = entry.remove();
+            if here {
+                taken = Some(cells);
+            }
+        }
+        taken
+    }
+
+    /// Lands each state waiting on the char `ch` at `at` just after it. No closer
+    /// is a letter, digit or blank, so those chars pass with no lookup.
     fn land(&mut self, at: usize, ch: char) {
+        if ch.is_ascii_alphanumeric() || blank(ch) {
+            return;
+        }
         let Some(cells) = CLOSERS
             .iter()
             .position(|one| *one == ch)
@@ -233,9 +273,9 @@ impl Scan<'_> {
         else {
             return;
         };
-        for (state, line) in each(cells) {
-            self.hold(at.saturating_add(1), state, line);
-        }
+        each(&cells, |state, line| {
+            self.hold(at.saturating_add(1), state, line)
+        });
     }
 
     /// Makes `state` wait for any later one of `closers`.
@@ -257,7 +297,7 @@ impl Scan<'_> {
     fn opens(&self, at: usize) -> bool {
         at.checked_sub(1)
             .and_then(|prev| self.chars.get(prev))
-            .is_none_or(|ch| !(ch.is_ascii_alphanumeric() || "._-".contains(*ch)))
+            .is_none_or(|ch| !(ch.is_ascii_alphanumeric() || matches!(*ch, '.' | '_' | '-')))
     }
 
     /// Every step a reading holding `state` takes at the char `ch` at `at`.
@@ -267,7 +307,7 @@ impl Scan<'_> {
             self.hold(next, state.on(true), line);
         }
         let extglob = self.chars.get(next).copied() == Some('(');
-        if DROPPED.contains(ch) || (extglob && EXTGLOB.contains(ch)) {
+        if dropped(ch) || (extglob && extglob_mark(ch)) {
             self.hold(next, state, line);
         }
         match ch {
@@ -297,7 +337,7 @@ impl Scan<'_> {
             if replaces {
                 self.wait(&['/'], state, line);
             }
-        } else if first.is_ascii_digit() || SPECIAL.contains(first) {
+        } else if first.is_ascii_digit() || special(first) {
             self.hold(after.saturating_add(1), state, line);
         } else if let Some(rest) = self.chars.get(after..) {
             let name = name_len(rest);
