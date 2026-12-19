@@ -252,10 +252,10 @@ fn guard_holds(job: &str, guard: &str, cases: &[(Ctx, bool)]) -> Result<(), Fail
 
 #[test]
 fn sim_the_guards_hold_over_the_events_a_stranger_can_send() -> Result<(), Failure> {
-    // Story: a stranger's pull request, a human's rerun, a commit message, a push run, a failed
-    // warm run, a pull request run titled like a warm and a merge-queue run arrive at the two
-    // jobs' guards; only the bot's own pull request asks, and only a green dispatched warm run
-    // titled for a nightly reruns anything.
+    // Story: a stranger's pull request, a human's rerun, a commit message, a push run, a
+    // cancelled warm run, a pull request run titled like a warm and a merge-queue run arrive at
+    // the two jobs' guards; only the bot's own pull request asks, and only a dispatched warm run
+    // titled for a nightly that ended in success or failure reruns anything.
     let text = committed(FILE)?;
     let bot = "dependabot[bot]";
     let green = "warm nightly-2026-12-19";
@@ -300,6 +300,14 @@ fn sim_the_guards_hold_over_the_events_a_stranger_can_send() -> Result<(), Failu
         ),
         (
             finished("workflow_run", "workflow_dispatch", "failure", green),
+            true,
+        ),
+        (
+            finished("workflow_run", "workflow_dispatch", "timed_out", green),
+            false,
+        ),
+        (
+            finished("workflow_run", "workflow_dispatch", "skipped", green),
             false,
         ),
         (

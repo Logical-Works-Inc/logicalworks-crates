@@ -4,8 +4,10 @@ name: dependabot-warm
 # request compiles every dependency cold and passes the 5-minute limit (#1382,
 # run 50489070386). `warm` asks ci.yml for its warm run of the bumped nightly
 # on main (#1371), which saves the caches the rows look up. `retest` runs the
-# bump's failed jobs again once that warm run succeeds. No job checks out or
-# runs pull request code: only a dated nightly, checked by pattern, crosses.
+# bump's failed jobs again once that warm run ends in success or failure: a cold
+# row can pass its time budget and fail, yet it saves its build (run
+# 50515789390, docs.rs at 307.8 s of 300). No job checks out or runs pull
+# request code: only a dated nightly, checked by pattern, crosses.
 
 on:
   pull_request:
@@ -70,7 +72,7 @@ jobs:
     if: >-
       github.event_name == 'workflow_run' &&
       github.event.workflow_run.event == 'workflow_dispatch' &&
-      github.event.workflow_run.conclusion == 'success' &&
+      (github.event.workflow_run.conclusion == 'success' || github.event.workflow_run.conclusion == 'failure') &&
       startsWith(github.event.workflow_run.display_title, 'warm nightly-')
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 5

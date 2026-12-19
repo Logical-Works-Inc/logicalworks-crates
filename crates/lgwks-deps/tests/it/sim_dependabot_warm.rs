@@ -373,7 +373,7 @@ fn sim_the_workflow_runs_no_pull_request_code_and_interpolates_nothing() -> Resu
         "github.event.pull_request.user.login == 'dependabot[bot]' &&",
         "github.actor == 'dependabot[bot]'",
         "github.event.workflow_run.event == 'workflow_dispatch' &&",
-        "github.event.workflow_run.conclusion == 'success' &&",
+        "(github.event.workflow_run.conclusion == 'success' || github.event.workflow_run.conclusion == 'failure') &&",
         "    branches: [main]\n",
     ];
     for line in owed {
