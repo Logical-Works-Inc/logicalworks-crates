@@ -101,6 +101,9 @@ mod ci_compile_cache;
 /// The baked image the Linux rows run in, and the install steps it lets a row skip.
 #[cfg(unix)]
 mod ci_image;
+/// A release job's cargo records all name the release's compiler.
+#[cfg(target_os = "linux")]
+mod ci_one_toolchain_mark;
 /// The shipped `ci-receipt` binary, driven on real failed-job logs.
 mod ci_receipt_cli;
 /// A toolchain bump warmed on `main` before it queues.

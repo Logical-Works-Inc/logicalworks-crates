@@ -25,10 +25,14 @@
 //!      the release, uses known actions alone with plain keys, and ends its
 //!      build in one-toolchain, which fails the job unless rustup holds the
 //!      release alone, no compiler variable is set and the `rustc` on `PATH` is
-//!      the release's (`release_jobs.rs`). A release job and its workflow's
+//!      the release's (`release_jobs.rs`). The proof is what cargo recorded:
+//!      one-toolchain fails the job when a record cargo wrote after
+//!      hosted-rust's build-start mark names another `rustc`
+//!      (`ci_one_toolchain_mark`). The lexical rules below refuse early what
+//!      they can spell; they do not claim to read every file a job runs. A
+//!      release job and its workflow's
 //!      top-level `env:` and `defaults:` name no path past `.github/actions`,
-//!      `scripts` and `target`, and no name built at run time, so each file it
-//!      runs is one the gate reads. No workflow, action file but those
+//!      `scripts` and `target`, and no name built at run time. No workflow, action file but those
 //!      two, script or root `.cargo/config.toml` runs a rustup verb outside the
 //!      read-only set or with its verb past its line (a fold, a pipe, `$(..)`,
 //!      a variable), names a `RUSTUP_` variable, runs the rustup installer,
@@ -40,7 +44,10 @@
 //!      config or toolchain file below the root or written by a step, a
 //!      toolchain fetched past rustup, code cargo compiles and runs (build
 //!      scripts, tests, proc macros) and a read-tree script that hands cargo a
-//!      `crates` path are issue #1377.
+//!      `crates` path pass the lexical rules; a build with another compiler
+//!      that any of them starts still fails the record check. `rustc` run
+//!      without cargo, a build dir outside the roots one-toolchain reads, and a
+//!      step that rewrites cargo's records are issue #1377.
 //!   5. Hosted runners only. No line of any workflow names `self-hosted` in any
 //!      case, and a `runs-on:` expression reads only a matrix value: the
 //!      repository is public, so a self-hosted runner would execute a fork's

@@ -614,3 +614,14 @@ runs:
           fi
         fi
         cargo-nextest --version || cargo nextest --version
+    # The last step: every cache is restored and laid, so a cargo record newer
+    # than this mark is one of the job's own builds, which one-toolchain reads.
+    # A second hosted-rust in the job keeps the first mark, so a build between
+    # the two is still read.
+    - name: Mark where the job's own builds start
+      shell: bash
+      run: |
+        mark="${RUNNER_TEMP}/lgwks-build-start"
+        if [ ! -e "${mark}" ]; then
+          touch "${mark}"
+        fi
