@@ -213,6 +213,9 @@ mod sim_dependabot_merge_secret_scope;
 /// The merge step's script at the edges of its inputs: a blank secret, an address that is an option.
 #[cfg(unix)]
 mod sim_dependabot_merge_step_edges;
+/// The Dependabot warm workflow's scripts under bash, with a recording `gh` (#1382).
+#[cfg(unix)]
+mod sim_dependabot_warm;
 mod sim_dependency_policy;
 /// Every indexed member held to the docs.rs lane under seeded drift.
 mod sim_docs_index;
