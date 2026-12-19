@@ -24,6 +24,9 @@ use super::DIR_VAR;
 /// The write bits for the group and for others.
 const SHARED_WRITE: u32 = 0o022;
 
+/// The read and write bits for the owner, which every record carries.
+const OWNER_RW: u32 = 0o600;
+
 /// This process's effective user, who owns every record it writes.
 pub(super) fn euid() -> u32 {
     rustix::process::geteuid().as_raw()
@@ -130,7 +133,10 @@ impl Pinned {
         }
     }
 
-    /// A new record `name`, readable and writable by this user alone.
+    /// A new record `name`, readable and writable by this user alone. A
+    /// umask that strips the owner's bits (0777) is undone, or no sweep could
+    /// open the record once its owner dies; a volume with no modes (FAT)
+    /// already shows them and takes no `fchmod`.
     pub(super) fn create(&self, name: &OsStr) -> io::Result<File> {
         let flags = OFlags::WRONLY
             | OFlags::APPEND
@@ -139,7 +145,11 @@ impl Pinned {
             | OFlags::NOFOLLOW
             | OFlags::CLOEXEC;
         let mode = Mode::RUSR | Mode::WUSR;
-        Ok(File::from(rustix::fs::openat(&self.0, name, flags, mode)?))
+        let record = File::from(rustix::fs::openat(&self.0, name, flags, mode)?);
+        if record.metadata()?.mode() & OWNER_RW != OWNER_RW {
+            rustix::fs::fchmod(&record, mode)?;
+        }
+        Ok(record)
     }
 
     /// Whether the open `file` is still the one `name` names: a record
@@ -152,9 +162,52 @@ impl Pinned {
         }
     }
 
+    /// Give the locked, headed record `staged` the record name `name`, never
+    /// over a record already there. A rename that refuses a taken name comes
+    /// first; a volume or kernel without one (NFS) takes `link(2)` and then
+    /// the unlink. A volume without hard links (FAT, exFAT) has the rename.
+    pub(super) fn settle(&self, staged: &OsStr, name: &OsStr) -> io::Result<()> {
+        match self.rename_new(staged, name) {
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::Unsupported | io::ErrorKind::InvalidInput
+                ) => {}
+            settled => return settled,
+        }
+        self.link(staged, name)?;
+        self.discard(staged);
+        Ok(())
+    }
+
+    /// Remove the staged name `staged`; a failure is noted, and the next
+    /// sweep takes the file once its creator lets go of it.
+    pub(super) fn discard(&self, staged: &OsStr) {
+        if let Err(error) = self.remove(staged) {
+            super::note(&error, "a staged record's removal");
+        }
+    }
+
+    /// Move the file `from` to the name `to`, refused with `AlreadyExists`
+    /// when `to` is taken, so no live record is lost. `Unsupported` or
+    /// `InvalidInput` where the kernel or volume has no such rename (NFS).
+    #[cfg(any(target_vendor = "apple", target_os = "linux", target_os = "android"))]
+    fn rename_new(&self, from: &OsStr, to: &OsStr) -> io::Result<()> {
+        let flags = rustix::fs::RenameFlags::NOREPLACE;
+        Ok(rustix::fs::renameat_with(
+            &self.0, from, &self.0, to, flags,
+        )?)
+    }
+
+    /// No rename refuses a taken name on this system: `link` stands in.
+    #[cfg(not(any(target_vendor = "apple", target_os = "linux", target_os = "android")))]
+    fn rename_new(&self, _from: &OsStr, _to: &OsStr) -> io::Result<()> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+
     /// Give the file `from` the second name `to`, refused with `AlreadyExists`
     /// when `to` is taken: `link(2)` never replaces, so no live record is lost.
-    pub(super) fn link(&self, from: &OsStr, to: &OsStr) -> io::Result<()> {
+    fn link(&self, from: &OsStr, to: &OsStr) -> io::Result<()> {
         Ok(rustix::fs::linkat(
             &self.0,
             from,

@@ -260,25 +260,20 @@ fn create(dir: &Path, boot: Option<&str>) -> io::Result<(File, PathBuf)> {
         }
         file.write_all(head.as_bytes())?;
         durable(&file)?;
-        match pinned.link(OsStr::new(&staged), OsStr::new(&name)) {
-            Ok(()) => {}
-            // The name is taken, or a sweep removed the staged file between
-            // its create and this lock: the next name. A staged file left
-            // here is unlocked once `file` drops, and the next sweep takes it.
-            Err(error)
-                if matches!(
-                    error.kind(),
-                    io::ErrorKind::AlreadyExists | io::ErrorKind::NotFound
-                ) =>
-            {
+        match pinned.settle(OsStr::new(&staged), OsStr::new(&name)) {
+            Ok(()) => return Ok((file, path)),
+            // A peer removed the staged file: the next name.
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            // The name is taken: the next name.
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                pinned.discard(OsStr::new(&staged));
                 continue;
             }
-            Err(error) => return Err(error),
+            Err(error) => {
+                pinned.discard(OsStr::new(&staged));
+                return Err(error);
+            }
         }
-        if let Err(error) = pinned.remove(OsStr::new(&staged)) {
-            note(&error, "a staged record's removal");
-        }
-        return Ok((file, path));
     }
     Err(refuse(
         io::ErrorKind::AlreadyExists,
