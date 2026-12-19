@@ -94,6 +94,8 @@ mod ci_cache_budget;
 /// The `Classify the change` step of ci.yml, run under bash with a fake `gh`.
 #[cfg(unix)]
 mod ci_changes;
+/// A stalled checkout fetch gives up and retries before its job is cancelled.
+mod ci_checkout_stall;
 /// Every compiling CI job runs rustc through kache and its one shared store.
 mod ci_compile_cache;
 /// The baked image the Linux rows run in, and the install steps it lets a row skip.
@@ -306,12 +308,22 @@ mod sim_toolchain_stranger_reader;
 /// The toolchain gate over every spelling of a local action's path the runner follows.
 #[cfg(unix)]
 mod sim_toolchain_stranger_uses;
+/// Every reader of the toolchain file and the warm over drawn files: decoy tables, refusals in the runner's words, the pin check, and the warm's faults.
+#[cfg(unix)]
+mod sim_toolchain_table_readers;
 /// The toolchain warm step under bash: a real nightly bumps the date alone, anything else is refused.
 #[cfg(unix)]
 mod sim_toolchain_warm;
 /// What a warm run does to the jobs after it: events, landings, the resolve step, the dispatch form.
 #[cfg(unix)]
 mod sim_toolchain_warm_run;
+/// The toolchain gate over escaped paths, last-wins deadlines, a reformatted lane table, a hand-typed channel and a nightly in an expression.
+#[cfg(unix)]
+mod sim_toolchain_worst_day;
+mod sim_toolchain_worst_day_curl;
+/// The steps that read `rust-toolchain.toml` over files whose first channel is another table's.
+#[cfg(unix)]
+mod sim_toolchain_worst_day_readers;
 mod sim_vendor_coverage;
 /// The cache pruner over failed reads, evictions, copies, a draining `gh` and drawn histories.
 #[cfg(unix)]

@@ -46,12 +46,20 @@ runs:
         if [ ! -f rust-toolchain.toml ]; then
           refuse "there is no rust-toolchain.toml to warm"
         fi
-        # Only the first channel's quoted value changes; every other byte is kept.
+        # Bash drops NUL bytes from a command substitution, so a file holding one (a UTF-16
+        # save) could not be written back whole: refuse it.
+        if ! tr -d '\000' < rust-toolchain.toml | cmp -s - rust-toolchain.toml; then
+          refuse "rust-toolchain.toml holds a NUL byte, so it cannot be written back whole"
+        fi
+        # Only the `[toolchain]` table's first channel value changes; every other byte is
+        # kept. A multi-line string can hold a header line, and rustup's file needs none.
         dq='^([[:space:]]*channel[[:space:]]*=[[:space:]]*")([^"]*)(".*)$'
         sq="^([[:space:]]*channel[[:space:]]*=[[:space:]]*')([^']*)('.*)\$"
+        header='^[[:space:]]*\['
+        table='^[[:space:]]*\[toolchain\][[:space:]]*(#.*)?$'
         text="$(cat rust-toolchain.toml; printf .)"
         text="${text%.}"
-        out="" found=0
+        out="" found=0 on=0
         while [ -n "${text}" ]; do
           line="${text%%$'\n'*}"
           if [ "${line}" = "${text}" ]; then
@@ -59,7 +67,15 @@ runs:
           else
             end=$'\n' text="${text#*$'\n'}"
           fi
-          if [ "${found}" -eq 0 ] && { [[ "${line}" =~ ${dq} ]] || [[ "${line}" =~ ${sq} ]]; }; then
+          case "${line}" in
+            *'"""'* | *"'''"*) refuse "rust-toolchain.toml holds a multi-line string, so its tables cannot be read line by line" ;;
+          esac
+          if [[ "${line}" =~ ${header} ]]; then
+            on=0
+            if [[ "${line%$'\r'}" =~ ${table} ]]; then
+              on=1
+            fi
+          elif [ "${on}" -eq 1 ] && [ "${found}" -eq 0 ] && { [[ "${line}" =~ ${dq} ]] || [[ "${line}" =~ ${sq} ]]; }; then
             line="${BASH_REMATCH[1]}${WARM}${BASH_REMATCH[3]}" found=1
           fi
           out+="${line}${end}"
@@ -67,7 +83,15 @@ runs:
         if [ "${found}" -eq 0 ]; then
           refuse "rust-toolchain.toml has no quoted channel to warm"
         fi
-        printf '%s' "${out}" > rust-toolchain.toml.warm
+        # A killed attempt's file or a planted link is unlinked, never followed; a
+        # directory refuses. noclobber then creates the scratch file or fails, so a
+        # parallel warm's file is never written through.
+        if ! rm -f rust-toolchain.toml.warm 2>/dev/null; then
+          refuse "rust-toolchain.toml.warm is a directory, so the warm cannot write its scratch file"
+        fi
+        if ! (set -C; printf '%s' "${out}" > rust-toolchain.toml.warm) 2>/dev/null; then
+          refuse "rust-toolchain.toml.warm already exists, so the warm will not write through it"
+        fi
         mv -f rust-toolchain.toml.warm rust-toolchain.toml
         echo "toolchain=${WARM}" >> "${GITHUB_OUTPUT}"
         echo "warming ${WARM}"

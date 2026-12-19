@@ -130,7 +130,7 @@ for sources in /usr/local/cargo/registry/src/*/; do
     done
 done
 if [ \"\$(/opt/tools/cargo-nextest --version 2>/dev/null | awk 'NR==1 {print \$2}')\" != '${nextest}' ]; then
-    curl -fsSL 'https://get.nexte.st/${nextest}/${nextest_platform}' | tar -xz -C /opt/tools
+    curl -q --globoff --max-time 60 --fail --silent --show-error --location -- 'https://get.nexte.st/${nextest}/${nextest_platform}' | tar -xz -C /opt/tools
 fi
 export PATH=/opt/tools:\$PATH
 rustc --version

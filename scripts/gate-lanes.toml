@@ -313,7 +313,7 @@ required = true
 # missed one the wait had seen (run 45448206410).
 command = '''set -euo pipefail
 for attempt in $(seq 1 60); do
-  listed="$(curl -fsS --retry 3 -H "Authorization: Bearer ${TOKEN}" "${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts?per_page=100" | tr -d ' \n')"
+  listed="$(curl -q --globoff --max-time 20 --fail --silent --show-error --retry 3 --retry-max-time 90 --header "Authorization: Bearer ${TOKEN}" -- "${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts?per_page=100" | tr -d ' \n')"
   missing=""
   for suite in ${SUITES:-workspace bot-rest bot-it-scale bot-it-surface bot-it-refusals bot-it-g1 bot-it-g2 bot-it-g3 bot-it-g4 bot-it-g5 bot-it-g6 bot-it-g7 bot-it-g8}; do
     case "${listed}" in *"\"name\":\"nextest-listing-${suite}-Linux\""*) ;; *) missing="${missing} ${suite}" ;; esac
@@ -326,7 +326,7 @@ for attempt in $(seq 1 60); do
       id="${before##*\"id\":}"
       id="${id%%,*}"
       mkdir -p "${dir}"
-      curl -fsSL --retry 3 -H "Authorization: Bearer ${TOKEN}" -o /tmp/listing.zip "${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/actions/artifacts/${id}/zip"
+      curl -q --globoff --max-time 30 --fail --silent --show-error --retry 5 --retry-all-errors --retry-max-time 180 --location --header "Authorization: Bearer ${TOKEN}" --output "/tmp/listing.zip" -- "${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/actions/artifacts/${id}/zip"
       unzip -o -q /tmp/listing.zip -d "${dir}"
       test -s "${file}"
     done

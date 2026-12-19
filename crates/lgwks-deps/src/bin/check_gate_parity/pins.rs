@@ -10,7 +10,7 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use crate::bounded_fetch::{action_files, workflow_files};
-use crate::lanes::Manifest;
+use crate::lanes::{Manifest, channel_faults};
 use crate::{ParityError, read};
 
 /// `text` before its YAML comment, which opens at a `#` that starts the text or
@@ -61,11 +61,37 @@ fn next_line_value<'text>(lines: &[&'text str], at: usize) -> Option<&'text str>
     (indent(next) > indent(line) && !text.ends_with(':') && !text.contains(": ")).then_some(text)
 }
 
+/// Whether `source`, the text holding a `$` toolchain value, is one expression
+/// of `through` and evaluates nothing else. Any other expression can name a
+/// nightly the gate cannot read (`${{ env.NIGHTLY }}`, `format('nightly-{0}', ..)`).
+fn passes_through(source: &str, through: &[&str]) -> bool {
+    let squeezed: String = uncommented(source)
+        .chars()
+        .filter(|ch| !ch.is_whitespace())
+        .collect();
+    squeezed.matches("${{").count() == 1
+        && through
+            .iter()
+            .any(|expression| squeezed.ends_with(&format!("${{{{{expression}}}}}")))
+}
+
+/// The expressions a toolchain value in the file `name` may pass on: the
+/// caller's `inputs.toolchain`, and in hosted-rust also its `pin` step's output,
+/// which that step resolves from the input or rust-toolchain.toml alone
+/// (`sim_toolchain_worst_day_readers`).
+fn passthroughs(name: &str) -> &'static [&'static str] {
+    if name == crate::wrapper::ACTION_REL {
+        &["inputs.toolchain", "steps.pin.outputs.toolchain"]
+    } else {
+        &["inputs.toolchain"]
+    }
+}
+
 /// The value of every `toolchain` key in the workflow, block or flow mapping,
 /// quoted or not, on its line or the next, without a trailing comment. A key
-/// whose next line is a mapping is an input's declaration, and a `$` value is an
-/// expression, cut at its `{`; neither is a pin.
-fn toolchain_pins(workflow: &str) -> Vec<String> {
+/// whose next line is a mapping is an input's declaration, not a pin. A `$` value
+/// other than one of `through` is a pin, named by its line.
+fn toolchain_pins(workflow: &str, through: &[&str]) -> Vec<String> {
     let lines: Vec<&str> = workflow.lines().collect();
     let mut pins = Vec::new();
     for (at, line) in lines.iter().enumerate() {
@@ -73,16 +99,23 @@ fn toolchain_pins(workflow: &str) -> Vec<String> {
             let word = uncommented(rest)
                 .split([' ', '\t', '}'])
                 .find(|word| !word.is_empty());
-            let value = match word {
-                Some(word) => Some(word),
-                None => next_line_value(&lines, at),
+            let (value, source) = match word {
+                Some(word) => (Some(word), Some(*line)),
+                None => (next_line_value(&lines, at), next_line_value(&lines, at)),
             };
-            pins.extend(
-                value
-                    .map(|value| value.trim().trim_matches(['"', '\'']))
-                    .filter(|value| !value.is_empty() && !value.starts_with('$'))
-                    .map(str::to_owned),
-            );
+            let Some(value) = value.map(|value| value.trim().trim_matches(['"', '\''])) else {
+                continue;
+            };
+            let Some(source) = source else {
+                continue;
+            };
+            if value.starts_with('$') {
+                if !passes_through(source, through) {
+                    pins.push(uncommented(source).trim().to_owned());
+                }
+            } else if !value.is_empty() {
+                pins.push(value.to_owned());
+            }
         }
     }
     pins
@@ -136,7 +169,7 @@ fn job_block<'text>(workflow: &'text str, job: &str) -> Option<Vec<&'text str>> 
 /// toolchain builds a different compiler's output while the manifest names another.
 pub(crate) fn pin_problems(manifest: &Manifest, name: &str, text: &str) -> Vec<String> {
     let release = manifest.release.as_str();
-    let drifted: BTreeSet<String> = toolchain_pins(text)
+    let drifted: BTreeSet<String> = toolchain_pins(text, passthroughs(name))
         .into_iter()
         .filter(|pin| pin.as_str() != release)
         .collect();
@@ -339,7 +372,14 @@ pub(crate) fn committed_problems(
     root: &Path,
     manifest: &Manifest,
 ) -> Result<Vec<String>, ParityError> {
-    let mut found = Vec::new();
+    let mut found = manifest.faults.clone();
+    let toolchain = root.join("rust-toolchain.toml");
+    let source = if toolchain.exists() {
+        Some(read(&toolchain)?)
+    } else {
+        None
+    };
+    found.extend(channel_faults(source.as_deref()));
     let mut names = Vec::new();
     for rel in workflow_files(root)? {
         let name = rel.trim_start_matches(".github/workflows/").to_owned();
@@ -366,7 +406,7 @@ pub(crate) fn committed_problems(
 
 #[cfg(test)]
 mod tests {
-    use super::{job_block, pin_problems, release_job_problems, toolchain_pins};
+    use super::{job_block, passthroughs, pin_problems, release_job_problems, toolchain_pins};
     use crate::lanes::{Manifest, read_manifest};
 
     /// Both rules over one workflow, as `committed_problems` runs them.
@@ -385,7 +425,22 @@ mod tests {
         let text = "a:\n  toolchain: \"x\"\n  toolchain: 'y'\n  toolchain: z # old\n\
                     toolchain:\n  toolchain: ${{ inputs.toolchain }}\n\
                     \x20 with: { cache-key: k, toolchain: \"w\" }\n  with: {toolchain: v}\n";
-        assert_eq!(toolchain_pins(text), ["x", "y", "z", "w", "v"]);
+        assert_eq!(
+            toolchain_pins(text, passthroughs("ci.yml")),
+            ["x", "y", "z", "w", "v"]
+        );
+    }
+
+    /// The `pin` step's output passes through hosted-rust alone: in any other
+    /// file a step named `pin` is one the gate never read.
+    #[test]
+    fn only_hosted_rust_passes_its_pin_step_on() {
+        let text = "  with:\n    toolchain: ${{ steps.pin.outputs.toolchain }}\n";
+        assert!(toolchain_pins(text, passthroughs(crate::wrapper::ACTION_REL)).is_empty());
+        assert_eq!(
+            toolchain_pins(text, passthroughs("ci.yml")),
+            ["toolchain: ${{ steps.pin.outputs.toolchain }}"]
+        );
     }
 
     /// A job's block ends at the next job, and a missing job is `None`.

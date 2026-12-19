@@ -99,8 +99,14 @@ runs:
         case "${ASKED}" in
           ""|nightly-*) if [ -n "${WARM}" ]; then pin="${WARM}"; fi ;;
         esac
-        if [ -z "${pin}" ]; then
-          pin="$(awk -v sq="'" '/^[[:space:]]*\[/ { on = ($0 ~ /^[[:space:]]*\[toolchain\][[:space:]]*(#.*)?$/); next } on && /^[[:space:]]*channel[[:space:]]*=/ { v = $0; sub(/^[^=]*=[[:space:]]*/, "", v); q = substr(v, 1, 1); v = substr(v, 2); n = index(v, q); if ((q == "\"" || q == sq) && n > 1) { print substr(v, 1, n - 1); exit } }' rust-toolchain.toml)"
+        if [ -z "${pin}" ] && [ ! -f rust-toolchain.toml ]; then
+          echo "::error::no toolchain was passed and there is no rust-toolchain.toml"
+          exit 1
+        fi
+        # A multi-line string can hold a `[toolchain]` header, and rustup's file needs none: refuse it.
+        if [ -z "${pin}" ] && ! pin="$(awk -v sq="'" 'index($0, "\"\"\"") || index($0, sq sq sq) { exit 1 } /^[[:space:]]*\[/ { on = ($0 ~ /^[[:space:]]*\[toolchain\][[:space:]]*(#.*)?$/); next } on && /^[[:space:]]*channel[[:space:]]*=/ { v = $0; sub(/^[^=]*=[[:space:]]*/, "", v); q = substr(v, 1, 1); v = substr(v, 2); n = index(v, q); if ((q == "\"" || q == sq) && n > 1) { print substr(v, 1, n - 1); exit } }' rust-toolchain.toml)"; then
+          echo "::error::rust-toolchain.toml holds a multi-line string, so its tables cannot be read line by line"
+          exit 1
         fi
         if [ -z "${pin}" ]; then
           echo "::error::no toolchain was passed and rust-toolchain.toml names no channel"
@@ -184,6 +190,11 @@ runs:
         toolchain_value() {
           awk -v key="$2" -v sq="'" '/^[[:space:]]*\[/ { on = ($0 ~ /^[[:space:]]*\[[[:space:]]*toolchain[[:space:]]*\][[:space:]]*(#.*)?$/); next } on && $0 ~ ("^[[:space:]]*" key "[[:space:]]*=") { v = $0; sub(/^[^=]*=[[:space:]]*/, "", v); q = substr(v, 1, 1); v = substr(v, 2); n = index(v, q); if ((q == "\"" || q == sq) && n > 1) { print substr(v, 1, n - 1); exit } }' "$1"
         }
+        # The same refusal as the resolve step: a multi-line string can hold a decoy header.
+        if grep -qF -e '"""' -e "'''" rust-toolchain.toml; then
+          echo "::error::rust-toolchain.toml holds a multi-line string, so its tables cannot be read line by line"
+          exit 1
+        fi
         pinned="$(toolchain_value rust-toolchain.toml channel)"
         release="$(toolchain_value scripts/gate-lanes.toml release)"
         if [ "${PIN}" = "${release}" ]; then
@@ -270,9 +281,8 @@ runs:
         # restore falls back to the group's newest entry.
         base=none
         base_lock="${RUNNER_TEMP}/base-Cargo.lock"
-        if [ -n "${BASE_SHA}" ] && curl -fsS --max-time 10 --retry 2 \
-            -H "Authorization: Bearer ${GH_TOKEN}" -H "Accept: application/vnd.github.raw" \
-            -o "${base_lock}" "${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/contents/${lock#./}?ref=${BASE_SHA}"; then
+        base_url="${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/contents/${lock#./}?ref=${BASE_SHA}"
+        if [ -n "${BASE_SHA}" ] && curl -q --globoff --max-time 10 --fail --silent --show-error --retry 2 --retry-max-time 30 --header "Authorization: Bearer ${GH_TOKEN}" --header "Accept: application/vnd.github.raw" --output "${base_lock}" -- "${base_url}"; then
           base="$(key "${base_lock}")"
         fi
         echo "base deps key ${base}"
@@ -495,8 +505,8 @@ runs:
         # Each try is bounded: on run 45910843702 one fetch hung 120 s before a
         # 504 and walled the run at 323 s. The asset is a few MB, so 30 s is
         # many times a healthy fetch, and `--retry-all-errors` retries a timeout.
-        curl -fsSL --max-time 30 --retry 5 --retry-all-errors -o "${dir}/${asset}" \
-          "https://github.com/kunobi-ninja/kache/releases/download/v${KACHE_VERSION}/${asset}"
+        src="https://github.com/kunobi-ninja/kache/releases/download/v${KACHE_VERSION}/${asset}"
+        curl -q --globoff --max-time 30 --fail --silent --show-error --retry 5 --retry-all-errors --retry-max-time 180 --location --output "${dir}/${asset}" -- "${src}"
         # From stdin: Git Bash's sha256sum escapes a path that holds a
         # backslash and prints `\` before the hash (run 45522616196).
         if command -v sha256sum >/dev/null 2>&1; then got="$(sha256sum < "${dir}/${asset}")"; else got="$(shasum -a 256 < "${dir}/${asset}")"; fi
@@ -595,9 +605,9 @@ runs:
           echo "install-action failed or was rate-limited; attempting direct prebuilt fallback"
           mkdir -p "${CARGO_HOME:-$HOME/.cargo}/bin"
           if [ "${{ runner.os }}" = "Linux" ]; then
-            curl -fsSL --max-time 60 https://get.nexte.st/latest/linux | tar -xz -C "${CARGO_HOME:-$HOME/.cargo}/bin" 2>/dev/null || true
+            curl -q --globoff --max-time 60 --fail --silent --show-error --location -- "https://get.nexte.st/latest/linux" | tar -xz -C "${CARGO_HOME:-$HOME/.cargo}/bin" 2>/dev/null || true
           elif [ "${{ runner.os }}" = "macOS" ]; then
-            curl -fsSL --max-time 60 https://get.nexte.st/latest/mac | tar -xz -C "${CARGO_HOME:-$HOME/.cargo}/bin" 2>/dev/null || true
+            curl -q --globoff --max-time 60 --fail --silent --show-error --location -- "https://get.nexte.st/latest/mac" | tar -xz -C "${CARGO_HOME:-$HOME/.cargo}/bin" 2>/dev/null || true
           fi
         fi
         cargo-nextest --version || cargo nextest --version

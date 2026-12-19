@@ -29,6 +29,12 @@ concurrency:
   group: logical-ci-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+env:
+  # A fetch that sends under 1 KB/s for 20 s fails, and actions/checkout retries it;
+  # unbounded, one stalled fetch held a row 299 s to its cancel (run 50424030760).
+  GIT_HTTP_LOW_SPEED_LIMIT: "1000"
+  GIT_HTTP_LOW_SPEED_TIME: "20"
+
 jobs:
   gate:
     name: logical_ci
@@ -117,7 +123,7 @@ jobs:
       # nextest's filterset and probes `cargo nextest --version` first, so a
       # runner without it seals A02 UNMEASURED in 142 ms on every run
       # (#923, run 43232168262). A runner that already holds that nextest
-      # keeps it: writing over a binary its other jobs run failed with curl 56
+      # keeps it: writing over a binary its other jobs run failed with a receive error (exit 56)
       # (logical_ci#213 selftest).
       - name: Find the tools the runner already holds
         id: tools

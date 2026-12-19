@@ -105,6 +105,10 @@ env:
   # One warning fails the run, in every job and every cargo command (Director
   # 2026-10-28: "YOU WILL EDIT CI.YML TO FAIL ON A SINGLE CLIPPY WARNING").
   CARGO_BUILD_WARNINGS: deny
+  # A fetch that sends under 1 KB/s for 20 s fails, and actions/checkout retries it;
+  # unbounded, one stalled fetch held a row 299 s to its cancel (run 50424030760).
+  GIT_HTTP_LOW_SPEED_LIMIT: "1000"
+  GIT_HTTP_LOW_SPEED_TIME: "20"
 
 jobs:
   # ADR 0011: a pull request that changes only reader-facing Markdown builds
@@ -385,7 +389,7 @@ jobs:
       # listing was created at 17:27:08, the wait saw it at 17:27:09.15, and
       # the download listed 12 of 13 at 17:27:09.49 (run 45448206410). A zip
       # fetched the moment its artifact is listed can still answer 404, which
-      # curl's plain --retry never retries (PR #1188, 2026-12-01), so every
+      # a plain retry never retries (PR #1188, 2026-12-01), so every
       # error is retried.
       - name: Wait for and fetch the Linux suite listings
         env:
@@ -394,7 +398,7 @@ jobs:
         run: |
           set -euo pipefail
           for attempt in $(seq 1 60); do
-            listed="$(curl -fsS --max-time 20 --retry 3 -H "Authorization: Bearer ${TOKEN}" "${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts?per_page=100" | tr -d ' \n')"
+            listed="$(curl -q --globoff --max-time 20 --fail --silent --show-error --retry 3 --retry-max-time 90 --header "Authorization: Bearer ${TOKEN}" -- "${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts?per_page=100" | tr -d ' \n')"
             missing=""
             for suite in ${SUITES:-workspace auth search-rag bot-rest bot-it-scale bot-it-surface bot-it-refusals bot-it-g1 bot-it-g2 bot-it-g3 bot-it-g4 bot-it-g5 bot-it-g6 bot-it-g7 bot-it-g8}; do
               case "${listed}" in *"\"name\":\"nextest-listing-${suite}-Linux\""*) ;; *) missing="${missing} ${suite}" ;; esac
@@ -410,7 +414,7 @@ jobs:
                 id="${before##*\"id\":}"
                 id="${id%%,*}"
                 mkdir -p "${dir}"
-                curl -fsSL --max-time 30 --retry 5 --retry-delay 1 --retry-all-errors -H "Authorization: Bearer ${TOKEN}" -o /tmp/listing.zip "${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/actions/artifacts/${id}/zip"
+                curl -q --globoff --max-time 30 --fail --silent --show-error --retry 5 --retry-all-errors --retry-max-time 180 --location --header "Authorization: Bearer ${TOKEN}" --output "/tmp/listing.zip" -- "${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/actions/artifacts/${id}/zip"
                 unzip -o -q /tmp/listing.zip -d "${dir}"
                 test -s "${file}"
               done
