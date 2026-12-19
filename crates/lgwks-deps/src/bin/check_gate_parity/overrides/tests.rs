@@ -126,6 +126,49 @@ fn every_rustup_verb_but_the_read_only_ones_is_refused() {
     assert_eq!(refused(OPEN, "scripts/doc-lanes.sh", miri).len(), 2);
 }
 
+/// A rustup whose verb this rule cannot read on its line is refused once: a
+/// line ending at `rustup`, a pipe or a redirect feeding it, its path fed out
+/// of `$(..)`, a backtick or a pipe, and a variable holding it.
+#[test]
+fn a_rustup_whose_verb_the_line_hides_is_refused() {
+    let hidden = "runs `rustup` with its verb past where this rule reads";
+    for shell in [
+        "rustup",
+        "rustup -q",
+        "echo toolchain install nightly | xargs rustup",
+        "$(command -v rustup) run nightly cargo doc",
+        "`which rustup` run nightly cargo doc",
+        "command -v rustup | sh",
+        "r=rustup; $r run nightly",
+        "rustup < verbs.txt",
+    ] {
+        let found = in_job(OPEN, "ship", shell);
+        assert!(
+            one_starting(&found, &format!("ci.yml:5 {hidden}")),
+            "{shell}: {found:?}"
+        );
+    }
+    let found = in_job(OPEN, "ship", "rustup toolchain");
+    assert!(
+        one_starting(&found, "ci.yml:5 runs `rustup toolchain` with its verb"),
+        "{found:?}"
+    );
+    let folded = "jobs:\n  ship:\n    steps:\n      - run: >\n          rustup\n\
+                  \x20         toolchain install nightly\n";
+    let found = refused(OPEN, "ci.yml", folded);
+    assert!(
+        one_starting(&found, &format!("ci.yml:5 {hidden}")),
+        "{found:?}"
+    );
+    let plain = "jobs:\n  ship:\n    steps:\n      - run: rustup\n\
+                 \x20         set auto-install enable\n";
+    let found = refused(OPEN, "ci.yml", plain);
+    assert!(
+        one_starting(&found, &format!("ci.yml:4 {hidden}")),
+        "{found:?}"
+    );
+}
+
 /// Each spelling of each override, in a release job's script, an env map at
 /// any level, a composite action and a comment, is refused by its line.
 #[test]

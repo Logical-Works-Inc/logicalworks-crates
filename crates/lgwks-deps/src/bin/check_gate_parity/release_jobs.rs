@@ -60,6 +60,158 @@ const JOB_KEYS: &[&str] = &[
     "concurrency:",
     "outputs:",
 ];
+/// The root entries a release job may name: the trees the gate reads (`.github`
+/// only as `.github/actions`, and `scripts`) and the build's output. Any other
+/// entry holds files no rule here reads, so a step could run one unseen.
+const READ_ROOTS: &[&str] = &[".github", "scripts", "target"];
+/// The prefixes of the variables a release job may expand: the runner's own. A
+/// path a step builds from one is read whole, so `$GITHUB_WORKSPACE/crates` is
+/// still refused; any other variable may hold a name built at run time.
+const READ_VARIABLES: &[&str] = &["GITHUB_", "RUNNER_"];
+
+/// `line` as the path reader sees it: quotes and backslashes dropped, so
+/// `crat'es'` reads as `crates`; each `${{ .. }}` opened into its words; each
+/// `${NAME}` written `$NAME`; and the brackets of a flow sequence that is the
+/// whole value dropped.
+fn plain(line: &str) -> String {
+    let unquoted: String = line
+        .chars()
+        .filter(|ch| !matches!(*ch, '"' | '\'' | '\\'))
+        .collect();
+    let opened = unquoted.replace("${{", " ").replace("}}", " ");
+    let mut text = String::with_capacity(opened.len());
+    let mut rest = opened.as_str();
+    while let Some((head, tail)) = rest.split_once("${") {
+        text.push_str(head);
+        match tail.split_once('}') {
+            Some((name, after))
+                if !name.is_empty()
+                    && name
+                        .chars()
+                        .all(|ch| ch.is_ascii_alphanumeric() || ch == '_') =>
+            {
+                text.push('$');
+                text.push_str(name);
+                rest = after;
+            }
+            _ => {
+                text.push_str("${");
+                rest = tail;
+            }
+        }
+    }
+    text.push_str(rest);
+    if let Some((key, value)) = text.split_once(": ")
+        && let Some(items) = value
+            .trim()
+            .strip_prefix('[')
+            .and_then(|inner| inner.strip_suffix(']'))
+    {
+        return format!("{key}: {items}");
+    }
+    text
+}
+
+/// Whether `word` names a file past the read trees or builds a name at run time:
+/// a root entry outside `READ_ROOTS`, `.github` past `.github/actions`, `..`, a
+/// glob or brace, a backtick, or a `$` that opens no `READ_VARIABLES` name
+/// (`$(..)`, `$1`, `$d`).
+fn unread_word(entries: &[String], word: &str) -> bool {
+    if word.contains(['*', '?', '[', ']', '{', '}', '`']) {
+        return true;
+    }
+    if word.split('$').skip(1).any(|after| {
+        !READ_VARIABLES
+            .iter()
+            .any(|prefix| after.starts_with(prefix))
+    }) {
+        return true;
+    }
+    let parts: Vec<&str> = word
+        .split('/')
+        .filter(|part| !part.is_empty() && *part != ".")
+        .collect();
+    parts.iter().enumerate().any(|(at, part)| {
+        *part == ".."
+            || (*part == ".github" && parts.get(at.saturating_add(1)) != Some(&"actions"))
+            || (!READ_ROOTS.contains(part) && entries.iter().any(|entry| entry == part))
+    })
+}
+
+/// The words of `lines` that `unread_word` refuses, each once. A comment and a
+/// blank line hold none.
+fn unread_words(entries: &[String], lines: &[&str]) -> BTreeSet<String> {
+    lines
+        .iter()
+        .filter(|line| structural(line))
+        .flat_map(|line| {
+            plain(uncommented(line))
+                .split(|ch: char| ch.is_whitespace() || ";&|()<>=,:".contains(ch))
+                .filter(|word| unread_word(entries, word))
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+/// The lines of a release job the path reader reads: every line but the job's
+/// and each step's own `name:` (text a person reads, never run) and the block
+/// `with:` of a hosted-rust step (inputs the gate reads as names, never paths).
+fn read_lines<'text>(block: &[&'text str], all: &[Vec<&'text str>]) -> Vec<&'text str> {
+    let child = block
+        .iter()
+        .find(|line| structural(line))
+        .map(|line| indent(line));
+    let mut skipped: Vec<*const u8> = block
+        .iter()
+        .filter(|line| Some(indent(line)) == child && line.trim_start().starts_with("name:"))
+        .map(|line| line.as_ptr())
+        .collect();
+    for step in all {
+        if let Some((at, _)) = own(step, "name:")
+            && let Some(line) = step.get(at)
+        {
+            skipped.push(line.as_ptr());
+        }
+        let Some((at, "")) = own(step, "with:") else {
+            continue;
+        };
+        if used(step) != Some(HOSTED) {
+            continue;
+        }
+        let column = step.first().map(|line| key_column(line));
+        skipped.extend(
+            step.iter()
+                .skip(at)
+                .enumerate()
+                .take_while(|entry| {
+                    entry.0 == 0 || !structural(entry.1) || Some(indent(entry.1)) > column
+                })
+                .map(|(_, line)| line.as_ptr()),
+        );
+    }
+    block
+        .iter()
+        .filter(|line| !skipped.contains(&line.as_ptr()))
+        .copied()
+        .collect()
+}
+
+/// The lines of the workflow's top-level `env:` and `defaults:`, which every
+/// job reads: a `BASH_ENV` or a `working-directory` there runs in each step.
+fn top_lines(workflow: &str) -> Vec<&str> {
+    let mut on = false;
+    workflow
+        .lines()
+        .filter(|line| {
+            if structural(line) && !line.starts_with(' ') {
+                on = matches!(line.trim_end(), "env:" | "defaults:");
+                return false;
+            }
+            on
+        })
+        .collect()
+}
 
 /// The lines of job `job` in `workflow`: from its `  <job>:` key to the next key
 /// at the same indent, or `None` unless the workflow has one top-level `jobs:` and
@@ -356,10 +508,30 @@ fn proof_problems(
 /// Each job of the workflow `name` that `release_jobs` names and that the
 /// workflow lacks, that runs no hosted-rust step, whose hosted-rust step's own
 /// `with:` does not pin `release` (hosted-rust resolves an empty input to the
-/// nightly, so a pin anywhere else pins nothing), or that `proof_problems` refuses.
-pub(crate) fn release_job_problems(manifest: &Manifest, name: &str, text: &str) -> Vec<String> {
+/// nightly, so a pin anywhere else pins nothing), that `proof_problems` refuses,
+/// or that names a word `unread_word` refuses. `entries` are the names at the
+/// repository's root.
+pub(crate) fn release_job_problems(
+    manifest: &Manifest,
+    name: &str,
+    text: &str,
+    entries: &[String],
+) -> Vec<String> {
     let release = manifest.release.as_str();
     let mut found = Vec::new();
+    let holds_one = manifest.release_jobs.iter().any(|entry| {
+        entry
+            .strip_prefix(name)
+            .is_some_and(|rest| rest.starts_with(' '))
+    });
+    let top = unread_words(entries, &top_lines(text));
+    if holds_one && !top.is_empty() {
+        found.push(format!(
+            "{name} names {top:?} in its top-level `env:` or `defaults:`, which its release jobs \
+             read: a path past {READ_ROOTS:?} or a name built at run time, so a step may run a \
+             file the gate never read"
+        ));
+    }
     for entry in &manifest.release_jobs {
         let Some(job) = entry
             .strip_prefix(name)
@@ -417,6 +589,14 @@ pub(crate) fn release_job_problems(manifest: &Manifest, name: &str, text: &str) 
             ));
         }
         found.extend(proof_problems(name, job, release, &block, &all));
+        let words = unread_words(entries, &read_lines(&block, &all));
+        if !words.is_empty() {
+            found.push(format!(
+                "{name} job {job:?} names {words:?}: a path past {READ_ROOTS:?} (`.github` only \
+                 as `.github/actions`) or a name built at run time, so a step may run a file the \
+                 gate never read"
+            ));
+        }
     }
     found
 }

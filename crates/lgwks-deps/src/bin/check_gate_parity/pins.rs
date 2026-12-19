@@ -9,7 +9,7 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use crate::bounded_fetch::{action_files, tree_files, workflow_files};
+use crate::bounded_fetch::{action_files, names, tree_files, workflow_files};
 use crate::lanes::{Manifest, channel_faults};
 use crate::release_jobs::release_job_problems;
 use crate::{ParityError, read};
@@ -165,14 +165,15 @@ pub(crate) fn committed_problems(
         None
     };
     found.extend(channel_faults(source.as_deref()));
-    let mut names = Vec::new();
+    let entries = names(root, "")?;
+    let mut held = Vec::new();
     for rel in workflow_files(root)? {
         let name = rel.trim_start_matches(".github/workflows/").to_owned();
         let text = read(&root.join(&rel))?;
         found.extend(pin_problems(manifest, &name, &text));
-        found.extend(release_job_problems(manifest, &name, &text));
+        found.extend(release_job_problems(manifest, &name, &text, &entries));
         found.extend(crate::overrides::override_problems(manifest, &name, &text));
-        names.push(name);
+        held.push(name);
     }
     for rel in action_files(root)?.files {
         let text = read(&root.join(&rel))?;
@@ -193,7 +194,7 @@ pub(crate) fn committed_problems(
         }
     }
     for entry in &manifest.release_jobs {
-        if !names
+        if !held
             .iter()
             .any(|name| entry.starts_with(&format!("{name} ")))
         {

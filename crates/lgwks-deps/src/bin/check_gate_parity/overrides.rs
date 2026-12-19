@@ -12,8 +12,10 @@
 //! Text is read to refuse what one step could do and undo before that proof.
 //! Every workflow, composite action but hosted-rust and one-toolchain, file
 //! under `scripts/` and the root's `.cargo/config.toml` is read whole, comments
-//! too, after quotes and backslashes are dropped. Refused: each rustup verb outside `READ_ONLY` (the
-//! first word after `rustup` that is no flag, across `\` continuations); each
+//! too, after quotes and backslashes are dropped. Refused: each rustup verb
+//! outside `READ_ONLY` (the first word after `rustup` that is no flag, across
+//! `\` continuations); a `rustup` whose command or line ends before its verb,
+//! or whose looked-up path feeds a command (`unread`), so the verb is unread; each
 //! `RUSTUP_` variable; the rustup installer; each `+` word that can name a
 //! toolchain, a path included; any use but a read or an empty value of a
 //! `SELECTING` name or `build.` key; any mention of `GITHUB_PATH`; and the
@@ -73,6 +75,46 @@ enum Verb {
     Due,
     /// `rustup toolchain` was read; its verb is the next word that is no flag.
     Toolchain,
+    /// `rustup` was read as what `command -v`, `which`, `type` or `hash` looks
+    /// up: a read, unless its path feeds the next command (`$(..)`, a pipe).
+    Probed,
+}
+
+/// The words after `rustup` that end it with a read: it prints and exits.
+const PRINTS: &[&str] = &["--version", "-V", "--help", "-h"];
+
+/// The commands whose operand `rustup` is looked up, never run.
+const PROBES: &[&str] = &["which", "type", "hash", "whence"];
+
+/// The rustup command still open when its line or command ends, with its verb
+/// unread: on another line (a YAML fold), past a pipe (`xargs rustup`) or in
+/// a variable. A probed `rustup` is open only where its path feeds a command.
+fn unread(verb: Verb, feeds: bool) -> Option<&'static str> {
+    match verb {
+        Verb::Due => Some("rustup"),
+        Verb::Toolchain => Some("rustup toolchain"),
+        Verb::Probed if feeds => Some("rustup"),
+        Verb::Probed | Verb::Closed => None,
+    }
+}
+
+/// The problem a rustup command still open where its command ends owes, on
+/// line `number` of `name` in `job`, unless a named exception allows it.
+fn hidden_verb(
+    manifest: &Manifest,
+    name: &str,
+    job: Option<&str>,
+    number: usize,
+    (verb, feeds): (Verb, bool),
+) -> Option<String> {
+    let open = unread(verb, feeds)?;
+    (!allowed(manifest, name, job, open)).then(|| {
+        format!(
+            "{name}:{number} runs `{open}` with its verb past where this rule reads \
+             (another line, a pipe, `$(..)` or a variable), so the verb may install or \
+             select a toolchain; write a read-only verb right after it"
+        )
+    })
 }
 
 /// The action a release job ends in. It reads the names this rule refuses
@@ -103,30 +145,44 @@ fn jobs_by_line(text: &str) -> Vec<Option<&str>> {
     found
 }
 
-/// The word `words` puts where a backtick or an operator ended a command.
+/// The word `words` puts where `;`, `&`, `||` or a redirect ended a command.
 const BREAK: &str = ";";
 
+/// The word `words` puts where a backtick, a pipe or a parenthesis ended a
+/// command: what the command printed may become the next one's name or input.
+const FEED: &str = "|";
+
 /// The words of `line` as a shell reads them once quoting is gone: quotes and
-/// backslashes join what they split, and a backtick or an operator is a `BREAK`.
+/// backslashes join what they split, and an operator is a `BREAK` or a `FEED`.
 fn words(line: &str) -> Vec<String> {
     let mut flat = String::with_capacity(line.len());
-    for ch in line.chars().filter(|&ch| !matches!(ch, '"' | '\'' | '\\')) {
-        if matches!(ch, '`' | ';' | '&' | '|' | '(' | ')' | '<' | '>') {
-            flat.push(' ');
-            flat.push_str(BREAK);
-            flat.push(' ');
-        } else {
-            flat.push(ch);
-        }
+    let ors = line.replace("||", ";");
+    for ch in ors.chars().filter(|&ch| !matches!(ch, '"' | '\'' | '\\')) {
+        let mark = match ch {
+            ';' | '&' | '<' | '>' => BREAK,
+            '`' | '|' | '(' | ')' => FEED,
+            _ => {
+                flat.push(ch);
+                continue;
+            }
+        };
+        flat.push(' ');
+        flat.push_str(mark);
+        flat.push(' ');
     }
     flat.split_whitespace().map(str::to_owned).collect()
 }
 
-/// The command name of `word`: its text past the last `/`.
+/// The command name of `word`: its value past an assignment's last `=`, and
+/// then its text past the last `/`.
 fn command(word: &str) -> &str {
-    match word.rsplit_once('/') {
-        Some((_, name)) => name,
+    let value = match word.rsplit_once('=') {
+        Some((_, value)) => value,
         None => word,
+    };
+    match value.rsplit_once('/') {
+        Some((_, name)) => name,
+        None => value,
     }
 }
 
@@ -368,11 +424,20 @@ pub(crate) fn override_problems(manifest: &Manifest, name: &str, text: &str) -> 
             ));
         }
         let mut previous: Option<&str> = None;
+        let mut probing = false;
         let mut verb = Verb::Closed;
         for word in &said {
-            if word == BREAK {
+            if word == BREAK || word == FEED {
+                found.extend(hidden_verb(
+                    manifest,
+                    name,
+                    job,
+                    number,
+                    (verb, word == FEED),
+                ));
                 verb = Verb::Closed;
                 previous = None;
+                probing = false;
                 continue;
             }
             let flag = previous.is_some_and(|cmd| PLUS_FLAGS.contains(&cmd));
@@ -387,6 +452,7 @@ pub(crate) fn override_problems(manifest: &Manifest, name: &str, text: &str) -> 
             let spoken =
                 !word.starts_with(['-', '+']) && !word.chars().all(|ch| ch.is_ascii_digit());
             let (next, refused) = match verb {
+                Verb::Due if PRINTS.contains(&word.as_str()) => (Verb::Closed, None),
                 Verb::Due if spoken && word == "toolchain" => (Verb::Toolchain, None),
                 Verb::Due if spoken => (
                     Verb::Closed,
@@ -396,6 +462,7 @@ pub(crate) fn override_problems(manifest: &Manifest, name: &str, text: &str) -> 
                     Verb::Closed,
                     (word != TOOLCHAIN_READ).then(|| format!("rustup toolchain {word}")),
                 ),
+                Verb::Probed => (Verb::Closed, None),
                 Verb::Due | Verb::Toolchain | Verb::Closed => (verb, None),
             };
             verb = next;
@@ -416,10 +483,13 @@ pub(crate) fn override_problems(manifest: &Manifest, name: &str, text: &str) -> 
                 ));
             }
             if command(word) == "rustup" {
-                verb = Verb::Due;
+                verb = if probing { Verb::Probed } else { Verb::Due };
             }
+            probing = PROBES.contains(&command(word))
+                || (matches!(word.as_str(), "-v" | "-V") && previous == Some("command"));
             previous = Some(command(word));
         }
+        found.extend(hidden_verb(manifest, name, job, number, (verb, false)));
     }
     found
 }

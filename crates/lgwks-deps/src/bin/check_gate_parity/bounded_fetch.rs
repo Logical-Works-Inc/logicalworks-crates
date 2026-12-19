@@ -114,7 +114,7 @@ pub(crate) fn tree_files(root: &Path) -> Result<(BTreeSet<String>, Vec<String>),
 }
 
 /// The names in `root`/`rel`, sorted so the verdict is the same on every host.
-fn names(root: &Path, rel: &str) -> Result<Vec<String>, ParityError> {
+pub(crate) fn names(root: &Path, rel: &str) -> Result<Vec<String>, ParityError> {
     let dir = root.join(rel);
     let listing = match fs::read_dir(&dir) {
         Ok(listing) => listing,

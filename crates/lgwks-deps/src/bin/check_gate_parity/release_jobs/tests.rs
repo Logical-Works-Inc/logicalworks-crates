@@ -5,8 +5,113 @@ use crate::pins::pin_problems;
 /// Both rules over one workflow, as `committed_problems` runs them.
 fn problems(manifest: &Manifest, name: &str, text: &str) -> Vec<String> {
     let mut found = pin_problems(manifest, name, text);
-    found.extend(release_job_problems(manifest, name, text));
+    found.extend(release_job_problems(manifest, name, text, &entries()));
     found
+}
+
+/// The names at a test repository's root.
+fn entries() -> Vec<String> {
+    [
+        "crates",
+        "docs",
+        "bench",
+        ".git",
+        ".github",
+        "scripts",
+        "target",
+        "Cargo.toml",
+    ]
+    .map(str::to_owned)
+    .to_vec()
+}
+
+/// A release job may name only the trees the gate reads and the build's output:
+/// a repository path past them, however spelled (relative, under the workspace
+/// variable or expression, behind `cd`, `working-directory`, `BASH_ENV`, a
+/// matrix value or a checkout's `path`, split by quotes, `..`, a glob or a
+/// brace), and a name built at run time (`$(..)`, a backtick, any variable but
+/// the runner's own) is refused, in a step and in the workflow's top-level
+/// `env:` or `defaults:`. The runner's variables, `/dev/null`, a step's name and
+/// a hosted-rust input pass.
+#[test]
+fn a_release_job_names_only_the_trees_the_gate_reads() {
+    let steps = [
+        "      - run: bash crates/x/doc.sh\n",
+        "      - run: ./crates/x.sh\n",
+        "      - run: $GITHUB_WORKSPACE/crates/x.sh\n",
+        "      - run: ${{ github.workspace }}/crates/x.sh\n",
+        "      - run: cd crates && ./doc.sh\n",
+        "      - run: ./doc.sh\n        working-directory: crates/x\n",
+        "      - run: x\n        env:\n          BASH_ENV: crates/x.sh\n",
+        "      - run: bash .github/workflows/x.sh\n",
+        "      - run: bash .github/actions/../workflows/x.sh\n",
+        "      - run: bash scripts/../crates/x.sh\n",
+        "      - run: bash crat'es'/x.sh\n",
+        "      - run: bash \"cra\"tes/x.sh\n",
+        "      - run: bash c*s/x.sh\n",
+        "      - run: bash [c]rates/x.sh\n",
+        "      - run: bash {c,}rates/x.sh\n",
+        "      - run: d=x; bash $d/doc.sh\n",
+        "      - run: bash ${D}/doc.sh\n",
+        "      - run: bash $(printf cr)ates/x.sh\n",
+        "      - run: bash `printf cr`ates/x.sh\n",
+        "      - run: |\n          echo\n          bash crates/x.sh\n",
+        "      - run: >\n          bash\n          crates/x.sh\n",
+        "      - run: bash .git/hooks/x\n",
+        "      - uses: actions/checkout@v6\n        with:\n          path: crates\n",
+        "      - run: cargo doc # ok\n        shell: bash crates/x.sh {0}\n",
+    ];
+    let mut texts: Vec<String> = steps.iter().map(|step| before_proof(step)).collect();
+    texts.push(GOOD.replace(
+        "      A: b\n",
+        "      A: b\n    strategy:\n      matrix:\n        file: [crates/x.sh]\n",
+    ));
+    for text in &texts {
+        let found = refused(text);
+        assert!(
+            found
+                .iter()
+                .any(|problem| problem.starts_with("ci.yml job \"ship\" names {")
+                    && problem.contains("a file the gate never read")),
+            "{text}\n{found:?}"
+        );
+    }
+    for top in [
+        "env:\n  BASH_ENV: crates/x.sh\n",
+        "defaults:\n  run:\n    working-directory: crates\n",
+        "env:\n  X: ${{ format('{0}/x', 'crates') }}\n",
+    ] {
+        let text = format!("{top}{GOOD}");
+        let found = refused(&text);
+        assert!(
+            found
+                .iter()
+                .any(|problem| problem.starts_with("ci.yml names {")
+                    && problem.contains("top-level `env:` or `defaults:`")),
+            "{text}\n{found:?}"
+        );
+        let other = problems(&read_manifest(MANIFEST), "pages.yml", &text);
+        assert!(
+            other.iter().all(|problem| !problem.contains("top-level")),
+            "{other:?}"
+        );
+    }
+    let passing = [
+        "      - run: ./scripts/x.sh all-features\n",
+        "      - run: cargo run -- target/site >/dev/null 2>&1\n",
+        "      - name: Is crates/x published?\n        run: echo \"x=1\" >> \"$GITHUB_OUTPUT\"\n",
+        "      - run: gh api \"repos/${GITHUB_REPOSITORY}/pages\" -q .x # crates\n",
+        "      - run: ./.github/actions/x/run.sh ${{ matrix.lane }} \"$RUNNER_TEMP\"\n",
+        "      - uses: actions/upload-pages-artifact@v5\n        with:\n          path: target/site\n",
+    ];
+    for step in passing {
+        assert_eq!(refused(&before_proof(step)), Vec::<String>::new(), "{step}");
+    }
+    let matrix = GOOD.replace(
+        "      A: b\n",
+        "      A: b\n    strategy:\n      matrix:\n        lane: [all-features, default]\n",
+    );
+    assert_eq!(refused(&matrix), Vec::<String>::new());
 }
 
 const MANIFEST: &str = "[toolchain]\nrelease = \"1.2.3\"\nrelease_jobs = [\"ci.yml ship\"]\n";

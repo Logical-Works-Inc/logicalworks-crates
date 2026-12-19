@@ -897,7 +897,7 @@ RUSTFLAGS="" cargo check --locked --manifest-path crates/lgwks-runtime/Cargo.tom
 """
 ci_step = "Check lgwks-runtime WASI runtime boundary"
 needs = ["bin:rustup"]
-reason = "needs `rustup` and the wasm32-wasip1 target; skip by name when either is absent"
+reason = "needs bin:rustup and the wasm32-wasip1 target; skip by name when either is absent"
 
 [[lane]]
 id = "grammar-matrix"
