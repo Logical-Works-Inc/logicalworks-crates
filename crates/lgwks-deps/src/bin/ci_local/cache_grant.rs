@@ -70,7 +70,7 @@ mod tests {
     /// The lines that turn saving on and mark the grant.
     const GRANT: Option<&str> = Some("CACHE_ON_FAILURE=true\nLGWKS_SLOW_BUILD_KEPT=true\n");
     /// The line that turns saving off again.
-    const REVOKE: Option<&str> = Some("CACHE_ON_FAILURE=false\n");
+    const SAVE_OFF: Option<&str> = Some("CACHE_ON_FAILURE=false\n");
 
     #[test]
     fn only_a_warm_run_that_built_everything_and_ran_slow_turns_saving_on() {
@@ -120,12 +120,12 @@ mod tests {
         let off = Some(OsStr::new("false"));
         assert_eq!(
             owed(on, on, true, false),
-            REVOKE,
+            SAVE_OFF,
             "granted earlier, refused now"
         );
         assert_eq!(
             owed(on, on, true, true),
-            REVOKE,
+            SAVE_OFF,
             "granted earlier, refused and slow now"
         );
         assert_eq!(
