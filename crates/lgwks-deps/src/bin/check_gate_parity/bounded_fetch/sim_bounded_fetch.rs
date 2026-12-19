@@ -447,8 +447,11 @@ fn sim_bounded_fetch_names_each_past_escape_alone_and_together() -> Result<(), F
 /// How bash reads one letter of the name through a bracket form.
 #[derive(Clone, Copy, Debug)]
 enum Reading {
-    /// The form holds the letter.
+    /// The form holds the letter in both cases.
     Holds,
+    /// The form holds the letter in lower case only, so its negation still admits
+    /// the upper case, which a case-blind filesystem finds as the name.
+    Lower,
     /// The form holds no letter of the name, in either case.
     Misses,
     /// bash reads the form more than one way, so it is named in either polarity.
@@ -457,26 +460,28 @@ enum Reading {
 
 /// Each bracket form, as it reads `letter`: the classes, equivalence classes,
 /// collating symbols and ranges bash parses, well formed and not.
-fn bracket_forms(letter: char) -> [(String, Reading); 13] {
+fn bracket_forms(letter: char) -> [(String, Reading); 14] {
+    let upper = letter.to_ascii_uppercase();
     [
         ("[:alpha:]".to_owned(), Reading::Holds),
+        (format!("{letter}{upper}"), Reading::Holds),
         ("[:digit:]".to_owned(), Reading::Misses),
         ("[:nope:]".to_owned(), Reading::Either),
-        (format!("[={letter}=]"), Reading::Holds),
+        (format!("[={letter}=]"), Reading::Lower),
         ("[=0=]".to_owned(), Reading::Misses),
-        (format!("[.{letter}.]"), Reading::Holds),
+        (format!("[.{letter}.]"), Reading::Lower),
         ("[.0.]".to_owned(), Reading::Misses),
         (format!("[.{letter}{letter}.]"), Reading::Either),
         (format!("[={letter}{letter}=]"), Reading::Either),
         ("[:alpha".to_owned(), Reading::Either),
-        (format!("{letter}-{letter}"), Reading::Holds),
+        (format!("{letter}-{letter}"), Reading::Lower),
         ("0-1".to_owned(), Reading::Misses),
         (format!("[.{letter}.]-[.{letter}.]"), Reading::Either),
     ]
 }
 
 /// Each bracket form, in each polarity and in the place of each letter, is named
-/// exactly when a reading bash gives it admits that letter.
+/// exactly when a reading bash gives it admits that letter in either case.
 #[test]
 fn sim_bounded_fetch_reads_each_bracket_form_in_each_polarity_and_place() -> Result<(), Fault> {
     for (place, letter) in "curl".chars().enumerate() {
@@ -497,7 +502,7 @@ fn sim_bounded_fetch_reads_each_bracket_form_in_each_polarity_and_place() -> Res
                 let hit = match reading {
                     Reading::Holds => negation.is_empty(),
                     Reading::Misses => !negation.is_empty(),
-                    Reading::Either => true,
+                    Reading::Lower | Reading::Either => true,
                 };
                 let want = if hit {
                     BTreeSet::from([1])
