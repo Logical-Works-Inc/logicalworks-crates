@@ -312,6 +312,12 @@ mod sim_toolchain_warm;
 /// What a warm run does to the jobs after it: events, landings, the resolve step, the dispatch form.
 #[cfg(unix)]
 mod sim_toolchain_warm_run;
+/// The toolchain gate over escaped paths, last-wins deadlines, a reformatted lane table, a hand-typed channel and a nightly in an expression.
+#[cfg(unix)]
+mod sim_toolchain_worst_day;
+/// The steps that read `rust-toolchain.toml` over files whose first channel is another table's.
+#[cfg(unix)]
+mod sim_toolchain_worst_day_readers;
 mod sim_vendor_coverage;
 /// The cache pruner over failed reads, evictions, copies, a draining `gh` and drawn histories.
 #[cfg(unix)]
