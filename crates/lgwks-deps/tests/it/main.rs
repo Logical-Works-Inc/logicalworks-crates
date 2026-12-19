@@ -357,6 +357,15 @@ mod sim_workspace_layer_lay_adversary;
 /// The pack step over runners, names and trees the first family did not draw.
 #[cfg(unix)]
 mod sim_workspace_layer_pack_adversary;
+/// Which layer a row lays: only one built over the dependency build its target holds.
+#[cfg(unix)]
+mod sim_workspace_layer_present;
+/// The same choice over cache names, locales and timelines the first family did not draw.
+#[cfg(unix)]
+mod sim_workspace_layer_present_adversary;
+/// The same choice over cache timelines the first family did not draw.
+#[cfg(unix)]
+mod sim_workspace_layer_present_timeline;
 /// It reads the rows `sim_pr_routing` parses.
 #[cfg(unix)]
 mod sim_workspace_slices;

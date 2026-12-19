@@ -381,22 +381,48 @@ runs:
       if: steps.base-paths.outcome == 'success'
       shell: bash
       run: echo "base build ${{ steps.base-build.outputs.cache-matched-key || 'none' }}"
+    # A layer compiled against one dependency build fails over another with
+    # E0463: main 843d85c2 saved its layer 27 s before its dependency build,
+    # and every queue row between laid it over the older build its fallback
+    # restored (run 50484475852). The build the target holds is the exact
+    # rust-cache hit, else the hash in the base build's key, else none.
+    - name: Name the dependency build the target holds
+      if: inputs.caches == 'true' && inputs.workspace-cache == 'true'
+      id: present
+      shell: bash
+      env:
+        CACHE_KEY: ${{ inputs.cache-key }}
+        EXACT: ${{ steps.rust-cache.outputs.cache-hit }}
+        HASH: ${{ steps.deps-key.outputs.hash }}
+        BASE: ${{ steps.base-build.outputs.cache-matched-key }}
+      run: |
+        set -euo pipefail
+        present=none
+        family="${BASE#"v0-rust-${CACHE_KEY}-"}"
+        rest="${family#kache-}"
+        # Listed, not a range: a UTF-8 collation lets `[0-9a-f]` match a full-width digit.
+        hex='[0123456789abcdef]'
+        if [ "${EXACT}" = true ]; then
+          present="${HASH}"
+        elif [ "${family}" != "${BASE}" ] && [[ "${rest}" =~ ^${hex}{12}- ]]; then
+          present="${rest:0:12}"
+        fi
+        echo "dependency build in the target: ${present}"
+        echo "hash=${present}" >> "${GITHUB_OUTPUT}"
     # rust-cache deletes the workspace crates' files before it saves, so its
     # entry is the dependency build alone. Main packs those files at the job's
     # end (kache-report) under a key that moves with each commit, and a run
-    # lays the nearest one over its dependency build (ADR 0128). The key holds
-    # the dependency key, so a layer is first sought over its own dependencies.
+    # lays the newest one compiled against the dependency build it holds (ADR
+    # 0128). Over no named build nothing is restored, and the workspace builds cold.
     - name: Restore main's build of the workspace crates
-      if: inputs.caches == 'true' && inputs.workspace-cache == 'true'
+      if: steps.present.outcome == 'success' && steps.present.outputs.hash != 'none'
       id: ws-layer
       uses: actions/cache/restore@v6
       with:
         path: ${{ runner.temp }}/lgwks-ws-layer.tar
-        key: v0-ws-${{ inputs.cache-key }}-${{ runner.os }}-${{ steps.deps-key.outputs.hash }}-${{ github.sha }}
+        key: v0-ws-${{ inputs.cache-key }}-${{ runner.os }}-${{ steps.present.outputs.hash }}-${{ github.sha }}
         restore-keys: |
-          v0-ws-${{ inputs.cache-key }}-${{ runner.os }}-${{ steps.deps-key.outputs.hash }}-
-          v0-ws-${{ inputs.cache-key }}-${{ runner.os }}-${{ steps.deps-key.outputs.base }}-
-          v0-ws-${{ inputs.cache-key }}-${{ runner.os }}-
+          v0-ws-${{ inputs.cache-key }}-${{ runner.os }}-${{ steps.present.outputs.hash }}-
     # Cargo calls a unit fresh when no source or dependency is newer than it.
     # Every laid file takes one instant two seconds ago, whatever clock saved
     # the layer, so no laid unit outdates another or what this job builds. A
@@ -407,7 +433,7 @@ runs:
     # all 52 units of a target (toronto, 2026-12-18), so every dependency
     # entry would go cold once.
     - name: Lay main's workspace crates over the dependency build
-      if: steps.ws-layer.outcome == 'success'
+      if: steps.present.outcome == 'success'
       shell: bash
       env:
         WORKSPACE: ${{ inputs.workspace }}
