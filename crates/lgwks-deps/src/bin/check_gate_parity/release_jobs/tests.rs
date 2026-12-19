@@ -271,11 +271,19 @@ fn a_release_pin_counts_only_in_the_hosted_rust_with() {
             "ci.yml job \"ship\" runs no hosted-rust step, so nothing pins toolchain.release \"1.2.3\""
         )
     );
-    assert_eq!(found.len(), 2, "{found:?}");
+    // Only hosted-rust's `with:` is exempt, so the replaced step's
+    // `cache-key: docs` now names a tree the gate never reads.
+    assert_eq!(found.len(), 3, "{found:?}");
     assert!(
         found
             .iter()
             .any(|problem| problem.contains("uses {\"dtolnay/rust-toolchain@stable\"}")),
+        "{found:?}"
+    );
+    assert!(
+        found
+            .iter()
+            .any(|problem| problem.starts_with("ci.yml job \"ship\" names {\"docs\"}")),
         "{found:?}"
     );
 }
