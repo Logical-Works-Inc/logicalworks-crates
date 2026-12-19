@@ -139,7 +139,10 @@ fn reaches(channel: &str) -> Vec<(&'static str, String)> {
             running(&format!("echo \"{directory}/bin\" >> \"$GITHUB_PATH\"")),
         ),
         ("step env RUSTC", setting("RUSTC", &rustc)),
-        ("step env CARGO_BUILD_RUSTC", setting("CARGO_BUILD_RUSTC", &rustc)),
+        (
+            "step env CARGO_BUILD_RUSTC",
+            setting("CARGO_BUILD_RUSTC", &rustc),
+        ),
         (
             "cargo --config build.rustc",
             running(&format!("cargo doc --config 'build.rustc=\"{rustc}\"'")),

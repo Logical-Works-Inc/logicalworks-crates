@@ -412,8 +412,7 @@ fn sim_a_green_gate_never_stands_over_a_file_rustup_reads_as_another_nightly() -
                 gate.code
             ));
             let shown = format!("{text:?}");
-            if plain && !(gate.code == Some(0) && rustup.as_ref() == Ok(&date) && code == Some(0))
-            {
+            if plain && !(gate.code == Some(0) && rustup.as_ref() == Ok(&date) && code == Some(0)) {
                 silent.push(format!(
                     "{shown}: the committed file was refused or misread"
                 ));
