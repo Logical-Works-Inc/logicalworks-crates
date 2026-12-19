@@ -239,7 +239,7 @@ fn broken(draw: &mut Seeded, way: usize, words: &mut Vec<String>) -> Result<(), 
             words.insert(at, "\\\n    ".to_owned());
         }
         11 => {
-            if let Some(slot) = words.get_mut(last) {
+            if let Some(slot) = words.get_mut(draw.index(last)?) {
                 slot.push('\r');
             }
         }
@@ -458,12 +458,16 @@ fn sim_bounded_fetch_passes_the_spellings_ci_writes() -> Result<(), Fault> {
 }
 
 /// Texts over more than one line, and the lines each must be named on.
-const ACROSS: [(&str, &[usize]); 10] = [
+const ACROSS: [(&str, &[usize]); 11] = [
     ("# see $(\nc${x}url x\n", &[2]),
     ("echo (\nx\n)url; c(\n)url x\n", &[3]),
     ("cu\\\r\nrl x\r\n", &[1]),
     (
         "curl -q --globoff --max-time 20 --fail --silent --show-error -- \"u\"\r\n",
+        &[],
+    ),
+    (
+        "curl -q --globoff --max-time 20 --fail --silent --show-error -- \"u\"\r x\n",
         &[1],
     ),
     (

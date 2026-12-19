@@ -159,7 +159,8 @@ fn bounded(marks: &[Mark], at: usize) -> bool {
         .is_some_and(|found| grammar(&found))
 }
 
-/// Whether `next` ends a command.
+/// Whether `next` ends a command. A CR ends it only right before a newline, as a
+/// Windows checkout writes every line; anywhere else it is no blank and no word.
 fn ends(next: Option<char>) -> bool {
     matches!(next, None | Some('\n' | ';' | '|' | '&' | ')'))
 }
@@ -173,7 +174,10 @@ fn words(command: &[Mark]) -> Option<Vec<Word>> {
         while command.get(at).is_some_and(|mark| blank(mark.ch)) {
             at = at.saturating_add(1);
         }
-        if ends(command.get(at).map(|mark| mark.ch)) {
+        let next = command.get(at).map(|mark| mark.ch);
+        let crlf = next == Some('\r')
+            && command.get(at.saturating_add(1)).map(|mark| mark.ch) == Some('\n');
+        if crlf || ends(next) {
             let line = command.first()?.line;
             let joined = command.get(..at)?.iter().any(|mark| mark.line != line);
             return (!joined).then_some(found);
