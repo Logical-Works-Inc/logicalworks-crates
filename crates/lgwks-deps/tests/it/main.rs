@@ -319,6 +319,12 @@ mod sim_toolchain_gate;
 /// The CI image's tag and build once the nightly comes from `rust-toolchain.toml`.
 #[cfg(unix)]
 mod sim_toolchain_image;
+/// The committed `rust-toolchain.toml` held to `rustup` itself, for every file a bump can leave and every day it can land on.
+#[cfg(unix)]
+mod sim_toolchain_pin_bump;
+/// Every spelling by which a release job could reach the pinned nightly past the gate, and every hidden release pin.
+#[cfg(unix)]
+mod sim_toolchain_pin_reach;
 /// The `hosted-rust` action's resolve and install steps once the nightly is named in `rust-toolchain.toml` alone.
 #[cfg(unix)]
 mod sim_toolchain_resolve;
