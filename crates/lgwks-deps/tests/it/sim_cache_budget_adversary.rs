@@ -338,11 +338,15 @@ fn layer_key(template: &str, hash: &str, sha: &str) -> Result<String, Failure> {
 fn the_key_a_layer_is_saved_under_is_the_one_it_is_restored_from_and_the_prune_reads_its_family()
 -> Result<(), Failure> {
     // The restore, the lay's export and the prune are three files that must agree on one string:
-    // the saved key is the restored key, the restore's first fallback is the key less its commit,
-    // the archive's path is the one saved, and two commits of one dependency hash are one family
-    // to the prune while another hash is another.
+    // the saved key is the restored key, sought over the dependency build the target holds
+    // (sim_workspace_layer_present) where the save names the row's own, the restore's first
+    // fallback is the key less its commit, the archive's path is the one saved, and two commits
+    // of one dependency hash are one family to the prune while another hash is another.
     let hosted = action("hosted-rust")?;
-    let restore_key = line_after(&hosted, "key: v0-ws-")?;
+    let restore_key = line_after(&hosted, "key: v0-ws-")?.replace(
+        "${{ steps.present.outputs.hash }}",
+        "${{ steps.deps-key.outputs.hash }}",
+    );
     let saved_key = line_after(&hosted, "KEY: v0-ws-")?;
     let restore_path = line_after(&hosted, "path: ${{ runner.temp }}/lgwks-ws-layer")?;
     let laid_path = line_after(&hosted, "LAYER: ${{ runner.temp }}/lgwks-ws-layer")?;
@@ -357,7 +361,12 @@ fn the_key_a_layer_is_saved_under_is_the_one_it_is_restored_from_and_the_prune_r
         .skip_while(|line| !line.trim_start().starts_with("key: v0-ws-"))
         .skip_while(|line| line.trim() != "restore-keys: |")
         .nth(1)
-        .map(str::trim)
+        .map(|line| {
+            line.trim().replace(
+                "${{ steps.present.outputs.hash }}",
+                "${{ steps.deps-key.outputs.hash }}",
+            )
+        })
         .ok_or("the layer's restore names no fallback")?;
     let (stem, commit) = template
         .rsplit_once('-')
