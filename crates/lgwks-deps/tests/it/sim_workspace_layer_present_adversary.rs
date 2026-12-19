@@ -341,7 +341,13 @@ fn stories() -> Vec<Story> {
     ];
     all.extend(lookalikes());
     all.extend(lookalike_groups());
-    // A group name that is a pattern, a command or an option is a name and no more.
+    all.extend(odd_groups());
+    all
+}
+
+/// A group name that is a pattern, a command or an option is a name and no more.
+fn odd_groups() -> Vec<Story> {
+    let mut all = Vec::new();
     for group in [
         "a*",
         "*",
