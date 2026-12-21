@@ -175,7 +175,7 @@ fn overrides(root_manifest: &str, members: &[(&str, &str)]) -> Vec<String> {
 pub(super) fn check(context: &Context<'_>) -> Result<Vec<String>, GateError> {
     let root_manifest = read(&context.root.join("Cargo.toml"))?;
     let mut member_manifests = Vec::new();
-    for directory in crate_directories(context.root) {
+    for directory in crate_directories(context.root)? {
         let manifest_path = directory.join("Cargo.toml");
         if manifest_path.is_file() {
             member_manifests.push((

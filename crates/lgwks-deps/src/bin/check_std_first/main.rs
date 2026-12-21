@@ -27,6 +27,8 @@
 mod examples;
 mod files;
 mod lexer;
+#[path = "../shared/listing.rs"]
+mod listing;
 mod manifest;
 mod ratchet;
 #[path = "../shared/rust_code.rs"]
@@ -138,6 +140,15 @@ impl fmt::Display for AuditError {
 }
 
 impl std::error::Error for AuditError {}
+
+impl From<listing::Unread> for AuditError {
+    fn from(unread: listing::Unread) -> Self {
+        Self::Io {
+            path: unread.path,
+            cause: unread.cause,
+        }
+    }
+}
 
 /// Logs `error` at the site that produced it, then hands it back as the `Err`.
 pub(crate) fn fail<T>(error: AuditError, site: &'static str) -> Result<T, AuditError> {

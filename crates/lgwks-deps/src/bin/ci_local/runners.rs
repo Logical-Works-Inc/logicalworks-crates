@@ -85,7 +85,7 @@ fn doc_plan(manifest: &str) -> Option<(String, Vec<String>)> {
 /// [`GateError`] when a crate's manifest cannot be read.
 fn doc_plans(root: &Path) -> Result<Vec<(String, Vec<String>)>, GateError> {
     let mut plans = Vec::new();
-    for directory in crate_directories(root) {
+    for directory in crate_directories(root)? {
         let manifest = directory.join("Cargo.toml");
         if manifest.is_file()
             && let Some(plan) = doc_plan(&read(&manifest)?)

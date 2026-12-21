@@ -17,6 +17,7 @@ The `lgwks_deps` part of the invariant register, one short line per rule: rule �
 - **INV-DEP-12** Admission compares the exact Cargo origin, so a substitution inside an approved class is `OriginDrift`. · why: #158 · enforced by: `tests/it/sim_origin.rs`
 - **INV-DEP-13** An approval's authored features, optionality and target are enforced exactly, as typed drift refusals. · why: #158 · enforced by: `tests/it/sim_dependency_policy.rs`
 - **INV-DEP-14** Package identity is byte-exact: only the name or an explicit, collision-checked alias is admitted. · why: #158 · enforced by: `tests/it/identity_binding.rs`
+- **INV-DEP-DIRECTORY-1** `ci-local` and `check-std-first` refuse a directory they could not list, naming it; only a missing optional one is empty. · why: #1270 · enforced by: `sim_repo_gates_refuse_filesystem_faults_at_the_cli`, `sim_a_listing_that_fails_part_way_is_refused`
 - **INV-DEP-15** A `check` receipt binds subject, register digest, metadata digest, mode and scope under stable `--json` keys. · why: #158 · enforced by: `tests/it/check_cli.rs`
 - **INV-DEP-16** The gate holds no repository's policy: licences, surfaces and freezes are each register's `[policy]`. · why: Director 2026-10-05 · enforced by: `tests/it/sim_license_policy.rs`
 - **INV-DEP-17** Registry bytes come from `Cargo.lock` under `--locked`, and every `[patch]`, `[replace]` or source override is refused. · why: #266 · enforced by: `lgwks_deps::overrides::tests`, the `lockfile` lane

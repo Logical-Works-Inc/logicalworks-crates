@@ -40,13 +40,21 @@ fn find_char_or_end(chars: &[char], target: char, from: usize) -> usize {
     }
 }
 
+/// Whether the `r` at `index` opens a word, alone or after a whole `b` or `c` prefix.
+fn opens_raw(chars: &[char], index: usize) -> bool {
+    let before = |at: usize| at.checked_sub(1).and_then(|earlier| chars.get(earlier));
+    let starts_word = |at: usize| before(at).is_none_or(|ch| !is_word(*ch));
+    starts_word(index)
+        || (matches!(before(index), Some('b' | 'c')) && starts_word(index.saturating_sub(1)))
+}
+
 /// The text with every comment and literal blanked, offsets preserved.
 ///
 /// A `use` statement or a bare `name::` path can only be code, so the scan has to
 /// tell code from a string or comment that happens to spell one. This is a lexer
 /// for exactly the Rust forms that can hide code-like text: line and nested
-/// block comments, string and byte-string literals with escapes, raw strings
-/// with any number of `#`, and character literals, which are told apart from
+/// block comments, string, byte-string and C-string literals with escapes, their raw
+/// forms with any number of `#`, and character literals, which are told apart from
 /// lifetimes by their closing quote. Every blanked character becomes a space and
 /// every newline is kept, so an offset and a line number mean the same thing in
 /// the result as in the file.
@@ -78,12 +86,7 @@ pub(crate) fn code_only(text: &str) -> String {
             }
             blank(&mut out, index, cursor);
             index = cursor;
-        } else if ch == 'r'
-            && (index == 0
-                || chars
-                    .get(index.saturating_sub(1))
-                    .is_some_and(|before| !is_word(*before) || *before == 'b'))
-        {
+        } else if ch == 'r' && opens_raw(&chars, index) {
             let mut hashes = 0_usize;
             while chars.get(index.saturating_add(1).saturating_add(hashes)) == Some(&'#') {
                 hashes = hashes.saturating_add(1);
@@ -232,57 +235,6 @@ pub(crate) fn attributes(chars: &[char]) -> Vec<Attribute> {
     found
 }
 
-#[cfg(test)]
-mod tests {
-    use super::code_only;
-
-    #[test]
-    fn raw_c_strings_are_literals_and_identifiers_are_not() {
-        for prefix in ["r", "br", "c", "r", "b", "c"] {
-            let hashes = "#".repeat(prefix.len());
-            let literal = format!("{prefix}{hashes}\"unsafe {{ }} \" #\n\"{hashes}");
-            let source = format!("let value = {literal};\nfn real_case() {{}}\n");
-            assert_eq!(
-                code_only(&source),
-                format!(
-                    "let value = {};\nfn real_case() {{}}\n",
-                    " ".repeat(literal.chars().count())
-                ),
-                "a raw literal loses its whole prefix and body: {literal:?}"
-            );
-            assert_eq!(
-                code_only(&source).chars().count(),
-                source.chars().count(),
-                "a raw literal keeps character offsets"
-            );
-        }
-        for prefix in ["mycr", "mybr", "myr", "αcr", "αbr"] {
-            let source = format!("{prefix}\"unsafe {{ }}\"; real_case();\n");
-            assert_eq!(
-                code_only(&source),
-                format!("{prefix}{}; real_case();\n", " ".repeat(12)),
-                "a word ending in a possible prefix stays an identifier: {prefix}"
-            );
-        }
-        for source in [
-            "let value = c\"escaped \\\"unsafe {{ }}\";",
-            "let value = cr#\"escaped \"unsafe\" # still text\"#;",
-            "let value = cr##\"unsafe \"#\" still text\"##;",
-        ] {
-            let code = code_only(source);
-            assert!(
-                !code.contains("unsafe"),
-                "a raw C string is blanked: {code}"
-            );
-            assert_eq!(
-                code.chars().count(),
-                source.chars().count(),
-                "a raw C literal preserves offsets"
-            );
-        }
-    }
-}
-
 /// The index just past the item that starts at `from`: its braces, or the `;`
 /// outside any parentheses and brackets (`fn f(a: [u8; 4]);` ends at the last one).
 pub(crate) fn item_end(chars: &[char], from: usize) -> usize {
@@ -304,4 +256,56 @@ pub(crate) fn item_end(chars: &[char], from: usize) -> usize {
         }
     }
     chars.len()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::code_only;
+
+    /// The Rust Reference, "Raw C string literals": `cr`, any count of `#`, a quoted body.
+    #[test]
+    fn raw_strings_are_blanked_after_every_prefix() {
+        for prefix in ["", "b", "c"] {
+            for count in 0..3 {
+                let hashes = "#".repeat(count);
+                let body = if count == 0 {
+                    "unsafe { }\n"
+                } else {
+                    "unsafe { } \" \n"
+                };
+                let literal = format!("r{hashes}\"{body}\"{hashes}");
+                let blanked: String = literal
+                    .chars()
+                    .map(|ch| if ch == '\n' { '\n' } else { ' ' })
+                    .collect();
+                for (before, after) in [("", ""), ("let value = ", ";\nfn real_case() {}\n")] {
+                    assert_eq!(
+                        code_only(&format!("{before}{prefix}{literal}{after}")),
+                        format!("{before}{prefix}{blanked}{after}"),
+                        "{prefix}{literal:?} is a literal, and the code around it stays"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_word_ending_in_a_raw_prefix_is_an_identifier() {
+        for word in ["mycr", "mybr", "myr", "αcr", "αbr", "_cr"] {
+            assert_eq!(
+                code_only(&format!("{word}#\"unsafe\"#; real_case();\n")),
+                format!("{word}#        #; real_case();\n"),
+                "{word} is a word, so only the plain string after it is blanked"
+            );
+        }
+    }
+
+    #[test]
+    fn an_escaped_quote_does_not_end_a_c_string() {
+        assert_eq!(
+            code_only("c\"a \\\" unsafe\"; real_case();"),
+            format!("c{}; real_case();", " ".repeat(13)),
+            "the literal ends at its unescaped quote"
+        );
+    }
 }

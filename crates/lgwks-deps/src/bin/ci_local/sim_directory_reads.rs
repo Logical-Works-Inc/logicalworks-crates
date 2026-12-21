@@ -1,76 +1,27 @@
 //! Filesystem faults must refuse a scan instead of certify a tree it skipped (#1270).
 
-use std::collections::BTreeMap;
-use std::error::Error;
-use std::fs;
-use std::path::Path;
-#[cfg(unix)]
-use std::process::Command;
-
 use super::rust_files_under;
 use crate::children::Children;
 use crate::fixture::Fixture;
-use crate::{Context, GateError, Verdict};
+use crate::{Context, GateError, listing};
+use std::collections::BTreeMap;
+use std::error::Error;
+use std::fs;
+use std::io::ErrorKind;
+use std::path::Path;
 
+/// The error type for fixture setup and gate runs.
 type TestResult = Result<(), Box<dyn Error>>;
 
 /// The refusal must carry the exact path the operating system could not list.
-fn refuses_at(result: Result<Verdict, GateError>, expected: &Path) -> TestResult {
+fn refuses_at<T>(result: Result<T, GateError>, expected: &Path) -> TestResult {
     match result {
-        Err(GateError::Io { path, cause }) => {
+        Err(GateError::Io { path, .. }) => {
             assert_eq!(path, expected, "the refusal names the directory it read");
-            assert_ne!(
-                cause.kind(),
-                std::io::ErrorKind::NotFound,
-                "an existing but unreadable directory is not absent"
-            );
             Ok(())
         }
-        Ok(verdict) => {
-            Err(format!("the gate certified a directory it could not list: {verdict:?}").into())
-        }
+        Ok(_) => Err("the gate certified a directory it could not list".into()),
         Err(error) => Err(format!("the refusal is not a located I/O error: {error:?}").into()),
-    }
-}
-
-#[cfg(unix)]
-/// Whether the effective UID bypasses directory mode bits.
-fn privileged() -> TestResult<bool> {
-    let output = Command::new("id").arg("-u").output()?;
-    if !output.status.success() {
-        return Err("id could not identify the effective UID".into());
-    }
-    Ok(std::str::from_utf8(&output.stdout)?.trim() == "0")
-}
-
-#[cfg(unix)]
-/// Restores the mode even when an assertion returns early.
-struct Unlistable {
-    path: std::path::PathBuf,
-    original: fs::Permissions,
-}
-
-#[cfg(unix)]
-impl Unlistable {
-    fn claim(path: &Path) -> std::io::Result<Self> {
-        let original = fs::metadata(path)?.permissions();
-        fs::set_permissions(
-            path,
-            <fs::Permissions as std::os::unix::fs::PermissionsExt>::from_mode(0o000),
-        )?;
-        Ok(Self {
-            path: path.to_path_buf(),
-            original,
-        })
-    }
-}
-
-#[cfg(unix)]
-impl Drop for Unlistable {
-    fn drop(&mut self) {
-        if let Err(error) = fs::set_permissions(&self.path, self.original.clone()) {
-            lgwks_std::trace::debug!(%error, path = ?self.path, "restoring the directory mode failed");
-        }
     }
 }
 
@@ -92,53 +43,46 @@ fn sim_unreadable_directories_are_typed_refusals() -> TestResult {
         refuses_at(super::super::lanes::run_builtin(lane, &context), &crates)?;
     }
 
-    fs::remove_file(&crates)?;
-    let source = crates.join("demo/src");
-    fs::create_dir_all(&source)?;
-    fs::write(source.join("lib.rs"), "fn real_case() {}\n")?;
-    fs::write(
-        root.join("Cargo.toml"),
-        "[workspace]\nmembers = [\"crates/demo\"]\n",
-    )?;
-    fs::write(
-        crates.join("demo/Cargo.toml"),
-        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n",
-    )?;
-    fs::create_dir_all(root.join("contract"))?;
-    fs::write(root.join("contract/INVARIANTS.toml"), "")?;
-    fs::write(
-        root.join("contract/PUBLIC_SURFACE.toml"),
-        "[ceilings]\n\n[examples]\n",
-    )?;
-    fs::write(
-        root.join("INVARIANTS.md"),
-        "- **INV-DEMO-1** A rule. · enforced by: `real_case`\n",
-    )?;
-    #[cfg(unix)]
-    {
-        let unlistable = Unlistable::claim(&source)?;
-        if privileged()? {
-            return Err(
-                "mode 000 is ignored by root; the non-directory refusal remains exercised".into(),
-            );
+    Ok(())
+}
+
+/// A listing that fails part way is refused whole, whatever it had yielded.
+#[test]
+fn sim_a_listing_that_fails_part_way_is_refused() -> TestResult {
+    let directory = Path::new("injected");
+    for kind in [
+        ErrorKind::PermissionDenied,
+        ErrorKind::Interrupted,
+        ErrorKind::Other,
+    ] {
+        for fault_at in 0..3_usize {
+            let entries = (0..3_usize).map(|at| {
+                if at == fault_at {
+                    Err(std::io::Error::from(kind))
+                } else {
+                    Ok(directory.join(at.to_string()))
+                }
+            });
+            let listed = listing::gather(directory, entries).map_err(GateError::from);
+            refuses_at(listed, directory)?;
         }
-        for lane in ["unwrap-scan", "suppressions", "invariants"] {
-            refuses_at(super::super::lanes::run_builtin(lane, &context), &source)?;
-        }
-        let output = Command::new(env!("CARGO_BIN_EXE_check-std-first"))
-            .arg(root)
-            .output()?;
-        let stderr = String::from_utf8(output.stderr)?;
-        assert!(
-            !output.status.success(),
-            "check-std-first refuses a skipped source directory"
-        );
-        assert!(
-            stderr.contains(&source.display().to_string()),
-            "the binary names its unreadable path: {stderr}"
-        );
-        drop(unlistable);
     }
+    Ok(())
+}
+
+/// A link to nothing is no directory, so it cannot fail a scan of the tree around it.
+#[cfg(unix)]
+#[test]
+fn sim_a_dangling_link_does_not_fail_the_scan() -> TestResult {
+    let fixture = Fixture::claim(&std::env::temp_dir(), "lgwks-directory-link")?;
+    let source = fixture.path().join("lib.rs");
+    fs::write(&source, "fn real_case() {}\n")?;
+    std::os::unix::fs::symlink("nowhere", fixture.path().join("dangling"))?;
+    assert_eq!(
+        rust_files_under(fixture.path(), &[])?,
+        vec![source],
+        "the file beside a dangling link is still scanned"
+    );
     Ok(())
 }
 
@@ -176,6 +120,8 @@ fn sim_optional_directories_may_be_absent() -> TestResult {
     let source = root.join("crates/demo/src");
     fs::create_dir_all(&source)?;
     fs::write(source.join("lib.rs"), "fn real_case() {}\n")?;
+    fs::create_dir(root.join("scripts"))?;
+    fs::write(root.join("scripts/gate-lanes.toml"), "")?;
     fs::create_dir_all(root.join("contract"))?;
     fs::write(root.join("contract/INVARIANTS.toml"), "")?;
     fs::write(

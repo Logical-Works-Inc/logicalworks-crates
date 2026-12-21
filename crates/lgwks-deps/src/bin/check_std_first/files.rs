@@ -5,9 +5,10 @@ use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 
-use super::{AuditError, MAX_DEPTH, fail};
+use super::{AuditError, MAX_DEPTH, fail, listing};
 
 #[cfg(test)]
+#[path = "sim_directory_reads.rs"]
 mod sim_directory_reads;
 
 /// Where source lives. `src` is the shipped surface; the rest are compiled by
@@ -71,28 +72,8 @@ fn files_under(
             "files_under",
         );
     }
-    let reader = match fs::read_dir(directory) {
-        Ok(reader) => reader,
-        Err(error) => {
-            lgwks_std::trace::debug!(%error, path = ?directory, "a source directory is absent");
-            return Ok(());
-        }
-    };
-    for entry in reader {
-        let entry = match entry {
-            Ok(entry) => entry,
-            Err(cause) => {
-                return fail(
-                    AuditError::Io {
-                        path: directory.to_path_buf(),
-                        cause,
-                    },
-                    "files_under",
-                );
-            }
-        };
-        let path = entry.path();
-        if path.is_dir() {
+    for path in listing::optional(directory)? {
+        if listing::is_directory(&path)? {
             files_under(&path, depth.saturating_add(1), extension, out)?;
         } else if path.extension().is_some_and(|found| found == extension) {
             out.insert(path);
@@ -111,29 +92,9 @@ fn files_under(
 pub(super) fn source_files(repo: &Path) -> Result<Vec<PathBuf>, AuditError> {
     let held = repository_files(repo);
     let mut matched = BTreeSet::new();
-    let crates = repo.join("crates");
-    let members = match fs::read_dir(&crates) {
-        Ok(reader) => reader,
-        Err(error) => {
-            lgwks_std::trace::debug!(%error, path = ?crates, "there is no crates directory");
-            return Ok(Vec::new());
-        }
-    };
-    for member in members {
-        let member = match member {
-            Ok(member) => member,
-            Err(cause) => {
-                return fail(
-                    AuditError::Io {
-                        path: crates,
-                        cause,
-                    },
-                    "source_files",
-                );
-            }
-        };
+    for member in listing::required(&repo.join("crates"))? {
         for directory in SOURCE_DIRECTORIES {
-            files_under(&member.path().join(directory), 0, "rs", &mut matched)?;
+            files_under(&member.join(directory), 0, "rs", &mut matched)?;
         }
     }
     Ok(match held {

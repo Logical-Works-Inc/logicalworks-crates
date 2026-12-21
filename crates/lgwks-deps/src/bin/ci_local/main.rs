@@ -51,6 +51,8 @@ mod console;
 mod fixture;
 mod invariants;
 mod lanes;
+#[path = "../shared/listing.rs"]
+mod listing;
 mod modules;
 mod process;
 mod prove;
@@ -146,6 +148,15 @@ impl From<io::Error> for GateError {
         Self::Io {
             path: PathBuf::new(),
             cause,
+        }
+    }
+}
+
+impl From<listing::Unread> for GateError {
+    fn from(unread: listing::Unread) -> Self {
+        Self::Io {
+            path: unread.path,
+            cause: unread.cause,
         }
     }
 }

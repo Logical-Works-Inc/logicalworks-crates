@@ -1,11 +1,10 @@
 //! A source audit must name an unreadable directory, not certify an empty scan (#1270).
 
-use super::{files_under, source_files};
+use super::{files_under, markdown_files, source_files};
 use crate::AuditError;
 use std::collections::BTreeSet;
 use std::error::Error;
 use std::fs;
-use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -13,13 +12,8 @@ type TestResult = Result<(), Box<dyn Error>>;
 /// The typed refusal carries the path whose directory listing failed.
 fn refuses_at(result: Result<Vec<PathBuf>, AuditError>, expected: &Path) -> TestResult {
     match result {
-        Err(AuditError::Io { path, cause }) => {
+        Err(AuditError::Io { path, .. }) => {
             assert_eq!(path, expected, "the refusal names the unreadable path");
-            assert_ne!(
-                cause.kind(),
-                ErrorKind::NotFound,
-                "an existing unreadable directory is not absent"
-            );
             Ok(())
         }
         Ok(found) => Err(format!("the audit skipped a directory: {found:?}").into()),
@@ -33,13 +27,13 @@ fn sim_unreadable_source_directories_are_typed_refusals() -> TestResult {
     let root = &scratch.root;
     let crates = root.join("crates");
     fs::write(&crates, "not a directory\n")?;
-    refuses_at(source_files(root), &crates)?;
+    refuses_at(source_files(root), &crates)
+}
 
-    fs::remove_file(&crates)?;
-    let source = crates.join("demo/src");
-    fs::create_dir_all(&source)?;
-    fs::write(source.join("lib.rs"), "fn real_case() {}\n")?;
-    Ok(())
+#[test]
+fn sim_missing_crates_directory_is_refused_by_source_files() -> TestResult {
+    let scratch = super::Scratch::new()?;
+    refuses_at(source_files(&scratch.root), &scratch.root.join("crates"))
 }
 
 #[test]
@@ -54,6 +48,19 @@ fn sim_optional_source_directories_may_be_absent() -> TestResult {
         source_files(root)?,
         Vec::<PathBuf>::new(),
         "an existing empty crates directory has no source"
+    );
+    let source = root.join("crates/demo/src/lib.rs");
+    fs::create_dir_all(root.join("crates/demo/src"))?;
+    fs::write(&source, "fn real_case() {}\n")?;
+    assert_eq!(
+        source_files(root)?,
+        vec![source],
+        "absent tests, examples and benches directories do not hide source"
+    );
+    assert_eq!(
+        markdown_files(root)?,
+        Vec::<PathBuf>::new(),
+        "both optional documentation roots may be absent"
     );
     Ok(())
 }

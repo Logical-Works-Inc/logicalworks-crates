@@ -182,6 +182,9 @@ mod sim_adr_index;
 #[cfg(all(feature = "lgwks", target_os = "linux"))]
 mod sim_run_reaper;
 // The wrapper's journeys run `/bin/sh` and a program that reads a pipe.
+/// The gates' own scratch directory, removed on drop.
+#[path = "../../src/bin/shared/fixture.rs"]
+mod directory_fixture;
 mod sim_advisories_audit;
 mod sim_advisories_cli;
 mod sim_agent_start_page;
@@ -234,6 +237,8 @@ mod sim_dependabot_warm_model;
 #[cfg(unix)]
 mod sim_dependabot_warm_world;
 mod sim_dependency_policy;
+/// Both repo gates over real filesystem faults, through their public commands.
+mod sim_directory_reads;
 /// Every indexed member held to the docs.rs lane under seeded drift.
 mod sim_docs_index;
 mod sim_freshness_cli;

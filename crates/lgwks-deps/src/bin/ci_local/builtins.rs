@@ -5,16 +5,16 @@
 //! resolver is its own module.
 
 use std::collections::BTreeSet;
-use std::fs;
-use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
+use super::listing;
 use super::receipt::git;
 use super::test_gated::unwrap_lines;
 use super::toml_subset::{read_tables, text};
 use super::{Context, GateError, Verdict, fail, read};
 
 #[cfg(test)]
+#[path = "sim_directory_reads.rs"]
 mod sim_directory_reads;
 
 /// Build output and caches that must never be tracked or staged.
@@ -77,20 +77,14 @@ fn collect_rust(
             "collect_rust",
         );
     }
-    let reader = match fs::read_dir(directory) {
-        Ok(reader) => reader,
-        Err(error) => {
-            lgwks_std::trace::debug!(%error, path = ?directory, "a directory could not be read");
-            return Ok(());
-        }
-    };
-    for entry in reader.flatten() {
-        let path = entry.path();
-        let name = entry.file_name().to_string_lossy().into_owned();
-        if skip.contains(&name.as_str()) {
+    for path in listing::optional(directory)? {
+        let skipped = path
+            .file_name()
+            .is_some_and(|name| skip.contains(&name.to_string_lossy().as_ref()));
+        if skipped {
             continue;
         }
-        if path.is_dir() {
+        if listing::is_directory(&path)? {
             collect_rust(&path, skip, found, depth.saturating_add(1))?;
         } else if path.extension().is_some_and(|extension| extension == "rs") {
             found.push(path);
@@ -99,21 +93,15 @@ fn collect_rust(
     Ok(())
 }
 
-/// The directories directly under `crates/`, sorted.
-pub(super) fn crate_directories(root: &Path) -> Vec<PathBuf> {
-    let mut found: Vec<PathBuf> = match fs::read_dir(root.join("crates")) {
-        Ok(reader) => reader
-            .flatten()
-            .map(|entry| entry.path())
-            .filter(|path| path.is_dir())
-            .collect(),
-        Err(error) => {
-            lgwks_std::trace::debug!(%error, "there is no crates directory");
-            Vec::new()
+/// The directories directly under `crates/`, sorted; a repository without one is refused.
+pub(super) fn crate_directories(root: &Path) -> Result<Vec<PathBuf>, GateError> {
+    let mut found = Vec::new();
+    for path in listing::required(&root.join("crates"))? {
+        if listing::is_directory(&path)? {
+            found.push(path);
         }
-    };
-    found.sort();
-    found
+    }
+    Ok(found)
 }
 
 /// `path` relative to `root`, with `/` separators.
@@ -145,7 +133,7 @@ pub(super) fn refuse(detail: String) -> Verdict {
 /// `cfg(test)` (`test_gated`).
 pub(super) fn unwrap_scan(context: &Context<'_>) -> Result<Verdict, GateError> {
     let mut hits = Vec::new();
-    for directory in crate_directories(context.root) {
+    for directory in crate_directories(context.root)? {
         for path in rust_files_under(&directory.join("src"), &[])? {
             let source = read(&path)?;
             for number in unwrap_lines(&source) {
@@ -177,7 +165,7 @@ fn is_suppression(line: &str) -> bool {
 /// Every `allow` / `expect` attribute carries a `reason =` in the next lines.
 pub(super) fn suppressions(context: &Context<'_>) -> Result<Verdict, GateError> {
     let mut hits = Vec::new();
-    for directory in crate_directories(context.root) {
+    for directory in crate_directories(context.root)? {
         for path in rust_files_under(&directory, &["target"])? {
             let source = read(&path)?;
             let lines: Vec<&str> = source.lines().collect();
@@ -220,23 +208,9 @@ fn forbidden_in(label: &str, listing: &str, offenders: &mut Vec<String>) {
     }
 }
 
-/// Whether `directory` exists and holds anything. A directory that is not there
-/// (or is not a directory) holds nothing; one the operating system refuses to
-/// list is an error, because "could not look" is not "found nothing".
+/// Whether `directory` exists and holds anything.
 fn is_populated(directory: &Path) -> Result<bool, GateError> {
-    match fs::read_dir(directory) {
-        Ok(mut entries) => Ok(entries.next().is_some()),
-        Err(cause) if matches!(cause.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
-            Ok(false)
-        }
-        Err(cause) => fail(
-            GateError::Io {
-                path: directory.to_path_buf(),
-                cause,
-            },
-            "is_populated",
-        ),
-    }
+    Ok(!listing::optional(directory)?.is_empty())
 }
 
 /// Derived output must not be tracked or staged (issue #127, defect 3).
@@ -483,7 +457,7 @@ pub(super) fn contract_drift(context: &Context<'_>) -> Result<Verdict, GateError
     }
     let mut documents = vec![context.root.join("README.md")];
     documents.extend(
-        crate_directories(context.root)
+        crate_directories(context.root)?
             .into_iter()
             .map(|directory| directory.join("README.md"))
             .filter(|path| path.is_file()),

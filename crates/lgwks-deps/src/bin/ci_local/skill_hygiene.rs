@@ -15,7 +15,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use super::builtins::{pass, refuse, relative};
-use super::{Context, GateError, Verdict, fail, read};
+use super::{Context, GateError, Verdict, listing, read};
 
 /// The longest name the specification allows.
 const NAME_MAX: usize = 64;
@@ -215,20 +215,9 @@ fn page_findings(folder: &str, text: &str, around: &Around<'_>) -> Vec<String> {
 
 /// The entries of `directory`, sorted, or none when it does not exist.
 fn entries(directory: &Path) -> Result<Vec<PathBuf>, GateError> {
-    match fs::read_dir(directory) {
-        Ok(reader) => {
-            let mut paths: Vec<PathBuf> = reader.flatten().map(|entry| entry.path()).collect();
-            paths.sort();
-            Ok(paths)
-        }
-        Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
-        Err(cause) => fail(
-            GateError::Io {
-                path: directory.to_path_buf(),
-                cause,
-            },
-            "skill_hygiene::entries",
-        ),
+    match listing::required(directory) {
+        Err(unread) if unread.cause.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        listed => Ok(listed?),
     }
 }
 

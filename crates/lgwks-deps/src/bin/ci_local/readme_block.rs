@@ -113,7 +113,7 @@ pub(super) fn gaps(root: &Path) -> Result<Vec<String>, GateError> {
             found.push(format!("{}: {gap}", relative(root, &path)));
         }
     }
-    for directory in crate_directories(root) {
+    for directory in crate_directories(root)? {
         let readme = directory.join("README.md");
         if readme.is_file() && !names_a_crate(&directory) {
             found.push(format!(

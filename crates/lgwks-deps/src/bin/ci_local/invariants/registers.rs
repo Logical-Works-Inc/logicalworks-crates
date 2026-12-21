@@ -7,7 +7,7 @@
 use std::path::{Path, PathBuf};
 
 use super::all_of;
-use crate::builtins::crate_directories;
+use crate::{GateError, listing};
 
 /// The width a reader's terminal wraps a register line at.
 const COLUMNS: usize = 120;
@@ -15,26 +15,22 @@ const COLUMNS: usize = 120;
 /// The `.md` size law: at most this many lines, each counted at [`COLUMNS`].
 const MAX_LINES: usize = 120;
 
-/// The register's files: the root `INVARIANTS.md`, then each crate's parts,
+/// The register's files: the root `INVARIANTS.md`, then the parts of each of `crates`,
 /// sorted by name. A part the lane did not read would be a rule nobody checks.
-pub(super) fn files(root: &Path) -> Vec<PathBuf> {
+///
+/// # Errors
+///
+/// [`GateError`] when a crate directory cannot be listed.
+pub(super) fn files(root: &Path, crates: &[PathBuf]) -> Result<Vec<PathBuf>, GateError> {
     let mut found = vec![root.join("INVARIANTS.md")];
-    for directory in crate_directories(root) {
-        let mut parts: Vec<PathBuf> = match std::fs::read_dir(&directory) {
-            Ok(reader) => reader
-                .flatten()
-                .map(|entry| entry.path())
-                .filter(|path| path.is_file() && is_register_name(path))
-                .collect(),
-            Err(error) => {
-                lgwks_std::trace::debug!(%error, "a crate directory could not be listed");
-                Vec::new()
+    for directory in crates {
+        for path in listing::required(directory)? {
+            if is_register_name(&path) && !listing::is_directory(&path)? {
+                found.push(path);
             }
-        };
-        parts.sort();
-        found.extend(parts);
+        }
     }
-    found
+    Ok(found)
 }
 
 /// Whether `path` is named `INVARIANTS.md` or `INVARIANTS-<digits>.md`.
