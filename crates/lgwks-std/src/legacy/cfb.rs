@@ -10,8 +10,8 @@
 //! marks an encrypted file, and any other major version is refused
 //! (MS-CFB §2.2.1). `vba` decompresses module source from the
 //! `_VBA_PROJECT` container per MS-OVBA §2.4.1: signature `0x01`, 4 KiB
-//! chunks with a 12-bit size, literal bytes and copy tokens whose bit widths
-//! follow the current chunk position (MS-OVBA §2.4.1.3.19.1).
+//! chunks each behind a signed 2-byte header, literal bytes and copy tokens
+//! whose bit widths follow the chunk position (MS-OVBA §2.4.1.3.19.1).
 
 /// The directory table: entries, names, links and spans.
 mod directory;

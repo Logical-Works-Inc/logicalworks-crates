@@ -1,16 +1,20 @@
 //! VBA module-source (de)compression, MS-OVBA §2.4.1.
 //!
 //! A container starts with the `0x01` signature byte, then holds chunks:
-//! a 2-byte header whose high bit marks compression and whose low 12 bits
-//! hold the data size minus three, then either 4 KiB of raw bytes or flag
+//! a 2-byte header of a compression bit, the `0b011` signature and a 12-bit
+//! size, the whole chunk's bytes minus three (§2.4.1.1.5), then either 4 KiB of raw bytes or flag
 //! bytes over literal bytes and 2-byte copy tokens per MS-OVBA §2.4.1.3.4-5.
 //! The current position in each decompressed chunk selects the length and
 //! offset bit widths per [MS-OVBA §2.4.1.3.19.1](https://learn.microsoft.com/en-us/openspecs/office_file_formats/ms-ovba/220bde4c-02b5-41ef-9f9a-8608718ce913).
 //! `decompress` reads containers; `compress` writes containers for
 //! `lgwks legacy vba compress`, keeping every chunk within its size field.
 
+/// The copy token's bit layout at each chunk position.
+mod token;
+
 use std::fmt;
 
+use self::token::{LENGTH_BIAS, OFFSET_BIAS, copy_token_widths};
 use crate::legacy::limits::{LimitError, Limits};
 
 /// The container signature byte every compressed VBA module starts with.
@@ -19,26 +23,27 @@ const SIGNATURE: u8 = 0x01;
 /// The flag bit marking a compressed chunk in its 2-byte header.
 const COMPRESSED_FLAG: u16 = 0x8000;
 
-/// The mask holding a compressed chunk's data size minus three.
+/// The mask over a chunk header's signature bits.
+const CHUNK_SIGNATURE_MASK: u16 = 0x7000;
+
+/// The `0b011` signature every chunk header carries (MS-OVBA §2.4.1.1.5).
+const CHUNK_SIGNATURE: u16 = 0x3000;
+
+/// The header of a raw chunk: no compression, the signature and the full size.
+const RAW_HEADER: u16 = CHUNK_SIGNATURE | SIZE_MASK;
+
+/// The mask holding a chunk's size field.
 const SIZE_MASK: u16 = 0x0fff;
 
-/// The bias between a stored chunk size and its real data size.
-const SIZE_BIAS: usize = 3;
-
-/// The bias between a stored copy length and its real length.
-const LENGTH_BIAS: usize = 3;
-
-/// The bias between a stored copy offset and its real distance back.
-const OFFSET_BIAS: usize = 1;
-
-/// The widest offset a copy token reaches back.
-const MAX_OFFSET: usize = 4096;
+/// The bias between a stored chunk size and its data size: the field holds
+/// the chunk's bytes minus three, and two of those bytes are the header.
+const SIZE_BIAS: usize = 1;
 
 /// Decompressed bytes one chunk holds at most.
 const CHUNK_OUTPUT: usize = 4096;
 
-/// Coded bytes one chunk holds at most: the 12-bit size field plus its bias.
-const CHUNK_CODED: usize = 4098;
+/// Coded bytes one chunk holds at most after its header.
+const CHUNK_CODED: usize = 4096;
 
 /// Why a VBA container could not be decompressed or compressed.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -48,6 +53,13 @@ pub enum VbaError {
     BadSignature {
         /// The observed first byte, when the container holds one.
         byte: Option<u8>,
+    },
+    /// A chunk header does not carry the `0b011` signature.
+    BadChunkHeader {
+        /// Byte offset of the header after the container signature.
+        offset: usize,
+        /// The observed header.
+        header: u16,
     },
     /// The container ends inside a header, token or literal.
     Truncated {
@@ -77,6 +89,10 @@ impl fmt::Display for VbaError {
                 ),
                 None => formatter.write_str("VBA container is empty"),
             },
+            Self::BadChunkHeader { offset, header } => write!(
+                formatter,
+                "VBA chunk header {header:#06x} at {offset} lacks the 0b011 signature"
+            ),
             Self::Truncated { offset, need } => write!(
                 formatter,
                 "VBA container ends at {offset} short of {need} bytes"
@@ -109,45 +125,12 @@ fn chunk_u16(window: &[u8], at: usize) -> Result<u16, VbaError> {
     Ok(u16::from(*low).saturating_add(u16::from(*high).saturating_mul(256)))
 }
 
-/// `CopyToken` widths and length ceiling at one nonempty chunk position.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct CopyTokenWidths {
-    /// The bits holding copy length minus three.
-    length_mask: u16,
-    /// The bits holding copy offset minus one.
-    offset_mask: u16,
-    /// The offset bit count, from four through twelve.
-    bit_count: u32,
-    /// The longest copy length the mask can encode.
-    maximum_length: usize,
-}
-
-/// Widths and `MaximumLength` from [MS-OVBA §2.4.1.3.19.1](https://learn.microsoft.com/en-us/openspecs/office_file_formats/ms-ovba/220bde4c-02b5-41ef-9f9a-8608718ce913).
-///
-/// A difference is the decoded position in the current chunk, never its container position.
-#[must_use]
-fn copy_token_widths(difference: usize) -> Option<CopyTokenWidths> {
-    if difference < OFFSET_BIAS || difference > CHUNK_OUTPUT {
-        return None;
-    }
-    let bit_count = usize::BITS
-        .saturating_sub(difference.saturating_sub(1).leading_zeros())
-        .max(4);
-    let length_mask = u16::MAX.checked_shr(bit_count)?;
-    Some(CopyTokenWidths {
-        length_mask,
-        offset_mask: !length_mask,
-        bit_count,
-        maximum_length: usize::from(length_mask).saturating_add(LENGTH_BIAS),
-    })
-}
-
 /// Decompresses a VBA module container into its source bytes.
 ///
 /// # Errors
 ///
-/// [`VbaError`] for a bad signature, truncation or a copy past the
-/// window, or [`VbaError::Limit`] past a ceiling.
+/// [`VbaError`] for a bad container or chunk signature, truncation or a copy
+/// past the window, or [`VbaError::Limit`] past a ceiling.
 pub fn decompress(data: &[u8], limits: &Limits) -> Result<Vec<u8>, VbaError> {
     limits.check_bytes(data.len())?;
     let Some((&signature, rest)) = data.split_first() else {
@@ -177,6 +160,19 @@ pub fn decompress(data: &[u8], limits: &Limits) -> Result<Vec<u8>, VbaError> {
             return refusal;
         };
         let header = chunk_u16(window, cursor)?;
+        if header & CHUNK_SIGNATURE_MASK != CHUNK_SIGNATURE {
+            let refusal = Err(VbaError::BadChunkHeader {
+                offset: cursor,
+                header,
+            });
+            #[cfg(feature = "trace")]
+            crate::trace::debug!(
+                cursor,
+                header,
+                "vba: refusing a chunk without its signature"
+            );
+            return refusal;
+        }
         cursor = cursor.saturating_add(2);
         if header & COMPRESSED_FLAG == 0 {
             let Some(raw) = rest.get(cursor..cursor.saturating_add(CHUNK_OUTPUT)) else {
@@ -258,20 +254,8 @@ fn decompress_chunk(chunk: &[u8], out: &mut Vec<u8>, limits: &Limits) -> Result<
                     crate::trace::debug!("vba: refusing a copy with no current chunk position");
                     return refusal;
                 };
-                let length = usize::from(token & widths.length_mask).saturating_add(LENGTH_BIAS);
-                let shift = 16_u32.saturating_sub(widths.bit_count);
-                let Some(offset_code) = usize::from(token & widths.offset_mask).checked_shr(shift)
-                else {
-                    let refusal = Err(VbaError::BadOffset {
-                        at: out.len(),
-                        offset: OFFSET_BIAS,
-                    });
-                    #[cfg(feature = "trace")]
-                    crate::trace::debug!("vba: refusing an offset past the token width");
-                    return refusal;
-                };
-                let offset = offset_code.saturating_add(OFFSET_BIAS);
-                if offset > decoded || offset > MAX_OFFSET {
+                let (offset, length) = widths.unpack(token);
+                if offset > decoded {
                     let refusal = Err(VbaError::BadOffset {
                         at: out.len(),
                         offset,
@@ -307,10 +291,11 @@ fn flag_bit(position: u32) -> u8 {
 
 /// Compresses source bytes into a VBA container, for round-trip tests.
 ///
-/// Greedy matches of three or more bytes in the 4 KiB window become copy
-/// tokens; every other byte is a literal. Chunks are capped so the 12-bit
-/// size field always holds, and the output decompresses to the input under
-/// [`decompress`]. Copy tokens use MS-OVBA §2.4.1.3.19.1's position widths.
+/// Greedy matches of three or more bytes in the current chunk become copy
+/// tokens of MS-OVBA §2.4.1.3.19.1's position widths; every other byte is a
+/// literal. A full chunk that coding would grow is stored raw. A shorter last
+/// one is split instead, because raw padding would append zero bytes to the
+/// source (§2.4.1.3.10), so [`decompress`] always gives the input back.
 ///
 /// # Errors
 ///
@@ -321,8 +306,18 @@ pub fn compress(data: &[u8], limits: &Limits) -> Result<Vec<u8>, VbaError> {
     out.push(SIGNATURE);
     let mut cursor: usize = 0;
     while cursor < data.len() {
+        let chunk_at = out.len();
         let consumed = code_chunk(data, cursor, &mut out, limits)?;
-        cursor = cursor.saturating_add(consumed);
+        if consumed < CHUNK_OUTPUT
+            && let Some(raw) = data.get(cursor..cursor.saturating_add(CHUNK_OUTPUT))
+        {
+            out.truncate(chunk_at);
+            out.extend_from_slice(&RAW_HEADER.to_le_bytes());
+            out.extend_from_slice(raw);
+            cursor = cursor.saturating_add(CHUNK_OUTPUT);
+        } else {
+            cursor = cursor.saturating_add(consumed);
+        }
     }
     limits.check_bytes(out.len())?;
     Ok(out)
@@ -363,48 +358,16 @@ fn code_chunk(
             break;
         }
         if length >= LENGTH_BIAS {
-            let Some(widths) = copy_token_widths(decoded) else {
-                let refusal = Err(VbaError::BadOffset {
-                    at,
-                    offset: OFFSET_BIAS,
-                });
-                #[cfg(feature = "trace")]
-                crate::trace::debug!("vba: refusing a token with no current chunk position");
-                return refusal;
-            };
-            if length > widths.maximum_length
-                || offset == 0
-                || OFFSET_BIAS
-                    .checked_shl(widths.bit_count)
-                    .is_none_or(|limit| offset > limit)
-            {
+            let Some(token) =
+                copy_token_widths(decoded).and_then(|widths| widths.pack(offset, length))
+            else {
                 let refusal = Err(VbaError::BadOffset { at, offset });
                 #[cfg(feature = "trace")]
                 crate::trace::debug!("vba: refusing a copy outside the position width");
                 return refusal;
-            }
-            let shift = 16_u32.saturating_sub(widths.bit_count);
-            let Some(packed_offset) = offset.saturating_sub(OFFSET_BIAS).checked_shl(shift) else {
-                let refusal = Err(VbaError::Truncated {
-                    offset: at,
-                    need: 2,
-                });
-                #[cfg(feature = "trace")]
-                crate::trace::debug!("vba: refusing a packed offset past the token width");
-                return refusal;
-            };
-            let token = packed_offset.saturating_add(length.saturating_sub(LENGTH_BIAS));
-            let Ok(narrow) = u16::try_from(token) else {
-                let refusal = Err(VbaError::Truncated {
-                    offset: at,
-                    need: 2,
-                });
-                #[cfg(feature = "trace")]
-                crate::trace::debug!("vba: refusing a token past 16 bits");
-                return refusal;
             };
             flags |= flag_bit(flag_count);
-            group.extend_from_slice(&narrow.to_le_bytes());
+            group.extend_from_slice(&token.to_le_bytes());
             at = at.saturating_add(length);
             decoded = decoded.saturating_add(length);
         } else {
@@ -437,7 +400,7 @@ fn code_chunk(
         crate::trace::debug!("vba: refusing an empty chunk");
         return refusal;
     }
-    let header = COMPRESSED_FLAG.saturating_add(header_size(coded.len())?);
+    let header = COMPRESSED_FLAG | CHUNK_SIGNATURE | header_size(coded.len())?;
     out.extend_from_slice(&header.to_le_bytes());
     limits.check_bytes(out.len().saturating_add(coded.len()))?;
     out.extend_from_slice(&coded);
@@ -458,8 +421,9 @@ fn header_size(coded: usize) -> Result<u16, VbaError> {
     Ok(drawn & SIZE_MASK)
 }
 
-/// The longest window match at `at`, bounded by the position width and
-/// this chunk's remaining output; zero length means a literal.
+/// The nearest longest match for `at` in its chunk, bounded by the position
+/// width and the chunk's remaining output (MS-OVBA §2.4.1.3.19.4); zero length
+/// means a literal.
 fn longest_match(data: &[u8], at: usize, start: usize) -> (usize, usize) {
     let decoded = at.saturating_sub(start);
     let Some(widths) = copy_token_widths(decoded) else {
@@ -469,9 +433,10 @@ fn longest_match(data: &[u8], at: usize, start: usize) -> (usize, usize) {
         .maximum_length
         .min(CHUNK_OUTPUT.saturating_sub(decoded));
     let mut best: (usize, usize) = (0, 0);
-    let earliest = at.saturating_sub(MAX_OFFSET).max(start);
-    let mut candidate = earliest;
-    while candidate < at && best.0 < max_match {
+    for candidate in (start..at).rev() {
+        if best.0 >= max_match {
+            break;
+        }
         let mut length: usize = 0;
         while length < max_match {
             let left = data.get(candidate.saturating_add(length));
@@ -486,14 +451,13 @@ fn longest_match(data: &[u8], at: usize, start: usize) -> (usize, usize) {
         if length > best.0 {
             best = (length, at.saturating_sub(candidate));
         }
-        candidate = candidate.saturating_add(1);
     }
     best
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{CopyTokenWidths, compress, copy_token_widths, decompress, longest_match};
+    use super::{compress, decompress, longest_match};
     use crate::legacy::limits::Limits;
 
     /// The bounds the unit tests run under.
@@ -539,6 +503,11 @@ mod tests {
         }
         let coded = compress(&source, &BOUNDS)?;
         assert_eq!(
+            coded.get(..3),
+            Some([0x01, 0xff, 0x3f].as_slice()),
+            "a full chunk that coding would grow must be stored raw"
+        );
+        assert_eq!(
             decompress(&coded, &BOUNDS)?,
             source,
             "incompressible source must still round-trip"
@@ -546,48 +515,71 @@ mod tests {
         Ok(())
     }
 
-    /// MS-OVBA 3.2.1-3.2.3: published compressed Office bytes and source text.
+    /// MS-OVBA 3.2.1-3.2.3: the published containers and their sources, which
+    /// this crate did not write.
     #[test]
-    fn published_vba_examples_decompress() -> UnitResult {
-        assert_eq!(
-            decompress(
+    fn published_vba_examples_match_both_ways() -> UnitResult {
+        let examples: [(&str, &[u8], &[u8]); 3] = [
+            (
+                "3.2.1 no compression",
                 &[
                     0x01, 0x19, 0xb0, 0x00, 0x61, 0x62, 0x63, 0x64, 0x65, 0x66, 0x67, 0x68, 0x00,
                     0x69, 0x6a, 0x6b, 0x6c, 0x6d, 0x6e, 0x6f, 0x70, 0x00, 0x71, 0x72, 0x73, 0x74,
                     0x75, 0x76, 0x2e,
                 ],
-                &BOUNDS
-            )?,
-            b"abcdefghijklmnopqrstuv.",
-            "MS-OVBA 3.2.1 no compression must decode its published source"
-        );
-        assert_eq!(
-            decompress(
+                b"abcdefghijklmnopqrstuv.",
+            ),
+            (
+                "3.2.2 normal compression",
                 &[
                     0x01, 0x2f, 0xb0, 0x00, 0x23, 0x61, 0x61, 0x61, 0x62, 0x63, 0x64, 0x65, 0x82,
                     0x66, 0x00, 0x70, 0x61, 0x67, 0x68, 0x69, 0x6a, 0x01, 0x38, 0x08, 0x61, 0x6b,
                     0x6c, 0x00, 0x20, 0x6d, 0x6e, 0x6f, 0x70, 0x06, 0x71, 0x02, 0x70, 0x04, 0x00,
                     0x72, 0x73, 0x74, 0x75, 0x76, 0x10, 0x77, 0x78, 0x79, 0x7a, 0x00, 0x2c,
                 ],
-                &BOUNDS
-            )?,
-            b"#aaabcdefaaaaghijaaaaaklaaamnopqaaaaaaaaaaaarstuvwxyzaaa",
-            "MS-OVBA 3.2.2 normal compression must decode its published source"
-        );
-        assert_eq!(
-            decompress(&[0x01, 0x03, 0xb0, 0x02, 0x61, 0x45, 0x00], &BOUNDS)?,
-            b"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-            "MS-OVBA 3.2.3 maximum compression must decode its published source"
-        );
+                b"#aaabcdefaaaaghijaaaaaklaaamnopqaaaaaaaaaaaarstuvwxyzaaa",
+            ),
+            (
+                "3.2.3 maximum compression",
+                &[0x01, 0x03, 0xb0, 0x02, 0x61, 0x45, 0x00],
+                &[0x61; 73],
+            ),
+        ];
+        for (example, container, source) in examples {
+            assert_eq!(
+                decompress(container, &BOUNDS)?,
+                source,
+                "MS-OVBA {example}: the container must decode to its published source"
+            );
+            assert_eq!(
+                compress(source, &BOUNDS)?,
+                container,
+                "MS-OVBA {example}: the source must code to its published container"
+            );
+        }
         Ok(())
+    }
+
+    /// MS-OVBA 2.4.1.1.5: a header without the 0b011 signature is no chunk.
+    #[test]
+    fn vba_refuses_every_wrong_chunk_signature() {
+        for signature in (0_u16..8).filter(|signature| *signature != 0b011) {
+            let header = 0x8003 | signature.unbounded_shl(12);
+            let [low, high] = header.to_le_bytes();
+            assert_eq!(
+                decompress(&[0x01, low, high, 0x02, 0x61, 0x45, 0x00], &BOUNDS),
+                Err(super::VbaError::BadChunkHeader { offset: 0, header }),
+                "header {header:#06x} must be refused by its signature"
+            );
+        }
     }
 
     /// MS-OVBA 2.4.1.3.19.1: each chunk starts with no copy history.
     #[test]
     fn vba_refuses_a_copy_before_the_chunk_start() {
-        let mut container = vec![0x01, 0x00, 0x00];
+        let mut container = vec![0x01, 0xff, 0x3f];
         container.extend_from_slice(&[0x78; 4096]);
-        container.extend_from_slice(&[0x04, 0xb0, 0x00, 0x79, 0x00, 0x00]);
+        container.extend_from_slice(&[0x03, 0xb0, 0x02, 0x79, 0x00, 0x10]);
         let refusal = decompress(&container, &BOUNDS);
         assert!(
             matches!(
@@ -620,8 +612,8 @@ mod tests {
             for &(position, expected_length) in &cases {
                 assert_eq!(
                     longest_match(&source, start.saturating_add(position), start),
-                    (expected_length, position),
-                    "chunk start {start}, position {position}: the match must fit the width and chunk"
+                    (expected_length, usize::from(expected_length > 0)),
+                    "chunk start {start}, position {position}: the nearest match must fit the width and chunk"
                 );
             }
         }
@@ -693,49 +685,5 @@ mod tests {
             "two seeds must produce distinct coded traces"
         );
         Ok(())
-    }
-
-    /// MS-OVBA 2.4.1.3.19.1: every bit-count edge pins its exact masks and length ceiling.
-    #[test]
-    fn copy_token_widths_follow_the_spec_edges() {
-        let cases = [
-            (1_usize, 4_u32, 0x0fff_u16, 0xf000_u16, 4098_usize),
-            (16, 4, 0x0fff, 0xf000, 4098),
-            (17, 5, 0x07ff, 0xf800, 2050),
-            (32, 5, 0x07ff, 0xf800, 2050),
-            (33, 6, 0x03ff, 0xfc00, 1026),
-            (64, 6, 0x03ff, 0xfc00, 1026),
-            (65, 7, 0x01ff, 0xfe00, 514),
-            (128, 7, 0x01ff, 0xfe00, 514),
-            (129, 8, 0x00ff, 0xff00, 258),
-            (256, 8, 0x00ff, 0xff00, 258),
-            (257, 9, 0x007f, 0xff80, 130),
-            (512, 9, 0x007f, 0xff80, 130),
-            (513, 10, 0x003f, 0xffc0, 66),
-            (1024, 10, 0x003f, 0xffc0, 66),
-            (1025, 11, 0x001f, 0xffe0, 34),
-            (2048, 11, 0x001f, 0xffe0, 34),
-            (2049, 12, 0x000f, 0xfff0, 18),
-            (4096, 12, 0x000f, 0xfff0, 18),
-        ];
-        for &(difference, bit_count, length_mask, offset_mask, maximum_length) in &cases {
-            assert_eq!(
-                copy_token_widths(difference),
-                Some(CopyTokenWidths {
-                    bit_count,
-                    length_mask,
-                    offset_mask,
-                    maximum_length,
-                }),
-                "difference {difference}: widths must follow MS-OVBA CopyToken Help"
-            );
-        }
-        for difference in [0, 4097] {
-            assert_eq!(
-                copy_token_widths(difference),
-                None,
-                "difference {difference} is outside a nonempty chunk"
-            );
-        }
     }
 }
