@@ -109,7 +109,7 @@ fn chunk_u16(window: &[u8], at: usize) -> Result<u16, VbaError> {
     Ok(u16::from(*low).saturating_add(u16::from(*high).saturating_mul(256)))
 }
 
-/// CopyToken widths and length ceiling at one nonempty chunk position.
+/// `CopyToken` widths and length ceiling at one nonempty chunk position.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct CopyTokenWidths {
     /// The bits holding copy length minus three.
@@ -122,7 +122,7 @@ struct CopyTokenWidths {
     maximum_length: usize,
 }
 
-/// Widths and MaximumLength from [MS-OVBA §2.4.1.3.19.1](https://learn.microsoft.com/en-us/openspecs/office_file_formats/ms-ovba/220bde4c-02b5-41ef-9f9a-8608718ce913).
+/// Widths and `MaximumLength` from [MS-OVBA §2.4.1.3.19.1](https://learn.microsoft.com/en-us/openspecs/office_file_formats/ms-ovba/220bde4c-02b5-41ef-9f9a-8608718ce913).
 ///
 /// A difference is the decoded position in the current chunk, never its container position.
 #[must_use]
