@@ -15,8 +15,12 @@ use lgwks_std::json::Value;
 use crate::RagError;
 use crate::error::refuse;
 
-/// The default model: Minish Lab's retrieval-tuned static model (MIT, 512 dims,
-/// MTEB retrieval 35.06 per its model card).
+/// The default model: Minish Lab's retrieval-tuned static model (MIT, MTEB
+/// retrieval 35.06 per its model card). [`StaticEmbedder::load`] reads its
+/// vector width from the weights, which [`Embedder::dim`] reports.
+///
+/// `static_embedder_runs_a_real_model2vec_layout` checks model-derived width
+/// with a local model.
 ///
 /// # Examples
 ///
