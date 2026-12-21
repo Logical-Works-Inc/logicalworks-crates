@@ -285,6 +285,7 @@ mod sim_lgwks_legacy_fax;
 mod sim_license_policy;
 /// The one lexer both repo gates read code through, over seeded files of literals and comments.
 mod sim_literal_lexing;
+mod sim_literal_names;
 mod sim_lock_dependencies;
 mod sim_lock_spellings;
 mod sim_lockfile;

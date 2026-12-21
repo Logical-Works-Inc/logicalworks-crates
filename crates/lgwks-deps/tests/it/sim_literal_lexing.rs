@@ -15,7 +15,7 @@ use std::path::Path;
 use std::process::{Command, Output};
 
 /// The error type for fixture setup and command runs.
-type TestResult = Result<(), Box<dyn Error>>;
+pub(super) type TestResult = Result<(), Box<dyn Error>>;
 
 /// A tree as a run left it: each path under the root, with its bytes when it is a file.
 pub(crate) type Tree = Vec<(String, Option<Vec<u8>>)>;
@@ -332,7 +332,7 @@ pub(crate) fn run(program: &str, arguments: &[&Path]) -> Result<Output, Box<dyn 
 }
 
 /// What a finding names: the line of the generated file, when it names that file at all.
-fn named_lines(stderr: &str) -> (BTreeSet<usize>, Vec<String>) {
+pub(super) fn named_lines(stderr: &str) -> (BTreeSet<usize>, Vec<String>) {
     let mut lines = BTreeSet::new();
     let mut strays = Vec::new();
     for finding in stderr
@@ -362,7 +362,7 @@ fn named_lines(stderr: &str) -> (BTreeSet<usize>, Vec<String>) {
 }
 
 /// A workspace of one crate, `demo`, that approves `canary` and declares nothing.
-fn audit_workspace(root: &Path, library: &str) -> std::io::Result<()> {
+pub(super) fn audit_workspace(root: &Path, library: &str) -> std::io::Result<()> {
     fs::write(
         root.join("Cargo.toml"),
         "[workspace]\nmembers = [\"crates/demo\"]\n",
@@ -599,113 +599,6 @@ fn sim_a_literal_closed_on_a_line_that_starts_with_slashes_does_not_blind_the_au
         );
         assert!(strays.is_empty(), "and nothing else: {strays:?}; {story}");
         assert_eq!(output.status.code(), Some(1), "is a refusal; {story}");
-    }
-    Ok(())
-}
-
-/// The lines the audit names in a one-file crate holding `library`, and the exit code.
-fn audit_named(library: &str) -> Result<(BTreeSet<usize>, Option<i32>), Box<dyn Error>> {
-    let fixture = Fixture::claim(&std::env::temp_dir(), "lgwks-lexing-words")?;
-    let root = fixture.path();
-    audit_workspace(root, library)?;
-    let output = run(env!("CARGO_BIN_EXE_check-std-first"), &[root])?;
-    let (named, _) = named_lines(&String::from_utf8(output.stderr)?);
-    Ok((named, output.status.code()))
-}
-
-/// A word that ends in `r`, `br` or `cr` is a word, and what follows it is read for what it is;
-/// the same letters alone, after a bracket, a comma, a space or an equals sign, open a raw
-/// string that hides everything up to its closing quote and hashes.
-#[test]
-fn sim_a_word_that_ends_in_a_raw_prefix_is_a_word_to_the_audit() -> TestResult {
-    for word in [
-        "mycr",
-        "mybr",
-        "myr",
-        "abr",
-        "acr",
-        "xbr",
-        "\u{3b1}cr",
-        "\u{3b1}br",
-        "_cr",
-        "_br",
-        "x1cr",
-        "r2r",
-    ] {
-        let library = format!("{word}#\"x\" canary::go(); \"#;\n");
-        let (named, code) = audit_named(&library)?;
-        assert_eq!(
-            named,
-            BTreeSet::from([1]),
-            "{word} is a word, so the reach after it is code; {library}"
-        );
-        assert_eq!(code, Some(1), "{word}: a reach is a refusal");
-    }
-    for prefix in ["r", "br", "cr"] {
-        let library = format!("{prefix}#\"x\" canary::go(); \"#;\n");
-        let (named, code) = audit_named(&library)?;
-        assert_eq!(
-            named,
-            BTreeSet::new(),
-            "{prefix} at the first byte of a file opens a raw string; {library}"
-        );
-        assert_eq!(code, Some(0), "{prefix} at the first byte: nothing to name");
-        for before in ["", " ", "(", "=", ",", "[", "!", "&", "\n"] {
-            let library = format!("let text ={before}{prefix}#\"x\" canary::go(); \"#;\n");
-            let (named, code) = audit_named(&library)?;
-            assert_eq!(
-                named,
-                BTreeSet::new(),
-                "{prefix} after {before:?} opens a raw string; {library}"
-            );
-            assert_eq!(code, Some(0), "{prefix} after {before:?}: nothing to name");
-        }
-    }
-    Ok(())
-}
-
-/// Every white space of the Rust Reference (Pattern_White_Space), and every lifetime that ends in
-/// a raw prefix, directly before a literal: the reach after the literal is code the audit names.
-#[test]
-fn sim_white_space_or_a_lifetime_before_a_literal_hides_no_code() -> TestResult {
-    for space in [
-        "\t", "\n", "\u{b}", "\u{c}", "\r", " ", "\u{85}", "\u{200e}", "\u{200f}", "\u{2028}",
-        "\u{2029}",
-    ] {
-        for prefix in ["r", "br", "cr"] {
-            let library = format!("let text ={space}{prefix}#\" \" \"#; canary::go(); // \"\n");
-            let line = 1_usize.saturating_add(library.matches('\n').count().saturating_sub(1));
-            let (named, _) = audit_named(&library)?;
-            assert_eq!(
-                named,
-                BTreeSet::from([line]),
-                "{prefix} after {space:?}: {library}"
-            );
-        }
-    }
-    for lifetime in ["'r", "'br", "'cr", "'acr", "'_r"] {
-        let library = format!("m!({lifetime}\"\\\" \"); canary::go(); // \"\n");
-        let (named, _) = audit_named(&library)?;
-        assert_eq!(
-            named,
-            BTreeSet::from([1]),
-            "{lifetime} is a lifetime, then a plain string: {library}"
-        );
-    }
-    Ok(())
-}
-
-/// A decomposed accent is part of a word in Rust, so a raw prefix after one is still a word.
-#[test]
-fn sim_a_word_with_a_combining_mark_before_a_raw_prefix_is_still_a_word() -> TestResult {
-    for word in ["e\u{301}cr", "e\u{301}br", "e\u{301}r", "a\u{20d1}cr"] {
-        let library = format!("{word}#\"x\" canary::go(); \"#;\n");
-        let (named, _) = audit_named(&library)?;
-        assert_eq!(
-            named,
-            BTreeSet::from([1]),
-            "{word:?} is a word, so the reach after it is code; {library}"
-        );
     }
     Ok(())
 }

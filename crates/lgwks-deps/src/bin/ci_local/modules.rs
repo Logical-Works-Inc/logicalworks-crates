@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use super::builtins::{relative, rust_files_under, tail};
-use super::rust_code::code_only;
+use super::rust_code::{attributes, code_only, item_end};
 use super::{GateError, read};
 
 /// Module path -> the item names that module's own source defines.
@@ -88,17 +88,82 @@ fn without_qualifiers(line: &str) -> &str {
     rest
 }
 
-/// Whether an attribute line keeps the item under it from running as a test:
-/// `#[ignore]` skips it and `#[cfg(any())]` compiles it out. Before this, a
-/// name certified an invariant however its test was disabled (#911 item 3).
-fn disables_item(line: &str) -> bool {
-    let compact: String = line.chars().filter(|ch| !ch.is_whitespace()).collect();
-    compact.starts_with("#[ignore") || compact.starts_with("#[cfg(any())]")
+/// One line of code, read after the whole attributes before it.
+struct CodeLine {
+    /// The index of its first character.
+    at: usize,
+    /// The rest of the line, comments and literals blanked.
+    text: String,
+    /// The bodies of the attributes it carries, without white space.
+    attributes: Vec<String>,
+    /// Whether it, or an item it is written inside, never runs.
+    disabled: bool,
 }
 
-/// Whether `line` is an attribute, which leaves the item under it pending.
-fn is_attribute(line: &str) -> bool {
-    line.starts_with("#[")
+/// Whether an attribute keeps its item from running as a test: `#[ignore]` skips
+/// it, and `#[cfg(any())]` and `#[cfg(false)]` compile it out (#911 item 3).
+fn disables_item(body: &str) -> bool {
+    matches!(body, "ignore" | "cfg(any())" | "cfg(false)") || body.starts_with("ignore=")
+}
+
+/// A source as its code alone, and that code by line.
+struct Code {
+    /// The source with every comment and literal blanked.
+    chars: Vec<char>,
+    /// Its lines that hold more than attributes, in order.
+    lines: Vec<CodeLine>,
+}
+
+impl Code {
+    /// Reads `source`. An attribute is read to its closing bracket, however many
+    /// lines its text wraps over, so an item is never read apart from it.
+    fn read(source: &str) -> Self {
+        let chars: Vec<char> = code_only(source).chars().collect();
+        let mut outer = attributes(&chars)
+            .into_iter()
+            .filter(|attribute| !attribute.inner)
+            .peekable();
+        let mut lines = Vec::new();
+        let mut pending: Vec<String> = Vec::new();
+        let mut disabled_to = 0_usize;
+        let mut index = 0_usize;
+        while let Some(ch) = chars.get(index) {
+            if ch.is_whitespace() {
+                index = index.saturating_add(1);
+                continue;
+            }
+            while outer.next_if(|attribute| attribute.start < index).is_some() {}
+            if let Some(attribute) = outer.next_if(|attribute| attribute.start == index) {
+                pending.push(
+                    attribute
+                        .body
+                        .chars()
+                        .filter(|inside| !inside.is_whitespace())
+                        .collect(),
+                );
+                index = attribute.end;
+                continue;
+            }
+            let line: Vec<char> = chars
+                .iter()
+                .skip(index)
+                .take_while(|inside| **inside != '\n')
+                .copied()
+                .collect();
+            let at = index;
+            index = index.saturating_add(line.len());
+            if pending.iter().any(|body| disables_item(body)) {
+                disabled_to = disabled_to.max(item_end(&chars, at));
+            }
+            lines.push(CodeLine {
+                at,
+                text: line.into_iter().collect(),
+                attributes: std::mem::take(&mut pending),
+                disabled: at < disabled_to,
+            });
+        }
+        Self { chars, lines }
+    }
 }
 
 /// A `fn name` item: the name.
@@ -113,16 +178,6 @@ fn inline_item(line: &str) -> Option<String> {
     identifier(after).map(|found| found.0)
 }
 
-/// A `mod name {` opener: the name, and the offset of its `{` in characters.
-fn module_opener(line: &str) -> Option<(String, usize)> {
-    let (name, brace) = module_declaration(line)?;
-    if !brace {
-        return None;
-    }
-    let (front, _) = line.split_once('{')?;
-    Some((name, front.chars().count()))
-}
-
 /// A bench function: `fn name(` at the start of a line.
 fn bench_function(line: &str) -> Option<String> {
     let (name, rest) = identifier(after_word(line, "fn")?)?;
@@ -133,60 +188,40 @@ fn bench_function(line: &str) -> Option<String> {
     }
 }
 
-/// The items each inline `mod name { … }` in `source` defines, by nesting path.
-///
-/// Braces are matched on [`code_only`] text, so one in a literal or a comment cannot
-/// close a module early.
-pub(super) fn inline_module_items(source: &str) -> BTreeMap<Vec<String>, BTreeSet<String>> {
-    let chars: Vec<char> = code_only(source).chars().collect();
+/// The items each inline `mod name { … }` of `code` defines, by nesting path.
+fn inline_module_items(code: &Code) -> BTreeMap<Vec<String>, BTreeSet<String>> {
     let mut found: BTreeMap<Vec<String>, BTreeSet<String>> = BTreeMap::new();
     let mut stack: Vec<(String, i64)> = Vec::new();
     let mut depth = 0_i64;
-    let mut index = 0_usize;
-    let mut at_line_start = true;
-    let mut disabled = false;
-    while let Some(&ch) = chars.get(index) {
-        if ch == '\n' {
-            at_line_start = true;
-            index = index.saturating_add(1);
-            continue;
-        }
-        if at_line_start && !ch.is_whitespace() {
-            at_line_start = false;
-            let line: String = chars
-                .iter()
-                .skip(index)
-                .take_while(|next| **next != '\n')
-                .collect();
-            let pending = disabled;
-            disabled = is_attribute(&line) && (pending || disables_item(&line));
-            if let Some((name, brace_at)) = module_opener(&line) {
-                stack.push((name, depth));
-                found
-                    .entry(stack.iter().map(|entry| entry.0.clone()).collect())
-                    .or_default();
-                index = index.saturating_add(brace_at);
-                continue;
-            }
-            if let Some(name) = inline_item(&line)
-                && !stack.is_empty()
-                && !pending
-            {
-                found
-                    .entry(stack.iter().map(|entry| entry.0.clone()).collect())
-                    .or_default()
-                    .insert(name);
+    let mut lines = code.lines.iter().peekable();
+    for (index, ch) in code.chars.iter().enumerate() {
+        if let Some(line) = lines.next_if(|line| line.at == index) {
+            let opened = match module_declaration(&line.text) {
+                Some((name, true)) => {
+                    stack.push((name, depth));
+                    true
+                }
+                Some((_, false)) | None => false,
+            };
+            if !stack.is_empty() {
+                let path = stack.iter().map(|entry| entry.0.clone()).collect();
+                let items = found.entry(path).or_default();
+                if !opened
+                    && !line.disabled
+                    && let Some(name) = inline_item(&line.text)
+                {
+                    items.insert(name);
+                }
             }
         }
-        if ch == '{' {
+        if *ch == '{' {
             depth = depth.saturating_add(1);
-        } else if ch == '}' {
+        } else if *ch == '}' {
             depth = depth.saturating_sub(1);
             while stack.last().is_some_and(|entry| entry.1 == depth) {
                 stack.pop();
             }
         }
-        index = index.saturating_add(1);
     }
     found
 }
@@ -218,25 +253,16 @@ fn module_prefix(root: &Path, path: &Path) -> Vec<String> {
 }
 
 /// Every function written under `#[kani::proof]` in the workspace's crates:
-/// the harnesses a Kani lane can verify. Other attributes between the proof
-/// mark and the `fn` (`#[kani::unwind(..)]`) are read past.
+/// the harnesses a Kani lane can verify, whatever other attributes they carry.
 pub(super) fn kani_harnesses(root: &Path) -> Result<BTreeSet<String>, GateError> {
     let mut found = BTreeSet::new();
     for path in rust_files_under(&root.join("crates"), &["target"])? {
-        let mut marked = false;
-        for line in read(&path)?.lines().map(str::trim_start) {
-            let compact: String = line.chars().filter(|ch| !ch.is_whitespace()).collect();
-            if compact == "#[kani::proof]" {
-                marked = true;
-                continue;
-            }
-            if !marked || is_attribute(line) || line.is_empty() || line.starts_with("//") {
-                continue;
-            }
-            if let Some(name) = function_item(line) {
+        for line in Code::read(&read(&path)?).lines {
+            if line.attributes.iter().any(|body| body == "kani::proof")
+                && let Some(name) = function_item(&line.text)
+            {
                 found.insert(name);
             }
-            marked = false;
         }
     }
     Ok(found)
@@ -252,23 +278,17 @@ pub(super) fn collect_module_paths(root: &Path) -> Result<Modules, GateError> {
     let mut modules: Modules = BTreeMap::new();
     for path in rust_files_under(&root.join("crates"), &["target"])? {
         let prefix = module_prefix(root, &path);
-        let source = read(&path)?;
+        let code = Code::read(&read(&path)?);
         let module_path = prefix.join("::");
         let mut items = BTreeSet::new();
         let mut has_inline_tests = false;
-        let mut disabled = false;
-        for line in source.lines().map(str::trim_start) {
-            if line.is_empty() || line.starts_with("//") {
-                continue;
-            }
-            let pending = disabled;
-            disabled = is_attribute(line) && (pending || disables_item(line));
-            if let Some((name, brace)) = module_declaration(line) {
+        for line in &code.lines {
+            if let Some((name, brace)) = module_declaration(&line.text) {
                 has_inline_tests = has_inline_tests || (brace && name == "tests");
                 items.insert(name);
             }
-            if let Some(name) = function_item(line)
-                && !pending
+            if !line.disabled
+                && let Some(name) = function_item(&line.text)
             {
                 items.insert(name);
             }
@@ -285,7 +305,7 @@ pub(super) fn collect_module_paths(root: &Path) -> Result<Modules, GateError> {
             };
             modules.entry(tests_path).or_default().extend(items);
         }
-        for (nested, inner) in inline_module_items(&source) {
+        for (nested, inner) in inline_module_items(&code) {
             let mut full = prefix.clone();
             full.extend(nested);
             modules.entry(full.join("::")).or_default().extend(inner);
@@ -302,11 +322,11 @@ pub(super) fn collect_module_paths(root: &Path) -> Result<Modules, GateError> {
             shown.as_str()
         };
         let items = modules.entry(stem.replace('/', "::")).or_default();
+        let code = Code::read(&read(&path)?);
         items.extend(
-            read(&path)?
-                .lines()
-                .map(str::trim_start)
-                .filter_map(bench_function),
+            code.lines
+                .iter()
+                .filter_map(|line| bench_function(&line.text)),
         );
     }
     Ok(modules)
@@ -315,7 +335,8 @@ pub(super) fn collect_module_paths(root: &Path) -> Result<Modules, GateError> {
 #[cfg(test)]
 mod tests {
     use super::{
-        collect_module_paths, function_item, inline_module_items, module_declaration, module_prefix,
+        Code, collect_module_paths, function_item, inline_module_items, module_declaration,
+        module_prefix,
     };
     use crate::fixture::Fixture;
     use std::error::Error;
@@ -323,14 +344,14 @@ mod tests {
     use std::path::Path;
 
     /// The names `source`, as `crates/demo/src/lib.rs`, gives its module and
-    /// its inline `mod tests`.
+    /// its inline `mod tests` and `mod sims`.
     fn indexed(source: &str) -> Result<Vec<String>, Box<dyn Error>> {
         let fixture = Fixture::claim(&std::env::temp_dir(), "lgwks-modules-test")?;
         let lib = fixture.path().join("crates/demo/src");
         fs::create_dir_all(&lib)?;
         fs::write(lib.join("lib.rs"), source)?;
         let modules = collect_module_paths(fixture.path())?;
-        Ok(["demo", "demo::tests"]
+        Ok(["demo", "demo::tests", "demo::sims"]
             .iter()
             .filter_map(|path| modules.get(*path))
             .flatten()
@@ -349,6 +370,13 @@ mod tests {
             "#[cfg(any())]\n#[test]\nfn guarded_case() {}\n",
             "#[cfg(test)]\nmod tests {\n    #[test]\n    #[ignore]\n    fn guarded_case() {}\n}\n",
             "#[cfg(test)]\nmod tests {\n    #[cfg( any() )]\n    // compiled out\n    #[test]\n    fn guarded_case() {}\n}\n",
+            "mod sims {\n    #[test]\n    #[ignore = \"slow: \\\n        needs a box\"]\n    fn guarded_case() {}\n}\n",
+            "mod sims {\n    #[cfg(\n        any()\n    )]\n    #[test]\n    fn guarded_case() {}\n}\n",
+            "mod sims {\n    # [ignore] #[test] fn guarded_case() {}\n}\n",
+            "#[cfg(false)]\n#[test]\nfn guarded_case() {}\n",
+            "#[cfg(any())]\nmod sims {\n    fn other_case() {}\n    #[test]\n    fn guarded_case() {}\n}\n",
+            "const TEXT: &str = \"\nfn guarded_case() {}\n\";\n",
+            "/*\nfn guarded_case() {}\n*/\n",
         ];
         for source in disabled {
             let names = indexed(source)?;
@@ -361,6 +389,9 @@ mod tests {
             "#[test]\nfn guarded_case() {}\n",
             "#[cfg(test)]\nmod tests {\n    #[test]\n    fn guarded_case() {}\n}\n",
             "#[ignore]\nfn other_case() {}\n\n#[test]\nfn guarded_case() {}\n",
+            "#[cfg(any())]\nmod tests {\n    fn other_case() {}\n}\nmod sims {\n    fn guarded_case() {}\n}\n",
+            "\u{feff}fn guarded_case() {}\n",
+            "mod sims {\n    #[doc = \"a \\\n        note\"]\n    #[test] fn guarded_case() {}\n}\n",
         ];
         for source in enabled {
             let names = indexed(source)?;
@@ -404,9 +435,9 @@ mod tests {
 
     #[test]
     fn a_nested_inline_module_holds_exactly_the_items_written_inside_its_braces() {
-        let found = inline_module_items(
+        let found = inline_module_items(&Code::read(
             "mod outer {\n    const BRACE: &str = \"}\";\n    // a stray } in a comment\n    fn helper() -> char { '}' }\n    #[cfg(test)]\n    mod tests {\n        fn inner_case<'a>(text: &'a str) -> &'a str { text }\n    }\n}\nfn outside() {}\n",
-        );
+        ));
         let outer = found.get(&vec!["outer".to_owned()]);
         let inner = found.get(&vec!["outer".to_owned(), "tests".to_owned()]);
         assert_eq!(
@@ -433,7 +464,7 @@ mod tests {
             let source =
                 format!("mod holder {{\n    const TEXT: X = {hidden};\n    fn after() {{}}\n}}\n");
             assert_eq!(
-                inline_module_items(&source)
+                inline_module_items(&Code::read(&source))
                     .get(&vec!["holder".to_owned()])
                     .map(|items| items.contains("after")),
                 Some(true),
