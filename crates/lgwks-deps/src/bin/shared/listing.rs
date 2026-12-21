@@ -67,15 +67,24 @@ pub(crate) fn gather(
     }
 }
 
-/// Whether `path` is a directory; a link to nothing is not one.
+/// Whether what `path` leads to answers `holds`; a missing path or a link to nothing does not.
+///
+/// # Errors
+///
+/// [`Unread`] when the operating system will not say.
+pub(crate) fn leads_to(path: &Path, holds: fn(&fs::Metadata) -> bool) -> Result<bool, Unread> {
+    match fs::metadata(path) {
+        Ok(metadata) => Ok(holds(&metadata)),
+        Err(cause) if cause.kind() == ErrorKind::NotFound => Ok(false),
+        Err(cause) => refuse(path, cause),
+    }
+}
+
+/// Whether `path` is a directory.
 ///
 /// # Errors
 ///
 /// [`Unread`] when the operating system will not say.
 pub(crate) fn is_directory(path: &Path) -> Result<bool, Unread> {
-    match fs::metadata(path) {
-        Ok(metadata) => Ok(metadata.is_dir()),
-        Err(cause) if cause.kind() == ErrorKind::NotFound => Ok(false),
-        Err(cause) => refuse(path, cause),
-    }
+    leads_to(path, fs::Metadata::is_dir)
 }

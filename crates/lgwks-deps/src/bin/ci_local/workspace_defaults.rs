@@ -4,7 +4,7 @@
 //! leaves default features on (#1249). Nightly cargo accepts it, so no build
 //! sees it; this rule reads the manifests instead.
 
-use super::builtins::{crate_directories, relative};
+use super::builtins::{crate_directories, is_file, relative};
 use super::toml_subset::{Value, read_tables};
 use super::{Context, GateError, read};
 
@@ -177,7 +177,7 @@ pub(super) fn check(context: &Context<'_>) -> Result<Vec<String>, GateError> {
     let mut member_manifests = Vec::new();
     for directory in crate_directories(context.root)? {
         let manifest_path = directory.join("Cargo.toml");
-        if manifest_path.is_file() {
+        if is_file(&manifest_path)? {
             member_manifests.push((
                 relative(context.root, &manifest_path),
                 read(&manifest_path)?,

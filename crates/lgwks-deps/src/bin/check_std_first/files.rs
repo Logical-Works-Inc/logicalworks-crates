@@ -117,26 +117,29 @@ pub(super) fn markdown_files(repo: &Path) -> Result<Vec<PathBuf>, AuditError> {
     })
 }
 
-/// The file's text with comment-only lines blanked, newlines preserved.
+/// The file's text.
+pub(super) fn source_text(path: &Path) -> Result<String, AuditError> {
+    match fs::read_to_string(path) {
+        Ok(text) => Ok(text),
+        Err(cause) => fail(
+            AuditError::Io {
+                path: path.to_path_buf(),
+                cause,
+            },
+            "source_text",
+        ),
+    }
+}
+
+/// `text` with comment-only lines blanked, newlines preserved.
 ///
 /// A pattern quoted inside a comment is documentation about the pattern, not an
 /// instance of it. Blanking rather than deleting keeps every offset on its own
-/// line, so a reported line number is the one a reader opens.
-pub(super) fn cleaned_text(path: &Path) -> Result<String, AuditError> {
-    let text = match fs::read_to_string(path) {
-        Ok(text) => text,
-        Err(cause) => {
-            return fail(
-                AuditError::Io {
-                    path: path.to_path_buf(),
-                    cause,
-                },
-                "cleaned_text",
-            );
-        }
-    };
-    Ok(text
-        .lines()
+/// line, so a reported line number is the one a reader opens. It reads lines, not
+/// Rust: a literal can close on a line that starts with slashes, so code is lexed
+/// from the whole text.
+pub(super) fn without_comment_lines(text: &str) -> String {
+    text.lines()
         .map(|line| {
             if line.trim_start().starts_with("//") {
                 ""
@@ -145,7 +148,7 @@ pub(super) fn cleaned_text(path: &Path) -> Result<String, AuditError> {
             }
         })
         .collect::<Vec<_>>()
-        .join("\n"))
+        .join("\n")
 }
 
 /// The crate a source file belongs to, from its directory under `crates/`.
@@ -243,7 +246,7 @@ pub(super) fn says(found: &[String], file: &str, text: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{Scratch, cleaned_text, owning_crate, source_files};
+    use super::{Scratch, owning_crate, source_files, without_comment_lines};
     use std::collections::BTreeMap;
     use std::error::Error;
     use std::fs;
@@ -315,16 +318,12 @@ mod tests {
     }
 
     #[test]
-    fn a_comment_only_line_is_blanked_and_the_line_count_kept() -> TestResult {
-        let scratch = Scratch::new()?;
-        let path = scratch.root.join("a.rs");
-        fs::write(&path, "let a = 1;\n  // use serde::Value;\nlet b = 2;\n")?;
+    fn a_comment_only_line_is_blanked_and_the_line_count_kept() {
         assert_eq!(
-            cleaned_text(&path)?,
+            without_comment_lines("let a = 1;\n  // use serde::Value;\nlet b = 2;\n"),
             "let a = 1;\n\nlet b = 2;",
             "the comment line is empty"
         );
-        Ok(())
     }
 
     #[test]

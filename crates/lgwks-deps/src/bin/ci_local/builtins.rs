@@ -104,6 +104,11 @@ pub(super) fn crate_directories(root: &Path) -> Result<Vec<PathBuf>, GateError> 
     Ok(found)
 }
 
+/// Whether `path` is a file; one the operating system will not describe is refused.
+pub(super) fn is_file(path: &Path) -> Result<bool, GateError> {
+    Ok(listing::leads_to(path, std::fs::Metadata::is_file)?)
+}
+
 /// `path` relative to `root`, with `/` separators.
 pub(super) fn relative(root: &Path, path: &Path) -> String {
     match path.strip_prefix(root) {
@@ -456,12 +461,12 @@ pub(super) fn contract_drift(context: &Context<'_>) -> Result<Verdict, GateError
         ));
     }
     let mut documents = vec![context.root.join("README.md")];
-    documents.extend(
-        crate_directories(context.root)?
-            .into_iter()
-            .map(|directory| directory.join("README.md"))
-            .filter(|path| path.is_file()),
-    );
+    for directory in crate_directories(context.root)? {
+        let page = directory.join("README.md");
+        if is_file(&page)? {
+            documents.push(page);
+        }
+    }
     let mut bad = Vec::new();
     for document in documents {
         let body = read(&document)?;

@@ -322,21 +322,20 @@ struct Audit {
 struct Lexed {
     /// Where it was read from.
     path: PathBuf,
-    /// Its text, as [`files::cleaned_text`] gives it.
+    /// Its text without its comment lines ([`files::without_comment_lines`]).
     text: String,
-    /// That text with every comment and literal blanked ([`code_only`]).
+    /// Its whole text with every comment and literal blanked ([`code_only`]).
     code: String,
 }
 
 impl Lexed {
     /// Reads and lexes `path`.
     fn read(path: &Path) -> Result<Self, AuditError> {
-        let text = files::cleaned_text(path)?;
-        let code = code_only(&text);
+        let source = files::source_text(path)?;
         Ok(Self {
             path: path.to_path_buf(),
-            text,
-            code,
+            text: files::without_comment_lines(&source),
+            code: code_only(&source),
         })
     }
 }

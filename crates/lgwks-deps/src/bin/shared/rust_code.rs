@@ -4,9 +4,10 @@
 //! code. This is the one lexer they ask: included by each binary through
 //! `#[path]`, as the other files of this directory are.
 
-/// Whether `ch` continues an identifier or word.
+/// Whether `ch` continues an identifier or word: past ASCII, Rust code outside a
+/// literal holds only identifiers, combining marks included, and white space.
 pub(crate) fn is_word(ch: char) -> bool {
-    ch.is_alphanumeric() || ch == '_'
+    ch.is_ascii_alphanumeric() || ch == '_' || !(ch.is_ascii() || ch.is_whitespace())
 }
 
 /// The index of the first `needle` in `chars` at or after `from`.

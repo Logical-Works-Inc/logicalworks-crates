@@ -237,8 +237,14 @@ mod sim_dependabot_warm_model;
 #[cfg(unix)]
 mod sim_dependabot_warm_world;
 mod sim_dependency_policy;
+/// The faults a real checkout meets, over each lane and audit that lists a directory.
+#[cfg(unix)]
+mod sim_directory_faults;
 /// Both repo gates over real filesystem faults, through their public commands.
 mod sim_directory_reads;
+/// How the gates walk links and crowds, and what the skills lane makes of its folder.
+#[cfg(unix)]
+mod sim_directory_walks;
 /// Every indexed member held to the docs.rs lane under seeded drift.
 mod sim_docs_index;
 mod sim_freshness_cli;
@@ -277,6 +283,8 @@ mod sim_lgwks_legacy;
 #[cfg(feature = "lgwks")]
 mod sim_lgwks_legacy_fax;
 mod sim_license_policy;
+/// The one lexer both repo gates read code through, over seeded files of literals and comments.
+mod sim_literal_lexing;
 mod sim_lock_dependencies;
 mod sim_lock_spellings;
 mod sim_lockfile;
