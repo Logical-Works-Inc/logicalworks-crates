@@ -406,7 +406,7 @@ fn longest_match(data: &[u8], at: usize, start: usize) -> (usize, usize) {
 
 #[cfg(test)]
 mod tests {
-    use super::{compress, decompress};
+    use super::{compress, decompress, longest_match};
     use crate::legacy::limits::Limits;
 
     /// The bounds the unit tests run under.
@@ -455,6 +455,156 @@ mod tests {
             decompress(&coded, &BOUNDS)?,
             source,
             "incompressible source must still round-trip"
+        );
+        Ok(())
+    }
+
+    /// MS-OVBA 3.2.1-3.2.3: published compressed Office bytes and source text.
+    #[test]
+    fn published_vba_examples_decompress() -> UnitResult {
+        assert_eq!(
+            decompress(
+                &[
+                    0x01, 0x19, 0xb0, 0x00, 0x61, 0x62, 0x63, 0x64, 0x65, 0x66, 0x67, 0x68, 0x00,
+                    0x69, 0x6a, 0x6b, 0x6c, 0x6d, 0x6e, 0x6f, 0x70, 0x00, 0x71, 0x72, 0x73, 0x74,
+                    0x75, 0x76, 0x2e,
+                ],
+                &BOUNDS
+            )?,
+            b"abcdefghijklmnopqrstuv.",
+            "MS-OVBA 3.2.1 no compression must decode its published source"
+        );
+        assert_eq!(
+            decompress(
+                &[
+                    0x01, 0x2f, 0xb0, 0x00, 0x23, 0x61, 0x61, 0x61, 0x62, 0x63, 0x64, 0x65, 0x82,
+                    0x66, 0x00, 0x70, 0x61, 0x67, 0x68, 0x69, 0x6a, 0x01, 0x38, 0x08, 0x61, 0x6b,
+                    0x6c, 0x00, 0x20, 0x6d, 0x6e, 0x6f, 0x70, 0x06, 0x71, 0x02, 0x70, 0x04, 0x00,
+                    0x72, 0x73, 0x74, 0x75, 0x76, 0x10, 0x77, 0x78, 0x79, 0x7a, 0x00, 0x2c,
+                ],
+                &BOUNDS
+            )?,
+            b"#aaabcdefaaaaghijaaaaaklaaamnopqaaaaaaaaaaaarstuvwxyzaaa",
+            "MS-OVBA 3.2.2 normal compression must decode its published source"
+        );
+        assert_eq!(
+            decompress(&[0x01, 0x03, 0xb0, 0x02, 0x61, 0x45, 0x00], &BOUNDS)?,
+            b"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "MS-OVBA 3.2.3 maximum compression must decode its published source"
+        );
+        Ok(())
+    }
+
+    /// MS-OVBA 2.4.1.3.19.1: each chunk starts with no copy history.
+    #[test]
+    fn vba_refuses_a_copy_before_the_chunk_start() -> UnitResult {
+        let mut container = vec![0x01, 0x00, 0x00];
+        container.extend_from_slice(&[0x78; 4096]);
+        container.extend_from_slice(&[0x04, 0xb0, 0x00, 0x79, 0x00, 0x00]);
+        let refusal = decompress(&container, &BOUNDS);
+        assert!(
+            matches!(
+                refusal,
+                Err(super::VbaError::BadOffset {
+                    at: 4097,
+                    offset: 2
+                })
+            ),
+            "an offset of two at chunk position one must be BadOffset even with earlier output: {refusal:?}"
+        );
+        Ok(())
+    }
+
+    /// MS-OVBA 2.4.1.3.19.1 and 2.4.1.3.19.4: the width caps each match.
+    #[test]
+    fn vba_matching_uses_the_position_width() {
+        let source = vec![0x78; 12_288];
+        let cases = [
+            (1_usize, 4095_usize),
+            (16, 4080),
+            (17, 4079),
+            (1024, 3072),
+            (1025, 3071),
+            (2048, 2048),
+            (2049, 2047),
+            (4095, 1),
+            (4096, 0),
+        ];
+        for start in [0, 8192] {
+            for &(position, expected_length) in &cases {
+                assert_eq!(
+                    longest_match(&source, start.saturating_add(position), start),
+                    (expected_length, position),
+                    "chunk start {start}, position {position}: the match must fit the width and chunk"
+                );
+            }
+        }
+    }
+
+    /// MS-OVBA 2.4.1.3.19.1 and 3.2.3: long copies must use the position width.
+    #[test]
+    fn vba_long_copy_tokens_follow_the_position_width() -> UnitResult {
+        let source = vec![0x61; 67];
+        let coded = compress(&source, &BOUNDS)?;
+        assert_eq!(
+            coded.len(),
+            7,
+            "sixty-seven equal bytes fit one literal and one long copy token"
+        );
+        assert_eq!(
+            decompress(&coded, &BOUNDS)?,
+            source,
+            "the compressed long copy must decode to every source byte"
+        );
+        Ok(())
+    }
+
+    /// A bounded coded-byte trace over every width edge and both sides of each chunk edge.
+    fn vba_width_trace(seed: u64) -> Result<Vec<u8>, super::VbaError> {
+        use crate::seeded::Seeded;
+
+        let mut stream = Seeded::from_seed(seed);
+        let mut trace = Vec::new();
+        let mut source = Vec::new();
+        for size in [
+            0_usize, 1, 16, 17, 32, 33, 256, 257, 512, 513, 1024, 1025, 2048, 2049, 4095, 4096,
+            4097, 8192, 8193,
+        ] {
+            source.clear();
+            while source.len() < size {
+                let draw = stream.next_u64().to_le_bytes();
+                let count = draw.len().min(size.saturating_sub(source.len()));
+                let Some(bytes) = draw.get(..count) else {
+                    return Err(super::VbaError::Truncated {
+                        offset: 0,
+                        need: count,
+                    });
+                };
+                source.extend(bytes.iter().map(|byte| byte & 0x03));
+            }
+            let coded = compress(&source, &BOUNDS)?;
+            trace.extend_from_slice(&coded);
+            assert_eq!(
+                decompress(&coded, &BOUNDS)?,
+                source,
+                "seed {seed}, source length {size}: coded and decoded bytes must preserve the source"
+            );
+        }
+        Ok(trace)
+    }
+
+    /// MS-OVBA 2.4.1.3.19.1: width and chunk-edge inputs replay from a seed.
+    #[test]
+    fn sim_vba_round_trip_crosses_widths_and_chunks() -> UnitResult {
+        for seed in [0x1270, 0x1271] {
+            let first = vba_width_trace(seed)?;
+            let replay = vba_width_trace(seed)?;
+            assert_eq!(first, replay, "seed {seed}: the coded trace must replay");
+        }
+        assert_ne!(
+            vba_width_trace(0x1270)?,
+            vba_width_trace(0x1271)?,
+            "two seeds must produce distinct coded traces"
         );
         Ok(())
     }
