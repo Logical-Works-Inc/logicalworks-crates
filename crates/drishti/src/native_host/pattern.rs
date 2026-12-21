@@ -250,6 +250,9 @@ fn json_value_equals(actual: &JsonValue, expected: &JsonValue) -> bool {
 /// matching with backtracking: no recursion, so adversarial patterns cannot
 /// overflow the stack.
 ///
+/// This text grammar is pinned by `governance_globs_match_text_not_path`;
+/// `lgwks_std::glob` interprets classes and excludes `/` from wildcards.
+///
 /// # Examples
 ///
 /// ```
@@ -465,6 +468,36 @@ mod tests {
         assert_glob("a.**.b", "a.b", false)?;
         assert_glob("exact", "exact", true)?;
         assert_glob("exact", "other", false)?;
+        assert_glob("intent.*", "intent.find/extra", true)?;
+        assert_glob("forms.??", "forms.x/", true)?;
+        assert_glob("forms.[?]", "forms.*", false)?;
+        assert_glob("forms.[?]", "forms.?", false)?;
+        assert_glob("forms.[a]", "forms.a", false)?;
+        assert_glob("a[b]", "a[b]", true)?;
+        assert_glob("a[z-a]", "a[z-a]", true)?;
+        assert_glob("a[!x]", "ay", false)?;
+        Ok(())
+    }
+
+    /// Governance filters retain text semantics, not the path owner's grammar.
+    /// These witnesses block direct delegation to `lgwks_std::glob` (#1271).
+    #[test]
+    fn governance_globs_match_text_not_path() -> Result<(), String> {
+        for (pattern, value, want) in [
+            ("intent.*", "intent.find/extra", true),
+            ("forms.??", "forms.x/", true),
+            ("a[b]", "a[b]", true),
+            ("forms.[a]", "forms.a", false),
+            ("forms.[?]", "forms.?", false),
+            ("a[z-a]", "a[z-a]", true),
+            ("a[!x]", "ay", false),
+        ] {
+            assert_glob(pattern, value, want)?;
+            assert!(
+                lgwks_std::glob::matches(pattern, value) != want,
+                "the path owner must not replace governance text matching: {pattern:?}, {value:?}, drishti {want}"
+            );
+        }
         Ok(())
     }
 }
