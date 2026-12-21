@@ -30,10 +30,10 @@
 mod junit;
 mod render;
 mod store;
+#[path = "../shared/time.rs"]
+mod time;
 #[path = "../shared/toml_subset.rs"]
 mod toml_subset;
-#[path = "../shared/utc.rs"]
-mod utc;
 
 #[cfg(test)]
 #[path = "../shared/fixture.rs"]
@@ -422,7 +422,7 @@ fn record(plan: &Plan<'_>, store: &Store, streams: &mut Streams<'_>) -> Result<u
     let args = plan.args;
     let observation = observe(plan)?;
     let (results, failures) = judge(plan.rows, &observation.outcomes);
-    let run_at = utc::stamp();
+    let run_at = time::stamp();
     let artifact = match args.export.as_deref() {
         Some(path) => path.to_owned(),
         None => String::new(),

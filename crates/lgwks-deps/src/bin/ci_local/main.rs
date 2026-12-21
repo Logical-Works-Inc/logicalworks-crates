@@ -66,11 +66,11 @@ mod rust_code;
 mod scratch;
 mod skill_hygiene;
 mod test_gated;
+#[path = "../shared/time.rs"]
+mod time;
 #[path = "../shared/toml_subset.rs"]
 mod toml_subset;
 mod toolchain_latest;
-#[path = "../shared/utc.rs"]
-mod utc;
 mod workspace_defaults;
 
 #[cfg(all(test, unix))]
@@ -92,7 +92,6 @@ use lanes::{Lane, Manifest, child_env, load_lanes, run_lane};
 use process::run_parallel;
 use receipt::{build_receipt, capture_line, format_table, host, tree_identity};
 use scratch::Scratch;
-use utc::stamp;
 
 /// How many trailing lines of a failed lane's log are printed.
 const LOG_TAIL_LINES: usize = 150;
@@ -407,7 +406,7 @@ fn print_header(console: &Console, root: &Path, identity: &receipt::TreeIdentity
         capture_line(&["rustc", "--version"], root)
     ));
     console.say(&format!("  mode:    {mode}"));
-    console.say(&format!("  started: {}", stamp()));
+    console.say(&format!("  started: {}", time::stamp()));
 }
 
 /// Runs the selected lanes and returns their results.
@@ -624,5 +623,51 @@ mod tests {
             overrun(Duration::from_millis(301_250)),
             "ci-local: the run took 301.250 s, 1.250 s past its 300 s wall budget"
         );
+    }
+
+    #[test]
+    fn stamp_at_formats_real_instants_through_lgwks_std_time()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use std::time::UNIX_EPOCH;
+        for (seconds, expected, case) in [
+            (0, "1970-01-01T00:00:00Z", "the epoch"),
+            (951_782_400, "2000-02-29T00:00:00Z", "a leap day"),
+            (1_700_000_000, "2023-11-14T22:13:20Z", "an ordinary time"),
+            (
+                4_102_444_799,
+                "2099-12-31T23:59:59Z",
+                "the end of a century",
+            ),
+        ] {
+            assert_eq!(
+                super::time::stamp_at(UNIX_EPOCH + Duration::from_secs(seconds)),
+                expected,
+                "{case}"
+            );
+        }
+        assert_eq!(
+            super::time::stamp_at(UNIX_EPOCH + Duration::new(1_700_000_000, 999_999_999)),
+            "2023-11-14T22:13:20Z",
+            "fractional seconds must not enter receipt timestamps"
+        );
+        assert_eq!(
+            super::time::stamp_at(
+                UNIX_EPOCH
+                    .checked_sub(Duration::new(1, 500_000_000))
+                    .ok_or("pre-epoch")?,
+            ),
+            "1970-01-01T00:00:00Z",
+            "a pre-epoch instant keeps the gate's epoch fallback"
+        );
+        assert_eq!(
+            super::time::stamp_at(
+                UNIX_EPOCH
+                    .checked_add(Duration::from_secs(253_402_300_800))
+                    .ok_or("year 10000")?,
+            ),
+            "1970-01-01T00:00:00Z",
+            "an instant outside RFC 3339 keeps the gate's epoch fallback"
+        );
+        Ok(())
     }
 }

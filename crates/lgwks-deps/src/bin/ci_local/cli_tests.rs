@@ -449,3 +449,58 @@ fn a_usage_mistake_names_itself_and_exits_two() {
     assert_eq!(done.code, 2, "{}", done.both());
     assert!(done.err.contains("--jobs wants a number"), "{}", done.err);
 }
+
+/// Extracts the timestamp token immediately following `prefix` in `text`.
+fn stamp_after<'text>(text: &'text str, prefix: &str) -> Result<&'text str, Box<dyn Error>> {
+    let line = text
+        .lines()
+        .find(|line| line.contains(prefix))
+        .ok_or_else(|| format!("missing `{prefix}` in:\n{text}"))?;
+    let after = line
+        .split_once(prefix)
+        .map(|(_, rest)| rest.trim())
+        .ok_or_else(|| format!("no value after `{prefix}`"))?;
+    let token = after
+        .split_whitespace()
+        .next()
+        .ok_or_else(|| format!("empty value after `{prefix}`"))?;
+    Ok(token)
+}
+
+#[test]
+fn header_and_receipt_record_canonical_utc_stamps() -> TestResult {
+    let fixture = seeded(&manifest(&[&lane("alpha", "command = \"true\"")]))?;
+    let done = run_cli(&["--fast", "--receipt"], fixture.path());
+    assert_eq!(done.code, 0, "{}", done.both());
+    let header_started = stamp_after(&done.out, "started:")?;
+    let receipt = receipt_text(fixture.path())?;
+    let recorded = stamp_after(&receipt, "Recorded:")?;
+    let row = receipt
+        .lines()
+        .find(|line| line.starts_with("| alpha | **pass** |"))
+        .ok_or("no passing alpha row in receipt")?;
+    let cells: Vec<&str> = row.split('|').map(str::trim).collect();
+    let row_started = cells.get(3).copied().ok_or("row has no Started column")?;
+    let row_ended = cells.get(4).copied().ok_or("row has no Ended column")?;
+    let lower = lgwks_std::time::parse_rfc3339("2026-01-01T00:00:00Z")?;
+    let upper = lgwks_std::time::parse_rfc3339("2100-01-01T00:00:00Z")?;
+    for (label, stamp) in [
+        ("header started", header_started),
+        ("receipt Recorded", recorded),
+        ("row Started", row_started),
+        ("row Ended", row_ended),
+    ] {
+        let shape = format!(
+            "{}, must be a whole-second UTC stamp, got {:?}",
+            label, stamp
+        );
+        assert_eq!(stamp.len(), 20, "{}", shape);
+        assert!(!stamp.contains('.') && stamp.ends_with('Z'), "{}", shape);
+        let parsed = lgwks_std::time::parse_rfc3339(stamp)?;
+        let current = format!("{}, must be a current UTC stamp, got {:?}", label, stamp);
+        assert!((lower..upper).contains(&parsed), "{}", current);
+        let canonical = lgwks_std::time::format::to_rfc3339(parsed)?;
+        assert_eq!(stamp, canonical, "{}", current);
+    }
+    Ok(())
+}
