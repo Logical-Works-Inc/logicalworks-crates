@@ -26,7 +26,8 @@ const RRF_K: u32 = 61;
 /// from the query, or sharing nothing with it, never ranks.
 const DENSE_FLOOR: f32 = 1e-6;
 
-/// Bytes a Qdrant reply may hold: a full pool of 512-wide vectors and text.
+/// Bytes a Qdrant reply may hold: dense vectors of the loaded model and text
+/// from a full query pool.
 const MAX_REPLY_BYTES: usize = 67_108_864;
 
 /// Points sent in one upsert, bounding one request body.
