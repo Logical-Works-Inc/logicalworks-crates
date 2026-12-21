@@ -287,7 +287,6 @@ fn decompress_chunk(chunk: &[u8], out: &mut Vec<u8>, limits: &Limits) -> Result<
                 cursor = cursor.saturating_add(2);
                 let token = chunk_u16(window, cursor.saturating_sub(2))?;
                 let decoded = out.len().saturating_sub(chunk_start);
-                check_chunk_room(decoded, 1, out.len())?;
                 let Some(widths) = copy_token_widths(decoded) else {
                     let refusal = Err(VbaError::BadOffset {
                         at: out.len(),
@@ -341,8 +340,9 @@ fn flag_bit(position: u32) -> u8 {
 /// one is split instead, because raw padding would append zero bytes to the
 /// source (§2.4.1.3.10), so [`decompress`] always gives the input back. That
 /// split leaves a short chunk before the last, which §2.4.1.1.2 does not allow
-/// and another reader may refuse; it takes 3,641 or more bytes with almost no
-/// repeats, which module text does not have.
+/// and another reader may refuse. It takes a last chunk of 3,641 or more bytes
+/// with almost no repeats, which a long base64 or hex literal at the end of a
+/// module can be.
 ///
 /// # Errors
 ///

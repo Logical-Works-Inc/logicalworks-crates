@@ -72,7 +72,7 @@ impl CopyTokenWidths {
 
 #[cfg(test)]
 mod tests {
-    use super::{CopyTokenWidths, copy_token_widths};
+    use super::{CHUNK_OUTPUT, CopyTokenWidths, copy_token_widths};
 
     /// MS-OVBA 2.4.1.3.19.1: every bit-count edge pins its exact masks and length ceiling.
     #[test]
@@ -116,5 +116,40 @@ mod tests {
                 "difference {difference} is outside a nonempty chunk"
             );
         }
+    }
+
+    /// MS-OVBA 2.4.1.3.19.3: a copy packs only when its offset and length fit
+    /// the widths at its position, and then unpacks to itself. Catches a pack
+    /// whose offset spills into the length bits, or a length past the ceiling.
+    #[test]
+    fn a_copy_that_does_not_fit_its_widths_packs_to_nothing() -> Result<(), String> {
+        for difference in [1_usize, 16, 17, 2048, 2049, CHUNK_OUTPUT] {
+            let widths = copy_token_widths(difference)
+                .ok_or_else(|| format!("difference {difference} is a chunk position"))?;
+            let longest = widths.maximum_length;
+            for (offset, length) in [(1, 3), (difference, longest), (difference, 3), (1, longest)] {
+                assert_eq!(
+                    widths
+                        .pack(offset, length)
+                        .map(|token| widths.unpack(token)),
+                    Some((offset, length)),
+                    "difference {difference}: ({offset}, {length}) fits"
+                );
+            }
+            let past_offset = 1_usize.unbounded_shl(widths.bit_count).saturating_add(1);
+            for (offset, length) in [
+                (0, 3),
+                (1, 2),
+                (1, longest.saturating_add(1)),
+                (past_offset, 3),
+            ] {
+                assert_eq!(
+                    widths.pack(offset, length),
+                    None,
+                    "difference {difference}: ({offset}, {length}) does not fit"
+                );
+            }
+        }
+        Ok(())
     }
 }
