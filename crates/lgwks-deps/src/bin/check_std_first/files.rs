@@ -7,6 +7,9 @@ use std::process::Command;
 
 use super::{AuditError, MAX_DEPTH, fail};
 
+#[cfg(test)]
+mod sim_directory_reads;
+
 /// Where source lives. `src` is the shipped surface; the rest are compiled by
 /// `--all-targets` and are held to the same rule, because a test that reaches a
 /// crate its manifest does not declare is the same unregistered edge.

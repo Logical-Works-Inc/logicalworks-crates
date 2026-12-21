@@ -14,6 +14,9 @@ use super::test_gated::unwrap_lines;
 use super::toml_subset::{read_tables, text};
 use super::{Context, GateError, Verdict, fail, read};
 
+#[cfg(test)]
+mod sim_directory_reads;
+
 /// Build output and caches that must never be tracked or staged.
 const FORBIDDEN_PREFIXES: [&str; 5] = [
     "target/",

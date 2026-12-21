@@ -232,6 +232,57 @@ pub(crate) fn attributes(chars: &[char]) -> Vec<Attribute> {
     found
 }
 
+#[cfg(test)]
+mod tests {
+    use super::code_only;
+
+    #[test]
+    fn raw_c_strings_are_literals_and_identifiers_are_not() {
+        for prefix in ["r", "br", "c", "r", "b", "c"] {
+            let hashes = "#".repeat(prefix.len());
+            let literal = format!("{prefix}{hashes}\"unsafe {{ }} \" #\n\"{hashes}");
+            let source = format!("let value = {literal};\nfn real_case() {{}}\n");
+            assert_eq!(
+                code_only(&source),
+                format!(
+                    "let value = {};\nfn real_case() {{}}\n",
+                    " ".repeat(literal.chars().count())
+                ),
+                "a raw literal loses its whole prefix and body: {literal:?}"
+            );
+            assert_eq!(
+                code_only(&source).chars().count(),
+                source.chars().count(),
+                "a raw literal keeps character offsets"
+            );
+        }
+        for prefix in ["mycr", "mybr", "myr", "αcr", "αbr"] {
+            let source = format!("{prefix}\"unsafe {{ }}\"; real_case();\n");
+            assert_eq!(
+                code_only(&source),
+                format!("{prefix}{}; real_case();\n", " ".repeat(12)),
+                "a word ending in a possible prefix stays an identifier: {prefix}"
+            );
+        }
+        for source in [
+            "let value = c\"escaped \\\"unsafe {{ }}\";",
+            "let value = cr#\"escaped \"unsafe\" # still text\"#;",
+            "let value = cr##\"unsafe \"#\" still text\"##;",
+        ] {
+            let code = code_only(source);
+            assert!(
+                !code.contains("unsafe"),
+                "a raw C string is blanked: {code}"
+            );
+            assert_eq!(
+                code.chars().count(),
+                source.chars().count(),
+                "a raw C literal preserves offsets"
+            );
+        }
+    }
+}
+
 /// The index just past the item that starts at `from`: its braces, or the `;`
 /// outside any parentheses and brackets (`fn f(a: [u8; 4]);` ends at the last one).
 pub(crate) fn item_end(chars: &[char], from: usize) -> usize {
