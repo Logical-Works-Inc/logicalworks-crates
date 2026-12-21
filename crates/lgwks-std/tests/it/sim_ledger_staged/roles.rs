@@ -457,7 +457,12 @@ pub(crate) fn shown_in(dir: &Path) -> Result<Vec<String>, Box<dyn Error>> {
 fn all_unlocked(leases: &Path) -> Result<bool, Box<dyn Error>> {
     for entry in fs::read_dir(leases)? {
         let path = entry?.path();
-        if path.extension() != Some(OsStr::new("lease")) {
+        // A record's second name holds the same lock after a lifeline removes
+        // the first (#1385), so every name a sweep reads is tried.
+        let ledger_name = path.extension().is_some_and(|suffix| {
+            suffix == OsStr::new("lease") || suffix == OsStr::new("lease-staged")
+        });
+        if !ledger_name {
             continue;
         }
         let Ok(file) = File::open(&path) else {
@@ -470,8 +475,8 @@ fn all_unlocked(leases: &Path) -> Result<bool, Box<dyn Error>> {
     Ok(true)
 }
 
-/// Wait until every record in `leases` can be locked, so no owner or lifeline
-/// of it lives.
+/// Wait until every record in `leases` can be locked through each of its
+/// names, so no owner or lifeline of it lives.
 pub(crate) fn wait_unlocked(leases: &Path) -> Result<bool, Box<dyn Error>> {
     let freed = poll_within(POLL, || Ok(all_unlocked(leases)?.then_some(())))?;
     Ok(freed.is_some())
