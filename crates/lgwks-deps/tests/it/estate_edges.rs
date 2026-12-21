@@ -16,6 +16,7 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use crate::agent_start_page::{CRATES, identity};
 use crate::check_cli::Scratch;
 
 /// What every test here returns.
@@ -233,6 +234,49 @@ fn a_third_party_edge_beside_the_estate_ones_is_still_refused() -> TestResult {
         refused_crates(&check)?,
         vec!["rusqlite".to_owned()],
         "check refuses only the third-party edge, never the estate ones: {:?}",
+        check.stdout
+    );
+    Ok(())
+}
+
+/// The workspace crates a consumer still registers by hand: the ladder's second
+/// rung is the substrate, and these stand on it.
+const OFF_THE_LADDER: [&str; 5] = [
+    "drishti",
+    "lgwks_auth",
+    "lgwks_gpu",
+    "lgwks_rag",
+    "lgwks_search",
+];
+
+/// Every crate this workspace ships, pinned as a consumer pins it, is admitted by
+/// the checker that ships beside it, or is named above as off the ladder.
+///
+/// `lgwks_runtime` 0.1.0 was uploaded while the newest checker knew only the
+/// crate's earlier name, so each consumer that moved was refused (#1390). The
+/// names come from the manifests: a renamed or new crate fails here until the
+/// ladder takes it or this list declares it.
+#[test]
+fn every_crate_this_workspace_ships_is_on_the_ladder_or_named_off_it() -> TestResult {
+    let mut shipped = Vec::new();
+    for directory in CRATES {
+        let (name, version) = identity(directory)?;
+        shipped.push((name, format!("={version}")));
+    }
+    let edges: Vec<(&str, &str)> = shipped
+        .iter()
+        .map(|edge| (edge.0.as_str(), edge.1.as_str()))
+        .collect();
+    let scratch = Scratch::new("every-shipped-crate")?;
+    let root = consumer(&scratch, "whole_estate_consumer", &edges)?;
+
+    let init = run(&root, &["init", "."])?;
+    assert_eq!(init.code, Some(0), "init stderr {:?}", init.stderr);
+    let check = run(&root, &["check", ".", "--json"])?;
+    assert_eq!(
+        refused_crates(&check)?,
+        OFF_THE_LADDER,
+        "the shipped checker refuses a crate this workspace publishes: {:?}",
         check.stdout
     );
     Ok(())
