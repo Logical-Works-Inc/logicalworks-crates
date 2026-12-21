@@ -664,6 +664,37 @@ fn sim_a_word_that_ends_in_a_raw_prefix_is_a_word_to_the_audit() -> TestResult {
     Ok(())
 }
 
+/// Every white space of the Rust Reference (Pattern_White_Space), and every lifetime that ends in
+/// a raw prefix, directly before a literal: the reach after the literal is code the audit names.
+#[test]
+fn sim_white_space_or_a_lifetime_before_a_literal_hides_no_code() -> TestResult {
+    for space in [
+        "\t", "\n", "\u{b}", "\u{c}", "\r", " ", "\u{85}", "\u{200e}", "\u{200f}", "\u{2028}",
+        "\u{2029}",
+    ] {
+        for prefix in ["r", "br", "cr"] {
+            let library = format!("let text ={space}{prefix}#\" \" \"#; canary::go(); // \"\n");
+            let line = 1_usize.saturating_add(library.matches('\n').count().saturating_sub(1));
+            let (named, _) = audit_named(&library)?;
+            assert_eq!(
+                named,
+                BTreeSet::from([line]),
+                "{prefix} after {space:?}: {library}"
+            );
+        }
+    }
+    for lifetime in ["'r", "'br", "'cr", "'acr", "'_r"] {
+        let library = format!("m!({lifetime}\"\\\" \"); canary::go(); // \"\n");
+        let (named, _) = audit_named(&library)?;
+        assert_eq!(
+            named,
+            BTreeSet::from([1]),
+            "{lifetime} is a lifetime, then a plain string: {library}"
+        );
+    }
+    Ok(())
+}
+
 /// A decomposed accent is part of a word in Rust, so a raw prefix after one is still a word.
 #[test]
 fn sim_a_word_with_a_combining_mark_before_a_raw_prefix_is_still_a_word() -> TestResult {

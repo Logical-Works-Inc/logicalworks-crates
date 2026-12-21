@@ -13,6 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use super::builtins::{relative, rust_files_under, tail};
+use super::rust_code::code_only;
 use super::{GateError, read};
 
 /// Module path -> the item names that module's own source defines.
@@ -132,114 +133,12 @@ fn bench_function(line: &str) -> Option<String> {
     }
 }
 
-/// The position after a raw-string opener at `at`, and its closing delimiter.
-fn raw_opener(chars: &[char], at: usize) -> Option<(usize, String)> {
-    let mut cursor = at;
-    if chars.get(cursor) == Some(&'b') {
-        cursor = cursor.saturating_add(1);
-    }
-    if chars.get(cursor) != Some(&'r') {
-        return None;
-    }
-    cursor = cursor.saturating_add(1);
-    let mut hashes = 0_usize;
-    while chars.get(cursor) == Some(&'#') {
-        hashes = hashes.saturating_add(1);
-        cursor = cursor.saturating_add(1);
-    }
-    if chars.get(cursor) != Some(&'"') {
-        return None;
-    }
-    Some((
-        cursor.saturating_add(1),
-        format!("\"{}", "#".repeat(hashes)),
-    ))
-}
-
-/// The first position at or after `from` where `needle` starts.
-fn find_at(chars: &[char], needle: &str, from: usize) -> Option<usize> {
-    let wanted: Vec<char> = needle.chars().collect();
-    (from..chars.len())
-        .find(|&at| chars.get(at..at.saturating_add(wanted.len())) == Some(wanted.as_slice()))
-}
-
-/// The position after `count` hex digits starting at `start`.
-fn after_hex(chars: &[char], start: usize, count: usize) -> Option<usize> {
-    let digits = chars
-        .iter()
-        .skip(start)
-        .take(count)
-        .filter(|ch| ch.is_ascii_hexdigit())
-        .count();
-    if digits == count {
-        Some(start.saturating_add(count))
-    } else {
-        None
-    }
-}
-
-/// The position after a `\u{...}` escape whose `u` is at `u_at`.
-fn after_unicode(chars: &[char], u_at: usize) -> Option<usize> {
-    if chars.get(u_at.saturating_add(1)) != Some(&'{') {
-        return None;
-    }
-    let digits_at = u_at.saturating_add(2);
-    let run = chars
-        .iter()
-        .skip(digits_at)
-        .take_while(|ch| ch.is_ascii_hexdigit())
-        .count();
-    let close = digits_at.saturating_add(run);
-    if run > 0 && chars.get(close) == Some(&'}') {
-        Some(close.saturating_add(1))
-    } else {
-        None
-    }
-}
-
-/// How many characters a character literal at `at` spans, or `None` for a lifetime.
-fn char_literal_len(chars: &[char], at: usize) -> Option<usize> {
-    let first = chars.get(at.saturating_add(1)).copied()?;
-    if first != '\\' {
-        return if first != '\'' && chars.get(at.saturating_add(2)) == Some(&'\'') {
-            Some(3)
-        } else {
-            None
-        };
-    }
-    let escape_at = at.saturating_add(2);
-    let escaped = chars.get(escape_at).copied()?;
-    let hex_form = if escaped == 'x' {
-        after_hex(chars, escape_at.saturating_add(1), 2)
-    } else {
-        None
-    };
-    let unicode_form = if escaped == 'u' {
-        after_unicode(chars, escape_at)
-    } else {
-        None
-    };
-    let plain_form = if escaped == '\n' {
-        None
-    } else {
-        Some(escape_at.saturating_add(1))
-    };
-    [hex_form, unicode_form, plain_form]
-        .into_iter()
-        .flatten()
-        .find(|end| chars.get(*end) == Some(&'\''))
-        .map(|end| end.saturating_add(1).saturating_sub(at))
-}
-
 /// The items each inline `mod name { … }` in `source` defines, by nesting path.
 ///
-/// Braces are matched on the code alone: string literals (raw ones included),
-/// character literals and comments are skipped, so a `{` in a format string or a
-/// doc comment cannot close a module early. A lifetime (`'a`) is not a character
-/// literal, and is told apart by its missing closing quote.
+/// Braces are matched on [`code_only`] text, so one in a literal or a comment cannot
+/// close a module early.
 pub(super) fn inline_module_items(source: &str) -> BTreeMap<Vec<String>, BTreeSet<String>> {
-    let chars: Vec<char> = source.chars().collect();
-    let length = chars.len();
+    let chars: Vec<char> = code_only(source).chars().collect();
     let mut found: BTreeMap<Vec<String>, BTreeSet<String>> = BTreeMap::new();
     let mut stack: Vec<(String, i64)> = Vec::new();
     let mut depth = 0_i64;
@@ -247,48 +146,6 @@ pub(super) fn inline_module_items(source: &str) -> BTreeMap<Vec<String>, BTreeSe
     let mut at_line_start = true;
     let mut disabled = false;
     while let Some(&ch) = chars.get(index) {
-        if ch == '/' && chars.get(index.saturating_add(1)) == Some(&'/') {
-            match find_at(&chars, "\n", index) {
-                Some(end) => index = end,
-                None => index = length,
-            }
-            continue;
-        }
-        if ch == '/' && chars.get(index.saturating_add(1)) == Some(&'*') {
-            match find_at(&chars, "*/", index.saturating_add(2)) {
-                Some(end) => index = end.saturating_add(2),
-                None => index = length,
-            }
-            continue;
-        }
-        let ident_before = index > 0
-            && chars
-                .get(index.saturating_sub(1))
-                .is_some_and(|prev| prev.is_alphanumeric() || *prev == '_');
-        if !ident_before && let Some((body_start, closing)) = raw_opener(&chars, index) {
-            match find_at(&chars, &closing, body_start) {
-                Some(end) => index = end.saturating_add(closing.chars().count()),
-                None => index = length,
-            }
-            continue;
-        }
-        if ch == '"' {
-            let mut cursor = index.saturating_add(1);
-            while let Some(&inside) = chars.get(cursor)
-                && inside != '"'
-            {
-                cursor = cursor.saturating_add(if inside == '\\' { 2 } else { 1 });
-            }
-            index = cursor.saturating_add(1);
-            continue;
-        }
-        if ch == '\'' {
-            match char_literal_len(&chars, index) {
-                Some(span) => index = index.saturating_add(span),
-                None => index = index.saturating_add(1),
-            }
-            continue;
-        }
         if ch == '\n' {
             at_line_start = true;
             index = index.saturating_add(1);
@@ -565,17 +422,24 @@ mod tests {
     }
 
     #[test]
-    fn raw_strings_hide_their_braces() {
-        let found = inline_module_items(
-            "mod holder {\n    const TEXT: &str = r#\"}\"#;\n    fn after() {}\n}\n",
-        );
-        assert_eq!(
-            found
-                .get(&vec!["holder".to_owned()])
-                .map(|items| items.contains("after")),
-            Some(true),
-            "the raw string's brace does not close the module"
-        );
+    fn a_brace_in_a_literal_or_a_comment_does_not_close_its_module() {
+        for hidden in [
+            "r#\"\"}\"#",
+            "br#\"\"}\"#",
+            "cr#\"\"}\"#",
+            "c\"\\\"}\"",
+            "/* /* } */ } */ 1",
+        ] {
+            let source =
+                format!("mod holder {{\n    const TEXT: X = {hidden};\n    fn after() {{}}\n}}\n");
+            assert_eq!(
+                inline_module_items(&source)
+                    .get(&vec!["holder".to_owned()])
+                    .map(|items| items.contains("after")),
+                Some(true),
+                "the module is still open after {hidden}"
+            );
+        }
     }
 
     #[test]

@@ -144,12 +144,15 @@ impl Fault {
             (Self::CrateSealed, Gate::Suppressions | Gate::Invariants) => {
                 Outcome::Refuse("crates/demo")
             }
-            (Self::SrcSealed, Gate::Audit | Gate::Unwrap | Gate::Suppressions) => {
-                Outcome::Refuse("crates/demo/src")
-            }
-            (Self::SrcListOnly, Gate::Audit | Gate::Unwrap | Gate::Suppressions) => {
-                Outcome::Refuse("crates/demo/src/lib.rs")
-            }
+            (Self::CrateSealed, Gate::Docs) => Outcome::Refuse("crates/demo/Cargo.toml"),
+            (
+                Self::SrcSealed,
+                Gate::Audit | Gate::Unwrap | Gate::Suppressions | Gate::Invariants,
+            ) => Outcome::Refuse("crates/demo/src"),
+            (
+                Self::SrcListOnly,
+                Gate::Audit | Gate::Unwrap | Gate::Suppressions | Gate::Invariants,
+            ) => Outcome::Refuse("crates/demo/src/lib.rs"),
             (Self::SrcSealed | Self::SrcListOnly, Gate::Docs) => Outcome::Pass,
             (Self::CratesLoop, Gate::Audit) => Outcome::Refuse("crates/spin/src"),
             (Self::CratesLoop, _) => Outcome::Refuse("crates/spin"),
@@ -157,38 +160,33 @@ impl Fault {
                 Outcome::Refuse("crates/demo/INVARIANTS-2.md")
             }
             (Self::RegisterDangling, _) => Outcome::Pass,
-            (Self::CrateSealed, Gate::Docs)
-            | (Self::SrcSealed | Self::SrcListOnly, Gate::Invariants) => Outcome::Unjudged,
         }
     }
 
     /// Changes the shape of the tree: what is there, and what it points at.
-    fn shape(self, root: &Path) -> Result<(), Box<dyn Error>> {
+    fn shape(self, root: &Path) -> std::io::Result<()> {
         let crates = root.join("crates");
         match self {
-            Self::CratesMissing => fs::remove_dir_all(&crates)?,
+            Self::CratesMissing => fs::remove_dir_all(&crates),
             Self::CratesFile => {
                 fs::remove_dir_all(&crates)?;
-                fs::write(&crates, "not a directory\n")?;
+                fs::write(&crates, "not a directory\n")
             }
-            Self::StrayFile => fs::write(crates.join(".DS_Store"), "Bud1\n")?,
+            Self::StrayFile => fs::write(crates.join(".DS_Store"), "Bud1\n"),
             Self::NotARegister => {
-                fs::write(
-                    crates.join("demo/NOTES.md"),
-                    "a line of notes\n".repeat(200),
-                )?;
-                fs::create_dir(crates.join("demo/INVARIANTS-3.md"))?;
+                let notes = "a line of notes\n".repeat(200);
+                fs::write(crates.join("demo/NOTES.md"), notes)?;
+                fs::create_dir(crates.join("demo/INVARIANTS-3.md"))
             }
-            Self::CratesLoop => symlink("spin", crates.join("spin"))?,
-            Self::CratesDangling => symlink("nowhere", crates.join("ghost"))?,
-            Self::RegisterDangling => symlink("nowhere", crates.join("demo/INVARIANTS-2.md"))?,
+            Self::CratesLoop => symlink("spin", crates.join("spin")),
+            Self::CratesDangling => symlink("nowhere", crates.join("ghost")),
+            Self::RegisterDangling => symlink("nowhere", crates.join("demo/INVARIANTS-2.md")),
             Self::Nothing
             | Self::CratesListOnly
             | Self::CrateSealed
             | Self::SrcSealed
-            | Self::SrcListOnly => {}
+            | Self::SrcListOnly => Ok(()),
         }
-        Ok(())
     }
 
     /// Takes away what a mode can take away, and says whether this process feels it.
@@ -584,14 +582,6 @@ fn artifacts_case(name: &str, standing: Standing) -> TestResult {
     let story = format!("{name} {standing:?}:\n{shown}");
     let present = format!("present (not a git work tree): {name}/");
     match standing {
-        Standing::Populated | Standing::ListOnly => {
-            assert_eq!(
-                output.status.code(),
-                Some(1),
-                "build output is a refusal; {story}"
-            );
-            assert!(shown.contains(&present), "naming it; {story}");
-        }
         Standing::Sealed if sealed => {
             assert_eq!(
                 output.status.code(),
@@ -605,11 +595,16 @@ fn artifacts_case(name: &str, standing: Standing) -> TestResult {
                 "and not a pass; {story}"
             );
         }
-        Standing::Absent
-        | Standing::Empty
-        | Standing::File
-        | Standing::Dangling
-        | Standing::Sealed => {
+        // A process no mode stops, as CI's root is, lists a sealed directory and finds the output.
+        Standing::Populated | Standing::ListOnly | Standing::Sealed => {
+            assert_eq!(
+                output.status.code(),
+                Some(1),
+                "build output is a refusal; {story}"
+            );
+            assert!(shown.contains(&present), "naming it; {story}");
+        }
+        Standing::Absent | Standing::Empty | Standing::File | Standing::Dangling => {
             assert_eq!(
                 output.status.code(),
                 Some(0),

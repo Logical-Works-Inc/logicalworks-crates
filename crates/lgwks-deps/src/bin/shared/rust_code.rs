@@ -4,10 +4,14 @@
 //! code. This is the one lexer they ask: included by each binary through
 //! `#[path]`, as the other files of this directory are.
 
-/// Whether `ch` continues an identifier or word: past ASCII, Rust code outside a
-/// literal holds only identifiers, combining marks included, and white space.
+/// Whether `ch` continues an identifier or word.
+///
+/// Past ASCII, Rust code outside a literal holds only identifiers, combining marks
+/// included, and white space. The Rust Reference, "Whitespace", counts the two
+/// direction marks as white space, which `char::is_whitespace` does not.
 pub(crate) fn is_word(ch: char) -> bool {
-    ch.is_ascii_alphanumeric() || ch == '_' || !(ch.is_ascii() || ch.is_whitespace())
+    let space = ch.is_whitespace() || matches!(ch, '\u{200e}' | '\u{200f}');
+    ch.is_ascii_alphanumeric() || ch == '_' || !(ch.is_ascii() || space)
 }
 
 /// The index of the first `needle` in `chars` at or after `from`.
@@ -136,7 +140,11 @@ pub(crate) fn code_only(text: &str) -> String {
                 blank(&mut out, index, index.saturating_add(3));
                 index = index.saturating_add(3);
             } else {
+                // A whole lifetime, so the end of `'cr` never opens a raw string.
                 index = index.saturating_add(1);
+                while chars.get(index).is_some_and(|inside| is_word(*inside)) {
+                    index = index.saturating_add(1);
+                }
             }
         } else {
             index = index.saturating_add(1);
