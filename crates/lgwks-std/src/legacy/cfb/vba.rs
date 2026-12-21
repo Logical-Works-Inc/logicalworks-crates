@@ -3,10 +3,11 @@
 //! A container starts with the `0x01` signature byte, then holds chunks:
 //! a 2-byte header whose high bit marks compression and whose low 12 bits
 //! hold the data size minus three, then either 4 KiB of raw bytes or flag
-//! bytes over literal bytes and 2-byte copy tokens (low 4 bits: length
-//! minus 3; high 12 bits: offset back minus 1) per MS-OVBA §2.4.1.3.4-5.
-//! `decompress` reads containers; `compress` writes them for
-//! round-trip tests, capping each chunk so its size field always holds.
+//! bytes over literal bytes and 2-byte copy tokens per MS-OVBA §2.4.1.3.4-5.
+//! The current position in each decompressed chunk selects the length and
+//! offset bit widths per [MS-OVBA §2.4.1.3.19.1](https://learn.microsoft.com/en-us/openspecs/office_file_formats/ms-ovba/220bde4c-02b5-41ef-9f9a-8608718ce913).
+//! `decompress` reads containers; `compress` writes containers for
+//! `lgwks legacy vba compress`, keeping every chunk within its size field.
 
 use std::fmt;
 
@@ -38,9 +39,6 @@ const CHUNK_OUTPUT: usize = 4096;
 
 /// Coded bytes one chunk holds at most: the 12-bit size field plus its bias.
 const CHUNK_CODED: usize = 4098;
-
-/// The longest match a copy token spans.
-const MAX_MATCH: usize = 18;
 
 /// Why a VBA container could not be decompressed or compressed.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -111,6 +109,39 @@ fn chunk_u16(window: &[u8], at: usize) -> Result<u16, VbaError> {
     Ok(u16::from(*low).saturating_add(u16::from(*high).saturating_mul(256)))
 }
 
+/// CopyToken widths and length ceiling at one nonempty chunk position.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct CopyTokenWidths {
+    /// The bits holding copy length minus three.
+    length_mask: u16,
+    /// The bits holding copy offset minus one.
+    offset_mask: u16,
+    /// The offset bit count, from four through twelve.
+    bit_count: u32,
+    /// The longest copy length the mask can encode.
+    maximum_length: usize,
+}
+
+/// Widths and MaximumLength from [MS-OVBA §2.4.1.3.19.1](https://learn.microsoft.com/en-us/openspecs/office_file_formats/ms-ovba/220bde4c-02b5-41ef-9f9a-8608718ce913).
+///
+/// A difference is the decoded position in the current chunk, never its container position.
+#[must_use]
+fn copy_token_widths(difference: usize) -> Option<CopyTokenWidths> {
+    if difference < OFFSET_BIAS || difference > CHUNK_OUTPUT {
+        return None;
+    }
+    let bit_count = usize::BITS
+        .saturating_sub(difference.saturating_sub(1).leading_zeros())
+        .max(4);
+    let length_mask = u16::MAX.saturating_shr(bit_count);
+    Some(CopyTokenWidths {
+        length_mask,
+        offset_mask: !length_mask,
+        bit_count,
+        maximum_length: usize::from(length_mask).saturating_add(LENGTH_BIAS),
+    })
+}
+
 /// Decompresses a VBA module container into its source bytes.
 ///
 /// # Errors
@@ -178,9 +209,10 @@ pub fn decompress(data: &[u8], limits: &Limits) -> Result<Vec<u8>, VbaError> {
     Ok(out)
 }
 
-/// Decompresses one compressed chunk: flag bytes over literal bytes and
-/// 12-bit-offset copy tokens, per MS-OVBA §2.4.1.3.4-5.
+/// Decompresses one compressed chunk with position-dependent copy tokens, per
+/// MS-OVBA §2.4.1.3.4-5 and §2.4.1.3.19.1.
 fn decompress_chunk(chunk: &[u8], out: &mut Vec<u8>, limits: &Limits) -> Result<(), VbaError> {
+    let chunk_start = out.len();
     let mut cursor: usize = 0;
     while cursor < chunk.len() {
         let Some(&flags) = chunk.get(cursor) else {
@@ -216,9 +248,22 @@ fn decompress_chunk(chunk: &[u8], out: &mut Vec<u8>, limits: &Limits) -> Result<
                 };
                 cursor = cursor.saturating_add(2);
                 let token = chunk_u16(window, cursor.saturating_sub(2))?;
-                let length = usize::from(token.rem_euclid(16)).saturating_add(LENGTH_BIAS);
-                let offset = usize::from(token.saturating_div(16)).saturating_add(OFFSET_BIAS);
-                if offset == 0 || offset > out.len() || offset > MAX_OFFSET {
+                let decoded = out.len().saturating_sub(chunk_start);
+                let Some(widths) = copy_token_widths(decoded) else {
+                    let refusal = Err(VbaError::BadOffset {
+                        at: out.len(),
+                        offset: OFFSET_BIAS,
+                    });
+                    #[cfg(feature = "trace")]
+                    crate::trace::debug!("vba: refusing a copy with no current chunk position");
+                    return refusal;
+                };
+                let length = usize::from(token & widths.length_mask).saturating_add(LENGTH_BIAS);
+                let shift = 16_u32.saturating_sub(widths.bit_count);
+                let offset = usize::from(token & widths.offset_mask)
+                    .saturating_shr(shift)
+                    .saturating_add(OFFSET_BIAS);
+                if offset > decoded || offset > MAX_OFFSET {
                     let refusal = Err(VbaError::BadOffset {
                         at: out.len(),
                         offset,
@@ -257,7 +302,7 @@ fn flag_bit(position: u32) -> u8 {
 /// Greedy matches of three or more bytes in the 4 KiB window become copy
 /// tokens; every other byte is a literal. Chunks are capped so the 12-bit
 /// size field always holds, and the output decompresses to the input under
-/// [`decompress`].
+/// [`decompress`]. Copy tokens use MS-OVBA §2.4.1.3.19.1's position widths.
 ///
 /// # Errors
 ///
@@ -310,10 +355,37 @@ fn code_chunk(
             break;
         }
         if length >= LENGTH_BIAS {
-            let token = offset
-                .saturating_sub(OFFSET_BIAS)
-                .saturating_mul(16)
-                .saturating_add(length.saturating_sub(LENGTH_BIAS));
+            let Some(widths) = copy_token_widths(decoded) else {
+                let refusal = Err(VbaError::BadOffset {
+                    at,
+                    offset: OFFSET_BIAS,
+                });
+                #[cfg(feature = "trace")]
+                crate::trace::debug!("vba: refusing a token with no current chunk position");
+                return refusal;
+            };
+            if length > widths.maximum_length
+                || offset == 0
+                || OFFSET_BIAS
+                    .checked_shl(widths.bit_count)
+                    .is_none_or(|limit| offset > limit)
+            {
+                let refusal = Err(VbaError::BadOffset { at, offset });
+                #[cfg(feature = "trace")]
+                crate::trace::debug!("vba: refusing a copy outside the position width");
+                return refusal;
+            }
+            let shift = 16_u32.saturating_sub(widths.bit_count);
+            let Some(packed_offset) = offset.saturating_sub(OFFSET_BIAS).checked_shl(shift) else {
+                let refusal = Err(VbaError::Truncated {
+                    offset: at,
+                    need: 2,
+                });
+                #[cfg(feature = "trace")]
+                crate::trace::debug!("vba: refusing a packed offset past the token width");
+                return refusal;
+            };
+            let token = packed_offset.saturating_add(length.saturating_sub(LENGTH_BIAS));
             let Ok(narrow) = u16::try_from(token) else {
                 let refusal = Err(VbaError::Truncated {
                     offset: at,
@@ -378,15 +450,22 @@ fn header_size(coded: usize) -> Result<u16, VbaError> {
     Ok(drawn & SIZE_MASK)
 }
 
-/// The longest window match at `at`: length capped to fit a token, offset
-/// back within the window, or zero length for a literal.
+/// The longest window match at `at`, bounded by the position width and
+/// this chunk's remaining output; zero length means a literal.
 fn longest_match(data: &[u8], at: usize, start: usize) -> (usize, usize) {
+    let decoded = at.saturating_sub(start);
+    let Some(widths) = copy_token_widths(decoded) else {
+        return (0, 0);
+    };
+    let max_match = widths
+        .maximum_length
+        .min(CHUNK_OUTPUT.saturating_sub(decoded));
     let mut best: (usize, usize) = (0, 0);
     let earliest = at.saturating_sub(MAX_OFFSET).max(start);
     let mut candidate = earliest;
-    while candidate < at {
+    while candidate < at && best.0 < max_match {
         let mut length: usize = 0;
-        while length < MAX_MATCH {
+        while length < max_match {
             let left = data.get(candidate.saturating_add(length));
             let right = data.get(at.saturating_add(length));
             match (left, right) {
@@ -406,7 +485,7 @@ fn longest_match(data: &[u8], at: usize, start: usize) -> (usize, usize) {
 
 #[cfg(test)]
 mod tests {
-    use super::{compress, decompress, longest_match};
+    use super::{CopyTokenWidths, compress, copy_token_widths, decompress, longest_match};
     use crate::legacy::limits::Limits;
 
     /// The bounds the unit tests run under.
@@ -497,7 +576,7 @@ mod tests {
 
     /// MS-OVBA 2.4.1.3.19.1: each chunk starts with no copy history.
     #[test]
-    fn vba_refuses_a_copy_before_the_chunk_start() -> UnitResult {
+    fn vba_refuses_a_copy_before_the_chunk_start() {
         let mut container = vec![0x01, 0x00, 0x00];
         container.extend_from_slice(&[0x78; 4096]);
         container.extend_from_slice(&[0x04, 0xb0, 0x00, 0x79, 0x00, 0x00]);
@@ -512,7 +591,6 @@ mod tests {
             ),
             "an offset of two at chunk position one must be BadOffset even with earlier output: {refusal:?}"
         );
-        Ok(())
     }
 
     /// MS-OVBA 2.4.1.3.19.1 and 2.4.1.3.19.4: the width caps each match.
@@ -522,11 +600,11 @@ mod tests {
         let cases = [
             (1_usize, 4095_usize),
             (16, 4080),
-            (17, 4079),
-            (1024, 3072),
-            (1025, 3071),
-            (2048, 2048),
-            (2049, 2047),
+            (17, 2050),
+            (1024, 66),
+            (1025, 34),
+            (2048, 34),
+            (2049, 18),
             (4095, 1),
             (4096, 0),
         ];
@@ -607,5 +685,49 @@ mod tests {
             "two seeds must produce distinct coded traces"
         );
         Ok(())
+    }
+
+    /// MS-OVBA 2.4.1.3.19.1: every bit-count edge pins its exact masks and length ceiling.
+    #[test]
+    fn copy_token_widths_follow_the_spec_edges() {
+        let cases = [
+            (1_usize, 4_u32, 0x0fff_u16, 0xf000_u16, 4098_usize),
+            (16, 4, 0x0fff, 0xf000, 4098),
+            (17, 5, 0x07ff, 0xf800, 2050),
+            (32, 5, 0x07ff, 0xf800, 2050),
+            (33, 6, 0x03ff, 0xfc00, 1026),
+            (64, 6, 0x03ff, 0xfc00, 1026),
+            (65, 7, 0x01ff, 0xfe00, 514),
+            (128, 7, 0x01ff, 0xfe00, 514),
+            (129, 8, 0x00ff, 0xff00, 258),
+            (256, 8, 0x00ff, 0xff00, 258),
+            (257, 9, 0x007f, 0xff80, 130),
+            (512, 9, 0x007f, 0xff80, 130),
+            (513, 10, 0x003f, 0xffc0, 66),
+            (1024, 10, 0x003f, 0xffc0, 66),
+            (1025, 11, 0x001f, 0xffe0, 34),
+            (2048, 11, 0x001f, 0xffe0, 34),
+            (2049, 12, 0x000f, 0xfff0, 18),
+            (4096, 12, 0x000f, 0xfff0, 18),
+        ];
+        for &(difference, bit_count, length_mask, offset_mask, maximum_length) in &cases {
+            assert_eq!(
+                copy_token_widths(difference),
+                Some(CopyTokenWidths {
+                    bit_count,
+                    length_mask,
+                    offset_mask,
+                    maximum_length,
+                }),
+                "difference {difference}: widths must follow MS-OVBA CopyToken Help"
+            );
+        }
+        for difference in [0, 4097] {
+            assert_eq!(
+                copy_token_widths(difference),
+                None,
+                "difference {difference} is outside a nonempty chunk"
+            );
+        }
     }
 }
