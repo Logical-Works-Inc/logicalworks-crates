@@ -530,7 +530,7 @@ mod tests {
             (4095, 1),
             (4096, 0),
         ];
-        for start in [0, 8192] {
+        for start in [0_usize, 8192_usize] {
             for &(position, expected_length) in &cases {
                 assert_eq!(
                     longest_match(&source, start.saturating_add(position), start),
