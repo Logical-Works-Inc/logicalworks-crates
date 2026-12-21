@@ -6,7 +6,18 @@ use super::CHUNK_OUTPUT;
 pub(super) const LENGTH_BIAS: usize = 3;
 
 /// The bias between a stored copy offset and its real distance back.
-pub(super) const OFFSET_BIAS: usize = 1;
+const OFFSET_BIAS: usize = 1;
+
+/// The smallest `Offset` bit count (MS-OVBA §2.4.1.3.19.1).
+const MIN_OFFSET_BITS: u32 = 4;
+
+/// The distance back a copy token names before any decoded byte sits in the
+/// chunk (`Difference = 0`, at the 4-bit floor of MS-OVBA §2.4.1.3.19.1).
+#[must_use]
+pub(super) fn unpack_offset_at_start(token: u16) -> usize {
+    let shift = u16::BITS.saturating_sub(MIN_OFFSET_BITS);
+    usize::from(token.unbounded_shr(shift)).saturating_add(OFFSET_BIAS)
+}
 
 /// `CopyToken` widths and length ceiling at one nonempty chunk position.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -31,7 +42,7 @@ pub(super) fn copy_token_widths(difference: usize) -> Option<CopyTokenWidths> {
     }
     let bit_count = usize::BITS
         .saturating_sub(difference.saturating_sub(1).leading_zeros())
-        .max(4);
+        .max(MIN_OFFSET_BITS);
     let length_mask = u16::MAX.unbounded_shr(bit_count);
     Some(CopyTokenWidths {
         length_mask,

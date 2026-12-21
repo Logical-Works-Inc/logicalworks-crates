@@ -14,7 +14,7 @@ mod token;
 
 use std::fmt;
 
-use self::token::{LENGTH_BIAS, OFFSET_BIAS, copy_token_widths};
+use self::token::{LENGTH_BIAS, copy_token_widths, unpack_offset_at_start};
 use crate::legacy::limits::{LimitError, Limits};
 
 /// The container signature byte every compressed VBA module starts with.
@@ -133,16 +133,16 @@ crate::legacy::limits::limit_carrying_error!(VbaError);
 /// Reads one little-endian `u16` out of a chunk window that starts at
 /// container offset `at`, which a truncation names.
 fn chunk_u16(window: &[u8], at: usize) -> Result<u16, VbaError> {
-    let (Some(low), Some(high)) = (window.first(), window.get(1)) else {
+    let (Some(&low), Some(&high)) = (window.first(), window.get(1)) else {
         let refusal = Err(VbaError::Truncated {
             offset: at,
-            need: at.saturating_add(2),
+            need: 2,
         });
         #[cfg(feature = "trace")]
-        crate::trace::debug!("vba: refusing a two-byte read past a window");
+        crate::trace::debug!(at, "vba: refusing a two-byte read past a window");
         return refusal;
     };
-    Ok(u16::from(*low).saturating_add(u16::from(*high).saturating_mul(256)))
+    Ok(u16::from(low).saturating_add(u16::from(high).saturating_mul(256)))
 }
 
 /// Decompresses a VBA module container into its source bytes.
@@ -170,14 +170,8 @@ pub fn decompress(data: &[u8], limits: &Limits) -> Result<Vec<u8>, VbaError> {
     let mut out: Vec<u8> = Vec::new();
     let mut cursor: usize = 0;
     while cursor < rest.len() {
-        let Some(window) = rest.get(cursor..cursor.saturating_add(2)) else {
-            let refusal = Err(VbaError::Truncated {
-                offset: cursor,
-                need: cursor.saturating_add(2),
-            });
-            #[cfg(feature = "trace")]
-            crate::trace::debug!(cursor, "vba: refusing a chunk past the header");
-            return refusal;
+        let Some(window) = rest.get(cursor..) else {
+            break;
         };
         let header = chunk_u16(window, cursor)?;
         if header & CHUNK_SIGNATURE_MASK != CHUNK_SIGNATURE {
@@ -207,7 +201,7 @@ pub fn decompress(data: &[u8], limits: &Limits) -> Result<Vec<u8>, VbaError> {
             let Some(raw) = rest.get(cursor..cursor.saturating_add(CHUNK_OUTPUT)) else {
                 let refusal = Err(VbaError::Truncated {
                     offset: cursor,
-                    need: cursor.saturating_add(CHUNK_OUTPUT),
+                    need: CHUNK_OUTPUT,
                 });
                 #[cfg(feature = "trace")]
                 crate::trace::debug!(cursor, "vba: refusing a raw chunk past the input");
@@ -221,13 +215,13 @@ pub fn decompress(data: &[u8], limits: &Limits) -> Result<Vec<u8>, VbaError> {
             let Some(chunk) = rest.get(cursor..cursor.saturating_add(data_len)) else {
                 let refusal = Err(VbaError::Truncated {
                     offset: cursor,
-                    need: cursor.saturating_add(data_len),
+                    need: data_len,
                 });
                 #[cfg(feature = "trace")]
                 crate::trace::debug!(cursor, "vba: refusing a chunk past the input");
                 return refusal;
             };
-            decompress_chunk(chunk, &mut out, limits)?;
+            decompress_chunk(chunk, cursor, &mut out, limits)?;
             cursor = cursor.saturating_add(data_len);
         }
     }
@@ -246,9 +240,15 @@ fn check_chunk_room(decoded: usize, more: usize, at: usize) -> Result<(), VbaErr
     Ok(())
 }
 
-/// Decompresses one compressed chunk with position-dependent copy tokens, per
-/// MS-OVBA §2.4.1.3.4-5 and §2.4.1.3.19.1.
-fn decompress_chunk(chunk: &[u8], out: &mut Vec<u8>, limits: &Limits) -> Result<(), VbaError> {
+/// Decompresses one compressed chunk starting at container offset `chunk_at`
+/// with position-dependent copy tokens, per MS-OVBA §2.4.1.3.4-5 and
+/// §2.4.1.3.19.1.
+fn decompress_chunk(
+    chunk: &[u8],
+    chunk_at: usize,
+    out: &mut Vec<u8>,
+    limits: &Limits,
+) -> Result<(), VbaError> {
     let chunk_start = out.len();
     let mut cursor: usize = 0;
     while cursor < chunk.len() {
@@ -262,12 +262,10 @@ fn decompress_chunk(chunk: &[u8], out: &mut Vec<u8>, limits: &Limits) -> Result<
             }
             if (flags & flag_bit(bit)) == 0 {
                 let Some(&byte) = chunk.get(cursor) else {
-                    let refusal = Err(VbaError::Truncated {
-                        offset: cursor,
-                        need: cursor.saturating_add(1),
-                    });
+                    let offset = chunk_at.saturating_add(cursor);
+                    let refusal = Err(VbaError::Truncated { offset, need: 1 });
                     #[cfg(feature = "trace")]
-                    crate::trace::debug!(cursor, "vba: refusing a literal past the chunk");
+                    crate::trace::debug!(offset, "vba: refusing a literal past the chunk");
                     return refusal;
                 };
                 cursor = cursor.saturating_add(1);
@@ -275,25 +273,23 @@ fn decompress_chunk(chunk: &[u8], out: &mut Vec<u8>, limits: &Limits) -> Result<
                 limits.check_decompressed(out.len().saturating_add(1))?;
                 out.push(byte);
             } else {
-                let Some(window) = chunk.get(cursor..cursor.saturating_add(2)) else {
-                    let refusal = Err(VbaError::Truncated {
-                        offset: cursor,
-                        need: cursor.saturating_add(2),
-                    });
-                    #[cfg(feature = "trace")]
-                    crate::trace::debug!(cursor, "vba: refusing a token past the chunk");
-                    return refusal;
+                let Some(window) = chunk.get(cursor..) else {
+                    break;
                 };
+                let token = chunk_u16(window, chunk_at.saturating_add(cursor))?;
                 cursor = cursor.saturating_add(2);
-                let token = chunk_u16(window, cursor.saturating_sub(2))?;
                 let decoded = out.len().saturating_sub(chunk_start);
                 let Some(widths) = copy_token_widths(decoded) else {
+                    let offset = unpack_offset_at_start(token);
                     let refusal = Err(VbaError::BadOffset {
                         at: out.len(),
-                        offset: OFFSET_BIAS,
+                        offset,
                     });
                     #[cfg(feature = "trace")]
-                    crate::trace::debug!("vba: refusing a copy with no current chunk position");
+                    crate::trace::debug!(
+                        offset,
+                        "vba: refusing a copy with no current chunk position"
+                    );
                     return refusal;
                 };
                 let (offset, length) = widths.unpack(token);
@@ -332,17 +328,15 @@ fn flag_bit(position: u32) -> u8 {
     1_u8 << position
 }
 
-/// Compresses source bytes into a VBA container, for round-trip tests.
+/// Compresses source bytes into a VBA container.
 ///
 /// Greedy matches of three or more bytes in the current chunk become copy
 /// tokens of MS-OVBA §2.4.1.3.19.1's position widths; every other byte is a
-/// literal. A full chunk that coding would grow is stored raw. A shorter last
-/// one is split instead, because raw padding would append zero bytes to the
-/// source (§2.4.1.3.10), so [`decompress`] always gives the input back. That
-/// split leaves a short chunk before the last, which §2.4.1.1.2 does not allow
-/// and another reader may refuse. It takes a last chunk of 3,641 or more bytes
-/// with almost no repeats, which a long base64 or hex literal at the end of a
-/// module can be.
+/// literal. A full 4 KiB chunk that cannot fit in one compressed chunk is
+/// stored raw (§2.4.1.1.5). A shorter last chunk that coding would grow is
+/// split across compressed chunks instead, because raw storage must hold
+/// 4,096 bytes and raw padding would append zero bytes to the source
+/// (§2.4.1.3.10), so [`decompress`] always gives the input back.
 ///
 /// # Errors
 ///
@@ -360,6 +354,7 @@ pub fn compress(data: &[u8], limits: &Limits) -> Result<Vec<u8>, VbaError> {
         {
             out.truncate(chunk_at);
             out.extend_from_slice(&RAW_HEADER.to_le_bytes());
+            limits.check_bytes(out.len().saturating_add(raw.len()))?;
             out.extend_from_slice(raw);
             cursor = cursor.saturating_add(CHUNK_OUTPUT);
         } else {
