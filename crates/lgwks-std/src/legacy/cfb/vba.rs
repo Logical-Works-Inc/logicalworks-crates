@@ -133,7 +133,7 @@ fn copy_token_widths(difference: usize) -> Option<CopyTokenWidths> {
     let bit_count = usize::BITS
         .saturating_sub(difference.saturating_sub(1).leading_zeros())
         .max(4);
-    let length_mask = u16::MAX.saturating_shr(bit_count);
+    let length_mask = u16::MAX.checked_shr(bit_count)?;
     Some(CopyTokenWidths {
         length_mask,
         offset_mask: !length_mask,
@@ -260,9 +260,17 @@ fn decompress_chunk(chunk: &[u8], out: &mut Vec<u8>, limits: &Limits) -> Result<
                 };
                 let length = usize::from(token & widths.length_mask).saturating_add(LENGTH_BIAS);
                 let shift = 16_u32.saturating_sub(widths.bit_count);
-                let offset = usize::from(token & widths.offset_mask)
-                    .saturating_shr(shift)
-                    .saturating_add(OFFSET_BIAS);
+                let Some(offset_code) = usize::from(token & widths.offset_mask).checked_shr(shift)
+                else {
+                    let refusal = Err(VbaError::BadOffset {
+                        at: out.len(),
+                        offset: OFFSET_BIAS,
+                    });
+                    #[cfg(feature = "trace")]
+                    crate::trace::debug!("vba: refusing an offset past the token width");
+                    return refusal;
+                };
+                let offset = offset_code.saturating_add(OFFSET_BIAS);
                 if offset > decoded || offset > MAX_OFFSET {
                     let refusal = Err(VbaError::BadOffset {
                         at: out.len(),
