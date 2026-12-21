@@ -7,7 +7,9 @@ use std::path::Path;
 
 use lgwks_std::json::{self, Value};
 
-use super::builtins::{crate_directories, head, pass, refuse, relative, rust_files_under, tail};
+use super::builtins::{
+    crate_directories, head, is_file, pass, refuse, relative, rust_files_under, tail,
+};
 use super::children::Launch;
 use super::fixture::Fixture;
 use super::lanes::{RUN_BOUND, flag};
@@ -85,9 +87,9 @@ fn doc_plan(manifest: &str) -> Option<(String, Vec<String>)> {
 /// [`GateError`] when a crate's manifest cannot be read.
 fn doc_plans(root: &Path) -> Result<Vec<(String, Vec<String>)>, GateError> {
     let mut plans = Vec::new();
-    for directory in crate_directories(root) {
+    for directory in crate_directories(root)? {
         let manifest = directory.join("Cargo.toml");
-        if manifest.is_file()
+        if is_file(&manifest)?
             && let Some(plan) = doc_plan(&read(&manifest)?)
         {
             plans.push(plan);

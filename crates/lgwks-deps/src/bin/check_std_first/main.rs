@@ -27,6 +27,8 @@
 mod examples;
 mod files;
 mod lexer;
+#[path = "../shared/listing.rs"]
+mod listing;
 mod manifest;
 mod ratchet;
 #[path = "../shared/rust_code.rs"]
@@ -138,6 +140,15 @@ impl fmt::Display for AuditError {
 }
 
 impl std::error::Error for AuditError {}
+
+impl From<listing::Unread> for AuditError {
+    fn from(unread: listing::Unread) -> Self {
+        Self::Io {
+            path: unread.path,
+            cause: unread.cause,
+        }
+    }
+}
 
 /// Logs `error` at the site that produced it, then hands it back as the `Err`.
 pub(crate) fn fail<T>(error: AuditError, site: &'static str) -> Result<T, AuditError> {
@@ -311,21 +322,20 @@ struct Audit {
 struct Lexed {
     /// Where it was read from.
     path: PathBuf,
-    /// Its text, as [`files::cleaned_text`] gives it.
+    /// Its text without its comment lines ([`files::without_comment_lines`]).
     text: String,
-    /// That text with every comment and literal blanked ([`code_only`]).
+    /// Its whole text with every comment and literal blanked ([`code_only`]).
     code: String,
 }
 
 impl Lexed {
     /// Reads and lexes `path`.
     fn read(path: &Path) -> Result<Self, AuditError> {
-        let text = files::cleaned_text(path)?;
-        let code = code_only(&text);
+        let source = files::source_text(path)?;
         Ok(Self {
             path: path.to_path_buf(),
-            text,
-            code,
+            text: files::without_comment_lines(&source),
+            code: code_only(&source),
         })
     }
 }

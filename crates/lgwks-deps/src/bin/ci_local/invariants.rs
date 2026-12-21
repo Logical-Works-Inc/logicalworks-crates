@@ -9,7 +9,7 @@
 mod registers;
 
 use std::collections::BTreeSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use super::builtins::{crate_directories, head, pass, refuse, tail};
 use super::lanes::is_executable_file;
@@ -263,6 +263,8 @@ impl Tally {
 struct Evidence<'a> {
     /// The repository root.
     root: &'a Path,
+    /// The crate directories.
+    crates: &'a [PathBuf],
     /// The lane ids.
     lanes: &'a BTreeSet<String>,
     /// The module index.
@@ -272,9 +274,9 @@ struct Evidence<'a> {
 }
 
 /// The names of every `[[bin]]` any crate declares.
-fn declared_binaries(root: &Path) -> BTreeSet<String> {
+fn declared_binaries(crates: &[PathBuf]) -> BTreeSet<String> {
     let mut names = BTreeSet::new();
-    for directory in crate_directories(root) {
+    for directory in crates {
         let Ok(manifest) = std::fs::read_to_string(directory.join("Cargo.toml")) else {
             continue;
         };
@@ -382,7 +384,8 @@ fn check_reference(
     }
     if let Some(suffix) = test_file_path(reference) {
         tally.count();
-        if !crate_directories(evidence.root)
+        if !evidence
+            .crates
             .iter()
             .any(|directory| directory.join(suffix).exists())
         {
@@ -438,7 +441,8 @@ pub(super) fn invariants(context: &Context<'_>) -> Result<Verdict, GateError> {
     let root = context.root;
     let mut texts = Vec::new();
     let mut oversized = Vec::new();
-    for path in registers::files(root) {
+    let crates = crate_directories(root)?;
+    for path in registers::files(root, &crates)? {
         let register = read(&path)?;
         oversized.extend(registers::past_the_law(&path, &register));
         texts.push(register);
@@ -452,9 +456,10 @@ pub(super) fn invariants(context: &Context<'_>) -> Result<Verdict, GateError> {
     let text = texts.join("\n\n");
     let modules = collect_module_paths(root)?;
     let lanes = lane_ids(&read(&root.join("scripts/gate-lanes.toml"))?);
-    let binaries = declared_binaries(root);
+    let binaries = declared_binaries(&crates);
     let evidence = Evidence {
         root,
+        crates: &crates,
         lanes: &lanes,
         modules: &modules,
         binaries: &binaries,
