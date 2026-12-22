@@ -52,6 +52,14 @@ mod seeded_sweep;
 #[path = "../support/tiff_shapes.rs"]
 mod tiff_shapes;
 
+#[cfg(feature = "legacy")]
+#[path = "../support/vba_model.rs"]
+mod vba_model;
+
+#[cfg(feature = "legacy")]
+#[path = "../support/vba_reader.rs"]
+mod vba_reader;
+
 #[path = "../support/wire_record.rs"]
 mod wire_record;
 
@@ -130,6 +138,16 @@ mod sim_legacy_edges;
 mod sim_legacy_fax;
 #[cfg(feature = "legacy")]
 mod sim_legacy_tiff_shapes;
+#[cfg(feature = "legacy")]
+mod sim_legacy_vba_adversary;
+#[cfg(feature = "legacy")]
+mod sim_legacy_vba_boundaries;
+#[cfg(feature = "legacy")]
+mod sim_legacy_vba_hostile;
+#[cfg(feature = "legacy")]
+mod sim_legacy_vba_ovba;
+#[cfg(feature = "legacy")]
+mod sim_legacy_vba_tokens_strange;
 mod sim_lifeline;
 mod sim_locale;
 #[cfg(all(unix, feature = "process"))]

@@ -276,6 +276,10 @@ mod sim_lgwks_id;
 mod sim_lgwks_legacy;
 #[cfg(feature = "lgwks")]
 mod sim_lgwks_legacy_fax;
+#[cfg(feature = "lgwks")]
+mod sim_lgwks_legacy_vba;
+#[cfg(feature = "lgwks")]
+mod sim_lgwks_legacy_vba_modules;
 mod sim_license_policy;
 mod sim_lock_dependencies;
 mod sim_lock_spellings;

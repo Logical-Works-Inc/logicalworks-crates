@@ -9,7 +9,7 @@ use super::super::limits::Limits;
 use super::{CfbError, CfbFile, ENDOFCHAIN, FREESECT, HEADER_LEN, MAGIC};
 use crate::legacy::{get_u16_le, get_u32_le};
 
-/// Alias for the error this header reports, so the arms below read alike.
+/// Result of header validation, with typed [`CfbError`] refusals.
 type HeaderResult = Result<(), CfbError>;
 
 impl CfbFile {
