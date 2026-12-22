@@ -1,12 +1,10 @@
 //! Library doors with no front of their own, read as a downstream caller reads them.
 //!
-//! A versioned record write, a guidance session's answer, an upstream credential refusal and a torn
-//! read are each a public door of the library, and the smoke is the shipped artifact calling each
+//! A versioned record write, an upstream credential refusal and a torn read are each a public door of the library, and the smoke is the shipped artifact calling each
 //! one. Every outcome is asserted, so a door that stops answering, or answers something else,
 //! fails the evening rather than a coordinator. Each door is its own function, and each returns the
 //! line it proved or the deviation it found.
 
-use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
@@ -17,9 +15,6 @@ use lgwks_runtime::domain::cas::CasWrite;
 use lgwks_runtime::ecs::EcsError;
 use lgwks_runtime::error::{KernelError, RetryClass};
 use lgwks_runtime::gate::GrantSet;
-use lgwks_runtime::session::{
-    FlowBounds, FlowSpec, NodeKind, Session, SessionError, Terminal, VarType,
-};
 use lgwks_runtime::spec::{Need, upstream_credential_rejection};
 use lgwks_runtime::stability::{MAX_STABILITY_READS, Reading, read_stable};
 use lgwks_runtime::verb::{Execute, Unstable};
@@ -45,12 +40,7 @@ impl std::error::Error for Deviation {}
 
 /// Every door, in order, with its scratch files under `dir`.
 pub(super) fn run(dir: &Path) -> Vec<Door> {
-    vec![
-        record_door(dir),
-        session_door(),
-        credential_door(),
-        stability_door(),
-    ]
+    vec![record_door(dir), credential_door(), stability_door()]
 }
 
 /// A deviation, emitted before it is returned so the refusal is a signal and not only a value.
@@ -132,57 +122,6 @@ fn record_door(dir: &Path) -> Door {
         "record door: installed draft at version {}, a stale write was a conflict (expected \
          {expected}, found {found}), an uncovered proof was denied",
         installed.version()
-    ))
-}
-
-/// The guidance session: an unrecognized answer leaves the ask current, a recognized one routes
-/// and ends the flow, and an answer after the end is a typed refusal.
-fn session_door() -> Door {
-    let options: Vec<String> = ["small", "large"].map(String::from).to_vec();
-    let vars = BTreeMap::from([("size".to_owned(), VarType::Choice(options.clone()))]);
-    let routes = BTreeMap::from([
-        ("small".to_owned(), "small_end".to_owned()),
-        ("large".to_owned(), "large_end".to_owned()),
-    ]);
-    let ask = NodeKind::Ask {
-        var: "size".to_owned(),
-        options,
-        routes,
-    };
-    let nodes = BTreeMap::from([
-        ("ask_size".to_owned(), ask),
-        ("small_end".to_owned(), NodeKind::End),
-        ("large_end".to_owned(), NodeKind::End),
-    ]);
-    let flow = FlowSpec::from_nodes(vars, "ask_size", nodes, FlowBounds::new(8))
-        .map_err(|error| deviation(format!("the flow was refused: {error}")))?;
-    let mut session = Session::new("estate", flow)
-        .map_err(|error| deviation(format!("the session was refused: {error}")))?;
-
-    session
-        .answer("something else entirely")
-        .map_err(|error| deviation(format!("an unrecognized answer was an error: {error}")))?;
-    if session.current() != Some("ask_size") {
-        return refuse("an unrecognized answer moved the cursor off the ask");
-    }
-    session
-        .answer("small")
-        .map_err(|error| deviation(format!("a recognized answer was refused: {error}")))?;
-    if let Some(cursor) = session.current() {
-        return refuse(format!("a recognized answer left the cursor on {cursor}"));
-    }
-    if session.terminal() != Some(&Terminal::Completed) {
-        return refuse("a recognized answer did not complete the flow");
-    }
-    if !matches!(
-        session.answer("large"),
-        Err(SessionError::SessionTerminated)
-    ) {
-        return refuse("an answer after the end was not SessionTerminated");
-    }
-    Ok(format!(
-        "session door: one re-ask, one routed answer, and an answer after the end refused in {} steps",
-        session.steps()
     ))
 }
 

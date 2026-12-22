@@ -36,7 +36,7 @@ cargo add lgwks_std
 cargo add lgwks_auth
 cargo install lgwks_deps
 ```
-The package is `lgwks_runtime`, and `lgwks-runtime` is not a package. The defaults are `script`, `ecs`, `trace`, `wire` and `ron`. A capability is off by default where its cost or its target says so: `lgwks_runtime` leaves out `net`, `process`, `fs`, `edge`, `signal`, `inspect`, `ephemeral` and `sealed`. The feature tables are in `docs/guides/lgwks-runtime/features.md` and `docs/guides/lgwks-std/index.md`.
+The package is `lgwks_runtime`, and `lgwks-runtime` is not a package. The defaults are `script`, `ecs`, `trace` and `wire`. A capability is off by default where its cost or its target says so: `lgwks_runtime` leaves out `net`, `process`, `fs`, `edge`, `signal`, `inspect`, `ephemeral` and `sealed`. The feature tables are in `docs/guides/lgwks-runtime/features.md` and `docs/guides/lgwks-std/index.md`.
 
 ## Rules that save a rewrite
 

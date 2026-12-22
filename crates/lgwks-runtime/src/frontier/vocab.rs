@@ -231,8 +231,7 @@ pub enum Admission {
         /// Why it was held.
         kind: DeferralKind,
         /// Which constraint bound. Reported rather than inferred, so a schedule
-        /// that stalls is explicable — the same idiom as
-        /// [`crate::session::MatchTier`] — and it is what makes the composite
+        /// that stalls is explicable, and it is what makes the composite
         /// case, several limits with one binding, readable.
         constraint: ConstraintKey,
     },

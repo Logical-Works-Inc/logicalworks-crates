@@ -70,7 +70,7 @@ Add the crate and the default features come with it:
 ```sh
 cargo add lgwks_runtime
 ```
-That is `script`, `ecs`, `trace`, `wire` and `ron`; `script` brings `rt`, `time`,
+That is `script`, `ecs`, `trace` and `wire`; `script` brings `rt`, `time`,
 `sync` and `macros` (`crates/lgwks-runtime/Cargo.toml`). The default build pulls tokio
 through the `lgwks_deps` storefront's `tokio` feature.
 

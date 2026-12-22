@@ -2,7 +2,7 @@
 
 The `lgwks_runtime` rules for journals, the run store, records and their recovery, one short line per rule: rule ·
 why · enforced by. The crate's other subjects are listed in [`INVARIANTS.md`](../../INVARIANTS.md), and the rest is
-in the root [`INVARIANTS.md`](../../../INVARIANTS.md).
+in the root [`INVARIANTS.md`](../../../../INVARIANTS.md).
 
 - **INV-BOT-1** A live settlement is journaled before it is acknowledged. · why: cef8059b (#112)
 - **INV-BOT-2** A settlement binds to its generation, a transition to its payload, and a dispatch digest to its input. · why: ac2fbc11, 3534e9e4 (#114)

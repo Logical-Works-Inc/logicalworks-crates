@@ -7,7 +7,7 @@ consequence the name does not carry.
 ## Defaults
 
 ```toml
-default = ["script", "ecs", "trace", "wire", "ron"]
+default = ["script", "ecs", "trace", "wire"]
 script = ["rt", "time", "sync", "macros", "dep:lgwks_ast", "lgwks_ast/script", "lgwks_deps/script", "wire", "ecs"]
 ```
 That is the `cargo add lgwks_runtime` build: `script!`, the four driver features it
@@ -36,7 +36,6 @@ boundary: `wasm32-wasip1` builds exactly these defaults (ADR 0003).
 | `ecs` | `wire` | the tick substrate, `Bot` and the four verbs; the bot owns its tick state and compiles no third-party ECS (W3, #1003). On by default |
 | `trace` | | `lgwks_std::trace` without its installer. On by default |
 | `wire` | | the wire encoding the journal, the tenant store and the effect keys persist through. On by default |
-| `ron` | | the RON notation `FlowSpec` reads. On by default |
 | `inspect` | | structural code inspection through `lgwks_ast` (every grammar) |
 | `profile` | `ecs` | the per-stage profiler |
 | `legacy` | | the `lgwks_std` legacy format codecs |

@@ -2,7 +2,7 @@
 
 The `lgwks_runtime` rules for the edges, serve, apps, tenants, budgets, brokers and capabilities, one short line per
 rule: rule · why · enforced by. The crate's other subjects are listed in [`INVARIANTS.md`](../../../INVARIANTS.md),
-and the rest is in the root [`INVARIANTS.md`](../../../../INVARIANTS.md).
+and the rest is in the root [`INVARIANTS.md`](../../../../../INVARIANTS.md).
 
 - **INV-BOT-10** External handoffs are admitted on the real dispatch path, and locator-ladder eligibility is enforced. · why: fff9d335, da0a3471 (#116)
 - **INV-BOT-31** `Supervisor::snapshot` reads the owner's own admission state, and its capped listing counts what it dropped. · why: #152 · enforced by: `tests/it/inspect_contract.rs`

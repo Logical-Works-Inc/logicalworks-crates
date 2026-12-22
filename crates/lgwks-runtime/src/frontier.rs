@@ -34,8 +34,8 @@
 //! explicit state machines carrying the full cause, and [`Admission`] reports
 //! only the operational result. The distinction is preserved — as *typed data*
 //! in a closed enum, where the compiler still enumerates it — rather than as
-//! control flow. This is [`crate::session::MatchTier`]'s idiom: report which
-//! tier produced a result, so a wrong result is explicable and repairable.
+//! control flow. It reports which tier produced a result, so a wrong result is
+//! explicable and repairable.
 //!
 //! The property that makes this safe is that nothing provisional is spelled
 //! [`Admission::Reject`]. A terminal drop and a re-queue are different actions,
@@ -616,7 +616,7 @@ impl Frontier {
         self.reservations.remove(&permit.ordinal);
         for key in permit.keys() {
             let entry = self.entry(&key);
-            // Saturating hides nothing: the ledger check above means a zero
+            // Saturating hides nothing: `Self::verify` means a zero
             // here is a reservation that held no slot, which was never minted.
             entry.in_flight = entry.in_flight.saturating_sub(1);
         }

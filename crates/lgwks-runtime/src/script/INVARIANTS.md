@@ -2,7 +2,7 @@
 
 The `lgwks_runtime` rules for clocks, observation, model output, repair, reviews, publication and the ECS world's
 ticks, one short line per rule: rule · why · enforced by. The crate's other subjects are listed in
-[`INVARIANTS.md`](../../INVARIANTS.md), and the rest is in the root [`INVARIANTS.md`](../../../INVARIANTS.md).
+[`INVARIANTS.md`](../../INVARIANTS.md), and the rest is in the root [`INVARIANTS.md`](../../../../INVARIANTS.md).
 
 - **INV-BOT-8** A state watch that returns to a value it landed before fires again (edge, not level). · why: 3291773c (#138)
 - **INV-BOT-30** One declared `Clock` governs every deadline, and a paused logical clock never disables the wall watchdog. · why: #152 · enforced by: `tests/it/sim_clock.rs`

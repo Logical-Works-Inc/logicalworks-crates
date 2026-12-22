@@ -44,6 +44,4 @@ you to discover.
 | [Background work](background-work.md) | Bounded fan-out, supervision, and the cancellation limits |
 | [Migrating to 1.0.0](migrating-to-1-0.md) | What `spawn`, `JoinHandle`, `Child` and `Command` became, and the traps the compiler cannot show |
 | [The kernel surface](kernel.md) | The clock, journal, broker, lease, gate, effect and retry a host of flows stands on |
-| [Sessions](sessions.md) | Support code. Validated guidance flows |
-| [Resolution](resolution.md) | Support code. Lexical and semantic resolution, and what `Degraded` means |
 | [Domains](domains.md) | Support code. The `domain_id -> constructor` registry a spec's identifiers resolve through |

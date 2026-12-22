@@ -2,7 +2,7 @@
 
 The `lgwks_runtime` rules for spawn, capture, readiness, cleanup and confinement of child processes, one short line
 per rule: rule · why · enforced by. The crate's other subjects are listed in [`INVARIANTS.md`](../../../INVARIANTS.md),
-and the rest is in the root [`INVARIANTS.md`](../../../../INVARIANTS.md).
+and the rest is in the root [`INVARIANTS.md`](../../../../../INVARIANTS.md).
 
 - **INV-BOT-9** Process ownership covers descendants, cleanup reaps the tree, and a deadline counts from enable time. · why: bd9a372b, 2f88bad5 (#132)
 - **INV-BOT-12** A process-group signal is sent only while the unreaped leader pins the group id. · why: #143 · enforced by: `tests/it/process_ownership.rs`
