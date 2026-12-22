@@ -264,19 +264,20 @@ impl<'run> Cargo<'run> {
 #[cfg(test)]
 mod tests {
     use super::{TIME_TOOL, on_path};
+    use crate::replay::Failure;
+    use crate::sim_kit::Scratch;
 
     /// The timed oracle runs only when `time` is found: through `PATH`, never as a
     /// file in the working directory (risk review b77a11bb, finding 2).
     #[test]
-    fn the_time_tool_is_found_through_path_and_nowhere_else() -> Result<(), std::io::Error> {
-        let dir = std::env::temp_dir().join(format!("lwc-on-path-{}", std::process::id()));
-        std::fs::create_dir_all(&dir)?;
+    fn the_time_tool_is_found_through_path_and_nowhere_else() -> Result<(), Failure> {
+        let scratch = Scratch::new("on-path")?;
+        let dir = scratch.path().to_path_buf();
         std::fs::write(dir.join(TIME_TOOL), b"")?;
         let found = on_path(TIME_TOOL, Some(dir.as_os_str())) == Some(dir.join(TIME_TOOL));
         let absent = on_path("lwc-no-such-tool", Some(dir.as_os_str())).is_none();
         let unset = on_path(TIME_TOOL, None).is_none();
         let empty_entry = on_path(TIME_TOOL, Some(std::ffi::OsStr::new(""))).is_none();
-        std::fs::remove_dir_all(&dir)?;
         assert!(found, "a time on PATH is found");
         assert!(absent, "a tool on no PATH entry is not found");
         assert!(unset, "no PATH finds nothing");
