@@ -7,13 +7,16 @@
 //! joins them without accepting a different test whose name merely starts the
 //! same way.
 
+mod xml;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Instant;
 
 use lgwks_std::json::{self, Value};
 
-use super::{Failure, fail, head_of, tail_of};
+use super::{Failure, fail};
+use xml::read_cases;
 
 /// The separators a reported name may carry before a map entry's tail.
 const TAIL_SEPARATORS: [&str; 3] = ["::", "$", " "];
@@ -79,195 +82,8 @@ pub(super) fn is_asked_for(reported: &str, asked: &[String]) -> bool {
         .any(|candidate| reported_matches(reported, &candidate))
 }
 
-/// The character an XML entity stands for.
-fn entity_char(entity: &str) -> Option<char> {
-    match entity {
-        "amp" => Some('&'),
-        "lt" => Some('<'),
-        "gt" => Some('>'),
-        "quot" => Some('"'),
-        "apos" => Some('\''),
-        numeric => numeric
-            .strip_prefix('#')
-            .and_then(|digits| match digits.strip_prefix(['x', 'X']) {
-                Some(hex) => u32::from_str_radix(hex, 16).ok(),
-                None => digits.parse::<u32>().ok(),
-            })
-            .and_then(char::from_u32),
-    }
-}
-
-/// A decoded XML attribute value.
-fn decode_entities(raw: &str) -> String {
-    let mut out = String::new();
-    let mut rest = raw;
-    while let Some(start) = rest.find('&') {
-        out.push_str(head_of(rest, start));
-        let after = tail_of(rest, start.saturating_add(1));
-        let Some((entity, remainder)) = after.split_once(';') else {
-            out.push('&');
-            rest = after;
-            continue;
-        };
-        match entity_char(entity) {
-            Some(ch) => out.push(ch),
-            None => {
-                out.push('&');
-                out.push_str(entity);
-                out.push(';');
-            }
-        }
-        rest = remainder;
-    }
-    out.push_str(rest);
-    out
-}
-
-/// One element's tag, as the scanner reads it.
-struct Tag {
-    /// The element name.
-    name: String,
-    /// The attributes, decoded.
-    attributes: Vec<(String, String)>,
-    /// Whether the tag closes itself.
-    empty: bool,
-}
-
-/// Reads the inside of a start tag (between `<` and `>`).
-fn read_tag(inside: &str) -> Option<Tag> {
-    let trimmed = inside.trim();
-    let (body, empty) = match trimmed.strip_suffix('/') {
-        Some(front) => (front, true),
-        None => (trimmed, false),
-    };
-    let (name, after_name) = match body.split_once(char::is_whitespace) {
-        Some(parts) => parts,
-        None => (body, ""),
-    };
-    if name.is_empty() {
-        return None;
-    }
-    let mut attributes = Vec::new();
-    let mut rest = after_name.trim_start();
-    while !rest.is_empty() {
-        let (key, after_key) = rest.split_once('=')?;
-        let after_key = after_key.trim_start();
-        let quote = after_key
-            .chars()
-            .next()
-            .filter(|ch| *ch == '"' || *ch == '\'')?;
-        let (value, remainder) = tail_of(after_key, 1).split_once(quote)?;
-        attributes.push((key.trim().to_owned(), decode_entities(value)));
-        rest = remainder.trim_start();
-    }
-    Some(Tag {
-        name: name.to_owned(),
-        attributes,
-        empty,
-    })
-}
-
 /// The `classname` nextest gives a setup script's `<testcase>`, followed by the script's name.
 const SETUP_SCRIPT_CLASS: &str = "@setup-script:";
-
-/// A `<testcase>` as the report states it.
-struct Case {
-    /// Its `name`, when it has one.
-    name: Option<String>,
-    /// Its `classname`, when it has one.
-    classname: Option<String>,
-    /// Its `time` in seconds, as written.
-    time: Option<String>,
-    /// Whether a `<failure>` or `<error>` child is present.
-    failed: bool,
-    /// Whether a `<skipped>` child is present.
-    skipped: bool,
-}
-
-/// The attribute `key` of a tag.
-fn attribute(tag: &Tag, key: &str) -> Option<String> {
-    tag.attributes
-        .iter()
-        .find(|pair| pair.0 == key)
-        .map(|pair| pair.1.clone())
-}
-
-/// Logs why a document is not well-formed, then hands the reason back as the `Err`.
-fn malformed<T>(reason: String) -> Result<T, String> {
-    lgwks_std::trace::debug!(reason = %reason, "a JUnit document is malformed");
-    Err(reason)
-}
-
-/// Every `<testcase>` of a well-formed XML document, or why it is not one.
-fn read_cases(text: &str) -> Result<Vec<Case>, String> {
-    let mut cases: Vec<Case> = Vec::new();
-    let mut stack: Vec<(String, Option<usize>)> = Vec::new();
-    let mut roots = 0_usize;
-    let mut rest = text;
-    while let Some(open) = rest.find('<') {
-        rest = tail_of(rest, open.saturating_add(1));
-        if let Some(after) = rest.strip_prefix("!--") {
-            let end = after.find("-->").ok_or("a comment is not closed")?;
-            rest = tail_of(after, end.saturating_add(3));
-            continue;
-        }
-        if let Some(after) = rest.strip_prefix("![CDATA[") {
-            let end = after.find("]]>").ok_or("a CDATA section is not closed")?;
-            rest = tail_of(after, end.saturating_add(3));
-            continue;
-        }
-        let end = rest.find('>').ok_or("a tag is not closed")?;
-        let inside = head_of(rest, end);
-        rest = tail_of(rest, end.saturating_add(1));
-        if inside.starts_with('?') || inside.starts_with('!') {
-            continue;
-        }
-        if let Some(closing) = inside.strip_prefix('/') {
-            let (name, _) = stack.pop().ok_or("an end tag has no start tag")?;
-            if name != closing.trim() {
-                return malformed(format!("</{}> closes <{name}>", closing.trim()));
-            }
-            continue;
-        }
-        let tag = read_tag(inside).ok_or("a tag is malformed")?;
-        if stack.is_empty() {
-            roots = roots.saturating_add(1);
-            if roots > 1 {
-                return malformed("junk after the document element".to_owned());
-            }
-        }
-        let parent_case = stack.last().and_then(|entry| entry.1);
-        if let Some(case) = parent_case.and_then(|index| cases.get_mut(index)) {
-            match tag.name.as_str() {
-                "failure" | "error" => case.failed = true,
-                "skipped" => case.skipped = true,
-                _ => {}
-            }
-        }
-        let own_case = if tag.name == "testcase" {
-            cases.push(Case {
-                name: attribute(&tag, "name"),
-                classname: attribute(&tag, "classname"),
-                time: attribute(&tag, "time"),
-                failed: false,
-                skipped: false,
-            });
-            Some(cases.len().saturating_sub(1))
-        } else {
-            None
-        };
-        if !tag.empty {
-            stack.push((tag.name, own_case));
-        }
-    }
-    if !stack.is_empty() {
-        return malformed("an element is not closed".to_owned());
-    }
-    if roots == 0 {
-        return malformed("no document element".to_owned());
-    }
-    Ok(cases)
-}
 
 /// Milliseconds from a `time` attribute in seconds.
 fn millis_of(path: &Path, time: Option<String>) -> Result<f64, Failure> {
@@ -407,7 +223,13 @@ pub(super) fn junit_command(paths: &[PathBuf], package: &str, features: &str) ->
 
 /// Reads one `libtest-json-plus` event line into a test's name and outcome.
 fn read_event(line: &str) -> Option<(String, Observed)> {
-    let event: Value = json::from_str(line).ok()?;
+    let event: Value = match json::from_str(line) {
+        Ok(event) => event,
+        Err(error) => {
+            lgwks_std::trace::debug!(%error, "ignoring non-JSON stdout line from nextest");
+            return None;
+        }
+    };
     if event.get("type").and_then(Value::as_str) != Some("test") {
         return None;
     }

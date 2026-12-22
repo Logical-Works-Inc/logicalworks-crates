@@ -209,12 +209,18 @@ impl Args {
 
 /// What `program` prints for `arguments`, trimmed, if it succeeds.
 fn printed(program: &str, arguments: &[&str], root: &Path) -> Option<String> {
-    let output = Command::new(program)
+    let output = match Command::new(program)
         .args(arguments)
         .current_dir(root)
         .stdin(Stdio::null())
         .output()
-        .ok()?;
+    {
+        Ok(output) => output,
+        Err(error) => {
+            lgwks_std::trace::debug!(%error, program, "a helper command could not start");
+            return None;
+        }
+    };
     if output.status.success() {
         Some(String::from_utf8_lossy(&output.stdout).trim().to_owned())
     } else {

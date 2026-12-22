@@ -17,9 +17,9 @@ use super::{BenchError, fail};
 /// The lock file's name in the work root.
 const GATE_FILE: &str = ".cargo-gate.lock";
 
-/// The tool that reports the oracle's peak resident set. A host without it still
-/// grades, and reports no peak.
-const TIME_TOOL: &str = "/usr/bin/time";
+/// The bare name on `PATH` of the tool that reports the oracle's peak resident
+/// set. A host without it still grades, and reports no peak.
+const TIME_TOOL: &str = "time";
 
 /// The tool's flag for that report: BSD and macOS `time -l` prints bytes, GNU
 /// `time -v` prints kilobytes, and GNU `time` refuses `-l` outright, which would
