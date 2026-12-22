@@ -136,7 +136,9 @@ impl Embedder for RandomVectors {
             .map(|text| {
                 let digest = lgwks_std::hash::blake3(text.as_bytes());
                 let Some(&seed) = digest.as_bytes().first_chunk::<8>() else {
-                    return Err(model("a BLAKE3 digest needs eight seed bytes"));
+                    let error = model("a BLAKE3 digest needs eight seed bytes");
+                    lgwks_std::trace::warn!(%error, "random-vector seed extraction refused");
+                    return Err(error);
                 };
                 let mut stream = Seeded::from_seed(u64::from_le_bytes(seed));
                 let mut vector = vec![0.0_f32; self.dim()];
@@ -155,7 +157,9 @@ fn gold() -> Result<PreparedGold, RagError> {
     let Gold { corpus, questions } =
         json::from_str(include_str!("gold/recall.json")).map_err(model)?;
     if corpus.is_empty() || corpus.len() > MAX_CORPUS_DOCS {
-        return Err(model("gold corpus must hold 1 to 64 documents"));
+        let error = model("gold corpus must hold 1 to 64 documents");
+        lgwks_std::trace::warn!(%error, "recall gold corpus size refused");
+        return Err(error);
     }
     let mut ids = BTreeSet::new();
     for passage in &corpus {
@@ -163,7 +167,9 @@ fn gold() -> Result<PreparedGold, RagError> {
             || !ids.insert(passage.id.as_str())
             || passage.text.trim().is_empty()
         {
-            return Err(model("gold documents need unique ids and nonempty text"));
+            let error = model("gold documents need unique ids and nonempty text");
+            lgwks_std::trace::warn!(%error, "recall gold document ids and text refused");
+            return Err(error);
         }
     }
     let config = PatternConfig::with_limits(512, 1_048_576, 64, 1_600, 1_600);
@@ -183,10 +189,12 @@ fn gold() -> Result<PreparedGold, RagError> {
                 }
             }
             if matching != 1 {
-                return Err(model(format!(
+                let error = model(format!(
                     "gold question {:?} matches {matching} passages instead of one",
                     question.query
-                )));
+                ));
+                lgwks_std::trace::warn!(%error, "recall gold passage label is not unique");
+                return Err(error);
             }
         }
         prepared.push(Question {
@@ -199,9 +207,9 @@ fn gold() -> Result<PreparedGold, RagError> {
         .filter(|question| question.expected.is_some())
         .count();
     if positive != EXPECTED_QUESTIONS || prepared.len() > MAX_CORPUS_DOCS {
-        return Err(model(
-            "gold needs twenty labelled questions and at most 64 queries",
-        ));
+        let error = model("gold needs twenty labelled questions and at most 64 queries");
+        lgwks_std::trace::warn!(%error, "recall gold question count refused");
+        return Err(error);
     }
     Ok(PreparedGold {
         corpus,
@@ -258,7 +266,9 @@ fn evaluate<E: Embedder>(index: &Index<E>, gold: &PreparedGold) -> Result<Recall
             let (hits, elapsed) = timing::search(index, &question.query, TOP_TEN)?;
             recall.latency.push(elapsed);
             if hits.iter().any(|hit| !hit.score().is_finite()) {
-                return Err(model("a query returned a non-finite score"));
+                let error = model("a query returned a non-finite score");
+                lgwks_std::trace::warn!(%error, query = %question.query, "retrieval returned non-finite scores");
+                return Err(error);
             }
             let Some(expected) = question.expected.as_ref() else {
                 recall.unrelated = recall.unrelated.saturating_add(1);
@@ -332,18 +342,22 @@ fn report_to(recall: &mut Recall, output: &mut impl Write) -> Result<(), RagErro
 /// The same quality floors reject both a weaker real model and random vectors.
 fn recall_floors(recall: &Recall) -> Result<(), RagError> {
     if recall.labelled != 100 || recall.unrelated != 15 || recall.latency.len() != 115 {
-        return Err(model(
+        let error = model(
             "recall gate did not record all one hundred labelled queries, fifteen unrelated queries and 115 timings",
-        ));
+        );
+        lgwks_std::trace::warn!(%error, labelled = recall.labelled, unrelated = recall.unrelated, timings = recall.latency.len(), "recall measurements are incomplete");
+        return Err(error);
     }
     let count = f64::from(recall.labelled);
     let first = f64::from(recall.first) / count;
     let fifth = f64::from(recall.fifth) / count;
     let mrr = recall.reciprocal_ranks / count;
     if first < RECALL_AT_1_FLOOR || fifth < RECALL_AT_5_FLOOR || mrr < MRR_FLOOR {
-        return Err(model(format!(
+        let error = model(format!(
             "recall gate failed: recall@1={first:.3} recall@5={fifth:.3} MRR={mrr:.3}"
-        )));
+        ));
+        lgwks_std::trace::warn!(%error, recall_at_one = first, recall_at_five = fifth, mrr, "retrieval quality floors refused");
+        return Err(error);
     }
     Ok(())
 }
