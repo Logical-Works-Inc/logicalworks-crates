@@ -156,9 +156,10 @@ fn sim_lifeline_system_tools_resolve_only_in_the_given_directories() -> io::Resu
     std::fs::create_dir_all(&dir)?;
     let planted = dir.join("sh");
     std::fs::write(&planted, "")?;
-    let found = super::system_tool_in(dir.as_os_str(), "sh");
-    let absent = super::system_tool_in(dir.as_os_str(), "hdiutil");
-    let elsewhere = super::system_tool_in(std::ffi::OsStr::new("/nonexistent-lgwks-tools"), "sh");
+    let found = crate::process::system_tool_in(dir.as_os_str(), "sh");
+    let absent = crate::process::system_tool_in(dir.as_os_str(), "hdiutil");
+    let elsewhere =
+        crate::process::system_tool_in(std::ffi::OsStr::new("/nonexistent-lgwks-tools"), "sh");
     std::fs::remove_dir_all(&dir)?;
     assert_eq!(found?, planted, "a tool in the given directory is found");
     assert_eq!(

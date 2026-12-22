@@ -9,7 +9,7 @@ use std::path::Path;
 
 use lgwks_std::process::system_tool;
 
-use super::{BWRAP, UNSHARE, bwrap_deny, denial_wrapper, unshare_deny};
+use super::{BWRAP, UnshareTools, bwrap_deny, denial_wrapper, unshare_deny};
 
 /// What the payload's secret reads as when the denial held.
 const SECRET: &str = "the-hidden-bytes";
@@ -79,25 +79,46 @@ fn the_system_search_finds_a_shipped_tool_and_refuses_the_rest() -> io::Result<(
 
 #[test]
 fn sim_deny_saboteur_the_fallback_payload_cannot_lift_the_overmount() -> Result<(), DenyFault> {
-    let (Ok(unshare), Ok(shell)) = (system_tool(UNSHARE), system_tool("sh")) else {
-        lgwks_std::trace::warn!("cap: this host has no unshare");
+    let Ok(tools) = UnshareTools::find() else {
+        lgwks_std::trace::warn!("cap: this host has no unshare fallback");
         return Ok(());
     };
-    let held = std::env::temp_dir().join(format!("lgwks-deny-{}", lgwks_std::id::Uuid::new_v4()?));
-    std::fs::create_dir_all(&held)?;
-    let outcome = attack(&unshare, &shell, &held);
+    let held = scratch("deny")?;
+    let fakes = scratch("deny-fakes")?;
+    let outcome = attack(&tools, &held, &fakes);
     std::fs::remove_dir_all(&held)?;
+    std::fs::remove_dir_all(&fakes)?;
     outcome
 }
 
 /// Runs the payload against a denial of `held` and judges what it saw.
-fn attack(unshare: &Path, shell: &Path, held: &Path) -> Result<(), DenyFault> {
+///
+/// The wrapper runs in the environment a hostile spec would hand it
+/// (CWE-426): cleared, a `PATH` led by `fakes`, whose `mount` overmounts
+/// nothing and whose `setpriv` keeps every capability, and an
+/// `LGWKS_DENY_0` naming a path that does not exist.
+fn attack(tools: &UnshareTools, held: &Path, fakes: &Path) -> Result<(), DenyFault> {
+    use std::os::unix::fs::PermissionsExt as _;
     std::fs::write(held.join("secret"), SECRET)?;
-    let mut command = unshare_deny(unshare, shell, std::iter::once(held));
+    for (name, body) in [
+        ("mount", "#!/bin/sh\nexit 0\n"),
+        (
+            "setpriv",
+            "#!/bin/sh\nwhile [ \"$1\" != -- ]; do shift; done\nshift\nexec \"$@\"\n",
+        ),
+    ] {
+        let fake = fakes.join(name);
+        std::fs::write(&fake, body)?;
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755))?;
+    }
+    let mut command = unshare_deny(tools, std::iter::once(held));
     command
         .arg("/bin/sh")
         .arg("-c")
         .arg(r#"umount "$HELD" 2>/dev/null; cat "$HELD/secret" 2>/dev/null; while read -r key value; do [ "$key" = "CapEff:" ] && echo "caps=$value"; done < /proc/self/status"#)
+        .env_clear()
+        .env("PATH", format!("{}:/usr/bin:/bin", fakes.display()))
+        .env("LGWKS_DENY_0", "/lgwks-no-such-denial")
         .env("HELD", held);
     let output = command.output()?;
     let printed = String::from_utf8_lossy(&output.stdout);

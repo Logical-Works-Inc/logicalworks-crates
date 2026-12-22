@@ -22,7 +22,12 @@
 // a module twice is two copies of every type in it, and clippy refuses it.
 // Each is compiled when any module that uses it is, and those modules
 // `use crate::<fixture>` under the name they already gave it.
-#[cfg(all(feature = "ecs", feature = "wire"))]
+#[cfg(any(
+    feature = "script",
+    feature = "sync",
+    all(feature = "ecs", feature = "wire"),
+    all(feature = "ecs", feature = "rt")
+))]
 #[path = "../sim/bands.rs"]
 mod band_family;
 

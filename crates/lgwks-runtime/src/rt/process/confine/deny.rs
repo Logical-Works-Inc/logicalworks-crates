@@ -104,8 +104,8 @@ fn deny_wrapper<'a>(paths: impl Iterator<Item = &'a Path>) -> io::Result<std::pr
     if let Ok(bwrap) = system_tool(BWRAP) {
         return Ok(bwrap_deny(&bwrap, paths));
     }
-    if let (Ok(unshare), Ok(shell)) = (system_tool(UNSHARE), system_tool("sh")) {
-        return Ok(unshare_deny(&unshare, &shell, paths));
+    if let Ok(tools) = UnshareTools::find() {
+        return Ok(unshare_deny(&tools, paths));
     }
     lgwks_std::trace::warn!("no mount-namespace wrapper on this host");
     Err(io::Error::new(
@@ -200,47 +200,78 @@ fn bwrap_deny<'a>(bwrap: &Path, paths: impl Iterator<Item = &'a Path>) -> std::p
     command
 }
 
+/// The tools the `unshare` fallback runs, each found in the system's own
+/// directories (`system_tool`) before the fork. The script receives them as
+/// absolute paths, so a child's `PATH` never picks one (CWE-426).
+#[cfg(target_os = "linux")]
+pub(super) struct UnshareTools {
+    unshare: PathBuf,
+    shell: PathBuf,
+    mount: PathBuf,
+    setpriv: PathBuf,
+}
+
+#[cfg(target_os = "linux")]
+impl UnshareTools {
+    /// Every tool the fallback needs, or the first lookup that failed: a host
+    /// missing one has no fallback, which fails closed before the fork.
+    pub(super) fn find() -> io::Result<Self> {
+        Ok(Self {
+            unshare: system_tool(UNSHARE)?,
+            shell: system_tool("sh")?,
+            mount: system_tool("mount")?,
+            setpriv: system_tool(super::SETPRIV)?,
+        })
+    }
+}
+
 /// `unshare -m -r sh -c <overmount, then exec>`: the shell the namespace opens
-/// overmounts each denial from `LGWKS_DENY_<n>` before it execs the target.
-/// `-r` opens a user namespace beside the mount namespace and maps the caller
-/// to root inside it, so an unprivileged supervisor can mount there too.
+/// overmounts each denial before it execs the target. `-r` opens a user
+/// namespace beside the mount namespace and maps the caller to root inside it,
+/// so an unprivileged supervisor can mount there too.
 ///
-/// The denied paths travel in the environment rather than in the script, so
-/// no quoting can misread them. A mount the kernel refuses exits the shell
-/// before the target runs, which is fail-closed: the lane never runs
-/// unconfined, it fails.
+/// The `mount` and `setpriv` paths, the count of denials and the denials
+/// themselves travel as the script's leading arguments, ahead of the target's.
+/// The spec's environment is applied to this command after it is built, so
+/// nothing a spec sets, clears or adds to `PATH` can redirect a tool or drop
+/// a denial, and no quoting can misread a path. A mount the kernel refuses
+/// exits the shell before the target runs, which is fail-closed: the lane
+/// never runs unconfined, it fails.
 ///
 /// The mapping that lets the shell mount also makes it root over that
 /// namespace, and a target that kept those capabilities could `umount` the
 /// overmount and read what it hid. So the shell execs the target through
 /// `setpriv`, which empties the bounding, inheritable and ambient sets and sets
-/// no-new-privs: an exec as mapped root then gains nothing. A host with no
-/// `setpriv` fails the exec, which is fail-closed the same way.
+/// no-new-privs: an exec as mapped root then gains nothing.
 #[cfg(target_os = "linux")]
 fn unshare_deny<'a>(
-    unshare: &Path,
-    shell: &Path,
+    tools: &UnshareTools,
     paths: impl Iterator<Item = &'a Path>,
 ) -> std::process::Command {
-    const SCRIPT: &str = r#"index=0
-while :; do
-  eval "denied=\${LGWKS_DENY_$index-}"
-  [ -z "$denied" ] && break
+    const SCRIPT: &str = r#"mount_tool=$1
+setpriv_tool=$2
+count=$3
+shift 3
+while [ "$count" -gt 0 ]; do
+  denied=$1
+  shift
   if [ -e "$denied" ] || [ -L "$denied" ]; then
-    mount -t tmpfs -o size=64M,mode=0755 tmpfs "$denied" || exit 99
+    "$mount_tool" -t tmpfs -o size=64M,mode=0755 tmpfs "$denied" || exit 99
   fi
-  index=$((index+1))
+  count=$((count-1))
 done
-exec /usr/bin/setpriv --no-new-privs --bounding-set=-all --inh-caps=-all --ambient-caps=-all -- "$@""#;
-    let mut command = std::process::Command::new(unshare);
+exec "$setpriv_tool" --no-new-privs --bounding-set=-all --inh-caps=-all --ambient-caps=-all -- "$@""#;
+    let paths: Vec<&Path> = paths.collect();
+    let mut command = std::process::Command::new(&tools.unshare);
     command.arg("-m");
     command.arg("-r");
-    command.arg(shell);
+    command.arg(&tools.shell);
     command.arg("-c");
     command.arg(SCRIPT);
     command.arg("lgwks-deny");
-    for (index, path) in paths.enumerate() {
-        command.env(format!("LGWKS_DENY_{index}"), path.as_os_str());
-    }
+    command.arg(&tools.mount);
+    command.arg(&tools.setpriv);
+    command.arg(paths.len().to_string());
+    command.args(paths);
     command
 }

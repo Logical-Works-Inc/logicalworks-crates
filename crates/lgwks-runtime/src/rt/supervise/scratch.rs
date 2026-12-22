@@ -410,7 +410,14 @@ fn darwin_user_temp() -> Option<PathBuf> {
     if !cfg!(target_os = "macos") {
         return None;
     }
-    let output = match std::process::Command::new("getconf")
+    let getconf = match lgwks_std::process::system_tool("getconf") {
+        Ok(getconf) => getconf,
+        Err(error) => {
+            lgwks_std::trace::debug!(%error, "scratch: no system getconf");
+            return None;
+        }
+    };
+    let output = match std::process::Command::new(getconf)
         .arg("DARWIN_USER_TEMP_DIR")
         .output()
     {

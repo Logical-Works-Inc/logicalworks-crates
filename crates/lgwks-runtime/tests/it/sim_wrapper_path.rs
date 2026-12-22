@@ -1,12 +1,12 @@
 //! Simulation family: the supervisor's own wrappers are never chosen by the child's `PATH`.
 //!
-//! A confined spawn runs `sandbox-exec`, `bwrap` or `unshare` in front of the payload, and a
-//! gated spawn runs `sh` in front of it. Those wrappers are the supervisor's: they hold the
-//! confinement and the start gate. The spec's environment, though, is the payload's own, and a
-//! spawn resolves a bare name against the child's `PATH`. So a wrapper named bare is chosen by
-//! whoever writes the spec's `PATH` (a model-written plan, a tenant, a build step that dropped
-//! `~/bin/sandbox-exec` first on the path) and a hermetic spec whose `PATH` holds no `sh` cannot
-//! start at all.
+//! A confined spawn runs `sandbox-exec`, `bwrap` or `unshare` (with its `mount` and `setpriv`) in
+//! front of the payload, and a gated spawn runs `sh` in front of it. Those wrappers are the
+//! supervisor's: they hold the confinement and the start gate. The spec's environment, though,
+//! is the payload's own, and a spawn resolves a bare name against the child's `PATH`. So a
+//! wrapper named bare is chosen by whoever writes the spec's `PATH` (a model-written plan, a
+//! tenant, a build step that dropped `~/bin/sandbox-exec` first on the path) and a hermetic spec
+//! whose `PATH` holds no `sh` cannot start at all.
 //!
 //! Each seed draws one `PATH` shape and builds a tree holding a denied secret, a public file,
 //! and fake wrappers that record that they ran and then exec the payload unconfined. The oracle
@@ -168,6 +168,13 @@ fn case(sim: &mut sim::Sim, shape: u64) -> TestResult {
             "while [ $# -gt 0 ] && [ \"$1\" != \"--\" ]; do shift; done; shift",
         ),
         ("unshare", "shift 6"),
+        // The fallback script's own tools: a `mount` that overmounts nothing and a `setpriv`
+        // that keeps every capability (crates#1410 review).
+        ("mount", "shift 6"),
+        (
+            "setpriv",
+            "while [ $# -gt 0 ] && [ \"$1\" != \"--\" ]; do shift; done; shift",
+        ),
     ] {
         script(
             &base.join("fake-wrap").join(name),

@@ -431,6 +431,16 @@ const PS_SEARCH_PATH: &str = "/bin:/usr/bin";
 /// ```
 #[cfg(all(unix, feature = "process"))]
 pub fn system_tool(tool: &str) -> io::Result<std::path::PathBuf> {
+    system_tool_in(std::ffi::OsStr::new(PS_SEARCH_PATH), tool)
+}
+
+/// [`system_tool`] over the directories `search` names, so a test can show the
+/// lookup reads those and nothing else.
+#[cfg(all(unix, feature = "process"))]
+pub(crate) fn system_tool_in(
+    search: &std::ffi::OsStr,
+    tool: &str,
+) -> io::Result<std::path::PathBuf> {
     if tool.is_empty() || tool.contains('/') {
         crate::trace::debug!(tool = ?tool, "system_tool: returning an error to the caller");
         return Err(io::Error::new(
@@ -438,14 +448,17 @@ pub fn system_tool(tool: &str) -> io::Result<std::path::PathBuf> {
             format!("a system tool name must be bare: {tool:?}"),
         ));
     }
-    std::env::split_paths(PS_SEARCH_PATH)
+    std::env::split_paths(search)
         .map(|dir| dir.join(tool))
         .find(|candidate| candidate.is_file())
         .ok_or_else(|| {
             crate::trace::debug!(tool = ?tool, "system_tool: returning an error to the caller");
             io::Error::new(
                 io::ErrorKind::NotFound,
-                format!("no system directory ({PS_SEARCH_PATH}) holds `{tool}`"),
+                format!(
+                    "no system directory ({}) holds `{tool}`",
+                    search.to_string_lossy()
+                ),
             )
         })
 }
