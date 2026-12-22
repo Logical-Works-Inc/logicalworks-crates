@@ -128,8 +128,12 @@ fn flag_value<'argument>(
     flag: &str,
 ) -> Result<String, Failure> {
     match remaining.next() {
+        Some(found) if found.starts_with("--") => fail(
+            format!("{flag} needs a value, and {found:?} is a flag"),
+            "flag_value",
+        ),
         Some(found) => Ok(found.clone()),
-        None => Err(Failure(format!("{flag} needs a value"))),
+        None => fail(format!("{flag} needs a value"), "flag_value"),
     }
 }
 
@@ -384,6 +388,12 @@ fn observe(plan: &Plan<'_>) -> Result<Observation, Failure> {
     // seconds and the suite is not executed twice.
     let outcomes = merge_junit(&args.from_junit)?;
     let millis: f64 = outcomes.iter().map(|entry| entry.1.millis).sum();
+    if !millis.is_finite() {
+        return fail(
+            "the testcase times add up to more than a wall time can hold".to_owned(),
+            "observe",
+        );
+    }
     Ok(Observation {
         outcomes,
         elapsed: millis / 1000.0,

@@ -5,7 +5,9 @@
 //! `lgwks_runtime::binary$test`, so the two never agree on a prefix. A tail that
 //! follows any of the three separators the spellings use (`::`, `$`, a space)
 //! joins them without accepting a different test whose name merely starts the
-//! same way.
+//! same way, and the reported binary must be the one the entry opens with. A
+//! JUnit `<testcase>` is keyed the same way, as its `classname` and its `name`;
+//! one with no `classname` names no binary and answers for no row.
 
 mod xml;
 
@@ -21,6 +23,9 @@ use xml::read_cases;
 /// The separators a reported name may carry before a map entry's tail.
 const TAIL_SEPARATORS: [&str; 3] = ["::", "$", " "];
 
+/// What ends the binary half of a reported name.
+const BINARY_END: char = '$';
+
 /// One test's outcome: `ok`, `failed`, `ignored`, `timeout` or `aborted`, and its milliseconds.
 #[derive(Clone)]
 pub(super) struct Observed {
@@ -33,10 +38,20 @@ pub(super) struct Observed {
 /// Every reported test and its outcome, in the order reported.
 pub(super) type Outcomes = Vec<(String, Observed)>;
 
-/// Records `name` in `outcomes`, replacing an earlier report of the same name in place.
+/// How bad a status is: a pass, a skip, then every failure and any status not known.
+fn badness(status: &str) -> u8 {
+    match status {
+        "ok" => 0,
+        "ignored" => 1,
+        _ => 2,
+    }
+}
+
+/// Records `name` in `outcomes`; a repeat of the same name keeps the worse outcome, whatever the order.
 fn record(outcomes: &mut Outcomes, name: String, observed: Observed) {
     match outcomes.iter_mut().find(|entry| entry.0 == name) {
-        Some(entry) => entry.1 = observed,
+        Some(entry) if badness(&observed.status) >= badness(&entry.1.status) => entry.1 = observed,
+        Some(_) => {}
         None => outcomes.push((name, observed)),
     }
 }
@@ -62,11 +77,23 @@ fn reported_matches(reported: &str, candidate: &str) -> bool {
             .any(|separator| reported.ends_with(&format!("{separator}{candidate}")))
 }
 
+/// Whether a reported name's binary is the one `entry` opens with: its last `::` segment.
+fn binary_agrees(reported: &str, entry: &str) -> bool {
+    let Some((binary, _)) = reported.split_once(BINARY_END) else {
+        return false;
+    };
+    let named = match entry.split_once("::") {
+        Some((head, _)) => head,
+        None => entry,
+    };
+    binary.rsplit("::").next() == Some(named)
+}
+
 /// The observed outcome for a map entry, or `None` when the run never ran it.
 pub(super) fn match_outcome(outcomes: &Outcomes, entry: &str) -> Option<Observed> {
     for candidate in names_for(entry) {
         for reported in outcomes {
-            if reported_matches(&reported.0, &candidate) {
+            if binary_agrees(&reported.0, entry) && reported_matches(&reported.0, &candidate) {
                 return Some(reported.1.clone());
             }
         }
@@ -74,7 +101,8 @@ pub(super) fn match_outcome(outcomes: &Outcomes, entry: &str) -> Option<Observed
     None
 }
 
-/// Whether a reported name answers for any of the map's entries.
+/// Whether the nextest filter ran a reported name for the map's entries. The filter
+/// selects by test name alone, so a same-named test of another binary is one it asked for.
 pub(super) fn is_asked_for(reported: &str, asked: &[String]) -> bool {
     asked
         .iter()
@@ -85,20 +113,39 @@ pub(super) fn is_asked_for(reported: &str, asked: &[String]) -> bool {
 /// The `classname` nextest gives a setup script's `<testcase>`, followed by the script's name.
 const SETUP_SCRIPT_CLASS: &str = "@setup-script:";
 
+/// Milliseconds in `seconds`, or `None` when no test could have taken that long:
+/// NaN, infinite, negative, or too large to count in milliseconds.
+fn duration_millis(seconds: f64) -> Option<f64> {
+    let millis = seconds * 1000.0;
+    (millis.is_finite() && !millis.is_sign_negative()).then_some(millis)
+}
+
 /// Milliseconds from a `time` attribute in seconds.
 fn millis_of(path: &Path, time: Option<String>) -> Result<f64, Failure> {
-    match time.filter(|seconds| !seconds.is_empty()) {
-        Some(seconds) => match seconds.trim().parse::<f64>() {
-            Ok(parsed) => Ok(parsed * 1000.0),
-            Err(_) => fail(
+    let Some(seconds) = time.filter(|seconds| !seconds.is_empty()) else {
+        return Ok(0.0);
+    };
+    let parsed = match seconds.trim().parse::<f64>() {
+        Ok(parsed) => parsed,
+        Err(_) => {
+            return fail(
                 format!(
                     "{} has a testcase time {seconds:?} that is not a number",
                     path.display()
                 ),
                 "millis_of",
+            );
+        }
+    };
+    match duration_millis(parsed) {
+        Some(millis) => Ok(millis),
+        None => fail(
+            format!(
+                "{} has a testcase time {seconds:?} that is no duration; a time is finite and not negative",
+                path.display()
             ),
-        },
-        None => Ok(0.0),
+            "millis_of",
+        ),
     }
 }
 
@@ -160,9 +207,13 @@ pub(super) fn parse_junit(path: &Path) -> Result<Outcomes, Failure> {
             "ok"
         };
         let millis = millis_of(path, case.time)?;
+        let key = match case.classname.as_deref().filter(|class| !class.is_empty()) {
+            Some(binary) => format!("{binary}{BINARY_END}{name}"),
+            None => name,
+        };
         record(
             &mut outcomes,
-            name,
+            key,
             Observed {
                 status: status.to_owned(),
                 millis,
@@ -239,7 +290,17 @@ fn read_event(line: &str) -> Option<(String, Observed)> {
         return None;
     }
     let millis = match event.get("exec_time").and_then(Value::as_f64) {
-        Some(seconds) => seconds * 1000.0,
+        Some(seconds) => match duration_millis(seconds) {
+            Some(millis) => millis,
+            None => {
+                lgwks_std::trace::debug!(
+                    seconds,
+                    name,
+                    "ignoring a nextest event whose time is no duration"
+                );
+                return None;
+            }
+        },
         None => 0.0,
     };
     Some((
@@ -404,7 +465,7 @@ mod tests {
         let status = |name: &str| {
             found
                 .iter()
-                .find(|entry| entry.0 == name)
+                .find(|entry| entry.0 == format!("lgwks_runtime::it${name}"))
                 .map(|entry| entry.1.status.clone())
         };
         assert_eq!(
@@ -477,7 +538,7 @@ mod tests {
         let names: Vec<&str> = merged.iter().map(|entry| entry.0.as_str()).collect();
         assert_eq!(
             names,
-            vec!["a::one", "b::two"],
+            vec!["lgwks_runtime::it$a::one", "lgwks_runtime::it$b::two"],
             "only the tests are reported, and the script is in neither shard's list"
         );
         Ok(())
