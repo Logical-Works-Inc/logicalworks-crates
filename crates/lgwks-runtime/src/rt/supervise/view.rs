@@ -9,6 +9,16 @@ use crate::script::Tenant;
 
 impl Supervisor {
     /// A snapshot of the counters.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lgwks_runtime::rt::supervise::{Stats, Supervisor};
+    ///
+    /// fn counters(supervisor: &Supervisor) -> Stats {
+    ///     supervisor.stats()
+    /// }
+    /// ```
     #[must_use]
     pub fn stats(&self) -> Stats {
         Stats {
@@ -26,6 +36,16 @@ impl Supervisor {
 
     /// Number of retained Unix process-group cleanup obligations still charged
     /// to this supervisor's in-flight capacity.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lgwks_runtime::rt::supervise::Supervisor;
+    ///
+    /// fn cleanups_owed(supervisor: &Supervisor) -> usize {
+    ///     supervisor.pending_cleanup_count()
+    /// }
+    /// ```
     #[cfg(all(unix, feature = "process"))]
     #[must_use]
     pub fn pending_cleanup_count(&self) -> usize {
@@ -48,6 +68,16 @@ impl Supervisor {
     ///
     /// `a_fresh_supervisor_snapshot_holds_every_permit` (`tests/it/rt_front_door.rs`) holds it: a
     /// supervisor of two reports a ceiling of two, two free permits and `NextAction::Admit`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lgwks_runtime::rt::supervise::{Supervisor, SupervisorSnapshot};
+    ///
+    /// fn now(supervisor: &Supervisor) -> SupervisorSnapshot {
+    ///     supervisor.snapshot()
+    /// }
+    /// ```
     #[must_use]
     pub fn snapshot(&self) -> SupervisorSnapshot {
         let live_limit = self.max_in_flight;
@@ -97,6 +127,16 @@ impl Supervisor {
     /// [`task_state`](Self::task_state), not the counters: a task the owner
     /// placed that this no longer tracks, with no report drained for it, is
     /// how a lost report shows itself (#703).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lgwks_runtime::rt::supervise::Supervisor;
+    ///
+    /// fn tracked(supervisor: &Supervisor) -> usize {
+    ///     supervisor.in_flight()
+    /// }
+    /// ```
     #[must_use]
     pub fn in_flight(&self) -> usize {
         self.identities.len()
@@ -113,6 +153,16 @@ impl Supervisor {
     /// report is still queued already reads `None` here. The position is the
     /// spawn order among the tracked tasks, the same numbering
     /// [`Supervisor::snapshot`](crate::rt::supervise::Supervisor::snapshot) uses.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lgwks_runtime::rt::supervise::{Supervisor, TaskId, TaskState};
+    ///
+    /// fn state_of(supervisor: &Supervisor, task: TaskId) -> Option<TaskState> {
+    ///     supervisor.task_state(task)
+    /// }
+    /// ```
     #[must_use]
     pub fn task_state(&self, task: TaskId) -> Option<TaskState> {
         // One pass and no allocation: the spawn-order position is the count of
@@ -138,6 +188,16 @@ impl Supervisor {
     /// admission's own state, never a second ledger). `(0, 0)` for a tenant that
     /// has never arrived, for an untenanted supervisor, and for one whose entry
     /// the scheduler has already retired as idle.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lgwks_runtime::{rt::supervise::Supervisor, script::Tenant};
+    ///
+    /// fn capacity(supervisor: &Supervisor, tenant: &Tenant) -> (usize, usize) {
+    ///     supervisor.tenant_capacity(tenant)
+    /// }
+    /// ```
     #[cfg(feature = "script")]
     #[must_use]
     pub fn tenant_capacity(&self, tenant: &Tenant) -> (usize, usize) {
@@ -164,6 +224,16 @@ impl Supervisor {
     ///
     /// `one_tenanted_admission_takes_at_least_one_arrival_decision` (`tests/it/rt_front_door.rs`)
     /// holds it: one `spawn_for` on a supervisor of four takes at least one arrival decision.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lgwks_runtime::rt::supervise::Supervisor;
+    ///
+    /// fn cost(supervisor: &Supervisor) -> (u64, u64, u64, u64) {
+    ///     supervisor.admission_cost()
+    /// }
+    /// ```
     #[cfg(feature = "script")]
     #[must_use]
     pub fn admission_cost(&self) -> (u64, u64, u64, u64) {

@@ -67,8 +67,14 @@ impl From<lgwks_std::random::EntropyError> for DenyFault {
 #[test]
 fn on_path_finds_a_shipped_tool_and_refuses_an_absent_one() {
     assert!(on_path("sh"), "`sh` is on every Linux PATH");
-    assert!(!on_path("lgwks-no-such-wrapper"), "an absent tool reads absent");
-    assert!(!on_path(""), "an empty name names a directory, never a tool");
+    assert!(
+        !on_path("lgwks-no-such-wrapper"),
+        "an absent tool reads absent"
+    );
+    assert!(
+        !on_path(""),
+        "an empty name names a directory, never a tool"
+    );
 }
 
 #[test]
