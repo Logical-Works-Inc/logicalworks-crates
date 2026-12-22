@@ -165,7 +165,8 @@ fn sim_the_command_codes_empty_and_flat_modules_to_their_floor() -> TestResult {
 
 /// A module that ends in a base64 certificate, compressed by the command and
 /// cut into its chunks: each chunk but the last must decode to 4096 bytes when
-/// the command reads it alone, and the whole must come back byte for byte.
+/// the command reads it alone (MS-OVBA 2.4.1.1.2), and the whole comes back
+/// followed by only the `0x00` padding of its raw last chunk (2.4.1.3.10).
 #[test]
 fn sim_the_command_hands_office_whole_chunks_for_a_module_ending_in_a_blob() -> TestResult {
     // An agent compresses a macro that ends in a pasted certificate.
@@ -215,8 +216,13 @@ fn sim_the_command_hands_office_whole_chunks_for_a_module_ending_in_a_blob() -> 
         at = end;
     }
     legacy(dir, &["vba", "decompress", "m.bin", "m.back"])?;
-    if std::fs::read(dir.join("m.back"))? != module {
-        return refuse("the module must come back byte for byte");
+    let mut padded = module.clone();
+    padded.resize(8192, 0);
+    if std::fs::read(dir.join("m.back"))? != padded {
+        return refuse("the module must come back followed by only its 2.4.1.3.10 padding");
+    }
+    if sizes.last() != Some(&(1, 4096)) {
+        return refuse(format!("the certificate tail must be one raw chunk of 4096 bytes: {sizes:?}"));
     }
     let last = sizes.len().saturating_sub(1);
     let short: Vec<&(usize, usize)> = sizes

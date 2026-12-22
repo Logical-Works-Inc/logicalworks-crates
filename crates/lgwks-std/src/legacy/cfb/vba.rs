@@ -332,11 +332,12 @@ fn flag_bit(position: u32) -> u8 {
 ///
 /// Greedy matches of three or more bytes in the current chunk become copy
 /// tokens of MS-OVBA §2.4.1.3.19.1's position widths; every other byte is a
-/// literal. A full 4 KiB chunk that cannot fit in one compressed chunk is
-/// stored raw (§2.4.1.1.5). A shorter last chunk that coding would grow is
-/// split across compressed chunks instead, because raw storage must hold
-/// 4,096 bytes and raw padding would append zero bytes to the source
-/// (§2.4.1.3.10), so [`decompress`] always gives the input back.
+/// literal. A chunk that cannot fit in one compressed chunk is stored raw
+/// (§2.4.1.1.5), because every chunk but the last must decode to 4,096 bytes
+/// (§2.4.1.1.2). A shorter last chunk stored raw is padded with `0x00` to
+/// 4,096 bytes (§2.4.1.3.10), so [`decompress`] gives the input back followed
+/// by that padding; only a last chunk of 3,641 or more bytes that coding
+/// would grow is padded.
 ///
 /// # Errors
 ///
@@ -349,14 +350,23 @@ pub fn compress(data: &[u8], limits: &Limits) -> Result<Vec<u8>, VbaError> {
     while cursor < data.len() {
         let chunk_at = out.len();
         let consumed = code_chunk(data, cursor, &mut out, limits)?;
-        if consumed < CHUNK_OUTPUT
-            && let Some(raw) = data.get(cursor..cursor.saturating_add(CHUNK_OUTPUT))
-        {
+        let take = data.len().saturating_sub(cursor).min(CHUNK_OUTPUT);
+        if consumed < take {
+            let Some(raw) = data.get(cursor..cursor.saturating_add(take)) else {
+                let refusal = Err(VbaError::Truncated {
+                    offset: cursor,
+                    need: take,
+                });
+                #[cfg(feature = "trace")]
+                crate::trace::debug!(cursor, "vba: refusing a raw chunk past the source");
+                return refusal;
+            };
             out.truncate(chunk_at);
             out.extend_from_slice(&RAW_HEADER.to_le_bytes());
-            limits.check_bytes(out.len().saturating_add(raw.len()))?;
+            limits.check_bytes(out.len().saturating_add(CHUNK_OUTPUT))?;
             out.extend_from_slice(raw);
-            cursor = cursor.saturating_add(CHUNK_OUTPUT);
+            out.resize(out.len().saturating_add(CHUNK_OUTPUT.saturating_sub(take)), 0);
+            cursor = cursor.saturating_add(take);
         } else {
             cursor = cursor.saturating_add(consumed);
         }

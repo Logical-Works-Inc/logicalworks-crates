@@ -335,3 +335,29 @@ pub(crate) fn said(result: &Result<Vec<u8>, VbaError>) -> String {
         Err(ref error) => format!("Err({error})"),
     }
 }
+
+/// The longest last chunk that always codes within 4,096 bytes as literals:
+/// `n + ceil(n / 8) <= 4096` holds up to 3,640 (MS-OVBA §2.4.1.1.6).
+pub(crate) const ALWAYS_CODES: usize = 3640;
+
+/// What a reader may give back for `source` (MS-OVBA §2.4.1.3.10): the source
+/// itself, or, when its last chunk is stored raw, the source followed by `0x00`
+/// up to the chunk edge. A raw last chunk of [`ALWAYS_CODES`] bytes or fewer,
+/// or padding on a source that ends on a chunk edge, is the codec padding what
+/// it could have coded, and is refused by name.
+pub(crate) fn spec_read_back(source: &[u8], last_raw: bool) -> Result<Vec<u8>, String> {
+    let Some(tail) = source.len().checked_rem(CHUNK) else {
+        return Err(String::from("a chunk of zero bytes"));
+    };
+    if !last_raw || tail == 0 {
+        return Ok(source.to_vec());
+    }
+    if tail <= ALWAYS_CODES {
+        return Err(format!(
+            "a last chunk of {tail} bytes always codes within {CHUNK}, yet it was stored raw"
+        ));
+    }
+    let mut padded = source.to_vec();
+    padded.resize(source.len().saturating_add(CHUNK.saturating_sub(tail)), 0);
+    Ok(padded)
+}

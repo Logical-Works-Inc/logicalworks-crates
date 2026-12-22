@@ -9,7 +9,7 @@ use crate::seeded_bytes::{below, next_bytes};
 use crate::seeded_sweep::{SWEEP_SEEDS, seeded_stream};
 use crate::vba_reader::{
     CHUNK, Op, WIDE, chunk_of, container, fill, lead, longest_copy, offset_bits, read_container,
-    replay, said, unrepeating,
+    replay, said, spec_read_back, unrepeating,
 };
 
 /// What every journey here returns.
@@ -233,15 +233,18 @@ fn sim_periodic_modules_read_back_through_the_second_reader() -> Journey {
             );
             let seen = read_container(&coded)
                 .map_err(|reason| format!("seed {seed:#x} period {period}: {reason}"))?;
+            let last_raw = seen.shapes.last().is_some_and(|shape| shape.header & 0x8000 == 0);
+            let expected = spec_read_back(source, last_raw)
+                .map_err(|reason| format!("seed {seed:#x} period {period}: {reason}"))?;
             assert_eq!(
-                &seen.source,
-                source,
+                seen.source,
+                expected,
                 "seed {seed:#x} period {period} length {}: the second reader must read the source back",
                 source.len()
             );
             assert_eq!(
                 vba::decompress(&coded, &WIDE)?,
-                *source,
+                expected,
                 "seed {seed:#x} period {period}: the codec must read its own container"
             );
             if *period <= 2048 {
@@ -274,8 +277,10 @@ fn sim_periodic_modules_read_back_through_the_second_reader() -> Journey {
 }
 
 /// A module whose last lines are a base64 certificate or a hex blob: bytes with
-/// no repeat at all, 3,641 or more of them. Whatever it takes, the container
-/// must keep MS-OVBA §2.4.1.1.2: every chunk but the last decodes to 4096.
+/// no repeat at all. Every chunk but the last decodes to 4096 (MS-OVBA
+/// §2.4.1.1.2), and a tail of 3,641 or more, which coding would grow past 4096
+/// bytes, is a raw chunk padded with `0x00` (§2.4.1.3.10): the module comes
+/// back followed by exactly that padding, and a shorter tail comes back whole.
 #[test]
 fn sim_a_module_ending_in_a_blob_keeps_every_chunk_but_the_last_full() -> Journey {
     let mut verdicts: Vec<String> = Vec::new();
@@ -308,10 +313,21 @@ fn sim_a_module_ending_in_a_blob_keeps_every_chunk_but_the_last_full() -> Journe
                         ));
                     }
                 }
+                let padded = tail >= 3641;
+                let mut expected = source.clone();
+                if padded {
+                    expected.resize(head.len().saturating_add(CHUNK), 0);
+                }
+                assert_eq!(
+                    seen.shapes.last().map(|shape| shape.header == 0x3fff),
+                    Some(padded),
+                    "seed {seed:#x} head {} tail {tail}: only a tail coding would grow is stored raw",
+                    head.len()
+                );
                 assert_eq!(
                     seen.source,
-                    source,
-                    "seed {seed:#x} head {} tail {tail}: the module must come back whole",
+                    expected,
+                    "seed {seed:#x} head {} tail {tail}: the module and only the 2.4.1.3.10 padding come back",
                     head.len()
                 );
             }

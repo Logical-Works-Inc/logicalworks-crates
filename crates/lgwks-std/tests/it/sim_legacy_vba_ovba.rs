@@ -11,6 +11,7 @@ use lgwks_std::legacy::limits::{LimitError, Limits};
 
 use crate::seeded_bytes::{below, next_byte, next_bytes};
 use crate::seeded_sweep::{SWEEP_SEEDS, seeded_stream};
+use crate::vba_reader::spec_read_back;
 use crate::vba_model::{
     CHUNK, Op, build_chunk, class_of, container, head, prefix, reach, replay, said,
     spec_max_length, spec_walk,
@@ -507,9 +508,16 @@ fn sim_compress_writes_what_the_specification_reads() -> Journey {
                 "seed {seed:#x} {story}: compressing twice must give the same bytes"
             );
             let walk = spec_walk(&coded);
+            let last_raw = walk
+                .as_ref()
+                .ok()
+                .and_then(|each| each.headers.last())
+                .is_some_and(|header| header & 0x8000 == 0);
+            let expected = spec_read_back(source, last_raw)
+                .map_err(|reason| format!("seed {seed:#x} {story}: {reason}"))?;
             assert_eq!(
                 walk.as_ref().ok().map(|each| &each.out),
-                Some(source),
+                Some(&expected),
                 "seed {seed:#x} {story}: the specification model must read the source back: {:?}",
                 walk.as_ref().err()
             );
@@ -544,8 +552,8 @@ fn sim_compress_writes_what_the_specification_reads() -> Journey {
             }
             assert_eq!(
                 vba::decompress(&coded, &BOUNDS)?,
-                *source,
-                "seed {seed:#x} {story}: the codec must give the source back, no byte more"
+                expected,
+                "seed {seed:#x} {story}: the codec gives the source back and only its 2.4.1.3.10 padding"
             );
         }
     }
