@@ -7,6 +7,16 @@ semantic from 1.0.0: a major bump breaks, a minor adds, a patch fixes
 (`docs/releasing.md` §3). Before 1.0.0 any minor could break, and those
 breaks are listed explicitly under the crate.
 
+## lgwks_runtime 0.2.0 / lgwks_std 8.2.0
+
+- `lgwks_runtime` 0.2.0 drops `session`, `language`, `semantic`, `world`, the
+  `ron` feature and `world-bench` (ADR 0055 dropped, #1410).
+- Spawns find `sh`, `bwrap`, `unshare`, `mount`, `setpriv`, `sandbox-exec` and
+  `getconf` in `/bin` and `/usr/bin` only; `lgwks_std` 8.2.0 adds that
+  lookup as `process::system_tool` (CWE-426).
+- Receipts: `sim_a_childs_path_never_picks_the_wrappers`,
+  `sim_deny_saboteur_the_fallback_payload_cannot_lift_the_overmount`.
+
 ## lgwks_runtime 0.1.0 / lgwks_ast 7.0.0 / lgwks_macros 3.0.0
 
 - The durable runtime crate `lgwks_bot` is now `lgwks_runtime` and restarts at
@@ -28,6 +38,7 @@ breaks are listed explicitly under the crate.
 
 ## Releases, newest first
 
+- lgwks_runtime 0.2.0 / lgwks_std 8.2.0 - 2026-12-22: [notes](CHANGELOG.md)
 - lgwks_runtime 0.1.0 / lgwks_ast 7.0.0 / lgwks_macros 3.0.0 - 2026-12-16: [notes](CHANGELOG.md)
 - lgwks_gpu 0.1.0 - 2026-12-15: [notes](docs/governance/ledger-2026-12-10.md)
 - lgwks_std 8.1.0 / lgwks_deps 9.4.0 / lgwks_auth 0.3.6 / lgwks_bot 13.1.0 - 2026-12-15: [notes](docs/governance/ledger-2026-12-10.md)

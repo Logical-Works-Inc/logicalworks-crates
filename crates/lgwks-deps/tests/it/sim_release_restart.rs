@@ -129,8 +129,8 @@ fn one(sites: &[Site], members: &[Release], seed: u64) -> Result<u64, Box<dyn Er
     Ok(trace.hash())
 }
 
-/// The committed tree agrees with its manifests, the renamed `lgwks_runtime` at
-/// 0.1.0 included, and every seeded restart moves exactly the restarted
+/// The committed tree agrees with its manifests, the renamed `lgwks_runtime` on
+/// the 0.x line it restarted at included, and every seeded restart moves exactly the restarted
 /// member's pins, with the same seed replaying to the same trace.
 #[test]
 fn sim_release_restart_moves_every_pin_of_a_renamed_package() -> TestResult {
@@ -143,8 +143,8 @@ fn sim_release_restart_moves_every_pin_of_a_renamed_package() -> TestResult {
     assert!(
         members
             .iter()
-            .any(|member| member.0 == "lgwks_runtime" && member.1 == "0.1.0"),
-        "the rename restarted lgwks_runtime at 0.1.0: {members:?}"
+            .any(|member| member.0 == "lgwks_runtime" && member.1.starts_with("0.")),
+        "the rename restarted lgwks_runtime on the 0.x line: {members:?}"
     );
     for seed in 0..SEEDS {
         assert_eq!(
