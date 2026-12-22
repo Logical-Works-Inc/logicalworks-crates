@@ -375,3 +375,12 @@ store-success-output = false
 [[profile.ci.overrides]]
 platform = 'cfg(target_os = "macos")'
 default-filter = 'not (binary(sim_review_path) | (package(lgwks_runtime) & binary(it) & test(/^sim_scale::/)))'
+
+# ADR 0127: a workspace slice holds its tests by count, and its few 50 to 72 s
+# simulations decide its wall. Queue run 51096454425: slice 6 held 494 s of
+# tests and ran 171 s, because a long simulation that starts late runs alone
+# at the end. Priority 20 starts them first, so they overlap the short tests.
+# It sits last: an override above that already sets a priority keeps it.
+[[profile.default.overrides]]
+filter = '(package(lgwks_deps) | package(lgwks_std) | package(lgwks_ast)) & test(/(^|::)sim_/)'
+priority = 20
