@@ -69,6 +69,8 @@ text in the clear: run it where you would keep the data itself.
 `StaticEmbedder::fetch` downloads a Model2Vec model from any Hugging Face-layout
 hub or mirror. It keeps a file only from a 200 reached over https at every hop.
 `DEFAULT_MODEL` is `minishlab/potion-retrieval-32M`.
+The loaded model file supplies the vector width, reported by `Embedder::dim`.
+`static_embedder_runs_a_real_model2vec_layout` checks this with a local model.
 
 ## Rules
 

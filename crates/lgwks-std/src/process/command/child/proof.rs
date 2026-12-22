@@ -276,7 +276,8 @@ fn any_member() -> Slot {
 /// [`check`] for every case Kani can draw.
 #[cfg(kani)]
 #[kani::proof]
-#[kani::unwind(4)]
+// Flatten::next steps over three listed slots, and its end takes one more.
+#[kani::unwind(5)]
 fn group_end_kills_every_live_member_and_nothing_else() {
     let two = kani::any::<bool>();
     let case = Case {
