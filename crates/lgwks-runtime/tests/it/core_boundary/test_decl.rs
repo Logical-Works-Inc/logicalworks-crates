@@ -261,7 +261,7 @@ fn a_module_below_a_test_module_is_test_code_and_a_shipped_tests_file_is_not() {
 
 #[test]
 /// Source: `src/sim_cap.rs` and `src/rt/sim_one_driver.rs` are declared by `#[path]` from `cap.rs`
-/// and `rt/runtime.rs`, and the `world-bench` bin includes `../world.rs` that `lib.rs` gates with
+/// and `rt/runtime.rs`, and a bin may include by `#[path]` a module that `lib.rs` gates with
 /// `cfg(test)`. Requirement: a `#[path]` declaration is found by the file it names, whatever the
 /// module is called; and a file one place gates and another ships, with the files below it, is read.
 fn a_path_declaration_decides_and_a_bin_that_includes_a_module_ships_it() {
@@ -277,29 +277,29 @@ fn a_path_declaration_decides_and_a_bin_that_includes_a_module_ships_it() {
     let plain = "#[path = \"sim_cap.rs\"]\nmod sim_cap;\n";
     let shipped = planted(&[("cap.rs", plain), ("sim_cap.rs", "")]);
     assert!(!is_test_file("sim_cap.rs", &shipped));
-    let world = [
+    let gated_module = [
         (
             "lib.rs",
-            "#[cfg(all(test, feature = \"wire\"))]\nmod world;\n",
+            "#[cfg(all(test, feature = \"wire\"))]\nmod trial;\n",
         ),
-        ("world.rs", "mod state;\n"),
-        ("world/state.rs", ""),
+        ("trial.rs", "mod state;\n"),
+        ("trial/state.rs", ""),
     ];
-    let test_only = planted(&world);
-    assert!(is_test_file("world.rs", &test_only));
-    assert!(is_test_file("world/state.rs", &test_only));
-    let mut files = world.to_vec();
+    let test_only = planted(&gated_module);
+    assert!(is_test_file("trial.rs", &test_only));
+    assert!(is_test_file("trial/state.rs", &test_only));
+    let mut files = gated_module.to_vec();
     files.push((
-        "bin/world_bench.rs",
-        "#[path = \"../world.rs\"]\nmod world;\n",
+        "bin/trial_bench.rs",
+        "#[path = \"../trial.rs\"]\nmod trial;\n",
     ));
     let included = planted(&files);
     assert!(
-        !is_test_file("world.rs", &included),
+        !is_test_file("trial.rs", &included),
         "a bin that includes the module ships it"
     );
     assert!(
-        !is_test_file("world/state.rs", &included),
+        !is_test_file("trial/state.rs", &included),
         "so the files below it ship too"
     );
 }
@@ -321,7 +321,7 @@ const FORMS: [(&str, bool); 11] = [
 ];
 
 /// A parent module of a layer below the script layer, and the upper module its import names.
-const PARENTS: [(&str, &str); 3] = [("rt", "script"), ("ecs", "task"), ("session", "script")];
+const PARENTS: [(&str, &str); 3] = [("rt", "script"), ("ecs", "task"), ("interface", "script")];
 
 /// Names a file may carry, which say nothing about it.
 const NAMES: [&str; 5] = ["test_gate", "sim_gate", "tests", "test_x", "gate_helper"];

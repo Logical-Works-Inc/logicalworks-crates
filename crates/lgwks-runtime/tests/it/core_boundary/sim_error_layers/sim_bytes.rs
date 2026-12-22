@@ -8,7 +8,6 @@ use lgwks_runtime::app_error::BotError;
 use lgwks_runtime::ecs::EcsError;
 use lgwks_runtime::error::{DispatchCertainty, KernelError, RetryClass};
 use lgwks_runtime::script::FlowError;
-use lgwks_runtime::session::SessionError;
 use lgwks_runtime::task::StoreError;
 
 use super::{DRAWS, Fields, Hash, Kind, LIMIT, Route, Spec, TestResult, replays, replays_total};
@@ -47,7 +46,7 @@ struct Case {
     floor: usize,
 }
 
-/// Hostile and 64 KiB names through five layers: never a panic, never a raw
+/// Hostile and 64 KiB names through four layers: never a panic, never a raw
 /// control character in a line, never a field cut short.
 pub(super) fn sim_weird_bytes(seed: u64) -> u64 {
     let mut rng = Rng::new(seed);
@@ -69,7 +68,7 @@ pub(super) fn sim_weird_bytes(seed: u64) -> u64 {
             condition: owner.clone(),
             argument_parse: asked.clone(),
         };
-        let malformed = SessionError::MalformedFlow { cause: asked };
+        let malformed = EcsError::MalformedSpec { cause: asked };
         let cases = [
             Case {
                 error: BotError::from(FlowError::from(tenant)),
@@ -261,7 +260,7 @@ pub(super) fn sim_fat_finger(seed: u64) -> Hash {
                 field: "",
                 cause: String::new(),
             }),
-            BotError::from(SessionError::MalformedFlow {
+            BotError::from(EcsError::MalformedSpec {
                 cause: String::new(),
             }),
             BotError::from(EcsError::UnknownCondition {

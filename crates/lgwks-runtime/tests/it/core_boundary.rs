@@ -10,7 +10,7 @@
 //!   owns its state; only the test oracle of `ecs/tests/sim_state.rs` names
 //!   it), and
 //! - a core module (`ecs`, `verb`, `cap`, `gate`, `effect`, `journal`,
-//!   `error`, `clock`, `spec`, `world`) that names tokio, axum, or the crate's `rt`,
+//!   `error`, `clock`, `spec`) that names tokio, axum, or the crate's `rt`,
 //!   `task`, `script` or `domain` modules.
 //!
 //! It also holds ADR 0053 decision 5, "no `catch_unwind`": the files that still
@@ -19,7 +19,7 @@
 //!
 //! It holds the layer rule of #990, "a lower layer's error never names an upper
 //! one": every top-level module sits in one of the [`LAYERS`], and a kernel
-//! module (the lowest layer) that names the world, the session or the stability
+//! module (the lowest layer) that names the world, the interface or the stability
 //! monitor is refused, so an error type cannot drift upward by an import.
 //!
 //! #991 widens it to every layer: a file names no module of a higher layer, and
@@ -71,8 +71,8 @@ mod sim_shipped_view;
 mod guide_substrate;
 
 /// The modules ADR 0006 names as the core.
-const CORE: [&str; 10] = [
-    "ecs", "verb", "cap", "gate", "effect", "journal", "error", "clock", "spec", "world",
+const CORE: [&str; 9] = [
+    "ecs", "verb", "cap", "gate", "effect", "journal", "error", "clock", "spec",
 ];
 
 /// What a core module may not name: the driver and the stacks that sit on it.
@@ -123,11 +123,11 @@ const LAYERS: [Layer; 7] = [
     },
     Layer {
         name: "world",
-        modules: &["ecs", "registry", "spec", "verb", "world"],
+        modules: &["ecs", "registry", "spec", "verb"],
     },
     Layer {
-        name: "session",
-        modules: &["interface", "language", "semantic", "session"],
+        name: "interface",
+        modules: &["interface"],
     },
     Layer {
         name: "script",
@@ -157,8 +157,8 @@ const LAYERS: [Layer; 7] = [
 const KERNEL: &str = "kernel";
 
 /// What a kernel module may not name by a relative path, which a `super::` chain
-/// reaches without `crate::`: the session and the ECS engine.
-const KERNEL_SUPER: [&str; 2] = ["super::session", "super::ecs"];
+/// reaches without `crate::`: the interface and the ECS engine.
+const KERNEL_SUPER: [&str; 2] = ["super::interface", "super::ecs"];
 
 /// The drivers no kernel module may name.
 const KERNEL_DRIVERS: [&str; 2] = ["tokio", "axum"];
@@ -314,13 +314,6 @@ fn a_planted_driver_import_in_the_core_is_refused() {
         edges("ecs/bot.rs", "use lgwks_deps::axum::Router;").len(),
         1
     );
-    assert_eq!(
-        edges("world/state.rs", "use crate::rt::runtime::Runtime;"),
-        vec![String::from(
-            "world/state.rs:1: core module names crate::rt"
-        )],
-        "the owned world (ADR 0055) is a core module"
-    );
 }
 
 #[test]
@@ -422,13 +415,13 @@ fn test_code_is_a_caller_and_production_code_above_it_is_still_read() {
 }
 
 #[test]
-/// #990's falsifier: a kernel error file that imports the session or the world,
+/// #990's falsifier: a kernel error file that imports the interface or the world,
 /// absolutely or relatively, is refused with the exact path it named.
 fn a_kernel_error_naming_an_upper_layer_is_refused() {
     assert_eq!(
-        edges("error.rs", "use crate::session::Terminal;"),
+        edges("error.rs", "use crate::interface::Element;"),
         vec![String::from(
-            "error.rs:1: kernel module names crate::session"
+            "error.rs:1: kernel module names crate::interface"
         )],
     );
     assert_eq!(
@@ -438,8 +431,10 @@ fn a_kernel_error_naming_an_upper_layer_is_refused() {
         )],
     );
     assert_eq!(
-        edges("cas.rs", "use crate::world::WorldError;"),
-        vec![String::from("cas.rs:1: kernel module names crate::world")],
+        edges("cas.rs", "use crate::registry::Table;"),
+        vec![String::from(
+            "cas.rs:1: kernel module names crate::registry"
+        )],
         "every kernel module is held, not only the error"
     );
     assert_eq!(
@@ -470,12 +465,12 @@ fn kernel_file(draw: u32) -> &'static str {
 /// The upper-layer path drawn by `draw`, which no kernel module may name.
 fn upper_path(draw: u32) -> &'static str {
     match draw {
-        0 => "crate::session",
+        0 => "crate::interface",
         1 => "crate::ecs",
         2 => "crate::spec",
         3 => "crate::stability",
-        4 => "crate::world",
-        5 => "super::session",
+        4 => "crate::registry",
+        5 => "super::interface",
         _ => "super::ecs",
     }
 }
@@ -483,7 +478,7 @@ fn upper_path(draw: u32) -> &'static str {
 /// A file outside the kernel, drawn by `draw`, which may name the world.
 fn upper_file(draw: u32) -> &'static str {
     match draw {
-        0 => "session/runner.rs",
+        0 => "interface/scoring.rs",
         1 => "task/host.rs",
         2 => "domain/gh/verbs.rs",
         3 => "script/error.rs",
@@ -530,16 +525,16 @@ fn sim_a_planted_upper_import_is_refused_in_every_kernel_module() {
 fn a_kernel_module_naming_the_kernel_or_a_neighbour_word_is_not_refused() {
     assert!(edges("error.rs", "use crate::cap::Cap;").is_empty());
     assert!(edges("error/display.rs", "use super::class::RetryClass;").is_empty());
-    assert!(edges("error.rs", "/// see crate::session // and crate::ecs").is_empty());
+    assert!(edges("error.rs", "/// see crate::interface // and crate::ecs").is_empty());
     assert!(edges("gate.rs", "use crate::specimen::Page;").is_empty());
     assert!(edges("gate.rs", "use super::ecs_like::Page;").is_empty());
     assert!(
-        edges("session/error.rs", "use crate::error::KernelError;").is_empty(),
-        "the session layer wraps the kernel's error"
+        edges("script/error.rs", "use crate::error::KernelError;").is_empty(),
+        "the script layer wraps the kernel's error"
     );
     assert!(edges("ecs/error.rs", "use crate::error::KernelError;").is_empty());
     assert!(
-        edges("session/runner.rs", "use crate::ecs::EcsError;").is_empty(),
+        edges("script/scope.rs", "use crate::ecs::EcsError;").is_empty(),
         "an upper layer names the layer below it"
     );
 }
@@ -617,12 +612,8 @@ fn a_planted_upward_import_is_refused_in_every_layer() -> Result<(), Box<dyn Err
             "dist_lease/tcp.rs",
         ],
         &["rt/runtime.rs", "rt/sync.rs", "rt/task.rs"],
-        &["ecs/bot.rs", "registry/table.rs", "world/state.rs"],
-        &[
-            "session/runner.rs",
-            "interface/model.rs",
-            "language/lexicon.rs",
-        ],
+        &["ecs/bot.rs", "registry/table.rs", "spec/erase.rs"],
+        &["interface/model.rs", "interface/scoring.rs"],
         &["script/error.rs", "task/host.rs", "proposal/plan.rs"],
         &["domain/gh/verbs.rs", "review/pr.rs", "stability/monitor.rs"],
     ];
@@ -720,7 +711,7 @@ fn a_stale_layer_exception_is_refused() {
         layer: "rt",
         module: String::from("script"),
     }];
-    let stale = layer_edges::stale(&[("rt/sweep.rs", "session")], &held);
+    let stale = layer_edges::stale(&[("rt/sweep.rs", "interface")], &held);
     assert_eq!(stale.len(), 1);
     assert!(
         stale
@@ -729,7 +720,7 @@ fn a_stale_layer_exception_is_refused() {
         "{stale:?}"
     );
     assert!(layer_edges::stale(&[("rt/sweep.rs", "script")], &held).is_empty());
-    let unlisted = layer_edges::unlisted(&[("rt/sweep.rs", "session")], &held);
+    let unlisted = layer_edges::unlisted(&[("rt/sweep.rs", "interface")], &held);
     assert_eq!(unlisted.len(), 1, "an edge no entry names is refused");
     assert!(layer_edges::unlisted(&[("rt/sweep.rs", "script")], &held).is_empty());
     assert_eq!(

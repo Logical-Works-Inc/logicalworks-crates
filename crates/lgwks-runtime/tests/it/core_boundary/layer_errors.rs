@@ -2,7 +2,7 @@
 //! through each layer that wraps it by `From`, unchanged, and the app layer's
 //! `BotError` names the layer that raised it.
 //!
-//! The in-crate tests prove the kernel, world and session wrappers where they
+//! The in-crate tests prove the kernel and world wrappers where they
 //! are defined; this proves the two that only the public surface reaches, the
 //! script layer's `FlowError` and the app layer's `BotError`, and that a
 //! failure keeps its retry class, its dispatch certainty and its rendered line
@@ -12,7 +12,6 @@ use lgwks_runtime::app_error::BotError;
 use lgwks_runtime::ecs::EcsError;
 use lgwks_runtime::error::{DispatchCertainty, KernelError, RetryClass};
 use lgwks_runtime::script::FlowError;
-use lgwks_runtime::session::SessionError;
 
 use crate::sim::{Rng, Trace};
 
@@ -92,10 +91,6 @@ enum Raised {
     WorldCarrying,
     /// The world layer's own refusal.
     WorldOwn,
-    /// A kernel failure through the session layer.
-    SessionCarrying,
-    /// The session layer's own refusal.
-    SessionOwn,
     /// A kernel failure through the world layer into a flow.
     FlowCarrying,
     /// The script layer's own refusal.
@@ -105,13 +100,11 @@ enum Raised {
 impl Raised {
     /// A layer drawn from `rng`.
     fn draw(rng: &mut Rng) -> Self {
-        match rng.below(7) {
+        match rng.below(5) {
             0 => Self::Kernel,
             1 => Self::WorldCarrying,
             2 => Self::WorldOwn,
-            3 => Self::SessionCarrying,
-            4 => Self::SessionOwn,
-            5 => Self::FlowCarrying,
+            3 => Self::FlowCarrying,
             _ => Self::FlowOwn,
         }
     }
@@ -123,11 +116,6 @@ impl Raised {
             Self::Kernel => (BotError::from(shape.build(text)), "kernel"),
             Self::WorldCarrying => (BotError::from(EcsError::from(shape.build(text))), "world"),
             Self::WorldOwn => (BotError::from(EcsError::TickInsideRuntime), "world"),
-            Self::SessionCarrying => (
-                BotError::from(SessionError::from(shape.build(text))),
-                "session",
-            ),
-            Self::SessionOwn => (BotError::from(SessionError::SessionTerminated), "session"),
             Self::FlowCarrying => (BotError::from(FlowError::from(shape.build(text))), "script"),
             Self::FlowOwn => (BotError::from(FlowError::failed(text)), "script"),
         }
@@ -136,10 +124,10 @@ impl Raised {
     /// The retry class the failure had before any wrapping.
     fn class(self, shape: Shape, text: &str) -> RetryClass {
         match self {
-            Self::Kernel | Self::WorldCarrying | Self::SessionCarrying | Self::FlowCarrying => {
+            Self::Kernel | Self::WorldCarrying | Self::FlowCarrying => {
                 shape.build(text).retry_class()
             }
-            Self::WorldOwn | Self::SessionOwn | Self::FlowOwn => RetryClass::Never,
+            Self::WorldOwn | Self::FlowOwn => RetryClass::Never,
         }
     }
 }
@@ -149,7 +137,6 @@ pub(super) fn layer_of(error: &BotError) -> &'static str {
     match *error {
         BotError::Kernel(_) => "kernel",
         BotError::World(_) => "world",
-        BotError::Session(_) => "session",
         BotError::Script(_) => "script",
         _ => "an unnamed layer",
     }
@@ -211,22 +198,15 @@ fn a_kernel_failure_wraps_into_the_app_error_unchanged() {
 }
 
 #[test]
-/// The world and session layers wrap into their own arms, never the kernel's,
-/// so a consumer matches on the layer first.
-fn a_world_and_a_session_failure_wrap_into_the_app_error_by_layer() {
+/// The world layer wraps into its own arm, never the kernel's, so a consumer
+/// matches on the layer first.
+fn a_world_failure_wraps_into_the_app_error_by_layer() {
     let world = BotError::from(EcsError::TickInsideRuntime);
     assert!(matches!(
         world,
         BotError::World(EcsError::TickInsideRuntime)
     ));
     assert_eq!(world.retry_class(), RetryClass::Never);
-    let session = BotError::from(SessionError::SessionTerminated);
-    assert!(matches!(
-        session,
-        BotError::Session(SessionError::SessionTerminated)
-    ));
-    assert_eq!(session.retry_class(), RetryClass::Never);
-    assert_eq!(session.dispatch_certainty(), DispatchCertainty::Refused);
 }
 
 #[test]
@@ -308,7 +288,7 @@ fn sim_a_kernel_failure_keeps_its_class_through_the_flow_and_app_layers() {
 }
 
 #[test]
-/// The app error names the layer that raised the failure, whichever of seven
+/// The app error names the layer that raised the failure, whichever of five
 /// routes it took, and the class it had before wrapping.
 fn sim_the_app_error_names_the_layer_that_raised_it() {
     for seed in SEEDS {
@@ -357,14 +337,14 @@ fn wrap_trace(seed: u64) -> u64 {
     trace.hash()
 }
 
-/// Each seed's receipt, pinned from hosted CI's run of
+/// Each seed's receipt, pinned from a Linux run of
 /// `sim_the_same_seed_wraps_the_same_way_and_distinct_seeds_differ`: a later
 /// run that draws or renders a wrap differently fails against them.
 const REPLAY: [u64; 4] = [
-    0x52ad_e7f6_7f8c_6863,
-    0x4e84_7e2e_69a0_23c1,
-    0x51f2_f7d5_5283_2fa2,
-    0x8ce0_6895_813a_f436,
+    0x4138_af33_fc06_bb14,
+    0xa3c1_e436_5f4c_d8ca,
+    0x9050_9945_78f4_8da9,
+    0xa64b_367c_d9a5_fea7,
 ];
 
 #[test]
