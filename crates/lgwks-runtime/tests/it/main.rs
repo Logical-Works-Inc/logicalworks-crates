@@ -71,9 +71,6 @@ mod journal_fixtures;
 #[path = "../support/load.rs"]
 mod load;
 
-#[path = "../support/lock.rs"]
-mod lock;
-
 #[cfg(all(feature = "ecs", feature = "wire"))]
 #[path = "../support/poll.rs"]
 mod poll;
@@ -235,9 +232,6 @@ mod ephemeral;
 #[cfg(feature = "script")]
 #[cfg(any(not(lwc_it_group), lwc_it_group = "g4"))]
 mod estate;
-#[cfg(all(feature = "ecs", feature = "wire", feature = "ron"))]
-#[cfg(any(not(lwc_it_group), lwc_it_group = "g7"))]
-mod flow_ron;
 #[cfg(any(not(lwc_it_group), lwc_it_group = "g5"))]
 mod gh_binding;
 #[cfg(any(not(lwc_it_group), lwc_it_group = "g2"))]
@@ -379,10 +373,6 @@ mod serve_openapi;
 #[cfg(feature = "edge")]
 #[cfg(any(not(lwc_it_group), lwc_it_group = "g4"))]
 mod serve_process;
-#[cfg(any(not(lwc_it_group), lwc_it_group = "g3"))]
-mod session;
-#[cfg(any(not(lwc_it_group), lwc_it_group = "g5"))]
-mod session_front_door;
 #[cfg(all(feature = "ecs", feature = "wire"))]
 #[cfg(any(not(lwc_it_group), lwc_it_group = "g8"))]
 mod sim_append_verdict;
@@ -473,8 +463,6 @@ mod sim_journal_tail;
 mod sim_keyed;
 #[cfg(any(not(lwc_it_group), lwc_it_group = "g8"))]
 mod sim_landlock;
-#[cfg(any(not(lwc_it_group), lwc_it_group = "g7"))]
-mod sim_language;
 #[cfg(all(feature = "ecs", feature = "wire"))]
 #[cfg(any(not(lwc_it_group), lwc_it_group = "g6"))]
 mod sim_network;
@@ -579,8 +567,6 @@ mod sim_serve;
 #[cfg(feature = "edge")]
 #[cfg(any(not(lwc_it_group), lwc_it_group = "g7"))]
 mod sim_serve_hop;
-#[cfg(any(not(lwc_it_group), lwc_it_group = "g5"))]
-mod sim_session_front_door;
 #[cfg(any(not(lwc_it_group), lwc_it_group = "g5"))]
 mod sim_skew;
 #[cfg(all(feature = "ecs", feature = "wire"))]

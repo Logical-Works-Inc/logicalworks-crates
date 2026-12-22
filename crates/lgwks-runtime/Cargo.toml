@@ -32,15 +32,15 @@ keywords = ["orchestration", "workflow", "ecs", "agent", "automation"]
 # and the four verbs are reachable and that a process description is not. A
 # default carrying `net`, `process`, `fs`, `signal` or `inspect` fails both: it
 # cannot compile for the boundary target, and it would make the row's claim false
-# rather than untested. `ecs`, `trace`, `wire` and `ron` are default-on because
+# rather than untested. `ecs`, `trace` and `wire` are default-on because
 # every capability the estate owns is on by default (ADR 0003, #732): the ECS
 # substrate is how a bot executes, the trace macros are the observability path,
-# and the wire and RON encodings are what the journal and the session persist.
-# All four build for the boundary target, and `default-features = false` opts a
+# and the wire encoding is what the journal persists through.
+# All three build for the boundary target, and `default-features = false` opts a
 # process-only consumer out of every one of them (#687). Every other capability
 # is one feature away, `full` carries all of them, and the suite runs `full`
 # so none rots.
-default = ["script", "ecs", "trace", "wire", "ron"]
+default = ["script", "ecs", "trace", "wire"]
 rt = ["lgwks_deps/tokio"]
 time = ["rt", "lgwks_deps/tokio-time"]
 # The supervisor `sync` carries bounds its runs' budgets with a timer, so the
@@ -158,9 +158,6 @@ trace = ["lgwks_std/trace"]
 # `wire`: the zero-copy wire encoding (`lgwks_std::wire`). Default-on because
 # the journal, the tenant store and the effect keys persist through it.
 wire = ["lgwks_std/wire"]
-# `ron`: the human-facing document notation (`lgwks_std::ron`). Default-on
-# because `FlowSpec` reads it beside JSON.
-ron = ["lgwks_std/ron"]
 # `legacy`: the `lgwks_std` legacy format codecs (EBCDIC, decimal, copybook,
 # CFB/VBA, Access, fax), reached through `script!` flows. Default-off because
 # it is a migration surface, not orchestration; `full` turns it on so the gate
@@ -202,7 +199,6 @@ full = [
     "ecs",
     "trace",
     "wire",
-    "ron",
     "testing",
     "sealed",
     "legacy",
@@ -212,10 +208,10 @@ full = [
 # `json`, `hash` and `trace` are the vocabulary every build speaks: JSON for the
 # documents, BLAKE3 for the content identities, and the tracing facade for the
 # diagnostics. Default features are off and exactly these three are named, so a
-# process-only consumer compiles no TLS stack, no archive format, no RON and no
+# process-only consumer compiles no TLS stack, no archive format and no
 # subscriber (#687). `net` adds `lgwks_std/http`, `process` adds
-# `lgwks_std/process`, `ephemeral` adds `lgwks_std/random`, `wire` and `ron`
-# carry the encodings; each gated module implies the feature it reads through.
+# `lgwks_std/process`, `ephemeral` adds `lgwks_std/random`, `wire` carries
+# the encoding; each gated module implies the feature it reads through.
 lgwks_std = { workspace = true, default-features = false, features = ["json", "hash", "trace", "random"] }
 # Optional: each driver feature (`tokio-*` and the rest) enables this
 # dependency for its own edge when it is on. The `ecs` substrate needs none of
@@ -445,11 +441,3 @@ required-features = ["ecs", "wire"]
 name = "command-journal"
 path = "src/bin/command_journal.rs"
 required-features = ["edge", "ephemeral"]
-
-# The owned world's matched-workload measurement (ADR 0055, #1002). It compiles `src/world` in by path
-# because the module stays private to the crate until the cell uses it (#1004), which removes this bin's
-# include and the `cfg(test)` on the module together.
-[[bin]]
-name = "world-bench"
-path = "src/bin/world_bench.rs"
-required-features = ["wire"]
