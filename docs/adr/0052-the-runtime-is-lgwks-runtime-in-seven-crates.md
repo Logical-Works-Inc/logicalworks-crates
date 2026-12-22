@@ -2,6 +2,9 @@
 
 Status: **accepted**, 2026-11-14, for #988 under #984. The `lgwks_session` carve was dropped with its modules, 2026-12-21 (#1271).
 
+Approved-By: AskUserQuestion 06f59601-1479-51af-9c23-52b8ec725c03/toolu_01LCQDF4dK5zEoW1LFJFwGaY
+Director answer: "Publish 0.2.0 (Recommended)", for `lgwks_runtime` 0.2.0, 2026-12-22.
+
 Stakeholders: the Director; every consumer that names `lgwks_bot` today; the agent of each carve leaf (N2 to N12).
 Concerns: the crate is a runtime and its name says "bot"; one crate of 141,902 source lines rebuilds whole on every
 edit; the core boundary is a source-reading test, not a build edge.

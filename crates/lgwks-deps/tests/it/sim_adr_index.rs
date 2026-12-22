@@ -191,3 +191,55 @@ fn every_node_a_record_decides_is_a_candidate_architecture_row() -> TestResult {
     assert!(checked >= 5, "the Node records were not found: {checked}");
     Ok(())
 }
+
+/// Source: Director 2026-12-02, after three crates shipped where one was meant:
+/// what ships under a public name is the Director's decision, recorded in an
+/// ADR as `Approved-By: AskUserQuestion <session>/<tool id>`. lgwks_runtime
+/// 0.2.0 was refused at `cargo publish` on 2026-12-22 because no approved
+/// record named it. Requirement proved: every workspace member that cargo may
+/// publish is named, in backticks, by a record carrying that approval line.
+#[test]
+fn every_published_crate_is_named_by_an_approved_record() -> TestResult {
+    let mut approved = Vec::new();
+    for entry in fs::read_dir(adr_dir())? {
+        let path = entry?.path();
+        let named = path.file_name().and_then(|name| name.to_str());
+        if !named.is_some_and(is_record) {
+            continue;
+        }
+        let text = fs::read_to_string(&path)?;
+        if text
+            .lines()
+            .any(|line| line.starts_with("Approved-By: AskUserQuestion "))
+        {
+            approved.push(text);
+        }
+    }
+    let crates = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
+    let mut unnamed = BTreeSet::new();
+    for entry in fs::read_dir(crates)? {
+        let manifest = entry?.path().join("Cargo.toml");
+        let Ok(text) = fs::read_to_string(&manifest) else {
+            continue;
+        };
+        if text.lines().any(|line| line.trim() == "publish = false") {
+            continue;
+        }
+        let Some(name) = text
+            .lines()
+            .find_map(|line| line.strip_prefix("name = \""))
+            .and_then(|rest| rest.strip_suffix('"'))
+        else {
+            return Err(format!("{} names no package", manifest.display()).into());
+        };
+        let quoted = format!("`{name}`");
+        if !approved.iter().any(|record| record.contains(&quoted)) {
+            unnamed.insert(name.to_owned());
+        }
+    }
+    if unnamed.is_empty() {
+        Ok(())
+    } else {
+        Err(format!("no approved record names {unnamed:?}").into())
+    }
+}
