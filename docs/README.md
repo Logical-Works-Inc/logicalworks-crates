@@ -44,6 +44,7 @@ To use a crate, start with the [consumer guides](guides/index.md). The table bel
 | [`adr-part-2`](adr/index/part-2.md) | Second part of the ADR index, records 0051 on. |
 | [`adr-0001`](adr/0001-one-rust-reader.md) | ADR 0001: one Rust reader, `lgwks_ast`, with measurements. |
 | [`adr-0002`](adr/0002-scan-routed-through-lgwks-ast.md) | ADR 0002: `scan` reads Rust through `lgwks_ast`, with measurements. |
+| [`ledger-2026-12-10`](governance/ledger-2026-12-10.md) | Governance §5 ledger 2026-12-10: the newest part; §5 lists the rest. |
 | [`ledger-2026-09-28-releases`](governance/ledger-2026-09-28-releases.md) | Release ledger 2026-09-28 to 2026-10-06 and release notes. |
 | [`ledger-2026-09-12`](governance/ledger-2026-09-12.md) | Release ledger 2026-09-13 to 2026-09-30 and standing doctrine. |
 | [`prd`](prd/README.md) | PRD contract (29148) and product requirement index. |
