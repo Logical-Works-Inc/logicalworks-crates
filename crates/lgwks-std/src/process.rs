@@ -393,17 +393,77 @@ pub fn set_cloexec(file_des: std::os::fd::BorrowedFd<'_>) -> io::Result<()> {
     }
 }
 
-/// The directories `ps` is looked up in: the system's own, never the caller's.
+/// The directories `ps` and every other system tool are looked up in: the
+/// system's own, never the caller's.
 ///
 /// `ps` output names the pids a supervisor signals and the start tokens it
-/// trusts, so a `ps` found through an inherited `PATH`, or run with an
-/// inherited `LD_PRELOAD` or `DYLD_INSERT_LIBRARIES`, could steer a kill (#913
-/// item 9, CWE-426). FHS Linux, macOS and the BSDs keep `ps` in one of these
-/// two directories. A host that keeps it elsewhere (NixOS, Guix, Android, a
-/// minimal container) gets `NotFound` from every `ps` reading, which its
-/// callers treat as no reading, never as no process.
+/// trusts, and a confinement wrapper is what holds a child in, so a tool found
+/// through an inherited `PATH`, or run with an inherited `LD_PRELOAD` or
+/// `DYLD_INSERT_LIBRARIES`, could steer a kill or drop a sandbox (#913 item 9,
+/// CWE-426). FHS Linux, macOS and the BSDs keep these tools in one of these two
+/// directories. A host that keeps them elsewhere (NixOS, Guix, Android, a
+/// minimal container) gets `NotFound`, which its callers treat as no reading or
+/// no wrapper, never as a pass.
 #[cfg(all(unix, feature = "process"))]
 const PS_SEARCH_PATH: &str = "/bin:/usr/bin";
+
+/// Where the system keeps `tool`: the first directory of the system's own
+/// search path (`/bin`, then `/usr/bin`) that holds a file by that name.
+///
+/// The caller's `PATH` is never read, so a planted `sh` or `setpriv` earlier on
+/// it is never the one that runs (CWE-426), and a child started with a cleared
+/// `PATH` still finds its gate shell and wrappers.
+///
+/// # Errors
+///
+/// `InvalidInput` when `tool` is empty or holds a `/`, and `NotFound` when no
+/// directory of the system search path holds it.
+///
+/// # Examples
+///
+/// ```
+/// # #[cfg(unix)]
+/// # fn shell() -> std::io::Result<()> {
+/// let shell = lgwks_std::process::system_tool("sh")?;
+/// assert!(shell.is_absolute());
+/// # Ok(())
+/// # }
+/// ```
+#[cfg(all(unix, feature = "process"))]
+pub fn system_tool(tool: &str) -> io::Result<std::path::PathBuf> {
+    system_tool_in(std::ffi::OsStr::new(PS_SEARCH_PATH), tool)
+}
+
+/// [`system_tool`] over the directories `search` names, so a test can show the
+/// lookup reads those and nothing else.
+#[cfg(all(unix, feature = "process"))]
+pub(crate) fn system_tool_in(
+    search: &std::ffi::OsStr,
+    tool: &str,
+) -> io::Result<std::path::PathBuf> {
+    if tool.is_empty() || tool.contains('/') {
+        #[cfg(feature = "trace")]
+        crate::trace::debug!(tool = ?tool, "system_tool: returning an error to the caller");
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("a system tool name must be bare: {tool:?}"),
+        ));
+    }
+    std::env::split_paths(search)
+        .map(|dir| dir.join(tool))
+        .find(|candidate| candidate.is_file())
+        .ok_or_else(|| {
+            #[cfg(feature = "trace")]
+            crate::trace::debug!(tool = ?tool, "system_tool: returning an error to the caller");
+            io::Error::new(
+                io::ErrorKind::NotFound,
+                format!(
+                    "no system directory ({}) holds `{tool}`",
+                    search.to_string_lossy()
+                ),
+            )
+        })
+}
 
 /// Run `ps` with `arguments`, in UTC under the C locale, and return what it printed.
 ///

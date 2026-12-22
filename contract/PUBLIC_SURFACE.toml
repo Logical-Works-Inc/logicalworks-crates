@@ -224,7 +224,6 @@
 "crates/lgwks-runtime/src/json.rs" = 1
 "crates/lgwks-runtime/src/kernel.rs" = 22
 "crates/lgwks-runtime/src/keyed.rs" = 6
-"crates/lgwks-runtime/src/language.rs" = 19
 "crates/lgwks-runtime/src/lib.rs" = 5
 "crates/lgwks-runtime/src/proposal.rs" = 38
 "crates/lgwks-runtime/src/proposal/artifact.rs" = 17
@@ -268,7 +267,8 @@
 "crates/lgwks-runtime/src/rt/supervise/repeat.rs" = 2
 "crates/lgwks-runtime/src/rt/supervise/report.rs" = 28
 "crates/lgwks-runtime/src/rt/supervise/run.rs" = 11
-"crates/lgwks-runtime/src/rt/supervise/supervisor.rs" = 23
+"crates/lgwks-runtime/src/rt/supervise/supervisor.rs" = 15
+"crates/lgwks-runtime/src/rt/supervise/view.rs" = 7
 "crates/lgwks-runtime/src/rt/supervise/world.rs" = 1
 "crates/lgwks-runtime/src/rt/sweep.rs" = 3
 "crates/lgwks-runtime/src/rt/sync.rs" = 3
@@ -316,17 +316,6 @@
 "crates/lgwks-runtime/src/sealed/journal.rs" = 2
 "crates/lgwks-runtime/src/sealed/keys.rs" = 10
 "crates/lgwks-runtime/src/sealed/sweep.rs" = 1
-"crates/lgwks-runtime/src/semantic.rs" = 21
-"crates/lgwks-runtime/src/session.rs" = 10
-"crates/lgwks-runtime/src/session/error.rs" = 2
-"crates/lgwks-runtime/src/session/graph.rs" = 42
-"crates/lgwks-runtime/src/session/limits.rs" = 14
-"crates/lgwks-runtime/src/session/receipt.rs" = 31
-"crates/lgwks-runtime/src/session/resolve.rs" = 18
-"crates/lgwks-runtime/src/session/runner.rs" = 17
-"crates/lgwks-runtime/src/session/runner/answer.rs" = 1
-"crates/lgwks-runtime/src/session/scope.rs" = 26
-"crates/lgwks-runtime/src/session/value.rs" = 13
 "crates/lgwks-runtime/src/skew.rs" = 15
 "crates/lgwks-runtime/src/spec.rs" = 24
 "crates/lgwks-runtime/src/spec/admission.rs" = 13
@@ -466,7 +455,7 @@
 "crates/lgwks-std/src/pattern.rs" = 29
 # +1: the `raise_open_files` re-export, which every HTTP edge sizes its connection cap from (ADR 0111, #1199).
 # +1: the `readable_within` re-export, a test child's stdin wait with a deadline (#1285).
-"crates/lgwks-std/src/process.rs" = 21
+"crates/lgwks-std/src/process.rs" = 22
 "crates/lgwks-std/src/process/capture.rs" = 26
 "crates/lgwks-std/src/process/cgroup.rs" = 10
 # `raise_open_files`: the soft descriptor limit raised within the hard one (ADR 0111, #1199).
@@ -510,6 +499,8 @@
 "crates/lgwks-std/src/legacy/fax.rs" = 4
 "crates/lgwks-std/src/legacy/fax/stream.rs" = 2
 "crates/lgwks-std/src/legacy/limits.rs" = 1
+# `system_tool` is a host lookup below `script!`, so it shows its direct call (CWE-426).
+"crates/lgwks-std/src/process.rs" = 1
 "crates/lgwks-std/src/process/command.rs" = 17
 "crates/lgwks-std/src/process/command/child.rs" = 8
 # One example per digest door (#1184).
@@ -692,6 +683,8 @@
 "crates/lgwks-runtime/src/registry.rs" = 6
 "crates/lgwks-runtime/src/registry/condition.rs" = 2
 "crates/lgwks-runtime/src/rt/supervise.rs" = 1
+# Seven examples, one per read-only door moved from supervisor.rs to view.rs under the size law (#1271).
+"crates/lgwks-runtime/src/rt/supervise/view.rs" = 7
 "crates/lgwks-runtime/src/rt/sweep.rs" = 3
 "crates/lgwks-runtime/src/rt/task.rs" = 2
 "crates/lgwks-runtime/src/rt/time.rs" = 1
@@ -704,16 +697,8 @@
 "crates/lgwks-runtime/src/script/scope/identity.rs" = 6
 "crates/lgwks-runtime/src/sealed/conformance.rs" = 8
 "crates/lgwks-runtime/src/sealed/envelope.rs" = 5
-"crates/lgwks-runtime/src/session.rs" = 1
-"crates/lgwks-runtime/src/session/error.rs" = 2
-"crates/lgwks-runtime/src/session/graph.rs" = 2
-"crates/lgwks-runtime/src/session/limits.rs" = 1
-"crates/lgwks-runtime/src/session/runner.rs" = 1
 # #1248: `read_stable_file` takes the caller's blocking pool, a host input below `script!`, so it shows its direct call.
 "crates/lgwks-runtime/src/stability.rs" = 1
-"crates/lgwks-runtime/src/session/runner/answer.rs" = 1
-"crates/lgwks-runtime/src/session/scope.rs" = 7
-"crates/lgwks-runtime/src/session/value.rs" = 1
 "crates/lgwks-runtime/src/spec.rs" = 1
 "crates/lgwks-runtime/src/spec/admission.rs" = 1
 "crates/lgwks-runtime/src/task/store/sealed_read.rs" = 2

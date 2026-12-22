@@ -11,7 +11,6 @@ use lgwks_runtime::app_error::BotError;
 use lgwks_runtime::ecs::EcsError;
 use lgwks_runtime::error::{DispatchCertainty, KernelError, RetryClass};
 use lgwks_runtime::script::FlowError;
-use lgwks_runtime::session::{JournalError, SessionError};
 use lgwks_runtime::task::StoreError;
 
 use super::{DRAWS, Fields, Hash, Kind, Route, Spec, TestResult, hostile, path, reading, refuse};
@@ -134,11 +133,11 @@ fn sim_error_layers_liar_upstream_cause_text_never_decides_the_retry_class() -> 
 }
 
 /// One step's receipt: the journal is killed at the step the plug names.
-fn record(step: usize, plug: usize, node: &str) -> Result<(), Box<SessionError>> {
+fn record(step: usize, plug: usize, node: &str) -> Result<(), Box<KernelError>> {
     if step == plug {
-        let refusal = Err(Box::new(SessionError::ReceiptNotRecorded {
-            node: node.to_owned(),
-            cause: JournalError::new("run-journal", "the plug was pulled"),
+        let refusal = Err(Box::new(KernelError::EffectIndeterminate {
+            domain: "run-journal".to_owned(),
+            cause: node.to_owned(),
         }));
         lgwks_std::trace::debug!(error = ?refusal.as_ref().err(), "record: the plug was pulled");
         return refusal;
@@ -205,8 +204,8 @@ pub(super) fn sim_pulled_plug(seed: u64) -> Hash {
         if plug < count {
             let node = steps.get(plug).ok_or("the plugged step")?;
             match killed {
-                Err(BotError::Session(SessionError::ReceiptNotRecorded {
-                    node: named, ..
+                Err(BotError::Kernel(KernelError::EffectIndeterminate {
+                    cause: named, ..
                 })) => {
                     assert_eq!(&named, node, "{at}: the kill names its step");
                 }
@@ -293,13 +292,11 @@ fn world_readings(error: &EcsError) -> Vec<Duration> {
 /// The clock readings any arm of `error` carries, in field order.
 fn readings(error: &BotError) -> Vec<Duration> {
     match *error {
-        BotError::Kernel(ref kernel) | BotError::Session(SessionError::Kernel(ref kernel)) => {
-            kernel_readings(kernel)
-        }
+        BotError::Kernel(ref kernel) => kernel_readings(kernel),
         BotError::World(ref world) => world_readings(world),
         BotError::Script(FlowError::Bot { ref source, .. }) => world_readings(source),
         BotError::Script(FlowError::TimedOut { after, .. }) => vec![after],
-        BotError::Session(_) | BotError::Script(_) | _ => Vec::new(),
+        BotError::Script(_) | _ => Vec::new(),
     }
 }
 

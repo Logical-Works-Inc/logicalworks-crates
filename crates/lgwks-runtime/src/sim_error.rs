@@ -15,7 +15,7 @@
 //! - every document-sourced field of a rendered error is escaped;
 //! - each dispatch certainty maps to one retry class, and a domain error's
 //!   class is its certainty's whatever its cause says;
-//! - a kernel failure wrapped through the world, session and app layers keeps
+//! - a kernel failure wrapped through the world and app layers keeps
 //!   its retry class, its certainty and its rendered line (ADR 0061);
 //! - the same seed replays the same renderings and distinct seeds diverge.
 //!
@@ -31,7 +31,6 @@ use crate::cap::{Cap, Demand};
 use crate::ecs::EcsError;
 use crate::error::{DispatchCertainty, Escaped, KernelError, RetryClass};
 use crate::gate::GrantSet;
-use crate::session::SessionError;
 use crate::sim_stream::{DrawError, RECEIPT_START, Stream, fold};
 
 /// The seeds every family replays.
@@ -324,34 +323,22 @@ impl Shape {
 }
 
 #[test]
-/// A kernel failure wrapped through the world layer, the session layer and the
-/// app layer keeps its retry class, its certainty and its rendered line.
+/// A kernel failure wrapped through the world layer and the app layer keeps its retry class, its certainty and its rendered line.
 fn sim_a_kernel_failure_keeps_its_class_through_every_layer() -> Outcome {
     sweep(|seed, stream, text| {
         let shape = Shape::draw(stream)?;
         let bare = shape.build(text);
         let world = EcsError::from(shape.build(text));
-        let session = SessionError::from(shape.build(text));
         let app_world = BotError::from(EcsError::from(shape.build(text)));
-        let app_session = BotError::from(SessionError::from(shape.build(text)));
         let class = bare.retry_class();
         let certainty = bare.dispatch_certainty();
         assert!(matches!(world, EcsError::Kernel(_)), "seed {seed:#x}");
-        assert!(matches!(session, SessionError::Kernel(_)), "seed {seed:#x}");
         assert_eq!(world.retry_class(), class, "seed {seed:#x}: world");
-        assert_eq!(session.retry_class(), class, "seed {seed:#x}: session");
         assert_eq!(app_world.retry_class(), class, "seed {seed:#x}: app world");
-        assert_eq!(
-            app_session.retry_class(),
-            class,
-            "seed {seed:#x}: app session"
-        );
         assert_eq!(world.dispatch_certainty(), certainty, "seed {seed:#x}");
-        assert_eq!(session.dispatch_certainty(), certainty, "seed {seed:#x}");
         assert_eq!(app_world.dispatch_certainty(), certainty, "seed {seed:#x}");
         let line = bare.to_string();
         assert_eq!(world.to_string(), line, "seed {seed:#x}: world line");
-        assert_eq!(session.to_string(), line, "seed {seed:#x}: session line");
         assert_eq!(app_world.to_string(), line, "seed {seed:#x}: app line");
         Ok(())
     })

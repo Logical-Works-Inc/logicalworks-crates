@@ -705,7 +705,7 @@ impl RunStore {
     /// chain would need the head to be re-found by replaying only that run's
     /// frames, and a caller that read one run's records could then not verify
     /// them without reading every other tenant's records too. One file, one
-    /// chain, and the tenant check above is what keeps the reads separated.
+    /// chain, and the tenant check in this fn is what keeps the reads separated.
     ///
     /// The whole of this runs on the storage owner's thread — the in-memory checks,
     /// the fence, the write, the `sync_all` and the fold into the index — so two

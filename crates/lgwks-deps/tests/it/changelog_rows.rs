@@ -481,3 +481,99 @@ fn a_path_pin_is_read_and_a_registry_pin_is_not() {
         [("lgwks_deps".to_owned(), "7.2.0".to_owned())]
     );
 }
+
+/// A consumer pin a living page prints, `name = "req"` or
+/// `name = { version = "req", .. }`, accepts that member's manifest version
+/// under cargo's caret rule. release-pins moves no page, and the 0.2.0 cut left
+/// the getting-started guide at `lgwks_runtime = "0.1"`, which resolves to the
+/// old line. History pages (the changelog, ledgers, ADRs) keep old pins.
+#[test]
+fn every_living_page_pin_accepts_the_manifest_version() -> TestResult {
+    let manifests = CRATES
+        .iter()
+        .map(|directory| identity(directory))
+        .collect::<Result<Vec<Release>, _>>()?;
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let pages = files_under(&root, 6, |name| name.ends_with(".md"), WALK_LIMIT)?;
+    let history = [
+        "CHANGELOG.md",
+        "/docs/changelog/",
+        "/docs/governance/",
+        "/docs/adr/",
+    ];
+    let mut read = 0_usize;
+    for path in &pages {
+        let shown = path.to_string_lossy();
+        if history.iter().any(|part| shown.contains(part)) || shown.contains("/fixtures/") {
+            continue;
+        }
+        for line in fs::read_to_string(path)?.lines() {
+            for release in &manifests {
+                let (name, version) = (&release.0, &release.1);
+                let Some(rest) = line.trim_start().strip_prefix(&format!("{name} = ")) else {
+                    continue;
+                };
+                let rest = rest.trim_start_matches("{ version = ");
+                let Some(req) = rest
+                    .strip_prefix('"')
+                    .and_then(|tail| tail.split('"').next())
+                else {
+                    continue;
+                };
+                read += 1;
+                assert!(
+                    caret_accepts(req, version),
+                    "{shown} pins {name} \"{req}\", which rejects the manifest's {version}"
+                );
+            }
+        }
+    }
+    assert!(
+        read > 3,
+        "read {read} page pins; the walk found none to hold"
+    );
+    Ok(())
+}
+
+/// Whether cargo's caret requirement `req` (`8`, `0.2`, `^7.1.3`) accepts the
+/// full `version`: the parts up to the leftmost nonzero one are fixed, and the
+/// version is at least the requirement padded with zeros.
+fn caret_accepts(req: &str, version: &str) -> bool {
+    let parse = |text: &str| -> Option<Vec<u64>> {
+        text.split('.').map(|part| part.parse().ok()).collect()
+    };
+    let (Some(want), Some(have)) = (parse(req.trim_start_matches('^')), parse(version)) else {
+        return false;
+    };
+    if want.is_empty() || want.len() > 3 || have.len() != 3 {
+        return false;
+    }
+    let mut floor = want.clone();
+    floor.resize(3, 0);
+    let fixed = match want.iter().position(|part| *part != 0) {
+        Some(index) => index,
+        None => want.len().saturating_sub(1),
+    };
+    have.get(..=fixed) == floor.get(..=fixed) && have >= floor
+}
+
+/// The caret reader agrees with cargo on each shape the pages print.
+#[test]
+fn a_caret_requirement_reads_as_cargo_reads_it() {
+    for (req, version, accepted) in [
+        ("8", "8.2.0", true),
+        ("8", "9.0.0", false),
+        ("0.2", "0.2.0", true),
+        ("0.1", "0.2.0", false),
+        ("^7.1.3", "7.1.2", false),
+        ("^7.1.3", "7.4.0", true),
+        ("0.0.3", "0.0.4", false),
+        ("x", "1.0.0", false),
+    ] {
+        assert_eq!(
+            caret_accepts(req, version),
+            accepted,
+            "{req} against {version}"
+        );
+    }
+}

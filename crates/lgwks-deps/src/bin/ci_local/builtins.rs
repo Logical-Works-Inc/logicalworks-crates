@@ -87,7 +87,16 @@ fn collect_rust(
         if skip.contains(&name.as_str()) {
             continue;
         }
-        if path.is_dir() {
+        // `file_type` never follows a link, so a directory link (`up -> ..`) is never
+        // entered and cannot loop the walk or read another checkout.
+        let kind = match entry.file_type() {
+            Ok(kind) => kind,
+            Err(error) => {
+                lgwks_std::trace::debug!(%error, ?path, "an entry's type could not be read");
+                continue;
+            }
+        };
+        if kind.is_dir() {
             collect_rust(&path, skip, found, depth.saturating_add(1))?;
         } else if path.extension().is_some_and(|extension| extension == "rs") {
             found.push(path);

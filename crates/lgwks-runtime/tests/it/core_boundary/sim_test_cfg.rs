@@ -262,8 +262,8 @@ pub(super) fn refusals(file: &str, edges: &[(usize, String)], offset: usize) -> 
 }
 
 /// The rt tenant and the world tenant, each with the upper modules it plants.
-pub(super) const RT: (&str, [&str; 3]) = ("rt/tenancy.rs", ["script", "session", "ecs"]);
-const WORLD: (&str, [&str; 3]) = ("registry/table.rs", ["session", "task", "script"]);
+pub(super) const RT: (&str, [&str; 3]) = ("rt/tenancy.rs", ["script", "interface", "ecs"]);
+const WORLD: (&str, [&str; 3]) = ("registry/table.rs", ["interface", "task", "script"]);
 
 /// One sweep of planted files on `seed`, as its trace hash.
 fn file_sweep(seed: u64, draws: u32) -> Result<u64, Box<dyn Error>> {
@@ -342,18 +342,18 @@ fn sim_planted_files_report_only_their_shipping_imports() -> Result<(), Box<dyn 
     // The shrunk case the lexer got wrong: an rt module never closed hid what
     // followed it; the grammar refuses the file, so it is read whole.
     let open =
-        "#[cfg(test)]\nmod tests {\n    fn brace() -> char { '}' }\nuse crate::session::Thing;";
+        "#[cfg(test)]\nmod tests {\n    fn brace() -> char { '}' }\nuse crate::interface::Thing;";
     assert_eq!(
         upward_refusals("rt/tenancy.rs", open),
         vec![String::from(
-            "rt/tenancy.rs:4: rt module names crate::session"
+            "rt/tenancy.rs:4: rt module names crate::interface"
         )],
     );
-    let closed = format!("{open}\n}}\nuse crate::session::Thing;");
+    let closed = format!("{open}\n}}\nuse crate::interface::Thing;");
     assert_eq!(
         upward_refusals("rt/tenancy.rs", &closed),
         vec![String::from(
-            "rt/tenancy.rs:6: rt module names crate::session"
+            "rt/tenancy.rs:6: rt module names crate::interface"
         )],
     );
     Ok(())
@@ -429,13 +429,15 @@ fn sim_attribute_spellings_fat_finger_never_hide_a_shipped_import() -> Result<()
             let beside = rng.below(2) == 0;
             let mut text = pieces.join("\n");
             if ahead {
-                text = format!("use crate::session::Ahead; {text}");
+                text = format!("use crate::interface::Ahead; {text}");
             }
             text.push_str(if beside { "\n} " } else { "\n}\n" });
             text.push_str(shown);
             let mut want = Vec::new();
             if ahead {
-                want.push(String::from("rt/sync.rs:1: rt module names crate::session"));
+                want.push(String::from(
+                    "rt/sync.rs:1: rt module names crate::interface",
+                ));
             }
             if !hides {
                 let at = line_of(&text, hidden)?;

@@ -504,14 +504,7 @@ pub(super) fn command(confinement: &Confinement, program: &Path) -> io::Result<C
         Confinement::None => Ok(Command::new(program)),
         Confinement::SandboxProfile(ref profile) => {
             profile.validate()?;
-            #[cfg(target_os = "macos")]
-            {
-                Ok(sandbox(profile))
-            }
-            #[cfg(not(target_os = "macos"))]
-            {
-                sandbox(profile)
-            }
+            sandbox(profile)
         }
         Confinement::Landlock(ref rules) => {
             rules.validate()?;
@@ -532,11 +525,13 @@ pub(super) const fn wraps(confinement: &Confinement) -> bool {
 
 /// `sandbox-exec -p <profile>` (macOS): the wrapper confines itself before it
 /// execs the target, so the profile holds the child and everything it forks.
+/// The wrapper comes from the system's own directories, never the caller's
+/// `PATH` (CWE-426).
 #[cfg(target_os = "macos")]
-fn sandbox(profile: &SandboxProfile) -> Command {
-    let mut command = Command::new("/usr/bin/sandbox-exec");
+fn sandbox(profile: &SandboxProfile) -> io::Result<Command> {
+    let mut command = Command::new(lgwks_std::process::system_tool("sandbox-exec")?);
     command.arg("-p").arg(profile.source());
-    command
+    Ok(command)
 }
 
 /// Every other target has no Seatbelt.
@@ -548,9 +543,10 @@ fn sandbox(_profile: &SandboxProfile) -> io::Result<Command> {
     ))
 }
 
-/// The util-linux wrapper that applies Landlock rules and then execs.
+/// The util-linux wrapper that applies Landlock rules and then execs, found in
+/// the system's own directories, never the caller's `PATH` (CWE-426).
 #[cfg(target_os = "linux")]
-const SETPRIV: &str = "/usr/bin/setpriv";
+const SETPRIV: &str = "setpriv";
 
 /// `setpriv --landlock-access fs --landlock-rule path-beneath:<access>:<path>
 /// ... --` (Linux): the wrapper restricts itself and then execs the target,
@@ -558,7 +554,7 @@ const SETPRIV: &str = "/usr/bin/setpriv";
 #[cfg(target_os = "linux")]
 fn landlock(rules: &LandlockRules) -> io::Result<Command> {
     setpriv_supports_landlock()?;
-    let mut command = Command::new(SETPRIV);
+    let mut command = Command::new(lgwks_std::process::system_tool(SETPRIV)?);
     command.arg("--landlock-access").arg("fs");
     for (path, access) in rules.rules() {
         if !path.exists() {
@@ -598,7 +594,14 @@ fn landlock(_rules: &LandlockRules) -> io::Result<Command> {
 fn setpriv_supports_landlock() -> io::Result<()> {
     static SUPPORTED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     let supported = *SUPPORTED.get_or_init(|| {
-        match std::process::Command::new(SETPRIV)
+        let setpriv = match lgwks_std::process::system_tool(SETPRIV) {
+            Ok(setpriv) => setpriv,
+            Err(error) => {
+                lgwks_std::trace::warn!(%error, "no system setpriv: Landlock spawns are refused");
+                return false;
+            }
+        };
+        match std::process::Command::new(setpriv)
             .arg("--help")
             .stdin(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())

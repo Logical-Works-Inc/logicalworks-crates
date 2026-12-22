@@ -31,6 +31,8 @@ use std::path::Path;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::{Mutex, MutexGuard};
 
+use super::system_tool;
+
 /// The most holds one process keeps open. A hold past it is refused as
 /// [`io::ErrorKind::QuotaExceeded`], never buffered.
 const MAX_HOLDS: usize = 65_536;
@@ -241,31 +243,6 @@ impl State {
         self.line = Some(line);
         Ok(())
     }
-}
-
-/// The system tool `name` (the lifeline's `sh`, the ledger's `hdiutil`): the
-/// first such file in the fixed system directories, never one the inherited
-/// `PATH` names (#1266).
-fn system_tool(name: &str) -> io::Result<std::path::PathBuf> {
-    system_tool_in(std::ffi::OsStr::new(super::PS_SEARCH_PATH), name)
-}
-
-/// [`system_tool`] over the directories `search` names, so a test can show the
-/// lookup reads those and nothing else.
-fn system_tool_in(search: &std::ffi::OsStr, name: &str) -> io::Result<std::path::PathBuf> {
-    if let Some(found) = std::env::split_paths(search)
-        .map(|directory| directory.join(name))
-        .find(|candidate| candidate.is_file())
-    {
-        return Ok(found);
-    }
-    let refusal = io::Error::new(
-        io::ErrorKind::NotFound,
-        format!("lifeline: no `{name}` in the system directories"),
-    );
-    #[cfg(feature = "trace")]
-    crate::trace::debug!(%refusal, "system_tool: returning an error to the caller");
-    Err(refusal)
 }
 
 /// The variable that hands the lifeline `hdiutil`'s path, found by

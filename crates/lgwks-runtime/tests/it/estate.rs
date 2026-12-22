@@ -452,7 +452,7 @@ mod durable {
     }
 
     #[test]
-    fn the_smoke_binary_opens_all_four_library_doors() -> TestResult {
+    fn the_smoke_binary_opens_all_three_library_doors() -> TestResult {
         // The doors (#990) on the shipped binary: each prints its proof only when
         // every outcome it asserts held, and a deviation makes the exit non-zero.
         let record = format!(
@@ -467,7 +467,6 @@ mod durable {
         );
         smoke_prints(&[
             record.as_str(),
-            "session door: one re-ask, one routed answer, and an answer after the end refused in ",
             "credential door: a 401 carries its re-grant repair and is never retried",
             stability.as_str(),
         ])

@@ -1,12 +1,12 @@
 # Invariants
 
-The enforced rules, one short line each: rule · why · enforced by. The `invariants` lane reads this file and every
-`crates/*/INVARIANTS.md` and `INVARIANTS-<n>.md` part as one register, and refuses a part past 120 lines counted at
-120 columns (ADR 0040). The crate parts hold the rules of [`lgwks_auth`](crates/lgwks-auth/INVARIANTS.md),
+The enforced rules, one short line each: rule · why · enforced by. The `invariants` lane reads this file and each
+crate's `INVARIANTS.md` files as one register, and refuses a file past 120 lines counted at 120 columns (ADR 0040).
+The crate registers hold the rules of [`lgwks_auth`](crates/lgwks-auth/INVARIANTS.md),
 [`lgwks_std`](crates/lgwks-std/INVARIANTS.md), [`lgwks_deps`](crates/lgwks-deps/INVARIANTS.md),
-[`lgwks_ast`](crates/lgwks-ast/INVARIANTS.md) and `lgwks_runtime` ([part 1](crates/lgwks-runtime/INVARIANTS.md),
-[part 2](crates/lgwks-runtime/INVARIANTS-2.md), [part 3](crates/lgwks-runtime/INVARIANTS-3.md)). Each test file here
-lists its own cases, and the reasoning is in [`docs/invariants-long-form.md`](docs/invariants-long-form.md).
+[`lgwks_ast`](crates/lgwks-ast/INVARIANTS.md) and [`lgwks_runtime`](crates/lgwks-runtime/INVARIANTS.md), which indexes
+its subject parts. Each test file here lists its own cases, and the reasoning is in
+[`docs/invariants-long-form.md`](docs/invariants-long-form.md).
 
 - **INV-DOC-1** A `//!` doc whose `mod` `lib.rs` also documents links through reference definitions with absolute `crate::` paths. · why: run 40206361299, #755 · enforced by: `scripts/doc-lanes.sh`
 - **INV-DOC-2** A doc claim is stated at the level its evidence supports and names the observing test, or the issue that owns the gap. · why: #155, #170 · enforced by: the `doc-citations` lane
@@ -20,7 +20,7 @@ lists its own cases, and the reasoning is in [`docs/invariants-long-form.md`](do
 - **INV-DOC-10** Every skill loads in a harness: frontmatter per the Agent Skills spec, routed, fences tagged, each `rust` block a `lgwks_runtime` doctest, each harness link landing on its own name. · why: ADR 0084 · enforced by: the `skill-hygiene` lane, `sim_skill_hygiene_matches_the_rules`
 - **INV-DEFAULT-1** Each crate's default features carry every capability it owns, unless ADR 0003 records the cost or the target that denies one. · why: #732 · enforced by: the `catalog` lane
 - **INV-CATALOG-1** Every capability has one `contract/CATALOG.toml` row, `docs/catalog.md` is its fresh render, and every owner the std-first gate names has a row. · why: #732 · enforced by: the `catalog` lane
-- **INV-SURFACE-1** A library file declares no more `pub` items than `contract/PUBLIC_SURFACE.toml` allows, none when unlisted, and a stale ceiling is refused. · why: #526, ADR 0021 · enforced by: the `std-first` lane, `check_std_first::surface::tests`
+- **INV-SURFACE-1** A library file declares no more `pub` items than `contract/PUBLIC_SURFACE.toml` allows, none when unlisted, and a stale ceiling is refused. · why: #526, ADR 0021 · enforced by: the `std-first` lane, `check_std_first::surface::tests`, `every_public_surface_row_names_a_file_in_the_tree`
 - **INV-EXAMPLE-1** Direct-use Rust examples without `script!` only shrink: a doc file holds no more than its `[examples]` ceiling. · why: #526 · enforced by: the `std-first` lane, `check_std_first::examples::tests`
 - **INV-SURFACE-2** The `lgwks_runtime` root exports only `script!`, `try_join!`, `domains!`, `script`, `kernel` and `app`; every other item is reached through its module. · why: #1016, ADR 0064 · enforced by: the `std-first` lane (`lib.rs` ceiling 5), `kernel_surface::supported_surface`
 - **INV-FRONT-1** The rustdoc front page of each `lgwks_*` crate opens with the lexicon rendered from `LEXICON`. · why: #526 · enforced by: `lexicon_docs::every_front_page_opens_with_the_lexicon`

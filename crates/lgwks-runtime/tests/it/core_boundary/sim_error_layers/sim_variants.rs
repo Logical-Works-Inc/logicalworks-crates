@@ -9,7 +9,6 @@ use lgwks_runtime::app_error::BotError;
 use lgwks_runtime::ecs::EcsError;
 use lgwks_runtime::error::{DispatchCertainty, RetryClass};
 use lgwks_runtime::script::FlowError;
-use lgwks_runtime::session::{JournalError, SessionError};
 
 use super::{DRAWS, Hash, TestResult, arms, hostile, layer_of, path, reading, refuse, replays};
 use crate::sim::{Rng, Trace};
@@ -128,69 +127,6 @@ fn world(row: u32, over: &Over<'_>) -> Option<Row> {
         _ => return None,
     };
     Some((BotError::from(error), name, retry))
-}
-
-/// The session-layer variant `row`, or `None` past the table.
-fn session(row: u32, over: &Over<'_>) -> Option<Row> {
-    let owned = String::from(over.text);
-    let count = usize::from(over.number);
-    let (error, name) = match row {
-        0 => (
-            SessionError::FlowTooLarge {
-                bytes: count,
-                limit: 64,
-            },
-            "FlowTooLarge",
-        ),
-        1 => (
-            SessionError::MalformedFlow { cause: owned },
-            "MalformedFlow",
-        ),
-        2 => (
-            SessionError::InvalidTransitionTarget {
-                from: owned.clone(),
-                target: owned,
-            },
-            "InvalidTransitionTarget",
-        ),
-        3 => (
-            SessionError::MissingAskRoute {
-                node: owned.clone(),
-                option: owned,
-            },
-            "MissingAskRoute",
-        ),
-        4 => (
-            SessionError::VariableNeverWritten { name: owned },
-            "VariableNeverWritten",
-        ),
-        5 => (
-            SessionError::UnreachableNode { node: owned },
-            "UnreachableNode",
-        ),
-        6 => (SessionError::SessionTerminated, "SessionTerminated"),
-        7 => (
-            SessionError::SessionNotAwaitingAnswer,
-            "SessionNotAwaitingAnswer",
-        ),
-        8 => (SessionError::PredicateTypeMismatch, "PredicateTypeMismatch"),
-        9 => (
-            SessionError::SessionBudgetExceeded {
-                steps: count,
-                budget: 8,
-            },
-            "SessionBudgetExceeded",
-        ),
-        10 => (
-            SessionError::ReceiptNotRecorded {
-                node: owned,
-                cause: JournalError::new("receipts", "closed"),
-            },
-            "ReceiptNotRecorded",
-        ),
-        _ => return None,
-    };
-    Some((BotError::from(error), name, false))
 }
 
 /// The script-layer variant `row`, or `None` past the table.
@@ -354,11 +290,9 @@ pub(super) fn sim_saboteur_world(seed: u64) -> Hash {
     sweep(seed, world, "world", "World")
 }
 
-/// Every session and script variant lands in its own arm and nowhere else.
-pub(super) fn sim_saboteur_session_and_flow(seed: u64) -> Hash {
-    let first = sweep(seed, session, "session", "Session")?;
-    let second = sweep(seed ^ 1, flow, "script", "Script")?;
-    Ok(first ^ second.rotate_left(1))
+/// Every script variant lands in its own arm and nowhere else.
+pub(super) fn sim_saboteur_flow(seed: u64) -> Hash {
+    sweep(seed, flow, "script", "Script")
 }
 
 #[test]
@@ -368,7 +302,7 @@ fn sim_error_layers_saboteur_every_world_variant_maps_to_one_arm() -> TestResult
 }
 
 #[test]
-/// The saboteur sends every session and script variant up and finds none astray.
-fn sim_error_layers_saboteur_every_session_and_flow_variant_maps_to_one_arm() -> TestResult {
-    replays(sim_saboteur_session_and_flow)
+/// The saboteur sends every script variant up and finds none astray.
+fn sim_error_layers_saboteur_every_flow_variant_maps_to_one_arm() -> TestResult {
+    replays(sim_saboteur_flow)
 }

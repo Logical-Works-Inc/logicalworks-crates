@@ -29,7 +29,7 @@ impl Host {
     /// checks its authority, builds its scope, installs the store and assembles
     /// its report — a second copy of any of those is a second definition of what
     /// a resume means. `repair` is the one door that widens authority, and it is a
-    /// parameter rather than a branch, so the admission check below cannot be
+    /// parameter rather than a branch, so the admission check in this fn cannot be
     /// bypassed by a caller that happens to hold a ticket.
     ///
     /// The root budget is charged for **every** run, repair or not, and it is
@@ -73,7 +73,7 @@ impl Host {
         // be refused, which is the opposite of what a caller means. So the
         // identity a run is recorded under is its own first attempt's, and a
         // resume is measured against that.
-        // Read before the match consumes it: the drift check below needs to know
+        // Read before the match consumes it: the drift check in this fn needs to know
         // whether the caller declared this identity or the host derived it, and
         // only the first is a claim about the run.
         let declared = plan.declared().cloned();

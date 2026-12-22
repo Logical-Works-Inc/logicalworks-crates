@@ -60,7 +60,7 @@ says nothing about understanding what a *person* typed, which is the harder half
 A recorded flow asks questions, and the answer arrives as free text with the
 spelling, abbreviations and house vocabulary the person brought.
 
-`language.rs` is that layer. It is built like classic autocomplete and
+`language.rs` was that layer until #1271 deleted it. It was built like classic autocomplete and
 command-and-control recognisers: a **tiered match over a lexicon**, not a model.
 Three ordered tiers: `Exact` (normalized equality, or a learned alias),
 `Phonetic` (Soundex equality) and `Fuzzy` (a blend of `Jaccard` token overlap and

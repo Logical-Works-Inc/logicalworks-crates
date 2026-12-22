@@ -15,8 +15,7 @@
 //! kernel and `std` types only, and no file under `error/` imports a module of
 //! a higher layer (`core_boundary` refuses it). Each higher layer defines the
 //! errors it raises where it raises them and wraps the layers below with a
-//! `From` impl, so `?` does the wrap: `EcsError::Kernel`, `SessionError::Kernel`
-//! and `FlowError::Bot` carry the kernel failure unchanged. The crate-wide
+//! `From` impl, so `?` does the wrap: `EcsError::Kernel` and `FlowError::Bot` carry the kernel failure unchanged. The crate-wide
 //! [`BotError`](crate::app_error::BotError) for a consumer lives in the app layer and is a
 //! sum of those layer errors, never a flat list of variants. A lower layer never
 //! names an upper error (ADR 0061).

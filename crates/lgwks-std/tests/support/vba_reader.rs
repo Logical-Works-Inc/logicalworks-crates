@@ -171,7 +171,7 @@ pub(crate) fn read_container(data: &[u8]) -> Result<Seen, String> {
 }
 
 /// One unit of a chunk built by hand.
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy)]
 pub(crate) enum Op {
     /// One literal byte.
     Literal(u8),
@@ -238,6 +238,13 @@ pub(crate) fn chunk_of(ops: &[Op]) -> Result<Vec<u8>, String> {
 /// What `ops` decode to, copied byte by byte.
 pub(crate) fn replay(ops: &[Op]) -> Vec<u8> {
     let mut out: Vec<u8> = Vec::new();
+    replay_onto(&mut out, ops);
+    out
+}
+
+/// `ops` decoded onto the end of `out`, copied byte by byte as §2.4.1.3.5
+/// does, so a copy may reach back into what `out` already held.
+pub(crate) fn replay_onto(out: &mut Vec<u8>, ops: &[Op]) {
     for op in ops {
         match *op {
             Op::Literal(byte) => out.push(byte),
@@ -250,7 +257,6 @@ pub(crate) fn replay(ops: &[Op]) -> Vec<u8> {
             }
         }
     }
-    out
 }
 
 /// Seeded ops that decode to exactly `target` bytes, copies of every size the

@@ -38,8 +38,8 @@ that every metric returns within `[0.0, 1.0]`.
 
 ## Workstream B: `lgwks_runtime` session and flow runner
 
-New module `crates/lgwks-runtime/src/session.rs` plus `crates/lgwks-runtime/src/session/`
-for its parts. This is a new top-level module. It does not modify
+Deleted on 2026-12-21 (#1271). It was the module `session` of `lgwks_runtime`, with
+a directory for its parts. This is a new top-level module. It does not modify
 `domain::flow`, which remains the linear composition domain and is a different
 job.
 

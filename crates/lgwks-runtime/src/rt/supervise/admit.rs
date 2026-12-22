@@ -506,7 +506,7 @@ impl Supervisor {
     /// allows it.
     pub(super) fn refresh_cleanup_owners(&mut self) {
         // Collected on the first owner that asks, then probed per owner: a pass
-        // over every identity per owner is O(owners * in-flight) on every
+        // over every identity per owner multiplies owners by in-flight tasks on every
         // report read, and a refresh with no absent owner asks nothing.
         let live: std::cell::OnceCell<std::collections::HashSet<TaskId>> =
             std::cell::OnceCell::new();
@@ -538,7 +538,7 @@ impl Supervisor {
     ) {
         // The engine's id is the only identity a `JoinError` carries, which is
         // why the map exists at all; the success path has it in the value too,
-        // and the two agree. Read through `as_ref` so the match below can
+        // and the two agree. Read through `as_ref` so the `match` on `joined` can
         // consume `joined` by value: `as_ref` yields a value of references, so
         // the arms match a value rather than a reference, which this crate's
         // `clippy::pattern_type_mismatch` refuses.

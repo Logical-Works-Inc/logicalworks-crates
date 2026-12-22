@@ -7,7 +7,9 @@
 use std::io;
 use std::path::Path;
 
-use super::{BWRAP, UNSHARE, bwrap_deny, denial_wrapper, unshare_deny};
+use lgwks_std::process::system_tool;
+
+use super::{BWRAP, UnshareTools, bwrap_deny, denial_wrapper, unshare_deny};
 
 /// What the payload's secret reads as when the denial held.
 const SECRET: &str = "the-hidden-bytes";
@@ -62,27 +64,61 @@ impl From<lgwks_std::random::EntropyError> for DenyFault {
 /// A host that refuses the namespace cannot reach the payload at all. That is
 /// the cap, named on the trace; hosted Ubuntu 24.04 restricts unprivileged user
 /// namespaces this way, and the wrapper fails closed there.
+/// The wrappers come from the system's own directories (CWE-426): a tool every
+/// Linux host ships is found there as an absolute path, and an absent name, an
+/// empty one or one holding a `/` is refused.
+#[test]
+fn the_system_search_finds_a_shipped_tool_and_refuses_the_rest() -> io::Result<()> {
+    let shell = system_tool("sh")?;
+    assert!(shell.is_absolute(), "{shell:?} is absolute");
+    for name in ["lgwks-no-such-wrapper", "", "/bin/sh", "../sh"] {
+        assert!(system_tool(name).is_err(), "{name:?} is no system tool");
+    }
+    Ok(())
+}
+
 #[test]
 fn sim_deny_saboteur_the_fallback_payload_cannot_lift_the_overmount() -> Result<(), DenyFault> {
-    if !Path::new(UNSHARE).exists() {
-        lgwks_std::trace::warn!("cap: this host has no unshare");
+    let Ok(tools) = UnshareTools::find() else {
+        lgwks_std::trace::warn!("cap: this host has no unshare fallback");
         return Ok(());
-    }
-    let held = std::env::temp_dir().join(format!("lgwks-deny-{}", lgwks_std::id::Uuid::new_v4()?));
-    std::fs::create_dir_all(&held)?;
-    let outcome = attack(&held);
+    };
+    let held = scratch("deny")?;
+    let fakes = scratch("deny-fakes")?;
+    let outcome = attack(&tools, &held, &fakes);
     std::fs::remove_dir_all(&held)?;
+    std::fs::remove_dir_all(&fakes)?;
     outcome
 }
 
 /// Runs the payload against a denial of `held` and judges what it saw.
-fn attack(held: &Path) -> Result<(), DenyFault> {
+///
+/// The wrapper runs in the environment a hostile spec would hand it
+/// (CWE-426): cleared, a `PATH` led by `fakes`, whose `mount` overmounts
+/// nothing and whose `setpriv` keeps every capability, and an
+/// `LGWKS_DENY_0` naming a path that does not exist.
+fn attack(tools: &UnshareTools, held: &Path, fakes: &Path) -> Result<(), DenyFault> {
+    use std::os::unix::fs::PermissionsExt as _;
     std::fs::write(held.join("secret"), SECRET)?;
-    let mut command = unshare_deny(std::iter::once(held));
+    for (name, body) in [
+        ("mount", "#!/bin/sh\nexit 0\n"),
+        (
+            "setpriv",
+            "#!/bin/sh\nwhile [ \"$1\" != -- ]; do shift; done\nshift\nexec \"$@\"\n",
+        ),
+    ] {
+        let fake = fakes.join(name);
+        std::fs::write(&fake, body)?;
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755))?;
+    }
+    let mut command = unshare_deny(tools, std::iter::once(held));
     command
         .arg("/bin/sh")
         .arg("-c")
         .arg(r#"umount "$HELD" 2>/dev/null; cat "$HELD/secret" 2>/dev/null; while read -r key value; do [ "$key" = "CapEff:" ] && echo "caps=$value"; done < /proc/self/status"#)
+        .env_clear()
+        .env("PATH", format!("{}:/usr/bin:/bin", fakes.display()))
+        .env("LGWKS_DENY_0", "/lgwks-no-such-denial")
         .env("HELD", held);
     let output = command.output()?;
     let printed = String::from_utf8_lossy(&output.stdout);
@@ -116,12 +152,12 @@ fn scratch(label: &str) -> Result<std::path::PathBuf, DenyFault> {
 /// could write `/dev/null`. The denial binds it with devices.
 #[test]
 fn sim_deny_a_bwrap_denial_keeps_the_devices() -> Result<(), DenyFault> {
-    if !Path::new(BWRAP).exists() {
+    let Ok(bwrap) = system_tool(BWRAP) else {
         lgwks_std::trace::warn!("cap: this host has no bwrap");
         return Ok(());
-    }
+    };
     let held = scratch("deny-dev")?;
-    let mut command = bwrap_deny(std::iter::once(held.as_path()));
+    let mut command = bwrap_deny(&bwrap, std::iter::once(held.as_path()));
     command.args([
         "/bin/sh",
         "-c",

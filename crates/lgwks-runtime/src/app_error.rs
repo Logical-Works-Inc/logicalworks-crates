@@ -23,7 +23,6 @@ use crate::script::FlowError;
 use crate::{
     ecs::EcsError,
     error::{DispatchCertainty, KernelError, RetryClass},
-    session::SessionError,
 };
 
 /// Any failure this crate raises, tagged with the layer that raised it.
@@ -56,8 +55,6 @@ pub enum BotError {
     Kernel(KernelError),
     /// A world-layer failure: the verbs, the spec, the registry and the tick.
     World(EcsError),
-    /// A session-layer failure: a flow refused at load, or a session step refused.
-    Session(SessionError),
     /// A script-layer failure: a flow step, located by its path.
     #[cfg(feature = "script")]
     Script(FlowError),
@@ -86,7 +83,6 @@ impl BotError {
         match *self {
             Self::Kernel(ref source) => source.dispatch_certainty(),
             Self::World(ref source) => source.dispatch_certainty(),
-            Self::Session(ref source) => source.dispatch_certainty(),
             #[cfg(feature = "script")]
             Self::Script(ref source) => source.dispatch_certainty(),
         }
@@ -112,7 +108,6 @@ impl BotError {
         match *self {
             Self::Kernel(ref source) => source.retry_class(),
             Self::World(ref source) => source.retry_class(),
-            Self::Session(ref source) => source.retry_class(),
             #[cfg(feature = "script")]
             Self::Script(ref source) => source.retry_class(),
         }
@@ -125,7 +120,6 @@ impl fmt::Display for BotError {
         match *self {
             Self::Kernel(ref source) => fmt::Display::fmt(source, formatter),
             Self::World(ref source) => fmt::Display::fmt(source, formatter),
-            Self::Session(ref source) => fmt::Display::fmt(source, formatter),
             #[cfg(feature = "script")]
             Self::Script(ref source) => fmt::Display::fmt(source, formatter),
         }
@@ -137,7 +131,6 @@ impl std::error::Error for BotError {
         match *self {
             Self::Kernel(ref source) => std::error::Error::source(source),
             Self::World(ref source) => std::error::Error::source(source),
-            Self::Session(ref source) => std::error::Error::source(source),
             #[cfg(feature = "script")]
             Self::Script(ref source) => std::error::Error::source(source),
         }
@@ -155,13 +148,6 @@ impl From<EcsError> for BotError {
     /// Lets `?` carry a world-layer failure up to the app layer unchanged.
     fn from(source: EcsError) -> Self {
         Self::World(source)
-    }
-}
-
-impl From<SessionError> for BotError {
-    /// Lets `?` carry a session-layer failure up to the app layer unchanged.
-    fn from(source: SessionError) -> Self {
-        Self::Session(source)
     }
 }
 

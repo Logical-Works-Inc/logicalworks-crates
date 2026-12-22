@@ -258,8 +258,8 @@ pub struct MemoryJournal {
     /// Without it every append would walk the whole sequence to find the
     /// key's last event, and an append would cost the journal's own length:
     /// measured at 521 ns per append against an empty journal and 50,886 ns
-    /// against 8,000 prior attempts, which is the O(n²) a long-lived bot
-    /// would grind against. The index makes the ladder check constant. Only an
+    /// against 8,000 prior attempts, a cost that grows with every append a
+    /// long-lived bot makes. The index makes the ladder check constant. Only an
     /// append reads it, and appends chain through the wire encoding.
     #[cfg(feature = "wire")]
     ladder: std::collections::HashMap<EffectKey, EventKind>,

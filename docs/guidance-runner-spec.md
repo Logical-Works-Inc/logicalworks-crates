@@ -2,7 +2,8 @@
 
 Continued in: [Workstream A](guidance-runner-spec-workstream-a.md), [Workstream C](guidance-runner-spec-workstream-c.md), [Frontier sweep](guidance-runner-spec-frontier-sweep.md), [Brittleness sweep](guidance-runner-spec-brittleness-sweep.md), [Element resolution](guidance-runner-spec-element-resolution.md).
 
-Status: **landed, kept as the design record.** All three workstreams shipped:
+Status: **landed, then removed in part.** `lgwks_runtime::session` was deleted on
+2026-12-21 (#1271). All three workstreams had shipped:
 `lgwks_std::similarity`, `lgwks_runtime::session` and `contract/INVARIANTS.toml`. The
 corrections below are what the sweeps asked of them, and a correction with no code
 named in this tree is still a target: no `FlowSource` seam, no typed `Flaky`

@@ -71,3 +71,22 @@ on this crate.
 
 The [repository README](https://github.com/Logical-Works-Inc/logicalworks-crates#readme)
 indexes the design documents.
+
+## Architecture: one ECS world, one driver
+
+[ADR 0006](https://github.com/Logical-Works-Inc/logicalworks-crates/blob/HEAD/docs/adr/0006-one-ecs-world-one-tokio-axum-driver.md)
+fixes the shape. One ECS world is the core: a source moving, a run admitted or
+settled, a timer firing is an event written to it, and effects leave through
+the journal. One driver on tokio and axum sits below the world, used only where
+rebuilding the piece makes no sense, and a consumer never names it: it is owned
+through the `lgwks_deps` storefront. Above the world sits `script!`, the
+language an agent or a developer writes in.
+
+The boundary is a test, not a convention: `tests/it/core_boundary.rs` fails the
+build if a core module names the driver or any shipped file names bevy: the
+tick owns its state (W3, #1003), and bevy is only the test oracle its change
+stamps are held to.
+
+This is **not a sandbox**. In-process code can always dial out directly, and
+capability gating is auditable authority, not isolation. A flow's `Tenant` is
+its trusted host's partition key rather than an authenticated identity.

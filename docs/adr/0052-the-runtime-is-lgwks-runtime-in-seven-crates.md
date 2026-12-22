@@ -1,6 +1,6 @@
 # ADR 0052: the runtime is lgwks_runtime in seven crates
 
-Status: **accepted**, 2026-11-14, for #988 under #984.
+Status: **accepted**, 2026-11-14, for #988 under #984. The `lgwks_session` carve was dropped with its modules, 2026-12-21 (#1271).
 
 Stakeholders: the Director; every consumer that names `lgwks_bot` today; the agent of each carve leaf (N2 to N12).
 Concerns: the crate is a runtime and its name says "bot"; one crate of 141,902 source lines rebuilds whole on every
@@ -44,7 +44,7 @@ lgwks_std
                     cas, tenant_store, dist_lease, broker, retry        (no async driver)
        ├─ lgwks_rt       runtime, time, sync, task, cancel, supervise, process, tenancy   (tokio lives here)
        ├─ lgwks_world    the owned ECS world, verb, spec, registry, bot tick, projection   (no driver)
-       └─ lgwks_session  session, language, semantic, interface
+       └─ lgwks_session  session, language, semantic, interface  (dropped 2026-12-21, #1271)
   lgwks_rt + lgwks_world
        ├─ lgwks_script   script, task, proposal
        └─ lgwks_domains  domain/*, idempotent, inspect, review, frontier, stability, keyed
@@ -74,7 +74,7 @@ lgwks_std
   wall, against the table above.
 - The rename (N2, #989) needs a Director prompt that names `ci.yml`, `pages.yml` and `AGENTS.md`. The publish
   (N13, #1000) needs a Director publish order.
-- Open: whether `lgwks_session` stays in this workspace, decided once #993 lists its callers.
+- Closed 2026-12-21: `lgwks_session` is not carved; its modules were deleted (#1271).
 
 ## Correspondence
 

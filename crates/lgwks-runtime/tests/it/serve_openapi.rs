@@ -41,7 +41,7 @@ fn demo_apps_routes() -> Result<Vec<TypedRoute>, String> {
     Ok(apps_routes(store, registry, held))
 }
 
-/// A stub descriptor for a test route below the tenant prefix.
+/// An undocumented descriptor for a test route below the tenant prefix.
 fn stub_descriptor(path: &str) -> Result<RouteDescriptor, String> {
     RouteDescriptor::new(
         RouteMethod::Post,
@@ -49,7 +49,7 @@ fn stub_descriptor(path: &str) -> Result<RouteDescriptor, String> {
         "serve_openapi::test_route",
         "A test route of the OpenAPI parity suite.",
         AuthPosture::TenantEdge,
-        DocStatus::Stub,
+        DocStatus::Undocumented,
     )
     .map_err(|error| format!("the test descriptor is refused: {error}"))
 }
@@ -103,7 +103,7 @@ fn cost_route(path: &str) -> Result<TypedRoute, String> {
         "serve_openapi::cost_route",
         "A cost-probe route of the OpenAPI parity suite.",
         AuthPosture::TenantEdge,
-        DocStatus::Stub,
+        DocStatus::Undocumented,
     )
     .map_err(|error| format!("the cost descriptor is refused: {error}"))?;
     Ok(TypedRoute::new(RouteMethod::Post, path, ok_body).describe(descriptor))
@@ -229,7 +229,7 @@ fn serve_openapi_emit_is_valid_openapi_31_skeleton() -> Result<(), String> {
     Ok(())
 }
 
-/// Requirement: a stub renders a valid placeholder instead of an empty map.
+/// Requirement: an undocumented route renders a valid placeholder instead of an empty map.
 ///
 /// Ports the kernel `stub_responses_synthesize_a_default`: the apps routes
 /// ship as stubs, and every one still carries a `default` response with a
@@ -244,7 +244,7 @@ fn serve_openapi_stub_responses_synthesize_a_default() -> Result<(), String> {
             operation
                 .get("x-doc-status")
                 .and_then(|status| status.as_str()),
-            Some("stub"),
+            Some("undocumented"),
             "a stub operation carries its maturity marker"
         );
         let default = operation
@@ -331,7 +331,7 @@ fn serve_openapi_parity_boundaries_refuse_duplicates_and_relative_paths() -> Res
         "serve_openapi::test_route",
         "A relative test path.",
         AuthPosture::TenantEdge,
-        DocStatus::Stub,
+        DocStatus::Undocumented,
     ) {
         Ok(_) => {
             return Err(String::from("a relative path was admitted"));
@@ -431,14 +431,14 @@ fn serve_openapi_every_operation_declares_its_posture() -> Result<(), String> {
     Ok(())
 }
 
-/// Requirement: acceptable divergence; a stub is documented, not blocked.
+/// Requirement: acceptable divergence; an undocumented route still emits, not blocked.
 ///
 /// Ports the parity gate's acceptable-divergence verdict (minor drift within
 /// policy): routes whose schemas are not yet pinned still emit, marked
-/// `x-doc-status: stub`, so the end-pass fills them without changing the
+/// `x-doc-status: undocumented`, so the end-pass fills them without changing the
 /// generator or the gate.
 #[test]
-fn serve_openapi_stub_status_is_acceptable_not_a_blocker() -> Result<(), String> {
+fn serve_openapi_an_undocumented_status_is_acceptable_not_a_blocker() -> Result<(), String> {
     let descriptor = stub_descriptor("/drafts")?;
     let route = TypedRoute::new(RouteMethod::Post, "/drafts", ok_body).describe(descriptor);
     let routes = std::vec![route];
@@ -451,7 +451,7 @@ fn serve_openapi_stub_status_is_acceptable_not_a_blocker() -> Result<(), String>
             .and_then(|path| path.get("post"))
             .and_then(|post| post.get("x-doc-status"))
             .and_then(|status| status.as_str()),
-        Some("stub"),
+        Some("undocumented"),
         "a stub operation is marked, not blocked"
     );
     Ok(())

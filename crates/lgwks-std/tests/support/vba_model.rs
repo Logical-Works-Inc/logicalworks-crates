@@ -9,23 +9,13 @@ use lgwks_std::legacy::cfb::vba::VbaError;
 use lgwks_std::seeded::Seeded;
 
 use crate::seeded_bytes::{below, next_byte, next_bytes};
+// One hand-built chunk, its container and its verdict, shared with the second reader.
+pub(crate) use crate::vba_reader::{
+    Op, chunk_of as build_chunk, container, replay_onto as replay, said,
+};
 
 /// Decompressed bytes of one chunk (MS-OVBA §2.4.1.1.2).
 pub(crate) const CHUNK: usize = 4096;
-
-/// One unit of a chunk the model codes.
-#[derive(Debug, Clone, Copy)]
-pub(crate) enum Op {
-    /// One literal byte.
-    Literal(u8),
-    /// A copy of `length` bytes from `offset` back.
-    Copy {
-        /// The distance back, one or more.
-        offset: usize,
-        /// The bytes copied, three or more.
-        length: usize,
-    },
-}
 
 /// How a reference decode refused, in the words of the specification.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -76,79 +66,6 @@ pub(crate) fn spec_max_length(difference: usize) -> usize {
     usize::from(u16::MAX.unbounded_shr(spec_bit_count(difference))).saturating_add(3)
 }
 
-/// The token for a copy at `difference` (MS-OVBA §2.4.1.3.19.3).
-fn spec_pack(difference: usize, offset: usize, length: usize) -> Result<u16, String> {
-    let bits = spec_bit_count(difference);
-    let shift = 16_u32.saturating_sub(bits);
-    let stored_offset = u16::try_from(offset.saturating_sub(1))
-        .map_err(|error| format!("offset {offset}: {error}"))?;
-    let stored_length = u16::try_from(length.saturating_sub(3))
-        .map_err(|error| format!("length {length}: {error}"))?;
-    if stored_length > u16::MAX.unbounded_shr(bits) {
-        return refuse(format!(
-            "length {length} does not fit the {bits}-bit width at {difference}"
-        ));
-    }
-    if stored_offset.unbounded_shl(shift).unbounded_shr(shift) != stored_offset {
-        return refuse(format!(
-            "offset {offset} does not fit the {bits}-bit width at {difference}"
-        ));
-    }
-    Ok(stored_offset.unbounded_shl(shift) | stored_length)
-}
-
-/// One compressed chunk of `ops`, header and all.
-pub(crate) fn build_chunk(ops: &[Op]) -> Result<Vec<u8>, String> {
-    let mut data: Vec<u8> = Vec::new();
-    let mut difference = 0_usize;
-    for group in ops.chunks(8) {
-        let mut flags = 0_u8;
-        let mut body: Vec<u8> = Vec::new();
-        for (bit, op) in group.iter().enumerate() {
-            match *op {
-                Op::Literal(byte) => {
-                    body.push(byte);
-                    difference = difference.saturating_add(1);
-                }
-                Op::Copy { offset, length } => {
-                    let shift = u32::try_from(bit).map_err(|error| error.to_string())?;
-                    flags |= 1_u8.unbounded_shl(shift);
-                    body.extend_from_slice(&spec_pack(difference, offset, length)?.to_le_bytes());
-                    difference = difference.saturating_add(length);
-                }
-            }
-        }
-        data.push(flags);
-        data.extend_from_slice(&body);
-    }
-    if data.is_empty() || data.len() > CHUNK {
-        return refuse(format!(
-            "a chunk of {} coded bytes cannot be built",
-            data.len()
-        ));
-    }
-    let size = u16::try_from(data.len().saturating_sub(1)).map_err(|error| error.to_string())?;
-    let mut chunk = (0xb000_u16 | size).to_le_bytes().to_vec();
-    chunk.extend_from_slice(&data);
-    Ok(chunk)
-}
-
-/// What `ops` decode to, copied byte by byte as §2.4.1.3.5 does.
-pub(crate) fn replay(out: &mut Vec<u8>, ops: &[Op]) {
-    for op in ops {
-        match *op {
-            Op::Literal(byte) => out.push(byte),
-            Op::Copy { offset, length } => {
-                for _ in 0..length {
-                    if let Some(&byte) = out.get(out.len().saturating_sub(offset)) {
-                        out.push(byte);
-                    }
-                }
-            }
-        }
-    }
-}
-
 /// Seeded ops that decode to exactly `target` bytes, with copies of every size
 /// the width at each position allows.
 pub(crate) fn reach(state: &mut Seeded, target: usize) -> Vec<Op> {
@@ -194,15 +111,6 @@ pub(crate) fn prefix(variant: usize, state: &mut Seeded) -> Result<(Vec<u8>, Vec
             Ok((build_chunk(&ops)?, out))
         }
     }
-}
-
-/// The container of the signature byte, then `parts` in order.
-pub(crate) fn container(parts: &[&[u8]]) -> Vec<u8> {
-    let mut whole = vec![0x01];
-    for part in parts {
-        whole.extend_from_slice(part);
-    }
-    whole
 }
 
 /// The first `end` bytes of `data`.
@@ -328,13 +236,5 @@ pub(crate) fn class_of(error: &VbaError) -> Option<Class> {
         Some(Class::Oversize)
     } else {
         None
-    }
-}
-
-/// What a codec verdict says, for a failure message.
-pub(crate) fn said(result: &Result<Vec<u8>, VbaError>) -> String {
-    match *result {
-        Ok(ref bytes) => format!("Ok of {} bytes", bytes.len()),
-        Err(ref error) => format!("Err({error})"),
     }
 }

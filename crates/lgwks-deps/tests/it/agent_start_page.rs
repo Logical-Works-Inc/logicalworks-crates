@@ -387,7 +387,8 @@ fn the_publish_order_is_the_dependency_order() -> TestResult {
 }
 
 /// A feature its guide omits is a capability no reader can find: `ecs`, `trace`,
-/// `wire`, `ron`, `legacy`, `testing` and `sealed` were all missing.
+/// `wire`, `ron`, `legacy`, `testing` and `sealed` were all missing. A table row
+/// for a dropped feature (`ron`, gone with the world module) builds nothing.
 #[test]
 fn every_bot_feature_is_in_its_guide() -> TestResult {
     let manifest_text = manifest("lgwks-runtime")?;
@@ -396,13 +397,26 @@ fn every_bot_feature_is_in_its_guide() -> TestResult {
         .split_once("[features]\n")
         .ok_or("the bot manifest has no features")?
         .1;
+    let mut declared = Vec::new();
     for line in section.lines().take_while(|line| !line.starts_with('[')) {
         if let Some((feature, _)) = line.split_once(" = [") {
             assert!(
                 feature == "default" || guide.contains(&format!("`{feature}`")),
                 "docs/guides/lgwks-runtime/features.md omits `{feature}`"
             );
+            declared.push(feature);
         }
+    }
+    let table = guide
+        .split_once("## The full table")
+        .ok_or("no full table")?
+        .1;
+    for row in table.lines().filter_map(|line| line.strip_prefix("| `")) {
+        let (feature, _) = row.split_once('`').ok_or("a row with no closing `")?;
+        assert!(
+            declared.contains(&feature),
+            "features.md lists undeclared `{feature}`"
+        );
     }
     Ok(())
 }

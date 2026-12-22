@@ -31,7 +31,8 @@
 //! passed, but the lifetime is fixed at the mint and a bot mints afresh on
 //! every call, so it bounds a proof in hand rather than a running bot. Narrowing
 //! a running bot is one operation: `Bot::replace_grants` (under `ecs`)
-//! swaps the retained set between ticks, atomically with respect to them, and
+//! swaps the retained set between ticks, never inside one
+//! (`replacing_grants_narrows_a_built_bot_on_its_next_tick`), and
 //! reports the capabilities it withdrew — which the next tick's calls are denied
 //! for. Replacing the caller's set is still not that operation, and the boundary
 //! is spelled out under "Authority is a snapshot" in the crate `README.md`.
@@ -60,7 +61,7 @@
 //! | `script` | on | `script!` and the `script` module; implies `rt`, `time`, `sync`, `macros` and `wire` |
 //! | `ecs` | on | the tick substrate `Bot` executes on (no third-party edge); opt out with `--no-default-features` for a process-only build |
 //! | `trace` | on | the tracing facade; the installer lives in `lgwks_std/trace-install` |
-//! | `wire`, `ron` | on | the wire encoding and the RON document notation the journal and the session persist |
+//! | `wire` | on | the wire encoding the journal persists through |
 //! | `io` | off | reader and writer traits; implies `rt` |
 //! | `net`, `fs` | off | sockets, files; each implies `io` (`net` also `lgwks_std/random` and `lgwks_std/http`) |
 //! | `process` | off | supervised child processes; implies `io`, `sync` and `time` |
@@ -323,9 +324,6 @@ pub mod kernel;
 #[doc(hidden)]
 #[cfg(feature = "time")]
 pub mod keyed;
-/// Language understanding: the tiered lexicon behind the resolver seam.
-#[doc(hidden)]
-pub mod language;
 /// Model output admitted as data: bounded decode, provenance, evidence-gated
 /// completion, bounded repair, tenant-scoped artifacts, and a context checkpoint
 /// (feature `script`).
@@ -434,30 +432,13 @@ pub mod script;
 #[cfg(feature = "sealed")]
 #[doc(hidden)]
 pub mod sealed;
-/// The semantic tier: resolving an utterance a lexicon cannot reach.
-#[doc(hidden)]
-pub mod semantic;
-/// Synchronous validated guidance flows and session runner.
-#[doc(hidden)]
-pub mod session;
 /// The error vocabulary's escaping and retry-class promises, simulated; declared
 /// here because `error.rs` is past the size law.
 #[cfg(test)]
 mod sim_error;
-/// The lexicon resolver's verdicts, simulated; declared here beside the other
-/// in-crate simulations.
-#[cfg(test)]
-mod sim_language;
-/// The semantic tier behind the lexicon, simulated with a scripted embedder.
-#[cfg(test)]
-mod sim_semantic;
 /// The seeded draw stream the in-module simulations share.
 #[cfg(test)]
 mod sim_stream;
-/// The owned world's simulations and properties (ADR 0055, #1002), declared here because `world` is
-/// compiled into the `world-bench` bin by path and a test module inside it would be compiled there too.
-#[cfg(all(test, feature = "wire"))]
-mod sim_world;
 /// Cross-host time: monotonic deadlines, wall timestamps, and the skew bound.
 ///
 /// [`SkewBound`](crate::skew::SkewBound) is how far two honest clocks may disagree;
@@ -527,14 +508,6 @@ pub mod tenant_store;
 /// The four verbs: Observe, Evaluate, Execute, Query. No fifth verb exists.
 #[doc(hidden)]
 pub mod verb;
-/// The owned world: one tenant's columns, change ticks, transactions and snapshots (ADR 0055, #1002).
-///
-/// Private and compiled under test only. Until the cell holds a world (#1004) nothing in the shipped
-/// library calls it, and a private module nothing calls is dead code. The `world-bench` bin includes the
-/// same files by path and calls every item, and the simulations in `sim_world` call them under test.
-/// #1004 removes the `cfg` and the include together.
-#[cfg(all(test, feature = "wire"))]
-mod world;
 
 /// Write orchestration as indented blocks that expand to bounded,
 /// deadline-carrying, tenant-keyed flows over [`script`](mod@script), plus an

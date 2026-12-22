@@ -1,6 +1,6 @@
 # ADR 0055: the owned world is columns, ticks and one hash
 
-Status: **accepted**, 2026-11-14, for #1002 under #985.
+Status: **deprecated**, 2026-12-21: dropped, its code deleted (#1271). Accepted 2026-11-14, for #1002 under #985.
 
 Stakeholders: the Director; the agent of W3 (#1003), W4 (#1004) and W5; an app author on the host.
 Concerns: a tenant state that a cell can clone, log, replay and snapshot; bounded memory per tenant; one proof of
@@ -113,7 +113,7 @@ Samples: 10,000 for `get` and `write-commit`; 1,000 for `batch-commit`; 100 for 
 - ADR 0053 decision 4: `sim_world_dropped_tx_leaves_bytes`.
 - The ceilings: `sim_world_refuses_past_ceiling`. Hostile bytes: `sim_world_hostile_bytes_refused`. Each refusal has
   its variant in `restore_meets_each_defect_with_its_variant` and `replay_meets_each_defect_with_its_variant`.
-- Integrity: `sim_world_saboteur_flipped_byte_in_snapshot_refused`, `sim_world_liar_upstream_snapshot_claims_huge_slots_refused_before_alloc`, `sim_world_giant_and_empty_zero_byte_values_hit_a_ceiling`, `sim_world_foreign_history_at_the_same_tick_refused`.
+- Integrity: four `sim_world_*` sims refused a flipped byte, a lying size, a zero-byte value and a foreign history.
 - `tests/it/core_boundary.rs` holds that `world` names no driver and no `bevy`.
 - Decision 2 of ADR 0053, the shared subscription, is `review only` until W5, owner the agent of W5, dated
   2026-11-14.

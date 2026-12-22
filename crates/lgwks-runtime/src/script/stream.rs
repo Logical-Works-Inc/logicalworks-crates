@@ -76,9 +76,8 @@ impl<T> StreamGate<T> {
     /// counts the refusal.
     pub fn push(&mut self, item: T) -> Result<(), T> {
         if !self.queue.is_full() {
-            // Room was checked above, so a refusal here is unreachable; the
-            // item travels back rather than panics on a path the bound ruled
-            // out.
+            // Room was checked by `is_full`; were `try_push` to refuse anyway,
+            // the item travels back rather than panics.
             return self.queue.try_push(item).map_err(|over| over.into_item());
         }
         match self.policy {

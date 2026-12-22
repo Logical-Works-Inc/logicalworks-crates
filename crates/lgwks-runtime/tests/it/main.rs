@@ -22,6 +22,12 @@
 // a module twice is two copies of every type in it, and clippy refuses it.
 // Each is compiled when any module that uses it is, and those modules
 // `use crate::<fixture>` under the name they already gave it.
+#[cfg(any(
+    feature = "script",
+    feature = "sync",
+    all(feature = "ecs", feature = "wire"),
+    all(feature = "ecs", feature = "rt")
+))]
 #[path = "../sim/bands.rs"]
 mod band_family;
 
@@ -70,9 +76,6 @@ mod journal_fixtures;
 #[cfg(feature = "script")]
 #[path = "../support/load.rs"]
 mod load;
-
-#[path = "../support/lock.rs"]
-mod lock;
 
 #[cfg(all(feature = "ecs", feature = "wire"))]
 #[path = "../support/poll.rs"]
@@ -235,9 +238,6 @@ mod ephemeral;
 #[cfg(feature = "script")]
 #[cfg(any(not(lwc_it_group), lwc_it_group = "g4"))]
 mod estate;
-#[cfg(all(feature = "ecs", feature = "wire", feature = "ron"))]
-#[cfg(any(not(lwc_it_group), lwc_it_group = "g7"))]
-mod flow_ron;
 #[cfg(any(not(lwc_it_group), lwc_it_group = "g5"))]
 mod gh_binding;
 #[cfg(any(not(lwc_it_group), lwc_it_group = "g2"))]
@@ -379,10 +379,6 @@ mod serve_openapi;
 #[cfg(feature = "edge")]
 #[cfg(any(not(lwc_it_group), lwc_it_group = "g4"))]
 mod serve_process;
-#[cfg(any(not(lwc_it_group), lwc_it_group = "g3"))]
-mod session;
-#[cfg(any(not(lwc_it_group), lwc_it_group = "g5"))]
-mod session_front_door;
 #[cfg(all(feature = "ecs", feature = "wire"))]
 #[cfg(any(not(lwc_it_group), lwc_it_group = "g8"))]
 mod sim_append_verdict;
@@ -473,14 +469,15 @@ mod sim_journal_tail;
 mod sim_keyed;
 #[cfg(any(not(lwc_it_group), lwc_it_group = "g8"))]
 mod sim_landlock;
-#[cfg(any(not(lwc_it_group), lwc_it_group = "g7"))]
-mod sim_language;
 #[cfg(all(feature = "ecs", feature = "wire"))]
 #[cfg(any(not(lwc_it_group), lwc_it_group = "g6"))]
 mod sim_network;
 #[cfg(all(feature = "ecs", feature = "wire"))]
 #[cfg(any(not(lwc_it_group), lwc_it_group = "g6"))]
 mod sim_observe_refresh;
+#[cfg(all(feature = "edge", feature = "script"))]
+#[cfg(any(not(lwc_it_group), lwc_it_group = "g7"))]
+mod sim_openapi_wire;
 #[cfg(all(
     feature = "script",
     feature = "ephemeral",
@@ -580,8 +577,6 @@ mod sim_serve;
 #[cfg(any(not(lwc_it_group), lwc_it_group = "g7"))]
 mod sim_serve_hop;
 #[cfg(any(not(lwc_it_group), lwc_it_group = "g5"))]
-mod sim_session_front_door;
-#[cfg(any(not(lwc_it_group), lwc_it_group = "g5"))]
 mod sim_skew;
 #[cfg(all(feature = "ecs", feature = "wire"))]
 #[cfg(any(not(lwc_it_group), lwc_it_group = "g7"))]
@@ -630,6 +625,8 @@ mod sim_tenant_journal_kill;
 #[cfg(all(feature = "ecs", feature = "wire"))]
 #[cfg(any(not(lwc_it_group), lwc_it_group = "g4"))]
 mod sim_tenant_store;
+#[cfg(any(not(lwc_it_group), lwc_it_group = "g6"))]
+mod sim_wrapper_path;
 #[cfg(any(not(lwc_it_group), lwc_it_group = "g3"))]
 mod skew;
 #[cfg(all(feature = "ecs", feature = "wire"))]

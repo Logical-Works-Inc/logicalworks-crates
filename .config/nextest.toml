@@ -329,6 +329,11 @@ serial-budget = { max-threads = 1 }
 filter = 'test(a_ceiling_sized_noise_tail_is_trimmed_in_bounded_time) | test(a_deadline_bounds_a_trickled_body) | test(a_deadline_bounds_the_whole_redirect_chain) | test(deadline_stop_r32) | test(a_flow_opens_an_issue_and_reads_it_back) | test(a_lost_answer_that_landed_nowhere_is_indeterminate_after_the_settle)'
 test-group = 'serial-budget'
 
+# 120 OpenAPI routes register and emit in a second each, measured alone.
+[[profile.default.overrides]]
+filter = 'test(serve_openapi_emit_cost_is_linear_and_bounded)'
+test-group = 'serial-budget'
+
 # The markdown container count over 4 MiB holds no clock of its own (a clock
 # measured the suite's load): the harness stops it at 30 s instead, so a
 # super-linear counter fails here rather than inside the default 300 s.

@@ -13,7 +13,7 @@
 //!
 //! | Child | Families (fool) |
 //! |---|---|
-//! | `sim_variants` | every world, session and script variant lands in one arm (saboteur) |
+//! | `sim_variants` | every world and script variant lands in one arm (saboteur) |
 //! | `sim_bytes` | hostile bytes, giant and empty fields, repeated conversion, old versions (weird-bytes, giant-and-empty, double-clicker, fat-finger) |
 //! | `sim_walks` | the `source()` walk, the route-to-arm bijection, two tenants, random layer operations (wrong-order, neighbour, monkey) |
 //! | `sim_upstream` | lying upstreams, a killed run, a clock that steps (liar-upstream, pulled-plug, clock-fool) |
@@ -27,7 +27,6 @@ use lgwks_runtime::app_error::BotError;
 use lgwks_runtime::ecs::EcsError;
 use lgwks_runtime::error::{DispatchCertainty, KernelError, RetryClass};
 use lgwks_runtime::script::FlowError;
-use lgwks_runtime::session::SessionError;
 use lgwks_runtime::task::StoreError;
 
 use super::layer_errors::{hostile, layer_of};
@@ -211,22 +210,19 @@ enum Route {
     Kernel,
     /// Through the world layer.
     World,
-    /// Through the session layer.
-    Session,
     /// Through the world layer and a flow step.
     Flow,
 }
 
 impl Route {
     /// Every route, in the order `BotError` declares its arms.
-    const ALL: [Self; 4] = [Self::Kernel, Self::World, Self::Session, Self::Flow];
+    const ALL: [Self; 3] = [Self::Kernel, Self::World, Self::Flow];
 
     /// A route drawn from `rng`.
     fn draw(rng: &mut Rng) -> Self {
-        match rng.below(4) {
+        match rng.below(3) {
             0 => Self::Kernel,
             1 => Self::World,
-            2 => Self::Session,
             _ => Self::Flow,
         }
     }
@@ -236,7 +232,6 @@ impl Route {
         match self {
             Self::Kernel => "kernel",
             Self::World => "world",
-            Self::Session => "session",
             Self::Flow => "script",
         }
     }
@@ -246,7 +241,6 @@ impl Route {
         match self {
             Self::Kernel => BotError::from(source),
             Self::World => BotError::from(EcsError::from(source)),
-            Self::Session => BotError::from(SessionError::from(source)),
             Self::Flow => BotError::from(FlowError::from(source)),
         }
     }
@@ -283,7 +277,7 @@ impl Spec {
         let bare = self.kind.build(&self.fields).to_string();
         match self.route {
             Route::Flow => format!(": {bare}"),
-            Route::Kernel | Route::World | Route::Session => bare,
+            Route::Kernel | Route::World => bare,
         }
     }
 
@@ -312,7 +306,6 @@ fn arms(error: &BotError) -> usize {
     [
         matches!(error, BotError::Kernel(_)),
         matches!(error, BotError::World(_)),
-        matches!(error, BotError::Session(_)),
         matches!(error, BotError::Script(_)),
     ]
     .into_iter()
@@ -340,8 +333,6 @@ fn tag(link: &(dyn Error + 'static)) -> &'static str {
         "store"
     } else if link.is::<io::Error>() {
         "io"
-    } else if link.is::<SessionError>() {
-        "session"
     } else if link.is::<KernelError>() {
         "kernel"
     } else {
@@ -376,12 +367,8 @@ fn path(label: &str) -> Arc<str> {
 // ── replay ─────────────────────────────────────────────────────────────────
 
 /// Every family, by name.
-const SIMS: [(&str, Sim); 14] = [
+const SIMS: [(&str, Sim); 13] = [
     ("saboteur_world", sim_variants::sim_saboteur_world),
-    (
-        "saboteur_session_and_flow",
-        sim_variants::sim_saboteur_session_and_flow,
-    ),
     ("weird_bytes", |seed| Ok(sim_bytes::sim_weird_bytes(seed))),
     ("giant_and_empty", |seed| {
         Ok(sim_bytes::sim_giant_and_empty(seed))

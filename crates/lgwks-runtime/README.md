@@ -67,31 +67,14 @@ The supported interface is `script!`, `try_join!`, the `script` module and, for 
 |---|---|---|
 | `rt`, `time`, `sync`, `macros` | on | the orchestration runtime surface, driven through `lgwks_deps` |
 | `script` | on | `script!` and the `script` module |
-| `ecs`, `trace`, `wire`, `ron` | on | the ECS substrate, the trace macros and the encodings the journal persists through |
+| `ecs`, `trace`, `wire` | on | the ECS substrate, the trace macros and the encoding the journal persists through |
 | `io`, `net`, `fs`, `process`, `signal`, `edge` | off | the matching runtime drivers, and the HTTP edge on axum |
 | `inspect` | off | structural code inspection through `lgwks_ast` |
 | `ephemeral`, `profile`, `testing` | off | run identities from `lgwks_std::random`; the per-stage profiler; the run-store conformance suite |
 | `sealed`, `legacy` | off | records sealed at rest; the `lgwks_std` legacy codecs |
 | `full` | off | every feature above |
 
-## Architecture: one ECS world, one driver
-
-[ADR 0006](https://github.com/Logical-Works-Inc/logicalworks-crates/blob/HEAD/docs/adr/0006-one-ecs-world-one-tokio-axum-driver.md)
-fixes the shape. One ECS world is the core: a source moving, a run admitted or
-settled, a timer firing is an event written to it, and effects leave through
-the journal. One driver on tokio and axum sits below the world, used only where
-rebuilding the piece makes no sense, and a consumer never names it: it is owned
-through the `lgwks_deps` storefront. Above the world sits `script!`, the
-language an agent or a developer writes in.
-
-The boundary is a test, not a convention: `tests/it/core_boundary.rs` fails the
-build if a core module names the driver or any shipped file names bevy: the
-tick owns its state (W3, #1003), and bevy is only the test oracle its change
-stamps are held to.
-
-This is **not a sandbox**. In-process code can always dial out directly, and
-capability gating is auditable authority, not isolation. A flow's `Tenant` is
-its trusted host's partition key rather than an authenticated identity.
+The architecture, one ECS world over one driver, is on the [runtime page](README-runtime.md#architecture-one-ecs-world-one-driver).
 
 ## Stability
 

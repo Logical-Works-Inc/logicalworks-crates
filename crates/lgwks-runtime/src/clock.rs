@@ -413,9 +413,9 @@ impl Clock {
         }
         // Clamped rather than refused: see the saturation contract above.
         let by = duration_to_nanos(by.min(Self::elapsed_ceiling().saturating_sub(now)));
-        // `fetch_add` would wrap; a compare-exchange loop is the only way to
-        // saturate atomically, and it re-reads on each attempt so a concurrent
-        // advance from another task cannot lose an update.
+        // `fetch_add` would wrap, so a compare-exchange loop saturates instead
+        // (`an_over_advanced_clock_saturates_rather_than_wrapping`); it re-reads
+        // on each attempt, as an advance racing from another task needs.
         let mut current = duration_to_nanos(now);
         loop {
             let next = current.saturating_add(by);
@@ -649,9 +649,8 @@ impl Clock {
     /// waiting for time; they have stopped making progress, and only real
     /// elapsed time says so.
     ///
-    /// `the_wall_watchdog_keeps_running_while_logical_time_moves_a_day`
-    /// (`tests/it/clock_restart.rs`) holds it: a logical day passes in one `advance` call and the
-    /// watchdog, which reads real time, has not moved with it.
+    /// `the_same_seed_replays_the_same_clock_trace` (`tests/it/sim_clock.rs`) holds it: three
+    /// logical days of advance leave the watchdog, which reads real time, far behind them.
     #[must_use]
     pub fn wall_watchdog(&self) -> WallClock {
         self.watchdog()

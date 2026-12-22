@@ -38,13 +38,3 @@ fn a_virtual_clock_starts_where_it_was_placed() {
     let clock = Clock::virtual_at(Duration::from_secs(3));
     assert_eq!(clock.now(), Duration::from_secs(3));
 }
-
-#[test]
-fn the_wall_watchdog_keeps_running_while_logical_time_moves_a_day() {
-    let clock = Clock::virtual_at(Duration::ZERO);
-    let watchdog = clock.wall_watchdog();
-    assert!(clock.advance(Duration::from_secs(86_400)).is_ok());
-    assert_eq!(clock.now(), Duration::from_secs(86_400));
-    // A logical day passed in one call; the watchdog reads real time, so it has not moved with it.
-    assert!(watchdog.elapsed() < Duration::from_secs(86_400));
-}

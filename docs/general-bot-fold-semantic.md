@@ -8,7 +8,7 @@ Pages of this guide: [scope and finding](general-bot-fold.md) · [what is new](g
 order"`. That is true, and it is what a lexicon is for. This section is the layer
 that answers it, and the one place a model belongs in this design.
 
-`semantic.rs` adds `Embedder`: a seam, not a dependency. The crate still carries
+`semantic.rs`, deleted since by #1271, added `Embedder`: a seam, not a dependency. The crate still carries
 no model, no tensor library and no tokenizer. The weights are not source, and
 compiling them in would make every consumer pay for them. A consumer with a model
 supplies it. `lgwks_std::similarity` gains `Cosine` beside the other metrics, so

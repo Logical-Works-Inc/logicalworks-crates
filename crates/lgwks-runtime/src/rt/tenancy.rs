@@ -24,7 +24,7 @@
 //!   that grows by its weight on its turn and is spent one permit at a time, so
 //!   a tenant's share of freed permits converges on its share of the total
 //!   weight while any tenant has work waiting. A decision is O(log T) work over
-//!   the tenant map plus amortized-O(1) work over the ring.
+//!   the tenant map plus amortized-O(1) work over the ring (`round_work_stays_a_constant_multiple_of_its_events`).
 //! - [`SpawnRefused`] — the typed refusal a tenant past its queue bound
 //!   receives, naming the tenant and the bound, so a caller learns which tenant
 //!   is loud and what easing it would take.
@@ -165,7 +165,7 @@ pub struct TenancyPolicy {
     /// The DRR weight per tenant, defaulting to 1. A `BTreeMap` so the policy
     /// iterates in one order everywhere, which is what makes the seeded
     /// simulation of the scheduler reproducible -- and so the scheduler's own
-    /// per-tenant state can use the same map, at O(log T) a lookup.
+    /// per-tenant state can use the same map.
     weights: BTreeMap<Tenant, NonZeroU32>,
 }
 
@@ -433,17 +433,17 @@ use round::Entry;
 /// # What one decision costs
 ///
 /// **O(log T) plus amortized O(1)**, where `T` is the number of tenants with
-/// state. The two halves are separate and neither is hidden in the other:
+/// state, held by `round_work_stays_a_constant_multiple_of_its_events`. Neither half hides in the other:
 ///
-/// - The *ring* work is amortized O(1) in `T`. A ring member is there because it
-///   had a live waiter and room, so a step past a member happens only when that
+/// - The *ring* work is amortized O(1) in `T` (`round_work_stays_a_constant_multiple_of_its_events`).
+///   A ring member is there because it had a live waiter and room, so a step past a member happens only when that
 ///   member's entry is retired or its abandoned heads are skipped — both paid
 ///   for by the arrival or the abandonment that created them. Tenants at their
 ///   ceilings are *not* on the ring; they are re-armed by
 ///   [`note_release`](Self::note_release), the one other event that can make a
 ///   tenant servable.
-/// - The *map* work is O(log T) per lookup, and every decision does one: the
-///   entries map is a [`BTreeMap`], so a tenant name costs a descent rather
+/// - The *map* work is O(log T) per lookup (`round_work_stays_a_constant_multiple_of_its_events`), and
+///   every decision does one: the entries map is a [`BTreeMap`], so a tenant name costs a descent rather
 ///   than a hash. That is the price of an order two runs agree on, which is what
 ///   makes this scheduler reproducible, and it is paid deliberately rather than
 ///   avoided. Two orders of magnitude separate the two terms at the estate's
@@ -476,12 +476,12 @@ pub struct DeficitRoundRobin<W> {
     /// Waiters retained across every tenant, abandoned ones included. The
     /// supervisor's own memory, and therefore what the policy's total bound is
     /// checked against. A count rather than a sum over the entries because a sum
-    /// is O(tenants) on every decision and this is read on every arrival.
+    /// walks every tenant on every decision and this is read on every arrival.
     retained: usize,
     /// Steps the round has taken: one per decision entered, one per pass of
     /// the grant loop, and one per waiter a skip or a compaction looked at.
-    /// The module's cost claim — amortized O(1) round work per event, whatever
-    /// the queues hold — is read from this count rather than from a clock, so
+    /// The module's cost claim, held by `round_work_stays_a_constant_multiple_of_its_events`: amortized
+    /// O(1) round work per event, whatever the queues hold, is read from this count rather than from a clock, so
     /// it holds or fails the same way on a quiet host and a saturated one.
     work: u64,
 }
@@ -690,7 +690,7 @@ impl<W> DeficitRoundRobin<W> {
     /// `is_live` decides whether a waiter is still owned, exactly as it does for
     /// [`grant`](Self::grant). Counting abandonment separately from removal is
     /// what makes the common case free: a [`VecDeque`] cannot remove from the
-    /// middle in O(1), and a single abandoned waiter costs one counter.
+    /// middle without a shift, and a single abandoned waiter costs one counter.
     ///
     /// But a counter alone is not a bound. A tenant parked at its ceiling whose
     /// callers keep walking away never passes a grant that could skip its
@@ -700,7 +700,8 @@ impl<W> DeficitRoundRobin<W> {
     /// unlucky: once the abandoned outnumber the live, the queue is rebuilt from
     /// the live waiters alone, which costs one pass over the queue and is paid
     /// for by the abandonments that made it necessary — amortized O(1) per
-    /// abandonment, the same accounting the lazy skip already relies on.
+    /// abandonment (`round_work_stays_a_constant_multiple_of_its_events`), the same accounting the lazy
+    /// skip already relies on.
     pub fn note_abandoned<F>(&mut self, tenant: &Tenant, is_live: &mut F)
     where
         F: FnMut(&W) -> bool,
@@ -711,7 +712,7 @@ impl<W> DeficitRoundRobin<W> {
         };
         entry.abandoned = entry.abandoned.saturating_add(1).min(entry.queue.len());
         // "Abandoned outnumber the live" rather than "any abandoned": rebuilding
-        // on every single abandonment would make the common case O(queue) and
+        // on every single abandonment would make the common case a whole-queue pass and
         // leave nothing for the skip in `grant` to do.
         if entry.abandoned > entry.live() {
             let before = entry.queue.len();

@@ -1,13 +1,13 @@
 //! The invariant register's files, and the size law each one is held to.
 //!
-//! The register is the root `INVARIANTS.md` plus each crate's `INVARIANTS.md` and
-//! `INVARIANTS-<n>.md` parts. Each part keeps to 120 lines counted at 120 columns,
+//! The register is the root `INVARIANTS.md` plus every file named `INVARIANTS.md`
+//! within each crate. Each register keeps to 120 lines counted at 120 columns,
 //! so a rule that grows past one line is charged for every line it fills.
 
 use std::path::{Path, PathBuf};
 
-use super::all_of;
 use crate::builtins::crate_directories;
+use crate::{GateError, fail};
 
 /// The width a reader's terminal wraps a register line at.
 const COLUMNS: usize = 120;
@@ -15,43 +15,78 @@ const COLUMNS: usize = 120;
 /// The `.md` size law: at most this many lines, each counted at [`COLUMNS`].
 const MAX_LINES: usize = 120;
 
-/// The register's files: the root `INVARIANTS.md`, then each crate's parts,
-/// sorted by name. A part the lane did not read would be a rule nobody checks.
-pub(super) fn files(root: &Path) -> Vec<PathBuf> {
+/// The deepest directory below a crate root that register discovery visits.
+const MAX_DEPTH: usize = 16;
+
+/// The register's files: the root `INVARIANTS.md`, then each crate's exact
+/// `INVARIANTS.md` filenames, sorted by path.
+pub(super) fn files(root: &Path) -> Result<Vec<PathBuf>, GateError> {
     let mut found = vec![root.join("INVARIANTS.md")];
     for directory in crate_directories(root) {
-        let mut parts: Vec<PathBuf> = match std::fs::read_dir(&directory) {
-            Ok(reader) => reader
-                .flatten()
-                .map(|entry| entry.path())
-                .filter(|path| path.is_file() && is_register_name(path))
-                .collect(),
-            Err(error) => {
-                lgwks_std::trace::debug!(%error, "a crate directory could not be listed");
-                Vec::new()
-            }
-        };
+        let mut parts = Vec::new();
+        collect_registers(&directory, 0, &mut parts)?;
         parts.sort();
         found.extend(parts);
     }
-    found
+    Ok(found)
 }
 
-/// Whether `path` is named `INVARIANTS.md` or `INVARIANTS-<digits>.md`.
-fn is_register_name(path: &Path) -> bool {
-    let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
-        return false;
+/// Appends bounded crate subtrees' registers, skipping the crate's own build
+/// output (`target` at its root), dot directories and every symlink: a link
+/// never followed cannot dangle, loop or reach another checkout's register.
+fn collect_registers(
+    directory: &Path,
+    depth: usize,
+    found: &mut Vec<PathBuf>,
+) -> Result<(), GateError> {
+    let reader = match std::fs::read_dir(directory) {
+        Ok(reader) => reader,
+        Err(cause) => {
+            return fail(
+                GateError::Io {
+                    path: directory.to_path_buf(),
+                    cause,
+                },
+                "collect_registers",
+            );
+        }
     };
-    match name
-        .strip_prefix("INVARIANTS")
-        .and_then(|rest| rest.strip_suffix(".md"))
-    {
-        Some("") => true,
-        Some(part) => part
-            .strip_prefix('-')
-            .is_some_and(|digits| all_of(digits, |ch| ch.is_ascii_digit())),
-        None => false,
+    for entry in reader {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(cause) => {
+                return fail(
+                    GateError::Io {
+                        path: directory.to_path_buf(),
+                        cause,
+                    },
+                    "collect_registers",
+                );
+            }
+        };
+        let path = entry.path();
+        let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        if (depth == 0 && name == "target") || name.starts_with('.') {
+            continue;
+        }
+        let kind = match entry.file_type() {
+            Ok(kind) => kind,
+            Err(cause) => {
+                return fail(GateError::Io { path, cause }, "collect_registers");
+            }
+        };
+        if kind.is_symlink() {
+            continue;
+        }
+        if !kind.is_dir() && name == "INVARIANTS.md" {
+            found.push(path);
+        } else if kind.is_dir() && depth < MAX_DEPTH {
+            collect_registers(&path, depth.saturating_add(1), found)?;
+        }
     }
+    Ok(())
 }
 
 /// The lines `text` fills at [`COLUMNS`] characters: an empty line is one, and a
@@ -79,9 +114,8 @@ pub(super) fn past_the_law(path: &Path, text: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::super::tests::{lane, tree_of, write_fixture};
-    use super::{is_register_name, visual_lines};
+    use super::{GateError, collect_registers, files, visual_lines};
     use std::error::Error;
-    use std::path::Path;
 
     type TestResult = Result<(), Box<dyn Error>>;
 
@@ -117,21 +151,51 @@ mod tests {
         );
     }
 
+    /// ADR 0040: register discovery follows exact filenames throughout each crate.
     #[test]
-    fn only_invariants_and_its_numbered_parts_are_register_names() {
-        for (name, expected) in [
-            ("INVARIANTS.md", true),
-            ("INVARIANTS-2.md", true),
-            ("INVARIANTS-12.md", true),
-            ("INVARIANTS-.md", false),
-            ("INVARIANTS-x.md", false),
-            ("INVARIANTS.txt", false),
-            ("invariants.md", false),
-            ("INVARIANTS-2.md.bak", false),
-            ("README.md", false),
-        ] {
-            assert_eq!(is_register_name(Path::new(name)), expected, "{name}");
-        }
+    fn crate_registers_are_discovered_by_their_exact_file_name() -> TestResult {
+        let rule =
+            |id: &str, test: &str| format!("- **INV-{id}** A rule. · enforced by: `{test}`\n");
+        let ignored = rule("IGNORED-1", "no_such_case_anywhere");
+        let beyond_depth = format!("crates/demo/src/{}INVARIANTS.md", "deep/".repeat(17));
+        let fixture = tree_of(
+            &rule("DEMO-1", "crate_case"),
+            &[
+                (
+                    "crates/demo/src/lib.rs",
+                    "fn crate_case() {}\nfn nested_case() {}\n",
+                ),
+                ("crates/demo/INVARIANTS.md", &rule("DEMO-2", "crate_case")),
+                (
+                    "crates/demo/src/a/INVARIANTS.md",
+                    &rule("DEMO-3", "nested_case"),
+                ),
+                ("crates/demo/INVARIANTS-x.md", &ignored),
+                ("crates/demo/src/INVARIANTS.txt", &ignored),
+                ("crates/demo/.hidden/INVARIANTS.md", &ignored),
+                ("crates/demo/target/INVARIANTS.md", &ignored),
+                (beyond_depth.as_str(), &ignored),
+            ],
+        )?;
+        assert_eq!(
+            files(fixture.path())?,
+            vec![
+                fixture.path().join("INVARIANTS.md"),
+                fixture.path().join("crates/demo/INVARIANTS.md"),
+                fixture.path().join("crates/demo/src/a/INVARIANTS.md"),
+            ],
+            "the root register and only sorted, bounded crate INVARIANTS.md files are read"
+        );
+        let verdict = lane(fixture.path())?;
+        assert_eq!(verdict.code, 0, "{}", verdict.detail);
+        assert!(
+            verdict
+                .detail
+                .starts_with("3 INVARIANTS.md enforcement references resolve to real tests;"),
+            "the root, crate-root and nested registers all resolve: {}",
+            verdict.detail
+        );
+        Ok(())
     }
 
     #[test]
@@ -162,7 +226,7 @@ mod tests {
 
     #[test]
     fn a_second_crate_register_file_is_read() -> TestResult {
-        let part = "crates/demo/INVARIANTS-2.md";
+        let part = "crates/demo/src/a/INVARIANTS.md";
         let fixture = tree_of(
             "",
             &[
@@ -184,10 +248,37 @@ mod tests {
         let oversized = lane(fixture.path())?;
         assert_eq!(oversized.code, 1, "{}", oversized.detail);
         assert!(
-            oversized.detail.contains("INVARIANTS-2.md: 121 lines"),
+            oversized.detail.contains("INVARIANTS.md: 121 lines"),
             "{}",
             oversized.detail
         );
+        Ok(())
+    }
+
+    #[test]
+    fn an_unreadable_register_directory_is_a_typed_refusal() -> TestResult {
+        let fixture = tree_of("", &[("crates/demo/not-a-directory", "")])?;
+        let directory = fixture.path().join("crates/demo/not-a-directory");
+        let error = match collect_registers(&directory, 0, &mut Vec::new()) {
+            Ok(()) => return Err("an unreadable directory is not an empty register".into()),
+            Err(error) => error,
+        };
+        match error {
+            GateError::Io {
+                ref path,
+                ref cause,
+            } => {
+                assert_eq!(path, &directory, "the refusal names the directory it read");
+                assert_eq!(
+                    cause.kind(),
+                    std::io::ErrorKind::NotADirectory,
+                    "an unreadable directory keeps the operating system's refusal"
+                );
+            }
+            other @ (GateError::Manifest(_) | GateError::Usage(_)) => {
+                return Err(format!("expected a directory read refusal, found {other:?}").into());
+            }
+        }
         Ok(())
     }
 }

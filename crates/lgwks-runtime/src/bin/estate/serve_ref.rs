@@ -316,7 +316,7 @@ fn drafts_route() -> Result<TypedRoute, ServeRefError> {
         "estate::serve::drafts",
         "Shape a draft request into its draft reply.",
         AuthPosture::TenantEdge,
-        DocStatus::Stub,
+        DocStatus::Undocumented,
     )
     .map_err(registry_refusal)?;
     Ok(TypedRoute::new(RouteMethod::Post, "/drafts", handler).describe(descriptor))
@@ -330,7 +330,7 @@ fn openapi_route(document: Vec<u8>) -> Result<TypedRoute, ServeRefError> {
         "estate::serve::openapi",
         "Render the serve route registry as an OpenAPI 3.1 document.",
         AuthPosture::TenantEdge,
-        DocStatus::Stub,
+        DocStatus::Undocumented,
     )
     .map_err(registry_refusal)?;
     Ok(TypedRoute::new(

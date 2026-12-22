@@ -36,8 +36,11 @@ fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-/// The crates the record's `text` map names: the first word of each line in
-/// its first `text` fence that starts `lgwks_` and does not join two crates.
+/// The marker of a closed node in the historical crate graph.
+const DROPPED: &str = "(dropped ";
+
+/// The crates the record's `text` map still plans: the first word of each line
+/// in its first `text` fence that starts `lgwks_` and does not join two crates.
 fn mapped(record: &str) -> Vec<String> {
     let mut inside = false;
     let mut names: Vec<String> = Vec::new();
@@ -49,7 +52,7 @@ fn mapped(record: &str) -> Vec<String> {
             inside = line == "```text";
             continue;
         }
-        if !inside || line.contains(" + ") {
+        if !inside || line.contains(" + ") || line.contains(DROPPED) {
             continue;
         }
         let bare = line.trim_start_matches([' ', '└', '├', '─', '│']);
@@ -225,6 +228,27 @@ fn one(tree: &Tree, seed: u64) -> Result<u64, Box<dyn Error>> {
 /// The committed tree names every planned crate until it lands, and every
 /// seeded drop, early landing, careful landing and vandal row is judged as the
 /// model expects, with the same seed replaying to the same trace.
+#[test]
+fn a_dropped_carve_is_not_a_planned_crate() -> TestResult {
+    let record =
+        "```text\nlgwks_std\n  └─ lgwks_session (dropped 2026-12-21)\n  └─ lgwks_script\n```\n";
+    assert_eq!(
+        mapped(record),
+        vec!["lgwks_std", "lgwks_script"],
+        "a marked dropped node is historical, not a planned crate"
+    );
+    let tree = committed()?;
+    assert!(
+        !tree.mapped.iter().any(|name| name == "lgwks_session"),
+        "the shipped plan excludes the closed session carve"
+    );
+    assert!(
+        !planned_text(&tree.codebook).contains("`lgwks_session`"),
+        "CODEBOOK.md does not advertise the closed carve as planned"
+    );
+    Ok(())
+}
+
 #[test]
 fn sim_every_planned_crate_is_named_until_it_lands() -> TestResult {
     let tree = committed()?;

@@ -83,7 +83,7 @@ fn sim_error_layers_wrong_order_source_walk_visits_each_layer_once_in_order() ->
     replays(sim_wrong_order_source_walk)
 }
 
-/// The four routes in a shuffled order each land in their own arm.
+/// Every route, in a shuffled order, lands in its own arm.
 pub(super) fn sim_wrong_order_every_route(seed: u64) -> Hash {
     let mut rng = Rng::new(seed);
     let mut trace = Trace::new();
@@ -107,7 +107,7 @@ pub(super) fn sim_wrong_order_every_route(seed: u64) -> Hash {
         landed.dedup();
         assert_eq!(
             landed.len(),
-            4,
+            Route::ALL.len(),
             "seed {seed:#x} draw {draw}: two routes shared an arm"
         );
         trace.record(&format!("{order:?}"));
@@ -241,7 +241,6 @@ fn rewrap(error: BotError) -> BotError {
     match error {
         BotError::Kernel(source) => BotError::from(source),
         BotError::World(source) => BotError::from(source),
-        BotError::Session(source) => BotError::from(source),
         BotError::Script(source) => BotError::from(source),
         other => other,
     }
@@ -251,11 +250,7 @@ fn rewrap(error: BotError) -> BotError {
 fn demote(error: BotError) -> BotError {
     match error {
         BotError::Script(FlowError::Bot { source, .. }) => BotError::from(*source),
-        other @ (BotError::Kernel(_)
-        | BotError::World(_)
-        | BotError::Session(_)
-        | BotError::Script(_)
-        | _) => other,
+        other @ (BotError::Kernel(_) | BotError::World(_) | BotError::Script(_) | _) => other,
     }
 }
 
@@ -267,7 +262,7 @@ fn exhaust(error: BotError, attempts: u32) -> BotError {
             attempts,
             last: Box::new(last),
         }),
-        other @ (BotError::Kernel(_) | BotError::World(_) | BotError::Session(_) | _) => other,
+        other @ (BotError::Kernel(_) | BotError::World(_) | _) => other,
     }
 }
 

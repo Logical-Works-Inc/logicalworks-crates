@@ -5,6 +5,8 @@ Pages of this guide: [scope and finding](general-bot-fold.md) · [what is new](g
 Status: **design record.** Steps 1 to 6 of the sequence are implemented, from
 `crates/lgwks-runtime/src/interface.rs` onward, and the rest is sequenced in §6.
 Nothing here changes the four verbs, the authority model, or the ECS schedule.
+The `session`, `language` and `semantic` modules it describes were deleted on
+2026-12-21 (#1271), so `FlowSpec` and the resolvers are history.
 
 ## 1. What this page is for
 
@@ -43,12 +45,12 @@ That is this workspace's bot model, arrived at independently:
 | Described platform | This workspace | Where |
 |---|---|---|
 | `WhereWhatPair` | a `ChainSpec`: a condition bound to an action | `crates/lgwks-runtime/src/spec.rs` |
-| `Where` boolean algebra | `Predicate::{And, Or, Not}` over a closed expression language | `crates/lgwks-runtime/src/session/value.rs` |
+| `Where` boolean algebra | `Predicate::{And, Or, Not}` over a closed expression language | removed by #1271 |
 | `Where` URL / cookie / selector guards | the conditions an `Observe` domain reports | `domain/*.rs` |
 | `What[]` action pipeline | `Execute::execute_action`, one effect per call | `verb.rs` |
 | `WorkflowInterpreter` state matcher | the ECS schedule: a condition is `Changed<T>` | `docs/bot-on-ecs.md` §1 |
-| `WorkflowFile.meta` + graph | `FlowSpec` (vars, entry, nodes, edges, terminals) | `crates/lgwks-runtime/src/session/graph.rs` |
-| a step that dispatches to a subsystem | `NodeKind::Route { dispatch, fallback }` | `crates/lgwks-runtime/src/session/validate.rs` |
+| `WorkflowFile.meta` + graph | `FlowSpec` (vars, entry, nodes, edges, terminals) | removed by #1271 |
+| a step that dispatches to a subsystem | `NodeKind::Route { dispatch, fallback }` | removed by #1271 |
 
 So the first and largest correction to make is that **the fold does not need a
 new IR**. A recorder's output is a `FlowSpec`; a scheduler's unit of work is a

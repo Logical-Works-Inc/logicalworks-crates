@@ -453,7 +453,7 @@ approved_by = "maintainer"
 approved_on = "2026-09-18"
 review = "docs/candle-admission.md"
 [approved.retire]
-replacement = "lgwks_runtime::semantic"
+replacement = "lgwks_rag::embed"
 blocker = "Dense tensor computation with device dispatch needs an estate substrate the tree does not own yet."
 cost = { cold_build_s = 60.73, crates = 121, binary_bytes = 369621144, measured = "2026-11-02", command = "cargo tree --locked -e normal -p lgwks_deps --no-default-features --features ml-candle --prefix none (141 distinct, 121 over the 20-crate base; shared ml-candle feature with candle-nn and candle-transformers); CARGO_TARGET_DIR=/private/tmp/lgwks-retire-ml-candle cargo build --locked -p lgwks_deps --no-default-features --features ml-candle (70.00s vs 9.27s base); rlib bytes summed under /private/tmp/lgwks-retire-ml-candle/debug/deps (413084664 vs 43463520 base)" }
 review = "2027-02-01"
@@ -474,7 +474,7 @@ approved_by = "maintainer"
 approved_on = "2026-09-18"
 review = "docs/candle-admission.md"
 [approved.retire]
-replacement = "lgwks_runtime::semantic"
+replacement = "lgwks_rag::embed"
 blocker = "Neural network layers and parameter containers need an estate substrate the tree does not own yet."
 cost = { cold_build_s = 60.73, crates = 121, binary_bytes = 369621144, measured = "2026-11-02", command = "cargo tree --locked -e normal -p lgwks_deps --no-default-features --features ml-candle --prefix none (141 distinct, 121 over the 20-crate base; shared ml-candle feature with candle-core and candle-transformers); CARGO_TARGET_DIR=/private/tmp/lgwks-retire-ml-candle cargo build --locked -p lgwks_deps --no-default-features --features ml-candle (70.00s vs 9.27s base); rlib bytes summed under /private/tmp/lgwks-retire-ml-candle/debug/deps (413084664 vs 43463520 base)" }
 review = "2027-02-01"
@@ -495,7 +495,7 @@ approved_by = "maintainer"
 approved_on = "2026-09-18"
 review = "docs/candle-admission.md"
 [approved.retire]
-replacement = "lgwks_runtime::semantic"
+replacement = "lgwks_rag::embed"
 blocker = "Transformer model execution needs an estate runtime the tree does not own yet."
 cost = { cold_build_s = 60.73, crates = 121, binary_bytes = 369621144, measured = "2026-11-02", command = "cargo tree --locked -e normal -p lgwks_deps --no-default-features --features ml-candle --prefix none (141 distinct, 121 over the 20-crate base; shared ml-candle feature with candle-core and candle-nn); CARGO_TARGET_DIR=/private/tmp/lgwks-retire-ml-candle cargo build --locked -p lgwks_deps --no-default-features --features ml-candle (70.00s vs 9.27s base); rlib bytes summed under /private/tmp/lgwks-retire-ml-candle/debug/deps (413084664 vs 43463520 base)" }
 review = "2027-02-01"
@@ -515,7 +515,7 @@ approved_by = "maintainer"
 approved_on = "2026-09-18"
 review = "docs/candle-admission.md"
 [approved.retire]
-replacement = "lgwks_runtime::semantic"
+replacement = "lgwks_rag::embed"
 blocker = "Vocabulary-driven subword tokenisation needs a tokenizer the estate does not own yet."
 cost = { cold_build_s = 21.10, crates = 63, binary_bytes = 139990352, measured = "2026-11-02", command = "cargo tree --locked -e normal -p lgwks_deps --no-default-features --features ml-tokenizers --prefix none (83 distinct, 63 over the 20-crate base); CARGO_TARGET_DIR=/private/tmp/lgwks-retire-ml-tokenizers cargo build --locked -p lgwks_deps --no-default-features --features ml-tokenizers (30.37s vs 9.27s base); rlib bytes summed under /private/tmp/lgwks-retire-ml-tokenizers/debug/deps (183453872 vs 43463520 base)" }
 review = "2027-02-01"

@@ -306,6 +306,9 @@ mod sim_receipts_nextest;
 /// `acceptance-receipts` reading garbled, cut, forged and look-alike JUnit shards.
 #[cfg(unix)]
 mod sim_receipts_reports;
+/// The invariants lane's register discovery on planted crate trees, links and locks included.
+#[cfg(unix)]
+mod sim_register_discovery;
 mod sim_register_policy;
 /// The release cut, driven whole: one plan moves every pin, and only the pins.
 mod sim_release_cut;
@@ -418,6 +421,8 @@ mod sim_workspace_layer_present_timeline;
 mod sim_workspace_slices;
 #[cfg(feature = "sqlite")]
 mod sqlite_defaults;
+/// Every `contract/PUBLIC_SURFACE.toml` row names a file in the tree.
+mod surface_rows;
 /// No workflow step idles: a `sleep` in CI spends the run's 300 s wall on nothing.
 mod workflow_idle_sleeps;
 mod workspace_lock;

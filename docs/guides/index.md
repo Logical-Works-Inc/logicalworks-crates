@@ -50,11 +50,8 @@ compatibility promise (#526). The migration notes are under
 Many guide pages below describe that support code in depth. They remain
 accurate about the tree they cite, and they are reference for contributors and
 for readers who accept that those paths can change in any release. Pages that
-cover only part of the history say so at the top:
-
-- [Guidance sessions](lgwks-runtime/sessions.md)
-- [Resolution and degraded verdicts](lgwks-runtime/resolution.md)
-- [The registry](lgwks-runtime/domains.md)
+cover only part of the history say so at the top, as
+[the registry](lgwks-runtime/domains.md) does.
 
 ## How these pages cite
 
