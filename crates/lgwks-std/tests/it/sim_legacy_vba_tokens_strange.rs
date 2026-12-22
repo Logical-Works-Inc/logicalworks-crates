@@ -74,6 +74,10 @@ fn ops_then_token(
         data.extend_from_slice(&body);
     }
     if data.is_empty() || data.len() > CHUNK {
+        lgwks_std::trace::debug!(
+            len = data.len(),
+            "tokens strange: coded bytes overflow one chunk"
+        );
         return Err(format!("{} coded bytes cannot be one chunk", data.len()));
     }
     let size = u16::try_from(data.len().saturating_sub(1)).map_err(|error| error.to_string())?;
@@ -129,6 +133,7 @@ fn verdicts_agree(coded: &[u8], difference: usize, token: u16, story: &str) -> J
         ),
         (Err(_), Err(_)) => {}
         _ => {
+            lgwks_std::trace::debug!(%story, "tokens strange: the codec and the second reader disagree");
             return Err(format!(
                 "{story}: the codec said {} and the second reader said {:?}",
                 said(&codec),
