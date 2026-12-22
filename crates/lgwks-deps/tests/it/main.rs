@@ -61,6 +61,11 @@ mod workflow_flow;
 #[path = "../support/merge_box.rs"]
 mod merge_box;
 
+/// A scratch repository and `PATH` the shipped `acceptance-receipts` binary is run against.
+#[cfg(unix)]
+#[path = "../support/receipts_rig.rs"]
+mod receipts_rig;
+
 /// The estate's one seed substrate: the generator and the replay trace every
 /// workspace simulation draws from, so a seed means one stream in every crate.
 #[path = "../../../lgwks-runtime/tests/sim/seed.rs"]
@@ -285,6 +290,15 @@ mod sim_policy_properties;
 mod sim_pr_routing;
 /// The `ci-receipt` write against a neighbour that holds its temporary names.
 mod sim_receipt_temp;
+/// `acceptance-receipts` on the hosts, zones, `PATH`s and command lines a receipt meets.
+#[cfg(unix)]
+mod sim_receipts_host;
+/// `acceptance-receipts` running nextest itself, through a fake `cargo`.
+#[cfg(unix)]
+mod sim_receipts_nextest;
+/// `acceptance-receipts` reading garbled, cut, forged and look-alike JUnit shards.
+#[cfg(unix)]
+mod sim_receipts_reports;
 mod sim_register_policy;
 /// The release cut, driven whole: one plan moves every pin, and only the pins.
 mod sim_release_cut;

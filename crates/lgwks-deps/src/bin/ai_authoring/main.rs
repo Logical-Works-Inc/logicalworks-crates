@@ -38,11 +38,11 @@ mod stats;
 mod store;
 mod summary;
 mod table;
+#[path = "../shared/time.rs"]
+mod time;
 #[path = "../shared/toml_subset.rs"]
 mod toml_subset;
 mod trial;
-#[path = "../shared/utc.rs"]
-mod utc;
 
 // The simulations: the estate's one seed substrate and replay sweep, included by
 // path as `tests/it` includes them, and the runner's own fixtures over them.
@@ -238,7 +238,7 @@ pub(crate) fn execute(arguments: &[String], console: &Console) -> u8 {
         Action::Run(mode) => match Bench::load(&options.bench) {
             Ok(loaded) => {
                 let children = Children::new(true);
-                let done = run::run(&loaded, &options, mode, &utc::stamp(), console, &children);
+                let done = run::run(&loaded, &options, mode, &time::stamp(), console, &children);
                 children.stop_all();
                 children.finish();
                 done
@@ -259,4 +259,32 @@ fn main() -> ExitCode {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     let console = Console::new(Box::new(io::stdout()), Box::new(io::stderr()));
     ExitCode::from(execute(&arguments, &console))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::time::stamp_at;
+    use std::error::Error;
+    use std::time::{Duration, UNIX_EPOCH};
+
+    /// Run stamps keep whole seconds.
+    #[test]
+    fn run_stamp_formats_canonical_utc_through_lgwks_std_time() -> Result<(), Box<dyn Error>> {
+        let leap = stamp_at(
+            UNIX_EPOCH
+                .checked_add(Duration::new(951_782_400, 500_000_000))
+                .ok_or("leap")?,
+        );
+        assert_eq!(leap, "2000-02-29T00:00:00Z", "whole-second leap day");
+        let out_of_range = stamp_at(
+            UNIX_EPOCH
+                .checked_add(Duration::from_secs(253_402_300_800))
+                .ok_or("year 10000")?,
+        );
+        assert_eq!(
+            out_of_range, "1970-01-01T00:00:00Z",
+            "out-of-range year falls back to the Unix epoch"
+        );
+        Ok(())
+    }
 }

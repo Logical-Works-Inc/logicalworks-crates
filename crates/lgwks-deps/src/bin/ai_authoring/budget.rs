@@ -176,7 +176,13 @@ impl Author for Budgeted<'_> {
                 let tokens = reply.tokens_in.saturating_add(reply.tokens_out);
                 Some(if tokens == 0 { worst } else { tokens })
             }
-            Err(_) => None,
+            Err(ref error) => {
+                lgwks_std::trace::debug!(
+                    %error,
+                    "releasing budget reservation for a failed model call"
+                );
+                None
+            }
         };
         self.ledger.settle(&key, worst, billed);
         answered

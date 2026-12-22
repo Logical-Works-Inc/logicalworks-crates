@@ -9,11 +9,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::Path;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use super::children::{Children, Launch, forget_launched_crate, inherited_env};
 use super::toml_subset::{Table, list, raw, read_tables, text};
-use super::utc::stamp;
 use super::{
     Context, GateError, LaneResult, Status, Verdict, builtins, fail, invariants, prove, read,
     runners, skill_hygiene, toolchain_latest,
@@ -436,13 +435,13 @@ pub(super) fn run_lane(
     log: Option<&Path>,
     children: &Children,
 ) -> LaneResult {
-    let started = stamp();
+    let started = super::time::stamp_at(SystemTime::now());
     let clock = Instant::now();
     let finish = |status: Status, detail: String| LaneResult {
         lane_id: lane.id.clone(),
         status,
         started: started.clone(),
-        ended: stamp(),
+        ended: super::time::stamp(),
         detail,
         seconds: clock.elapsed().as_secs_f64(),
     };

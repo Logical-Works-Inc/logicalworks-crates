@@ -224,7 +224,8 @@ impl Store {
         }
     }
 
-    /// Writes one run and every one of its test results, in one transaction.
+    /// Writes one run and every one of its test results in one transaction, proved
+    /// by `a_rerun_of_one_revision_is_idempotent`.
     ///
     /// `INSERT OR REPLACE` under a primary key of `(revision, row_id, test,
     /// platform, feature_set)` is what makes a re-run of the same revision

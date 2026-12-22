@@ -97,10 +97,9 @@ fn journey(passing: bool) -> Result<(Fixture, Vec<String>), Box<dyn Error>> {
     Ok((fixture, arguments))
 }
 
-#[test]
-fn a_green_journey_records_renders_exports_and_checks() -> TestResult {
-    let (fixture, mut arguments) = journey(true)?;
-    arguments.extend([
+/// The write-table and export flags for a passing journey under `fixture`.
+fn green_export_args(fixture: &Fixture) -> Vec<String> {
+    vec![
         "--spec".to_owned(),
         "docs/spec.md".to_owned(),
         "--write-table".to_owned(),
@@ -110,7 +109,13 @@ fn a_green_journey_records_renders_exports_and_checks() -> TestResult {
             .join("out/receipt.json")
             .display()
             .to_string(),
-    ]);
+    ]
+}
+
+#[test]
+fn a_green_journey_records_renders_exports_and_checks() -> TestResult {
+    let (fixture, mut arguments) = journey(true)?;
+    arguments.extend(green_export_args(&fixture));
     let (code, out, err) = run(&arguments)?;
     assert_eq!(code, 0, "{out}{err}");
     assert!(
@@ -398,5 +403,37 @@ fn an_unknown_argument_and_a_missing_map_are_refusals() -> TestResult {
         Some(true),
         "a missing map"
     );
+    Ok(())
+}
+
+#[test]
+fn a_recorded_receipt_writes_a_canonical_utc_stamp() -> TestResult {
+    let (fixture, mut arguments) = journey(true)?;
+    arguments.extend(green_export_args(&fixture));
+    let (code, out, err) = run(&arguments)?;
+    assert_eq!(code, 0, "{out}{err}");
+    let exported: lgwks_std::json::Value = lgwks_std::json::from_str(&fs::read_to_string(
+        fixture.path().join("out/receipt.json"),
+    )?)?;
+    let stamp = exported
+        .get("run_at")
+        .and_then(lgwks_std::json::Value::as_str)
+        .ok_or("exported receipt has no run_at string")?;
+    let shape = format!("run_at must be a whole-second UTC stamp, got {:?}", stamp);
+    assert_eq!(stamp.len(), 20, "{}", shape);
+    assert!(!stamp.contains('.') && stamp.ends_with('Z'), "{}", shape);
+    let parsed = lgwks_std::time::parse_rfc3339(stamp)?;
+    let current = format!("run_at must be current, got {:?}", stamp);
+    assert!(
+        parsed >= lgwks_std::time::parse_rfc3339("2026-01-01T00:00:00Z")?,
+        "{}",
+        current
+    );
+    let table = fs::read_to_string(fixture.path().join("docs/spec.md"))?;
+    let rendered = format!(
+        "rendered table must carry the exact stored run_at {:?}: {}",
+        stamp, table
+    );
+    assert!(table.contains(&format!("at {},", stamp)), "{}", rendered);
     Ok(())
 }
