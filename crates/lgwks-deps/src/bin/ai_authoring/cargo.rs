@@ -17,13 +17,32 @@ use super::{BenchError, fail};
 /// The most `PATH` entries a tool lookup reads.
 const PATH_ENTRIES: usize = 128;
 
-/// Whether `tool` is a file in one of the first [`PATH_ENTRIES`] directories of `path`.
-fn on_path(tool: &str, path: Option<&std::ffi::OsStr>) -> bool {
-    path.is_some_and(|value| {
-        std::env::split_paths(value)
-            .take(PATH_ENTRIES)
-            .any(|dir| dir.join(tool).is_file())
-    })
+/// The first file named `tool` in the first [`PATH_ENTRIES`] entries of `path`. An empty
+/// entry is skipped: it would name the working directory, not a directory on `PATH`.
+fn on_path(tool: &str, path: Option<&std::ffi::OsStr>) -> Option<std::path::PathBuf> {
+    std::env::split_paths(path?)
+        .take(PATH_ENTRIES)
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .map(|dir| dir.join(tool))
+        .find(|candidate| candidate.is_file())
+}
+
+/// Whether `timer` runs a command under [`TIME_FLAG`]. GNU `time` refuses `-l`, so a
+/// macOS host with it first on `PATH` would leave every oracle unrun; it runs untimed.
+fn takes_flag(timer: &Path) -> bool {
+    let probe = std::process::Command::new(timer)
+        .args([TIME_FLAG, "true"])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status();
+    match probe {
+        Ok(status) => status.success(),
+        Err(error) => {
+            lgwks_std::trace::debug!(%error, "the time tool could not start");
+            false
+        }
+    }
 }
 
 /// The lock file's name in the work root.
@@ -205,11 +224,12 @@ impl<'run> Cargo<'run> {
                 timed_out: compiled.code == TIMED_OUT,
             });
         }
-        let timed = on_path(TIME_TOOL, std::env::var_os("PATH").as_deref());
-        let mut command = if timed {
-            argv(&[TIME_TOOL, TIME_FLAG, "cargo"])
-        } else {
-            argv(&["cargo"])
+        let timer = on_path(TIME_TOOL, std::env::var_os("PATH").as_deref())
+            .filter(|timer| takes_flag(timer))
+            .and_then(|timer| timer.to_str().map(str::to_owned));
+        let mut command = match timer.as_deref() {
+            Some(timer) => argv(&[timer, TIME_FLAG, "cargo"]),
+            None => argv(&["cargo"]),
         };
         command.extend(argv(&[
             "test",
@@ -227,7 +247,7 @@ impl<'run> Cargo<'run> {
             bound: self.oracle_bound,
         });
         let wall_ms = milliseconds(started);
-        let peak_rss = if timed {
+        let peak_rss = if timer.is_some() {
             peak_rss_bytes(&captured.stderr)
         } else {
             None
@@ -252,13 +272,41 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("lwc-on-path-{}", std::process::id()));
         std::fs::create_dir_all(&dir)?;
         std::fs::write(dir.join(TIME_TOOL), b"")?;
-        let found = on_path(TIME_TOOL, Some(dir.as_os_str()));
-        let absent = on_path("lwc-no-such-tool", Some(dir.as_os_str()));
-        let unset = on_path(TIME_TOOL, None);
+        let found = on_path(TIME_TOOL, Some(dir.as_os_str())) == Some(dir.join(TIME_TOOL));
+        let absent = on_path("lwc-no-such-tool", Some(dir.as_os_str())).is_none();
+        let unset = on_path(TIME_TOOL, None).is_none();
+        let empty_entry = on_path(TIME_TOOL, Some(std::ffi::OsStr::new(""))).is_none();
         std::fs::remove_dir_all(&dir)?;
         assert!(found, "a time on PATH is found");
-        assert!(!absent, "a tool on no PATH entry is not found");
-        assert!(!unset, "no PATH finds nothing");
+        assert!(absent, "a tool on no PATH entry is not found");
+        assert!(unset, "no PATH finds nothing");
+        assert!(empty_entry, "an empty entry names no directory");
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod flag_probe {
+    use std::path::Path;
+
+    use super::takes_flag;
+
+    /// A timer that refuses the flag runs the oracle untimed instead of not at all (risk
+    /// review 9a3bb579): `true` stands in for a timer that takes it, `false` for GNU
+    /// `time` refusing `-l`, and a missing tool for one that cannot start.
+    #[test]
+    fn a_timer_that_refuses_the_flag_is_not_used() {
+        assert!(
+            takes_flag(Path::new("true")),
+            "a timer that takes the flag is used"
+        );
+        assert!(
+            !takes_flag(Path::new("false")),
+            "a timer that refuses it is not"
+        );
+        assert!(
+            !takes_flag(Path::new("lwc-no-such-timer")),
+            "a missing timer is not"
+        );
     }
 }
