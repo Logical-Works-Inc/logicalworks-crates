@@ -64,26 +64,38 @@ pub(crate) fn longest_copy(difference: usize) -> usize {
     usize::from(u16::MAX.unbounded_shr(offset_bits(difference))).saturating_add(3)
 }
 
+/// The refusal `cause`, emitted before it is returned.
+fn refuse<T, E: std::fmt::Debug>(cause: E) -> Result<T, E> {
+    let refusal = Err(cause);
+    lgwks_std::trace::debug!(error = ?refusal.as_ref().err(), "vba reader: refusing");
+    refusal
+}
+
 /// One compressed chunk's data decoded onto `out`, as §2.4.1.3.4 reads it.
 fn read_chunk(chunk: &[u8], out: &mut Vec<u8>) -> Result<(), String> {
     let start = out.len();
     let mut at = 0_usize;
     while at < chunk.len() {
-        let flags = *chunk.get(at).ok_or("a flag byte")?;
+        let Some(&flags) = chunk.get(at) else {
+            return refuse(String::from("a flag byte"));
+        };
         at = at.saturating_add(1);
         for bit in 0..8_u32 {
             if at >= chunk.len() {
                 break;
             }
             if flags.unbounded_shr(bit) & 1 == 0 {
-                out.push(*chunk.get(at).ok_or("a literal")?);
+                let Some(&byte) = chunk.get(at) else {
+                    return refuse(String::from("a literal"));
+                };
+                out.push(byte);
                 at = at.saturating_add(1);
             } else {
                 let token = word_at(chunk, at)?;
                 at = at.saturating_add(2);
                 let difference = out.len().saturating_sub(start);
                 if difference == 0 {
-                    return Err(String::from("a copy as the first unit of a chunk"));
+                    return refuse(String::from("a copy as the first unit of a chunk"));
                 }
                 let bits = offset_bits(difference);
                 let length_mask = u16::MAX.unbounded_shr(bits);
@@ -92,17 +104,17 @@ fn read_chunk(chunk: &[u8], out: &mut Vec<u8>) -> Result<(), String> {
                         .saturating_add(1);
                 let length = usize::from(token & length_mask).saturating_add(3);
                 if offset > difference {
-                    return Err(format!("offset {offset} past {difference} decoded"));
+                    return refuse(format!("offset {offset} past {difference} decoded"));
                 }
                 for _ in 0..length {
-                    let byte = *out
-                        .get(out.len().saturating_sub(offset))
-                        .ok_or("a copy source")?;
+                    let Some(&byte) = out.get(out.len().saturating_sub(offset)) else {
+                        return refuse(String::from("a copy source"));
+                    };
                     out.push(byte);
                 }
             }
             if out.len().saturating_sub(start) > CHUNK {
-                return Err(String::from("a chunk past 4096 bytes"));
+                return refuse(String::from("a chunk past 4096 bytes"));
             }
         }
     }
@@ -113,7 +125,7 @@ fn read_chunk(chunk: &[u8], out: &mut Vec<u8>) -> Result<(), String> {
 pub(crate) fn read_container(data: &[u8]) -> Result<Seen, String> {
     let (&first, rest) = data.split_first().ok_or("an empty container")?;
     if first != 0x01 {
-        return Err(format!("container signature {first:#04x}"));
+        return refuse(format!("container signature {first:#04x}"));
     }
     let mut seen = Seen {
         source: Vec::new(),
@@ -123,23 +135,27 @@ pub(crate) fn read_container(data: &[u8]) -> Result<Seen, String> {
     while at < rest.len() {
         let header = word_at(rest, at)?;
         if header.unbounded_shr(12) & 0b111 != 0b011 {
-            return Err(format!("chunk signature of {header:#06x} at {at}"));
+            return refuse(format!("chunk signature of {header:#06x} at {at}"));
         }
         let body = at.saturating_add(2);
         let before = seen.source.len();
         let end = if header & 0x8000 == 0 {
             if header & 0x0fff != 4095 {
-                return Err(format!("raw chunk header {header:#06x}"));
+                return refuse(format!("raw chunk header {header:#06x}"));
             }
             let end = body.saturating_add(CHUNK);
-            let raw = rest.get(body..end).ok_or("a raw chunk cut short")?;
+            let Some(raw) = rest.get(body..end) else {
+                return refuse(String::from("a raw chunk cut short"));
+            };
             seen.source.extend_from_slice(raw);
             end
         } else {
             let end = at
                 .saturating_add(usize::from(header & 0x0fff))
                 .saturating_add(3);
-            let chunk = rest.get(body..end).ok_or("a compressed chunk cut short")?;
+            let Some(chunk) = rest.get(body..end) else {
+                return refuse(String::from("a compressed chunk cut short"));
+            };
             read_chunk(chunk, &mut seen.source)?;
             end
         };
@@ -176,7 +192,7 @@ fn pack(difference: usize, offset: usize, length: usize) -> Result<[u8; 2], Stri
     if stored_offset >= 1_usize.unbounded_shl(bits)
         || stored_length > usize::from(u16::MAX.unbounded_shr(bits))
     {
-        return Err(format!(
+        return refuse(format!(
             "copy ({offset}, {length}) does not fit {bits} bits at {difference}"
         ));
     }
@@ -211,7 +227,7 @@ pub(crate) fn chunk_of(ops: &[Op]) -> Result<Vec<u8>, String> {
         data.extend_from_slice(&body);
     }
     if data.is_empty() || data.len() > CHUNK {
-        return Err(format!("{} coded bytes cannot be one chunk", data.len()));
+        return refuse(format!("{} coded bytes cannot be one chunk", data.len()));
     }
     let size = u16::try_from(data.len().saturating_sub(1)).map_err(|error| error.to_string())?;
     let mut chunk = (0xb000_u16 | size).to_le_bytes().to_vec();
