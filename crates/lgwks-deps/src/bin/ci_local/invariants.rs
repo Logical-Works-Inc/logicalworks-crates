@@ -438,7 +438,7 @@ pub(super) fn invariants(context: &Context<'_>) -> Result<Verdict, GateError> {
     let root = context.root;
     let mut texts = Vec::new();
     let mut oversized = Vec::new();
-    for path in registers::files(root) {
+    for path in registers::files(root)? {
         let register = read(&path)?;
         oversized.extend(registers::past_the_law(&path, &register));
         texts.push(register);

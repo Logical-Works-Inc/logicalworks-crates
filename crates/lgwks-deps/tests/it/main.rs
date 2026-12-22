@@ -397,6 +397,8 @@ mod sim_workspace_layer_present_timeline;
 mod sim_workspace_slices;
 #[cfg(feature = "sqlite")]
 mod sqlite_defaults;
+/// Every `contract/PUBLIC_SURFACE.toml` row names a file in the tree.
+mod surface_rows;
 /// No workflow step idles: a `sleep` in CI spends the run's 300 s wall on nothing.
 mod workflow_idle_sleeps;
 mod workspace_lock;

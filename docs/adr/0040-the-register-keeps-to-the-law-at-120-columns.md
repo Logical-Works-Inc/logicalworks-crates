@@ -7,8 +7,8 @@ Stakeholders: the Director; every agent and contributor who reads the register b
 Concerns: a register that obeys the 120-line law by newline count while a reader sees hundreds of lines.
 Requirements: INV-DOC-8
 Viewpoint: the reader's viewpoint, one line as a 120-column terminal wraps it.
-Elements and relations: the root `INVARIANTS.md` and each crate's `INVARIANTS.md` and `INVARIANTS-<n>.md`
-parts, read by the `invariants` lane through `ci_local::invariants::registers`.
+Elements and relations: the root `INVARIANTS.md` and each crate's `INVARIANTS.md` files, read by the `invariants` lane
+through `ci_local::invariants::registers`.
 
 ## Context
 
@@ -24,8 +24,8 @@ case by name, a second copy of what the test file already says.
 - The `invariants` lane measures every part it reads and refuses one past the law, naming the file and its height.
 - Each rule is one short line. Its enforced-by clause names the test file, module or lane that holds it, and the
   test cases stay in that file.
-- The rules sit with the crate that owns them, and a crate whose rules need more than one part numbers them
-  `INVARIANTS-2.md`, `INVARIANTS-3.md` and on. The lane reads every numbered part.
+- The rules sit in `INVARIANTS.md` beside the code that owns them. The lane reads every such file in each
+  crate, skipping `target/` and dot directories and bounding traversal to sixteen levels (Director, 2026-12-21).
 
 ## Alternatives rejected
 
@@ -50,5 +50,8 @@ Refines ADR 0022 and ADR 0023, which hold living pages to 120 lines. Indexed in 
   characters rather than bytes.
 - `a_register_past_the_law_is_refused_by_its_wrapped_height` passes a register of exactly 120 lines at 120 columns
   and refuses one character more.
-- `a_second_crate_register_file_is_read` proves a numbered part is read and measured.
+- `a_second_crate_register_file_is_read` proves a nested register is read and measured.
+- `crate_registers_are_discovered_by_their_exact_file_name` reads root and nested registers and excludes
+  other names, dot directories, build directories and paths past the traversal bound.
+- `an_unreadable_register_directory_is_a_typed_refusal` preserves the path and cause of a filesystem refusal.
 - `the_honest_register_resolves` runs the lane on the shipped tree.
