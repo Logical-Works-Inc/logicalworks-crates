@@ -442,6 +442,7 @@ pub(crate) fn system_tool_in(
     tool: &str,
 ) -> io::Result<std::path::PathBuf> {
     if tool.is_empty() || tool.contains('/') {
+        #[cfg(feature = "trace")]
         crate::trace::debug!(tool = ?tool, "system_tool: returning an error to the caller");
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -452,6 +453,7 @@ pub(crate) fn system_tool_in(
         .map(|dir| dir.join(tool))
         .find(|candidate| candidate.is_file())
         .ok_or_else(|| {
+            #[cfg(feature = "trace")]
             crate::trace::debug!(tool = ?tool, "system_tool: returning an error to the caller");
             io::Error::new(
                 io::ErrorKind::NotFound,
