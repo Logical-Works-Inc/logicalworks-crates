@@ -141,6 +141,8 @@ mod sim_legacy_tiff_shapes;
 #[cfg(feature = "legacy")]
 mod sim_legacy_vba_adversary;
 #[cfg(feature = "legacy")]
+mod sim_legacy_vba_boundaries;
+#[cfg(feature = "legacy")]
 mod sim_legacy_vba_hostile;
 #[cfg(feature = "legacy")]
 mod sim_legacy_vba_ovba;
