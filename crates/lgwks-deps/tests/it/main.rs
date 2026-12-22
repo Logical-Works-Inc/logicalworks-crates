@@ -285,6 +285,9 @@ mod sim_lock_dependencies;
 mod sim_lock_spellings;
 mod sim_lockfile;
 mod sim_metadata_dimensions;
+/// The workspace simulations start first under a real nextest run of the repository's config.
+#[cfg(unix)]
+mod sim_nextest_priority;
 mod sim_origin;
 /// The crates ADR 0052 plans, held to CODEBOOK.md and the workspace members.
 mod sim_planned_crates;

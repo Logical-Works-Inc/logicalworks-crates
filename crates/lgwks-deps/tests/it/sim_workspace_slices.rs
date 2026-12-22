@@ -11,8 +11,11 @@
 //! The model is the suite as Oracle timed it on 2026-12-15 (JUnit of 4,132
 //! tests): every test of 5 s or more by its time, and the rest spread evenly.
 //! nextest slices by position, so each long test lands in a slice the order
-//! picks; a slice's tests take the longer of its longest test and its total
-//! over the runner's 4 CPUs.
+//! picks. When the slice's longest test starts first, its tests take the
+//! longer of that test and their total over the runner's 4 CPUs; when it
+//! starts last, they take that test plus the rest over the 4 CPUs. Queue run
+//! 51096454425 ran slice 6 for 171 s on 494 s of tests, the late-start wall,
+//! so `.config/nextest.toml` starts the long simulations first.
 
 use std::fs;
 use std::path::Path;
@@ -39,7 +42,8 @@ const REST_MS: u64 = 723_449;
 const CPUS: u64 = 4;
 
 /// The longest slice of `slices`, in milliseconds, for one order of the suite.
-fn longest_slice(slices: u32, rng: &mut Rng) -> Result<u64, Failure> {
+/// `first` says whether each slice's longest test starts before its others.
+fn longest_slice(slices: u32, first: bool, rng: &mut Rng) -> Result<u64, Failure> {
     let count = usize::try_from(slices)?;
     let share = REST_MS.checked_div(u64::from(slices)).ok_or("no slice")?;
     let mut total = vec![share; count];
@@ -54,8 +58,13 @@ fn longest_slice(slices: u32, rng: &mut Rng) -> Result<u64, Failure> {
     }
     let mut wall = 0_u64;
     for (&sum, &top) in total.iter().zip(&longest) {
-        let spread = sum.checked_div(CPUS).ok_or("no CPU")?;
-        wall = wall.max(top.max(spread));
+        let slice = if first {
+            top.max(sum.checked_div(CPUS).ok_or("no CPU")?)
+        } else {
+            let rest = sum.saturating_sub(top).checked_div(CPUS).ok_or("no CPU")?;
+            top.saturating_add(rest)
+        };
+        wall = wall.max(slice);
     }
     Ok(wall)
 }
@@ -74,8 +83,8 @@ fn p95(walls: &mut [u64]) -> Result<u64, Failure> {
     }
 }
 
-#[test]
-fn sim_no_workspace_slice_outlasts_the_longest_test() -> Result<(), Failure> {
+/// The committed workspace slice count and the bound a slice's tests must end under.
+fn slices_and_bound() -> Result<(u32, u64), Failure> {
     let workflow = fs::read_to_string(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.github/workflows/ci.yml"),
     )?;
@@ -87,14 +96,82 @@ fn sim_no_workspace_slice_outlasts_the_longest_test() -> Result<(), Failure> {
     let Some(&floor) = LONG_MS.iter().max() else {
         return refuse("no long test");
     };
-    let bound = floor.saturating_mul(11).checked_div(10).ok_or("no bound")?;
+    Ok((
+        slices,
+        floor.saturating_mul(11).checked_div(10).ok_or("no bound")?,
+    ))
+}
+
+/// Whether `.config/nextest.toml` starts the workspace simulations first: the
+/// override whose filter selects `sim_` tests in lgwks_deps, lgwks_std and
+/// lgwks_ast sets a priority above the default 0.
+fn simulations_start_first() -> Result<bool, Failure> {
+    let config = fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.config/nextest.toml"),
+    )?;
+    for block in config.split("[[profile.default.overrides]]").skip(1) {
+        let mut lines = block.lines().map(str::trim);
+        let Some(filter) = lines.find_map(|line| line.strip_prefix("filter = ")) else {
+            continue;
+        };
+        let packages = ["lgwks_deps", "lgwks_std", "lgwks_ast"];
+        if !filter.contains("test(/(^|::)sim_/)")
+            || !packages
+                .iter()
+                .all(|name| filter.contains(&format!("package({name})")))
+        {
+            continue;
+        }
+        let priority = block
+            .lines()
+            .map(str::trim)
+            .find_map(|line| line.strip_prefix("priority = "));
+        return Ok(priority
+            .and_then(|n| n.parse::<i32>().ok())
+            .is_some_and(|n| n > 0));
+    }
+    Ok(false)
+}
+
+#[test]
+fn sim_a_slice_whose_longest_test_starts_last_outlasts_the_bound() -> Result<(), Failure> {
+    let (slices, bound) = slices_and_bound()?;
+    let mut late = Vec::new();
+    replay_sweep(
+        "workspace-slices-late",
+        SEEDS,
+        |rng: &mut Rng, trace: &mut Trace| {
+            let wall = longest_slice(slices, false, rng)?;
+            late.push(wall);
+            trace.record_number("late", wall);
+            Ok(())
+        },
+    )?;
+    let late = p95(&mut late)?;
+    if late <= bound {
+        return refuse(format!(
+            "a late start fits {slices} slices: p95 {late} ms, so the model is blind to it"
+        ));
+    }
+    if !simulations_start_first()? {
+        return refuse(format!(
+            "nextest.toml starts no simulation first, so {slices} slices run p95 {late} ms, past {bound} ms"
+        ));
+    }
+    Ok(())
+}
+
+#[test]
+fn sim_no_workspace_slice_outlasts_the_longest_test() -> Result<(), Failure> {
+    let (slices, bound) = slices_and_bound()?;
+    let first = simulations_start_first()?;
     let (mut committed, mut four) = (Vec::new(), Vec::new());
     replay_sweep(
         "workspace-slices",
         SEEDS,
         |rng: &mut Rng, trace: &mut Trace| {
-            let wall = longest_slice(slices, rng)?;
-            let old = longest_slice(4, rng)?;
+            let wall = longest_slice(slices, first, rng)?;
+            let old = longest_slice(4, first, rng)?;
             committed.push(wall);
             four.push(old);
             trace.record_number("wall", wall);
