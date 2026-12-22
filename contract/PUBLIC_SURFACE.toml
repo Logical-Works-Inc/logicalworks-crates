@@ -224,7 +224,6 @@
 "crates/lgwks-runtime/src/json.rs" = 1
 "crates/lgwks-runtime/src/kernel.rs" = 22
 "crates/lgwks-runtime/src/keyed.rs" = 6
-"crates/lgwks-runtime/src/language.rs" = 19
 "crates/lgwks-runtime/src/lib.rs" = 5
 "crates/lgwks-runtime/src/proposal.rs" = 38
 "crates/lgwks-runtime/src/proposal/artifact.rs" = 17
@@ -317,17 +316,6 @@
 "crates/lgwks-runtime/src/sealed/journal.rs" = 2
 "crates/lgwks-runtime/src/sealed/keys.rs" = 10
 "crates/lgwks-runtime/src/sealed/sweep.rs" = 1
-"crates/lgwks-runtime/src/semantic.rs" = 21
-"crates/lgwks-runtime/src/session.rs" = 10
-"crates/lgwks-runtime/src/session/error.rs" = 2
-"crates/lgwks-runtime/src/session/graph.rs" = 42
-"crates/lgwks-runtime/src/session/limits.rs" = 14
-"crates/lgwks-runtime/src/session/receipt.rs" = 31
-"crates/lgwks-runtime/src/session/resolve.rs" = 18
-"crates/lgwks-runtime/src/session/runner.rs" = 17
-"crates/lgwks-runtime/src/session/runner/answer.rs" = 1
-"crates/lgwks-runtime/src/session/scope.rs" = 26
-"crates/lgwks-runtime/src/session/value.rs" = 13
 "crates/lgwks-runtime/src/skew.rs" = 15
 "crates/lgwks-runtime/src/spec.rs" = 24
 "crates/lgwks-runtime/src/spec/admission.rs" = 13
@@ -705,16 +693,8 @@
 "crates/lgwks-runtime/src/script/scope/identity.rs" = 6
 "crates/lgwks-runtime/src/sealed/conformance.rs" = 8
 "crates/lgwks-runtime/src/sealed/envelope.rs" = 5
-"crates/lgwks-runtime/src/session.rs" = 1
-"crates/lgwks-runtime/src/session/error.rs" = 2
-"crates/lgwks-runtime/src/session/graph.rs" = 2
-"crates/lgwks-runtime/src/session/limits.rs" = 1
-"crates/lgwks-runtime/src/session/runner.rs" = 1
 # #1248: `read_stable_file` takes the caller's blocking pool, a host input below `script!`, so it shows its direct call.
 "crates/lgwks-runtime/src/stability.rs" = 1
-"crates/lgwks-runtime/src/session/runner/answer.rs" = 1
-"crates/lgwks-runtime/src/session/scope.rs" = 7
-"crates/lgwks-runtime/src/session/value.rs" = 1
 "crates/lgwks-runtime/src/spec.rs" = 1
 "crates/lgwks-runtime/src/spec/admission.rs" = 1
 "crates/lgwks-runtime/src/task/store/sealed_read.rs" = 2
