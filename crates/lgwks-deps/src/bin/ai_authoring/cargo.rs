@@ -14,12 +14,43 @@ use super::children::{Children, Launch, TIMED_OUT, forget_launched_crate, inheri
 use super::grade::peak_rss_bytes;
 use super::{BenchError, fail};
 
+/// The most `PATH` entries a tool lookup reads.
+const PATH_ENTRIES: usize = 128;
+
+/// The first file named `tool` in the first [`PATH_ENTRIES`] entries of `path`. An empty
+/// entry is skipped: it would name the working directory, not a directory on `PATH`.
+fn on_path(tool: &str, path: Option<&std::ffi::OsStr>) -> Option<std::path::PathBuf> {
+    std::env::split_paths(path?)
+        .take(PATH_ENTRIES)
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .map(|dir| dir.join(tool))
+        .find(|candidate| candidate.is_file())
+}
+
+/// Whether `timer` runs a command under [`TIME_FLAG`]. GNU `time` refuses `-l`, so a
+/// macOS host with it first on `PATH` would leave every oracle unrun; it runs untimed.
+fn takes_flag(timer: &Path) -> bool {
+    let probe = std::process::Command::new(timer)
+        .args([TIME_FLAG, "true"])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status();
+    match probe {
+        Ok(status) => status.success(),
+        Err(error) => {
+            lgwks_std::trace::debug!(%error, "the time tool could not start");
+            false
+        }
+    }
+}
+
 /// The lock file's name in the work root.
 const GATE_FILE: &str = ".cargo-gate.lock";
 
-/// The tool that reports the oracle's peak resident set. A host without it still
-/// grades, and reports no peak.
-const TIME_TOOL: &str = "/usr/bin/time";
+/// The bare name on `PATH` of the tool that reports the oracle's peak resident
+/// set. A host without it still grades, and reports no peak.
+const TIME_TOOL: &str = "time";
 
 /// The tool's flag for that report: BSD and macOS `time -l` prints bytes, GNU
 /// `time -v` prints kilobytes, and GNU `time` refuses `-l` outright, which would
@@ -193,11 +224,12 @@ impl<'run> Cargo<'run> {
                 timed_out: compiled.code == TIMED_OUT,
             });
         }
-        let timed = Path::new(TIME_TOOL).is_file();
-        let mut command = if timed {
-            argv(&[TIME_TOOL, TIME_FLAG, "cargo"])
-        } else {
-            argv(&["cargo"])
+        let timer = on_path(TIME_TOOL, std::env::var_os("PATH").as_deref())
+            .filter(|timer| takes_flag(timer))
+            .and_then(|timer| timer.to_str().map(str::to_owned));
+        let mut command = match timer.as_deref() {
+            Some(timer) => argv(&[timer, TIME_FLAG, "cargo"]),
+            None => argv(&["cargo"]),
         };
         command.extend(argv(&[
             "test",
@@ -215,7 +247,7 @@ impl<'run> Cargo<'run> {
             bound: self.oracle_bound,
         });
         let wall_ms = milliseconds(started);
-        let peak_rss = if timed {
+        let peak_rss = if timer.is_some() {
             peak_rss_bytes(&captured.stderr)
         } else {
             None
@@ -226,5 +258,56 @@ impl<'run> Cargo<'run> {
             peak_rss,
             timed_out: captured.code == TIMED_OUT,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{TIME_TOOL, on_path};
+    use crate::replay::Failure;
+    use crate::sim_kit::Scratch;
+
+    /// The timed oracle runs only when `time` is found: through `PATH`, never as a
+    /// file in the working directory (risk review b77a11bb, finding 2).
+    #[test]
+    fn the_time_tool_is_found_through_path_and_nowhere_else() -> Result<(), Failure> {
+        let scratch = Scratch::new("on-path")?;
+        let dir = scratch.path().to_path_buf();
+        std::fs::write(dir.join(TIME_TOOL), b"")?;
+        let found = on_path(TIME_TOOL, Some(dir.as_os_str())) == Some(dir.join(TIME_TOOL));
+        let absent = on_path("lwc-no-such-tool", Some(dir.as_os_str())).is_none();
+        let unset = on_path(TIME_TOOL, None).is_none();
+        let empty_entry = on_path(TIME_TOOL, Some(std::ffi::OsStr::new(""))).is_none();
+        assert!(found, "a time on PATH is found");
+        assert!(absent, "a tool on no PATH entry is not found");
+        assert!(unset, "no PATH finds nothing");
+        assert!(empty_entry, "an empty entry names no directory");
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod flag_probe {
+    use std::path::Path;
+
+    use super::takes_flag;
+
+    /// A timer that refuses the flag runs the oracle untimed instead of not at all (risk
+    /// review 9a3bb579): `true` stands in for a timer that takes it, `false` for GNU
+    /// `time` refusing `-l`, and a missing tool for one that cannot start.
+    #[test]
+    fn a_timer_that_refuses_the_flag_is_not_used() {
+        assert!(
+            takes_flag(Path::new("true")),
+            "a timer that takes the flag is used"
+        );
+        assert!(
+            !takes_flag(Path::new("false")),
+            "a timer that refuses it is not"
+        );
+        assert!(
+            !takes_flag(Path::new("lwc-no-such-timer")),
+            "a missing timer is not"
+        );
     }
 }

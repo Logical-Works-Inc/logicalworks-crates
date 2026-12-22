@@ -8,12 +8,15 @@
 
 mod common;
 mod model;
+#[path = "common/word_hash.rs"]
+mod word_hash;
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use common::{open, scratch};
+use common::scratch;
 use lgwks_rag::{Doc, Embedder, Hit, RagError, StaticEmbedder, passages};
 use model::{model_files, tiny_model};
+use word_hash::open;
 
 /// Equal within float rounding.
 fn close(left: f32, right: f32) -> bool {

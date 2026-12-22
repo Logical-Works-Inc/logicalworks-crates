@@ -30,10 +30,10 @@
 mod junit;
 mod render;
 mod store;
+#[path = "../shared/time.rs"]
+mod time;
 #[path = "../shared/toml_subset.rs"]
 mod toml_subset;
-#[path = "../shared/utc.rs"]
-mod utc;
 
 #[cfg(test)]
 #[path = "../shared/fixture.rs"]
@@ -128,8 +128,12 @@ fn flag_value<'argument>(
     flag: &str,
 ) -> Result<String, Failure> {
     match remaining.next() {
+        Some(found) if found.starts_with("--") => fail(
+            format!("{flag} needs a value, and {found:?} is a flag"),
+            "flag_value",
+        ),
         Some(found) => Ok(found.clone()),
-        None => Err(Failure(format!("{flag} needs a value"))),
+        None => fail(format!("{flag} needs a value"), "flag_value"),
     }
 }
 
@@ -209,12 +213,18 @@ impl Args {
 
 /// What `program` prints for `arguments`, trimmed, if it succeeds.
 fn printed(program: &str, arguments: &[&str], root: &Path) -> Option<String> {
-    let output = Command::new(program)
+    let output = match Command::new(program)
         .args(arguments)
         .current_dir(root)
         .stdin(Stdio::null())
         .output()
-        .ok()?;
+    {
+        Ok(output) => output,
+        Err(error) => {
+            lgwks_std::trace::debug!(%error, program, "a helper command could not start");
+            return None;
+        }
+    };
     if output.status.success() {
         Some(String::from_utf8_lossy(&output.stdout).trim().to_owned())
     } else {
@@ -378,6 +388,12 @@ fn observe(plan: &Plan<'_>) -> Result<Observation, Failure> {
     // seconds and the suite is not executed twice.
     let outcomes = merge_junit(&args.from_junit)?;
     let millis: f64 = outcomes.iter().map(|entry| entry.1.millis).sum();
+    if !millis.is_finite() {
+        return fail(
+            "the testcase times add up to more than a wall time can hold".to_owned(),
+            "observe",
+        );
+    }
     Ok(Observation {
         outcomes,
         elapsed: millis / 1000.0,
@@ -387,12 +403,12 @@ fn observe(plan: &Plan<'_>) -> Result<Observation, Failure> {
 }
 
 /// Every named test with its outcome, and the failures among them.
-fn judge(rows: &[Row], outcomes: &Outcomes) -> (Vec<Tested>, Vec<String>) {
+fn judge(rows: &[Row], outcomes: &Outcomes, package: &str) -> (Vec<Tested>, Vec<String>) {
     let mut results = Vec::new();
     let mut failures = Vec::new();
     for row in rows {
         for name in &row.tests {
-            let (status, duration_ms) = match match_outcome(outcomes, name) {
+            let (status, duration_ms) = match match_outcome(outcomes, name, package) {
                 Some(observed) => (observed.status, observed.millis),
                 None => ("missing".to_owned(), 0.0),
             };
@@ -421,8 +437,8 @@ fn rounded(seconds: f64) -> f64 {
 fn record(plan: &Plan<'_>, store: &Store, streams: &mut Streams<'_>) -> Result<u8, Failure> {
     let args = plan.args;
     let observation = observe(plan)?;
-    let (results, failures) = judge(plan.rows, &observation.outcomes);
-    let run_at = utc::stamp();
+    let (results, failures) = judge(plan.rows, &observation.outcomes, &args.package);
+    let run_at = time::stamp();
     let artifact = match args.export.as_deref() {
         Some(path) => path.to_owned(),
         None => String::new(),

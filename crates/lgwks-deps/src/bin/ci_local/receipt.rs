@@ -4,9 +4,9 @@
 use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::time::SystemTime;
 
 use super::lanes::{Lane, Manifest};
-use super::utc::stamp;
 use super::{LaneResult, Status};
 
 /// The tree a run describes.
@@ -229,7 +229,7 @@ pub(super) fn build_receipt(
     let mut lines = vec![
         "# Local gate receipt".to_owned(),
         String::new(),
-        format!("Recorded: {}", stamp()),
+        format!("Recorded: {}", super::time::stamp_at(SystemTime::now())),
         format!("Mode: {mode}"),
         format!("Host: {}", host()),
         format!("rustc: {}", capture_line(&["rustc", "--version"], root)),

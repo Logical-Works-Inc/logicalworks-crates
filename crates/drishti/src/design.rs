@@ -45,12 +45,11 @@ impl Rgb {
             Some(rest) => rest,
             None => value,
         };
-        let &[r_high, r_low, g_high, g_low, b_high, b_low] = digits.as_bytes() else {
+        let mut channels = [0_u8; 3];
+        if lgwks_std::hex::decode_into(digits, &mut channels).is_err() {
             return None;
-        };
-        let red = hex_byte(r_high, r_low)?;
-        let green = hex_byte(g_high, g_low)?;
-        let blue = hex_byte(b_high, b_low)?;
+        }
+        let [red, green, blue] = channels;
         Some(Self::new(red, green, blue))
     }
 
@@ -97,23 +96,6 @@ impl Rgb {
         };
         (high + 0.05) / (low + 0.05)
     }
-}
-
-/// Decode one hex digit, or [`None`] if it is not `0-9a-fA-F`.
-fn hex_digit(byte: u8) -> Option<u8> {
-    match byte {
-        b'0'..=b'9' => Some(byte.wrapping_sub(b'0')),
-        b'a'..=b'f' => Some(byte.wrapping_sub(b'a').wrapping_add(10)),
-        b'A'..=b'F' => Some(byte.wrapping_sub(b'A').wrapping_add(10)),
-        _ => None,
-    }
-}
-
-/// Decode a two-digit hex byte.
-fn hex_byte(high: u8, low: u8) -> Option<u8> {
-    let high = hex_digit(high)?;
-    let low = hex_digit(low)?;
-    Some(high.wrapping_mul(16).wrapping_add(low))
 }
 
 /// Raw primitive values from the brand's `--lw-p-*` layer.
@@ -554,14 +536,58 @@ mod tests {
     use super::{Colourway, Palette, Rgb, Role, Theme, Wcag};
 
     #[test]
-    fn hex_round_trips_and_rejects_garbage() {
+    fn hex_round_trips_and_rejects_garbage() -> Result<(), String> {
         let clay = Rgb::from_hex("#c84025");
         assert_eq!(clay, Some(Rgb::new(0xc8, 0x40, 0x25)));
         assert_eq!(clay.map(Rgb::hex).as_deref(), Some("#c84025"));
         assert_eq!(Rgb::from_hex("222620"), Some(Rgb::new(0x22, 0x26, 0x20)));
-        for bad in ["", "#12345", "#1234567", "#gggggg", "not a colour"] {
+        assert_eq!(Rgb::from_hex("#C84025"), Some(Rgb::new(0xc8, 0x40, 0x25)));
+        for bad in [
+            "",
+            "#",
+            "#12345",
+            "#1234567",
+            "#gggggg",
+            "not a colour",
+            "##c8402",
+            "#ééé",
+            "#c84025 ",
+        ] {
             assert_eq!(Rgb::from_hex(bad), None, "accepted {bad:?}");
         }
+        for red in [0, 1, 127, 128, 255] {
+            for green in [0, 1, 127, 128, 255] {
+                for blue in [0, 1, 127, 128, 255] {
+                    let colour = Rgb::new(red, green, blue);
+                    let encoded = colour.hex();
+                    for spelling in [&encoded, encoded.trim_start_matches('#')] {
+                        assert_eq!(
+                            Rgb::from_hex(spelling),
+                            Some(colour),
+                            "RGB channel boundary {spelling:?}"
+                        );
+                    }
+                }
+            }
+        }
+        let encoded = "#c84025";
+        for offset in 1..encoded.chars().count() {
+            for replacement in 0_u8..=255 {
+                let scalar = char::from_u32(u32::from(replacement))
+                    .ok_or("a byte must be a Unicode scalar")?;
+                let mut chars: Vec<char> = encoded.chars().collect();
+                if let Some(slot) = chars.get_mut(offset) {
+                    *slot = scalar;
+                }
+                let corrupt: String = chars.iter().collect();
+                assert_eq!(
+                    Rgb::from_hex(&corrupt).is_some(),
+                    scalar.is_ascii_hexdigit(),
+                    "offset {offset}, byte {replacement:#04x}"
+                );
+            }
+        }
+        Ok(())
     }
 
     #[test]

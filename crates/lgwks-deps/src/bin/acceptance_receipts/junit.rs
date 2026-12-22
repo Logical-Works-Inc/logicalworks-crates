@@ -5,7 +5,11 @@
 //! `lgwks_runtime::binary$test`, so the two never agree on a prefix. A tail that
 //! follows any of the three separators the spellings use (`::`, `$`, a space)
 //! joins them without accepting a different test whose name merely starts the
-//! same way.
+//! same way, and the reported binary must be the one the entry opens with. A
+//! JUnit `<testcase>` is keyed the same way, as its `classname` and its `name`;
+//! one with no `classname` names no binary and answers for no row.
+
+mod xml;
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -13,10 +17,14 @@ use std::time::Instant;
 
 use lgwks_std::json::{self, Value};
 
-use super::{Failure, fail, head_of, tail_of};
+use super::{Failure, fail};
+use xml::read_cases;
 
 /// The separators a reported name may carry before a map entry's tail.
 const TAIL_SEPARATORS: [&str; 3] = ["::", "$", " "];
+
+/// What ends the binary half of a reported name.
+const BINARY_END: char = '$';
 
 /// One test's outcome: `ok`, `failed`, `ignored`, `timeout` or `aborted`, and its milliseconds.
 #[derive(Clone)]
@@ -30,10 +38,20 @@ pub(super) struct Observed {
 /// Every reported test and its outcome, in the order reported.
 pub(super) type Outcomes = Vec<(String, Observed)>;
 
-/// Records `name` in `outcomes`, replacing an earlier report of the same name in place.
+/// How bad a status is: a pass, a skip, then every failure and any status not known.
+fn badness(status: &str) -> u8 {
+    match status {
+        "ok" => 0,
+        "ignored" => 1,
+        _ => 2,
+    }
+}
+
+/// Records `name` in `outcomes`; a repeat of the same name keeps the worse outcome, whatever the order.
 fn record(outcomes: &mut Outcomes, name: String, observed: Observed) {
     match outcomes.iter_mut().find(|entry| entry.0 == name) {
-        Some(entry) => entry.1 = observed,
+        Some(entry) if badness(&observed.status) >= badness(&entry.1.status) => entry.1 = observed,
+        Some(_) => {}
         None => outcomes.push((name, observed)),
     }
 }
@@ -59,11 +77,32 @@ fn reported_matches(reported: &str, candidate: &str) -> bool {
             .any(|separator| reported.ends_with(&format!("{separator}{candidate}")))
 }
 
+/// Whether a reported name's binary is the one `entry` opens with, in `package`: the
+/// library is `package` itself, and a test binary is `package::<head>`.
+fn binary_agrees(reported: &str, entry: &str, package: &str) -> bool {
+    let Some((binary, _)) = reported.split_once(BINARY_END) else {
+        return false;
+    };
+    let named = match entry.split_once("::") {
+        Some((head, _)) => head,
+        None => entry,
+    };
+    if named == package {
+        return binary == package;
+    }
+    binary
+        .strip_prefix(package)
+        .and_then(|rest| rest.strip_prefix("::"))
+        == Some(named)
+}
+
 /// The observed outcome for a map entry, or `None` when the run never ran it.
-pub(super) fn match_outcome(outcomes: &Outcomes, entry: &str) -> Option<Observed> {
+pub(super) fn match_outcome(outcomes: &Outcomes, entry: &str, package: &str) -> Option<Observed> {
     for candidate in names_for(entry) {
         for reported in outcomes {
-            if reported_matches(&reported.0, &candidate) {
+            if binary_agrees(&reported.0, entry, package)
+                && reported_matches(&reported.0, &candidate)
+            {
                 return Some(reported.1.clone());
             }
         }
@@ -71,7 +110,8 @@ pub(super) fn match_outcome(outcomes: &Outcomes, entry: &str) -> Option<Observed
     None
 }
 
-/// Whether a reported name answers for any of the map's entries.
+/// Whether the nextest filter ran a reported name for the map's entries. The filter
+/// selects by test name alone, so a same-named test of another binary is one it asked for.
 pub(super) fn is_asked_for(reported: &str, asked: &[String]) -> bool {
     asked
         .iter()
@@ -79,210 +119,42 @@ pub(super) fn is_asked_for(reported: &str, asked: &[String]) -> bool {
         .any(|candidate| reported_matches(reported, &candidate))
 }
 
-/// The character an XML entity stands for.
-fn entity_char(entity: &str) -> Option<char> {
-    match entity {
-        "amp" => Some('&'),
-        "lt" => Some('<'),
-        "gt" => Some('>'),
-        "quot" => Some('"'),
-        "apos" => Some('\''),
-        numeric => numeric
-            .strip_prefix('#')
-            .and_then(|digits| match digits.strip_prefix(['x', 'X']) {
-                Some(hex) => u32::from_str_radix(hex, 16).ok(),
-                None => digits.parse::<u32>().ok(),
-            })
-            .and_then(char::from_u32),
-    }
-}
-
-/// A decoded XML attribute value.
-fn decode_entities(raw: &str) -> String {
-    let mut out = String::new();
-    let mut rest = raw;
-    while let Some(start) = rest.find('&') {
-        out.push_str(head_of(rest, start));
-        let after = tail_of(rest, start.saturating_add(1));
-        let Some((entity, remainder)) = after.split_once(';') else {
-            out.push('&');
-            rest = after;
-            continue;
-        };
-        match entity_char(entity) {
-            Some(ch) => out.push(ch),
-            None => {
-                out.push('&');
-                out.push_str(entity);
-                out.push(';');
-            }
-        }
-        rest = remainder;
-    }
-    out.push_str(rest);
-    out
-}
-
-/// One element's tag, as the scanner reads it.
-struct Tag {
-    /// The element name.
-    name: String,
-    /// The attributes, decoded.
-    attributes: Vec<(String, String)>,
-    /// Whether the tag closes itself.
-    empty: bool,
-}
-
-/// Reads the inside of a start tag (between `<` and `>`).
-fn read_tag(inside: &str) -> Option<Tag> {
-    let trimmed = inside.trim();
-    let (body, empty) = match trimmed.strip_suffix('/') {
-        Some(front) => (front, true),
-        None => (trimmed, false),
-    };
-    let (name, after_name) = match body.split_once(char::is_whitespace) {
-        Some(parts) => parts,
-        None => (body, ""),
-    };
-    if name.is_empty() {
-        return None;
-    }
-    let mut attributes = Vec::new();
-    let mut rest = after_name.trim_start();
-    while !rest.is_empty() {
-        let (key, after_key) = rest.split_once('=')?;
-        let after_key = after_key.trim_start();
-        let quote = after_key
-            .chars()
-            .next()
-            .filter(|ch| *ch == '"' || *ch == '\'')?;
-        let (value, remainder) = tail_of(after_key, 1).split_once(quote)?;
-        attributes.push((key.trim().to_owned(), decode_entities(value)));
-        rest = remainder.trim_start();
-    }
-    Some(Tag {
-        name: name.to_owned(),
-        attributes,
-        empty,
-    })
-}
-
 /// The `classname` nextest gives a setup script's `<testcase>`, followed by the script's name.
 const SETUP_SCRIPT_CLASS: &str = "@setup-script:";
 
-/// A `<testcase>` as the report states it.
-struct Case {
-    /// Its `name`, when it has one.
-    name: Option<String>,
-    /// Its `classname`, when it has one.
-    classname: Option<String>,
-    /// Its `time` in seconds, as written.
-    time: Option<String>,
-    /// Whether a `<failure>` or `<error>` child is present.
-    failed: bool,
-    /// Whether a `<skipped>` child is present.
-    skipped: bool,
-}
-
-/// The attribute `key` of a tag.
-fn attribute(tag: &Tag, key: &str) -> Option<String> {
-    tag.attributes
-        .iter()
-        .find(|pair| pair.0 == key)
-        .map(|pair| pair.1.clone())
-}
-
-/// Logs why a document is not well-formed, then hands the reason back as the `Err`.
-fn malformed<T>(reason: String) -> Result<T, String> {
-    lgwks_std::trace::debug!(reason = %reason, "a JUnit document is malformed");
-    Err(reason)
-}
-
-/// Every `<testcase>` of a well-formed XML document, or why it is not one.
-fn read_cases(text: &str) -> Result<Vec<Case>, String> {
-    let mut cases: Vec<Case> = Vec::new();
-    let mut stack: Vec<(String, Option<usize>)> = Vec::new();
-    let mut roots = 0_usize;
-    let mut rest = text;
-    while let Some(open) = rest.find('<') {
-        rest = tail_of(rest, open.saturating_add(1));
-        if let Some(after) = rest.strip_prefix("!--") {
-            let end = after.find("-->").ok_or("a comment is not closed")?;
-            rest = tail_of(after, end.saturating_add(3));
-            continue;
-        }
-        if let Some(after) = rest.strip_prefix("![CDATA[") {
-            let end = after.find("]]>").ok_or("a CDATA section is not closed")?;
-            rest = tail_of(after, end.saturating_add(3));
-            continue;
-        }
-        let end = rest.find('>').ok_or("a tag is not closed")?;
-        let inside = head_of(rest, end);
-        rest = tail_of(rest, end.saturating_add(1));
-        if inside.starts_with('?') || inside.starts_with('!') {
-            continue;
-        }
-        if let Some(closing) = inside.strip_prefix('/') {
-            let (name, _) = stack.pop().ok_or("an end tag has no start tag")?;
-            if name != closing.trim() {
-                return malformed(format!("</{}> closes <{name}>", closing.trim()));
-            }
-            continue;
-        }
-        let tag = read_tag(inside).ok_or("a tag is malformed")?;
-        if stack.is_empty() {
-            roots = roots.saturating_add(1);
-            if roots > 1 {
-                return malformed("junk after the document element".to_owned());
-            }
-        }
-        let parent_case = stack.last().and_then(|entry| entry.1);
-        if let Some(case) = parent_case.and_then(|index| cases.get_mut(index)) {
-            match tag.name.as_str() {
-                "failure" | "error" => case.failed = true,
-                "skipped" => case.skipped = true,
-                _ => {}
-            }
-        }
-        let own_case = if tag.name == "testcase" {
-            cases.push(Case {
-                name: attribute(&tag, "name"),
-                classname: attribute(&tag, "classname"),
-                time: attribute(&tag, "time"),
-                failed: false,
-                skipped: false,
-            });
-            Some(cases.len().saturating_sub(1))
-        } else {
-            None
-        };
-        if !tag.empty {
-            stack.push((tag.name, own_case));
-        }
-    }
-    if !stack.is_empty() {
-        return malformed("an element is not closed".to_owned());
-    }
-    if roots == 0 {
-        return malformed("no document element".to_owned());
-    }
-    Ok(cases)
+/// Milliseconds in `seconds`, or `None` when no test could have taken that long:
+/// NaN, infinite, negative, or too large to count in milliseconds.
+fn duration_millis(seconds: f64) -> Option<f64> {
+    let millis = seconds * 1000.0;
+    (millis.is_finite() && !millis.is_sign_negative()).then_some(millis)
 }
 
 /// Milliseconds from a `time` attribute in seconds.
 fn millis_of(path: &Path, time: Option<String>) -> Result<f64, Failure> {
-    match time.filter(|seconds| !seconds.is_empty()) {
-        Some(seconds) => match seconds.trim().parse::<f64>() {
-            Ok(parsed) => Ok(parsed * 1000.0),
-            Err(_) => fail(
+    let Some(seconds) = time.filter(|seconds| !seconds.is_empty()) else {
+        return Ok(0.0);
+    };
+    let parsed = match seconds.trim().parse::<f64>() {
+        Ok(parsed) => parsed,
+        Err(_) => {
+            return fail(
                 format!(
                     "{} has a testcase time {seconds:?} that is not a number",
                     path.display()
                 ),
                 "millis_of",
+            );
+        }
+    };
+    match duration_millis(parsed) {
+        Some(millis) => Ok(millis),
+        None => fail(
+            format!(
+                "{} has a testcase time {seconds:?} that is no duration; a time is finite and not negative",
+                path.display()
             ),
-        },
-        None => Ok(0.0),
+            "millis_of",
+        ),
     }
 }
 
@@ -344,9 +216,13 @@ pub(super) fn parse_junit(path: &Path) -> Result<Outcomes, Failure> {
             "ok"
         };
         let millis = millis_of(path, case.time)?;
+        let key = match case.classname.as_deref().filter(|class| !class.is_empty()) {
+            Some(binary) => format!("{binary}{BINARY_END}{name}"),
+            None => name,
+        };
         record(
             &mut outcomes,
-            name,
+            key,
             Observed {
                 status: status.to_owned(),
                 millis,
@@ -407,7 +283,13 @@ pub(super) fn junit_command(paths: &[PathBuf], package: &str, features: &str) ->
 
 /// Reads one `libtest-json-plus` event line into a test's name and outcome.
 fn read_event(line: &str) -> Option<(String, Observed)> {
-    let event: Value = json::from_str(line).ok()?;
+    let event: Value = match json::from_str(line) {
+        Ok(event) => event,
+        Err(error) => {
+            lgwks_std::trace::debug!(%error, "ignoring non-JSON stdout line from nextest");
+            return None;
+        }
+    };
     if event.get("type").and_then(Value::as_str) != Some("test") {
         return None;
     }
@@ -417,7 +299,17 @@ fn read_event(line: &str) -> Option<(String, Observed)> {
         return None;
     }
     let millis = match event.get("exec_time").and_then(Value::as_f64) {
-        Some(seconds) => seconds * 1000.0,
+        Some(seconds) => match duration_millis(seconds) {
+            Some(millis) => millis,
+            None => {
+                lgwks_std::trace::debug!(
+                    seconds,
+                    name,
+                    "ignoring a nextest event whose time is no duration"
+                );
+                return None;
+            }
+        },
         None => 0.0,
     };
     Some((
@@ -582,7 +474,7 @@ mod tests {
         let status = |name: &str| {
             found
                 .iter()
-                .find(|entry| entry.0 == name)
+                .find(|entry| entry.0 == format!("lgwks_runtime::it${name}"))
                 .map(|entry| entry.1.status.clone())
         };
         assert_eq!(
@@ -655,7 +547,7 @@ mod tests {
         let names: Vec<&str> = merged.iter().map(|entry| entry.0.as_str()).collect();
         assert_eq!(
             names,
-            vec!["a::one", "b::two"],
+            vec!["lgwks_runtime::it$a::one", "lgwks_runtime::it$b::two"],
             "only the tests are reported, and the script is in neither shard's list"
         );
         Ok(())
@@ -685,14 +577,19 @@ mod tests {
             ),
         ];
         assert_eq!(
-            match_outcome(&outcomes, "it::a::one").map(|found| found.status),
+            match_outcome(&outcomes, "it::a::one", "lgwks_runtime").map(|found| found.status),
             Some("ok".to_owned()),
             "its own spelling"
         );
         assert_eq!(
-            match_outcome(&outcomes, "it::a::on").map(|found| found.status),
+            match_outcome(&outcomes, "it::a::on", "lgwks_runtime").map(|found| found.status),
             None,
             "a prefix is not a match"
+        );
+        assert_eq!(
+            match_outcome(&outcomes, "it::a::one", "lgwks_deps").map(|found| found.status),
+            None,
+            "another package's it binary answers for no row"
         );
     }
 }

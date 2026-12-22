@@ -12,7 +12,7 @@ Every capability gap resolves to Rung 5 (`ELIMINATE` in-tree with zero new third
 | `#814`, `#808` | Inherited-FD passing and pipe start gate | Rung 5 (`ELIMINATE`) | `lgwks_std::process`, `lgwks_runtime::rt` | #808 shipped, #814 open |
 | `#851` | Full FoundationDB tuple codec and ECS `EntityUuid` | Rung 5 (`ELIMINATE`) | `lgwks_std::id::tuple`, `lgwks_runtime::ecs` | codec shipped, ECS half removed and open |
 | `#842` | Typed `std::error::Error` derive without `thiserror` | Rung 5 (`ELIMINATE`) | `lgwks_macros`, `lgwks_ast` | shipped |
-| `#837` | Deterministic IEEE 754 transcendental float math | Rung 5 (`ELIMINATE`) | `lgwks_std::math` | removed and open |
+| `#837` | Deterministic IEEE 754 transcendental float math | Rung 5 (`ELIMINATE`) | none in `lgwks_std`; interim `lgwks_deps::libm` | gone in `lgwks_std` (`#881`), open (`libm` in ADR 0058) |
 | `#799` | Local RustSec advisory-db evaluation | Rung 5 (`ELIMINATE`) | `lgwks_deps::advisories` | shipped |
 
 ## 2. Multi-root process-table snapshot (`#798`)
@@ -54,5 +54,5 @@ Every capability gap resolves to Rung 5 (`ELIMINATE` in-tree with zero new third
 ## 5. Error derive (`#842`), float math (`#837`), and RustSec evaluator (`#799`)
 
 - **Typed `Error` derive (`#842`).** `lgwks_macros::Error` (parsed in `lgwks_ast::error_derive` over `proc_macro2` without `syn`) supports `#[error("...")]`, `#[error(transparent)]`, `#[from]`, and `#[source]`. Landing it migrates `lgwks_ast` off `thiserror` and deletes `thiserror` from `contract/APPROVED.toml`.
-- **Deterministic IEEE 754 float math (`#837`).** `lgwks_std::math` (default-on in `core`, zero dependencies, `#[forbid(unsafe_code)]`) implements `sqrt`, `cbrt`, `exp`, `ln`, `pow`, `sin`, `cos`, and `atan2` (plus `f32` counterparts) via `to_bits`/`from_bits` Cody-Waite reduction and minimax polynomials with no host `libm` FFI or target-dependent FMA contraction.
+- **Deterministic IEEE 754 float math (`#837`).** `lgwks_std::math` no longer exists. `#881` removed the module and its `sim_math` simulation because no caller outside `lgwks_std` used them and `sim_math` found `sqrt` off by one ULP ([ADR 0014](adr/0014-std-and-deps-capability-gaps.md)). No module in `lgwks_std` owns transcendental float math today, and `#837` stays open. [ADR 0058](adr/0058-drishti-has-one-home.md) admits `libm` behind the default-off `libm` feature of `lgwks_deps` (`lgwks_deps::libm`), which `drishti` uses for motion easing, springs, and colour interpolation. `contract/APPROVED.toml` and `contract/LIFECYCLE.toml` mortgage `libm` against `#837` until a consumer-backed `lgwks_std` implementation replaces it.
 - **RustSec advisory evaluator (`#799`).** `lgwks_deps::advisories` walks a local `advisory-db` checkout (`crates/<pkg>/RUSTSEC-*.md`), parses frontmatter, hashes all read files with FNV-1a-128 (`hash` is not on this crate's normal edge), and evaluates `Cargo.lock` packages against `patched`, `unaffected`, and `withdrawn` SemVer ranges with zero new crate dependencies.

@@ -13,7 +13,7 @@ categories = ["text-processing", "database"]
 keywords = ["rag", "retrieval", "bm25", "embeddings", "qdrant"]
 
 [dependencies]
-lgwks_std = { workspace = true, default-features = false, features = ["json", "hash", "http", "random", "trace"] }
+lgwks_std = { workspace = true, default-features = false, features = ["json", "hash", "http", "random", "trace", "pattern"] }
 # SQLite for the device file, the profile's AEAD seal and the Model2Vec tokenizer are storefront features.
 lgwks_deps = { workspace = true, default-features = false, features = ["sqlite", "sealed-aead", "ml-tokenizers"] }
 
