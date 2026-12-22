@@ -11,10 +11,10 @@
 //! over-ceiling route is a typed refusal, and the emitter refuses it rather
 //! than silently dropping it.
 //!
-//! A stub entry (every production route until its schemas are pinned) renders
-//! a synthesized placeholder response marked `x-doc-status: stub`, so the
+//! An undocumented entry (every production route until its schemas are pinned) renders
+//! a synthesized placeholder response marked `x-doc-status: undocumented`, so the
 //! emitted document stays structurally valid while the end-pass fills real
-//! schemas in. Filling a stub is additive: the descriptor grows a response
+//! schemas in. Documenting one is additive: the descriptor grows a response
 //! list and the generator renders it; the parity checks do not change.
 
 use lgwks_std::json::{Map, Value, json};
@@ -71,13 +71,13 @@ impl AuthPosture {
 /// # Examples
 ///
 /// ```text
-/// x-doc-status: "stub"
+/// x-doc-status: "undocumented"
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum DocStatus {
     /// Schemas not yet pinned; renders a synthesized placeholder response.
-    Stub,
+    Undocumented,
     /// Schemas pinned; renders the documented shape.
     Documented,
 }
@@ -86,7 +86,7 @@ impl DocStatus {
     /// The wire form rendered into the document.
     fn as_str(self) -> &'static str {
         match self {
-            Self::Stub => "stub",
+            Self::Undocumented => "undocumented",
             Self::Documented => "documented",
         }
     }
@@ -249,7 +249,7 @@ impl RouteDescriptor {
     /// # Examples
     ///
     /// ```text
-    /// RouteDescriptor::new(Get, "/status", "status", "Status.", Discovery, Stub)
+    /// RouteDescriptor::new(Get, "/status", "status", "Status.", Discovery, Undocumented)
     /// ```
     ///
     /// # Errors
@@ -425,10 +425,10 @@ pub fn emit_openapi(routes: &[TypedRoute]) -> Result<Value, OpenApiError> {
         }
         let mut responses: Map = Map::new();
         match descriptor.status {
-            DocStatus::Stub => {
+            DocStatus::Undocumented => {
                 responses.insert(
                     "default".to_owned(),
-                    json!({"description": "Not yet documented (stub)."}),
+                    json!({"description": "Not yet documented."}),
                 );
             }
             DocStatus::Documented => {

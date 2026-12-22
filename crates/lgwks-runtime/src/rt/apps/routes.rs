@@ -198,7 +198,7 @@ fn admit_route(
             "apps::admit",
             "Admit a model-written plan against the tenant operation surface.",
             AuthPosture::TenantEdge,
-            DocStatus::Stub,
+            DocStatus::Undocumented,
         ),
     )
 }
@@ -261,7 +261,7 @@ fn run_route(running: Arc<AppStore>) -> TypedRoute {
             "apps::run",
             "Run an admitted plan through the tenant graph scheduler.",
             AuthPosture::TenantEdge,
-            DocStatus::Stub,
+            DocStatus::Undocumented,
         ),
     )
 }
