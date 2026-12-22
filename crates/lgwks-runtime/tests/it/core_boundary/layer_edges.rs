@@ -138,6 +138,7 @@ pub(super) const LAYER_EXCEPTIONS: &[(&str, &str)] = &[
     ("rt/supervise/run.rs", "script"),
     ("rt/supervise/supervisor.rs", "script"),
     ("rt/supervise/tenancy_support.rs", "script"),
+    ("rt/supervise/view.rs", "script"),
     ("rt/supervise/world.rs", "ecs"),
     ("rt/tenancy.rs", "script"),
 ];

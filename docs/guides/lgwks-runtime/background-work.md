@@ -16,7 +16,7 @@ stops them when it goes away.
 
 The constructor `Supervisor::new(max_in_flight)` takes the ceiling and clamps it
 into `1..=Semaphore::MAX_PERMITS`. It offers no argument that produces an
-unbounded supervisor (`crates/lgwks-runtime/src/rt/supervise/supervisor.rs:250`).
+unbounded supervisor (`crates/lgwks-runtime/src/rt/supervise/supervisor.rs:249`).
 
 For the caller who has no opinion, `Supervisor::default()` discovers the ceiling
 from `std::thread::available_parallelism`. The safe default is the *first* thing

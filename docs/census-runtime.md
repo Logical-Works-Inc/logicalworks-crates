@@ -7,7 +7,7 @@ The full census is one SQLite file attached to #1014, with the tool and the quer
 - **Files, Lines.** `git ls-files crates/lgwks-runtime/src crates/lgwks-runtime/tests`, then `wc -l` on each file.
 - **Code, Doc, Test.** One class per line. `///` and `//!` lines are doc. A line is test when its file is under
   `tests/`, is `tests.rs`, is in a `tests/` directory or is named `sim_*` or `test_*`. The `#[cfg(test)] mod` that
-  closes a file is test too. Blank lines and plain `//` comments count only in Lines: 10,109 of them.
+  closes a file is test too. Blank lines and plain `//` comments count only in Lines: 9,564 of them.
 - **Module.** The first path part below `src/`; `src/sim_x.rs` counts in `x`. **Gate.** The feature on its `mod` line.
 - **Pub.** Items whose line starts `pub ` (not `pub(crate)`), outside test code, from the code graph `nodes` table.
 - **Local.** Pub items with no code-graph edge (`calls`, `references`, `imports`, `instantiates`, `implements`) from
@@ -29,15 +29,12 @@ are upper bounds, and no item goes on the delete list from the graph alone.
 | `task` | 23 | 11147 | 6022 | 3409 | 803 | 178 | 121 | 27 | 7 | 2 | script |
 | `bin` | 21 | 7586 | 6097 | 869 | 0 | 15 | 14 | 2 | 1 | 0 |  |
 | `domain` | 17 | 6038 | 3370 | 1635 | 458 | 193 | 157 | 68 | 8 | 0 |  |
-| `session` | 11 | 5072 | 2714 | 1476 | 483 | 155 | 131 | 47 | 2 | 0 |  |
 | `app` | 10 | 3513 | 1442 | 536 | 1396 | 25 | 6 | 3 | 4 | 0 | edge |
 | `proposal` | 8 | 3436 | 1920 | 1207 | 0 | 160 | 127 | 39 | 2 | 2 | script |
 | `tenant_store` | 6 | 2628 | 1623 | 838 | 0 | 45 | 31 | 11 | 1 | 1 | wire |
 | `frontier` | 6 | 2558 | 700 | 633 | 1109 | 43 | 42 | 10 | 0 | 0 |  |
 | `error` | 5 | 2333 | 819 | 763 | 653 | 6 | 1 | 1 | 3 | 14 |  |
-| `language` | 4 | 2157 | 371 | 307 | 1406 | 16 | 7 | 0 | 0 | 2 |  |
 | `cell` | 5 | 1990 | 1061 | 402 | 404 | 7 | 1 | 1 | 2 | 2 | edge |
-| `semantic` | 3 | 1976 | 298 | 293 | 1312 | 19 | 15 | 6 | 1 | 2 |  |
 | `spec` | 3 | 1942 | 681 | 512 | 657 | 28 | 25 | 13 | 5 | 4 |  |
 | `sealed` | 8 | 1744 | 917 | 608 | 110 | 18 | 6 | 2 | 4 | 2 | sealed |
 | `effect` | 5 | 1611 | 617 | 594 | 272 | 37 | 13 | 3 | 0 | 7 |  |
@@ -63,9 +60,12 @@ are upper bounds, and no item goes on the delete list from the graph alone.
 | `sim_stream` | 1 | 113 | 0 | 0 | 113 | 0 | 0 | 0 | 0 | 1 |  |
 | `kernel` | 1 | 52 | 24 | 20 | 0 | 0 | 0 | 0 | 0 | 0 |  |
 | `json` | 1 | 3 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 |  |
-| src total | 343 | 141902 | 63984 | 37187 | 30622 | 2368 | 1595 | 492 | | | |
+| src total | 325 | 132697 | 60601 | 35111 | 27421 | 2178 | 1442 | 439 | | | |
 | `tests/` | 287 | 125970 | 0 | 0 | 125970 | | | | | | |
-| crate total | 630 | 267872 | 63984 | 37187 | 156592 | | | | | | |
+| crate total | 612 | 258667 | 60601 | 35111 | 153391 | | | | | | |
+
+#1410 deleted `session` (11 files, 5,072 lines), `language` (4, 2,157) and `semantic` (3, 1,976) with ADR 0055;
+their rows and counts are gone from the table and both totals.
 
 `frontier`, `interface` and `review` have no `use` line either way. `rt` reaches `frontier` by path, and examples
 and tests reach `review`. `interface` has callers in its own tests only, so it is the next caller check.

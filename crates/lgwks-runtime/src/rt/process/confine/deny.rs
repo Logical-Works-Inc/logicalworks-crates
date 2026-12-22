@@ -216,11 +216,15 @@ impl UnshareTools {
     /// Every tool the fallback needs, or the first lookup that failed: a host
     /// missing one has no fallback, which fails closed before the fork.
     pub(super) fn find() -> io::Result<Self> {
+        let unshare = system_tool(UNSHARE)?;
+        let shell = system_tool("sh")?;
+        let mount = system_tool("mount")?;
+        let setpriv = system_tool(super::SETPRIV)?;
         Ok(Self {
-            unshare: system_tool(UNSHARE)?,
-            shell: system_tool("sh")?,
-            mount: system_tool("mount")?,
-            setpriv: system_tool(super::SETPRIV)?,
+            unshare,
+            shell,
+            mount,
+            setpriv,
         })
     }
 }
