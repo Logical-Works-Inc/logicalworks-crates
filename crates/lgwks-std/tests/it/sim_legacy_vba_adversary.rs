@@ -233,7 +233,10 @@ fn sim_periodic_modules_read_back_through_the_second_reader() -> Journey {
             );
             let seen = read_container(&coded)
                 .map_err(|reason| format!("seed {seed:#x} period {period}: {reason}"))?;
-            let last_raw = seen.shapes.last().is_some_and(|shape| shape.header & 0x8000 == 0);
+            let last_raw = seen
+                .shapes
+                .last()
+                .is_some_and(|shape| shape.header & 0x8000 == 0);
             let expected = spec_read_back(source, last_raw)
                 .map_err(|reason| format!("seed {seed:#x} period {period}: {reason}"))?;
             assert_eq!(

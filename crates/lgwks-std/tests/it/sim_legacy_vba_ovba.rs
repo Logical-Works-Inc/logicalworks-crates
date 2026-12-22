@@ -11,11 +11,11 @@ use lgwks_std::legacy::limits::{LimitError, Limits};
 
 use crate::seeded_bytes::{below, next_byte, next_bytes};
 use crate::seeded_sweep::{SWEEP_SEEDS, seeded_stream};
-use crate::vba_reader::spec_read_back;
 use crate::vba_model::{
     CHUNK, Op, build_chunk, class_of, container, head, prefix, reach, replay, said,
     spec_max_length, spec_walk,
 };
+use crate::vba_reader::spec_read_back;
 
 /// The bounds every sweep here runs under.
 const BOUNDS: Limits = Limits::new(1_048_576, 1024, 4096, 8, 4_194_304);

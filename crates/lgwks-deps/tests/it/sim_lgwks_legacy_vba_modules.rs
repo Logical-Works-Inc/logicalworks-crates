@@ -222,7 +222,9 @@ fn sim_the_command_hands_office_whole_chunks_for_a_module_ending_in_a_blob() -> 
         return refuse("the module must come back followed by only its 2.4.1.3.10 padding");
     }
     if sizes.last() != Some(&(1, 4096)) {
-        return refuse(format!("the certificate tail must be one raw chunk of 4096 bytes: {sizes:?}"));
+        return refuse(format!(
+            "the certificate tail must be one raw chunk of 4096 bytes: {sizes:?}"
+        ));
     }
     let last = sizes.len().saturating_sub(1);
     let short: Vec<&(usize, usize)> = sizes

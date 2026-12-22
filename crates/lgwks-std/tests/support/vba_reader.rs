@@ -347,13 +347,13 @@ pub(crate) const ALWAYS_CODES: usize = 3640;
 /// it could have coded, and is refused by name.
 pub(crate) fn spec_read_back(source: &[u8], last_raw: bool) -> Result<Vec<u8>, String> {
     let Some(tail) = source.len().checked_rem(CHUNK) else {
-        return Err(String::from("a chunk of zero bytes"));
+        return refuse(String::from("a chunk of zero bytes"));
     };
     if !last_raw || tail == 0 {
         return Ok(source.to_vec());
     }
     if tail <= ALWAYS_CODES {
-        return Err(format!(
+        return refuse(format!(
             "a last chunk of {tail} bytes always codes within {CHUNK}, yet it was stored raw"
         ));
     }

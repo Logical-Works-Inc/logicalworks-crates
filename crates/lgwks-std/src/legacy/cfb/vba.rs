@@ -365,7 +365,10 @@ pub fn compress(data: &[u8], limits: &Limits) -> Result<Vec<u8>, VbaError> {
             out.extend_from_slice(&RAW_HEADER.to_le_bytes());
             limits.check_bytes(out.len().saturating_add(CHUNK_OUTPUT))?;
             out.extend_from_slice(raw);
-            out.resize(out.len().saturating_add(CHUNK_OUTPUT.saturating_sub(take)), 0);
+            out.resize(
+                out.len().saturating_add(CHUNK_OUTPUT.saturating_sub(take)),
+                0,
+            );
             cursor = cursor.saturating_add(take);
         } else {
             cursor = cursor.saturating_add(consumed);
