@@ -77,8 +77,9 @@ fn reported_matches(reported: &str, candidate: &str) -> bool {
             .any(|separator| reported.ends_with(&format!("{separator}{candidate}")))
 }
 
-/// Whether a reported name's binary is the one `entry` opens with: its last `::` segment.
-fn binary_agrees(reported: &str, entry: &str) -> bool {
+/// Whether a reported name's binary is the one `entry` opens with, in `package`: the
+/// library is `package` itself, and a test binary is `package::<head>`.
+fn binary_agrees(reported: &str, entry: &str, package: &str) -> bool {
     let Some((binary, _)) = reported.split_once(BINARY_END) else {
         return false;
     };
@@ -86,14 +87,22 @@ fn binary_agrees(reported: &str, entry: &str) -> bool {
         Some((head, _)) => head,
         None => entry,
     };
-    binary.rsplit("::").next() == Some(named)
+    if named == package {
+        return binary == package;
+    }
+    binary
+        .strip_prefix(package)
+        .and_then(|rest| rest.strip_prefix("::"))
+        == Some(named)
 }
 
 /// The observed outcome for a map entry, or `None` when the run never ran it.
-pub(super) fn match_outcome(outcomes: &Outcomes, entry: &str) -> Option<Observed> {
+pub(super) fn match_outcome(outcomes: &Outcomes, entry: &str, package: &str) -> Option<Observed> {
     for candidate in names_for(entry) {
         for reported in outcomes {
-            if binary_agrees(&reported.0, entry) && reported_matches(&reported.0, &candidate) {
+            if binary_agrees(&reported.0, entry, package)
+                && reported_matches(&reported.0, &candidate)
+            {
                 return Some(reported.1.clone());
             }
         }
@@ -568,14 +577,19 @@ mod tests {
             ),
         ];
         assert_eq!(
-            match_outcome(&outcomes, "it::a::one").map(|found| found.status),
+            match_outcome(&outcomes, "it::a::one", "lgwks_runtime").map(|found| found.status),
             Some("ok".to_owned()),
             "its own spelling"
         );
         assert_eq!(
-            match_outcome(&outcomes, "it::a::on").map(|found| found.status),
+            match_outcome(&outcomes, "it::a::on", "lgwks_runtime").map(|found| found.status),
             None,
             "a prefix is not a match"
+        );
+        assert_eq!(
+            match_outcome(&outcomes, "it::a::one", "lgwks_deps").map(|found| found.status),
+            None,
+            "another package's it binary answers for no row"
         );
     }
 }

@@ -403,12 +403,12 @@ fn observe(plan: &Plan<'_>) -> Result<Observation, Failure> {
 }
 
 /// Every named test with its outcome, and the failures among them.
-fn judge(rows: &[Row], outcomes: &Outcomes) -> (Vec<Tested>, Vec<String>) {
+fn judge(rows: &[Row], outcomes: &Outcomes, package: &str) -> (Vec<Tested>, Vec<String>) {
     let mut results = Vec::new();
     let mut failures = Vec::new();
     for row in rows {
         for name in &row.tests {
-            let (status, duration_ms) = match match_outcome(outcomes, name) {
+            let (status, duration_ms) = match match_outcome(outcomes, name, package) {
                 Some(observed) => (observed.status, observed.millis),
                 None => ("missing".to_owned(), 0.0),
             };
@@ -437,7 +437,7 @@ fn rounded(seconds: f64) -> f64 {
 fn record(plan: &Plan<'_>, store: &Store, streams: &mut Streams<'_>) -> Result<u8, Failure> {
     let args = plan.args;
     let observation = observe(plan)?;
-    let (results, failures) = judge(plan.rows, &observation.outcomes);
+    let (results, failures) = judge(plan.rows, &observation.outcomes, &args.package);
     let run_at = time::stamp();
     let artifact = match args.export.as_deref() {
         Some(path) => path.to_owned(),

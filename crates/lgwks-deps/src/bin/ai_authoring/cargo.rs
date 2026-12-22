@@ -14,6 +14,18 @@ use super::children::{Children, Launch, TIMED_OUT, forget_launched_crate, inheri
 use super::grade::peak_rss_bytes;
 use super::{BenchError, fail};
 
+/// The most `PATH` entries a tool lookup reads.
+const PATH_ENTRIES: usize = 128;
+
+/// Whether `tool` is a file in one of the first [`PATH_ENTRIES`] directories of `path`.
+fn on_path(tool: &str, path: Option<&std::ffi::OsStr>) -> bool {
+    path.is_some_and(|value| {
+        std::env::split_paths(value)
+            .take(PATH_ENTRIES)
+            .any(|dir| dir.join(tool).is_file())
+    })
+}
+
 /// The lock file's name in the work root.
 const GATE_FILE: &str = ".cargo-gate.lock";
 
@@ -193,7 +205,7 @@ impl<'run> Cargo<'run> {
                 timed_out: compiled.code == TIMED_OUT,
             });
         }
-        let timed = Path::new(TIME_TOOL).is_file();
+        let timed = on_path(TIME_TOOL, std::env::var_os("PATH").as_deref());
         let mut command = if timed {
             argv(&[TIME_TOOL, TIME_FLAG, "cargo"])
         } else {
@@ -226,5 +238,27 @@ impl<'run> Cargo<'run> {
             peak_rss,
             timed_out: captured.code == TIMED_OUT,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{TIME_TOOL, on_path};
+
+    /// The timed oracle runs only when `time` is found: through `PATH`, never as a
+    /// file in the working directory (risk review b77a11bb, finding 2).
+    #[test]
+    fn the_time_tool_is_found_through_path_and_nowhere_else() -> Result<(), std::io::Error> {
+        let dir = std::env::temp_dir().join(format!("lwc-on-path-{}", std::process::id()));
+        std::fs::create_dir_all(&dir)?;
+        std::fs::write(dir.join(TIME_TOOL), b"")?;
+        let found = on_path(TIME_TOOL, Some(dir.as_os_str()));
+        let absent = on_path("lwc-no-such-tool", Some(dir.as_os_str()));
+        let unset = on_path(TIME_TOOL, None);
+        std::fs::remove_dir_all(&dir)?;
+        assert!(found, "a time on PATH is found");
+        assert!(!absent, "a tool on no PATH entry is not found");
+        assert!(!unset, "no PATH finds nothing");
+        Ok(())
     }
 }
