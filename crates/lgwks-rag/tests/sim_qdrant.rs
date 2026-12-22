@@ -3,12 +3,15 @@
 //! real HTTP path on a loopback Qdrant double.
 
 mod common;
+#[path = "common/word_hash.rs"]
+mod word_hash;
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use common::qdrant::Shape;
-use common::{WordHash, io, open, scratch};
+use common::{io, scratch};
 use lgwks_rag::{Doc, ENGINE_KEY_VAR, ENGINE_VAR, Engine, Hit, Index, RagError};
+use word_hash::{WordHash, open};
 
 /// One draw of a seeded SplitMix64 stream (Steele, Lea and Flood, OOPSLA 2014).
 fn draw(state: &mut u64) -> u64 {

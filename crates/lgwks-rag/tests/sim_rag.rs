@@ -8,12 +8,15 @@
 
 mod common;
 mod model;
+#[path = "common/word_hash.rs"]
+mod word_hash;
 
-use common::{WordHash, engine, io, open, scratch};
+use common::{engine, io, scratch};
 use lgwks_rag::{
     DEFAULT_MODEL, Doc, Embedder, Hit, Index, RagError, SealKey, StaticEmbedder, passages,
 };
 use model::tiny_model;
+use word_hash::{WordHash, open};
 
 #[test]
 fn sim_rag_hybrid_finds_exact_and_paraphrase() -> Result<(), RagError> {
