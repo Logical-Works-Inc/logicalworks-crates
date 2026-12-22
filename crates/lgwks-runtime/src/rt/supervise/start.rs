@@ -160,7 +160,7 @@ pub(super) fn start_gated(
     let gate_rx_fd = std::os::fd::OwnedFd::from(gate_reader);
     let raw_fd = std::os::fd::AsRawFd::as_raw_fd(&gate_rx_fd);
     let (child, group, scratch) = start_holding(
-        &spec.gated_with_fd(raw_fd),
+        &spec.gated_with_fd(raw_fd)?,
         Some(std::os::fd::AsFd::as_fd(&gate_rx_fd)),
     )?;
     drop(gate_rx_fd);

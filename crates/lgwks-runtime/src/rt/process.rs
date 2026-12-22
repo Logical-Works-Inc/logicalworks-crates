@@ -394,9 +394,12 @@ impl ProcessSpec {
     }
 
     /// Clone this spec with its program held behind an anonymous-pipe start gate on `gate_fd`.
+    ///
+    /// The gate is the system's own `sh`, never one on the spec's `PATH`
+    /// (CWE-426), so a spec with a cleared `PATH` still starts.
     #[doc(hidden)]
     #[cfg(all(unix, feature = "process"))]
-    pub(crate) fn gated_with_fd(&self, gate_fd: i32) -> Self {
+    pub(crate) fn gated_with_fd(&self, gate_fd: i32) -> std::io::Result<Self> {
         const SCRIPT: &str = "p=\"/dev/fd/$1\"; [ -d /proc/self/fd ] && p=\"/proc/self/fd/$1\"; IFS= read -r gate < \"$p\" && [ \"$gate\" = go ] || exit 99; [ \"$1\" -lt 10 ] && eval \"exec $1<&-\" 2>/dev/null || true; shift; exec \"$@\"";
         let mut gated = self.clone();
         let mut args = Vec::with_capacity(self.args.len().saturating_add(5));
@@ -406,9 +409,9 @@ impl ProcessSpec {
         args.push(format!("{gate_fd}").into());
         args.push(self.program.clone());
         args.extend(self.args.iter().cloned());
-        gated.program = "sh".into();
+        gated.program = lgwks_std::process::system_tool("sh")?.into_os_string();
         gated.args = args;
-        gated
+        Ok(gated)
     }
 
     /// The program to execute, for inspection only.

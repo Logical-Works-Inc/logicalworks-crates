@@ -455,7 +455,7 @@
 "crates/lgwks-std/src/pattern.rs" = 29
 # +1: the `raise_open_files` re-export, which every HTTP edge sizes its connection cap from (ADR 0111, #1199).
 # +1: the `readable_within` re-export, a test child's stdin wait with a deadline (#1285).
-"crates/lgwks-std/src/process.rs" = 21
+"crates/lgwks-std/src/process.rs" = 22
 "crates/lgwks-std/src/process/capture.rs" = 26
 "crates/lgwks-std/src/process/cgroup.rs" = 10
 # `raise_open_files`: the soft descriptor limit raised within the hard one (ADR 0111, #1199).
@@ -499,6 +499,8 @@
 "crates/lgwks-std/src/legacy/fax.rs" = 4
 "crates/lgwks-std/src/legacy/fax/stream.rs" = 2
 "crates/lgwks-std/src/legacy/limits.rs" = 1
+# `system_tool` is a host lookup below `script!`, so it shows its direct call (CWE-426).
+"crates/lgwks-std/src/process.rs" = 1
 "crates/lgwks-std/src/process/command.rs" = 17
 "crates/lgwks-std/src/process/command/child.rs" = 8
 # One example per digest door (#1184).
@@ -681,6 +683,8 @@
 "crates/lgwks-runtime/src/registry.rs" = 6
 "crates/lgwks-runtime/src/registry/condition.rs" = 2
 "crates/lgwks-runtime/src/rt/supervise.rs" = 1
+# Seven examples, one per read-only door moved from supervisor.rs to view.rs under the size law (#1271).
+"crates/lgwks-runtime/src/rt/supervise/view.rs" = 7
 "crates/lgwks-runtime/src/rt/sweep.rs" = 3
 "crates/lgwks-runtime/src/rt/task.rs" = 2
 "crates/lgwks-runtime/src/rt/time.rs" = 1

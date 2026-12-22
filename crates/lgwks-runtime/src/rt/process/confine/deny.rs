@@ -9,6 +9,8 @@ use lgwks_deps::tokio::process::Command;
 use super::DenyBeneath;
 #[cfg(target_os = "macos")]
 use super::{SandboxProfile, sandbox};
+#[cfg(target_os = "linux")]
+use lgwks_std::process::system_tool;
 
 #[cfg(all(test, target_os = "linux"))]
 mod sim_deny;
@@ -47,7 +49,7 @@ fn deny_platform(denied: &DenyBeneath) -> io::Result<Command> {
         profile.deny_read_beneath(path)?;
     }
     profile.validate()?;
-    Ok(sandbox(&profile))
+    sandbox(&profile)
 }
 
 /// Deny `denied`'s subtrees under an empty `tmpfs` in a mount namespace
@@ -99,11 +101,11 @@ pub(crate) fn user_runtime_dir(root: &Path, uid: u32) -> Option<PathBuf> {
 /// `unshare`.
 #[cfg(target_os = "linux")]
 fn deny_wrapper<'a>(paths: impl Iterator<Item = &'a Path>) -> io::Result<std::process::Command> {
-    if on_path(BWRAP) {
-        return Ok(bwrap_deny(paths));
+    if let Ok(bwrap) = system_tool(BWRAP) {
+        return Ok(bwrap_deny(&bwrap, paths));
     }
-    if on_path(UNSHARE) {
-        return Ok(unshare_deny(paths));
+    if let (Ok(unshare), Ok(shell)) = (system_tool(UNSHARE), system_tool("sh")) {
+        return Ok(unshare_deny(&unshare, &shell, paths));
     }
     lgwks_std::trace::warn!("no mount-namespace wrapper on this host");
     Err(io::Error::new(
@@ -132,8 +134,15 @@ fn mount_namespace_available() -> io::Result<()> {
                 return false;
             }
         };
+        let truth = match system_tool("true") {
+            Ok(truth) => truth,
+            Err(error) => {
+                lgwks_std::trace::warn!(%error, "no `true` to probe the namespace with");
+                return false;
+            }
+        };
         command
-            .arg("true")
+            .arg(truth)
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null());
@@ -165,27 +174,13 @@ fn deny_platform(_denied: &DenyBeneath) -> io::Result<Command> {
     ))
 }
 
-/// The `bwrap` that overmounts denials, found on `PATH` (crates#890).
+/// The `bwrap` that overmounts denials, found in the system's own directories
+/// (`system_tool`), never the caller's `PATH` (CWE-426).
 #[cfg(target_os = "linux")]
 const BWRAP: &str = "bwrap";
 
-/// The most `PATH` entries [`on_path`] reads before it answers absent.
-#[cfg(target_os = "linux")]
-const MAX_PATH_ENTRIES: usize = 128;
-
-/// Whether a file named `tool` sits in one of the first [`MAX_PATH_ENTRIES`]
-/// directories of this process's `PATH`, as a spawn of it would search.
-#[cfg(target_os = "linux")]
-fn on_path(tool: &str) -> bool {
-    std::env::var_os("PATH").is_some_and(|path| {
-        std::env::split_paths(&path)
-            .take(MAX_PATH_ENTRIES)
-            .any(|dir| dir.join(tool).is_file())
-    })
-}
-
-/// The `unshare` that opens a mount namespace when `bwrap` is absent, found on
-/// `PATH`.
+/// The `unshare` that opens a mount namespace when `bwrap` is absent, found the
+/// same way.
 #[cfg(target_os = "linux")]
 const UNSHARE: &str = "unshare";
 
@@ -194,8 +189,8 @@ const UNSHARE: &str = "unshare";
 /// `--bind` mounts the root `nodev`, and no build tool runs without
 /// `/dev/null` (#1136).
 #[cfg(target_os = "linux")]
-fn bwrap_deny<'a>(paths: impl Iterator<Item = &'a Path>) -> std::process::Command {
-    let mut command = std::process::Command::new(BWRAP);
+fn bwrap_deny<'a>(bwrap: &Path, paths: impl Iterator<Item = &'a Path>) -> std::process::Command {
+    let mut command = std::process::Command::new(bwrap);
     command.arg("--dev-bind").arg("/");
     command.arg("/");
     for path in paths {
@@ -222,7 +217,11 @@ fn bwrap_deny<'a>(paths: impl Iterator<Item = &'a Path>) -> std::process::Comman
 /// no-new-privs: an exec as mapped root then gains nothing. A host with no
 /// `setpriv` fails the exec, which is fail-closed the same way.
 #[cfg(target_os = "linux")]
-fn unshare_deny<'a>(paths: impl Iterator<Item = &'a Path>) -> std::process::Command {
+fn unshare_deny<'a>(
+    unshare: &Path,
+    shell: &Path,
+    paths: impl Iterator<Item = &'a Path>,
+) -> std::process::Command {
     const SCRIPT: &str = r#"index=0
 while :; do
   eval "denied=\${LGWKS_DENY_$index-}"
@@ -233,10 +232,10 @@ while :; do
   index=$((index+1))
 done
 exec /usr/bin/setpriv --no-new-privs --bounding-set=-all --inh-caps=-all --ambient-caps=-all -- "$@""#;
-    let mut command = std::process::Command::new(UNSHARE);
+    let mut command = std::process::Command::new(unshare);
     command.arg("-m");
     command.arg("-r");
-    command.arg("sh");
+    command.arg(shell);
     command.arg("-c");
     command.arg(SCRIPT);
     command.arg("lgwks-deny");

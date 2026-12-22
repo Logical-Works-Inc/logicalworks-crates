@@ -472,7 +472,7 @@ pub fn emit_openapi(routes: &[TypedRoute]) -> Result<Value, OpenApiError> {
             "title": "lgwks_runtime serve edge API",
             "version": env!("CARGO_PKG_VERSION"),
             "description": format!(
-                "The tenant HTTP edge of lgwks_runtime. Source of truth: the serve route registry. {documented}/{total} operations fully documented; the remainder are stubs."
+                "The tenant HTTP edge of lgwks_runtime. Source of truth: the serve route registry. {documented}/{total} operations fully documented; the remainder are undocumented."
             ),
         },
         "paths": Value::Object(paths),

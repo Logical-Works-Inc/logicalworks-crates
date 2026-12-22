@@ -22,6 +22,7 @@
 // a module twice is two copies of every type in it, and clippy refuses it.
 // Each is compiled when any module that uses it is, and those modules
 // `use crate::<fixture>` under the name they already gave it.
+#[cfg(all(feature = "ecs", feature = "wire"))]
 #[path = "../sim/bands.rs"]
 mod band_family;
 
@@ -469,6 +470,9 @@ mod sim_network;
 #[cfg(all(feature = "ecs", feature = "wire"))]
 #[cfg(any(not(lwc_it_group), lwc_it_group = "g6"))]
 mod sim_observe_refresh;
+#[cfg(all(feature = "edge", feature = "script"))]
+#[cfg(any(not(lwc_it_group), lwc_it_group = "g7"))]
+mod sim_openapi_wire;
 #[cfg(all(
     feature = "script",
     feature = "ephemeral",
@@ -616,6 +620,8 @@ mod sim_tenant_journal_kill;
 #[cfg(all(feature = "ecs", feature = "wire"))]
 #[cfg(any(not(lwc_it_group), lwc_it_group = "g4"))]
 mod sim_tenant_store;
+#[cfg(any(not(lwc_it_group), lwc_it_group = "g6"))]
+mod sim_wrapper_path;
 #[cfg(any(not(lwc_it_group), lwc_it_group = "g3"))]
 mod skew;
 #[cfg(all(feature = "ecs", feature = "wire"))]

@@ -31,7 +31,9 @@ pub(super) fn files(root: &Path) -> Result<Vec<PathBuf>, GateError> {
     Ok(found)
 }
 
-/// Appends bounded crate subtrees' registers, skipping build and dot directories.
+/// Appends bounded crate subtrees' registers, skipping the crate's own build
+/// output (`target` at its root), dot directories and every symlink: a link
+/// never followed cannot dangle, loop or reach another checkout's register.
 fn collect_registers(
     directory: &Path,
     depth: usize,
@@ -66,15 +68,18 @@ fn collect_registers(
         let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
             continue;
         };
-        if name == "target" || name.starts_with('.') {
+        if (depth == 0 && name == "target") || name.starts_with('.') {
             continue;
         }
-        let kind = match std::fs::metadata(&path) {
-            Ok(kind) => kind.file_type(),
+        let kind = match entry.file_type() {
+            Ok(kind) => kind,
             Err(cause) => {
                 return fail(GateError::Io { path, cause }, "collect_registers");
             }
         };
+        if kind.is_symlink() {
+            continue;
+        }
         if !kind.is_dir() && name == "INVARIANTS.md" {
             found.push(path);
         } else if kind.is_dir() && depth < MAX_DEPTH {

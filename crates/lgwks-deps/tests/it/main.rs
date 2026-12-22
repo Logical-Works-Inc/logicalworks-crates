@@ -285,6 +285,9 @@ mod sim_policy_properties;
 mod sim_pr_routing;
 /// The `ci-receipt` write against a neighbour that holds its temporary names.
 mod sim_receipt_temp;
+/// The invariants lane's register discovery on planted crate trees, links and locks included.
+#[cfg(unix)]
+mod sim_register_discovery;
 mod sim_register_policy;
 /// The release cut, driven whole: one plan moves every pin, and only the pins.
 mod sim_release_cut;

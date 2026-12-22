@@ -7,7 +7,9 @@
 use std::io;
 use std::path::Path;
 
-use super::{BWRAP, UNSHARE, bwrap_deny, denial_wrapper, on_path, unshare_deny};
+use lgwks_std::process::system_tool;
+
+use super::{BWRAP, UNSHARE, bwrap_deny, denial_wrapper, unshare_deny};
 
 /// What the payload's secret reads as when the denial held.
 const SECRET: &str = "the-hidden-bytes";
@@ -62,38 +64,36 @@ impl From<lgwks_std::random::EntropyError> for DenyFault {
 /// A host that refuses the namespace cannot reach the payload at all. That is
 /// the cap, named on the trace; hosted Ubuntu 24.04 restricts unprivileged user
 /// namespaces this way, and the wrapper fails closed there.
-/// The wrapper probe reads `PATH` as a spawn would: a tool every Linux host
-/// ships is found, and a name no host ships is not, at every entry count.
+/// The wrappers come from the system's own directories (CWE-426): a tool every
+/// Linux host ships is found there as an absolute path, and an absent name, an
+/// empty one or one holding a `/` is refused.
 #[test]
-fn on_path_finds_a_shipped_tool_and_refuses_an_absent_one() {
-    assert!(on_path("sh"), "`sh` is on every Linux PATH");
-    assert!(
-        !on_path("lgwks-no-such-wrapper"),
-        "an absent tool reads absent"
-    );
-    assert!(
-        !on_path(""),
-        "an empty name names a directory, never a tool"
-    );
+fn the_system_search_finds_a_shipped_tool_and_refuses_the_rest() -> io::Result<()> {
+    let shell = system_tool("sh")?;
+    assert!(shell.is_absolute(), "{shell:?} is absolute");
+    for name in ["lgwks-no-such-wrapper", "", "/bin/sh", "../sh"] {
+        assert!(system_tool(name).is_err(), "{name:?} is no system tool");
+    }
+    Ok(())
 }
 
 #[test]
 fn sim_deny_saboteur_the_fallback_payload_cannot_lift_the_overmount() -> Result<(), DenyFault> {
-    if !on_path(UNSHARE) {
+    let (Ok(unshare), Ok(shell)) = (system_tool(UNSHARE), system_tool("sh")) else {
         lgwks_std::trace::warn!("cap: this host has no unshare");
         return Ok(());
-    }
+    };
     let held = std::env::temp_dir().join(format!("lgwks-deny-{}", lgwks_std::id::Uuid::new_v4()?));
     std::fs::create_dir_all(&held)?;
-    let outcome = attack(&held);
+    let outcome = attack(&unshare, &shell, &held);
     std::fs::remove_dir_all(&held)?;
     outcome
 }
 
 /// Runs the payload against a denial of `held` and judges what it saw.
-fn attack(held: &Path) -> Result<(), DenyFault> {
+fn attack(unshare: &Path, shell: &Path, held: &Path) -> Result<(), DenyFault> {
     std::fs::write(held.join("secret"), SECRET)?;
-    let mut command = unshare_deny(std::iter::once(held));
+    let mut command = unshare_deny(unshare, shell, std::iter::once(held));
     command
         .arg("/bin/sh")
         .arg("-c")
@@ -131,12 +131,12 @@ fn scratch(label: &str) -> Result<std::path::PathBuf, DenyFault> {
 /// could write `/dev/null`. The denial binds it with devices.
 #[test]
 fn sim_deny_a_bwrap_denial_keeps_the_devices() -> Result<(), DenyFault> {
-    if !on_path(BWRAP) {
+    let Ok(bwrap) = system_tool(BWRAP) else {
         lgwks_std::trace::warn!("cap: this host has no bwrap");
         return Ok(());
-    }
+    };
     let held = scratch("deny-dev")?;
-    let mut command = bwrap_deny(std::iter::once(held.as_path()));
+    let mut command = bwrap_deny(&bwrap, std::iter::once(held.as_path()));
     command.args([
         "/bin/sh",
         "-c",
