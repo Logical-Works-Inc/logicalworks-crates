@@ -410,7 +410,7 @@ fn darwin_user_temp() -> Option<PathBuf> {
     if !cfg!(target_os = "macos") {
         return None;
     }
-    let output = match std::process::Command::new("/usr/bin/getconf")
+    let output = match std::process::Command::new("getconf")
         .arg("DARWIN_USER_TEMP_DIR")
         .output()
     {

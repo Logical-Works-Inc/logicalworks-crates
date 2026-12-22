@@ -166,8 +166,9 @@ pub(super) fn read(dir: &Path) -> Result<Option<Snapshot>, TenantStoreError> {
 
 /// Write the snapshot the `index` implies, beside the store in `dir`.
 ///
-/// Written atomically — to a temporary file, synced, then renamed — so a
-/// crash leaves the previous snapshot or none, never a torn one. A torn one
+/// Written to a temporary file, synced, then renamed, so a crash leaves the
+/// previous snapshot or none, never a torn one
+/// (`sim_tenant_cursor_saboteur_a_damaged_snapshot_costs_no_place`). A torn one
 /// would only cost the next open its shortcut, but a shortcut that cannot be
 /// trusted is not one, and the rename is what keeps it trustworthy. The write
 /// is synced before the rename is, so the renamed file names bytes the device

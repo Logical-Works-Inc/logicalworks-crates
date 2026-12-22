@@ -41,7 +41,7 @@ impl Repository {
         // `split_once` rather than a walk with a substituted empty string for
         // an absent segment: the owner half is present whenever a `/` is, so a
         // reference with no `/` at all is the one case where a half is
-        // missing, and it is refused by the check below for the same reason an
+        // missing, and the `else` of `split_once` refuses it for the same reason an
         // empty half is — `owner` alone is not `owner/repo`.
         let Some((owner, rest)) = spec.split_once('/') else {
             let refusal = Err(invalid("both `owner` and `repo` must be non-empty"));

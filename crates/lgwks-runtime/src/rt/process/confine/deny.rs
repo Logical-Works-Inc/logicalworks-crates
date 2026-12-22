@@ -99,10 +99,10 @@ pub(crate) fn user_runtime_dir(root: &Path, uid: u32) -> Option<PathBuf> {
 /// `unshare`.
 #[cfg(target_os = "linux")]
 fn deny_wrapper<'a>(paths: impl Iterator<Item = &'a Path>) -> io::Result<std::process::Command> {
-    if Path::new(BWRAP).exists() {
+    if on_path(BWRAP) {
         return Ok(bwrap_deny(paths));
     }
-    if Path::new(UNSHARE).exists() {
+    if on_path(UNSHARE) {
         return Ok(unshare_deny(paths));
     }
     lgwks_std::trace::warn!("no mount-namespace wrapper on this host");
@@ -133,7 +133,7 @@ fn mount_namespace_available() -> io::Result<()> {
             }
         };
         command
-            .arg("/bin/true")
+            .arg("true")
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null());
@@ -165,14 +165,29 @@ fn deny_platform(_denied: &DenyBeneath) -> io::Result<Command> {
     ))
 }
 
-/// The `bwrap` that overmounts denials, and the `unshare` fallback. Text, not
-/// a `Path`: `Path::new` is not callable in a const on the pinned toolchain.
+/// The `bwrap` that overmounts denials, found on `PATH` (crates#890).
 #[cfg(target_os = "linux")]
-const BWRAP: &str = "/usr/bin/bwrap";
+const BWRAP: &str = "bwrap";
 
-/// The `unshare` that opens a mount namespace when `bwrap` is absent.
+/// The most `PATH` entries [`on_path`] reads before it answers absent.
 #[cfg(target_os = "linux")]
-const UNSHARE: &str = "/usr/bin/unshare";
+const MAX_PATH_ENTRIES: usize = 128;
+
+/// Whether a file named `tool` sits in one of the first [`MAX_PATH_ENTRIES`]
+/// directories of this process's `PATH`, as a spawn of it would search.
+#[cfg(target_os = "linux")]
+fn on_path(tool: &str) -> bool {
+    std::env::var_os("PATH").is_some_and(|path| {
+        std::env::split_paths(&path)
+            .take(MAX_PATH_ENTRIES)
+            .any(|dir| dir.join(tool).is_file())
+    })
+}
+
+/// The `unshare` that opens a mount namespace when `bwrap` is absent, found on
+/// `PATH`.
+#[cfg(target_os = "linux")]
+const UNSHARE: &str = "unshare";
 
 /// `bwrap --dev-bind / / --tmpfs <denied>... --`: the child sees its own root
 /// except for the denied subtrees, which read as empty directories. A plain

@@ -288,8 +288,8 @@ impl Drop for Inner {
                 // owner releases between the failed unwrap and that drop, the
                 // returned handle *is* the last one, and this destructor
                 // re-enters on another thread's stack despite looking flat.
-                // `into_inner` makes the consume-or-leave decision atomically
-                // and on `None` holds no handle at all, so this loop can never
+                // `Arc::into_inner` hands the value to exactly one caller (its std
+                // contract), and on `None` holds no handle at all, so this loop can never
                 // drop an `Arc` it did not fully own going in.
                 None => return,
             }
@@ -472,7 +472,7 @@ pub struct DropGuard {
 }
 
 impl Drop for DropGuard {
-    /// Cancel the held token. Never panics: `cancel` is infallible, and a panic
+    /// Cancel the held token. `cancel` is infallible, and a panic
     /// in a destructor during an unwind would abort the process.
     fn drop(&mut self) {
         self.token.cancel();

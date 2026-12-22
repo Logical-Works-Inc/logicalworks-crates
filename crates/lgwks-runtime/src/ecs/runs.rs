@@ -65,9 +65,8 @@ const RUNS_PER_TICK: usize = 1_024;
 #[cfg(feature = "sync")]
 const FEED_TAG: u128 = 0x6c67_776b_7275_6e73;
 
-/// A 128-bit constant as an identifier. The values below are literal and
-/// non-zero, so the `None` arm is unreachable; it answers with the smallest id
-/// rather than spending a panic on a proof the compiler cannot see.
+/// A 128-bit value as an identifier; zero answers with the smallest id rather
+/// than a panic.
 const fn id(raw: u128) -> Id128 {
     match NonZeroU128::new(raw) {
         Some(value) => Id128::from_nonzero(value),
@@ -492,7 +491,9 @@ fn sequence_of(run: RunId) -> u64 {
     let bytes = run.id().get().get().to_be_bytes();
     let (_tag, low) = bytes.split_at(8);
     let mut sequence = [0_u8; 8];
-    sequence.copy_from_slice(low);
+    for (slot, byte) in sequence.iter_mut().zip(low) {
+        *slot = *byte;
+    }
     u64::from_be_bytes(sequence)
 }
 
@@ -514,9 +515,11 @@ fn key_of(run: RunId) -> EffectKey {
 /// A verification rung over `run` and `outcome`.
 fn mark(predicate: Id128, version: u64, run: RunId, outcome: RunOutcome) -> Verification {
     let mut observed = [0_u8; 24];
-    let (head, tail) = observed.split_at_mut(16);
-    head.copy_from_slice(&run.id().get().get().to_be_bytes());
-    tail.copy_from_slice(&outcome.code().to_be_bytes());
+    let run_bytes = run.id().get().get().to_be_bytes();
+    let code_bytes = outcome.code().to_be_bytes();
+    for (slot, byte) in observed.iter_mut().zip(run_bytes.iter().chain(&code_bytes)) {
+        *slot = *byte;
+    }
     let result = if matches!(outcome, RunOutcome::Succeeded) {
         VerificationResult::Satisfied
     } else {

@@ -406,7 +406,7 @@ impl ProcessSpec {
         args.push(format!("{gate_fd}").into());
         args.push(self.program.clone());
         args.extend(self.args.iter().cloned());
-        gated.program = "/bin/sh".into();
+        gated.program = "sh".into();
         gated.args = args;
         gated
     }

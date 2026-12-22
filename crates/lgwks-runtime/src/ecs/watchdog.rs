@@ -308,9 +308,8 @@ pub(super) fn reaper(clock: &Clock, watchdog: &WatchdogShared) {
         // spawned *before* the poll never saw the race, while a wave-level one
         // spawned *during* the poll does — the source that yields and answers
         // on its very next turn resolves in less time than this thread takes to
-        // start. Checked under the same guard `wait_timeout` releases
-        // atomically, so no poll can set `released` between this check and the
-        // wait.
+        // start. Checked under the guard `wait_timeout` releases, so no poll sets
+        // `released` between this check and the wait.
         if state.released {
             return;
         }

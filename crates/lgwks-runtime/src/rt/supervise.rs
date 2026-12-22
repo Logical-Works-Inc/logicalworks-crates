@@ -715,6 +715,8 @@ mod start;
 mod supervisor;
 #[cfg(test)]
 mod tests;
+/// What a supervisor shows its owner: counters, snapshot, tracked tasks, tenant load.
+mod view;
 /// Supervised runs into the world's run feed (ADR 0006 R3).
 #[cfg(feature = "ecs")]
 mod world;

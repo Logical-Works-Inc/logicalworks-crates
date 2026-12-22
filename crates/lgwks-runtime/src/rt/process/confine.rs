@@ -534,7 +534,7 @@ pub(super) const fn wraps(confinement: &Confinement) -> bool {
 /// execs the target, so the profile holds the child and everything it forks.
 #[cfg(target_os = "macos")]
 fn sandbox(profile: &SandboxProfile) -> Command {
-    let mut command = Command::new("/usr/bin/sandbox-exec");
+    let mut command = Command::new("sandbox-exec");
     command.arg("-p").arg(profile.source());
     command
 }
@@ -550,7 +550,7 @@ fn sandbox(_profile: &SandboxProfile) -> io::Result<Command> {
 
 /// The util-linux wrapper that applies Landlock rules and then execs.
 #[cfg(target_os = "linux")]
-const SETPRIV: &str = "/usr/bin/setpriv";
+const SETPRIV: &str = "setpriv";
 
 /// `setpriv --landlock-access fs --landlock-rule path-beneath:<access>:<path>
 /// ... --` (Linux): the wrapper restricts itself and then execs the target,

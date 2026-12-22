@@ -86,24 +86,21 @@ impl SealedJournalState {
     ///
     /// Slots are pushed in commit order and each frame advances the chain
     /// sequence by one, so `slots` is strictly ascending by sequence and a
-    /// binary search finds it: a sweep or tenant erasure that shreds k of n
-    /// slots costs O(k log n), not O(k n).
+    /// binary search finds it.
     fn slot_mut(&mut self, sequence: u64) -> Option<&mut SealedSlot> {
-        let index = self
-            .slots
-            .binary_search_by_key(&sequence, |slot| slot.sequence)
-            .ok()?;
-        self.slots.get_mut(index)
+        let index = self.slots.partition_point(|slot| slot.sequence < sequence);
+        self.slots
+            .get_mut(index)
+            .filter(|slot| slot.sequence == sequence)
     }
 
     /// The slot committed at `sequence`, if one was; see [`Self::slot_mut`].
     #[cfg(feature = "wire")]
     fn slot(&self, sequence: u64) -> Option<&SealedSlot> {
-        let index = self
-            .slots
-            .binary_search_by_key(&sequence, |slot| slot.sequence)
-            .ok()?;
-        self.slots.get(index)
+        let index = self.slots.partition_point(|slot| slot.sequence < sequence);
+        self.slots
+            .get(index)
+            .filter(|slot| slot.sequence == sequence)
     }
 }
 

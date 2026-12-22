@@ -216,7 +216,7 @@ impl HostBuilder {
     ///
     /// The default is [`GrantSet::empty`]: a host grants nothing unless the
     /// caller says so. There is deliberately no `grant_all` — a host that reached
-    /// everything by default would make the admission check above vacuous, and
+    /// everything by default would make admission vacuous, and
     /// the whole point of declaring a task's needs is that a missing capability
     /// is *reported* rather than silently supplied.
     pub fn grants(mut self, grants: GrantSet) -> Self {

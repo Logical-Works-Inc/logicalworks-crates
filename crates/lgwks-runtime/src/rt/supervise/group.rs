@@ -236,8 +236,8 @@ impl<'ops> ProcessGroup<'ops> {
             return CleanupReceipt::CleanupFailed;
         }
         // The kernel owner first: one `cgroup.kill` write stops every member
-        // the scope holds — including a `setsid` escapee — atomically, with no
-        // fork race for them. What it could not hold (a descendant forked
+        // the scope holds, a `setsid` escapee included, with no fork race for
+        // them (the cgroup v2 `cgroup.kill` contract). What it could not hold (a descendant forked
         // before the attach) the capture rounds below still cover, and the
         // receipt names which owner ran.
         #[cfg(all(target_os = "linux", feature = "process"))]

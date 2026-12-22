@@ -516,11 +516,6 @@ impl TenancyShell {
     pub(super) fn retained_waiters(&self, tenant: &Tenant) -> usize {
         self.lock().retained_of(tenant)
     }
-
-    /// How many tenants hold at least one waiter.
-    pub(super) fn tenants_waiting(&self) -> usize {
-        self.lock().tenants_with_queues()
-    }
 }
 
 #[cfg(test)]

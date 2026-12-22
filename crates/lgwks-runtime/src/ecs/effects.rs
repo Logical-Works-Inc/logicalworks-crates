@@ -100,8 +100,7 @@ pub(super) struct Effects {
     /// is refused as out of order. Continuing a run therefore means continuing
     /// its attempt sequence, and the number to continue from is in the record.
     ///
-    /// Keyed by action, because every recovered attempt folds in here: a list
-    /// searched per fold was O(N) per attempt over N actions.
+    /// Keyed by action, because every recovered attempt folds in here.
     pub(super) attempted: HashMap<ActionId, AttemptId>,
 }
 

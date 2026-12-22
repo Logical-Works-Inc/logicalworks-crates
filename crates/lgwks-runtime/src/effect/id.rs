@@ -183,14 +183,9 @@ impl Id128 {
             lgwks_std::trace::debug!(error = ?refusal.as_ref().err(), "from_hex: returning an error to the caller");
             return refusal;
         }
-        // Unreachable in practice: the two checks above leave exactly 32 hex
-        // characters, which is exactly 128 bits, so the value always fits a
-        // `u128`. The arm exists because `from_str_radix` has an error channel
-        // and this crate has no `unwrap` to spend on a proof it cannot state to
-        // the compiler.
-        // The length is checked above, so the only way this fails is a
-        // non-hexadecimal character. `ParseIntError` would say "invalid digit
-        // found in string", which names neither the field nor the width.
+        // `from_str_radix` keeps an error channel the length and digit checks
+        // leave nothing to send through; `ParseIntError` would name neither the
+        // field nor the width, so it is answered as `WrongLength`.
         let raw = match u128::from_str_radix(text, 16) {
             Ok(raw) => raw,
             Err(_not_hex) => {

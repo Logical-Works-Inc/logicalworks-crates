@@ -31,7 +31,7 @@ use super::{FlowError, MAX_IN_FLIGHT, POLL_BUDGET, Scope};
 ///   stable across the attempts and restarts of one run and distinct per
 ///   tenant and per run.
 /// - **Woken precisely.** Each slot has its own waker; a wake re-polls that
-///   body only, so one wake costs `O(1)` polls rather than a scan of every
+///   body only, so one wake polls one body rather than a scan of every
 ///   body in flight.
 /// - **Fair to its executor.** One poll polls at most a fixed number of
 ///   bodies, then yields with the task re-woken, so a fan-out never

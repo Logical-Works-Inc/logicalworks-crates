@@ -87,7 +87,9 @@ where
     };
     let digest = hasher.finalize();
     let mut wide = [0_u8; 16];
-    wide.copy_from_slice(&digest.as_bytes()[..16]);
+    for (slot, byte) in wide.iter_mut().zip(digest.as_bytes()) {
+        *slot = *byte;
+    }
     AdmittedInput {
         identity: wide,
         event,

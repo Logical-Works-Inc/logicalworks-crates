@@ -71,7 +71,9 @@ pub(super) fn portable_index(index: usize) -> u64 {
 pub(super) fn derive_input_stamp(stamp: u64) -> [u8; 16] {
     let digest = hash_parts(&[b"lgwks.bot.input-stamp.v1", &stamp.to_le_bytes()]);
     let mut wide = [0_u8; 16];
-    wide.copy_from_slice(&digest.as_bytes()[..16]);
+    for (slot, byte) in wide.iter_mut().zip(digest.as_bytes()) {
+        *slot = *byte;
+    }
     wide
 }
 

@@ -68,7 +68,7 @@ impl Denied {
     }
 }
 
-/// The plans by `(tenant, id)`, with the counts that answer admission in O(1).
+/// The plans by `(tenant, id)`, with the counts admission reads.
 #[derive(Default)]
 pub(super) struct Held {
     /// The plans by `(tenant, id)`.

@@ -7,7 +7,7 @@
 use std::io;
 use std::path::Path;
 
-use super::{BWRAP, UNSHARE, bwrap_deny, denial_wrapper, unshare_deny};
+use super::{BWRAP, UNSHARE, bwrap_deny, denial_wrapper, on_path, unshare_deny};
 
 /// What the payload's secret reads as when the denial held.
 const SECRET: &str = "the-hidden-bytes";
@@ -62,9 +62,18 @@ impl From<lgwks_std::random::EntropyError> for DenyFault {
 /// A host that refuses the namespace cannot reach the payload at all. That is
 /// the cap, named on the trace; hosted Ubuntu 24.04 restricts unprivileged user
 /// namespaces this way, and the wrapper fails closed there.
+/// The wrapper probe reads `PATH` as a spawn would: a tool every Linux host
+/// ships is found, and a name no host ships is not, at every entry count.
+#[test]
+fn on_path_finds_a_shipped_tool_and_refuses_an_absent_one() {
+    assert!(on_path("sh"), "`sh` is on every Linux PATH");
+    assert!(!on_path("lgwks-no-such-wrapper"), "an absent tool reads absent");
+    assert!(!on_path(""), "an empty name names a directory, never a tool");
+}
+
 #[test]
 fn sim_deny_saboteur_the_fallback_payload_cannot_lift_the_overmount() -> Result<(), DenyFault> {
-    if !Path::new(UNSHARE).exists() {
+    if !on_path(UNSHARE) {
         lgwks_std::trace::warn!("cap: this host has no unshare");
         return Ok(());
     }
@@ -116,7 +125,7 @@ fn scratch(label: &str) -> Result<std::path::PathBuf, DenyFault> {
 /// could write `/dev/null`. The denial binds it with devices.
 #[test]
 fn sim_deny_a_bwrap_denial_keeps_the_devices() -> Result<(), DenyFault> {
-    if !Path::new(BWRAP).exists() {
+    if !on_path(BWRAP) {
         lgwks_std::trace::warn!("cap: this host has no bwrap");
         return Ok(());
     }

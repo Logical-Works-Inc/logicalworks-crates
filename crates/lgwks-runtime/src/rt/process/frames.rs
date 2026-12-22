@@ -328,8 +328,7 @@ impl Frames {
                 ended,
                 retained_bytes,
             },
-            // A slice's reads cannot fail, so the arm is unreachable by
-            // construction rather than by assumption. If it were ever reached the
+            // A slice's reads cannot fail. If this arm were ever reached the
             // pass would have stopped *without a reading* — not at a clean end,
             // which claims every record was decoded, and not by dropping what was
             // already whole. So it fails closed: whatever the pass had read is
