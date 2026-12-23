@@ -1,6 +1,8 @@
 use super::{PROOF_REL, can_owe, line_problems, override_problems};
 use crate::lanes::read_manifest;
 
+mod hostile;
+
 /// A manifest whose release jobs are `ship` and `miri_unsafe`.
 const MANIFEST: &str = "[toolchain]\nrelease = \"1.2.3\"\n\
                         release_jobs = [\"ci.yml ship\", \"ci.yml miri_unsafe\"]\n";
