@@ -7,7 +7,7 @@ observation](src/script/INVARIANTS.md). Rules for the whole workspace are in the
 [`INVARIANTS.md`](../../INVARIANTS.md).
 
 - **INV-BOT-11** Builders that can be dropped unused are `#[must_use]` and state their authority. · why: bb2ee99f (#94)
-- **INV-BOT-16** A clamped scale measurement records the level requested, the level reached and the ceiling. · enforced by: `tests/it/sim_scale::tier_r*`
+- **INV-BOT-16** A clamped scale measurement records the level requested, the level reached and the ceiling. · enforced by: `tests/it/sim_scale::tier_swept`
 - **INV-BOT-17** A `BotSpec` builds only through `assemble`/`build` with authority from the caller's `GrantSet`, all or nothing. · why: #87, #388 · enforced by: `tests/it/sim_spec_materialize.rs`
 - **INV-BOT-21** Structural inspection parses through `lgwks_ast` and never executes the subject. · why: #150 · enforced by: `tests/it/inspect_non_execution.rs`, `tests/it/sim_inspect.rs`
 - **INV-BOT-46** A registry identifier declared twice in one role is refused with both positions. · why: #122 · enforced by: `tests/it/registry.rs`
