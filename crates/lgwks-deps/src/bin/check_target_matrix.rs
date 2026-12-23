@@ -373,21 +373,31 @@ fn list(out: &mut impl Write, targets: &[String]) -> Result<(), MatrixError> {
     Ok(())
 }
 
+/// Whether `word` is spelled as rustc spells a target: lower-case letters, digits,
+/// `_`, `.` and `-`, and no `-` first. Whether the target exists is rustup's answer.
+fn spells_target(word: &str) -> bool {
+    word.starts_with(|ch: char| ch.is_ascii_lowercase() || ch.is_ascii_digit())
+        && word
+            .chars()
+            .all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || "_.-".contains(ch))
+}
+
+/// Says on stderr why nothing was checked, and returns the exit code for it.
+fn refuse(cause: &str) -> ExitCode {
+    let stderr = io::stderr();
+    let mut err = stderr.lock();
+    let _reported = writeln!(err, "check-target-matrix: {cause}");
+    ExitCode::from(2)
+}
+
 fn main() -> ExitCode {
     let given: Vec<String> = std::env::args().skip(1).collect();
     let listing = given.first().is_some_and(|first| first == "--list");
     let arguments: Vec<String> = given.into_iter().skip(usize::from(listing)).collect();
-    if let Some(flag) = arguments
-        .iter()
-        .find(|word| word.is_empty() || word.starts_with('-'))
-    {
-        let stderr = io::stderr();
-        let mut err = stderr.lock();
-        let _reported = writeln!(
-            err,
-            "check-target-matrix: {flag:?} is no target; usage: check-target-matrix [--list] [TARGET ...]"
-        );
-        return ExitCode::from(2);
+    if let Some(word) = arguments.iter().find(|word| !spells_target(word)) {
+        return refuse(&format!(
+            "{word:?} is no target; usage: check-target-matrix [--list] [TARGET ...]"
+        ));
     }
     let stdout = io::stdout();
     let mut out = stdout.lock();
@@ -396,7 +406,7 @@ fn main() -> ExitCode {
             Ok(()) => ExitCode::SUCCESS,
             Err(cause) => {
                 lgwks_std::trace::debug!(error = %cause, "matrix: the list could not be written");
-                ExitCode::from(2)
+                refuse(&cause.to_string())
             }
         };
     }
@@ -404,10 +414,7 @@ fn main() -> ExitCode {
         Ok(summary) => summary,
         Err(cause) => {
             lgwks_std::trace::debug!(error = %cause, "matrix: the run could not start");
-            let stderr = io::stderr();
-            let mut err = stderr.lock();
-            let _reported = writeln!(err, "check-target-matrix: {cause}");
-            return ExitCode::from(2);
+            return refuse(&cause.to_string());
         }
     };
     if summary.failures == 0 {

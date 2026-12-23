@@ -295,8 +295,8 @@ fn a_row_that_caught_a_defect_runs_on_every_pull_request() -> TestResult {
         every,
         BTreeSet::from([
             "bot-it-g3-g5",
-            "bot-it-g6-g8",
-            "bot-it-refusals-g1-g2",
+            "bot-it-g7-g8",
+            "bot-it-refusals-g1-g2-g6",
             "bot-rest",
             "workspace"
         ]),

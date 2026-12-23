@@ -276,9 +276,10 @@ jobs:
           - { suite: workspace, archive: workspace, partition: "slice:2/2", build: "--workspace --exclude lgwks_runtime --exclude lgwks_auth --exclude lgwks_search --exclude lgwks_rag --locked --cargo-profile ci-bot" }
           # One row builds several `it` groups: a group adds 3 to 20 s to a 45 s build, and a row of its own
           # adds 43 s of container and toolchain, so 14 rows spent 602 s on setup (run 51161778286, ADR 0127).
+          # With g6 beside g7 and g8 one row ran 294 s of its 300 and another 180 s (run 51247518611).
           - { suite: bot-full, archive: bot-it-g3-g5, it_group: "g3,g4,g5", partition: "", build: "-p lgwks_runtime --test it --locked --features full --cargo-profile ci-bot" }
-          - { suite: bot-full, archive: bot-it-g6-g8, it_group: "g6,g7,g8", partition: "", build: "-p lgwks_runtime --test it --locked --features full --cargo-profile ci-bot" }
-          - { suite: bot-full, archive: bot-it-refusals-g1-g2, it_group: "refusals,g1,g2", partition: "", build: "-p lgwks_runtime --test it --locked --features full --cargo-profile ci-bot" }
+          - { suite: bot-full, archive: bot-it-g7-g8, it_group: "g7,g8", partition: "", build: "-p lgwks_runtime --test it --locked --features full --cargo-profile ci-bot" }
+          - { suite: bot-full, archive: bot-it-refusals-g1-g2-g6, it_group: "refusals,g1,g2,g6", partition: "", build: "-p lgwks_runtime --test it --locked --features full --cargo-profile ci-bot" }
           - { suite: bot-full, archive: bot-rest, partition: "", build: "-p lgwks_runtime --lib --bins --examples --test ecs_tick --test heap_baseline --test process_job --test sim_deep_cancel --test sim_review_path --test t03_non_yielding --locked --features full --cargo-profile ci-bot" }
     # `tests_linux_queue` runs these steps on its own rows. An anchor sits on a line
     # of its own because the gate reads `env:` and `steps:` as whole lines.
