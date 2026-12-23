@@ -41,7 +41,10 @@ Strategic fit: the Director's orders of 2026-12-08, "ALL CI SHOULD BE FAST, EFFI
    (`lci-verify-linux-arm64`). The release key is unchanged, and the seal step fails closed if the seal does not verify.
 3. A step lifts Ubuntu's AppArmor limit on unprivileged user namespaces for the job, which the engine's mount
    namespace needs.
-4. A pull request adopts the gates A02 and A10 (`LCI_GATES`). A push to `main` adopts every family, A11 included.
+4. A pull request adopts the gate A02 (`LCI_GATES`). A push to `main` runs two jobs: A02 with A10, and A11 alone. A10
+   ran on a pull request until 2026-12-23. Its 1.9 s below came from a change with no production file; with one, it
+   rebuilds the workspace with the change reverted. In one job with A11, A10 was still building at the 398 s cap in 6
+   of the 13 `main` runs where it took over 3 s (run 51225464897), and no other run gives that change's answer.
 
 ## Alternatives rejected
 
@@ -52,8 +55,8 @@ Strategic fit: the Director's orders of 2026-12-08, "ALL CI SHOULD BE FAST, EFFI
 
 ## Consequences
 
-A pull request loses the A11 line of its `logical_ci` report. The verdict never stopped a merge, and A11 was
-UNMEASURED on every run, so nothing a merge relied on is lost. Main still runs A11.
+A pull request loses the A10 and A11 lines of its `logical_ci` report. The verdict never stopped a merge. A11 was
+UNMEASURED on every run. A10 answered on some pull requests, and its answer now comes after the merge, from `main`.
 
 ## Measured
 
@@ -70,6 +73,11 @@ at 398 s of its 420 s budget. The job took 911 s, and `main`'s `ci` run on that 
 Warm, the next pull request (run 48383233778, pull request 1250) restored that cache. `logical_ci GO (scoped:
 A02,A10)`, 14.8 s of lanes: `Prepare this repository's Rust` 18 s, the build 66 s (470 s cold), `Run ci` 15 s. The
 job took 115 s, under the 300 s every gate owes.
+
+Those pull requests changed no production file. Of 51 pull request runs up to run 51222961350, the median was 442 s,
+the longest 781 s, and 37 passed 300 s. In the 39 that changed production files, the reverted tree of A10 did not
+compile 34 times, failed a new test twice, passed every new test twice, and was not built once. In run 51222961350 A10
+cost 266 s of lane and a workspace build of 141 s; without them the job is about 137 s, an estimate from its step times.
 
 ## Correspondence
 
