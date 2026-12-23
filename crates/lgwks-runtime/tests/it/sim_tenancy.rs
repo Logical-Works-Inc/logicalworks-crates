@@ -317,12 +317,9 @@ fn the_same_seed_replays_the_same_tenancy_trace(band: sim::Band) -> TestResult {
 // macro is what turns each family above into a test per band, so the families
 // themselves carry no `#[test]`: a test function cannot take an argument.
 band_family::band_family! {
-    abandoned_waiters_stay_bounded_by_the_policy_band_00 => abandoned_waiters_stay_bounded_by_the_policy, 0;
-    abandoned_waiters_stay_bounded_by_the_policy_band_01 => abandoned_waiters_stay_bounded_by_the_policy, 1;
-    a_compaction_leaves_only_live_waiters_band_00 => a_compaction_leaves_only_live_waiters, 2;
-    a_compaction_leaves_only_live_waiters_band_01 => a_compaction_leaves_only_live_waiters, 3;
-    the_same_seed_replays_the_same_tenancy_trace_band_00 => the_same_seed_replays_the_same_tenancy_trace, 13;
-    the_same_seed_replays_the_same_tenancy_trace_band_01 => the_same_seed_replays_the_same_tenancy_trace, 12;
+    abandoned_waiters_stay_bounded_by_the_policy_swept => abandoned_waiters_stay_bounded_by_the_policy, 0..2;
+    a_compaction_leaves_only_live_waiters_swept => a_compaction_leaves_only_live_waiters, 2..4;
+    the_same_seed_replays_the_same_tenancy_trace_swept => the_same_seed_replays_the_same_tenancy_trace, [13, 12];
 }
 
 mod bound;

@@ -160,5 +160,5 @@ fn the_waiting_bound_is_declared_and_clamped() {
 }
 
 band_family::band_family! {
-    the_supervisor_waiting_bound_is_global_band_00 => the_supervisor_waiting_bound_is_global, 8;
+    the_supervisor_waiting_bound_is_global_swept => the_supervisor_waiting_bound_is_global, 8..9;
 }

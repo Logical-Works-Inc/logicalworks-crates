@@ -413,6 +413,6 @@ fn entries_that_fail_together_retry_apart() -> TestResult {
 // ── The families, one declared test per band ───────────────────────────────
 
 band_family! {
-    a_retry_waits_out_its_backoff_401 => a_retry_waits_out_its_backoff, 43;
-    no_attempt_begins_past_the_deadline_401 => no_attempt_begins_past_the_deadline, 44;
+    a_retry_waits_out_its_backoff_swept => a_retry_waits_out_its_backoff, 43..44;
+    no_attempt_begins_past_the_deadline_swept => no_attempt_begins_past_the_deadline, 44..45;
 }

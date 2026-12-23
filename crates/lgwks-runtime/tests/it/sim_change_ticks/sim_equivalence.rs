@@ -6,20 +6,9 @@ use crate::sim::{self, Band, Rng};
 use super::{TestResult, plan, record, run};
 
 band_family::band_family! {
-    receipt_band_00 => a_seed_that_changes_the_schedule_changes_the_trace, 0;
-    receipt_band_01 => a_seed_that_changes_the_schedule_changes_the_trace, 1;
-    receipt_band_02 => a_seed_that_changes_the_schedule_changes_the_trace, 2;
-    replay_band_00 => the_same_seed_replays, 0;
-    replay_band_01 => the_same_seed_replays, 1;
-    replay_band_02 => the_same_seed_replays, 2;
-    equivalence_band_00 => the_change_tick_and_the_digest_fire_on_the_same_ticks, 0;
-    equivalence_band_01 => the_change_tick_and_the_digest_fire_on_the_same_ticks, 1;
-    equivalence_band_02 => the_change_tick_and_the_digest_fire_on_the_same_ticks, 2;
-    equivalence_band_03 => the_change_tick_and_the_digest_fire_on_the_same_ticks, 3;
-    equivalence_band_04 => the_change_tick_and_the_digest_fire_on_the_same_ticks, 4;
-    equivalence_band_05 => the_change_tick_and_the_digest_fire_on_the_same_ticks, 5;
-    equivalence_band_06 => the_change_tick_and_the_digest_fire_on_the_same_ticks, 6;
-    equivalence_band_07 => the_change_tick_and_the_digest_fire_on_the_same_ticks, 7;
+    a_seed_that_changes_the_schedule_changes_the_trace_swept => a_seed_that_changes_the_schedule_changes_the_trace, 0..3;
+    the_same_seed_replays_swept => the_same_seed_replays, 0..3;
+    the_change_tick_and_the_digest_fire_on_the_same_ticks_swept => the_change_tick_and_the_digest_fire_on_the_same_ticks, 0..8;
 }
 
 /// Refuse a seed on which the two engines disagreed, emitting the refusal

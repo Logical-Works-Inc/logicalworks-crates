@@ -5,7 +5,14 @@
 | Page |
 |---|
 | [Surfaces and dependencies](invariants/surfaces.md) |
-| [lgwks_runtime: durable execution](invariants/bot.md) |
+| [Defects that shipped](invariants/shipped-defects.md) |
+| [Repairs and budgets](invariants/repairs.md) |
+| [Clocks, readiness and inspection](invariants/clocks-and-readiness.md) |
+| [Captured process output](invariants/process-output.md) |
+| [Process cleanup](invariants/process-cleanup.md) |
+| [Replay, epochs and record identity](invariants/replay-identity.md) |
+| [Test stores](invariants/test-stores.md) |
+| [Authoring trials](invariants/authoring-trials.md) |
 | [lgwks_std](invariants/std.md) |
 | [lgwks_ast](invariants/ast.md) |
 | [Docs](invariants/docs.md) |

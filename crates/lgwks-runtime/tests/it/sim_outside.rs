@@ -575,21 +575,14 @@ impl ModelPort for JsonModel {
 }
 
 band_family! {
-    sim_outside_fetch_band_00 => fetch_attempts_share_one_budget_and_sizes_refuse_while_streaming, 0;
-    sim_outside_fetch_band_01 => fetch_attempts_share_one_budget_and_sizes_refuse_while_streaming, 1;
-    sim_outside_ask_band_00 => ask_truncation_refuses_typed_on_every_seed, 0;
-    sim_outside_ask_band_01 => ask_truncation_refuses_typed_on_every_seed, 1;
-    sim_outside_send_band_00 => send_dispatches_once_and_unknown_stays_unknown, 0;
-    sim_outside_send_band_01 => send_dispatches_once_and_unknown_stays_unknown, 1;
-    sim_outside_send_band_02 => send_dispatches_once_and_unknown_stays_unknown, 2;
-    sim_outside_tenants_band_00 => sim_two_tenants_keep_separate_budgets, 0;
-    sim_outside_tenants_band_01 => sim_two_tenants_keep_separate_budgets, 1;
-    sim_outside_shortfall_band_00 => sim_capability_shortfall_names_every_grant, 0;
-    sim_outside_shortfall_band_01 => sim_capability_shortfall_names_every_grant, 1;
-    sim_outside_inherit_band_00 => sim_fetch_inherits_enclosing_retry_and_within, 0;
-    sim_outside_inherit_band_01 => sim_fetch_inherits_enclosing_retry_and_within, 1;
-    sim_outside_json_band_00 => sim_ask_decodes_seeded_json, 0;
-    sim_outside_post_band_00 => sim_post_runs_gated, 0;
+    sim_outside_fetch => fetch_attempts_share_one_budget_and_sizes_refuse_while_streaming, 0..2;
+    sim_outside_ask => ask_truncation_refuses_typed_on_every_seed, 0..2;
+    sim_outside_send => send_dispatches_once_and_unknown_stays_unknown, 0..3;
+    sim_outside_tenants => sim_two_tenants_keep_separate_budgets, 0..2;
+    sim_outside_shortfall => sim_capability_shortfall_names_every_grant, 0..2;
+    sim_outside_inherit => sim_fetch_inherits_enclosing_retry_and_within, 0..2;
+    sim_outside_json => sim_ask_decodes_seeded_json, 0..1;
+    sim_outside_post => sim_post_runs_gated, 0..1;
 }
 
 /// The same seed run twice reaches the same trace hash.

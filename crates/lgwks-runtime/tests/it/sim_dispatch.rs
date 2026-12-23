@@ -79,6 +79,12 @@ struct Run {
     entered: Rc<Cell<u32>>,
 }
 
+/// Put whether `answer` refused into the trace, so a replay compares it.
+fn answered<T, E>(sim: &mut sim::Sim, answer: &Result<T, E>) {
+    sim.trace
+        .record_number("refused", u64::from(answer.is_err()));
+}
+
 impl Run {
     /// A fresh run: an empty store and a zeroed counter.
     fn new() -> Self {

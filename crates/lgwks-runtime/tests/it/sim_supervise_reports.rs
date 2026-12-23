@@ -320,20 +320,5 @@ fn every_placed_task_reports_exactly_once(band: Band) -> TestResult {
 }
 
 band_family::band_family! {
-    every_placed_task_reports_exactly_once_band_00 => every_placed_task_reports_exactly_once, 0;
-    every_placed_task_reports_exactly_once_band_01 => every_placed_task_reports_exactly_once, 1;
-    every_placed_task_reports_exactly_once_band_02 => every_placed_task_reports_exactly_once, 2;
-    every_placed_task_reports_exactly_once_band_03 => every_placed_task_reports_exactly_once, 3;
-    every_placed_task_reports_exactly_once_band_04 => every_placed_task_reports_exactly_once, 4;
-    every_placed_task_reports_exactly_once_band_05 => every_placed_task_reports_exactly_once, 5;
-    every_placed_task_reports_exactly_once_band_06 => every_placed_task_reports_exactly_once, 6;
-    every_placed_task_reports_exactly_once_band_07 => every_placed_task_reports_exactly_once, 7;
-    every_placed_task_reports_exactly_once_band_08 => every_placed_task_reports_exactly_once, 8;
-    every_placed_task_reports_exactly_once_band_09 => every_placed_task_reports_exactly_once, 9;
-    every_placed_task_reports_exactly_once_band_10 => every_placed_task_reports_exactly_once, 10;
-    every_placed_task_reports_exactly_once_band_11 => every_placed_task_reports_exactly_once, 11;
-    every_placed_task_reports_exactly_once_band_12 => every_placed_task_reports_exactly_once, 12;
-    every_placed_task_reports_exactly_once_band_13 => every_placed_task_reports_exactly_once, 13;
-    every_placed_task_reports_exactly_once_band_14 => every_placed_task_reports_exactly_once, 14;
-    every_placed_task_reports_exactly_once_band_15 => every_placed_task_reports_exactly_once, 15;
+    every_placed_task_reports_exactly_once_swept => every_placed_task_reports_exactly_once, 0..16;
 }

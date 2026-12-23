@@ -230,12 +230,6 @@ fn same_seed_replays_host_stops(band: Band) -> TestResult {
 }
 
 band_family::band_family! {
-    host_stops_never_poison_a_key_band_00 => host_stops_never_poison_a_key, 0;
-    host_stops_never_poison_a_key_band_01 => host_stops_never_poison_a_key, 1;
-    host_stops_never_poison_a_key_band_02 => host_stops_never_poison_a_key, 2;
-    host_stops_never_poison_a_key_band_03 => host_stops_never_poison_a_key, 3;
-    same_seed_replays_host_stops_band_00 => same_seed_replays_host_stops, 0;
-    same_seed_replays_host_stops_band_01 => same_seed_replays_host_stops, 1;
-    same_seed_replays_host_stops_band_02 => same_seed_replays_host_stops, 2;
-    same_seed_replays_host_stops_band_03 => same_seed_replays_host_stops, 3;
+    host_stops_never_poison_a_key_swept => host_stops_never_poison_a_key, 0..4;
+    same_seed_replays_host_stops_swept => same_seed_replays_host_stops, 0..4;
 }

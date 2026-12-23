@@ -232,16 +232,7 @@ fn two_tenants_keep_their_own_accounts(band: Band) -> TestResult {
 // ── Band declarations ───────────────────────────────────────────────────────
 
 band_family::band_family! {
-    the_ceiling_holds_at_every_drawn_scale_band_00 => the_ceiling_holds_at_every_drawn_scale, 0;
-    the_ceiling_holds_at_every_drawn_scale_band_01 => the_ceiling_holds_at_every_drawn_scale, 1;
-    the_ceiling_holds_at_every_drawn_scale_band_02 => the_ceiling_holds_at_every_drawn_scale, 2;
-    the_ceiling_holds_at_every_drawn_scale_band_03 => the_ceiling_holds_at_every_drawn_scale, 3;
-    a_seeded_burst_on_the_supervisor_is_counted_and_drained_band_04 => a_seeded_burst_on_the_supervisor_is_counted_and_drained, 4;
-    a_seeded_burst_on_the_supervisor_is_counted_and_drained_band_05 => a_seeded_burst_on_the_supervisor_is_counted_and_drained, 5;
-    a_seeded_burst_on_the_supervisor_is_counted_and_drained_band_06 => a_seeded_burst_on_the_supervisor_is_counted_and_drained, 6;
-    a_seeded_burst_on_the_supervisor_is_counted_and_drained_band_07 => a_seeded_burst_on_the_supervisor_is_counted_and_drained, 7;
-    two_tenants_keep_their_own_accounts_band_08 => two_tenants_keep_their_own_accounts, 8;
-    two_tenants_keep_their_own_accounts_band_09 => two_tenants_keep_their_own_accounts, 9;
-    two_tenants_keep_their_own_accounts_band_10 => two_tenants_keep_their_own_accounts, 10;
-    two_tenants_keep_their_own_accounts_band_11 => two_tenants_keep_their_own_accounts, 11;
+    the_ceiling_holds_at_every_drawn_scale_swept => the_ceiling_holds_at_every_drawn_scale, 0..4;
+    a_seeded_burst_on_the_supervisor_is_counted_and_drained_swept => a_seeded_burst_on_the_supervisor_is_counted_and_drained, 4..8;
+    two_tenants_keep_their_own_accounts_swept => two_tenants_keep_their_own_accounts, 8..12;
 }

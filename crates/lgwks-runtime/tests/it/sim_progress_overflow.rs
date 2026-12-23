@@ -230,20 +230,5 @@ fn overflow_keeps_the_terminal_state(band: Band) -> TestResult {
 }
 
 band_family::band_family! {
-    overflow_keeps_the_terminal_state_band_00_t36 => overflow_keeps_the_terminal_state, 0;
-    overflow_keeps_the_terminal_state_band_01_t36 => overflow_keeps_the_terminal_state, 1;
-    overflow_keeps_the_terminal_state_band_02_t36 => overflow_keeps_the_terminal_state, 2;
-    overflow_keeps_the_terminal_state_band_03_t36 => overflow_keeps_the_terminal_state, 3;
-    overflow_keeps_the_terminal_state_band_04_t36 => overflow_keeps_the_terminal_state, 4;
-    overflow_keeps_the_terminal_state_band_05_t36 => overflow_keeps_the_terminal_state, 5;
-    overflow_keeps_the_terminal_state_band_06_t36 => overflow_keeps_the_terminal_state, 6;
-    overflow_keeps_the_terminal_state_band_07_t36 => overflow_keeps_the_terminal_state, 7;
-    overflow_keeps_the_terminal_state_band_08_t36 => overflow_keeps_the_terminal_state, 8;
-    overflow_keeps_the_terminal_state_band_09_t36 => overflow_keeps_the_terminal_state, 9;
-    overflow_keeps_the_terminal_state_band_10_t36 => overflow_keeps_the_terminal_state, 10;
-    overflow_keeps_the_terminal_state_band_11_t36 => overflow_keeps_the_terminal_state, 11;
-    overflow_keeps_the_terminal_state_band_12_t36 => overflow_keeps_the_terminal_state, 12;
-    overflow_keeps_the_terminal_state_band_13_t36 => overflow_keeps_the_terminal_state, 13;
-    overflow_keeps_the_terminal_state_band_14_t36 => overflow_keeps_the_terminal_state, 14;
-    overflow_keeps_the_terminal_state_band_15_t36 => overflow_keeps_the_terminal_state, 15;
+    overflow_keeps_the_terminal_state_t36 => overflow_keeps_the_terminal_state, 0..16;
 }

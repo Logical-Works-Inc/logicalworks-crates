@@ -217,20 +217,5 @@ fn unchanged_failure_reaches_a_finite_intervention(band: Band) -> TestResult {
 }
 
 band_family::band_family! {
-    unchanged_failure_reaches_a_finite_intervention_band_00_t29 => unchanged_failure_reaches_a_finite_intervention, 0;
-    unchanged_failure_reaches_a_finite_intervention_band_01_t29 => unchanged_failure_reaches_a_finite_intervention, 1;
-    unchanged_failure_reaches_a_finite_intervention_band_02_t29 => unchanged_failure_reaches_a_finite_intervention, 2;
-    unchanged_failure_reaches_a_finite_intervention_band_03_t29 => unchanged_failure_reaches_a_finite_intervention, 3;
-    unchanged_failure_reaches_a_finite_intervention_band_04_t29 => unchanged_failure_reaches_a_finite_intervention, 4;
-    unchanged_failure_reaches_a_finite_intervention_band_05_t29 => unchanged_failure_reaches_a_finite_intervention, 5;
-    unchanged_failure_reaches_a_finite_intervention_band_06_t29 => unchanged_failure_reaches_a_finite_intervention, 6;
-    unchanged_failure_reaches_a_finite_intervention_band_07_t29 => unchanged_failure_reaches_a_finite_intervention, 7;
-    unchanged_failure_reaches_a_finite_intervention_band_08_t29 => unchanged_failure_reaches_a_finite_intervention, 8;
-    unchanged_failure_reaches_a_finite_intervention_band_09_t29 => unchanged_failure_reaches_a_finite_intervention, 9;
-    unchanged_failure_reaches_a_finite_intervention_band_10_t29 => unchanged_failure_reaches_a_finite_intervention, 10;
-    unchanged_failure_reaches_a_finite_intervention_band_11_t29 => unchanged_failure_reaches_a_finite_intervention, 11;
-    unchanged_failure_reaches_a_finite_intervention_band_12_t29 => unchanged_failure_reaches_a_finite_intervention, 12;
-    unchanged_failure_reaches_a_finite_intervention_band_13_t29 => unchanged_failure_reaches_a_finite_intervention, 13;
-    unchanged_failure_reaches_a_finite_intervention_band_14_t29 => unchanged_failure_reaches_a_finite_intervention, 14;
-    unchanged_failure_reaches_a_finite_intervention_band_15_t29 => unchanged_failure_reaches_a_finite_intervention, 15;
+    unchanged_failure_reaches_a_finite_intervention_t29 => unchanged_failure_reaches_a_finite_intervention, 0..16;
 }

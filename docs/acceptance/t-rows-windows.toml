@@ -47,22 +47,7 @@ state = "present"
 gap = "The Windows job runs only the row-named `_tNN` tests (its 5-minute bound), so this receipt covers 17 of the 20 tests `t-rows.toml` names for the row; the others are receipted on Linux."
 tests = [
   "it::t_rows::a_dropped_suspended_run_releases_its_permit_t03",
-  "it::sim_permit_release::dropped_runs_return_their_permits_band_00_t03",
-  "it::sim_permit_release::dropped_runs_return_their_permits_band_01_t03",
-  "it::sim_permit_release::dropped_runs_return_their_permits_band_02_t03",
-  "it::sim_permit_release::dropped_runs_return_their_permits_band_03_t03",
-  "it::sim_permit_release::dropped_runs_return_their_permits_band_04_t03",
-  "it::sim_permit_release::dropped_runs_return_their_permits_band_05_t03",
-  "it::sim_permit_release::dropped_runs_return_their_permits_band_06_t03",
-  "it::sim_permit_release::dropped_runs_return_their_permits_band_07_t03",
-  "it::sim_permit_release::dropped_runs_return_their_permits_band_08_t03",
-  "it::sim_permit_release::dropped_runs_return_their_permits_band_09_t03",
-  "it::sim_permit_release::dropped_runs_return_their_permits_band_10_t03",
-  "it::sim_permit_release::dropped_runs_return_their_permits_band_11_t03",
-  "it::sim_permit_release::dropped_runs_return_their_permits_band_12_t03",
-  "it::sim_permit_release::dropped_runs_return_their_permits_band_13_t03",
-  "it::sim_permit_release::dropped_runs_return_their_permits_band_14_t03",
-  "it::sim_permit_release::dropped_runs_return_their_permits_band_15_t03",
+  "it::sim_permit_release::dropped_runs_return_their_permits_t03",
 ]
 
 [[row]]
@@ -191,7 +176,7 @@ row = "Definition/input/order/schema drift during replay returns a typed incompa
 state = "present"
 gap = "The Windows job runs only the row-named `_tNN` tests (its 5-minute bound), so this receipt covers 1 of the 7 tests `t-rows.toml` names for the row; the others are receipted on Linux."
 tests = [
-  "it::sim_replay_drift::refusal::every_axis_is_distinguishable_band_11_t15",
+  "it::sim_replay_drift::refusal::every_axis_is_distinguishable_t15",
 ]
 
 [[row]]
@@ -349,23 +334,7 @@ row = "Repeated unchanged failure reaches finite typed intervention, not infinit
 state = "present"
 gap = "The Windows job runs only the row-named `_tNN` tests (its 5-minute bound), so this receipt covers 17 of the 20 tests `t-rows.toml` names for the row; the others are receipted on Linux."
 tests = [
-  "it::proposal::repair::repeated_unchanged_failure_reaches_a_finite_intervention_t29",
-  "it::sim_repeat_ceiling::unchanged_failure_reaches_a_finite_intervention_band_00_t29",
-  "it::sim_repeat_ceiling::unchanged_failure_reaches_a_finite_intervention_band_01_t29",
-  "it::sim_repeat_ceiling::unchanged_failure_reaches_a_finite_intervention_band_02_t29",
-  "it::sim_repeat_ceiling::unchanged_failure_reaches_a_finite_intervention_band_03_t29",
-  "it::sim_repeat_ceiling::unchanged_failure_reaches_a_finite_intervention_band_04_t29",
-  "it::sim_repeat_ceiling::unchanged_failure_reaches_a_finite_intervention_band_05_t29",
-  "it::sim_repeat_ceiling::unchanged_failure_reaches_a_finite_intervention_band_06_t29",
-  "it::sim_repeat_ceiling::unchanged_failure_reaches_a_finite_intervention_band_07_t29",
-  "it::sim_repeat_ceiling::unchanged_failure_reaches_a_finite_intervention_band_08_t29",
-  "it::sim_repeat_ceiling::unchanged_failure_reaches_a_finite_intervention_band_09_t29",
-  "it::sim_repeat_ceiling::unchanged_failure_reaches_a_finite_intervention_band_10_t29",
-  "it::sim_repeat_ceiling::unchanged_failure_reaches_a_finite_intervention_band_11_t29",
-  "it::sim_repeat_ceiling::unchanged_failure_reaches_a_finite_intervention_band_12_t29",
-  "it::sim_repeat_ceiling::unchanged_failure_reaches_a_finite_intervention_band_13_t29",
-  "it::sim_repeat_ceiling::unchanged_failure_reaches_a_finite_intervention_band_14_t29",
-  "it::sim_repeat_ceiling::unchanged_failure_reaches_a_finite_intervention_band_15_t29",
+  "it::sim_repeat_ceiling::unchanged_failure_reaches_a_finite_intervention_t29",
 ]
 
 [[row]]
@@ -443,20 +412,5 @@ gap = "The Windows job runs only the row-named `_tNN` tests (its 5-minute bound)
 tests = [
   "it::t_rows::an_overflowing_progress_buffer_keeps_the_terminal_state_t36",
   "it::t_rows::a_failed_overflowing_run_still_reports_its_terminal_failure_t36",
-  "it::sim_progress_overflow::overflow_keeps_the_terminal_state_band_00_t36",
-  "it::sim_progress_overflow::overflow_keeps_the_terminal_state_band_01_t36",
-  "it::sim_progress_overflow::overflow_keeps_the_terminal_state_band_02_t36",
-  "it::sim_progress_overflow::overflow_keeps_the_terminal_state_band_03_t36",
-  "it::sim_progress_overflow::overflow_keeps_the_terminal_state_band_04_t36",
-  "it::sim_progress_overflow::overflow_keeps_the_terminal_state_band_05_t36",
-  "it::sim_progress_overflow::overflow_keeps_the_terminal_state_band_06_t36",
-  "it::sim_progress_overflow::overflow_keeps_the_terminal_state_band_07_t36",
-  "it::sim_progress_overflow::overflow_keeps_the_terminal_state_band_08_t36",
-  "it::sim_progress_overflow::overflow_keeps_the_terminal_state_band_09_t36",
-  "it::sim_progress_overflow::overflow_keeps_the_terminal_state_band_10_t36",
-  "it::sim_progress_overflow::overflow_keeps_the_terminal_state_band_11_t36",
-  "it::sim_progress_overflow::overflow_keeps_the_terminal_state_band_12_t36",
-  "it::sim_progress_overflow::overflow_keeps_the_terminal_state_band_13_t36",
-  "it::sim_progress_overflow::overflow_keeps_the_terminal_state_band_14_t36",
-  "it::sim_progress_overflow::overflow_keeps_the_terminal_state_band_15_t36",
+  "it::sim_progress_overflow::overflow_keeps_the_terminal_state_t36",
 ]

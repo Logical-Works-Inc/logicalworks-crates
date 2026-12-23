@@ -721,36 +721,8 @@ fn stream_gate_bounds_the_feed(band: Band) -> TestResult {
 }
 
 band_family::band_family! {
-    justification_sequence_band_00 => justification_sequence_replays, 0;
-    justification_sequence_band_01 => justification_sequence_replays, 1;
-    justification_sequence_band_02 => justification_sequence_replays, 2;
-    justification_sequence_band_03 => justification_sequence_replays, 3;
-    justification_sequence_band_04 => justification_sequence_replays, 4;
-    justification_sequence_band_05 => justification_sequence_replays, 5;
-    justification_sequence_band_06 => justification_sequence_replays, 6;
-    justification_sequence_band_07 => justification_sequence_replays, 7;
-    graph_schedule_band_00 => graph_schedule_respects_needs_capacity_and_bound, 0;
-    graph_schedule_band_01 => graph_schedule_respects_needs_capacity_and_bound, 1;
-    graph_schedule_band_02 => graph_schedule_respects_needs_capacity_and_bound, 2;
-    graph_schedule_band_03 => graph_schedule_respects_needs_capacity_and_bound, 3;
-    graph_schedule_band_04 => graph_schedule_respects_needs_capacity_and_bound, 4;
-    graph_schedule_band_05 => graph_schedule_respects_needs_capacity_and_bound, 5;
-    graph_schedule_band_06 => graph_schedule_respects_needs_capacity_and_bound, 6;
-    graph_schedule_band_07 => graph_schedule_respects_needs_capacity_and_bound, 7;
-    compensation_reverse_band_00 => compensation_replays_in_reverse, 0;
-    compensation_reverse_band_01 => compensation_replays_in_reverse, 1;
-    compensation_reverse_band_02 => compensation_replays_in_reverse, 2;
-    compensation_reverse_band_03 => compensation_replays_in_reverse, 3;
-    compensation_reverse_band_04 => compensation_replays_in_reverse, 4;
-    compensation_reverse_band_05 => compensation_replays_in_reverse, 5;
-    compensation_reverse_band_06 => compensation_replays_in_reverse, 6;
-    compensation_reverse_band_07 => compensation_replays_in_reverse, 7;
-    stream_gate_band_00 => stream_gate_bounds_the_feed, 0;
-    stream_gate_band_01 => stream_gate_bounds_the_feed, 1;
-    stream_gate_band_02 => stream_gate_bounds_the_feed, 2;
-    stream_gate_band_03 => stream_gate_bounds_the_feed, 3;
-    stream_gate_band_04 => stream_gate_bounds_the_feed, 4;
-    stream_gate_band_05 => stream_gate_bounds_the_feed, 5;
-    stream_gate_band_06 => stream_gate_bounds_the_feed, 6;
-    stream_gate_band_07 => stream_gate_bounds_the_feed, 7;
+    justification_sequence => justification_sequence_replays, 0..8;
+    graph_schedule => graph_schedule_respects_needs_capacity_and_bound, 0..8;
+    compensation_reverse => compensation_replays_in_reverse, 0..8;
+    stream_gate => stream_gate_bounds_the_feed, 0..8;
 }

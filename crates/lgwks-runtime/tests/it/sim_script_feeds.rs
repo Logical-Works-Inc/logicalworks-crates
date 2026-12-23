@@ -405,22 +405,9 @@ fn justify_governs_its_block(band: Band) -> TestResult {
 }
 
 band_family::band_family! {
-    whenever_bounded_band_00 => whenever_bounded, 0;
-    whenever_bounded_band_01 => whenever_bounded, 1;
-    whenever_bounded_band_02 => whenever_bounded, 2;
-    whenever_bounded_band_03 => whenever_bounded, 3;
-    whenever_in_order_band_00 => whenever_in_order, 0;
-    whenever_in_order_band_01 => whenever_in_order, 1;
-    whenever_in_order_band_02 => whenever_in_order, 2;
-    whenever_in_order_band_03 => whenever_in_order, 3;
-    whenever_tenants_never_share_a_key_band_00 => whenever_tenants_never_share_a_key, 0;
-    whenever_tenants_never_share_a_key_band_01 => whenever_tenants_never_share_a_key, 1;
-    justify_stops_before_the_body_band_00 => justify_stops_before_the_body, 0;
-    justify_stops_before_the_body_band_01 => justify_stops_before_the_body, 1;
-    justify_stops_before_the_body_band_02 => justify_stops_before_the_body, 2;
-    justify_stops_before_the_body_band_03 => justify_stops_before_the_body, 3;
-    justify_governs_its_block_band_00 => justify_governs_its_block, 0;
-    justify_governs_its_block_band_01 => justify_governs_its_block, 1;
-    justify_governs_its_block_band_02 => justify_governs_its_block, 2;
-    justify_governs_its_block_band_03 => justify_governs_its_block, 3;
+    whenever_bounded_swept => whenever_bounded, 0..4;
+    whenever_in_order_swept => whenever_in_order, 0..4;
+    whenever_tenants_never_share_a_key_swept => whenever_tenants_never_share_a_key, 0..2;
+    justify_stops_before_the_body_swept => justify_stops_before_the_body, 0..4;
+    justify_governs_its_block_swept => justify_governs_its_block, 0..4;
 }

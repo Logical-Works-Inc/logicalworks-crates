@@ -510,36 +510,8 @@ fn same_seed_replays(band: Band) -> TestResult {
 }
 
 band_family::band_family! {
-    crash_points_resume_to_the_same_output_band_00 => crash_points_resume_to_the_same_output, 0;
-    crash_points_resume_to_the_same_output_band_01 => crash_points_resume_to_the_same_output, 1;
-    crash_points_resume_to_the_same_output_band_02 => crash_points_resume_to_the_same_output, 2;
-    crash_points_resume_to_the_same_output_band_03 => crash_points_resume_to_the_same_output, 3;
-    crash_points_resume_to_the_same_output_band_04 => crash_points_resume_to_the_same_output, 4;
-    crash_points_resume_to_the_same_output_band_05 => crash_points_resume_to_the_same_output, 5;
-    crash_points_resume_to_the_same_output_band_06 => crash_points_resume_to_the_same_output, 6;
-    crash_points_resume_to_the_same_output_band_07 => crash_points_resume_to_the_same_output, 7;
-    finished_steps_run_once_band_08 => finished_steps_run_once, 8;
-    finished_steps_run_once_band_09 => finished_steps_run_once, 9;
-    finished_steps_run_once_band_10 => finished_steps_run_once, 10;
-    finished_steps_run_once_band_11 => finished_steps_run_once, 11;
-    tenants_stay_isolated_band_12 => tenants_stay_isolated, 12;
-    tenants_stay_isolated_band_13 => tenants_stay_isolated, 13;
-    tenants_stay_isolated_band_14 => tenants_stay_isolated, 14;
-    tenants_stay_isolated_band_15 => tenants_stay_isolated, 15;
-    same_seed_replays_band_00 => same_seed_replays, 0;
-    same_seed_replays_band_01 => same_seed_replays, 1;
-    same_seed_replays_band_02 => same_seed_replays, 2;
-    same_seed_replays_band_03 => same_seed_replays, 3;
-    same_seed_replays_band_04 => same_seed_replays, 4;
-    same_seed_replays_band_05 => same_seed_replays, 5;
-    same_seed_replays_band_06 => same_seed_replays, 6;
-    same_seed_replays_band_07 => same_seed_replays, 7;
-    same_seed_replays_band_08 => same_seed_replays, 8;
-    same_seed_replays_band_09 => same_seed_replays, 9;
-    same_seed_replays_band_10 => same_seed_replays, 10;
-    same_seed_replays_band_11 => same_seed_replays, 11;
-    same_seed_replays_band_12 => same_seed_replays, 12;
-    same_seed_replays_band_13 => same_seed_replays, 13;
-    same_seed_replays_band_14 => same_seed_replays, 14;
-    same_seed_replays_band_15 => same_seed_replays, 15;
+    crash_points_resume_to_the_same_output_swept => crash_points_resume_to_the_same_output, 0..8;
+    finished_steps_run_once_swept => finished_steps_run_once, 8..12;
+    tenants_stay_isolated_swept => tenants_stay_isolated, 12..16;
+    same_seed_replays_swept => same_seed_replays, 0..16;
 }

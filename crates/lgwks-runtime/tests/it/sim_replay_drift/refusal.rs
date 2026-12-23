@@ -221,13 +221,8 @@ fn a_refusal_leaves_the_store_byte_identical(band: sim::Band) -> TestResult {
     sim::assert_replays(band, body)
 }
 band_family::band_family! {
-    drift_kinds_are_refused_typed_band_00 => drift_kinds_are_refused_typed, 0;
-    drift_kinds_are_refused_typed_band_01 => drift_kinds_are_refused_typed, 1;
-    drift_kinds_are_refused_typed_band_02 => drift_kinds_are_refused_typed, 2;
-    drift_kinds_are_refused_typed_band_03 => drift_kinds_are_refused_typed, 3;
-    every_axis_is_distinguishable_band_11_t15 => every_axis_is_distinguishable, 11;
-    a_refusal_leaves_the_store_byte_identical_band_12 => a_refusal_leaves_the_store_byte_identical, 12;
-    a_refusal_leaves_the_store_byte_identical_band_13 => a_refusal_leaves_the_store_byte_identical, 13;
-    every_axis_is_refused_with_its_exact_drift_band_20 => every_axis_is_refused_with_its_exact_drift, 20;
-    every_axis_is_refused_with_its_exact_drift_band_21 => every_axis_is_refused_with_its_exact_drift, 21;
+    drift_kinds_are_refused_typed_swept => drift_kinds_are_refused_typed, 0..4;
+    every_axis_is_distinguishable_t15 => every_axis_is_distinguishable, 11..12;
+    a_refusal_leaves_the_store_byte_identical_swept => a_refusal_leaves_the_store_byte_identical, 12..14;
+    every_axis_is_refused_with_its_exact_drift_swept => every_axis_is_refused_with_its_exact_drift, 20..22;
 }

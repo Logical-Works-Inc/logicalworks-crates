@@ -639,32 +639,13 @@ fn a_reopen_under_load_never_loses_a_committed_record(band: Band) -> TestResult 
 }
 
 band_family::band_family! {
-    concurrent_appends_lose_nothing_band_00 => concurrent_appends_lose_nothing, 0;
-    concurrent_appends_lose_nothing_band_01 => concurrent_appends_lose_nothing, 1;
-    concurrent_appends_lose_nothing_band_02 => concurrent_appends_lose_nothing, 2;
-    concurrent_appends_lose_nothing_band_03 => concurrent_appends_lose_nothing, 3;
-    duplicate_submissions_are_idempotent_band_04 => duplicate_submissions_are_idempotent, 4;
-    duplicate_submissions_are_idempotent_band_05 => duplicate_submissions_are_idempotent, 5;
-    duplicate_submissions_are_idempotent_band_06 => duplicate_submissions_are_idempotent, 6;
-    duplicate_submissions_are_idempotent_band_07 => duplicate_submissions_are_idempotent, 7;
-    an_interrupted_step_records_exactly_once_band_04 => an_interrupted_step_records_exactly_once, 4;
-    an_interrupted_step_records_exactly_once_band_05 => an_interrupted_step_records_exactly_once, 5;
-    an_interrupted_step_records_exactly_once_band_06 => an_interrupted_step_records_exactly_once, 6;
-    an_interrupted_step_records_exactly_once_band_07 => an_interrupted_step_records_exactly_once, 7;
-    tenants_interleaved_stay_isolated_band_08 => tenants_interleaved_stay_isolated, 8;
-    tenants_interleaved_stay_isolated_band_09 => tenants_interleaved_stay_isolated, 9;
-    tenants_interleaved_stay_isolated_band_10 => tenants_interleaved_stay_isolated, 10;
-    same_seed_replays_band_11 => same_seed_replays, 11;
-    same_seed_replays_band_12 => same_seed_replays, 12;
-    same_seed_replays_band_13 => same_seed_replays, 13;
-    same_seed_replays_band_14 => same_seed_replays, 14;
-    same_seed_replays_band_15 => same_seed_replays, 15;
-    a_parked_device_bounds_its_queue_then_drains_band_16 => a_parked_device_bounds_its_queue_then_drains, 16;
-    a_parked_device_bounds_its_queue_then_drains_band_17 => a_parked_device_bounds_its_queue_then_drains, 17;
-    a_torn_tail_drops_only_the_incomplete_record_band_18 => a_torn_tail_drops_only_the_incomplete_record, 18;
-    a_torn_tail_drops_only_the_incomplete_record_band_19 => a_torn_tail_drops_only_the_incomplete_record, 19;
-    a_foreign_run_id_is_refused_by_every_tenant_band_20 => a_foreign_run_id_is_refused_by_every_tenant, 20;
-    a_foreign_run_id_is_refused_by_every_tenant_band_21 => a_foreign_run_id_is_refused_by_every_tenant, 21;
-    a_reopen_under_load_never_loses_a_committed_record_band_22 => a_reopen_under_load_never_loses_a_committed_record, 22;
-    a_reopen_under_load_never_loses_a_committed_record_band_23 => a_reopen_under_load_never_loses_a_committed_record, 23;
+    concurrent_appends_lose_nothing_swept => concurrent_appends_lose_nothing, 0..4;
+    duplicate_submissions_are_idempotent_swept => duplicate_submissions_are_idempotent, 4..8;
+    an_interrupted_step_records_exactly_once_swept => an_interrupted_step_records_exactly_once, 4..8;
+    tenants_interleaved_stay_isolated_swept => tenants_interleaved_stay_isolated, 8..11;
+    same_seed_replays_swept => same_seed_replays, 11..16;
+    a_parked_device_bounds_its_queue_then_drains_swept => a_parked_device_bounds_its_queue_then_drains, 16..18;
+    a_torn_tail_drops_only_the_incomplete_record_swept => a_torn_tail_drops_only_the_incomplete_record, 18..20;
+    a_foreign_run_id_is_refused_by_every_tenant_swept => a_foreign_run_id_is_refused_by_every_tenant, 20..22;
+    a_reopen_under_load_never_loses_a_committed_record_swept => a_reopen_under_load_never_loses_a_committed_record, 22..24;
 }

@@ -366,8 +366,6 @@ fn a_weighted_round_replays(band: sim::Band) -> TestResult {
 }
 
 band_family::band_family! {
-    backlogged_tenants_take_shares_in_proportion_to_their_weights_band_00 => backlogged_tenants_take_shares_in_proportion_to_their_weights, 4;
-    backlogged_tenants_take_shares_in_proportion_to_their_weights_band_01 => backlogged_tenants_take_shares_in_proportion_to_their_weights, 5;
-    a_weighted_round_replays_band_00 => a_weighted_round_replays, 6;
-    a_weighted_round_replays_band_01 => a_weighted_round_replays, 14;
+    backlogged_tenants_take_shares_in_proportion_to_their_weights_swept => backlogged_tenants_take_shares_in_proportion_to_their_weights, 4..6;
+    a_weighted_round_replays_swept => a_weighted_round_replays, [6, 14];
 }

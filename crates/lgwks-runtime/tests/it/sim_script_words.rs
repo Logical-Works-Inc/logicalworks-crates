@@ -515,31 +515,12 @@ fn saga_bounded(band: Band) -> TestResult {
 }
 
 band_family::band_family! {
-    graph_needs_respected_band_00 => graph_needs_respected, 0;
-    graph_needs_respected_band_01 => graph_needs_respected, 1;
-    graph_needs_respected_band_02 => graph_needs_respected, 2;
-    graph_needs_respected_band_03 => graph_needs_respected, 3;
-    graph_bounded_band_00 => graph_bounded, 0;
-    graph_bounded_band_01 => graph_bounded, 1;
-    graph_bounded_band_02 => graph_bounded, 2;
-    graph_bounded_band_03 => graph_bounded, 3;
-    graph_node_scope_band_00 => graph_node_scope, 0;
-    graph_node_scope_band_01 => graph_node_scope, 1;
-    graph_node_scope_band_02 => graph_node_scope, 2;
-    graph_node_scope_band_03 => graph_node_scope, 3;
-    saga_reverse_once_band_00 => saga_reverse_once, 0;
-    saga_reverse_once_band_01 => saga_reverse_once, 1;
-    saga_reverse_once_band_02 => saga_reverse_once, 2;
-    saga_reverse_once_band_03 => saga_reverse_once, 3;
-    saga_undo_own_key_band_00 => saga_undo_own_key, 0;
-    saga_undo_own_key_band_01 => saga_undo_own_key, 1;
-    saga_undo_own_key_band_02 => saga_undo_own_key, 2;
-    saga_undo_own_key_band_03 => saga_undo_own_key, 3;
-    saga_undo_failure_returned_band_00 => saga_undo_failure_returned, 0;
-    saga_undo_failure_returned_band_01 => saga_undo_failure_returned, 1;
-    saga_undo_failure_returned_band_02 => saga_undo_failure_returned, 2;
-    saga_undo_failure_returned_band_03 => saga_undo_failure_returned, 3;
-    saga_bounded_band_00 => saga_bounded, 0;
-    saga_bounded_band_01 => saga_bounded, 1;
+    graph_needs_respected_swept => graph_needs_respected, 0..4;
+    graph_bounded_swept => graph_bounded, 0..4;
+    graph_node_scope_swept => graph_node_scope, 0..4;
+    saga_reverse_once_swept => saga_reverse_once, 0..4;
+    saga_undo_own_key_swept => saga_undo_own_key, 0..4;
+    saga_undo_failure_returned_swept => saga_undo_failure_returned, 0..4;
+    saga_bounded_swept => saga_bounded, 0..2;
 
 }

@@ -171,20 +171,9 @@ fn two_identities_subject(band: sim::Band) -> TestResult {
 // subject band reaches all eight faults with its own draws.
 
 band_family::band_family! {
-    subject_coverage_and_partial_faults_band_00 => subject_coverage_and_partial_faults, 0;
-    subject_coverage_and_partial_faults_band_01 => subject_coverage_and_partial_faults, 1;
-    subject_coverage_and_partial_faults_band_02 => subject_coverage_and_partial_faults, 2;
-    subject_coverage_and_partial_faults_band_03 => subject_coverage_and_partial_faults, 3;
-    subject_coverage_and_partial_faults_band_04 => subject_coverage_and_partial_faults, 4;
-    subject_coverage_and_partial_faults_band_05 => subject_coverage_and_partial_faults, 5;
-    subject_coverage_and_partial_faults_band_06 => subject_coverage_and_partial_faults, 6;
-    subject_coverage_and_partial_faults_band_07 => subject_coverage_and_partial_faults, 7;
-    same_seed_same_trace_hash_subject_band_08 => same_seed_same_trace_hash_subject, 8;
-    same_seed_same_trace_hash_subject_band_09 => same_seed_same_trace_hash_subject, 9;
-    same_seed_same_trace_hash_subject_band_10 => same_seed_same_trace_hash_subject, 10;
-    same_seed_same_trace_hash_subject_band_11 => same_seed_same_trace_hash_subject, 11;
-    two_identities_subject_band_12 => two_identities_subject, 12;
-    two_identities_subject_band_13 => two_identities_subject, 13;
+    subject_coverage_and_partial_faults_swept => subject_coverage_and_partial_faults, 0..8;
+    same_seed_same_trace_hash_subject_swept => same_seed_same_trace_hash_subject, 8..12;
+    two_identities_subject_swept => two_identities_subject, 12..14;
 }
 // ── Per-arm properties of the subject, coverage and partial families ───────
 //

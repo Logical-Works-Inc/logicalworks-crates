@@ -580,36 +580,12 @@ use sim_host_path::{
 };
 
 band_family::band_family! {
-    seeded_shapes_match_the_declared_outcome_band_00 => seeded_shapes_match_the_declared_outcome, 0;
-    seeded_shapes_match_the_declared_outcome_band_01 => seeded_shapes_match_the_declared_outcome, 1;
-    seeded_shapes_match_the_declared_outcome_band_02 => seeded_shapes_match_the_declared_outcome, 2;
-    seeded_shapes_match_the_declared_outcome_band_03 => seeded_shapes_match_the_declared_outcome, 3;
-    seeded_shapes_match_the_declared_outcome_band_04 => seeded_shapes_match_the_declared_outcome, 4;
-    seeded_shapes_match_the_declared_outcome_band_05 => seeded_shapes_match_the_declared_outcome, 5;
-    seeded_shapes_match_the_declared_outcome_band_06 => seeded_shapes_match_the_declared_outcome, 6;
-    seeded_shapes_match_the_declared_outcome_band_07 => seeded_shapes_match_the_declared_outcome, 7;
-    two_tenants_on_one_digest_stay_isolated_band_08 => two_tenants_on_one_digest_stay_isolated, 8;
-    two_tenants_on_one_digest_stay_isolated_band_09 => two_tenants_on_one_digest_stay_isolated, 9;
-    two_tenants_on_one_digest_stay_isolated_band_10 => two_tenants_on_one_digest_stay_isolated, 10;
-    two_tenants_on_one_digest_stay_isolated_band_11 => two_tenants_on_one_digest_stay_isolated, 11;
-    concurrent_readers_and_conflicting_writers_band_12 => concurrent_readers_and_conflicting_writers, 12;
-    concurrent_readers_and_conflicting_writers_band_13 => concurrent_readers_and_conflicting_writers, 13;
-    concurrent_readers_and_conflicting_writers_band_14 => concurrent_readers_and_conflicting_writers, 14;
-    concurrent_readers_and_conflicting_writers_band_15 => concurrent_readers_and_conflicting_writers, 15;
-    same_seed_same_trace_hash_band_16 => same_seed_same_trace_hash, 16;
-    same_seed_same_trace_hash_band_17 => same_seed_same_trace_hash, 17;
-    same_seed_same_trace_hash_band_18 => same_seed_same_trace_hash, 18;
-    same_seed_same_trace_hash_band_19 => same_seed_same_trace_hash, 19;
-    seeded_runs_reach_the_declared_disposition_band_20 => seeded_runs_reach_the_declared_disposition, 20;
-    seeded_runs_reach_the_declared_disposition_band_21 => seeded_runs_reach_the_declared_disposition, 21;
-    seeded_runs_reach_the_declared_disposition_band_22 => seeded_runs_reach_the_declared_disposition, 22;
-    seeded_runs_reach_the_declared_disposition_band_23 => seeded_runs_reach_the_declared_disposition, 23;
-    two_tenants_admitting_on_one_host_stay_isolated_band_24 => two_tenants_admitting_on_one_host_stay_isolated, 24;
-    two_tenants_admitting_on_one_host_stay_isolated_band_25 => two_tenants_admitting_on_one_host_stay_isolated, 25;
-    two_tenants_admitting_on_one_host_stay_isolated_band_26 => two_tenants_admitting_on_one_host_stay_isolated, 26;
-    two_tenants_admitting_on_one_host_stay_isolated_band_27 => two_tenants_admitting_on_one_host_stay_isolated, 27;
-    seeded_runs_reach_the_declared_disposition_band_28 => seeded_runs_reach_the_declared_disposition, 28;
-    seeded_runs_reach_the_declared_disposition_band_29 => seeded_runs_reach_the_declared_disposition, 29;
+    seeded_shapes_match_the_declared_outcome_swept => seeded_shapes_match_the_declared_outcome, 0..8;
+    two_tenants_on_one_digest_stay_isolated_swept => two_tenants_on_one_digest_stay_isolated, 8..12;
+    concurrent_readers_and_conflicting_writers_swept => concurrent_readers_and_conflicting_writers, 12..16;
+    same_seed_same_trace_hash_swept => same_seed_same_trace_hash, 16..20;
+    seeded_runs_reach_the_declared_disposition_swept => seeded_runs_reach_the_declared_disposition, [20, 21, 22, 23, 28, 29];
+    two_tenants_admitting_on_one_host_stay_isolated_swept => two_tenants_admitting_on_one_host_stay_isolated, 24..28;
 }
 
 mod sim_host_path;

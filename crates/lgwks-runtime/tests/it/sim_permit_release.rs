@@ -209,20 +209,5 @@ fn dropped_runs_return_their_permits(band: Band) -> TestResult {
 }
 
 band_family::band_family! {
-    dropped_runs_return_their_permits_band_00_t03 => dropped_runs_return_their_permits, 0;
-    dropped_runs_return_their_permits_band_01_t03 => dropped_runs_return_their_permits, 1;
-    dropped_runs_return_their_permits_band_02_t03 => dropped_runs_return_their_permits, 2;
-    dropped_runs_return_their_permits_band_03_t03 => dropped_runs_return_their_permits, 3;
-    dropped_runs_return_their_permits_band_04_t03 => dropped_runs_return_their_permits, 4;
-    dropped_runs_return_their_permits_band_05_t03 => dropped_runs_return_their_permits, 5;
-    dropped_runs_return_their_permits_band_06_t03 => dropped_runs_return_their_permits, 6;
-    dropped_runs_return_their_permits_band_07_t03 => dropped_runs_return_their_permits, 7;
-    dropped_runs_return_their_permits_band_08_t03 => dropped_runs_return_their_permits, 8;
-    dropped_runs_return_their_permits_band_09_t03 => dropped_runs_return_their_permits, 9;
-    dropped_runs_return_their_permits_band_10_t03 => dropped_runs_return_their_permits, 10;
-    dropped_runs_return_their_permits_band_11_t03 => dropped_runs_return_their_permits, 11;
-    dropped_runs_return_their_permits_band_12_t03 => dropped_runs_return_their_permits, 12;
-    dropped_runs_return_their_permits_band_13_t03 => dropped_runs_return_their_permits, 13;
-    dropped_runs_return_their_permits_band_14_t03 => dropped_runs_return_their_permits, 14;
-    dropped_runs_return_their_permits_band_15_t03 => dropped_runs_return_their_permits, 15;
+    dropped_runs_return_their_permits_t03 => dropped_runs_return_their_permits, 0..16;
 }

@@ -206,14 +206,12 @@ fn plan(rng: &mut Rng) -> Plan {
             let armed = rng.chance(500);
             *window = FaultWindow {
                 cause: match armed {
-                    // The table is fixed at four, so the draw is in range by the
-                    // generator's own bound; a host whose address space is
-                    // narrower than the draw has no cause to arm, and arming the
-                    // first one would test the wrong fault.
-                    true => match usize::try_from(rng.below(4)) {
-                        Ok(draw) => CAUSES.get(draw).copied(),
-                        Err(_too_wide) => None,
-                    },
+                    // The table is fixed at four, so every draw names a cause.
+                    true => {
+                        let draw = rng.below(4);
+                        let mut numbered = (0..).zip(CAUSES);
+                        numbered.find(|(at, _)| *at == draw).map(|(_, cause)| cause)
+                    }
                     false => None,
                 },
                 from: rng.between(1, ticks.max(2)),
@@ -675,40 +673,13 @@ mod stalls;
 use scripted_rig::*;
 
 band_family::band_family! {
-    forced_refresh_band_00 => bands::forced_refresh_matches_the_schedule, 0;
-    forced_refresh_band_01 => bands::forced_refresh_matches_the_schedule, 1;
-    forced_refresh_band_02 => bands::forced_refresh_matches_the_schedule, 2;
-    forced_refresh_band_03 => bands::forced_refresh_matches_the_schedule, 3;
-    forced_refresh_band_04 => bands::forced_refresh_matches_the_schedule, 4;
-    forced_refresh_band_05 => bands::forced_refresh_matches_the_schedule, 5;
-    a_refresh_that_never_lands_band_06 => bands::a_refresh_that_never_lands_stays_marked, 6;
-    a_refresh_that_never_lands_band_07 => bands::a_refresh_that_never_lands_stays_marked, 7;
-    a_refresh_that_never_lands_band_08 => bands::a_refresh_that_never_lands_stays_marked, 8;
-    a_refresh_that_never_lands_band_09 => bands::a_refresh_that_never_lands_stays_marked, 9;
-    tenants_never_cross_band_10 => bands::tenants_never_cross, 10;
-    tenants_never_cross_band_11 => bands::tenants_never_cross, 11;
-    tenants_never_cross_band_12 => bands::tenants_never_cross, 12;
-    tenants_never_cross_band_13 => bands::tenants_never_cross, 13;
-    event_identities_band_14 => bands::event_identities_are_per_event, 14;
-    event_identities_band_15 => bands::event_identities_are_per_event, 15;
-    event_identities_band_16 => bands::event_identities_are_per_event, 16;
-    event_identities_band_17 => bands::event_identities_are_per_event, 17;
-    same_seed_band_18 => bands::the_same_seed_replays, 18;
-    same_seed_band_19 => bands::the_same_seed_replays, 19;
-    same_seed_band_20 => bands::the_same_seed_replays, 20;
-    same_seed_band_21 => bands::the_same_seed_replays, 21;
-    same_seed_band_22 => bands::the_same_seed_replays, 22;
-    same_seed_band_23 => bands::the_same_seed_replays, 23;
-    same_seed_band_24 => bands::the_same_seed_replays, 24;
-    same_seed_band_25 => bands::the_same_seed_replays, 25;
-    wedged_sources_band_26 => stalls::a_wedged_source_is_reported_and_costs_its_neighbours_nothing, 26;
-    wedged_sources_band_27 => stalls::a_wedged_source_is_reported_and_costs_its_neighbours_nothing, 27;
-    wedged_sources_band_28 => stalls::a_wedged_source_is_reported_and_costs_its_neighbours_nothing, 28;
-    wedged_sources_band_29 => stalls::a_wedged_source_is_reported_and_costs_its_neighbours_nothing, 29;
-    saturation_band_30 => stalls::a_saturated_wave_stalls_every_chain_and_still_lets_the_next_tenant_commit, 30;
-    saturation_band_31 => stalls::a_saturated_wave_stalls_every_chain_and_still_lets_the_next_tenant_commit, 31;
-    stall_replay_band_32 => stalls::the_same_seed_replays_a_stalled_wave, 32;
-    stall_replay_band_33 => stalls::the_same_seed_replays_a_stalled_wave, 33;
-    watchdog_budget_band_34 => stalls::a_wave_spends_one_watchdog_and_a_fast_wave_spends_none, 34;
-    watchdog_budget_band_35 => stalls::a_wave_spends_one_watchdog_and_a_fast_wave_spends_none, 35;
+    forced_refresh => bands::forced_refresh_matches_the_schedule, 0..6;
+    a_refresh_that_never_lands => bands::a_refresh_that_never_lands_stays_marked, 6..10;
+    tenants_never_cross => bands::tenants_never_cross, 10..14;
+    event_identities => bands::event_identities_are_per_event, 14..18;
+    same_seed => bands::the_same_seed_replays, 18..26;
+    wedged_sources => stalls::a_wedged_source_is_reported_and_costs_its_neighbours_nothing, 26..30;
+    a_saturated_wave_stalls_every_chain_and_still_lets_the_next_tenant_commit => stalls::a_saturated_wave_stalls_every_chain_and_still_lets_the_next_tenant_commit, 30..32;
+    stall_replay => stalls::the_same_seed_replays_a_stalled_wave, 32..34;
+    watchdog_budget => stalls::a_wave_spends_one_watchdog_and_a_fast_wave_spends_none, 34..36;
 }

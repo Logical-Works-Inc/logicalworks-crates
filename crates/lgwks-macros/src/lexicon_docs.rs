@@ -251,7 +251,7 @@ fn defines_test(source: &str, test: &str) -> bool {
 /// that is not swept, and a case not in the table are all refused.
 #[test]
 fn a_guarantee_whose_test_is_gone_is_refused() {
-    let sweeps = "fn fan(band: Band) -> TestResult {}\nband_family! { fan_band_00 => fan, 0; }\n";
+    let sweeps = "fn fan(band: Band) -> TestResult {}\nband_family! { fan_swept => fan, 0..2; }\n";
     assert!(defines_test(sweeps, "fan"), "a swept family resolves");
     assert!(
         !defines_test(sweeps, "fan_gone"),
