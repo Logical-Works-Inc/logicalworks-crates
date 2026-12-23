@@ -25,6 +25,13 @@ inputs:
       entry instead of saving a copy each. rust-cache adds the OS, the
       architecture, the toolchain and the lockfile to it.
     required: true
+  also-cache:
+    description: >
+      The `cache-key` of a second dependency build the job reads and never saves:
+      a job that took over another's lanes, whose own entry already matches. When
+      the lockfile next moves, the job saves both builds under its own key.
+    required: false
+    default: ""
   workspace:
     description: >
       The Cargo workspace root the job builds, relative to the checkout. A
@@ -325,7 +332,7 @@ runs:
     # paths rust-cache saves, in its order, so the entry's version matches; a
     # read here never saves, and rust-cache stays the one owner that writes.
     - name: Name the paths of main's dependency build
-      if: inputs.caches == 'true' && github.ref != 'refs/heads/main' && steps.rust-cache.outputs.cache-hit != 'true'
+      if: inputs.caches == 'true'
       id: base-paths
       shell: bash
       env:
@@ -368,7 +375,7 @@ runs:
           echo "LGWKS_PATHS"
         } >> "${GITHUB_OUTPUT}"
     - name: Restore main's nearest dependency build under a moved lockfile
-      if: steps.base-paths.outcome == 'success'
+      if: steps.base-paths.outcome == 'success' && github.ref != 'refs/heads/main' && steps.rust-cache.outputs.cache-hit != 'true'
       id: base-build
       uses: actions/cache/restore@v6
       with:
@@ -380,9 +387,32 @@ runs:
           v0-rust-${{ inputs.cache-key }}-kache-
           v0-rust-${{ inputs.cache-key }}-
     - name: Report the base build
-      if: steps.base-paths.outcome == 'success'
+      if: steps.base-build.outcome == 'success'
       shell: bash
       run: echo "base build ${{ steps.base-build.outputs.cache-matched-key || 'none' }}"
+    - name: Restore the second dependency build the job reads
+      if: steps.base-paths.outcome == 'success' && inputs.also-cache != ''
+      id: also-build
+      uses: actions/cache/restore@v6
+      with:
+        path: ${{ steps.base-paths.outputs.paths }}
+        key: v0-rust-${{ inputs.also-cache }}-${{ steps.deps-key.outputs.hash }}-also
+        restore-keys: |
+          v0-rust-${{ inputs.also-cache }}-kache-${{ steps.deps-key.outputs.hash }}-
+          v0-rust-${{ inputs.also-cache }}-kache-${{ steps.deps-key.outputs.base }}-
+    # Cargo rebuilds a unit older than a dependency, and the second build's copy of a
+    # shared crate can be newer than the first's dependents: every file takes one date.
+    - name: Date both dependency builds alike
+      if: steps.also-build.outputs.cache-matched-key != ''
+      shell: bash
+      env:
+        WORKSPACE: ${{ inputs.workspace }}
+      run: |
+        set -euo pipefail
+        laid="${RUNNER_TEMP}/lgwks-also-laid"
+        touch "${laid}"
+        find "${WORKSPACE}/target" -type f -exec touch -c -h -r "${laid}" -- {} +
+        echo "second build ${{ steps.also-build.outputs.cache-matched-key }}"
     # A layer compiled against one dependency build fails over another with
     # E0463: main 843d85c2 saved its layer 27 s before its dependency build,
     # and every queue row between laid it over the older build its fallback

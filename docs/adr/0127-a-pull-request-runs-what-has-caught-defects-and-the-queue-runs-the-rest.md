@@ -50,12 +50,11 @@ So the full suite gates the merge, and a pull request gets fast, high-yield chec
 | Always-green queue with speculation | Uber SubmitQueue | `main` green; iOS master was green 52% of a week before it | speculative builds | the GitHub merge queue |
 | PR subset, full suite in a queue | Rust bors | about 40 min PR checks; full run about 2 h on the merge commit; about 10 merges a day | one build at a time | the GitHub merge queue, batched |
 | Affected tests, CI-only tests after submit | Chromium CQ | median trybot under 40 min, p90 about 1 h | gardeners for CI-only breaks | the `queue` rows |
-| Batched queue, flake tolerance | Shopify | batches of 8, 3 in CI at once | a flaky queue run | batch size and concurrency |
 | Remote cache | Bazel | outputs reused across machines | a store | kache, ADR 0086 |
 
 Sources: https://research.google/pubs/taming-google-scale-continuous-testing/, https://arxiv.org/abs/1810.05286,
 https://blog.acolyer.org/2019/04/18/keeping-master-green-at-scale/, https://rustc-dev-guide.rust-lang.org/tests/ci.html,
-https://chromium.googlesource.com/chromium/src/+/HEAD/docs/infra/cq.md, https://shopify.engineering/successfully-merging-work-1000-developers,
+https://chromium.googlesource.com/chromium/src/+/HEAD/docs/infra/cq.md,
 https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-a-merge-queue,
 https://github.com/swiftlang/swift/blob/main/docs/ContinuousIntegration.md, https://bazel.build/remote/caching.
 Ours beats Rust's PR loop by 10x on wall (236 s against about 40 min) and keeps its full-suite merge gate.
@@ -64,14 +63,15 @@ Ours beats Rust's PR loop by 10x on wall (236 s against about 40 min) and keeps 
 
 1. A pull request starts at most 12 jobs and the queue 15 more (Director 2026-12-22: "12+15"). Run 51161778286 started
    89 and spent 3,566 of 10,765 runner seconds on setup and builds; a rust-lang/rust pull request runs 12.
-   The required row counts the jobs GitHub started and holds the budget: 42 so far, 12 of them on a pull request.
+   The required row counts the jobs GitHub started and holds the budget: 27, 12 of them on a pull request.
 2. The rows only the queue runs are `tests_linux_queue`, which reuses the steps of `tests_linux`. A matrix row
    routed off still starts a runner, so a `queue` field on the row could not hold the budget.
 3. The doc tests, the no-default suite and every lint past the workspace's join QUEUE_ONLY.
-4. Jobs merge over one build and one cache. The workspace runs in 2 slices, the `it` groups in 4 rows, 3 of them on
-   a pull request, and each target in one row.
-5. The `main` ruleset requires the merge queue, so every QUEUE_ONLY job and `queue` row passes before a commit lands.
-6. The Linux rows compile through kache only on a `main` push. Through it a slice built in 229 s against 63 s
+4. Jobs merge over one runner and toolchain. A merged job reads the second job's cache (`also-cache`) until the
+   lockfile moves, then saves both as one. The doc tests build under the all-targets profile, in its job.
+5. The consumers, targets and lints skip kache: a hit cost 1.1 s, a compile 0.5 s (run 51257252674).
+6. The `main` ruleset requires the merge queue, so every QUEUE_ONLY job and `queue` row passes before a commit lands.
+7. The Linux rows compile through kache only on a `main` push. Through it a slice built in 229 s against 63 s
    without (run 49572501339), and 50 `main` rows ran past 280 s, so a queue run would pass its 5-minute limit.
 
 ## Alternatives rejected
@@ -84,7 +84,7 @@ Ours beats Rust's PR loop by 10x on wall (236 s against about 40 min) and keeps 
 ## Consequences
 
 - A defect only a `queue` row catches evicts its pull request from the queue, one queue run later.
-- Point 5 is a ruleset change the Director approved after #1333. This change merges only through the queue: merged
+- Point 6 is a ruleset change the Director approved after #1333. This change merges only through the queue: merged
   before it, a pull request would skip the QUEUE_ONLY jobs with nothing to run them before `main`.
 - `main` must be green first: the queue fails every batch while the `wasm32-wasip1` break stands.
 - A queue run compiles the slow tier cold, so it has `main`'s 15-minute job limit and a pull request keeps 5. Held to 5
@@ -92,7 +92,7 @@ Ours beats Rust's PR loop by 10x on wall (236 s against about 40 min) and keeps 
 
 ## Correspondence
 
-Refines ADR 0086. Keeps ADR 0011 (docs-only) and ADR 0042 (platform rows).
+Refines ADR 0086. Supersedes points 1 and 2 of ADR 0076. Keeps ADR 0011 (docs-only) and ADR 0042 (platform rows).
 
 ## Verification
 

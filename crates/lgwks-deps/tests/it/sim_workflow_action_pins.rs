@@ -492,7 +492,7 @@ fn sim_one_exact_release_of_every_action_in_every_file() -> Verdict {
         })?;
     }
     let killed = sweep_tag_pins(&tree, &all)?;
-    ensure(killed >= 250, || {
+    ensure(killed >= 200, || {
         format!("only {killed} broken pins were tried; the sweep lost its calls")
     })?;
     replay_sweep("pin families", 64, |rng, trace| {

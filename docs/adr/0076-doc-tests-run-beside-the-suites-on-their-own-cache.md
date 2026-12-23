@@ -1,6 +1,6 @@
 # ADR 0076: doc tests run beside the suites, on their own cache
 
-Status: **accepted**, 2026-11-23.
+Status: **accepted**, 2026-11-23; points 1 and 2 superseded by ADR 0127, 2026-12-23.
 
 Stakeholders: the Director; a pull request author; the required "Build and workspace tests" row.
 Concerns: the 300 s run wall holds with margin on every run, and every doc test still runs (#1095).

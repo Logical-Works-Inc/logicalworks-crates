@@ -53,7 +53,7 @@
 # installs the nightly, so each must pin `release` or the gate refuses it.
 [toolchain]
 release = "1.100.1"
-release_jobs = ["ci.yml package_smoke", "ci.yml docs", "pages.yml deploy"]
+release_jobs = ["ci.yml docs", "pages.yml deploy"]
 
 # ── shared: one command, both surfaces ──────────────────────────────────────
 
@@ -505,7 +505,7 @@ surfaces = "local ci"
 required = true
 # nextest does not run doc tests, so this lane stays on cargo test by
 # necessity, not by habit.
-command = "cargo test --workspace --doc --locked"
+command = "cargo test --workspace --doc --locked --profile ci-bot"
 ci_step = "Doc tests"
 
 [[lane]]
@@ -932,9 +932,9 @@ cargo test --locked -p lgwks_deps --no-default-features --features appcui --lib 
 cargo test --locked -p lgwks_deps --no-default-features --features appcui --doc && \
 cargo clippy --locked -p lgwks_deps --no-default-features --features appcui --all-targets -- -D warnings\
 """
-ci_job = "AppCUI native storefront"
+ci_step = "AppCUI native storefront"
 platforms = ["linux", "darwin", "win32"]
-reason = "native storefront; three unnamed run steps, so it binds to the job name"
+reason = "native storefront; each host compiles its own terminal backend"
 
 # lgwks_auth with its own features alone: its tests build beside lgwks_search and
 # lgwks_rag, so a feature it forgot to name would come from them.

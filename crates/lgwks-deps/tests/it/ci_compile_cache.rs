@@ -381,7 +381,10 @@ fn a_job_that_builds_then_tests_compiles_its_closure_once() -> TestResult {
 const LONG_BUILDS: [(&str, &str); 9] = [
     ("--features ml-candle,ml-tokenizers", "storefront-ml"),
     ("cargo build --locked -p lgwks_gpu", "gpu-native"),
-    ("cargo test --workspace --doc --locked", "doc-tests"),
+    (
+        "cargo test --workspace --doc --locked --profile ci-bot",
+        "all-targets",
+    ),
     (
         "cargo test --workspace --all-targets --locked",
         "all-targets",
@@ -396,23 +399,35 @@ const LONG_BUILDS: [(&str, &str); 9] = [
     ),
 ];
 
-/// The cache a step of `job` finds in the target it builds in: the job's own key, or
-/// the `cache` of the matrix row whose `part` the step's `if` names.
-fn restored<'a>(job: &'a str, step: &str) -> Option<&'a str> {
-    let key = job
-        .lines()
-        .find_map(|line| line.trim().strip_prefix("cache-key: "))?;
-    if key != "${{ matrix.cache }}" {
-        return Some(key);
-    }
-    let part = step
+/// The caches a step of `job` finds in the target it builds in: the job's own key and
+/// the second one it reads. A matrix expression reads the row whose `part` the step's `if`
+/// names; any other expression counts every name it can choose.
+fn restored<'a>(job: &'a str, step: &str) -> Vec<&'a str> {
+    let row = step
         .split_once("if: matrix.part == '")
-        .and_then(|(_, rest)| rest.split_once('\''))?
-        .0;
-    let row = format!("- {{ part: {part}, cache: ");
-    job.lines()
-        .find_map(|line| line.trim().strip_prefix(row.as_str()))
-        .and_then(|rest| rest.strip_suffix(" }"))
+        .and_then(|(_, rest)| rest.split_once('\''))
+        .and_then(|(part, _)| {
+            let head = format!("- {{ part: {part}, ");
+            job.lines()
+                .find_map(|line| line.trim().strip_prefix(head.as_str()))
+        });
+    let mut held = Vec::new();
+    for (input, field) in [("cache-key: ", "cache: "), ("also-cache: ", "also: ")] {
+        let Some(value) = job.lines().find_map(|line| line.trim().strip_prefix(input)) else {
+            continue;
+        };
+        if value.contains('\'') {
+            held.extend(value.split('\'').skip(1).step_by(2));
+        } else if value.starts_with("${{ matrix.") {
+            held.extend(row.and_then(|row| {
+                let rest = row.split_once(field)?.1;
+                rest.split([',', ' ']).next()
+            }));
+        } else {
+            held.push(value);
+        }
+    }
+    held
 }
 
 /// Each long build that starts cold: no step runs it, or its job restores another's cache.
@@ -427,7 +442,7 @@ fn cold_builds(workflow: &str) -> Vec<String> {
             {
                 run = true;
                 let held = restored(body.as_ref(), step);
-                if held != Some(cache) {
+                if !held.contains(&cache) {
                     found.push(format!("{id} builds for {cache} and restores {held:?}"));
                 }
             }
@@ -450,19 +465,19 @@ fn a_long_build_runs_in_the_job_that_restores_its_cache() -> TestResult {
     assert_eq!(cold_builds(&workflow), Vec::<String>::new());
     for (from, to, named) in [
         (
-            "cache: feature-docs.rs }",
-            "cache: lints-docs.rs }",
-            "lints builds for feature-docs.rs and restores Some(\"lints-docs.rs\")",
+            "also: feature-docs.rs }",
+            "also: lints-docs.rs }",
+            "lints builds for feature-docs.rs and restores [\"feature-lgwks-ast\", \"lints-docs.rs\"]",
         ),
         (
-            "        run: cargo test --workspace --doc --locked\n",
-            "        run: cargo test --workspace --doc --locked && cargo test --workspace --all-targets --locked\n",
-            "doc_tests builds for all-targets and restores Some(\"doc-tests\")",
+            "&& 'storefront-ml' ||",
+            "&& 'gpu-native' ||",
+            "gpu-native builds for storefront-ml and restores [\"gpu-native\", \"macos-15\", \"gpu-native\", \"appcui\"]",
         ),
         (
             "cache-key: storefront\n",
             "cache-key: consumers\n",
-            "storefront-matrix builds for storefront and restores Some(\"consumers\")",
+            "storefront-matrix builds for storefront and restores [\"consumers\"]",
         ),
     ] {
         let broken = workflow.replacen(from, to, 1);

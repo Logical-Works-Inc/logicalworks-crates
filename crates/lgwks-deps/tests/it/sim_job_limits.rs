@@ -120,7 +120,7 @@ fn sim_every_wrong_job_limit_is_refused_by_name() -> Result<(), Failure> {
         }
     }
     let ids: Vec<&str> = jobs(&workflow).into_iter().map(|(id, _)| id).collect();
-    if ids.len() < 20 {
+    if ids.len() < 15 {
         return refuse(format!("ci.yml lists only {} jobs", ids.len()));
     }
     replay_sweep("job-limits", SEEDS, |rng: &mut Rng, trace: &mut Trace| {

@@ -185,7 +185,7 @@ fn the_queue_runs_what_a_pull_request_skips() -> TestResult {
         !verdict("pr-failed", "pull_request", &failed)?,
         "a queue job that ran and failed fails a pull request too"
     );
-    let routed = [("tests_linux", "success"), ("tests_nodefault", "skipped")];
+    let routed = [("tests_linux", "success"), ("lints", "skipped")];
     assert!(
         verdict("pr-routed", "pull_request", &routed)?,
         "a pull request passes without the no-default suite, which the queue runs"
@@ -279,7 +279,7 @@ fn a_run_past_its_job_budget_fails() -> TestResult {
 /// Source: ADR 0127, the 71 pull request runs of 2026-12-12 to 2026-12-15. The workspace slices,
 /// bot-rest, and the groups g3 and g4 failed pull requests (22, 10, 3 and 1 times); the rows marked
 /// `queue` failed none. Requirement proved: every row that caught a defect is a row of
-/// `tests_linux`, which a pull request runs, and no row is in both jobs.
+/// `tests_linux`, which a pull request runs, and the queue's row is the one that caught none.
 #[test]
 fn a_row_that_caught_a_defect_runs_on_every_pull_request() -> TestResult {
     let text = workflow()?;
@@ -302,8 +302,7 @@ fn a_row_that_caught_a_defect_runs_on_every_pull_request() -> TestResult {
         ]),
         "the rows that caught defects on pull requests, and the runtime groups beside them"
     );
-    assert!(queued.len() > 3, "the queue rows are read: {queued:?}");
-    assert!(every.is_disjoint(&queued), "{every:?} and {queued:?}");
+    assert_eq!(queued, BTreeSet::from(["bot-it-scale-surface"]));
     Ok(())
 }
 
@@ -352,7 +351,7 @@ fn every_linux_row_step_after_the_checkout_reads_routed() -> TestResult {
         .ok_or("no step follows the checkout")?;
     let (drain, routed) = after.split_last().ok_or("no step follows the checkout")?;
     assert!(
-        routed.len() >= 7,
+        routed.len() >= 6,
         "the row's steps are read: {}",
         routed.len()
     );

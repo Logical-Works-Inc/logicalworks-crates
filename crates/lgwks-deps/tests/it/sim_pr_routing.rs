@@ -24,7 +24,7 @@ use crate::sim::{Rng, Trace};
 const SEEDS: u64 = 48;
 
 /// The `ROUTED` rule the model below implements; a change to one is a change to both.
-const ROUTED: &str = "      ROUTED: ${{ (matrix.suite == 'workspace' || matrix.suite == 'apps' || needs.changes.outputs.bot != 'false') && 'true' || 'false' }}\n";
+const ROUTED: &str = "      ROUTED: ${{ (matrix.suite == 'workspace' || needs.changes.outputs.bot != 'false') && 'true' || 'false' }}\n";
 
 /// Paths a change draws from, each with whether the bot suite reads it: every
 /// crate's source and tests, another crate's file `lgwks_runtime` includes,
@@ -158,7 +158,7 @@ fn sim_a_pull_request_runs_its_crates_rows_and_every_slice_once() -> Result<(), 
     }
     let rows = linux_rows(&workflow);
     let queued = rows.iter().filter(|row| row.queue).count();
-    if queued < 4 || rows.len().saturating_sub(queued) < 4 {
+    if queued == 0 || rows.len().saturating_sub(queued) < 4 {
         return refuse(format!("{} rows read, {queued} of the queue", rows.len()));
     }
     let fixture = Fixture::new("sim-pr-routing", &[("Cargo.toml", "[workspace]\n")])?;
@@ -174,9 +174,7 @@ fn sim_a_pull_request_runs_its_crates_rows_and_every_slice_once() -> Result<(), 
             }
             let bot = classify_as_modelled(&fixture, &drawn)?;
             let queue = rng.coin();
-            let runs = |row: &Row<'_>| {
-                queue || (!row.queue && (row.suite == "workspace" || row.suite == "apps" || bot))
-            };
+            let runs = |row: &Row<'_>| queue || (!row.queue && (row.suite == "workspace" || bot));
             let running: Vec<&Row<'_>> = rows.iter().filter(|row| runs(row)).collect();
             for (shard, slices) in ran_slices(&running) {
                 if let Some(gap) = slice_gap(&slices) {

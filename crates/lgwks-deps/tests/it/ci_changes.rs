@@ -579,7 +579,7 @@ fn a_nested_workspace_job_caches_its_own_target() -> TestResult {
         }
     }
     assert!(
-        nested.contains(&"timing_async"),
+        nested.contains(&"miri_unsafe"),
         "the bench job builds a nested workspace: {nested:?}"
     );
     Ok(())

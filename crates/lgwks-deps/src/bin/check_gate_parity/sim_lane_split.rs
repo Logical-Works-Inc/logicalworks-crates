@@ -3,9 +3,8 @@
 //! loses or doubles it and say nothing for the control.
 //!
 //! Source: run 43144663118, where the scaffolded-app tests held a workspace
-//! shard past its 5-minute cap, and ADR 0028, which moved them to rows of their
-//! own. A selector the workspace lane stops excluding runs twice; one the
-//! `apps` rows drop never runs in CI. The draw is `lgwks_std::seeded`, so a
+//! shard past its 5-minute cap, and ADR 0028, which moved them out of it. A selector the workspace lane stops excluding runs twice; one the
+//! `APPS_FILTER` step drops never runs in CI. The draw is `lgwks_std::seeded`, so a
 //! failing seed replays exactly.
 
 use std::error::Error;
@@ -15,7 +14,7 @@ use std::path::Path;
 
 use lgwks_std::seeded::{DrawError, Seeded};
 
-use super::lane_split::{LEFT_LANE, MOVED_LANE, split_problems, test_selectors};
+use super::lane_split::{LEFT_LANE, MOVED_LANE, STEP_FILTER, split_problems, test_selectors};
 use super::{MANIFEST_REL, WORKFLOW_REL, read_manifest};
 
 /// Why a simulation could not read or draw what it needs; the one error every
@@ -70,7 +69,7 @@ enum Edit {
     Control,
     /// The workspace lane stops excluding the selector.
     Unexcluded,
-    /// The `apps` rows stop running the selector.
+    /// The `APPS_FILTER` step stops running the selector.
     Unrun,
 }
 
@@ -138,7 +137,7 @@ fn verdict(seed: u64, manifest: &str, workflow: &str) -> Result<Verdict, SimErro
         Edit::Unexcluded => (drop_on(manifest, &selector, left_line), workflow.to_owned()),
         Edit::Unrun => (
             manifest.to_owned(),
-            drop_on(workflow, &selector, |line| line.contains("suite: apps")),
+            drop_on(workflow, &selector, |line| line.contains(STEP_FILTER)),
         ),
     };
     Ok(Verdict {
@@ -191,7 +190,7 @@ fn sim_a_moved_test_left_in_the_workspace_or_dropped_from_ci_is_named() -> TestR
 /// read 309 s against 300 with every job green. A count slice cannot split
 /// one test, so the `app-builds` lane holds it and rule 6 agrees.
 #[test]
-fn the_clean_consumer_gate_journey_runs_on_an_apps_row() -> TestResult {
+fn the_clean_consumer_gate_journey_runs_in_the_apps_step() -> TestResult {
     let manifest = read_repo(MANIFEST_REL)?;
     let workflow = read_repo(WORKFLOW_REL)?;
     let journey = "test(=gate_consumer::sim_a_clean_consumer_passes_the_gate)";
@@ -202,8 +201,8 @@ fn the_clean_consumer_gate_journey_runs_on_an_apps_row() -> TestResult {
     assert!(
         workflow
             .lines()
-            .any(|line| line.contains("suite: apps") && line.contains(journey)),
-        "an apps row of the workflow runs {journey}"
+            .any(|line| line.contains(STEP_FILTER) && line.contains(journey)),
+        "the scaffolded-app step runs {journey}"
     );
     assert_eq!(split_problems(&manifest, &workflow), Vec::<String>::new());
     Ok(())

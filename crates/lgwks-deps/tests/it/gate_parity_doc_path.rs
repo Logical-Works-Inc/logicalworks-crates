@@ -65,21 +65,21 @@ fn the_doc_tests_hold_no_job_but_the_verdict() -> TestResult {
     let cases = [
         (
             "doc-path-journey-waits",
-            "  package_smoke:\n    name: Package smoke\n    needs: changes\n",
-            "  package_smoke:\n    name: Package smoke\n    needs: [changes, doc_tests]\n",
-            "package_smoke waits on doc_tests, which runs the doc tests: only build_verdict may (#1095)",
+            "  docs:\n    name: Docs and release gates\n    needs: changes\n",
+            "  docs:\n    name: Docs and release gates\n    needs: [changes, workspace_all_targets]\n",
+            "docs waits on workspace_all_targets, which runs the doc tests: only build_verdict may (#1095)",
         ),
         (
             "doc-path-shared-key",
-            "cache-key: doc-tests\n",
             "cache-key: all-targets\n",
-            "doc_tests's cache key all-targets is also workspace_all_targets's: the first saver owns the entry (#1095)",
+            "cache-key: gate\n",
+            "workspace_all_targets's cache key gate is also gate's: the first saver owns the entry (#1095)",
         ),
         (
             "doc-path-no-key",
-            "          cache-key: doc-tests\n",
+            "          cache-key: all-targets\n",
             "",
-            "doc_tests restores no dependency build (#1095)",
+            "workspace_all_targets restores no dependency build (#1095)",
         ),
         (
             "doc-path-no-step",

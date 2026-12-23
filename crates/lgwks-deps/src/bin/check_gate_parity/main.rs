@@ -54,7 +54,7 @@
 //!      pull request on the machine that hosts it (province#9,
 //!      INV-CI-RUNNER-CLASS-1).
 //!   6. One home per moved test. Every `test(...)` selector of the `app-builds`
-//!      lane is excluded by the `tests` lane and run by an `apps` row of ci.yml,
+//!      lane is excluded by the `tests` lane and run by the `APPS_FILTER` step of ci.yml,
 //!      so a test the split moved runs once, neither twice nor never (ADR 0028).
 //!   7. No neutered lane. A step the gate runs does not end in success whatever
 //!      its command did (`|| true`, `|| :`, `|| exit 0`, a final `; true`), and
