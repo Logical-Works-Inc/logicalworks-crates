@@ -11,6 +11,9 @@ breaks are listed explicitly under the crate.
 
 - `lgwks_runtime` 0.2.0 drops `session`, `language`, `semantic`, `world`, the
   `ron` feature and `world-bench` (ADR 0055 dropped, #1410).
+- An `App` answers a verb its path does not take `405` with the `Allow` list,
+  where a wrong `GET` or `POST` was `404`; an unknown path is `404` for every
+  verb, and a `GET` route answers `HEAD`.
 - Spawns find `sh`, `bwrap`, `unshare`, `mount`, `setpriv`, `sandbox-exec` and
   `getconf` in `/bin` and `/usr/bin` only; `lgwks_std` 8.2.0 adds that
   lookup as `process::system_tool` (CWE-426).
