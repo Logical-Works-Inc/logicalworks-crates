@@ -342,10 +342,13 @@ fn a_root_that_is_a_symlink_is_walked() -> TestResult {
 
 /// GNU `find` over a tree a daemon prunes as it walks: an entry gone before find
 /// opens it fails the walk even under `-ignore_readdir_race` (`FAKE_RACE`, run
-/// 51248665143), or the walk fails with `FAKE_BROKEN`'s status and complaint.
+/// 51248665143), or the walk fails with `FAKE_BROKEN`'s status and `FAKE_SAYS`.
+/// `FAKE_SWEPT` deletes the mark before the walk, which find reports in the same
+/// words as a folder that is gone, and lists nothing.
 const RACING_FIND: &str = r#"#!/usr/bin/env bash
 real="$(PATH="${PATH#*:}" command -v find)"
-"${real}" "$@" || exit "$?"
+if [ -n "${FAKE_SWEPT:-}" ] && [[ "$*" == *"${HOME} "* ]]; then rm -f "${START}"; fi
+(exec -a find "${real}" "$@") || exit "$?"
 case "$*" in *lgwks-rustc-probe*) exit 0 ;; esac
 if [ -n "${FAKE_RACE:-}" ]; then
   echo "find: '/w/_temp/kache/store/store/.tmprVt1T2': No such file or directory" >&2
@@ -373,6 +376,7 @@ fn a_temp_dir_a_daemon_deletes_mid_walk_does_not_fail_the_job() -> TestResult {
         vec![("FAKE_BROKEN", "1")],
         vec![("FAKE_RACE", "1"), ("FAKE_SAYS", denied)],
         vec![("FAKE_RACE", "1"), ("FAKE_BROKEN", "137")],
+        vec![("FAKE_SWEPT", "1")],
     ] {
         let (passed, said) = job.said(&broken)?;
         assert!(!passed, "a walk that fails must fail the job: {broken:?}");
@@ -381,13 +385,16 @@ fn a_temp_dir_a_daemon_deletes_mid_walk_does_not_fail_the_job() -> TestResult {
             "a failed walk must say so, not exit silently: {said}"
         );
     }
+    fs::write(job.start(), "")?;
+    aged(&job.start(), MARKED)?;
     job.print(
         "ws/target/release/.fingerprint/b-1/lib-b.json",
         &record(OTHER),
     )?;
+    let (passed, said) = job.said(&[("FAKE_RACE", "1")])?;
     assert!(
-        !job.run(&[("FAKE_RACE", "1")])?,
-        "another compiler's record is still read past a folder that is gone"
+        !passed && said.contains("another compiler built it"),
+        "another compiler's record is still read past a folder that is gone: {said}"
     );
     Ok(())
 }

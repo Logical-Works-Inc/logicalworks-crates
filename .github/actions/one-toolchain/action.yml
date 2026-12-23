@@ -59,7 +59,9 @@ runs:
     # issue #1377. A daemon still running (kache) deletes its temp dirs during
     # the walk. `-ignore_readdir_race` misses one gone before find opens it (run
     # 51248665143), so a walk that exits 1 and complains of nothing else is whole;
-    # find goes on past such a dir, and every other error fails the job.
+    # find goes on past such a dir, and every other error fails the job. A walk
+    # that lists nothing read nothing, since the probe's own record is under a
+    # root: find says the same words when the mark itself is gone.
     - name: Refuse a build by another compiler
       shell: bash
       env:
@@ -75,10 +77,10 @@ runs:
         }
         walk() {
           local said code=0
-          said="$( { LC_ALL=C prints "$@" | sort -zu > "${list}"; } 2>&1 )" || code="$?"
+          said="$(export LC_ALL=C; { prints "$@" | sort -zu > "${list}"; } 2>&1)" || code="$?"
           [ "${code}" != "0" ] || return 0
           echo "${said}"
-          [ "${code}" = "1" ] && [ -n "${said}" ] && ! grep -qv '^find: .*: No such file or directory$' <<< "${said}"
+          [ "${code}" = "1" ] && [ -s "${list}" ] && ! grep -qv '^find: .*: No such file or directory$' <<< "${said}"
         }
         compiler() {
           local head
