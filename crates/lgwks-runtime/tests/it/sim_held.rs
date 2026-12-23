@@ -20,10 +20,13 @@ use lgwks_runtime::rt::apps::{AppStore, OpRegistry, Outcome, PlanLimits, Refusal
 
 use crate::apps_harness::demo_registry;
 use crate::sim;
-use sim::Rng;
+use sim::{Band, Rng};
 
 /// A test's result: an error fails it with the error's text.
 type TestResult = Result<(), Box<dyn Error>>;
+
+/// The seeds each test runs: an even one, which spends the shared pool, and an odd one.
+const SEEDS: Band = Band::new(0, 2);
 
 /// The plans one tenant may hold.
 const CEILING: usize = 256;
@@ -226,7 +229,7 @@ struct Reached {
 /// the model puts it: floor, then whatever the pool still holds, to 256.
 #[test]
 fn sim_apps_store_neighbour_full_tenants_never_refuse_a_new_tenants_floor() -> TestResult {
-    sim::assert_replays(sim::band_of(72), |sim| {
+    sim::sweep(SEEDS, |sim| {
         let seed = sim.seed;
         let mut rng = sim.rng().clone();
         let store = AppStore::new(PlanLimits::default());
@@ -266,7 +269,8 @@ fn sim_apps_store_neighbour_full_tenants_never_refuse_a_new_tenants_floor() -> T
         }
         sim.record(format!("greedy {greedy} taken {taken} pool_left {pool_left}").as_str());
         Ok(())
-    })
+    })?;
+    Ok(())
 }
 
 /// Requirement: every verdict is the model's, across every bound (#889).
@@ -279,7 +283,7 @@ fn sim_apps_store_neighbour_full_tenants_never_refuse_a_new_tenants_floor() -> T
 #[test]
 fn sim_apps_store_saboteur_every_verdict_matches_the_reference_model() -> TestResult {
     let mut reached = Reached::default();
-    sim::assert_replays(sim::band_of(73), |sim| {
+    sim::sweep(SEEDS, |sim| {
         let seed = sim.seed;
         let mut rng = sim.rng().clone();
         // Even seeds draw enough hot tenants to spend the pool; odd seeds too
@@ -377,7 +381,7 @@ fn sim_apps_store_saboteur_every_verdict_matches_the_reference_model() -> TestRe
 /// resubmission that takes a pool slot a second time.
 #[test]
 fn sim_apps_store_double_clicker_a_held_plan_at_the_ceiling_is_admitted_again() -> TestResult {
-    sim::assert_replays(sim::band_of(74), |sim| {
+    sim::sweep(SEEDS, |sim| {
         let seed = sim.seed;
         let mut rng = sim.rng().clone();
         let store = AppStore::new(PlanLimits::default());
@@ -434,7 +438,8 @@ fn sim_apps_store_double_clicker_a_held_plan_at_the_ceiling_is_admitted_again() 
         }
         sim.record(format!("held {} rounds {rounds}", held.len()).as_str());
         Ok(())
-    })
+    })?;
+    Ok(())
 }
 
 /// What one worker thread left behind.
@@ -505,7 +510,7 @@ fn eight_workers(store: &AppStore, seed: u64) -> Result<Vec<Worker>, String> {
 /// or stop at their ceilings, so the model names it exactly.
 #[test]
 fn sim_apps_store_neighbour_eight_threads_admitting_at_once_keep_every_bound() -> TestResult {
-    sim::assert_replays(sim::band_of(75), |sim| {
+    sim::sweep(SEEDS, |sim| {
         let seed = sim.seed;
         let store = AppStore::new(PlanLimits::default());
         let workers = eight_workers(&store, seed)?;
@@ -540,5 +545,6 @@ fn sim_apps_store_neighbour_eight_threads_admitting_at_once_keep_every_bound() -
         }
         sim.record(format!("tenants {tenants} total {total}").as_str());
         Ok(())
-    })
+    })?;
+    Ok(())
 }

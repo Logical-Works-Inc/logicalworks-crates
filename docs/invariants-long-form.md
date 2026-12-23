@@ -9,6 +9,13 @@
 | [lgwks_std](invariants/std.md) |
 | [lgwks_ast](invariants/ast.md) |
 | [Docs](invariants/docs.md) |
-| [Governance as code, part 1](invariants/governance-1.md) |
-| [Governance as code, part 2](invariants/governance-2.md) |
+| [The durable run store](invariants/run-store.md) |
+| [The effect journal](invariants/journal.md) |
+| [Requests, leases and record versions](invariants/requests.md) |
+| [Supervised processes and tasks](invariants/processes-and-tasks.md) |
+| [The observation tick](invariants/observation.md) |
+| [Sources, specs and authority](invariants/sources-and-authority.md) |
+| [Reviews and publications](invariants/reviews.md) |
+| [Model output and evidence](invariants/model-output.md) |
+| [Governance as code](invariants/governance.md) |
 | [Open questions for the Director](invariants/questions.md) |
