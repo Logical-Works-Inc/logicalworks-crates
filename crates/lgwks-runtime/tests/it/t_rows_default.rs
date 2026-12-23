@@ -35,7 +35,7 @@
 
 #![cfg(feature = "script")]
 
-use crate::compile::{assert_refused_for, compile_probe};
+use crate::compile::{Case, assert_verdicts};
 use crate::scratch::Scratch;
 
 use std::cell::Cell;
@@ -252,28 +252,21 @@ fn a_full_journal_refuses_one_more_event_and_keeps_its_history_t05() -> TestResu
 /// the map names.
 #[test]
 fn without_the_process_feature_a_process_description_is_unnameable_t22() -> TestResult {
-    let control = compile_probe(
-        "t22-default-control",
-        "",
-        "use lgwks_runtime::task::{Host, task};\nuse lgwks_runtime::script::{FlowError, Scope};\n\nfn main() -> Result<(), FlowError> {\n    let _host = Host::builder(\"acme\")?.build().map_err(|_| FlowError::failed(\"build\"))?;\n    let _task = task(\"w\", |_scope: Scope, v: u32| async move { Ok::<_, FlowError>(v) })?;\n    Ok(())\n}\n",
-    )?;
-    let control_text = format!(
-        "{}{}",
-        String::from_utf8_lossy(&control.stdout),
-        String::from_utf8_lossy(&control.stderr)
-    );
-    assert!(
-        control.status.success(),
-        "the positive control (the sanctioned front door) must compile under default features:\n{control_text}"
-    );
-
-    let output = compile_probe(
-        "t22-no-process-probe",
-        "",
-        "use lgwks_runtime::rt::process::ProcessSpec;\n\nfn main() {\n    let _ = ProcessSpec::new(\"sh\");\n}\n",
-    )?;
-    assert_refused_for(&output, "E0432", "process");
-    Ok(())
+    assert_verdicts(
+        "check",
+        &[],
+        &[
+            Case::compiles(
+                "front_door",
+                "use lgwks_runtime::task::{Host, task};\nuse lgwks_runtime::script::{FlowError, Scope};\n\nfn main() -> Result<(), FlowError> {\n    let _host = Host::builder(\"acme\")?.build().map_err(|_| FlowError::failed(\"build\"))?;\n    let _task = task(\"w\", |_scope: Scope, v: u32| async move { Ok::<_, FlowError>(v) })?;\n    Ok(())\n}\n",
+            ),
+            Case::refused(
+                "process_description",
+                "use lgwks_runtime::rt::process::ProcessSpec;\n\nfn main() {\n    let _ = ProcessSpec::new(\"sh\");\n}\n",
+                &["error[E0432]", "process"],
+            ),
+        ],
+    )
 }
 
 // ── T23 ─────────────────────────────────────────────────────────────────────
