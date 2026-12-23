@@ -719,8 +719,9 @@ jobs:
       - name: Pin Rust nightly
         uses: ./.github/actions/hosted-rust
         with:
+          # The doc tests' build, until main has saved one that holds both.
+          also-cache: ${{ github.event_name != 'pull_request' && 'doc-tests' || '' }}
           cache-key: gate
-          save-cache: "false"
           components: clippy, rustfmt
           nextest: "true"
       - name: Verify lockfile is up-to-date
@@ -789,6 +790,12 @@ jobs:
           tool: cargo-audit@0.22.2
       - name: Audit RustSec advisories
         run: cargo audit --file Cargo.lock
+      # The shortest job of the queue: beside the consumers they ended a run at 335 s (run
+      # 51288813464). The test profile: under `ci-bot` lgwks_runtime's doc tests took
+      # 222 s against 25 s (runs 51260749814 and 51257252674).
+      - name: Doc tests
+        if: github.event_name != 'pull_request'
+        run: cargo test --workspace --doc --locked
       - name: Upload the compile cache
         if: ${{ always() }}
         uses: ./.github/actions/kache-report
@@ -896,7 +903,7 @@ jobs:
 
   # The standalone consumer packages of the lgwks_deps storefront.
   storefront-matrix:
-    name: Storefront consumers and doc tests (${{ matrix.part }})
+    name: Storefront consumers (${{ matrix.part }})
     needs: changes
     if: needs.changes.outputs.code == 'true' && github.event_name != 'pull_request'
     runs-on: ubuntu-24.04-arm
@@ -906,7 +913,7 @@ jobs:
       matrix:
         include:
           - { part: consumers-1, partition: "slice:1/2" }
-          - { part: consumers-2, partition: "slice:2/2", also: doc-tests }
+          - { part: consumers-2, partition: "slice:2/2" }
     steps:
       - uses: actions/checkout@v7.0.1
       - name: Pin Rust nightly
@@ -915,7 +922,6 @@ jobs:
           # One entry for both halves held the first saver's crates alone, so the other
           # compiled its own on every run (run 51257252674).
           also-cache: storefront
-          also-cache-2: ${{ matrix.also }}
           cache-key: ${{ matrix.part }}
           kache: "false"
           nextest: "true"
@@ -925,19 +931,6 @@ jobs:
         env:
           PARTITION: ${{ matrix.partition }}
         run: cargo nextest run --locked -p lgwks_deps --test storefront_consumers ${PARTITION:+--partition $PARTITION}
-      # The test profile: under `ci-bot` lgwks_runtime's doc tests took 222 s against 25 s
-      # (runs 51260749814 and 51257252674).
-      - uses: ./.github/actions/use-build
-        if: matrix.part == 'consumers-2'
-        with:
-          build: doc-tests
-      # Here and not beside the all-targets build: a change to lgwks_std rebuilds that job
-      # whole, and with the doc tests it ran 313 s (run 51275353359).
-      - name: Doc tests
-        if: matrix.part == 'consumers-2'
-        env:
-          RUSTC_WORKSPACE_WRAPPER: ""
-        run: cargo test --workspace --doc --locked
       - name: Upload the compile cache
         if: ${{ always() }}
         uses: ./.github/actions/kache-report

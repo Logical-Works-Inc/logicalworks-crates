@@ -381,7 +381,7 @@ fn a_job_that_builds_then_tests_compiles_its_closure_once() -> TestResult {
 const LONG_BUILDS: [(&str, &str); 12] = [
     ("--features ml-candle,ml-tokenizers", "storefront-ml"),
     ("cargo build --locked -p lgwks_gpu", "gpu-native"),
-    ("cargo test --workspace --doc --locked", "doc-tests"),
+    ("cargo test --workspace --doc --locked", "gate"),
     (
         "cargo test --workspace --all-targets --locked",
         "all-targets",
@@ -495,9 +495,9 @@ fn a_long_build_runs_in_the_job_that_restores_its_cache() -> TestResult {
             "lints builds for feature-docs.rs and holds []",
         ),
         (
-            "          build: doc-tests\n",
+            "          build: feature-docs.rs\n",
             "          build: own\n",
-            "storefront-matrix builds for doc-tests and holds [\"${{ matrix.part }}\"]",
+            "lints builds for feature-docs.rs and holds [\"feature-lgwks-ast\"]",
         ),
         (
             "cache-key: ${{ matrix.part }}\n",

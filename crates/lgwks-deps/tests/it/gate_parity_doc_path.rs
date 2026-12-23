@@ -83,7 +83,18 @@ fn doc_job() -> Result<(String, String, String), Box<dyn Error>> {
 
 #[test]
 fn the_doc_tests_hold_no_job_but_the_verdict() -> TestResult {
-    let (_, home, key) = doc_job()?;
+    let (text, home, key) = doc_job()?;
+    let (other, theirs) = crate::ci_compile_cache::jobs(&text)
+        .into_iter()
+        .filter(|job| job.0 != home)
+        .find_map(|(id, body)| {
+            let key = body
+                .lines()
+                .find_map(|line| line.trim().strip_prefix("cache-key: "))?;
+            (!key.contains('$')).then(|| (id.to_owned(), key.to_owned()))
+        })
+        .ok_or("another job names a cache key")?;
+    let shared = format!("          cache-key: {theirs}\n");
     let (code, stderr) = judge("doc-path-committed", "", "")?;
     assert_eq!(code, Some(0), "the committed tree passes: {stderr}");
     let held = format!("          cache-key: {key}\n");
@@ -91,9 +102,9 @@ fn the_doc_tests_hold_no_job_but_the_verdict() -> TestResult {
         (
             "doc-path-shared-key",
             held.as_str(),
-            "          cache-key: gate\n",
+            shared.as_str(),
             format!(
-                "{home}'s cache key gate is also gate's: the first saver owns the entry (#1095)"
+                "{home}'s cache key {theirs} is also {other}'s: the first saver owns the entry (#1095)"
             ),
         ),
         (
@@ -114,6 +125,31 @@ fn the_doc_tests_hold_no_job_but_the_verdict() -> TestResult {
         assert_eq!(code, Some(1), "{case}: {stderr}");
         assert!(stderr.contains(&named), "{case}: {named}: {stderr}");
     }
+    Ok(())
+}
+
+/// Source: ADR 0076, run 45056931513: with no build of their own saved the doc tests compiled
+/// 249 crates again, 3 m 19 s, on every run. Requirement proved: the job that runs them saves its
+/// build from main, so a moved lockfile costs that compile once.
+#[test]
+fn the_doc_test_job_saves_the_build_they_need() -> TestResult {
+    let (text, home, key) = doc_job()?;
+    let saves = |text: &str| -> Result<bool, Box<dyn Error>> {
+        let body = crate::ci_compile_cache::jobs(text)
+            .into_iter()
+            .find(|job| job.0 == home)
+            .ok_or("the doc-test job is there")?
+            .1;
+        Ok(!body.contains("save-cache: "))
+    };
+    assert!(saves(&text)?, "{home} runs the doc tests and saves nothing");
+    let held = format!("          cache-key: {key}\n");
+    let lost = text.replacen(
+        &held,
+        &format!("{held}          save-cache: \"false\"\n"),
+        1,
+    );
+    assert!(!saves(&lost)?, "a job that saves nothing passes");
     Ok(())
 }
 

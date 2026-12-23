@@ -561,14 +561,15 @@ fn every_group_of_the_runtime_suite_runs_in_one_linux_row() -> TestResult {
     Ok(())
 }
 
-/// Source: ADR 0127. Two queue lanes sit in jobs a pull request also runs, where a job of
-/// their own would pass the budget: AppCUI on Linux, 101 s, and the package smoke, 45 s
-/// (run 51265442985). Requirement proved: neither spends a pull request's time.
+/// Source: ADR 0127. Three queue lanes sit in jobs a pull request also runs, where a job of
+/// their own would pass the budget: AppCUI on Linux, 101 s, the package smoke, 45 s,
+/// and the doc tests, 81 s (runs 51265442985 and 51288813464). Requirement proved: none spends a pull request's time.
 #[test]
 fn a_queue_lane_in_a_pull_request_job_waits_for_the_queue() -> TestResult {
-    const LANES: [(&str, &str); 2] = [
+    const LANES: [(&str, &str); 3] = [
         ("workspace_tail", "name: AppCUI native storefront\n"),
         ("docs", "name: Run package smoke test\n"),
+        ("gate", "name: Doc tests\n"),
     ];
     const QUEUE: &str = "\n        if: github.event_name != 'pull_request'\n";
     let spends = |text: &str| -> Result<Vec<&str>, Box<dyn Error>> {
@@ -588,7 +589,7 @@ fn a_queue_lane_in_a_pull_request_job_waits_for_the_queue() -> TestResult {
     assert_eq!(spends(&text)?, Vec::<&str>::new());
     assert_eq!(
         spends(&text.replace(QUEUE, "\n"))?,
-        ["workspace_tail", "docs"]
+        ["workspace_tail", "docs", "gate"]
     );
     Ok(())
 }
