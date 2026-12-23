@@ -132,6 +132,8 @@ jobs:
             fi
           done
           gh api --paginate "${api}/caches?per_page=100" --jq '.actions_caches[]' | jq -s . > "${RUNNER_TEMP}/caches.json"
+          # @tsv escapes a line break or tab in a key, which a pull request may write:
+          # unescaped, one key read back as a second row and named another entry's id.
           # A pull request's entry, a main entry no current run touched, and a
           # workspace layer a newer commit's layer of its family replaced: the
           # family is the key without its last field, the commit.
@@ -142,7 +144,7 @@ jobs:
             | .[] | select(.ref != "refs/heads/main"
               or (.id as $id | any($replaced[]; . == $id))
               or ($cutoff != "" and (.last_accessed_at | stamp) < ($cutoff | stamp)))
-            | "\(.id)\t\(.size_in_bytes)\t\(.ref)\t\(.key)"' "${RUNNER_TEMP}/caches.json" > "${RUNNER_TEMP}/prune.tsv"
+            | [.id, .size_in_bytes, .ref, .key] | @tsv' "${RUNNER_TEMP}/caches.json" > "${RUNNER_TEMP}/prune.tsv"
           while IFS=$'\t' read -r -u 3 id size ref key; do
             if gh api -X DELETE "${api}/caches/${id}" --silent; then
               echo "deleted ${key} on ${ref} (${size} bytes)"
@@ -166,7 +168,7 @@ jobs:
             [.[] | select(.key | startswith("v0-ws-"))
               | select($from == "" or (.created_at | stamp) < ($from | stamp)
                 or ($until != "" and (.created_at | stamp) >= ($until | stamp)))]
-            | sort_by(.created_at) | .[] | "\(.id)\t\(.size_in_bytes)\t\(.key)"' \
+            | sort_by(.created_at) | .[] | [.id, .size_in_bytes, .key] | @tsv' \
             "${RUNNER_TEMP}/caches.json" > "${RUNNER_TEMP}/layers.tsv"
           while [ "${total}" -gt "${BUDGET_BYTES}" ] && IFS=$'\t' read -r -u 3 id size key; do
             if gh api -X DELETE "${api}/caches/${id}" --silent; then
@@ -182,6 +184,6 @@ jobs:
           fi
           if [ "${total}" -gt "${BUDGET_BYTES}" ]; then
             echo "::error::the current set holds ${total} bytes, past the ${BUDGET_BYTES}-byte budget (ADR 0041); the largest entries:"
-            jq -r 'sort_by(-.size_in_bytes) | .[:20][] | "\(.size_in_bytes)\t\(.key)"' "${RUNNER_TEMP}/caches.json"
+            jq -r 'sort_by(-.size_in_bytes) | .[:20][] | [.size_in_bytes, .key] | @tsv' "${RUNNER_TEMP}/caches.json"
             exit 1
           fi
