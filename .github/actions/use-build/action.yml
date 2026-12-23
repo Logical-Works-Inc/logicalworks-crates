@@ -22,8 +22,9 @@ runs:
         builds="${RUNNER_TEMP}/lgwks-builds"
         note="${RUNNER_TEMP}/lgwks-build-note"
         origin="${RUNNER_TEMP}/lgwks-build-origin"
+        export LC_ALL=C
         case "${KEY}" in
-          "" | . | .. | */*) echo "'${KEY}' names no build, so target stays as it is"; exit 0 ;;
+          "" | . | .. | *[!a-z0-9._-]*) echo "'${KEY}' names no build, so target stays as it is"; exit 0 ;;
         esac
         # The build a job with none of its own started from is its own from then on.
         if [ -f "${origin}" ] && [ "$(cat "${origin}")" = "${KEY}" ]; then KEY=own; fi
@@ -39,7 +40,8 @@ runs:
           echo "${KEY}: no build apart, so target stays as it is"
           exit 0
         fi
-        printf '%s\n%s\n' "${holds:-${KEY}}" "${KEY}" > "${note}"
+        printf '%s\n%s\n' "${holds:-${KEY}}" "${KEY}" > "${note}.new"
+        mv -f "${note}.new" "${note}"
         if [ -n "${holds}" ]; then mv target "${builds}/${holds}"; fi
         mv "${builds}/${KEY}" target
         echo "target holds ${KEY}"

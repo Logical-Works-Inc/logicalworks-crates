@@ -169,8 +169,9 @@ exit \"$status\"
 fn sim_a_kill_at_every_step_of_the_swap_loses_and_nests_nothing() -> TestResult {
     let points = [
         ("before the first move", "1", "0"),
-        ("after the first move", "0", "1"),
-        ("after the second move", "0", "2"),
+        ("after the note", "0", "1"),
+        ("after the first move", "0", "2"),
+        ("after the second move", "0", "3"),
     ];
     let mut wrong: Vec<String> = Vec::new();
     for (point, before, after) in points {

@@ -186,6 +186,9 @@ mod sim_build_names;
 /// The swap that puts one dependency build in `target` and keeps the others apart.
 #[cfg(unix)]
 mod sim_build_swap;
+/// The same swap under a note cut short, a kill after a history of swaps and a second restore.
+#[cfg(unix)]
+mod sim_build_swap_hostile;
 /// The runtime census held to its own totals and to the source tree.
 mod sim_census_runtime;
 /// `check`'s report layer held fail-closed in both output modes.

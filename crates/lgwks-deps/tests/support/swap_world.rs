@@ -33,17 +33,17 @@ const ODD: [&str; 9] = [
     "dollar$HOME;`x`",
 ];
 
-/// Names a build is kept apart under: the keys real jobs pass, and keys an agent might invent.
+/// Names a build is kept apart under: the keys real jobs pass, and other slugs.
 pub(crate) const KEYS: [&str; 9] = [
     "feature-docs.rs",
     "doc-tests",
-    "bot saturation",
-    "glob*",
-    "-leading",
-    "\u{fc}ber",
-    "a$HOME",
-    "x$(touch injected)",
-    "`touch injected`",
+    "bot-saturation",
+    "storefront-ml",
+    "workspace-core",
+    "appcui",
+    "now",
+    "0",
+    "-a.b_c",
 ];
 
 /// What one step printed and whether bash exited zero.

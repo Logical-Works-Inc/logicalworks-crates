@@ -2,8 +2,9 @@
 //!
 //! Source: ADR 0127 point 4: `also-cache` is a cache key, which any job may choose, and the swap
 //! keeps builds in folders named by those keys beside its own. Requirement proved, through the
-//! committed scripts under bash: a build named for the job's own (`own`) or for a path (`x/y`)
-//! is refused before anything moves.
+//! committed scripts under bash: a build named for the job's own (`own`), for a path
+//! (`x/y`), or by anything but a lowercase slug is refused before anything moves: a line break
+//! splits the note that holds one name a line, and `Own` is the folder `own` on a macOS disk.
 
 use crate::replay::Failure;
 use crate::sim::Rng;
@@ -18,7 +19,22 @@ const SEED: u64 = 51_265_443;
 #[test]
 fn sim_a_name_the_scripts_cannot_hold_apart_is_refused_before_anything_moves() -> Result<(), Failure>
 {
-    for name in ["", ".", "..", "own", "x/y", "own/x", "../x"] {
+    for name in [
+        "",
+        ".",
+        "..",
+        "own",
+        "x/y",
+        "../x",
+        "a b",
+        "a\nb",
+        "tail\n",
+        "Own",
+        "Doc-Tests",
+        "caf\u{e9}",
+        "$(touch x)",
+        "*",
+    ] {
         for step in [KEEP, KEEP_TWO] {
             let world = World::new("names")?;
             let mut rng = Rng::new(SEED);
