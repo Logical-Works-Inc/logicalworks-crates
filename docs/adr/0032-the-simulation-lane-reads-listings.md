@@ -1,6 +1,7 @@
 # ADR 0032: the simulation lane reads listings, not archives
 
-Status: **accepted**, 2026-11-12. The Director's orders were "WHY THE FUCK R UR RUNS TAKING SO
+Status: **deprecated**, 2026-12-22: the quota this lane counted is gone, and its lanes, jobs and tests are deleted
+(#1271). Accepted 2026-11-12. The Director's orders were "WHY THE FUCK R UR RUNS TAKING SO
 LONG" and "sub 5 minute CI".
 
 Stakeholders: the Director; a contributor whose pull request runs the Linux bot-it shards.
@@ -53,10 +54,4 @@ Refines the simulation lane of ADR 0028's CI layout and the `simulation-evidence
 
 ## Verification
 
-- `sim_lane_split::the_simulation_lane_reads_listings_not_archives` refuses a workflow or lane
-  table that runs an archive again. It checks that every suite the waiter names is one listing
-  the lane reads, and that the upload keeps one-day retention.
-- `runners::tests::named_listings_are_read_as_files_and_only_none_lists_the_workspace` holds the
-  fallback.
-- The `gate-parity` lane holds the `simulation-listing` and `simulation-listings-ready` lanes to
-  `ci.yml`.
+None: the lane is deleted, and its tests with it.

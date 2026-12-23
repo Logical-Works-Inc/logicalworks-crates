@@ -335,7 +335,7 @@ runs:
         # rust-cache writes each path through Node's path.join, and actions/cache
         # hashes the strings: one `/` on Windows, a doubled separator or a `.`
         # segment is another version, so no restore (run 50131816703, #1362).
-        # norm is path.join's normalisation (tests: sim_base_paths).
+        # norm is path.join's normalisation.
         windows=false
         if [ "${RUNNER_OS}" = "Windows" ]; then windows=true; fi
         norm() {

@@ -1,15 +1,14 @@
 //! No workflow step idles on the hosted run.
 //!
 //! PR #1103's run on 6fe18a1 (2026-11-20) passed every test and failed its own
-//! wall rule, "run wall 301 s, limit 300 s", while `debug_e2e` and
-//! `simulation_evidence` each ended in `sleep 12` after their pass-line grep. A
+//! wall rule, "run wall 301 s, limit 300 s", while `debug_e2e` and one more
+//! check row each ended in `sleep 12` after their pass-line grep. A
 //! step's verdict is its exit status (GitHub's workflow syntax: a step that exits
 //! non-zero fails its job), so a sleep after the check decides nothing and every
 //! second of it lands on the critical path through `needs:`. This test reads
 //! every workflow and refuses a `sleep` command outside a loop. A sleep inside
-//! a bounded `for`/`while`/`until` loop is a poll on an event (the suite
-//! listings a sibling job uploads, which no GitHub event signals in-job); a
-//! sleep outside one waits on nothing.
+//! a bounded `for`/`while`/`until` loop is a poll or a retry's backoff; a sleep
+//! outside one waits on nothing.
 
 use std::error::Error;
 use std::fs;
@@ -259,36 +258,6 @@ fn the_logical_ci_job_drains_kache_after_the_engine_whatever_it_did() -> TestRes
         .find("      - name: Report the verdict\n")
         .ok_or("logical_ci.yml has no verdict report")?;
     assert!(at < report, "the drain runs after the verdict is reported");
-    Ok(())
-}
-
-/// Run 45448206410: the wait step saw bot-rest's listing in the REST answer at 17:27:09.15, and
-/// `download-artifact`, which reads its own listing, fetched 12 of 13 at 17:27:09.49, so the
-/// simulation lane could not run. The job fetches each listing by id from the answer it waited on.
-/// It fetches only this run's `SUITES`: with the bot rows routed off (ADR 0086), their listings
-/// are main's from the cache, and this run uploaded none to fetch.
-#[test]
-fn the_simulation_lane_fetches_the_listings_it_waited_for() -> TestResult {
-    let text = fs::read_to_string(workflows().join("ci.yml"))?;
-    let step = text
-        .split("- name: ")
-        .find(|step| step.starts_with("Wait for and fetch the Linux suite listings"))
-        .ok_or("ci.yml has no step that waits for and fetches the suite listings")?;
-    for part in [
-        "actions/runs/${GITHUB_RUN_ID}/artifacts?per_page=100",
-        "for suite in ${SUITES}; do",
-        "dir=\"nextest-listing/nextest-listing-${suite}-Linux\"",
-        "id=\"${before##*\\\"id\\\":}\"",
-        "/actions/artifacts/${id}/zip",
-        "file=\"${dir}/listing.json\"",
-        "test -s \"${file}\"",
-    ] {
-        assert!(step.contains(part), "the listing step lost `{part}`");
-    }
-    assert!(
-        !text.contains("pattern: nextest-listing-*-Linux"),
-        "a second listing of the artifacts can miss one the wait saw"
-    );
     Ok(())
 }
 

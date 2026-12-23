@@ -2,8 +2,7 @@
 //!
 //! One link and one test-binary start per crate instead of one per file.
 //! Each former `tests/<name>.rs` is the module `<name>` here, so a filter on
-//! `test(/^<name>::/)` selects what `--test <name>` used to, and the
-//! `sim_*` module paths are what the simulation-evidence lane counts.
+//! `test(/^<name>::/)` selects what `--test <name>` used to.
 //! Tests that must own their process stay separate binaries beside this
 //! directory; the crate's Cargo.toml or the PR names each and why.
 //!
@@ -15,8 +14,7 @@
 //! fixture, which is what one CI job builds. Compiling this binary whole took
 //! about 110 s of a 4-vCPU job's 300 s (68bef2d12), so each job builds one
 //! group, and the groups are balanced by each module's measured test time.
-//! Module paths do not change, so `test(/^<name>::/)` and the `sim_*` count
-//! hold in either build.
+//! Module paths do not change, so `test(/^<name>::/)` holds in either build.
 
 // Fixtures more than one module uses, declared here once: a file loaded as
 // a module twice is two copies of every type in it, and clippy refuses it.
@@ -537,8 +535,6 @@ mod sim_review_wire;
 #[cfg(all(feature = "rt", feature = "time", feature = "sync"))]
 #[cfg(any(not(lwc_it_group), lwc_it_group = "g7"))]
 mod sim_rt_front_door;
-#[cfg(any(not(lwc_it_group), lwc_it_group = "g3"))]
-mod sim_run_boundaries;
 #[cfg(all(feature = "script", any(not(lwc_it_group), lwc_it_group = "g8")))]
 mod sim_run_events;
 #[cfg(all(feature = "ecs", feature = "wire"))]
@@ -580,9 +576,6 @@ mod sim_serve_hop;
 mod sim_skew;
 #[cfg(all(feature = "ecs", feature = "wire"))]
 #[cfg(any(not(lwc_it_group), lwc_it_group = "g7"))]
-mod sim_source_matrix;
-#[cfg(all(feature = "ecs", feature = "wire"))]
-#[cfg(any(not(lwc_it_group), lwc_it_group = "g7"))]
 mod sim_spec_materialize;
 #[cfg(any(not(lwc_it_group), lwc_it_group = "g3"))]
 mod sim_stability;
@@ -617,8 +610,6 @@ mod sim_tenancy_flood;
 mod sim_tenancy_model;
 #[cfg(any(not(lwc_it_group), lwc_it_group = "g7"))]
 mod sim_tenancy_scope;
-#[cfg(any(not(lwc_it_group), lwc_it_group = "g6"))]
-mod sim_tenant_delivery;
 #[cfg(all(feature = "ecs", feature = "wire"))]
 #[cfg(any(not(lwc_it_group), lwc_it_group = "g4"))]
 mod sim_tenant_journal_kill;

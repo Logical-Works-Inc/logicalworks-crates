@@ -40,7 +40,7 @@ Each row below is a change and what must land in the same commit, or a lane refu
 
 - A module of `crates/lgwks-deps/tests/it/` is registered in its `main.rs`, and the `lgwks_runtime` suite's is the same with a shard group: `#[cfg(any(not(lwc_it_group), lwc_it_group = "gN"))]`.
 - Drive the shipped binary or the public API, and assert what a user sees. A unit test alone proves little.
-- At least half the tests are simulations, in a `sim_` module where one seed drives every draw, and the same seed gives the same trace. The `simulation-evidence` lane counts them.
+- Simulate where the behaviour depends on order, time or faults: one seed drives every draw, and the same seed gives the same trace. No share of tests is owed (`skills/lgwks-test-on-the-rails/SKILL.md`).
 - No sleep, no wall clock and no unseeded randomness. A test cites what it derives from, and names the failure it would catch.
 - Tests use `Result` and `?`, not `unwrap`.
 

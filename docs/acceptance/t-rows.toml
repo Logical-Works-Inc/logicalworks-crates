@@ -428,8 +428,7 @@ gap = ""
 tests = [
   "it::spec_materialize::traces::one_chain_traces_match_t25",
   "it::spec_materialize::traces::two_entries_in_one_chain_trace_in_declaration_order",
-  "it::sim_spec_materialize::spec_replay_0000",
-  "it::sim_spec_materialize::spec_replay_0001",
+  "it::sim_spec_materialize::generated_specs_admit_exactly_their_injected_needs",
   "it::ephemeral::a_minted_id_round_trips_through_its_wire_form",
   "it::proposal::an_unknown_operation_is_refused_whatever_asked_for_it",
 ]

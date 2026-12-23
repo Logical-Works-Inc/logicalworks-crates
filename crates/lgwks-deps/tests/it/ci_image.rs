@@ -117,7 +117,7 @@ fn drift(pins: &Pins<'_>) -> Vec<String> {
     if ci
         .matches("image: ${{ needs.changes.outputs.image }}")
         .count()
-        != 2
+        != 1
     {
         found.push("a containered job does not take its image from the changes job".to_owned());
     }

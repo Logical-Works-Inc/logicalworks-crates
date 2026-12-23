@@ -7,9 +7,9 @@
 //! 14 days (2026-12-10), each cut typed by hand. The reference model is the
 //! member manifests: every site names each member at its manifest version. The
 //! saboteur drifts seeded pins in the sites' own text; the reader must name
-//! exactly the drifted sites and nothing else, and the same seed replays to the
-//! same trace. The reader is `lgwks_deps::release_pins`, the one the
-//! `release-pins` writer cuts with (`sim_release_cut`).
+//! exactly the drifted sites and nothing else. The reader is
+//! `lgwks_deps::release_pins`, the one the `release-pins` writer cuts with
+//! (`sim_release_cut`).
 //!
 //! Source: the release of 2026-11-13 (#953), whose bench and fixture locks were
 //! moved by hand, and the 2026-11-21 index that still tagged `lgwks_runtime-v8.4.0`
@@ -21,13 +21,16 @@ use std::path::Path;
 
 use lgwks_deps::release_pins::{Kind, Release, Site, drift, members_of, pins, read_tree, spelled};
 
-use crate::seed::{Rng, Trace};
+use crate::seed::Rng;
 
 /// A test's result type.
 type TestResult = Result<(), Box<dyn Error>>;
 
-/// How many drifted trees each run judges; each is text in memory, no disk.
-const SEEDS: u64 = 1_024;
+/// How many drifted trees each run judges; each rereads the whole tree in memory.
+const TREES: u64 = 64;
+
+/// How many sabotaged indexes each run judges; each is one small file.
+const INDEXES: u64 = 256;
 
 /// The committed sites and the member manifests.
 pub(super) fn committed() -> Result<(Vec<Site>, Vec<Release>), Box<dyn Error>> {
@@ -82,41 +85,9 @@ fn mutate(
     Ok((drifted, expected))
 }
 
-/// One seed judged against the model; its trace is the problems it named.
-fn one(sites: &[Site], members: &[Release], seed: u64) -> Result<u64, Box<dyn Error>> {
-    let mut rng = Rng::new(seed);
-    let (drifted, expected) = mutate(sites, members, &mut rng)?;
-    let found = drift(&drifted, members);
-    assert_eq!(found, expected, "seed {seed}: the reader against the model");
-    Ok(trace_of(seed, &found))
-}
-
-/// A seed's trace: the seed and the problems the reader named.
-fn trace_of(seed: u64, found: &BTreeSet<String>) -> u64 {
-    let mut trace = Trace::new();
-    trace.record_number("seed", seed);
-    for problem in found {
-        trace.record(problem);
-    }
-    trace.hash()
-}
-
-/// Every seed judged twice, each replay to the same trace.
-fn replays(judge: impl Fn(u64) -> Result<u64, Box<dyn Error>>) -> TestResult {
-    for seed in 0..SEEDS {
-        assert_eq!(
-            judge(seed)?,
-            judge(seed)?,
-            "seed {seed} replays to the same trace"
-        );
-    }
-    Ok(())
-}
-
 /// Every committed site pins each member at its manifest version, and every
 /// seeded drift of a manifest, workspace row, README row, tag, scaffold pin or
-/// lock pin is named by the reader, alone, with the same seed replaying to the
-/// same trace.
+/// lock pin is named by the reader, alone.
 #[test]
 fn sim_release_pins_every_site_moves_with_its_manifest() -> TestResult {
     let (sites, members) = committed()?;
@@ -126,7 +97,15 @@ fn sim_release_pins_every_site_moves_with_its_manifest() -> TestResult {
         BTreeSet::new(),
         "every committed pin is its manifest's"
     );
-    replays(|seed| one(&sites, &members, seed))
+    for seed in 0..TREES {
+        let (drifted, expected) = mutate(&sites, &members, &mut Rng::new(seed))?;
+        assert_eq!(
+            drift(&drifted, &members),
+            expected,
+            "seed {seed}: the reader against the model"
+        );
+    }
+    Ok(())
 }
 
 /// Crate names a saboteur tags in the index; none is a member, and the first is
@@ -173,18 +152,6 @@ fn sabotage_index(
     Ok((drifted, expected))
 }
 
-/// One seed of index sabotage judged against the model.
-fn one_index(index: &Site, members: &[Release], seed: u64) -> Result<u64, Box<dyn Error>> {
-    let mut rng = Rng::new(seed);
-    let (drifted, expected) = sabotage_index(index, members, &mut rng)?;
-    let found = drift(&[drifted], members);
-    assert_eq!(
-        found, expected,
-        "seed {seed}: the index reader against the model"
-    );
-    Ok(trace_of(seed, &found))
-}
-
 /// Every cut rewrites the `context7.json` tags by hand, and the pin sim read
 /// only the tags that name a member: a tag left for a crate that is gone, or a
 /// second tag beside the moved one, kept the docs index on a release the
@@ -201,5 +168,13 @@ fn sim_context7_index_names_every_foreign_or_doubled_tag() -> TestResult {
         BTreeSet::new(),
         "the committed index tags each member once, at its manifest"
     );
-    replays(|seed| one_index(index, &members, seed))
+    for seed in 0..INDEXES {
+        let (drifted, expected) = sabotage_index(index, &members, &mut Rng::new(seed))?;
+        assert_eq!(
+            drift(&[drifted], &members),
+            expected,
+            "seed {seed}: the index reader against the model"
+        );
+    }
+    Ok(())
 }

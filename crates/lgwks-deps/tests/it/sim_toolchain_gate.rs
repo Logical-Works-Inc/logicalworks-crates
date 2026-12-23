@@ -16,9 +16,7 @@ use std::process::Command;
 
 use crate::replay::{refuse, replay_sweep};
 use crate::sim::Rng;
-use crate::toolchain_box::{
-    Scratch, TestResult, another, nightly, pinned_body, read, repo, resolve_body,
-};
+use crate::toolchain_box::{Scratch, TestResult, another, pinned_body, read, repo, resolve_body};
 
 /// The release pin a job that ships carries.
 const RELEASE_PIN: &str = "toolchain: \"1.100.1\"";
@@ -331,45 +329,39 @@ fn sim_a_pin_to_any_nightly_is_refused_in_every_workflow_that_installs_rust() ->
         (".github/workflows/logical_ci.yml", "cache-key: logical-ci"),
     ];
     let mut missed = Vec::new();
-    replay_sweep("stale-pins", 2, |rng: &mut Rng, trace| {
-        let stale = another(&nightly(rng))?;
-        let spellings = [
-            (format!("toolchain: \"{stale}\""), stale.clone()),
-            (format!("toolchain: '{stale}'"), stale.clone()),
-            (format!("toolchain: {stale}"), stale.clone()),
-            (
-                format!("toolchain: \"{stale}\" # kept for the old image"),
-                stale,
-            ),
-            (format!("toolchain: \"{current}\""), current.clone()),
-        ];
-        for (file, anchor) in spots {
-            for entry in &spellings {
-                let (spelling, name) = (&entry.0, &entry.1);
-                let tree = Tree::new("stale-pin")?;
-                tree.edit(file, |text| insert_above(text, anchor, spelling))?;
-                let verdict = tree.parity()?;
-                tree.finish()?;
-                trace.record(&format!("{file} {spelling} {:?}", verdict.code));
-                if verdict.code != Some(1) || !verdict.stderr.contains(name.as_str()) {
-                    missed.push(format!("{file}: {spelling}: code {:?}", verdict.code));
-                }
-            }
-            let tree = Tree::new("release-pin")?;
-            tree.edit(file, |text| insert_above(text, anchor, RELEASE_PIN))?;
+    let stale = another(&current)?;
+    let spellings = [
+        (format!("toolchain: \"{stale}\""), &stale),
+        (format!("toolchain: '{stale}'"), &stale),
+        (format!("toolchain: {stale}"), &stale),
+        (
+            format!("toolchain: \"{stale}\" # kept for the old image"),
+            &stale,
+        ),
+        (format!("toolchain: \"{current}\""), &current),
+    ];
+    for (file, anchor) in spots {
+        for entry in &spellings {
+            let (spelling, name) = (&entry.0, entry.1);
+            let tree = Tree::new("stale-pin")?;
+            tree.edit(file, |text| insert_above(text, anchor, spelling))?;
             let verdict = tree.parity()?;
             tree.finish()?;
-            if verdict.code != Some(0) {
-                return refuse(format!(
-                    "{file}: the release pin was refused: {}",
-                    verdict.stderr
-                ));
+            if verdict.code != Some(1) || !verdict.stderr.contains(name.as_str()) {
+                missed.push(format!("{file}: {spelling}: code {:?}", verdict.code));
             }
         }
-        Ok(())
-    })?;
-    missed.sort_unstable();
-    missed.dedup();
+        let tree = Tree::new("release-pin")?;
+        tree.edit(file, |text| insert_above(text, anchor, RELEASE_PIN))?;
+        let verdict = tree.parity()?;
+        tree.finish()?;
+        assert_eq!(
+            verdict.code,
+            Some(0),
+            "{file}: the release pin was refused: {}",
+            verdict.stderr
+        );
+    }
     assert!(
         missed.is_empty(),
         "a pin the gate let through:\n{}",

@@ -276,9 +276,8 @@ fn child_env_from(
     // `cargo run` exports the launched crate's description (`CARGO_PKG_*`,
     // `CARGO_MANIFEST_DIR`) to `ci-local`, and a lane's nested `cargo` took it for
     // its own: Cargo fingerprints those values, so every workspace crate that
-    // reads one was rebuilt. The `simulation-evidence` lane's `nextest list` spent
-    // 35 s on that rebuild locally and 55 to 112 s on the runners, and the Build
-    // job hit its 5-minute limit (run 38776238519).
+    // reads one was rebuilt: 35 s locally and 55 to 112 s on the runners, and the
+    // Build job hit its 5-minute limit (run 38776238519).
     forget_launched_crate(&mut env);
     // A pre-commit hook exports the repository it runs in (githooks(5)),
     // absolute in a worktree, and a lane's fixture `git init` under it turned
@@ -288,15 +287,21 @@ fn child_env_from(
         env.remove(name);
     }
     let existing = path_of(&env);
-    if let Some(home) = env.get("HOME") {
+    // An empty `HOME` or `PATH` would leave a relative or empty entry, which a
+    // shell reads as the checkout under test.
+    if let Some(home) = env.get("HOME").filter(|home| !home.is_empty()) {
         let cargo = Path::new(home).join(".cargo").join("bin");
-        env.insert("PATH".to_owned(), format!("{}:{existing}", cargo.display()));
+        let path = if existing.is_empty() {
+            cargo.display().to_string()
+        } else {
+            format!("{}:{existing}", cargo.display())
+        };
+        env.insert("PATH".to_owned(), path);
     }
     // A caller that already chose incremental compilation keeps its choice: cargo
     // fingerprints the setting, so a lane that forced `0` over the workflow's `1`
-    // rebuilt every workspace test target the earlier steps had just built. The
-    // `simulation-evidence` lane's `nextest list` spent 2 m 43 s on that rebuild
-    // and the Build job hit its 5-minute limit (run 38407172423).
+    // rebuilt every workspace test target the earlier steps had just built, for
+    // 2 m 43 s, and the Build job hit its 5-minute limit (run 38407172423).
     env.entry("CARGO_INCREMENTAL".to_owned())
         .or_insert_with(|| "0".to_owned());
     env.insert("CARGO_TERM_COLOR".to_owned(), "never".to_owned());
@@ -328,7 +333,6 @@ pub(super) fn run_builtin(name: &str, context: &Context<'_>) -> Result<Verdict, 
         "readme-quickstart" => builtins::readme_quickstart(context),
         "skill-hygiene" => skill_hygiene::skill_hygiene(context),
         "debug-e2e" => runners::debug_e2e(context),
-        "simulation-evidence" => runners::simulation_evidence(context),
         _ => Ok(Verdict {
             code: 2,
             detail: format!("unknown builtin {name:?}"),
@@ -480,9 +484,6 @@ pub(super) fn run_lane(
 }
 
 #[cfg(test)]
-mod sim_env;
-
-#[cfg(test)]
 mod tests {
     use super::{child_env_from, flag};
     use crate::toml_subset::{list, read_tables, text};
@@ -523,6 +524,63 @@ mod tests {
             verdict.detail
         );
         Ok(())
+    }
+
+    /// The whole environment, so a variable a lane gains or loses fails here.
+    #[test]
+    fn a_lane_gets_exactly_this_environment() {
+        let map = |pairs: &[(&str, &str)]| -> BTreeMap<String, String> {
+            pairs
+                .iter()
+                .map(|&(name, value)| (name.to_owned(), value.to_owned()))
+                .collect()
+        };
+        let full = map(&[
+            ("HOME", "/sim/user"),
+            ("PATH", "/usr/bin:/bin"),
+            ("RUST_BACKTRACE", "full"),
+            ("CARGO_TERM_COLOR", "always"),
+            ("TMPDIR", "/tmp/old"),
+            ("CARGO_TARGET_DIR", "/old/target"),
+            ("EXTRA", "kept"),
+        ]);
+        let scratch = std::path::Path::new("/scratch");
+        let target = std::path::Path::new("/target");
+        assert_eq!(
+            child_env_from(full, Some(scratch), Some(target)),
+            map(&[
+                ("HOME", "/sim/user"),
+                ("PATH", "/sim/user/.cargo/bin:/usr/bin:/bin"),
+                ("RUST_BACKTRACE", "full"),
+                ("CARGO_TERM_COLOR", "never"),
+                ("CARGO_INCREMENTAL", "0"),
+                ("TMPDIR", "/scratch/"),
+                ("CARGO_TARGET_DIR", "/target"),
+                ("EXTRA", "kept"),
+            ])
+        );
+        let homeless = map(&[("PATH", "/usr/bin"), ("TMPDIR", "/tmp/old")]);
+        assert_eq!(
+            child_env_from(homeless, None, None),
+            map(&[
+                ("PATH", "/usr/bin"),
+                ("RUST_BACKTRACE", "1"),
+                ("CARGO_TERM_COLOR", "never"),
+                ("CARGO_INCREMENTAL", "0"),
+                ("TMPDIR", "/tmp/old"),
+            ])
+        );
+        for (home, path, seen) in [
+            ("", "/usr/bin", "/usr/bin"),
+            ("/sim/user", "", "/sim/user/.cargo/bin"),
+        ] {
+            let given = map(&[("HOME", home), ("PATH", path)]);
+            assert_eq!(
+                child_env_from(given, None, None).get("PATH"),
+                Some(&seen.to_owned()),
+                "HOME {home:?} and PATH {path:?} add no entry the checkout answers"
+            );
+        }
     }
 
     #[test]

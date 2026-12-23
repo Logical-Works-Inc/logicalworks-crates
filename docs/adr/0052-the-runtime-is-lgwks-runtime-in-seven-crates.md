@@ -86,6 +86,6 @@ lgwks_std
 ## Verification
 
 - The `doc-governance` lane (`check-docs`) holds this record's fields.
-- `sim_the_adr_index_names_every_dropped_repeated_and_stale_row` holds its index row.
+- `the_adr_index_links_every_record_once` holds its index row.
 - Until N12 (#999) lands its edge-list test, decision 6 is `review only`, owner the agent of N12, dated 2026-11-14.
   `tests/it/core_boundary.rs` keeps holding ADR 0006 decision 4 until then.

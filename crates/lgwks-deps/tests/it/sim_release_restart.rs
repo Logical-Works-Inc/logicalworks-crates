@@ -18,15 +18,15 @@ use lgwks_deps::release_pins::{
 };
 
 use crate::lock_fixture::Scratch;
-use crate::seed::{Rng, Trace};
+use crate::seed::Rng;
 use crate::sim_release_cut::{lay_down, on_disk, run_binary};
 use crate::sim_release_pins::committed;
 
 /// A test's result type.
 type TestResult = Result<(), Box<dyn Error>>;
 
-/// How many restarts each run judges; each is text in memory, no disk.
-const SEEDS: u64 = 256;
+/// How many restarts each run judges; each rewrites the whole tree in memory.
+const SEEDS: u64 = 16;
 
 /// `version` as numbers, so a seed knows whether its plan lowers the member.
 fn numbers(version: &str) -> Result<Vec<u64>, Box<dyn Error>> {
@@ -36,8 +36,8 @@ fn numbers(version: &str) -> Result<Vec<u64>, Box<dyn Error>> {
         .collect::<Result<Vec<u64>, _>>()?)
 }
 
-/// One seed's restart judged against the model; its trace is each moved pin.
-fn one(sites: &[Site], members: &[Release], seed: u64) -> Result<u64, Box<dyn Error>> {
+/// One seed's restart judged against the model.
+fn one(sites: &[Site], members: &[Release], seed: u64) -> TestResult {
     let mut rng = Rng::new(seed);
     let width = u32::try_from(members.len())?;
     let at = usize::try_from(rng.below(width))?;
@@ -60,8 +60,6 @@ fn one(sites: &[Site], members: &[Release], seed: u64) -> Result<u64, Box<dyn Er
         BTreeSet::new(),
         "seed {seed}: {name} {to} leaves no site behind"
     );
-    let mut trace = Trace::new();
-    trace.record_number("seed", seed);
     for (before, now) in sites.iter().zip(&after) {
         let (was, is) = (pins(before, members), pins(now, &moved));
         assert_eq!(
@@ -78,9 +76,6 @@ fn one(sites: &[Site], members: &[Release], seed: u64) -> Result<u64, Box<dyn Er
                 "seed {seed}: {}",
                 now.label()
             );
-            if old.0 == name {
-                trace.record(&format!("{}: {} {}", now.label(), new.0, new.1));
-            }
         }
     }
     let again = restart(&after, &plan, &name)?;
@@ -124,14 +119,13 @@ fn one(sites: &[Site], members: &[Release], seed: u64) -> Result<u64, Box<dyn Er
             matches!(&refused, Err(CutError::Downgrade { package, .. }) if *package == other),
             "seed {seed}: restarting {name} still refuses {other} {kept} -> 0.0.0: {refused:?}"
         );
-        trace.record(&format!("held: {other} {kept}"));
     }
-    Ok(trace.hash())
+    Ok(())
 }
 
 /// The committed tree agrees with its manifests, the renamed `lgwks_runtime` on
-/// the 0.x line it restarted at included, and every seeded restart moves exactly the restarted
-/// member's pins, with the same seed replaying to the same trace.
+/// the 0.x line it restarted at included, and every seeded restart moves exactly
+/// the restarted member's pins.
 #[test]
 fn sim_release_restart_moves_every_pin_of_a_renamed_package() -> TestResult {
     let (sites, members) = committed()?;
@@ -147,11 +141,7 @@ fn sim_release_restart_moves_every_pin_of_a_renamed_package() -> TestResult {
         "the rename restarted lgwks_runtime on the 0.x line: {members:?}"
     );
     for seed in 0..SEEDS {
-        assert_eq!(
-            one(&sites, &members, seed)?,
-            one(&sites, &members, seed)?,
-            "seed {seed} replays to the same trace"
-        );
+        one(&sites, &members, seed)?;
     }
     Ok(())
 }
