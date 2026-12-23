@@ -639,7 +639,7 @@ jobs:
   # 45462381296, 0 of 573 from cache). A cancelled queue run still uploads what
   # it compiled.
   workspace_all_targets:
-    name: Build all workspace targets, scaffolded apps and doc tests
+    name: Build all workspace targets and scaffolded apps
     needs: changes
     if: needs.changes.outputs.code == 'true' && github.event_name != 'pull_request'
     runs-on: ubuntu-24.04-arm
@@ -654,7 +654,6 @@ jobs:
           # Its own key: `workspace` is the container build of tests_linux,
           # another rustc, so this job restored it and compiled all 218 crates
           # cold on every run (runs 45430022570, 45434287873, ADR 0086).
-          also-cache: doc-tests
           cache-key: all-targets
           # As the Linux rows: through it the apps took 143 s against 79 s (run 51265442985).
           kache: ${{ github.event_name == 'push' && 'true' || 'false' }}
@@ -698,13 +697,6 @@ jobs:
           set -euo pipefail
           targets=$(cargo metadata --locked --format-version 1 --no-deps | jq -r '[.packages[] | select(.name == "lgwks_runtime") | .targets[] | select(.kind == ["test"]) | .name] | sort | join(" ")')
           test "$targets" = "ecs_tick heap_baseline it process_job sim_deep_cancel sim_review_path t03_non_yielding"
-      # The test profile: under `ci-bot` lgwks_runtime's doc tests took 222 s against 25 s
-      # (runs 51260749814 and 51257252674).
-      - uses: ./.github/actions/use-build
-        with:
-          build: doc-tests
-      - name: Doc tests
-        run: cargo test --workspace --doc --locked
       - name: Upload the compile cache
         if: ${{ always() }}
         uses: ./.github/actions/kache-report
@@ -904,7 +896,7 @@ jobs:
 
   # The standalone consumer packages of the lgwks_deps storefront.
   storefront-matrix:
-    name: Storefront consumers (${{ matrix.part }})
+    name: Storefront consumers and doc tests (${{ matrix.part }})
     needs: changes
     if: needs.changes.outputs.code == 'true' && github.event_name != 'pull_request'
     runs-on: ubuntu-24.04-arm
@@ -914,7 +906,7 @@ jobs:
       matrix:
         include:
           - { part: consumers-1, partition: "slice:1/2" }
-          - { part: consumers-2, partition: "slice:2/2" }
+          - { part: consumers-2, partition: "slice:2/2", also: doc-tests }
     steps:
       - uses: actions/checkout@v7.0.1
       - name: Pin Rust nightly
@@ -923,6 +915,7 @@ jobs:
           # One entry for both halves held the first saver's crates alone, so the other
           # compiled its own on every run (run 51257252674).
           also-cache: storefront
+          also-cache-2: ${{ matrix.also }}
           cache-key: ${{ matrix.part }}
           kache: "false"
           nextest: "true"
@@ -932,6 +925,19 @@ jobs:
         env:
           PARTITION: ${{ matrix.partition }}
         run: cargo nextest run --locked -p lgwks_deps --test storefront_consumers ${PARTITION:+--partition $PARTITION}
+      # The test profile: under `ci-bot` lgwks_runtime's doc tests took 222 s against 25 s
+      # (runs 51260749814 and 51257252674).
+      - uses: ./.github/actions/use-build
+        if: matrix.part == 'consumers-2'
+        with:
+          build: doc-tests
+      # Here and not beside the all-targets build: a change to lgwks_std rebuilds that job
+      # whole, and with the doc tests it ran 313 s (run 51275353359).
+      - name: Doc tests
+        if: matrix.part == 'consumers-2'
+        env:
+          RUSTC_WORKSPACE_WRAPPER: ""
+        run: cargo test --workspace --doc --locked
       - name: Upload the compile cache
         if: ${{ always() }}
         uses: ./.github/actions/kache-report

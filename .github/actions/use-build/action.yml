@@ -21,12 +21,12 @@ runs:
         set -euo pipefail
         builds="${RUNNER_TEMP}/lgwks-builds"
         note="${RUNNER_TEMP}/lgwks-build-note"
-        start="${RUNNER_TEMP}/lgwks-build-start"
+        origin="${RUNNER_TEMP}/lgwks-build-origin"
         case "${KEY}" in
           "" | . | .. | */*) echo "'${KEY}' names no build, so target stays as it is"; exit 0 ;;
         esac
         # The build a job with none of its own started from is its own from then on.
-        if [ -f "${start}" ] && [ "$(cat "${start}")" = "${KEY}" ]; then KEY=own; fi
+        if [ -f "${origin}" ] && [ "$(cat "${origin}")" = "${KEY}" ]; then KEY=own; fi
         holds=""
         if [ -d target ]; then
           holds=own

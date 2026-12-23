@@ -497,7 +497,7 @@ fn a_long_build_runs_in_the_job_that_restores_its_cache() -> TestResult {
         (
             "          build: doc-tests\n",
             "          build: own\n",
-            "workspace_all_targets builds for doc-tests and holds [\"all-targets\"]",
+            "storefront-matrix builds for doc-tests and holds [\"${{ matrix.part }}\"]",
         ),
         (
             "cache-key: ${{ matrix.part }}\n",

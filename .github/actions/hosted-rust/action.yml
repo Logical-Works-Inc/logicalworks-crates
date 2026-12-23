@@ -475,7 +475,7 @@ runs:
         if [ -d "${builds}/own" ]; then
           mv "${builds}/own" "${WORKSPACE}/target"
         elif [ -d "${builds}/${KEY}" ]; then
-          printf '%s' "${KEY}" > "${RUNNER_TEMP}/lgwks-build-start"
+          printf '%s' "${KEY}" > "${RUNNER_TEMP}/lgwks-build-origin"
           mv "${builds}/${KEY}" "${WORKSPACE}/target"
           echo "no build of the job's own: it starts from ${KEY}"
         fi

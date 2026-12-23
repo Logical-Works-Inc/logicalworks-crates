@@ -68,7 +68,7 @@ Ours beats Rust's PR loop by 10x on wall (236 s against about 40 min) and keeps 
    routed off still starts a runner, so a `queue` field on the row could not hold the budget.
 3. The doc tests, the no-default suite and every lint past the workspace's join QUEUE_ONLY.
 4. Jobs merge over one runner and toolchain. A merged job reads the other jobs' caches, each in a folder of its own
-   (`also-cache`), until the lockfile moves, then saves one build. The doc tests run in the all-targets job.
+   (`also-cache`), until the lockfile moves, then saves one build. The doc tests run beside the consumers.
 5. The consumers, targets and lints skip kache: a hit cost 1.1 s, a compile 0.5 s (run 51257252674).
 6. The `main` ruleset requires the merge queue, so every QUEUE_ONLY job and `queue` row passes before a commit lands.
 7. The Linux rows compile through kache only on a `main` push. Through it a slice built in 229 s against 63 s
