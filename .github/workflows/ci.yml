@@ -875,6 +875,9 @@ jobs:
           cache-key: docs
           save-cache: "false"
           components: clippy
+          # 518 hits at 1.6 s each gave back 0.3x in compile work, and the run passed
+          # its wall limit on this job alone (run 51362087360).
+          kache: "false"
       - name: Doc build with broken-link denial
         run: ./scripts/doc-lanes.sh all-features
       - name: Doc build without default features
