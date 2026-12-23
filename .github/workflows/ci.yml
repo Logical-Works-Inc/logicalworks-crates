@@ -720,8 +720,6 @@ jobs:
       - name: Pin Rust nightly
         uses: ./.github/actions/hosted-rust
         with:
-          # The doc tests' build, until main has saved one that holds both.
-          also-cache: ${{ github.event_name != 'pull_request' && 'doc-tests' || '' }}
           cache-key: gate
           components: clippy, rustfmt
           nextest: "true"
@@ -922,7 +920,6 @@ jobs:
         with:
           # One entry for both halves held the first saver's crates alone, so the other
           # compiled its own on every run (run 51257252674).
-          also-cache: storefront
           cache-key: ${{ matrix.part }}
           kache: "false"
           nextest: "true"
