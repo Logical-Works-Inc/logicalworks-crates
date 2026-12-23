@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use super::lock::Rows;
 use super::{CiteError, Collected, MAX_DEPTH, fail, read};
 
 /// The extensions the guides cite.
@@ -295,9 +296,43 @@ fn line_at(lines: &[String], number: u64) -> Option<&String> {
     }
 }
 
-/// Checks one citation against its file, recording entries and failures.
-fn check_citation(page: &str, citation: &Citation, lines: &[String], collected: &mut Collected) {
+/// The one-based line `pinned` moved to: `None` while it still stands at
+/// `number`, and when the file holds it nowhere or more than once.
+fn moved_to(lines: &[String], pinned: &str, number: u64) -> Option<usize> {
+    if line_at(lines, number).is_some_and(|line| line.trim() == pinned) {
+        return None;
+    }
+    let mut holding = lines
+        .iter()
+        .zip(1_usize..)
+        .filter(|held| held.0.trim() == pinned);
+    let (_, line) = holding.next()?;
+    holding.next().is_none().then_some(line)
+}
+
+/// Checks one citation against its file and the text `locked` pinned for it,
+/// recording entries and failures.
+fn check_citation(
+    page: &str,
+    citation: &Citation,
+    lines: &[String],
+    locked: &Rows,
+    collected: &mut Collected,
+) {
     for number in line_numbers(&citation.spec) {
+        let key = (citation.path.clone(), number);
+        if let Some(pinned) = locked.get(&key)
+            && let Some(line) = moved_to(lines, pinned, number)
+        {
+            collected.moved.insert(key.clone(), line);
+            collected.entries.insert(key.clone(), pinned.clone());
+            collected
+                .sites
+                .entry(key)
+                .or_default()
+                .push(page.to_owned());
+            continue;
+        }
         let Some(cited_line) = line_at(lines, number) else {
             collected.failures.push(format!(
                 "{page}: {} — line {number} is outside the file (it has {})",
@@ -321,7 +356,6 @@ fn check_citation(page: &str, citation: &Citation, lines: &[String], collected: 
             ));
             continue;
         }
-        let key = (citation.path.clone(), number);
         collected
             .entries
             .insert(key.clone(), cited_line.trim().to_owned());
@@ -333,11 +367,13 @@ fn check_citation(page: &str, citation: &Citation, lines: &[String], collected: 
     }
 }
 
-/// Walks the documentation and reads each cited line.
-pub(super) fn collect(root: &Path) -> Result<Collected, CiteError> {
+/// Walks the documentation and reads each cited line, following a text
+/// `locked` pinned to where it stands now.
+pub(super) fn collect(root: &Path, locked: &Rows) -> Result<Collected, CiteError> {
     let mut collected = Collected {
         entries: BTreeMap::new(),
         sites: BTreeMap::new(),
+        moved: BTreeMap::new(),
         skipped: Vec::new(),
         failures: Vec::new(),
     };
@@ -354,7 +390,7 @@ pub(super) fn collect(root: &Path) -> Result<Collected, CiteError> {
                 .entry(citation.path.clone())
                 .or_insert_with(|| cited_lines(root, &citation.path));
             match lines.as_ref() {
-                Some(lines) => check_citation(&page, &citation, lines, &mut collected),
+                Some(lines) => check_citation(&page, &citation, lines, locked, &mut collected),
                 None => collected
                     .failures
                     .push(format!("{page}: {} — no such file", citation.whole)),

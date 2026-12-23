@@ -21,7 +21,7 @@ To read one failed job, run `gh run view <run-id> --log-failed`.
 | `catalog` | A row whose file or feature is gone, an owner with no row, or a stale render | Fix `contract/CATALOG.toml`, then run the `--write` form of the `catalog` binary |
 | `doc-governance` | An ADR field missing, a page's shape, a long sentence or a dead link | Fix the page. It judges pages changed since `origin/main` |
 | `llms-txt` | A page with no row, or a stale `llms.txt` | Add the row to `docs/README.md`, then run `cargo run --locked -p lgwks_deps --bin llms-txt` |
-| `doc-citations` | A cited `path:line` whose text moved | Fix the guide, or run `cargo run --locked -p lgwks_deps --bin check-doc-citations -- --update` and read what it prints |
+| `doc-citations` | A cited `path:line` whose text changed or is gone | Fix the guide, or run `cargo run --locked -p lgwks_deps --bin check-doc-citations -- --update` and read what it prints |
 | `std-first` | A `pub` over its ceiling, a stale ceiling, a Rust doc block over its cap, a hand-rolled capability or an undeclared crate | Change `contract/PUBLIC_SURFACE.toml` or use the owner the refusal names |
 | `deps-register` | An edge with no approval, an approval with no edge, or a missing exit | `skills/lgwks-dependency-admission/SKILL.md` |
 | `lockfile` | A lock that is out of date | Update it, then move every nested lock too: `skills/lgwks-release/SKILL.md` |
