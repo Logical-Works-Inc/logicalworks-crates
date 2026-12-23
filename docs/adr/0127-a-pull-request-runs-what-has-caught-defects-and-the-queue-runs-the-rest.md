@@ -1,10 +1,10 @@
 # ADR 0127: a pull request runs what has caught defects, and the merge queue runs the rest
 
-Status: **accepted**, 2026-12-15.
+Status: **accepted**, 2026-12-15; the job budget amended on the Director's order, 2026-12-22 (#1411).
 Approved-By: AskUserQuestion 0d5e2702-6de6-5611-b6bc-30888fd12afb/toolu_01PXSYVyCgTcp4pLmxSqHmmo
 Director answer: "Accept ADR 0127 (Recommended)"
 Node: ci
-Decision: a pull request runs the gate, the lints, the rows that failed a pull request and the `queue` rows of each crate it changes; the merge queue runs every job; slices that rebuilt one suite are merged.
+Decision: a pull request runs the gate, the workspace lints and the rows that failed a pull request; the merge queue runs every job; jobs that rebuilt one suite are merged, to a budget.
 Candidates: yield and owner presubmit with the full suite in the merge queue (about 72 runner-minutes a pull request); postsubmit with auto-revert (17 of 19 main runs red today); crate-graph selection alone (7% fewer rows); the layout tuned (about 95 runner-minutes, main still red).
 Reverses when: a `queue` row evicts more than 1 in 10 queued pull requests in a week, or the required rows end past 300 s at p50.
 
@@ -12,7 +12,7 @@ Stakeholders: the Director; every agent that opens a pull request here; the rele
 Concerns: compute per pull request, time to merge, and a red change reaching `main` or a release.
 Requirements: INV-CI-SPEED-1, INV-CI-ROUTE-1, INV-GOV-1.
 Viewpoint: the CI viewpoint, one row per job of `ci.yml`.
-Elements and relations: the `changes` job and its `own` output; the `tests_linux` rows and their `queue` field; the verdict's QUEUE_ONLY; the merge queue rule of the `main` ruleset.
+Elements and relations: the `changes` job; `tests_linux` and `tests_linux_queue`; the verdict's QUEUE_ONLY; the merge queue rule of the `main` ruleset.
 
 ## Context
 
@@ -62,19 +62,17 @@ Ours beats Rust's PR loop by 10x on wall (236 s against about 40 min) and keeps 
 
 ## Decision
 
-1. The `changes` job writes `own`: each crate a changed path lies in, `lgwks-bot` for every path the bot suite
-   reads, or ` all ` for a workspace build input, a workflow, `scripts/` or a failed listing.
-2. A `tests_linux` row that failed no pull request in the 71 runs carries `queue: <crate>`. A pull request runs it only
-   when `own` names that crate or ` all `. The no-default suite runs on a pull request only when `own` names `lgwks-bot`.
-3. The doc tests and the simulation evidence join QUEUE_ONLY. The Linux receipt is recorded where every bot row runs.
-4. The workspace suite runs in 6 slices, not 10; bot-it scale and surface in 2, not 4; refusals in 2, not 3.
-   Four workspace slices held 275 to 588 s of tests each (Oracle, 2026-12-15), and a slow runner put one at
-   296 s (run 49617248356); six hold 164 to 404 s. A slice still holds one whole test: `sim_release_cut`, 123 s.
+1. A pull request starts at most 12 jobs and the queue 15 more (Director 2026-12-22: "12+15"). Run 51161778286 started
+   89 and spent 3,566 of 10,765 runner seconds on setup and builds; a rust-lang/rust pull request runs 12.
+   The required row counts the jobs GitHub started and holds the budget: 42 so far, 12 of them on a pull request.
+2. The rows only the queue runs are `tests_linux_queue`, which reuses the steps of `tests_linux`. A matrix row
+   routed off still starts a runner, so a `queue` field on the row could not hold the budget.
+3. The doc tests, the no-default suite and every lint past the workspace's join QUEUE_ONLY.
+4. Jobs merge over one build and one cache. The workspace runs in 2 slices, the `it` groups in 4 rows, 3 of them on
+   a pull request, and each target in one row.
 5. The `main` ruleset requires the merge queue, so every QUEUE_ONLY job and `queue` row passes before a commit lands.
 6. The Linux rows compile through kache only on a `main` push. Through it a slice built in 229 s against 63 s
    without (run 49572501339), and 50 `main` rows ran past 280 s, so a queue run would pass its 5-minute limit.
-7. `own` names `lgwks-gpu` for `crates/lgwks-gpu`, as for any crate, so the job that builds that crate on macOS and
-   Windows (ADR 0123) can select on it.
 
 ## Alternatives rejected
 
@@ -85,11 +83,9 @@ Ours beats Rust's PR loop by 10x on wall (236 s against about 40 min) and keeps 
 
 ## Consequences
 
-- A pull request that changes no `queue` crate spends about 57 runner-minutes, one that changes `lgwks_bot` about 92.
-  These are estimates from the measured row costs. With 4 workspace slices, the run that touched every crate measured 84.
 - A defect only a `queue` row catches evicts its pull request from the queue, one queue run later.
 - Point 5 is a ruleset change the Director approved after #1333. This change merges only through the queue: merged
-  before it, a pull request would skip the `queue` rows and QUEUE_ONLY jobs with nothing to run them before `main`.
+  before it, a pull request would skip the QUEUE_ONLY jobs with nothing to run them before `main`.
 - `main` must be green first: the queue fails every batch while the `wasm32-wasip1` break stands.
 - A queue run compiles the slow tier cold, so it has `main`'s 15-minute job limit and a pull request keeps 5. Held to 5
   minutes, the queue-only Android target job was cancelled at 5 min 13 s (run 49643957205). `sim_job_limits` holds it.
@@ -100,8 +96,8 @@ Refines ADR 0086. Keeps ADR 0011 (docs-only) and ADR 0042 (platform rows).
 
 ## Verification
 
-`a_queue_row_runs_on_a_pull_request_that_touches_its_crate`, `a_row_that_caught_a_defect_runs_on_every_pull_request`,
-`the_queue_runs_what_a_pull_request_skips`, `the_no_default_suite_runs_when_the_bot_suite_or_the_workspace_changes`,
+`a_row_that_caught_a_defect_runs_on_every_pull_request`, `the_queue_runs_what_a_pull_request_skips`,
+`a_run_past_its_job_budget_fails`,
 `every_linux_row_step_after_the_checkout_reads_routed`, `sim_a_pull_request_runs_its_crates_rows_and_every_slice_once`,
-`sim_no_workspace_slice_outlasts_the_longest_test`,
+`sim_the_workspace_slices_are_as_many_as_the_suite_needs`,
 the `gate-parity` lane.

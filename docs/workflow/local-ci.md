@@ -31,10 +31,9 @@ disagreement is a defect in whichever side diverged. Fix that side and re-run
 both.
 
 The lane `debug-e2e` drives the public `lgwks-deps debug` command through its
-JSON success path and a fail-closed manifest fixture. CI shows its verdict as its
-own PR check row, `successful end-to-end journey result`. The row reads the
-report the lane wrote and passes only on that lane's own pass line. It does not
-build the workspace again.
+JSON success path and a fail-closed manifest fixture. CI runs it in the job
+`Workspace evidence, end-to-end journey and lgwks-std full`, whose step passes
+only on the lane's own pass line.
 
 Every job runs on a GitHub-hosted runner, because the repository is public and a
 self-hosted runner would execute a fork's pull request on its host

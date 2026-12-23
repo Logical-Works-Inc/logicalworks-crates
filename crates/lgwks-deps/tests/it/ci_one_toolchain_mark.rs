@@ -380,6 +380,50 @@ fn a_temp_dir_a_daemon_deletes_mid_walk_does_not_fail_the_job() -> TestResult {
     Ok(())
 }
 
+/// GNU `find` that loses the race on the job roots `FAKE_LOSSES` times: a dir listed
+/// and deleted before it is opened fails the walk whatever option is given.
+const LOSING_FIND: &str = r#"#!/usr/bin/env bash
+real="$(PATH="${PATH#*:}" command -v find)"
+case " $* " in *"/ws "*) ;; *) exec "${real}" "$@" ;; esac
+lost="$(cat "${TMPDIR}/lost" 2>/dev/null || echo 0)"
+if [ "${lost}" -lt "${FAKE_LOSSES}" ]; then
+  echo "$((lost + 1))" > "${TMPDIR}/lost"
+  echo "find: '.tmpJFWs5y': No such file or directory" >&2
+  exit 1
+fi
+exec "${real}" "$@"
+"#;
+
+/// Source: queue run 51189968472. Kache deleted a temp dir between its listing and
+/// its opening, find failed with `-ignore_readdir_race` given, and a green pull request
+/// left the queue. Requirement proved: a walk that loses the race twice is walked
+/// again and still reads every record, so another compiler is named; the third loss
+/// fails the job.
+#[test]
+fn a_walk_that_loses_the_race_is_walked_again_and_reads_every_record() -> TestResult {
+    for (losses, hash, refused) in [
+        ("0", RELEASE, None),
+        ("2", RELEASE, None),
+        ("2", OTHER, Some("another compiler built it")),
+        ("3", RELEASE, Some("::error::cannot walk the job's roots")),
+    ] {
+        let job = Job::new(&format!("lost-walk-{losses}-{hash}"))?;
+        let find = job.root.join("bin/find");
+        fs::write(&find, LOSING_FIND)?;
+        fs::set_permissions(&find, fs::Permissions::from_mode(0o755))?;
+        job.print(
+            "ws/target/release/.fingerprint/a-1/lib-a.json",
+            &record(hash),
+        )?;
+        let (passed, said) = job.said(&[("FAKE_LOSSES", losses)])?;
+        assert_eq!(passed, refused.is_none(), "{losses} losses, {hash}: {said}");
+        if let Some(cause) = refused {
+            assert!(said.contains(cause), "{losses} losses, {hash}: {said}");
+        }
+    }
+    Ok(())
+}
+
 /// Runs hosted-rust's mark step with `RUNNER_TEMP` at `runner`.
 fn mark(runner: &Path) -> Result<bool, Box<dyn Error>> {
     let hosted = read(HOSTED)?;
