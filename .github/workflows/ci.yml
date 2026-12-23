@@ -735,16 +735,16 @@ jobs:
         if: ${{ always() }}
         uses: ./.github/actions/kache-report
 
-  # The doc tests in a job of their own, beside the suites (#1095, ADR 0076).
-  # As a step of the evidence job they ran after the journey, about 200 s, and
-  # the run walled at 313 s (run 45086616792). Under the shared `workspace` key
-  # another job's `dev` build owned the entry, so each run compiled 249 crates
-  # again under the test profile (run 45056931513). `check-gate-parity` rule 11
-  # holds both. Opt-level 0 here built in 3 m 50 s cold against 4 m 03 s at 1
-  # (runs 45931933687, 45931108189), and moved the job off main's cache key:
-  # the cold build is the cost, so the job keeps main's key.
-  doc_tests:
-    name: Doc tests and every workspace target
+  # Every workspace target compiles and links, benches and examples included,
+  # which the test shards (test targets only) do not prove. The listing for the
+  # simulation lane comes from the shards' own builds (`workspace_build`). It is
+  # QUEUE_ONLY: a pull request type-checks every target in the workspace clippy
+  # leg, and only `main` and the queue write kache, so on a pull request this
+  # job compiled 573 crates cold and was cancelled at 5 minutes (run
+  # 45462381296, 0 of 573 from cache). A cancelled queue run still uploads what
+  # it compiled.
+  workspace_all_targets:
+    name: Build all workspace targets
     needs: changes
     if: needs.changes.outputs.code == 'true' && github.event_name != 'pull_request'
     runs-on: ubuntu-24.04-arm
@@ -756,15 +756,13 @@ jobs:
       - name: Pin Rust nightly
         uses: ./.github/actions/hosted-rust
         with:
-          cache-key: doc-tests
-          # Main's build of the workspace crates: 222 s of the all-targets build
-          # compiled them again (queue run 50282535625, ADR 0128).
+          # Its own key: `workspace` is the container build of workspace_build,
+          # another rustc, so this job restored it and compiled all 218 crates
+          # cold on every run (runs 45430022570, 45434287873, ADR 0086).
+          cache-key: all-targets
+          # Main's build of the workspace crates: 222 s of this job compiled
+          # them again (queue run 50282535625, ADR 0128).
           workspace-cache: "true"
-      - name: Doc tests
-        run: cargo test --workspace --doc --locked
-      # Every workspace target compiles and links, benches and examples included,
-      # which the test shards (test targets only) do not prove. A pull request
-      # type-checks every target in the workspace lint.
       # `--timings` records what each unit costs, the measurement every cut to
       # the cold build is judged by. The job proves every target compiles and
       # links; it runs nothing, so it builds under `ci-bot` (dependencies at
@@ -798,6 +796,34 @@ jobs:
           set -euo pipefail
           targets=$(cargo metadata --locked --format-version 1 --no-deps | jq -r '[.packages[] | select(.name == "lgwks_runtime") | .targets[] | select(.kind == ["test"]) | .name] | sort | join(" ")')
           test "$targets" = "ecs_tick heap_baseline it process_job sim_deep_cancel sim_review_path t03_non_yielding"
+      - name: Upload the compile cache
+        if: ${{ always() }}
+        uses: ./.github/actions/kache-report
+
+  # The doc tests in a job of their own, beside the suites (#1095, ADR 0076).
+  # As a step of the evidence job they ran after the journey, about 200 s, and
+  # the run walled at 313 s (run 45086616792). Under the shared `workspace` key
+  # another job's `dev` build owned the entry, so each run compiled 249 crates
+  # again under the test profile (run 45056931513). `check-gate-parity` rule 11
+  # holds both. Opt-level 0 here built in 3 m 50 s cold against 4 m 03 s at 1
+  # (runs 45931933687, 45931108189), and moved the job off main's cache key:
+  # the cold build is the cost, so the job keeps main's key.
+  doc_tests:
+    name: Doc tests
+    needs: changes
+    if: needs.changes.outputs.code == 'true' && github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 5 || 15 }}
+    env:
+      RUSTC_WORKSPACE_WRAPPER: ""
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: Pin Rust nightly
+        uses: ./.github/actions/hosted-rust
+        with:
+          cache-key: doc-tests
+      - name: Doc tests
+        run: cargo test --workspace --doc --locked
       - name: Upload the compile cache
         if: ${{ always() }}
         uses: ./.github/actions/kache-report
@@ -1164,14 +1190,20 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [runtime full, runtime reduced, deps and ast, reduced and docs.rs]
+        include:
+          - { part: runtime full, cache: lints-runtime-full }
+          - { part: runtime reduced, cache: lints-runtime-reduced }
+          - { part: deps and ast, cache: feature-lgwks-ast }
+          - { part: reduced and docs.rs, cache: feature-docs.rs }
     steps:
       - uses: actions/checkout@v7.0.1
       - name: Pin Rust nightly
         uses: ./.github/actions/hosted-rust
         with:
-          # Each row passes 150 s cold, so main saves its build (ADR 0041).
-          cache-key: lints-${{ matrix.part }}
+          # Cold, the grammar run and the docs.rs lane pass 150 s, so main saves their
+          # builds; the runtime rows end in 158 s cold (ADR 0041, run 51218442737).
+          cache-key: ${{ matrix.cache }}
+          save-cache: ${{ startsWith(matrix.cache, 'feature-') }}
           components: clippy
       - name: Clippy lgwks-runtime with all features
         if: matrix.part == 'runtime full'
@@ -1256,7 +1288,7 @@ jobs:
       # missing one of its own would borrow.
       - name: Check lgwks-auth alone
         if: matrix.part == 'reduced and docs.rs'
-        run: cargo check --locked -p lgwks_auth --all-targets
+        run: cargo check --locked -p lgwks_auth && cargo check --locked -p lgwks_auth --all-targets
       - name: docs.rs metadata names a buildable feature set
         if: matrix.part == 'reduced and docs.rs'
         # docs.rs builds with whatever `[package.metadata.docs.rs]` declares,
@@ -1367,7 +1399,7 @@ jobs:
   # tests named for their row (`_tNN`); its JUnit report is the Windows receipt
   # (`docs/acceptance/t-rows-windows.toml`).
   process-windows:
-    name: Process containment and GPU window on Windows
+    name: Process containment on Windows
     needs: changes
     if: needs.changes.outputs.code == 'true' && github.event_name != 'pull_request'
     runs-on: windows-latest
@@ -1388,11 +1420,7 @@ jobs:
         uses: ./.github/actions/hosted-rust
         with:
           cache-key: process-windows-dev
-          components: clippy
           nextest: "true"
-          # A cold build through kache paid an upload per unit: 229 s through it and
-          # 63 s without (ADR 0127), and gpui is 357 units.
-          kache: "false"
       - name: Run the Windows containment and row tests
         # The `dev` profile: the `test` one builds every dependency at opt-level 3.
         # Stops before the job limit so the cache is saved.
@@ -1406,9 +1434,38 @@ jobs:
           path: target/nextest/ci/junit.xml
           if-no-files-found: error
           retention-days: 7
-      # ADR 0123: lgwks_gpu compiles gpui only on macOS and Windows, so only these hosts build, lint
-      # and test its window path. gpui's closure is 357 crates on macOS and 317 on Windows. The
-      # first step's wall time is the cold build ADR 0123 bounds at 180 s.
+      - name: Upload the compile cache
+        if: ${{ always() }}
+        uses: ./.github/actions/kache-report
+
+  # ADR 0123: lgwks_gpu compiles gpui only on macOS and Windows, so only these
+  # hosts build, lint and test its window path. A queue row: gpui's closure is
+  # 357 crates on macOS and 317 on Windows, too slow for every pull request.
+  # The first step's wall time is the cold build ADR 0123 bounds at 180 s. macOS runs these steps
+  # in `appcui-native`; here they share no build with the containment tests, and one cache holds one.
+  gpu-native:
+    name: GPU window on Windows
+    needs: changes
+    if: needs.changes.outputs.code == 'true' && github.event_name != 'pull_request'
+    runs-on: windows-latest
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 5 || 15 }}
+    env:
+      RUSTC_WORKSPACE_WRAPPER: ""
+    # As appcui-native-hosted: bash, not Windows' default pwsh (INV-CI-NEUTER-1).
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: Pin Rust nightly
+        uses: ./.github/actions/hosted-rust
+        with:
+          cache-key: gpu-native
+          components: clippy
+          nextest: "true"
+          # A cold build through kache paid an upload per unit: a row built in
+          # 229 s through it and 63 s without (ADR 0127), and gpui is 357 units.
+          kache: "false"
       # Unnamed, as the hosted AppCUI job's steps: a platform row no local lane runs.
       # Cargo's timing report is uploaded beside the wall time, so the next cut is measured.
       - shell: bash
@@ -1429,9 +1486,6 @@ jobs:
       # The dev profile reuses the timed build above; the test profile rebuilt every
       # dependency at opt-level 3 (392 s macOS, 593 s Windows, run 49616998679).
       - run: cargo nextest run --locked -p lgwks_gpu --cargo-profile dev --no-fail-fast
-      - name: Upload the compile cache
-        if: ${{ always() }}
-        uses: ./.github/actions/kache-report
 
   # The repository's ruleset requires a check named exactly "Build and workspace
   # tests". This row carries it and passes only when the archives, every shard
@@ -1449,7 +1503,7 @@ jobs:
   # jobs already wrote, with the receipts binary the evidence job built.
   build_verdict:
     name: Build and workspace tests
-    needs: [changes, workspace_build, tests_linux, tests_linux_queue, tests_macos, workspace_tail, doc_tests, package_smoke, gate, tests_nodefault, clippy, lints, docs, storefront-matrix, target-matrix, timing_async, appcui-native, appcui-native-hosted, process-windows, miri_unsafe]
+    needs: [changes, workspace_all_targets, workspace_build, tests_linux, tests_linux_queue, tests_macos, workspace_tail, doc_tests, package_smoke, gate, tests_nodefault, clippy, lints, docs, storefront-matrix, target-matrix, timing_async, appcui-native, appcui-native-hosted, process-windows, gpu-native, miri_unsafe]
     if: ${{ always() }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: ${{ github.event_name == 'pull_request' && 5 || 15 }}
@@ -1479,7 +1533,7 @@ jobs:
         if: needs.changes.outputs.code != 'false'
         env:
           NEEDS: ${{ toJSON(needs) }}
-          QUEUE_ONLY: workspace_build tests_linux_queue tests_macos doc_tests package_smoke tests_nodefault lints docs storefront-matrix target-matrix timing_async appcui-native appcui-native-hosted process-windows miri_unsafe
+          QUEUE_ONLY: workspace_all_targets workspace_build tests_linux_queue tests_macos doc_tests package_smoke tests_nodefault lints docs storefront-matrix target-matrix timing_async appcui-native appcui-native-hosted process-windows gpu-native miri_unsafe
         run: |
           set -euo pipefail
           failed=""

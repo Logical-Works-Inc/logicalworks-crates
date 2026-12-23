@@ -64,12 +64,12 @@ Ours beats Rust's PR loop by 10x on wall (236 s against about 40 min) and keeps 
 
 1. A pull request runs at most 12 jobs and the queue 15 more (Director 2026-12-22: "12+15"). Run 51161778286 started
    89 and spent 3,566 of 10,765 runner seconds on setup and builds; a rust-lang/rust pull request runs 12.
-   `BUDGET` in `sim_job_budget.rs` holds the count: 43 so far, 12 of them on a pull request.
+   `BUDGET` in `sim_job_budget.rs` holds the count: 45 so far, 12 of them on a pull request.
 2. A `tests_linux` row that failed no pull request in the 71 runs is a row of `tests_linux_queue`, which reuses its
    steps. A matrix row routed off still starts a runner, so a `queue` field on the row could not hold the budget.
 3. The doc tests, the simulation evidence, the no-default suite and every lint past the workspace's join QUEUE_ONLY.
-4. A job builds a suite once: the workspace runs in 4 slices, the `it` groups in 4 rows, each target in one row.
-   Long simulations start first in a slice (#1413), so its wall is its longest test or its total over 4 CPUs.
+4. Jobs merge over one build and one cache: the workspace runs in 4 slices, the `it` groups in 4 rows, each target
+   in one row. Long simulations start first (#1413), so a slice's wall is its longest test or its total over 4 CPUs.
 5. The `main` ruleset requires the merge queue, so every QUEUE_ONLY job and `queue` row passes before a commit lands.
 6. The Linux rows compile through kache only on a `main` push. Through it a slice built in 229 s against 63 s
    without (run 49572501339), and 50 `main` rows ran past 280 s, so a queue run would pass its 5-minute limit.

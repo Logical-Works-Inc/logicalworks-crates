@@ -1022,7 +1022,7 @@ id = "auth-alone"
 group = "check"
 surfaces = "local ci"
 required = true
-command = "cargo check --locked -p lgwks_auth --all-targets"
+command = "cargo check --locked -p lgwks_auth && cargo check --locked -p lgwks_auth --all-targets"
 ci_step = "Check lgwks-auth alone"
 
 [[lane]]

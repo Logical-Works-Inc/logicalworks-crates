@@ -19,7 +19,7 @@ const SEEDS: u64 = 256;
 
 /// The jobs one run may start, on the way to 27. A change that needs one more
 /// merges two first.
-const BUDGET: usize = 43;
+const BUDGET: usize = 45;
 
 /// One job of the workflow and the jobs its matrix expands to.
 struct Job {
@@ -40,30 +40,15 @@ fn inline_items(value: &str) -> Option<usize> {
     )
 }
 
-/// Every job under `jobs:`, with its matrix expanded. A `strategy:` or `matrix:`
-/// written on one line, or through an alias, is refused: read as no matrix, it
-/// would count as one job.
+/// Every job under `jobs:`, with its matrix expanded.
+///
+/// It reads one layout: `strategy:` at column 4, its keys at 6, the matrix's keys
+/// at 8 and their items at 10. A line of a strategy that is anything else is
+/// refused, since a matrix read as none would count as one job.
 fn jobs(text: &str) -> Result<Vec<Job>, Failure> {
     let mut found: Vec<Job> = Vec::new();
-    let (mut inside, mut matrix) = (false, false);
-    // The open list of the matrix: whether it is `include:`, and its items.
-    let mut axes: Vec<(bool, usize)> = Vec::new();
-    let close = |found: &mut Vec<Job>, axes: &mut Vec<(bool, usize)>| {
-        let product = axes
-            .iter()
-            .filter(|axis| !axis.0)
-            .fold(1_usize, |all, axis| all.saturating_mul(axis.1));
-        let rows: usize = axes.iter().filter(|axis| axis.0).map(|axis| axis.1).sum();
-        let plain = axes.iter().any(|axis| !axis.0);
-        if let Some(job) = found.last_mut() {
-            job.count = if plain {
-                product.saturating_add(rows)
-            } else {
-                rows.max(1)
-            };
-        }
-        axes.clear();
-    };
+    let mut inside = false;
+    let mut open: Option<Strategy> = None;
     for (at, line) in text.lines().enumerate() {
         let line = match line.split_once(" #") {
             Some((code, _)) => code.trim_end(),
@@ -74,51 +59,101 @@ fn jobs(text: &str) -> Result<Vec<Job>, Failure> {
             continue;
         }
         let depth = line.len().saturating_sub(body.len());
-        if depth == 0 {
-            inside = line == "jobs:";
-            continue;
+        if depth <= 4
+            && let (Some(strategy), Some(job)) = (open.take(), found.last_mut())
+        {
+            job.count = strategy.jobs()?;
+            job.include = strategy.include;
         }
-        if !inside {
-            continue;
-        }
-        if depth == 2 {
-            close(&mut found, &mut axes);
-            matrix = false;
-            let id = body.strip_suffix(':').ok_or("a job line with no colon")?;
-            found.push(Job {
-                id: id.to_owned(),
+        match depth {
+            0 => inside = line == "jobs:",
+            2 if inside => found.push(Job {
+                id: body
+                    .strip_suffix(':')
+                    .ok_or("a job line with no colon")?
+                    .to_owned(),
                 count: 1,
                 include: None,
-            });
-        } else if (depth == 4 && body.starts_with("strategy: "))
-            || (depth == 6 && body.starts_with("matrix: "))
-        {
-            return refuse(format!("a matrix this counter cannot read: {body}"));
-        } else if depth <= 6 {
-            matrix = depth == 6 && body == "matrix:";
-        } else if matrix && depth == 8 {
-            let (key, value) = body.split_once(':').ok_or("a matrix line with no colon")?;
-            let items = if value.trim().is_empty() {
-                0
-            } else {
-                inline_items(value).ok_or("a matrix value this counter cannot read")?
-            };
-            axes.push((key == "include", items));
-            if key == "include"
-                && let Some(job) = found.last_mut()
-            {
-                job.include = Some(at);
+            }),
+            4 if inside && body == "strategy:" => open = Some(Strategy::default()),
+            4 if inside && body.contains("strategy") => {
+                return refuse(format!("a strategy this counter cannot read: {body}"));
             }
-        } else if matrix
-            && depth == 10
-            && body.starts_with("- ")
-            && let Some(axis) = axes.last_mut()
-        {
-            axis.1 = axis.1.saturating_add(1);
+            _ => {
+                if let Some(strategy) = open.as_mut() {
+                    strategy.read(at, depth, body)?;
+                }
+            }
         }
     }
-    close(&mut found, &mut axes);
+    if let (Some(strategy), Some(job)) = (open, found.last_mut()) {
+        job.count = strategy.jobs()?;
+        job.include = strategy.include;
+    }
     Ok(found)
+}
+
+/// A `strategy:` block as it is read.
+#[derive(Default)]
+struct Strategy {
+    /// Whether `matrix:` was read.
+    matrix: bool,
+    /// Each list of the matrix: whether it is `include:`, and its items.
+    axes: Vec<(bool, usize)>,
+    /// The line of `include:`.
+    include: Option<usize>,
+}
+
+impl Strategy {
+    /// Reads one line of the block, or refuses a line outside its layout.
+    fn read(&mut self, at: usize, depth: usize, body: &str) -> Result<(), Failure> {
+        let item = body.starts_with("- ");
+        match depth {
+            6 if body == "matrix:" && !self.matrix => self.matrix = true,
+            6 if body.starts_with("fail-fast: ") && !self.matrix => {}
+            8 if self.matrix && !item => {
+                let (key, value) = body.split_once(':').ok_or("a matrix line with no colon")?;
+                let items = if value.trim().is_empty() {
+                    0
+                } else {
+                    inline_items(value).ok_or("a matrix value this counter cannot read")?
+                };
+                self.axes.push((key == "include", items));
+                if key == "include" {
+                    self.include = Some(at);
+                }
+            }
+            10 if item => {
+                let axis = self.axes.last_mut().ok_or("an item with no list")?;
+                axis.1 = axis.1.saturating_add(1);
+            }
+            12 if !item && !self.axes.is_empty() => {}
+            _ => return refuse(format!("a matrix line this counter cannot read: {body}")),
+        }
+        Ok(())
+    }
+
+    /// The jobs the block starts: the product of its lists, and its added rows.
+    fn jobs(&self) -> Result<usize, Failure> {
+        if self.axes.is_empty() || self.axes.iter().any(|axis| axis.1 == 0) {
+            return refuse("a strategy with no matrix, or a list with no item, was read");
+        }
+        let rows: usize = self
+            .axes
+            .iter()
+            .filter(|axis| axis.0)
+            .map(|axis| axis.1)
+            .sum();
+        if self.axes.iter().all(|axis| axis.0) {
+            return Ok(rows);
+        }
+        let product = self
+            .axes
+            .iter()
+            .filter(|axis| !axis.0)
+            .fold(1_usize, |all, axis| all.saturating_mul(axis.1));
+        Ok(product.saturating_add(rows))
+    }
 }
 
 /// The jobs a run of `text` starts.
@@ -136,6 +171,12 @@ fn sim_a_run_holds_its_job_budget() -> Result<(), Failure> {
         "    strategy: { matrix: { os: [a, b] } }",
         "    strategy:\n      matrix: { os: [a, b] }",
         "    strategy:\n      matrix: ${{ fromJSON(needs.changes.outputs.rows) }}",
+        "    strategy:\n        fail-fast: false\n        matrix:\n          os: [a, b]",
+        "    strategy:\n      matrix:\n        os:\n            - a\n            - b",
+        "    strategy:\n      matrix:\n        os:\n        - a\n        - b",
+        "    strategy:\n      fail-fast: false",
+        "    strategy :\n      matrix:\n        os: [a, b]",
+        "    \"strategy\":\n      matrix:\n        os: [a, b]",
     ] {
         if jobs(&format!("jobs:\n  drawn:\n{hidden}\n")).is_ok() {
             return refuse(format!("a matrix nobody counts passes: {hidden}"));

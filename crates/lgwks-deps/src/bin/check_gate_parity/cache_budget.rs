@@ -27,12 +27,18 @@ pub(crate) fn ensure(holds: bool, what: impl Into<String>) -> TestResult {
 /// 150 s cold on run 43397802234, half the 300 s wall, so none sets it. The
 /// value is the `save-cache` input each passes at the `nth` use of its key; a
 /// key not named here saves.
-const NO_SAVE: [(&str, &str, usize, &str); 7] = [
+const NO_SAVE: [(&str, &str, usize, &str); 8] = [
     ("ci.yml", "gate", 0, "\"false\""),
     ("ci.yml", "bot-nodefault", 0, "\"false\""),
     ("ci.yml", "clippy", 0, "\"false\""),
     ("ci.yml", "docs", 0, "\"false\""),
     ("ci.yml", "targets", 0, "\"false\""),
+    (
+        "ci.yml",
+        "${{ matrix.cache }}",
+        0,
+        "${{ startsWith(matrix.cache, 'feature-') }}",
+    ),
     // The second `appcui` job is the Windows and Linux one.
     ("ci.yml", "appcui", 1, "${{ runner.os == 'Windows' }}"),
     ("pages.yml", "pages", 0, "\"false\""),
