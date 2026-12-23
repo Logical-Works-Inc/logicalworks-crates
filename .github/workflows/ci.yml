@@ -404,12 +404,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Four slices (ADR 0127): nextest slices by count, and the `sim_` priority in
+          # Three slices (ADR 0127): nextest slices by count, and the `sim_` priority in
           # .config/nextest.toml starts each slice's long simulations first.
-          - { suite: workspace, archive: workspace, partition: "slice:1/4", build: "--workspace --exclude lgwks_runtime --exclude lgwks_auth --exclude lgwks_search --exclude lgwks_rag --locked --cargo-profile ci-bot" }
-          - { suite: workspace, archive: workspace, partition: "slice:2/4", build: "--workspace --exclude lgwks_runtime --exclude lgwks_auth --exclude lgwks_search --exclude lgwks_rag --locked --cargo-profile ci-bot" }
-          - { suite: workspace, archive: workspace, partition: "slice:3/4", build: "--workspace --exclude lgwks_runtime --exclude lgwks_auth --exclude lgwks_search --exclude lgwks_rag --locked --cargo-profile ci-bot" }
-          - { suite: workspace, archive: workspace, partition: "slice:4/4", build: "--workspace --exclude lgwks_runtime --exclude lgwks_auth --exclude lgwks_search --exclude lgwks_rag --locked --cargo-profile ci-bot" }
+          - { suite: workspace, archive: workspace, partition: "slice:1/3", build: "--workspace --exclude lgwks_runtime --exclude lgwks_auth --exclude lgwks_search --exclude lgwks_rag --locked --cargo-profile ci-bot" }
+          - { suite: workspace, archive: workspace, partition: "slice:2/3", build: "--workspace --exclude lgwks_runtime --exclude lgwks_auth --exclude lgwks_search --exclude lgwks_rag --locked --cargo-profile ci-bot" }
+          - { suite: workspace, archive: workspace, partition: "slice:3/3", build: "--workspace --exclude lgwks_runtime --exclude lgwks_auth --exclude lgwks_search --exclude lgwks_rag --locked --cargo-profile ci-bot" }
           # One row builds several `it` groups: a group adds 3 to 20 s to a 45 s build, and a row of its own
           # adds 43 s of container and toolchain, so 14 rows spent 602 s on setup (run 51161778286, ADR 0127).
           # g3 and g4 caught defects on pull requests, so every pull request runs them.
@@ -497,7 +496,7 @@ jobs:
           retention-days: 1
       - name: Run all workspace tests
         if: env.ROUTED == 'true' && matrix.suite == 'workspace'
-        run: cargo nextest run ${NEXTEST_BUILD:---workspace --locked} -E 'not binary(storefront_consumers) and not package(lgwks_runtime) and not (package(lgwks_deps) and binary(it) and (test(/^(lgwks_e2e|lgwks_json)::/) or test(=sim_lgwks_expand::expanded_app_passes_clippy) or test(=gate_consumer::sim_a_clean_consumer_passes_the_gate)))' ${PARTITION:+--partition $PARTITION}
+        run: cargo nextest run ${NEXTEST_BUILD:---workspace --locked} -E 'not binary(storefront_consumers) and not package(lgwks_runtime) and not (package(lgwks_std) and test(/^sim_legacy_vba_/)) and not (package(lgwks_deps) and binary(it) and (test(/^(lgwks_e2e|lgwks_json)::/) or test(=sim_lgwks_expand::expanded_app_passes_clippy) or test(=gate_consumer::sim_a_clean_consumer_passes_the_gate)))' ${PARTITION:+--partition $PARTITION}
       - name: Run the scaffolded app tests
         if: env.ROUTED == 'true' && matrix.suite == 'apps'
         env:
@@ -575,8 +574,8 @@ jobs:
   # lgwks_runtime's own process-boundary binaries, and the row-named `_tNN` tests
   # of the Darwin receipt. Every suite runs on the Linux shards, the cheapest
   # runner. GitHub runs at most 50 hosted macOS jobs at once on this plan, and
-  # 27 macOS jobs a run queued two overlapping runs; a run starts at most 10
-  # (INV-CI-PLATFORM-1), so five runs fit. On 3 vCPU a cold macOS shard compiles dependencies for
+  # 27 macOS jobs a run queued two overlapping runs; a run starts at most 8
+  # (INV-CI-PLATFORM-1), so six runs fit. On 3 vCPU a cold macOS shard compiles dependencies for
   # 138 s even at opt-level 1 and was still compiling `lgwks_runtime`'s whole `it`
   # binary at the 5-minute limit (run 41700839783), so `it` runs
   # here only the tests the Darwin receipt names. Each test
@@ -595,8 +594,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { suite: workspace, archive: workspace-core, partition: "slice:1/2", build: "-p lgwks_std --locked --cargo-profile ci-it" }
-          - { suite: workspace, archive: workspace-core, partition: "slice:2/2", build: "-p lgwks_std --locked --cargo-profile ci-it" }
+          - { suite: workspace, archive: workspace-core, partition: "", build: "-p lgwks_std --locked --cargo-profile ci-it" }
           # The four binaries gate on rt, time, sync, macros, net and script
           # (`process_job` is empty off Windows), so the row builds those, not
           # `full`: 134 dependencies against 201, where `full` built for 4 m 02 s
@@ -637,7 +635,7 @@ jobs:
           nextest: "true"
       - name: Run all workspace tests
         if: matrix.suite == 'workspace'
-        run: cargo nextest run ${NEXTEST_BUILD:---workspace --locked} -E 'not binary(storefront_consumers) and not package(lgwks_runtime) and not (package(lgwks_deps) and binary(it) and (test(/^(lgwks_e2e|lgwks_json)::/) or test(=sim_lgwks_expand::expanded_app_passes_clippy) or test(=gate_consumer::sim_a_clean_consumer_passes_the_gate)))' ${PARTITION:+--partition $PARTITION}
+        run: cargo nextest run ${NEXTEST_BUILD:---workspace --locked} -E 'not binary(storefront_consumers) and not package(lgwks_runtime) and not (package(lgwks_std) and test(/^sim_legacy_vba_/)) and not (package(lgwks_deps) and binary(it) and (test(/^(lgwks_e2e|lgwks_json)::/) or test(=sim_lgwks_expand::expanded_app_passes_clippy) or test(=gate_consumer::sim_a_clean_consumer_passes_the_gate)))' ${PARTITION:+--partition $PARTITION}
       - name: Run lgwks-runtime async runner tests
         if: matrix.suite == 'bot-full'
         run: cargo nextest run ${NEXTEST_BUILD:--p lgwks_runtime --all-targets --locked --features full} --profile ci -E 'not test(saturation_r32_tier)' ${PARTITION:+--partition $PARTITION}
@@ -1305,10 +1303,10 @@ jobs:
         uses: ./.github/actions/kache-report
 
   appcui-native:
-    name: Native storefront on macOS (AppCUI, GPU window, Metal ML)
+    name: Native storefront on macOS (AppCUI, Metal ML)
     needs: changes
     if: needs.changes.outputs.code == 'true' && github.event_name != 'pull_request'
-    # mac-specific: AppCUI's macOS terminal backend, gpui's Metal backend, and Xcode's Metal toolchain for ML.
+    # mac-specific: AppCUI's macOS terminal backend, and Xcode's Metal toolchain for ML.
     runs-on: macos-15
     timeout-minutes: ${{ github.event_name == 'pull_request' && 5 || 15 }}
     steps:
@@ -1318,41 +1316,9 @@ jobs:
         with:
           cache-key: appcui
           components: clippy
-          nextest: "true"
-          # A cold build through kache paid an upload per unit: 229 s through it and
-          # 63 s without (ADR 0127), and gpui is 357 units.
-          kache: "false"
       - run: cargo test --locked -p lgwks_deps --no-default-features --features appcui --lib
       - run: cargo test --locked -p lgwks_deps --no-default-features --features appcui --doc
       - run: cargo clippy --locked -p lgwks_deps --no-default-features --features appcui --all-targets -- -D warnings
-      # ADR 0123: lgwks_gpu compiles gpui only on macOS and Windows, so only these hosts build, lint
-      # and test its window path. gpui's closure is 357 crates on macOS and 317 on Windows. The
-      # first step's wall time is the cold build ADR 0123 bounds at 180 s.
-      # Unnamed, as the hosted AppCUI job's steps: a platform row no local lane runs.
-      # Cargo's timing report is uploaded beside the wall time, so the next cut is measured.
-      - shell: bash
-        env:
-          # The timed build measures rustc, not the clippy-driver the config wraps it in.
-          RUSTC_WORKSPACE_WRAPPER: ""
-        run: |
-          start=${SECONDS}
-          cargo build --locked -p lgwks_gpu --all-targets --timings
-          echo "lgwks_gpu build: $((SECONDS - start)) s (ADR 0123 bound: 180 s cold)"
-          # The register's binary_bytes: the .rlib bytes the gpui closure adds, workspace crates
-          # excluded. This nightly keeps them under its build-dir, so every rlib below target/debug.
-          find target/debug -name '*.rlib' ! -name 'liblgwks_*' -print0 | xargs -0 wc -c \
-            | awk '$2 != "total" { sum += $1 } END { print "gpui closure rlibs: " sum " bytes" }'
-      - uses: actions/upload-artifact@v7.0.2
-        with:
-          name: gpu-build-timings-macos-15
-          path: target/cargo-timings/cargo-timing.html
-          retention-days: 7
-      - run: cargo clippy --locked -p lgwks_gpu --all-targets -- -D warnings
-      # The dev profile reuses the timed build above; the test profile rebuilt every
-      # dependency at opt-level 3 (392 s macOS, 593 s Windows, run 49616998679).
-      - run: cargo nextest run --locked -p lgwks_gpu --cargo-profile dev --no-fail-fast
-        env:
-          RUSTC_WORKSPACE_WRAPPER: ""
       - name: Check lgwks-deps ML storefront features
         run: cargo check --locked --manifest-path crates/lgwks-deps/Cargo.toml --all-targets --features ml-candle,ml-tokenizers
       - name: Check Candle Metal storefront features
@@ -1441,14 +1407,18 @@ jobs:
   # ADR 0123: lgwks_gpu compiles gpui only on macOS and Windows, so only these
   # hosts build, lint and test its window path. A queue row: gpui's closure is
   # 357 crates on macOS and 317 on Windows, too slow for every pull request.
-  # The first step's wall time is the cold build ADR 0123 bounds at 180 s. macOS runs these steps
-  # in `appcui-native`; here they share no build with the containment tests, and one cache holds one.
+  # The first step's wall time is the cold build ADR 0123 bounds at 180 s.
   gpu-native:
-    name: GPU window on Windows
+    name: GPU window (${{ matrix.os }})
     needs: changes
     if: needs.changes.outputs.code == 'true' && github.event_name != 'pull_request'
-    runs-on: windows-latest
+    # mac-specific: gpui's Metal backend builds only for Apple targets; Linux compiles a stub (lib.rs cfg).
+    runs-on: ${{ matrix.os }}
     timeout-minutes: ${{ github.event_name == 'pull_request' && 5 || 15 }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, windows-latest]
     env:
       RUSTC_WORKSPACE_WRAPPER: ""
     # As appcui-native-hosted: bash, not Windows' default pwsh (INV-CI-NEUTER-1).
@@ -1479,7 +1449,7 @@ jobs:
             | awk '$2 != "total" { sum += $1 } END { print "gpui closure rlibs: " sum " bytes" }'
       - uses: actions/upload-artifact@v7.0.2
         with:
-          name: gpu-build-timings-windows-latest
+          name: gpu-build-timings-${{ matrix.os }}
           path: target/cargo-timings/cargo-timing.html
           retention-days: 7
       - run: cargo clippy --locked -p lgwks_gpu --all-targets -- -D warnings
@@ -1668,6 +1638,16 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh api "repos/$GITHUB_REPOSITORY/actions/cache/usage" --jq '"cache: \(.active_caches_count) entries, \(.active_caches_size_in_bytes / 1048576 | floor) MiB of 10240"'
+      # The Director, 2026-12-22: 12 jobs on a pull request and 15 more in the queue. A
+      # run counts what GitHub started, in any spelling of a matrix, and the second
+      # number only goes down.
+      - name: A run starts at most its budget of jobs
+        if: ${{ always() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUDGET: ${{ github.event_name == 'pull_request' && 12 || 44 }}
+        run: |
+          names=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" --paginate --jq '.jobs[] | select(.conclusion != "skipped") | .name') && test -n "$names" && started=$(wc -l <<< "$names") && echo "this run started $((started)) jobs, budget ${BUDGET}" && test "$started" -le "$BUDGET"
       # The Director, 2026-12-04: 303 s and 300 s both pass; under 10% over
       # the 300 s budget is run-to-run variation, so the limit is 330 s.
       - name: Run wall is at most 300 seconds, plus 10% variation

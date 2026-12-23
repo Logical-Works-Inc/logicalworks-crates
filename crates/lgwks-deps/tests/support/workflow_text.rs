@@ -49,10 +49,9 @@ pub(crate) fn unaliased(text: &str) -> Result<String, Failure> {
     let mut out = String::new();
     for line in text.lines() {
         let body = line.trim();
-        if open
-            .as_ref()
-            .is_some_and(|block| !body.is_empty() && depth(line) < block.1)
-        {
+        if open.as_ref().is_some_and(|block| {
+            !body.is_empty() && !body.starts_with('#') && depth(line) < block.1
+        }) {
             open = None;
         }
         if let Some(name) = body.strip_prefix('&') {

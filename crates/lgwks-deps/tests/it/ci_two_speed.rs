@@ -197,6 +197,114 @@ fn the_queue_runs_what_a_pull_request_skips() -> TestResult {
     Ok(())
 }
 
+/// A `gh` that answers the one call the budget step makes: `FAKE_JOBS` names, or
+/// the failure of a page after them. Any other call exits 9.
+const FAKE_JOBS_GH: &str = r#"#!/bin/bash
+[ "$1 $2" = "api repos/o/r/actions/runs/7/attempts/2/jobs?per_page=100" ] || exit 9
+[ "$3 $4 $5" = '--paginate --jq .jobs[] | select(.conclusion != "skipped") | .name' ] || exit 9
+for n in $(seq "${FAKE_JOBS}"); do echo "Tests on Linux (row ${n}, slice:1/3)"; done
+exit "${FAKE_EXIT}"
+"#;
+
+/// Whether the budget step passes a run that started `jobs`, with `budget` allowed.
+fn in_budget(jobs: u32, exit: u32, budget: &str) -> Result<bool, Box<dyn Error>> {
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("ci-job-budget-{jobs}-{exit}-{budget}"));
+    if root.exists() {
+        fs::remove_dir_all(&root)?;
+    }
+    fs::create_dir_all(root.join("bin"))?;
+    let gh = root.join("bin/gh");
+    fs::write(&gh, FAKE_JOBS_GH)?;
+    fs::set_permissions(&gh, fs::Permissions::from_mode(0o755))?;
+    let ran = Command::new("/bin/bash")
+        .args(["-e", "-o", "pipefail", "-c"])
+        .arg(step_body(
+            &workflow()?,
+            "A run starts at most its budget of jobs",
+        )?)
+        .env_clear()
+        .env(
+            "PATH",
+            format!("{}:/usr/bin:/bin", root.join("bin").display()),
+        )
+        .env("GITHUB_REPOSITORY", "o/r")
+        .env("GITHUB_RUN_ID", "7")
+        .env("GITHUB_RUN_ATTEMPT", "2")
+        .env("BUDGET", budget)
+        .env("FAKE_JOBS", jobs.to_string())
+        .env("FAKE_EXIT", exit.to_string())
+        .output()?;
+    fs::remove_dir_all(&root)?;
+    Ok(ran.status.success())
+}
+
+/// Source: queue run 51161778286 started 89 jobs; the Director, 2026-12-22: "12+15".
+/// Three reviews of #1416 each found a matrix a count of the workflow's text missed.
+/// Requirement proved (INV-CI-SPEED-1): the required row fails a run whose attempt
+/// started more jobs than its event's budget, 12 on a pull request, and fails when
+/// the API answers with nothing or loses a page.
+#[test]
+fn a_run_past_its_job_budget_fails() -> TestResult {
+    let text = workflow()?;
+    let budget = text
+        .lines()
+        .find_map(|line| {
+            line.trim()
+                .strip_prefix("BUDGET: ${{ github.event_name == 'pull_request' && 12 || ")
+        })
+        .and_then(|rest| rest.strip_suffix(" }}"))
+        .ok_or("the budget step names no budget for a pull request and the queue")?;
+    let queue: u32 = budget.parse()?;
+    for (jobs, exit, allowed, passes) in [
+        (1, 0, "12", true),
+        (12, 0, "12", true),
+        (13, 0, "12", false),
+        (queue, 0, budget, true),
+        (queue.saturating_add(1), 0, budget, false),
+        (250, 0, budget, false),
+        (0, 0, budget, false),
+        (0, 1, budget, false),
+        (12, 1, "12", false),
+    ] {
+        assert_eq!(
+            in_budget(jobs, exit, allowed)?,
+            passes,
+            "{jobs} jobs, gh exit {exit}, budget {allowed}"
+        );
+    }
+    Ok(())
+}
+
+/// Source: run 51215787738. The VBA codec's simulations, pure functions, took 248 of
+/// the slices' 1,364 CPU seconds and ran again in the full-feature suite. Requirement
+/// proved: every row that leaves them out is covered by a suite that runs every test
+/// of lgwks_std, unfiltered, on a pull request and in the queue.
+#[test]
+fn the_simulations_the_slices_leave_out_run_in_the_full_suite() -> TestResult {
+    let text = workflow()?;
+    let left = "not (package(lgwks_std) and test(/^sim_legacy_vba_/))";
+    assert!(
+        text.contains(left),
+        "the slices leave the VBA simulations out"
+    );
+    let full = "cargo nextest run -p lgwks_std --all-targets --locked --features full ${PARTITION:+--partition $PARTITION}\n";
+    let steps = job_steps(&text, "workspace_tail");
+    assert!(
+        steps
+            .iter()
+            .any(|step| step.contains(full) && !step.contains("        if: ")),
+        "the full suite runs whole: {steps:?}"
+    );
+    assert!(
+        steps.iter().all(|step| !step.contains("PARTITION: ")),
+        "no partition cuts the full suite"
+    );
+    let skips = gated(&text, "github.event_name != 'pull_request'");
+    assert!(!skips.contains(&"workspace_tail"), "a pull request runs it");
+    Ok(())
+}
+
 /// Source: ADR 0127, the 71 pull request runs of 2026-12-12 to 2026-12-15. The workspace slices,
 /// bot-rest, and the groups g3 and g4 failed pull requests (22, 10, 3 and 1 times); the rows marked
 /// `queue` failed none. Requirement proved: every row that caught a defect is a row of

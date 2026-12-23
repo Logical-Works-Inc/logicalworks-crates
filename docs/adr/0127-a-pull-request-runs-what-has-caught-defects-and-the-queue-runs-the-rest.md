@@ -64,11 +64,11 @@ Ours beats Rust's PR loop by 10x on wall (236 s against about 40 min) and keeps 
 
 1. A pull request runs at most 12 jobs and the queue 15 more (Director 2026-12-22: "12+15"). Run 51161778286 started
    89 and spent 3,566 of 10,765 runner seconds on setup and builds; a rust-lang/rust pull request runs 12.
-   `BUDGET` in `sim_job_budget.rs` holds the count: 45 so far, 12 of them on a pull request.
+   The required row counts the jobs GitHub started and holds the budget: 44 so far, 11 of them on a pull request.
 2. A `tests_linux` row that failed no pull request in the 71 runs is a row of `tests_linux_queue`, which reuses its
    steps. A matrix row routed off still starts a runner, so a `queue` field on the row could not hold the budget.
 3. The doc tests, the simulation evidence, the no-default suite and every lint past the workspace's join QUEUE_ONLY.
-4. Jobs merge over one build and one cache: the workspace runs in 4 slices, the `it` groups in 4 rows, each target
+4. Jobs merge over one build and one cache: the workspace runs in 3 slices, the `it` groups in 4 rows, each target
    in one row. Long simulations start first (#1413), so a slice's wall is its longest test or its total over 4 CPUs.
 5. The `main` ruleset requires the merge queue, so every QUEUE_ONLY job and `queue` row passes before a commit lands.
 6. The Linux rows compile through kache only on a `main` push. Through it a slice built in 229 s against 63 s
@@ -97,7 +97,7 @@ Refines ADR 0086. Keeps ADR 0011 (docs-only) and ADR 0042 (platform rows).
 ## Verification
 
 `a_row_that_caught_a_defect_runs_on_every_pull_request`, `the_queue_runs_what_a_pull_request_skips`,
-`sim_a_run_holds_its_job_budget`,
+`a_run_past_its_job_budget_fails`,
 `every_linux_row_step_after_the_checkout_reads_routed`, `sim_a_pull_request_runs_its_crates_rows_and_every_slice_once`,
 `sim_no_workspace_slice_outlasts_the_longest_test`,
 the `gate-parity` lane.

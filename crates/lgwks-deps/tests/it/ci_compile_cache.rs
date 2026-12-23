@@ -372,13 +372,14 @@ fn a_job_that_builds_then_tests_compiles_its_closure_once() -> TestResult {
     let reused = "cargo nextest run --locked -p lgwks_gpu --cargo-profile dev";
     let broken = workflow.replacen(reused, "cargo nextest run --locked -p lgwks_gpu", 1);
     assert_ne!(broken, workflow, "the control must find: {reused}");
-    assert_eq!(twice_compiled(&broken), ["appcui-native"]);
+    assert_eq!(twice_compiled(&broken), ["gpu-native"]);
     Ok(())
 }
 
 /// Each build that passes 150 s cold: the text of the step that starts it, and the
 /// cache main saves for it.
-const LONG_BUILDS: [(&str, &str); 7] = [
+const LONG_BUILDS: [(&str, &str); 8] = [
+    ("cargo build --locked -p lgwks_gpu", "gpu-native"),
     ("cargo test --workspace --doc --locked", "doc-tests"),
     (
         "cargo test --workspace --all-targets --locked",

@@ -253,8 +253,10 @@ required = true
 # `suite-build` lane compiled in the same job.
 # The scaffolded-app journeys are the `app-builds` lane: each is a nested cargo
 # build of a new app's whole dependency tree, and in a shard the two families
-# held one target lock and the step for 100 s (run 43144663118).
-command = "cargo nextest run ${NEXTEST_BUILD:---workspace --locked} -E 'not binary(storefront_consumers) and not package(lgwks_runtime) and not (package(lgwks_deps) and binary(it) and (test(/^(lgwks_e2e|lgwks_json)::/) or test(=sim_lgwks_expand::expanded_app_passes_clippy) or test(=gate_consumer::sim_a_clean_consumer_passes_the_gate)))' ${PARTITION:+--partition $PARTITION}"
+# held one target lock and the step for 100 s (run 43144663118). The VBA codec's
+# simulations are the `tests-std-full` lane's: pure functions, 32 tests and 248 of
+# the suite's 1,364 CPU seconds, that ran in both (run 51215787738).
+command = "cargo nextest run ${NEXTEST_BUILD:---workspace --locked} -E 'not binary(storefront_consumers) and not package(lgwks_runtime) and not (package(lgwks_std) and test(/^sim_legacy_vba_/)) and not (package(lgwks_deps) and binary(it) and (test(/^(lgwks_e2e|lgwks_json)::/) or test(=sim_lgwks_expand::expanded_app_passes_clippy) or test(=gate_consumer::sim_a_clean_consumer_passes_the_gate)))' ${PARTITION:+--partition $PARTITION}"
 ci_step = "Run all workspace tests"
 
 [[lane]]
@@ -1011,7 +1013,7 @@ cargo test --locked -p lgwks_deps --no-default-features --features appcui --lib 
 cargo test --locked -p lgwks_deps --no-default-features --features appcui --doc && \
 cargo clippy --locked -p lgwks_deps --no-default-features --features appcui --all-targets -- -D warnings\
 """
-ci_job = "Native storefront on macOS (AppCUI, GPU window, Metal ML)"
+ci_job = "Native storefront on macOS (AppCUI, Metal ML)"
 platforms = ["linux", "darwin", "win32"]
 reason = "native storefront; three unnamed run steps, so it binds to the job name"
 
@@ -1051,6 +1053,17 @@ required = true
 command = "test -z \"${failed}\""
 ci_step = "Every workspace test job passed"
 reason = "dedicated PR check row whose job name is the ruleset's required Build and workspace tests"
+
+# The Director's job budget, 2026-12-22 ("12+15"). The required row asks the
+# Actions API which jobs this attempt started, itself among them: a count read from
+# the workflow's text missed a matrix in each spelling it did not know (#1416).
+[[lane]]
+id = "job-budget"
+surfaces = "ci"
+required = true
+command = '''names=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" --paginate --jq '.jobs[] | select(.conclusion != "skipped") | .name') && test -n "$names" && started=$(wc -l <<< "$names") && echo "this run started $((started)) jobs, budget ${BUDGET}" && test "$started" -le "$BUDGET"'''
+ci_step = "A run starts at most its budget of jobs"
+reason = "the count of started jobs exists only in the Actions API"
 
 # The Director, 2026-10-26: CI fails when a run is over 5 minutes, whatever the
 # excuse. No GitHub setting bounds a run, so the required row's job, which needs

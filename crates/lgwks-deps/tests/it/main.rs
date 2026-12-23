@@ -260,7 +260,6 @@ mod sim_gate_shell_family;
 /// The gate's binary over the step and job keys that skip or forgive a check, and the curl deadline.
 mod sim_gate_workflow_keys;
 mod sim_invariant_register;
-mod sim_job_budget;
 mod sim_job_limits;
 /// The kache install step run under bash against a model of the release server.
 #[cfg(unix)]

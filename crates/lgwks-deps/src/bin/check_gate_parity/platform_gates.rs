@@ -16,9 +16,9 @@ use crate::cache_budget::ensure;
 
 type TestResult = Result<(), Box<dyn Error>>;
 
-/// The macOS jobs one run may start: a fifth of the 50 GitHub runs at once, so
-/// five runs never queue on macOS.
-const MACOS_JOBS_PER_RUN: usize = 10;
+/// The macOS jobs one run may start: GitHub runs 50 at once, so six runs never
+/// queue on macOS.
+const MACOS_JOBS_PER_RUN: usize = 8;
 
 /// The Darwin receipt's map and the features its rows build.
 const DARWIN_RECEIPT: &str = "--map docs/acceptance/t-rows-darwin.toml --features rt,time,sync,macros,io,process,script,ephemeral,ecs,wire --platform darwin-arm64";
@@ -158,7 +158,7 @@ fn platform_problems(ci: &str, full: &str, darwin: &str) -> Vec<String> {
     let macos = macos_jobs(ci);
     if macos > MACOS_JOBS_PER_RUN {
         problems.push(format!(
-            "ci.yml starts {macos} macOS jobs a run, past {MACOS_JOBS_PER_RUN}, a fifth of the 50 GitHub runs at once (ADR 0042)"
+            "ci.yml starts {macos} macOS jobs a run, past {MACOS_JOBS_PER_RUN}, so six runs fit the 50 GitHub starts at once (ADR 0042)"
         ));
     }
     let darwin_rows = map_rows(darwin);
@@ -245,9 +245,9 @@ fn the_platform_rows_run_only_the_platform_gates() -> TestResult {
         clean.is_empty(),
         format!("the committed workflow: {clean:?}"),
     )?;
-    // Five counts: three seam rows (two lgwks_std slices and the process
-    // binaries), the `_tNN` row, and one job for AppCUI's macOS backend,
-    // lgwks_gpu's Metal window (ADR 0123) and the Metal ML checks.
+    // Five counts: two seam rows (lgwks_std and the process binaries), the `_tNN`
+    // row, lgwks_gpu's Metal window (ADR 0123), and one job for AppCUI's macOS
+    // backend and the Metal ML checks.
     let jobs = macos_jobs(&ci);
     ensure(jobs == 5, format!("{jobs} macOS jobs, want 5"))?;
     let listed = ci.replacen(

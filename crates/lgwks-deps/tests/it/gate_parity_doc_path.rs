@@ -103,7 +103,7 @@ fn the_doc_tests_hold_no_job_but_the_verdict() -> TestResult {
 /// runner cancelled it at its 5 minute cap (run 45399189913).
 #[test]
 fn every_sliced_archive_runs_each_slice_once() -> TestResult {
-    let last = "archive: workspace, partition: \"slice:4/4\"";
+    let last = "archive: workspace, partition: \"slice:3/3\"";
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let ci = fs::read_to_string(repo.join(WORKFLOW))?;
     let row = ci
@@ -114,20 +114,20 @@ fn every_sliced_archive_runs_each_slice_once() -> TestResult {
         (
             "slices-twice",
             last.to_owned(),
-            last.replacen("4/4", "3/4", 1),
-            "runs workspace as slices [1, 2, 3, 3] of 4",
+            last.replacen("3/3", "2/3", 1),
+            "runs workspace as slices [1, 2, 2] of 3",
         ),
         (
             "slices-dropped",
             format!("{row}\n"),
             String::new(),
-            "runs workspace as slices [1, 2, 3] of 4",
+            "runs workspace as slices [1, 2] of 3",
         ),
         (
             "slices-two-cuts",
             last.to_owned(),
-            last.replacen("4/4", "4/5", 1),
-            "cuts workspace [4, 5] ways at once",
+            last.replacen("3/3", "3/4", 1),
+            "cuts workspace [3, 4] ways at once",
         ),
     ];
     for (case, from, to, named) in cases {

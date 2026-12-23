@@ -1,10 +1,9 @@
 //! The consolidated `ci.yml`, held to what each person who meets it can observe.
 //!
-//! Source: the change that cut a queue run from 89 jobs to 43 and a pull request to 12
+//! Source: the change that cut a queue run from 89 jobs to 44 and a pull request to 12
 //! (the Director, 2026-12-22: "There cannot be 89 fucking jobs"). Each merge of two jobs
 //! into one drops a name, an artifact, a filter or a step that something else reads. The
-//! stories here: a pull request that starts a thirteenth job without anyone counting; a
-//! ruleset that waits for a check no job names; a test group no row builds, so it runs
+//! stories here: a ruleset that waits for a check no job names; a test group no row builds, so it runs
 //! nowhere and every job stays green; a journey the workspace slices still run beside its
 //! own row. `sim_ci_consolidation_flows` holds the artifacts and lane steps. Requirement
 //! proved (INV-CI-SPEED-1): the workflow as GitHub reads it, aliases expanded, keeps these
@@ -14,20 +13,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::gh_expr::{Ctx, condition, put};
-use crate::replay::{Failure, refuse, replay_sweep};
-use crate::sim::{Rng, Trace};
+use crate::replay::{Failure, refuse};
 use crate::workflow_cond::matrix_rows;
 use crate::workflow_text::{Job, Row, job_field, jobs_of, needs_of, rows_of, unaliased};
 
 /// The workflow every promise here reads.
 pub(crate) const WORKFLOW: &str = ".github/workflows/ci.yml";
-
-/// The most jobs a pull request may start (the Director's "12+15": 12 here, 15 more in the queue).
-const PULL_REQUEST_JOBS: usize = 12;
-
-/// The runner every job a pull request starts must use: the cheapest one.
-const CHEAP_RUNNER: &str = "ubuntu-24.04-arm";
 
 /// The three checks the `main` ruleset requires, by the names a pull request shows.
 const REQUIRED: [&str; 3] = [
@@ -82,216 +73,6 @@ pub(crate) fn linux_rows(lines: &[&str]) -> Result<Vec<(String, Row)>, Failure> 
         }
     }
     Ok(found)
-}
-
-/// What the `changes` job said, fixed for one story.
-struct Said {
-    /// Whether any code changed.
-    code: &'static str,
-    /// Whether a rustdoc input changed.
-    docs: &'static str,
-    /// Whether the lgwks_runtime suites run.
-    bot: &'static str,
-}
-
-/// The answer of a change that touches everything.
-const WORST: Said = Said {
-    code: "true",
-    docs: "true",
-    bot: "true",
-};
-
-/// One job a run starts.
-struct Started {
-    /// The job's key.
-    id: String,
-    /// The rows its matrix expands to, when this reader can count them.
-    rows: Option<usize>,
-    /// The `runs-on` it names.
-    runner: String,
-}
-
-/// Whether a job `if:` is the unconditional `always()`.
-fn always(held: &str) -> bool {
-    held.trim()
-        .trim_start_matches("${{")
-        .trim_end_matches("}}")
-        .trim()
-        == "always()"
-}
-
-/// The jobs a run of `text` starts for `event` once `changes` has said `said`.
-fn started(text: &str, event: &str, said: &Said) -> Result<Vec<Started>, Failure> {
-    let lines = rows_of(text);
-    let mut ctx = Ctx::new();
-    put(&mut ctx, "github.event_name", event);
-    put(&mut ctx, "needs.changes.outputs.code", said.code);
-    put(&mut ctx, "needs.changes.outputs.docs", said.docs);
-    put(&mut ctx, "needs.changes.outputs.bot", said.bot);
-    let mut found = Vec::new();
-    for job in jobs_of(&lines) {
-        let runs = match job_field(&lines, &job, "if") {
-            None => true,
-            Some((_, held)) if always(&held) => true,
-            Some((_, held)) => condition(&held, &ctx)?,
-        };
-        if !runs {
-            continue;
-        }
-        let runner = match job_field(&lines, &job, "runs-on") {
-            Some((_, value)) => value,
-            None => String::new(),
-        };
-        found.push(Started {
-            rows: matrix_rows(&lines, &job).ok().map(|rows| rows.len()),
-            id: job.name,
-            runner,
-        });
-    }
-    Ok(found)
-}
-
-/// The rows of every job started, refused when one cannot be counted.
-fn total(jobs: &[Started]) -> Result<usize, Failure> {
-    let mut sum = 0_usize;
-    for job in jobs {
-        let Some(rows) = job.rows else {
-            return refuse(format!(
-                "job {} has a matrix this reader cannot count",
-                job.id
-            ));
-        };
-        sum = sum.saturating_add(rows);
-    }
-    Ok(sum)
-}
-
-/// Every `changes` answer a run can carry.
-fn every_answer() -> Vec<Said> {
-    let mut all = Vec::new();
-    for code in ["true", "false"] {
-        for docs in ["true", "false"] {
-            for bot in ["true", "false"] {
-                all.push(Said { code, docs, bot });
-            }
-        }
-    }
-    all
-}
-
-/// The job ids of `jobs`.
-fn ids(jobs: &[Started]) -> BTreeSet<&str> {
-    jobs.iter().map(|job| job.id.as_str()).collect()
-}
-
-/// Why a pull request of `text` starts too many jobs, or `None` when it holds the budget.
-fn over_budget(text: &str) -> Result<Option<String>, Failure> {
-    let jobs = started(text, "pull_request", &WORST)?;
-    let count = total(&jobs)?;
-    if count > PULL_REQUEST_JOBS {
-        let names: Vec<&str> = jobs.iter().map(|job| job.id.as_str()).collect();
-        return Ok(Some(format!(
-            "a pull request starts {count} jobs, past {PULL_REQUEST_JOBS}: {}",
-            names.join(" ")
-        )));
-    }
-    Ok(None)
-}
-
-#[test]
-fn a_pull_request_starts_twelve_jobs_at_most_all_on_the_cheap_runner() -> Result<(), Failure> {
-    // A change adds a job and forgets its queue-only guard: the total stays under 43, and
-    // every pull request quietly pays for one more runner.
-    let text = workflow()?;
-    for said in every_answer() {
-        let pull = started(&text, "pull_request", &said)?;
-        let count = total(&pull)?;
-        if count > PULL_REQUEST_JOBS {
-            return refuse(format!(
-                "code={} docs={} bot={}: a pull request starts {count} jobs: {:?}",
-                said.code,
-                said.docs,
-                said.bot,
-                ids(&pull)
-            ));
-        }
-        if let Some(job) = pull.iter().find(|job| job.runner != CHEAP_RUNNER) {
-            return refuse(format!(
-                "a pull request starts {} on {:?}, not {CHEAP_RUNNER}",
-                job.id, job.runner
-            ));
-        }
-        for event in ["merge_group", "push"] {
-            let queue = started(&text, event, &said)?;
-            let on_pull = ids(&pull);
-            if let Some(missing) = on_pull.difference(&ids(&queue)).next() {
-                return refuse(format!(
-                    "{missing} runs on a pull request and not on {event} (code={})",
-                    said.code
-                ));
-            }
-        }
-    }
-    let docs_only = Said {
-        code: "false",
-        docs: "false",
-        bot: "false",
-    };
-    let held = started(&text, "pull_request", &docs_only)?;
-    for needed in ["changes", "gate", "build_verdict"] {
-        if !ids(&held).contains(needed) {
-            return refuse(format!("a docs-only pull request skips {needed}"));
-        }
-    }
-    Ok(())
-}
-
-#[test]
-fn sim_the_pull_request_count_sees_a_queue_job_that_loses_its_guard() -> Result<(), Failure> {
-    // An agent deletes `&& github.event_name != 'pull_request'` from one job to "make it run
-    // everywhere": the count must grow by that job's rows, and the budget must refuse it.
-    let text = workflow()?;
-    if let Some(cause) = over_budget(&text)? {
-        return refuse(cause);
-    }
-    let pull = started(&text, "pull_request", &WORST)?;
-    let base = total(&pull)?;
-    let queue = started(&text, "merge_group", &WORST)?;
-    let on_pull = ids(&pull);
-    let candidates: Vec<(String, usize)> = queue
-        .iter()
-        .filter(|job| !on_pull.contains(job.id.as_str()))
-        .filter_map(|job| job.rows.map(|rows| (job.id.clone(), rows)))
-        .collect();
-    if candidates.len() < 8 {
-        return refuse(format!("{} queue-only jobs are read", candidates.len()));
-    }
-    replay_sweep(
-        "pr-guard-dropped",
-        48,
-        |rng: &mut Rng, trace: &mut Trace| {
-            let &(ref id, rows) = rng.pick_named("queue-only jobs", &candidates)?;
-            let view = rows_of(&text);
-            let job = job_named(&view, id)?;
-            let (at, _) = job_field(&view, &job, "if").ok_or("a queue-only job has no if")?;
-            let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
-            let line = lines.get_mut(at).ok_or("the if line is past the end")?;
-            *line = "    if: needs.changes.outputs.code == 'true'".to_owned();
-            let tampered = lines.join("\n");
-            let after = total(&started(&tampered, "pull_request", &WORST)?)?;
-            trace.record(id);
-            trace.record_number("after", after);
-            if after != base.saturating_add(rows) {
-                return refuse(format!(
-                    "{id} lost its guard: {base} jobs and {rows} rows count as {after}"
-                ));
-            }
-            if over_budget(&tampered)?.is_none() {
-                return refuse(format!("the budget lets {id} start on every pull request"));
-            }
-            Ok(())
-        },
-    )
 }
 
 fn each_required_check_is_the_plain_name_of_one_job() -> Result<(), Failure> {
@@ -492,7 +273,11 @@ fn the_app_journeys_are_cut_from_the_workspace_slices_and_run_once_in_the_apps_r
     // exclusion runs in a slice and in the row (a nested cargo build twice), one left out of
     // both runs nowhere.
     let text = read(WORKFLOW)?;
-    let slices = atoms_on(&text, "binary(storefront_consumers)");
+    let slices: Vec<BTreeSet<String>> = text
+        .lines()
+        .filter_map(|line| line.split_once("not (package(lgwks_deps)"))
+        .map(|(_, left)| atoms(left))
+        .collect();
     let rows = atoms_on(&text, "apps_filter:");
     let step = atoms_on(&text, "APPS_FILTER:-");
     if slices.len() != 2 || rows.len() != 1 || step.len() != 1 {

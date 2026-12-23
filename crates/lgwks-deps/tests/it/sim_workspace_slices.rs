@@ -7,8 +7,8 @@
 //! orders the suite can take, every workspace slice of `ci.yml` ends its tests in
 //! the time the run wall leaves them, and the model refuses one slice fewer.
 //!
-//! The model is the suite as queue run 51161778286 timed it on the hosted
-//! runners (4,593 tests): every test of 5 s or more by its time, and the rest
+//! The model is the suite as run 51215787738 timed it on the hosted
+//! runners (4,579 tests): every test of 5 s or more by its time, and the rest
 //! spread evenly. nextest slices by position, so each long test lands in a slice
 //! the order picks. When the slice's longest test starts first, its tests take the
 //! longer of that test and their total over the runner's 4 CPUs; when it
@@ -26,23 +26,20 @@ use crate::sim_pr_routing::linux_rows;
 const SEEDS: u64 = 1000;
 
 /// Each workspace test of 5 s or more, in milliseconds.
-const LONG_MS: [u64; 67] = [
-    66_297, 65_978, 63_414, 62_526, 61_175, 54_123, 50_806, 46_465, 38_496, 36_466, 35_451, 35_244,
-    29_382, 28_467, 27_394, 26_800, 25_314, 24_137, 21_901, 21_136, 20_052, 19_121, 18_698, 17_962,
-    16_042, 14_111, 13_520, 13_206, 12_649, 12_153, 11_974, 11_124, 10_831, 10_614, 9_313, 9_169,
-    9_150, 9_018, 8_870, 8_538, 8_498, 8_465, 8_322, 8_190, 7_908, 7_700, 7_672, 7_429, 7_344,
-    7_310, 6_893, 6_833, 6_767, 6_574, 6_295, 6_292, 6_268, 5_969, 5_871, 5_841, 5_715, 5_671,
-    5_532, 5_511, 5_478, 5_291, 5_122,
+const LONG_MS: [u64; 41] = [
+    46_982, 44_659, 41_620, 33_210, 28_424, 27_660, 23_368, 21_234, 21_198, 20_932, 20_859, 20_385,
+    20_042, 19_931, 18_320, 16_174, 14_010, 13_386, 13_063, 11_063, 10_744, 10_642, 10_505, 10_045,
+    9_924, 7_479, 6_916, 6_724, 6_386, 6_364, 6_255, 6_238, 6_153, 6_059, 5_873, 5_507, 5_244,
+    5_195, 5_187, 5_154, 5_130,
 ];
 
-/// The other 4,526 tests together, in milliseconds; none reaches 5 s.
-const REST_MS: u64 = 507_450;
+/// The other 4,538 tests together, in milliseconds; none reaches 5 s.
+const REST_MS: u64 = 491_286;
 
-/// The time the run wall leaves a slice's tests: the 330 s limit (300 s and the
-/// Director's 10%, 2026-12-04), less 144 s until the tests start (21 s to the
-/// runner, 45 s of container and toolchain, 78 s of build) and 17 s for the
-/// required row after them, each from run 51161778286.
-const LEFT_MS: u64 = 169_000;
+/// The time the run's 300 s budget leaves a slice's tests, less 144 s until they start
+/// (21 s to the runner, 45 s of container and toolchain, 78 s of build) and 17 s for
+/// the required row after them (run 51161778286). The wall's 10% is left for the runner.
+const LEFT_MS: u64 = 139_000;
 
 /// The CPUs of a hosted `ubuntu-24.04-arm` runner; nextest runs a test on each.
 const CPUS: u64 = 4;

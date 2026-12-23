@@ -148,6 +148,7 @@ pub(crate) fn suite_commands(suite: &str, partition: Option<&str>) -> Option<Vec
             // lane does.
             let filter = format!(
                 "not binary(storefront_consumers) and not package(lgwks_runtime) and not \
+                 (package(lgwks_std) and test(/^sim_legacy_vba_/)) and not \
                  (package(lgwks_deps) and binary(it) and ({}))",
                 APP_JOURNEYS.replace(" | ", " or ")
             );
