@@ -505,7 +505,7 @@ surfaces = "local ci"
 required = true
 # nextest does not run doc tests, so this lane stays on cargo test by
 # necessity, not by habit.
-command = "cargo test --workspace --doc --locked --profile ci-bot"
+command = "cargo test --workspace --doc --locked"
 ci_step = "Doc tests"
 
 [[lane]]

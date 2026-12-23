@@ -403,6 +403,7 @@ jobs:
         uses: ./.github/actions/hosted-rust
         with:
           also-cache: apps
+          also-cache-2: bot-saturation
           cache-key: auth-search-rag
           workspace-cache: "true"
           kache: ${{ github.event_name == 'push' && 'true' || 'false' }}
@@ -417,6 +418,9 @@ jobs:
         env:
           NEXTEST_BUILD: "-p lgwks_auth -p lgwks_search -p lgwks_rag --locked --cargo-profile test"
         run: cargo nextest run ${NEXTEST_BUILD:---workspace --locked} -E 'not binary(storefront_consumers) and not package(lgwks_runtime) and not (package(lgwks_deps) and binary(it) and (test(/^(lgwks_e2e|lgwks_json)::/) or test(=sim_lgwks_expand::expanded_app_passes_clippy) or test(=gate_consumer::sim_a_clean_consumer_passes_the_gate)))' ${PARTITION:+--partition $PARTITION}
+      - uses: ./.github/actions/use-build
+        with:
+          build: apps
       # The scaffolded-app journeys: `lgwks run` builds a new app, and the
       # clippy test checks its expansion, each a nested cargo build of the
       # app's whole dependency tree. In a workspace shard the two held one
@@ -428,6 +432,9 @@ jobs:
           NEXTEST_BUILD: "-p lgwks_deps --test it --locked --cargo-profile ci-it"
           APPS_FILTER: "binary(it) & (test(/^(lgwks_e2e|lgwks_json)::/) | test(=sim_lgwks_expand::expanded_app_passes_clippy) | test(=gate_consumer::sim_a_clean_consumer_passes_the_gate))"
         run: cargo nextest run ${NEXTEST_BUILD:--p lgwks_deps --test it --locked} -E "${APPS_FILTER:-binary(it) & (test(/^(lgwks_e2e|lgwks_json)::/) | test(=sim_lgwks_expand::expanded_app_passes_clippy) | test(=gate_consumer::sim_a_clean_consumer_passes_the_gate))}"
+      - uses: ./.github/actions/use-build
+        with:
+          build: bot-saturation
       # The saturation tiers, 100, 1,000 and 10,000 concurrent runs through
       # a real process boundary (5,000 to 50,000 fake-`gh` starts). On a
       # 3-vCPU macos-15 VM the 10,000 tier alone took 145 s and its row
@@ -522,9 +529,17 @@ jobs:
           also-cache: ${{ matrix.also }}
           cache-key: ${{ matrix.archive }}
           nextest: "true"
+      - uses: ./.github/actions/use-build
+        if: matrix.suite == 'core'
+        with:
+          build: workspace-core
       - name: Run all workspace tests
         if: matrix.suite == 'core'
         run: cargo nextest run ${NEXTEST_BUILD:---workspace --locked} -E 'not binary(storefront_consumers) and not package(lgwks_runtime) and not (package(lgwks_deps) and binary(it) and (test(/^(lgwks_e2e|lgwks_json)::/) or test(=sim_lgwks_expand::expanded_app_passes_clippy) or test(=gate_consumer::sim_a_clean_consumer_passes_the_gate)))' ${PARTITION:+--partition $PARTITION}
+      - uses: ./.github/actions/use-build
+        if: matrix.suite == 'core'
+        with:
+          build: own
       - name: Run lgwks-runtime async runner tests
         if: matrix.suite == 'core'
         env:
@@ -646,6 +661,7 @@ jobs:
           # Its own key: `workspace` is the container build of tests_linux,
           # another rustc, so this job restored it and compiled all 218 crates
           # cold on every run (runs 45430022570, 45434287873, ADR 0086).
+          also-cache: doc-tests
           cache-key: all-targets
           # Main's build of the workspace crates: 222 s of this job compiled
           # them again (queue run 50282535625, ADR 0128).
@@ -667,10 +683,6 @@ jobs:
           path: target/cargo-timings/cargo-timing.html
           if-no-files-found: error
           retention-days: 7
-      # Under the profile above, so the libraries it built are the ones the doc tests link:
-      # in a job of their own they compiled 249 crates again (#1095, ADR 0076).
-      - name: Doc tests
-        run: cargo test --workspace --doc --locked --profile ci-bot
       # These two lint as they check: the config's wrapper, which this job turns off.
       - name: Check lgwks-deps
         env:
@@ -687,6 +699,13 @@ jobs:
           set -euo pipefail
           targets=$(cargo metadata --locked --format-version 1 --no-deps | jq -r '[.packages[] | select(.name == "lgwks_runtime") | .targets[] | select(.kind == ["test"]) | .name] | sort | join(" ")')
           test "$targets" = "ecs_tick heap_baseline it process_job sim_deep_cancel sim_review_path t03_non_yielding"
+      # The test profile: under `ci-bot` lgwks_runtime's doc tests took 222 s against 25 s
+      # (runs 51260749814 and 51257252674).
+      - uses: ./.github/actions/use-build
+        with:
+          build: doc-tests
+      - name: Doc tests
+        run: cargo test --workspace --doc --locked
       - name: Upload the compile cache
         if: ${{ always() }}
         uses: ./.github/actions/kache-report
@@ -915,21 +934,15 @@ jobs:
         if: ${{ always() }}
         uses: ./.github/actions/kache-report
 
-  # The declared target matrix in two rows. A target takes about 50 s, the
-  # arm64 Linux one 94 s and its two §4.7 cells (`tests-linux`) 52 s (run
-  # 51161778286). The hosted runner is arm64 Linux, so its own C compiler reaches
-  # `aarch64-unknown-linux-gnu`.
+  # The declared target matrix in one job: through kache two took 381 s, and without it
+  # one took 122 s (runs 51257252674 and 51260749814). The hosted runner is arm64 Linux,
+  # so its own C compiler reaches `aarch64-unknown-linux-gnu`.
   target-matrix:
-    name: Target matrix (${{ matrix.targets }})
+    name: Target matrix and AppCUI on Linux
     needs: changes
     if: needs.changes.outputs.code == 'true' && github.event_name != 'pull_request'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: ${{ github.event_name == 'pull_request' && 5 || 15 }}
-    strategy:
-      fail-fast: false
-      matrix:
-        targets:
-          - aarch64-unknown-linux-gnu x86_64-unknown-linux-musl wasm32-wasip1 x86_64-unknown-freebsd aarch64-linux-android aarch64-apple-ios
     steps:
       - uses: actions/checkout@v7.0.1
       - name: Pin Rust nightly
@@ -943,15 +956,14 @@ jobs:
         # runner first installs the target with `rustup target add`, requires the Rust-only
         # surface everywhere, and records with its exact error any check this
         # runner has no C toolchain to reach (ADR 0003, "the target veto").
-        # MATRIX_TARGETS names the targets this leg checks (unset, the runner
-        # checks them all): the gate-parity check compares this text with
-        # scripts/gate-lanes.toml.
-        env:
-          MATRIX_TARGETS: ${{ matrix.targets }}
         run: cargo run --locked -q -p lgwks_deps --bin check-target-matrix -- ${MATRIX_TARGETS:-}
       - name: Check the aarch64-unknown-linux-gnu target cells
-        if: startsWith(matrix.targets, 'aarch64-unknown-linux-gnu')
         run: cargo check --locked -p lgwks_std --features full --target aarch64-unknown-linux-gnu && cargo check --locked -p lgwks_ast --target aarch64-unknown-linux-gnu
+      - name: AppCUI native storefront
+        run: |
+          cargo test --locked -p lgwks_deps --no-default-features --features appcui --lib && \
+          cargo test --locked -p lgwks_deps --no-default-features --features appcui --doc && \
+          cargo clippy --locked -p lgwks_deps --no-default-features --features appcui --all-targets -- -D warnings
       - name: Upload the compile cache
         if: ${{ always() }}
         uses: ./.github/actions/kache-report
@@ -1019,8 +1031,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { part: runtime full, cache: lints-runtime-full }
-          - { part: runtime reduced, cache: lints-runtime-reduced }
+          - { part: runtime lints, cache: lints-runtime }
+          - { part: runtime tests, cache: lints-runtime-tests }
           - { part: deps and ast, cache: feature-lgwks-ast, also: feature-docs.rs }
     steps:
       - uses: actions/checkout@v7.0.1
@@ -1037,40 +1049,34 @@ jobs:
           kache: "false"
           nextest: "true"
       - name: Clippy lgwks-runtime with all features
-        if: matrix.part == 'runtime full'
+        if: matrix.part == 'runtime lints'
         run: cargo clippy --locked --manifest-path crates/lgwks-runtime/Cargo.toml --all-targets --all-features -- -D warnings
       - name: Check lgwks-runtime all-features matrix
-        if: matrix.part == 'runtime full'
+        if: matrix.part == 'runtime lints'
         run: |
           set -eu
            cargo check --locked --manifest-path crates/lgwks-runtime/Cargo.toml --all-targets --features net,process,fs,signal
            cargo check --locked --manifest-path crates/lgwks-runtime/Cargo.toml --all-targets --all-features
       - name: Clippy lgwks-runtime with no default features
-        if: matrix.part == 'runtime reduced'
+        if: matrix.part == 'runtime lints'
         run: cargo clippy --locked --manifest-path crates/lgwks-runtime/Cargo.toml --all-targets --no-default-features -- -D warnings
       - name: Clippy process-only
-        if: matrix.part == 'runtime reduced'
+        if: matrix.part == 'runtime lints'
         # `process` alone is a supported consumer shape (issue #131).
         run: >
           cargo clippy --locked --manifest-path crates/lgwks-runtime/Cargo.toml
           --all-targets --no-default-features --features process -- -D warnings
       - name: Check lgwks-runtime async feature matrix
-        if: matrix.part == 'runtime reduced'
+        if: matrix.part == 'runtime lints'
         run: |
           set -eu
            cargo check --locked --manifest-path crates/lgwks-runtime/Cargo.toml --all-targets --no-default-features
            cargo check --locked --manifest-path crates/lgwks-runtime/Cargo.toml --all-targets
       - name: Run lgwks-runtime no-default-feature tests
-        if: matrix.part == 'runtime reduced'
+        if: matrix.part == 'runtime tests'
         env:
           RUSTC_WORKSPACE_WRAPPER: ""
         run: cargo nextest run -p lgwks_runtime --all-targets --locked --no-default-features ${PARTITION:+--partition $PARTITION}
-      - name: AppCUI native storefront
-        if: matrix.part == 'runtime full'
-        run: |
-          cargo test --locked -p lgwks_deps --no-default-features --features appcui --lib && \
-          cargo test --locked -p lgwks_deps --no-default-features --features appcui --doc && \
-          cargo clippy --locked -p lgwks_deps --no-default-features --features appcui --all-targets -- -D warnings
       - name: Check lgwks-runtime WASI runtime boundary
         if: matrix.part == 'deps and ast'
         run: |
@@ -1115,6 +1121,10 @@ jobs:
           cargo test --locked -p lgwks_ast --lib --no-default-features \
             --features lang-bash,lang-c,lang-cpp,lang-csharp,lang-css,lang-dart,lang-elixir,lang-go,lang-haskell,lang-hcl,lang-html,lang-java,lang-javascript,lang-json,lang-kotlin,lang-lua,lang-md,lang-nix,lang-php,lang-python,lang-ruby,lang-rust,lang-scala,lang-solidity,lang-swift,lang-tsx,lang-typescript,lang-yaml
           cargo test --locked -p lgwks_ast --lib --all-features
+      - uses: ./.github/actions/use-build
+        if: matrix.part == 'deps and ast'
+        with:
+          build: feature-docs.rs
       - name: Clippy no default features
         if: matrix.part == 'deps and ast'
         run: >
@@ -1250,6 +1260,9 @@ jobs:
       - run: cargo nextest run --locked -p lgwks_gpu --cargo-profile dev --no-fail-fast
         env:
           RUSTC_WORKSPACE_WRAPPER: ""
+      - uses: ./.github/actions/use-build
+        with:
+          build: ${{ matrix.os == 'macos-15' && 'storefront-ml' || 'appcui' }}
       - name: AppCUI native storefront
         run: |
           cargo test --locked -p lgwks_deps --no-default-features --features appcui --lib && \
@@ -1261,6 +1274,9 @@ jobs:
       - name: Check Candle Metal storefront features
         if: runner.os == 'macOS'
         run: cargo check --locked -p lgwks_deps --all-targets --features ml-candle-metal,ml-tokenizers
+      - name: Upload the compile cache
+        if: ${{ always() }}
+        uses: ./.github/actions/kache-report
 
   # The repository's ruleset requires a check named exactly "Build and workspace
   # tests". This row carries it and passes only when the archives, every shard

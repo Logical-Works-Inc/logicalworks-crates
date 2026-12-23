@@ -28,8 +28,14 @@ inputs:
   also-cache:
     description: >
       The `cache-key` of a second dependency build the job reads and never saves:
-      a job that took over another's lanes, whose own entry already matches. When
-      the lockfile next moves, the job saves both builds under its own key.
+      a job that took over another's lanes, whose own entry already matches. It
+      waits outside `target` until `use-build` names it, because rustc refuses
+      two builds of one crate in one folder (E0463, run 51260749814). When the
+      lockfile next moves it is not found, and the job saves both as one build.
+    required: false
+    default: ""
+  also-cache-2:
+    description: A third dependency build, read as `also-cache` is.
     required: false
     default: ""
   workspace:
@@ -390,8 +396,18 @@ runs:
       if: steps.base-build.outcome == 'success'
       shell: bash
       run: echo "base build ${{ steps.base-build.outputs.cache-matched-key || 'none' }}"
-    - name: Restore the second dependency build the job reads
-      if: steps.base-paths.outcome == 'success' && inputs.also-cache != ''
+    - name: Set the job's own dependency build aside
+      if: inputs.caches == 'true' && inputs.also-cache != ''
+      id: own-build
+      shell: bash
+      env:
+        WORKSPACE: ${{ inputs.workspace }}
+      run: |
+        set -euo pipefail
+        mkdir -p "${RUNNER_TEMP}/lgwks-builds"
+        if [ -d "${WORKSPACE}/target" ]; then mv "${WORKSPACE}/target" "${RUNNER_TEMP}/lgwks-builds/own"; fi
+    - name: Restore the dependency build of ${{ inputs.also-cache }}
+      if: steps.own-build.outcome == 'success' && inputs.also-cache != ''
       id: also-build
       uses: actions/cache/restore@v6
       with:
@@ -400,19 +416,46 @@ runs:
         restore-keys: |
           v0-rust-${{ inputs.also-cache }}-kache-${{ steps.deps-key.outputs.hash }}-
           v0-rust-${{ inputs.also-cache }}-kache-${{ steps.deps-key.outputs.base }}-
-    # Cargo rebuilds a unit older than a dependency, and the second build's copy of a
-    # shared crate can be newer than the first's dependents: every file takes one date.
-    - name: Date both dependency builds alike
+    - name: Keep the dependency build of ${{ inputs.also-cache }} apart
       if: steps.also-build.outputs.cache-matched-key != ''
+      shell: bash
+      env:
+        KEY: ${{ inputs.also-cache }}
+        MATCHED: ${{ steps.also-build.outputs.cache-matched-key }}
+        WORKSPACE: ${{ inputs.workspace }}
+      run: |
+        set -euo pipefail
+        mv "${WORKSPACE}/target" "${RUNNER_TEMP}/lgwks-builds/${KEY}"
+        echo "${KEY}: ${MATCHED}"
+    - name: Restore the dependency build of ${{ inputs.also-cache-2 }}
+      if: steps.own-build.outcome == 'success' && inputs.also-cache-2 != ''
+      id: also-build-2
+      uses: actions/cache/restore@v6
+      with:
+        path: ${{ steps.base-paths.outputs.paths }}
+        key: v0-rust-${{ inputs.also-cache-2 }}-${{ steps.deps-key.outputs.hash }}-also
+        restore-keys: |
+          v0-rust-${{ inputs.also-cache-2 }}-kache-${{ steps.deps-key.outputs.hash }}-
+          v0-rust-${{ inputs.also-cache-2 }}-kache-${{ steps.deps-key.outputs.base }}-
+    - name: Keep the dependency build of ${{ inputs.also-cache-2 }} apart
+      if: steps.also-build-2.outputs.cache-matched-key != ''
+      shell: bash
+      env:
+        KEY: ${{ inputs.also-cache-2 }}
+        MATCHED: ${{ steps.also-build-2.outputs.cache-matched-key }}
+        WORKSPACE: ${{ inputs.workspace }}
+      run: |
+        set -euo pipefail
+        mv "${WORKSPACE}/target" "${RUNNER_TEMP}/lgwks-builds/${KEY}"
+        echo "${KEY}: ${MATCHED}"
+    - name: Put the job's own dependency build back
+      if: steps.own-build.outcome == 'success'
       shell: bash
       env:
         WORKSPACE: ${{ inputs.workspace }}
       run: |
         set -euo pipefail
-        laid="${RUNNER_TEMP}/lgwks-also-laid"
-        touch "${laid}"
-        find "${WORKSPACE}/target" -type f -exec touch -c -h -r "${laid}" -- {} +
-        echo "second build ${{ steps.also-build.outputs.cache-matched-key }}"
+        if [ -d "${RUNNER_TEMP}/lgwks-builds/own" ]; then mv "${RUNNER_TEMP}/lgwks-builds/own" "${WORKSPACE}/target"; fi
     # A layer compiled against one dependency build fails over another with
     # E0463: main 843d85c2 saved its layer 27 s before its dependency build,
     # and every queue row between laid it over the older build its fallback

@@ -378,13 +378,10 @@ fn a_job_that_builds_then_tests_compiles_its_closure_once() -> TestResult {
 
 /// Each build that passes 150 s cold: the text of the step that starts it, and the
 /// cache main saves for it.
-const LONG_BUILDS: [(&str, &str); 9] = [
+const LONG_BUILDS: [(&str, &str); 12] = [
     ("--features ml-candle,ml-tokenizers", "storefront-ml"),
     ("cargo build --locked -p lgwks_gpu", "gpu-native"),
-    (
-        "cargo test --workspace --doc --locked --profile ci-bot",
-        "all-targets",
-    ),
+    ("cargo test --workspace --doc --locked", "doc-tests"),
     (
         "cargo test --workspace --all-targets --locked",
         "all-targets",
@@ -394,56 +391,85 @@ const LONG_BUILDS: [(&str, &str); 9] = [
     ("--test process_job --test it", "process-windows-dev"),
     ("--test storefront_consumers", "storefront"),
     (
+        "-p lgwks_auth -p lgwks_search -p lgwks_rag",
+        "auth-search-rag",
+    ),
+    (
+        "-p lgwks_deps --test it --locked --cargo-profile ci-it",
+        "apps",
+    ),
+    (
+        "--features script,process,time,sync,ephemeral",
+        "bot-saturation",
+    ),
+    (
         "--manifest-path bench/async/Cargo.toml --bin",
         "bench-async",
     ),
 ];
 
-/// The caches a step of `job` finds in the target it builds in: the job's own key and
-/// the second one it reads. A matrix expression reads the row whose `part` the step's `if`
-/// names; any other expression counts every name it can choose.
-fn restored<'a>(job: &'a str, step: &str) -> Vec<&'a str> {
-    let row = step
-        .split_once("if: matrix.part == '")
-        .and_then(|(_, rest)| rest.split_once('\''))
-        .and_then(|(part, _)| {
-            let head = format!("- {{ part: {part}, ");
-            job.lines()
-                .find_map(|line| line.trim().strip_prefix(head.as_str()))
-        });
-    let mut held = Vec::new();
-    for (input, field) in [("cache-key: ", "cache: "), ("also-cache: ", "also: ")] {
-        let Some(value) = job.lines().find_map(|line| line.trim().strip_prefix(input)) else {
-            continue;
-        };
-        if value.contains('\'') {
-            held.extend(value.split('\'').skip(1).step_by(2));
-        } else if value.starts_with("${{ matrix.") {
-            held.extend(row.and_then(|row| {
-                let rest = row.split_once(field)?.1;
-                rest.split([',', ' ']).next()
-            }));
-        } else {
-            held.push(value);
-        }
+/// The value of `input` in `text`: every name an expression can choose, the `field` of the
+/// matrix row `part` names, or the literal.
+fn named<'a>(text: &'a str, input: &str, field: &str, row: Option<&'a str>) -> Vec<&'a str> {
+    let Some(value) = text
+        .lines()
+        .find_map(|line| line.trim().strip_prefix(input))
+    else {
+        return Vec::new();
+    };
+    if value.contains('\'') {
+        value.split('\'').skip(1).step_by(2).collect()
+    } else if value.starts_with("${{ matrix.") {
+        row.and_then(|row| row.split_once(field)?.1.split([',', ' ']).next())
+            .into_iter()
+            .collect()
+    } else {
+        vec![value]
     }
-    held
 }
 
-/// Each long build that starts cold: no step runs it, or its job restores another's cache.
+/// The build `target` holds at each step of `job` that runs `command`: the job's own, or
+/// the one the nearest `use-build` above put there, which the job must have restored.
+fn builds_held<'a>(job: &'a str, command: &str) -> Vec<Vec<&'a str>> {
+    let mut placed: Option<Vec<&str>> = None;
+    let mut found = Vec::new();
+    for step in job.split("\n      - ") {
+        let row = step
+            .split_once("if: matrix.part == '")
+            .and_then(|(_, rest)| rest.split_once('\''))
+            .and_then(|(part, _)| {
+                let head = format!("- {{ part: {part}, ");
+                job.lines()
+                    .find_map(|line| line.trim().strip_prefix(head.as_str()))
+            });
+        if step.starts_with("uses: ./.github/actions/use-build") {
+            let key = named(step, "build: ", "", None);
+            let read: Vec<&str> = ["also-cache: ", "also-cache-2: "]
+                .iter()
+                .flat_map(|input| named(job, input, "also: ", row))
+                .collect();
+            placed = (key != ["own"])
+                .then(|| key.into_iter().filter(|name| read.contains(name)).collect());
+        } else if step.contains(command) {
+            found.push(match placed {
+                Some(ref held) => held.clone(),
+                None => named(job, "cache-key: ", "cache: ", row),
+            });
+        }
+    }
+    found
+}
+
+/// Each long build that starts cold: no step runs it, or it starts from another's cache.
 fn cold_builds(workflow: &str) -> Vec<String> {
     let mut found = Vec::new();
     for (command, cache) in LONG_BUILDS {
         let mut run = false;
         for (id, body) in jobs(workflow) {
-            for step in body
-                .split("\n      - ")
-                .filter(|step| step.contains(command))
-            {
+            for held in builds_held(&body, command) {
                 run = true;
-                let held = restored(body.as_ref(), step);
                 if !held.contains(&cache) {
-                    found.push(format!("{id} builds for {cache} and restores {held:?}"));
+                    found.push(format!("{id} builds for {cache} and holds {held:?}"));
                 }
             }
         }
@@ -467,17 +493,17 @@ fn a_long_build_runs_in_the_job_that_restores_its_cache() -> TestResult {
         (
             "also: feature-docs.rs }",
             "also: lints-docs.rs }",
-            "lints builds for feature-docs.rs and restores [\"feature-lgwks-ast\", \"lints-docs.rs\"]",
+            "lints builds for feature-docs.rs and holds []",
         ),
         (
-            "&& 'storefront-ml' ||",
-            "&& 'gpu-native' ||",
-            "gpu-native builds for storefront-ml and restores [\"gpu-native\", \"macos-15\", \"gpu-native\", \"appcui\"]",
+            "          build: doc-tests\n",
+            "          build: own\n",
+            "workspace_all_targets builds for doc-tests and holds [\"all-targets\"]",
         ),
         (
             "cache-key: storefront\n",
             "cache-key: consumers\n",
-            "storefront-matrix builds for storefront and restores [\"consumers\"]",
+            "storefront-matrix builds for storefront and holds [\"consumers\"]",
         ),
     ] {
         let broken = workflow.replacen(from, to, 1);
@@ -560,5 +586,53 @@ fn the_base_build_paths_match_what_rust_cache_saved_on_every_os() -> TestResult 
             expect("/", home, &[root, "target"])
         );
     }
+    Ok(())
+}
+
+/// Runs the `use-build` step CI runs, in the checkout `root`, for the build `key`.
+#[cfg(unix)]
+fn use_build(root: &Path, key: &str) -> TestResult {
+    let action = fs::read_to_string(repo().join(".github/actions/use-build/action.yml"))?;
+    let body = crate::ci_two_speed::step_body(&action, "Put the build in place")?;
+    let status = std::process::Command::new("/bin/bash")
+        .arg("-c")
+        .arg(body)
+        .current_dir(root)
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("RUNNER_TEMP", root.join("temp"))
+        .env("KEY", key)
+        .status()?;
+    assert!(status.success(), "{key}: {status}");
+    Ok(())
+}
+
+/// Source: run 51260749814. Two dependency builds laid in one `target` failed with E0463,
+/// because each holds its own copy of a shared crate. Requirement proved: `target` holds
+/// one whole build at a time, a build no cache held changes nothing, and the job's own
+/// comes back with what it compiled, since main saves it.
+#[cfg(unix)]
+#[test]
+fn a_second_dependency_build_never_mixes_with_the_first() -> TestResult {
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join("use-build");
+    let builds = root.join("temp/lgwks-builds");
+    let target = root.join("target");
+    for (dir, name) in [(&target, "own"), (&builds.join("apps"), "apps")] {
+        fs::create_dir_all(dir)?;
+        fs::write(dir.join("built-by"), name)?;
+    }
+    let holds = || fs::read_to_string(target.join("built-by"));
+    use_build(&root, "saturation")?;
+    assert_eq!(holds()?, "own", "a build no cache held");
+    use_build(&root, "apps")?;
+    assert_eq!(holds()?, "apps");
+    fs::write(target.join("built-by"), "apps, then more")?;
+    use_build(&root, "own")?;
+    assert_eq!(holds()?, "own", "what main saves");
+    use_build(&root, "own")?;
+    assert_eq!(holds()?, "own", "asked for twice");
+    use_build(&root, "apps")?;
+    assert_eq!(holds()?, "apps, then more", "a build keeps its work");
+    fs::remove_dir_all(&root)?;
     Ok(())
 }

@@ -1,0 +1,29 @@
+name: Use a dependency build
+description: >
+  Puts a dependency build hosted-rust restored (`also-cache`) in `target` for the
+  steps after it. A build that was not restored changes nothing: the lockfile moved,
+  and the job's own build holds, or now compiles, its crates too.
+inputs:
+  build:
+    description: The `cache-key` the build was saved under, or `own` for the job's own.
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Put the build in place
+      shell: bash
+      env:
+        KEY: ${{ inputs.build }}
+      run: |
+        set -euo pipefail
+        builds="${RUNNER_TEMP}/lgwks-builds"
+        if [ ! -d "${builds}/${KEY}" ]; then
+          echo "${KEY}: no build apart, so target stays as it is"
+          exit 0
+        fi
+        now=own
+        if [ -f "${builds}/now" ]; then now="$(cat "${builds}/now")"; fi
+        if [ -d target ]; then mv target "${builds}/${now}"; fi
+        mv "${builds}/${KEY}" target
+        printf '%s' "${KEY}" > "${builds}/now"
+        echo "target holds ${KEY}"
