@@ -219,7 +219,8 @@ impl Client {
         body: &[u8],
     ) -> Result<Answer, JourneyFailed> {
         let mut request = format!(
-            "{method} {path} HTTP/1.1\r\nhost: {}\r\nconnection: close\r\ncontent-length: {}\r\n\r\n",
+            "{method} {path} HTTP/1.1\r\nhost: {}\r\nconnection: close\r\n\
+             content-type: application/json\r\ncontent-length: {}\r\n\r\n",
             self.0,
             body.len()
         )

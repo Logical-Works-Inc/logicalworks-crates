@@ -1,8 +1,8 @@
 //! What axum's router promises a client, held for an [`App`] over a real socket.
 //!
 //! Source: axum's own tests at c59208c86fded335cd85e388030ad59347b0e5ae, in
-//! `axum/src/routing/tests/mod.rs`, `axum/src/routing/tests/get_to_head.rs` and
-//! `axum/src/routing/method_routing.rs`. Each test names the ones it ports. A
+//! `axum/src/routing/tests/mod.rs`, `axum/src/routing/tests/get_to_head.rs`,
+//! `axum/src/routing/method_routing.rs` and `axum/src/json.rs`. Each test names the ones it ports. A
 //! path here has the tenant prefix an app adds, and a client that writes its own
 //! bytes stands in for axum's `TestClient`.
 //!
@@ -30,6 +30,7 @@
 
 use lgwks_runtime::app::{App, EdgeLimits, Effect, Method};
 use lgwks_runtime::clock::Clock;
+use lgwks_std::json::Value;
 
 use super::app::{Client, JourneyFailed, serve_app};
 
@@ -129,7 +130,8 @@ fn a_chunked_body_past_the_ceiling_is_413() -> Outcome {
             client.write(
                 format!(
                     "POST /t/acme/ HTTP/1.1\r\nhost: app\r\nconnection: close\r\n\
-                     transfer-encoding: chunked\r\n\r\n{chunks}0\r\n\r\n"
+                     content-type: application/json\r\ntransfer-encoding: chunked\r\n\r\n\
+                     {chunks}0\r\n\r\n"
                 )
                 .as_bytes(),
             )
@@ -150,6 +152,85 @@ fn a_body_a_byte_past_the_ceiling_is_too_large() -> Outcome {
         client.answers("POST", "/t/acme/", b"null", 200, "read")?;
         let over = "the body is over the edge's ceiling";
         client.answers("POST", "/t/acme/", b"null ", 413, over)
+    })
+}
+
+/// `body` posted to `/` under each of `types`, one `content-type` line a value.
+fn typed(client: Client, types: &[&str], body: &str) -> Result<(u16, String), JourneyFailed> {
+    let lines: String = types
+        .iter()
+        .map(|kind| format!("content-type: {kind}\r\n"))
+        .collect();
+    let length = body.len();
+    let answer = client.write(
+        format!(
+            "POST /t/acme/ HTTP/1.1\r\nhost: app\r\nconnection: close\r\n{lines}\
+             content-length: {length}\r\n\r\n{body}"
+        )
+        .as_bytes(),
+    )?;
+    Ok((answer.status, answer.body))
+}
+
+/// Ports `consume_body_to_json_requires_json_content_type` and
+/// `json_content_types`. The refused types a browser sends across sites with no
+/// preflight are the CORS-safelisted ones of the Fetch standard (CWE-352).
+#[test]
+fn a_body_that_is_not_declared_json_is_415() -> Outcome {
+    let count = |posted: &mut u64, _: Value| {
+        *posted = posted.saturating_add(1);
+        vec![Effect::reply(200, posted.to_string().into_bytes())]
+    };
+    let app = App::new("typed")
+        .state::<u64>()
+        .route(Method::POST, "/", count);
+    serve_app(app, |client| {
+        let json = [
+            "application/json",
+            "application/json; charset=utf-8",
+            "application/json;charset=utf-8",
+            "application/cloudevents+json",
+            "Application/JSON",
+        ];
+        for (kind, count) in json.iter().zip(1_u64..) {
+            let found = typed(client, &[kind], "{}")?;
+            assert_eq!(found, (200, count.to_string()), "{kind}");
+        }
+        let other: [&[&str]; 10] = [
+            &[],
+            &[""],
+            &["text/json"],
+            &["text/plain"],
+            &["text/plain; application/json"],
+            &["application/x-www-form-urlencoded"],
+            &["multipart/form-data; boundary=application/json"],
+            &["application/jsonp"],
+            &["application/+json"],
+            &["text/plain", "application/json"],
+        ];
+        let undeclared = "send this body as application/json".to_owned();
+        for kinds in other {
+            let found = typed(client, kinds, "{}")?;
+            assert_eq!(found, (415, undeclared.clone()), "{kinds:?}");
+        }
+        let empty = typed(client, &[], "")?;
+        assert_eq!(empty, (200, "6".to_owned()), "an empty body is null");
+        Ok(())
+    })
+}
+
+/// Ports `extra_chars_after_valid_json_syntax`: a body is one JSON value, so a
+/// second one behind it is refused and never dropped in silence.
+#[test]
+fn bytes_after_the_json_value_are_refused() -> Outcome {
+    let app = App::new("one").route(Method::POST, "/", |_: &mut (), _: Value| {
+        vec![Effect::reply(200, b"read".to_vec())]
+    });
+    serve_app(app, |client| {
+        let undecoded = "the body does not decode as this route's input";
+        client.answers("POST", "/t/acme/", b"{} \n", 200, "read")?;
+        client.answers("POST", "/t/acme/", b"{} baz ", 400, undecoded)?;
+        client.answers("POST", "/t/acme/", b"{}{}", 400, undecoded)
     })
 }
 
