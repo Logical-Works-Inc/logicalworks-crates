@@ -282,15 +282,25 @@ fn an_entry_with_no_target() -> TestResult {
     Ok(())
 }
 
+/// A job whose own build has been set aside, and that build as it was.
+fn own_set_aside(label: &str) -> Result<(World, Rng, Tree), Failure> {
+    let world = World::new(label)?;
+    let mut rng = Rng::new(SEED);
+    lay_build(&world.target(), "own:x", &mut rng)?;
+    let own = snapshot(&world.target())?;
+    let aside = world.hosted(ASIDE, &[("WORKSPACE", ".")])?;
+    if !aside.ok {
+        return refuse(format!("setting the own build aside failed: {}", aside.out));
+    }
+    Ok((world, rng, own))
+}
+
 /// Story: two inputs name one build (a copied line, `also-cache` and `also-cache-2` the same); the
 /// second keep-apart must not move its folder into the first's, and the build asked for must come
 /// out whole.
 fn one_name_given_twice() -> TestResult {
-    let world = World::new("twice")?;
-    let mut rng = Rng::new(SEED);
-    lay_build(&world.target(), "own:x", &mut rng)?;
-    let own = snapshot(&world.target())?;
-    let mut steps = vec![world.hosted(ASIDE, &[("WORKSPACE", ".")])?];
+    let (world, mut rng, own) = own_set_aside("twice")?;
+    let mut steps = Vec::new();
     lay_build(&world.target(), "dup", &mut rng)?;
     steps.push(world.hosted(KEEP, &keep_env("dup"))?);
     lay_build(&world.target(), "dup", &mut rng)?;
@@ -346,10 +356,54 @@ fn sim_the_build_a_job_starts_from_returns_when_asked_for_by_name() -> TestResul
     world.finish()
 }
 
-/// The two entries a cache can restore that are no second build: one that holds no `target`, and
-/// one the job already has. Neither fails the job, and neither touches its own build.
+/// Source: the risk review of PR 1422. `actions/cache` only warns when an extraction fails, so the
+/// step passes with no matched key and part of a build in `target`. That part is no build: the job's
+/// own comes back whole, a second restore stays whole, and neither lands inside it.
+fn an_entry_cut_short() -> TestResult {
+    for second in [false, true] {
+        let (world, mut rng, own) = own_set_aside("cut-short")?;
+        let mut steps = Vec::new();
+        lay_build(&world.target(), "part", &mut rng)?;
+        let cut = [("KEY", "a"), ("MATCHED", ""), ("WORKSPACE", ".")];
+        steps.push(world.hosted(KEEP, &cut)?);
+        let mut kept = Tree::new();
+        if second {
+            lay_build(&world.target(), "b", &mut rng)?;
+            kept = snapshot(&world.target())?;
+            steps.push(world.hosted(KEEP_TWO, &keep_env("b"))?);
+        }
+        steps.push(world.hosted(BACK, &[("KEY", "a"), ("WORKSPACE", ".")])?);
+        assert!(
+            steps.iter().all(|ran| ran.ok),
+            "second {second}: a step failed"
+        );
+        assert_eq!(snapshot(&world.target())?, own, "second {second}");
+        for (name, want) in [("a", &Tree::new()), ("b", &kept)] {
+            let apart = snapshot_or_empty(&world.builds().join(name))?;
+            assert_eq!(&apart, want, "second {second}: {name} apart");
+        }
+        world.finish()?;
+    }
+    let text = action("hosted-rust")?;
+    for name in [KEEP, KEEP_TWO] {
+        let gate = text
+            .split_once(&format!("- name: {name}\n        if: "))
+            .or_else(|| text.split_once(&format!("- name: {name}\n      if: ")))
+            .and_then(|(_, rest)| rest.lines().next())
+            .ok_or("the keep step has a condition")?;
+        assert!(
+            !gate.contains("matched-key"),
+            "a cut restore skips the step that clears it: {gate}"
+        );
+    }
+    Ok(())
+}
+
+/// The three entries a cache can restore that are no second build: one that holds no `target`, one
+/// cut short, and one the job already has. Neither fails the job, and neither touches its own build.
 #[test]
 fn sim_a_restored_entry_that_is_no_second_build_is_harmless() -> TestResult {
     an_entry_with_no_target()?;
+    an_entry_cut_short()?;
     one_name_given_twice()
 }

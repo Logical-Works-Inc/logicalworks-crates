@@ -419,7 +419,7 @@ runs:
           v0-rust-${{ inputs.also-cache }}-kache-${{ steps.deps-key.outputs.hash }}-
           v0-rust-${{ inputs.also-cache }}-kache-${{ steps.deps-key.outputs.base }}-
     - name: Keep the dependency build of ${{ inputs.also-cache }} apart
-      if: steps.also-build.outputs.cache-matched-key != ''
+      if: steps.own-build.outcome == 'success' && inputs.also-cache != ''
       shell: bash
       env:
         KEY: ${{ inputs.also-cache }}
@@ -433,11 +433,13 @@ runs:
           "" | . | .. | own | *[!a-z0-9._-]*) echo "::error::'${KEY}' cannot name a build kept apart"; exit 1 ;;
         esac
         # A job that failed before it compiled saved an entry with no target.
-        if [ ! -d "${WORKSPACE}/target" ]; then echo "${KEY}: ${MATCHED} holds no target"; exit 0; fi
+        if [ ! -d "${WORKSPACE}/target" ]; then echo "${KEY}: ${MATCHED:-no entry} holds no target"; exit 0; fi
         place="${RUNNER_TEMP}/lgwks-builds/${KEY}"
-        if [ -d "${place}" ]; then place="$(mktemp -d "${RUNNER_TEMP}/lgwks-again.XXXXXX")/target"; fi
+        # A restore cut short passes, matches nothing and leaves part of a build: no build
+        # to keep, and never one to leave where the next is restored.
+        if [ -z "${MATCHED}" ] || [ -d "${place}" ]; then place="$(mktemp -d "${RUNNER_TEMP}/lgwks-again.XXXXXX")/target"; fi
         mv "${WORKSPACE}/target" "${place}"
-        echo "${KEY}: ${MATCHED}"
+        echo "${KEY}: ${MATCHED:-cut short, so set aside}"
     - name: Restore the dependency build of ${{ inputs.also-cache-2 }}
       if: steps.own-build.outcome == 'success' && inputs.also-cache-2 != ''
       id: also-build-2
@@ -449,7 +451,7 @@ runs:
           v0-rust-${{ inputs.also-cache-2 }}-kache-${{ steps.deps-key.outputs.hash }}-
           v0-rust-${{ inputs.also-cache-2 }}-kache-${{ steps.deps-key.outputs.base }}-
     - name: Keep the dependency build of ${{ inputs.also-cache-2 }} apart
-      if: steps.also-build-2.outputs.cache-matched-key != ''
+      if: steps.own-build.outcome == 'success' && inputs.also-cache-2 != ''
       shell: bash
       env:
         KEY: ${{ inputs.also-cache-2 }}
@@ -463,11 +465,13 @@ runs:
           "" | . | .. | own | *[!a-z0-9._-]*) echo "::error::'${KEY}' cannot name a build kept apart"; exit 1 ;;
         esac
         # A job that failed before it compiled saved an entry with no target.
-        if [ ! -d "${WORKSPACE}/target" ]; then echo "${KEY}: ${MATCHED} holds no target"; exit 0; fi
+        if [ ! -d "${WORKSPACE}/target" ]; then echo "${KEY}: ${MATCHED:-no entry} holds no target"; exit 0; fi
         place="${RUNNER_TEMP}/lgwks-builds/${KEY}"
-        if [ -d "${place}" ]; then place="$(mktemp -d "${RUNNER_TEMP}/lgwks-again.XXXXXX")/target"; fi
+        # A restore cut short passes, matches nothing and leaves part of a build: no build
+        # to keep, and never one to leave where the next is restored.
+        if [ -z "${MATCHED}" ] || [ -d "${place}" ]; then place="$(mktemp -d "${RUNNER_TEMP}/lgwks-again.XXXXXX")/target"; fi
         mv "${WORKSPACE}/target" "${place}"
-        echo "${KEY}: ${MATCHED}"
+        echo "${KEY}: ${MATCHED:-cut short, so set aside}"
     # With no build of its own to put back, the job starts from the second one.
     - name: Put the job's own dependency build back
       if: steps.own-build.outcome == 'success'
@@ -480,7 +484,7 @@ runs:
         builds="${RUNNER_TEMP}/lgwks-builds"
         if [ -d "${builds}/own" ]; then
           mv "${builds}/own" "${WORKSPACE}/target"
-        elif [ -d "${builds}/${KEY}" ]; then
+        elif [ -n "${KEY}" ] && [ -d "${builds}/${KEY}" ]; then
           printf '%s' "${KEY}" > "${RUNNER_TEMP}/lgwks-build-origin"
           mv "${builds}/${KEY}" "${WORKSPACE}/target"
           echo "no build of the job's own: it starts from ${KEY}"
