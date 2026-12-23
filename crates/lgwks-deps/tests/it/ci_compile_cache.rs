@@ -530,10 +530,9 @@ fn a_long_build_runs_in_the_job_that_restores_its_cache() -> TestResult {
 /// runs in a job that reads no kache on any event.
 #[test]
 fn a_job_of_many_small_compiles_never_reads_kache() -> TestResult {
-    const COMMANDS: [&str; 6] = [
+    const COMMANDS: [&str; 5] = [
         "APPS_FILTER",
         "./scripts/doc-lanes.sh",
-        "-p lgwks_std --all-targets --locked --features full --no-run",
         "--test storefront_consumers ",
         "--bin check-target-matrix",
         "cargo clippy --locked --manifest-path",
@@ -555,7 +554,6 @@ fn a_job_of_many_small_compiles_never_reads_kache() -> TestResult {
         assert_eq!(
             through(&workflow.replace(OFF, on)),
             [
-                "workspace_tail",
                 "workspace_all_targets",
                 "docs",
                 "storefront-matrix",

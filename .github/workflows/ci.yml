@@ -571,9 +571,6 @@ jobs:
         uses: ./.github/actions/hosted-rust
         with:
           cache-key: std-full
-          # Through it a run paid 9 min of downloads for 0.7x that in compile work
-          # (run 51362087360).
-          kache: "false"
           nextest: "true"
       - name: Install the acceptance-receipts binary
         run: |
