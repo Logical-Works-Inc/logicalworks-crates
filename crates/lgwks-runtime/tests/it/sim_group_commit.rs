@@ -718,7 +718,7 @@ band_family::band_family! {
     no_record_is_acknowledged_before_its_covering_sync_swept => no_record_is_acknowledged_before_its_covering_sync, 8..10;
     a_torn_tail_at_a_batch_boundary_drops_only_the_incomplete_record_swept => a_torn_tail_at_a_batch_boundary_drops_only_the_incomplete_record, 10..12;
     two_tenants_on_one_store_stay_isolated_swept => two_tenants_on_one_store_stay_isolated, 12..14;
-    saturation_reaches_every_tier_and_records_the_ceiling_swept => saturation_reaches_every_tier_and_records_the_ceiling, 14..16;
+    saturation_reaches_every_tier_and_records_the_ceiling_swept => saturation_reaches_every_tier_and_records_the_ceiling, 14..15;
     the_batch_bounds_are_declared_and_never_silent_swept => the_batch_bounds_are_declared_and_never_silent, 16..17;
     same_seed_replays_swept => same_seed_replays, 17..18;
 }

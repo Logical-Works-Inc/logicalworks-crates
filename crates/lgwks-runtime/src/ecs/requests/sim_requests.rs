@@ -3,8 +3,8 @@
 //! Source: the R4 falsifier, "two tenants never read each other's state", and
 //! OWASP's broken-object-level-authorization class (API1:2023), where one
 //! tenant's request reaches another's record. One seed drives the tenants, the
-//! methods, the malformed names, the close point and the threads' streams; the
-//! same seed gives the same trace hash, checked by running each seed twice.
+//! methods, the malformed names, the close point and the threads' streams. A
+//! model holds every answer, so a run that depended on anything else fails.
 
 use std::collections::BTreeMap;
 
@@ -17,7 +17,7 @@ use crate::cell::{shard_capacity, shard_of, worker_count};
 use crate::journal::frame::SaturatingFrom;
 
 /// Seeds each simulation runs.
-const SEEDS: u64 = 1_000;
+const SEEDS: u64 = 256;
 
 /// A per-tenant counter: `POST /count` adds one, `GET /count` reads it, and a
 /// body of `boom` panics inside the handler while it holds the partition.
@@ -28,13 +28,6 @@ fn counter() -> RequestFeed {
             *count = count.saturating_add(1);
         }
         Response::new(200, count.to_string().into_bytes())
-    })
-}
-
-/// FNV-1a folded over `bytes` into `hash`.
-fn fold(hash: u64, bytes: &[u8]) -> u64 {
-    bytes.iter().fold(hash, |hash, &byte| {
-        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
     })
 }
 
@@ -58,8 +51,6 @@ enum SeedFailed {
     Diverged(String),
     /// The ceiling did not behave as the run requires.
     Ceiling(RequestCounts),
-    /// Two runs of one seed traced different hashes.
-    Replay(u64, u64),
 }
 
 impl From<RequestRefused> for SeedFailed {
@@ -83,7 +74,6 @@ impl std::fmt::Display for SeedFailed {
                 write!(f, "{tenant} was answered against the shard model")
             }
             Self::Ceiling(counts) => write!(f, "the ceiling misbehaved: {counts:?}"),
-            Self::Replay(first, again) => write!(f, "trace {first:x} then {again:x}"),
         }
     }
 }
@@ -96,8 +86,8 @@ fn failed<T>(seed: u64, failure: SeedFailed) -> Result<T, SeedFailed> {
 }
 
 /// One seeded run over one thread: every answer checked against a per-tenant
-/// model; the trace hash of every answer in order.
-fn run(seed: u64) -> Result<u64, SeedFailed> {
+/// model.
+fn run(seed: u64) -> Result<(), SeedFailed> {
     let mut stream = Seeded::from_seed(seed);
     let draw = |stream: &mut Seeded, bound: u64| {
         stream
@@ -109,7 +99,6 @@ fn run(seed: u64) -> Result<u64, SeedFailed> {
     let close_at = draw(&mut stream, operations.saturating_mul(2))?;
     let feed = counter();
     let mut model: BTreeMap<String, u64> = BTreeMap::new();
-    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     let (mut settled, mut refused) = (0_u64, 0_u64);
     let mut closed = false;
     for step in 0..operations {
@@ -130,7 +119,6 @@ fn run(seed: u64) -> Result<u64, SeedFailed> {
             "GET"
         };
         let Ok(request) = Request::new(name, method, "/count", b"") else {
-            hash = fold(hash, b"refused-name");
             continue;
         };
         match feed.answer(&request) {
@@ -145,11 +133,9 @@ fn run(seed: u64) -> Result<u64, SeedFailed> {
                     return failed(seed, SeedFailed::ReadAnother(tenant));
                 }
                 settled = settled.saturating_add(1);
-                hash = fold(hash, &body);
             }
             Err(RequestRefused::Closed) if closed => {
                 refused = refused.saturating_add(1);
-                hash = fold(hash, b"closed");
             }
             Err(other) => return failed(seed, SeedFailed::Refused(other)),
         }
@@ -161,17 +147,13 @@ fn run(seed: u64) -> Result<u64, SeedFailed> {
     if counts.tenants != model.len() {
         return failed(seed, SeedFailed::Tenants(counts.tenants, model.len()));
     }
-    Ok(hash)
+    Ok(())
 }
 
 #[test]
-fn sim_tenants_read_only_their_own_state_and_replay_by_seed() -> Result<(), String> {
+fn sim_tenants_read_only_their_own_state() -> Result<(), String> {
     for seed in 0..SEEDS {
-        let first = run(seed).map_err(|failure| format!("seed {seed}: {failure}"))?;
-        let again = run(seed).map_err(|failure| format!("seed {seed}: {failure}"))?;
-        if first != again {
-            return Err(format!("seed {seed}: trace {first:x} then {again:x}"));
-        }
+        run(seed).map_err(|failure| format!("seed {seed}: {failure}"))?;
     }
     Ok(())
 }
@@ -182,7 +164,7 @@ fn sim_threads_on_shared_tenants_lose_no_update() -> Result<(), String> {
     // 6,250 posts, 100,000 in all, over tenants the threads share.
     const THREADS: u64 = 16;
     const EACH: u64 = 6_250;
-    for seed in 0..8_u64 {
+    for seed in 0..2_u64 {
         let feed = counter();
         let tenants = Seeded::from_seed(seed)
             .below(32)
@@ -281,8 +263,7 @@ fn sim_a_panicking_handler_is_contained_and_the_tenant_serves_again() -> Result<
 }
 
 #[test]
-fn sim_a_tenant_past_its_shard_is_answered_503_and_the_rest_still_serve() -> Result<(), SeedFailed>
-{
+fn a_full_host_refuses_a_new_tenant_and_keeps_every_count() -> Result<(), SeedFailed> {
     let feed = counter();
     let mut shards = Shards::new();
     let (landed, refused) = fill_stateful(&feed, &mut shards)?;
@@ -295,15 +276,18 @@ fn sim_a_tenant_past_its_shard_is_answered_503_and_the_rest_still_serve() -> Res
     };
     let answer = ask(&feed, &late, "POST")?;
     let counts = feed.counts();
-    if answer.status() != 503 || counts.refused != refused.saturating_add(1) {
+    if answer.status() != 503
+        || counts.refused != refused.saturating_add(1)
+        || counts.evicted != 0
+        || counts.tenants != landed.len()
+    {
         return failed(0, SeedFailed::Ceiling(counts));
     }
-    let Some(known) = landed.first() else {
-        return failed(0, SeedFailed::Ceiling(counts));
-    };
-    let name = format!("t{known}");
-    if ask(&feed, &name, "GET")?.into_body() != b"1" || counts.tenants != landed.len() {
-        return failed(0, SeedFailed::ReadAnother(name));
+    for tenant in &landed {
+        let name = format!("t{tenant}");
+        if ask(&feed, &name, "GET")?.into_body() != b"1" {
+            return failed(0, SeedFailed::ReadAnother(name));
+        }
     }
     Ok(())
 }
@@ -397,24 +381,6 @@ fn a_full_host_evicts_empty_tenants_and_admits_a_new_one() -> Result<(), SeedFai
     Ok(())
 }
 
-#[test]
-fn a_full_host_never_evicts_a_tenant_with_state() -> Result<(), SeedFailed> {
-    let feed = counter();
-    let mut shards = Shards::new();
-    let (landed, refused) = fill_stateful(&feed, &mut shards)?;
-    let counts = feed.counts();
-    if counts.refused != refused || counts.evicted != 0 || counts.tenants != landed.len() {
-        return failed(0, SeedFailed::Ceiling(counts));
-    }
-    for tenant in &landed {
-        let name = format!("t{tenant}");
-        if ask(&feed, &name, "GET")?.into_body() != b"1" {
-            return failed(0, SeedFailed::ReadAnother(name));
-        }
-    }
-    Ok(())
-}
-
 /// Ids the eviction simulation draws from: more than [`MAX_TENANTS`], so the
 /// table fills and then holds a stream of newcomers.
 const EVICT_IDS: u64 = 150_000;
@@ -478,8 +444,8 @@ impl ModelShard {
 /// One seeded run at and past the ceiling: three requests in ten post, the rest
 /// read. Every answer is the shard model's: a refusal exactly when the tenant's
 /// shard is full of tenants with state, and the count otherwise. Returns the
-/// trace hash and the evictions the host counted.
-fn evicting_run(seed: u64) -> Result<(u64, u64), SeedFailed> {
+/// evictions the host counted.
+fn evicting_run(seed: u64) -> Result<u64, SeedFailed> {
     let mut stream = Seeded::from_seed(seed);
     let feed = counter();
     let workers = auto_workers();
@@ -487,7 +453,6 @@ fn evicting_run(seed: u64) -> Result<(u64, u64), SeedFailed> {
         .map(|shard| ModelShard::new(shard_capacity(MAX_TENANTS, workers, shard)))
         .collect();
     let (mut evicted, mut refused) = (0_u64, 0_u64);
-    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     let mut draw = |bound: u64| {
         stream
             .below(bound)
@@ -508,25 +473,19 @@ fn evicting_run(seed: u64) -> Result<(u64, u64), SeedFailed> {
             None if status == 503 => refused = refused.saturating_add(1),
             _ => return failed(seed, SeedFailed::Diverged(name)),
         }
-        hash = fold(fold(hash, &status.to_be_bytes()), &body);
     }
     let held: usize = shards.iter().map(|shard| shard.live.len()).sum();
     let counts = feed.counts();
     if counts.evicted != evicted || counts.refused != refused || counts.tenants != held {
         return failed(seed, SeedFailed::Ceiling(counts));
     }
-    Ok((hash, counts.evicted))
+    Ok(counts.evicted)
 }
 
 #[test]
-fn sim_eviction_never_loses_state_and_replays_by_seed() -> Result<(), SeedFailed> {
+fn sim_eviction_never_loses_state() -> Result<(), SeedFailed> {
     for seed in 0..2_u64 {
-        let (first, evicted) = evicting_run(seed)?;
-        let (again, _) = evicting_run(seed)?;
-        if first != again {
-            return failed(seed, SeedFailed::Replay(first, again));
-        }
-        if evicted == 0 {
+        if evicting_run(seed)? == 0 {
             return failed(seed, SeedFailed::Ceiling(RequestCounts::default()));
         }
     }

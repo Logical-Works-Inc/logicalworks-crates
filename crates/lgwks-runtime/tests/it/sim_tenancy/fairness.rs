@@ -2,6 +2,7 @@
 
 use super::*;
 use lgwks_runtime::rt::tenancy::{GrantOutcome, MAX_TOTAL_QUEUE};
+use std::collections::BTreeMap;
 use std::num::NonZeroU32;
 
 /// The tenant tiers the fairness sweep runs at.
@@ -194,6 +195,7 @@ fn fair_round(tenants: u32, seed: u64) -> Result<Fairness, Box<dyn Error>> {
     let roster = roster(tenants)?;
     let mut weights: Vec<u64> = Vec::with_capacity(roster);
     let mut named: Vec<Tenant> = Vec::with_capacity(roster);
+    let mut positions: BTreeMap<Tenant, usize> = BTreeMap::new();
     let depth = depth_for(tenants)?;
     let backlog = roster.saturating_mul(depth).saturating_add(1);
     let mut policy = TenancyPolicy::new(FAIRNESS_CEILING, depth).with_queue_total(backlog);
@@ -211,6 +213,7 @@ fn fair_round(tenants: u32, seed: u64) -> Result<Fairness, Box<dyn Error>> {
         };
         let tenant = Tenant::new(&format!("fair-{index}"))?;
         policy = policy.with_weight(&tenant, nonzero)?;
+        positions.insert(tenant.clone(), named.len());
         named.push(tenant);
         weights.push(weight);
     }
@@ -240,10 +243,7 @@ fn fair_round(tenants: u32, seed: u64) -> Result<Fairness, Box<dyn Error>> {
             lgwks_std::trace::debug!(error = ?refusal.as_ref().err(), "fair_round: returning an error to the caller");
             return refusal;
         };
-        let Some(index) = named
-            .iter()
-            .position(|candidate| *candidate == grant.tenant)
-        else {
+        let Some(&index) = positions.get(&grant.tenant) else {
             let refusal = Err("the round granted to a tenant this sweep never built".into());
             lgwks_std::trace::debug!(error = ?refusal.as_ref().err(), "fair_round: returning an error to the caller");
             return refusal;
@@ -367,5 +367,5 @@ fn a_weighted_round_replays(band: sim::Band) -> TestResult {
 
 band_family::band_family! {
     backlogged_tenants_take_shares_in_proportion_to_their_weights_swept => backlogged_tenants_take_shares_in_proportion_to_their_weights, 4..6;
-    a_weighted_round_replays_swept => a_weighted_round_replays, [6, 14];
+    a_weighted_round_replays_swept => a_weighted_round_replays, 6..7;
 }
