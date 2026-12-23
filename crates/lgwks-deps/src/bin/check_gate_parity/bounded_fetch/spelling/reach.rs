@@ -96,6 +96,36 @@ fn acts(ch: char) -> bool {
     )
 }
 
+/// Whether `ch` changes the scan when no state is held just before it: a closer
+/// lands the states waiting on it, and a `c` or a char `acts` on that is no
+/// other letter of the name starts a reading. A `u`, `r` or `l` starts none, as
+/// the name's first letter is a `c` (`stirs_is_what_the_scan_acts_on`).
+fn stirs(ch: char) -> bool {
+    matches!(
+        ch,
+        'c' | 'C'
+            | '\\'
+            | '"'
+            | '\''
+            | '$'
+            | '('
+            | ')'
+            | '{'
+            | '}'
+            | '*'
+            | '`'
+            | '@'
+            | '?'
+            | '|'
+            | ','
+            | '['
+            | ']'
+            | '!'
+            | '+'
+            | '/'
+    )
+}
+
 /// The rows of `Cells`: no specific letter up to `SURE`.
 const RANKS: usize = SURE.saturating_add(1);
 
@@ -146,45 +176,20 @@ fn each(cells: &Cells, mut visit: impl FnMut(State, usize)) {
 
 /// Records the line of the `c` of each name some reading of `marks` spells.
 pub(super) fn hits(marks: &[Mark], found: &mut BTreeSet<usize>) {
-    let mut scan = Scan {
-        chars: marks.iter().map(|mark| mark.ch).collect(),
-        reach: BTreeMap::new(),
-        waiting: [[[None; ROW]; RANKS]; CLOSERS.len()],
-        found,
-    };
-    let start = State {
-        letters: 0,
-        specific: 0,
-    };
+    let mut scan = Scan::new(marks, found);
     for (at, mark) in marks.iter().enumerate() {
-        scan.land(at, mark.ch);
-        let carried = scan.take(at);
-        if !acts(mark.ch) {
+        if scan.reach.is_empty() && !stirs(mark.ch) {
             continue;
         }
-        let mut held = [[None; ROW]; RANKS];
-        let reached = carried.is_some();
-        if let Some(cells) = carried {
-            held = cells;
-        }
-        let Some(first) = cell(&mut held, start) else {
-            continue;
-        };
-        let fresh = first.is_some() || scan.opens(at);
-        *first = fresh.then_some(mark.line);
-        if !fresh && mark.ch.eq_ignore_ascii_case(&'c') {
-            scan.hold(at.saturating_add(1), start.on(true), mark.line);
-        }
-        if reached {
-            each(&held, |state, line| {
-                let line = if state.letters == 0 { mark.line } else { line };
-                scan.read(at, mark.ch, state, line);
-            });
-        } else if fresh {
-            scan.read(at, mark.ch, start, mark.line);
-        }
+        scan.step(at, *mark);
     }
 }
+
+/// The state of a reading that has matched nothing.
+const START: State = State {
+    letters: 0,
+    specific: 0,
+};
 
 /// Keeps the later of the line in `cell` and `line`.
 fn keep(cell: &mut Option<usize>, line: usize) {
@@ -231,7 +236,48 @@ struct Scan<'found> {
     found: &'found mut BTreeSet<usize>,
 }
 
-impl Scan<'_> {
+impl<'found> Scan<'found> {
+    /// The scan of `marks` before its first char.
+    fn new(marks: &[Mark], found: &'found mut BTreeSet<usize>) -> Self {
+        Self {
+            chars: marks.iter().map(|mark| mark.ch).collect(),
+            reach: BTreeMap::new(),
+            waiting: [[[None; ROW]; RANKS]; CLOSERS.len()],
+            found,
+        }
+    }
+
+    /// Reads `mark`, the char at `at`: lands the states waiting on it, takes the
+    /// states held before it and takes each step they and a fresh reading make.
+    fn step(&mut self, at: usize, mark: Mark) {
+        self.land(at, mark.ch);
+        let carried = self.take(at);
+        if !acts(mark.ch) {
+            return;
+        }
+        let mut held = [[None; ROW]; RANKS];
+        let reached = carried.is_some();
+        if let Some(cells) = carried {
+            held = cells;
+        }
+        let Some(first) = cell(&mut held, START) else {
+            return;
+        };
+        let fresh = first.is_some() || self.opens(at);
+        *first = fresh.then_some(mark.line);
+        if !fresh && mark.ch.eq_ignore_ascii_case(&'c') {
+            self.hold(at.saturating_add(1), START.on(true), mark.line);
+        }
+        if reached {
+            each(&held, |state, line| {
+                let line = if state.letters == 0 { mark.line } else { line };
+                self.read(at, mark.ch, state, line);
+            });
+        } else if fresh {
+            self.read(at, mark.ch, START, mark.line);
+        }
+    }
+
     /// Holds `state` just before the char at `at`, or records `line` once the
     /// state is the whole name with `SURE` specific letters.
     fn hold(&mut self, at: usize, state: State, line: usize) {
@@ -380,3 +426,6 @@ impl Scan<'_> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;
