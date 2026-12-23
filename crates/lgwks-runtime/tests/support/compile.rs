@@ -194,7 +194,10 @@ fn text_at<'message>(message: &'message Value, pointer: &str) -> Option<&'messag
 /// Each way a table could pass while proving nothing is reported: a cargo that
 /// never reached the compiler, a refusal for another reason or spread over two
 /// errors, and another binary's error.
+///
+/// One group runs it: the acceptance receipts refuse a name two shards report.
 #[test]
+#[cfg(any(not(lwc_it_group), lwc_it_group = "g3"))]
 fn a_verdict_the_compiler_did_not_give_is_reported() {
     let error = |name: &str, rendered: &str| {
         json::json!({"reason": "compiler-message", "target": {"name": name},
