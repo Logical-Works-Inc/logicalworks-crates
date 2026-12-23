@@ -208,6 +208,9 @@ mod sim_census_runtime;
 mod sim_check_report;
 #[cfg(unix)]
 mod sim_churn_slot;
+/// The consolidated ci.yml: a pull request's job budget, the ruleset's check names, the verdict's needs, the test groups and the app journeys.
+#[cfg(unix)]
+mod sim_ci_consolidation;
 /// Only the bot's pull requests reach the merge token, and the token reaches one `gh` call.
 mod sim_dependabot_merge;
 /// The merge workflow's group, triggers, time bound and the dependency hold it leans on.
