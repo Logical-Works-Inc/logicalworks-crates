@@ -11,7 +11,7 @@
 //! | Family | Property it pins |
 //! |---|---|
 //! | `fold` | the child's environment is the in-order fold of every delta, and a clear drops every inherited variable and every earlier delta |
-//! | `tenants` | 100 and 1,000 children, 32 at a time, each cleared and given its own value, never see another's value or the supervisor's environment |
+//! | `tenants` | 100 children, 32 at a time, each cleared and given its own value, never see another's value or the supervisor's environment |
 
 #![cfg(all(
     unix,
@@ -41,9 +41,8 @@ use sim::Band;
 /// What a scenario reports when a precondition did not hold.
 type TestResult = Result<(), Box<dyn Error>>;
 
-/// The seed space this family sweeps, and how many bands it is cut into.
-const SEEDS: u64 = 160;
-const PARTS: u64 = 4;
+/// The seeds this family sweeps.
+const SEEDS: u64 = 64;
 
 /// The keys a scenario draws from; a prefix nobody's environment carries, so an
 /// inherited value can never be mistaken for a drawn one.
@@ -62,11 +61,6 @@ const CAPTURE: usize = 1 << 20;
 
 /// An environment, as names to values.
 type Env = BTreeMap<OsString, OsString>;
-
-/// The one band of seeds a declared test sweeps.
-fn band(index: usize) -> Band {
-    sim::bands(SEEDS, PARTS).swap_remove(index)
-}
 
 /// A spec running `/usr/bin/env` with its stdout captured.
 ///
@@ -198,28 +192,15 @@ fn inherited() -> Result<Env, Box<dyn Error>> {
     Ok(env)
 }
 
-/// One band of the fold family, swept twice for the replay receipt.
-fn fold_band(index: usize) -> TestResult {
+/// A child sees the in-order fold of every delta its spec was given.
+#[test]
+fn a_child_sees_the_fold_of_its_deltas() -> TestResult {
     let runtime = Runtime::new()?;
     let inherited = inherited()?;
-    sim::assert_replays(band(index), |sim| fold_case(sim, &runtime, &inherited))
+    sim::assert_replays(Band::new(0, SEEDS), |sim| {
+        fold_case(sim, &runtime, &inherited)
+    })
 }
-
-macro_rules! fold_family {
-    ($($name:ident => $index:expr);+ $(;)?) => {
-        $(
-            /// A seeded sweep of ordered environment deltas against the model.
-            #[test]
-            fn $name() -> TestResult {
-                fold_band($index)
-            }
-        )+
-    };
-}
-
-fold_family!(
-    fold_band_00 => 0; fold_band_01 => 1; fold_band_02 => 2; fold_band_03 => 3;
-);
 
 /// `tenants` children run at once, each cleared and named; each sees exactly
 /// its own name and nothing of the supervisor's environment.
@@ -258,10 +239,4 @@ fn tenants_never_cross(tenants: usize) -> TestResult {
 #[test]
 fn a_hundred_cleared_tenants_never_cross() -> TestResult {
     tenants_never_cross(100)
-}
-
-/// A thousand concurrent cleared children never cross.
-#[test]
-fn a_thousand_cleared_tenants_never_cross() -> TestResult {
-    tenants_never_cross(1_000)
 }

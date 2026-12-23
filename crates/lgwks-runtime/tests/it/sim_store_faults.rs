@@ -297,7 +297,9 @@ fn read_fault_tenant(sim: &mut sim::Sim, tenant: &str) -> TestResult {
 /// answer, because a store that cannot say whether it holds a record must not run
 /// the work as though it held none. And a fresh reopen then replays every step,
 /// which is the whole of "the records themselves were never touched".
-fn read_fault_reaches_the_report_as_the_store(band: sim::Band) -> TestResult {
+#[test]
+fn read_fault_reaches_the_report_as_the_store() -> TestResult {
+    let band = sim::Band::new(0, 32);
     let body = |sim: &mut sim::Sim| -> TestResult {
         for tenant in TENANTS {
             read_fault_tenant(sim, tenant)?;
@@ -421,7 +423,9 @@ fn second_fault_tenant(sim: &mut sim::Sim, tenant: &str) -> TestResult {
 /// would tell an operator their own data was never theirs — and the bytes must
 /// not move, because a refusal that trims what it cannot read is how a re-run
 /// loses a system.
-fn only_the_current_format_is_admitted(band: sim::Band) -> TestResult {
+#[test]
+fn only_the_current_format_is_admitted() -> TestResult {
+    let band = sim::Band::new(32, 32);
     let body = |sim: &mut sim::Sim| -> TestResult {
         for tenant in TENANTS {
             second_fault_tenant(sim, tenant)?;
@@ -437,7 +441,9 @@ fn only_the_current_format_is_admitted(band: sim::Band) -> TestResult {
 /// [`sim::assert_replays`] so the two halves are separate failures: a run that is
 /// internally inconsistent shows up here, and a run that is consistently *wrong*
 /// shows up in the families above.
-fn same_seed_same_trace_hash(band: sim::Band) -> TestResult {
+#[test]
+fn same_seed_same_trace_hash() -> TestResult {
+    let band = sim::Band::new(64, 16);
     let one_run = |sim: &mut sim::Sim| -> TestResult {
         let steps = sim.rng().between(1, 4);
         let warm = sim.rng().below(steps.saturating_add(1));
@@ -458,59 +464,4 @@ fn same_seed_same_trace_hash(band: sim::Band) -> TestResult {
         "two seeds produced the same trace hash, so the hash is not a receipt of anything this scenario decided"
     );
     Ok(())
-}
-
-// The tests below are written out rather than declared through `band_family!`,
-// and that is deliberate: the gate that counts simulation evidence reads `#[test]`
-// attributes out of the sources, so a family declared through a macro is real,
-// runs, and is invisible to it. Each one names the band it sweeps.
-
-#[test]
-fn read_fault_reaches_the_report_as_the_store_band_00() -> TestResult {
-    read_fault_reaches_the_report_as_the_store(sim::band_of(0))
-}
-
-#[test]
-fn read_fault_reaches_the_report_as_the_store_band_01() -> TestResult {
-    read_fault_reaches_the_report_as_the_store(sim::band_of(1))
-}
-
-#[test]
-fn read_fault_reaches_the_report_as_the_store_band_02() -> TestResult {
-    read_fault_reaches_the_report_as_the_store(sim::band_of(2))
-}
-
-#[test]
-fn read_fault_reaches_the_report_as_the_store_band_03() -> TestResult {
-    read_fault_reaches_the_report_as_the_store(sim::band_of(3))
-}
-
-#[test]
-fn only_the_current_format_is_admitted_band_04() -> TestResult {
-    only_the_current_format_is_admitted(sim::band_of(4))
-}
-
-#[test]
-fn only_the_current_format_is_admitted_band_05() -> TestResult {
-    only_the_current_format_is_admitted(sim::band_of(5))
-}
-
-#[test]
-fn only_the_current_format_is_admitted_band_06() -> TestResult {
-    only_the_current_format_is_admitted(sim::band_of(6))
-}
-
-#[test]
-fn only_the_current_format_is_admitted_band_07() -> TestResult {
-    only_the_current_format_is_admitted(sim::band_of(7))
-}
-
-#[test]
-fn same_seed_same_trace_hash_band_08() -> TestResult {
-    same_seed_same_trace_hash(sim::band_of(8))
-}
-
-#[test]
-fn same_seed_same_trace_hash_band_09() -> TestResult {
-    same_seed_same_trace_hash(sim::band_of(9))
 }

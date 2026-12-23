@@ -20,9 +20,8 @@ use lgwks_std::json::Value;
 /// What a scenario reports when a precondition did not hold.
 type TestResult = Result<(), Box<dyn Error>>;
 
-/// The seed space this family sweeps, and how many bands it is cut into.
+/// The seeds this family sweeps.
 const SEEDS: u64 = 64;
-const PARTS: u64 = 4;
 
 /// A handler answering `ok` to every request.
 async fn ok_body(_tenant: String, _body: Vec<u8>) -> Result<Vec<u8>, (u16, String)> {
@@ -144,16 +143,8 @@ fn case(sim: &mut sim::Sim) -> TestResult {
     Ok(())
 }
 
-/// One band of the family, swept twice for the replay receipt.
-fn band(index: usize) -> TestResult {
-    sim::assert_replays(sim::bands(SEEDS, PARTS).swap_remove(index), case)
-}
-
-/// Every band of drawn route sets, emitted and judged against its own draw.
+/// Every drawn route set, emitted and judged against its own draw.
 #[test]
 fn sim_the_openapi_wire_speaks_one_maturity_vocabulary() -> TestResult {
-    for index in 0..usize::try_from(PARTS)? {
-        band(index)?;
-    }
-    Ok(())
+    sim::assert_replays(sim::Band::new(0, SEEDS), case)
 }

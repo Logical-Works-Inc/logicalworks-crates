@@ -593,24 +593,6 @@ fn the_tiers_are_the_named_ones() {
     assert_eq!(TENANT_PROVISIONS, 5_000, "the provision count drifted");
 }
 
-/// The bands partition the seed space: no gap, no overlap.
-#[test]
-fn the_bands_cover_every_seed_exactly_once() -> TestResult {
-    let mut covered = Vec::new();
-    for band in sim::bands(sim::SEED_SPACE, sim::BANDS) {
-        covered.extend(band.seeds());
-    }
-    covered.sort_unstable();
-    covered.dedup();
-    assert_eq!(
-        u64::try_from(covered.len())?,
-        sim::SEED_SPACE,
-        "the bands cover {} seeds, not the shared seed space",
-        covered.len()
-    );
-    Ok(())
-}
-
 /// The rig this file drives is the one the acceptance file drives.
 #[test]
 fn the_rig_is_shared_not_copied() -> TestResult {

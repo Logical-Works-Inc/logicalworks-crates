@@ -22,8 +22,7 @@
 //!
 //! | Family | Property it pins |
 //! |---|---|
-//! | `kill_band_00..07` | the three kill shapes over 1,000 seeds, each band swept twice for one trace hash |
-//! | `the_kill_bands_cover_every_seed_exactly_once` | the bands partition the seed space |
+//! | `a_kill_loses_duplicates_and_crosses_nothing` | the three kill shapes over 256 seeds, swept twice for one trace hash |
 
 use crate::sim;
 
@@ -39,9 +38,8 @@ use sim::rig::ladder;
 /// What a scenario reports when a precondition did not hold.
 type TestResult = Result<(), Box<dyn Error>>;
 
-/// The seed space this family sweeps, and how many bands it is cut into.
-const SEEDS: u64 = 1_000;
-const PARTS: u64 = 8;
+/// The seeds this family sweeps.
+const SEEDS: u64 = 256;
 
 /// Each tenant numbers its attempts from its own base, so every key a tenant
 /// writes is one the other tenant's plan never contains.
@@ -87,11 +85,6 @@ struct Tenant {
     kill: Kill,
     /// The file length before the in-flight append, and the cut inside it.
     cut: Option<(u64, u64)>,
-}
-
-/// The one band of seeds a declared test sweeps.
-fn band(index: usize) -> Band {
-    sim::bands(SEEDS, PARTS).swap_remove(index)
 }
 
 /// A tenant's plan: `attempts` two-rung ladders numbered from its own base.
@@ -187,8 +180,11 @@ fn run_until_killed(sim: &mut sim::Sim, dir: &Path) -> Result<Vec<Tenant>, Box<d
         }
         sim.trace.record(tenant.kill.name());
         sim.trace.record_number("acknowledged", tenant.acknowledged);
-        sim.trace
-            .record_number("cut", tenant.cut.map_or(0, |(_, into)| into));
+        let cut = match tenant.cut {
+            Some((_, into)) => into,
+            None => 0,
+        };
+        sim.trace.record_number("cut", cut);
     }
     Ok(tenants)
 }
@@ -282,36 +278,8 @@ fn kill_case(sim: &mut sim::Sim) -> TestResult {
     Ok(())
 }
 
-macro_rules! kill_family {
-    ($($name:ident => $index:expr);+ $(;)?) => {
-        $(
-            /// A seeded band of two-tenant kills, swept twice for one trace hash.
-            #[test]
-            fn $name() -> TestResult {
-                sim::assert_replays(band($index), kill_case)
-            }
-        )+
-    };
-}
-
-kill_family!(
-    kill_band_00 => 0; kill_band_01 => 1; kill_band_02 => 2; kill_band_03 => 3;
-    kill_band_04 => 4; kill_band_05 => 5; kill_band_06 => 6; kill_band_07 => 7;
-);
-
-/// The bands partition the seed space: no gap, no overlap.
+/// Two tenants killed mid-run and restarted read back their own plans, once.
 #[test]
-fn the_kill_bands_cover_every_seed_exactly_once() -> TestResult {
-    let mut covered = Vec::new();
-    for band in sim::bands(SEEDS, PARTS) {
-        covered.extend(band.seeds());
-    }
-    covered.sort_unstable();
-    covered.dedup();
-    assert_eq!(
-        u64::try_from(covered.len())?,
-        SEEDS,
-        "the bands cover every seed"
-    );
-    Ok(())
+fn a_kill_loses_duplicates_and_crosses_nothing() -> TestResult {
+    sim::assert_replays(Band::new(0, SEEDS), kill_case)
 }

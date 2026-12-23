@@ -8,144 +8,27 @@
 //! differently. The scratch family checks the one directory guard every
 //! durable family writes into: concurrent guards never share a path, and every
 //! one is gone once dropped.
-//!
-//! Written out per band rather than through `band_family!`, because the gate
-//! that counts simulation evidence reads `#[test]` attributes from the source.
 
 use crate::sim;
 
 use std::error::Error;
 
-use sim::{Band, Rng, Trace};
+use sim::{Band, Rng, Trace, band_of};
 
 type TestResult = Result<(), Box<dyn Error>>;
 
+/// Each numbered band starts where the last one ended, so no two families on
+/// different numbers sweep the same seeds and none is skipped between them.
 #[test]
-fn an_empty_run_is_refused_by_the_sweep_band_00() -> TestResult {
-    a_run_that_recorded_nothing_is_refused(Band::new(sim::band_of(0).first, sim::band_of(0).count))
-}
-
-#[test]
-fn an_empty_run_is_refused_by_the_sweep_band_01() -> TestResult {
-    a_run_that_recorded_nothing_is_refused(Band::new(sim::band_of(1).first, sim::band_of(1).count))
-}
-
-#[test]
-fn an_empty_run_is_refused_by_the_sweep_band_02() -> TestResult {
-    a_run_that_recorded_nothing_is_refused(Band::new(sim::band_of(2).first, sim::band_of(2).count))
-}
-
-#[test]
-fn an_empty_run_is_refused_by_the_sweep_band_03() -> TestResult {
-    a_run_that_recorded_nothing_is_refused(Band::new(sim::band_of(3).first, sim::band_of(3).count))
-}
-
-#[test]
-fn the_generator_replays_and_stays_in_bounds_band_04() {
-    the_generator_replays_and_stays_in_bounds(Band::new(
-        sim::band_of(4).first,
-        sim::band_of(4).count,
-    ))
-}
-
-#[test]
-fn the_generator_replays_and_stays_in_bounds_band_05() {
-    the_generator_replays_and_stays_in_bounds(Band::new(
-        sim::band_of(5).first,
-        sim::band_of(5).count,
-    ))
-}
-
-#[test]
-fn the_generator_replays_and_stays_in_bounds_band_06() {
-    the_generator_replays_and_stays_in_bounds(Band::new(
-        sim::band_of(6).first,
-        sim::band_of(6).count,
-    ))
-}
-
-#[test]
-fn the_generator_replays_and_stays_in_bounds_band_07() {
-    the_generator_replays_and_stays_in_bounds(Band::new(
-        sim::band_of(7).first,
-        sim::band_of(7).count,
-    ))
-}
-
-#[test]
-fn the_weighted_coin_is_calibrated_band_08() {
-    the_weighted_coin_is_calibrated(Band::new(sim::band_of(8).first, sim::band_of(8).count))
-}
-
-#[test]
-fn the_weighted_coin_is_calibrated_band_09() {
-    the_weighted_coin_is_calibrated(Band::new(sim::band_of(9).first, sim::band_of(9).count))
-}
-
-#[test]
-fn the_weighted_coin_is_calibrated_band_10() {
-    the_weighted_coin_is_calibrated(Band::new(sim::band_of(10).first, sim::band_of(10).count))
-}
-
-#[test]
-fn the_weighted_coin_is_calibrated_band_11() {
-    the_weighted_coin_is_calibrated(Band::new(sim::band_of(11).first, sim::band_of(11).count))
-}
-
-#[test]
-fn the_trace_frames_every_record_band_12() -> TestResult {
-    the_trace_frames_every_record(Band::new(sim::band_of(12).first, sim::band_of(12).count))
-}
-
-#[test]
-fn the_trace_frames_every_record_band_13() -> TestResult {
-    the_trace_frames_every_record(Band::new(sim::band_of(13).first, sim::band_of(13).count))
-}
-
-#[test]
-fn the_trace_frames_every_record_band_14() -> TestResult {
-    the_trace_frames_every_record(Band::new(sim::band_of(14).first, sim::band_of(14).count))
-}
-
-#[test]
-fn the_trace_frames_every_record_band_15() -> TestResult {
-    the_trace_frames_every_record(Band::new(sim::band_of(15).first, sim::band_of(15).count))
-}
-
-#[cfg(feature = "rt")]
-#[test]
-fn scratch_directories_never_collide_and_vanish_band_16() -> TestResult {
-    scratch_directories_never_collide_and_vanish(Band::new(
-        sim::band_of(16).first,
-        sim::band_of(16).count,
-    ))
-}
-
-#[cfg(feature = "rt")]
-#[test]
-fn scratch_directories_never_collide_and_vanish_band_17() -> TestResult {
-    scratch_directories_never_collide_and_vanish(Band::new(
-        sim::band_of(17).first,
-        sim::band_of(17).count,
-    ))
-}
-
-#[cfg(feature = "rt")]
-#[test]
-fn scratch_directories_never_collide_and_vanish_band_18() -> TestResult {
-    scratch_directories_never_collide_and_vanish(Band::new(
-        sim::band_of(18).first,
-        sim::band_of(18).count,
-    ))
-}
-
-#[cfg(feature = "rt")]
-#[test]
-fn scratch_directories_never_collide_and_vanish_band_19() -> TestResult {
-    scratch_directories_never_collide_and_vanish(Band::new(
-        sim::band_of(19).first,
-        sim::band_of(19).count,
-    ))
+fn a_numbered_band_starts_where_the_last_one_ended() {
+    let swept: Vec<u64> = (0..72)
+        .flat_map(|index| band_of(index).seeds().collect::<Vec<_>>())
+        .collect();
+    assert_eq!(
+        swept,
+        (0..576).collect::<Vec<u64>>(),
+        "72 bands of eight seeds"
+    );
 }
 
 /// A sweep is refused exactly when some seed in it recorded nothing, and the
@@ -156,7 +39,9 @@ fn scratch_directories_never_collide_and_vanish_band_19() -> TestResult {
 /// Every seed is also swept alone, and two controls run over the whole band —
 /// one recording nothing, one recording every seed — so both verdicts are
 /// exercised on every band rather than only when a draw happens to mix them.
-fn a_run_that_recorded_nothing_is_refused(band: Band) -> TestResult {
+#[test]
+fn a_run_that_recorded_nothing_is_refused() -> TestResult {
+    let band = Band::new(0, 32);
     let facts_for = |seed: u64| Rng::new(seed ^ 0x00e0_0e0e).below(4);
     for seed in band.seeds() {
         let alone = sim::sweep(Band::new(seed, 1), |run| {
@@ -242,7 +127,9 @@ fn the_substrate_and_lgwks_std_seeded_draw_one_stream() {
 
 /// Two generators on one seed draw the same sequence, and every bounded draw
 /// lands where it was asked to.
-fn the_generator_replays_and_stays_in_bounds(band: Band) {
+#[test]
+fn the_generator_replays_and_stays_in_bounds() {
+    let band = Band::new(32, 32);
     for seed in band.seeds() {
         let mut first = Rng::new(seed);
         let mut second = Rng::new(seed);
@@ -273,7 +160,9 @@ fn the_generator_replays_and_stays_in_bounds(band: Band) {
 /// The window is wide enough that a calibrated coin cannot miss it on any seed
 /// (over five standard deviations) and narrow enough that a coin reading a
 /// biased or phase-locked bit would.
-fn the_weighted_coin_is_calibrated(band: Band) {
+#[test]
+fn the_weighted_coin_is_calibrated() {
+    let band = Band::new(64, 32);
     const DRAWS: u32 = 4_000;
     for seed in band.seeds() {
         let mut rng = Rng::new(seed);
@@ -297,7 +186,9 @@ fn the_weighted_coin_is_calibrated(band: Band) {
 /// Without framing, `record("ab"); record("c")` and `record("a");
 /// record("bc")` would be one receipt for two runs that recorded different
 /// facts — a replay that passed while the run took another path.
-fn the_trace_frames_every_record(band: Band) -> TestResult {
+#[test]
+fn the_trace_frames_every_record() -> TestResult {
+    let band = Band::new(96, 32);
     const LETTERS: &[u8] = b"abcdefghijklmnopqrstuvwxyz";
     for seed in band.seeds() {
         let mut rng = Rng::new(seed);
@@ -338,7 +229,9 @@ fn the_trace_frames_every_record(band: Band) -> TestResult {
 /// Concurrent scratch guards never share a directory, and every one is gone
 /// once its guard drops.
 #[cfg(feature = "rt")]
-fn scratch_directories_never_collide_and_vanish(band: Band) -> TestResult {
+#[test]
+fn scratch_directories_never_collide_and_vanish() -> TestResult {
+    let band = Band::new(128, 32);
     use crate::scratch::Scratch;
     for seed in band.seeds() {
         let mut rng = Rng::new(seed);

@@ -14,7 +14,9 @@ use super::*;
 ///
 /// Two tenants run the same shape with their own payloads, so a crossed pipe
 /// would show up as the wrong bytes rather than as a wrong count.
-fn capture_cuts_end_at_the_capture_ceiling(band: Band) -> TestResult {
+#[test]
+fn capture_cuts_end_at_the_capture_ceiling() -> TestResult {
+    let band = Band::new(72, 16);
     sim::assert_replays(band, |sim| {
         const PAYLOAD: usize = 16;
         const FRAME: usize = 4 + PAYLOAD;
@@ -102,7 +104,9 @@ fn capture_cuts_end_at_the_capture_ceiling(band: Band) -> TestResult {
 /// first record takes a seeded share of it, so the second record is sometimes
 /// legal-and-fitting, sometimes legal-and-too-large, and the ending must be a
 /// whole frame, the ceiling, or rot accordingly — never rot for the middle case.
-fn room_without_a_record_is_the_ceiling(band: Band) -> TestResult {
+#[test]
+fn room_without_a_record_is_the_ceiling() -> TestResult {
+    let band = Band::new(88, 16);
     sim::assert_replays(band, |sim| {
         const CEILING: usize = 64 * 1024;
         // The *capture* ceiling is deliberately larger than the reader's. The two
@@ -219,44 +223,6 @@ fn room_without_a_record_is_the_ceiling(band: Band) -> TestResult {
 // sources for `fn` definitions, and a macro-generated test has no `fn` there — so
 // a family declared through a macro runs but cannot be cited as evidence.
 
-/// A seeded sweep of `capture_cuts_end_at_the_capture_ceiling` over seeds 72..80.
-#[test]
-fn capture_cuts_end_at_the_capture_ceiling_band_00() -> TestResult {
-    capture_cuts_end_at_the_capture_ceiling(Band::new(72, 8))
-}
-
-/// A seeded sweep of `capture_cuts_end_at_the_capture_ceiling` over seeds 80..88.
-#[test]
-fn capture_cuts_end_at_the_capture_ceiling_band_01() -> TestResult {
-    capture_cuts_end_at_the_capture_ceiling(Band::new(80, 8))
-}
-
-/// A seeded sweep of `room_without_a_record_is_the_ceiling` over seeds 88..96.
-#[test]
-fn room_without_a_record_is_the_ceiling_band_00() -> TestResult {
-    room_without_a_record_is_the_ceiling(Band::new(88, 8))
-}
-
-/// A seeded sweep of `room_without_a_record_is_the_ceiling` over seeds 96..104.
-#[test]
-fn room_without_a_record_is_the_ceiling_band_01() -> TestResult {
-    room_without_a_record_is_the_ceiling(Band::new(96, 8))
-}
-
-/// A seeded sweep of `rot_before_the_capture_cut_is_the_ending` over seeds
-/// 104..112.
-#[test]
-fn rot_before_the_capture_cut_is_the_ending_band_00() -> TestResult {
-    rot_before_the_capture_cut_is_the_ending(Band::new(104, 8))
-}
-
-/// A seeded sweep of `rot_before_the_capture_cut_is_the_ending` over seeds
-/// 112..120.
-#[test]
-fn rot_before_the_capture_cut_is_the_ending_band_01() -> TestResult {
-    rot_before_the_capture_cut_is_the_ending(Band::new(112, 8))
-}
-
 /// A sweep of `capture_cuts_end_at_the_capture_ceiling` at 100, 1 000 and 10 000
 /// concurrent captures, and the named replay receipt over the tier sweep.
 ///
@@ -365,7 +331,9 @@ fn capture_cuts_saturate_at_the_declared_tiers() -> TestResult {
 /// they are drawn together so the one thing this family separates — the rot the
 /// capture retained from the bound it stopped at — is not confused by which of the
 /// two happened to be smaller.
-fn rot_before_the_capture_cut_is_the_ending(band: Band) -> TestResult {
+#[test]
+fn rot_before_the_capture_cut_is_the_ending() -> TestResult {
+    let band = Band::new(104, 16);
     sim::assert_replays(band, |sim| {
         const PAYLOAD: usize = 8;
         const FRAME: usize = 4 + PAYLOAD;

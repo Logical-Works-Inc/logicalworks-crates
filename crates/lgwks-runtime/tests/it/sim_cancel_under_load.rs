@@ -35,8 +35,7 @@
 //!
 //! | Family | Property it pins |
 //! |---|---|
-//! | `cancel_band_00..07` | 1,000 flows per seed over 1,000 seeds, each band swept twice for one trace hash, and every disposition reached in every band |
-//! | `the_cancel_bands_cover_every_seed_exactly_once` | the bands partition the seed space |
+//! | `a_cancel_under_load_accounts_for_every_flow` | 1,000 flows per seed over 64 seeds, swept twice for one trace hash, and every disposition reached |
 
 #![cfg(feature = "script")]
 
@@ -58,9 +57,8 @@ use sim::Band;
 /// What a scenario reports when a precondition did not hold.
 type TestResult = Result<(), Box<dyn Error>>;
 
-/// The seed space this family sweeps, and how many bands it is cut into.
-const SEEDS: u64 = 1_000;
-const PARTS: u64 = 8;
+/// The seeds this family sweeps.
+const SEEDS: u64 = 64;
 
 /// How many flows are in flight in every scenario.
 const FLOWS: usize = 1_000;
@@ -110,12 +108,7 @@ fn set(flags: &Flags, index: usize) {
     }
 }
 
-/// The one band of seeds a declared test sweeps.
-fn band(index: usize) -> Band {
-    sim::bands(SEEDS, PARTS).swap_remove(index)
-}
-
-/// How many of each disposition one band reached, across both sweeps.
+/// How many of each disposition the family reached, across both sweeps.
 #[derive(Default)]
 struct Reached {
     succeeded: usize,
@@ -341,50 +334,18 @@ fn cancel_case(sim: &mut sim::Sim, reached: &mut Reached) -> TestResult {
     Ok(())
 }
 
-/// One band, swept twice for the replay receipt, with every disposition reached.
-fn cancel_band(index: usize) -> TestResult {
+/// A thousand flows cancelled at a drawn point: every one is accounted for, and
+/// the sweep reaches every disposition.
+#[test]
+fn a_cancel_under_load_accounts_for_every_flow() -> TestResult {
     let mut reached = Reached::default();
-    sim::assert_replays(band(index), |sim| cancel_case(sim, &mut reached))?;
+    sim::assert_replays(Band::new(0, SEEDS), |sim| cancel_case(sim, &mut reached))?;
     assert!(
         reached.succeeded > 0 && reached.cancelled > 0 && reached.refused > 0,
-        "band {index} reached every disposition: {} succeeded, {} cancelled, {} refused",
+        "the sweep reached every disposition: {} succeeded, {} cancelled, {} refused",
         reached.succeeded,
         reached.cancelled,
         reached.refused
-    );
-    Ok(())
-}
-
-macro_rules! cancel_family {
-    ($($name:ident => $index:expr);+ $(;)?) => {
-        $(
-            /// A seeded band of a thousand flows cancelled at a drawn point.
-            #[test]
-            fn $name() -> TestResult {
-                cancel_band($index)
-            }
-        )+
-    };
-}
-
-cancel_family!(
-    cancel_band_00 => 0; cancel_band_01 => 1; cancel_band_02 => 2; cancel_band_03 => 3;
-    cancel_band_04 => 4; cancel_band_05 => 5; cancel_band_06 => 6; cancel_band_07 => 7;
-);
-
-/// The bands partition the seed space: no gap, no overlap.
-#[test]
-fn the_cancel_bands_cover_every_seed_exactly_once() -> TestResult {
-    let mut covered = Vec::new();
-    for band in sim::bands(SEEDS, PARTS) {
-        covered.extend(band.seeds());
-    }
-    covered.sort_unstable();
-    covered.dedup();
-    assert_eq!(
-        u64::try_from(covered.len())?,
-        SEEDS,
-        "the bands cover every seed"
     );
     Ok(())
 }

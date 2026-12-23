@@ -28,8 +28,7 @@
 //!
 //! | Family | Property it pins |
 //! |---|---|
-//! | `mixed_band_00..07` | 1,024 mixed files over eight bands agree with the model, replay to one trace, and reach every rule |
-//! | `the_mixed_bands_cover_every_seed_exactly_once` | the bands partition the seed space |
+//! | `a_mixed_file_is_scanned_as_the_model_says` | 256 mixed files agree with the model, replay to one trace, and reach every rule |
 //! | `a_rule_selection_*` .. `every_rule_name_*` | a selected scan is the whole scan filtered by rule, over every seed |
 //! | `allow_*`, `an_allow_*`, `a_lint_*`, `deny_*` | ALLOW-SILENCE: clippy paths only, `allow` only, every placement |
 //! | `a_raw_identifier_*`, `a_spelling_*`, `an_allow_inside_*` | ALLOW-SILENCE: a raw spelling and a macro host are the same silence |
@@ -42,6 +41,7 @@
 #![cfg(feature = "scan")]
 
 mod allow;
+mod doc;
 mod model;
 mod sim_rules;
 
@@ -57,18 +57,20 @@ use crate::scratch::Scratch;
 use crate::sim::Rng;
 
 use allow::allow_block;
+use doc::{DocSpec, PUBLIC_DOC, doc_block};
 use model::{
-    ALLOW, BANDS, Block, CHAIN, DOC, DocSpec, Drawn, File, Finding, LOUD_LEVELS, Lints,
-    MAX_TRY_CHAIN, MIXED_SEEDS, PLACEMENTS, PUBLIC_DOC, ROUNDS, SEEDS, SHAPES, SPREAD, TENANTS,
-    TestResult, agree, assemble, band_seeds, chain_block, doc_block, filler_block, mixed_blocks,
-    mixed_file, mixed_receipt, mixed_seed, scanned, several, shuffle, sweep, tally,
+    ALLOW, Block, CHAIN, DOC, Drawn, File, Finding, LOUD_LEVELS, Lints, MAX_TRY_CHAIN, MIXED_SEEDS,
+    PLACEMENTS, ROUNDS, SEEDS, SHAPES, SPREAD, TENANTS, TestResult, agree, assemble, chain_block,
+    filler_block, mixed_blocks, mixed_file, mixed_receipt, mixed_seed, scanned, several, shuffle,
+    sweep, tally,
 };
 
-/// One band: every file agrees with the model and replays to one trace, and
-/// the band reaches every rule.
-fn mixed_band(band: u64) -> TestResult {
+/// Every mixed file agrees with the model and replays to one trace, and the sweep
+/// reaches every rule.
+#[test]
+fn a_mixed_file_is_scanned_as_the_model_says() -> TestResult {
     let mut reached = [0_usize; 3];
-    for index in band_seeds(band)? {
+    for index in 0..MIXED_SEEDS {
         let seed = mixed_seed(index);
         let found = agree(seed, &mixed_file(seed)?)?;
         for (slot, rule) in reached.iter_mut().zip([ALLOW, CHAIN, DOC]) {
@@ -82,41 +84,7 @@ fn mixed_band(band: u64) -> TestResult {
     }
     assert!(
         reached.iter().all(|&count| count > 0),
-        "band {band} reached every rule (allow, chain, doc): {reached:?}"
-    );
-    Ok(())
-}
-
-macro_rules! mixed_family {
-    ($($name:ident => $band:expr);+ $(;)?) => {
-        $(
-            /// A seeded band of mixed files, each agreeing with the model.
-            #[test]
-            fn $name() -> TestResult {
-                mixed_band($band)
-            }
-        )+
-    };
-}
-
-mixed_family!(
-    mixed_band_00 => 0; mixed_band_01 => 1; mixed_band_02 => 2; mixed_band_03 => 3;
-    mixed_band_04 => 4; mixed_band_05 => 5; mixed_band_06 => 6; mixed_band_07 => 7;
-);
-
-/// The bands partition the seed space: no gap, no overlap.
-#[test]
-fn the_mixed_bands_cover_every_seed_exactly_once() -> TestResult {
-    let mut covered = BTreeSet::new();
-    for band in 0..BANDS {
-        for index in band_seeds(band)? {
-            assert!(covered.insert(index), "seed {index} is in two bands");
-        }
-    }
-    assert_eq!(
-        u64::try_from(covered.len())?,
-        MIXED_SEEDS,
-        "the bands cover every seed"
+        "the sweep reached every rule (allow, chain, doc): {reached:?}"
     );
     Ok(())
 }
@@ -134,30 +102,28 @@ fn the_mixed_bands_cover_every_seed_exactly_once() -> TestResult {
 fn a_rule_selection_is_the_whole_scan_filtered() -> TestResult {
     const MASKS: [u8; 5] = [0b0_0000, 0b0_0001, 0b1_0100, 0b1_1111, 0b0_1010];
     let mut checked = 0_usize;
-    for band in 0..BANDS {
-        for index in band_seeds(band)? {
-            let seed = mixed_seed(index);
-            let file = mixed_file(seed)?;
-            let whole = scan_source(&file.source, "sim.rs")?;
-            for mask in MASKS {
-                let selected: Vec<Rule> = Rule::ALL
-                    .iter()
-                    .copied()
-                    .enumerate()
-                    .filter(|&(at, _)| mask & (1_u8 << at) != 0)
-                    .map(|(_, rule)| rule)
-                    .collect();
-                let chosen = scan_source_with(&file.source, "sim.rs", &selected)?;
-                let expected: Vec<Hit> = whole
-                    .iter()
-                    .filter(|hit| {
-                        Rule::from_name(hit.rule()).is_some_and(|rule| selected.contains(&rule))
-                    })
-                    .cloned()
-                    .collect();
-                assert_eq!(chosen, expected, "seed {seed:#x} selects {selected:?}");
-                checked = checked.saturating_add(1);
-            }
+    for index in 0..MIXED_SEEDS {
+        let seed = mixed_seed(index);
+        let file = mixed_file(seed)?;
+        let whole = scan_source(&file.source, "sim.rs")?;
+        for mask in MASKS {
+            let selected: Vec<Rule> = Rule::ALL
+                .iter()
+                .copied()
+                .enumerate()
+                .filter(|&(at, _)| mask & (1_u8 << at) != 0)
+                .map(|(_, rule)| rule)
+                .collect();
+            let chosen = scan_source_with(&file.source, "sim.rs", &selected)?;
+            let expected: Vec<Hit> = whole
+                .iter()
+                .filter(|hit| {
+                    Rule::from_name(hit.rule()).is_some_and(|rule| selected.contains(&rule))
+                })
+                .cloned()
+                .collect();
+            assert_eq!(chosen, expected, "seed {seed:#x} selects {selected:?}");
+            checked = checked.saturating_add(1);
         }
     }
     assert_eq!(

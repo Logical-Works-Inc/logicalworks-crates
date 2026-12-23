@@ -1,4 +1,4 @@
-//! The families as tests: one `#[test]` per band of each family, the
+//! The families as tests: one `#[test]` a family, the
 //! coverage checks over one band, and the replay and divergence checks over
 //! every family at once.
 
@@ -82,13 +82,13 @@ impl From<String> for BandError {
     }
 }
 
-/// One `#[test]` per band of a family, so a failing band names itself.
-macro_rules! bands {
-    ($family:ident: $($test:ident = $band:literal),+ $(,)?) => {
+/// One `#[test]` a family, over its first `$bands` bands of seeds.
+macro_rules! swept {
+    ($($test:ident = $family:ident, $bands:literal);+ $(;)?) => {
         $(
             #[test]
             fn $test() -> Result<(), BandError> {
-                $family(SEEDS_PER_BAND.saturating_mul($band), SEEDS_PER_BAND)
+                $family(0, SEEDS_PER_BAND.saturating_mul($bands))
                     .map(drop)
                     .map_err(BandError::from)
             }
@@ -96,43 +96,14 @@ macro_rules! bands {
     };
 }
 
-bands!(tree_family:
-    sim_the_line_tree_matches_the_indentation_model_band_00 = 0,
-    sim_the_line_tree_matches_the_indentation_model_band_01 = 1,
-    sim_the_line_tree_matches_the_indentation_model_band_02 = 2,
-    sim_the_line_tree_matches_the_indentation_model_band_03 = 3,
-);
-
-bands!(misalignment_family:
-    sim_a_misaligned_line_is_refused_at_its_own_line_band_00 = 0,
-    sim_a_misaligned_line_is_refused_at_its_own_line_band_01 = 1,
-);
-
-bands!(expansion_family:
-    sim_every_generated_script_expands_band_00 = 0,
-    sim_every_generated_script_expands_band_01 = 1,
-);
-
-bands!(plant_family:
-    sim_a_planted_refusal_is_spanned_at_its_own_token_band_00 = 0,
-    sim_a_planted_refusal_is_spanned_at_its_own_token_band_01 = 1,
-    sim_a_planted_refusal_is_spanned_at_its_own_token_band_02 = 2,
-    sim_a_planted_refusal_is_spanned_at_its_own_token_band_03 = 3,
-);
-
-bands!(nested_plant_family:
-    sim_a_refusal_nested_in_brackets_is_still_refused_band_00 = 0,
-    sim_a_refusal_nested_in_brackets_is_still_refused_band_01 = 1,
-);
-
-bands!(label_family:
-    sim_step_labels_survive_a_line_inserted_above_band_00 = 0,
-    sim_step_labels_survive_a_line_inserted_above_band_01 = 1,
-);
-
-bands!(passthrough_family:
-    sim_the_map_lists_exactly_the_plain_rust_lines_band_00 = 0,
-    sim_the_map_lists_exactly_the_plain_rust_lines_band_01 = 1,
+swept!(
+    sim_the_line_tree_matches_the_indentation_model = tree_family, 4;
+    sim_a_misaligned_line_is_refused_at_its_own_line = misalignment_family, 2;
+    sim_every_generated_script_expands = expansion_family, 2;
+    sim_a_planted_refusal_is_spanned_at_its_own_token = plant_family, 4;
+    sim_a_refusal_nested_in_brackets_is_still_refused = nested_plant_family, 2;
+    sim_step_labels_survive_a_line_inserted_above = label_family, 2;
+    sim_the_map_lists_exactly_the_plain_rust_lines = passthrough_family, 2;
 );
 
 #[test]

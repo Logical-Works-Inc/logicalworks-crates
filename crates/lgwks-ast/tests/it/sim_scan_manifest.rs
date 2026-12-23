@@ -18,8 +18,7 @@
 //!
 //! | Family | Property it pins |
 //! |---|---|
-//! | `manifest_band_00..03` | 1,024 seeded trees agree with the model, replay to one trace, and reach every outcome |
-//! | `the_bands_cover_every_seed_exactly_once` | the bands partition the seed space |
+//! | `a_manifest_is_read_as_the_model_reads_it` | 1,024 seeded trees agree with the model, replay to one trace, and reach every outcome |
 //! | `an_unreadable_shape_is_always_a_finding` | no seed passes an inline table or an array |
 //! | `an_approval_covers_one_declaration` | a justified marker is a reviewed exception, never a blanket one |
 //! | `a_blank_line_breaks_the_approval_block` | the marker is read where it sits |
@@ -40,11 +39,8 @@ use crate::sim::{Rng, Trace, receipt};
 /// The lines one generated manifest expects a finding on, and its evidence.
 type Expected = Vec<(usize, String)>;
 
-/// Seeds the bands sweep.
+/// Seeds the family sweeps.
 const SEEDS: u64 = 1_024;
-
-/// How many bands the family is cut into, one declared test each.
-const BANDS: u64 = 4;
 
 /// The odd multiplier that spreads consecutive indices across the seed space.
 const SPREAD: u64 = 0x9e37_79b9_7f4a_7c15;
@@ -335,22 +331,14 @@ const fn seed_of(index: u64) -> u64 {
     0x5ca4_0000_0000_0000 ^ index.wrapping_mul(SPREAD)
 }
 
-/// The index range `band` sweeps.
-fn band_seeds(band: u64) -> Result<std::ops::Range<u64>, Box<dyn Error>> {
-    let per = SEEDS
-        .checked_div(BANDS)
-        .ok_or("the family is cut into a band")?;
-    let first = band.saturating_mul(per);
-    Ok(first..first.saturating_add(per))
-}
-
-/// Every scenario in `band`: each agrees with the model, replays to one trace,
-/// and the band reaches each outcome.
-fn manifest_band(band: u64) -> Result<(), Box<dyn Error>> {
+/// Every generated manifest agrees with the model and replays to one trace, and the
+/// sweep reaches each outcome.
+#[test]
+fn a_manifest_is_read_as_the_model_reads_it() -> Result<(), Box<dyn Error>> {
     let mut approved = 0_usize;
     let mut silenced = 0_usize;
     let mut unread = 0_usize;
-    for index in band_seeds(band)? {
+    for index in 0..SEEDS {
         let seed = seed_of(index);
         let manifest = generate(seed)?;
         let found = agree(seed, &manifest)?;
@@ -376,9 +364,9 @@ fn manifest_band(band: u64) -> Result<(), Box<dyn Error>> {
             "seed {seed:#x} replays to one trace"
         );
     }
-    assert!(silenced > 0, "band {band} reached a silenced declaration");
-    assert!(unread > 0, "band {band} reached an unreadable declaration");
-    assert!(approved > 0, "band {band} reached a reviewed exception");
+    assert!(silenced > 0, "the sweep reached a silenced declaration");
+    assert!(unread > 0, "the sweep reached an unreadable declaration");
+    assert!(approved > 0, "the sweep reached a reviewed exception");
     Ok(())
 }
 
@@ -393,39 +381,6 @@ fn receipt_of(seed: u64) -> Result<u64, Box<dyn Error>> {
         trace.record(&finding.1);
     }
     Ok(receipt(&trace)?)
-}
-
-macro_rules! bands {
-    ($($name:ident => $band:expr);+ $(;)?) => {
-        $(
-            /// A seeded band of generated manifests, each agreeing with the model.
-            #[test]
-            fn $name() -> Result<(), Box<dyn Error>> {
-                manifest_band($band)
-            }
-        )+
-    };
-}
-
-bands!(
-    manifest_band_00 => 0; manifest_band_01 => 1; manifest_band_02 => 2; manifest_band_03 => 3;
-);
-
-/// The bands partition the seed space: no gap, no overlap.
-#[test]
-fn the_bands_cover_every_seed_exactly_once() -> Result<(), Box<dyn Error>> {
-    let mut covered = BTreeSet::new();
-    for band in 0..BANDS {
-        for index in band_seeds(band)? {
-            assert!(covered.insert(index), "seed {index} is in two bands");
-        }
-    }
-    assert_eq!(
-        u64::try_from(covered.len())?,
-        SEEDS,
-        "the bands cover every seed"
-    );
-    Ok(())
 }
 
 /// No seed passes a value the reader cannot read: an inline table and an array

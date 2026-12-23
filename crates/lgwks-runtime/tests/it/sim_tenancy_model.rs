@@ -176,13 +176,10 @@ impl Shape {
 
 /// Run `property` over the whole seed space in `shape`, every seed twice.
 fn sweep_all(shape: Shape, property: Property) -> TestResult {
-    for band in sim::bands(sim::SEED_SPACE, sim::BANDS) {
-        sim::assert_replays(band, |run| {
-            let mut world = World::draw(run.rng(), shape)?;
-            world.live(run, property)
-        })?;
-    }
-    Ok(())
+    sim::assert_replays(sim::Band::new(0, 256), |run| {
+        let mut world = World::draw(run.rng(), shape)?;
+        world.live(run, property)
+    })
 }
 
 /// Fail the run with `what` unless `holds`, but only when `this` is the
