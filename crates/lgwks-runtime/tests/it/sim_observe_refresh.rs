@@ -210,7 +210,7 @@ fn plan(rng: &mut Rng) -> Plan {
                     true => {
                         let draw = rng.below(4);
                         let mut numbered = (0..).zip(CAUSES);
-                        numbered.find(|(at, _)| *at == draw).map(|(_, cause)| cause)
+                        numbered.find(|pair| pair.0 == draw).map(|pair| pair.1)
                     }
                     false => None,
                 },

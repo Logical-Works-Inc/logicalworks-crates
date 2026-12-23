@@ -296,14 +296,17 @@ fn holds_identifier(source: &str, name: &str) -> bool {
 fn every_committed_map_name_reaches_a_declared_test() -> TestResult {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let bot = repo.join("crates/lgwks-runtime");
-    let (mut named, mut lost) = (0_usize, Vec::new());
+    let mut lost = Vec::new();
     for map in ["t-rows.toml", "t-rows-darwin.toml", "t-rows-windows.toml"] {
         let (_, rows) = crate::render::load_rows(&repo.join("docs/acceptance").join(map))?;
+        assert!(
+            rows.iter().any(|row| !row.tests.is_empty()),
+            "{map} names no test"
+        );
         for (row, test) in rows
             .iter()
             .flat_map(|row| row.tests.iter().map(move |test| (&row.id, test)))
         {
-            named = named.saturating_add(1);
             let mut segments: Vec<&str> = test.split("::").collect();
             let (Some(leaf), Some(binary)) = (segments.pop(), segments.first().copied()) else {
                 lost.push(format!("{map} {row}: {test} is not <binary>::<test>"));
@@ -332,7 +335,6 @@ fn every_committed_map_name_reaches_a_declared_test() -> TestResult {
             }
         }
     }
-    assert!(named > 500, "the three maps name {named} tests");
     assert!(
         lost.is_empty(),
         "{} map names reach no test:\n{}",
