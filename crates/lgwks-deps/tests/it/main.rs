@@ -211,6 +211,9 @@ mod sim_churn_slot;
 /// The consolidated ci.yml: a pull request's job budget, the ruleset's check names, the verdict's needs, the test groups and the app journeys.
 #[cfg(unix)]
 mod sim_ci_consolidation;
+/// The consolidated ci.yml's hand-offs: JUnit reports, simulation listings and the lane steps that replaced two check rows.
+#[cfg(unix)]
+mod sim_ci_consolidation_flows;
 /// Only the bot's pull requests reach the merge token, and the token reaches one `gh` call.
 mod sim_dependabot_merge;
 /// The merge workflow's group, triggers, time bound and the dependency hold it leans on.
@@ -371,6 +374,9 @@ mod sim_toolchain_stranger_uses;
 /// Every reader of the toolchain file and the warm over drawn files: decoy tables, refusals in the runner's words, the pin check, and the warm's faults.
 #[cfg(unix)]
 mod sim_toolchain_table_readers;
+/// The compiler step's walk over a tree a daemon prunes, under finds that lose the race a seeded number of times.
+#[cfg(target_os = "linux")]
+mod sim_toolchain_walk_races;
 /// The toolchain warm step under bash: a real nightly bumps the date alone, anything else is refused.
 #[cfg(unix)]
 mod sim_toolchain_warm;
