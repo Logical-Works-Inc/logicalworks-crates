@@ -93,7 +93,7 @@ enum Piece {
     Gap,
 }
 
-use Piece::{Gap, Plain, Word};
+use self::Piece::{Gap, Plain, Word};
 
 /// A refused line: its pieces, and what each problem it owes says.
 type Gadget = (&'static [Piece], &'static [&'static str]);
