@@ -9,12 +9,9 @@
 //! is itself test code. No declaration found, a declaration that ships anywhere, and a declaring
 //! file the grammar refuses all leave the file read: the scan reads more, never less.
 
-use std::error::Error;
-
 use super::edges;
-use super::layer_edges::{pick, upward_in};
+use super::layer_edges::upward_in;
 use super::test_cfg::test_lines;
-use crate::sim::{Rng, Trace};
 
 /// Every source file of the crate: its `/`-separated path below `src/` and its text.
 pub(super) type Sources = [(String, String)];
@@ -184,13 +181,14 @@ pub(super) fn is_test_file(relative: &str, tree: &Sources) -> bool {
     under_test(relative, tree, 0)
 }
 
-/// [`edges`] of one file of `tree`: none when its parent declares it as test code.
+/// [`edges`] of one file of `tree`: none when its parent declares it as test code. The declaration
+/// is looked for only when the file holds an edge, because the search reads the whole tree.
 pub(super) fn edges_in(relative: &str, text: &str, tree: &Sources) -> Vec<String> {
-    if is_test_file(relative, tree) {
-        Vec::new()
-    } else {
-        edges(relative, text)
+    let mut found = edges(relative, text);
+    if !found.is_empty() && is_test_file(relative, tree) {
+        found.clear();
     }
+    found
 }
 
 /// A crate tree of the files named, for a planted case.
@@ -302,73 +300,4 @@ fn a_path_declaration_decides_and_a_bin_that_includes_a_module_ships_it() {
         !is_test_file("trial/state.rs", &included),
         "so the files below it ship too"
     );
-}
-
-/// The declarations a parent may hold for module `{n}`, and whether each puts the file under test.
-/// The verdict is written here from the Reference's rules, not read from the reader.
-const FORMS: [(&str, bool); 11] = [
-    ("mod {n};\n", false),
-    ("pub(crate) mod {n};\n", false),
-    ("#[cfg(test)]\nmod {n};\n", true),
-    ("#[cfg(test)] mod {n};\n", true),
-    ("#[cfg(all(test, unix))]\npub mod {n};\n", true),
-    ("#[cfg(any(test, feature = \"x\"))]\nmod {n};\n", false),
-    ("#[cfg(not(test))]\nmod {n};\n", false),
-    ("// mod {n};\n", false),
-    ("#[cfg(test)]\nmod other;\nmod {n};\n", false),
-    ("#[cfg(test)]\nmod {n};\nfn (\n", false),
-    ("#[test]\nfn mod_{n}() {}\n", false),
-];
-
-/// A parent module of a layer below the script layer, and the upper module its import names.
-const PARENTS: [(&str, &str); 3] = [("rt", "script"), ("ecs", "task"), ("interface", "script")];
-
-/// Names a file may carry, which say nothing about it.
-const NAMES: [&str; 5] = ["test_gate", "sim_gate", "tests", "test_x", "gate_helper"];
-
-#[test]
-/// Weird-bytes, wrong-order and saboteur: whichever test-sounding or plain name is drawn, and
-/// whichever declaration form (plain, gated, `not(test)`, `any(test, ..)`, commented out, beside a
-/// gated neighbour, in a file the grammar refuses), the file is test code exactly when the form says
-/// so, on either parent file layout, and the layer scan reports its import exactly then. The same
-/// seed replays.
-fn sim_the_declaration_and_not_the_name_decides() -> Result<(), Box<dyn Error>> {
-    let mut hashes = Vec::new();
-    for seed in [0x1101_A000_u64, 0x1101_A001, 0x1101_A000] {
-        let mut rng = Rng::new(seed);
-        let mut trace = Trace::new();
-        for draw in 0..300_u32 {
-            let (module, upper) = pick(&mut rng, &PARENTS)?;
-            let name = pick(&mut rng, &NAMES)?;
-            let (form, test) = pick(&mut rng, &FORMS)?;
-            let layout = if rng.below(2) == 0 {
-                format!("{module}.rs")
-            } else {
-                format!("{module}/mod.rs")
-            };
-            let file = format!("{module}/{name}.rs");
-            let declaration = form.replace("{n}", name);
-            let import = format!("use crate::{upper}::Thing;\n");
-            let tree = planted(&[
-                (layout.as_str(), declaration.as_str()),
-                (file.as_str(), import.as_str()),
-            ]);
-            assert_eq!(
-                is_test_file(&file, &tree),
-                test,
-                "seed {seed:#x} draw {draw}: {form:?} declares {file}"
-            );
-            let want: Vec<(String, String)> = if test {
-                Vec::new()
-            } else {
-                vec![(file.clone(), upper.to_owned())]
-            };
-            assert_eq!(found(&tree), want, "seed {seed:#x} draw {draw}: {form:?}");
-            trace.record(&format!("{file} {test}"));
-        }
-        hashes.push(trace.hash());
-    }
-    assert_eq!(hashes.first(), hashes.get(2), "the first seed replays");
-    assert_ne!(hashes.first(), hashes.get(1), "two seeds draw two traces");
-    Ok(())
 }

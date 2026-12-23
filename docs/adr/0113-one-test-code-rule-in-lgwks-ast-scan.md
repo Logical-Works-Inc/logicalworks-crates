@@ -51,5 +51,4 @@ Keeps ADR 0001 (one Rust reader) and INV-SCAN-GATED-1. Adds INV-SCAN-TESTCODE-1 
 
 - `scan_cfg_spans_*` (7 tests): the trailing comma, spans as bytes and lines, every item kind, inner attributes,
   shipped near misses, leading blank lines, another language.
-- `sim_requires_test_is_sound_for_every_assignment` and `sim_saboteur_timeouts_on_every_thread_leave_the_next_parse_clean`
-  hold the layer scan to its models on the owner's answer.
+- `shipped_code_beside_a_test_item_or_in_a_string_is_read` holds the layer scan to the owner's answer.

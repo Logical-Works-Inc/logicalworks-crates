@@ -138,9 +138,7 @@ fn scan_cfg_spans_leave_shipped_items_out() -> TestResult {
 }
 
 /// Leading blank lines and spaces move no span: the root node starts after
-/// them, and the offsets still index the whole source. A sim of the layer scan
-/// (`sim_saboteur_timeouts_on_every_thread_leave_the_next_parse_clean`) found
-/// this when a planted file opened with an empty line.
+/// them, and the offsets still index the whole source.
 #[test]
 fn scan_cfg_spans_after_leading_blank_lines_index_the_whole_source() -> TestResult {
     let source = "\n\n   \n#[cfg(test)]\nmod tests {\n    use crate::x::Y;\n}\nuse crate::z::W;\n";

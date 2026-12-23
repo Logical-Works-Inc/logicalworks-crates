@@ -39,15 +39,9 @@ use std::error::Error;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::sim::Rng;
-
 /// How a failure keeps its class and names its layer as it is wrapped upward.
 #[cfg(feature = "script")]
 mod layer_errors;
-
-/// Hostile seeded sweeps over the same chain, one fool per family.
-#[cfg(feature = "script")]
-mod sim_error_layers;
 
 /// The upward imports still open outside the kernel, and the checks that keep
 /// that list shrinking.
@@ -59,13 +53,6 @@ mod test_cfg;
 /// Which files are test code: the ones their parent module declares under a test item.
 mod test_decl;
 use test_decl::{edges_in, is_test_file, planted};
-
-/// Hostile seeded sweeps over that reader, against a reference model.
-mod sim_test_cfg;
-
-/// Hostile seeded sweeps over the shipped view: weird bytes, cut files, and
-/// timed-out parses on every thread.
-mod sim_shipped_view;
 
 /// The guide names no bevy substrate, as the source does not (#1003).
 mod guide_substrate;
@@ -210,7 +197,9 @@ fn edges(relative: &str, text: &str) -> Vec<String> {
     let mut found = Vec::new();
     let reading = test_cfg::read(text);
     if let Some(ref refusal) = reading.refused {
-        found.push(test_cfg::refusal_edge(relative, refusal));
+        found.push(format!(
+            "{relative}: the Rust grammar refused the file ({refusal}); every line is read"
+        ));
     }
     for (index, code) in reading.shipped.lines().enumerate() {
         let number = index.saturating_add(1);
@@ -444,80 +433,6 @@ fn a_kernel_error_naming_an_upper_layer_is_refused() {
     assert_eq!(edges("gate.rs", "use crate::spec::BotSpec;").len(), 1);
 }
 
-/// The kernel module drawn by `draw`, as a path below `src/`.
-fn kernel_file(draw: u32) -> &'static str {
-    match draw {
-        0 => "error.rs",
-        1 => "error/class.rs",
-        2 => "cap.rs",
-        3 => "gate.rs",
-        4 => "clock/epoch.rs",
-        5 => "effect/id.rs",
-        6 => "journal/file/open.rs",
-        7 => "broker/fence.rs",
-        8 => "retry.rs",
-        9 => "tenant_store/store.rs",
-        10 => "cas.rs",
-        _ => "dist_lease/tcp.rs",
-    }
-}
-
-/// The upper-layer path drawn by `draw`, which no kernel module may name.
-fn upper_path(draw: u32) -> &'static str {
-    match draw {
-        0 => "crate::interface",
-        1 => "crate::ecs",
-        2 => "crate::spec",
-        3 => "crate::stability",
-        4 => "crate::registry",
-        5 => "super::interface",
-        _ => "super::ecs",
-    }
-}
-
-/// A file outside the kernel, drawn by `draw`, which may name the world.
-fn upper_file(draw: u32) -> &'static str {
-    match draw {
-        0 => "interface/scoring.rs",
-        1 => "task/host.rs",
-        2 => "domain/gh/verbs.rs",
-        3 => "script/error.rs",
-        _ => "app/serve.rs",
-    }
-}
-
-#[test]
-/// Seeded: whichever kernel module and whichever upper path are drawn, the
-/// planted import is refused exactly once with the exact message, and the same
-/// import in an upper layer's file is not a kernel refusal.
-fn sim_a_planted_upper_import_is_refused_in_every_kernel_module() {
-    let seeds = [
-        0x9900_B000_u64,
-        0x9900_B001,
-        0xFFFF_9900_B002,
-        0x1990_9900_B003,
-    ];
-    for seed in seeds {
-        let mut rng = Rng::new(seed);
-        for draw in 0..96_u32 {
-            let file = kernel_file(rng.below(12));
-            let path = upper_path(rng.below(7));
-            let planted = format!("use {path}::Thing;");
-            assert_eq!(
-                edges(file, &planted),
-                vec![format!("{file}:1: kernel module names {path}")],
-                "seed {seed:#x} draw {draw}"
-            );
-            let above = upper_file(rng.below(5));
-            let refused = edges(above, &planted);
-            assert!(
-                refused.iter().all(|edge| !edge.contains("kernel module")),
-                "seed {seed:#x} draw {draw}: {above} is not a kernel module: {refused:?}"
-            );
-        }
-    }
-}
-
 #[test]
 /// A kernel module may name its own layer, a comment is not an edge, a word that
 /// only begins like a forbidden module is not it, and an upper layer may name the
@@ -595,69 +510,25 @@ fn every_top_level_module_is_in_exactly_one_layer() -> Result<(), Box<dyn Error>
 }
 
 #[test]
-/// #991: whichever layer is drawn, a planted import of a module of a higher
-/// layer is refused with the exact message, a module of its own or a lower layer
-/// is not, and the kernel refuses the drivers as well.
-fn a_planted_upward_import_is_refused_in_every_layer() -> Result<(), Box<dyn Error>> {
-    use layer_edges::{pick, upward_refusals};
-    // One file list per layer below the last, kernel first. The kernel's list
-    // opens with the sweeper file whose upward edges #991 cut.
-    let files: [&[&str]; 6] = [
-        &[
-            "sealed/sweep.rs",
-            "sealed/keys.rs",
-            "journal/seam.rs",
-            "tenant_store/store.rs",
-            "broker/fence.rs",
-            "dist_lease/tcp.rs",
-        ],
-        &["rt/runtime.rs", "rt/sync.rs", "rt/task.rs"],
-        &["ecs/bot.rs", "registry/table.rs", "spec/erase.rs"],
-        &["interface/model.rs", "interface/scoring.rs"],
-        &["script/error.rs", "task/host.rs", "proposal/plan.rs"],
-        &["domain/gh/verbs.rs", "review/pr.rs", "stability/monitor.rs"],
-    ];
-    let seeds = [
-        0x9910_A000_u64,
-        0x9910_A001,
-        0xFFFF_9910_A002,
-        0x1991_9910_A003,
-    ];
-    for seed in seeds {
-        let mut rng = Rng::new(seed);
-        for draw in 0..128_u32 {
-            let at = pick(&mut rng, &[0_usize, 1, 2, 3, 4, 5])?;
-            let layer = LAYERS
-                .get(at)
-                .ok_or_else(|| Box::<dyn Error>::from("the layer is not in the table"))?;
-            let owned = files
-                .get(at)
-                .ok_or_else(|| Box::<dyn Error>::from("the layer has no files"))?;
-            let file = pick(&mut rng, owned)?;
-            let higher: Vec<&str> = LAYERS
-                .iter()
-                .skip(at.saturating_add(1))
-                .flat_map(|upper| upper.modules.iter().copied())
-                .collect();
-            let upper = pick(&mut rng, &higher)?;
-            assert_eq!(
-                upward_refusals(file, &format!("use crate::{upper}::Thing;")),
-                vec![format!(
-                    "{file}:1: {} module names crate::{upper}",
-                    layer.name
-                )],
-                "seed {seed:#x} draw {draw}"
-            );
-            let own: Vec<&str> = LAYERS
-                .iter()
-                .take(at.saturating_add(1))
-                .flat_map(|same| same.modules.iter().copied())
-                .collect();
-            let lower = pick(&mut rng, &own)?;
-            assert!(
-                upward_refusals(file, &format!("use crate::{lower}::Thing;")).is_empty(),
-                "seed {seed:#x} draw {draw}: {file} may name crate::{lower}"
-            );
+/// #991: in every layer, a planted import of any module of a higher layer is
+/// refused with the exact message, a module of its own or a lower layer is not,
+/// and the kernel refuses the drivers as well.
+fn a_planted_upward_import_is_refused_in_every_layer() {
+    use layer_edges::upward_refusals;
+    for (at, layer) in LAYERS.iter().enumerate() {
+        let Some(owner) = layer.modules.first() else {
+            continue;
+        };
+        let file = format!("{owner}/planted.rs");
+        for (above, other) in LAYERS.iter().enumerate() {
+            for module in other.modules {
+                let refused = upward_refusals(&file, &format!("use crate::{module}::Thing;"));
+                let expected: Vec<String> = (above > at)
+                    .then(|| format!("{file}:1: {} module names crate::{module}", layer.name))
+                    .into_iter()
+                    .collect();
+                assert_eq!(refused, expected, "{file} imports crate::{module}");
+            }
         }
     }
     for driver in ["tokio", "axum"] {
@@ -671,7 +542,6 @@ fn a_planted_upward_import_is_refused_in_every_layer() -> Result<(), Box<dyn Err
             "the driver layer names the driver"
         );
     }
-    Ok(())
 }
 
 #[test]

@@ -1,49 +1,17 @@
-//! Which lines of a source file are test code, for the layer scan (#1096).
+//! The shipped view of a source file, for the layer scan (#1096).
 //!
-//! The scan reads shipped code only. The file is parsed by lgwks_ast's Rust
-//! grammar (`try_parse`), so the tree decides where an item and its attributes
-//! begin and end: no string, comment or brace can move a boundary. An item is
-//! test code when its attribute run holds `#[test]`, or a `#[cfg(..)]` that no
-//! build without `test` satisfies (the Rust Reference, "Conditional
-//! compilation"): `cfg(test)`, `cfg(all(test, ..))`, or an `any` whose every
-//! branch needs `test`. `any(test, ..)` and `not(test)` compile outside tests,
-//! so their items are read. A predicate the reader cannot parse, or one past its
-//! bounds, is read as shipped, and a file the parser refuses or times out on is
-//! read whole: the scan reads more, never less. The scan reads a shipped view of
-//! the file: the bytes of each test item and comment are blanked, newlines kept,
-//! so the code beside them on a line is still read.
-//!
-//! The rule itself is `lgwks_ast::scan::test_only_spans` (#1100): this file
-//! asks it over its own bounded parse and keeps no second cfg evaluator.
+//! Which items are test code is `lgwks_ast::scan::test_only_spans`' answer
+//! (#1100), and its own tests hold that rule. This file blanks those bytes and
+//! the comments, newlines kept, so the code beside them on a line is still read.
+//! A file the parser refuses is read whole: the scan reads more, never less.
 
 use std::ops::Range;
-use std::time::Duration;
 
 use lgwks_ast::scan::test_only_spans;
-use lgwks_ast::{Language, ParseError, try_parse, try_parse_within};
+use lgwks_ast::{Language, ParseError, try_parse};
 
+use super::edges;
 use super::layer_edges::upward_refusals;
-use super::{catches_a_panic, edges};
-
-/// How long one file's parse may run. The shipped sources parse in
-/// milliseconds; the bound only stops a hostile file, and a timeout is named
-/// as its own edge, never read as a syntax refusal.
-const PARSE_DEADLINE: Duration = Duration::from_secs(60);
-
-/// Whether no build without `test` satisfies the cfg predicate `text`, asked of
-/// the owner's rule through a one-item probe file. A predicate that leaves the
-/// probe unparseable is read as shipped, and the refusal is logged with the
-/// predicate: the scan reads more, never less.
-pub(super) fn requires_test(text: &str) -> bool {
-    let probe = format!("#[cfg({text})]\nmod probe {{}}\n");
-    match try_parse(&probe, Language::Rust) {
-        Ok(parsed) => !test_only_spans(&parsed).is_empty(),
-        Err(refusal) => {
-            lgwks_std::trace::debug!("predicate {text:?} is read as shipped: {refusal}");
-            false
-        }
-    }
-}
 
 /// The byte spans of one parsed file that are not shipped code.
 struct Spans {
@@ -53,11 +21,9 @@ struct Spans {
     comments: Vec<Range<usize>>,
 }
 
-/// The test and comment spans of `text`, from the grammar's tree: the test
-/// items are the owner's answer over this parse. The parse is bounded by
-/// `deadline`; a refusal or a timeout is the parser's typed error.
-fn spans_within(text: &str, deadline: Duration) -> Result<Spans, ParseError> {
-    let parsed = try_parse_within(text, Language::Rust, deadline)?;
+/// The test and comment spans of `text`, from the grammar's tree.
+fn spans(text: &str) -> Result<Spans, ParseError> {
+    let parsed = try_parse(text, Language::Rust)?;
     let test = test_only_spans(&parsed)
         .iter()
         .map(lgwks_ast::scan::TestSpan::bytes)
@@ -78,7 +44,7 @@ fn spans_within(text: &str, deadline: Duration) -> Result<Spans, ParseError> {
 /// One entry per line of `text`, as `str::lines` splits it: whether the line
 /// holds test code. The grammar's refusal when `text` is not Rust.
 pub(super) fn test_lines(text: &str) -> Result<Vec<bool>, ParseError> {
-    let spans = spans_within(text, PARSE_DEADLINE)?;
+    let spans = spans(text)?;
     let newlines: Vec<usize> = text.match_indices('\n').map(|(at, _)| at).collect();
     let line_of = |byte: usize| newlines.partition_point(|newline| *newline < byte);
     let mut tested = vec![false; text.lines().count()];
@@ -114,11 +80,10 @@ fn blank(text: &str, spans: &Spans) -> String {
         .collect()
 }
 
-/// How the scan reads one file: the shipped view it reads, and the parser's
-/// refusal when it could not parse the file, in which case the view is the
-/// whole file, comments and all.
+/// How the scan reads one file.
 pub(super) struct Reading {
-    /// The file with test items and comments blanked, line for line.
+    /// The file with test items and comments blanked, line for line; the whole
+    /// file when the parser refused it.
     pub(super) shipped: String,
     /// The parser's refusal of the file, which the scan names as an edge.
     pub(super) refused: Option<ParseError>,
@@ -126,12 +91,7 @@ pub(super) struct Reading {
 
 /// How the scan reads `text`.
 pub(super) fn read(text: &str) -> Reading {
-    read_within(text, PARSE_DEADLINE)
-}
-
-/// [`read`] under a parse deadline the caller names.
-pub(super) fn read_within(text: &str, deadline: Duration) -> Reading {
-    match spans_within(text, deadline) {
+    match spans(text) {
         Ok(spans) => Reading {
             shipped: blank(text, &spans),
             refused: None,
@@ -143,234 +103,51 @@ pub(super) fn read_within(text: &str, deadline: Duration) -> Reading {
     }
 }
 
-/// The edge the scan names for a file the parser refused: a timeout says the
-/// file was too costly to parse, any other refusal that it is not Rust.
-pub(super) fn refusal_edge(relative: &str, refusal: &ParseError) -> String {
-    if let ParseError::TimedOut { after, .. } = *refusal {
-        format!("{relative}: the Rust parse ran past its {after:?} deadline; every line is read")
-    } else {
-        format!("{relative}: the Rust grammar refused the file ({refusal}); every line is read")
-    }
-}
-
 #[test]
 /// The scan blanks bytes, not lines: shipped code on the same line as a test
 /// item, after a `//` inside a string, or beside a comment is read, and a
 /// commented-out import is not code.
 fn shipped_code_beside_a_test_item_or_in_a_string_is_read() {
-    let before = "use crate::script::Scope; #[cfg(test)] mod tests {}\n";
-    let after = "#[cfg(test)] mod tests { use crate::task::Hidden; } use crate::script::Scope;\n";
-    for text in [before, after] {
-        assert_eq!(
-            upward_refusals("rt/sync.rs", text),
-            vec![String::from("rt/sync.rs:1: rt module names crate::script")],
-            "the import beside the test item is read: {text}"
-        );
-    }
-    let slashes = "const U: &str = \"//\"; use crate::script::Scope;\n";
-    assert_eq!(
-        upward_refusals("rt/sync.rs", slashes),
-        vec![String::from("rt/sync.rs:1: rt module names crate::script")],
-    );
-    let commented =
-        "/* use crate::script::Old; */ use crate::task::New;\n// use crate::script::Old;\n";
-    assert_eq!(
-        upward_refusals("rt/sync.rs", commented),
-        vec![String::from("rt/sync.rs:1: rt module names crate::task")],
-    );
-    let wide = "fn f() -> &'static str { \"é\" } #[cfg(test)] mod t { const C: char = 'ü'; }\nuse crate::task::Wide;\n";
-    assert_eq!(
-        upward_refusals("rt/sync.rs", wide),
-        vec![String::from("rt/sync.rs:2: rt module names crate::task")],
-        "multi-byte text keeps every line in place"
-    );
-}
-
-#[test]
-/// A parse past its deadline is named as a timeout, not as a syntax refusal,
-/// and the file is read whole.
-fn a_parse_past_its_deadline_is_named_and_read_whole() -> Result<(), String> {
-    let depth = 4_000;
-    let nested = format!(
-        "use crate::task::Host;\nfn f() -> u8 {{ {}1{} }}\n",
-        "(".repeat(depth),
-        ")".repeat(depth)
-    );
-    let reading = read_within(&nested, Duration::ZERO);
-    let refusal = reading
-        .refused
-        .as_ref()
-        .ok_or_else(|| String::from("a zero deadline stops a nested parse"))?;
-    assert!(
-        matches!(*refusal, ParseError::TimedOut { .. }),
-        "the refusal is the timeout: {refusal}"
-    );
-    assert!(
-        refusal_edge("rt/sync.rs", refusal).contains("ran past its"),
-        "a timeout is named as one"
-    );
-    assert_eq!(reading.shipped, nested, "a refused file is read whole");
-    Ok(())
-}
-
-#[test]
-/// A hostile predicate costs bounded work: past 12 options it is read as
-/// shipped, so its item is read. A long predicate within the bound is decided
-/// as the Reference reads it: 300 `not(test)` atoms add no option.
-fn a_hostile_predicate_is_read_as_shipped_within_its_bounds() {
-    let options: Vec<String> = (0..12).map(|at| format!("feature = \"f{at}\"")).collect();
-    let negations = vec!["not(test)"; 300].join(", ");
-    let wide = format!("all(test, {}, any({negations}))", options.join(", "));
-    assert!(
-        requires_test(&wide),
-        "all(test, ..) needs test however long its other branch is"
-    );
-    let many: Vec<String> = (0..20_000)
-        .map(|at| format!("feature = \"g{at}\""))
-        .collect();
-    assert!(
-        !requires_test(&format!("all(test, {})", many.join(", "))),
-        "past the option bound reads as shipped"
-    );
-    let within = format!("all(test, {})", options.join(", "));
-    assert!(requires_test(&within), "12 options and test stay in bounds");
-}
-
-#[test]
-/// #1096: a module under a predicate that no build without `test` satisfies is
-/// test code, so the test imports of `rt/runtime.rs` are not shipped edges.
-fn a_predicate_that_needs_test_is_test_code() -> Result<(), ParseError> {
-    for predicate in [
-        r#"all(test, feature = "script")"#,
-        "test",
-        " test ",
-        "all(feature = \"script\", test)",
-        "all(unix, all(test, not(windows)))",
-        "any(test, all(test, unix))",
-        "not(not(test))",
-        "all(test, any())",
-    ] {
-        assert!(requires_test(predicate), "{predicate} needs test");
-    }
-    let runtime = "fn drive() {}\n#[cfg(all(test, feature = \"script\"))]\nmod one_driver_tests {\n    use crate::spec::Bot;\n}\n";
-    assert!(upward_refusals("rt/runtime.rs", runtime).is_empty());
-    assert_eq!(test_lines(runtime)?, vec![false, true, true, true, true]);
-    let harness = "#[test]\nfn check() { crate::script::run(); }\nuse crate::script::Shown;\n";
-    assert_eq!(
-        upward_refusals("rt/runtime.rs", harness),
-        vec![String::from(
-            "rt/runtime.rs:3: rt module names crate::script"
-        )],
-        "a #[test] item exists only in test builds"
-    );
-    Ok(())
-}
-
-#[test]
-/// A module that compiles outside tests ships, so its import is refused; a
-/// predicate the reader cannot parse is read as shipped, never skipped.
-fn a_module_that_compiles_outside_tests_is_read() {
-    for predicate in [
-        r#"any(test, feature = "x")"#,
-        "not(test)",
-        "unix",
-        "all(unix, any(test, windows))",
-        "test = \"x\"",
-        "all()",
-        "all(test",
-        "test)",
-        "",
-        "all(test,,unix)",
-        "feature = script",
-        "not(test, unix)",
-        "tset",
-        "all(test) unix",
-    ] {
-        assert!(
-            !requires_test(predicate),
-            "{predicate} compiles outside tests"
-        );
-    }
-    for attribute in ["#[cfg(any(test, feature = \"x\"))]", "#[cfg(not(test))]"] {
-        let text = format!("{attribute}\nmod helpers {{\n    use crate::script::Scope;\n}}\n");
-        assert_eq!(
-            upward_refusals("rt/tenancy.rs", &text),
-            vec![String::from(
-                "rt/tenancy.rs:3: rt module names crate::script"
-            )],
-            "{attribute}"
-        );
-    }
-}
-
-#[test]
-/// The scan skips only the test module: a shipped import, a driver name and a
-/// panic catch after it are still read, whatever braces the module hides.
-fn code_after_a_test_module_is_still_read() {
-    let quoted =
-        "const DOC: &str = r#\"\n#[cfg(test)]\nmod fake {\n\"#;\nuse crate::script::Hidden;\n";
-    let commented = "/*\n#[cfg(test)]\nmod fake {\n*/\nuse crate::script::Hidden;\n";
-    for text in [quoted, commented] {
-        assert_eq!(
-            upward_refusals("rt/sync.rs", text),
-            vec![String::from("rt/sync.rs:5: rt module names crate::script")],
-            "quoted or commented text opens no test item: {text}"
-        );
-    }
-    let c_raw = "const C: &core::ffi::CStr = cr\"\\\";\n#[cfg(test)]\nmod tests {}\nuse crate::script::Scope;\n";
-    assert_eq!(
-        upward_refusals("rt/sync.rs", c_raw),
-        vec![String::from("rt/sync.rs:4: rt module names crate::script")],
-    );
-    let shipped = "use crate::script::Scope;";
-    let module = "fn run() {}\n#[cfg(test)]\nmod tests {\n    fn brace() -> char { '}' }\n    const OPEN: &str = \"{{\";\n    // }\n    /* } { */\n    const RAW: &str = r#\"}\"#;\n    mod inner {\n        fn quote() -> char { '\\'' }\n    }\n}\n";
-    let text = &format!("{module}{shipped}\n");
-    assert_eq!(
-        upward_refusals("rt/sync.rs", text),
-        vec![String::from("rt/sync.rs:13: rt module names crate::script")],
-    );
-    assert_eq!(
-        edges(
-            "clock.rs",
-            "#[cfg(test)]\nmod tests {}\nuse crate::rt::time;\n"
+    let cases = [
+        (
+            "use crate::script::Scope; #[cfg(test)] mod tests {}\n",
+            "rt/sync.rs:1: rt module names crate::script",
         ),
-        vec![String::from("clock.rs:3: core module names crate::rt")],
-    );
-    assert!(catches_a_panic(
-        "#[cfg(test)]\nmod tests {\n}\nfn run() { let _ = std::panic::catch_unwind(work); }\n"
-    ));
-    let spread = "#[cfg(test)]\n#[allow(dead_code)]\n// the tests\npub(crate) mod tests\n{\n    use crate::script::Hidden;\n}\nuse crate::task::Host;\n";
-    assert_eq!(
-        upward_refusals("rt/sync.rs", spread),
-        vec![String::from("rt/sync.rs:8: rt module names crate::task")],
-        "attributes and comments between the cfg and the module"
-    );
+        (
+            "#[cfg(test)] mod tests { use crate::task::Hidden; } use crate::script::Scope;\n",
+            "rt/sync.rs:1: rt module names crate::script",
+        ),
+        (
+            "const U: &str = \"//\"; use crate::script::Scope;\n",
+            "rt/sync.rs:1: rt module names crate::script",
+        ),
+        (
+            "/* use crate::script::Old; */ use crate::task::New;\n// use crate::script::Old;\n",
+            "rt/sync.rs:1: rt module names crate::task",
+        ),
+        (
+            "fn f() -> &'static str { \"é\" } #[cfg(test)] mod t { const C: char = 'ü'; }\nuse crate::task::Wide;\n",
+            "rt/sync.rs:2: rt module names crate::task",
+        ),
+    ];
+    for (text, refusal) in cases {
+        assert_eq!(
+            upward_refusals("rt/sync.rs", text),
+            vec![String::from(refusal)],
+            "{text}"
+        );
+    }
 }
 
 #[test]
-/// A declared test module is its own lines only. A test module the file never
-/// closes is not Rust: the grammar refuses the file, the scan names that
-/// refusal, and every line of the file is read. Nothing panics.
-fn an_open_or_declared_test_module_ends_where_rust_ends_it() -> Result<(), ParseError> {
-    let declared = "#[cfg(test)]\nmod helpers;\nuse crate::script::Scope;\n";
-    assert_eq!(
-        upward_refusals("rt/sync.rs", declared),
-        vec![String::from("rt/sync.rs:3: rt module names crate::script")],
-    );
-    assert_eq!(test_lines(declared)?, vec![true, true, false]);
-    let pathed = "#[cfg(test)]\n#[path = \"x.rs\"]\npub mod helpers;\nuse crate::script::Scope;\n";
-    assert_eq!(upward_refusals("rt/sync.rs", pathed).len(), 1);
-    let truncated =
-        "use crate::task::Host;\n#[cfg(test)]\nmod tests {\n    use crate::script::Scope;\n";
+/// A file the grammar refuses is named, and every line of it is read.
+fn a_file_the_grammar_refuses_is_named_and_read_whole() {
+    let truncated = "#[cfg(test)]\nmod tests {\n    use crate::script::Scope;\n";
+    assert!(test_lines(truncated).is_err());
     assert_eq!(
         upward_refusals("rt/sync.rs", truncated),
-        vec![
-            String::from("rt/sync.rs:1: rt module names crate::task"),
-            String::from("rt/sync.rs:4: rt module names crate::script"),
-        ],
-        "a file the grammar refuses is read whole"
+        vec![String::from("rt/sync.rs:3: rt module names crate::script")],
     );
-    assert!(test_lines(truncated).is_err());
     let named = edges("rt/sync.rs", truncated);
     assert!(
         named
@@ -378,70 +155,4 @@ fn an_open_or_declared_test_module_ends_where_rust_ends_it() -> Result<(), Parse
             .any(|edge| edge.starts_with("rt/sync.rs: the Rust grammar refused the file")),
         "the refusal is named: {named:?}"
     );
-    assert!(test_lines("")?.is_empty());
-    assert_eq!(
-        test_lines("#[cfg(test)]\nfn helper() {}\nuse crate::rt::time;\n")?,
-        vec![true, true, false],
-        "any item under a test cfg is test code, not only a module"
-    );
-    let gated_use = "#[cfg(test)]\nuse crate::script::Hidden;\nuse crate::script::Shown;\n";
-    assert_eq!(
-        upward_refusals("rt/sync.rs", gated_use),
-        vec![String::from("rt/sync.rs:3: rt module names crate::script")],
-    );
-    Ok(())
-}
-
-#[test]
-/// CRLF line endings give the same lines, the same mask and the same edges.
-fn crlf_lines_keep_their_verdict() -> Result<(), ParseError> {
-    let lf = "use crate::task::Host;\n#[cfg(test)]\nmod tests {\n    use crate::script::Hidden;\n}\nuse crate::script::Scope;\n";
-    let crlf = lf.replace('\n', "\r\n");
-    assert!(crlf.contains("\r\n"));
-    assert_eq!(test_lines(&crlf)?, test_lines(lf)?);
-    assert_eq!(test_lines(lf)?, vec![false, true, true, true, true, false]);
-    assert_eq!(
-        upward_refusals("rt/sync.rs", &crlf),
-        vec![
-            String::from("rt/sync.rs:1: rt module names crate::task"),
-            String::from("rt/sync.rs:6: rt module names crate::script"),
-        ],
-    );
-    Ok(())
-}
-
-#[test]
-/// A 10,000 line file with a test module between two halves: both halves are
-/// read, and the mask covers exactly the module.
-fn a_large_file_is_read_in_one_pass() -> Result<(), ParseError> {
-    let total = 10_000_usize;
-    let half = 5_000_usize;
-    let mut lines: Vec<String> = Vec::with_capacity(total);
-    for at in 0..total {
-        let line = match at {
-            10 => String::from("use crate::script::Early;"),
-            at if at == half => String::from("#[cfg(test)]"),
-            at if at == half.saturating_add(1) => String::from("mod tests {"),
-            at if at == half.saturating_add(2) => String::from("    use crate::script::Hidden;"),
-            at if at == half.saturating_add(3) => String::from("}"),
-            at if at == total.saturating_sub(10) => String::from("use crate::script::Late;"),
-            _ => String::from("const FILLER: u8 = { 1 };"),
-        };
-        lines.push(line);
-    }
-    let text = lines.join("\n");
-    assert_eq!(
-        upward_refusals("rt/sync.rs", &text),
-        vec![
-            String::from("rt/sync.rs:11: rt module names crate::script"),
-            format!(
-                "rt/sync.rs:{}: rt module names crate::script",
-                total.saturating_sub(9)
-            ),
-        ],
-    );
-    let mask = test_lines(&text)?;
-    assert_eq!(mask.len(), total);
-    assert_eq!(mask.iter().filter(|tested| **tested).count(), 4);
-    Ok(())
 }

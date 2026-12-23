@@ -36,5 +36,5 @@ Refines the error vocabulary of INV-BOT-ERROR-TYPED and relates to ADR 0006 deci
 
 ## Verification
 
-- `crates/lgwks-bot/tests/it/core_boundary.rs`: `a_kernel_error_naming_an_upper_layer_is_refused` and `sim_a_planted_upper_import_is_refused_in_every_kernel_module`.
+- `crates/lgwks-runtime/tests/it/core_boundary.rs`: `a_kernel_error_naming_an_upper_layer_is_refused` and `a_planted_upward_import_is_refused_in_every_layer`.
 - `crates/lgwks-bot/tests/it/core_boundary/layer_errors.rs` and `crates/lgwks-bot/src/sim_error.rs`: a failure keeps its retry class through every layer.
