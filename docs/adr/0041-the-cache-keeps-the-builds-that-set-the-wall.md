@@ -1,6 +1,6 @@
 # ADR 0041: the cache keeps the builds that set the wall
 
-Status: **accepted**, 2026-11-13. The Director asked "Why is cache not auto setting to stay
+Status: **accepted**, 2026-11-13; the budget is 29 GiB of a 30 GB cap since 2026-12-23 (Director: "Keep it at 30."). The Director asked "Why is cache not auto setting to stay
 under 10? Is this ur definition of fixing cache?" after ADR 0037 left main over the cap.
 
 Stakeholders: the Director; every pull request whose jobs restore main's cache.

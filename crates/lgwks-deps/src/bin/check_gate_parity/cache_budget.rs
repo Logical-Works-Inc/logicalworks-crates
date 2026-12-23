@@ -130,10 +130,10 @@ fn cache_budget_problems(action: &str, workflows: &[(&str, &str)]) -> Vec<String
     {
         problems.push("cache-budget.yml does not prune by last use".to_owned());
     }
-    if !budget.contains("BUDGET_BYTES: \"9663676416\"")
+    if !budget.contains("BUDGET_BYTES: \"31138512896\"")
         || !budget.contains("if [ \"${total}\" -gt \"${BUDGET_BYTES}\" ]; then")
     {
-        problems.push("cache-budget.yml does not hold its 9 GiB budget".to_owned());
+        problems.push("cache-budget.yml does not hold its 29 GiB budget".to_owned());
     }
     problems
 }
@@ -241,7 +241,7 @@ fn the_cache_holds_only_the_builds_that_set_the_wall() -> TestResult {
             "cache-budget.yml",
             "if [ \"${total}\" -gt \"${BUDGET_BYTES}\" ]; then",
             "if false; then",
-            "cache-budget.yml does not hold its 9 GiB budget",
+            "cache-budget.yml does not hold its 29 GiB budget",
         ),
     ];
     for (file, from, to, named) in controls {
