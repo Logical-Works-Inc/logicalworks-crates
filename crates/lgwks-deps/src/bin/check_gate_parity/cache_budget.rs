@@ -27,28 +27,26 @@ pub(crate) fn ensure(holds: bool, what: impl Into<String>) -> TestResult {
 /// 150 s cold on run 43397802234, half the 300 s wall, so none sets it. The
 /// value is the `save-cache` input each passes at the `nth` use of its key; a
 /// key not named here saves.
-const NO_SAVE: [(&str, &str, usize, &str); 10] = [
+const NO_SAVE: [(&str, &str, usize, &str); 8] = [
     ("ci.yml", "gate", 0, "\"false\""),
     ("ci.yml", "bot-nodefault", 0, "\"false\""),
-    ("ci.yml", "clippy-${{ matrix.part }}", 0, "\"false\""),
+    ("ci.yml", "clippy", 0, "\"false\""),
     ("ci.yml", "docs", 0, "\"false\""),
+    ("ci.yml", "targets", 0, "\"false\""),
     (
         "ci.yml",
         "${{ matrix.cache }}",
         0,
-        "${{ matrix.cache != 'storefront-deps' }}",
+        "${{ startsWith(matrix.cache, 'feature-') }}",
     ),
-    ("ci.yml", "targets", 0, "\"false\""),
-    ("ci.yml", "timing", 0, "\"false\""),
-    (
-        "ci.yml",
-        "feature-${{ matrix.part }}",
-        0,
-        "${{ matrix.part == 'lgwks-ast' || matrix.part == 'docs.rs' }}",
-    ),
-    // The second `appcui` job is the Windows and Linux one.
-    ("ci.yml", "appcui", 1, "${{ runner.os == 'Windows' }}"),
     ("pages.yml", "pages", 0, "\"false\""),
+    // A11 builds fewer dependencies, and a pull request restores what A02 needs.
+    (
+        "logical_ci.yml",
+        "logical-ci",
+        0,
+        "${{ matrix.gates != 'A11' }}",
+    ),
 ];
 
 /// The repository this crate sits in.
@@ -201,9 +199,9 @@ fn the_cache_holds_only_the_builds_that_set_the_wall() -> TestResult {
     let controls = [
         (
             "ci.yml",
-            "none saves (ADR 0041).\n          save-cache: \"false\"\n",
-            "none saves (ADR 0041).\n",
-            "ci.yml's clippy-${{ matrix.part }} build saves on None, not Some(\"\\\"false\\\"\") (ADR 0041)",
+            "cache-key: clippy\n          save-cache: \"false\"\n",
+            "cache-key: clippy\n",
+            "ci.yml's clippy build saves on None, not Some(\"\\\"false\\\"\") (ADR 0041)",
         ),
         (
             "ci.yml",
@@ -213,9 +211,9 @@ fn the_cache_holds_only_the_builds_that_set_the_wall() -> TestResult {
         ),
         (
             "ci.yml",
-            "save-cache: ${{ runner.os == 'Windows' }}",
+            "save-cache: ${{ startsWith(matrix.cache, 'feature-') }}",
             "save-cache: \"false\"",
-            "ci.yml's appcui build saves on Some(\"\\\"false\\\"\"), not Some(\"${{ runner.os == 'Windows' }}\") (ADR 0041)",
+            "ci.yml's ${{ matrix.cache }} build saves on Some(\"\\\"false\\\"\"), not Some(\"${{ startsWith(matrix.cache, 'feature-') }}\") (ADR 0041)",
         ),
         (
             "pages.yml",

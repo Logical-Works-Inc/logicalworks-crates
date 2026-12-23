@@ -30,22 +30,10 @@ When the two disagree, the lane table is the source of truth and the
 disagreement is a defect in whichever side diverged. Fix that side and re-run
 both.
 
-Two evidence lanes exist because they are user-facing claims rather than
-ordinary unit-test counts.
-
-- The lane `simulation-evidence` parses Nextest's executable test listing. It also
-  counts source-visible `#[test]` attributes under `tests/sim/` and `sim_*`
-  files. It refuses the gate unless each view is at least half deterministic
-  simulation.
-- The lane `debug-e2e` drives the public `lgwks-deps debug` command through its
-  JSON success path and a fail-closed manifest fixture. It prints the successful
-  end-to-end journey result CI must show.
-
-CI runs both lanes in the workspace job. It exposes each verdict as its own PR
-check row, `successful simulation result` and `successful end-to-end journey
-result`, so the checks list shows the result without opening the aggregate log. A
-check row reads the report its lane wrote and passes only on that lane's own pass
-line. It does not build the workspace again.
+The lane `debug-e2e` drives the public `lgwks-deps debug` command through its
+JSON success path and a fail-closed manifest fixture. CI runs it in the job
+`Workspace evidence, end-to-end journey and lgwks-std full`, whose step passes
+only on the lane's own pass line.
 
 Every job runs on a GitHub-hosted runner, because the repository is public and a
 self-hosted runner would execute a fork's pull request on its host

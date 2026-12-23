@@ -217,9 +217,7 @@ fn room_without_a_record_is_the_ceiling(band: Band) -> TestResult {
 // Each band is a written-out `#[test]` rather than a macro declaration. The
 // `invariants` lane resolves every name an invariant cites by scanning the
 // sources for `fn` definitions, and a macro-generated test has no `fn` there — so
-// a family declared through a macro runs but cannot be cited as evidence. The
-// `simulation-evidence` lane reads the same way, counting `#[test]` attributes.
-// `tests/sim_run_boundaries.rs` records the same constraint from the other side.
+// a family declared through a macro runs but cannot be cited as evidence.
 
 /// A seeded sweep of `capture_cuts_end_at_the_capture_ceiling` over seeds 72..80.
 #[test]

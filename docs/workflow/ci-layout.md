@@ -23,7 +23,7 @@ measurement of the same thing, with its run id.
 *Wall clock* is the attempt's `run_started_at` to the required row's last step,
 read from the Actions API, queueing included. *Cold* means no rust-cache entry
 and an empty kache store; *warm* means main filled both. A pull request runs the
-Linux inner loop; the queue and `main` add QUEUE_ONLY and `queue` rows (INV-CI-SPEED-1).
+Linux inner loop in 12 jobs; the queue and `main` add QUEUE_ONLY, to a budget (INV-CI-SPEED-1).
 A bound is met by a run that passes; a red run's wall clock is not evidence.
 
 ### Where jobs run
@@ -36,8 +36,8 @@ fork's pull request on the Director's Mac.
 | Runner | Jobs |
 |---|---|
 | `ubuntu-24.04-arm` (4 vCPU) | the Linux shards in the baked `lgwks-ci` image (ADR 0115) and every other job |
-| `macos-15` (3 vCPU) | the platform gates alone, 11 jobs a run (ADR 0042); `ld64.lld` is `rust-lld` |
-| `windows-latest` | the platform gates alone: process containment, the Windows receipt, AppCUI |
+| `macos-15` (3 vCPU) | the platform gates alone, 6 jobs a run (ADR 0042); `ld64.lld` is `rust-lld` |
+| `windows-latest` | the platform gates alone: process containment, the Windows receipt, the GPU window, AppCUI |
 
 ### A docs-only change
 
@@ -56,9 +56,7 @@ Each suite (the workspace without lgwks_runtime, and lgwks_runtime's `bot-rest` 
 then takes `--partition slice:N/M`. This replaced a build-once archive whose upload,
 second runner and download put 60 to 90 s between the compile and the tests (run
 41671270220). The lane commands take the selection through
-`${NEXTEST_BUILD:-<cargo flags>}`, so `ci-local` runs the same lanes from source. The
-first Linux shard of each suite still archives what it built (`simulation-archive`),
-and `simulation-evidence` lists those archives instead of compiling the tests again.
+`${NEXTEST_BUILD:-<cargo flags>}`, so `ci-local` runs the same lanes from source.
 An archive carries `target/debug/churn-slot` (`[profile.default.archive]` in
 `.config/nextest.toml`), because a run from one resolves the wrapper inside the
 extracted target. The acceptance-receipts binary is built by the evidence job
@@ -87,8 +85,8 @@ One owner per layer, both in `hosted-rust`:
   Only a job that compiles past 150 s cold saves, and `cache-budget.yml` deletes every
   entry main's latest runs did not touch, so the cache stays under 9 GiB (ADR 0041).
 
-The app journeys (lane `app-builds`) have rows of their own, `apps run e2e`,
-`apps run json`, `apps clippy` and `apps gate`; each nests a cargo build of a whole app.
+The app journeys (lane `app-builds`) have one row of their own, `apps`; each nests a
+cargo build of a whole app.
 - **kache** (2.3.1, checksum-pinned) holds every rustc output in one GHCR store,
   `ghcr.io/logical-works-inc/kache-cache`. `main` and the merge queue write it; a
   pull request reads it. Each compiling job ends with `kache-report`, which prints

@@ -307,13 +307,13 @@ const CONTROLS: [(&str, &str, &str, &str); 18] = [
         "workflow",
         "      - name: Upload the compile cache\n        if: ${{ always() }}\n        uses: ./.github/actions/kache-report\n",
         "",
-        "job workspace_all_targets compiles but never reports its cache",
+        "job tests_linux compiles but never reports its cache",
     ),
     (
         "workflow",
         "          kache: \"false\"\n",
         "",
-        "job gpu-native compiles but never reports its cache",
+        "job clippy compiles but never reports its cache",
     ),
 ];
 
@@ -365,7 +365,7 @@ fn twice_compiled(workflow: &str) -> Vec<&str> {
 
 #[test]
 fn a_job_that_builds_then_tests_compiles_its_closure_once() -> TestResult {
-    // Run 49616998679: gpu-native built gpui in 140 s, then nextest rebuilt the
+    // Run 49616998679: the GPU job built gpui in 140 s, then nextest rebuilt the
     // closure at the test profile's opt-level 3 for 392 s on macOS, 593 s on Windows.
     let workflow = fs::read_to_string(repo().join(".github/workflows/ci.yml"))?;
     assert_eq!(twice_compiled(&workflow), Vec::<&str>::new());
@@ -373,6 +373,103 @@ fn a_job_that_builds_then_tests_compiles_its_closure_once() -> TestResult {
     let broken = workflow.replacen(reused, "cargo nextest run --locked -p lgwks_gpu", 1);
     assert_ne!(broken, workflow, "the control must find: {reused}");
     assert_eq!(twice_compiled(&broken), ["gpu-native"]);
+    Ok(())
+}
+
+/// Each build that passes 150 s cold: the text of the step that starts it, and the
+/// cache main saves for it.
+const LONG_BUILDS: [(&str, &str); 9] = [
+    ("--features ml-candle,ml-tokenizers", "storefront-ml"),
+    ("cargo build --locked -p lgwks_gpu", "gpu-native"),
+    ("cargo test --workspace --doc --locked", "doc-tests"),
+    (
+        "cargo test --workspace --all-targets --locked",
+        "all-targets",
+    ),
+    ("--lane docsrs-metadata", "feature-docs.rs"),
+    ("--features lang-bash,lang-c,", "feature-lgwks-ast"),
+    ("--test process_job --test it", "process-windows-dev"),
+    ("--test storefront_consumers", "storefront"),
+    (
+        "--manifest-path bench/async/Cargo.toml --bin",
+        "bench-async",
+    ),
+];
+
+/// The cache a step of `job` finds in the target it builds in: the job's own key, or
+/// the `cache` of the matrix row whose `part` the step's `if` names.
+fn restored<'a>(job: &'a str, step: &str) -> Option<&'a str> {
+    let key = job
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("cache-key: "))?;
+    if key != "${{ matrix.cache }}" {
+        return Some(key);
+    }
+    let part = step
+        .split_once("if: matrix.part == '")
+        .and_then(|(_, rest)| rest.split_once('\''))?
+        .0;
+    let row = format!("- {{ part: {part}, cache: ");
+    job.lines()
+        .find_map(|line| line.trim().strip_prefix(row.as_str()))
+        .and_then(|rest| rest.strip_suffix(" }"))
+}
+
+/// Each long build that starts cold: no step runs it, or its job restores another's cache.
+fn cold_builds(workflow: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    for (command, cache) in LONG_BUILDS {
+        let mut run = false;
+        for (id, body) in jobs(workflow) {
+            for step in body
+                .split("\n      - ")
+                .filter(|step| step.contains(command))
+            {
+                run = true;
+                let held = restored(body.as_ref(), step);
+                if held != Some(cache) {
+                    found.push(format!("{id} builds for {cache} and restores {held:?}"));
+                }
+            }
+        }
+        if !run {
+            found.push(format!("no job builds for {cache}"));
+        }
+    }
+    found
+}
+
+/// Source: run 51218442737. Four merged jobs ran 324 to 339 s, each on one build
+/// that started cold: a renamed key, or a second build beside the one whose cache
+/// the job restores, which is never saved again once it matches. Requirement
+/// proved: each build past 150 s cold runs where its own cache is restored, and
+/// both ways of losing that are named.
+#[test]
+fn a_long_build_runs_in_the_job_that_restores_its_cache() -> TestResult {
+    let workflow = fs::read_to_string(repo().join(".github/workflows/ci.yml"))?;
+    assert_eq!(cold_builds(&workflow), Vec::<String>::new());
+    for (from, to, named) in [
+        (
+            "cache: feature-docs.rs }",
+            "cache: lints-docs.rs }",
+            "lints builds for feature-docs.rs and restores Some(\"lints-docs.rs\")",
+        ),
+        (
+            "        run: cargo test --workspace --doc --locked\n",
+            "        run: cargo test --workspace --doc --locked && cargo test --workspace --all-targets --locked\n",
+            "doc_tests builds for all-targets and restores Some(\"doc-tests\")",
+        ),
+        (
+            "cache-key: storefront\n",
+            "cache-key: consumers\n",
+            "storefront-matrix builds for storefront and restores Some(\"consumers\")",
+        ),
+    ] {
+        let broken = workflow.replacen(from, to, 1);
+        assert_ne!(broken, workflow, "the control must find: {from}");
+        let said = cold_builds(&broken);
+        assert!(said.iter().any(|cause| cause == named), "{named}: {said:?}");
+    }
     Ok(())
 }
 

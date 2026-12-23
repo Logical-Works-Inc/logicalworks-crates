@@ -13,8 +13,7 @@
 //! and ran all 19 lgwks_runtime rows. Requirement proved (INV-CI-ROUTE-1, ADR
 //! 0086): a change no lgwks_runtime suite builds from routes the bot rows off; a
 //! file lgwks_runtime includes, its dependencies' code and every unknown path
-//! route them on; the route table is the crate graph `cargo metadata` reads;
-//! and the listings key moves exactly when a bot input moves.
+//! route them on; and the route table is the crate graph `cargo metadata` reads.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
@@ -50,7 +49,7 @@ fn repo() -> Result<PathBuf, Box<dyn Error>> {
 }
 
 /// The body of step `name`'s `run: |` block, its indent removed.
-fn step_body(name: &str) -> Result<String, Box<dyn Error>> {
+pub(crate) fn step_body(name: &str) -> Result<String, Box<dyn Error>> {
     let text = fs::read_to_string(repo()?.join(".github/workflows/ci.yml"))?;
     let wanted = format!("- name: {name}");
     let mut lines = text
@@ -141,17 +140,6 @@ impl Fixture {
             format!("#!/bin/sh\nprintf '%s' '{listing}'\nexit {exit}\n"),
         )?;
         fs::set_permissions(&gh, fs::Permissions::from_mode(0o755))?;
-        // The step runs on an Ubuntu runner, which has GNU `sha256sum`. macOS
-        // ships only `shasum`, whose `-a 256` prints the same `<hash>  -` line,
-        // so the Mac's gate copy gets that one shim and Linux keeps the real tool.
-        let host_has_it = ["/usr/bin/sha256sum", "/bin/sha256sum"]
-            .iter()
-            .any(|path| Path::new(path).exists());
-        if !host_has_it {
-            let shim = bin.join("sha256sum");
-            fs::write(&shim, "#!/bin/sh\nexec /usr/bin/shasum -a 256 \"$@\"\n")?;
-            fs::set_permissions(&shim, fs::Permissions::from_mode(0o755))?;
-        }
         let output = bin.join("output");
         fs::write(&output, "")?;
         let status = Command::new("/bin/bash")
@@ -164,6 +152,7 @@ impl Fixture {
                 format!("{}:/usr/bin:/bin:/usr/local/bin", bin.display()),
             )
             .env("PR", "1142")
+            .env("CHANGED", "1")
             .env("GITHUB_REPOSITORY", "owner/repo")
             .env("GITHUB_OUTPUT", &output)
             .status()?;
@@ -174,12 +163,6 @@ impl Fixture {
             .collect();
         fs::remove_dir_all(&bin)?;
         Ok((status.code(), written))
-    }
-
-    /// The step's listings key for the fixture's index.
-    fn key(&self) -> Result<String, Box<dyn Error>> {
-        let (_, written) = self.classify("", 0)?;
-        written.get("key").cloned().ok_or_else(|| "no key".into())
     }
 }
 
@@ -238,84 +221,6 @@ fn a_failed_listing_is_code_and_a_docs_listing_is_not() -> TestResult {
         );
         assert_eq!(written.get("bot").map(String::as_str), Some(bot), "{case}");
     }
-    fixture.finish()
-}
-
-/// Source: ADR 0127, PR runs 2026-12-12 to 2026-12-15: 14 Linux rows failed no pull request in
-/// 71 runs and cost about 45 runner-minutes of each one. Requirement proved: `own` names each
-/// crate a changed path lies in, once, `lgwks_runtime`'s among them for every path its suite reads
-/// (another crate's source or test support, `contract/`, a bench); each workspace build input and
-/// a failed listing is ` all `, so every QUEUE row runs; a reader page names no crate.
-#[test]
-fn a_queue_row_runs_on_a_pull_request_that_touches_its_crate() -> TestResult {
-    let fixture = Fixture::new("own", &[("Cargo.toml", "[workspace]\n")])?;
-    let cases = [
-        ("failed-listing", "", 1, " all "),
-        ("empty", "", 0, " all "),
-        (
-            "two-crates",
-            "crates/lgwks-runtime/src/lib.rs\ncrates/lgwks-std/src/a.rs\ncrates/lgwks-runtime/tests/it/b.rs",
-            0,
-            " lgwks-runtime lgwks-std ",
-        ),
-        (
-            "std-source",
-            "crates/lgwks-std/src/a.rs",
-            0,
-            " lgwks-std lgwks-runtime ",
-        ),
-        (
-            "std-test-support",
-            "crates/lgwks-std/tests/support/prop.rs",
-            0,
-            " lgwks-std lgwks-runtime ",
-        ),
-        ("std-test", "crates/lgwks-std/tests/fs.rs", 0, " lgwks-std "),
-        (
-            "auth-test",
-            "crates/lgwks-auth/tests/kem.rs",
-            0,
-            " lgwks-auth ",
-        ),
-        (
-            "lock",
-            "crates/lgwks-auth/src/a.rs\nCargo.lock",
-            0,
-            " lgwks-auth all lgwks-runtime ",
-        ),
-        (
-            "contract",
-            "contract/PUBLIC_SURFACE.toml",
-            0,
-            " lgwks-runtime ",
-        ),
-        ("bench", "bench/async/main.rs", 0, " lgwks-runtime "),
-        ("reader-page", "docs/guide.md", 0, " "),
-    ];
-    for (case, listing, exit, own) in cases {
-        let (status, written) = fixture.classify(listing, exit)?;
-        assert_eq!(status, Some(0), "{case}: the step must not fail the run");
-        assert_eq!(written.get("own").map(String::as_str), Some(own), "{case}");
-    }
-    // Each workspace build input, listed here and not drawn from the step's patterns.
-    for input in [
-        "Cargo.toml",
-        "Cargo.lock",
-        "rust-toolchain.toml",
-        ".cargo/config.toml",
-        ".config/nextest.toml",
-        ".github/workflows/ci.yml",
-        ".github/actions/hosted-rust/action.yml",
-        "scripts/gate-lanes.toml",
-    ] {
-        let (_, written) = fixture.classify(input, 0)?;
-        let own = written.get("own").ok_or("the step wrote no `own`")?;
-        assert!(own.contains(" all "), "{input} is a build input: {own:?}");
-    }
-    // A crate with no route of its own is still named, so its job can select on it.
-    let (_, written) = fixture.classify("crates/lgwks-gpu/src/window.rs", 0)?;
-    let own = written.get("own").ok_or("the step wrote no `own`")?;
-    assert!(own.contains(" lgwks-gpu "), "lgwks-gpu: {own:?}");
     fixture.finish()
 }
 
@@ -422,48 +327,6 @@ fn every_file_a_crate_doc_includes_runs_the_docs_rows() -> TestResult {
         Vec::<String>::new(),
         "a change to a file a crate's docs include must run the docs rows"
     );
-    fixture.finish()
-}
-
-#[test]
-fn the_listings_key_moves_only_with_a_bot_input() -> TestResult {
-    let base = [
-        ("crates/lgwks-runtime/src/lib.rs", "pub fn bot() {}\n"),
-        ("crates/lgwks-deps/tests/it/main.rs", "mod a;\n"),
-        (
-            "crates/lgwks-deps/tests/support/fixture.rs",
-            "pub fn f() {}\n",
-        ),
-        ("crates/drishti/src/main.rs", "fn main() {}\n"),
-        ("docs/guide.md", "# Guide\n"),
-        ("Cargo.lock", "version = 4\n"),
-    ];
-    let fixture = Fixture::new("key", &base)?;
-    let first = fixture.key()?;
-    let digest = first.strip_prefix("bot-listings-").ok_or("no key prefix")?;
-    assert_eq!(digest.len(), 64, "{first} is one SHA-256");
-    fixture.write(&[
-        ("crates/lgwks-deps/tests/it/main.rs", "mod b;\n"),
-        ("crates/drishti/src/main.rs", "fn main() { drishti() }\n"),
-        ("docs/guide.md", "# Guide, changed\n"),
-    ])?;
-    assert_eq!(
-        fixture.key()?,
-        first,
-        "tests, drishti and pages leave the key"
-    );
-    for (path, text) in [
-        (
-            "crates/lgwks-deps/tests/support/fixture.rs",
-            "pub fn g() {}\n",
-        ),
-        ("crates/lgwks-runtime/src/lib.rs", "pub fn bot2() {}\n"),
-        ("Cargo.lock", "version = 5\n"),
-    ] {
-        let before = fixture.key()?;
-        fixture.write(&[(path, text)])?;
-        assert_ne!(fixture.key()?, before, "{path} moves the key");
-    }
     fixture.finish()
 }
 
@@ -654,11 +517,6 @@ fn every_file_lgwks_runtime_includes_routes_the_bot_rows_on() -> TestResult {
             written.get("bot").map(String::as_str),
             Some("true"),
             "lgwks_runtime includes {path}, so a change to it runs the bot rows"
-        );
-        let own = written.get("own").ok_or("the step wrote no `own`")?;
-        assert!(
-            own.contains(" lgwks-runtime "),
-            "lgwks_runtime includes {path}, so a change to it runs its `queue` rows: {own:?}"
         );
     }
     fixture.finish()

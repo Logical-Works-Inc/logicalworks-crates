@@ -96,17 +96,6 @@ ci_step = "Classify the change"
 reason = "a pull request's file list exists only in CI"
 
 [[lane]]
-id = "route"
-surfaces = "ci"
-required = true
-# ADR 0086: a pull request skips the lgwks_runtime rows only when it changes none
-# of their inputs and main's listings of those inputs are cached, which the
-# simulation lane then counts in their place.
-command = "if [ \"${INPUTS}\" = false ] && [ \"${LISTED}\" = true ]; then bot=false; fi"
-ci_step = "Route the change to its suites"
-reason = "the route reads the pull request's file list and the Actions cache, which exist only in CI"
-
-[[lane]]
 id = "failure-receipt"
 surfaces = "ci"
 required = true
@@ -282,65 +271,6 @@ command = "cargo nextest list ${NEXTEST_BUILD} --message-format oneline >/dev/nu
 ci_step = "Build the suite"
 
 [[lane]]
-id = "simulation-listing"
-surfaces = "ci"
-required = true
-# The first Linux shard of each suite writes the nextest listing of the
-# binaries it built, and the `simulation-evidence` lane counts those listings
-# (SIMULATION_LISTINGS) instead of compiling every workspace test again. The
-# compiled archives this replaced took up to 177 s to upload (run
-# 43228739672, ADR 0032).
-command = "mkdir -p /tmp/nextest-listing && cargo nextest list ${NEXTEST_BUILD} --message-format json --cargo-quiet > /tmp/nextest-listing/listing.json"
-ci_step = "List the suite for the simulation lane"
-
-[[lane]]
-id = "simulation-lane-build"
-surfaces = "ci"
-required = true
-# The simulation job starts with the shards and builds its lane runner while
-# they compile, so the runner is ready when their archives land (run
-# 41698583571: after the shards, it put 40 s on the run's wall).
-command = "cargo build --locked -p lgwks_deps --bin ci-local"
-ci_step = "Build the simulation lane"
-
-[[lane]]
-id = "simulation-listings-ready"
-surfaces = "ci"
-required = true
-# Waits, bounded at 60 polls, until the first Linux shard of every suite has
-# uploaded its listing to this run, and fails naming the suites that never did.
-# Then it fetches each listing by id from that same answer: a second listing
-# missed one the wait had seen (run 45448206410).
-command = '''set -euo pipefail
-for attempt in $(seq 1 60); do
-  listed="$(curl -q --globoff --max-time 20 --fail --silent --show-error --retry 3 --retry-max-time 90 --header "Authorization: Bearer ${TOKEN}" -- "${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts?per_page=100" | tr -d ' \n')"
-  missing=""
-  for suite in ${SUITES:-workspace bot-rest bot-it-scale bot-it-surface bot-it-refusals bot-it-g1 bot-it-g2 bot-it-g3 bot-it-g4 bot-it-g5 bot-it-g6 bot-it-g7 bot-it-g8}; do
-    case "${listed}" in *"\"name\":\"nextest-listing-${suite}-Linux\""*) ;; *) missing="${missing} ${suite}" ;; esac
-  done
-  if [ -z "${missing}" ]; then
-    echo "every suite listing is uploaded"
-    for file in ${SIMULATION_LISTINGS}; do
-      dir="${file%/listing.json}"
-      before="${listed%%\"name\":\"${dir#nextest-listing/}\"*}"
-      id="${before##*\"id\":}"
-      id="${id%%,*}"
-      mkdir -p "${dir}"
-      curl -q --globoff --max-time 30 --fail --silent --show-error --retry 5 --retry-all-errors --retry-max-time 180 --location --header "Authorization: Bearer ${TOKEN}" --output "/tmp/listing.zip" -- "${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/actions/artifacts/${id}/zip"
-      unzip -o -q /tmp/listing.zip -d "${dir}"
-      test -s "${file}"
-    done
-    exit 0
-  fi
-  echo "attempt ${attempt}: waiting on${missing}"
-  sleep 4
-done
-echo "::error::the suite listings never arrived:${missing}"
-exit 1
-'''
-ci_step = "Wait for and fetch the Linux suite listings"
-
-[[lane]]
 id = "sqlite3-program"
 surfaces = "ci"
 required = true
@@ -366,15 +296,6 @@ surfaces = "local ci"
 required = true
 command = "cargo nextest run --locked -p lgwks_deps --test storefront_consumers ${PARTITION:+--partition $PARTITION}"
 ci_step = "Build storefront consumers"
-
-[[lane]]
-id = "simulation-evidence"
-group = "workspace"
-surfaces = "local ci"
-required = true
-builtin = "simulation-evidence"
-ci_step = "Deterministic simulation evidence"
-needs = ["bin:cargo-nextest"]
 
 [[lane]]
 id = "tests-bot-nodefault"
@@ -594,26 +515,6 @@ surfaces = "local ci"
 required = true
 builtin = "debug-e2e"
 ci_step = "Debug doctor end-to-end journey"
-
-[[lane]]
-id = "simulation-evidence-check"
-surfaces = "ci"
-required = true
-# The check row reads the report `simulation-evidence` wrote in the workspace
-# job and passes only on that lane's own pass line; rebuilding the workspace to
-# list it a second time cost a runner 364 s per run (run 37579691890).
-command = "cat gate-evidence/simulation-evidence.txt && grep -q '^<== simulation-evidence: pass' gate-evidence/simulation-evidence.txt"
-ci_step = "Check successful simulation result"
-reason = "dedicated PR check row whose job name exposes the successful simulation result"
-
-[[lane]]
-id = "debug-e2e-check"
-surfaces = "ci"
-required = true
-# As above: the row reads the report `debug-e2e` wrote in the workspace job.
-command = "cat gate-evidence/debug-e2e.txt && grep -q '^<== debug-e2e: pass' gate-evidence/debug-e2e.txt"
-ci_step = "Check successful end-to-end journey result"
-reason = "dedicated PR check row whose job name exposes the successful end-to-end journey result"
 
 [[lane]]
 id = "lint"
@@ -1035,6 +936,16 @@ ci_job = "AppCUI native storefront"
 platforms = ["linux", "darwin", "win32"]
 reason = "native storefront; three unnamed run steps, so it binds to the job name"
 
+# lgwks_auth with its own features alone: its tests build beside lgwks_search and
+# lgwks_rag, so a feature it forgot to name would come from them.
+[[lane]]
+id = "auth-alone"
+group = "check"
+surfaces = "local ci"
+required = true
+command = "cargo check --locked -p lgwks_auth && cargo check --locked -p lgwks_auth --all-targets"
+ci_step = "Check lgwks-auth alone"
+
 [[lane]]
 id = "candle-metal"
 group = "check"
@@ -1045,18 +956,6 @@ ci_step = "Check Candle Metal storefront features"
 platforms = ["darwin"]
 needs = ["bin:xcodebuild"]
 reason = "needs the Xcode Metal toolchain"
-
-# The repository's ruleset requires a check named "Clippy and scan", and the lint
-# job is a matrix whose legs report under their own names. This row carries the
-# required name and passes only when the matrix's aggregate result, which is
-# `success` only if every leg succeeded, says so.
-[[lane]]
-id = "clippy-verdict"
-surfaces = "ci"
-required = true
-command = "test \"${LEGS}\" = success"
-ci_step = "Every clippy leg passed"
-reason = "dedicated PR check row whose job name is the ruleset's required Clippy and scan"
 
 # The ruleset also requires "Build and workspace tests". The suites are built
 # once per platform into test archives and run from them in Linux and macOS
@@ -1073,6 +972,17 @@ required = true
 command = "test -z \"${failed}\""
 ci_step = "Every workspace test job passed"
 reason = "dedicated PR check row whose job name is the ruleset's required Build and workspace tests"
+
+# The Director's job budget, 2026-12-22 ("12+15"). The required row asks the
+# Actions API which jobs this attempt started, itself among them: a count read from
+# the workflow's text missed a matrix in each spelling it did not know (#1416).
+[[lane]]
+id = "job-budget"
+surfaces = "ci"
+required = true
+command = '''names=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" --paginate --jq '.jobs[] | select(.conclusion != "skipped") | .name') && test -n "$names" && started=$(wc -l <<< "$names") && echo "this run started $((started)) jobs, budget ${BUDGET}" && test "$started" -le "$BUDGET"'''
+ci_step = "A run starts at most its budget of jobs"
+reason = "the count of started jobs exists only in the Actions API"
 
 # The Director, 2026-10-26: CI fails when a run is over 5 minutes, whatever the
 # excuse. No GitHub setting bounds a run, so the required row's job, which needs

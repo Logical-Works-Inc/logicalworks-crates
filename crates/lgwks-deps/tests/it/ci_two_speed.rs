@@ -10,6 +10,7 @@
 //! queue fails on any of them skipped; and a failed or skipped Linux job fails
 //! the row on every event.
 
+use std::collections::BTreeSet;
 use std::error::Error;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -117,18 +118,11 @@ fn scratch(case: &str, results: &[(&str, &str)]) -> Result<PathBuf, Box<dyn Erro
     Ok(root)
 }
 
-/// Runs the verdict step for `event` over `results`, with the changes job's
-/// `bot` route; true when it passes.
-fn verdict(
-    case: &str,
-    event: &str,
-    bot: &str,
-    results: &[(&str, &str)],
-) -> Result<bool, Box<dyn Error>> {
+/// Runs the verdict step for `event` over `results`; true when it passes.
+fn verdict(case: &str, event: &str, results: &[(&str, &str)]) -> Result<bool, Box<dyn Error>> {
     let text = workflow()?;
     let root = scratch(case, results)?;
     let queue = named(&text, "QUEUE_ONLY")?.join(" ");
-    let bot_only = named(&text, "BOT_ONLY")?.join(" ");
     let ran = Command::new("/bin/bash")
         .arg("-c")
         .arg(step_body(&text, "Every workspace test job passed")?)
@@ -140,8 +134,6 @@ fn verdict(
         )
         .env("NEEDS", "{}")
         .env("QUEUE_ONLY", queue)
-        .env("BOT_ONLY", bot_only)
-        .env("BOT", bot)
         .env("GITHUB_EVENT_NAME", event)
         .output()?;
     fs::remove_dir_all(&root)?;
@@ -163,14 +155,7 @@ fn the_queue_runs_what_a_pull_request_skips() -> TestResult {
         gated(&text, "github.event_name != 'pull_request'"),
         "QUEUE_ONLY is exactly the jobs that skip a pull request"
     );
-    let mut bot_only = named(&text, "BOT_ONLY")?;
-    bot_only.sort_unstable();
-    assert_eq!(
-        bot_only,
-        gated(&text, "needs.changes.outputs.bot != 'false'"),
-        "BOT_ONLY is exactly the jobs the bot route skips (ADR 0086)"
-    );
-    for linux in ["gate", "clippy", "tests_linux", "tests_std_full"] {
+    for linux in ["gate", "clippy", "tests_linux", "workspace_tail"] {
         assert!(
             !queue.contains(&linux),
             "{linux} runs on every pull request"
@@ -182,114 +167,144 @@ fn the_queue_runs_what_a_pull_request_skips() -> TestResult {
         ("tests_macos", "skipped"),
         ("process-windows", "skipped"),
     ];
-    assert!(verdict("pr-pass", "pull_request", "true", &passed)?);
+    assert!(verdict("pr-pass", "pull_request", &passed)?);
     assert!(
-        !verdict("queue-skipped", "merge_group", "true", &passed)?,
+        !verdict("queue-skipped", "merge_group", &passed)?,
         "the queue fails a skipped macOS row"
     );
     let all = [("tests_linux", "success"), ("tests_macos", "success")];
-    assert!(verdict("queue-pass", "merge_group", "true", &all)?);
+    assert!(verdict("queue-pass", "merge_group", &all)?);
     let linux_skipped = [("tests_linux", "skipped"), ("tests_macos", "skipped")];
     assert!(
-        !verdict("pr-linux-skipped", "pull_request", "false", &linux_skipped)?,
+        !verdict("pr-linux-skipped", "pull_request", &linux_skipped)?,
         "a pull request never skips a Linux suite"
     );
     let failed = [("tests_linux", "success"), ("tests_macos", "failure")];
-    assert!(!verdict("queue-failed", "merge_group", "true", &failed)?);
+    assert!(!verdict("queue-failed", "merge_group", &failed)?);
     assert!(
-        !verdict("pr-failed", "pull_request", "true", &failed)?,
+        !verdict("pr-failed", "pull_request", &failed)?,
         "a queue job that ran and failed fails a pull request too"
     );
     let routed = [("tests_linux", "success"), ("tests_nodefault", "skipped")];
     assert!(
-        verdict("pr-routed", "pull_request", "false", &routed)?,
-        "a pull request the bot route skips passes without the bot jobs"
+        verdict("pr-routed", "pull_request", &routed)?,
+        "a pull request passes without the no-default suite, which the queue runs"
     );
     assert!(
-        verdict("pr-unowned", "pull_request", "true", &routed)?,
-        "a pull request that leaves lgwks-runtime alone skips the no-default suite (ADR 0127)"
-    );
-    assert!(
-        !verdict("queue-routed", "merge_group", "false", &routed)?,
+        !verdict("queue-routed", "merge_group", &routed)?,
         "the queue runs every bot job"
     );
     Ok(())
 }
 
+/// A `gh` that answers the one call the budget step makes: `FAKE_JOBS` names, or
+/// the failure of a page after them. Any other call exits 9.
+const FAKE_JOBS_GH: &str = r#"#!/bin/bash
+[ "$1 $2" = "api repos/o/r/actions/runs/7/attempts/2/jobs?per_page=100" ] || exit 9
+[ "$3 $4 $5" = '--paginate --jq .jobs[] | select(.conclusion != "skipped") | .name' ] || exit 9
+for n in $(seq "${FAKE_JOBS}"); do echo "Tests on Linux (row ${n}, slice:1/3)"; done
+exit "${FAKE_EXIT}"
+"#;
+
+/// Whether the budget step passes a run that started `jobs`, with `budget` allowed.
+fn in_budget(jobs: u32, exit: u32, budget: &str) -> Result<bool, Box<dyn Error>> {
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("ci-job-budget-{jobs}-{exit}-{budget}"));
+    if root.exists() {
+        fs::remove_dir_all(&root)?;
+    }
+    fs::create_dir_all(root.join("bin"))?;
+    let gh = root.join("bin/gh");
+    fs::write(&gh, FAKE_JOBS_GH)?;
+    fs::set_permissions(&gh, fs::Permissions::from_mode(0o755))?;
+    let ran = Command::new("/bin/bash")
+        .args(["-e", "-o", "pipefail", "-c"])
+        .arg(step_body(
+            &workflow()?,
+            "A run starts at most its budget of jobs",
+        )?)
+        .env_clear()
+        .env(
+            "PATH",
+            format!("{}:/usr/bin:/bin", root.join("bin").display()),
+        )
+        .env("GITHUB_REPOSITORY", "o/r")
+        .env("GITHUB_RUN_ID", "7")
+        .env("GITHUB_RUN_ATTEMPT", "2")
+        .env("BUDGET", budget)
+        .env("FAKE_JOBS", jobs.to_string())
+        .env("FAKE_EXIT", exit.to_string())
+        .output()?;
+    fs::remove_dir_all(&root)?;
+    Ok(ran.status.success())
+}
+
+/// Source: queue run 51161778286 started 89 jobs; the Director, 2026-12-22: "12+15".
+/// Three reviews of #1416 each found a matrix a count of the workflow's text missed.
+/// Requirement proved (INV-CI-SPEED-1): the required row fails a run whose attempt
+/// started more jobs than its event's budget, 12 on a pull request, and fails when
+/// the API answers with nothing or loses a page.
+#[test]
+fn a_run_past_its_job_budget_fails() -> TestResult {
+    let text = workflow()?;
+    let budget = text
+        .lines()
+        .find_map(|line| {
+            line.trim()
+                .strip_prefix("BUDGET: ${{ github.event_name == 'pull_request' && 12 || ")
+        })
+        .and_then(|rest| rest.strip_suffix(" }}"))
+        .ok_or("the budget step names no budget for a pull request and the queue")?;
+    let queue: u32 = budget.parse()?;
+    for (jobs, exit, allowed, passes) in [
+        (1, 0, "12", true),
+        (12, 0, "12", true),
+        (13, 0, "12", false),
+        (queue, 0, budget, true),
+        (queue.saturating_add(1), 0, budget, false),
+        (250, 0, budget, false),
+        (0, 0, budget, false),
+        (0, 1, budget, false),
+        (12, 1, "12", false),
+    ] {
+        assert_eq!(
+            in_budget(jobs, exit, allowed)?,
+            passes,
+            "{jobs} jobs, gh exit {exit}, budget {allowed}"
+        );
+    }
+    Ok(())
+}
+
 /// Source: ADR 0127, the 71 pull request runs of 2026-12-12 to 2026-12-15. The workspace slices,
-/// bot-rest, bot-it-g3 and bot-it-g4 failed pull requests (22, 10, 3 and 1 times); the rows marked
-/// `queue` failed none. Requirement proved: every row that caught a defect runs on every pull
-/// request, a `queue` row names a crate of the tree, and a pull request runs it when it changes
-/// that crate.
+/// bot-rest, and the groups g3 and g4 failed pull requests (22, 10, 3 and 1 times); the rows marked
+/// `queue` failed none. Requirement proved: every row that caught a defect is a row of
+/// `tests_linux`, which a pull request runs, and no row is in both jobs.
 #[test]
 fn a_row_that_caught_a_defect_runs_on_every_pull_request() -> TestResult {
     let text = workflow()?;
     let rows = crate::sim_pr_routing::linux_rows(&text);
-    assert!(rows.len() > 20, "the matrix rows are read: {}", rows.len());
-    for row in &rows {
-        let (archive, queue) = (row.archive, row.queue);
-        if ["workspace", "bot-rest", "bot-it-g3", "bot-it-g4"].contains(&archive) {
-            assert_eq!(queue, None, "{archive} caught defects on pull requests");
-        }
-        if let Some(owner) = queue {
-            let crate_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join(owner);
-            assert!(crate_dir.is_dir(), "{archive} names {owner}, no crate");
-        }
-    }
-    assert!(
-        text.contains("contains(needs.changes.outputs.own, format(' {0} ', matrix.queue))"),
-        "a queue row runs on a pull request that changes its crate"
+    let named = |queue: bool| -> BTreeSet<&str> {
+        rows.iter()
+            .filter(|row| row.queue == queue)
+            .map(|row| row.archive)
+            .collect()
+    };
+    let (every, queued) = (named(false), named(true));
+    assert_eq!(
+        every,
+        BTreeSet::from([
+            "bot-it-g3-g5",
+            "bot-it-g7-g8",
+            "bot-it-refusals-g1-g2-g6",
+            "bot-rest",
+            "workspace"
+        ]),
+        "the rows that caught defects on pull requests, and the runtime groups beside them"
     );
-    assert!(
-        text.contains("      own: ${{ steps.classify.outputs.own }}\n"),
-        "the changes job hands the touched crates to its dependents"
-    );
+    assert!(queued.len() > 3, "the queue rows are read: {queued:?}");
+    assert!(every.is_disjoint(&queued), "{every:?} and {queued:?}");
     Ok(())
-}
-
-/// The no-default suite's job `if`; `nodefault_runs` reads it for a pull request.
-const NODEFAULT: &str = "needs.changes.outputs.code == 'true' && needs.changes.outputs.bot != 'false' && (github.event_name != 'pull_request' || contains(needs.changes.outputs.own, ' all ') || contains(needs.changes.outputs.own, ' lgwks-runtime '))";
-
-/// Whether `NODEFAULT` holds on a pull request with the `changes` outputs `written`.
-fn nodefault_runs(
-    written: &std::collections::BTreeMap<String, String>,
-) -> Result<bool, Box<dyn Error>> {
-    let read = |key: &str| written.get(key).map(String::as_str);
-    let own = read("own").ok_or("the step wrote no `own`")?;
-    Ok(read("code") == Some("true")
-        && read("bot") != Some("false")
-        && (own.contains(" all ") || own.contains(" lgwks-runtime ")))
-}
-
-/// Source: the risk review of PR 1335 (ci.yml, `tests_nodefault`): the test held only the
-/// `lgwks-runtime` arm, so a change that dropped the ` all ` arm passed. Requirement proved: the job's
-/// `if` is `NODEFAULT`, and driven by the `changes` step's real outputs it runs on a pull request
-/// that changes `lgwks_runtime`, a workspace build input or has no listing, and skips one that leaves
-/// the bot suite's inputs alone.
-#[test]
-fn the_no_default_suite_runs_when_the_bot_suite_or_the_workspace_changes() -> TestResult {
-    let text = workflow()?;
-    let held = job_conditions(&text)
-        .into_iter()
-        .find_map(|(id, held)| (id == "tests_nodefault").then_some(held))
-        .flatten()
-        .ok_or("tests_nodefault has no `if`")?;
-    assert_eq!(held, NODEFAULT);
-    let fixture = crate::ci_changes::Fixture::new("nodefault", &[("Cargo.toml", "[workspace]\n")])?;
-    let cases = [
-        ("failed-listing", "", 1, true),
-        ("bot-source", "crates/lgwks-runtime/src/lib.rs", 0, true),
-        ("std-source", "crates/lgwks-std/src/fs.rs", 0, true),
-        ("lock", "Cargo.lock", 0, true),
-        ("std-test", "crates/lgwks-std/tests/fs.rs", 0, false),
-        ("auth", "crates/lgwks-auth/src/kem.rs", 0, false),
-        ("reader-page", "docs/guide.md", 0, false),
-    ];
-    for (case, listing, exit, runs) in cases {
-        let (_, written) = fixture.classify(listing, exit)?;
-        assert_eq!(nodefault_runs(&written)?, runs, "{case}: {written:?}");
-    }
-    fixture.finish()
 }
 
 /// Each step of job `id`, its lines joined.
@@ -337,7 +352,7 @@ fn every_linux_row_step_after_the_checkout_reads_routed() -> TestResult {
         .ok_or("no step follows the checkout")?;
     let (drain, routed) = after.split_last().ok_or("no step follows the checkout")?;
     assert!(
-        routed.len() >= 9,
+        routed.len() >= 7,
         "the row's steps are read: {}",
         routed.len()
     );
@@ -382,21 +397,11 @@ fn the_docs_rows_run_on_a_pull_request_that_changes_rustdoc_input() -> TestResul
         "a pull request that changed no rustdoc input may skip the rows"
     );
     let skipped = [("tests_linux", "success"), ("docs", "skipped")];
-    assert!(verdict(
-        "docs-skipped-pr",
-        "pull_request",
-        "true",
-        &skipped
-    )?);
-    assert!(!verdict(
-        "docs-skipped-queue",
-        "merge_group",
-        "true",
-        &skipped
-    )?);
+    assert!(verdict("docs-skipped-pr", "pull_request", &skipped)?);
+    assert!(!verdict("docs-skipped-queue", "merge_group", &skipped)?);
     let failed = [("tests_linux", "success"), ("docs", "failure")];
     assert!(
-        !verdict("docs-failed-pr", "pull_request", "true", &failed)?,
+        !verdict("docs-failed-pr", "pull_request", &failed)?,
         "a docs row that ran and failed fails the pull request"
     );
     Ok(())

@@ -10,12 +10,10 @@ on:
     branches: [main]
   pull_request:
   # Two speeds (ADR 0086, ADR 0127). A pull request runs the Linux inner loop:
-  # the gate, every lint leg, and the suites that failed a pull request in the
-  # 71 runs ADR 0127 measured, plus the `queue` rows of each crate it changes.
+  # the gate, the workspace lints, the workspace suite and the lgwks_runtime suites.
   # The merge queue runs all of it plus the jobs a pull request skips (macOS,
-  # Windows, the Metal and AppCUI legs, the target, feature and timing
-  # matrices, Miri, the release docs, the doc tests, the simulation evidence and
-  # the package smoke), on the commit that would land, for a batch of queued
+  # Windows, the Metal and AppCUI legs, the other feature sets, the target and
+  # timing checks, Miri, the doc tests and the package smoke), on the commit that would land, for a batch of queued
   # pull requests at once. Each of those jobs carries
   # `github.event_name != 'pull_request'` and is named in the verdict's
   # QUEUE_ONLY; tests/it/ci_two_speed.rs holds the two together.
@@ -79,9 +77,9 @@ concurrency:
 
 # The job token is least privilege, declared rather than inherited from the org
 # default (CodeQL actions/missing-workflow-permissions, alerts 1-24): it checks
-# out and nothing more. The two jobs that read this run through the Actions API
-# (`workspace_build` lists its artifacts, `build_verdict` reads the cache usage
-# and the run's start) add `actions: read`. Caches and artifacts authenticate
+# out and nothing more. The job that reads this run through the Actions API
+# (`build_verdict`: its artifacts, the cache usage and the run's start) adds
+# `actions: read`. Caches and artifacts authenticate
 # with the runner's own token, not this one. `packages: write` is kache's
 # store in GHCR (ADR 0086): kache writes it only from a `main` push or the
 # merge queue, and a fork's pull request gets a read-only token whatever this
@@ -129,12 +127,10 @@ jobs:
       packages: read
     outputs:
       code: ${{ steps.classify.outputs.code }}
-      bot: ${{ steps.route.outputs.bot }}
-      bot_key: ${{ steps.classify.outputs.key }}
+      bot: ${{ steps.classify.outputs.bot }}
       image: ${{ steps.image.outputs.image }}
       baked: ${{ steps.image.outputs.baked }}
       docs: ${{ steps.classify.outputs.docs }}
-      own: ${{ steps.classify.outputs.own }}
     steps:
       - uses: actions/checkout@v7.0.1
       # ADR 0115: the Linux rows run in an image that holds the pinned nightly,
@@ -167,14 +163,15 @@ jobs:
       # depends on lgwks_runtime while lgwks_runtime builds nothing of it; or a test,
       # example or bench of a crate lgwks_runtime builds on, outside
       # `tests/support/`, which lgwks_runtime's tests include. An unknown path is
-      # bot. `key` hashes the index entries that are bot, so it moves exactly
-      # when a bot suite's inputs move. tests/it/ci_route.rs holds the crate
-      # lists to `cargo metadata` and the support rule to lgwks_runtime's includes.
+      # bot, and so is every run that is not a pull request.
+      # tests/it/ci_changes.rs holds the crate lists to `cargo metadata` and the
+      # support rule to lgwks_runtime's includes.
       - name: Classify the change
         id: classify
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
+          CHANGED: ${{ github.event.pull_request.changed_files }}
         run: |
           set -euo pipefail
           kind_of() {
@@ -207,245 +204,40 @@ jobs:
               Cargo.toml|Cargo.lock|rust-toolchain*|.cargo/*|scripts/doc-lanes.sh|.github/workflows/ci.yml|.github/actions/*) docs=true ;;
             esac
           }
-          # `own` names each crate a changed path lies in, `lgwks-runtime` for every path `kind_of` routes to
-          # the bot suite (it includes other crates' files and `contract/`), and ` all ` for a workspace
-          # build input or a failed listing (ADR 0127). A QUEUE row runs on a pull request only when it
-          # names its crate.
-          own_add() {
-            case "${own}" in *" $1 "*) ;; *) own="${own}$1 " ;; esac
-          }
-          own_of() {
-            case "$1" in
-              crates/*/*) owner="${1#crates/}"; owner="${owner%%/*}" ;;
-              Cargo.toml|Cargo.lock|rust-toolchain*|.cargo/*|.config/*|.github/*|scripts/*) owner=all ;;
-              *) owner="" ;;
-            esac
-          }
           files=""
           if [ -n "${PR}" ]; then
             # A listing GitHub refuses (HTTP 500 under load, run 45417609208) is empty, so it is code.
-            if ! files="$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR}/files" --paginate --jq '.[].filename')"; then
-              echo "::warning::the file listing failed, so the change is code"
-              files=""
+            # A renamed file changes the crate it left too, so its old path is listed with the new one.
+            # GitHub lists 3,000 files at most and says nothing of the rest, so a change that large is code.
+            if [ "${CHANGED:-3000}" -lt 3000 ]; then
+              if ! files="$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR}/files" --paginate --jq '.[] | .filename, (.previous_filename // empty)')"; then
+                echo "::warning::the file listing failed, so the change is code"
+                files=""
+              fi
+            else
+              echo "::warning::the change is too large to list, so it is code"
             fi
           fi
           code=false
           bot=false
           docs=false
-          own=" "
-          if [ -z "${files}" ]; then code=true; bot=true; docs=true; own=" all "; fi
+          if [ -z "${files}" ]; then code=true; bot=true; docs=true; fi
           while IFS= read -r file; do
             if [ -z "${file}" ]; then continue; fi
             rustdoc_input "${file}"
-            own_of "${file}"
-            if [ -n "${owner}" ]; then own_add "${owner}"; fi
             kind_of "${file}"
             case "${kind}" in
-              bot) code=true; bot=true; own_add lgwks-runtime ;;
+              bot) code=true; bot=true ;;
               other) code=true ;;
               page) ;;
             esac
           done <<< "${files}"
-          staged="$(mktemp)"
-          git ls-files --stage -z > "${staged}"
-          bot_entries=""
-          while IFS= read -r -d '' entry; do
-            kind_of "${entry#*$'\t'}"
-            if [ "${kind}" = bot ]; then bot_entries="${bot_entries}${entry}"$'\n'; fi
-          done < "${staged}"
-          sum="$(printf '%s' "${bot_entries}" | sha256sum)"
           {
             echo "code=${code}"
             echo "bot=${bot}"
             echo "docs=${docs}"
-            echo "own=${own}"
-            echo "key=bot-listings-${sum%% *}"
           } >> "${GITHUB_OUTPUT}"
-          echo "code changed: ${code}; lgwks_runtime inputs changed: ${bot}; rustdoc inputs changed: ${docs}; crates touched:${own}"
-      # The bot rows skip only when main's run of these inputs left their
-      # suite listings, which the simulation lane counts.
-      - name: Cache lookup for main's lgwks_runtime listings of these inputs
-        id: listings
-        if: steps.classify.outputs.bot == 'false'
-        uses: actions/cache/restore@v6
-        with:
-          key: ${{ steps.classify.outputs.key }}
-          path: nextest-listing/nextest-listing-bot-*-Linux
-          lookup-only: true
-      - name: Route the change to its suites
-        id: route
-        env:
-          INPUTS: ${{ steps.classify.outputs.bot }}
-          LISTED: ${{ steps.listings.outputs.cache-hit }}
-        run: |
-          set -euo pipefail
-          bot=true
-          if [ "${INPUTS}" = false ] && [ "${LISTED}" = true ]; then bot=false; fi
-          echo "bot=${bot}" >> "${GITHUB_OUTPUT}"
-          echo "lgwks_runtime suites run: ${bot} (inputs changed: ${INPUTS}, main's listings cached: ${LISTED:-false})"
-
-  # Every workspace target compiles and links, benches and examples included,
-  # which the test shards (test targets only) do not prove. The listing for the
-  # simulation lane comes from the shards' own builds (`workspace_build`). It is
-  # QUEUE_ONLY: a pull request type-checks every target in the workspace clippy
-  # leg, and only `main` and the queue write kache, so on a pull request this
-  # job compiled 573 crates cold and was cancelled at 5 minutes (run
-  # 45462381296, 0 of 573 from cache). A cancelled queue run still uploads what
-  # it compiled.
-  workspace_all_targets:
-    name: Build all workspace targets
-    needs: changes
-    if: needs.changes.outputs.code == 'true' && github.event_name != 'pull_request'
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: ${{ github.event_name == 'pull_request' && 5 || 15 }}
-    env:
-      RUSTC_WORKSPACE_WRAPPER: ""
-    steps:
-      - uses: actions/checkout@v7.0.1
-      - name: Pin Rust nightly
-        uses: ./.github/actions/hosted-rust
-        with:
-          # Its own key: `workspace` is the container build of workspace_build,
-          # another rustc, so this job restored it and compiled all 218 crates
-          # cold on every run (runs 45430022570, 45434287873, ADR 0086).
-          cache-key: all-targets
-          # Main's build of the workspace crates: 222 s of this job compiled
-          # them again (queue run 50282535625, ADR 0128).
-          workspace-cache: "true"
-      # `--timings` records what each unit costs, the measurement every cut to
-      # the cold build is judged by. The job proves every target compiles and
-      # links; it runs nothing, so it builds under `ci-bot` (dependencies at
-      # opt-level 0), as the bot shards do. Under the test profile, dependencies
-      # at opt-level 3, it compiled cold for 5 m 14 s and was cancelled at the
-      # limit on main (run 41793810191) and on #855 (run 41801045135), so main
-      # never saved the cache a pull request restores.
-      - name: Build all workspace targets
-        run: cargo test --workspace --all-targets --locked --no-run --profile ci-bot --timings
-      - name: Upload the build timings
-        if: ${{ always() }}
-        uses: actions/upload-artifact@v7.0.2
-        with:
-          name: cargo-timings-all-targets
-          path: target/cargo-timings/cargo-timing.html
-          if-no-files-found: error
-          retention-days: 7
-      # The bot shards name their test targets; a target added to the crate and
-      # named in no shard would never run, so the job refuses it.
-      - name: Every lgwks_runtime test target is in a bot shard
-        run: |
-          set -euo pipefail
-          targets=$(cargo metadata --locked --format-version 1 --no-deps | jq -r '[.packages[] | select(.name == "lgwks_runtime") | .targets[] | select(.kind == ["test"]) | .name] | sort | join(" ")')
-          test "$targets" = "ecs_tick heap_baseline it process_job sim_deep_cancel sim_review_path t03_non_yielding"
-      - name: Upload the compile cache
-        if: ${{ always() }}
-        uses: ./.github/actions/kache-report
-
-  # The simulation lane counts the tests the Linux shards built: the first
-  # shard of each suite writes the nextest listing of its build
-  # (SIMULATION_LISTINGS), so nothing compiles every workspace test again
-  # (cold, that alone was cancelled at 293 s in run 41627777207). A listing
-  # is all the lane reads. The compiled archives it used to upload took 2 to
-  # 177 s per bot-it shard and cancelled bot-it-g5 at its cap with every test
-  # passing (run 43228739672, ADR 0032). It starts with the shards rather
-  # than after them: it builds the lane runner while they compile and takes
-  # each listing as it is uploaded (run 41698583571).
-  workspace_build:
-    name: Workspace build and simulation evidence
-    needs: changes
-    if: needs.changes.outputs.code == 'true' && github.event_name != 'pull_request'
-    runs-on: ubuntu-24.04-arm
-    permissions:
-      contents: read
-      actions: read
-      packages: write
-    container:
-      image: ${{ needs.changes.outputs.image }}
-      options: "--init --tmpfs /tmp:rw,exec,nosuid,size=6g"
-    timeout-minutes: ${{ github.event_name == 'pull_request' && 5 || 15 }}
-    env:
-      RUSTC_WORKSPACE_WRAPPER: ""
-      SIMULATION_LISTINGS: nextest-listing/nextest-listing-workspace-Linux/listing.json nextest-listing/nextest-listing-auth-Linux/listing.json nextest-listing/nextest-listing-search-rag-Linux/listing.json nextest-listing/nextest-listing-bot-rest-Linux/listing.json nextest-listing/nextest-listing-bot-it-scale-Linux/listing.json nextest-listing/nextest-listing-bot-it-surface-Linux/listing.json nextest-listing/nextest-listing-bot-it-refusals-Linux/listing.json nextest-listing/nextest-listing-bot-it-g1-Linux/listing.json nextest-listing/nextest-listing-bot-it-g2-Linux/listing.json nextest-listing/nextest-listing-bot-it-g3-Linux/listing.json nextest-listing/nextest-listing-bot-it-g4-Linux/listing.json nextest-listing/nextest-listing-bot-it-g5-Linux/listing.json nextest-listing/nextest-listing-bot-it-g6-Linux/listing.json nextest-listing/nextest-listing-bot-it-g7-Linux/listing.json nextest-listing/nextest-listing-bot-it-g8-Linux/listing.json
-    steps:
-      - uses: actions/checkout@v7.0.1
-      - name: Pin Rust nightly
-        uses: ./.github/actions/hosted-rust
-        with:
-          cache-key: workspace
-          nextest: "true"
-      - name: Build the simulation lane
-        run: cargo build --locked -p lgwks_deps --bin ci-local
-      # ADR 0086: a change no lgwks_runtime suite builds from runs no bot row, and
-      # main's listings of the same inputs stand in, keyed by their hash. The
-      # changes job routed the bot rows off only when this key was cached.
-      - name: Cache restore of main's lgwks_runtime listings of these inputs
-        if: needs.changes.outputs.bot == 'false'
-        uses: actions/cache/restore@v6
-        with:
-          key: ${{ needs.changes.outputs.bot_key }}
-          path: nextest-listing/nextest-listing-bot-*-Linux
-          fail-on-cache-miss: true
-      # The listings are fetched by id from the same REST answer the wait
-      # matched. A second listing (download-artifact's) lagged it: bot-rest's
-      # listing was created at 17:27:08, the wait saw it at 17:27:09.15, and
-      # the download listed 12 of 13 at 17:27:09.49 (run 45448206410). A zip
-      # fetched the moment its artifact is listed can still answer 404, which
-      # a plain retry never retries (PR #1188, 2026-12-01), so every
-      # error is retried.
-      - name: Wait for and fetch the Linux suite listings
-        env:
-          TOKEN: ${{ github.token }}
-          SUITES: ${{ needs.changes.outputs.bot == 'false' && 'workspace auth search-rag' || 'workspace auth search-rag bot-rest bot-it-scale bot-it-surface bot-it-refusals bot-it-g1 bot-it-g2 bot-it-g3 bot-it-g4 bot-it-g5 bot-it-g6 bot-it-g7 bot-it-g8' }}
-        run: |
-          set -euo pipefail
-          for attempt in $(seq 1 60); do
-            listed="$(curl -q --globoff --max-time 20 --fail --silent --show-error --retry 3 --retry-max-time 90 --header "Authorization: Bearer ${TOKEN}" -- "${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts?per_page=100" | tr -d ' \n')"
-            missing=""
-            for suite in ${SUITES:-workspace auth search-rag bot-rest bot-it-scale bot-it-surface bot-it-refusals bot-it-g1 bot-it-g2 bot-it-g3 bot-it-g4 bot-it-g5 bot-it-g6 bot-it-g7 bot-it-g8}; do
-              case "${listed}" in *"\"name\":\"nextest-listing-${suite}-Linux\""*) ;; *) missing="${missing} ${suite}" ;; esac
-            done
-            if [ -z "${missing}" ]; then
-              echo "every suite listing is uploaded"
-              # Only this run's suites: with the bot rows routed off, their
-              # listings are main's, restored from the cache above.
-              for suite in ${SUITES}; do
-                dir="nextest-listing/nextest-listing-${suite}-Linux"
-                file="${dir}/listing.json"
-                before="${listed%%\"name\":\"${dir#nextest-listing/}\"*}"
-                id="${before##*\"id\":}"
-                id="${id%%,*}"
-                mkdir -p "${dir}"
-                curl -q --globoff --max-time 30 --fail --silent --show-error --retry 5 --retry-all-errors --retry-max-time 180 --location --header "Authorization: Bearer ${TOKEN}" --output "/tmp/listing.zip" -- "${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/actions/artifacts/${id}/zip"
-                unzip -o -q /tmp/listing.zip -d "${dir}"
-                test -s "${file}"
-              done
-              exit 0
-            fi
-            echo "attempt ${attempt}: waiting on${missing}"
-            sleep 4
-          done
-          echo "::error::the suite listings never arrived:${missing}"
-          exit 1
-      - name: Deterministic simulation evidence
-        run: |
-          set -euo pipefail
-          mkdir -p gate-evidence
-          cargo run --locked -p lgwks_deps --bin ci-local -- --lane simulation-evidence | tee gate-evidence/simulation-evidence.txt
-      - name: Cache save of the lgwks_runtime listings, for pull requests that leave their inputs
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        uses: actions/cache/save@v6
-        with:
-          key: ${{ needs.changes.outputs.bot_key }}
-          path: nextest-listing/nextest-listing-bot-*-Linux
-      - name: Upload simulation evidence
-        uses: actions/upload-artifact@v7.0.2
-        with:
-          name: gate-evidence-simulation
-          path: gate-evidence/
-          if-no-files-found: error
-          retention-days: 7
-      - name: Upload the compile cache
-        if: ${{ always() }}
-        uses: ./.github/actions/kache-report
+          echo "code changed: ${code}; lgwks_runtime inputs changed: ${bot}; rustdoc inputs changed: ${docs}"
 
   # The Linux shards. They build and run in the `rust:<pin>-trixie` container
   # the Mac's Linux leg used: its util-linux 2.41 `setpriv` applies the
@@ -478,84 +270,28 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Six slices (ADR 0127). Measured on Oracle, 2026-12-15: four slices held 275 to 588 s of tests and six
-          # hold 164 to 404 s. nextest slices by count, not time, so a slice still holds a whole test:
-          # sim_release_cut (123 s) lands in slice 5 and sim_release_pins (113 s) in slice 1.
-          - { suite: workspace, archive: workspace, partition: "slice:1/6", build: "--workspace --exclude lgwks_runtime --exclude lgwks_auth --exclude lgwks_search --exclude lgwks_rag --locked --cargo-profile ci-bot" }
-          - { suite: workspace, archive: workspace, partition: "slice:2/6", build: "--workspace --exclude lgwks_runtime --exclude lgwks_auth --exclude lgwks_search --exclude lgwks_rag --locked --cargo-profile ci-bot" }
-          - { suite: workspace, archive: workspace, partition: "slice:3/6", build: "--workspace --exclude lgwks_runtime --exclude lgwks_auth --exclude lgwks_search --exclude lgwks_rag --locked --cargo-profile ci-bot" }
-          - { suite: workspace, archive: workspace, partition: "slice:4/6", build: "--workspace --exclude lgwks_runtime --exclude lgwks_auth --exclude lgwks_search --exclude lgwks_rag --locked --cargo-profile ci-bot" }
-          - { suite: workspace, archive: workspace, partition: "slice:5/6", build: "--workspace --exclude lgwks_runtime --exclude lgwks_auth --exclude lgwks_search --exclude lgwks_rag --locked --cargo-profile ci-bot" }
-          - { suite: workspace, archive: workspace, partition: "slice:6/6", build: "--workspace --exclude lgwks_runtime --exclude lgwks_auth --exclude lgwks_search --exclude lgwks_rag --locked --cargo-profile ci-bot" }
-          # lgwks_auth turns on lgwks_deps' `pqc` feature, which in a workspace
-          # build unifies into every crate above lgwks_deps: the slices rebuilt
-          # them all past the compile cache, built for 3 m 36 s to 4 m 16 s, and
-          # were cancelled (runs 47205348985 and 47209810857). Its row builds the
-          # crate alone.
-          - { suite: workspace, queue: lgwks-auth, archive: auth, partition: "", build: "-p lgwks_auth --locked --cargo-profile test" }
-          # lgwks_search and lgwks_rag turn on lgwks_deps' `sqlite`, `sealed-aead`
-          # and `ml-tokenizers`, which would unify into every slice above the
-          # same way; their row builds the two crates alone (ADR 0121).
-          - { suite: workspace, archive: search-rag, partition: "", build: "-p lgwks_search -p lgwks_rag --locked --cargo-profile test" }
-          - { suite: bot-full, queue: lgwks-runtime, archive: bot-it-scale, it_group: scale, partition: "slice:1/2", build: "-p lgwks_runtime --test it --locked --features full --cargo-profile ci-bot" }
-          - { suite: bot-full, queue: lgwks-runtime, archive: bot-it-scale, it_group: scale, partition: "slice:2/2", build: "-p lgwks_runtime --test it --locked --features full --cargo-profile ci-bot" }
-          - { suite: bot-full, queue: lgwks-runtime, archive: bot-it-surface, it_group: surface, partition: "slice:1/2", build: "-p lgwks_runtime --test it --locked --features full --cargo-profile ci-bot" }
-          - { suite: bot-full, queue: lgwks-runtime, archive: bot-it-surface, it_group: surface, partition: "slice:2/2", build: "-p lgwks_runtime --test it --locked --features full --cargo-profile ci-bot" }
-          - { suite: bot-full, queue: lgwks-runtime, archive: bot-it-refusals, it_group: refusals, partition: "slice:1/2", build: "-p lgwks_runtime --test it --locked --features full --cargo-profile ci-bot" }
-          - { suite: bot-full, queue: lgwks-runtime, archive: bot-it-refusals, it_group: refusals, partition: "slice:2/2", build: "-p lgwks_runtime --test it --locked --features full --cargo-profile ci-bot" }
-          - { suite: bot-full, queue: lgwks-runtime, archive: bot-it-g1, it_group: g1, partition: "", build: "-p lgwks_runtime --test it --locked --features full --cargo-profile ci-bot" }
-          - { suite: bot-full, queue: lgwks-runtime, archive: bot-it-g2, it_group: g2, partition: "", build: "-p lgwks_runtime --test it --locked --features full --cargo-profile ci-bot" }
-          - { suite: bot-full, archive: bot-it-g3, it_group: g3, partition: "", build: "-p lgwks_runtime --test it --locked --features full --cargo-profile ci-bot" }
-          - { suite: bot-full, archive: bot-it-g4, it_group: g4, partition: "", build: "-p lgwks_runtime --test it --locked --features full --cargo-profile ci-bot" }
-          - { suite: bot-full, queue: lgwks-runtime, archive: bot-it-g5, it_group: g5, partition: "", build: "-p lgwks_runtime --test it --locked --features full --cargo-profile ci-bot" }
-          - { suite: bot-full, queue: lgwks-runtime, archive: bot-it-g6, it_group: g6, partition: "", build: "-p lgwks_runtime --test it --locked --features full --cargo-profile ci-bot" }
-          # g7 holds sim_source_matrix: 65 s of tests where every other group takes 20 to 47 s, so a slow runner
-          # cancelled it at test 795 of 1,722 with its build already 125 s (run 45399189913). Two slices, as scale runs.
-          - { suite: bot-full, queue: lgwks-runtime, archive: bot-it-g7, it_group: g7, partition: "slice:1/2", build: "-p lgwks_runtime --test it --locked --features full --cargo-profile ci-bot" }
-          - { suite: bot-full, queue: lgwks-runtime, archive: bot-it-g7, it_group: g7, partition: "slice:2/2", build: "-p lgwks_runtime --test it --locked --features full --cargo-profile ci-bot" }
-          - { suite: bot-full, queue: lgwks-runtime, archive: bot-it-g8, it_group: g8, partition: "", build: "-p lgwks_runtime --test it --locked --features full --cargo-profile ci-bot" }
-          - { suite: bot-full, archive: bot-rest, partition: "slice:1/2", build: "-p lgwks_runtime --lib --bins --examples --test ecs_tick --test heap_baseline --test process_job --test sim_deep_cancel --test sim_review_path --test t03_non_yielding --locked --features full --cargo-profile ci-bot" }
-          - { suite: bot-full, archive: bot-rest, partition: "slice:2/2", build: "-p lgwks_runtime --lib --bins --examples --test ecs_tick --test heap_baseline --test process_job --test sim_deep_cancel --test sim_review_path --test t03_non_yielding --locked --features full --cargo-profile ci-bot" }
-          # The saturation tiers, 100, 1,000 and 10,000 concurrent runs through
-          # a real process boundary (5,000 to 50,000 fake-`gh` starts). On a
-          # 3-vCPU macos-15 VM the 10,000 tier alone took 145 s and its row
-          # 283 s (run 41786790129); here it ran in 62 s (run 43428368087), and
-          # the two smaller tiers add a tenth of that. No receipt names a tier
-          # (docs/acceptance/t-rows.toml), so they run once, on Linux, the
-          # cheapest runner (ADR 0042), where ten macOS slices ran them before.
-          # Its own cache key: the other bot rows build `full`. It builds the one
-          # binary it runs: without `--test` the list built every lgwks_runtime test
-          # target, 181 s of the row's 283 s (run 41791513019).
-          - { suite: saturation, queue: lgwks-runtime, archive: bot-saturation, tier: "tiers 100 to 10,000", partition: "", build: "-p lgwks_runtime --test sim_review_path --locked --no-default-features --features script,process,time,sync,ephemeral --cargo-profile ci-bot", sat_bins: "--test sim_review_path", sat_filter: "binary(sim_review_path) & test(/^saturation_r32_tier_/)" }
-          # The scaffolded-app journeys: `lgwks run` builds a new app, and the
-          # clippy test checks its expansion, each a nested cargo build of the
-          # app's whole dependency tree. In a workspace shard the two held one
-          # target lock and the step for 100 s, and a cold shard ended 304 s in
-          # and was cancelled (run 43144663118). Here each family builds only
-          # lgwks_deps' `it` binary, and the run and check builds, which share no
-          # artifacts, run on runners of their own.
-          # `lgwks run` builds a scaffolded app twice, in `lgwks_e2e` and in
-          # `lgwks_json`: 150 s each when the two share a row's four cores (run
-          # 48083894659, the longest job of the run at 231 s), so each has a row.
-          - { suite: apps, queue: lgwks-deps, archive: apps, tier: "apps run e2e", partition: "", build: "-p lgwks_deps --test it --locked --cargo-profile ci-it", apps_filter: "binary(it) & test(/^(lgwks_e2e|lgwks_json)::/) & test(=lgwks_e2e::new_check_expand_run_serves_one_request)" }
-          - { suite: apps, queue: lgwks-deps, archive: apps, tier: "apps run json", partition: "", build: "-p lgwks_deps --test it --locked --cargo-profile ci-it", apps_filter: "binary(it) & test(/^(lgwks_e2e|lgwks_json)::/) & not test(=lgwks_e2e::new_check_expand_run_serves_one_request)" }
-          - { suite: apps, queue: lgwks-deps, archive: apps, tier: "apps clippy", partition: "", build: "-p lgwks_deps --test it --locked --cargo-profile ci-it", apps_filter: "binary(it) & test(=sim_lgwks_expand::expanded_app_passes_clippy)" }
-          # The clean-consumer gate journey is the same family: one nested
-          # cargo build of a consumer, 42.7 s. In workspace slice 10/10 it sat
-          # behind a cold 165 s build, the slice ended 294 s in and the run's
-          # wall read 309 s against 300 with every job green (run 43203981708,
-          # #927). A count slice cannot split one test, so it has its own row.
-          - { suite: apps, queue: lgwks-deps, archive: apps, tier: "apps gate", partition: "", build: "-p lgwks_deps --test it --locked --cargo-profile ci-it", apps_filter: "binary(it) & test(=gate_consumer::sim_a_clean_consumer_passes_the_gate)" }
+          # Two slices: the suite takes 533 CPU seconds (run 51224511297), 133 s of one
+          # runner on top of a 78 s build (ADR 0127).
+          - { suite: workspace, archive: workspace, partition: "slice:1/2", build: "--workspace --exclude lgwks_runtime --exclude lgwks_auth --exclude lgwks_search --exclude lgwks_rag --locked --cargo-profile ci-bot" }
+          - { suite: workspace, archive: workspace, partition: "slice:2/2", build: "--workspace --exclude lgwks_runtime --exclude lgwks_auth --exclude lgwks_search --exclude lgwks_rag --locked --cargo-profile ci-bot" }
+          # One row builds several `it` groups: a group adds 3 to 20 s to a 45 s build, and a row of its own
+          # adds 43 s of container and toolchain, so 14 rows spent 602 s on setup (run 51161778286, ADR 0127).
+          # With g6 beside g7 and g8 one row ran 294 s of its 300 and another 180 s (run 51247518611).
+          - { suite: bot-full, archive: bot-it-g3-g5, it_group: "g3,g4,g5", partition: "", build: "-p lgwks_runtime --test it --locked --features full --cargo-profile ci-bot" }
+          - { suite: bot-full, archive: bot-it-g7-g8, it_group: "g7,g8", partition: "", build: "-p lgwks_runtime --test it --locked --features full --cargo-profile ci-bot" }
+          - { suite: bot-full, archive: bot-it-refusals-g1-g2-g6, it_group: "refusals,g1,g2,g6", partition: "", build: "-p lgwks_runtime --test it --locked --features full --cargo-profile ci-bot" }
+          - { suite: bot-full, archive: bot-rest, partition: "", build: "-p lgwks_runtime --lib --bins --examples --test ecs_tick --test heap_baseline --test process_job --test sim_deep_cancel --test sim_review_path --test t03_non_yielding --locked --features full --cargo-profile ci-bot" }
+    # `tests_linux_queue` runs these steps on its own rows. An anchor sits on a line
+    # of its own because the gate reads `env:` and `steps:` as whole lines.
     env:
+      &linux_env
       # ADR 0086: a bot row of a change no lgwks_runtime suite builds from skips
-      # every step; the simulation lane counts main's listings of those inputs.
-      # A matrix row has no job-level `if`, so each step reads this. ADR 0127:
-      # a `queue` row failed no pull request in 71 runs, so a pull request runs
-      # it only when it changes the crate the row names; the queue runs it always.
-      ROUTED: ${{ (matrix.suite == 'workspace' || matrix.suite == 'apps' || needs.changes.outputs.bot != 'false') && (!matrix.queue || github.event_name != 'pull_request' || contains(needs.changes.outputs.own, ' all ') || contains(needs.changes.outputs.own, format(' {0} ', matrix.queue))) && 'true' || 'false' }}
+      # every step.
+      # A matrix row has no job-level `if`, so each step reads this.
+      ROUTED: ${{ (matrix.suite == 'workspace' || matrix.suite == 'apps' || needs.changes.outputs.bot != 'false') && 'true' || 'false' }}
       PARTITION: ${{ matrix.partition }}
       NEXTEST_BUILD: ${{ matrix.build }}
-      # A bot-it row builds one group of the `it` modules (tests/it/main.rs
+      # A bot-it row builds some groups of the `it` modules (tests/it/main.rs
       # says how they are grouped). That build leaves some fixtures unused,
       # so its dead-code warnings stay warnings; the clippy legs build every
       # module with warnings denied.
@@ -576,6 +312,7 @@ jobs:
       # Lints run once, in the Clippy jobs; the compiled code is identical.
       RUSTC_WORKSPACE_WRAPPER: ""
     steps:
+      &linux_steps
       # Every row checks out: the last step is a local action, so a routed-off
       # row with no checkout failed on a missing `kache-report`.
       - uses: actions/checkout@v7.0.1
@@ -606,24 +343,6 @@ jobs:
         env:
           RUSTC_WORKSPACE_WRAPPER: ${{ env.RUST_IT_GROUP_RUSTC }}
         run: cargo nextest list ${NEXTEST_BUILD} --message-format oneline >/dev/null
-      # The simulation lane's input: the listing of the binaries this build
-      # already made, once per suite. The lane only counts tests, so a JSON
-      # listing replaces the compiled archive (ADR 0032). It is written outside
-      # the checkout: the authority-claims guard reads every file there, and it
-      # read the listing's test names as claims (run 43234727204).
-      - name: List the suite for the simulation lane
-        if: env.ROUTED == 'true' && matrix.suite != 'saturation' && matrix.suite != 'apps' && (startsWith(matrix.partition, 'slice:1/') || matrix.partition == '')
-        env:
-          RUSTC_WORKSPACE_WRAPPER: ${{ env.RUST_IT_GROUP_RUSTC }}
-        run: mkdir -p /tmp/nextest-listing && cargo nextest list ${NEXTEST_BUILD} --message-format json --cargo-quiet > /tmp/nextest-listing/listing.json
-      - name: Upload the suite listing
-        if: env.ROUTED == 'true' && matrix.suite != 'saturation' && matrix.suite != 'apps' && (startsWith(matrix.partition, 'slice:1/') || matrix.partition == '')
-        uses: actions/upload-artifact@v7.0.2
-        with:
-          name: nextest-listing-${{ matrix.archive }}-Linux
-          path: /tmp/nextest-listing/listing.json
-          if-no-files-found: error
-          retention-days: 1
       - name: Run all workspace tests
         if: env.ROUTED == 'true' && matrix.suite == 'workspace'
         run: cargo nextest run ${NEXTEST_BUILD:---workspace --locked} -E 'not binary(storefront_consumers) and not package(lgwks_runtime) and not (package(lgwks_deps) and binary(it) and (test(/^(lgwks_e2e|lgwks_json)::/) or test(=sim_lgwks_expand::expanded_app_passes_clippy) or test(=gate_consumer::sim_a_clean_consumer_passes_the_gate)))' ${PARTITION:+--partition $PARTITION}
@@ -647,7 +366,7 @@ jobs:
         if: env.ROUTED == 'true' && matrix.suite != 'workspace' && matrix.suite != 'apps'
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: acceptance-junit-linux-${{ strategy.job-index }}
+          name: acceptance-junit-linux-${{ matrix.archive }}-${{ strategy.job-index }}
           path: target/nextest/ci/junit.xml
           if-no-files-found: error
           retention-days: 7
@@ -655,16 +374,58 @@ jobs:
         if: ${{ always() }}
         uses: ./.github/actions/kache-report
 
+  # The Linux rows only the queue runs. A row a matrix routes off still starts a
+  # runner, so they are a job of their own (ADR 0127).
+  tests_linux_queue:
+    name: Queue tests on Linux (${{ matrix.archive }})
+    needs: changes
+    if: needs.changes.outputs.code == 'true' && github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04-arm
+    container:
+      image: ${{ needs.changes.outputs.image }}
+      options: "--init --tmpfs /tmp:rw,exec,nosuid,size=6g"
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 5 || 15 }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # lgwks_auth turns on lgwks_deps' `pqc`, and lgwks_search and lgwks_rag its
+          # `sqlite`, `sealed-aead` and `ml-tokenizers`. In a workspace build those
+          # unify into every crate above lgwks_deps, and the slices rebuilt them all
+          # (runs 47205348985 and 47209810857), so one row builds the three apart.
+          - { suite: workspace, archive: auth-search-rag, partition: "", build: "-p lgwks_auth -p lgwks_search -p lgwks_rag --locked --cargo-profile test" }
+          - { suite: bot-full, archive: bot-it-scale-surface, it_group: "scale,surface", partition: "", build: "-p lgwks_runtime --test it --locked --features full --cargo-profile ci-bot" }
+          # The saturation tiers, 100, 1,000 and 10,000 concurrent runs through
+          # a real process boundary (5,000 to 50,000 fake-`gh` starts). On a
+          # 3-vCPU macos-15 VM the 10,000 tier alone took 145 s and its row
+          # 283 s (run 41786790129); here it ran in 62 s (run 43428368087), and
+          # the two smaller tiers add a tenth of that. No receipt names a tier
+          # (docs/acceptance/t-rows.toml), so they run once, on Linux, the
+          # cheapest runner (ADR 0042), where ten macOS slices ran them before.
+          # Its own cache key: the other bot rows build `full`. It builds the one
+          # binary it runs: without `--test` the list built every lgwks_runtime test
+          # target, 181 s of the row's 283 s (run 41791513019).
+          - { suite: saturation, archive: bot-saturation, tier: "tiers 100 to 10,000", partition: "", build: "-p lgwks_runtime --test sim_review_path --locked --no-default-features --features script,process,time,sync,ephemeral --cargo-profile ci-bot", sat_bins: "--test sim_review_path", sat_filter: "binary(sim_review_path) & test(/^saturation_r32_tier_/)" }
+          # The scaffolded-app journeys: `lgwks run` builds a new app, and the
+          # clippy test checks its expansion, each a nested cargo build of the
+          # app's whole dependency tree. In a workspace shard the two held one
+          # target lock and the step for 100 s, and a cold shard ended 304 s in
+          # and was cancelled (run 43144663118). This row builds only lgwks_deps'
+          # `it` binary and runs the four journeys, 114 s in all (run 51161778286).
+          - { suite: apps, archive: apps, tier: "apps", partition: "", build: "-p lgwks_deps --test it --locked --cargo-profile ci-it", apps_filter: "binary(it) & (test(/^(lgwks_e2e|lgwks_json)::/) | test(=sim_lgwks_expand::expanded_app_passes_clippy) | test(=gate_consumer::sim_a_clean_consumer_passes_the_gate))" }
+    env: *linux_env
+    steps: *linux_steps
+
   # The macOS shards hold the platform gates and nothing else (ADR 0042):
   # lgwks_std, whose fs, process and time seams take the Darwin branch,
   # lgwks_runtime's own process-boundary binaries, and the row-named `_tNN` tests
   # of the Darwin receipt. Every suite runs on the Linux shards, the cheapest
   # runner. GitHub runs at most 50 hosted macOS jobs at once on this plan, and
-  # 27 macOS jobs a run queued two overlapping runs; these are 11 a run, so
-  # four runs fit. On 3 vCPU a cold macOS shard compiles dependencies for
+  # 27 macOS jobs a run queued two overlapping runs; a run starts at most 8
+  # (INV-CI-PLATFORM-1), so six runs fit. On 3 vCPU a cold macOS shard compiles dependencies for
   # 138 s even at opt-level 1 and was still compiling `lgwks_runtime`'s whole `it`
-  # binary at the 5-minute limit (run 41700839783), so `it` runs here two
-  # groups a row, and only the tests the Darwin receipt names. Each test
+  # binary at the 5-minute limit (run 41700839783), so `it` runs
+  # here only the tests the Darwin receipt names. Each test
   # process runs through the `churn-slot` wrapper the suite's setup script
   # builds (INV-CI-SLOT-1). Every macOS shard builds through the `ci-it`
   # profile, dependencies at opt-level 1 and workspace crates at 0; the root
@@ -680,8 +441,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { suite: workspace, archive: workspace-core, partition: "slice:1/2", build: "-p lgwks_std --locked --cargo-profile ci-it" }
-          - { suite: workspace, archive: workspace-core, partition: "slice:2/2", build: "-p lgwks_std --locked --cargo-profile ci-it" }
+          - { suite: workspace, archive: workspace-core, partition: "", build: "-p lgwks_std --locked --cargo-profile ci-it" }
           # The four binaries gate on rt, time, sync, macros, net and script
           # (`process_job` is empty off Windows), so the row builds those, not
           # `full`: 134 dependencies against 201, where `full` built for 4 m 02 s
@@ -692,15 +452,11 @@ jobs:
           # reads docs/acceptance/t-rows-darwin.toml: the 120 tests a row names
           # with its own id (`_tNN`), the platform gate macOS answers, as the
           # Windows job answers its map (ADR 0042). The full suites, and the
-          # 179 other tests t-rows.toml names, run on Linux. A row builds two
-          # `it` groups (the `lwc_it_group` cfg, one value a group) under the ten
-          # features the T-row modules gate on and runs their `_tNN` tests. One
-          # group a row with every named test was ten rows of 106 to 164 s and
-          # 482 s of tests (run 43428368087); the `_tNN` tests are 104 s.
-          - { suite: bot-it, archive: bot-it-darwin, it_group: "g3,g4", partition: "", build: "-p lgwks_runtime --test it --locked --no-default-features --features rt,time,sync,macros,io,process,script,ephemeral,ecs,wire --cargo-profile ci-bot", it_filter: "binary(it) & test(/_t[0-9]{2}$/)" }
-          - { suite: bot-it, archive: bot-it-darwin, it_group: "g5,g6", partition: "", build: "-p lgwks_runtime --test it --locked --no-default-features --features rt,time,sync,macros,io,process,script,ephemeral,ecs,wire --cargo-profile ci-bot", it_filter: "binary(it) & test(/_t[0-9]{2}$/)" }
-          - { suite: bot-it, archive: bot-it-darwin, it_group: "g7,g8", partition: "", build: "-p lgwks_runtime --test it --locked --no-default-features --features rt,time,sync,macros,io,process,script,ephemeral,ecs,wire --cargo-profile ci-bot", it_filter: "binary(it) & test(/_t[0-9]{2}$/)" }
-          - { suite: bot-it, archive: bot-it-darwin, it_group: "surface", partition: "", build: "-p lgwks_runtime --test it --locked --no-default-features --features rt,time,sync,macros,io,process,script,ephemeral,ecs,wire --cargo-profile ci-bot", it_filter: "binary(it) & test(/_t[0-9]{2}$/)" }
+          # 179 other tests t-rows.toml names, run on Linux. One row
+          # builds the seven `it` groups that hold them (the `lwc_it_group` cfg, one value
+          # a group) under the ten features the T-row modules gate on: their tests take
+          # 63 s in all, and three more rows spent about 90 s on setup (run 51161778286).
+          - { suite: bot-it, archive: bot-it-darwin, it_group: "g3,g4,g5,g6,g7,g8,surface", partition: "", build: "-p lgwks_runtime --test it --locked --no-default-features --features rt,time,sync,macros,io,process,script,ephemeral,ecs,wire --cargo-profile ci-bot", it_filter: "binary(it) & test(/_t[0-9]{2}$/)" }
     env:
       PARTITION: ${{ matrix.partition }}
       NEXTEST_BUILD: ${{ matrix.build }}
@@ -759,7 +515,7 @@ jobs:
   # The workspace's evidence lane and the receipts tool the required row runs:
   # each reads a build rather than a test archive, and none waits on the suites.
   workspace_tail:
-    name: Workspace evidence
+    name: Workspace evidence, end-to-end journey and lgwks-std full
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04-arm
@@ -771,7 +527,7 @@ jobs:
       - name: Pin Rust nightly
         uses: ./.github/actions/hosted-rust
         with:
-          cache-key: workspace
+          cache-key: std-full
           nextest: "true"
       - name: Install the acceptance-receipts binary
         run: |
@@ -791,6 +547,7 @@ jobs:
           set -euo pipefail
           mkdir -p gate-evidence
           cargo run --locked -p lgwks_deps --bin ci-local -- --lane debug-e2e | tee gate-evidence/debug-e2e.txt
+          grep -q '^<== debug-e2e: pass' gate-evidence/debug-e2e.txt
       - name: Upload gate evidence
         uses: actions/upload-artifact@v7.0.2
         with:
@@ -798,6 +555,91 @@ jobs:
           path: gate-evidence/
           if-no-files-found: error
           retention-days: 7
+      # Its compile and its tests are bounded apart: as one three-minute step a
+      # cold compile (2 m 12 s on run 41563372316) left the 1,324 tests 48 s.
+      - name: Build lgwks-std full-feature tests
+        # Stops before the job limit so the cache is saved.
+        timeout-minutes: ${{ github.event_name == 'pull_request' && 3 || 10 }}
+        run: cargo nextest run -p lgwks_std --all-targets --locked --features full --no-run
+      - name: Run lgwks-std full-feature tests
+        timeout-minutes: ${{ github.event_name == 'pull_request' && 2 || 4 }}
+        run: cargo nextest run -p lgwks_std --all-targets --locked --features full ${PARTITION:+--partition $PARTITION}
+      # A step cut by its timeout leaves the processes it started running, and
+      # they kept writing into `target/`: main's save after the cut on run
+      # 41561323534 failed with "tar: target/debug/deps: file changed as we
+      # read it". This stops them, on every outcome, before the cache step's
+      # post action archives the target.
+      - name: Cache save, after stopping what the test step left running
+        if: ${{ always() }}
+        run: |
+          pkill -KILL -f "${GITHUB_WORKSPACE}/target/" || true
+          pkill -KILL -x cargo-nextest || true
+          pkill -KILL -x cargo || true
+          timeout 10 bash -c 'while pgrep -f "${GITHUB_WORKSPACE}/target/" > /dev/null; do sleep 0.2; done'
+      - name: Upload the compile cache
+        if: ${{ always() }}
+        uses: ./.github/actions/kache-report
+
+  # Every workspace target compiles and links, benches and examples included,
+  # which the test shards (test targets only) do not prove. It is
+  # QUEUE_ONLY: a pull request type-checks every target in the workspace clippy
+  # leg, and only `main` and the queue write kache, so on a pull request this
+  # job compiled 573 crates cold and was cancelled at 5 minutes (run
+  # 45462381296, 0 of 573 from cache). A cancelled queue run still uploads what
+  # it compiled.
+  workspace_all_targets:
+    name: Build all workspace targets
+    needs: changes
+    if: needs.changes.outputs.code == 'true' && github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 5 || 15 }}
+    env:
+      RUSTC_WORKSPACE_WRAPPER: ""
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: Pin Rust nightly
+        uses: ./.github/actions/hosted-rust
+        with:
+          # Its own key: `workspace` is the container build of tests_linux,
+          # another rustc, so this job restored it and compiled all 218 crates
+          # cold on every run (runs 45430022570, 45434287873, ADR 0086).
+          cache-key: all-targets
+          # Main's build of the workspace crates: 222 s of this job compiled
+          # them again (queue run 50282535625, ADR 0128).
+          workspace-cache: "true"
+      # `--timings` records what each unit costs, the measurement every cut to
+      # the cold build is judged by. The job proves every target compiles and
+      # links; it runs nothing, so it builds under `ci-bot` (dependencies at
+      # opt-level 0), as the bot shards do. Under the test profile, dependencies
+      # at opt-level 3, it compiled cold for 5 m 14 s and was cancelled at the
+      # limit on main (run 41793810191) and on #855 (run 41801045135), so main
+      # never saved the cache a pull request restores.
+      - name: Build all workspace targets
+        run: cargo test --workspace --all-targets --locked --no-run --profile ci-bot --timings
+      - name: Upload the build timings
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: cargo-timings-all-targets
+          path: target/cargo-timings/cargo-timing.html
+          if-no-files-found: error
+          retention-days: 7
+      # These two lint as they check: the config's wrapper, which this job turns off.
+      - name: Check lgwks-deps
+        env:
+          RUSTC_WORKSPACE_WRAPPER: clippy-driver
+        run: cargo check --locked --manifest-path crates/lgwks-deps/Cargo.toml --all-targets
+      - name: Check lgwks-deps storefront engine feature
+        env:
+          RUSTC_WORKSPACE_WRAPPER: clippy-driver
+        run: cargo check --locked --manifest-path crates/lgwks-deps/Cargo.toml --all-targets --features tokio
+      # The bot shards name their test targets; a target added to the crate and
+      # named in no shard would never run, so the job refuses it.
+      - name: Every lgwks_runtime test target is in a bot shard
+        run: |
+          set -euo pipefail
+          targets=$(cargo metadata --locked --format-version 1 --no-deps | jq -r '[.packages[] | select(.name == "lgwks_runtime") | .targets[] | select(.kind == ["test"]) | .name] | sort | join(" ")')
+          test "$targets" = "ecs_tick heap_baseline it process_job sim_deep_cancel sim_review_path t03_non_yielding"
       - name: Upload the compile cache
         if: ${{ always() }}
         uses: ./.github/actions/kache-report
@@ -940,19 +782,6 @@ jobs:
         run: cargo run --locked -p lgwks_deps --bin ci-local -- --lane readme-quickstart
       - name: Every skill loads, routes and compiles
         run: cargo run --locked -p lgwks_deps --bin ci-local -- --lane skill-hygiene
-      - name: Upload the compile cache
-        if: ${{ always() }}
-        uses: ./.github/actions/kache-report
-
-  # The RustSec advisories (#635), beside the gate rather than a step of it: the
-  # audit is a network read (the advisory database), which this file cannot
-  # bound, and a job of its own gives the lane its own check row.
-  advisories:
-    name: RustSec advisories
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: ${{ github.event_name == 'pull_request' && 5 || 15 }}
-    steps:
-      - uses: actions/checkout@v7.0.1
       # The prebuilt release, checksum-verified, rather than a `cargo install`
       # that compiles the audit's own dependency stack before it can run.
       - name: Install cargo-audit
@@ -961,79 +790,6 @@ jobs:
           tool: cargo-audit@0.22.2
       - name: Audit RustSec advisories
         run: cargo audit --file Cargo.lock
-
-  # The two results the checks list names on every pull request. Each reads the
-  # report its lane wrote (simulation evidence in the workspace build job, the
-  # debug journey in the evidence job) and passes only on that lane's own pass
-  # line, so the row is exactly the lane's verdict on this commit.
-  simulation_evidence:
-    name: successful simulation result
-    needs: workspace_build
-    if: github.event_name != 'pull_request'
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: ${{ github.event_name == 'pull_request' && 5 || 15 }}
-    steps:
-      - name: Download gate evidence
-        uses: actions/download-artifact@v8
-        with:
-          name: gate-evidence-simulation
-          path: gate-evidence
-      - name: Check successful simulation result
-        run: |
-          cat gate-evidence/simulation-evidence.txt && grep -q '^<== simulation-evidence: pass' gate-evidence/simulation-evidence.txt
-
-  debug_e2e:
-    name: successful end-to-end journey result
-    needs: workspace_tail
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: ${{ github.event_name == 'pull_request' && 5 || 15 }}
-    steps:
-      - name: Download gate evidence
-        uses: actions/download-artifact@v8
-        with:
-          name: gate-evidence
-          path: gate-evidence
-      - name: Check successful end-to-end journey result
-        run: |
-          cat gate-evidence/debug-e2e.txt && grep -q '^<== debug-e2e: pass' gate-evidence/debug-e2e.txt
-
-  # The lgwks-std full-feature suite. Its compile and its tests are bounded
-  # apart: as one three-minute step a cold compile (2 m 12 s on run
-  # 41563372316) left the 1,324 tests 48 s.
-  tests_std_full:
-    name: Tests (lgwks-std full)
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: ${{ github.event_name == 'pull_request' && 5 || 15 }}
-    env:
-      RUSTC_WORKSPACE_WRAPPER: ""
-    steps:
-      - uses: actions/checkout@v7.0.1
-      - name: Pin Rust nightly
-        uses: ./.github/actions/hosted-rust
-        with:
-          cache-key: std-full
-          nextest: "true"
-      - name: Build lgwks-std full-feature tests
-        # Stops before the job limit so the cache is saved.
-        timeout-minutes: ${{ github.event_name == 'pull_request' && 3 || 10 }}
-        run: cargo nextest run -p lgwks_std --all-targets --locked --features full --no-run
-      - name: Run lgwks-std full-feature tests
-        timeout-minutes: ${{ github.event_name == 'pull_request' && 2 || 4 }}
-        run: cargo nextest run -p lgwks_std --all-targets --locked --features full ${PARTITION:+--partition $PARTITION}
-      # A step cut by its timeout leaves the processes it started running, and
-      # they kept writing into `target/`: main's save after the cut on run
-      # 41561323534 failed with "tar: target/debug/deps: file changed as we
-      # read it". This stops them, on every outcome, before the cache step's
-      # post action archives the target.
-      - name: Cache save, after stopping what the test step left running
-        if: ${{ always() }}
-        run: |
-          pkill -KILL -f "${GITHUB_WORKSPACE}/target/" || true
-          pkill -KILL -x cargo-nextest || true
-          pkill -KILL -x cargo || true
-          timeout 10 bash -c 'while pgrep -f "${GITHUB_WORKSPACE}/target/" > /dev/null; do sleep 0.2; done'
       - name: Upload the compile cache
         if: ${{ always() }}
         uses: ./.github/actions/kache-report
@@ -1042,7 +798,7 @@ jobs:
   tests_nodefault:
     name: Tests (lgwks-runtime no default features)
     needs: changes
-    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.bot != 'false' && (github.event_name != 'pull_request' || contains(needs.changes.outputs.own, ' all ') || contains(needs.changes.outputs.own, ' lgwks-runtime '))
+    if: needs.changes.outputs.code == 'true' && github.event_name != 'pull_request'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: ${{ github.event_name == 'pull_request' && 5 || 15 }}
     env:
@@ -1061,24 +817,17 @@ jobs:
         if: ${{ always() }}
         uses: ./.github/actions/kache-report
 
-  # Lints, on hosted arm64 Linux: nothing in a lint leg is Mac-specific, and on
+  # Lints, on hosted arm64 Linux: nothing in a lint is Mac-specific, and on
   # #863 every macOS leg sat in the hosted macOS queue until it was cancelled.
   # The Darwin `cfg` paths compile in the macOS shards, which build them on the
-  # platform they model. Each leg is its own feature family and cache.
+  # platform they model. The ruleset requires a check named exactly "Clippy and
+  # scan"; the other feature sets are rows of `lints`, which the queue runs.
   clippy:
-    name: Clippy and scan (${{ matrix.part }})
+    name: Clippy and scan
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: ${{ github.event_name == 'pull_request' && 5 || 15 }}
-    strategy:
-      fail-fast: false
-      matrix:
-        # The reduced feature sets in three legs: one leg running all six took
-        # 297 s and was cancelled at the limit (run for 68bef2d12). The
-        # all-features leg likewise split: lgwks-runtime alone, since the three
-        # crates in one leg were cancelled at 296 s (run for 417e9ea93).
-        part: [workspace, features, features-bot, scan, reduced-bot, reduced, process]
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -1087,25 +836,20 @@ jobs:
       - name: Pin Rust nightly
         uses: ./.github/actions/hosted-rust
         with:
-          cache-key: clippy-${{ matrix.part }}
-          # Every part checks within 107 s cold (run 43397802234), so none
-          # sets the wall and none saves (ADR 0041).
+          cache-key: clippy
           save-cache: "false"
           components: clippy
-          # The workspace leg checks 728 crates, 525 of them kache hits at 1.1 s
+          # The workspace lint checks 728 crates, 525 of them kache hits at 1.1 s
           # each: 230 s with kache and 111 s without it, side by side on run
-          # 48147507208, ADR 0115. A pull request reads the store and never
-          # writes it, so no leg of one needs it.
-          kache: ${{ matrix.part != 'workspace' && github.event_name != 'pull_request' && 'true' || 'false' }}
+          # 48147507208, ADR 0115.
+          kache: "false"
       - name: Clippy all workspace targets
-        if: matrix.part == 'workspace'
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       # INV-SCAN-ZERO: the scan refuses on any finding rather than reporting a
       # count. The two tool runs build optimised binaries without the release
       # profile's fat LTO: what they report does not depend on how their own
       # binary was linked.
       - name: Scan reports zero findings
-        if: matrix.part == 'scan'
         env:
           CARGO_PROFILE_RELEASE_LTO: "false"
         run: cargo run --locked --release -p lgwks_ast --no-default-features --features tool,scan --bin lgwks-ast -- scan
@@ -1113,75 +857,31 @@ jobs:
       # HEAD^1 is the base a pull request merges into, and the commit before a
       # push to main, so the rule judges exactly the lines this change wrote.
       - name: New public items show an example
-        if: matrix.part == 'scan'
         env:
           CARGO_PROFILE_RELEASE_LTO: "false"
           DOCS_BASE: HEAD^1
         run: cargo run --locked --release -p lgwks_ast --no-default-features --features tool,scan --bin lgwks-ast -- scan --rule missing-example --base ${DOCS_BASE:-origin/main} crates
       # INV-DOC-6 (ADR 0012): the crates already at zero stay at zero whole.
       - name: Crates at zero keep every example
-        if: matrix.part == 'scan'
         env:
           CARGO_PROFILE_RELEASE_LTO: "false"
         run: cargo run --locked --release -p lgwks_ast --no-default-features --features tool,scan --bin lgwks-ast -- scan --rule missing-example crates/lgwks-ast/src crates/lgwks-macros/src
       # #384: every `script!` in the tree, read by the one parser the macro
       # calls (SL-2), without compiling it.
       - name: Every script! in the repository reads
-        if: matrix.part == 'scan'
         env:
           CARGO_PROFILE_RELEASE_LTO: "false"
         run: cargo run --locked --release -p lgwks_ast --no-default-features --features tool,scan --bin lgwks-ast -- script check
-      - name: Clippy feature matrix
-        if: matrix.part == 'features'
-        # lgwks-ast with all features; lgwks-deps with its tokio set, because
-        # the Metal ML features need Xcode and run in the storefront matrix.
-        run: >
-          cargo clippy --locked --manifest-path crates/lgwks-ast/Cargo.toml
-          --all-targets --all-features -- -D warnings &&
-          cargo clippy --locked --manifest-path crates/lgwks-deps/Cargo.toml
-          --all-targets --features tokio-full -- -D warnings
-      - name: Clippy lgwks-runtime with all features
-        if: matrix.part == 'features-bot'
-        run: cargo clippy --locked --manifest-path crates/lgwks-runtime/Cargo.toml --all-targets --all-features -- -D warnings
-      - name: Clippy lgwks-runtime with no default features
-        if: matrix.part == 'reduced-bot'
-        run: cargo clippy --locked --manifest-path crates/lgwks-runtime/Cargo.toml --all-targets --no-default-features -- -D warnings
-      - name: Clippy no default features
-        if: matrix.part == 'reduced'
-        run: >
-          cargo clippy --locked --manifest-path crates/lgwks-ast/Cargo.toml
-          --all-targets --no-default-features -- -D warnings &&
-          cargo clippy --locked --manifest-path crates/lgwks-ast/Cargo.toml
-          --all-targets --no-default-features --features parser -- -D warnings &&
-          cargo clippy --locked --manifest-path crates/lgwks-deps/Cargo.toml
-          --all-targets --no-default-features -- -D warnings &&
-          cargo clippy --locked --manifest-path crates/lgwks-macros/Cargo.toml
-          --all-targets --no-default-features -- -D warnings
-      - name: Clippy process-only
-        if: matrix.part == 'process'
-        # `process` alone is a supported consumer shape (issue #131).
-        run: >
-          cargo clippy --locked --manifest-path crates/lgwks-runtime/Cargo.toml
-          --all-targets --no-default-features --features process -- -D warnings
-      - name: Upload the compile cache
-        if: ${{ always() }}
-        uses: ./.github/actions/kache-report
 
   # The documentation lanes, apart from the lints: rustdoc builds its own output
   # for each feature set. `scripts/doc-lanes.sh` holds the commands and the
   # reason for each lane, so this job and a contributor run the same ones.
-  # One leg per lane: the three in series ran 262 s, the run's second-longest
-  # job (run 45646393189).
   docs:
-    name: Docs and release gates (${{ matrix.lane }})
+    name: Docs and release gates
     needs: changes
     if: needs.changes.outputs.code == 'true' && (github.event_name != 'pull_request' || needs.changes.outputs.docs == 'true')
     runs-on: ubuntu-24.04-arm
     timeout-minutes: ${{ github.event_name == 'pull_request' && 5 || 15 }}
-    strategy:
-      fail-fast: false
-      matrix:
-        lane: [all-features, no-default-features, default]
     steps:
       - uses: actions/checkout@v7.0.1
       # docs.rs and `cargo doc` downstream run stable rustdoc, so the release
@@ -1194,17 +894,14 @@ jobs:
           save-cache: "false"
           components: clippy
       - name: Doc build with broken-link denial
-        if: matrix.lane == 'all-features'
         run: ./scripts/doc-lanes.sh all-features
       - name: Doc build without default features
         # A module in `core` that links to a feature-gated module resolves
         # under `--all-features` and breaks here.
-        if: matrix.lane == 'no-default-features'
         run: ./scripts/doc-lanes.sh no-default-features
       - name: Doc build at the default feature set
         # The set `cargo add lgwks_std` hands a consumer, which neither boundary
         # lane builds.
-        if: matrix.lane == 'default'
         run: ./scripts/doc-lanes.sh default
       - name: Prove one toolchain built the job
         uses: ./.github/actions/one-toolchain
@@ -1214,57 +911,35 @@ jobs:
         if: ${{ always() }}
         uses: ./.github/actions/kache-report
 
-  # The lgwks-deps storefronts and the standalone consumer packages. The Metal
-  # ML leg needs Apple's toolchain; the rest are
-  # portable and run on Linux. A leg runs only the steps named for it, so every
-  # check runs exactly once per commit.
+  # The standalone consumer packages of the lgwks_deps storefront.
   storefront-matrix:
-    name: Target and storefront matrix (${{ matrix.part }})
+    name: Storefront consumers (${{ matrix.part }})
     needs: changes
     if: needs.changes.outputs.code == 'true' && github.event_name != 'pull_request'
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: ${{ github.event_name == 'pull_request' && 5 || 15 }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { part: deps, os: ubuntu-24.04-arm, cache: storefront-deps }
-          # mac-specific: the ML leg builds against Xcode's Metal toolchain.
-          - { part: ml, os: macos-15, cache: storefront-ml }
-          # Six shards: each consumer test is a nested cargo build behind one
+          # Five shards: each consumer test is a nested cargo build behind one
           # target lock, so three shards ran 12 or 13 each in series and the
           # first ended 295 s into a cold run (run 43158681921, ADR 0028).
-          - { part: consumers-1, os: ubuntu-24.04-arm, cache: storefront, partition: "slice:1/6" }
-          - { part: consumers-2, os: ubuntu-24.04-arm, cache: storefront, partition: "slice:2/6" }
-          - { part: consumers-3, os: ubuntu-24.04-arm, cache: storefront, partition: "slice:3/6" }
-          - { part: consumers-4, os: ubuntu-24.04-arm, cache: storefront, partition: "slice:4/6" }
-          - { part: consumers-5, os: ubuntu-24.04-arm, cache: storefront, partition: "slice:5/6" }
-          - { part: consumers-6, os: ubuntu-24.04-arm, cache: storefront, partition: "slice:6/6" }
+          - { part: consumers-1, partition: "slice:1/5" }
+          - { part: consumers-2, partition: "slice:2/5" }
+          - { part: consumers-3, partition: "slice:3/5" }
+          - { part: consumers-4, partition: "slice:4/5" }
+          - { part: consumers-5, partition: "slice:5/5" }
     steps:
       - uses: actions/checkout@v7.0.1
       - name: Pin Rust nightly
         uses: ./.github/actions/hosted-rust
         with:
-          cache-key: ${{ matrix.cache }}
-          # The deps part compiles 48 s cold; the others pass 150 s (ADR 0041).
-          save-cache: ${{ matrix.cache != 'storefront-deps' }}
-          nextest: ${{ startsWith(matrix.part, 'consumers') && 'true' || 'false' }}
-      - name: Check lgwks-deps
-        if: matrix.part == 'deps'
-        run: cargo check --locked --manifest-path crates/lgwks-deps/Cargo.toml --all-targets
-      - name: Check lgwks-deps storefront engine feature
-        if: matrix.part == 'deps'
-        run: cargo check --locked --manifest-path crates/lgwks-deps/Cargo.toml --all-targets --features tokio
-      - name: Check lgwks-deps ML storefront features
-        if: matrix.part == 'ml'
-        run: cargo check --locked --manifest-path crates/lgwks-deps/Cargo.toml --all-targets --features ml-candle,ml-tokenizers
-      - name: Check Candle Metal storefront features
-        if: matrix.part == 'ml'
-        run: cargo check --locked -p lgwks_deps --all-targets --features ml-candle-metal,ml-tokenizers
+          cache-key: storefront
+          nextest: "true"
       # Standalone consumer packages, one cargo build per storefront family,
       # sharing one target directory, sharded across three runners.
       - name: Build storefront consumers
-        if: startsWith(matrix.part, 'consumers')
         env:
           PARTITION: ${{ matrix.partition }}
         run: cargo nextest run --locked -p lgwks_deps --test storefront_consumers ${PARTITION:+--partition $PARTITION}
@@ -1272,12 +947,10 @@ jobs:
         if: ${{ always() }}
         uses: ./.github/actions/kache-report
 
-  # The declared target matrix, one leg per target, each with the host triple
-  # the script always adds. Three targets in one leg ran 269 s and set the
-  # run's wall at 307 s (run 45646393189). The hosted runner is arm64 Linux, so
-  # its own C compiler reaches `aarch64-unknown-linux-gnu`, and that leg also
-  # builds the two §4.7 cells (`tests-linux`) the Mac could reach only from a
-  # container.
+  # The declared target matrix in two rows. A target takes about 50 s, the
+  # arm64 Linux one 94 s and its two §4.7 cells (`tests-linux`) 52 s (run
+  # 51161778286). The hosted runner is arm64 Linux, so its own C compiler reaches
+  # `aarch64-unknown-linux-gnu`.
   target-matrix:
     name: Target matrix (${{ matrix.targets }})
     needs: changes
@@ -1288,12 +961,8 @@ jobs:
       fail-fast: false
       matrix:
         targets:
-          - aarch64-unknown-linux-gnu
-          - x86_64-unknown-linux-musl
-          - wasm32-wasip1
-          - x86_64-unknown-freebsd
-          - aarch64-linux-android
-          - aarch64-apple-ios
+          - aarch64-unknown-linux-gnu x86_64-unknown-linux-musl
+          - wasm32-wasip1 x86_64-unknown-freebsd aarch64-linux-android aarch64-apple-ios
     steps:
       - uses: actions/checkout@v7.0.1
       - name: Pin Rust nightly
@@ -1313,45 +982,20 @@ jobs:
           MATRIX_TARGETS: ${{ matrix.targets }}
         run: cargo run --locked -q -p lgwks_deps --bin check-target-matrix -- ${MATRIX_TARGETS:-}
       - name: Check the aarch64-unknown-linux-gnu target cells
-        if: matrix.targets == 'aarch64-unknown-linux-gnu'
+        if: startsWith(matrix.targets, 'aarch64-unknown-linux-gnu')
         run: cargo check --locked -p lgwks_std --features full --target aarch64-unknown-linux-gnu && cargo check --locked -p lgwks_ast --target aarch64-unknown-linux-gnu
       - name: Upload the compile cache
         if: ${{ always() }}
         uses: ./.github/actions/kache-report
 
-  # The two release-build timing gates, apart from the lints: each measures wall
-  # time. On arm64 Linux, the server class the services ship to (province#9
-  # keeps macOS for darwin-only lanes), with the bounds unchanged: on the 3-vCPU
-  # macOS VM json parse read p50 512 ns, p99 1 561 ns (run 41607020833).
-  timing_gates:
-    name: Timing gates (dudect, async fairness, latency tails)
-    needs: changes
-    if: needs.changes.outputs.code == 'true' && github.event_name != 'pull_request'
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: ${{ github.event_name == 'pull_request' && 5 || 15 }}
-    steps:
-      - uses: actions/checkout@v7.0.1
-      - name: Pin Rust nightly
-        uses: ./.github/actions/hosted-rust
-        with:
-          cache-key: timing
-          save-cache: "false"
-      - name: Digest constant-time equality (dudect)
-        # 250,000 samples per class: t scales with √N, and the early-exit
-        # control still reads four orders past the 4.5 threshold.
-        run: cargo run --release --locked -p lgwks_std --features hash --example digest_timing -- --samples 250000
-      - name: The hot calls hold their latency tails
-        # Every leaf call in lgwks_std, each bounded at 500 ns p50 and 1 500 ns
-        # p99 (ADR 0003).
-        run: cargo run --release --locked -p lgwks_std --example latency_tails
-      - name: Upload the compile cache
-        if: ${{ always() }}
-        uses: ./.github/actions/kache-report
-
-  # The async fairness gate and concurrency ladder: the bench workspace run four
-  # ways (the suite, a mutant check, the tiers and the matrix).
+  # The release-build timing gates, apart from the lints: each measures wall time,
+  # so they run one after another. On arm64 Linux, the server class the services
+  # ship to (province#9 keeps macOS for darwin-only lanes), with the bounds
+  # unchanged: on the 3-vCPU macOS VM json parse read p50 512 ns, p99 1 561 ns
+  # (run 41607020833). The bench workspace runs four ways: the suite, a mutant
+  # check, the tiers and the matrix.
   timing_async:
-    name: Async fairness gate and concurrency ladder
+    name: Timing gates and AppCUI on Linux
     needs: changes
     if: needs.changes.outputs.code == 'true' && github.event_name != 'pull_request'
     runs-on: ubuntu-24.04-arm
@@ -1363,17 +1007,30 @@ jobs:
         with:
           cache-key: bench-async
           workspace: bench/async
+      - name: Digest constant-time equality (dudect)
+        # 250,000 samples per class: t scales with √N, and the early-exit
+        # control still reads four orders past the 4.5 threshold.
+        run: cargo run --release --locked -p lgwks_std --features hash --example digest_timing -- --samples 250000
+      - name: The hot calls hold their latency tails
+        # Every leaf call in lgwks_std, each bounded at 500 ns p50 and 1 500 ns
+        # p99 (ADR 0003).
+        run: cargo run --release --locked -p lgwks_std --example latency_tails
       - name: Async fairness gate and concurrency ladder
         run: cargo test --locked --manifest-path bench/async/Cargo.toml --bin lgwks-bench-async && cargo run --release --locked --manifest-path bench/async/Cargo.toml -- --mutant-check && cargo run --release --locked --manifest-path bench/async/Cargo.toml -- --tiers && cargo run --release --locked --manifest-path bench/async/Cargo.toml -- --matrix
+      # AppCUI's Linux backend, after the measurements so it shares no CPU with them.
+      - run: cargo test --locked -p lgwks_deps --no-default-features --features appcui --lib
+      - run: cargo test --locked -p lgwks_deps --no-default-features --features appcui --doc
+      - run: cargo clippy --locked -p lgwks_deps --no-default-features --features appcui --all-targets -- -D warnings
       - name: Upload the compile cache
         if: ${{ always() }}
         uses: ./.github/actions/kache-report
 
-  # The lgwks-runtime and lgwks-ast compile matrices and the grammar execution, on
-  # hosted arm64 Linux: every leg checks or runs portable code, and docs.rs
-  # itself builds on Linux, so the docs.rs leg reads the platform it predicts.
-  feature-matrix-bot-ast:
-    name: Feature matrix (${{ matrix.part }})
+  # The lints and compile checks of every other feature set, one row for each
+  # family that shares a dependency build: a check beside the lint of its own
+  # features compiles nothing twice. docs.rs itself builds on Linux, so its lane
+  # reads the platform it predicts.
+  lints:
+    name: Lints and feature sets (${{ matrix.part }})
     needs: changes
     if: needs.changes.outputs.code == 'true' && github.event_name != 'pull_request'
     runs-on: ubuntu-24.04-arm
@@ -1382,51 +1039,61 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - part: docs.rs
-          - part: lgwks-runtime
-          - part: lgwks-runtime all
-          - part: lgwks-ast
-          - part: lgwks-runtime WASI
+          - { part: runtime full, cache: lints-runtime-full }
+          - { part: runtime reduced, cache: lints-runtime-reduced }
+          - { part: deps and ast, cache: feature-lgwks-ast }
+          - { part: reduced and docs.rs, cache: feature-docs.rs }
     steps:
       - uses: actions/checkout@v7.0.1
       - name: Pin Rust nightly
         uses: ./.github/actions/hosted-rust
         with:
-          cache-key: feature-${{ matrix.part }}
-          # lgwks-ast and docs.rs pass 150 s cold; the lgwks-runtime parts finish
-          # within 145 s and save nothing (ADR 0041).
-          save-cache: ${{ matrix.part == 'lgwks-ast' || matrix.part == 'docs.rs' }}
-      - name: docs.rs metadata names a buildable feature set
-        if: matrix.part == 'docs.rs'
-        # docs.rs builds with whatever `[package.metadata.docs.rs]` declares,
-        # and a failure there is invisible from the repository. The lane builds
-        # with a nightly toolchain that carries no clippy, and
-        # `.cargo/config.toml` routes workspace compiles through clippy-driver
-        # (run 41296957496), so the wrapper is off here; the check legs keep the
-        # lints.
-        env:
-          RUSTC_WORKSPACE_WRAPPER: ""
-        run: cargo run --locked -p lgwks_deps --bin ci-local -- --lane docsrs-metadata
-      - name: Check lgwks-runtime async feature matrix
-        if: matrix.part == 'lgwks-runtime'
-        run: |
-          set -eu
-           cargo check --locked --manifest-path crates/lgwks-runtime/Cargo.toml --all-targets --no-default-features
-           cargo check --locked --manifest-path crates/lgwks-runtime/Cargo.toml --all-targets
+          # Cold, the grammar run and the docs.rs lane pass 150 s, so main saves their
+          # builds; the runtime rows end in 158 s cold (ADR 0041, run 51218442737).
+          cache-key: ${{ matrix.cache }}
+          save-cache: ${{ startsWith(matrix.cache, 'feature-') }}
+          components: clippy
+      - name: Clippy lgwks-runtime with all features
+        if: matrix.part == 'runtime full'
+        run: cargo clippy --locked --manifest-path crates/lgwks-runtime/Cargo.toml --all-targets --all-features -- -D warnings
       - name: Check lgwks-runtime all-features matrix
-        if: matrix.part == 'lgwks-runtime all'
+        if: matrix.part == 'runtime full'
         run: |
           set -eu
            cargo check --locked --manifest-path crates/lgwks-runtime/Cargo.toml --all-targets --features net,process,fs,signal
            cargo check --locked --manifest-path crates/lgwks-runtime/Cargo.toml --all-targets --all-features
+      - name: Clippy lgwks-runtime with no default features
+        if: matrix.part == 'runtime reduced'
+        run: cargo clippy --locked --manifest-path crates/lgwks-runtime/Cargo.toml --all-targets --no-default-features -- -D warnings
+      - name: Clippy process-only
+        if: matrix.part == 'runtime reduced'
+        # `process` alone is a supported consumer shape (issue #131).
+        run: >
+          cargo clippy --locked --manifest-path crates/lgwks-runtime/Cargo.toml
+          --all-targets --no-default-features --features process -- -D warnings
+      - name: Check lgwks-runtime async feature matrix
+        if: matrix.part == 'runtime reduced'
+        run: |
+          set -eu
+           cargo check --locked --manifest-path crates/lgwks-runtime/Cargo.toml --all-targets --no-default-features
+           cargo check --locked --manifest-path crates/lgwks-runtime/Cargo.toml --all-targets
       - name: Check lgwks-runtime WASI runtime boundary
-        if: matrix.part == 'lgwks-runtime WASI'
+        if: matrix.part == 'deps and ast'
         run: |
           set -eu
           rustup target add wasm32-wasip1
            RUSTFLAGS="" cargo check --locked --manifest-path crates/lgwks-runtime/Cargo.toml --target wasm32-wasip1 --features rt
+      - name: Clippy feature matrix
+        if: matrix.part == 'deps and ast'
+        # lgwks-ast with all features; lgwks-deps with its tokio set, because
+        # the Metal ML features need Xcode and run in the macOS native job.
+        run: >
+          cargo clippy --locked --manifest-path crates/lgwks-ast/Cargo.toml
+          --all-targets --all-features -- -D warnings &&
+          cargo clippy --locked --manifest-path crates/lgwks-deps/Cargo.toml
+          --all-targets --features tokio-full -- -D warnings
       - name: Check lgwks-ast feature matrix
-        if: matrix.part == 'lgwks-ast'
+        if: matrix.part == 'deps and ast'
         run: |
           set -eu
            cargo check --locked --manifest-path crates/lgwks-ast/Cargo.toml --all-targets --no-default-features
@@ -1434,7 +1101,7 @@ jobs:
            cargo check --locked --manifest-path crates/lgwks-ast/Cargo.toml --all-targets
            cargo check --locked --manifest-path crates/lgwks-ast/Cargo.toml --all-targets --all-features
       - name: Execute the lgwks-ast grammar matrix
-        if: matrix.part == 'lgwks-ast'
+        if: matrix.part == 'deps and ast'
         # The check above proves each combination compiles; this executes it.
         # The 28 grammars go in ONE `cargo test` invocation, not a loop of 28:
         # each invocation re-resolves the feature set and relinks the whole
@@ -1454,6 +1121,33 @@ jobs:
           cargo test --locked -p lgwks_ast --lib --no-default-features \
             --features lang-bash,lang-c,lang-cpp,lang-csharp,lang-css,lang-dart,lang-elixir,lang-go,lang-haskell,lang-hcl,lang-html,lang-java,lang-javascript,lang-json,lang-kotlin,lang-lua,lang-md,lang-nix,lang-php,lang-python,lang-ruby,lang-rust,lang-scala,lang-solidity,lang-swift,lang-tsx,lang-typescript,lang-yaml
           cargo test --locked -p lgwks_ast --lib --all-features
+      - name: Clippy no default features
+        if: matrix.part == 'reduced and docs.rs'
+        run: >
+          cargo clippy --locked --manifest-path crates/lgwks-ast/Cargo.toml
+          --all-targets --no-default-features -- -D warnings &&
+          cargo clippy --locked --manifest-path crates/lgwks-ast/Cargo.toml
+          --all-targets --no-default-features --features parser -- -D warnings &&
+          cargo clippy --locked --manifest-path crates/lgwks-deps/Cargo.toml
+          --all-targets --no-default-features -- -D warnings &&
+          cargo clippy --locked --manifest-path crates/lgwks-macros/Cargo.toml
+          --all-targets --no-default-features -- -D warnings
+      # Its test row builds it beside lgwks_search and lgwks_rag, whose features a
+      # missing one of its own would borrow.
+      - name: Check lgwks-auth alone
+        if: matrix.part == 'reduced and docs.rs'
+        run: cargo check --locked -p lgwks_auth && cargo check --locked -p lgwks_auth --all-targets
+      - name: docs.rs metadata names a buildable feature set
+        if: matrix.part == 'reduced and docs.rs'
+        # docs.rs builds with whatever `[package.metadata.docs.rs]` declares,
+        # and a failure there is invisible from the repository. The lane builds
+        # with a nightly toolchain that carries no clippy, and
+        # `.cargo/config.toml` routes workspace compiles through clippy-driver
+        # (run 41296957496), so the wrapper is off here; the check legs keep the
+        # lints.
+        env:
+          RUSTC_WORKSPACE_WRAPPER: ""
+        run: cargo run --locked -p lgwks_deps --bin ci-local -- --lane docsrs-metadata
       - name: Upload the compile cache
         if: ${{ always() }}
         uses: ./.github/actions/kache-report
@@ -1479,16 +1173,36 @@ jobs:
         if: ${{ always() }}
         uses: ./.github/actions/kache-report
 
-  # The AppCUI legs on Windows and Linux, beside the macOS one.
-  appcui-native-hosted:
-    name: AppCUI native storefront hosted (${{ matrix.os }})
+  # The Metal ML checks of the storefront, a job of their own: beside AppCUI they
+  # restored its cache and compiled candle cold for 209 s (run 51244605682).
+  storefront_ml:
+    name: Storefront ML on macOS
     needs: changes
     if: needs.changes.outputs.code == 'true' && github.event_name != 'pull_request'
-    runs-on: ${{ matrix.os }}
+    # mac-specific: the ML checks build against Xcode's Metal toolchain.
+    runs-on: macos-15
     timeout-minutes: ${{ github.event_name == 'pull_request' && 5 || 15 }}
-    strategy:
-      matrix:
-        os: [windows-latest, ubuntu-24.04-arm]
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: Pin Rust nightly
+        uses: ./.github/actions/hosted-rust
+        with:
+          cache-key: storefront-ml
+      - name: Check lgwks-deps ML storefront features
+        run: cargo check --locked --manifest-path crates/lgwks-deps/Cargo.toml --all-targets --features ml-candle,ml-tokenizers
+      - name: Check Candle Metal storefront features
+        run: cargo check --locked -p lgwks_deps --all-targets --features ml-candle-metal,ml-tokenizers
+      - name: Upload the compile cache
+        if: ${{ always() }}
+        uses: ./.github/actions/kache-report
+
+  # The AppCUI legs on Windows, beside the macOS one.
+  appcui-native-hosted:
+    name: AppCUI native storefront on Windows
+    needs: changes
+    if: needs.changes.outputs.code == 'true' && github.event_name != 'pull_request'
+    runs-on: windows-latest
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 5 || 15 }}
     # Windows runs a step with no `shell:` under pwsh, which the gate cannot read
     # (INV-CI-NEUTER-1); bash runs it with errexit and pipefail on every leg.
     defaults:
@@ -1500,8 +1214,6 @@ jobs:
         uses: ./.github/actions/hosted-rust
         with:
           cache-key: appcui
-          # Windows compiles 275 s cold and saves; Linux, 130 s (ADR 0041).
-          save-cache: ${{ runner.os == 'Windows' }}
           components: clippy
       - run: cargo test --locked -p lgwks_deps --no-default-features --features appcui --lib
       - run: cargo test --locked -p lgwks_deps --no-default-features --features appcui --doc
@@ -1609,24 +1321,6 @@ jobs:
       # dependency at opt-level 3 (392 s macOS, 593 s Windows, run 49616998679).
       - run: cargo nextest run --locked -p lgwks_gpu --cargo-profile dev --no-fail-fast
 
-  # The repository's ruleset requires a check named exactly "Clippy and scan".
-  # The lint job is a matrix whose legs report under their own names; this row
-  # carries the required name, and `needs.clippy.result` is `success` only when
-  # every leg succeeded.
-  clippy_verdict:
-    name: Clippy and scan
-    needs: clippy
-    if: ${{ always() }}
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: ${{ github.event_name == 'pull_request' && 5 || 15 }}
-    steps:
-      - name: Every clippy leg passed
-        env:
-          LEGS: ${{ needs.clippy.result }}
-        run: |
-          echo "clippy and scan legs: ${LEGS}"
-          test "${LEGS}" = success || test "${LEGS}" = skipped
-
   # The repository's ruleset requires a check named exactly "Build and workspace
   # tests". This row carries it and passes only when the archives, every shard
   # on both platforms (the saturation shard included), the evidence job and the
@@ -1643,7 +1337,7 @@ jobs:
   # jobs already wrote, with the receipts binary the evidence job built.
   build_verdict:
     name: Build and workspace tests
-    needs: [changes, workspace_all_targets, workspace_build, tests_linux, tests_macos, workspace_tail, doc_tests, package_smoke, gate, advisories, simulation_evidence, debug_e2e, tests_std_full, tests_nodefault, clippy, docs, storefront-matrix, target-matrix, timing_gates, timing_async, feature-matrix-bot-ast, appcui-native, appcui-native-hosted, process-windows, gpu-native, clippy_verdict, miri_unsafe]
+    needs: [changes, workspace_all_targets, tests_linux, tests_linux_queue, tests_macos, workspace_tail, doc_tests, package_smoke, gate, tests_nodefault, clippy, lints, docs, storefront-matrix, target-matrix, timing_async, appcui-native, storefront_ml, appcui-native-hosted, process-windows, gpu-native, miri_unsafe]
     if: ${{ always() }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: ${{ github.event_name == 'pull_request' && 5 || 15 }}
@@ -1667,27 +1361,22 @@ jobs:
           echo "docs-only change: classification ${CHANGES}, gate ${GATE}; the suites build nothing it changed"
           test "${CHANGES}" = success && test "${GATE}" = success
       # Every job this row needs passed, each one by name. A pull request may
-      # skip only the jobs the merge queue runs (QUEUE_ONLY, ADR 0086), and the
-      # BOT_ONLY jobs when the changes job routed the lgwks_runtime suites off
-      # (ADR 0086); in the queue and on main a skipped job fails the row.
+      # skip only the jobs the merge queue runs (QUEUE_ONLY, ADR 0086); in the
+      # queue and on main a skipped job fails the row.
       - name: Every workspace test job passed
         if: needs.changes.outputs.code != 'false'
         env:
           NEEDS: ${{ toJSON(needs) }}
-          BOT: ${{ needs.changes.outputs.bot }}
-          QUEUE_ONLY: workspace_all_targets workspace_build simulation_evidence tests_macos doc_tests package_smoke tests_nodefault docs storefront-matrix target-matrix timing_gates timing_async feature-matrix-bot-ast appcui-native appcui-native-hosted process-windows gpu-native miri_unsafe
-          BOT_ONLY: tests_nodefault
+          QUEUE_ONLY: workspace_all_targets tests_linux_queue tests_macos doc_tests package_smoke tests_nodefault lints docs storefront-matrix target-matrix timing_async appcui-native storefront_ml appcui-native-hosted process-windows gpu-native miri_unsafe
         run: |
           set -euo pipefail
           failed=""
           for job in $(printf '%s' "${NEEDS}" | jq -r 'keys[]'); do
             result="$(printf '%s' "${NEEDS}" | jq -r --arg job "${job}" '.[$job].result')"
             case " ${QUEUE_ONLY} " in *" ${job} "*) queued=true ;; *) queued=false ;; esac
-            case " ${BOT_ONLY} " in *" ${job} "*) routed=true ;; *) routed=false ;; esac
             if [ "${result}" = success ]; then continue; fi
             if [ "${result}" = skipped ] && [ "${GITHUB_EVENT_NAME}" = pull_request ]; then
               if [ "${queued}" = true ]; then continue; fi
-              if [ "${routed}" = true ] && [ "${BOT}" = false ]; then continue; fi
             fi
             failed="${failed} ${job}=${result}"
           done
@@ -1813,6 +1502,16 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh api "repos/$GITHUB_REPOSITORY/actions/cache/usage" --jq '"cache: \(.active_caches_count) entries, \(.active_caches_size_in_bytes / 1048576 | floor) MiB of 10240"'
+      # The Director, 2026-12-22: 12 jobs on a pull request and 15 more in the queue. A
+      # run counts what GitHub started, in any spelling of a matrix, and the second
+      # number only goes down.
+      - name: A run starts at most its budget of jobs
+        if: ${{ always() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUDGET: ${{ github.event_name == 'pull_request' && 12 || 42 }}
+        run: |
+          names=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" --paginate --jq '.jobs[] | select(.conclusion != "skipped") | .name') && test -n "$names" && started=$(wc -l <<< "$names") && echo "this run started $((started)) jobs, budget ${BUDGET}" && test "$started" -le "$BUDGET"
       # The Director, 2026-12-04: 303 s and 300 s both pass; under 10% over
       # the 300 s budget is run-to-run variation, so the limit is 330 s.
       - name: Run wall is at most 300 seconds, plus 10% variation

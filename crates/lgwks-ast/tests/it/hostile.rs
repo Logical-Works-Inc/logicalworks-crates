@@ -219,14 +219,60 @@ fn refusal_name(error: &ParseError) -> String {
 
 // ── Typed refusals, in process ──────────────────────────────────────────────
 
+/// How many threads share the grammars: a hosted runner has four cores.
+const SHARES: usize = 4;
+
+/// What one share of the grammars answered: shapes checked, byte-ceiling tilings
+/// accepted, and tilings refused for syntax.
+type Tally = (usize, usize, usize);
+
 #[test]
 /// Every adversarial shape of every compiled grammar answers with a `ParseError`
 /// or a tree, and never with a panic, a hang or a silent empty answer.
-fn every_adversarial_shape_answers_typed() {
+fn every_adversarial_shape_answers_typed() -> TestResult {
+    let tallies = std::thread::scope(|scope| -> Result<Vec<Tally>, &'static str> {
+        // Every share is started before the first is joined, so they overlap.
+        let mut shares = Vec::with_capacity(SHARES);
+        for share in 0..SHARES {
+            shares.push(scope.spawn(move || adversarial_answers(share)));
+        }
+        let mut tallies = Vec::with_capacity(SHARES);
+        for share in shares {
+            match share.join() {
+                Ok(tally) => tallies.push(tally),
+                Err(_panicked) => return Err("a share of the grammars panicked"),
+            }
+        }
+        Ok(tallies)
+    })?;
+    let total = |part: fn(&Tally) -> usize| tallies.iter().map(part).sum::<usize>();
+    let checked = total(|tally| tally.0);
+    let tilings_accepted = total(|tally| tally.1);
+    let tilings_refused_for_syntax = total(|tally| tally.2);
+    assert!(
+        checked >= 4 * 3,
+        "only {checked} shapes were checked; the default build compiles 7 grammars \
+         and four shapes each"
+    );
+    // The byte-ceiling shape must be able to succeed, or the family would only
+    // ever be measuring refusals and a bound that refused everything would pass.
+    // Tiling is not sound for every grammar, so this is a count over the
+    // grammars whose unit of source concatenates, not over all of them.
+    assert!(
+        tilings_accepted >= 3,
+        "only {tilings_accepted} grammars accepted a full-ceiling tiling of their own valid \
+         source, and {tilings_refused_for_syntax} refused it for syntax; the byte-ceiling shape \
+         is not proving that a 2 MiB source can be parsed"
+    );
+    Ok(())
+}
+
+/// Judges every shape of each [`SHARES`]th grammar, from the `share`th on.
+fn adversarial_answers(share: usize) -> Tally {
     let mut checked = 0_usize;
     let mut tilings_refused_for_syntax = 0_usize;
     let mut tilings_accepted = 0_usize;
-    for &language in Language::ALL {
+    for &language in Language::ALL.iter().skip(share).step_by(SHARES) {
         for shape in adversarial_shapes(language) {
             let Some(source) = shape.source.as_deref() else {
                 continue;
@@ -307,21 +353,7 @@ fn every_adversarial_shape_answers_typed() {
             checked = checked.saturating_add(1);
         }
     }
-    assert!(
-        checked >= 4 * 3,
-        "only {checked} shapes were checked; the default build compiles 7 grammars \
-         and four shapes each"
-    );
-    // The byte-ceiling shape must be able to succeed, or the family would only
-    // ever be measuring refusals and a bound that refused everything would pass.
-    // Tiling is not sound for every grammar, so this is a count over the
-    // grammars whose unit of source concatenates, not over all of them.
-    assert!(
-        tilings_accepted >= 3,
-        "only {tilings_accepted} grammars accepted a full-ceiling tiling of their own valid \
-         source, and {tilings_refused_for_syntax} refused it for syntax; the byte-ceiling shape \
-         is not proving that a 2 MiB source can be parsed"
-    );
+    (checked, tilings_accepted, tilings_refused_for_syntax)
 }
 
 #[test]

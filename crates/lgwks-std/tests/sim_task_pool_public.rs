@@ -8,9 +8,8 @@
 //! in flight reports what is left and a later one joins it, and a closed pool
 //! refuses both entry points while a sibling pool keeps admitting work.
 //!
-//! The binary stands beside `tests/it` because the journey shuts its pool down,
-//! and its cargo test name is `sim_task_pool_public`, which the
-//! simulation-evidence lane counts. One journey, one seed, in order:
+//! The binary stands beside `tests/it` because the journey shuts its pool down.
+//! One journey, one seed, in order:
 //!
 //! 1. `BlockingPool::with_threads(ceiling)` fixes the ceiling; zero is refused.
 //! 2. A seeded burst runs through `try_spawn_blocking`, every job returning its

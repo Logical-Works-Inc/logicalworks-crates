@@ -36,9 +36,19 @@ Heap accounting is the `heap-accounting` feature of the `lgwks_deps` storefront 
 - It forked a `sleep` that outlived its shell. `exec` it, or kill the group.
 - Its heap grew across runs: a cycle, a forgotten value or a cache that only grows.
 
+## What earns a test
+
+- It calls the public API or the shipped binary, and it fails when a promise to the user breaks.
+- It expects a value written in the test, never one the code or a helper computed.
+- One behaviour is one short test. Another seed goes in the same test's range, never in a copy.
+- A refactor that keeps the behaviour changes no test.
+- It tests our code. A test of the harness, a fake or a workflow file proves nothing to a user.
+
+No count or share of tests is owed. `crates/lgwks-runtime/tests/it/sim_app_edge.rs` shows the shape over a real socket.
+
 ## Simulations
 
-At least half of the tests are `sim_*`, and the `simulation-evidence` lane refuses a change that adds tests below that share. A simulation is a seeded scenario over real code. The harness is `crates/lgwks-runtime/tests/sim/mod.rs`.
+Simulate where the behaviour depends on order, time or faults. A simulation is a seeded scenario over real code. The harness is `crates/lgwks-runtime/tests/sim/mod.rs`.
 
 - One `u64` seed derives everything: the fault schedule (`Faults::for_seed`), the tenant count, the partition windows and every later draw. The generator is xoshiro256 and the hash is FNV-1a, written out, so a lockfile bump cannot change a replay.
 - Time is a tick counter that only the scenario moves. The wall clock is never read.
@@ -82,6 +92,6 @@ Modelled on `Scope::with_clock(tenant, clock)` and `Scope::clock()` in `crates/l
 
 ## Before you say done
 
-- [ ] The new tests are at least half `sim_*`, and each names its bug.
+- [ ] Each new test names its bug, and it failed when you broke the code.
 - [ ] Each failure path asserts its exact variant, not a message.
 - [ ] The nextest filter for the crate passes, and the run left no residue.

@@ -65,15 +65,15 @@ fn the_doc_tests_hold_no_job_but_the_verdict() -> TestResult {
     let cases = [
         (
             "doc-path-journey-waits",
-            "    needs: workspace_tail\n",
-            "    needs: [workspace_tail, doc_tests]\n",
-            "debug_e2e waits on doc_tests, which runs the doc tests: only build_verdict may (#1095)",
+            "  package_smoke:\n    name: Package smoke\n    needs: changes\n",
+            "  package_smoke:\n    name: Package smoke\n    needs: [changes, doc_tests]\n",
+            "package_smoke waits on doc_tests, which runs the doc tests: only build_verdict may (#1095)",
         ),
         (
             "doc-path-shared-key",
             "cache-key: doc-tests\n",
-            "cache-key: workspace\n",
-            "doc_tests's cache key workspace is also workspace_build's: the first saver owns the entry (#1095)",
+            "cache-key: all-targets\n",
+            "doc_tests's cache key all-targets is also workspace_all_targets's: the first saver owns the entry (#1095)",
         ),
         (
             "doc-path-no-key",
@@ -99,35 +99,35 @@ fn the_doc_tests_hold_no_job_but_the_verdict() -> TestResult {
 /// Catches a sliced shard that loses tests without a sound. nextest's
 /// `--partition slice:N/M` runs only the Nth of M parts, so a slice row
 /// dropped, named twice, or cut two ways leaves tests that no job runs, and
-/// every job still ends green. bot-it-g7 became two slices after a slow
+/// every job still ends green. A runtime group became two slices after a slow
 /// runner cancelled it at its 5 minute cap (run 45399189913).
 #[test]
 fn every_sliced_archive_runs_each_slice_once() -> TestResult {
-    let second = "archive: bot-it-g7, it_group: g7, partition: \"slice:2/2\"";
+    let last = "archive: workspace, partition: \"slice:2/2\"";
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let ci = fs::read_to_string(repo.join(WORKFLOW))?;
     let row = ci
         .lines()
-        .find(|line| line.contains(second))
-        .ok_or("the second g7 slice must exist")?;
+        .find(|line| line.contains(last))
+        .ok_or("the last workspace slice must exist")?;
     let cases = [
         (
             "slices-twice",
-            second.to_owned(),
-            second.replacen("2/2", "1/2", 1),
-            "runs bot-it-g7 g7 as slices [1, 1] of 2",
+            last.to_owned(),
+            last.replacen("2/2", "1/2", 1),
+            "runs workspace as slices [1, 1] of 2",
         ),
         (
             "slices-dropped",
             format!("{row}\n"),
             String::new(),
-            "runs bot-it-g7 g7 as slices [1] of 2",
+            "runs workspace as slices [1] of 2",
         ),
         (
             "slices-two-cuts",
-            second.to_owned(),
-            second.replacen("2/2", "2/3", 1),
-            "cuts bot-it-g7 g7 [2, 3] ways at once",
+            last.to_owned(),
+            last.replacen("2/2", "2/3", 1),
+            "cuts workspace [2, 3] ways at once",
         ),
     ];
     for (case, from, to, named) in cases {

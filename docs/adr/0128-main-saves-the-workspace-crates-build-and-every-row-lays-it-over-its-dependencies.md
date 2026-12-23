@@ -94,5 +94,5 @@ Refines ADR 0086 (one compile cache) and ADR 0127 (the CI routes). Keeps both.
 ## Verification
 
 `the_layer_packs_every_workspace_unit_and_no_dependency`, `the_layer_lays_over_the_dependency_build_and_only_a_saving_run_names_it`,
-`a_job_without_a_layer_to_save_packs_nothing`, `an_it_group_row_never_reads_another_groups_layer`,
-`the_pruner_keeps_the_newest_layer_of_each_family_and_sheds_layers_before_failing`, the `gate-parity` lane.
+`a_job_without_a_layer_to_save_packs_nothing`, `an_it_group_row_never_reads_another_groups_layer`, the `gate-parity` lane.
+No test holds the order in which the pruner sheds layers.
