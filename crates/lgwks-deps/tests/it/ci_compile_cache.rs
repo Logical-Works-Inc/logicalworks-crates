@@ -311,7 +311,7 @@ const CONTROLS: [(&str, &str, &str, &str); 18] = [
     ),
     (
         "workflow",
-        "          kache: \"false\"\n",
+        "          # 48147507208, ADR 0115.\n          kache: \"false\"\n",
         "",
         "job clippy compiles but never reports its cache",
     ),
