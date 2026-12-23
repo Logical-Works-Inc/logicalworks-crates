@@ -259,11 +259,8 @@ fn a_flag_the_binary_does_not_know_is_never_handed_to_rustup_or_cargo_as_a_targe
             if let Some(line) = handed {
                 return refuse(format!("{args:?}: the flag reached a tool: {line}"));
             }
-            if flag.is_empty() && run.passed {
-                return refuse(format!(
-                    "{args:?}: an empty target was checked: {:?}",
-                    run.log
-                ));
+            if run.passed {
+                return refuse(format!("{args:?}: exited 0 after {:?}", run.log));
             }
         }
     }

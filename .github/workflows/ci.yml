@@ -782,9 +782,14 @@ jobs:
           path: target/cargo-timings/cargo-timing.html
           if-no-files-found: error
           retention-days: 7
+      # These two lint as they check: the config's wrapper, which this job turns off.
       - name: Check lgwks-deps
+        env:
+          RUSTC_WORKSPACE_WRAPPER: clippy-driver
         run: cargo check --locked --manifest-path crates/lgwks-deps/Cargo.toml --all-targets
       - name: Check lgwks-deps storefront engine feature
+        env:
+          RUSTC_WORKSPACE_WRAPPER: clippy-driver
         run: cargo check --locked --manifest-path crates/lgwks-deps/Cargo.toml --all-targets --features tokio
       # The bot shards name their test targets; a target added to the crate and
       # named in no shard would never run, so the job refuses it.
@@ -1193,7 +1198,7 @@ jobs:
            cargo check --locked --manifest-path crates/lgwks-runtime/Cargo.toml --all-targets --no-default-features
            cargo check --locked --manifest-path crates/lgwks-runtime/Cargo.toml --all-targets
       - name: Check lgwks-runtime WASI runtime boundary
-        if: matrix.part == 'runtime reduced'
+        if: matrix.part == 'deps and ast'
         run: |
           set -eu
           rustup target add wasm32-wasip1
@@ -1201,7 +1206,7 @@ jobs:
       - name: Clippy feature matrix
         if: matrix.part == 'deps and ast'
         # lgwks-ast with all features; lgwks-deps with its tokio set, because
-        # the Metal ML features need Xcode and run in the storefront matrix.
+        # the Metal ML features need Xcode and run in the macOS native job.
         run: >
           cargo clippy --locked --manifest-path crates/lgwks-ast/Cargo.toml
           --all-targets --all-features -- -D warnings &&
@@ -1247,6 +1252,11 @@ jobs:
           --all-targets --no-default-features -- -D warnings &&
           cargo clippy --locked --manifest-path crates/lgwks-macros/Cargo.toml
           --all-targets --no-default-features -- -D warnings
+      # Its test row builds it beside lgwks_search and lgwks_rag, whose features a
+      # missing one of its own would borrow.
+      - name: Check lgwks-auth alone
+        if: matrix.part == 'reduced and docs.rs'
+        run: cargo check --locked -p lgwks_auth --all-targets
       - name: docs.rs metadata names a buildable feature set
         if: matrix.part == 'reduced and docs.rs'
         # docs.rs builds with whatever `[package.metadata.docs.rs]` declares,
@@ -1269,9 +1279,6 @@ jobs:
     # mac-specific: AppCUI's macOS terminal backend, gpui's Metal backend, and Xcode's Metal toolchain for ML.
     runs-on: macos-15
     timeout-minutes: ${{ github.event_name == 'pull_request' && 5 || 15 }}
-    env:
-      # The timed gpui build measures rustc, not the clippy-driver the config wraps it in.
-      RUSTC_WORKSPACE_WRAPPER: ""
     steps:
       - uses: actions/checkout@v7.0.1
       - name: Pin Rust nightly
@@ -1292,6 +1299,9 @@ jobs:
       # Unnamed, as the hosted AppCUI job's steps: a platform row no local lane runs.
       # Cargo's timing report is uploaded beside the wall time, so the next cut is measured.
       - shell: bash
+        env:
+          # The timed build measures rustc, not the clippy-driver the config wraps it in.
+          RUSTC_WORKSPACE_WRAPPER: ""
         run: |
           start=${SECONDS}
           cargo build --locked -p lgwks_gpu --all-targets --timings
@@ -1309,6 +1319,8 @@ jobs:
       # The dev profile reuses the timed build above; the test profile rebuilt every
       # dependency at opt-level 3 (392 s macOS, 593 s Windows, run 49616998679).
       - run: cargo nextest run --locked -p lgwks_gpu --cargo-profile dev --no-fail-fast
+        env:
+          RUSTC_WORKSPACE_WRAPPER: ""
       - name: Check lgwks-deps ML storefront features
         run: cargo check --locked --manifest-path crates/lgwks-deps/Cargo.toml --all-targets --features ml-candle,ml-tokenizers
       - name: Check Candle Metal storefront features

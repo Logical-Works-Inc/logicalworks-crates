@@ -168,6 +168,7 @@ priority = 100
 [[profile.default.overrides]]
 filter = 'package(lgwks_ast) & binary(it) & test(/^hostile::/)'
 slow-timeout = { period = "120s", terminate-after = 2 }
+priority = 40
 
 # The seeded family: 96 seeds per test, each a real parse. Same reasoning, one
 # period shorter because no test here owns a child process.
@@ -380,6 +381,14 @@ store-success-output = false
 [[profile.ci.overrides]]
 platform = 'cfg(target_os = "macos")'
 default-filter = 'not (binary(sim_review_path) | (package(lgwks_runtime) & binary(it) & test(/^sim_scale::/)))'
+
+# ADR 0127: equal priorities start in the order of their names, so the VBA codec's
+# simulations, 43 to 67 s each and in the last crate by name, started after every
+# other one and ended each slice alone: slice 2 ran 140 s on 112 s of work a core
+# (run 51215787738). They start first, with the 33 s `hostile` test above.
+[[profile.default.overrides]]
+filter = 'package(lgwks_std) & binary(it) & test(/^sim_legacy_vba_/)'
+priority = 40
 
 # ADR 0127: a workspace slice holds its tests by count, and its few 50 to 72 s
 # simulations decide its wall. Queue run 51096454425: slice 6 held 494 s of

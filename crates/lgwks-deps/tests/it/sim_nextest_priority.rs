@@ -25,10 +25,12 @@ use crate::sim::{Rng, Trace};
 const PLAIN: u32 = 0;
 /// A simulation of the three crates the new override names.
 const SIMULATION: u32 = 1;
+/// A long test an earlier override starts at priority 40, ahead of its peers.
+const LONG: u32 = 2;
 /// A test an earlier override puts first at priority 50.
-const RELEASE: u32 = 2;
+const RELEASE: u32 = 3;
 /// A test an earlier override puts first at priority 100.
-const EXCLUSIVE: u32 = 3;
+const EXCLUSIVE: u32 = 4;
 
 /// The fixtures the journey runs: a seed, and whether the slices run under the
 /// filter `ci.yml` gives the workspace job (no storefront binary, no
@@ -58,7 +60,9 @@ const TARGETS: [(&str, &[&str]); 6] = [
 /// crate, the test binary (`*` for any, empty for the lib), the starts of the
 /// names it keeps (empty: every name) and the tier it keeps them at. The first
 /// row that fits a test wins.
-const EARLIER: [(&str, &str, &[&str], u32); 10] = [
+const EARLIER: [(&str, &str, &[&str], u32); 12] = [
+    ("lgwks_std", "it", &["sim_legacy_vba_"], LONG),
+    ("lgwks_ast", "it", &["hostile::"], LONG),
     (
         "lgwks_deps",
         "storefront_consumers",
@@ -552,7 +556,7 @@ fn sim_the_fixture_a_seed_draws_replays_and_covers_every_tier() -> Result<(), Fa
         |rng: &mut Rng, trace: &mut Trace| {
             let cases = catalog(rng)?;
             let tiers: BTreeSet<u32> = cases.iter().map(|case| case.tier).collect();
-            if tiers != BTreeSet::from([PLAIN, SIMULATION, RELEASE, EXCLUSIVE]) {
+            if tiers != BTreeSet::from([PLAIN, SIMULATION, LONG, RELEASE, EXCLUSIVE]) {
                 return refuse(format!("the catalog holds tiers {tiers:?}"));
             }
             for case in &cases {

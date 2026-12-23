@@ -13,6 +13,7 @@ use std::path::Path;
 
 use crate::replay::{Failure, refuse, replay_sweep};
 use crate::sim::{Rng, Trace};
+use crate::workflow_text::unaliased;
 
 const SEEDS: u64 = 256;
 
@@ -39,7 +40,9 @@ fn inline_items(value: &str) -> Option<usize> {
     )
 }
 
-/// Every job under `jobs:`, with its matrix expanded.
+/// Every job under `jobs:`, with its matrix expanded. A `strategy:` or `matrix:`
+/// written on one line, or through an alias, is refused: read as no matrix, it
+/// would count as one job.
 fn jobs(text: &str) -> Result<Vec<Job>, Failure> {
     let mut found: Vec<Job> = Vec::new();
     let (mut inside, mut matrix) = (false, false);
@@ -62,6 +65,10 @@ fn jobs(text: &str) -> Result<Vec<Job>, Failure> {
         axes.clear();
     };
     for (at, line) in text.lines().enumerate() {
+        let line = match line.split_once(" #") {
+            Some((code, _)) => code.trim_end(),
+            None => line,
+        };
         let body = line.trim_start();
         if body.is_empty() || body.starts_with('#') {
             continue;
@@ -83,6 +90,10 @@ fn jobs(text: &str) -> Result<Vec<Job>, Failure> {
                 count: 1,
                 include: None,
             });
+        } else if (depth == 4 && body.starts_with("strategy: "))
+            || (depth == 6 && body.starts_with("matrix: "))
+        {
+            return refuse(format!("a matrix this counter cannot read: {body}"));
         } else if depth <= 6 {
             matrix = depth == 6 && body == "matrix:";
         } else if matrix && depth == 8 {
@@ -117,9 +128,19 @@ fn started(text: &str) -> Result<usize, Failure> {
 
 #[test]
 fn sim_a_run_holds_its_job_budget() -> Result<(), Failure> {
-    let text = fs::read_to_string(
+    let text = unaliased(&fs::read_to_string(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.github/workflows/ci.yml"),
-    )?;
+    )?)?;
+    for hidden in [
+        "    strategy: *shared",
+        "    strategy: { matrix: { os: [a, b] } }",
+        "    strategy:\n      matrix: { os: [a, b] }",
+        "    strategy:\n      matrix: ${{ fromJSON(needs.changes.outputs.rows) }}",
+    ] {
+        if jobs(&format!("jobs:\n  drawn:\n{hidden}\n")).is_ok() {
+            return refuse(format!("a matrix nobody counts passes: {hidden}"));
+        }
+    }
     let committed = jobs(&text)?;
     let base = started(&text)?;
     if base > BUDGET {
@@ -164,7 +185,8 @@ fn sim_a_run_holds_its_job_budget() -> Result<(), Failure> {
             }
             1 => {
                 lines.push(
-                    "  drawn:\n    strategy:\n      matrix:\n        os: [a, b, c]".to_owned(),
+                    "  drawn:\n    strategy:\n      matrix: # three\n        os: [a, b, c] # hosts"
+                        .to_owned(),
                 );
                 added = added.saturating_add(3);
             }

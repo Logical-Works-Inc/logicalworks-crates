@@ -1015,6 +1015,16 @@ ci_job = "Native storefront on macOS (AppCUI, GPU window, Metal ML)"
 platforms = ["linux", "darwin", "win32"]
 reason = "native storefront; three unnamed run steps, so it binds to the job name"
 
+# lgwks_auth with its own features alone: its tests build beside lgwks_search and
+# lgwks_rag, so a feature it forgot to name would come from them.
+[[lane]]
+id = "auth-alone"
+group = "check"
+surfaces = "local ci"
+required = true
+command = "cargo check --locked -p lgwks_auth --all-targets"
+ci_step = "Check lgwks-auth alone"
+
 [[lane]]
 id = "candle-metal"
 group = "check"

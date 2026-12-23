@@ -42,8 +42,8 @@ ordinary unit-test counts.
   end-to-end journey result CI must show.
 
 CI runs each lane in one job, and the job's name shows the lane in the checks
-list: `Workspace build and simulation evidence` and `Workspace evidence and
-end-to-end journey`. The step that runs the lane passes only on the lane's own
+list: `Workspace build and simulation evidence` and `Workspace evidence,
+end-to-end journey and lgwks-std full`. The step that runs the lane passes only on the lane's own
 pass line.
 
 Every job runs on a GitHub-hosted runner, because the repository is public and a
