@@ -131,6 +131,10 @@ mod lgwks_scratch;
 #[path = "../support/kache_world.rs"]
 mod kache_world;
 
+/// A model of the repository's cache served by a `gh` stub, and the pruner's step run against it.
+#[cfg(unix)]
+#[path = "../support/cache_budget_world.rs"]
+mod cache_budget_world;
 /// The warm workflow's two scripts and the fake programs they run beside.
 #[cfg(unix)]
 #[path = "../support/dependabot_rig.rs"]
@@ -189,6 +193,12 @@ mod sim_build_swap;
 /// The same swap under a note cut short, a kill after a history of swaps and a second restore.
 #[cfg(unix)]
 mod sim_build_swap_hostile;
+/// The pruner under hostile keys GitHub will not delete, and the usage note under a failing API.
+#[cfg(unix)]
+mod sim_cache_budget_adversary;
+/// The pruner's 29 GiB budget, run under bash against a model of the cache.
+#[cfg(unix)]
+mod sim_cache_budget_run;
 /// The runtime census held to its own totals and to the source tree.
 mod sim_census_runtime;
 /// `check`'s report layer held fail-closed in both output modes.

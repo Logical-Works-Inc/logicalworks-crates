@@ -83,7 +83,7 @@ One owner per layer, both in `hosted-rust`:
   `scripts/it_group_rustc.rs` to workspace crates alone and share one `bot-it`
   entry: as RUSTFLAGS it put 11 copies of one build past the 10 GB cap (ADR 0037).
   Only a job that compiles past 150 s cold saves, and `cache-budget.yml` deletes every
-  entry main's latest runs did not touch, so the cache stays under 9 GiB (ADR 0041).
+  entry main's latest runs did not touch, so the cache stays under 29 GiB (ADR 0041).
 
 The app journeys (lane `app-builds`) run in `workspace_all_targets`, whose
 build makes their binary; each nests a cargo build of a whole app.

@@ -1458,12 +1458,12 @@ jobs:
           name: acceptance-receipts
           path: acceptance-artifact/
           retention-days: 30
-      - name: Cache usage stays inside the repository's 10 GiB
+      - name: Cache usage against the repository's 30 GB
         if: ${{ always() }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh api "repos/$GITHUB_REPOSITORY/actions/cache/usage" --jq '"cache: \(.active_caches_count) entries, \(.active_caches_size_in_bytes / 1048576 | floor) MiB of 10240"'
+          if ! gh api "repos/$GITHUB_REPOSITORY/actions/cache/usage" --jq '"cache: \(.active_caches_count) entries, \(.active_caches_size_in_bytes / 1048576 | floor) MiB of 30720"'; then echo "::warning::the cache usage could not be read"; fi
       # The Director, 2026-12-22: 12 jobs on a pull request and 15 more in the queue. A
       # run counts what GitHub started, in any spelling of a matrix, and the second
       # number only goes down.
