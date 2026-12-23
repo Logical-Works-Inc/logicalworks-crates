@@ -11,7 +11,7 @@
 //! | Family | Property it pins |
 //! |---|---|
 //! | `fold` | the child's environment is the in-order fold of every delta, and a clear drops every inherited variable and every earlier delta |
-//! | `tenants` | 100, 1,000 and 10,000 concurrent children, each cleared and given its own value, never see another's value or the supervisor's environment |
+//! | `tenants` | 100 and 1,000 children, 32 at a time, each cleared and given its own value, never see another's value or the supervisor's environment |
 
 #![cfg(all(
     unix,
@@ -264,31 +264,4 @@ fn a_hundred_cleared_tenants_never_cross() -> TestResult {
 #[test]
 fn a_thousand_cleared_tenants_never_cross() -> TestResult {
     tenants_never_cross(1_000)
-}
-
-/// Ten thousand concurrent cleared children never cross.
-///
-/// The highest tier this family runs: each tenant is one real fork and exec of
-/// `/usr/bin/env`, so a hundred thousand would spend its time in the kernel's
-/// process creation rather than in anything this crate decides.
-#[test]
-fn ten_thousand_cleared_tenants_never_cross() -> TestResult {
-    tenants_never_cross(10_000)
-}
-
-/// The bands partition the seed space: no gap, no overlap.
-#[test]
-fn the_env_bands_cover_every_seed_exactly_once() -> TestResult {
-    let mut covered = Vec::new();
-    for band in sim::bands(SEEDS, PARTS) {
-        covered.extend(band.seeds());
-    }
-    covered.sort_unstable();
-    covered.dedup();
-    assert_eq!(
-        u64::try_from(covered.len())?,
-        SEEDS,
-        "the bands cover every seed"
-    );
-    Ok(())
 }

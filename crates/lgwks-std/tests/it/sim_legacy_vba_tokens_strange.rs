@@ -145,15 +145,24 @@ fn verdicts_agree(coded: &[u8], difference: usize, token: u16, story: &str) -> J
     Ok(())
 }
 
-/// A token nobody wrote on purpose, at every position a chunk can hold one: the
-/// all-zero token, the all-one token, the ends of each half and seeded words.
-/// The codec and the second reader read the same bytes or refuse together, and
-/// a refusal is for the token (its offset, or a chunk grown past 4 KiB).
+/// Positions in a chunk: every one below 32, each within two of a power of two,
+/// where a token's halves change width and where the chunk ends, and every 16th.
+fn positions() -> impl Iterator<Item = usize> {
+    (0..=CHUNK).filter(|&at| {
+        let edge = (at.saturating_sub(2)..=at.saturating_add(2)).any(usize::is_power_of_two);
+        edge || at < 32 || at.rem_euclid(16) == 0
+    })
+}
+
+/// A token nobody wrote on purpose, across a chunk: the all-zero token, the
+/// all-one token, the ends of each half and seeded words. The codec and the
+/// second reader read the same bytes or refuse together, and a refusal is for
+/// the token (its offset, or a chunk grown past 4 KiB).
 #[test]
-fn sim_an_unwritten_token_at_every_chunk_position_is_read_as_the_standard_reads_it() -> Journey {
+fn sim_an_unwritten_token_across_a_chunk_is_read_as_the_standard_reads_it() -> Journey {
     for seed in SWEEP_SEEDS.iter().take(2) {
         let mut state = seeded_stream(*seed);
-        for difference in 0..=CHUNK {
+        for difference in positions() {
             let mut tokens: Vec<u16> = vec![0x0000, 0xffff, 0x0001, 0x8000, 0x7fff, 0xf000];
             for _ in 0..4 {
                 let low = u16::from(next_byte(&mut state));

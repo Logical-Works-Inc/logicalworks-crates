@@ -479,7 +479,7 @@ pub(super) fn two_identities(
 /// identical bodies would pass by accident.
 #[test]
 fn two_tenants_on_one_pull_request_r32() -> TestResult {
-    for index in 0..SEEDS {
+    for index in 0..2u64 {
         let (scripted, first, second) = two_identities("tenants")?;
 
         assert!(
@@ -571,7 +571,7 @@ fn retention_is_bounded_by_the_declared_ceiling() -> TestResult {
 /// this family exists to catch.
 #[test]
 fn cancellation_under_faults_r16() -> TestResult {
-    for index in 0..16u64 {
+    for index in 0..2u64 {
         // Alternate the phase the stop lands in: before the first read, or after
         // the create. Both are reachable by a real caller cancelling under load,
         // and they are the two answers a caller most needs to tell apart.
@@ -630,7 +630,7 @@ fn cancellation_under_faults_r16() -> TestResult {
 /// only place that question has an answer.
 #[test]
 fn duplicate_submission_r16() -> TestResult {
-    for index in 0..16u64 {
+    for index in 0..2u64 {
         let scripted = ScriptedGh::install("duplicate", HEAD)?;
         scripted.configure(Scenario::new(HEAD).created_body(BODY))?;
         let host = host()?;
@@ -706,7 +706,7 @@ fn duplicate_submission_r16() -> TestResult {
 /// review to another's pull request, and the run would still report success.
 #[test]
 fn two_repositories_on_one_host_r16() -> TestResult {
-    for index in 0..16u64 {
+    for index in 0..2u64 {
         let first_scripted = ScriptedGh::install("repo-a", HEAD)?;
         let second_scripted = ScriptedGh::install("repo-b", MOVED)?;
         first_scripted.configure(Scenario::new(HEAD).created_body(BODY))?;

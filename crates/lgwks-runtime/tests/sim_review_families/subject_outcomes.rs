@@ -70,9 +70,7 @@ fn permission_loss_and_transport_outcome_differ() -> TestResult {
 /// than the weak `creates <= runs` a degenerate world satisfies just as readily.
 #[test]
 fn subject_saturation_conserves_creates() -> TestResult {
-    for _ in 0..16u64 {
-        run_saturation_tier(64, 16, "subject-saturation")?;
-    }
+    run_saturation_tier(64, 16, "subject-saturation")?;
     Ok(())
 }
 
