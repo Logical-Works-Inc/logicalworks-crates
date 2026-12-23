@@ -186,9 +186,13 @@ fn problems(action: &str, report: &str, workflow: &str) -> Vec<String> {
 fn job_problems(workflow: &str) -> Vec<String> {
     let mut found = Vec::new();
     for (id, body) in jobs(workflow) {
-        // A job that turns kache off starts no daemon, so it has no cache to report.
+        // A job that turns kache off starts no daemon, so it has no cache to report. One that
+        // takes the workspace layer or a second build still ends in the report: it saves the
+        // layer and puts the job's own build back.
+        let ends_in_report =
+            body.contains("workspace-cache: \"true\"") || body.contains("also-cache: ");
         if !body.contains("uses: ./.github/actions/hosted-rust")
-            || body.contains("kache: \"false\"")
+            || (body.contains("kache: \"false\"") && !ends_in_report)
         {
             continue;
         }
@@ -206,7 +210,7 @@ fn job_problems(workflow: &str) -> Vec<String> {
 
 /// Each way of losing decisions 1 to 3: the file, the text a careless edit
 /// replaces, what it leaves, and the problem [`problems`] must name.
-const CONTROLS: [(&str, &str, &str, &str); 18] = [
+const CONTROLS: [(&str, &str, &str, &str); 19] = [
     (
         "report",
         "grep -iE 'warn|error'",
@@ -311,9 +315,15 @@ const CONTROLS: [(&str, &str, &str, &str); 18] = [
     ),
     (
         "workflow",
-        "          kache: \"false\"\n",
+        "          # 48147507208, ADR 0115.\n          kache: \"false\"\n",
         "",
         "job clippy compiles but never reports its cache",
+    ),
+    (
+        "workflow",
+        "sim_review_path t03_non_yielding\"\n      - name: Upload the compile cache\n        if: ${{ always() }}\n        uses: ./.github/actions/kache-report\n",
+        "sim_review_path t03_non_yielding\"\n",
+        "job workspace_all_targets compiles but never reports its cache",
     ),
 ];
 
@@ -515,41 +525,135 @@ fn a_long_build_runs_in_the_job_that_restores_its_cache() -> TestResult {
 
 /// Source: runs 51257252674 and 51265442985. A kache hit is a download of about 1 s and
 /// these jobs compile hundreds of units that take less: two target jobs took 381 s through
-/// it and one took 122 s without. Requirement proved: each command that nests or repeats
-/// small builds runs in a job that reads no kache in the queue.
+/// it and one took 122 s without. On for main alone it still put main's run at 369 s
+/// (run 51293929522). Requirement proved: each command that nests or repeats small builds
+/// runs in a job that reads no kache on any event.
 #[test]
-fn a_job_of_many_small_compiles_reads_no_kache_in_the_queue() -> TestResult {
+fn a_job_of_many_small_compiles_never_reads_kache() -> TestResult {
     const COMMANDS: [&str; 4] = [
         "APPS_FILTER",
         "--test storefront_consumers ",
         "--bin check-target-matrix",
         "cargo clippy --locked --manifest-path",
     ];
-    const SKIPS: [&str; 2] = [
-        "          kache: \"false\"\n",
-        "          kache: ${{ github.event_name == 'push' && 'true' || 'false' }}\n",
-    ];
+    const OFF: &str = "          kache: \"false\"\n";
+    const OFF_BUT_ON_MAIN: &str =
+        "          kache: ${{ github.event_name == 'push' && 'true' || 'false' }}\n";
     let through = |workflow: &str| -> Vec<String> {
         jobs(workflow)
             .into_iter()
             .filter(|job| COMMANDS.iter().any(|command| job.1.contains(command)))
-            .filter(|job| !SKIPS.iter().any(|skip| job.1.contains(skip)))
+            .filter(|job| !job.1.contains(OFF))
             .map(|(id, _)| id.to_owned())
             .collect()
     };
     let workflow = fs::read_to_string(repo().join(".github/workflows/ci.yml"))?;
     assert_eq!(through(&workflow), Vec::<String>::new());
-    let read = SKIPS
-        .iter()
-        .fold(workflow, |text, skip| text.replace(skip, ""));
+    for on in ["", OFF_BUT_ON_MAIN] {
+        assert_eq!(
+            through(&workflow.replace(OFF, on)),
+            [
+                "workspace_all_targets",
+                "storefront-matrix",
+                "target-matrix",
+                "lints"
+            ],
+            "{on:?}"
+        );
+    }
+    Ok(())
+}
+
+/// Each second build a job restores and no step of it puts in place.
+fn idle_builds(workflow: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    for (id, body) in jobs(workflow) {
+        let mut read: Vec<&str> = body
+            .split(", also: ")
+            .skip(1)
+            .filter_map(|rest| rest.split([',', ' ']).next())
+            .collect();
+        for input in ["also-cache: ", "also-cache-2: "] {
+            read.extend(
+                named(&body, input, "", None)
+                    .into_iter()
+                    .filter(|name| !name.contains("matrix.")),
+            );
+        }
+        let used: Vec<&str> = body
+            .lines()
+            .filter_map(|line| line.trim().strip_prefix("build: "))
+            .collect();
+        for name in read {
+            if !name.is_empty() && name != "pull_request" && !used.contains(&name) {
+                found.push(format!("{id} restores {name} and never uses it"));
+            }
+        }
+    }
+    found
+}
+
+/// Source: run 51296348838. Two builds that only started a merged job stayed in use after main
+/// held the job's own, 688 MiB past the cache budget, so the pruner deleted every workspace
+/// build main saved and one job compiled its crates for 195 s. Requirement proved: a second
+/// build a job restores is one a step of it puts in place, so none outlives its use.
+#[test]
+fn a_second_build_no_step_uses_is_not_restored() -> TestResult {
+    let workflow = fs::read_to_string(repo().join(".github/workflows/ci.yml"))?;
+    assert_eq!(idle_builds(&workflow), Vec::<String>::new());
+    let mut named_idle = 0_u32;
+    for line in workflow
+        .lines()
+        .filter(|line| line.trim().starts_with("build: "))
+    {
+        if line.trim() == "build: own" {
+            continue;
+        }
+        let broken = workflow.replacen(line, "          build: own", 1);
+        assert_eq!(idle_builds(&broken).len(), 1, "{line}");
+        named_idle = named_idle.saturating_add(1);
+    }
+    assert!(named_idle > 3, "the swaps are read: {named_idle}");
+    let bridge = "          cache-key: ${{ matrix.part }}\n";
+    let bridged = workflow.replacen(
+        bridge,
+        &format!("          also-cache: storefront\n{bridge}"),
+        1,
+    );
     assert_eq!(
-        through(&read),
-        [
-            "workspace_all_targets",
-            "storefront-matrix",
-            "target-matrix",
-            "lints"
-        ]
+        idle_builds(&bridged),
+        ["storefront-matrix restores storefront and never uses it"]
+    );
+    Ok(())
+}
+
+/// Source: run 51299786146. GitHub served the 17,353,849-byte kache asset at 161 to 246 KB/s,
+/// each try was cut at 30 s and began again from nothing, and the job failed on a change that
+/// touched none of it. Requirement proved: one try at 300 KB/s ends inside its limit, half the
+/// rate the old bound needed, and another still fits before the retries stop.
+#[test]
+fn a_slow_download_of_kache_ends_inside_one_try() -> TestResult {
+    const ASSET_BYTES: u64 = 17_353_849;
+    const SLOW_BYTES_A_SECOND: u64 = 300_000;
+    let action = fs::read_to_string(repo().join(".github/actions/hosted-rust/action.yml"))?;
+    let fetch = action
+        .lines()
+        .find(|line| line.trim().starts_with("curl ") && line.contains("/${asset}\""))
+        .ok_or("hosted-rust downloads the kache asset")?;
+    let seconds = |option: &str| -> Result<u64, Box<dyn Error>> {
+        let rest = fetch.split_once(option).ok_or("the download is bounded")?.1;
+        Ok(rest
+            .split(' ')
+            .next()
+            .ok_or("the bound is a number")?
+            .parse()?)
+    };
+    let needed = ASSET_BYTES.div_ceil(SLOW_BYTES_A_SECOND);
+    let (one, all) = (seconds(" --max-time ")?, seconds(" --retry-max-time ")?);
+    assert!(one >= needed, "one try has {one} s and needs {needed} s");
+    assert!(
+        one < all,
+        "a try of {one} s leaves none of {all} s to retry"
     );
     Ok(())
 }
