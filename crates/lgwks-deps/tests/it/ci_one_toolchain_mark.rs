@@ -341,20 +341,17 @@ fn a_root_that_is_a_symlink_is_walked() -> TestResult {
 }
 
 /// GNU `find` over a tree a daemon prunes as it walks: an entry gone before find
-/// reads it fails the walk unless `-ignore_readdir_race` is given (`FAKE_RACE`),
-/// or the walk fails for a cause no option forgives (`FAKE_BROKEN`).
+/// opens it fails the walk even under `-ignore_readdir_race` (`FAKE_RACE`, run
+/// 51248665143), or the walk fails with `FAKE_BROKEN`'s status and complaint.
 const RACING_FIND: &str = r#"#!/usr/bin/env bash
 real="$(PATH="${PATH#*:}" command -v find)"
-forgiven=""
-for arg in "$@"; do
-  if [ "${arg}" = "-ignore_readdir_race" ]; then forgiven=1; fi
-done
 "${real}" "$@" || exit "$?"
-if [ -n "${FAKE_RACE:-}" ] && [ -z "${forgiven}" ]; then
-  echo "find: '.tmpzZgBuM': No such file or directory" >&2
-  exit 1
+case "$*" in *lgwks-rustc-probe*) exit 0 ;; esac
+if [ -n "${FAKE_RACE:-}" ]; then
+  echo "find: '/w/_temp/kache/store/store/.tmprVt1T2': No such file or directory" >&2
 fi
-if [ -n "${FAKE_BROKEN:-}" ]; then exit 1; fi
+if [ -n "${FAKE_SAYS:-}" ]; then echo "${FAKE_SAYS}" >&2; fi
+exit "${FAKE_BROKEN:-${FAKE_RACE:-0}}"
 "#;
 
 #[test]
@@ -371,11 +368,26 @@ fn a_temp_dir_a_daemon_deletes_mid_walk_does_not_fail_the_job() -> TestResult {
         job.run(&[("FAKE_RACE", "1")])?,
         "an entry kache deleted during the walk is not a failed walk"
     );
-    let (passed, said) = job.said(&[("FAKE_BROKEN", "1")])?;
-    assert!(!passed, "a walk that fails must fail the job");
+    let denied = "find: '/w/target': Permission denied";
+    for broken in [
+        vec![("FAKE_BROKEN", "1")],
+        vec![("FAKE_RACE", "1"), ("FAKE_SAYS", denied)],
+        vec![("FAKE_RACE", "1"), ("FAKE_BROKEN", "137")],
+    ] {
+        let (passed, said) = job.said(&broken)?;
+        assert!(!passed, "a walk that fails must fail the job: {broken:?}");
+        assert!(
+            said.contains("::error::cannot walk"),
+            "a failed walk must say so, not exit silently: {said}"
+        );
+    }
+    job.print(
+        "ws/target/release/.fingerprint/b-1/lib-b.json",
+        &record(OTHER),
+    )?;
     assert!(
-        said.contains("::error::cannot walk"),
-        "a failed walk must say so, not exit silently: {said}"
+        !job.run(&[("FAKE_RACE", "1")])?,
+        "another compiler's record is still read past a folder that is gone"
     );
     Ok(())
 }
