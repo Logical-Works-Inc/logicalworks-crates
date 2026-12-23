@@ -517,16 +517,6 @@ builtin = "debug-e2e"
 ci_step = "Debug doctor end-to-end journey"
 
 [[lane]]
-id = "debug-e2e-check"
-surfaces = "ci"
-required = true
-# The row reads the report `debug-e2e` wrote in the workspace job and passes
-# only on that lane's own pass line.
-command = "cat gate-evidence/debug-e2e.txt && grep -q '^<== debug-e2e: pass' gate-evidence/debug-e2e.txt"
-ci_step = "Check successful end-to-end journey result"
-reason = "dedicated PR check row whose job name exposes the successful end-to-end journey result"
-
-[[lane]]
 id = "lint"
 group = "clippy"
 surfaces = "local ci"
@@ -946,6 +936,16 @@ ci_job = "AppCUI native storefront"
 platforms = ["linux", "darwin", "win32"]
 reason = "native storefront; three unnamed run steps, so it binds to the job name"
 
+# lgwks_auth with its own features alone: its tests build beside lgwks_search and
+# lgwks_rag, so a feature it forgot to name would come from them.
+[[lane]]
+id = "auth-alone"
+group = "check"
+surfaces = "local ci"
+required = true
+command = "cargo check --locked -p lgwks_auth && cargo check --locked -p lgwks_auth --all-targets"
+ci_step = "Check lgwks-auth alone"
+
 [[lane]]
 id = "candle-metal"
 group = "check"
@@ -956,18 +956,6 @@ ci_step = "Check Candle Metal storefront features"
 platforms = ["darwin"]
 needs = ["bin:xcodebuild"]
 reason = "needs the Xcode Metal toolchain"
-
-# The repository's ruleset requires a check named "Clippy and scan", and the lint
-# job is a matrix whose legs report under their own names. This row carries the
-# required name and passes only when the matrix's aggregate result, which is
-# `success` only if every leg succeeded, says so.
-[[lane]]
-id = "clippy-verdict"
-surfaces = "ci"
-required = true
-command = "test \"${LEGS}\" = success"
-ci_step = "Every clippy leg passed"
-reason = "dedicated PR check row whose job name is the ruleset's required Clippy and scan"
 
 # The ruleset also requires "Build and workspace tests". The suites are built
 # once per platform into test archives and run from them in Linux and macOS
@@ -984,6 +972,17 @@ required = true
 command = "test -z \"${failed}\""
 ci_step = "Every workspace test job passed"
 reason = "dedicated PR check row whose job name is the ruleset's required Build and workspace tests"
+
+# The Director's job budget, 2026-12-22 ("12+15"). The required row asks the
+# Actions API which jobs this attempt started, itself among them: a count read from
+# the workflow's text missed a matrix in each spelling it did not know (#1416).
+[[lane]]
+id = "job-budget"
+surfaces = "ci"
+required = true
+command = '''names=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" --paginate --jq '.jobs[] | select(.conclusion != "skipped") | .name') && test -n "$names" && started=$(wc -l <<< "$names") && echo "this run started $((started)) jobs, budget ${BUDGET}" && test "$started" -le "$BUDGET"'''
+ci_step = "A run starts at most its budget of jobs"
+reason = "the count of started jobs exists only in the Actions API"
 
 # The Director, 2026-10-26: CI fails when a run is over 5 minutes, whatever the
 # excuse. No GitHub setting bounds a run, so the required row's job, which needs

@@ -1,21 +1,19 @@
 //! Which Linux rows a pull request runs, under seeded change sets.
 //!
-//! Source: ADR 0127. Over 40 pull request runs every one of the 61 jobs ran for
+//! Source: ADR 0127. Over 40 pull request runs every one of its 61 jobs ran for
 //! any change, 115 runner-minutes at p50, and ten workspace slices each rebuilt
 //! one suite for 75 s to run 22 s of tests. The slices of `tests_linux` were cut
 //! three times in 14 days (runs 45399189913, 47205348985, ADR 0121), and each cut
 //! could leave a slice no row ran. Requirement proved (INV-CI-SPEED-1,
-//! INV-CI-SLICE-1): for every drawn change, the `changes` step names exactly the
-//! crates it touches, or ` all `; every row with no `queue` runs; a `queue` row
-//! runs exactly when its crate or a workspace build input changed; and each
-//! sliced shard that runs runs every one of its slices once.
+//! INV-CI-SLICE-1): for every drawn change, the `changes` step says whether the
+//! bot suite reads it; a pull request runs every row of `tests_linux` that its
+//! route leaves on and none of `tests_linux_queue`; the queue runs both whole;
+//! and each sliced shard that runs runs every one of its slices once.
 //!
 //! The reference model is `PATHS`, written by hand and not drawn from the
-//! step's patterns: the crates each path's change reaches (its own, and
-//! `lgwks-runtime` when the bot suite reads it), and whether it is a workspace
-//! build input.
+//! step's patterns: whether the bot suite reads each path.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
@@ -26,61 +24,46 @@ use crate::sim::{Rng, Trace};
 const SEEDS: u64 = 48;
 
 /// The `ROUTED` rule the model below implements; a change to one is a change to both.
-const ROUTED: &str = "      ROUTED: ${{ (matrix.suite == 'workspace' || matrix.suite == 'apps' || needs.changes.outputs.bot != 'false') && (!matrix.queue || github.event_name != 'pull_request' || contains(needs.changes.outputs.own, ' all ') || contains(needs.changes.outputs.own, format(' {0} ', matrix.queue))) && 'true' || 'false' }}\n";
+const ROUTED: &str = "      ROUTED: ${{ (matrix.suite == 'workspace' || matrix.suite == 'apps' || needs.changes.outputs.bot != 'false') && 'true' || 'false' }}\n";
 
-/// The bot suite reads it: `lgwks_runtime` builds it, includes it or runs against it.
-const BOT: &str = "lgwks-runtime";
-
-/// Paths a change draws from, each with the crates `own` must name for it and
-/// whether it is a workspace build input: every crate's source and tests,
-/// another crate's file `lgwks_runtime` includes, every workspace build input, and
-/// paths that lie in no crate.
-const PATHS: [(&str, &[&str], bool); 24] = [
-    ("crates/lgwks-std/src/fs.rs", &["lgwks-std", BOT], false),
-    (
-        "crates/lgwks-std/tests/support/prop.rs",
-        &["lgwks-std", BOT],
-        false,
-    ),
-    ("crates/lgwks-std/tests/fs.rs", &["lgwks-std"], false),
-    ("crates/lgwks-ast/src/lib.rs", &["lgwks-ast", BOT], false),
-    (
-        "crates/lgwks-deps/src/bin/lgwks/new.rs",
-        &["lgwks-deps", BOT],
-        false,
-    ),
-    ("crates/lgwks-deps/tests/it/main.rs", &["lgwks-deps"], false),
-    (
-        "crates/lgwks-macros/src/lib.rs",
-        &["lgwks-macros", BOT],
-        false,
-    ),
-    ("crates/lgwks-runtime/src/rt/pool.rs", &[BOT], false),
-    ("crates/lgwks-runtime/tests/it/main.rs", &[BOT], false),
-    ("crates/lgwks-auth/src/kem.rs", &["lgwks-auth"], false),
-    ("crates/lgwks-search/src/lib.rs", &["lgwks-search"], false),
-    ("crates/drishti/src/main.rs", &["drishti"], false),
-    ("Cargo.toml", &[BOT], true),
-    ("Cargo.lock", &[BOT], true),
-    ("rust-toolchain.toml", &[BOT], true),
-    (".cargo/config.toml", &[BOT], true),
-    (".config/nextest.toml", &[BOT], true),
-    (".github/workflows/ci.yml", &[BOT], true),
-    (".github/actions/hosted-rust/action.yml", &[BOT], true),
-    ("scripts/gate-lanes.toml", &[BOT], true),
-    ("README.md", &[BOT], false),
-    ("contract/PUBLIC_SURFACE.toml", &[BOT], false),
-    ("bench/async/main.rs", &[BOT], false),
-    ("docs/guide.md", &[], false),
+/// Paths a change draws from, each with whether the bot suite reads it: every
+/// crate's source and tests, another crate's file `lgwks_runtime` includes,
+/// every workspace build input, and paths that lie in no crate.
+const PATHS: [(&str, bool); 24] = [
+    ("crates/lgwks-std/src/fs.rs", true),
+    ("crates/lgwks-std/tests/support/prop.rs", true),
+    ("crates/lgwks-std/tests/fs.rs", false),
+    ("crates/lgwks-ast/src/lib.rs", true),
+    ("crates/lgwks-deps/src/bin/lgwks/new.rs", true),
+    ("crates/lgwks-deps/tests/it/main.rs", false),
+    ("crates/lgwks-macros/src/lib.rs", true),
+    ("crates/lgwks-runtime/src/rt/pool.rs", true),
+    ("crates/lgwks-runtime/tests/it/main.rs", true),
+    ("crates/lgwks-auth/src/kem.rs", false),
+    ("crates/lgwks-search/src/lib.rs", false),
+    ("crates/drishti/src/main.rs", false),
+    ("Cargo.toml", true),
+    ("Cargo.lock", true),
+    ("rust-toolchain.toml", true),
+    (".cargo/config.toml", true),
+    (".config/nextest.toml", true),
+    (".github/workflows/ci.yml", true),
+    (".github/actions/hosted-rust/action.yml", true),
+    ("scripts/gate-lanes.toml", true),
+    ("README.md", true),
+    ("contract/PUBLIC_SURFACE.toml", true),
+    ("bench/async/main.rs", true),
+    ("docs/guide.md", false),
 ];
 
-/// One inline `tests_linux` matrix row.
+/// One inline matrix row of `tests_linux` or `tests_linux_queue`.
 pub(crate) struct Row<'a> {
     pub(crate) suite: &'a str,
     pub(crate) archive: &'a str,
     shard: String,
     slice: Option<(u32, u32)>,
-    pub(crate) queue: Option<&'a str>,
+    /// Whether only the merge queue runs it: a row of `tests_linux_queue`.
+    pub(crate) queue: bool,
 }
 
 /// The value of `key` in one inline matrix row.
@@ -91,66 +74,55 @@ fn field<'a>(row: &'a str, key: &str) -> Option<&'a str> {
         .map(|value| value.trim().trim_matches('"'))
 }
 
-/// Every inline `tests_linux` matrix row of `text`.
+/// Every inline matrix row of the two Linux jobs of `text`.
 pub(crate) fn linux_rows(text: &str) -> Vec<Row<'_>> {
-    text.lines()
-        .filter(|line| line.starts_with("          - { suite: "))
-        .filter_map(|row| {
-            let archive = field(row, "archive")?;
-            let slice = field(row, "partition")
-                .and_then(|value| value.strip_prefix("slice:"))
-                .and_then(|value| value.split_once('/'))
-                .and_then(|(part, of)| Some((part.parse().ok()?, of.parse().ok()?)));
-            let shard = match field(row, "it_group") {
-                Some(group) => format!("{archive} {group}"),
-                None => archive.to_owned(),
-            };
-            Some(Row {
-                suite: field(row, "suite")?,
-                archive,
-                shard,
-                slice,
-                queue: field(row, "queue"),
-            })
-        })
-        .collect()
-}
-
-/// The crates the model says `drawn` touch, and whether one is a build input.
-fn model(drawn: &[(&str, &[&str], bool)]) -> (BTreeSet<String>, bool) {
-    let mut crates = BTreeSet::new();
-    let mut all = false;
-    for &(_, owners, input) in drawn {
-        crates.extend(owners.iter().map(|owner| (*owner).to_owned()));
-        all |= input;
+    let mut job = "";
+    let mut rows = Vec::new();
+    for line in text.lines() {
+        if line.starts_with("  ") && !line.starts_with("   ") && line.ends_with(':') {
+            job = line.trim();
+        }
+        if job.starts_with("tests_linux") && line.starts_with("          - { suite: ") {
+            rows.extend(row(line, job == "tests_linux_queue:"));
+        }
     }
-    (crates, all)
+    rows
 }
 
-/// Runs the `changes` step on `drawn`, refuses an `own` the model does not
-/// give, and returns whether the step routes the bot rows on.
-fn classify_as_modelled(
-    fixture: &Fixture,
-    drawn: &[(&str, &[&str], bool)],
-) -> Result<bool, Failure> {
-    let (crates, all) = model(drawn);
-    let listing: Vec<&str> = drawn.iter().map(|&(path, _, _)| path).collect();
+/// One matrix row, or `None` for a line that names no suite or archive.
+fn row(line: &str, queue: bool) -> Option<Row<'_>> {
+    let archive = field(line, "archive")?;
+    let slice = field(line, "partition")
+        .and_then(|value| value.strip_prefix("slice:"))
+        .and_then(|value| value.split_once('/'))
+        .and_then(|(part, of)| Some((part.parse().ok()?, of.parse().ok()?)));
+    let shard = match field(line, "it_group") {
+        Some(group) => format!("{archive} {group}"),
+        None => archive.to_owned(),
+    };
+    Some(Row {
+        suite: field(line, "suite")?,
+        archive,
+        shard,
+        slice,
+        queue,
+    })
+}
+
+/// Runs the `changes` step on `drawn`, refuses a `bot` the model does not give,
+/// and returns whether the step routes the bot rows on.
+fn classify_as_modelled(fixture: &Fixture, drawn: &[(&str, bool)]) -> Result<bool, Failure> {
+    let bot = drawn.iter().any(|&(_, read)| read);
+    let listing: Vec<&str> = drawn.iter().map(|&(path, _)| path).collect();
     let (status, written) = fixture.classify(&listing.join("\n"), 0)?;
     if status != Some(0) {
         return refuse(format!("{listing:?}: the step failed"));
     }
-    let own = written.get("own").ok_or("the step wrote no `own`")?;
-    let named: BTreeSet<String> = own
-        .split_whitespace()
-        .filter(|name| *name != "all")
-        .map(str::to_owned)
-        .collect();
-    if named != crates || own.contains(" all ") != all {
-        return refuse(format!(
-            "{listing:?}: own {own:?}, model {crates:?} all={all}"
-        ));
+    let said = written.get("bot").map(String::as_str);
+    if said != Some(if bot { "true" } else { "false" }) {
+        return refuse(format!("{listing:?}: bot {said:?}, model {bot}"));
     }
-    Ok(written.get("bot").map(String::as_str) != Some("false"))
+    Ok(bot)
 }
 
 /// Each sliced shard that runs, with the slices it runs.
@@ -185,8 +157,9 @@ fn sim_a_pull_request_runs_its_crates_rows_and_every_slice_once() -> Result<(), 
         return refuse("tests_linux routes its rows by another rule than the model");
     }
     let rows = linux_rows(&workflow);
-    if rows.len() < 20 || !rows.iter().any(|row| row.queue.is_some()) {
-        return refuse(format!("{} rows read, none marked queue", rows.len()));
+    let queued = rows.iter().filter(|row| row.queue).count();
+    if queued < 4 || rows.len().saturating_sub(queued) < 4 {
+        return refuse(format!("{} rows read, {queued} of the queue", rows.len()));
     }
     let fixture = Fixture::new("sim-pr-routing", &[("Cargo.toml", "[workspace]\n")])?;
     // Each path alone first, so every build input is checked whatever the seeds draw.
@@ -195,33 +168,22 @@ fn sim_a_pull_request_runs_its_crates_rows_and_every_slice_once() -> Result<(), 
     });
     let swept = alone.and_then(|()| {
         replay_sweep("pr-routing", SEEDS, |rng: &mut Rng, trace: &mut Trace| {
-            let mut drawn: Vec<(&str, &[&str], bool)> = Vec::new();
+            let mut drawn: Vec<(&str, bool)> = Vec::new();
             for _ in 0..rng.between(1, 5) {
                 drawn.push(*rng.pick_named("paths", &PATHS)?);
             }
-            let (crates, all) = model(&drawn);
             let bot = classify_as_modelled(&fixture, &drawn)?;
+            let queue = rng.coin();
             let runs = |row: &Row<'_>| {
-                (row.suite == "workspace" || row.suite == "apps" || bot)
-                    && row.queue.is_none_or(|owner| all || crates.contains(owner))
+                queue || (!row.queue && (row.suite == "workspace" || row.suite == "apps" || bot))
             };
             let running: Vec<&Row<'_>> = rows.iter().filter(|row| runs(row)).collect();
-            if let Some(row) = rows
-                .iter()
-                .find(|row| row.queue.is_none() && bot && !runs(row))
-            {
-                return refuse(format!(
-                    "{drawn:?}: {} caught defects and did not run",
-                    row.archive
-                ));
-            }
             for (shard, slices) in ran_slices(&running) {
                 if let Some(gap) = slice_gap(&slices) {
                     return refuse(format!("{drawn:?}: shard {shard} runs {gap}"));
                 }
             }
             trace.record_number("rows", u64::try_from(running.len())?);
-            trace.record_number("crates", u64::try_from(crates.len())?);
             Ok(())
         })
     });

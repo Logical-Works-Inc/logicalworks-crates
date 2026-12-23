@@ -16,9 +16,9 @@ use crate::cache_budget::ensure;
 
 type TestResult = Result<(), Box<dyn Error>>;
 
-/// The macOS jobs one run may start: half the 50 GitHub runs at once, so two
-/// runs never queue on macOS.
-const MACOS_JOBS_PER_RUN: usize = 25;
+/// The macOS jobs one run may start: GitHub runs 50 at once, so six runs never
+/// queue on macOS.
+const MACOS_JOBS_PER_RUN: usize = 8;
 
 /// The Darwin receipt's map and the features its rows build.
 const DARWIN_RECEIPT: &str = "--map docs/acceptance/t-rows-darwin.toml --features rt,time,sync,macros,io,process,script,ephemeral,ecs,wire --platform darwin-arm64";
@@ -158,7 +158,7 @@ fn platform_problems(ci: &str, full: &str, darwin: &str) -> Vec<String> {
     let macos = macos_jobs(ci);
     if macos > MACOS_JOBS_PER_RUN {
         problems.push(format!(
-            "ci.yml starts {macos} macOS jobs a run, past {MACOS_JOBS_PER_RUN}, half the 50 GitHub runs at once (ADR 0042)"
+            "ci.yml starts {macos} macOS jobs a run, past {MACOS_JOBS_PER_RUN}, so six runs fit the 50 GitHub starts at once (ADR 0042)"
         ));
     }
     let darwin_rows = map_rows(darwin);
@@ -245,22 +245,18 @@ fn the_platform_rows_run_only_the_platform_gates() -> TestResult {
         clean.is_empty(),
         format!("the committed workflow: {clean:?}"),
     )?;
-    // Ten counts: three seam rows (two lgwks_std slices and the process
-    // binaries), four `_tNN` rows, the Apple ML storefront leg, AppCUI's
-    // macOS backend and lgwks_gpu's Metal window (ADR 0123). ADR 0042 counted
-    // eleven; the two gpui legs left with ADR 0097.
+    // Six counts: two seam rows (lgwks_std and the process binaries), the `_tNN`
+    // row, lgwks_gpu's Metal window (ADR 0123), AppCUI's macOS backend and the
+    // Metal ML checks.
     let jobs = macos_jobs(&ci);
-    ensure(jobs == 10, format!("{jobs} macOS jobs, want 10"))?;
+    ensure(jobs == 6, format!("{jobs} macOS jobs, want 6"))?;
     let listed = ci.replacen(
-        "os: [windows-latest, ubuntu-24.04-arm]",
-        "os: [windows-latest, macos-15]",
+        "os: [macos-15, windows-latest]",
+        "os: [macos-15, macos-15]",
         1,
     );
-    ensure(listed != ci, "the AppCUI os list must exist")?;
-    ensure(
-        macos_jobs(&listed) == 11,
-        "a list item on macos-15 is a job",
-    )?;
+    ensure(listed != ci, "the GPU window's os list must exist")?;
+    ensure(macos_jobs(&listed) == 7, "a list item on macos-15 is a job")?;
     let suite_rows = suite_rows(&ci).ok_or("the Linux suite rows must exist")?;
     let on_macos = ci.replacen(
         suite_rows,

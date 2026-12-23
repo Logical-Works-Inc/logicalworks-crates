@@ -176,6 +176,9 @@ mod sim_agent_start_page;
 mod sim_census_runtime;
 /// `check`'s report layer held fail-closed in both output modes.
 mod sim_check_report;
+/// The shipped target matrix run against fake rustc, rustup and cargo.
+#[cfg(unix)]
+mod sim_check_target_matrix_run;
 #[cfg(unix)]
 mod sim_churn_slot;
 /// Only the bot's pull requests reach the merge token, and the token reaches one `gh` call.
@@ -227,6 +230,9 @@ mod sim_lock_dependencies;
 mod sim_lock_spellings;
 mod sim_lockfile;
 mod sim_metadata_dimensions;
+/// The one-toolchain walk repeated over the roots a daemon left, each record read once.
+#[cfg(target_os = "linux")]
+mod sim_one_toolchain_walk_retry;
 mod sim_origin;
 /// The crates ADR 0052 plans, held to CODEBOOK.md and the workspace members.
 mod sim_planned_crates;

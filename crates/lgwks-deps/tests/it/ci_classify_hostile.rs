@@ -38,7 +38,7 @@ struct Ran {
 }
 
 impl Ran {
-    /// The four outputs, when the file holds exactly them, each once.
+    /// The three outputs, when the file holds exactly them, each once.
     fn outputs(&self) -> Result<BTreeMap<&str, &str>, String> {
         let plain = |each: char| each == '\n' || !each.is_control();
         let found: BTreeMap<&str, &str> = self
@@ -46,11 +46,11 @@ impl Ran {
             .lines()
             .filter_map(|line| line.split_once('='))
             .collect();
-        let named = found.keys().copied().eq(["bot", "code", "docs", "own"]);
-        if named && self.output.lines().count() == 4 && self.output.chars().all(plain) {
+        let named = found.keys().copied().eq(["bot", "code", "docs"]);
+        if named && self.output.lines().count() == 3 && self.output.chars().all(plain) {
             Ok(found)
         } else {
-            Err(format!("not the four outputs: {:?}", self.output))
+            Err(format!("not the three outputs: {:?}", self.output))
         }
     }
 }
@@ -120,11 +120,6 @@ fn a_file_moved_out_of_lgwks_runtime_runs_its_rows() -> Journey {
     )?;
     let outputs = ran.outputs()?;
     assert_eq!(outputs.get("bot"), Some(&"true"), "{outputs:?}");
-    assert_eq!(
-        outputs.get("own"),
-        Some(&" lgwks-deps lgwks-runtime "),
-        "both crates' rows run"
-    );
     Ok(())
 }
 
@@ -146,12 +141,7 @@ fn a_run_without_a_whole_listing_runs_every_row() -> Journey {
         assert_eq!(ran.asked, asked, "{case}: listings asked for");
         assert_eq!(
             ran.outputs()?,
-            BTreeMap::from([
-                ("bot", "true"),
-                ("code", "true"),
-                ("docs", "true"),
-                ("own", " all "),
-            ]),
+            BTreeMap::from([("bot", "true"), ("code", "true"), ("docs", "true"),]),
             "{case}"
         );
     }
@@ -164,7 +154,7 @@ fn a_run_without_a_whole_listing_runs_every_row() -> Journey {
     Ok(())
 }
 
-/// Whatever a fork names a directory, the step writes its four outputs and
+/// Whatever a fork names a directory, the step writes its three outputs and
 /// nothing else, starts no workflow command, runs nothing the name spells, and
 /// still runs the lgwks_runtime rows, since the path is in no routed crate.
 #[test]

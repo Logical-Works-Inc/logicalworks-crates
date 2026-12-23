@@ -86,7 +86,7 @@ fn errors_name_the_bound_they_broke() {
 /// A window closed part-way, as by its close button, ends the loop and answers
 /// `Stopped` with the frames it drew; it never waits on a window that is gone.
 /// Windows runs a window on any thread, so libtest drives it there. On a host
-/// whose probe answers `Ready`, as the `gpu-native` row's does, only `Stopped`
+/// whose probe answers `Ready`, as the Windows CI job's does, only `Stopped`
 /// passes. macOS ends its loop only through `launch`'s window-closed observer,
 /// for a window closed by its last frame or by the user alike, so
 /// `window_on_the_main_thread` returning on macOS holds that path.

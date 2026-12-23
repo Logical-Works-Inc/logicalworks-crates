@@ -33,6 +33,49 @@ fn leaf(path: &Path) -> String {
     }
 }
 
+/// The text with each `key: *name` replaced by the block `&name` anchors, so a
+/// job that reuses another job's steps is read with those steps. The anchor sits
+/// on a line of its own under its key.
+///
+/// # Errors
+///
+/// An alias with no anchor before it.
+pub(crate) fn unaliased(text: &str) -> Result<String, Failure> {
+    let depth = |line: &str| line.len().saturating_sub(line.trim_start().len());
+    let mut blocks: BTreeMap<String, String> = BTreeMap::new();
+    let mut open: Option<(String, usize)> = None;
+    let mut out = String::new();
+    for line in text.lines() {
+        let body = line.trim();
+        if open.as_ref().is_some_and(|block| {
+            !body.is_empty() && !body.starts_with('#') && depth(line) < block.1
+        }) {
+            open = None;
+        }
+        if let Some(name) = body.strip_prefix('&') {
+            open = Some((name.to_owned(), depth(line)));
+            continue;
+        }
+        if let Some((key, name)) = line.split_once(": *") {
+            let Some(block) = blocks.get(name) else {
+                return refuse(format!("the alias *{name} names no anchor before it"));
+            };
+            out.push_str(key);
+            out.push_str(":\n");
+            out.push_str(block);
+            continue;
+        }
+        if let Some(held) = open.as_ref() {
+            let block = blocks.entry(held.0.clone()).or_default();
+            block.push_str(line);
+            block.push('\n');
+        }
+        out.push_str(line);
+        out.push('\n');
+    }
+    Ok(out)
+}
+
 /// Every workflow, every composite action and the bot's configuration, read once.
 ///
 /// # Errors
@@ -46,7 +89,7 @@ pub(crate) fn committed() -> Result<Tree, Failure> {
         if path.extension().is_some_and(|ext| ext == "yml") {
             tree.insert(
                 [".github/workflows/", &leaf(&path)].concat(),
-                fs::read_to_string(&path)?,
+                unaliased(&fs::read_to_string(&path)?)?,
             );
         }
     }
