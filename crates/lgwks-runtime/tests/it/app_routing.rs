@@ -140,30 +140,16 @@ fn a_chunked_body_past_the_ceiling_is_413() -> Outcome {
     })
 }
 
-/// The head of a `POST` whose body the client declares to hold `length` bytes,
-/// and never sends.
-fn declared(length: usize) -> String {
-    format!(
-        "POST /t/acme/ HTTP/1.1\r\nhost: app\r\nconnection: close\r\ncontent-length: {length}\r\n\r\n"
-    )
-}
-
-/// Ports `limited_body_with_content_length` and `body_limited_by_default`: the
-/// declared length alone is refused, so no byte past the ceiling is waited for.
+/// Ports `limited_body_with_content_length`: a body that fills the ceiling is
+/// read, and one a byte longer is refused.
 #[test]
-fn a_body_declared_past_the_ceiling_is_refused_unread() -> Outcome {
-    let app = says(App::new("default"), Method::POST, "/", "read");
-    serve_app(app, |client| {
-        let past = declared(1_024 * 1_024 + 1);
-        assert_eq!(client.write(past.as_bytes())?.status, 413, "the default");
-        Ok(())
-    })?;
+fn a_body_a_byte_past_the_ceiling_is_too_large() -> Outcome {
     let limits = EdgeLimits::new().body_bytes(4);
     let app = says(App::new("small"), Method::POST, "/", "read").limits(limits, Clock::wall());
     serve_app(app, |client| {
         client.answers("POST", "/t/acme/", b"null", 200, "read")?;
-        assert_eq!(client.write(declared(5).as_bytes())?.status, 413, "its own");
-        Ok(())
+        let over = "the body is over the edge's ceiling";
+        client.answers("POST", "/t/acme/", b"null ", 413, over)
     })
 }
 

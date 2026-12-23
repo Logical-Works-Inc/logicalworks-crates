@@ -46,7 +46,6 @@ use lgwks_deps::axum::{
 };
 
 use crate::ecs::{EcsBot, EcsError, NextTick, RequestFeed, SubmitRefused};
-use crate::journal::frame::SaturatingFrom as _;
 use crate::rt::runtime::driver;
 use crate::rt::sync::CancellationToken;
 
@@ -237,25 +236,17 @@ pub(crate) async fn read_body(body: Body) -> Result<Bytes, Box<HttpResponse>> {
 
 /// [`read_body`] under a ceiling of `max` bytes, a tenant's own (#1042).
 pub(crate) async fn read_body_within(body: Body, max: usize) -> Result<Bytes, Box<HttpResponse>> {
-    let declared = body.size_hint();
-    if declared.exact() == Some(0) {
+    if body.size_hint().exact() == Some(0) {
         return Ok(Bytes::new());
-    }
-    let over = || {
-        Err(Box::new(answer(
-            413,
-            b"the body is over the edge's ceiling".to_vec(),
-        )))
-    };
-    // A client that declared too much is told so before it sends it.
-    if declared.lower() > u64::saturating_from(max) {
-        return over();
     }
     let mut request = HttpRequest::new(body);
     DefaultBodyLimit::max(max).apply(&mut request);
     match Bytes::from_request(request, &()).await {
         Ok(bytes) => Ok(bytes),
-        Err(refusal) if refusal.status() == StatusCode::PAYLOAD_TOO_LARGE => over(),
+        Err(refusal) if refusal.status() == StatusCode::PAYLOAD_TOO_LARGE => Err(Box::new(answer(
+            413,
+            b"the body is over the edge's ceiling".to_vec(),
+        ))),
         Err(broken) => {
             lgwks_std::trace::debug!(%broken, "edge: a request body broke off");
             Err(Box::new(answer(
