@@ -300,8 +300,8 @@ where
 {
     /// Answer `method` `path` with `handler`, given the body decoded as JSON `T`.
     ///
-    /// A body that does not decode as `T` is answered `400` without reaching
-    /// the handler; an empty body decodes as JSON `null`.
+    /// A body not declared JSON is answered `415` and one that does not decode as `T`
+    /// `400`, without reaching the handler; an empty body decodes as JSON `null`.
     #[must_use]
     pub fn route<T, F>(mut self, method: Method, path: &str, handler: F) -> Self
     where

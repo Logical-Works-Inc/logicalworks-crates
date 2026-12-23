@@ -143,7 +143,7 @@ fn exchange(
     let mut stream = TcpStream::connect(address)?;
     write!(
         stream,
-        "{method} /t/{tenant}{path} HTTP/1.1\r\nhost: {address}\r\nauthorization: Bearer {key}\r\nconnection: close\r\ncontent-length: {}\r\n\r\n{body}",
+        "{method} /t/{tenant}{path} HTTP/1.1\r\nhost: {address}\r\nauthorization: Bearer {key}\r\nconnection: close\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n{body}",
         body.len()
     )?;
     let mut raw = String::new();

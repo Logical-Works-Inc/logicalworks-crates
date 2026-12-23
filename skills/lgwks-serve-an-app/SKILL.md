@@ -62,7 +62,7 @@ This is the doctest on `App::route_as` in `crates/lgwks-runtime/src/app.rs`. `ap
 
 | Builder call | Effect |
 |---|---|
-| `route(method, path, handler)` | Body decoded as JSON `T`; `GET` and `POST` only. A `GET` route answers `HEAD`, a verb the path does not take is 405 with `Allow`, an unknown path 404 |
+| `route(method, path, handler)` | Body decoded as JSON `T`; one not sent as `application/json` or `+json` is 415; `GET` and `POST` only. A `GET` route answers `HEAD`, a verb the path does not take is 405 with `Allow`, an unknown path 404 |
 | `route_as` and `authenticate` | A refusal is 401 with nothing read or queued; a head past 64 headers or 16 KiB is 431 |
 | `on(tag, handler)` | Takes the answer to an effect the handler asked for |
 | `grant(cap)` and `provider(p)` | An effect whose cap is not granted is answered `Refused` and never reaches the provider |
