@@ -631,132 +631,22 @@ use band_family::band_family;
 
 band_family!(
     // Rung 0: the tail, the fence, and byte-level replay.
-    torn_tail_r00 => torn_tail, 0; torn_tail_r01 => torn_tail, 1;
-    torn_tail_r02 => torn_tail, 2; torn_tail_r03 => torn_tail, 3;
-    torn_tail_r04 => torn_tail, 4; torn_tail_r05 => torn_tail, 5;
-    torn_tail_r06 => torn_tail, 6; torn_tail_r07 => torn_tail, 7;
-    torn_tail_r08 => torn_tail, 8; torn_tail_r09 => torn_tail, 9;
-    torn_tail_r10 => torn_tail, 10; torn_tail_r11 => torn_tail, 11;
-    torn_tail_r12 => torn_tail, 12; torn_tail_r13 => torn_tail, 13;
-    torn_tail_r14 => torn_tail, 14; torn_tail_r15 => torn_tail, 15;
-
-    tail_fence_r00 => tail_fence, 0; tail_fence_r01 => tail_fence, 1;
-    tail_fence_r02 => tail_fence, 2; tail_fence_r03 => tail_fence, 3;
-    tail_fence_r04 => tail_fence, 4; tail_fence_r05 => tail_fence, 5;
-    tail_fence_r06 => tail_fence, 6; tail_fence_r07 => tail_fence, 7;
-    tail_fence_r08 => tail_fence, 8; tail_fence_r09 => tail_fence, 9;
-    tail_fence_r10 => tail_fence, 10; tail_fence_r11 => tail_fence, 11;
-    tail_fence_r12 => tail_fence, 12; tail_fence_r13 => tail_fence, 13;
-    tail_fence_r14 => tail_fence, 14; tail_fence_r15 => tail_fence, 15;
-
-    replay_bytes_r00 => replay_bytes, 0; replay_bytes_r01 => replay_bytes, 1;
-    replay_bytes_r02 => replay_bytes, 2; replay_bytes_r03 => replay_bytes, 3;
-    replay_bytes_r04 => replay_bytes, 4; replay_bytes_r05 => replay_bytes, 5;
-    replay_bytes_r06 => replay_bytes, 6; replay_bytes_r07 => replay_bytes, 7;
-    replay_bytes_r08 => replay_bytes, 8; replay_bytes_r09 => replay_bytes, 9;
-    replay_bytes_r10 => replay_bytes, 10; replay_bytes_r11 => replay_bytes, 11;
-    replay_bytes_r12 => replay_bytes, 12; replay_bytes_r13 => replay_bytes, 13;
-    replay_bytes_r14 => replay_bytes, 14; replay_bytes_r15 => replay_bytes, 15;
-
+    torn_tail_swept => torn_tail, 0..16;
+    tail_fence_swept => tail_fence, 0..16;
+    replay_bytes_swept => replay_bytes, 0..16;
     // Rung 1: recovery and the chain.
-    recover_uncertain_r00 => recover_uncertain, 0; recover_uncertain_r01 => recover_uncertain, 1;
-    recover_uncertain_r02 => recover_uncertain, 2; recover_uncertain_r03 => recover_uncertain, 3;
-    recover_uncertain_r04 => recover_uncertain, 4; recover_uncertain_r05 => recover_uncertain, 5;
-    recover_uncertain_r06 => recover_uncertain, 6; recover_uncertain_r07 => recover_uncertain, 7;
-    recover_uncertain_r08 => recover_uncertain, 8; recover_uncertain_r09 => recover_uncertain, 9;
-    recover_uncertain_r10 => recover_uncertain, 10; recover_uncertain_r11 => recover_uncertain, 11;
-    recover_uncertain_r12 => recover_uncertain, 12; recover_uncertain_r13 => recover_uncertain, 13;
-    recover_uncertain_r14 => recover_uncertain, 14; recover_uncertain_r15 => recover_uncertain, 15;
-
-    chain_verifies_r00 => chain_verifies, 0; chain_verifies_r01 => chain_verifies, 1;
-    chain_verifies_r02 => chain_verifies, 2; chain_verifies_r03 => chain_verifies, 3;
-    chain_verifies_r04 => chain_verifies, 4; chain_verifies_r05 => chain_verifies, 5;
-    chain_verifies_r06 => chain_verifies, 6; chain_verifies_r07 => chain_verifies, 7;
-    chain_verifies_r08 => chain_verifies, 8; chain_verifies_r09 => chain_verifies, 9;
-    chain_verifies_r10 => chain_verifies, 10; chain_verifies_r11 => chain_verifies, 11;
-    chain_verifies_r12 => chain_verifies, 12; chain_verifies_r13 => chain_verifies, 13;
-    chain_verifies_r14 => chain_verifies, 14; chain_verifies_r15 => chain_verifies, 15;
-
+    recover_uncertain_swept => recover_uncertain, 0..16;
+    chain_verifies_swept => chain_verifies, 0..16;
     // Rung 2: scale, isolation and idempotency.
-    tenant_isolation_r00 => tenant_isolation, 0; tenant_isolation_r01 => tenant_isolation, 1;
-    tenant_isolation_r02 => tenant_isolation, 2; tenant_isolation_r03 => tenant_isolation, 3;
-    tenant_isolation_r04 => tenant_isolation, 4; tenant_isolation_r05 => tenant_isolation, 5;
-    tenant_isolation_r06 => tenant_isolation, 6; tenant_isolation_r07 => tenant_isolation, 7;
-    tenant_isolation_r08 => tenant_isolation, 8; tenant_isolation_r09 => tenant_isolation, 9;
-    tenant_isolation_r10 => tenant_isolation, 10; tenant_isolation_r11 => tenant_isolation, 11;
-    tenant_isolation_r12 => tenant_isolation, 12; tenant_isolation_r13 => tenant_isolation, 13;
-    tenant_isolation_r14 => tenant_isolation, 14; tenant_isolation_r15 => tenant_isolation, 15;
-
-    stored_lags_history_but_still_fences_a_replay_r00 => stored_lags_history_but_still_fences_a_replay, 0;
-    stored_lags_history_but_still_fences_a_replay_r01 => stored_lags_history_but_still_fences_a_replay, 1;
-    stored_lags_history_but_still_fences_a_replay_r02 => stored_lags_history_but_still_fences_a_replay, 2;
-    stored_lags_history_but_still_fences_a_replay_r03 => stored_lags_history_but_still_fences_a_replay, 3;
-    stored_lags_history_but_still_fences_a_replay_r04 => stored_lags_history_but_still_fences_a_replay, 4;
-    stored_lags_history_but_still_fences_a_replay_r05 => stored_lags_history_but_still_fences_a_replay, 5;
-    stored_lags_history_but_still_fences_a_replay_r06 => stored_lags_history_but_still_fences_a_replay, 6;
-    stored_lags_history_but_still_fences_a_replay_r07 => stored_lags_history_but_still_fences_a_replay, 7;
-    stored_lags_history_but_still_fences_a_replay_r08 => stored_lags_history_but_still_fences_a_replay, 8;
-    stored_lags_history_but_still_fences_a_replay_r09 => stored_lags_history_but_still_fences_a_replay, 9;
-    stored_lags_history_but_still_fences_a_replay_r10 => stored_lags_history_but_still_fences_a_replay, 10;
-    stored_lags_history_but_still_fences_a_replay_r11 => stored_lags_history_but_still_fences_a_replay, 11;
-    stored_lags_history_but_still_fences_a_replay_r12 => stored_lags_history_but_still_fences_a_replay, 12;
-    stored_lags_history_but_still_fences_a_replay_r13 => stored_lags_history_but_still_fences_a_replay, 13;
-    stored_lags_history_but_still_fences_a_replay_r14 => stored_lags_history_but_still_fences_a_replay, 14;
-    stored_lags_history_but_still_fences_a_replay_r15 => stored_lags_history_but_still_fences_a_replay, 15;
-    idempotent_restore_r00 => idempotent_restore, 0; idempotent_restore_r01 => idempotent_restore, 1;
-    idempotent_restore_r02 => idempotent_restore, 2; idempotent_restore_r03 => idempotent_restore, 3;
-    idempotent_restore_r04 => idempotent_restore, 4; idempotent_restore_r05 => idempotent_restore, 5;
-    idempotent_restore_r06 => idempotent_restore, 6; idempotent_restore_r07 => idempotent_restore, 7;
-    idempotent_restore_r08 => idempotent_restore, 8; idempotent_restore_r09 => idempotent_restore, 9;
-    idempotent_restore_r10 => idempotent_restore, 10; idempotent_restore_r11 => idempotent_restore, 11;
-    idempotent_restore_r12 => idempotent_restore, 12; idempotent_restore_r13 => idempotent_restore, 13;
-    idempotent_restore_r14 => idempotent_restore, 14; idempotent_restore_r15 => idempotent_restore, 15;
-
+    tenant_isolation_swept => tenant_isolation, 0..16;
+    stored_lags_history_but_still_fences_a_replay_swept => stored_lags_history_but_still_fences_a_replay, 0..16;
+    idempotent_restore_swept => idempotent_restore, 0..16;
     // Rung 3: the adversarial and the bounded.
-    middle_corruption_r00 => middle_corruption, 0; middle_corruption_r01 => middle_corruption, 1;
-    middle_corruption_r02 => middle_corruption, 2; middle_corruption_r03 => middle_corruption, 3;
-    middle_corruption_r04 => middle_corruption, 4; middle_corruption_r05 => middle_corruption, 5;
-    middle_corruption_r06 => middle_corruption, 6; middle_corruption_r07 => middle_corruption, 7;
-    middle_corruption_r08 => middle_corruption, 8; middle_corruption_r09 => middle_corruption, 9;
-    middle_corruption_r10 => middle_corruption, 10; middle_corruption_r11 => middle_corruption, 11;
-    middle_corruption_r12 => middle_corruption, 12; middle_corruption_r13 => middle_corruption, 13;
-    middle_corruption_r14 => middle_corruption, 14; middle_corruption_r15 => middle_corruption, 15;
-
-    reopen_portability_r00 => reopen_portability, 0; reopen_portability_r01 => reopen_portability, 1;
-    reopen_portability_r02 => reopen_portability, 2; reopen_portability_r03 => reopen_portability, 3;
-    reopen_portability_r04 => reopen_portability, 4; reopen_portability_r05 => reopen_portability, 5;
-    reopen_portability_r06 => reopen_portability, 6; reopen_portability_r07 => reopen_portability, 7;
-    reopen_portability_r08 => reopen_portability, 8; reopen_portability_r09 => reopen_portability, 9;
-    reopen_portability_r10 => reopen_portability, 10; reopen_portability_r11 => reopen_portability, 11;
-    reopen_portability_r12 => reopen_portability, 12; reopen_portability_r13 => reopen_portability, 13;
-    reopen_portability_r14 => reopen_portability, 14; reopen_portability_r15 => reopen_portability, 15;
-
-    bound_refusal_r00 => bound_refusal, 0; bound_refusal_r01 => bound_refusal, 1;
-    bound_refusal_r02 => bound_refusal, 2; bound_refusal_r03 => bound_refusal, 3;
-    bound_refusal_r04 => bound_refusal, 4; bound_refusal_r05 => bound_refusal, 5;
-    bound_refusal_r06 => bound_refusal, 6; bound_refusal_r07 => bound_refusal, 7;
-    bound_refusal_r08 => bound_refusal, 8; bound_refusal_r09 => bound_refusal, 9;
-    bound_refusal_r10 => bound_refusal, 10; bound_refusal_r11 => bound_refusal, 11;
-    bound_refusal_r12 => bound_refusal, 12; bound_refusal_r13 => bound_refusal, 13;
-    bound_refusal_r14 => bound_refusal, 14; bound_refusal_r15 => bound_refusal, 15;
-
-    event_cap_r00 => event_cap, 0; event_cap_r01 => event_cap, 1;
-    event_cap_r02 => event_cap, 2; event_cap_r03 => event_cap, 3;
-    event_cap_r04 => event_cap, 4; event_cap_r05 => event_cap, 5;
-    event_cap_r06 => event_cap, 6; event_cap_r07 => event_cap, 7;
-    event_cap_r08 => event_cap, 8; event_cap_r09 => event_cap, 9;
-    event_cap_r10 => event_cap, 10; event_cap_r11 => event_cap, 11;
-    event_cap_r12 => event_cap, 12; event_cap_r13 => event_cap, 13;
-    event_cap_r14 => event_cap, 14; event_cap_r15 => event_cap, 15;
-
-    exploit_shapes_r00 => exploit_shapes, 0; exploit_shapes_r01 => exploit_shapes, 1;
-    exploit_shapes_r02 => exploit_shapes, 2; exploit_shapes_r03 => exploit_shapes, 3;
-    exploit_shapes_r04 => exploit_shapes, 4; exploit_shapes_r05 => exploit_shapes, 5;
-    exploit_shapes_r06 => exploit_shapes, 6; exploit_shapes_r07 => exploit_shapes, 7;
-    exploit_shapes_r08 => exploit_shapes, 8; exploit_shapes_r09 => exploit_shapes, 9;
-    exploit_shapes_r10 => exploit_shapes, 10; exploit_shapes_r11 => exploit_shapes, 11;
-    exploit_shapes_r12 => exploit_shapes, 12; exploit_shapes_r13 => exploit_shapes, 13;
-    exploit_shapes_r14 => exploit_shapes, 14; exploit_shapes_r15 => exploit_shapes, 15;
+    middle_corruption_swept => middle_corruption, 0..16;
+    reopen_portability_swept => reopen_portability, 0..16;
+    bound_refusal_swept => bound_refusal, 0..16;
+    event_cap_swept => event_cap, 0..16;
+    exploit_shapes_swept => exploit_shapes, 0..16;
 );
 
 /// The bands partition the seed space: no gap, no overlap.

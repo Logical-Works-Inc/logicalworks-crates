@@ -280,8 +280,7 @@ fn interleaved_parks_decisions_and_resumes(band: Band) -> TestResult {
 }
 
 band_family! {
-    parked_runs_resume_after_a_decision_band_00 => parked_runs_resume_after_a_decision, 0;
-    parked_runs_resume_after_a_decision_band_01 => parked_runs_resume_after_a_decision, 1;
+    parked_runs_resume_after_a_decision_swept => parked_runs_resume_after_a_decision, 0..2;
 }
 
 /// The seeded interleaving, replayed twice for one trace hash.
@@ -389,6 +388,6 @@ fn distinct_seeds_diverge_in_their_approval_trace(_band: Band) -> TestResult {
 }
 
 band_family! {
-    the_same_seed_replays_the_same_approval_trace_band_00 => the_same_seed_replays_the_same_approval_trace, 0;
-    distinct_seeds_diverge_in_their_approval_trace_band_00 => distinct_seeds_diverge_in_their_approval_trace, 0;
+    the_same_seed_replays_the_same_approval_trace_swept => the_same_seed_replays_the_same_approval_trace, 0..1;
+    distinct_seeds_diverge_in_their_approval_trace_swept => distinct_seeds_diverge_in_their_approval_trace, 0..1;
 }

@@ -316,38 +316,10 @@ fn same_seed_replays(band: Band) -> TestResult {
 }
 
 band_family::band_family! {
-    collisions_across_two_tenants_band_00 => collisions_across_two_tenants, 0;
-    collisions_across_two_tenants_band_01 => collisions_across_two_tenants, 1;
-    collisions_across_two_tenants_band_02 => collisions_across_two_tenants, 2;
-    collisions_across_two_tenants_band_03 => collisions_across_two_tenants, 3;
-    collisions_across_two_tenants_band_04 => collisions_across_two_tenants, 4;
-    collisions_across_two_tenants_band_05 => collisions_across_two_tenants, 5;
-    collisions_across_two_tenants_band_06 => collisions_across_two_tenants, 6;
-    collisions_across_two_tenants_band_07 => collisions_across_two_tenants, 7;
-    drop_and_reattach_band_08 => drop_and_reattach, 8;
-    drop_and_reattach_band_09 => drop_and_reattach, 9;
-    drop_and_reattach_band_10 => drop_and_reattach, 10;
-    drop_and_reattach_band_11 => drop_and_reattach, 11;
-    tier_submissions_band_12 => tier_submissions, 12;
-    tier_submissions_band_13 => tier_submissions, 13;
-    tier_submissions_band_14 => tier_submissions, 14;
-    tier_submissions_band_15 => tier_submissions, 15;
-    same_seed_replays_band_00 => same_seed_replays, 0;
-    same_seed_replays_band_01 => same_seed_replays, 1;
-    same_seed_replays_band_02 => same_seed_replays, 2;
-    same_seed_replays_band_03 => same_seed_replays, 3;
-    same_seed_replays_band_04 => same_seed_replays, 4;
-    same_seed_replays_band_05 => same_seed_replays, 5;
-    same_seed_replays_band_06 => same_seed_replays, 6;
-    same_seed_replays_band_07 => same_seed_replays, 7;
-    same_seed_replays_band_08 => same_seed_replays, 8;
-    same_seed_replays_band_09 => same_seed_replays, 9;
-    same_seed_replays_band_10 => same_seed_replays, 10;
-    same_seed_replays_band_11 => same_seed_replays, 11;
-    same_seed_replays_band_12 => same_seed_replays, 12;
-    same_seed_replays_band_13 => same_seed_replays, 13;
-    same_seed_replays_band_14 => same_seed_replays, 14;
-    same_seed_replays_band_15 => same_seed_replays, 15;
+    collisions_across_two_tenants_swept => collisions_across_two_tenants, 0..8;
+    drop_and_reattach_swept => drop_and_reattach, 8..12;
+    tier_submissions_swept => tier_submissions, 12..16;
+    same_seed_replays_swept => same_seed_replays, 0..16;
 }
 
 mod deadline;

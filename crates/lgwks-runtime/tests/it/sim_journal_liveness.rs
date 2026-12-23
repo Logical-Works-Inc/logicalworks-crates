@@ -292,37 +292,6 @@ fn tenant_tiers_replay_at_the_level_the_sim_can_drive() -> TestResult {
 use band_family::band_family;
 
 band_family!(
-    streaming_replay_r00 => streaming_replay, 0;
-    streaming_replay_r01 => streaming_replay, 1;
-    streaming_replay_r02 => streaming_replay, 2;
-    streaming_replay_r03 => streaming_replay, 3;
-    streaming_replay_r04 => streaming_replay, 4;
-    streaming_replay_r05 => streaming_replay, 5;
-    streaming_replay_r06 => streaming_replay, 6;
-    streaming_replay_r07 => streaming_replay, 7;
-    streaming_replay_r08 => streaming_replay, 8;
-    streaming_replay_r09 => streaming_replay, 9;
-    streaming_replay_r10 => streaming_replay, 10;
-    streaming_replay_r11 => streaming_replay, 11;
-    streaming_replay_r12 => streaming_replay, 12;
-    streaming_replay_r13 => streaming_replay, 13;
-    streaming_replay_r14 => streaming_replay, 14;
-    streaming_replay_r15 => streaming_replay, 15;
-
-    tenant_isolation_same_key_r00 => tenant_isolation_same_key, 0;
-    tenant_isolation_same_key_r01 => tenant_isolation_same_key, 1;
-    tenant_isolation_same_key_r02 => tenant_isolation_same_key, 2;
-    tenant_isolation_same_key_r03 => tenant_isolation_same_key, 3;
-    tenant_isolation_same_key_r04 => tenant_isolation_same_key, 4;
-    tenant_isolation_same_key_r05 => tenant_isolation_same_key, 5;
-    tenant_isolation_same_key_r06 => tenant_isolation_same_key, 6;
-    tenant_isolation_same_key_r07 => tenant_isolation_same_key, 7;
-    tenant_isolation_same_key_r08 => tenant_isolation_same_key, 8;
-    tenant_isolation_same_key_r09 => tenant_isolation_same_key, 9;
-    tenant_isolation_same_key_r10 => tenant_isolation_same_key, 10;
-    tenant_isolation_same_key_r11 => tenant_isolation_same_key, 11;
-    tenant_isolation_same_key_r12 => tenant_isolation_same_key, 12;
-    tenant_isolation_same_key_r13 => tenant_isolation_same_key, 13;
-    tenant_isolation_same_key_r14 => tenant_isolation_same_key, 14;
-    tenant_isolation_same_key_r15 => tenant_isolation_same_key, 15;
+    streaming_replay_swept => streaming_replay, 0..16;
+    tenant_isolation_same_key_swept => tenant_isolation_same_key, 0..16;
 );

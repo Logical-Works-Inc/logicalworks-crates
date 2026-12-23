@@ -49,8 +49,8 @@
 //! (`a_host_stop_mid_run_leaves_the_request_resumable`,
 //! `a_refusal_before_admission_is_not_recorded_as_the_outcome`,
 //! `a_failed_run_is_the_requests_recorded_outcome`) and
-//! `tests/sim_request_key.rs` (`host_stops_never_poison_a_key_band_00..03`,
-//! `same_seed_replays_host_stops_band_00..03`).
+//! `tests/sim_request_key.rs` (`host_stops_never_poison_a_key_swept`,
+//! `same_seed_replays_host_stops_swept`).
 //!
 //! # Boundary
 //!

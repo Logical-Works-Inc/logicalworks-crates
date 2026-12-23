@@ -129,36 +129,5 @@ fn every_placed_task_is_joined_once(band: Band) -> TestResult {
 }
 
 band_family::band_family! {
-    every_placed_task_is_joined_once_band_00 => every_placed_task_is_joined_once, 0;
-    every_placed_task_is_joined_once_band_01 => every_placed_task_is_joined_once, 1;
-    every_placed_task_is_joined_once_band_02 => every_placed_task_is_joined_once, 2;
-    every_placed_task_is_joined_once_band_03 => every_placed_task_is_joined_once, 3;
-    every_placed_task_is_joined_once_band_04 => every_placed_task_is_joined_once, 4;
-    every_placed_task_is_joined_once_band_05 => every_placed_task_is_joined_once, 5;
-    every_placed_task_is_joined_once_band_06 => every_placed_task_is_joined_once, 6;
-    every_placed_task_is_joined_once_band_07 => every_placed_task_is_joined_once, 7;
-    every_placed_task_is_joined_once_band_08 => every_placed_task_is_joined_once, 8;
-    every_placed_task_is_joined_once_band_09 => every_placed_task_is_joined_once, 9;
-    every_placed_task_is_joined_once_band_10 => every_placed_task_is_joined_once, 10;
-    every_placed_task_is_joined_once_band_11 => every_placed_task_is_joined_once, 11;
-    every_placed_task_is_joined_once_band_12 => every_placed_task_is_joined_once, 12;
-    every_placed_task_is_joined_once_band_13 => every_placed_task_is_joined_once, 13;
-    every_placed_task_is_joined_once_band_14 => every_placed_task_is_joined_once, 14;
-    every_placed_task_is_joined_once_band_15 => every_placed_task_is_joined_once, 15;
-    every_placed_task_is_joined_once_band_16 => every_placed_task_is_joined_once, 16;
-    every_placed_task_is_joined_once_band_17 => every_placed_task_is_joined_once, 17;
-    every_placed_task_is_joined_once_band_18 => every_placed_task_is_joined_once, 18;
-    every_placed_task_is_joined_once_band_19 => every_placed_task_is_joined_once, 19;
-    every_placed_task_is_joined_once_band_20 => every_placed_task_is_joined_once, 20;
-    every_placed_task_is_joined_once_band_21 => every_placed_task_is_joined_once, 21;
-    every_placed_task_is_joined_once_band_22 => every_placed_task_is_joined_once, 22;
-    every_placed_task_is_joined_once_band_23 => every_placed_task_is_joined_once, 23;
-    every_placed_task_is_joined_once_band_24 => every_placed_task_is_joined_once, 24;
-    every_placed_task_is_joined_once_band_25 => every_placed_task_is_joined_once, 25;
-    every_placed_task_is_joined_once_band_26 => every_placed_task_is_joined_once, 26;
-    every_placed_task_is_joined_once_band_27 => every_placed_task_is_joined_once, 27;
-    every_placed_task_is_joined_once_band_28 => every_placed_task_is_joined_once, 28;
-    every_placed_task_is_joined_once_band_29 => every_placed_task_is_joined_once, 29;
-    every_placed_task_is_joined_once_band_30 => every_placed_task_is_joined_once, 30;
-    every_placed_task_is_joined_once_band_31 => every_placed_task_is_joined_once, 31;
+    every_placed_task_is_joined_once_swept => every_placed_task_is_joined_once, 0..32;
 }

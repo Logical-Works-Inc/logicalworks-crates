@@ -175,12 +175,5 @@ fn expired_deadlines_are_recorded(band: Band) -> TestResult {
 }
 
 band_family::band_family! {
-    expired_deadlines_are_recorded_band_16 => expired_deadlines_are_recorded, 16;
-    expired_deadlines_are_recorded_band_17 => expired_deadlines_are_recorded, 17;
-    expired_deadlines_are_recorded_band_18 => expired_deadlines_are_recorded, 18;
-    expired_deadlines_are_recorded_band_19 => expired_deadlines_are_recorded, 19;
-    expired_deadlines_are_recorded_band_20 => expired_deadlines_are_recorded, 20;
-    expired_deadlines_are_recorded_band_21 => expired_deadlines_are_recorded, 21;
-    expired_deadlines_are_recorded_band_22 => expired_deadlines_are_recorded, 22;
-    expired_deadlines_are_recorded_band_23 => expired_deadlines_are_recorded, 23;
+    expired_deadlines_are_recorded_swept => expired_deadlines_are_recorded, 16..24;
 }

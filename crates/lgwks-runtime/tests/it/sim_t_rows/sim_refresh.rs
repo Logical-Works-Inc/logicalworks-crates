@@ -285,7 +285,7 @@ fn a_held_mass_never_starves_an_independent_chain(band: Band) -> TestResult {
 // ── The families, one declared test per band ───────────────────────────────
 
 band_family! {
-    every_declared_reason_forces_a_refresh_t08 => every_declared_reason_forces_a_refresh, 36;
-    a_failed_group_leaves_its_own_chain_forced_t07 => a_failed_group_leaves_its_own_chain_forced, 37;
-    a_held_mass_never_starves_an_independent_chain_t06 => a_held_mass_never_starves_an_independent_chain, 38;
+    every_declared_reason_forces_a_refresh_t08 => every_declared_reason_forces_a_refresh, 36..37;
+    a_failed_group_leaves_its_own_chain_forced_t07 => a_failed_group_leaves_its_own_chain_forced, 37..38;
+    a_held_mass_never_starves_an_independent_chain_t06 => a_held_mass_never_starves_an_independent_chain, 38..39;
 }

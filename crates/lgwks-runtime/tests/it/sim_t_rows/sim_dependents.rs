@@ -348,13 +348,13 @@ fn identical_digests_never_cross_tenants(band: Band) -> TestResult {
 // ── The families, one declared test per band ───────────────────────────────
 
 band_family! {
-    a_required_predecessor_holds_its_dependent_t10 => a_required_predecessor_holds_its_dependent, 39;
-    an_indeterminate_predecessor_is_never_resent_t11 => an_indeterminate_predecessor_is_never_resent, 40;
-    every_predecessor_state_decides_its_dependent_t10 => every_predecessor_state_decides_its_dependent, 42;
+    a_required_predecessor_holds_its_dependent_t10 => a_required_predecessor_holds_its_dependent, 39..40;
+    an_indeterminate_predecessor_is_never_resent_t11 => an_indeterminate_predecessor_is_never_resent, 40..41;
+    every_predecessor_state_decides_its_dependent_t10 => every_predecessor_state_decides_its_dependent, 42..43;
 }
 
 // `ArtifactStore` lives in `proposal`, which is gated on `script`.
 #[cfg(feature = "script")]
 band_family! {
-    identical_digests_never_cross_tenants_t12 => identical_digests_never_cross_tenants, 41;
+    identical_digests_never_cross_tenants_t12 => identical_digests_never_cross_tenants, 41..42;
 }

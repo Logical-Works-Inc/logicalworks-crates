@@ -276,12 +276,7 @@ fn ready_released_or_timed_out(band: Band) -> TestResult {
 }
 
 band_family::band_family! {
-    remember_replays_on_resume_band_00 => remember_replays_on_resume, 0;
-    remember_replays_on_resume_band_01 => remember_replays_on_resume, 1;
-    admit_refusal_located_band_00 => admit_refusal_located, 0;
-    admit_refusal_located_band_01 => admit_refusal_located, 1;
-    admit_refusal_located_band_02 => admit_refusal_located, 2;
-    ready_released_or_timed_out_band_00 => ready_released_or_timed_out, 0;
-    ready_released_or_timed_out_band_01 => ready_released_or_timed_out, 1;
-    ready_released_or_timed_out_band_02 => ready_released_or_timed_out, 2;
+    remember_replays_on_resume_swept => remember_replays_on_resume, 0..2;
+    admit_refusal_located_swept => admit_refusal_located, 0..3;
+    ready_released_or_timed_out_swept => ready_released_or_timed_out, 0..3;
 }

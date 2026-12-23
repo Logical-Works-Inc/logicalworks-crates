@@ -5,7 +5,7 @@
 //! bounded by [`HANG_BOUND`]. If the run bound is shorter than those calls
 //! together, a loaded machine turns a slow run into a `DeadlineExceeded` verdict
 //! and the same seed concludes two ways: main CI run 40085291776 failed
-//! `same_seed_same_trace_hash_subject_band_09` (seed 75) and
+//! `same_seed_same_trace_hash_subject_swept` (seed 75) and
 //! `a_diff_past_the_file_ceiling_publishes_nothing` (seed 15) that way, with a
 //! 60 s family host beside 8 busy tests (issue #751).
 //!

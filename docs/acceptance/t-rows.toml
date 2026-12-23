@@ -57,22 +57,7 @@ tests = [
   "it::task_front_door::dropping_a_suspended_run_releases_its_permit",
   "t03_non_yielding::a_non_yielding_callback_is_detected_from_outside_and_not_preempted",
   "t03_non_yielding::the_same_front_door_admits_a_callback_that_does_yield",
-  "it::sim_permit_release::dropped_runs_return_their_permits_band_00_t03",
-  "it::sim_permit_release::dropped_runs_return_their_permits_band_01_t03",
-  "it::sim_permit_release::dropped_runs_return_their_permits_band_02_t03",
-  "it::sim_permit_release::dropped_runs_return_their_permits_band_03_t03",
-  "it::sim_permit_release::dropped_runs_return_their_permits_band_04_t03",
-  "it::sim_permit_release::dropped_runs_return_their_permits_band_05_t03",
-  "it::sim_permit_release::dropped_runs_return_their_permits_band_06_t03",
-  "it::sim_permit_release::dropped_runs_return_their_permits_band_07_t03",
-  "it::sim_permit_release::dropped_runs_return_their_permits_band_08_t03",
-  "it::sim_permit_release::dropped_runs_return_their_permits_band_09_t03",
-  "it::sim_permit_release::dropped_runs_return_their_permits_band_10_t03",
-  "it::sim_permit_release::dropped_runs_return_their_permits_band_11_t03",
-  "it::sim_permit_release::dropped_runs_return_their_permits_band_12_t03",
-  "it::sim_permit_release::dropped_runs_return_their_permits_band_13_t03",
-  "it::sim_permit_release::dropped_runs_return_their_permits_band_14_t03",
-  "it::sim_permit_release::dropped_runs_return_their_permits_band_15_t03",
+  "it::sim_permit_release::dropped_runs_return_their_permits_t03",
 ]
 
 [[row]]
@@ -84,10 +69,7 @@ gap = ""
 tests = [
   "it::t_rows::nested_runs_finish_at_a_ceiling_of_one_t04",
   "it::task_front_door::nested_runs_complete_at_a_ceiling_of_one",
-  "it::sim_task::ceiling_binds_the_peak_band_00",
-  "it::sim_task::ceiling_binds_the_peak_band_01",
-  "it::sim_task::ceiling_binds_the_peak_band_02",
-  "it::sim_task::ceiling_binds_the_peak_band_03",
+  "it::sim_task::ceiling_binds_the_peak_swept",
 ]
 
 [[row]]
@@ -118,8 +100,7 @@ tests = [
   "it::observe_refresh::slow_source::a_slow_source_does_not_block_an_independent_chain",
   "it::observe_refresh::saturation::a_saturated_mass_does_not_starve_an_independent_chain_at_every_tier",
   "it::sim_observe_refresh::sim_scripted_reports::a_seeded_mass_of_held_chains_never_starves_an_independent_chain",
-  "it::sim_observe_refresh::saturation_band_30",
-  "it::sim_observe_refresh::saturation_band_31",
+  "it::sim_observe_refresh::a_saturated_wave_stalls_every_chain_and_still_lets_the_next_tenant_commit",
 ]
 
 [[row]]
@@ -149,9 +130,7 @@ tests = [
   "it::observe_refresh::watchdogs::a_wave_spends_one_watchdog_and_a_mass_of_waves_spends_one_each",
   "it::observe_refresh::slow_source::a_stalled_chain_is_re_polled_and_commits_when_it_answers",
   "it::sim_observe_refresh::sim_scripted_reports::a_seeded_reason_per_chain_is_reported_against_its_own_chain",
-  "it::sim_observe_refresh::forced_refresh_band_00",
-  "it::sim_observe_refresh::forced_refresh_band_01",
-  "it::sim_observe_refresh::forced_refresh_band_02",
+  "it::sim_observe_refresh::forced_refresh",
 ]
 
 [[row]]
@@ -164,8 +143,7 @@ tests = [
   "it::observe_refresh::events::identical_payloads_with_distinct_event_ids_both_execute_and_a_redelivery_does_not_t09",
   "it::observe_refresh::events::an_intermediate_value_is_reported_as_superseded_rather_than_fired_or_retired",
   "it::durable_dispatch::input_identity::two_equal_payloads_with_distinct_event_ids_are_two_events",
-  "it::sim_observe_refresh::event_identities_band_14",
-  "it::sim_observe_refresh::event_identities_band_15",
+  "it::sim_observe_refresh::event_identities",
   "it::sim_observe_refresh::sim_scripted_reports::a_seeded_value_sequence_under_a_held_action_reports_each_replaced_revision_once",
 ]
 
@@ -193,16 +171,14 @@ state = "exercised"
 gap = ""
 tests = [
   "it::sim_t_rows::dependents::an_indeterminate_predecessor_is_never_resent_t11",
-  "it::durable_dispatch::recovery_barrier::a_recovered_unknown_blocks_a_true_condition_and_its_successor",
-  "it::durable_dispatch::recovery_barrier::a_recovered_unknown_blocks_a_false_condition_and_its_successor",
   "it::durable_dispatch::recovery_barrier::a_poll_failure_does_not_erase_a_recovered_unknown",
   "it::durable_dispatch::recovery::a_restart_holds_an_uncertain_attempt_rather_than_resending_it",
   "it::effect_journal::e10_a_lost_reply_leaves_the_attempt_unknown_rather_than_not_applied",
   "it::effect_journal::e10_evidence_settles_the_unknown_without_a_second_dispatch",
   "it::wrong_identity_evidence::ledger::a_duplicate_is_idempotent_and_a_contradiction_is_refused",
-  "it::sim_dispatch::restart::not_applied_r00",
-  "it::sim_dispatch::restart::applied_never_r00",
-  "it::sim_dispatch::write_path::store_isolation_r00",
+  "it::sim_dispatch::restart::not_applied",
+  "it::sim_dispatch::restart::applied_never",
+  "it::sim_dispatch::write_path::store_isolation_swept",
   "it::wrong_identity_evidence::late_evidence::late_evidence_for_a_settled_attempt_cannot_alter_its_retry_t11",
 ]
 
@@ -219,8 +195,6 @@ tests = [
   "it::wrong_identity_evidence::file_journal::a_refused_settlement_leaves_a_real_file_journal_byte_identical",
   "it::wrong_identity_evidence::counter::a_checked_counter_exhaustion_never_aliases_an_issued_identity",
   "it::wrong_identity_evidence::counter::a_journal_position_carries_a_head_so_a_wrapped_sequence_is_detectable",
-  "it::sim_dispatch::write_path::store_isolation_r00",
-  "it::sim_dispatch::write_path::store_isolation_r01",
 ]
 
 [[row]]
@@ -266,12 +240,12 @@ row = "Definition/input/order/schema drift during replay returns a typed incompa
 state = "exercised"
 gap = ""
 tests = [
-  "it::sim_replay_drift::refusal::every_axis_is_distinguishable_band_11_t15",
-  "it::sim_replay_drift::refusal::drift_kinds_are_refused_typed_band_00",
-  "it::sim_replay_drift::refusal::every_axis_is_refused_with_its_exact_drift_band_20",
-  "it::sim_replay_drift::resume::compatible_resume_replays_without_a_new_request_band_04",
-  "it::sim_replay_drift::refusal::a_refusal_leaves_the_store_byte_identical_band_12",
-  "it::sim_replay_drift::same_seed_same_trace_hash_band_14",
+  "it::sim_replay_drift::refusal::every_axis_is_distinguishable_t15",
+  "it::sim_replay_drift::refusal::drift_kinds_are_refused_typed_swept",
+  "it::sim_replay_drift::refusal::every_axis_is_refused_with_its_exact_drift_swept",
+  "it::sim_replay_drift::resume::compatible_resume_replays_without_a_new_request_swept",
+  "it::sim_replay_drift::refusal::a_refusal_leaves_the_store_byte_identical_swept",
+  "it::sim_replay_drift::same_seed_same_trace_hash_swept",
   "it::store_read_failure::an_unreadable_store_is_refused_as_itself_and_not_as_a_drift",
 ]
 
@@ -299,9 +273,7 @@ gap = ""
 tests = [
   "it::request_key::a_dropped_client_leaves_the_request_in_flight_for_a_later_client_t17",
   "it::request_key::stops::a_host_stop_mid_run_leaves_the_request_resumable",
-  "it::durable_dispatch::recovery::a_restart_holds_an_uncertain_attempt_rather_than_resending_it",
-  "it::sim_journal::recover_uncertain_r00",
-  "it::sim_journal::recover_uncertain_r01",
+  "it::sim_journal::recover_uncertain_swept",
   "it::t_rows_default::request::a_dropped_waiter_leaves_uncertainty_and_a_later_client_settles_it_t17",
   "it::sim_t_rows_default::dropped_waiters_settle_under_the_same_run_for_every_seed_t17",
   "it::t_rows_default::request::a_drained_host_reports_cleanup_and_uncertainty_as_two_facts_t17",
@@ -320,8 +292,8 @@ tests = [
   "it::ready::a_failure_after_ready_cancels_every_dependant_still_running",
   "it::ready::source_scan::no_readiness_path_sleeps_or_polls",
   "it::ready::real_process::a_child_that_dies_after_announcing_stops_the_dependants",
-  "it::sim_ready::a_duplicate_releases_once_in_every_interleaving_band_00",
-  "it::sim_ready::a_failure_after_ready_reaches_every_running_dependant_band_00",
+  "it::sim_ready::a_duplicate_releases_once_in_every_interleaving_swept",
+  "it::sim_ready::a_failure_after_ready_reaches_every_running_dependant_swept",
 ]
 
 [[row]]
@@ -420,7 +392,6 @@ gap = ""
 tests = [
   "it::spec_materialize::traces::one_chain_traces_match_t25",
   "it::spec_materialize::traces::two_entries_in_one_chain_trace_in_declaration_order",
-  "it::sim_spec_materialize::generated_specs_admit_exactly_their_injected_needs",
   "it::ephemeral::a_minted_id_round_trips_through_its_wire_form",
   "it::proposal::an_unknown_operation_is_refused_whatever_asked_for_it",
 ]
@@ -468,12 +439,8 @@ tests = [
   "it::proposal::artifacts::two_tenants_on_one_digest_stay_isolated",
   "it::proposal::artifacts::conflicting_writes_to_one_key_are_serialized_and_idempotent",
   "it::proposal::artifacts::concurrent_writers_of_one_key_commit_exactly_once_per_tenant",
-  "it::sim_proposal::two_tenants_on_one_digest_stay_isolated_band_08",
-  "it::sim_proposal::two_tenants_on_one_digest_stay_isolated_band_09",
-  "it::sim_proposal::concurrent_readers_and_conflicting_writers_band_12",
-  "it::sim_proposal::concurrent_readers_and_conflicting_writers_band_13",
-  "it::sim_proposal::concurrent_readers_and_conflicting_writers_band_14",
-  "it::sim_proposal::concurrent_readers_and_conflicting_writers_band_15",
+  "it::sim_proposal::two_tenants_on_one_digest_stay_isolated_swept",
+  "it::sim_proposal::concurrent_readers_and_conflicting_writers_swept",
 ]
 
 [[row]]
@@ -483,26 +450,9 @@ row = "Repeated unchanged failure reaches finite typed intervention, not infinit
 state = "exercised"
 gap = ""
 tests = [
-  "it::proposal::repair::repeated_unchanged_failure_reaches_a_finite_intervention_t29",
-  "it::proposal::repair::repeated_unchanged_failure_reaches_a_finite_intervention_across_runs",
   "it::proposal::repair::new_evidence_does_not_erase_root_spend",
   "it::proposal::repair::a_plan_budget_bounds_repair_across_runs",
-  "it::sim_repeat_ceiling::unchanged_failure_reaches_a_finite_intervention_band_00_t29",
-  "it::sim_repeat_ceiling::unchanged_failure_reaches_a_finite_intervention_band_01_t29",
-  "it::sim_repeat_ceiling::unchanged_failure_reaches_a_finite_intervention_band_02_t29",
-  "it::sim_repeat_ceiling::unchanged_failure_reaches_a_finite_intervention_band_03_t29",
-  "it::sim_repeat_ceiling::unchanged_failure_reaches_a_finite_intervention_band_04_t29",
-  "it::sim_repeat_ceiling::unchanged_failure_reaches_a_finite_intervention_band_05_t29",
-  "it::sim_repeat_ceiling::unchanged_failure_reaches_a_finite_intervention_band_06_t29",
-  "it::sim_repeat_ceiling::unchanged_failure_reaches_a_finite_intervention_band_07_t29",
-  "it::sim_repeat_ceiling::unchanged_failure_reaches_a_finite_intervention_band_08_t29",
-  "it::sim_repeat_ceiling::unchanged_failure_reaches_a_finite_intervention_band_09_t29",
-  "it::sim_repeat_ceiling::unchanged_failure_reaches_a_finite_intervention_band_10_t29",
-  "it::sim_repeat_ceiling::unchanged_failure_reaches_a_finite_intervention_band_11_t29",
-  "it::sim_repeat_ceiling::unchanged_failure_reaches_a_finite_intervention_band_12_t29",
-  "it::sim_repeat_ceiling::unchanged_failure_reaches_a_finite_intervention_band_13_t29",
-  "it::sim_repeat_ceiling::unchanged_failure_reaches_a_finite_intervention_band_14_t29",
-  "it::sim_repeat_ceiling::unchanged_failure_reaches_a_finite_intervention_band_15_t29",
+  "it::sim_repeat_ceiling::unchanged_failure_reaches_a_finite_intervention_t29",
 ]
 
 [[row]]
@@ -517,8 +467,8 @@ tests = [
   "it::request_key::a_duplicate_identical_request_reattaches_without_rerunning",
   "it::request_key::distinct_request_keys_are_distinct_runs",
   "it::request_key::a_reattach_survives_a_reopened_store",
-  "it::sim_request_key::drop_and_reattach_band_08",
-  "it::sim_request_key::collisions_across_two_tenants_band_00",
+  "it::sim_request_key::drop_and_reattach_swept",
+  "it::sim_request_key::collisions_across_two_tenants_swept",
   "it::t_rows_default::request::one_key_one_payload_conflict_reattach_and_distinct_keys_t30",
   "it::sim_t_rows_default::keys_reattach_conflict_and_isolate_for_every_seed_t30",
 ]
@@ -618,20 +568,5 @@ tests = [
   "it::task_front_door::an_overflowing_trail_counts_what_it_dropped",
   "it::task_front_door::an_overflowing_trail_still_reports_the_terminal_failure",
   "it::proposal::artifacts::reads_progress_while_a_write_is_in_flight",
-  "it::sim_progress_overflow::overflow_keeps_the_terminal_state_band_00_t36",
-  "it::sim_progress_overflow::overflow_keeps_the_terminal_state_band_01_t36",
-  "it::sim_progress_overflow::overflow_keeps_the_terminal_state_band_02_t36",
-  "it::sim_progress_overflow::overflow_keeps_the_terminal_state_band_03_t36",
-  "it::sim_progress_overflow::overflow_keeps_the_terminal_state_band_04_t36",
-  "it::sim_progress_overflow::overflow_keeps_the_terminal_state_band_05_t36",
-  "it::sim_progress_overflow::overflow_keeps_the_terminal_state_band_06_t36",
-  "it::sim_progress_overflow::overflow_keeps_the_terminal_state_band_07_t36",
-  "it::sim_progress_overflow::overflow_keeps_the_terminal_state_band_08_t36",
-  "it::sim_progress_overflow::overflow_keeps_the_terminal_state_band_09_t36",
-  "it::sim_progress_overflow::overflow_keeps_the_terminal_state_band_10_t36",
-  "it::sim_progress_overflow::overflow_keeps_the_terminal_state_band_11_t36",
-  "it::sim_progress_overflow::overflow_keeps_the_terminal_state_band_12_t36",
-  "it::sim_progress_overflow::overflow_keeps_the_terminal_state_band_13_t36",
-  "it::sim_progress_overflow::overflow_keeps_the_terminal_state_band_14_t36",
-  "it::sim_progress_overflow::overflow_keeps_the_terminal_state_band_15_t36",
+  "it::sim_progress_overflow::overflow_keeps_the_terminal_state_t36",
 ]

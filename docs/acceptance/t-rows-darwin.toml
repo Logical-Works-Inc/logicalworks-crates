@@ -41,25 +41,10 @@ id = "T03"
 requires = "DX-05/LC-08"
 row = "Drop local composition while suspended; no borrowed child escapes. An independently timed child process detects a non-yielding callback without claiming in-process preemption."
 state = "present"
-gap = "The macOS rows run only the row-named `_tNN` tests (ADR 0042), so this receipt covers 17 of the 20 tests `t-rows.toml` names for the row; the others are receipted on Linux."
+gap = "The macOS rows run only the row-named `_tNN` tests (ADR 0042), so this receipt covers 2 of the 5 tests `t-rows.toml` names for the row; the others are receipted on Linux."
 tests = [
   "it::t_rows::a_dropped_suspended_run_releases_its_permit_t03",
-  "it::sim_permit_release::dropped_runs_return_their_permits_band_00_t03",
-  "it::sim_permit_release::dropped_runs_return_their_permits_band_01_t03",
-  "it::sim_permit_release::dropped_runs_return_their_permits_band_02_t03",
-  "it::sim_permit_release::dropped_runs_return_their_permits_band_03_t03",
-  "it::sim_permit_release::dropped_runs_return_their_permits_band_04_t03",
-  "it::sim_permit_release::dropped_runs_return_their_permits_band_05_t03",
-  "it::sim_permit_release::dropped_runs_return_their_permits_band_06_t03",
-  "it::sim_permit_release::dropped_runs_return_their_permits_band_07_t03",
-  "it::sim_permit_release::dropped_runs_return_their_permits_band_08_t03",
-  "it::sim_permit_release::dropped_runs_return_their_permits_band_09_t03",
-  "it::sim_permit_release::dropped_runs_return_their_permits_band_10_t03",
-  "it::sim_permit_release::dropped_runs_return_their_permits_band_11_t03",
-  "it::sim_permit_release::dropped_runs_return_their_permits_band_12_t03",
-  "it::sim_permit_release::dropped_runs_return_their_permits_band_13_t03",
-  "it::sim_permit_release::dropped_runs_return_their_permits_band_14_t03",
-  "it::sim_permit_release::dropped_runs_return_their_permits_band_15_t03",
+  "it::sim_permit_release::dropped_runs_return_their_permits_t03",
 ]
 
 [[row]]
@@ -67,7 +52,7 @@ id = "T04"
 requires = "LC-02/03"
 row = "Nested `all`/`map` at concurrency one finishes; parents waiting for children do not hoard execution permits."
 state = "present"
-gap = "The macOS rows run only the row-named `_tNN` tests (ADR 0042), so this receipt covers 1 of the 6 tests `t-rows.toml` names for the row; the others are receipted on Linux."
+gap = "The macOS rows run only the row-named `_tNN` tests (ADR 0042), so this receipt covers 1 of the 3 tests `t-rows.toml` names for the row; the others are receipted on Linux."
 tests = [
   "it::t_rows::nested_runs_finish_at_a_ceiling_of_one_t04",
 ]
@@ -89,7 +74,7 @@ id = "T06"
 requires = "LC-03"
 row = "Saturated task A cannot starve independent B; one slow source does not block unrelated ready work. Use controlled completions, not sleeps as the oracle."
 state = "present"
-gap = "The macOS rows run only the row-named `_tNN` tests (ADR 0042), so this receipt covers 1 of the 7 tests `t-rows.toml` names for the row; the others are receipted on Linux."
+gap = "The macOS rows run only the row-named `_tNN` tests (ADR 0042), so this receipt covers 1 of the 6 tests `t-rows.toml` names for the row; the others are receipted on Linux."
 tests = [
   "it::sim_t_rows::refresh::a_held_mass_never_starves_an_independent_chain_t06",
 ]
@@ -109,7 +94,7 @@ id = "T08"
 requires = "LC-04"
 row = "Disconnect, watch overflow, stale remote key and invalidation failure force refresh rather than permanent quiet state."
 state = "present"
-gap = "The macOS rows run only the row-named `_tNN` tests (ADR 0042), so this receipt covers 1 of the 9 tests `t-rows.toml` names for the row; the others are receipted on Linux."
+gap = "The macOS rows run only the row-named `_tNN` tests (ADR 0042), so this receipt covers 1 of the 7 tests `t-rows.toml` names for the row; the others are receipted on Linux."
 tests = [
   "it::sim_t_rows::refresh::every_declared_reason_forces_a_refresh_t08",
 ]
@@ -119,7 +104,7 @@ id = "T09"
 requires = "DX-07"
 row = "Identical event payloads with different event IDs both execute; duplicate delivery of the same event does not. Latest-state mode reports intentional supersession separately."
 state = "present"
-gap = "The macOS rows run only the row-named `_tNN` tests (ADR 0042), so this receipt covers 1 of the 6 tests `t-rows.toml` names for the row; the others are receipted on Linux."
+gap = "The macOS rows run only the row-named `_tNN` tests (ADR 0042), so this receipt covers 1 of the 5 tests `t-rows.toml` names for the row; the others are receipted on Linux."
 tests = [
   "it::observe_refresh::events::identical_payloads_with_distinct_event_ids_both_execute_and_a_redelivery_does_not_t09",
 ]
@@ -140,7 +125,7 @@ id = "T11"
 requires = "LC-05/06"
 row = "A Unknown -> NotApplied -> B Unknown; delayed A NotApplied and A Applied cannot alter B. Duplicate A evidence stays attributable to A."
 state = "present"
-gap = "The macOS rows run only the row-named `_tNN` tests (ADR 0042), so this receipt covers 2 of the 12 tests `t-rows.toml` names for the row; the others are receipted on Linux."
+gap = "The macOS rows run only the row-named `_tNN` tests (ADR 0042), so this receipt covers 2 of the 10 tests `t-rows.toml` names for the row; the others are receipted on Linux."
 tests = [
   "it::sim_t_rows::dependents::an_indeterminate_predecessor_is_never_resent_t11",
   "it::wrong_identity_evidence::late_evidence::late_evidence_for_a_settled_attempt_cannot_alter_its_retry_t11",
@@ -151,7 +136,7 @@ id = "T12"
 requires = "LC-05/06"
 row = "Wrong tenant/run/action/payload/revision/environment/epoch evidence is refused without mutation; checked counter exhaustion never aliases an issued identity."
 state = "present"
-gap = "The macOS rows run only the row-named `_tNN` tests (ADR 0042), so this receipt covers 1 of the 8 tests `t-rows.toml` names for the row; the others are receipted on Linux."
+gap = "The macOS rows run only the row-named `_tNN` tests (ADR 0042), so this receipt covers 1 of the 6 tests `t-rows.toml` names for the row; the others are receipted on Linux."
 tests = [
   "it::sim_t_rows::dependents::identical_digests_never_cross_tenants_t12",
 ]
@@ -189,7 +174,7 @@ row = "Definition/input/order/schema drift during replay returns a typed incompa
 state = "present"
 gap = "The macOS rows run only the row-named `_tNN` tests (ADR 0042), so this receipt covers 1 of the 7 tests `t-rows.toml` names for the row; the others are receipted on Linux."
 tests = [
-  "it::sim_replay_drift::refusal::every_axis_is_distinguishable_band_11_t15",
+  "it::sim_replay_drift::refusal::every_axis_is_distinguishable_t15",
 ]
 
 [[row]]
@@ -207,7 +192,7 @@ id = "T17"
 requires = "LC-08"
 row = "Drop a scoped waiter during an effect, then drain the still-owning host; report uncertainty and cleanup separately. Explicit durable submission outlives its client by contract."
 state = "present"
-gap = "The macOS rows run only the row-named `_tNN` tests (ADR 0042), so this receipt covers 4 of the 8 tests `t-rows.toml` names for the row; the others are receipted on Linux."
+gap = "The macOS rows run only the row-named `_tNN` tests (ADR 0042), so this receipt covers 4 of the 6 tests `t-rows.toml` names for the row; the others are receipted on Linux."
 tests = [
   "it::request_key::a_dropped_client_leaves_the_request_in_flight_for_a_later_client_t17",
   "it::t_rows_default::request::a_dropped_waiter_leaves_uncertainty_and_a_later_client_settles_it_t17",
@@ -297,7 +282,7 @@ id = "T25"
 requires = "DX-09"
 row = "Native task and supported wire form produce the same normalized operation trace for the same inputs. Unknown operations fail before execution."
 state = "present"
-gap = "The macOS rows run only the row-named `_tNN` tests (ADR 0042), so this receipt covers 1 of the 5 tests `t-rows.toml` names for the row; the others are receipted on Linux."
+gap = "The macOS rows run only the row-named `_tNN` tests (ADR 0042), so this receipt covers 1 of the 4 tests `t-rows.toml` names for the row; the others are receipted on Linux."
 tests = [
   "it::spec_materialize::traces::one_chain_traces_match_t25",
 ]
@@ -331,7 +316,7 @@ id = "T28"
 requires = "AI-04/05"
 row = "Parallel workers cannot read another tenant's same-digest artifact; conflicting writes are serialized while independent reads progress."
 state = "present"
-gap = "The macOS rows run only the row-named `_tNN` tests (ADR 0042), so this receipt covers 1 of the 10 tests `t-rows.toml` names for the row; the others are receipted on Linux."
+gap = "The macOS rows run only the row-named `_tNN` tests (ADR 0042), so this receipt covers 1 of the 6 tests `t-rows.toml` names for the row; the others are receipted on Linux."
 tests = [
   "it::t_rows::a_same_digest_artifact_stays_inside_its_tenant_t28",
 ]
@@ -341,25 +326,9 @@ id = "T29"
 requires = "AI-06"
 row = "Repeated unchanged failure reaches finite typed intervention, not infinite tool/model repairs; new evidence is recorded and does not erase root spend."
 state = "present"
-gap = "The macOS rows run only the row-named `_tNN` tests (ADR 0042), so this receipt covers 17 of the 20 tests `t-rows.toml` names for the row; the others are receipted on Linux."
+gap = "The macOS rows run only the row-named `_tNN` tests (ADR 0042), so this receipt covers 1 of the 3 tests `t-rows.toml` names for the row; the others are receipted on Linux."
 tests = [
-  "it::proposal::repair::repeated_unchanged_failure_reaches_a_finite_intervention_t29",
-  "it::sim_repeat_ceiling::unchanged_failure_reaches_a_finite_intervention_band_00_t29",
-  "it::sim_repeat_ceiling::unchanged_failure_reaches_a_finite_intervention_band_01_t29",
-  "it::sim_repeat_ceiling::unchanged_failure_reaches_a_finite_intervention_band_02_t29",
-  "it::sim_repeat_ceiling::unchanged_failure_reaches_a_finite_intervention_band_03_t29",
-  "it::sim_repeat_ceiling::unchanged_failure_reaches_a_finite_intervention_band_04_t29",
-  "it::sim_repeat_ceiling::unchanged_failure_reaches_a_finite_intervention_band_05_t29",
-  "it::sim_repeat_ceiling::unchanged_failure_reaches_a_finite_intervention_band_06_t29",
-  "it::sim_repeat_ceiling::unchanged_failure_reaches_a_finite_intervention_band_07_t29",
-  "it::sim_repeat_ceiling::unchanged_failure_reaches_a_finite_intervention_band_08_t29",
-  "it::sim_repeat_ceiling::unchanged_failure_reaches_a_finite_intervention_band_09_t29",
-  "it::sim_repeat_ceiling::unchanged_failure_reaches_a_finite_intervention_band_10_t29",
-  "it::sim_repeat_ceiling::unchanged_failure_reaches_a_finite_intervention_band_11_t29",
-  "it::sim_repeat_ceiling::unchanged_failure_reaches_a_finite_intervention_band_12_t29",
-  "it::sim_repeat_ceiling::unchanged_failure_reaches_a_finite_intervention_band_13_t29",
-  "it::sim_repeat_ceiling::unchanged_failure_reaches_a_finite_intervention_band_14_t29",
-  "it::sim_repeat_ceiling::unchanged_failure_reaches_a_finite_intervention_band_15_t29",
+  "it::sim_repeat_ceiling::unchanged_failure_reaches_a_finite_intervention_t29",
 ]
 
 [[row]]
@@ -438,24 +407,9 @@ id = "T36"
 requires = "DX-11"
 row = "Progress buffer overflow loses only declared detail and increments counters; authoritative terminal/Unknown state is still retrievable. A quiet client never requires a task-owned reporting loop."
 state = "present"
-gap = "The macOS rows run only the row-named `_tNN` tests (ADR 0042), so this receipt covers 18 of the 21 tests `t-rows.toml` names for the row; the others are receipted on Linux."
+gap = "The macOS rows run only the row-named `_tNN` tests (ADR 0042), so this receipt covers 3 of the 6 tests `t-rows.toml` names for the row; the others are receipted on Linux."
 tests = [
   "it::t_rows::an_overflowing_progress_buffer_keeps_the_terminal_state_t36",
   "it::t_rows::a_failed_overflowing_run_still_reports_its_terminal_failure_t36",
-  "it::sim_progress_overflow::overflow_keeps_the_terminal_state_band_00_t36",
-  "it::sim_progress_overflow::overflow_keeps_the_terminal_state_band_01_t36",
-  "it::sim_progress_overflow::overflow_keeps_the_terminal_state_band_02_t36",
-  "it::sim_progress_overflow::overflow_keeps_the_terminal_state_band_03_t36",
-  "it::sim_progress_overflow::overflow_keeps_the_terminal_state_band_04_t36",
-  "it::sim_progress_overflow::overflow_keeps_the_terminal_state_band_05_t36",
-  "it::sim_progress_overflow::overflow_keeps_the_terminal_state_band_06_t36",
-  "it::sim_progress_overflow::overflow_keeps_the_terminal_state_band_07_t36",
-  "it::sim_progress_overflow::overflow_keeps_the_terminal_state_band_08_t36",
-  "it::sim_progress_overflow::overflow_keeps_the_terminal_state_band_09_t36",
-  "it::sim_progress_overflow::overflow_keeps_the_terminal_state_band_10_t36",
-  "it::sim_progress_overflow::overflow_keeps_the_terminal_state_band_11_t36",
-  "it::sim_progress_overflow::overflow_keeps_the_terminal_state_band_12_t36",
-  "it::sim_progress_overflow::overflow_keeps_the_terminal_state_band_13_t36",
-  "it::sim_progress_overflow::overflow_keeps_the_terminal_state_band_14_t36",
-  "it::sim_progress_overflow::overflow_keeps_the_terminal_state_band_15_t36",
+  "it::sim_progress_overflow::overflow_keeps_the_terminal_state_t36",
 ]

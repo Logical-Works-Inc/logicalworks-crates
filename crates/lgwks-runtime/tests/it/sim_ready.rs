@@ -762,38 +762,9 @@ fn the_same_seed_replays_the_same_trace(band: Band) -> TestResult {
 // ── Band declarations ───────────────────────────────────────────────────────
 
 band_family::band_family! {
-    an_interleaving_never_releases_a_stale_generation_band_00 => an_interleaving_never_releases_a_stale_generation, 0;
-    an_interleaving_never_releases_a_stale_generation_band_01 => an_interleaving_never_releases_a_stale_generation, 1;
-    an_interleaving_never_releases_a_stale_generation_band_02 => an_interleaving_never_releases_a_stale_generation, 2;
-    an_interleaving_never_releases_a_stale_generation_band_03 => an_interleaving_never_releases_a_stale_generation, 3;
-    an_interleaving_never_releases_a_stale_generation_band_04 => an_interleaving_never_releases_a_stale_generation, 4;
-    an_interleaving_never_releases_a_stale_generation_band_05 => an_interleaving_never_releases_a_stale_generation, 5;
-    an_interleaving_never_releases_a_stale_generation_band_06 => an_interleaving_never_releases_a_stale_generation, 6;
-    a_duplicate_releases_once_in_every_interleaving_band_00 => a_duplicate_releases_once_in_every_interleaving, 0;
-    a_duplicate_releases_once_in_every_interleaving_band_01 => a_duplicate_releases_once_in_every_interleaving, 1;
-    a_duplicate_releases_once_in_every_interleaving_band_02 => a_duplicate_releases_once_in_every_interleaving, 2;
-    a_duplicate_releases_once_in_every_interleaving_band_03 => a_duplicate_releases_once_in_every_interleaving, 3;
-    a_duplicate_releases_once_in_every_interleaving_band_04 => a_duplicate_releases_once_in_every_interleaving, 4;
-    a_duplicate_releases_once_in_every_interleaving_band_05 => a_duplicate_releases_once_in_every_interleaving, 5;
-    a_duplicate_releases_once_in_every_interleaving_band_06 => a_duplicate_releases_once_in_every_interleaving, 6;
-    a_failure_after_ready_reaches_every_running_dependant_band_00 => a_failure_after_ready_reaches_every_running_dependant, 0;
-    a_failure_after_ready_reaches_every_running_dependant_band_01 => a_failure_after_ready_reaches_every_running_dependant, 1;
-    a_failure_after_ready_reaches_every_running_dependant_band_02 => a_failure_after_ready_reaches_every_running_dependant, 2;
-    a_failure_after_ready_reaches_every_running_dependant_band_03 => a_failure_after_ready_reaches_every_running_dependant, 3;
-    a_failure_after_ready_reaches_every_running_dependant_band_04 => a_failure_after_ready_reaches_every_running_dependant, 4;
-    a_failure_after_ready_reaches_every_running_dependant_band_05 => a_failure_after_ready_reaches_every_running_dependant, 5;
-    two_tenants_never_cross_a_readiness_band_00 => two_tenants_never_cross_a_readiness, 0;
-    two_tenants_never_cross_a_readiness_band_01 => two_tenants_never_cross_a_readiness, 1;
-    two_tenants_never_cross_a_readiness_band_02 => two_tenants_never_cross_a_readiness, 2;
-    two_tenants_never_cross_a_readiness_band_03 => two_tenants_never_cross_a_readiness, 3;
-    two_tenants_never_cross_a_readiness_band_04 => two_tenants_never_cross_a_readiness, 4;
-    two_tenants_never_cross_a_readiness_band_05 => two_tenants_never_cross_a_readiness, 5;
-    two_tenants_never_cross_a_readiness_band_06 => two_tenants_never_cross_a_readiness, 6;
-    the_same_seed_replays_the_same_trace_band_00 => the_same_seed_replays_the_same_trace, 0;
-    the_same_seed_replays_the_same_trace_band_01 => the_same_seed_replays_the_same_trace, 1;
-    the_same_seed_replays_the_same_trace_band_02 => the_same_seed_replays_the_same_trace, 2;
-    the_same_seed_replays_the_same_trace_band_03 => the_same_seed_replays_the_same_trace, 3;
-    the_same_seed_replays_the_same_trace_band_04 => the_same_seed_replays_the_same_trace, 4;
-    the_same_seed_replays_the_same_trace_band_05 => the_same_seed_replays_the_same_trace, 5;
-    the_same_seed_replays_the_same_trace_band_06 => the_same_seed_replays_the_same_trace, 6;
+    an_interleaving_never_releases_a_stale_generation_swept => an_interleaving_never_releases_a_stale_generation, 0..7;
+    a_duplicate_releases_once_in_every_interleaving_swept => a_duplicate_releases_once_in_every_interleaving, 0..7;
+    a_failure_after_ready_reaches_every_running_dependant_swept => a_failure_after_ready_reaches_every_running_dependant, 0..6;
+    two_tenants_never_cross_a_readiness_swept => two_tenants_never_cross_a_readiness, 0..7;
+    the_same_seed_replays_the_same_trace_swept => the_same_seed_replays_the_same_trace, 0..7;
 }

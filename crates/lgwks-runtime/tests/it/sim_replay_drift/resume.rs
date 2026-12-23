@@ -144,11 +144,6 @@ fn tenants_drift_independently(band: sim::Band) -> TestResult {
 }
 
 band_family::band_family! {
-    compatible_resume_replays_without_a_new_request_band_04 => compatible_resume_replays_without_a_new_request, 4;
-    compatible_resume_replays_without_a_new_request_band_05 => compatible_resume_replays_without_a_new_request, 5;
-    compatible_resume_replays_without_a_new_request_band_06 => compatible_resume_replays_without_a_new_request, 6;
-    compatible_resume_replays_without_a_new_request_band_07 => compatible_resume_replays_without_a_new_request, 7;
-    tenants_drift_independently_band_08 => tenants_drift_independently, 8;
-    tenants_drift_independently_band_09 => tenants_drift_independently, 9;
-    tenants_drift_independently_band_10 => tenants_drift_independently, 10;
+    compatible_resume_replays_without_a_new_request_swept => compatible_resume_replays_without_a_new_request, 4..8;
+    tenants_drift_independently_swept => tenants_drift_independently, 8..11;
 }

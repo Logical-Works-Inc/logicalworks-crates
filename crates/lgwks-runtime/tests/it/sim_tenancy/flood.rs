@@ -181,5 +181,5 @@ fn a_flood_round_completes_within_its_bound(band: sim::Band) -> TestResult {
 }
 
 band_family::band_family! {
-    a_flood_round_completes_within_its_bound_band_00 => a_flood_round_completes_within_its_bound, 7;
+    a_flood_round_completes_within_its_bound_swept => a_flood_round_completes_within_its_bound, 7..8;
 }

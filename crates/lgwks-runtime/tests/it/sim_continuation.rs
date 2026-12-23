@@ -696,14 +696,10 @@ use band_family::band_family;
 use tenants::tenant_continuation;
 
 band_family!(
-    unresolved_carry_r00 => unresolved_carry, 0; unresolved_carry_r01 => unresolved_carry, 1;
-
-    tenant_continuation_r00 => tenant_continuation, 0;
-    tenant_continuation_r01 => tenant_continuation, 1;
-
-    bounded_reopen_r00 => bounded_reopen, 0; bounded_reopen_r01 => bounded_reopen, 1;
-
-    oracle_matches_r00 => oracle_matches, 0; oracle_matches_r01 => oracle_matches, 1;
+    unresolved_carry_swept => unresolved_carry, 0..2;
+    tenant_continuation_swept => tenant_continuation, 0..2;
+    bounded_reopen_swept => bounded_reopen, 0..2;
+    oracle_matches_swept => oracle_matches, 0..2;
 );
 
 /// Every family owns a distinct scratch tag.

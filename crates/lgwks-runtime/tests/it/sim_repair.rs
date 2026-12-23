@@ -134,54 +134,9 @@ const ATTEMPT_CEILING: u64 = 4;
 const SCALE_ENV: &str = "LGWKS_REPAIR_SCALE";
 
 band_family::band_family! {
-    seeded_orders_reach_the_same_state_band_00 => seeded_orders_reach_the_same_state, 0;
-    seeded_orders_reach_the_same_state_band_01 => seeded_orders_reach_the_same_state, 1;
-    seeded_orders_reach_the_same_state_band_02 => seeded_orders_reach_the_same_state, 2;
-    seeded_orders_reach_the_same_state_band_03 => seeded_orders_reach_the_same_state, 3;
-    seeded_orders_reach_the_same_state_band_04 => seeded_orders_reach_the_same_state, 4;
-    seeded_orders_reach_the_same_state_band_05 => seeded_orders_reach_the_same_state, 5;
-    seeded_orders_reach_the_same_state_band_06 => seeded_orders_reach_the_same_state, 6;
-    seeded_orders_reach_the_same_state_band_07 => seeded_orders_reach_the_same_state, 7;
-    seeded_orders_reach_the_same_state_band_08 => seeded_orders_reach_the_same_state, 8;
-    seeded_orders_reach_the_same_state_band_09 => seeded_orders_reach_the_same_state, 9;
-    seeded_orders_reach_the_same_state_band_10 => seeded_orders_reach_the_same_state, 10;
-    seeded_orders_reach_the_same_state_band_11 => seeded_orders_reach_the_same_state, 11;
-    seeded_orders_reach_the_same_state_band_12 => seeded_orders_reach_the_same_state, 12;
-    seeded_orders_reach_the_same_state_band_13 => seeded_orders_reach_the_same_state, 13;
-    seeded_orders_reach_the_same_state_band_14 => seeded_orders_reach_the_same_state, 14;
-    seeded_orders_reach_the_same_state_band_15 => seeded_orders_reach_the_same_state, 15;
-    tenants_keep_their_own_tickets_and_budgets_band_00 => tenants_keep_their_own_tickets_and_budgets, 0;
-    tenants_keep_their_own_tickets_and_budgets_band_01 => tenants_keep_their_own_tickets_and_budgets, 1;
-    tenants_keep_their_own_tickets_and_budgets_band_02 => tenants_keep_their_own_tickets_and_budgets, 2;
-    tenants_keep_their_own_tickets_and_budgets_band_03 => tenants_keep_their_own_tickets_and_budgets, 3;
-    tenants_keep_their_own_tickets_and_budgets_band_04 => tenants_keep_their_own_tickets_and_budgets, 4;
-    tenants_keep_their_own_tickets_and_budgets_band_05 => tenants_keep_their_own_tickets_and_budgets, 5;
-    tenants_keep_their_own_tickets_and_budgets_band_06 => tenants_keep_their_own_tickets_and_budgets, 6;
-    tenants_keep_their_own_tickets_and_budgets_band_07 => tenants_keep_their_own_tickets_and_budgets, 7;
-    tenants_keep_their_own_tickets_and_budgets_band_08 => tenants_keep_their_own_tickets_and_budgets, 8;
-    tenants_keep_their_own_tickets_and_budgets_band_09 => tenants_keep_their_own_tickets_and_budgets, 9;
-    tenants_keep_their_own_tickets_and_budgets_band_10 => tenants_keep_their_own_tickets_and_budgets, 10;
-    tenants_keep_their_own_tickets_and_budgets_band_11 => tenants_keep_their_own_tickets_and_budgets, 11;
-    tenants_keep_their_own_tickets_and_budgets_band_12 => tenants_keep_their_own_tickets_and_budgets, 12;
-    tenants_keep_their_own_tickets_and_budgets_band_13 => tenants_keep_their_own_tickets_and_budgets, 13;
-    tenants_keep_their_own_tickets_and_budgets_band_14 => tenants_keep_their_own_tickets_and_budgets, 14;
-    tenants_keep_their_own_tickets_and_budgets_band_15 => tenants_keep_their_own_tickets_and_budgets, 15;
-    saturation_applies_each_ticket_once_band_00 => saturation_applies_each_ticket_once, 0;
-    saturation_applies_each_ticket_once_band_01 => saturation_applies_each_ticket_once, 1;
-    saturation_applies_each_ticket_once_band_02 => saturation_applies_each_ticket_once, 2;
-    saturation_applies_each_ticket_once_band_03 => saturation_applies_each_ticket_once, 3;
-    saturation_applies_each_ticket_once_band_04 => saturation_applies_each_ticket_once, 4;
-    saturation_applies_each_ticket_once_band_05 => saturation_applies_each_ticket_once, 5;
-    saturation_applies_each_ticket_once_band_06 => saturation_applies_each_ticket_once, 6;
-    saturation_applies_each_ticket_once_band_07 => saturation_applies_each_ticket_once, 7;
-    saturation_applies_each_ticket_once_band_08 => saturation_applies_each_ticket_once, 8;
-    saturation_applies_each_ticket_once_band_09 => saturation_applies_each_ticket_once, 9;
-    saturation_applies_each_ticket_once_band_10 => saturation_applies_each_ticket_once, 10;
-    saturation_applies_each_ticket_once_band_11 => saturation_applies_each_ticket_once, 11;
-    saturation_applies_each_ticket_once_band_12 => saturation_applies_each_ticket_once, 12;
-    saturation_applies_each_ticket_once_band_13 => saturation_applies_each_ticket_once, 13;
-    saturation_applies_each_ticket_once_band_14 => saturation_applies_each_ticket_once, 14;
-    saturation_applies_each_ticket_once_band_15 => saturation_applies_each_ticket_once, 15;
+    seeded_orders_reach_the_same_state_swept => seeded_orders_reach_the_same_state, 0..16;
+    tenants_keep_their_own_tickets_and_budgets_swept => tenants_keep_their_own_tickets_and_budgets, 0..16;
+    saturation_applies_each_ticket_once_swept => saturation_applies_each_ticket_once, 0..16;
 }
 
 // The shared fixtures, the seeded families the table above drives, the tier

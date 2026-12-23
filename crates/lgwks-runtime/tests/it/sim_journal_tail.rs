@@ -491,18 +491,8 @@ fn tenants_beside_a_refusal(band: Band) -> TestResult {
 }
 
 band_family::band_family! {
-    lying_lengths_band_00 => lying_lengths, 0;
-    lying_lengths_band_01 => lying_lengths, 1;
-    lying_lengths_band_02 => lying_lengths, 2;
-    lying_lengths_band_03 => lying_lengths, 3;
-    cut_appends_band_04 => cut_appends, 4;
-    cut_appends_band_05 => cut_appends, 5;
-    cut_appends_band_06 => cut_appends, 6;
-    cut_appends_band_07 => cut_appends, 7;
-    damaged_cut_frames_band_08 => damaged_cut_frames, 8;
-    damaged_cut_frames_band_09 => damaged_cut_frames, 9;
-    damaged_cut_frames_band_10 => damaged_cut_frames, 10;
-    damaged_cut_frames_band_11 => damaged_cut_frames, 11;
-    tenants_beside_a_refusal_band_12 => tenants_beside_a_refusal, 12;
-    tenants_beside_a_refusal_band_13 => tenants_beside_a_refusal, 13;
+    lying_lengths_swept => lying_lengths, 0..4;
+    cut_appends_swept => cut_appends, 4..8;
+    damaged_cut_frames_swept => damaged_cut_frames, 8..12;
+    tenants_beside_a_refusal_swept => tenants_beside_a_refusal, 12..14;
 }

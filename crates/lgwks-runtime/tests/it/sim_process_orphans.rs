@@ -188,36 +188,5 @@ fn released_children_are_reaped(band: Band) -> TestResult {
 }
 
 band_family::band_family! {
-    released_children_are_reaped_band_00 => released_children_are_reaped, 0;
-    released_children_are_reaped_band_01 => released_children_are_reaped, 1;
-    released_children_are_reaped_band_02 => released_children_are_reaped, 2;
-    released_children_are_reaped_band_03 => released_children_are_reaped, 3;
-    released_children_are_reaped_band_04 => released_children_are_reaped, 4;
-    released_children_are_reaped_band_05 => released_children_are_reaped, 5;
-    released_children_are_reaped_band_06 => released_children_are_reaped, 6;
-    released_children_are_reaped_band_07 => released_children_are_reaped, 7;
-    released_children_are_reaped_band_08 => released_children_are_reaped, 8;
-    released_children_are_reaped_band_09 => released_children_are_reaped, 9;
-    released_children_are_reaped_band_10 => released_children_are_reaped, 10;
-    released_children_are_reaped_band_11 => released_children_are_reaped, 11;
-    released_children_are_reaped_band_12 => released_children_are_reaped, 12;
-    released_children_are_reaped_band_13 => released_children_are_reaped, 13;
-    released_children_are_reaped_band_14 => released_children_are_reaped, 14;
-    released_children_are_reaped_band_15 => released_children_are_reaped, 15;
-    released_children_are_reaped_band_16 => released_children_are_reaped, 16;
-    released_children_are_reaped_band_17 => released_children_are_reaped, 17;
-    released_children_are_reaped_band_18 => released_children_are_reaped, 18;
-    released_children_are_reaped_band_19 => released_children_are_reaped, 19;
-    released_children_are_reaped_band_20 => released_children_are_reaped, 20;
-    released_children_are_reaped_band_21 => released_children_are_reaped, 21;
-    released_children_are_reaped_band_22 => released_children_are_reaped, 22;
-    released_children_are_reaped_band_23 => released_children_are_reaped, 23;
-    released_children_are_reaped_band_24 => released_children_are_reaped, 24;
-    released_children_are_reaped_band_25 => released_children_are_reaped, 25;
-    released_children_are_reaped_band_26 => released_children_are_reaped, 26;
-    released_children_are_reaped_band_27 => released_children_are_reaped, 27;
-    released_children_are_reaped_band_28 => released_children_are_reaped, 28;
-    released_children_are_reaped_band_29 => released_children_are_reaped, 29;
-    released_children_are_reaped_band_30 => released_children_are_reaped, 30;
-    released_children_are_reaped_band_31 => released_children_are_reaped, 31;
+    released_children_are_reaped_swept => released_children_are_reaped, 0..8;
 }

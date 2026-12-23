@@ -536,12 +536,9 @@ fn same_seed_same_trace_hash(band: sim::Band) -> TestResult {
 }
 
 band_family::band_family! {
-    a_pre_version_store_is_refused_naming_both_versions_band_16 => store_faults::a_pre_version_store_is_refused_naming_both_versions, 16;
-    a_pre_version_store_is_refused_naming_both_versions_band_17 => store_faults::a_pre_version_store_is_refused_naming_both_versions, 17;
-    an_unreadable_store_is_refused_as_itself_band_18 => store_faults::an_unreadable_store_is_refused_as_itself, 18;
-    an_unreadable_store_is_refused_as_itself_band_19 => store_faults::an_unreadable_store_is_refused_as_itself, 19;
-    same_seed_same_trace_hash_band_14 => same_seed_same_trace_hash, 14;
-    same_seed_same_trace_hash_band_15 => same_seed_same_trace_hash, 15;
+    a_pre_version_store_is_refused_naming_both_versions => store_faults::a_pre_version_store_is_refused_naming_both_versions, 16..18;
+    an_unreadable_store_is_refused_as_itself => store_faults::an_unreadable_store_is_refused_as_itself, 18..20;
+    same_seed_same_trace_hash_swept => same_seed_same_trace_hash, 14..16;
 }
 
 mod refusal;

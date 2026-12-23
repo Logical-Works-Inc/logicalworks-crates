@@ -9,7 +9,7 @@ use lgwks_runtime::journal::EventKind;
 use crate::band_family::band_family;
 use crate::sim::{self, Band};
 
-use super::{Run, TestResult};
+use super::{Run, TestResult, answered};
 
 /// The intent and the prepared dispatch are committed before the effect body
 /// runs.
@@ -79,7 +79,7 @@ fn ladder_once(band: Band) -> TestResult {
             .churn(sim, 4)
             .ok_or("a churn count this host cannot address")?;
         for _ in 0..ticks {
-            drop(bot.tick());
+            answered(sim, &bot.tick());
         }
 
         let prepared = run.count(EventKind::DispatchPrepared)?;
@@ -136,7 +136,7 @@ fn crash_loop(band: Band) -> TestResult {
             .churn(sim, 8)
             .ok_or("a churn count this host cannot address")?;
         for _ in 0..cycles {
-            drop(run.lands()?.tick());
+            answered(sim, &run.lands()?.tick());
         }
         let outcomes = run.count(EventKind::OutcomeObserved)?;
         assert_eq!(
@@ -153,44 +153,9 @@ fn crash_loop(band: Band) -> TestResult {
 // ── The sweep ─────────────────────────────────────────────────────────────
 
 band_family!(
-write_ahead_r00 => write_ahead, 0; write_ahead_r01 => write_ahead, 1;
-write_ahead_r02 => write_ahead, 2; write_ahead_r03 => write_ahead, 3;
-write_ahead_r04 => write_ahead, 4; write_ahead_r05 => write_ahead, 5;
-write_ahead_r06 => write_ahead, 6; write_ahead_r07 => write_ahead, 7;
-write_ahead_r08 => write_ahead, 8; write_ahead_r09 => write_ahead, 9;
-write_ahead_r10 => write_ahead, 10; write_ahead_r11 => write_ahead, 11;
-write_ahead_r12 => write_ahead, 12; write_ahead_r13 => write_ahead, 13;
-write_ahead_r14 => write_ahead, 14; write_ahead_r15 => write_ahead, 15;
-outcome_after_r00 => outcome_after, 0; outcome_after_r01 => outcome_after, 1;
-outcome_after_r02 => outcome_after, 2; outcome_after_r03 => outcome_after, 3;
-outcome_after_r04 => outcome_after, 4; outcome_after_r05 => outcome_after, 5;
-outcome_after_r06 => outcome_after, 6; outcome_after_r07 => outcome_after, 7;
-outcome_after_r08 => outcome_after, 8; outcome_after_r09 => outcome_after, 9;
-outcome_after_r10 => outcome_after, 10; outcome_after_r11 => outcome_after, 11;
-outcome_after_r12 => outcome_after, 12; outcome_after_r13 => outcome_after, 13;
-outcome_after_r14 => outcome_after, 14; outcome_after_r15 => outcome_after, 15;
-ladder_once_r00 => ladder_once, 0; ladder_once_r01 => ladder_once, 1;
-ladder_once_r02 => ladder_once, 2; ladder_once_r03 => ladder_once, 3;
-ladder_once_r04 => ladder_once, 4; ladder_once_r05 => ladder_once, 5;
-ladder_once_r06 => ladder_once, 6; ladder_once_r07 => ladder_once, 7;
-ladder_once_r08 => ladder_once, 8; ladder_once_r09 => ladder_once, 9;
-ladder_once_r10 => ladder_once, 10; ladder_once_r11 => ladder_once, 11;
-ladder_once_r12 => ladder_once, 12; ladder_once_r13 => ladder_once, 13;
-ladder_once_r14 => ladder_once, 14; ladder_once_r15 => ladder_once, 15;
-store_isolation_r00 => store_isolation, 0; store_isolation_r01 => store_isolation, 1;
-store_isolation_r02 => store_isolation, 2; store_isolation_r03 => store_isolation, 3;
-store_isolation_r04 => store_isolation, 4; store_isolation_r05 => store_isolation, 5;
-store_isolation_r06 => store_isolation, 6; store_isolation_r07 => store_isolation, 7;
-store_isolation_r08 => store_isolation, 8; store_isolation_r09 => store_isolation, 9;
-store_isolation_r10 => store_isolation, 10; store_isolation_r11 => store_isolation, 11;
-store_isolation_r12 => store_isolation, 12; store_isolation_r13 => store_isolation, 13;
-store_isolation_r14 => store_isolation, 14; store_isolation_r15 => store_isolation, 15;
-crash_loop_r00 => crash_loop, 0; crash_loop_r01 => crash_loop, 1;
-crash_loop_r02 => crash_loop, 2; crash_loop_r03 => crash_loop, 3;
-crash_loop_r04 => crash_loop, 4; crash_loop_r05 => crash_loop, 5;
-crash_loop_r06 => crash_loop, 6; crash_loop_r07 => crash_loop, 7;
-crash_loop_r08 => crash_loop, 8; crash_loop_r09 => crash_loop, 9;
-crash_loop_r10 => crash_loop, 10; crash_loop_r11 => crash_loop, 11;
-crash_loop_r12 => crash_loop, 12; crash_loop_r13 => crash_loop, 13;
-crash_loop_r14 => crash_loop, 14; crash_loop_r15 => crash_loop, 15;
+    write_ahead_swept => write_ahead, 0..16;
+    outcome_after_swept => outcome_after, 0..16;
+    ladder_once_swept => ladder_once, 0..16;
+    store_isolation_swept => store_isolation, 0..16;
+    crash_loop_swept => crash_loop, 0..16;
 );
