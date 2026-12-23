@@ -55,11 +55,12 @@ impl Ran {
     }
 }
 
-/// Runs the step for pull request `pr` ("" for a push or a queue entry), with a
-/// listing of `names`, renamed from `previous`, that ends with `exit`.
+/// Runs the step for pull request `pr` ("" for a push or a queue entry) of
+/// `changed` files, with a listing of `names`, renamed from `previous`, that
+/// ends with `exit`.
 fn classify(
     case: &str,
-    pr: &str,
+    (pr, changed): (&str, &str),
     names: &str,
     previous: &str,
     exit: i32,
@@ -89,6 +90,7 @@ fn classify(
             format!("{}:/usr/bin:/bin:/usr/local/bin", root.display()),
         )
         .env("PR", pr)
+        .env("CHANGED", changed)
         .env("GITHUB_REPOSITORY", "owner/repo")
         .env("GITHUB_OUTPUT", root.join("output"))
         .env("STUB_DIR", &root)
@@ -111,7 +113,7 @@ fn classify(
 fn a_file_moved_out_of_lgwks_runtime_runs_its_rows() -> Journey {
     let ran = classify(
         "rename",
-        "1142",
+        ("1142", "1"),
         "crates/lgwks-deps/tests/it/moved.rs\n",
         "crates/lgwks-runtime/src/moved.rs\n",
         0,
@@ -126,13 +128,21 @@ fn a_file_moved_out_of_lgwks_runtime_runs_its_rows() -> Journey {
     Ok(())
 }
 
-/// A push and a queue entry have no pull request to list, and GitHub can fail
-/// after it printed a first page of nothing but documents. Neither is a whole
-/// listing, so every row runs.
+/// A push and a queue entry have no pull request to list. GitHub can fail after
+/// it printed a first page of nothing but documents, and it lists 3,000 files of
+/// a larger change as if they were all ("List pull requests files", REST API).
+/// None of these is a whole listing, so every row runs.
 #[test]
 fn a_run_without_a_whole_listing_runs_every_row() -> Journey {
-    for (case, pr, asked) in [("push", "", 0), ("cut-listing", "7", 1)] {
-        let ran = classify(case, pr, "docs/a.md\nllms.txt\n", "", 1)?;
+    let pages = "docs/a.md\nllms.txt\n";
+    for (case, pr, exit, asked) in [
+        ("push", ("", ""), 0, 0),
+        ("cut-listing", ("7", "2"), 1, 1),
+        ("at-the-cap", ("7", "3000"), 0, 0),
+        ("past-the-cap", ("7", "3001"), 0, 0),
+        ("no-count", ("7", ""), 0, 0),
+    ] {
+        let ran = classify(case, pr, pages, "", exit)?;
         assert_eq!(ran.asked, asked, "{case}: listings asked for");
         assert_eq!(
             ran.outputs()?,
@@ -145,6 +155,12 @@ fn a_run_without_a_whole_listing_runs_every_row() -> Journey {
             "{case}"
         );
     }
+    let whole = classify("under-the-cap", ("7", "2999"), pages, "", 0)?;
+    assert_eq!(
+        whole.outputs()?.get("code"),
+        Some(&"false"),
+        "a listing below the cap is read"
+    );
     Ok(())
 }
 
@@ -170,7 +186,13 @@ fn a_hostile_path_writes_no_output_and_skips_no_row() -> Journey {
         "\u{1b}[2K",
         "%0Abot=false",
     ] {
-        let ran = classify("name", "1142", &format!("crates/{name}/src/x.rs"), "", 0)?;
+        let ran = classify(
+            "name",
+            ("1142", "1"),
+            &format!("crates/{name}/src/x.rs"),
+            "",
+            0,
+        )?;
         assert!(!ran.pwned, "{name:?}: a command the name spells ran");
         let outputs = ran
             .outputs()

@@ -58,10 +58,9 @@ fn byte(bytes: &[u8], at: usize, what: &str) -> Result<u8, String> {
 /// The tokens of each compressed chunk of `container`, and `None` for each raw
 /// chunk, read the way the specification lays them out.
 fn read_tokens(container: &[u8]) -> Result<Vec<Option<Vec<Token>>>, String> {
-    let (&signature, rest) = container.split_first().ok_or("empty container")?;
-    if signature != 1 {
-        return Err(format!("signature {signature:#x}"));
-    }
+    let rest = container
+        .strip_prefix(&[1_u8])
+        .ok_or("a container with no signature byte")?;
     let mut chunks = Vec::new();
     let mut at = 0_usize;
     while at < rest.len() {

@@ -152,6 +152,7 @@ impl Fixture {
                 format!("{}:/usr/bin:/bin:/usr/local/bin", bin.display()),
             )
             .env("PR", "1142")
+            .env("CHANGED", "1")
             .env("GITHUB_REPOSITORY", "owner/repo")
             .env("GITHUB_OUTPUT", &output)
             .status()?;
