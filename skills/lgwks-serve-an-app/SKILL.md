@@ -5,18 +5,11 @@ description: Use when exposing a lgwks_runtime flow or per-tenant app over HTTP,
 
 # Serving an app
 
-The edge is feature `edge`, off by default. A serving app needs `script` and `edge`, and the scaffold writes exactly that.
+The edge is feature `edge`, off by default. A serving app needs `script` and `edge`, as the scaffold writes.
 
 ## The one-file path
 
-```sh
-cargo install lgwks_deps
-lgwks new demo
-lgwks check demo
-lgwks expand demo
-lgwks run demo
-```
-`lgwks new <name>` writes two files and nothing else: a manifest that pins `lgwks_runtime` and `lgwks_std` exactly, with `script` and `edge`, and `app.rs` holding one `script!` block that serves an echo route. It refuses a non-empty directory (`crates/lgwks-deps/src/bin/lgwks/new.rs`). The app reads `PORT` and falls back to 9000.
+`cargo install lgwks_deps` gives the commands below. `lgwks new` writes a manifest that pins `lgwks_runtime` and `lgwks_std` exactly, and `app.rs`, one `script!` block that serves an echo route on `PORT`, else 9000. It refuses a non-empty directory.
 
 | Command | Does | Exit |
 |---|---|---|
@@ -25,7 +18,7 @@ lgwks run demo
 | `lgwks expand [file]` | Print the Rust the `script!` block compiles to | 0, or 2 |
 | `lgwks run [file]` | Build and serve, printing build times | 0, or 2 |
 
-Every command takes `--json`. A refusal has four fields, `location` (`line:col`), `kind`, `message` and `suggestion`. The `kind` is `unknown-word`, `bound-exceeded` or `malformed`, and a suggestion is the nearest word of the vocabulary. A file holds one `script!` block.
+Every command takes `--json`. A refusal has `location` (`line:col`), `kind` (`unknown-word`, `bound-exceeded` or `malformed`), `message` and `suggestion`, the nearest word of the vocabulary. A file holds one `script!` block.
 
 ## The `serve` word
 
@@ -39,9 +32,8 @@ flow drafts() -> u16:
 The route line also names its path after the method (`docs/script-lexicon-5.md`). The `at most N runs in flight` ceiling is required and lies in `1..=65536`.
 
 - Two tenants on one route never read each other's state.
-- Past the ceiling the edge answers 503 with Retry-After and queues nothing.
+- Past the ceiling the edge answers 503 with Retry-After and queues nothing. A body that does not decode is 400.
 - A retry with the same idempotency key returns the first result and never runs the body twice.
-- A body that does not decode is answered 400 naming the field, before the handler runs.
 - A served flow arms `SIGTERM` and `SIGINT` before it binds, and either drains the serve (ADR 0078).
 
 ## The `App` builder
@@ -66,11 +58,11 @@ let app = App::new("whoami")
     });
 assert!(app.check().is_ok());
 ```
-This is the doctest on `App::route_as` in `crates/lgwks-runtime/src/app.rs`, which compiles only with `edge` on, so it is shown here as text. The path is written without its leading slash, and `normalise_path` adds it. Then `app.serve(listener, &stop)` checks again and serves until the `EdgeStop`.
+This is the doctest on `App::route_as` in `crates/lgwks-runtime/src/app.rs`. `app.serve(listener, &stop)` checks again and serves until the `EdgeStop`.
 
 | Builder call | Effect |
 |---|---|
-| `route(method, path, handler)` | Body decoded as JSON `T`; `GET` and `POST` only |
+| `route(method, path, handler)` | Body decoded as JSON `T`; `GET` and `POST` only. A `GET` route answers `HEAD`, a verb the path does not take is 405 with `Allow`, an unknown path 404 |
 | `route_as` and `authenticate` | A refusal is 401 with nothing read or queued; a head past 64 headers or 16 KiB is 431 |
 | `on(tag, handler)` | Takes the answer to an effect the handler asked for |
 | `grant(cap)` and `provider(p)` | An effect whose cap is not granted is answered `Refused` and never reaches the provider |
@@ -83,20 +75,17 @@ This is the doctest on `App::route_as` in `crates/lgwks-runtime/src/app.rs`, whi
 
 ## TLS
 
-Feature `tls` adds `app.serve_tls(listener, &tls, &stop)`. Use `Tls::from_pem(chain, key)?` to build `tls`. It refuses a chain with no certificate, a bad certificate, a missing or bad key, or a key that is not the leaf's own, and names the part as a `TlsRefusal` before anything binds. TLS 1.3 and 1.2 terminate in the process on rustls and ring, with no reverse proxy. Handshakes run beside the accept loop, at most 1,024 at once and each within 10 seconds.
+Feature `tls` adds `app.serve_tls(listener, &tls, &stop)`. Use `Tls::from_pem(chain, key)?` to build `tls`. It refuses a chain with no certificate, a bad certificate, a missing or bad key, or a key that is not the leaf's own, and names the part as a `TlsRefusal` before anything binds. TLS 1.3 and 1.2 end in the process, with no reverse proxy. Handshakes run beside the accept loop, at most 1,024 at once and each within 10 seconds.
 
 A request names its tenant in its path, as `t/{tenant}/{rest}` under a leading slash, and the health route names none and is answered by the edge itself. Each tenant owns its own state.
 
 ## What `check` refuses before it serves
 
-- A name outside 1..=64 bytes, more than 256 routes or handlers, or a path past 256 bytes.
-- Two routes on one verb and path.
-- A handler that returns an effect whose cap was not granted.
-- A `route_as` with no authenticator.
-- A budget with a zero window or zero tenants.
-- Edge limits that admit nothing: an in-flight cap of 0, a rate with no refill or no burst, or a body past 64 MiB.
+- A name outside 1..=64 bytes, more than 256 routes or handlers, or a path past 256 bytes. Two routes on one verb and path.
+- A handler that returns an effect whose cap was not granted, or a `route_as` with no authenticator.
+- A budget with no window or tenants, an in-flight cap of 0, a rate with no refill or burst, a body past 64 MiB.
 
-A plan from a model goes through `App::from_plan` and the same check. A plan holds at most 64 KiB.
+A plan from a model, at most 64 KiB, goes through `App::from_plan` and the same check.
 
 ## Traps
 

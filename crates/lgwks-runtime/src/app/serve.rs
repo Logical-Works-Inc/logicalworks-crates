@@ -16,8 +16,9 @@ use lgwks_deps::axum::response::Response as HttpResponse;
 use super::auth::{Authenticate, RequestHeaders};
 use super::limits::{EdgeLimits, Gate};
 use super::observe::{Arrival, Observing, Recorder};
+use super::routes::{Found, Routes};
 use super::transition::{AppCell, AppMessage};
-use super::{AppError, Method, Principal, normalise_path, refused};
+use super::{AppError, Principal, normalise_path, refused};
 use crate::cell::{CellHost, DynHost, PendingReply, ReplySlot, SubmitRefused};
 use crate::rt::edge::{
     EdgeStop, answer, answer_pending, liveness, read_body_within, refused_answer, tenant_of,
@@ -28,6 +29,8 @@ use crate::rt::sync::CancellationToken;
 pub(super) struct Edge<S: Clone + Default + PartialEq + Send + 'static> {
     /// The tenants.
     host: Arc<CellHost<AppCell<S>>>,
+    /// The app's routes, asked before a body is read or a tenant woken.
+    routes: Arc<Routes>,
     /// Who decides who a request is, when the app names one.
     authenticator: Option<Authenticate>,
     /// Whether the edge still accepts, for a liveness probe.
@@ -64,9 +67,10 @@ impl<S> Edge<S>
 where
     S: Clone + Default + PartialEq + Send + 'static,
 {
-    /// The edge over `host`.
+    /// The edge over `host`, which serves `routes`.
     pub(super) fn new(
         host: &Arc<CellHost<AppCell<S>>>,
+        routes: Arc<Routes>,
         authenticator: Option<Authenticate>,
         held_for: Option<Duration>,
         stop: CancellationToken,
@@ -74,6 +78,7 @@ where
     ) -> Self {
         Self {
             host: Arc::clone(host),
+            routes,
             authenticator,
             stop,
             held_for,
@@ -246,13 +251,22 @@ where
     if let Some(arrival) = arrival {
         arrival.admitted(tenant, principal.as_ref());
     }
-    let Some(method) = Method::parse(parts.method.as_str()) else {
-        return answer(405, b"an app route answers GET or POST".to_vec());
-    };
     // Held until this answer is written or the caller leaves (#1042).
     let (_permit, ceiling) = match edge.gate.admit(tenant) {
         Ok(admitted) => admitted,
         Err(refusal) => return *refusal,
+    };
+    let path = normalise_path(rest);
+    let method = match edge.routes.find(parts.method.as_str(), &path) {
+        Found::Route(method, _) => method,
+        Found::OtherVerb(allow) => {
+            let mut refusal = answer(405, b"this route does not take this method".to_vec());
+            refusal
+                .headers_mut()
+                .insert(header::ALLOW, HeaderValue::from_static(allow));
+            return refusal;
+        }
+        Found::Nowhere => return answer(404, b"no such route".to_vec()),
     };
     let body = match read_body_within(body, ceiling).await {
         Ok(body) => body,
@@ -261,7 +275,7 @@ where
     let message = AppMessage::Route {
         tenant: tenant.into(),
         method,
-        path: normalise_path(rest),
+        path,
         body: body.as_ref().into(),
         principal,
     };

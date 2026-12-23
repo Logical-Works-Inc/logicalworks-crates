@@ -20,6 +20,8 @@
 //! A request names its tenant in its path, `/t/{tenant}/{rest}`, as on the
 //! world's edge. Each tenant owns its own `S`, so no handler can read another
 //! tenant's state. `GET /healthz` names no tenant: the edge answers it itself.
+//! A path no route has is `404`, and a verb its routes do not take is `405` with
+//! the ones they do in `Allow`; neither reads the body nor wakes the tenant.
 //!
 //! [`App::authenticate`] judges every tenant request at the edge: a refusal is
 //! `401` with nothing read or queued, and [`App::route_as`] hands the handler the
@@ -54,6 +56,7 @@ mod command;
 mod error;
 mod limits;
 mod observe;
+mod routes;
 mod serve;
 #[cfg(test)]
 mod sim_app;
@@ -105,7 +108,8 @@ const MAX_EFFECTS_PER_APPLY: usize = 8;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Method {
-    /// Read the tenant's state.
+    /// Read the tenant's state. The route answers `HEAD` too: the same status
+    /// and headers, with no body.
     GET,
     /// Fold a typed body into it.
     POST,
@@ -565,12 +569,14 @@ where
                 Some(clock) => clock,
                 None => Clock::wall(),
             };
-            (observer, clock, self.route_names())
+            (observer, clock)
         });
+        let routes = self.route_table();
         let host = self.start(auto_workers(), DEFAULT_MAILBOX_BOUND)?;
         let observing = match observed {
-            Some((observer, clock, routes)) => {
-                match Observing::start(routes, clock, observer, observe::OBSERVE_BOUND) {
+            Some((observer, clock)) => {
+                let named = Arc::clone(&routes);
+                match Observing::start(named, clock, observer, observe::OBSERVE_BOUND) {
                     Ok(observing) => Some(observing),
                     Err(cause) => return refused(AppError::Spawn { cause }),
                 }
@@ -580,6 +586,7 @@ where
         let recorder = observing.as_ref().map(Observing::recorder);
         let edge = serve::Edge::new(
             &host,
+            routes,
             authenticator,
             held_for,
             stop.token().clone(),
@@ -589,15 +596,13 @@ where
         Ok((edge, observing))
     }
 
-    /// Each route's verb and path, for the observer to name a matched one by.
-    fn route_names(&self) -> Box<[observe::RouteName]> {
-        self.routes
-            .iter()
-            .map(|route| observe::RouteName {
-                method: route.method,
-                template: Arc::from(&*route.path),
-            })
-            .collect()
+    /// Each route's verb and path, for the edge and the observer to look up.
+    fn route_table(&self) -> Arc<routes::Routes> {
+        let mut table = routes::Routes::default();
+        for route in &self.routes {
+            table.add(route.method, &route.path);
+        }
+        Arc::new(table)
     }
 
     /// Whether this app was granted commands, and so owns a pool to run them on.
