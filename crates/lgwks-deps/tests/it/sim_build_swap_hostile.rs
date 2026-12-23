@@ -12,6 +12,7 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
+use std::path::PathBuf;
 
 use crate::ci_two_speed::step_body;
 use crate::replay::{Failure, refuse, replay_sweep};
@@ -58,6 +59,43 @@ status=$?
 if [ \"$n\" = \"${DIE_AFTER:-0}\" ]; then kill -9 \"$PPID\"; fi
 exit \"$status\"
 ";
+
+/// A `mv` that refuses its first `HELD` folder moves, as Windows does while a file in the folder is
+/// open; the note is a file and moves at once.
+const HOLDER: &str = "#!/bin/sh
+if [ \"$1\" = -f ]; then exec /bin/mv \"$@\"; fi
+n=$(cat \"$SWAP_COUNT\" 2>/dev/null || echo 0)
+n=$((n + 1))
+echo \"$n\" > \"$SWAP_COUNT\"
+if [ \"$n\" -le \"$HELD\" ]; then echo \"mv: Permission denied\" >&2; exit 1; fi
+exec /bin/mv \"$@\"
+";
+
+/// Puts `text` on the path of a step as the command `name`, in the folder answered.
+fn stand_in(world: &World, name: &str, text: &str) -> Result<PathBuf, Failure> {
+    let shim = world.root.join("shim");
+    fs::create_dir_all(&shim)?;
+    fs::write(shim.join(name), text)?;
+    fs::set_permissions(shim.join(name), fs::Permissions::from_mode(0o755))?;
+    Ok(shim)
+}
+
+/// Asks for `a` while the system refuses the first `refusals` folder moves: the step's answer and
+/// how many moves it tried. No pause is waited out.
+fn swap_while_held(world: &World, refusals: &str) -> Result<(Ran, String), Failure> {
+    stand_in(world, "sleep", "#!/bin/sh\nexit 0\n")?;
+    let shim = stand_in(world, "mv", HOLDER)?;
+    let count = world.root.join("count");
+    let count_text = count.display().to_string();
+    let env = [
+        ("KEY", "a"),
+        ("SWAP_COUNT", count_text.as_str()),
+        ("HELD", refusals),
+    ];
+    let body = step_body(&action("use-build")?, "Put the build in place")?;
+    let ran = world.run(&body, &env, Some(&shim))?;
+    Ok((ran, fs::read_to_string(&count)?.trim().to_owned()))
+}
 
 /// Runs the `use-build` step for `key` with `extra` set beside it.
 fn use_with(world: &World, key: &str, extra: &[(&str, &str)]) -> Result<Ran, Failure> {
@@ -212,6 +250,36 @@ fn sim_a_note_cut_short_leaves_every_build_where_it_was_and_the_cleanup_able_to_
     Ok(())
 }
 
+/// Story: a job tests a window in `target`, then swaps builds 60 ms later, while Windows still has a
+/// test program open (run 51356092122). The swap waits for the folder and then ends as it should.
+#[test]
+fn a_folder_held_open_moves_once_it_is_let_go() -> TestResult {
+    let world = World::new("h-held")?;
+    let (mut model, laid) = lay_world(&world, &["a"], &mut Rng::new(SEED))?;
+    let (ran, tries) = swap_while_held(&world, "3")?;
+    assert!(ran.ok, "the swap gave up on a folder let go: {}", ran.out);
+    assert_eq!(tries, "5", "three refusals, then one move of each folder");
+    model.swap_in("a");
+    verify(&world, &model, "the swap that waited")?;
+    assert_eq!(drifted(&world, &model, &laid), Vec::<String>::new());
+    world.finish()
+}
+
+/// Story: the folder is never let go. The step fails after six tries rather than hang the job, no
+/// build has moved, and the cleanup still ends on the job's own.
+#[test]
+fn a_folder_never_let_go_fails_the_step_and_moves_nothing() -> TestResult {
+    let world = World::new("h-stuck")?;
+    lay_world(&world, &["a"], &mut Rng::new(SEED))?;
+    let before = snapshot(&world.builds())?;
+    let (ran, tries) = swap_while_held(&world, "1000")?;
+    assert!(!ran.ok, "a swap that moved nothing ended well: {}", ran.out);
+    assert_eq!(tries, "6", "the tries are bounded");
+    assert_eq!(snapshot(&world.builds())?, before, "a build moved");
+    assert_eq!(asked(&world, "own", "own")?, None, "the cleanup");
+    world.finish()
+}
+
 /// Story: a job runs `hosted-rust` twice (the mark step's own comment allows it). The first had no
 /// build of its own, so it started from `a`, and `use-build` has read `a` as the job's own ever
 /// since. The second restores `a` again as a build apart, and a step that names `a` must now get
@@ -265,10 +333,7 @@ fn kill_sweep(rng: &mut Rng, trace: &mut Trace) -> Result<(), Failure> {
         model.swap_in(key);
         trace.record(key);
     }
-    let shim = world.root.join("shim");
-    fs::create_dir_all(&shim)?;
-    fs::write(shim.join("mv"), KILLER)?;
-    fs::set_permissions(shim.join("mv"), fs::Permissions::from_mode(0o755))?;
+    let shim = stand_in(&world, "mv", KILLER)?;
     let count = world.root.join("count");
     if count.exists() {
         fs::remove_file(&count)?;
