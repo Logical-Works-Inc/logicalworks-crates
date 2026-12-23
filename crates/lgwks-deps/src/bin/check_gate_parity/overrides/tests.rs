@@ -1,4 +1,4 @@
-use super::{PROOF_REL, override_problems};
+use super::{PROOF_REL, can_owe, line_problems, override_problems};
 use crate::lanes::read_manifest;
 
 /// A manifest whose release jobs are `ship` and `miri_unsafe`.
@@ -446,4 +446,96 @@ fn each_kind_names_its_line_and_its_owner() {
              with; only hosted-rust or a named exception may",
         ]
     );
+}
+
+/// The words a seeded line is built from: the names, verbs and operators each
+/// problem rests on, quotes that split them, and filler that owes nothing.
+const FRAGMENTS: [&str; 44] = [
+    "rustup",
+    "RUSTC",
+    "rus\"tc",
+    "Rustdoc",
+    "PATH",
+    "$PATH",
+    "GITHUB_PATH",
+    "cargo",
+    "+nightly",
+    "+1.2.3",
+    "a + b",
+    "set +e",
+    "chmod +x",
+    "tail -n +2",
+    "RUSTUP_HOME",
+    "rustup-init",
+    "sh.rustup.rs",
+    "RUSTC_WRAPPER=",
+    "||",
+    "|",
+    ";",
+    "(",
+    ")",
+    "`",
+    "&&",
+    "=",
+    ":",
+    "'",
+    "\"",
+    "\\",
+    "show",
+    "run",
+    "install",
+    "toolchain",
+    "list",
+    "command -v",
+    "which",
+    "-q",
+    "2>/dev/null",
+    "pa\"th",
+    "ru'st'up",
+    "echo",
+    "build",
+    "--locked",
+];
+
+/// A line that cannot owe is never one that does: over seeded lines of every
+/// operator, quote and name, in each context, the scan the prefilter skips finds
+/// nothing, and the seeds do reach both kinds of line.
+#[test]
+fn a_line_that_cannot_owe_owes_nothing() -> Result<(), Box<dyn std::error::Error>> {
+    let manifest = read_manifest(MANIFEST);
+    let (mut skipped, mut owed) = (0_u32, 0_u32);
+    for seed in 0..4096_u64 {
+        let mut stream = lgwks_std::seeded::Seeded::from_seed(seed);
+        let mut line = String::new();
+        for _ in 0..=stream.index(10)? {
+            line.push_str(
+                FRAGMENTS
+                    .get(stream.index(FRAGMENTS.len())?)
+                    .ok_or("a draw past the fragments")?,
+            );
+            if stream.index(2)? == 1 {
+                line.push(' ');
+            }
+        }
+        let owes = can_owe(&line);
+        for (name, job) in [
+            ("ci.yml", Some("ship")),
+            ("ci.yml", Some("other")),
+            ("ci.yml", None),
+            ("scripts/x.sh", None),
+        ] {
+            let found = line_problems(&manifest, name, job, 5, &line);
+            assert!(
+                owes || found.is_empty(),
+                "seed {seed}: {line:?} owes {found:?}"
+            );
+            owed += u32::from(!found.is_empty());
+        }
+        skipped += u32::from(!owes);
+    }
+    assert!(
+        skipped > 100 && owed > 100,
+        "skipped {skipped}, owed {owed}"
+    );
+    Ok(())
 }

@@ -337,15 +337,6 @@ opt-level = 0
 [profile.ci-bot.package.lgwks_runtime]
 opt-level = 1
 
-# The workspace slices spend their time in these two crates' own code: the gate
-# binaries, the release pins and the VBA codec, read by simulations of hundreds of
-# seeds. 222 such tests took 1,431 CPU seconds at opt-level 0 and 1,000 at 1.
-[profile.ci-bot.package.lgwks_deps]
-opt-level = 1
-
-[profile.ci-bot.package.lgwks_std]
-opt-level = 1
-
 # blake3 is the one dependency the bot suites spend their time in: the journal
 # frame search hashes about 2 GiB for its noise case, 40.8 s of a 52.8 s
 # bot-rest shard at opt-level 0, which put run 43237164800 at 330 s (ADR 0033).

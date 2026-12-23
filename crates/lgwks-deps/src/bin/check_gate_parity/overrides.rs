@@ -410,87 +410,115 @@ pub(crate) fn override_problems(manifest: &Manifest, name: &str, text: &str) -> 
     let jobs = jobs_by_line(text);
     let mut found = Vec::new();
     for (at, line) in logical_lines(text) {
-        let number = at.saturating_add(1);
-        let job = jobs.get(at).copied().flatten();
-        found.extend(compiler_problems(manifest, name, job, number, &line));
-        let said = words(&line);
-        if said
+        if can_owe(&line) {
+            let job = jobs.get(at).copied().flatten();
+            found.extend(line_problems(manifest, name, job, at.saturating_add(1), &line));
+        }
+    }
+    found
+}
+
+/// Whether `line` can owe a problem to `line_problems`. Each one it names rests
+/// on a word, once quotes and backslashes are gone, that holds `rustc`,
+/// `rustdoc`, `path` or `rustup` in any case (a `SELECTING` or `STEERING` name,
+/// `GITHUB_PATH`, `PATH`, a `RUSTUP_` variable, the installer, a rustup verb) or
+/// on a `+`; a line with none of them owes nothing, and the scan skips it
+/// (`a_line_that_cannot_owe_owes_nothing`).
+fn can_owe(line: &str) -> bool {
+    let mut flat: String = line.split(['"', '\'', '\\']).collect();
+    flat.make_ascii_lowercase();
+    flat.contains('+')
+        || flat.contains("path")
+        || ["rustc", "rustdoc", "rustup"]
             .iter()
-            .any(|word| word.to_ascii_lowercase().contains("rustup_"))
-        {
+            .any(|name| flat.contains(name))
+}
+
+/// The problems of the shell line `line`, line `number` of `name`, in `job`.
+fn line_problems(
+    manifest: &Manifest,
+    name: &str,
+    job: Option<&str>,
+    number: usize,
+    line: &str,
+) -> Vec<String> {
+    let mut found = compiler_problems(manifest, name, job, number, line);
+    let said = words(line);
+    if said
+        .iter()
+        .any(|word| word.to_ascii_lowercase().contains("rustup_"))
+    {
+        found.push(format!(
+            "{name}:{number} names a RUSTUP_ variable, which selects a toolchain \
+             past rust-toolchain.toml; only hosted-rust selects one"
+        ));
+    }
+    let mut previous: Option<&str> = None;
+    let mut probing = false;
+    let mut verb = Verb::Closed;
+    for word in &said {
+        if word == BREAK || word == FEED {
+            found.extend(hidden_verb(
+                manifest,
+                name,
+                job,
+                number,
+                (verb, word == FEED),
+            ));
+            verb = Verb::Closed;
+            previous = None;
+            probing = false;
+            continue;
+        }
+        let flag = previous.is_some_and(|cmd| PLUS_FLAGS.contains(&cmd));
+        if names_toolchain(word) && !flag && !allowed(manifest, name, job, word) {
             found.push(format!(
-                "{name}:{number} names a RUSTUP_ variable, which selects a toolchain \
+                "{name}:{number} passes {word:?}, which selects a toolchain past \
+                 rust-toolchain.toml; only +{} or a named exception may",
+                manifest.release
+            ));
+        }
+        // A flag, a `+` word or a file descriptor (`2>/dev/null`) is no verb.
+        let spoken = !word.starts_with(['-', '+']) && !word.chars().all(|ch| ch.is_ascii_digit());
+        let (next, refused) = match verb {
+            Verb::Due if PRINTS.contains(&word.as_str()) => (Verb::Closed, None),
+            Verb::Due if spoken && word == "toolchain" => (Verb::Toolchain, None),
+            Verb::Due if spoken => (
+                Verb::Closed,
+                (!READ_ONLY.contains(&word.as_str())).then(|| format!("rustup {word}")),
+            ),
+            Verb::Toolchain if spoken => (
+                Verb::Closed,
+                (word != TOOLCHAIN_READ).then(|| format!("rustup toolchain {word}")),
+            ),
+            Verb::Probed => (Verb::Closed, None),
+            Verb::Due | Verb::Toolchain | Verb::Closed => (verb, None),
+        };
+        verb = next;
+        if let Some(spelled) = refused {
+            let head: Vec<&str> = spelled.split(' ').take(2).collect();
+            if !allowed(manifest, name, job, &head.join(" ")) {
+                found.push(format!(
+                    "{name}:{number} runs `{spelled}`, which can install, remove or select a \
+                     toolchain or change rustup's settings; only hosted-rust does"
+                ));
+            }
+        }
+        let lower = word.to_ascii_lowercase();
+        if lower.contains("rustup-init") || lower.contains("sh.rustup.rs") {
+            found.push(format!(
+                "{name}:{number} runs the rustup installer, which installs a toolchain \
                  past rust-toolchain.toml; only hosted-rust selects one"
             ));
         }
-        let mut previous: Option<&str> = None;
-        let mut probing = false;
-        let mut verb = Verb::Closed;
-        for word in &said {
-            if word == BREAK || word == FEED {
-                found.extend(hidden_verb(
-                    manifest,
-                    name,
-                    job,
-                    number,
-                    (verb, word == FEED),
-                ));
-                verb = Verb::Closed;
-                previous = None;
-                probing = false;
-                continue;
-            }
-            let flag = previous.is_some_and(|cmd| PLUS_FLAGS.contains(&cmd));
-            if names_toolchain(word) && !flag && !allowed(manifest, name, job, word) {
-                found.push(format!(
-                    "{name}:{number} passes {word:?}, which selects a toolchain past \
-                     rust-toolchain.toml; only +{} or a named exception may",
-                    manifest.release
-                ));
-            }
-            // A flag, a `+` word or a file descriptor (`2>/dev/null`) is no verb.
-            let spoken =
-                !word.starts_with(['-', '+']) && !word.chars().all(|ch| ch.is_ascii_digit());
-            let (next, refused) = match verb {
-                Verb::Due if PRINTS.contains(&word.as_str()) => (Verb::Closed, None),
-                Verb::Due if spoken && word == "toolchain" => (Verb::Toolchain, None),
-                Verb::Due if spoken => (
-                    Verb::Closed,
-                    (!READ_ONLY.contains(&word.as_str())).then(|| format!("rustup {word}")),
-                ),
-                Verb::Toolchain if spoken => (
-                    Verb::Closed,
-                    (word != TOOLCHAIN_READ).then(|| format!("rustup toolchain {word}")),
-                ),
-                Verb::Probed => (Verb::Closed, None),
-                Verb::Due | Verb::Toolchain | Verb::Closed => (verb, None),
-            };
-            verb = next;
-            if let Some(spelled) = refused {
-                let head: Vec<&str> = spelled.split(' ').take(2).collect();
-                if !allowed(manifest, name, job, &head.join(" ")) {
-                    found.push(format!(
-                        "{name}:{number} runs `{spelled}`, which can install, remove or select a \
-                         toolchain or change rustup's settings; only hosted-rust does"
-                    ));
-                }
-            }
-            let lower = word.to_ascii_lowercase();
-            if lower.contains("rustup-init") || lower.contains("sh.rustup.rs") {
-                found.push(format!(
-                    "{name}:{number} runs the rustup installer, which installs a toolchain \
-                     past rust-toolchain.toml; only hosted-rust selects one"
-                ));
-            }
-            if command(word) == "rustup" {
-                verb = if probing { Verb::Probed } else { Verb::Due };
-            }
-            probing = PROBES.contains(&command(word))
-                || (matches!(word.as_str(), "-v" | "-V") && previous == Some("command"));
-            previous = Some(command(word));
+        if command(word) == "rustup" {
+            verb = if probing { Verb::Probed } else { Verb::Due };
         }
-        found.extend(hidden_verb(manifest, name, job, number, (verb, false)));
+        probing = PROBES.contains(&command(word))
+            || (matches!(word.as_str(), "-v" | "-V") && previous == Some("command"));
+        previous = Some(command(word));
     }
+    found.extend(hidden_verb(manifest, name, job, number, (verb, false)));
     found
 }
 
