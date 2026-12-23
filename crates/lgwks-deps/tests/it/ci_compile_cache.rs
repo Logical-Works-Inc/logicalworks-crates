@@ -627,6 +627,37 @@ fn a_second_build_no_step_uses_is_not_restored() -> TestResult {
     Ok(())
 }
 
+/// Source: run 51299786146. GitHub served the 17,353,849-byte kache asset at 161 to 246 KB/s,
+/// each try was cut at 30 s and began again from nothing, and the job failed on a change that
+/// touched none of it. Requirement proved: one try at 300 KB/s ends inside its limit, half the
+/// rate the old bound needed, and another still fits before the retries stop.
+#[test]
+fn a_slow_download_of_kache_ends_inside_one_try() -> TestResult {
+    const ASSET_BYTES: u64 = 17_353_849;
+    const SLOW_BYTES_A_SECOND: u64 = 300_000;
+    let action = fs::read_to_string(repo().join(".github/actions/hosted-rust/action.yml"))?;
+    let fetch = action
+        .lines()
+        .find(|line| line.trim().starts_with("curl ") && line.contains("/${asset}\""))
+        .ok_or("hosted-rust downloads the kache asset")?;
+    let seconds = |option: &str| -> Result<u64, Box<dyn Error>> {
+        let rest = fetch.split_once(option).ok_or("the download is bounded")?.1;
+        Ok(rest
+            .split(' ')
+            .next()
+            .ok_or("the bound is a number")?
+            .parse()?)
+    };
+    let needed = ASSET_BYTES.div_ceil(SLOW_BYTES_A_SECOND);
+    let (one, all) = (seconds(" --max-time ")?, seconds(" --retry-max-time ")?);
+    assert!(one >= needed, "one try has {one} s and needs {needed} s");
+    assert!(
+        one < all,
+        "a try of {one} s leaves none of {all} s to retry"
+    );
+    Ok(())
+}
+
 /// The paths the base-paths step names, run as CI runs it on `os`.
 #[cfg(unix)]
 fn base_paths(
