@@ -648,6 +648,8 @@ jobs:
           # cold on every run (runs 45430022570, 45434287873, ADR 0086).
           also-cache: doc-tests
           cache-key: all-targets
+          # As the Linux rows: through it the apps took 143 s against 79 s (run 51265442985).
+          kache: ${{ github.event_name == 'push' && 'true' || 'false' }}
           # Main's build of the workspace crates: 222 s of this job compiled
           # them again (queue run 50282535625, ADR 0128).
           workspace-cache: "true"
@@ -1149,7 +1151,7 @@ jobs:
           RUSTC_WORKSPACE_WRAPPER: ""
         run: cargo run --locked -p lgwks_deps --bin ci-local -- --lane docsrs-metadata
       - name: AppCUI native storefront
-        if: matrix.part == 'deps and ast'
+        if: matrix.part == 'runtime lints'
         run: |
           cargo test --locked -p lgwks_deps --no-default-features --features appcui --lib && \
           cargo test --locked -p lgwks_deps --no-default-features --features appcui --doc && \

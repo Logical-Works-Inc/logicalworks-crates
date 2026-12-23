@@ -513,6 +513,47 @@ fn a_long_build_runs_in_the_job_that_restores_its_cache() -> TestResult {
     Ok(())
 }
 
+/// Source: runs 51257252674 and 51265442985. A kache hit is a download of about 1 s and
+/// these jobs compile hundreds of units that take less: two target jobs took 381 s through
+/// it and one took 122 s without. Requirement proved: each command that nests or repeats
+/// small builds runs in a job that reads no kache in the queue.
+#[test]
+fn a_job_of_many_small_compiles_reads_no_kache_in_the_queue() -> TestResult {
+    const COMMANDS: [&str; 4] = [
+        "APPS_FILTER",
+        "--test storefront_consumers ",
+        "--bin check-target-matrix",
+        "cargo clippy --locked --manifest-path",
+    ];
+    const SKIPS: [&str; 2] = [
+        "          kache: \"false\"\n",
+        "          kache: ${{ github.event_name == 'push' && 'true' || 'false' }}\n",
+    ];
+    let through = |workflow: &str| -> Vec<String> {
+        jobs(workflow)
+            .into_iter()
+            .filter(|job| COMMANDS.iter().any(|command| job.1.contains(command)))
+            .filter(|job| !SKIPS.iter().any(|skip| job.1.contains(skip)))
+            .map(|(id, _)| id.to_owned())
+            .collect()
+    };
+    let workflow = fs::read_to_string(repo().join(".github/workflows/ci.yml"))?;
+    assert_eq!(through(&workflow), Vec::<String>::new());
+    let read = SKIPS
+        .iter()
+        .fold(workflow, |text, skip| text.replace(skip, ""));
+    assert_eq!(
+        through(&read),
+        [
+            "workspace_all_targets",
+            "storefront-matrix",
+            "target-matrix",
+            "lints"
+        ]
+    );
+    Ok(())
+}
+
 /// The paths the base-paths step names, run as CI runs it on `os`.
 #[cfg(unix)]
 fn base_paths(
