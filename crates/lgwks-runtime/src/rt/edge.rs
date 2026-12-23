@@ -13,7 +13,7 @@
 //! | Status | When |
 //! |---|---|
 //! | `200` | `GET` or `HEAD` `/healthz` while the edge accepts; no tenant is created |
-//! | `400` | the path names no tenant, or a tenant that is not a valid name |
+//! | `400` | the path names no tenant or an invalid one, or the body could not be read |
 //! | `413` | the body is over [`MAX_BODY_BYTES`] |
 //! | `503` | `/healthz` once the [`EdgeStop`] has fired, the feed is closed, the feed holds 65,536 tenants and this is a new one, or the tenant's worker mailbox is full (with a `Retry-After` delay) |
 //!
@@ -39,13 +39,14 @@ use std::net::TcpListener;
 
 use lgwks_deps::axum::{
     Router,
-    body::{Body, Bytes, HttpBody as _, to_bytes},
-    extract::{Request as HttpRequest, State},
+    body::{Body, Bytes, HttpBody as _},
+    extract::{DefaultBodyLimit, FromRequest as _, Request as HttpRequest, State},
     http::StatusCode,
     response::{IntoResponse, Response as HttpResponse},
 };
 
 use crate::ecs::{EcsBot, EcsError, NextTick, RequestFeed, SubmitRefused};
+use crate::journal::frame::SaturatingFrom as _;
 use crate::rt::runtime::driver;
 use crate::rt::sync::CancellationToken;
 
@@ -227,23 +228,41 @@ pub(crate) fn liveness(method: &str, path: &str, stop: &CancellationToken) -> Op
     })
 }
 
-/// The body, read whole under [`MAX_BODY_BYTES`], or the `413` that refuses
-/// it. A body the framing says is empty is not read: most requests carry none.
+/// The body, read whole under [`MAX_BODY_BYTES`], or the answer that refuses it:
+/// `413` past the ceiling, `400` when it breaks off. A body the framing says is
+/// empty is not read: most requests carry none.
 pub(crate) async fn read_body(body: Body) -> Result<Bytes, Box<HttpResponse>> {
     read_body_within(body, MAX_BODY_BYTES).await
 }
 
 /// [`read_body`] under a ceiling of `max` bytes, a tenant's own (#1042).
 pub(crate) async fn read_body_within(body: Body, max: usize) -> Result<Bytes, Box<HttpResponse>> {
-    if body.size_hint().exact() == Some(0) {
+    let declared = body.size_hint();
+    if declared.exact() == Some(0) {
         return Ok(Bytes::new());
     }
-    match to_bytes(body, max).await {
-        Ok(bytes) => Ok(bytes),
-        Err(_over) => Err(Box::new(answer(
+    let over = || {
+        Err(Box::new(answer(
             413,
             b"the body is over the edge's ceiling".to_vec(),
-        ))),
+        )))
+    };
+    // A client that declared too much is told so before it sends it.
+    if declared.lower() > u64::saturating_from(max) {
+        return over();
+    }
+    let mut request = HttpRequest::new(body);
+    DefaultBodyLimit::max(max).apply(&mut request);
+    match Bytes::from_request(request, &()).await {
+        Ok(bytes) => Ok(bytes),
+        Err(refusal) if refusal.status() == StatusCode::PAYLOAD_TOO_LARGE => over(),
+        Err(broken) => {
+            lgwks_std::trace::debug!(%broken, "edge: a request body broke off");
+            Err(Box::new(answer(
+                400,
+                b"the body could not be read".to_vec(),
+            )))
+        }
     }
 }
 

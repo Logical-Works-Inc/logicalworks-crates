@@ -139,3 +139,45 @@ fn a_chunked_body_past_the_ceiling_is_413() -> Outcome {
         Ok(())
     })
 }
+
+/// The head of a `POST` whose body the client declares to hold `length` bytes,
+/// and never sends.
+fn declared(length: usize) -> String {
+    format!(
+        "POST /t/acme/ HTTP/1.1\r\nhost: app\r\nconnection: close\r\ncontent-length: {length}\r\n\r\n"
+    )
+}
+
+/// Ports `limited_body_with_content_length` and `body_limited_by_default`: the
+/// declared length alone is refused, so no byte past the ceiling is waited for.
+#[test]
+fn a_body_declared_past_the_ceiling_is_refused_unread() -> Outcome {
+    let app = says(App::new("default"), Method::POST, "/", "read");
+    serve_app(app, |client| {
+        let past = declared(1_024 * 1_024 + 1);
+        assert_eq!(client.write(past.as_bytes())?.status, 413, "the default");
+        Ok(())
+    })?;
+    let limits = EdgeLimits::new().body_bytes(4);
+    let app = says(App::new("small"), Method::POST, "/", "read").limits(limits, Clock::wall());
+    serve_app(app, |client| {
+        client.answers("POST", "/t/acme/", b"null", 200, "read")?;
+        assert_eq!(client.write(declared(5).as_bytes())?.status, 413, "its own");
+        Ok(())
+    })
+}
+
+/// axum answers a body it could not read `400` (`FailedToBufferBody`) and keeps
+/// `413` for one past the limit, so a client learns which of the two to mend.
+#[test]
+fn a_body_that_breaks_off_is_not_called_too_large() -> Outcome {
+    let app = says(App::new("broken"), Method::POST, "/", "read");
+    serve_app(app, |client| {
+        let broken = b"POST /t/acme/ HTTP/1.1\r\nhost: app\r\nconnection: close\r\n\
+            transfer-encoding: chunked\r\n\r\nnot a size\r\n";
+        let answer = client.write(broken)?;
+        assert_eq!(answer.status, 400, "{}", answer.head);
+        assert_eq!(answer.body, "the body could not be read");
+        Ok(())
+    })
+}
