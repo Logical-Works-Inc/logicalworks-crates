@@ -33,7 +33,7 @@ type TestResult = Result<(), Box<dyn Error>>;
 
 /// The seed space this file sweeps.
 ///
-/// Wider than the shared `sim::SEED_SPACE` because this family is cheap: a
+/// Wide, because this family is cheap: a
 /// scenario is at most [`MAX_STABILITY_READS`] reads of a few dozen bytes, so a
 /// thousand seeds cost milliseconds and the coverage the row asks for is a
 /// thousand draws rather than a handful.

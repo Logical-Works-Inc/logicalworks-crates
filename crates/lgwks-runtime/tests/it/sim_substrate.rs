@@ -13,9 +13,23 @@ use crate::sim;
 
 use std::error::Error;
 
-use sim::{Band, Rng, Trace};
+use sim::{Band, Rng, Trace, band_of};
 
 type TestResult = Result<(), Box<dyn Error>>;
+
+/// Each numbered band starts where the last one ended, so no two families on
+/// different numbers sweep the same seeds and none is skipped between them.
+#[test]
+fn a_numbered_band_starts_where_the_last_one_ended() {
+    let swept: Vec<u64> = (0..72)
+        .flat_map(|index| band_of(index).seeds().collect::<Vec<_>>())
+        .collect();
+    assert_eq!(
+        swept,
+        (0..576).collect::<Vec<u64>>(),
+        "72 bands of eight seeds"
+    );
+}
 
 /// A sweep is refused exactly when some seed in it recorded nothing, and the
 /// refusal names the first such seed.

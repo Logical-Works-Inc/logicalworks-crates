@@ -143,7 +143,7 @@ fn leak_case(sim: &mut sim::Sim, runtime: &Runtime, temp: &Path) -> TestResult {
 fn sim_scratch_leaves_nothing() -> TestResult {
     let runtime = Runtime::new()?;
     let temp = user_temp()?;
-    sim::assert_replays(sim::bands(SEEDS, 1).swap_remove(0), |sim| {
+    sim::assert_replays(sim::Band::new(0, SEEDS), |sim| {
         leak_case(sim, &runtime, &temp)
     })
 }

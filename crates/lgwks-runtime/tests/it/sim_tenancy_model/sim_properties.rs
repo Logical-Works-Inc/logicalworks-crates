@@ -127,42 +127,39 @@ fn the_same_seed_replays_the_same_round() -> TestResult {
 /// weighs one.
 #[test]
 fn declared_bounds_and_weights_read_back_as_enforced() -> TestResult {
-    for band in sim::bands(sim::SEED_SPACE, sim::BANDS) {
-        sim::assert_replays(band, |run| {
-            let ceiling = usize::try_from(run.rng().below(64))?;
-            let queue = usize::try_from(run.rng().below(u32::MAX))?;
-            let total = usize::try_from(run.rng().below(u32::MAX))?;
-            let policy = TenancyPolicy::new(ceiling, queue).with_queue_total(total);
-            run.trace
-                .record_number("ceiling", policy.per_tenant_limit());
-            run.trace.record_number("queue", policy.queue_per_tenant());
-            run.trace.record_number("total", policy.queue_total());
-            let read_back = policy.per_tenant_limit() == ceiling.max(1)
-                && policy.queue_per_tenant() == queue.min(MAX_QUEUE_PER_TENANT)
-                && policy.queue_total() == total.min(MAX_TOTAL_QUEUE);
-            ensure(Property::Every, Property::Every, read_back, || {
-                format!("declared ({ceiling}, {queue}, {total}) did not read back as enforced")
-            })?;
-            let heavy = Tenant::new("heavy")?;
-            let weight = run.rng().between(1, MAX_TENANT_WEIGHT.saturating_mul(2));
-            let declared = NonZeroU32::new(weight).ok_or("a weight of at least one")?;
-            run.trace.record_number("weight", weight);
-            let honest = match policy.with_weight(&heavy, declared) {
-                Ok(weighted) => {
-                    weight <= MAX_TENANT_WEIGHT
-                        && weighted.weight_of(&heavy) == declared
-                        && weighted.weight_of(&Tenant::new("light")?) == NonZeroU32::MIN
-                }
-                Err(TenancyError::WeightTooHigh {
-                    weight: named,
-                    limit,
-                }) => weight > MAX_TENANT_WEIGHT && named == weight && limit == MAX_TENANT_WEIGHT,
-                Err(other) => return Err(format!("weight {weight} was refused: {other:?}").into()),
-            };
-            ensure(Property::Every, Property::Every, honest, || {
-                format!("a weight of {weight} was not answered as the policy declares")
-            })
+    sim::assert_replays(sim::Band::new(0, 256), |run| {
+        let ceiling = usize::try_from(run.rng().below(64))?;
+        let queue = usize::try_from(run.rng().below(u32::MAX))?;
+        let total = usize::try_from(run.rng().below(u32::MAX))?;
+        let policy = TenancyPolicy::new(ceiling, queue).with_queue_total(total);
+        run.trace
+            .record_number("ceiling", policy.per_tenant_limit());
+        run.trace.record_number("queue", policy.queue_per_tenant());
+        run.trace.record_number("total", policy.queue_total());
+        let read_back = policy.per_tenant_limit() == ceiling.max(1)
+            && policy.queue_per_tenant() == queue.min(MAX_QUEUE_PER_TENANT)
+            && policy.queue_total() == total.min(MAX_TOTAL_QUEUE);
+        ensure(Property::Every, Property::Every, read_back, || {
+            format!("declared ({ceiling}, {queue}, {total}) did not read back as enforced")
         })?;
-    }
-    Ok(())
+        let heavy = Tenant::new("heavy")?;
+        let weight = run.rng().between(1, MAX_TENANT_WEIGHT.saturating_mul(2));
+        let declared = NonZeroU32::new(weight).ok_or("a weight of at least one")?;
+        run.trace.record_number("weight", weight);
+        let honest = match policy.with_weight(&heavy, declared) {
+            Ok(weighted) => {
+                weight <= MAX_TENANT_WEIGHT
+                    && weighted.weight_of(&heavy) == declared
+                    && weighted.weight_of(&Tenant::new("light")?) == NonZeroU32::MIN
+            }
+            Err(TenancyError::WeightTooHigh {
+                weight: named,
+                limit,
+            }) => weight > MAX_TENANT_WEIGHT && named == weight && limit == MAX_TENANT_WEIGHT,
+            Err(other) => return Err(format!("weight {weight} was refused: {other:?}").into()),
+        };
+        ensure(Property::Every, Property::Every, honest, || {
+            format!("a weight of {weight} was not answered as the policy declares")
+        })
+    })
 }

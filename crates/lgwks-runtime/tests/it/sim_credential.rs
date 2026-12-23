@@ -40,7 +40,7 @@ type TestResult = Result<(), Box<dyn Error>>;
 
 /// The seed space this file sweeps.
 ///
-/// Wider than the shared `sim::SEED_SPACE` because a scenario here is a grant,
+/// Wide, because a scenario here is a grant,
 /// a clock advance and a check — no I/O, no processes — so a thousand seeds
 /// cost microseconds and the coverage the row asks for is a thousand draws.
 const SEEDS: u64 = 1024;

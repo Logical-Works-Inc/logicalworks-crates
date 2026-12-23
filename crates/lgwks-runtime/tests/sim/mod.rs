@@ -82,10 +82,6 @@ pub(crate) fn panicked(payload: Box<dyn std::any::Any + Send>) -> Box<dyn Error>
 }
 
 mod band;
-#[cfg(any(feature = "process", all(feature = "ecs", feature = "wire")))]
-pub(crate) use band::bands;
-#[cfg(all(feature = "ecs", feature = "wire"))]
-pub(crate) use band::{BANDS, SEED_SPACE};
 pub(crate) use band::{Band, band_of};
 
 // ── Time ───────────────────────────────────────────────────────────────────
