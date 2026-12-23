@@ -389,15 +389,12 @@ const LONG_BUILDS: [(&str, &str); 12] = [
     ("--lane docsrs-metadata", "feature-docs.rs"),
     ("--features lang-bash,lang-c,", "feature-lgwks-ast"),
     ("--test process_job --test it", "process-windows-dev"),
-    ("--test storefront_consumers", "storefront"),
+    ("--test storefront_consumers", "${{ matrix.part }}"),
     (
         "-p lgwks_auth -p lgwks_search -p lgwks_rag",
         "auth-search-rag",
     ),
-    (
-        "-p lgwks_deps --test it --locked --cargo-profile ci-it",
-        "apps",
-    ),
+    ("APPS_FILTER", "all-targets"),
     (
         "--features script,process,time,sync,ephemeral",
         "bot-saturation",
@@ -409,7 +406,7 @@ const LONG_BUILDS: [(&str, &str); 12] = [
 ];
 
 /// The value of `input` in `text`: every name an expression can choose, the `field` of the
-/// matrix row `part` names, or the literal.
+/// matrix row `part` names, or the text as written.
 fn named<'a>(text: &'a str, input: &str, field: &str, row: Option<&'a str>) -> Vec<&'a str> {
     let Some(value) = text
         .lines()
@@ -419,12 +416,14 @@ fn named<'a>(text: &'a str, input: &str, field: &str, row: Option<&'a str>) -> V
     };
     if value.contains('\'') {
         value.split('\'').skip(1).step_by(2).collect()
-    } else if value.starts_with("${{ matrix.") {
-        row.and_then(|row| row.split_once(field)?.1.split([',', ' ']).next())
-            .into_iter()
-            .collect()
     } else {
-        vec![value]
+        let read = row
+            .filter(|_| value.starts_with("${{ matrix."))
+            .and_then(|row| row.split_once(field)?.1.split([',', ' ']).next());
+        match read {
+            Some(name) => vec![name],
+            None => vec![value],
+        }
     }
 }
 
@@ -501,9 +500,9 @@ fn a_long_build_runs_in_the_job_that_restores_its_cache() -> TestResult {
             "workspace_all_targets builds for doc-tests and holds [\"all-targets\"]",
         ),
         (
+            "cache-key: ${{ matrix.part }}\n",
             "cache-key: storefront\n",
-            "cache-key: consumers\n",
-            "storefront-matrix builds for storefront and holds [\"consumers\"]",
+            "storefront-matrix builds for ${{ matrix.part }} and holds [\"storefront\"]",
         ),
     ] {
         let broken = workflow.replacen(from, to, 1);

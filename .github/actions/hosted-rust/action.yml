@@ -448,14 +448,22 @@ runs:
         set -euo pipefail
         mv "${WORKSPACE}/target" "${RUNNER_TEMP}/lgwks-builds/${KEY}"
         echo "${KEY}: ${MATCHED}"
+    # With no build of its own to put back, the job starts from the second one.
     - name: Put the job's own dependency build back
       if: steps.own-build.outcome == 'success'
       shell: bash
       env:
+        KEY: ${{ inputs.also-cache }}
         WORKSPACE: ${{ inputs.workspace }}
       run: |
         set -euo pipefail
-        if [ -d "${RUNNER_TEMP}/lgwks-builds/own" ]; then mv "${RUNNER_TEMP}/lgwks-builds/own" "${WORKSPACE}/target"; fi
+        for build in own "${KEY}"; do
+          if [ -d "${RUNNER_TEMP}/lgwks-builds/${build}" ]; then
+            mv "${RUNNER_TEMP}/lgwks-builds/${build}" "${WORKSPACE}/target"
+            echo "target holds ${build}"
+            break
+          fi
+        done
     # A layer compiled against one dependency build fails over another with
     # E0463: main 843d85c2 saved its layer 27 s before its dependency build,
     # and every queue row between laid it over the older build its fallback

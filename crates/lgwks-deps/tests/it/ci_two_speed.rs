@@ -496,3 +496,67 @@ fn a_failed_row_writes_one_failure_receipt() -> TestResult {
     }
     Ok(())
 }
+
+/// The jobs of `text` the required row does not wait on, itself left out.
+fn unawaited(text: &str) -> Vec<&str> {
+    let awaited: BTreeSet<&str> = text
+        .split_once("\n  build_verdict:\n")
+        .and_then(|(_, job)| job.split_once("    needs: ["))
+        .and_then(|(_, rest)| rest.split_once(']'))
+        .into_iter()
+        .flat_map(|(list, _)| list.split(", "))
+        .collect();
+    job_conditions(text)
+        .into_iter()
+        .map(|(id, _)| id)
+        .filter(|id| *id != "build_verdict" && !awaited.contains(id))
+        .collect()
+}
+
+/// Source: issue #1411, where 89 jobs became 27 in three changes, each rewriting the list of
+/// jobs the required row waits on by hand. GitHub merges on that row alone. Requirement
+/// proved: a job left off the list is named, whichever one it is, so none can fail unseen.
+#[test]
+fn the_required_row_waits_on_every_job() -> TestResult {
+    let text = workflow()?;
+    assert_eq!(unawaited(&text), Vec::<&str>::new());
+    let mut dropped = 0_u32;
+    for (id, _) in job_conditions(&text) {
+        let (head, verdict) = text
+            .split_once("\n  build_verdict:\n")
+            .ok_or("ci.yml has no required row")?;
+        let kept = verdict.replacen(&format!(", {id},"), ",", 1);
+        if kept == verdict {
+            continue;
+        }
+        let broken = format!("{head}\n  build_verdict:\n{kept}");
+        assert_eq!(unawaited(&broken), [id]);
+        dropped = dropped.saturating_add(1);
+    }
+    assert!(dropped > 10, "the list is read: {dropped} jobs dropped");
+    Ok(())
+}
+
+/// Source: the risk review of PR 1418, which merged 14 rows into 4 with nothing holding their
+/// union to the suite. Requirement proved: each group of lgwks_runtime's `it` modules is
+/// built by exactly one Linux row, so a group a merge drops or doubles is refused.
+#[test]
+fn every_group_of_the_runtime_suite_runs_in_one_linux_row() -> TestResult {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../lgwks-runtime/tests/it/main.rs");
+    let suite = fs::read_to_string(path)?;
+    let declared: BTreeSet<&str> = suite
+        .split("lwc_it_group = \"")
+        .skip(1)
+        .filter_map(|rest| rest.split('"').next())
+        .collect();
+    let text = workflow()?;
+    let mut run: Vec<&str> = text
+        .lines()
+        .filter(|line| line.contains("suite: bot-full, archive: bot-it-"))
+        .filter_map(|line| line.split_once("it_group: \"")?.1.split('"').next())
+        .flat_map(|groups| groups.split(','))
+        .collect();
+    run.sort_unstable();
+    assert_eq!(run, declared.into_iter().collect::<Vec<_>>());
+    Ok(())
+}

@@ -85,8 +85,8 @@ One owner per layer, both in `hosted-rust`:
   Only a job that compiles past 150 s cold saves, and `cache-budget.yml` deletes every
   entry main's latest runs did not touch, so the cache stays under 9 GiB (ADR 0041).
 
-The app journeys (lane `app-builds`) run in `tests_linux_apps`; each nests a
-cargo build of a whole app.
+The app journeys (lane `app-builds`) run in `workspace_all_targets`, whose
+build makes their binary; each nests a cargo build of a whole app.
 - **kache** (2.3.1, checksum-pinned) holds every rustc output in one GHCR store,
   `ghcr.io/logical-works-inc/kache-cache`. `main` and the merge queue write it; a
   pull request reads it. Each compiling job ends with `kache-report`, which prints

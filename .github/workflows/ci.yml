@@ -382,10 +382,10 @@ jobs:
     env: *linux_env
     steps: *linux_steps
 
-  # Three suites with one compiler, so one container serves them: a container and its
+  # Two suites with one compiler, so one container serves both: a container and its
   # toolchain cost 43 s a job (run 51161778286).
-  tests_linux_apps:
-    name: Auth, search, scaffolded apps and saturation tiers on Linux
+  tests_linux_tiers:
+    name: Auth, search and saturation tiers on Linux
     needs: changes
     if: needs.changes.outputs.code == 'true' && github.event_name != 'pull_request'
     runs-on: ubuntu-24.04-arm
@@ -402,8 +402,7 @@ jobs:
       - name: Pin Rust nightly
         uses: ./.github/actions/hosted-rust
         with:
-          also-cache: apps
-          also-cache-2: bot-saturation
+          also-cache: bot-saturation
           cache-key: auth-search-rag
           workspace-cache: "true"
           kache: ${{ github.event_name == 'push' && 'true' || 'false' }}
@@ -418,20 +417,6 @@ jobs:
         env:
           NEXTEST_BUILD: "-p lgwks_auth -p lgwks_search -p lgwks_rag --locked --cargo-profile test"
         run: cargo nextest run ${NEXTEST_BUILD:---workspace --locked} -E 'not binary(storefront_consumers) and not package(lgwks_runtime) and not (package(lgwks_deps) and binary(it) and (test(/^(lgwks_e2e|lgwks_json)::/) or test(=sim_lgwks_expand::expanded_app_passes_clippy) or test(=gate_consumer::sim_a_clean_consumer_passes_the_gate)))' ${PARTITION:+--partition $PARTITION}
-      - uses: ./.github/actions/use-build
-        with:
-          build: apps
-      # The scaffolded-app journeys: `lgwks run` builds a new app, and the
-      # clippy test checks its expansion, each a nested cargo build of the
-      # app's whole dependency tree. In a workspace shard the two held one
-      # target lock and the step for 100 s, and a cold shard ended 304 s in
-      # and was cancelled (run 43144663118). This step builds only lgwks_deps'
-      # `it` binary and runs the four journeys, 114 s in all (run 51161778286).
-      - name: Run the scaffolded app tests
-        env:
-          NEXTEST_BUILD: "-p lgwks_deps --test it --locked --cargo-profile ci-it"
-          APPS_FILTER: "binary(it) & (test(/^(lgwks_e2e|lgwks_json)::/) | test(=sim_lgwks_expand::expanded_app_passes_clippy) | test(=gate_consumer::sim_a_clean_consumer_passes_the_gate))"
-        run: cargo nextest run ${NEXTEST_BUILD:--p lgwks_deps --test it --locked} -E "${APPS_FILTER:-binary(it) & (test(/^(lgwks_e2e|lgwks_json)::/) | test(=sim_lgwks_expand::expanded_app_passes_clippy) | test(=gate_consumer::sim_a_clean_consumer_passes_the_gate))}"
       - uses: ./.github/actions/use-build
         with:
           build: bot-saturation
@@ -646,7 +631,7 @@ jobs:
   # 45462381296, 0 of 573 from cache). A cancelled queue run still uploads what
   # it compiled.
   workspace_all_targets:
-    name: Build all workspace targets and doc tests
+    name: Build all workspace targets, scaffolded apps and doc tests
     needs: changes
     if: needs.changes.outputs.code == 'true' && github.event_name != 'pull_request'
     runs-on: ubuntu-24.04-arm
@@ -666,6 +651,7 @@ jobs:
           # Main's build of the workspace crates: 222 s of this job compiled
           # them again (queue run 50282535625, ADR 0128).
           workspace-cache: "true"
+          nextest: "true"
       # `--timings` records what each unit costs, the measurement every cut to
       # the cold build is judged by. The job proves every target compiles and
       # links; it runs nothing, so it builds under `ci-bot` (dependencies at
@@ -683,6 +669,18 @@ jobs:
           path: target/cargo-timings/cargo-timing.html
           if-no-files-found: error
           retention-days: 7
+      # The scaffolded-app journeys: `lgwks run` builds a new app, and the
+      # clippy test checks its expansion, each a nested cargo build of the
+      # app's whole dependency tree. In a workspace shard the two held one
+      # target lock and the step for 100 s, and a cold shard ended 304 s in
+      # and was cancelled (run 43144663118). The build above made their binary,
+      # so this step compiles only the apps.
+      - name: Run the scaffolded app tests
+        env:
+          NEXTEST_BUILD: "--workspace --all-targets --locked --cargo-profile ci-bot"
+          RUST_MIN_STACK: "8388608"
+          APPS_FILTER: "binary(it) & (test(/^(lgwks_e2e|lgwks_json)::/) | test(=sim_lgwks_expand::expanded_app_passes_clippy) | test(=gate_consumer::sim_a_clean_consumer_passes_the_gate))"
+        run: cargo nextest run ${NEXTEST_BUILD:--p lgwks_deps --test it --locked} -E "${APPS_FILTER:-binary(it) & (test(/^(lgwks_e2e|lgwks_json)::/) | test(=sim_lgwks_expand::expanded_app_passes_clippy) | test(=gate_consumer::sim_a_clean_consumer_passes_the_gate))}"
       # These two lint as they check: the config's wrapper, which this job turns off.
       - name: Check lgwks-deps
         env:
@@ -921,7 +919,10 @@ jobs:
       - name: Pin Rust nightly
         uses: ./.github/actions/hosted-rust
         with:
-          cache-key: storefront
+          # One entry for both halves held the first saver's crates alone, so the other
+          # compiled its own on every run (run 51257252674).
+          also-cache: storefront
+          cache-key: ${{ matrix.part }}
           kache: "false"
           nextest: "true"
       # Standalone consumer packages, one cargo build per storefront family,
@@ -938,7 +939,7 @@ jobs:
   # one took 122 s (runs 51257252674 and 51260749814). The hosted runner is arm64 Linux,
   # so its own C compiler reaches `aarch64-unknown-linux-gnu`.
   target-matrix:
-    name: Target matrix and AppCUI on Linux
+    name: Target matrix
     needs: changes
     if: needs.changes.outputs.code == 'true' && github.event_name != 'pull_request'
     runs-on: ubuntu-24.04-arm
@@ -959,11 +960,6 @@ jobs:
         run: cargo run --locked -q -p lgwks_deps --bin check-target-matrix -- ${MATRIX_TARGETS:-}
       - name: Check the aarch64-unknown-linux-gnu target cells
         run: cargo check --locked -p lgwks_std --features full --target aarch64-unknown-linux-gnu && cargo check --locked -p lgwks_ast --target aarch64-unknown-linux-gnu
-      - name: AppCUI native storefront
-        run: |
-          cargo test --locked -p lgwks_deps --no-default-features --features appcui --lib && \
-          cargo test --locked -p lgwks_deps --no-default-features --features appcui --doc && \
-          cargo clippy --locked -p lgwks_deps --no-default-features --features appcui --all-targets -- -D warnings
       - name: Upload the compile cache
         if: ${{ always() }}
         uses: ./.github/actions/kache-report
@@ -1152,6 +1148,12 @@ jobs:
         env:
           RUSTC_WORKSPACE_WRAPPER: ""
         run: cargo run --locked -p lgwks_deps --bin ci-local -- --lane docsrs-metadata
+      - name: AppCUI native storefront
+        if: matrix.part == 'deps and ast'
+        run: |
+          cargo test --locked -p lgwks_deps --no-default-features --features appcui --lib && \
+          cargo test --locked -p lgwks_deps --no-default-features --features appcui --doc && \
+          cargo clippy --locked -p lgwks_deps --no-default-features --features appcui --all-targets -- -D warnings
       - name: Upload the compile cache
         if: ${{ always() }}
         uses: ./.github/actions/kache-report
@@ -1227,7 +1229,9 @@ jobs:
       - name: Pin Rust nightly
         uses: ./.github/actions/hosted-rust
         with:
-          also-cache: ${{ matrix.os == 'macos-15' && 'storefront-ml' || 'appcui' }}
+          also-cache: appcui
+          # Only macOS saves one; Windows finds none and runs no step on it.
+          also-cache-2: storefront-ml
           cache-key: gpu-native
           components: clippy
           nextest: "true"
@@ -1262,12 +1266,15 @@ jobs:
           RUSTC_WORKSPACE_WRAPPER: ""
       - uses: ./.github/actions/use-build
         with:
-          build: ${{ matrix.os == 'macos-15' && 'storefront-ml' || 'appcui' }}
+          build: appcui
       - name: AppCUI native storefront
         run: |
           cargo test --locked -p lgwks_deps --no-default-features --features appcui --lib && \
           cargo test --locked -p lgwks_deps --no-default-features --features appcui --doc && \
           cargo clippy --locked -p lgwks_deps --no-default-features --features appcui --all-targets -- -D warnings
+      - uses: ./.github/actions/use-build
+        with:
+          build: storefront-ml
       - name: Check lgwks-deps ML storefront features
         if: runner.os == 'macOS'
         run: cargo check --locked --manifest-path crates/lgwks-deps/Cargo.toml --all-targets --features ml-candle,ml-tokenizers
@@ -1294,7 +1301,7 @@ jobs:
   # jobs already wrote, with the receipts binary the evidence job built.
   build_verdict:
     name: Build and workspace tests
-    needs: [changes, workspace_all_targets, tests_linux, tests_linux_queue, tests_linux_apps, tests_macos, workspace_tail, gate, clippy, lints, docs, storefront-matrix, target-matrix, process-windows, gpu-native, miri_unsafe]
+    needs: [changes, workspace_all_targets, tests_linux, tests_linux_queue, tests_linux_tiers, tests_macos, workspace_tail, gate, clippy, lints, docs, storefront-matrix, target-matrix, process-windows, gpu-native, miri_unsafe]
     if: ${{ always() }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: ${{ github.event_name == 'pull_request' && 5 || 15 }}
@@ -1324,7 +1331,7 @@ jobs:
         if: needs.changes.outputs.code != 'false'
         env:
           NEEDS: ${{ toJSON(needs) }}
-          QUEUE_ONLY: workspace_all_targets tests_linux_queue tests_linux_apps tests_macos lints docs storefront-matrix target-matrix process-windows gpu-native miri_unsafe
+          QUEUE_ONLY: workspace_all_targets tests_linux_queue tests_linux_tiers tests_macos lints docs storefront-matrix target-matrix process-windows gpu-native miri_unsafe
         run: |
           set -euo pipefail
           failed=""
