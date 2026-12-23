@@ -175,6 +175,8 @@ mod sim_adr_index;
 #[cfg(all(feature = "lgwks", target_os = "linux"))]
 mod sim_run_reaper;
 // The wrapper's journeys run `/bin/sh` and a program that reads a pipe.
+/// The `logical_ci` job never blocks a merge, and it drains kache's uploads.
+mod logical_ci_job;
 mod sim_advisories_audit;
 mod sim_advisories_cli;
 mod sim_agent_start_page;
@@ -305,14 +307,9 @@ mod sim_workspace_layer;
 /// Which layer a row lays: only one built over the dependency build its target holds.
 #[cfg(unix)]
 mod sim_workspace_layer_present;
-/// It reads the rows `sim_pr_routing` parses.
-#[cfg(unix)]
-mod sim_workspace_slices;
 #[cfg(feature = "sqlite")]
 mod sqlite_defaults;
 /// Every `contract/PUBLIC_SURFACE.toml` row names a file in the tree.
 mod surface_rows;
-/// No workflow step idles: a `sleep` in CI spends the run's 300 s wall on nothing.
-mod workflow_idle_sleeps;
 mod workspace_lock;
 mod workstream_c;

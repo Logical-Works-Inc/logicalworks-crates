@@ -13,7 +13,7 @@ use std::path::Path;
 use super::test_cfg::read;
 use super::test_decl::{Sources, is_test_file};
 use super::{
-    KERNEL, KERNEL_DRIVERS, KERNEL_SUPER, LAYERS, Rng, layer_index, layer_of, names, read_tree,
+    KERNEL, KERNEL_DRIVERS, KERNEL_SUPER, LAYERS, layer_index, layer_of, names, read_tree,
 };
 
 /// Every upward import in the production code of one source file, as the line,
@@ -56,16 +56,6 @@ pub(super) fn upward_refusals(relative: &str, text: &str) -> Vec<String> {
         .collect()
 }
 
-/// One draw of `items`, from the seeded stream.
-pub(super) fn pick<T: Copy>(rng: &mut Rng, items: &[T]) -> Result<T, Box<dyn Error>> {
-    let bound = u32::try_from(items.len())?;
-    let at = usize::try_from(rng.below(bound))?;
-    items
-        .get(at)
-        .copied()
-        .ok_or_else(|| Box::<dyn Error>::from("the draw fell outside the table"))
-}
-
 /// Every upward edge the sources under `src` hold, one per file and upper module.
 pub(super) fn in_tree(src: &Path) -> Result<Vec<Upward>, Box<dyn Error>> {
     Ok(upward_in(&read_tree(src)?))
@@ -76,10 +66,11 @@ pub(super) fn in_tree(src: &Path) -> Result<Vec<Upward>, Box<dyn Error>> {
 pub(super) fn upward_in(tree: &Sources) -> Vec<Upward> {
     let mut found: Vec<Upward> = Vec::new();
     for file in tree {
-        if is_test_file(&file.0, tree) {
+        let imports = upward_imports(&file.0, &file.1);
+        if imports.is_empty() || is_test_file(&file.0, tree) {
             continue;
         }
-        for (_, layer, path) in upward_imports(&file.0, &file.1) {
+        for (_, layer, path) in imports {
             let module = match path.strip_prefix("crate::") {
                 Some(rest) => rest.to_owned(),
                 None => path,

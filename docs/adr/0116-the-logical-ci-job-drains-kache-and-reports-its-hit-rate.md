@@ -81,7 +81,7 @@ Refines ADR 0029 (the verdict runs in this repository) and ADR 0086 (kache, one 
 
 ## Verification
 
-- `workflow_idle_sleeps::the_logical_ci_job_drains_kache_after_the_engine_whatever_it_did`: the step runs
+- `logical_ci_job::the_logical_ci_job_drains_kache_after_the_engine_whatever_it_did`: the step runs
   `kache-report` with `if: always()`, after the engine's step and before the verdict report.
-- `workflow_idle_sleeps::the_logical_ci_verdict_never_fails_the_job`: the new step continues on error.
+- `logical_ci_job::the_logical_ci_verdict_never_fails_the_job`: the new step continues on error.
 - `check-gate-parity` (lane `gate-parity`): the inline gate still names one release and its prebuild rules.

@@ -174,6 +174,28 @@ fn notes_app(seen: &Arc<AtomicU64>) -> App<Notes> {
 #[derive(Clone, Copy)]
 pub(crate) struct Client(SocketAddr);
 
+/// One answer: its status, its head as it was sent, and its body.
+pub(crate) struct Answer {
+    /// The status code.
+    pub(crate) status: u16,
+    /// The status line and the headers.
+    pub(crate) head: String,
+    /// The bytes after the head.
+    pub(crate) body: String,
+}
+
+impl Answer {
+    /// The value of the header `name`, in any case, when the answer has one.
+    pub(crate) fn header(&self, name: &str) -> Option<String> {
+        self.head
+            .lines()
+            .skip(1)
+            .filter_map(|line| line.split_once(':'))
+            .find(|field| field.0.eq_ignore_ascii_case(name))
+            .map(|field| field.1.trim().to_owned())
+    }
+}
+
 impl Client {
     /// Send one request on a fresh connection and read the answer to its end:
     /// status and body. The write side stays open: hyper drops a request
@@ -185,7 +207,17 @@ impl Client {
         path: &str,
         body: &[u8],
     ) -> Result<(u16, String), JourneyFailed> {
-        let mut stream = TcpStream::connect(self.0)?;
+        let answer = self.send(method, path, body)?;
+        Ok((answer.status, answer.body))
+    }
+
+    /// [`Client::exchange`], with the answer's head.
+    pub(crate) fn send(
+        self,
+        method: &str,
+        path: &str,
+        body: &[u8],
+    ) -> Result<Answer, JourneyFailed> {
         let mut request = format!(
             "{method} {path} HTTP/1.1\r\nhost: {}\r\nconnection: close\r\ncontent-length: {}\r\n\r\n",
             self.0,
@@ -193,17 +225,28 @@ impl Client {
         )
         .into_bytes();
         request.extend_from_slice(body);
-        stream.write_all(&request)?;
+        self.write(&request)
+    }
+
+    /// Write `request` as it is on a fresh connection and read the answer to its
+    /// end. The request asks for `connection: close`, or this never returns.
+    pub(crate) fn write(self, request: &[u8]) -> Result<Answer, JourneyFailed> {
+        let mut stream = TcpStream::connect(self.0)?;
+        stream.write_all(request)?;
         let mut raw = Vec::new();
         stream.read_to_end(&mut raw)?;
         let text = String::from_utf8_lossy(&raw).into_owned();
         let parsed = text.split_once("\r\n\r\n").and_then(|(head, rest)| {
-            let code = head
+            let status = head
                 .strip_prefix("HTTP/1.1 ")?
                 .get(..3)?
                 .parse::<u16>()
                 .ok()?;
-            Some((code, rest.to_owned()))
+            Some(Answer {
+                status,
+                head: head.to_owned(),
+                body: rest.to_owned(),
+            })
         });
         match parsed {
             Some(answer) => Ok(answer),
@@ -232,7 +275,9 @@ impl Client {
     }
 }
 
-/// Serve `app` on a loopback port until `journey` finishes; its result.
+/// Serve `app` on a loopback port until `journey` finishes; its result. The
+/// journey has a thread of its own, so an assertion that fails in it still stops
+/// the server.
 pub(crate) fn serve_app<S>(
     app: App<S>,
     journey: impl FnOnce(Client) -> Result<(), JourneyFailed> + Send,
@@ -245,14 +290,14 @@ where
     let stop = EdgeStop::new();
     std::thread::scope(|scope| -> Result<(), Box<dyn std::error::Error>> {
         let finished = scope.spawn(|| {
-            let walked = journey(client);
+            let walked = std::thread::scope(|own| own.spawn(|| journey(client)).join());
             stop.stop();
             walked
         });
         app.serve(listener, &stop)?;
         match finished.join() {
-            Ok(walked) => Ok(walked?),
-            Err(_panicked) => Ok(failed(JourneyFailed::Panicked)?),
+            Ok(Ok(walked)) => Ok(walked?),
+            Ok(Err(_panicked)) | Err(_panicked) => Ok(failed(JourneyFailed::Panicked)?),
         }
     })
 }
@@ -295,7 +340,7 @@ fn malformed_requests_are_refused_before_any_handler() -> Result<(), Box<dyn std
         client.answers("POST", "/t/acme/notes", br#"{"text":"#, 400, undecoded)?;
         client.answers("POST", "/t/acme/notes", br#"{"txt":"x"}"#, 400, undecoded)?;
         client.answers("GET", "/t/acme/nowhere", b"", 404, "no such route")?;
-        let verbs = "an app route answers GET or POST";
+        let verbs = "this route does not take this method";
         client.answers("PUT", "/t/acme/notes", b"", 405, verbs)?;
         client.answers("GET", "/notes", b"", 400, "name a tenant: /t/{tenant}/...")?;
         let named = "the tenant is not a valid name";
@@ -338,7 +383,8 @@ fn a_model_written_plan_serves_through_the_same_check() -> Result<(), Box<dyn st
     let plan = br#"{"name":"hello","routes":[{"method":"POST","path":"/hi","status":201,"body":"hello"}]}"#;
     serve_app(App::<()>::from_plan(plan)?, |client| {
         client.answers("POST", "/t/acme/hi", b"", 201, "hello")?;
-        client.answers("GET", "/t/acme/hi", b"", 404, "no such route")
+        let verbs = "this route does not take this method";
+        client.answers("GET", "/t/acme/hi", b"", 405, verbs)
     })?;
     let route = r#"{"method":"GET","path":"/a","status":200,"body":""}"#;
     let twice = format!(r#"{{"name":"x","routes":[{route},{route}]}}"#);

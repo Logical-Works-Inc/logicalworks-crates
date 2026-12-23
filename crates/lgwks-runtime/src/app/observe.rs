@@ -14,7 +14,8 @@ use std::time::Duration;
 use lgwks_deps::axum::body::HttpBody as _;
 use lgwks_deps::axum::response::Response as HttpResponse;
 
-use super::{Method, Principal, normalise_path};
+use super::routes::{Found, Routes};
+use super::{Principal, normalise_path};
 use crate::cell::{Mailbox, PushRefused};
 use crate::clock::Clock;
 use crate::rt::edge::tenant_of;
@@ -210,15 +211,6 @@ struct Record {
     elapsed: Duration,
 }
 
-/// One route the app registered, as an answer names it.
-#[derive(Debug)]
-pub(super) struct RouteName {
-    /// The verb it answers.
-    pub(super) method: Method,
-    /// Its path below the tenant prefix.
-    pub(super) template: Arc<str>,
-}
-
 /// What the edge learns of one request while it answers it.
 #[derive(Debug)]
 pub(super) struct Arrival {
@@ -265,8 +257,8 @@ fn named_method(method: &str) -> &'static str {
 
 /// The edge's side of one serve's observer: what it reads and where it queues.
 pub(super) struct Recorder {
-    /// The app's routes, to name the one a request matches.
-    routes: Box<[RouteName]>,
+    /// The edge's route table, to name the route a request matches.
+    routes: Arc<Routes>,
     /// The clock answers are timed on.
     clock: Clock,
     /// Records the observer thread has not yet taken.
@@ -277,13 +269,11 @@ impl Recorder {
     /// A request head arrived as `method` `path`.
     pub(super) fn arrived(&self, method: &str, path: &str) -> Arrival {
         let at = self.clock.now();
-        let route = Method::parse(method).and_then(|verb| {
-            let (_, rest) = tenant_of(path)?;
-            let rest = normalise_path(rest);
-            self.routes
-                .iter()
-                .find(|named| named.method == verb && *named.template == *rest)
-                .map(|named| Arc::clone(&named.template))
+        let route = tenant_of(path).and_then(|(_, rest)| {
+            match self.routes.find(method, &normalise_path(rest)) {
+                Found::Route(_, template) => Some(Arc::clone(template)),
+                Found::OtherVerb(_) | Found::Nowhere => None,
+            }
         });
         Arrival {
             at,
@@ -380,7 +370,7 @@ impl Observing {
     ///
     /// The cause when the thread cannot start.
     pub(super) fn start(
-        routes: Box<[RouteName]>,
+        routes: Arc<Routes>,
         clock: Clock,
         observer: Observer,
         bound: usize,

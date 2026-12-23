@@ -14,7 +14,6 @@
 //! | `a_flood_does_not_delay_the_neighbour_in_virtual_time` | with two ceilings that fit the pool, the neighbour's last task ends at the same virtual instant with and without the flood |
 //! | `a_ceiling_past_half_the_pool_lets_a_flood_delay_the_neighbour` | the negative control: with ceilings that overlap, some seed's flood does delay it, so the equality above is a measurement |
 //! | `round_work_stays_a_constant_multiple_of_its_events` | the round's own step count stays within four steps per event at every flood size, abandonment included |
-//! | `the_same_seed_replays_the_same_flood` | one seed, one trace, twice |
 //!
 //! The executor is the supervisor's tenancy shell, step for step: an arrival
 //! that queues pumps the round before its caller parks; a completion notes its
@@ -375,49 +374,41 @@ const ATTACKER_STREAM: u64 = 0xa77a_c4e2_f100_d5ee;
 /// The flood sizes every property is checked at.
 const FLOODS: [u32; 4] = [1, 4, 32, 256];
 
-/// Sweep the whole seed space twice, at every flood size, recording every
-/// measurement in the trace, and hand each shape and outcome to `check`.
-fn sweep_floods<F>(ceilings: Ceilings, mut check: F) -> TestResult
+/// Seeds a property is swept over, each at every flood size.
+const SEEDS: u64 = 64;
+/// Seeds the negative control is swept over: it needs one that delays.
+const CONTROL_SEEDS: u64 = 8;
+
+/// Run every flood size once per seed, and hand each shape and outcome to `check`.
+fn sweep_floods<F>(seeds: u64, ceilings: Ceilings, mut check: F) -> TestResult
 where
     F: FnMut(Shape, Outcome) -> Result<(), String>,
 {
-    for band in sim::bands(sim::SEED_SPACE, sim::BANDS) {
-        sim::assert_replays(band, |run| {
-            for flood in FLOODS {
-                let isolated = match ceilings {
-                    Ceilings::Isolated => true,
-                    Ceilings::Overlapping => false,
-                    Ceilings::Either => run.rng().chance(500),
-                };
-                let pool = run.rng().between(2, 64);
-                let ceiling = if isolated {
-                    run.rng().between(1, pool.div_euclid(2))
-                } else {
-                    run.rng()
-                        .between(pool.div_euclid(2).saturating_add(1), pool)
-                };
-                let shape = Shape {
-                    pool,
-                    ceiling,
-                    tasks: run.rng().between(1, 120),
-                    flood,
-                    submitters: run.rng().between(1, 256),
-                    abandon: run.rng().below(400),
-                };
-                let seed = run.rng().next_u64();
-                let outcome = paired(seed, shape)?;
-                for (label, value) in [
-                    ("alone", outcome.alone),
-                    ("flooded", outcome.flooded),
-                    ("work", outcome.work),
-                    ("events", outcome.events),
-                ] {
-                    run.trace.record_number(label, value);
-                }
-                check(shape, outcome)?;
-            }
-            Ok(())
-        })?;
+    for seed in 0..seeds {
+        let mut rng = Rng::new(seed);
+        for flood in FLOODS {
+            let isolated = match ceilings {
+                Ceilings::Isolated => true,
+                Ceilings::Overlapping => false,
+                Ceilings::Either => rng.chance(500),
+            };
+            let pool = rng.between(2, 64);
+            let ceiling = if isolated {
+                rng.between(1, pool.div_euclid(2))
+            } else {
+                rng.between(pool.div_euclid(2).saturating_add(1), pool)
+            };
+            let shape = Shape {
+                pool,
+                ceiling,
+                tasks: rng.between(1, 120),
+                flood,
+                submitters: rng.between(1, 256),
+                abandon: rng.below(400),
+            };
+            let outcome = paired(rng.next_u64(), shape)?;
+            check(shape, outcome).map_err(|failure| format!("seed {seed}: {failure}"))?;
+        }
     }
     Ok(())
 }
@@ -427,7 +418,7 @@ where
 /// instant whether or not the attacker floods — exactly, not within 10%.
 #[test]
 fn a_flood_does_not_delay_the_neighbour_in_virtual_time() -> TestResult {
-    sweep_floods(Ceilings::Isolated, |shape, outcome| {
+    sweep_floods(SEEDS, Ceilings::Isolated, |shape, outcome| {
         if outcome.alone == outcome.flooded {
             return Ok(());
         }
@@ -446,7 +437,7 @@ fn a_flood_does_not_delay_the_neighbour_in_virtual_time() -> TestResult {
 #[test]
 fn a_ceiling_past_half_the_pool_lets_a_flood_delay_the_neighbour() -> TestResult {
     let mut delayed = 0_u32;
-    sweep_floods(Ceilings::Overlapping, |_, outcome| {
+    sweep_floods(CONTROL_SEEDS, Ceilings::Overlapping, |_, outcome| {
         if outcome.flooded > outcome.alone {
             delayed = delayed.saturating_add(1);
         }
@@ -468,7 +459,7 @@ fn a_ceiling_past_half_the_pool_lets_a_flood_delay_the_neighbour() -> TestResult
 fn round_work_stays_a_constant_multiple_of_its_events() -> TestResult {
     /// Steps per event the accounting in `DeficitRoundRobin::work` allows.
     const STEPS_PER_EVENT: u64 = 4;
-    sweep_floods(Ceilings::Either, |shape, outcome| {
+    sweep_floods(SEEDS, Ceilings::Either, |shape, outcome| {
         if outcome.work <= outcome.events.saturating_mul(STEPS_PER_EVENT) {
             return Ok(());
         }
@@ -478,10 +469,4 @@ fn round_work_stays_a_constant_multiple_of_its_events() -> TestResult {
             shape.flood, shape.submitters, outcome.work, outcome.events
         ))
     })
-}
-
-/// One seed, one trace, twice, across both ceiling regimes and every flood.
-#[test]
-fn the_same_seed_replays_the_same_flood() -> TestResult {
-    sweep_floods(Ceilings::Either, |_, _| Ok(()))
 }

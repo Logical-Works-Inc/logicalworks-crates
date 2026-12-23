@@ -68,7 +68,7 @@ Linux arm64 container (4 vCPU, `rust:1.99.0-bookworm`), one run each:
   `sim_tenancy_flood` drives the shipped round in virtual time: one neighbour
   caller against one to 256 attacker callers flooding 1, 4, 32 or 256
   fail-at-once submissions per neighbour task, with seeded abandonment, over
-  256 seeds. With both ceilings inside half the pool, the neighbour's last task
+  64 seeds. With both ceilings inside half the pool, the neighbour's last task
   ends at the **same virtual instant** with and without the flood: exact, not
   within 10%. With overlapping ceilings some seed's flood does delay it (the
   negative control). The round's own step count (`DeficitRoundRobin::work`: one
