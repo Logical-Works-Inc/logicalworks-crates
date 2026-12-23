@@ -68,7 +68,7 @@ fn use_with(world: &World, key: &str, extra: &[(&str, &str)]) -> Result<Ran, Fai
 }
 
 /// The world read whole, but for the note, which a cut write may change and nothing else may.
-fn without_note(world: &World) -> Result<Tree, Failure> {
+pub(crate) fn without_note(world: &World) -> Result<Tree, Failure> {
     Ok(whole(world)?
         .into_iter()
         .filter(|pair| !pair.0.starts_with("temp/lgwks-build-note"))
@@ -76,7 +76,7 @@ fn without_note(world: &World) -> Result<Tree, Failure> {
 }
 
 /// The text of the marker of the build now in `target`, or why there is none.
-fn held(world: &World) -> String {
+pub(crate) fn held(world: &World) -> String {
     match fs::read_to_string(world.target().join("built-by")) {
         Ok(text) => text,
         Err(why) => format!("<{}>", why.kind()),
@@ -84,7 +84,7 @@ fn held(world: &World) -> String {
 }
 
 /// Each build that is nowhere or changed in its bytes, modes, links or times since it was laid.
-fn drifted(world: &World, model: &Model, laid: &BTreeMap<String, Tree>) -> Vec<String> {
+pub(crate) fn drifted(world: &World, model: &Model, laid: &BTreeMap<String, Tree>) -> Vec<String> {
     let mut found = Vec::new();
     for (id, before) in laid {
         match locate(world, model, id).and_then(|dir| without_work(&dir)) {

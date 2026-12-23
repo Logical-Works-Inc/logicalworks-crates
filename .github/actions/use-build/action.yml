@@ -40,8 +40,17 @@ runs:
           echo "${KEY}: no build apart, so target stays as it is"
           exit 0
         fi
+        # Windows refuses to rename a folder while a program that just ran in it is still being
+        # let go (run 51356092122). A refused rename moved nothing, so it is tried again.
+        move() {
+          for pause in 1 1 2 4 8; do
+            if mv "$1" "$2"; then return 0; fi
+            sleep "${pause}"
+          done
+          mv "$1" "$2"
+        }
         printf '%s\n%s\n' "${holds:-${KEY}}" "${KEY}" > "${note}.new"
         mv -f "${note}.new" "${note}"
-        if [ -n "${holds}" ]; then mv target "${builds}/${holds}"; fi
-        mv "${builds}/${KEY}" target
+        if [ -n "${holds}" ]; then move target "${builds}/${holds}"; fi
+        move "${builds}/${KEY}" target
         echo "target holds ${KEY}"

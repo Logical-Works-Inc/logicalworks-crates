@@ -190,6 +190,9 @@ mod sim_build_names;
 /// The swap that puts one dependency build in `target` and keeps the others apart.
 #[cfg(unix)]
 mod sim_build_swap;
+/// The swap's wait for a folder the system will not let go.
+#[cfg(unix)]
+mod sim_build_swap_held;
 /// The same swap under a note cut short, a kill after a history of swaps and a second restore.
 #[cfg(unix)]
 mod sim_build_swap_hostile;
