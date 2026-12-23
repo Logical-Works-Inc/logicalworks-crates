@@ -287,9 +287,16 @@ fn child_env_from(
         env.remove(name);
     }
     let existing = path_of(&env);
-    if let Some(home) = env.get("HOME") {
+    // An empty `HOME` or `PATH` would leave a relative or empty entry, which a
+    // shell reads as the checkout under test.
+    if let Some(home) = env.get("HOME").filter(|home| !home.is_empty()) {
         let cargo = Path::new(home).join(".cargo").join("bin");
-        env.insert("PATH".to_owned(), format!("{}:{existing}", cargo.display()));
+        let path = if existing.is_empty() {
+            cargo.display().to_string()
+        } else {
+            format!("{}:{existing}", cargo.display())
+        };
+        env.insert("PATH".to_owned(), path);
     }
     // A caller that already chose incremental compilation keeps its choice: cargo
     // fingerprints the setting, so a lane that forced `0` over the workflow's `1`
@@ -563,6 +570,17 @@ mod tests {
                 ("TMPDIR", "/tmp/old"),
             ])
         );
+        for (home, path, seen) in [
+            ("", "/usr/bin", "/usr/bin"),
+            ("/sim/user", "", "/sim/user/.cargo/bin"),
+        ] {
+            let given = map(&[("HOME", home), ("PATH", path)]);
+            assert_eq!(
+                child_env_from(given, None, None).get("PATH"),
+                Some(&seen.to_owned()),
+                "HOME {home:?} and PATH {path:?} add no entry the checkout answers"
+            );
+        }
     }
 
     #[test]

@@ -49,7 +49,7 @@ fn repo() -> Result<PathBuf, Box<dyn Error>> {
 }
 
 /// The body of step `name`'s `run: |` block, its indent removed.
-fn step_body(name: &str) -> Result<String, Box<dyn Error>> {
+pub(crate) fn step_body(name: &str) -> Result<String, Box<dyn Error>> {
     let text = fs::read_to_string(repo()?.join(".github/workflows/ci.yml"))?;
     let wanted = format!("- name: {name}");
     let mut lines = text

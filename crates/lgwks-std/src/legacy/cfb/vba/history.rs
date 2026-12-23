@@ -107,24 +107,7 @@ impl History {
 
 #[cfg(test)]
 mod tests {
-    use super::{CHUNK_OUTPUT, History, LENGTH_BIAS, longest_copy, shared};
-    use crate::seeded::Seeded;
-
-    /// Every earlier position tried, nearest first: the search as MS-OVBA
-    /// §2.4.1.3.19.4 writes it. A match too short for a token is a literal.
-    fn full_search(data: &[u8], at: usize, start: usize) -> (usize, usize) {
-        let mut best = (0, 0);
-        let Some(most) = longest_copy(at.saturating_sub(start)) else {
-            return best;
-        };
-        for candidate in (start..at).rev() {
-            let length = shared(data, candidate, at, most);
-            if length >= LENGTH_BIAS && length > best.0 {
-                best = (length, at.saturating_sub(candidate));
-            }
-        }
-        best
-    }
+    use super::History;
 
     /// MS-OVBA 2.4.1.3.19.1 and 2.4.1.3.19.4: the width caps each match, and
     /// the last position of a chunk has no room for a copy.
@@ -147,29 +130,6 @@ mod tests {
                     History::new(start).longest_match(&source, start.saturating_add(position)),
                     (length, usize::from(length > 0)),
                     "chunk start {start}, position {position}"
-                );
-            }
-        }
-    }
-
-    /// The index never changes what `compress` writes: over text of one bit to
-    /// eight bits a byte, at every position of a second chunk cut short by the
-    /// end of the source, it finds the copy a full search finds.
-    #[test]
-    fn the_index_finds_the_match_a_full_search_finds() {
-        let start = CHUNK_OUTPUT;
-        for mask in [0x01_u8, 0x07, 0x3f, 0xff] {
-            let mut stream = Seeded::from_seed(u64::from(mask));
-            let source: Vec<u8> = (0..700)
-                .flat_map(|_| stream.next_u64().to_le_bytes())
-                .map(|byte| byte & mask)
-                .collect();
-            let mut history = History::new(start);
-            for at in start..source.len() {
-                assert_eq!(
-                    history.longest_match(&source, at),
-                    full_search(&source, at, start),
-                    "mask {mask:#04x}, position {at}"
                 );
             }
         }

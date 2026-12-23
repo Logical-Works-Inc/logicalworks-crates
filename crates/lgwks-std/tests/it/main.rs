@@ -146,6 +146,8 @@ mod sim_legacy_vba_hostile;
 #[cfg(feature = "legacy")]
 mod sim_legacy_vba_ovba;
 #[cfg(feature = "legacy")]
+mod sim_legacy_vba_parse;
+#[cfg(feature = "legacy")]
 mod sim_legacy_vba_tokens_strange;
 mod sim_lifeline;
 mod sim_locale;

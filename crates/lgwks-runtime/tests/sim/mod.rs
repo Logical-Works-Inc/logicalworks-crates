@@ -112,6 +112,7 @@ impl SimClock {
     }
 
     /// Advance by `ticks`.
+    #[cfg(all(feature = "ecs", feature = "wire"))]
     fn advance(&mut self, ticks: u64) {
         self.now = self.now.saturating_add(ticks);
     }
@@ -132,6 +133,7 @@ impl SimClock {
 /// coverage of a disaster that never happened, so a fault a family injects on
 /// its own — a torn tail, a killed child — is drawn by that family from the
 /// run's stream rather than declared here.
+#[cfg(all(feature = "ecs", feature = "wire"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Faults {
     /// Per-mille chance a message is dropped in flight.
@@ -147,6 +149,7 @@ pub(crate) struct Faults {
     pub generations: u32,
 }
 
+#[cfg(all(feature = "ecs", feature = "wire"))]
 impl Faults {
     /// The schedule for `seed`.
     ///
@@ -180,6 +183,7 @@ impl Faults {
 /// a test fabricate a delivery the network never made. Everything here reaches
 /// the fields only to read them, and the one place that writes them is
 /// [`Network::send`] and [`Network::deliver`].
+#[cfg(all(feature = "ecs", feature = "wire"))]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Envelope {
     /// Who sent it.
@@ -196,6 +200,7 @@ pub(crate) struct Envelope {
     pub(crate) attempts: u32,
 }
 
+#[cfg(all(feature = "ecs", feature = "wire"))]
 impl Envelope {
     /// The payload, as bytes. A borrow, so a scenario can look without being
     /// able to rewrite what the network carried.
@@ -213,6 +218,7 @@ impl Envelope {
 /// through this type that is not routed through the scheduler, so a scenario
 /// cannot accidentally get an in-order, lossless, exactly-once channel by
 /// forgetting to configure it.
+#[cfg(all(feature = "ecs", feature = "wire"))]
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Network {
     in_flight: Vec<Envelope>,
@@ -221,6 +227,7 @@ pub(crate) struct Network {
     duplicated: u32,
 }
 
+#[cfg(all(feature = "ecs", feature = "wire"))]
 impl Network {
     /// An empty network.
     pub(crate) fn new() -> Self {
@@ -283,7 +290,8 @@ impl Network {
 
 // ── The scenario ──────────────────────────────────────────────────────────
 
-/// One simulated run: a seed, a clock, a network, a fault schedule, a trace.
+/// One simulated run: a seed, a clock and a trace, and for the `ecs` and `wire`
+/// sims a network and its fault schedule.
 #[derive(Debug)]
 pub(crate) struct Sim {
     /// The seed this run replays from.
@@ -291,8 +299,10 @@ pub(crate) struct Sim {
     /// The virtual clock.
     pub(crate) clock: SimClock,
     /// The network under test.
+    #[cfg(all(feature = "ecs", feature = "wire"))]
     pub(crate) net: Network,
     /// What the environment will do.
+    #[cfg(all(feature = "ecs", feature = "wire"))]
     pub(crate) faults: Faults,
     /// The replay receipt.
     pub(crate) trace: Trace,
@@ -306,7 +316,9 @@ impl Sim {
         Self {
             seed,
             clock: SimClock::new(),
+            #[cfg(all(feature = "ecs", feature = "wire"))]
             net: Network::new(),
+            #[cfg(all(feature = "ecs", feature = "wire"))]
             faults: Faults::for_seed(seed),
             trace: Trace::new(),
             rng: Rng::new(seed ^ 0x5eed_5eed_5eed_5eed),
@@ -320,6 +332,7 @@ impl Sim {
     }
 
     /// Move the virtual clock forward, recording it.
+    #[cfg(all(feature = "ecs", feature = "wire"))]
     pub(crate) fn tick(&mut self, ticks: u64) -> u64 {
         self.clock.advance(ticks);
         self.trace.record_number("tick", self.clock.now());
@@ -333,6 +346,7 @@ impl Sim {
     /// network, and a caller cannot borrow all three out of `&mut self` at
     /// once. The copies are taken here so the borrow split is this module's
     /// problem once rather than every scenario's.
+    #[cfg(all(feature = "ecs", feature = "wire"))]
     pub(crate) fn drain(&mut self, now: u64) -> Vec<Envelope> {
         let faults = self.faults;
         self.net.deliver(now, &mut self.rng, &faults)
@@ -344,6 +358,7 @@ impl Sim {
     /// `sim.net.send(.., sim.tick(..))` borrows the network mutably and the run
     /// mutably at once, which is a borrow error at every call site rather than
     /// a fact of the design.
+    #[cfg(all(feature = "ecs", feature = "wire"))]
     pub(crate) fn send(&mut self, from: u32, to: u32, body: Vec<u8>, due: u64) {
         self.net.send(from, to, body, due);
     }
@@ -360,6 +375,7 @@ impl Sim {
     /// The same reason as [`Sim::drain`]: `sim.drain(sim.tick(n))` is two
     /// mutable borrows of the same run, and a scenario that has to express
     /// "advance, then deliver" should not have to name a temporary.
+    #[cfg(all(feature = "ecs", feature = "wire"))]
     pub(crate) fn advance_and_drain(&mut self, ticks: u64) -> Vec<Envelope> {
         let now = self.tick(ticks);
         self.drain(now)

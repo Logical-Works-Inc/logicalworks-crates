@@ -92,6 +92,9 @@ mod ci_cache_budget;
 mod ci_changes;
 /// A stalled checkout fetch gives up and retries before its job is cancelled.
 mod ci_checkout_stall;
+/// The same step against renames, hostile path names and a missing listing.
+#[cfg(unix)]
+mod ci_classify_hostile;
 /// Every compiling CI job runs rustc through kache and its one shared store.
 mod ci_compile_cache;
 /// The baked image the Linux rows run in, and the install steps it lets a row skip.

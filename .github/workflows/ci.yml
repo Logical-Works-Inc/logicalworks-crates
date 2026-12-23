@@ -215,7 +215,10 @@ jobs:
           }
           own_of() {
             case "$1" in
-              crates/*/*) owner="${1#crates/}"; owner="${owner%%/*}" ;;
+              crates/*/*)
+                owner="${1#crates/}"; owner="${owner%%/*}"
+                # A fork names this directory, and `own` goes to GITHUB_OUTPUT: only a plain name is written.
+                case "${owner}" in *[!A-Za-z0-9_-]*) owner=all ;; esac ;;
               Cargo.toml|Cargo.lock|rust-toolchain*|.cargo/*|.config/*|.github/*|scripts/*) owner=all ;;
               *) owner="" ;;
             esac
@@ -223,7 +226,8 @@ jobs:
           files=""
           if [ -n "${PR}" ]; then
             # A listing GitHub refuses (HTTP 500 under load, run 45417609208) is empty, so it is code.
-            if ! files="$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR}/files" --paginate --jq '.[].filename')"; then
+            # A renamed file changes the crate it left too, so its old path is listed with the new one.
+            if ! files="$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR}/files" --paginate --jq '.[] | .filename, (.previous_filename // empty)')"; then
               echo "::warning::the file listing failed, so the change is code"
               files=""
             fi

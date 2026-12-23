@@ -164,7 +164,7 @@ fn plain_string(value: &str) -> Option<&str> {
 /// keys and strings be spelled ways the gate's subset reader does not resolve as
 /// rustup does (a quoted header, a second table, an escape, `path` beside
 /// `channel`, a byte-order mark), so the gate refuses every other spelling
-/// (#1388; `sim_a_green_gate_never_stands_over_a_file_rustup_reads_as_another_nightly`).
+/// (#1388).
 fn pin_shape_faults(source: &str) -> Vec<String> {
     let mut faults = Vec::new();
     let mut header = false;
