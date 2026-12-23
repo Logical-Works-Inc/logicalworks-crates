@@ -5,7 +5,8 @@
 //! not finished, and the engine's `detach_all` is not reachable through it.
 //! Source: tokio's `JoinSet` documentation ("When the `JoinSet` is dropped, all
 //! tasks in the `JoinSet` are immediately aborted") and its `detach_all`, which
-//! is the one engine method that lets a task outlive its owner.
+//! is the one engine method that lets a task outlive its owner. The refusal of
+//! `detach_all` is a compile error, held in `t22_process_surface`.
 //!
 //! No test here sleeps or races a wall clock. The abort is observed through the
 //! task's own future being dropped (a guard's `Drop` closes a oneshot), which
@@ -187,32 +188,4 @@ fn join_next_with_id_names_the_task_its_abort_handle_names() -> TestResult {
         assert!(set.join_next_with_id().await.is_none());
         Ok(())
     })
-}
-
-/// The consumer probe for `detach_all`: the engine method exists on tokio's
-/// set, so only the wrapper's narrowing makes this a compile error.
-#[cfg(all(unix, feature = "process"))]
-mod detach_probe {
-    use crate::compile::{assert_refused_for, compile_probe};
-
-    const DEPENDENCY: &str = ", features = [\"rt\", \"sync\"]";
-
-    fn consumer(call: &str) -> String {
-        format!(
-            "fn main() {{\n    let mut set = lgwks_runtime::rt::task::JoinSet::<()>::new();\n    {call}\n}}\n"
-        )
-    }
-
-    #[test]
-    fn detach_all_is_unreachable_through_the_wrapper() -> Result<(), Box<dyn std::error::Error>> {
-        let control = compile_probe("joinset_control", DEPENDENCY, &consumer("set.abort_all();"))?;
-        assert!(
-            control.status.success(),
-            "the positive control must compile:\n{}",
-            String::from_utf8_lossy(&control.stderr)
-        );
-        let refused = compile_probe("joinset_detach", DEPENDENCY, &consumer("set.detach_all();"))?;
-        assert_refused_for(&refused, "E0599", "detach_all");
-        Ok(())
-    }
 }
