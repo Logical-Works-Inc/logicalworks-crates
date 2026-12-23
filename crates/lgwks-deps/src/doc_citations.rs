@@ -1,19 +1,19 @@
 //! Checks that every `path:NNN` citation in the documentation still resolves.
 //!
-//! The guides cite the source file and line a claim came from, e.g.
-//! `crates/lgwks-runtime/src/ecs.rs:1496`. Those citations are maintained by hand
-//! and every merge moves the lines under them, so they rot silently.
+//! The guides cite the source file and line a claim came from, a path, a colon
+//! and a number. Those citations are maintained by hand and every merge moves the
+//! lines under them, so they rot silently.
 //!
 //! The structural layer needs no state: the cited file exists, the cited line
 //! exists and is not blank, and the cited line is not one that cannot support
 //! any claim (a bare closing delimiter, an empty `///`, `//!` or `//`).
 //!
 //! The lock is the layer that needs state. `scripts/doc-citations.lock` records
-//! the text of every line the documentation cites, and this fails when any of
-//! them differs: when a cited file grows, the numbers below the insertion point
-//! each land on some other plausible line, so the citation resolves while
-//! pointing at unrelated code. `--update` writes the lock, and the diff is then
-//! the review.
+//! the text of every line the documentation cites, and this fails when that text
+//! changed or is gone. When a cited file grows, the numbers below the insertion
+//! point land on other lines; a pinned text that still stands exactly once in the
+//! file is followed there and printed, so only a changed claim fails. `--update`
+//! writes the lock, and the diff is then the review.
 //!
 //! Usage: `check-doc-citations [--update] [--limit N] [ROOT]`. Exits non-zero,
 //! listing every failure, when any citation fails.
@@ -133,6 +133,8 @@ struct Collected {
     entries: BTreeMap<Key, String>,
     /// The pages citing each key.
     sites: BTreeMap<Key, Vec<String>>,
+    /// The line a pinned text stands on now, for each key it moved away from.
+    moved: BTreeMap<Key, usize>,
     /// Pages whose citations are not checked.
     skipped: Vec<String>,
     /// Structural failures.
@@ -347,7 +349,8 @@ pub fn execute(
     out: &mut impl Write,
     err: &mut impl Write,
 ) -> Result<u8, CiteError> {
-    let mut collected = collect(&options.root)?;
+    let locked = read_lock(&options.root.join(LOCK_NAME))?;
+    let mut collected = collect(&options.root, &locked)?;
     collected
         .failures
         .extend(inventory_failures(&options.root)?);
@@ -355,8 +358,11 @@ pub fn execute(
         report_failures(options, &collected.failures, err)?;
         return Ok(1);
     }
-    let locked = read_lock(&options.root.join(LOCK_NAME))?;
     let found = drift(&collected.entries, &locked);
+    for (key, line) in &collected.moved {
+        let pages = cited_by(&collected, key);
+        writeln!(out, "{} is now line {line} (cited by {pages})", spell(key))?;
+    }
     if options.update {
         return update_lock(options, &collected, &locked, &found, out, err);
     }
@@ -427,8 +433,7 @@ mod tests {
 
     /// The committed lock verifies against the committed documentation: the
     /// citations this binary finds are exactly the ones its last `--update`
-    /// pinned. A cited file that grows above a citation fails here, as
-    /// `erase.rs:351` did when the #1058 gates moved it to 356.
+    /// pinned, each text unchanged.
     #[test]
     fn the_committed_lock_verifies() -> TestResult {
         let options = Options {
@@ -483,87 +488,70 @@ mod tests {
         ))
     }
 
-    /// Run 43622999959 (PR #1046): the budget lines grew `app.rs` and moved
-    /// `auto_workers` from line 430 to 477 under the census's citation. The
-    /// number still resolves, so only the pinned text catches it: the check
-    /// names the page and both texts, then a re-anchor and `--update` verify.
+    /// PR #1434: one doc line added to `app.rs` moved a cited line down by one
+    /// and failed two required checks, although the cited text was untouched.
+    /// Text that stands once in the file is followed, whatever line now sits at
+    /// the old number. Text that changed, went away or stands twice fails.
     #[test]
-    fn a_citation_moved_under_a_grown_file_fails_until_re_anchored() -> TestResult {
-        let body = "fn auto_workers() -> usize {\n    1\n}\n";
-        for grown in [1_usize, 3, 47] {
+    fn a_moved_line_passes_with_a_note_and_a_changed_one_fails() -> TestResult {
+        let cited = "fn auto_workers() -> usize {\n    1\n}\n";
+        let grown = "fn budget() {}\n".repeat(47);
+        for (now, line) in [
+            (format!("//! demo\n\n{cited}"), Some(3)),
+            (format!("//! demo\n}}\n{cited}"), Some(3)),
+            (format!("//! demo\n{grown}{cited}"), Some(49)),
+            (cited.to_owned(), Some(1)),
+            (
+                "//! demo\nfn auto_workers() -> u8 {\n    1\n}\n".to_owned(),
+                None,
+            ),
+            ("//! demo\nfn other() {}\n".to_owned(), None),
+            (format!("//! demo\nfn budget() {{}}\n{cited}{cited}"), None),
+        ] {
             let root = scratch_root()?;
             std::fs::create_dir_all(root.join("crates/demo/src"))?;
             let source = root.join("crates/demo/src/lib.rs");
-            let page = root.join("docs/census.md");
-            std::fs::write(&source, format!("//! demo\n{body}"))?;
-            std::fs::write(&page, "One copy is `crates/demo/src/lib.rs:2`.\n")?;
+            std::fs::write(&source, format!("//! demo\n{cited}"))?;
+            std::fs::write(
+                root.join("docs/census.md"),
+                "One copy is `crates/demo/src/lib.rs:2`.\n",
+            )?;
             let pinned = run_on(&root, true)?;
-            std::fs::write(
-                &source,
-                format!("//! demo\n{}{body}", "fn budget() {}\n".repeat(grown)),
-            )?;
-            let moved = run_on(&root, false)?;
-            let line = 2 + grown;
-            std::fs::write(
-                &page,
-                format!("One copy is `crates/demo/src/lib.rs:{line}`.\n"),
-            )?;
-            let anchored = run_on(&root, true)?;
-            let verified = run_on(&root, false)?;
+            let lock = std::fs::read_to_string(root.join(super::LOCK_NAME))?;
+            std::fs::write(&source, &now)?;
+            let checked = run_on(&root, false)?;
+            let updated = run_on(&root, true)?;
+            let relocked = std::fs::read_to_string(root.join(super::LOCK_NAME))?;
             std::fs::remove_dir_all(&root)?;
             assert_eq!(pinned.0, 0, "the first pin is written: {}", pinned.2);
-            assert_eq!(
-                moved.0, 1,
-                "a grown file fails the check by {grown}: {}",
-                moved.2
-            );
-            assert!(
-                moved
-                    .2
-                    .contains("1 cited line(s) no longer hold the text they were pinned to"),
-                "the moved pin is counted: {}",
-                moved.2
-            );
-            assert!(
-                moved
-                    .2
-                    .contains("crates/demo/src/lib.rs:2  (cited by docs/census.md)"),
-                "the refusal names the line and the page: {}",
-                moved.2
-            );
-            assert!(
-                moved.2.contains("pinned: fn auto_workers() -> usize {")
-                    && moved.2.contains("found:  fn budget() {}"),
-                "both texts are printed: {}",
-                moved.2
-            );
-            assert_eq!(anchored.0, 0, "the re-anchor is recorded: {}", anchored.2);
-            assert!(
-                anchored.2.contains("1 entry(ies) are no longer cited:"),
-                "the old pin is dropped: {}",
-                anchored.2
-            );
-            assert_eq!(
-                verified.0, 0,
-                "the re-anchored lock verifies: {}",
-                verified.2
-            );
-            assert!(
-                verified.1.contains("doc citations resolve:"),
-                "the check says so: {}",
-                verified.1
-            );
+            assert_eq!(updated.0, 0, "an update is taken: {}", updated.2);
+            match line {
+                Some(line) => {
+                    let note = format!(
+                        "crates/demo/src/lib.rs:2 is now line {line} (cited by docs/census.md)"
+                    );
+                    assert_eq!(checked.0, 0, "a moved line passes: {now}{}", checked.2);
+                    assert!(checked.1.contains(&note), "{note}: {}", checked.1);
+                    assert_eq!(relocked, lock, "an update keeps the pinned text");
+                }
+                None => {
+                    assert_eq!(checked.0, 1, "changed text fails: {now}{}", checked.1);
+                    assert!(
+                        checked.2.contains("pinned: fn auto_workers() -> usize {"),
+                        "the refusal prints the pinned text: {}",
+                        checked.2
+                    );
+                }
+            }
         }
         Ok(())
     }
 
-    /// Run 43715176360 (PR #1057): one import line moved `block_on` onto the
-    /// census's pin at `task/admit.rs:42`. `--update` with no doc edit takes
-    /// the move, so it must print the line, the page and both texts: that
-    /// printout is the review AGENTS.md promises, and without it a pin slides
-    /// onto a line its claim never meant.
+    /// Run 43715176360 (PR #1057): `--update` with no doc edit takes the text
+    /// now at a pin whose own text is gone, so it must print the line, the page
+    /// and both texts for review.
     #[test]
-    fn an_update_over_a_moved_pin_prints_both_texts_for_review() -> TestResult {
+    fn an_update_over_a_changed_pin_prints_both_texts_for_review() -> TestResult {
         let root = scratch_root()?;
         std::fs::create_dir_all(root.join("crates/demo/src"))?;
         let source = root.join("crates/demo/src/lib.rs");
@@ -573,7 +561,7 @@ mod tests {
             "The block is `crates/demo/src/lib.rs:3`.\n",
         )?;
         let pinned = run_on(&root, true)?;
-        std::fs::write(&source, "use a;\nuse b;\npub fn block_on()\nwhere\n")?;
+        std::fs::write(&source, "use a;\nuse b;\npub fn block_on()\n")?;
         let updated = run_on(&root, true)?;
         let verified = run_on(&root, false)?;
         std::fs::remove_dir_all(&root)?;
