@@ -199,6 +199,28 @@ fn admit(
     }
 }
 
+/// Whether `headers` declare a JSON body, `application/json` or a `+json` type
+/// (RFC 6839 section 3.1). A web page can send the other types to another site
+/// with no preflight, so they never reach a handler (CWE-352).
+fn declares_json(headers: &HeaderMap) -> bool {
+    let Some(Ok(declared)) = headers.get(header::CONTENT_TYPE).map(HeaderValue::to_str) else {
+        return false;
+    };
+    let essence = match declared.split_once(';') {
+        Some((essence, _)) => essence,
+        None => declared,
+    };
+    let Some((kind, subtype)) = essence.trim().split_once('/') else {
+        return false;
+    };
+    let subtype = subtype.to_ascii_lowercase();
+    kind.eq_ignore_ascii_case("application")
+        && (subtype == "json"
+            || subtype
+                .strip_suffix("+json")
+                .is_some_and(|name| !name.is_empty()))
+}
+
 /// The one exit of the edge: every answer it writes leaves through here, where
 /// the app's observer, when it has one, is told of it.
 pub(super) async fn ingress<S>(
@@ -272,6 +294,10 @@ where
         Ok(body) => body,
         Err(over) => return *over,
     };
+    if !body.is_empty() && !declares_json(&parts.headers) {
+        lgwks_std::trace::debug!(tenant, "app: a body was not declared JSON");
+        return answer(415, b"send this body as application/json".to_vec());
+    }
     let message = AppMessage::Route {
         tenant: tenant.into(),
         method,

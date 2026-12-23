@@ -7,6 +7,13 @@ semantic from 1.0.0: a major bump breaks, a minor adds, a patch fixes
 (`docs/releasing.md` §3). Before 1.0.0 any minor could break, and those
 breaks are listed explicitly under the crate.
 
+## Unreleased
+
+- **Breaking, `lgwks_runtime`:** an `App` answers `415` to a body whose `Content-Type` is
+  not `application/json` or `application/*+json`. A client that sends no type must add
+  one; an empty body still needs none. A web page could post JSON to an `App` on another
+  site as `text/plain`, with no preflight (CWE-352).
+
 ## lgwks_runtime 0.2.0 / lgwks_std 8.2.0
 
 - `lgwks_runtime` 0.2.0 drops `session`, `language`, `semantic`, `world`, the
@@ -30,14 +37,6 @@ breaks are listed explicitly under the crate.
   `lgwks_bot` wrote open and resume as before.
 - `lgwks_ast` 7.0.0 and `lgwks_macros` 3.0.0 are majors: `script!` now expands
   to `::lgwks_runtime` paths, so a caret pin on an old major never picks them up.
-- The workspace denies 13 more lints: casts, wildcard arms and nested options.
-- Receipts: `no_tracked_file_spells_a_retired_crate_name_outside_history`,
-  `each_kept_format_identifier_is_still_written`,
-  `map_prints_every_script_and_skips_build_output`,
-  `sim_release_restart_moves_every_pin_of_a_renamed_package` and
-  `sim_rename_majors_move_every_member_that_emits_the_renamed_paths`.
-- Published to crates.io on 2026-12-16 from `main` 241bfe36, tagged
-  `lgwks_runtime-v0.1.0`, `lgwks_ast-v7.0.0` and `lgwks_macros-v3.0.0`.
 
 ## Releases, newest first
 

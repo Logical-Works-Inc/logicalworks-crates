@@ -62,6 +62,9 @@ fn exchange(
         bytes.extend_from_slice(value);
         bytes.extend_from_slice(b"\r\n");
     }
+    if !payload.is_empty() {
+        bytes.extend_from_slice(b"content-type: application/json\r\n");
+    }
     bytes.extend_from_slice(format!("content-length: {}\r\n\r\n", payload.len()).as_bytes());
     bytes.extend_from_slice(payload);
     wire.write_all(&bytes)?;
