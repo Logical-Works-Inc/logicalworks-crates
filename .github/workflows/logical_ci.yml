@@ -37,7 +37,7 @@ env:
 
 jobs:
   gate:
-    name: logical_ci
+    name: logical_ci (${{ matrix.gates }})
     # A fork's pull request is never handed LOGICAL_CI_TOKEN, so it could only
     # fail at the download; it skips instead of reporting a false NO-GO.
     if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
@@ -52,6 +52,13 @@ jobs:
     # A cancelled job saves no cache, so the next run is cold too. The cold
     # job needs 1 min of setup, its builds, the 420 s lane budget and 1 min after.
     timeout-minutes: 25
+    # One job per set of gates. On `main` A11 runs apart: beside it A10 was still building at the
+    # 398 s cap in 6 of its last 13 long runs, and its answer for the change was lost
+    # (run 51225464897).
+    strategy:
+      fail-fast: false
+      matrix:
+        gates: ${{ fromJSON(github.event_name == 'pull_request' && '["A02"]' || '["A02,A10","A11"]') }}
     env:
       CARGO_TERM_COLOR: never
       LCI_TENANT: crates
@@ -60,8 +67,8 @@ jobs:
       # the workspace with the change reverted, up to 394 s, and that tree did not compile in 34 of
       # 39 runs that changed production files. A11 runs the lgwks_deps suite with its ignored tests
       # and was killed at 397 s of its 420 s budget (run 48231158312). Both run on a push to `main`
-      # alone, where the empty value adopts every family (ADR 0118).
-      LCI_GATES: ${{ github.event_name == 'pull_request' && 'A02' || '' }}
+      # alone (ADR 0118).
+      LCI_GATES: ${{ matrix.gates }}
       LCI_RELEASE: v0.4.12
       # The engine built every lane's Rust into its own cache directory, which
       # no rust-cache entry holds, so A02 compiled the workspace cold on every
@@ -109,6 +116,7 @@ jobs:
         uses: ./.github/actions/hosted-rust
         with:
           cache-key: logical-ci
+          save-cache: ${{ matrix.gates != 'A11' }}
           nextest: "true"
       # ci-it's dependency levels for the test profile: `package."*"` has no
       # environment spelling, so it is written where cargo reads the user's
@@ -258,7 +266,7 @@ jobs:
         continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: logical_ci-record
+          name: logical_ci-record-${{ matrix.gates }}
           path: ${{ runner.temp }}/logical_ci-record.json
           if-no-files-found: warn
       # The verdict is a report, never a merge gate: this step exits 0 on every verdict.

@@ -41,9 +41,10 @@ Strategic fit: the Director's orders of 2026-12-08, "ALL CI SHOULD BE FAST, EFFI
    (`lci-verify-linux-arm64`). The release key is unchanged, and the seal step fails closed if the seal does not verify.
 3. A step lifts Ubuntu's AppArmor limit on unprivileged user namespaces for the job, which the engine's mount
    namespace needs.
-4. A pull request adopts the gate A02 (`LCI_GATES`). A push to `main` adopts every family, A10 and A11 included. A10
+4. A pull request adopts the gate A02 (`LCI_GATES`). A push to `main` runs two jobs: A02 with A10, and A11 alone. A10
    ran on a pull request until 2026-12-23. Its 1.9 s below came from a change with no production file; with one, it
-   rebuilds the workspace with the change reverted.
+   rebuilds the workspace with the change reverted. In one job with A11, A10 was still building at the 398 s cap in 6
+   of the 13 `main` runs where it took over 3 s (run 51225464897), and no other run gives that change's answer.
 
 ## Alternatives rejected
 
@@ -54,8 +55,8 @@ Strategic fit: the Director's orders of 2026-12-08, "ALL CI SHOULD BE FAST, EFFI
 
 ## Consequences
 
-A pull request loses the A11 line of its `logical_ci` report. The verdict never stopped a merge, and A11 was
-UNMEASURED on every run, so nothing a merge relied on is lost. Main still runs A11.
+A pull request loses the A10 and A11 lines of its `logical_ci` report. The verdict never stopped a merge. A11 was
+UNMEASURED on every run. A10 answered on some pull requests, and its answer now comes after the merge, from `main`.
 
 ## Measured
 

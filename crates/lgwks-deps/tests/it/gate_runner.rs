@@ -52,14 +52,22 @@ fn runner_problems(workflow: &str) -> Vec<String> {
 /// Source: 51 pull request runs of the job, up to run 51222961350, took 442 s at the median, and 37
 /// passed 300 s: A10 rebuilds the reverted workspace for up to 394 s. A11 was killed at 397 s of its
 /// 420 s budget (run 48231158312). Requirement proved (ADR 0118): a pull request adopts the gate
-/// A02, and a push to `main` adopts every family.
+/// A02, and a push to `main` runs A10 and A11 in two jobs. In one job A10 ended UNMEASURED beside A11
+/// at 398 s (run 51225464897), so no run judged that change.
 #[test]
 fn a_pull_request_runs_the_fast_gates_and_main_runs_every_gate() -> TestResult {
     let workflow = std::fs::read_to_string(root().join(".github/workflows/logical_ci.yml"))?;
     assert_eq!(
         env_value(&workflow, "LCI_GATES"),
-        Some("${{ github.event_name == 'pull_request' && 'A02' || '' }}"),
-        "a pull request adopts A02, every other event the engine's default set"
+        Some("${{ matrix.gates }}"),
+        "each job adopts its own row of the matrix"
+    );
+    assert_eq!(
+        env_value(&workflow, "gates"),
+        Some(
+            r#"${{ fromJSON(github.event_name == 'pull_request' && '["A02"]' || '["A02,A10","A11"]') }}"#
+        ),
+        "a pull request runs A02 alone; main runs A10 and A11 apart"
     );
     Ok(())
 }
