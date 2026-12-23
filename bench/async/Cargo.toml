@@ -57,7 +57,8 @@ path = "main.rs"
 opt-level = 3
 lto = true
 codegen-units = 1
-debug = true
+# A profiler names functions and lines from these; full debuginfo made a cold build longer.
+debug = "line-tables-only"
 # The workspace lint floor, as the root `Cargo.toml` carries it (#1349): this
 # instrument is its own workspace root, so it inherits nothing from the root.
 [workspace.lints.rust]
