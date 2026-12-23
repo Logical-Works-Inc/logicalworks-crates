@@ -11,6 +11,11 @@ description: >
 runs:
   using: composite
   steps:
+    # The layer below and rust-cache's save read `target`, which is the job's own build.
+    - name: Put the job's own build back
+      uses: ./.github/actions/use-build
+      with:
+        build: own
     # Every file cargo wrote for a workspace package or target, under any
     # profile and triple, and the blob of each source it was built from. A
     # file's crate is the name before its 16-hex hash, under `deps`,

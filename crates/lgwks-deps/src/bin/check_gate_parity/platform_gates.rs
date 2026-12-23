@@ -27,7 +27,8 @@ const DARWIN_RECEIPT: &str = "--map docs/acceptance/t-rows-darwin.toml --feature
 const DARWIN_ROW_FILTER: &str = "it_filter: \"binary(it) & test(/_t[0-9]{2}$/)\"";
 
 /// The Linux saturation row's filter: every tier.
-const EVERY_TIER: &str = "sat_filter: \"binary(sim_review_path) & test(/^saturation_r32_tier_/)\"";
+const EVERY_TIER: &str =
+    "SATURATION_FILTER: \"binary(sim_review_path) & test(/^saturation_r32_tier_/)\"";
 
 /// The repository this crate sits in.
 fn root() -> PathBuf {
@@ -211,7 +212,7 @@ fn platform_problems(ci: &str, full: &str, darwin: &str) -> Vec<String> {
         problems.push("a Darwin it row runs more than the row-named tests".to_owned());
     }
     if !ci.contains(EVERY_TIER) {
-        problems.push("the Linux saturation row does not run every tier".to_owned());
+        problems.push("the Linux saturation step does not run every tier".to_owned());
     }
     problems
 }
@@ -245,18 +246,17 @@ fn the_platform_rows_run_only_the_platform_gates() -> TestResult {
         clean.is_empty(),
         format!("the committed workflow: {clean:?}"),
     )?;
-    // Six counts: two seam rows (lgwks_std and the process binaries), the `_tNN`
-    // row, lgwks_gpu's Metal window (ADR 0123), AppCUI's macOS backend and the
-    // Metal ML checks.
+    // Three counts: the seam row (lgwks_std and the process binaries), the `_tNN` row, and
+    // the native job (lgwks_gpu's Metal window, ADR 0123, AppCUI and the Metal ML checks).
     let jobs = macos_jobs(&ci);
-    ensure(jobs == 6, format!("{jobs} macOS jobs, want 6"))?;
+    ensure(jobs == 3, format!("{jobs} macOS jobs, want 3"))?;
     let listed = ci.replacen(
         "os: [macos-15, windows-latest]",
         "os: [macos-15, macos-15]",
         1,
     );
     ensure(listed != ci, "the GPU window's os list must exist")?;
-    ensure(macos_jobs(&listed) == 7, "a list item on macos-15 is a job")?;
+    ensure(macos_jobs(&listed) == 4, "a list item on macos-15 is a job")?;
     let suite_rows = suite_rows(&ci).ok_or("the Linux suite rows must exist")?;
     let on_macos = ci.replacen(
         suite_rows,
@@ -286,8 +286,8 @@ fn the_platform_rows_run_only_the_platform_gates() -> TestResult {
         (
             "ci",
             EVERY_TIER,
-            "sat_filter: \"binary(sim_review_path) & test(=saturation_r32_tier_10000)\"",
-            "the Linux saturation row does not run every tier",
+            "SATURATION_FILTER: \"binary(sim_review_path) & test(=saturation_r32_tier_10000)\"",
+            "the Linux saturation step does not run every tier",
         ),
         (
             "darwin",

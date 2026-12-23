@@ -1,9 +1,9 @@
 //! Rule 6: one home per moved test.
 //!
 //! The scaffolded-app journeys left the workspace `tests` lane for the
-//! `app-builds` lane, which CI runs as `apps` rows of the `tests_linux` matrix
-//! (ADR 0028). A selector the workspace lane stops excluding runs twice; one no
-//! `apps` row carries never runs in CI. Both are silent on each side alone.
+//! `app-builds` lane, which CI runs as the `APPS_FILTER` step of
+//! ci.yml (ADR 0028). A selector the workspace lane stops excluding runs twice;
+//! one the step drops never runs in CI. Both are silent on each side alone.
 
 use std::collections::BTreeSet;
 
@@ -18,8 +18,8 @@ pub(super) const LEFT_LANE: &str = "tests";
 /// Where the workspace lane's exclusion of the moved tests begins.
 const EXCLUSION: &str = "not (package(lgwks_deps)";
 
-/// The text that opens an `apps` row's filter in the workflow matrix.
-const ROW_FILTER: &str = "apps_filter: \"";
+/// The text that opens the filter of the workflow's scaffolded-app step.
+pub(super) const STEP_FILTER: &str = "APPS_FILTER: \"";
 
 /// Every `test(...)` selector of a nextest filter, as written, with the
 /// parentheses of a regex inside it balanced.
@@ -57,18 +57,15 @@ pub(super) fn test_selectors(filter: &str) -> Vec<String> {
     found
 }
 
-/// The filter an `apps` row of the workflow matrix runs, if `line` is one.
-fn row_filter(line: &str) -> Option<&str> {
-    if !line.contains("suite: apps") {
-        return None;
-    }
-    let start = line.find(ROW_FILTER)?.saturating_add(ROW_FILTER.len());
-    let rest = line.get(start..)?;
-    rest.get(..rest.find('"')?)
+/// The filter the scaffolded-app step runs, if `line` sets it.
+fn step_filter(line: &str) -> Option<&str> {
+    line.trim_start()
+        .strip_prefix(STEP_FILTER)?
+        .strip_suffix('"')
 }
 
 /// The rule-6 violations: a test the `app-builds` lane selects that the
-/// `tests` lane does not exclude, or that no `apps` row of the workflow runs.
+/// `tests` lane does not exclude, or that the workflow's scaffolded-app step does not run.
 pub(super) fn split_problems(manifest_text: &str, workflow_text: &str) -> Vec<String> {
     let manifest = read_manifest(manifest_text);
     let command = |id: &str| {
@@ -99,9 +96,9 @@ pub(super) fn split_problems(manifest_text: &str, workflow_text: &str) -> Vec<St
             Vec::new()
         }
     };
-    let rows: BTreeSet<String> = workflow_text
+    let run: BTreeSet<String> = workflow_text
         .lines()
-        .filter_map(row_filter)
+        .filter_map(step_filter)
         .flat_map(test_selectors)
         .collect();
     for selector in &moved {
@@ -110,9 +107,9 @@ pub(super) fn split_problems(manifest_text: &str, workflow_text: &str) -> Vec<St
                 "{LEFT_LANE} does not exclude {selector}, which {MOVED_LANE} runs: it would run twice"
             ));
         }
-        if !rows.contains(selector) {
+        if !run.contains(selector) {
             problems.push(format!(
-                "no apps row of ci.yml runs {selector}, which {LEFT_LANE} excludes: CI would never run it"
+                "no APPS_FILTER of ci.yml runs {selector}, which {LEFT_LANE} excludes: CI would never run it"
             ));
         }
     }

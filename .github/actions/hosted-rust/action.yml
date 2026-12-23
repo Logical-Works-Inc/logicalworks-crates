@@ -25,6 +25,19 @@ inputs:
       entry instead of saving a copy each. rust-cache adds the OS, the
       architecture, the toolchain and the lockfile to it.
     required: true
+  also-cache:
+    description: >
+      The `cache-key` of a second dependency build the job reads and never saves:
+      a job that took over another's lanes, whose own entry already matches. It
+      waits outside `target` until `use-build` names it, because rustc refuses
+      two builds of one crate in one folder (E0463, run 51260749814). When the
+      lockfile next moves it is not found, and the job saves both as one build.
+    required: false
+    default: ""
+  also-cache-2:
+    description: A third dependency build, read as `also-cache` is.
+    required: false
+    default: ""
   workspace:
     description: >
       The Cargo workspace root the job builds, relative to the checkout. A
@@ -325,7 +338,7 @@ runs:
     # paths rust-cache saves, in its order, so the entry's version matches; a
     # read here never saves, and rust-cache stays the one owner that writes.
     - name: Name the paths of main's dependency build
-      if: inputs.caches == 'true' && github.ref != 'refs/heads/main' && steps.rust-cache.outputs.cache-hit != 'true'
+      if: inputs.caches == 'true'
       id: base-paths
       shell: bash
       env:
@@ -368,7 +381,7 @@ runs:
           echo "LGWKS_PATHS"
         } >> "${GITHUB_OUTPUT}"
     - name: Restore main's nearest dependency build under a moved lockfile
-      if: steps.base-paths.outcome == 'success'
+      if: steps.base-paths.outcome == 'success' && github.ref != 'refs/heads/main' && steps.rust-cache.outputs.cache-hit != 'true'
       id: base-build
       uses: actions/cache/restore@v6
       with:
@@ -380,9 +393,102 @@ runs:
           v0-rust-${{ inputs.cache-key }}-kache-
           v0-rust-${{ inputs.cache-key }}-
     - name: Report the base build
-      if: steps.base-paths.outcome == 'success'
+      if: steps.base-build.outcome == 'success'
       shell: bash
       run: echo "base build ${{ steps.base-build.outputs.cache-matched-key || 'none' }}"
+    - name: Set the job's own dependency build aside
+      if: inputs.caches == 'true' && (inputs.also-cache != '' || inputs.also-cache-2 != '')
+      id: own-build
+      shell: bash
+      env:
+        WORKSPACE: ${{ inputs.workspace }}
+      run: |
+        set -euo pipefail
+        mkdir -p "${RUNNER_TEMP}/lgwks-builds"
+        # What a hosted-rust before this one noted is about builds that have moved on.
+        rm -f "${RUNNER_TEMP}/lgwks-build-note" "${RUNNER_TEMP}/lgwks-build-origin"
+        if [ -d "${WORKSPACE}/target" ]; then mv "${WORKSPACE}/target" "${RUNNER_TEMP}/lgwks-builds/own"; fi
+    - name: Restore the dependency build of ${{ inputs.also-cache }}
+      if: steps.own-build.outcome == 'success' && inputs.also-cache != ''
+      id: also-build
+      uses: actions/cache/restore@v6
+      with:
+        path: ${{ steps.base-paths.outputs.paths }}
+        key: v0-rust-${{ inputs.also-cache }}-${{ steps.deps-key.outputs.hash }}-also
+        restore-keys: |
+          v0-rust-${{ inputs.also-cache }}-kache-${{ steps.deps-key.outputs.hash }}-
+          v0-rust-${{ inputs.also-cache }}-kache-${{ steps.deps-key.outputs.base }}-
+    - name: Keep the dependency build of ${{ inputs.also-cache }} apart
+      if: steps.own-build.outcome == 'success' && inputs.also-cache != ''
+      shell: bash
+      env:
+        KEY: ${{ inputs.also-cache }}
+        MATCHED: ${{ steps.also-build.outputs.cache-matched-key }}
+        WORKSPACE: ${{ inputs.workspace }}
+      run: |
+        set -euo pipefail
+        # A plain slug: a folder on every host's disk, and one line of use-build's note.
+        export LC_ALL=C
+        case "${KEY}" in
+          "" | . | .. | own | *[!a-z0-9._-]*) echo "::error::'${KEY}' cannot name a build kept apart"; exit 1 ;;
+        esac
+        # A job that failed before it compiled saved an entry with no target.
+        if [ ! -d "${WORKSPACE}/target" ]; then echo "${KEY}: ${MATCHED:-no entry} holds no target"; exit 0; fi
+        place="${RUNNER_TEMP}/lgwks-builds/${KEY}"
+        # A restore cut short passes, matches nothing and leaves part of a build: no build
+        # to keep, and never one to leave where the next is restored.
+        if [ -z "${MATCHED}" ] || [ -d "${place}" ]; then place="$(mktemp -d "${RUNNER_TEMP}/lgwks-again.XXXXXX")/target"; fi
+        mv "${WORKSPACE}/target" "${place}"
+        echo "${KEY}: ${MATCHED:-cut short, so set aside}"
+    - name: Restore the dependency build of ${{ inputs.also-cache-2 }}
+      if: steps.own-build.outcome == 'success' && inputs.also-cache-2 != ''
+      id: also-build-2
+      uses: actions/cache/restore@v6
+      with:
+        path: ${{ steps.base-paths.outputs.paths }}
+        key: v0-rust-${{ inputs.also-cache-2 }}-${{ steps.deps-key.outputs.hash }}-also
+        restore-keys: |
+          v0-rust-${{ inputs.also-cache-2 }}-kache-${{ steps.deps-key.outputs.hash }}-
+          v0-rust-${{ inputs.also-cache-2 }}-kache-${{ steps.deps-key.outputs.base }}-
+    - name: Keep the dependency build of ${{ inputs.also-cache-2 }} apart
+      if: steps.own-build.outcome == 'success' && inputs.also-cache-2 != ''
+      shell: bash
+      env:
+        KEY: ${{ inputs.also-cache-2 }}
+        MATCHED: ${{ steps.also-build-2.outputs.cache-matched-key }}
+        WORKSPACE: ${{ inputs.workspace }}
+      run: |
+        set -euo pipefail
+        # A plain slug: a folder on every host's disk, and one line of use-build's note.
+        export LC_ALL=C
+        case "${KEY}" in
+          "" | . | .. | own | *[!a-z0-9._-]*) echo "::error::'${KEY}' cannot name a build kept apart"; exit 1 ;;
+        esac
+        # A job that failed before it compiled saved an entry with no target.
+        if [ ! -d "${WORKSPACE}/target" ]; then echo "${KEY}: ${MATCHED:-no entry} holds no target"; exit 0; fi
+        place="${RUNNER_TEMP}/lgwks-builds/${KEY}"
+        # A restore cut short passes, matches nothing and leaves part of a build: no build
+        # to keep, and never one to leave where the next is restored.
+        if [ -z "${MATCHED}" ] || [ -d "${place}" ]; then place="$(mktemp -d "${RUNNER_TEMP}/lgwks-again.XXXXXX")/target"; fi
+        mv "${WORKSPACE}/target" "${place}"
+        echo "${KEY}: ${MATCHED:-cut short, so set aside}"
+    # With no build of its own to put back, the job starts from the second one.
+    - name: Put the job's own dependency build back
+      if: steps.own-build.outcome == 'success'
+      shell: bash
+      env:
+        KEY: ${{ inputs.also-cache }}
+        WORKSPACE: ${{ inputs.workspace }}
+      run: |
+        set -euo pipefail
+        builds="${RUNNER_TEMP}/lgwks-builds"
+        if [ -d "${builds}/own" ]; then
+          mv "${builds}/own" "${WORKSPACE}/target"
+        elif [ -n "${KEY}" ] && [ -d "${builds}/${KEY}" ]; then
+          printf '%s' "${KEY}" > "${RUNNER_TEMP}/lgwks-build-origin"
+          mv "${builds}/${KEY}" "${WORKSPACE}/target"
+          echo "no build of the job's own: it starts from ${KEY}"
+        fi
     # A layer compiled against one dependency build fails over another with
     # E0463: main 843d85c2 saved its layer 27 s before its dependency build,
     # and every queue row between laid it over the older build its fallback

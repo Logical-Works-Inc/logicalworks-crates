@@ -185,7 +185,7 @@ fn the_queue_runs_what_a_pull_request_skips() -> TestResult {
         !verdict("pr-failed", "pull_request", &failed)?,
         "a queue job that ran and failed fails a pull request too"
     );
-    let routed = [("tests_linux", "success"), ("tests_nodefault", "skipped")];
+    let routed = [("tests_linux", "success"), ("lints", "skipped")];
     assert!(
         verdict("pr-routed", "pull_request", &routed)?,
         "a pull request passes without the no-default suite, which the queue runs"
@@ -279,7 +279,7 @@ fn a_run_past_its_job_budget_fails() -> TestResult {
 /// Source: ADR 0127, the 71 pull request runs of 2026-12-12 to 2026-12-15. The workspace slices,
 /// bot-rest, and the groups g3 and g4 failed pull requests (22, 10, 3 and 1 times); the rows marked
 /// `queue` failed none. Requirement proved: every row that caught a defect is a row of
-/// `tests_linux`, which a pull request runs, and no row is in both jobs.
+/// `tests_linux`, which a pull request runs, and the queue's row is the one that caught none.
 #[test]
 fn a_row_that_caught_a_defect_runs_on_every_pull_request() -> TestResult {
     let text = workflow()?;
@@ -302,8 +302,7 @@ fn a_row_that_caught_a_defect_runs_on_every_pull_request() -> TestResult {
         ]),
         "the rows that caught defects on pull requests, and the runtime groups beside them"
     );
-    assert!(queued.len() > 3, "the queue rows are read: {queued:?}");
-    assert!(every.is_disjoint(&queued), "{every:?} and {queued:?}");
+    assert_eq!(queued, BTreeSet::from(["bot-it-scale-surface"]));
     Ok(())
 }
 
@@ -352,7 +351,7 @@ fn every_linux_row_step_after_the_checkout_reads_routed() -> TestResult {
         .ok_or("no step follows the checkout")?;
     let (drain, routed) = after.split_last().ok_or("no step follows the checkout")?;
     assert!(
-        routed.len() >= 7,
+        routed.len() >= 6,
         "the row's steps are read: {}",
         routed.len()
     );
@@ -495,5 +494,102 @@ fn a_failed_row_writes_one_failure_receipt() -> TestResult {
             receipt_problem(&broken).ok_or_else(|| format!("{from} -> {to}: not refused"))?;
         assert!(found.contains(named), "{from} -> {to}: {found}");
     }
+    Ok(())
+}
+
+/// The jobs of `text` the required row does not wait on, itself left out.
+fn unawaited(text: &str) -> Vec<&str> {
+    let awaited: BTreeSet<&str> = text
+        .split_once("\n  build_verdict:\n")
+        .and_then(|(_, job)| job.split_once("    needs: ["))
+        .and_then(|(_, rest)| rest.split_once(']'))
+        .into_iter()
+        .flat_map(|(list, _)| list.split(", "))
+        .collect();
+    job_conditions(text)
+        .into_iter()
+        .map(|(id, _)| id)
+        .filter(|id| *id != "build_verdict" && !awaited.contains(id))
+        .collect()
+}
+
+/// Source: issue #1411, where 89 jobs became 27 in three changes, each rewriting the list of
+/// jobs the required row waits on by hand. GitHub merges on that row alone. Requirement
+/// proved: a job left off the list is named, whichever one it is, so none can fail unseen.
+#[test]
+fn the_required_row_waits_on_every_job() -> TestResult {
+    let text = workflow()?;
+    assert_eq!(unawaited(&text), Vec::<&str>::new());
+    let mut dropped = 0_u32;
+    for (id, _) in job_conditions(&text) {
+        let (head, verdict) = text
+            .split_once("\n  build_verdict:\n")
+            .ok_or("ci.yml has no required row")?;
+        let kept = verdict.replacen(&format!(", {id},"), ",", 1);
+        if kept == verdict {
+            continue;
+        }
+        let broken = format!("{head}\n  build_verdict:\n{kept}");
+        assert_eq!(unawaited(&broken), [id]);
+        dropped = dropped.saturating_add(1);
+    }
+    assert!(dropped > 10, "the list is read: {dropped} jobs dropped");
+    Ok(())
+}
+
+/// Source: the risk review of PR 1418, which merged 14 rows into 4 with nothing holding their
+/// union to the suite. Requirement proved: each group of lgwks_runtime's `it` modules is
+/// built by exactly one Linux row, so a group a merge drops or doubles is refused.
+#[test]
+fn every_group_of_the_runtime_suite_runs_in_one_linux_row() -> TestResult {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../lgwks-runtime/tests/it/main.rs");
+    let suite = fs::read_to_string(path)?;
+    let declared: BTreeSet<&str> = suite
+        .split("lwc_it_group = \"")
+        .skip(1)
+        .filter_map(|rest| rest.split('"').next())
+        .collect();
+    let text = workflow()?;
+    let mut run: Vec<&str> = text
+        .lines()
+        .filter(|line| line.contains("suite: bot-full, archive: bot-it-"))
+        .filter_map(|line| line.split_once("it_group: \"")?.1.split('"').next())
+        .flat_map(|groups| groups.split(','))
+        .collect();
+    run.sort_unstable();
+    assert_eq!(run, declared.into_iter().collect::<Vec<_>>());
+    Ok(())
+}
+
+/// Source: ADR 0127. Three queue lanes sit in jobs a pull request also runs, where a job of
+/// their own would pass the budget: AppCUI on Linux, 101 s, the package smoke, 45 s,
+/// and the doc tests, 81 s (runs 51265442985 and 51288813464). Requirement proved: none spends a pull request's time.
+#[test]
+fn a_queue_lane_in_a_pull_request_job_waits_for_the_queue() -> TestResult {
+    const LANES: [(&str, &str); 3] = [
+        ("workspace_tail", "name: AppCUI native storefront\n"),
+        ("docs", "name: Run package smoke test\n"),
+        ("gate", "name: Doc tests\n"),
+    ];
+    const QUEUE: &str = "\n        if: github.event_name != 'pull_request'\n";
+    let spends = |text: &str| -> Result<Vec<&str>, Box<dyn Error>> {
+        let mut found = Vec::new();
+        for (job, lane) in LANES {
+            let step = job_steps(text, job)
+                .into_iter()
+                .find(|step| step.contains(lane))
+                .ok_or_else(|| format!("{job} runs no {lane}"))?;
+            if !step.contains(QUEUE) {
+                found.push(job);
+            }
+        }
+        Ok(found)
+    };
+    let text = workflow()?;
+    assert_eq!(spends(&text)?, Vec::<&str>::new());
+    assert_eq!(
+        spends(&text.replace(QUEUE, "\n"))?,
+        ["workspace_tail", "docs", "gate"]
+    );
     Ok(())
 }

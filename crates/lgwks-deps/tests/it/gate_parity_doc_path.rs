@@ -58,40 +58,142 @@ fn judge(case: &str, from: &str, to: &str) -> Result<(Option<i32>, String), Box<
     ))
 }
 
+/// The step a job runs the doc tests in.
+const STEP: &str = "      - name: Doc tests\n";
+
+/// The committed workflow, the job that runs its doc tests and that job's cache key.
+fn doc_job() -> Result<(String, String, String), Box<dyn Error>> {
+    let text = fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .join(WORKFLOW),
+    )?;
+    let (home, body) = crate::ci_compile_cache::jobs(&text)
+        .into_iter()
+        .find(|job| job.1.contains(STEP))
+        .ok_or("no job runs the doc tests")?;
+    let key = body
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("cache-key: "))
+        .ok_or("the doc-test job names no cache key")?
+        .to_owned();
+    let home = home.to_owned();
+    Ok((text, home, key))
+}
+
 #[test]
 fn the_doc_tests_hold_no_job_but_the_verdict() -> TestResult {
+    let (text, home, key) = doc_job()?;
+    let (other, theirs) = crate::ci_compile_cache::jobs(&text)
+        .into_iter()
+        .filter(|job| job.0 != home)
+        .find_map(|(id, body)| {
+            let key = body
+                .lines()
+                .find_map(|line| line.trim().strip_prefix("cache-key: "))?;
+            (!key.contains('$')).then(|| (id.to_owned(), key.to_owned()))
+        })
+        .ok_or("another job names a cache key")?;
+    let shared = format!("          cache-key: {theirs}\n");
     let (code, stderr) = judge("doc-path-committed", "", "")?;
     assert_eq!(code, Some(0), "the committed tree passes: {stderr}");
+    let held = format!("          cache-key: {key}\n");
     let cases = [
         (
-            "doc-path-journey-waits",
-            "  package_smoke:\n    name: Package smoke\n    needs: changes\n",
-            "  package_smoke:\n    name: Package smoke\n    needs: [changes, doc_tests]\n",
-            "package_smoke waits on doc_tests, which runs the doc tests: only build_verdict may (#1095)",
-        ),
-        (
             "doc-path-shared-key",
-            "cache-key: doc-tests\n",
-            "cache-key: all-targets\n",
-            "doc_tests's cache key all-targets is also workspace_all_targets's: the first saver owns the entry (#1095)",
+            held.as_str(),
+            shared.as_str(),
+            format!(
+                "{home}'s cache key {theirs} is also {other}'s: the first saver owns the entry (#1095)"
+            ),
         ),
         (
             "doc-path-no-key",
-            "          cache-key: doc-tests\n",
+            held.as_str(),
             "",
-            "doc_tests restores no dependency build (#1095)",
+            format!("{home} restores no dependency build (#1095)"),
         ),
         (
             "doc-path-no-step",
-            "      - name: Doc tests\n",
+            STEP,
             "      - name: Doc test run\n",
-            "ci.yml runs no `Doc tests` step",
+            "ci.yml runs no `Doc tests` step".to_owned(),
         ),
     ];
     for (case, from, to, named) in cases {
         let (code, stderr) = judge(case, from, to)?;
         assert_eq!(code, Some(1), "{case}: {stderr}");
-        assert!(stderr.contains(named), "{case}: {named}: {stderr}");
+        assert!(stderr.contains(&named), "{case}: {named}: {stderr}");
+    }
+    Ok(())
+}
+
+/// Source: ADR 0076, run 45056931513: with no build of their own saved the doc tests compiled
+/// 249 crates again, 3 m 19 s, on every run. Requirement proved: the job that runs them saves its
+/// build from main, so a moved lockfile costs that compile once.
+#[test]
+fn the_doc_test_job_saves_the_build_they_need() -> TestResult {
+    let (text, home, key) = doc_job()?;
+    let saves = |text: &str| -> Result<bool, Box<dyn Error>> {
+        let body = crate::ci_compile_cache::jobs(text)
+            .into_iter()
+            .find(|job| job.0 == home)
+            .ok_or("the doc-test job is there")?
+            .1;
+        Ok(!body.contains("save-cache: "))
+    };
+    assert!(saves(&text)?, "{home} runs the doc tests and saves nothing");
+    let held = format!("          cache-key: {key}\n");
+    let lost = text.replacen(
+        &held,
+        &format!("{held}          save-cache: \"false\"\n"),
+        1,
+    );
+    assert!(!saves(&lost)?, "a job that saves nothing passes");
+    Ok(())
+}
+
+/// Source: #1411. The doc tests changed jobs three times as the queue went from 89 jobs to 27,
+/// and a rule that knew them by one job's name would have gone quiet each time. Requirement
+/// proved: whichever job runs them, a job that waits on it is refused by name.
+#[test]
+fn the_rule_follows_the_doc_tests_to_any_job() -> TestResult {
+    let (text, _, _) = doc_job()?;
+    let idle = text.replacen(STEP, "      - name: Doc test run\n", 1);
+    let ids: Vec<&str> = crate::ci_compile_cache::jobs(&text)
+        .into_iter()
+        .filter(|job| job.1.contains("    needs: changes\n") && job.1.contains("cache-key: "))
+        .map(|(id, _)| id)
+        .collect();
+    assert!(ids.len() > 8, "the jobs are read: {ids:?}");
+    for (home, waiter) in ids.iter().zip(ids.iter().skip(1)).step_by(3) {
+        let steps = |id: &str| -> Result<usize, Box<dyn Error>> {
+            let job = idle
+                .find(&format!("\n  {id}:\n"))
+                .ok_or("the job is there")?;
+            let at = idle.get(job..).and_then(|rest| rest.find("    steps:\n"));
+            Ok(job.saturating_add(at.ok_or("the job has steps")?))
+        };
+        let (before, after) = idle
+            .split_at_checked(steps(home)?.saturating_add("    steps:\n".len()))
+            .ok_or("the steps are there")?;
+        let moved =
+            format!("{before}{STEP}        run: cargo test --workspace --doc --locked\n{after}");
+        let (before, after) = moved
+            .split_once(&format!("\n  {waiter}:\n"))
+            .ok_or("the waiter is there")?;
+        let waits = after.replacen(
+            "    needs: changes\n",
+            &format!("    needs: [changes, {home}]\n"),
+            1,
+        );
+        let edited = format!("{before}\n  {waiter}:\n{waits}");
+        let (code, stderr) = judge(&format!("doc-path-at-{home}"), &text, &edited)?;
+        let named = format!(
+            "{waiter} waits on {home}, which runs the doc tests: only build_verdict may (#1095)"
+        );
+        assert_eq!(code, Some(1), "{home}: {stderr}");
+        assert!(stderr.contains(&named), "{named}: {stderr}");
     }
     Ok(())
 }

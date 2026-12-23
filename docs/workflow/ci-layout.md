@@ -36,7 +36,7 @@ fork's pull request on the Director's Mac.
 | Runner | Jobs |
 |---|---|
 | `ubuntu-24.04-arm` (4 vCPU) | the Linux shards in the baked `lgwks-ci` image (ADR 0115) and every other job |
-| `macos-15` (3 vCPU) | the platform gates alone, 6 jobs a run (ADR 0042); `ld64.lld` is `rust-lld` |
+| `macos-15` (3 vCPU) | the platform gates alone, 3 jobs a run (ADR 0042); `ld64.lld` is `rust-lld` |
 | `windows-latest` | the platform gates alone: process containment, the Windows receipt, the GPU window, AppCUI |
 
 ### A docs-only change
@@ -85,8 +85,8 @@ One owner per layer, both in `hosted-rust`:
   Only a job that compiles past 150 s cold saves, and `cache-budget.yml` deletes every
   entry main's latest runs did not touch, so the cache stays under 9 GiB (ADR 0041).
 
-The app journeys (lane `app-builds`) have one row of their own, `apps`; each nests a
-cargo build of a whole app.
+The app journeys (lane `app-builds`) run in `workspace_all_targets`, whose
+build makes their binary; each nests a cargo build of a whole app.
 - **kache** (2.3.1, checksum-pinned) holds every rustc output in one GHCR store,
   `ghcr.io/logical-works-inc/kache-cache`. `main` and the merge queue write it; a
   pull request reads it. Each compiling job ends with `kache-report`, which prints

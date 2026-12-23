@@ -378,10 +378,10 @@ fn a_job_that_builds_then_tests_compiles_its_closure_once() -> TestResult {
 
 /// Each build that passes 150 s cold: the text of the step that starts it, and the
 /// cache main saves for it.
-const LONG_BUILDS: [(&str, &str); 9] = [
+const LONG_BUILDS: [(&str, &str); 12] = [
     ("--features ml-candle,ml-tokenizers", "storefront-ml"),
     ("cargo build --locked -p lgwks_gpu", "gpu-native"),
-    ("cargo test --workspace --doc --locked", "doc-tests"),
+    ("cargo test --workspace --doc --locked", "gate"),
     (
         "cargo test --workspace --all-targets --locked",
         "all-targets",
@@ -389,46 +389,86 @@ const LONG_BUILDS: [(&str, &str); 9] = [
     ("--lane docsrs-metadata", "feature-docs.rs"),
     ("--features lang-bash,lang-c,", "feature-lgwks-ast"),
     ("--test process_job --test it", "process-windows-dev"),
-    ("--test storefront_consumers", "storefront"),
+    ("--test storefront_consumers", "${{ matrix.part }}"),
+    (
+        "-p lgwks_auth -p lgwks_search -p lgwks_rag",
+        "auth-search-rag",
+    ),
+    ("APPS_FILTER", "all-targets"),
+    (
+        "--features script,process,time,sync,ephemeral",
+        "bot-saturation",
+    ),
     (
         "--manifest-path bench/async/Cargo.toml --bin",
         "bench-async",
     ),
 ];
 
-/// The cache a step of `job` finds in the target it builds in: the job's own key, or
-/// the `cache` of the matrix row whose `part` the step's `if` names.
-fn restored<'a>(job: &'a str, step: &str) -> Option<&'a str> {
-    let key = job
+/// The value of `input` in `text`: every name an expression can choose, the `field` of the
+/// matrix row `part` names, or the text as written.
+fn named<'a>(text: &'a str, input: &str, field: &str, row: Option<&'a str>) -> Vec<&'a str> {
+    let Some(value) = text
         .lines()
-        .find_map(|line| line.trim().strip_prefix("cache-key: "))?;
-    if key != "${{ matrix.cache }}" {
-        return Some(key);
+        .find_map(|line| line.trim().strip_prefix(input))
+    else {
+        return Vec::new();
+    };
+    if value.contains('\'') {
+        value.split('\'').skip(1).step_by(2).collect()
+    } else {
+        let read = row
+            .filter(|_| value.starts_with("${{ matrix."))
+            .and_then(|row| row.split_once(field)?.1.split([',', ' ']).next());
+        match read {
+            Some(name) => vec![name],
+            None => vec![value],
+        }
     }
-    let part = step
-        .split_once("if: matrix.part == '")
-        .and_then(|(_, rest)| rest.split_once('\''))?
-        .0;
-    let row = format!("- {{ part: {part}, cache: ");
-    job.lines()
-        .find_map(|line| line.trim().strip_prefix(row.as_str()))
-        .and_then(|rest| rest.strip_suffix(" }"))
 }
 
-/// Each long build that starts cold: no step runs it, or its job restores another's cache.
+/// The build `target` holds at each step of `job` that runs `command`: the job's own, or
+/// the one the nearest `use-build` above put there, which the job must have restored.
+fn builds_held<'a>(job: &'a str, command: &str) -> Vec<Vec<&'a str>> {
+    let mut placed: Option<Vec<&str>> = None;
+    let mut found = Vec::new();
+    for step in job.split("\n      - ") {
+        let row = step
+            .split_once("if: matrix.part == '")
+            .and_then(|(_, rest)| rest.split_once('\''))
+            .and_then(|(part, _)| {
+                let head = format!("- {{ part: {part}, ");
+                job.lines()
+                    .find_map(|line| line.trim().strip_prefix(head.as_str()))
+            });
+        if step.starts_with("uses: ./.github/actions/use-build") {
+            let key = named(step, "build: ", "", None);
+            let read: Vec<&str> = ["also-cache: ", "also-cache-2: "]
+                .iter()
+                .flat_map(|input| named(job, input, "also: ", row))
+                .collect();
+            placed = (key != ["own"])
+                .then(|| key.into_iter().filter(|name| read.contains(name)).collect());
+        } else if step.contains(command) {
+            found.push(match placed {
+                Some(ref held) => held.clone(),
+                None => named(job, "cache-key: ", "cache: ", row),
+            });
+        }
+    }
+    found
+}
+
+/// Each long build that starts cold: no step runs it, or it starts from another's cache.
 fn cold_builds(workflow: &str) -> Vec<String> {
     let mut found = Vec::new();
     for (command, cache) in LONG_BUILDS {
         let mut run = false;
         for (id, body) in jobs(workflow) {
-            for step in body
-                .split("\n      - ")
-                .filter(|step| step.contains(command))
-            {
+            for held in builds_held(&body, command) {
                 run = true;
-                let held = restored(body.as_ref(), step);
-                if held != Some(cache) {
-                    found.push(format!("{id} builds for {cache} and restores {held:?}"));
+                if !held.contains(&cache) {
+                    found.push(format!("{id} builds for {cache} and holds {held:?}"));
                 }
             }
         }
@@ -450,19 +490,19 @@ fn a_long_build_runs_in_the_job_that_restores_its_cache() -> TestResult {
     assert_eq!(cold_builds(&workflow), Vec::<String>::new());
     for (from, to, named) in [
         (
-            "cache: feature-docs.rs }",
-            "cache: lints-docs.rs }",
-            "lints builds for feature-docs.rs and restores Some(\"lints-docs.rs\")",
+            "also: feature-docs.rs }",
+            "also: lints-docs.rs }",
+            "lints builds for feature-docs.rs and holds []",
         ),
         (
-            "        run: cargo test --workspace --doc --locked\n",
-            "        run: cargo test --workspace --doc --locked && cargo test --workspace --all-targets --locked\n",
-            "doc_tests builds for all-targets and restores Some(\"doc-tests\")",
+            "          build: feature-docs.rs\n",
+            "          build: own\n",
+            "lints builds for feature-docs.rs and holds [\"feature-lgwks-ast\"]",
         ),
         (
+            "cache-key: ${{ matrix.part }}\n",
             "cache-key: storefront\n",
-            "cache-key: consumers\n",
-            "storefront-matrix builds for storefront and restores Some(\"consumers\")",
+            "storefront-matrix builds for ${{ matrix.part }} and holds [\"storefront\"]",
         ),
     ] {
         let broken = workflow.replacen(from, to, 1);
@@ -470,6 +510,47 @@ fn a_long_build_runs_in_the_job_that_restores_its_cache() -> TestResult {
         let said = cold_builds(&broken);
         assert!(said.iter().any(|cause| cause == named), "{named}: {said:?}");
     }
+    Ok(())
+}
+
+/// Source: runs 51257252674 and 51265442985. A kache hit is a download of about 1 s and
+/// these jobs compile hundreds of units that take less: two target jobs took 381 s through
+/// it and one took 122 s without. Requirement proved: each command that nests or repeats
+/// small builds runs in a job that reads no kache in the queue.
+#[test]
+fn a_job_of_many_small_compiles_reads_no_kache_in_the_queue() -> TestResult {
+    const COMMANDS: [&str; 4] = [
+        "APPS_FILTER",
+        "--test storefront_consumers ",
+        "--bin check-target-matrix",
+        "cargo clippy --locked --manifest-path",
+    ];
+    const SKIPS: [&str; 2] = [
+        "          kache: \"false\"\n",
+        "          kache: ${{ github.event_name == 'push' && 'true' || 'false' }}\n",
+    ];
+    let through = |workflow: &str| -> Vec<String> {
+        jobs(workflow)
+            .into_iter()
+            .filter(|job| COMMANDS.iter().any(|command| job.1.contains(command)))
+            .filter(|job| !SKIPS.iter().any(|skip| job.1.contains(skip)))
+            .map(|(id, _)| id.to_owned())
+            .collect()
+    };
+    let workflow = fs::read_to_string(repo().join(".github/workflows/ci.yml"))?;
+    assert_eq!(through(&workflow), Vec::<String>::new());
+    let read = SKIPS
+        .iter()
+        .fold(workflow, |text, skip| text.replace(skip, ""));
+    assert_eq!(
+        through(&read),
+        [
+            "workspace_all_targets",
+            "storefront-matrix",
+            "target-matrix",
+            "lints"
+        ]
+    );
     Ok(())
 }
 
