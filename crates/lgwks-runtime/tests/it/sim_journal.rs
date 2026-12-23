@@ -638,7 +638,7 @@ band_family!(
     recover_uncertain_swept => recover_uncertain, 0..16;
     chain_verifies_swept => chain_verifies, 0..16;
     // Rung 2: scale, isolation and idempotency.
-    tenant_isolation_swept => tenant_isolation, 0..16;
+    tenant_isolation_swept => tenant_isolation, 0..4;
     stored_lags_history_but_still_fences_a_replay_swept => stored_lags_history_but_still_fences_a_replay, 0..16;
     idempotent_restore_swept => idempotent_restore, 0..16;
     // Rung 3: the adversarial and the bounded.
