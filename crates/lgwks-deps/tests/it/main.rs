@@ -193,6 +193,9 @@ mod sim_build_swap;
 /// The same swap under a note cut short, a kill after a history of swaps and a second restore.
 #[cfg(unix)]
 mod sim_build_swap_hostile;
+/// The pruner under hostile keys GitHub will not delete, and the usage note under a failing API.
+#[cfg(unix)]
+mod sim_cache_budget_adversary;
 /// The pruner's 29 GiB budget, run under bash against a model of the cache.
 #[cfg(unix)]
 mod sim_cache_budget_run;

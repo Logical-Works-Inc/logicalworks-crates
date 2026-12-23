@@ -31,7 +31,7 @@ second group sets a cold run's wall.
 - `cache-budget.yml` runs after every main run of `ci` and `logical_ci`, and daily. It
   deletes each pull request's entry and each main entry not touched since the earliest start
   of the saving workflows' latest successful main runs. When those runs share one commit and
-  the set still passes 9 GiB, the job fails and lists the largest entries.
+  the set still passes the budget, the job fails and lists the largest entries.
 
 ## Alternatives rejected
 
@@ -60,5 +60,5 @@ entry for a group, which the pruner keeps. Described in `docs/workflow/ci-layout
 - `check_gate_parity::cache_budget::the_cache_holds_only_the_builds_that_set_the_wall` holds
   the committed workflows and names a job that saves against its row, a saving workflow the
   pruner does not follow, pruning by anything but last use, and a missing budget exit.
-- `gh api repos/Logical-Works-Inc/logicalworks-crates/actions/cache/usage` reads under 9 GiB
+- `gh api repos/Logical-Works-Inc/logicalworks-crates/actions/cache/usage` reads under the budget
   after the first main run and its `cache-budget` run.

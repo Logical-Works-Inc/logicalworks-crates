@@ -1463,7 +1463,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh api "repos/$GITHUB_REPOSITORY/actions/cache/usage" --jq '"cache: \(.active_caches_count) entries, \(.active_caches_size_in_bytes / 1048576 | floor) MiB of 30720"'
+          if ! gh api "repos/$GITHUB_REPOSITORY/actions/cache/usage" --jq '"cache: \(.active_caches_count) entries, \(.active_caches_size_in_bytes / 1048576 | floor) MiB of 30720"'; then echo "::warning::the cache usage could not be read"; fi
       # The Director, 2026-12-22: 12 jobs on a pull request and 15 more in the queue. A
       # run counts what GitHub started, in any spelling of a matrix, and the second
       # number only goes down.
