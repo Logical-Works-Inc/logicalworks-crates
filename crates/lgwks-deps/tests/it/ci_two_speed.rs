@@ -560,3 +560,35 @@ fn every_group_of_the_runtime_suite_runs_in_one_linux_row() -> TestResult {
     assert_eq!(run, declared.into_iter().collect::<Vec<_>>());
     Ok(())
 }
+
+/// Source: ADR 0127. Two queue lanes sit in jobs a pull request also runs, where a job of
+/// their own would pass the budget: AppCUI on Linux, 101 s, and the package smoke, 45 s
+/// (run 51265442985). Requirement proved: neither spends a pull request's time.
+#[test]
+fn a_queue_lane_in_a_pull_request_job_waits_for_the_queue() -> TestResult {
+    const LANES: [(&str, &str); 2] = [
+        ("workspace_tail", "name: AppCUI native storefront\n"),
+        ("docs", "name: Run package smoke test\n"),
+    ];
+    const QUEUE: &str = "\n        if: github.event_name != 'pull_request'\n";
+    let spends = |text: &str| -> Result<Vec<&str>, Box<dyn Error>> {
+        let mut found = Vec::new();
+        for (job, lane) in LANES {
+            let step = job_steps(text, job)
+                .into_iter()
+                .find(|step| step.contains(lane))
+                .ok_or_else(|| format!("{job} runs no {lane}"))?;
+            if !step.contains(QUEUE) {
+                found.push(job);
+            }
+        }
+        Ok(found)
+    };
+    let text = workflow()?;
+    assert_eq!(spends(&text)?, Vec::<&str>::new());
+    assert_eq!(
+        spends(&text.replace(QUEUE, "\n"))?,
+        ["workspace_tail", "docs"]
+    );
+    Ok(())
+}

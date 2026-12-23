@@ -619,6 +619,14 @@ jobs:
           pkill -KILL -x cargo-nextest || true
           pkill -KILL -x cargo || true
           timeout 10 bash -c 'while pgrep -f "${GITHUB_WORKSPACE}/target/" > /dev/null; do sleep 0.2; done'
+      - name: AppCUI native storefront
+        if: github.event_name != 'pull_request'
+        env:
+          RUSTC_WORKSPACE_WRAPPER: clippy-driver
+        run: |
+          cargo test --locked -p lgwks_deps --no-default-features --features appcui --lib && \
+          cargo test --locked -p lgwks_deps --no-default-features --features appcui --doc && \
+          cargo clippy --locked -p lgwks_deps --no-default-features --features appcui --all-targets -- -D warnings
       - name: Upload the compile cache
         if: ${{ always() }}
         uses: ./.github/actions/kache-report
@@ -683,15 +691,6 @@ jobs:
           RUST_MIN_STACK: "8388608"
           APPS_FILTER: "binary(it) & (test(/^(lgwks_e2e|lgwks_json)::/) | test(=sim_lgwks_expand::expanded_app_passes_clippy) | test(=gate_consumer::sim_a_clean_consumer_passes_the_gate))"
         run: cargo nextest run ${NEXTEST_BUILD:--p lgwks_deps --test it --locked} -E "${APPS_FILTER:-binary(it) & (test(/^(lgwks_e2e|lgwks_json)::/) | test(=sim_lgwks_expand::expanded_app_passes_clippy) | test(=gate_consumer::sim_a_clean_consumer_passes_the_gate))}"
-      # These two lint as they check: the config's wrapper, which this job turns off.
-      - name: Check lgwks-deps
-        env:
-          RUSTC_WORKSPACE_WRAPPER: clippy-driver
-        run: cargo check --locked --manifest-path crates/lgwks-deps/Cargo.toml --all-targets
-      - name: Check lgwks-deps storefront engine feature
-        env:
-          RUSTC_WORKSPACE_WRAPPER: clippy-driver
-        run: cargo check --locked --manifest-path crates/lgwks-deps/Cargo.toml --all-targets --features tokio
       # The bot shards name their test targets; a target added to the crate and
       # named in no shard would never run, so the job refuses it.
       - name: Every lgwks_runtime test target is in a bot shard
@@ -1070,6 +1069,12 @@ jobs:
           set -eu
            cargo check --locked --manifest-path crates/lgwks-runtime/Cargo.toml --all-targets --no-default-features
            cargo check --locked --manifest-path crates/lgwks-runtime/Cargo.toml --all-targets
+      - name: Check lgwks-deps
+        if: matrix.part == 'runtime lints'
+        run: cargo check --locked --manifest-path crates/lgwks-deps/Cargo.toml --all-targets
+      - name: Check lgwks-deps storefront engine feature
+        if: matrix.part == 'runtime lints'
+        run: cargo check --locked --manifest-path crates/lgwks-deps/Cargo.toml --all-targets --features tokio
       - name: Run lgwks-runtime no-default-feature tests
         if: matrix.part == 'runtime tests'
         env:
@@ -1150,12 +1155,6 @@ jobs:
         env:
           RUSTC_WORKSPACE_WRAPPER: ""
         run: cargo run --locked -p lgwks_deps --bin ci-local -- --lane docsrs-metadata
-      - name: AppCUI native storefront
-        if: matrix.part == 'runtime lints'
-        run: |
-          cargo test --locked -p lgwks_deps --no-default-features --features appcui --lib && \
-          cargo test --locked -p lgwks_deps --no-default-features --features appcui --doc && \
-          cargo clippy --locked -p lgwks_deps --no-default-features --features appcui --all-targets -- -D warnings
       - name: Upload the compile cache
         if: ${{ always() }}
         uses: ./.github/actions/kache-report
