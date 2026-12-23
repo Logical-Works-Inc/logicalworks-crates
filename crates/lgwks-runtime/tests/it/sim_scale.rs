@@ -83,14 +83,20 @@ fn ladder(tenant: u32, attempt: u32) -> Result<Vec<EffectEvent>, Box<dyn Error>>
 /// Every concurrency level the contract names fences correctly at the real
 /// journal.
 ///
-/// The tier the seed selects is run for real and the level reached is written
+/// The tier the seed names is run for real and the level reached is written
 /// into the trace, so the receipt says which number was actually exercised
-/// rather than which one was intended.
+/// rather than which one was intended. The size is the run's only input, so the
+/// seed names it in turn and one band runs all four: drawn at random, 16 bands
+/// ran the four sizes 256 times, 161 s of a queue job (run 51296348838).
 fn tier(band: Band) -> TestResult {
     sim::assert_replays(band, |sim| {
         let dir = sim.scratch("tier")?;
         let path = sim.journal_path(&dir, 0);
-        let requested = *crate::sim::nth(&TIERS, usize::try_from(sim.rng().below(4))?)?;
+        let turn = sim
+            .seed
+            .checked_rem(u64::try_from(TIERS.len())?)
+            .ok_or("the contract names a tier")?;
+        let requested = *crate::sim::nth(&TIERS, usize::try_from(turn)?)?;
         // The journal's shipped event cap is the real bound on how much history
         // one store can hold, and an attempt costs two events, so the attempts
         // one journal can fence is half the cap. Both numbers go into the
@@ -563,7 +569,7 @@ fn latency(band: Band) -> TestResult {
 use band_family::band_family;
 
 band_family!(
-    tier_swept => tier, 0..16;
+    tier_swept => tier, 0..1;
     provision_swept => provision, 0..16;
     ephemeral_swept => ephemeral, 0..16;
     portable_swept => portable, 0..16;
@@ -579,6 +585,11 @@ band_family!(
 #[test]
 fn the_tiers_are_the_named_ones() {
     assert_eq!(TIERS, [100, 1_000, 10_000, 100_000], "the tiers drifted");
+    let turns: BTreeSet<Option<u64>> = sim::band_of(0)
+        .seeds()
+        .map(|seed| seed.checked_rem(4))
+        .collect();
+    assert_eq!(turns.len(), TIERS.len(), "one band runs every tier");
     assert_eq!(TENANT_PROVISIONS, 5_000, "the provision count drifted");
 }
 
