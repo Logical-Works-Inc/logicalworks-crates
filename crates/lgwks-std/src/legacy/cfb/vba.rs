@@ -9,11 +9,14 @@
 //! `decompress` reads containers; `compress` writes containers for
 //! `lgwks legacy vba compress`, keeping every chunk within its size field.
 
+/// What a chunk has coded so far, searched for the longest copy.
+mod history;
 /// The copy token's bit layout at each chunk position.
 mod token;
 
 use std::fmt;
 
+use self::history::History;
 use self::token::{LENGTH_BIAS, copy_token_widths, unpack_offset_at_start};
 use crate::legacy::limits::{LimitError, Limits};
 
@@ -391,12 +394,13 @@ fn code_chunk(
     let mut flags: u8 = 0;
     let mut flag_count: u32 = 0;
     let mut decoded: usize = 0;
+    let mut history = History::new(start);
     let mut at = start;
     while at < data.len() && decoded < CHUNK_OUTPUT {
         let Some(window) = data.get(at..) else {
             break;
         };
-        let (length, offset) = longest_match(data, at, start);
+        let (length, offset) = history.longest_match(data, at);
         let unit_coded = if length >= LENGTH_BIAS {
             2_usize
         } else {
@@ -476,43 +480,9 @@ fn header_size(coded: usize) -> Result<u16, VbaError> {
     Ok(drawn & SIZE_MASK)
 }
 
-/// The nearest longest match for `at` in its chunk, bounded by the position
-/// width and the chunk's remaining output (MS-OVBA §2.4.1.3.19.4); zero length
-/// means a literal.
-fn longest_match(data: &[u8], at: usize, start: usize) -> (usize, usize) {
-    let decoded = at.saturating_sub(start);
-    let Some(widths) = copy_token_widths(decoded) else {
-        return (0, 0);
-    };
-    let max_match = widths
-        .maximum_length
-        .min(CHUNK_OUTPUT.saturating_sub(decoded));
-    let mut best: (usize, usize) = (0, 0);
-    for candidate in (start..at).rev() {
-        if best.0 >= max_match {
-            break;
-        }
-        let mut length: usize = 0;
-        while length < max_match {
-            let left = data.get(candidate.saturating_add(length));
-            let right = data.get(at.saturating_add(length));
-            match (left, right) {
-                (Some(first), Some(second)) if first == second => {
-                    length = length.saturating_add(1);
-                }
-                _ => break,
-            }
-        }
-        if length > best.0 {
-            best = (length, at.saturating_sub(candidate));
-        }
-    }
-    best
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{compress, decompress, longest_match};
+    use super::{compress, decompress};
     use crate::legacy::limits::Limits;
 
     /// The bounds the unit tests run under.
@@ -646,32 +616,6 @@ mod tests {
             ),
             "an offset of two at chunk position one must be BadOffset even with earlier output: {refusal:?}"
         );
-    }
-
-    /// MS-OVBA 2.4.1.3.19.1 and 2.4.1.3.19.4: the width caps each match.
-    #[test]
-    fn vba_matching_uses_the_position_width() {
-        let source = vec![0x78; 12_288];
-        let cases = [
-            (1_usize, 4095_usize),
-            (16, 4080),
-            (17, 2050),
-            (1024, 66),
-            (1025, 34),
-            (2048, 34),
-            (2049, 18),
-            (4095, 1),
-            (4096, 0),
-        ];
-        for start in [0_usize, 8192_usize] {
-            for &(position, expected_length) in &cases {
-                assert_eq!(
-                    longest_match(&source, start.saturating_add(position), start),
-                    (expected_length, usize::from(expected_length > 0)),
-                    "chunk start {start}, position {position}: the nearest match must fit the width and chunk"
-                );
-            }
-        }
     }
 
     /// MS-OVBA 2.4.1.3.19.1 and 3.2.3: long copies must use the position width.

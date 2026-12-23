@@ -56,9 +56,7 @@ Each suite (the workspace without lgwks_runtime, and lgwks_runtime's `bot-rest` 
 then takes `--partition slice:N/M`. This replaced a build-once archive whose upload,
 second runner and download put 60 to 90 s between the compile and the tests (run
 41671270220). The lane commands take the selection through
-`${NEXTEST_BUILD:-<cargo flags>}`, so `ci-local` runs the same lanes from source. The
-first Linux shard of each suite still archives what it built (`simulation-archive`),
-and `simulation-evidence` lists those archives instead of compiling the tests again.
+`${NEXTEST_BUILD:-<cargo flags>}`, so `ci-local` runs the same lanes from source.
 An archive carries `target/debug/churn-slot` (`[profile.default.archive]` in
 `.config/nextest.toml`), because a run from one resolves the wrapper inside the
 extracted target. The acceptance-receipts binary is built by the evidence job

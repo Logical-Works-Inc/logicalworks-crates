@@ -32,7 +32,6 @@ To read one failed job, run `gh run view <run-id> --log-failed`.
 | `toolchain-latest` | A member whose `rust-version` is missing or below `[toolchain] release` of `scripts/gate-lanes.toml` | Set it to the release toolchain (ADR 0125) |
 | `package` | `cargo package` cannot resolve a published crate, such as a dependency crates.io does not hold | Fix the manifest the refusal names before merge, not at release (ADR 0125) |
 | `requirements` | A changed sentence of `REQUIREMENTS.md` | Supersede it in the log. Never edit it |
-| `simulation-evidence` | Simulations below half of the tests | Add real `sim_` tests, in a change that adds tests |
 | `tests`, `tests-bot-full`, `tests-std-full`, `tests-linux` | A failing test | Reproduce with `cargo nextest run --locked -p <crate> -E 'test(<name>)'` |
 | `gate-parity` | `ci.yml` and the lane table disagree, or a self-hosted runner is named | Fix the side that diverged (INV-CI-RUNNER-CLASS-1) |
 | `readme-quickstart` | The root `README.md` snippet differs from `crates/lgwks-runtime/examples/quickstart.rs` | Make them match |

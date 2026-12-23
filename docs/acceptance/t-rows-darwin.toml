@@ -297,7 +297,7 @@ id = "T25"
 requires = "DX-09"
 row = "Native task and supported wire form produce the same normalized operation trace for the same inputs. Unknown operations fail before execution."
 state = "present"
-gap = "The macOS rows run only the row-named `_tNN` tests (ADR 0042), so this receipt covers 1 of the 6 tests `t-rows.toml` names for the row; the others are receipted on Linux."
+gap = "The macOS rows run only the row-named `_tNN` tests (ADR 0042), so this receipt covers 1 of the 5 tests `t-rows.toml` names for the row; the others are receipted on Linux."
 tests = [
   "it::spec_materialize::traces::one_chain_traces_match_t25",
 ]

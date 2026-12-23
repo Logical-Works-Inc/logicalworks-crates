@@ -7,7 +7,7 @@
 //! is all these files need, and keeps every message's line marker exact
 //! (`[file:12]` never matches `[file:123]`).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -15,8 +15,6 @@ use crate::replay::{Failure, refuse};
 
 /// Repository-relative path to file text, for every file the promises read.
 pub(crate) type Tree = BTreeMap<String, String>;
-/// One matrix row: axis name to value.
-pub(crate) type Row = BTreeMap<String, String>;
 /// One scenario's result.
 pub(crate) type Verdict = Result<(), Failure>;
 /// A key with the row it sits on and its value.
@@ -188,17 +186,6 @@ fn split_quoted(text: &str, sep: char) -> Vec<String> {
     parts
 }
 
-/// `{ a: b, c: "d, e" }` as a map.
-pub(crate) fn flow_map(text: &str) -> Option<Row> {
-    let inner = text.trim().strip_prefix('{')?.strip_suffix('}')?;
-    let mut row = Row::new();
-    for piece in split_quoted(inner, ',') {
-        let (key, value) = piece.split_once(':')?;
-        row.insert(key.trim().to_owned(), unquote(value));
-    }
-    Some(row)
-}
-
 /// `[a, b]` as its members.
 pub(crate) fn flow_list(text: &str) -> Option<Vec<String>> {
     let inner = text.trim().strip_prefix('[')?.strip_suffix(']')?;
@@ -208,18 +195,6 @@ pub(crate) fn flow_list(text: &str) -> Option<Vec<String>> {
             .map(|piece| unquote(piece))
             .collect(),
     )
-}
-
-/// Whether `text` matches `pattern`, where `*` stands for any run of characters.
-pub(crate) fn glob(pattern: &str, text: &str) -> bool {
-    match pattern.split_once('*') {
-        None => pattern == text,
-        Some((head, tail)) => text.strip_prefix(head).is_some_and(|rest| {
-            (0..=rest.len())
-                .filter(|cut| rest.is_char_boundary(*cut))
-                .any(|cut| rest.get(cut..).is_some_and(|suffix| glob(tail, suffix)))
-        }),
-    }
 }
 
 /// The first word of a text, or the empty text.
@@ -415,22 +390,6 @@ pub(crate) fn items(rows: &[&str], parent: usize, col: usize) -> Vec<(usize, Str
     found
 }
 
-/// The `with:` pairs of a step.
-pub(crate) fn with_of(rows: &[&str], step: &Step) -> Vec<Pair> {
-    match step_field(rows, step, "with") {
-        Some((at, _value)) => children(rows, at, step.col),
-        None => Vec::new(),
-    }
-}
-
-/// The value of a `with:` key.
-pub(crate) fn with_value(pairs: &[Pair], key: &str) -> Option<String> {
-    pairs
-        .iter()
-        .find(|pair| pair.1 == key)
-        .map(|pair| pair.2.clone())
-}
-
 // -- jobs ----------------------------------------------------------------
 
 /// One job's rows.
@@ -489,47 +448,4 @@ pub(crate) fn job_field(rows: &[&str], job: &Job, key: &str) -> Option<(usize, S
         }
     }
     None
-}
-
-/// The jobs a job lists in `needs:`, with the rows that list them.
-pub(crate) fn needs_of(rows: &[&str], job: &Job) -> (Vec<String>, Option<(usize, usize)>) {
-    let Some((at, value)) = job_field(rows, job, "needs") else {
-        return (Vec::new(), None);
-    };
-    if value.is_empty() {
-        let listed = items(rows, at, 4);
-        let last = match listed.last() {
-            Some(entry) => entry.0,
-            None => at,
-        };
-        let names = listed.into_iter().map(|entry| unquote(&entry.1)).collect();
-        return (names, Some((at, last.saturating_add(1))));
-    }
-    let names = match flow_list(&value) {
-        Some(list) => list,
-        None => vec![value],
-    };
-    (names, Some((at, at.saturating_add(1))))
-}
-
-/// The jobs a job waits for, directly or not, itself included.
-pub(crate) fn closure(graph: &BTreeMap<String, Vec<String>>, job: &str) -> BTreeSet<String> {
-    let mut seen = BTreeSet::new();
-    let mut todo = vec![job.to_owned()];
-    while let Some(next) = todo.pop() {
-        if seen.insert(next.clone())
-            && let Some(waits) = graph.get(&next)
-        {
-            todo.extend(waits.iter().cloned());
-        }
-    }
-    seen
-}
-
-/// The `needs:` graph of one workflow's rows.
-pub(crate) fn graph_of(rows: &[&str]) -> BTreeMap<String, Vec<String>> {
-    jobs_of(rows)
-        .iter()
-        .map(|job| (job.name.clone(), needs_of(rows, job).0))
-        .collect()
 }

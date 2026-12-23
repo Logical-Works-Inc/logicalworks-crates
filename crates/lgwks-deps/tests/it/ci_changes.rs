@@ -13,8 +13,7 @@
 //! and ran all 19 lgwks_runtime rows. Requirement proved (INV-CI-ROUTE-1, ADR
 //! 0086): a change no lgwks_runtime suite builds from routes the bot rows off; a
 //! file lgwks_runtime includes, its dependencies' code and every unknown path
-//! route them on; the route table is the crate graph `cargo metadata` reads;
-//! and the listings key moves exactly when a bot input moves.
+//! route them on; and the route table is the crate graph `cargo metadata` reads.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
@@ -141,17 +140,6 @@ impl Fixture {
             format!("#!/bin/sh\nprintf '%s' '{listing}'\nexit {exit}\n"),
         )?;
         fs::set_permissions(&gh, fs::Permissions::from_mode(0o755))?;
-        // The step runs on an Ubuntu runner, which has GNU `sha256sum`. macOS
-        // ships only `shasum`, whose `-a 256` prints the same `<hash>  -` line,
-        // so the Mac's gate copy gets that one shim and Linux keeps the real tool.
-        let host_has_it = ["/usr/bin/sha256sum", "/bin/sha256sum"]
-            .iter()
-            .any(|path| Path::new(path).exists());
-        if !host_has_it {
-            let shim = bin.join("sha256sum");
-            fs::write(&shim, "#!/bin/sh\nexec /usr/bin/shasum -a 256 \"$@\"\n")?;
-            fs::set_permissions(&shim, fs::Permissions::from_mode(0o755))?;
-        }
         let output = bin.join("output");
         fs::write(&output, "")?;
         let status = Command::new("/bin/bash")
@@ -174,12 +162,6 @@ impl Fixture {
             .collect();
         fs::remove_dir_all(&bin)?;
         Ok((status.code(), written))
-    }
-
-    /// The step's listings key for the fixture's index.
-    fn key(&self) -> Result<String, Box<dyn Error>> {
-        let (_, written) = self.classify("", 0)?;
-        written.get("key").cloned().ok_or_else(|| "no key".into())
     }
 }
 
@@ -422,48 +404,6 @@ fn every_file_a_crate_doc_includes_runs_the_docs_rows() -> TestResult {
         Vec::<String>::new(),
         "a change to a file a crate's docs include must run the docs rows"
     );
-    fixture.finish()
-}
-
-#[test]
-fn the_listings_key_moves_only_with_a_bot_input() -> TestResult {
-    let base = [
-        ("crates/lgwks-runtime/src/lib.rs", "pub fn bot() {}\n"),
-        ("crates/lgwks-deps/tests/it/main.rs", "mod a;\n"),
-        (
-            "crates/lgwks-deps/tests/support/fixture.rs",
-            "pub fn f() {}\n",
-        ),
-        ("crates/drishti/src/main.rs", "fn main() {}\n"),
-        ("docs/guide.md", "# Guide\n"),
-        ("Cargo.lock", "version = 4\n"),
-    ];
-    let fixture = Fixture::new("key", &base)?;
-    let first = fixture.key()?;
-    let digest = first.strip_prefix("bot-listings-").ok_or("no key prefix")?;
-    assert_eq!(digest.len(), 64, "{first} is one SHA-256");
-    fixture.write(&[
-        ("crates/lgwks-deps/tests/it/main.rs", "mod b;\n"),
-        ("crates/drishti/src/main.rs", "fn main() { drishti() }\n"),
-        ("docs/guide.md", "# Guide, changed\n"),
-    ])?;
-    assert_eq!(
-        fixture.key()?,
-        first,
-        "tests, drishti and pages leave the key"
-    );
-    for (path, text) in [
-        (
-            "crates/lgwks-deps/tests/support/fixture.rs",
-            "pub fn g() {}\n",
-        ),
-        ("crates/lgwks-runtime/src/lib.rs", "pub fn bot2() {}\n"),
-        ("Cargo.lock", "version = 5\n"),
-    ] {
-        let before = fixture.key()?;
-        fixture.write(&[(path, text)])?;
-        assert_ne!(fixture.key()?, before, "{path} moves the key");
-    }
     fixture.finish()
 }
 

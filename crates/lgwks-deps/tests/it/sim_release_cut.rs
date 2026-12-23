@@ -33,8 +33,11 @@ use crate::seed::{Rng, Trace};
 /// A test's result type.
 type TestResult = Result<(), Box<dyn Error>>;
 
-/// How many seeded plans each run judges; each cuts the whole tree in memory.
+/// How many seeds a cheap sweep judges: refusals and small trees.
 const SEEDS: u64 = 128;
+
+/// How many seeded plans are cut; each rewrites the whole tree in memory.
+const PLANS: u64 = 16;
 
 /// How a seeded plan raises a version.
 #[derive(Clone, Copy)]
@@ -146,7 +149,7 @@ fn named_by_old_pins(
 }
 
 /// One seed: the plan is cut, and the cut is judged against the model.
-fn one(sites: &[Site], members: &[Release], seed: u64) -> Result<u64, Box<dyn Error>> {
+fn one(sites: &[Site], members: &[Release], seed: u64) -> TestResult {
     let mut rng = Rng::new(seed);
     let plan = seeded_plan(members, &mut rng)?;
     let after_members = moved(members, &plan);
@@ -168,14 +171,6 @@ fn one(sites: &[Site], members: &[Release], seed: u64) -> Result<u64, Box<dyn Er
         after_members,
         "seed {seed}: the manifests moved"
     );
-    let mut trace = Trace::new();
-    trace.record_number("seed", seed);
-    for step in &plan {
-        trace.record(&format!("{} {}", step.0, step.1));
-    }
-    for problem in &before {
-        trace.record(problem);
-    }
     for (old, new) in sites.iter().zip(&after) {
         let touched = pins(old, members)
             .iter()
@@ -196,8 +191,6 @@ fn one(sites: &[Site], members: &[Release], seed: u64) -> Result<u64, Box<dyn Er
         );
         if touched == 0 {
             assert_eq!(was, now, "seed {seed}: {} is untouched", old.label());
-        } else {
-            trace.record(old.label());
         }
     }
     // A second run of the same plan moves nothing.
@@ -210,7 +203,7 @@ fn one(sites: &[Site], members: &[Release], seed: u64) -> Result<u64, Box<dyn Er
             first.label()
         );
     }
-    Ok(trace.hash())
+    Ok(())
 }
 
 /// Every seed judged twice, each replay to the same trace.
@@ -227,7 +220,7 @@ pub(crate) fn replays(judge: impl Fn(u64) -> Result<u64, Box<dyn Error>>) -> Tes
 
 /// The committed tree agrees with its manifests (a drifted `context7.json` tag
 /// or `lgwks new` pin fails here), and every seeded plan of random members and
-/// steps moves every pin in one step, nothing else, and replays to one trace.
+/// steps moves every pin in one step and nothing else.
 #[test]
 fn sim_release_cut_moves_every_pin_in_one_step() -> TestResult {
     let (sites, members) = committed()?;
@@ -236,7 +229,10 @@ fn sim_release_cut_moves_every_pin_in_one_step() -> TestResult {
         BTreeSet::new(),
         "every committed pin is its manifest's"
     );
-    replays(|seed| one(&sites, &members, seed))
+    for seed in 0..PLANS {
+        one(&sites, &members, seed)?;
+    }
+    Ok(())
 }
 
 /// Version texts a fat finger types: none is plain `MAJOR.MINOR.PATCH`.

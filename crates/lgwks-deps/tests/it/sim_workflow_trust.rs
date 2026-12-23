@@ -22,15 +22,12 @@ use crate::workflow_text::{
 
 /// (workflow file, job or "" for the top level, scope, highest level), with the
 /// levels none = 0, read = 1, write = 2.
-const CEILINGS: [(&str, &str, &str, u8); 22] = [
+const CEILINGS: [(&str, &str, &str, u8); 19] = [
     ("ci.yml", "", "contents", 1),
     ("ci.yml", "", "packages", 2),
     ("ci.yml", "changes", "contents", 1),
     ("ci.yml", "changes", "pull-requests", 1),
     ("ci.yml", "changes", "packages", 1),
-    ("ci.yml", "workspace_build", "contents", 1),
-    ("ci.yml", "workspace_build", "actions", 1),
-    ("ci.yml", "workspace_build", "packages", 2),
     ("ci.yml", "build_verdict", "contents", 1),
     ("ci.yml", "build_verdict", "actions", 1),
     ("ci.yml", "build_verdict", "pull-requests", 2),
@@ -158,8 +155,9 @@ fn blocks(tree: &Tree) -> Vec<Block> {
 /// Why a token is wider than its ceiling, or a fork's code runs in the repository.
 fn permission_problems(tree: &Tree) -> Vec<String> {
     let mut out = Vec::new();
+    let held = blocks(tree);
     for (file, text) in workflows(tree) {
-        if !blocks(tree)
+        if !held
             .iter()
             .any(|block| block.file == *file && block.job.is_empty())
         {
@@ -176,7 +174,7 @@ fn permission_problems(tree: &Tree) -> Vec<String> {
             }
         }
     }
-    for block in blocks(tree) {
+    for block in held {
         let at = site(&block.file, block.at.saturating_add(1));
         if !block.inline.is_empty() && block.inline != "{}" {
             out.push(format!(

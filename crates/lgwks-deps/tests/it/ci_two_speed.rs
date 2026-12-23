@@ -337,7 +337,7 @@ fn every_linux_row_step_after_the_checkout_reads_routed() -> TestResult {
         .ok_or("no step follows the checkout")?;
     let (drain, routed) = after.split_last().ok_or("no step follows the checkout")?;
     assert!(
-        routed.len() >= 9,
+        routed.len() >= 7,
         "the row's steps are read: {}",
         routed.len()
     );

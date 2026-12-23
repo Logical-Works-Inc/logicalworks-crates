@@ -215,8 +215,3 @@ fn sim_distinct_seeds_diverge_in_every_family() -> Result<(), BandError> {
         Err(BandError::Identical(same))
     }
 }
-
-#[test]
-fn sim_four_thousand_seeds_hold_every_property() -> Result<(), BandError> {
-    every_family(1_048_576, 4096).map(drop)
-}

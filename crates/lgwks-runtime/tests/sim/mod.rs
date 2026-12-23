@@ -197,28 +197,10 @@ pub(crate) struct Envelope {
 }
 
 impl Envelope {
-    /// Who sent this envelope.
-    pub(crate) fn from(&self) -> u32 {
-        self.from
-    }
-
-    /// Who this envelope is for.
-    pub(crate) fn to(&self) -> u32 {
-        self.to
-    }
-
     /// The payload, as bytes. A borrow, so a scenario can look without being
     /// able to rewrite what the network carried.
     pub(crate) fn body(&self) -> &[u8] {
         &self.body
-    }
-
-    /// How many times this envelope has been put on the wire. Above one means
-    /// a duplicate is being delivered, which is the case an at-least-once
-    /// consumer has to survive.
-    #[cfg(all(feature = "ecs", feature = "wire"))]
-    pub(crate) fn attempts(&self) -> u32 {
-        self.attempts
     }
 }
 
@@ -296,18 +278,6 @@ impl Network {
         }
         self.in_flight = still;
         ready
-    }
-
-    /// How many envelopes are still on the wire.
-    #[cfg(all(feature = "ecs", feature = "wire"))]
-    pub(crate) fn in_flight(&self) -> usize {
-        self.in_flight.len()
-    }
-
-    /// Delivered, dropped and duplicated, for the trace.
-    #[cfg(all(feature = "ecs", feature = "wire"))]
-    pub(crate) fn counts(&self) -> (u32, u32, u32) {
-        (self.delivered, self.dropped, self.duplicated)
     }
 }
 

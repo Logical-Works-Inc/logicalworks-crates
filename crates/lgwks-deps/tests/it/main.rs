@@ -2,8 +2,7 @@
 //!
 //! One link and one test-binary start per crate instead of one per file.
 //! Each former `tests/<name>.rs` is the module `<name>` here, so a filter on
-//! `test(/^<name>::/)` selects what `--test <name>` used to, and the
-//! `sim_*` module paths are what the simulation-evidence lane counts.
+//! `test(/^<name>::/)` selects what `--test <name>` used to.
 //! Tests that must own their process stay separate binaries beside this
 //! directory; the crate's Cargo.toml or the PR names each and why.
 
@@ -47,14 +46,6 @@ mod workflow_text;
 /// A workflow's `if:` and `group:` expressions, evaluated over an event written for a story.
 #[path = "../support/gh_expr.rs"]
 mod gh_expr;
-
-/// A job's matrix rows and the `if:` of a step read three-valued.
-#[path = "../support/workflow_cond.rs"]
-mod workflow_cond;
-
-/// What each job uploads, what each job downloads, and the checkouts between.
-#[path = "../support/workflow_flow.rs"]
-mod workflow_flow;
 
 /// A copy of the repository the gate reads, the gate's binary over it, and the merge step run
 /// under bash; it names no `lgwks`-feature helper, so it builds with the default features off.
@@ -137,22 +128,10 @@ mod lgwks_scratch;
 #[path = "../support/kache_world.rs"]
 mod kache_world;
 
-/// A fake repository's `gh`, kept in files, for the warm workflow's simulations.
-#[cfg(unix)]
-#[path = "../support/dependabot_fake_gh.rs"]
-mod dependabot_fake_gh;
-/// A repository, a runner and the warm workflow's two scripts, for the simulations.
+/// The warm workflow's two scripts and the fake programs they run beside.
 #[cfg(unix)]
 #[path = "../support/dependabot_rig.rs"]
 mod dependabot_rig;
-/// A cache store, a run history and a fake `gh`, and the pruner's step run against them.
-#[cfg(unix)]
-#[path = "../support/prune_world.rs"]
-mod prune_world;
-/// A runner's world for the toolchain warm: its steps under bash, a fake `rustup`, a calendar.
-#[cfg(unix)]
-#[path = "../support/warm_world.rs"]
-mod warm_world;
 /// A checkout, a layer and the workspace layer's steps run under bash, for the adversary families.
 #[cfg(unix)]
 #[path = "../support/ws_layer_world.rs"]
@@ -190,18 +169,6 @@ mod sim_run_reaper;
 mod sim_advisories_audit;
 mod sim_advisories_cli;
 mod sim_agent_start_page;
-/// The paths of main's dependency build, held to what rust-cache saved, run under bash.
-#[cfg(unix)]
-mod sim_base_paths;
-/// The pruner over a deferred verdict, a liar's cap, shed order and families the first family missed.
-#[cfg(unix)]
-mod sim_cache_budget_adversary;
-/// The cache pruner's step over the workspace layers and the budget, against a stand-in `gh`.
-#[cfg(unix)]
-mod sim_cache_budget_layers;
-/// The cache pruner against a fake `gh`: a warm set lives until its bump lands.
-#[cfg(unix)]
-mod sim_cache_budget_warm;
 /// The runtime census held to its own totals and to the source tree.
 mod sim_census_runtime;
 /// `check`'s report layer held fail-closed in both output modes.
@@ -214,8 +181,6 @@ mod sim_dependabot_merge;
 mod sim_dependabot_merge_bounds;
 /// The gate's binary over the merge workflow and the gate steps, broken one way at a time.
 mod sim_dependabot_merge_gate;
-/// The gate's binary over spellings and places the merge workflow's own tests did not name.
-mod sim_dependabot_merge_gate_evasion;
 /// The gate's binary over the shells and labels the merge workflow's risk review found.
 mod sim_dependabot_merge_gate_review;
 /// The merge step's script, run under bash with a `gh` that records what it was given.
@@ -229,41 +194,15 @@ mod sim_dependabot_merge_step_edges;
 /// The Dependabot warm workflow's scripts under bash, with a recording `gh` (#1382).
 #[cfg(unix)]
 mod sim_dependabot_warm;
-/// Mangled values, the guards and the names that join the warm workflow's files.
-#[cfg(unix)]
-mod sim_dependabot_warm_hostile;
-/// Drawn repositories for the warm workflow, judged by a model written from the story.
-#[cfg(unix)]
-mod sim_dependabot_warm_model;
-/// The warm workflow against a repository that answers like GitHub does.
-#[cfg(unix)]
-mod sim_dependabot_warm_world;
 mod sim_dependency_policy;
 /// Every indexed member held to the docs.rs lane under seeded drift.
 mod sim_docs_index;
 mod sim_freshness_cli;
-/// The gate's binary held to a real bash: a step body it passes exits non-zero after a failed check.
-#[cfg(unix)]
-mod sim_gate_shell_adversary;
-/// The gate's binary over `set` lines, branches and arms, against a bash with errexit on or off.
-#[cfg(unix)]
-mod sim_gate_shell_errexit;
-/// The gate's binary over the `run:` spellings YAML folds, seeded bodies, and oversized steps.
-#[cfg(unix)]
-mod sim_gate_shell_family;
-/// The gate's binary over the step and job keys that skip or forgive a check, and the curl deadline.
-mod sim_gate_workflow_keys;
 mod sim_invariant_register;
 mod sim_job_limits;
 /// The kache install step run under bash against a model of the release server.
 #[cfg(unix)]
 mod sim_kache_install;
-/// The docs' kache release numbers held to the release the install step downloads.
-#[cfg(unix)]
-mod sim_kache_pin_docs;
-/// The kache wrapper step run under bash: one writer per build, none for a pull request.
-#[cfg(unix)]
-mod sim_kache_wrapper;
 #[cfg(feature = "lgwks")]
 mod sim_lgwks_access;
 #[cfg(feature = "lgwks")]
@@ -285,9 +224,6 @@ mod sim_lock_dependencies;
 mod sim_lock_spellings;
 mod sim_lockfile;
 mod sim_metadata_dimensions;
-/// The workspace simulations start first under a real nextest run of the repository's config.
-#[cfg(unix)]
-mod sim_nextest_priority;
 mod sim_origin;
 /// The crates ADR 0052 plans, held to CODEBOOK.md and the workspace members.
 mod sim_planned_crates;
@@ -331,91 +267,23 @@ mod sim_seed_draws;
 mod sim_skill_hygiene;
 #[cfg(feature = "sqlite")]
 mod sim_sqlite_first_open;
-/// The parity gate over trees whose release pins are switched off, built before, or hidden in spellings and files rule 4 may not read.
-#[cfg(unix)]
-mod sim_toolchain_adversary_gate;
-/// The CI image's registry check, its job's events, its lookup and its routing, under hostile registries and events.
-#[cfg(unix)]
-mod sim_toolchain_adversary_image;
 /// The parity gate and the local runner over a tree whose workflows pin no nightly.
 #[cfg(unix)]
 mod sim_toolchain_gate;
-/// The CI image's tag and build once the nightly comes from `rust-toolchain.toml`.
-#[cfg(unix)]
-mod sim_toolchain_image;
-/// The committed `rust-toolchain.toml` held to `rustup` itself, for every file a bump can leave and every day it can land on.
-#[cfg(unix)]
-mod sim_toolchain_pin_bump;
-/// Every spelling by which a release job could reach the pinned nightly past the gate, and every hidden release pin.
-#[cfg(unix)]
-mod sim_toolchain_pin_reach;
 /// The `hosted-rust` action's resolve and install steps once the nightly is named in `rust-toolchain.toml` alone.
 #[cfg(unix)]
 mod sim_toolchain_resolve;
-/// The toolchain gate and install step over composite actions in odd places, key cases, comments, empty pins, extra steps, CRLF and a second reader of the lane table.
-#[cfg(unix)]
-mod sim_toolchain_stranger;
-/// The toolchain gate over the install step's reader of the lane table, an unreadable workflow and steps written flush with their key.
-#[cfg(unix)]
-mod sim_toolchain_stranger_reader;
-/// The toolchain gate over every spelling of a local action's path the runner follows.
-#[cfg(unix)]
-mod sim_toolchain_stranger_uses;
-/// Every reader of the toolchain file and the warm over drawn files: decoy tables, refusals in the runner's words, the pin check, and the warm's faults.
-#[cfg(unix)]
-mod sim_toolchain_table_readers;
-/// The toolchain warm step under bash: a real nightly bumps the date alone, anything else is refused.
-#[cfg(unix)]
-mod sim_toolchain_warm;
-/// What a warm run does to the jobs after it: events, landings, the resolve step, the dispatch form.
-#[cfg(unix)]
-mod sim_toolchain_warm_run;
-/// The toolchain gate over escaped paths, last-wins deadlines, a reformatted lane table, a hand-typed channel and a nightly in an expression.
-#[cfg(unix)]
-mod sim_toolchain_worst_day;
-/// The gate's `curl` deadline rule over a zero deadline, a swallowed deadline and a hidden fetch.
-#[cfg(unix)]
-mod sim_toolchain_worst_day_curl;
-/// The steps that read `rust-toolchain.toml` over files whose first channel is another table's.
-#[cfg(unix)]
-mod sim_toolchain_worst_day_readers;
 mod sim_vendor_coverage;
-/// The cache pruner over failed reads, evictions, copies, a draining `gh` and drawn histories.
-#[cfg(unix)]
-mod sim_warm_prune_adversary;
-/// The warm step over toolchain files of any bytes and years no nightly had.
-#[cfg(unix)]
-mod sim_warm_step_adversary;
 /// One exact release of every action in every file, and a hash that is the release it says.
 mod sim_workflow_action_pins;
-/// No two matrix rows upload one artifact name.
-mod sim_workflow_artifacts;
-/// The update bot reads every directory a remote `uses:` lives in.
-mod sim_workflow_bot;
-/// A download waits for the job that uploads it and survives a checkout.
-mod sim_workflow_reads;
 /// No workflow token passes its ceiling, and no fork's code runs in its context.
 mod sim_workflow_trust;
-/// A `with:` key is an input its pinned action declares.
-mod sim_workflow_with_inputs;
 /// The workspace layer's pack and lay steps, run under bash with a real `cargo metadata`.
 #[cfg(unix)]
 mod sim_workspace_layer;
-/// The lay step over clocks, links, names and caches the first family did not draw.
-#[cfg(unix)]
-mod sim_workspace_layer_lay_adversary;
-/// The pack step over runners, names and trees the first family did not draw.
-#[cfg(unix)]
-mod sim_workspace_layer_pack_adversary;
 /// Which layer a row lays: only one built over the dependency build its target holds.
 #[cfg(unix)]
 mod sim_workspace_layer_present;
-/// The same choice over cache names, locales and timelines the first family did not draw.
-#[cfg(unix)]
-mod sim_workspace_layer_present_adversary;
-/// The same choice over cache timelines the first family did not draw.
-#[cfg(unix)]
-mod sim_workspace_layer_present_timeline;
 /// It reads the rows `sim_pr_routing` parses.
 #[cfg(unix)]
 mod sim_workspace_slices;

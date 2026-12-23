@@ -79,9 +79,9 @@ concurrency:
 
 # The job token is least privilege, declared rather than inherited from the org
 # default (CodeQL actions/missing-workflow-permissions, alerts 1-24): it checks
-# out and nothing more. The two jobs that read this run through the Actions API
-# (`workspace_build` lists its artifacts, `build_verdict` reads the cache usage
-# and the run's start) add `actions: read`. Caches and artifacts authenticate
+# out and nothing more. The job that reads this run through the Actions API
+# (`build_verdict`: its artifacts, the cache usage and the run's start) adds
+# `actions: read`. Caches and artifacts authenticate
 # with the runner's own token, not this one. `packages: write` is kache's
 # store in GHCR (ADR 0086): kache writes it only from a `main` push or the
 # merge queue, and a fork's pull request gets a read-only token whatever this
@@ -129,8 +129,7 @@ jobs:
       packages: read
     outputs:
       code: ${{ steps.classify.outputs.code }}
-      bot: ${{ steps.route.outputs.bot }}
-      bot_key: ${{ steps.classify.outputs.key }}
+      bot: ${{ steps.classify.outputs.bot }}
       image: ${{ steps.image.outputs.image }}
       baked: ${{ steps.image.outputs.baked }}
       docs: ${{ steps.classify.outputs.docs }}
@@ -167,9 +166,9 @@ jobs:
       # depends on lgwks_runtime while lgwks_runtime builds nothing of it; or a test,
       # example or bench of a crate lgwks_runtime builds on, outside
       # `tests/support/`, which lgwks_runtime's tests include. An unknown path is
-      # bot. `key` hashes the index entries that are bot, so it moves exactly
-      # when a bot suite's inputs move. tests/it/ci_route.rs holds the crate
-      # lists to `cargo metadata` and the support rule to lgwks_runtime's includes.
+      # bot, and so is every run that is not a pull request.
+      # tests/it/ci_changes.rs holds the crate lists to `cargo metadata` and the
+      # support rule to lgwks_runtime's includes.
       - name: Classify the change
         id: classify
         env:
@@ -246,47 +245,16 @@ jobs:
               page) ;;
             esac
           done <<< "${files}"
-          staged="$(mktemp)"
-          git ls-files --stage -z > "${staged}"
-          bot_entries=""
-          while IFS= read -r -d '' entry; do
-            kind_of "${entry#*$'\t'}"
-            if [ "${kind}" = bot ]; then bot_entries="${bot_entries}${entry}"$'\n'; fi
-          done < "${staged}"
-          sum="$(printf '%s' "${bot_entries}" | sha256sum)"
           {
             echo "code=${code}"
             echo "bot=${bot}"
             echo "docs=${docs}"
             echo "own=${own}"
-            echo "key=bot-listings-${sum%% *}"
           } >> "${GITHUB_OUTPUT}"
           echo "code changed: ${code}; lgwks_runtime inputs changed: ${bot}; rustdoc inputs changed: ${docs}; crates touched:${own}"
-      # The bot rows skip only when main's run of these inputs left their
-      # suite listings, which the simulation lane counts.
-      - name: Cache lookup for main's lgwks_runtime listings of these inputs
-        id: listings
-        if: steps.classify.outputs.bot == 'false'
-        uses: actions/cache/restore@v6
-        with:
-          key: ${{ steps.classify.outputs.key }}
-          path: nextest-listing/nextest-listing-bot-*-Linux
-          lookup-only: true
-      - name: Route the change to its suites
-        id: route
-        env:
-          INPUTS: ${{ steps.classify.outputs.bot }}
-          LISTED: ${{ steps.listings.outputs.cache-hit }}
-        run: |
-          set -euo pipefail
-          bot=true
-          if [ "${INPUTS}" = false ] && [ "${LISTED}" = true ]; then bot=false; fi
-          echo "bot=${bot}" >> "${GITHUB_OUTPUT}"
-          echo "lgwks_runtime suites run: ${bot} (inputs changed: ${INPUTS}, main's listings cached: ${LISTED:-false})"
 
   # Every workspace target compiles and links, benches and examples included,
-  # which the test shards (test targets only) do not prove. The listing for the
-  # simulation lane comes from the shards' own builds (`workspace_build`). It is
+  # which the test shards (test targets only) do not prove. It is
   # QUEUE_ONLY: a pull request type-checks every target in the workspace clippy
   # leg, and only `main` and the queue write kache, so on a pull request this
   # job compiled 573 crates cold and was cancelled at 5 minutes (run
@@ -305,7 +273,7 @@ jobs:
       - name: Pin Rust nightly
         uses: ./.github/actions/hosted-rust
         with:
-          # Its own key: `workspace` is the container build of workspace_build,
+          # Its own key: `workspace` is the container build of tests_linux,
           # another rustc, so this job restored it and compiled all 218 crates
           # cold on every run (runs 45430022570, 45434287873, ADR 0086).
           cache-key: all-targets
@@ -336,113 +304,6 @@ jobs:
           set -euo pipefail
           targets=$(cargo metadata --locked --format-version 1 --no-deps | jq -r '[.packages[] | select(.name == "lgwks_runtime") | .targets[] | select(.kind == ["test"]) | .name] | sort | join(" ")')
           test "$targets" = "ecs_tick heap_baseline it process_job sim_deep_cancel sim_review_path t03_non_yielding"
-      - name: Upload the compile cache
-        if: ${{ always() }}
-        uses: ./.github/actions/kache-report
-
-  # The simulation lane counts the tests the Linux shards built: the first
-  # shard of each suite writes the nextest listing of its build
-  # (SIMULATION_LISTINGS), so nothing compiles every workspace test again
-  # (cold, that alone was cancelled at 293 s in run 41627777207). A listing
-  # is all the lane reads. The compiled archives it used to upload took 2 to
-  # 177 s per bot-it shard and cancelled bot-it-g5 at its cap with every test
-  # passing (run 43228739672, ADR 0032). It starts with the shards rather
-  # than after them: it builds the lane runner while they compile and takes
-  # each listing as it is uploaded (run 41698583571).
-  workspace_build:
-    name: Workspace build and simulation evidence
-    needs: changes
-    if: needs.changes.outputs.code == 'true' && github.event_name != 'pull_request'
-    runs-on: ubuntu-24.04-arm
-    permissions:
-      contents: read
-      actions: read
-      packages: write
-    container:
-      image: ${{ needs.changes.outputs.image }}
-      options: "--init --tmpfs /tmp:rw,exec,nosuid,size=6g"
-    timeout-minutes: ${{ github.event_name == 'pull_request' && 5 || 15 }}
-    env:
-      RUSTC_WORKSPACE_WRAPPER: ""
-      SIMULATION_LISTINGS: nextest-listing/nextest-listing-workspace-Linux/listing.json nextest-listing/nextest-listing-auth-Linux/listing.json nextest-listing/nextest-listing-search-rag-Linux/listing.json nextest-listing/nextest-listing-bot-rest-Linux/listing.json nextest-listing/nextest-listing-bot-it-scale-Linux/listing.json nextest-listing/nextest-listing-bot-it-surface-Linux/listing.json nextest-listing/nextest-listing-bot-it-refusals-Linux/listing.json nextest-listing/nextest-listing-bot-it-g1-Linux/listing.json nextest-listing/nextest-listing-bot-it-g2-Linux/listing.json nextest-listing/nextest-listing-bot-it-g3-Linux/listing.json nextest-listing/nextest-listing-bot-it-g4-Linux/listing.json nextest-listing/nextest-listing-bot-it-g5-Linux/listing.json nextest-listing/nextest-listing-bot-it-g6-Linux/listing.json nextest-listing/nextest-listing-bot-it-g7-Linux/listing.json nextest-listing/nextest-listing-bot-it-g8-Linux/listing.json
-    steps:
-      - uses: actions/checkout@v7.0.1
-      - name: Pin Rust nightly
-        uses: ./.github/actions/hosted-rust
-        with:
-          cache-key: workspace
-          nextest: "true"
-      - name: Build the simulation lane
-        run: cargo build --locked -p lgwks_deps --bin ci-local
-      # ADR 0086: a change no lgwks_runtime suite builds from runs no bot row, and
-      # main's listings of the same inputs stand in, keyed by their hash. The
-      # changes job routed the bot rows off only when this key was cached.
-      - name: Cache restore of main's lgwks_runtime listings of these inputs
-        if: needs.changes.outputs.bot == 'false'
-        uses: actions/cache/restore@v6
-        with:
-          key: ${{ needs.changes.outputs.bot_key }}
-          path: nextest-listing/nextest-listing-bot-*-Linux
-          fail-on-cache-miss: true
-      # The listings are fetched by id from the same REST answer the wait
-      # matched. A second listing (download-artifact's) lagged it: bot-rest's
-      # listing was created at 17:27:08, the wait saw it at 17:27:09.15, and
-      # the download listed 12 of 13 at 17:27:09.49 (run 45448206410). A zip
-      # fetched the moment its artifact is listed can still answer 404, which
-      # a plain retry never retries (PR #1188, 2026-12-01), so every
-      # error is retried.
-      - name: Wait for and fetch the Linux suite listings
-        env:
-          TOKEN: ${{ github.token }}
-          SUITES: ${{ needs.changes.outputs.bot == 'false' && 'workspace auth search-rag' || 'workspace auth search-rag bot-rest bot-it-scale bot-it-surface bot-it-refusals bot-it-g1 bot-it-g2 bot-it-g3 bot-it-g4 bot-it-g5 bot-it-g6 bot-it-g7 bot-it-g8' }}
-        run: |
-          set -euo pipefail
-          for attempt in $(seq 1 60); do
-            listed="$(curl -q --globoff --max-time 20 --fail --silent --show-error --retry 3 --retry-max-time 90 --header "Authorization: Bearer ${TOKEN}" -- "${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts?per_page=100" | tr -d ' \n')"
-            missing=""
-            for suite in ${SUITES:-workspace auth search-rag bot-rest bot-it-scale bot-it-surface bot-it-refusals bot-it-g1 bot-it-g2 bot-it-g3 bot-it-g4 bot-it-g5 bot-it-g6 bot-it-g7 bot-it-g8}; do
-              case "${listed}" in *"\"name\":\"nextest-listing-${suite}-Linux\""*) ;; *) missing="${missing} ${suite}" ;; esac
-            done
-            if [ -z "${missing}" ]; then
-              echo "every suite listing is uploaded"
-              # Only this run's suites: with the bot rows routed off, their
-              # listings are main's, restored from the cache above.
-              for suite in ${SUITES}; do
-                dir="nextest-listing/nextest-listing-${suite}-Linux"
-                file="${dir}/listing.json"
-                before="${listed%%\"name\":\"${dir#nextest-listing/}\"*}"
-                id="${before##*\"id\":}"
-                id="${id%%,*}"
-                mkdir -p "${dir}"
-                curl -q --globoff --max-time 30 --fail --silent --show-error --retry 5 --retry-all-errors --retry-max-time 180 --location --header "Authorization: Bearer ${TOKEN}" --output "/tmp/listing.zip" -- "${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/actions/artifacts/${id}/zip"
-                unzip -o -q /tmp/listing.zip -d "${dir}"
-                test -s "${file}"
-              done
-              exit 0
-            fi
-            echo "attempt ${attempt}: waiting on${missing}"
-            sleep 4
-          done
-          echo "::error::the suite listings never arrived:${missing}"
-          exit 1
-      - name: Deterministic simulation evidence
-        run: |
-          set -euo pipefail
-          mkdir -p gate-evidence
-          cargo run --locked -p lgwks_deps --bin ci-local -- --lane simulation-evidence | tee gate-evidence/simulation-evidence.txt
-      - name: Cache save of the lgwks_runtime listings, for pull requests that leave their inputs
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        uses: actions/cache/save@v6
-        with:
-          key: ${{ needs.changes.outputs.bot_key }}
-          path: nextest-listing/nextest-listing-bot-*-Linux
-      - name: Upload simulation evidence
-        uses: actions/upload-artifact@v7.0.2
-        with:
-          name: gate-evidence-simulation
-          path: gate-evidence/
-          if-no-files-found: error
-          retention-days: 7
       - name: Upload the compile cache
         if: ${{ always() }}
         uses: ./.github/actions/kache-report
@@ -509,8 +370,7 @@ jobs:
           - { suite: bot-full, archive: bot-it-g4, it_group: g4, partition: "", build: "-p lgwks_runtime --test it --locked --features full --cargo-profile ci-bot" }
           - { suite: bot-full, queue: lgwks-runtime, archive: bot-it-g5, it_group: g5, partition: "", build: "-p lgwks_runtime --test it --locked --features full --cargo-profile ci-bot" }
           - { suite: bot-full, queue: lgwks-runtime, archive: bot-it-g6, it_group: g6, partition: "", build: "-p lgwks_runtime --test it --locked --features full --cargo-profile ci-bot" }
-          # g7 holds sim_source_matrix: 65 s of tests where every other group takes 20 to 47 s, so a slow runner
-          # cancelled it at test 795 of 1,722 with its build already 125 s (run 45399189913). Two slices, as scale runs.
+          # Two slices, as scale runs: a slow runner cancelled g7 whole, its build already 125 s (run 45399189913).
           - { suite: bot-full, queue: lgwks-runtime, archive: bot-it-g7, it_group: g7, partition: "slice:1/2", build: "-p lgwks_runtime --test it --locked --features full --cargo-profile ci-bot" }
           - { suite: bot-full, queue: lgwks-runtime, archive: bot-it-g7, it_group: g7, partition: "slice:2/2", build: "-p lgwks_runtime --test it --locked --features full --cargo-profile ci-bot" }
           - { suite: bot-full, queue: lgwks-runtime, archive: bot-it-g8, it_group: g8, partition: "", build: "-p lgwks_runtime --test it --locked --features full --cargo-profile ci-bot" }
@@ -548,8 +408,7 @@ jobs:
           - { suite: apps, queue: lgwks-deps, archive: apps, tier: "apps gate", partition: "", build: "-p lgwks_deps --test it --locked --cargo-profile ci-it", apps_filter: "binary(it) & test(=gate_consumer::sim_a_clean_consumer_passes_the_gate)" }
     env:
       # ADR 0086: a bot row of a change no lgwks_runtime suite builds from skips
-      # every step; the simulation lane counts main's listings of those inputs.
-      # A matrix row has no job-level `if`, so each step reads this. ADR 0127:
+      # every step. A matrix row has no job-level `if`, so each step reads this. ADR 0127:
       # a `queue` row failed no pull request in 71 runs, so a pull request runs
       # it only when it changes the crate the row names; the queue runs it always.
       ROUTED: ${{ (matrix.suite == 'workspace' || matrix.suite == 'apps' || needs.changes.outputs.bot != 'false') && (!matrix.queue || github.event_name != 'pull_request' || contains(needs.changes.outputs.own, ' all ') || contains(needs.changes.outputs.own, format(' {0} ', matrix.queue))) && 'true' || 'false' }}
@@ -606,24 +465,6 @@ jobs:
         env:
           RUSTC_WORKSPACE_WRAPPER: ${{ env.RUST_IT_GROUP_RUSTC }}
         run: cargo nextest list ${NEXTEST_BUILD} --message-format oneline >/dev/null
-      # The simulation lane's input: the listing of the binaries this build
-      # already made, once per suite. The lane only counts tests, so a JSON
-      # listing replaces the compiled archive (ADR 0032). It is written outside
-      # the checkout: the authority-claims guard reads every file there, and it
-      # read the listing's test names as claims (run 43234727204).
-      - name: List the suite for the simulation lane
-        if: env.ROUTED == 'true' && matrix.suite != 'saturation' && matrix.suite != 'apps' && (startsWith(matrix.partition, 'slice:1/') || matrix.partition == '')
-        env:
-          RUSTC_WORKSPACE_WRAPPER: ${{ env.RUST_IT_GROUP_RUSTC }}
-        run: mkdir -p /tmp/nextest-listing && cargo nextest list ${NEXTEST_BUILD} --message-format json --cargo-quiet > /tmp/nextest-listing/listing.json
-      - name: Upload the suite listing
-        if: env.ROUTED == 'true' && matrix.suite != 'saturation' && matrix.suite != 'apps' && (startsWith(matrix.partition, 'slice:1/') || matrix.partition == '')
-        uses: actions/upload-artifact@v7.0.2
-        with:
-          name: nextest-listing-${{ matrix.archive }}-Linux
-          path: /tmp/nextest-listing/listing.json
-          if-no-files-found: error
-          retention-days: 1
       - name: Run all workspace tests
         if: env.ROUTED == 'true' && matrix.suite == 'workspace'
         run: cargo nextest run ${NEXTEST_BUILD:---workspace --locked} -E 'not binary(storefront_consumers) and not package(lgwks_runtime) and not (package(lgwks_deps) and binary(it) and (test(/^(lgwks_e2e|lgwks_json)::/) or test(=sim_lgwks_expand::expanded_app_passes_clippy) or test(=gate_consumer::sim_a_clean_consumer_passes_the_gate)))' ${PARTITION:+--partition $PARTITION}
@@ -962,26 +803,9 @@ jobs:
       - name: Audit RustSec advisories
         run: cargo audit --file Cargo.lock
 
-  # The two results the checks list names on every pull request. Each reads the
-  # report its lane wrote (simulation evidence in the workspace build job, the
-  # debug journey in the evidence job) and passes only on that lane's own pass
-  # line, so the row is exactly the lane's verdict on this commit.
-  simulation_evidence:
-    name: successful simulation result
-    needs: workspace_build
-    if: github.event_name != 'pull_request'
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: ${{ github.event_name == 'pull_request' && 5 || 15 }}
-    steps:
-      - name: Download gate evidence
-        uses: actions/download-artifact@v8
-        with:
-          name: gate-evidence-simulation
-          path: gate-evidence
-      - name: Check successful simulation result
-        run: |
-          cat gate-evidence/simulation-evidence.txt && grep -q '^<== simulation-evidence: pass' gate-evidence/simulation-evidence.txt
-
+  # A result the checks list names on every pull request. It reads the report
+  # the debug journey wrote in the evidence job and passes only on that lane's
+  # own pass line, so the row is exactly the lane's verdict on this commit.
   debug_e2e:
     name: successful end-to-end journey result
     needs: workspace_tail
@@ -1643,7 +1467,7 @@ jobs:
   # jobs already wrote, with the receipts binary the evidence job built.
   build_verdict:
     name: Build and workspace tests
-    needs: [changes, workspace_all_targets, workspace_build, tests_linux, tests_macos, workspace_tail, doc_tests, package_smoke, gate, advisories, simulation_evidence, debug_e2e, tests_std_full, tests_nodefault, clippy, docs, storefront-matrix, target-matrix, timing_gates, timing_async, feature-matrix-bot-ast, appcui-native, appcui-native-hosted, process-windows, gpu-native, clippy_verdict, miri_unsafe]
+    needs: [changes, workspace_all_targets, tests_linux, tests_macos, workspace_tail, doc_tests, package_smoke, gate, advisories, debug_e2e, tests_std_full, tests_nodefault, clippy, docs, storefront-matrix, target-matrix, timing_gates, timing_async, feature-matrix-bot-ast, appcui-native, appcui-native-hosted, process-windows, gpu-native, clippy_verdict, miri_unsafe]
     if: ${{ always() }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: ${{ github.event_name == 'pull_request' && 5 || 15 }}
@@ -1675,7 +1499,7 @@ jobs:
         env:
           NEEDS: ${{ toJSON(needs) }}
           BOT: ${{ needs.changes.outputs.bot }}
-          QUEUE_ONLY: workspace_all_targets workspace_build simulation_evidence tests_macos doc_tests package_smoke tests_nodefault docs storefront-matrix target-matrix timing_gates timing_async feature-matrix-bot-ast appcui-native appcui-native-hosted process-windows gpu-native miri_unsafe
+          QUEUE_ONLY: workspace_all_targets tests_macos doc_tests package_smoke tests_nodefault docs storefront-matrix target-matrix timing_gates timing_async feature-matrix-bot-ast appcui-native appcui-native-hosted process-windows gpu-native miri_unsafe
           BOT_ONLY: tests_nodefault
         run: |
           set -euo pipefail

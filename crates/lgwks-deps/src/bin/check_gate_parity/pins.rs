@@ -79,7 +79,7 @@ fn passes_through(source: &str, through: &[&str]) -> bool {
 /// The expressions a toolchain value in the file `name` may pass on: the
 /// caller's `inputs.toolchain`, and in hosted-rust also its `pin` step's output,
 /// which that step resolves from the input or rust-toolchain.toml alone
-/// (`sim_toolchain_worst_day_readers`).
+/// (`sim_toolchain_resolve`).
 fn passthroughs(name: &str) -> &'static [&'static str] {
     if name == crate::wrapper::ACTION_REL {
         &["inputs.toolchain", "steps.pin.outputs.toolchain"]
