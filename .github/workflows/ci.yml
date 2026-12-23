@@ -10,12 +10,12 @@ on:
     branches: [main]
   pull_request:
   # Two speeds (ADR 0086, ADR 0127). A pull request runs the Linux inner loop:
-  # the gate, every lint leg, and the suites that failed a pull request in the
-  # 71 runs ADR 0127 measured, plus the `queue` rows of each crate it changes.
-  # The merge queue runs all of it plus the jobs a pull request skips (macOS,
-  # Windows, the Metal and AppCUI legs, the target, feature and timing
-  # matrices, Miri, the release docs, the doc tests, the simulation evidence and
-  # the package smoke), on the commit that would land, for a batch of queued
+  # the gate, the workspace lints, and the suites that failed a pull request in
+  # the 71 runs ADR 0127 measured. The merge queue runs all of it plus the jobs a
+  # pull request skips (the other Linux rows, macOS, Windows, the Metal and AppCUI
+  # legs, the other feature sets, the target and timing checks, Miri, the doc
+  # tests, the simulation evidence and the package smoke), on the commit that
+  # would land, for a batch of queued
   # pull requests at once. Each of those jobs carries
   # `github.event_name != 'pull_request'` and is named in the verdict's
   # QUEUE_ONLY; tests/it/ci_two_speed.rs holds the two together.
@@ -1269,6 +1269,9 @@ jobs:
     # mac-specific: AppCUI's macOS terminal backend, gpui's Metal backend, and Xcode's Metal toolchain for ML.
     runs-on: macos-15
     timeout-minutes: ${{ github.event_name == 'pull_request' && 5 || 15 }}
+    env:
+      # The timed gpui build measures rustc, not the clippy-driver the config wraps it in.
+      RUSTC_WORKSPACE_WRAPPER: ""
     steps:
       - uses: actions/checkout@v7.0.1
       - name: Pin Rust nightly

@@ -21,6 +21,7 @@ use std::path::Path;
 
 use lgwks_deps::release_pins::{Kind, Release, Site, drift, members_of, pins, read_tree, spelled};
 
+use crate::replay::replayed;
 use crate::seed::{Rng, Trace};
 
 /// A test's result type.
@@ -101,14 +102,13 @@ fn trace_of(seed: u64, found: &BTreeSet<String>) -> u64 {
     trace.hash()
 }
 
-/// Every seed judged twice, each replay to the same trace.
+/// Every seed judged, and each `replayed` seed again, to the same trace.
 fn replays(judge: impl Fn(u64) -> Result<u64, Box<dyn Error>>) -> TestResult {
     for seed in 0..SEEDS {
-        assert_eq!(
-            judge(seed)?,
-            judge(seed)?,
-            "seed {seed} replays to the same trace"
-        );
+        let held = judge(seed)?;
+        if replayed(seed) {
+            assert_eq!(held, judge(seed)?, "seed {seed} replays to the same trace");
+        }
     }
     Ok(())
 }

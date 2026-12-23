@@ -255,15 +255,16 @@ struct Summary {
 /// The targets a run checks, each once: the named ones, or with none named every
 /// declared target and the host.
 fn covered(named: &[String], host: &str) -> Vec<String> {
-    if !named.is_empty() {
-        return named.to_vec();
-    }
-    let mut all: Vec<String> = DEFAULT_TARGETS
-        .iter()
-        .map(|target| (*target).to_owned())
-        .collect();
-    if !all.iter().any(|target| target == host) {
-        all.push(host.to_owned());
+    let wanted: Vec<&str> = if named.is_empty() {
+        DEFAULT_TARGETS.into_iter().chain([host]).collect()
+    } else {
+        named.iter().map(String::as_str).collect()
+    };
+    let mut all: Vec<String> = Vec::new();
+    for target in wanted {
+        if !all.iter().any(|held| held == target) {
+            all.push(target.to_owned());
+        }
     }
     all
 }
@@ -357,8 +358,14 @@ fn run(out: &mut impl Write, targets: &[String]) -> Result<Summary, MatrixError>
 }
 
 /// Writes each check's cargo command for `targets` to `out`, running none.
-fn list(out: &mut impl Write, targets: &[String]) -> io::Result<()> {
-    for target in covered(targets, DEFAULT_TARGETS[0]) {
+fn list(out: &mut impl Write, targets: &[String]) -> Result<(), MatrixError> {
+    // Named targets are the whole list, so only a bare list asks rustc for the host.
+    let host = if targets.is_empty() {
+        host_triple()?
+    } else {
+        String::new()
+    };
+    for target in covered(targets, &host) {
         for check in checks_for(&target) {
             writeln!(out, "cargo check --locked {}", check.arguments.join(" "))?;
         }
@@ -370,6 +377,18 @@ fn main() -> ExitCode {
     let given: Vec<String> = std::env::args().skip(1).collect();
     let listing = given.first().is_some_and(|first| first == "--list");
     let arguments: Vec<String> = given.into_iter().skip(usize::from(listing)).collect();
+    if let Some(flag) = arguments
+        .iter()
+        .find(|word| word.is_empty() || word.starts_with('-'))
+    {
+        let stderr = io::stderr();
+        let mut err = stderr.lock();
+        let _reported = writeln!(
+            err,
+            "check-target-matrix: {flag:?} is no target; usage: check-target-matrix [--list] [TARGET ...]"
+        );
+        return ExitCode::from(2);
+    }
     let stdout = io::stdout();
     let mut out = stdout.lock();
     if listing {

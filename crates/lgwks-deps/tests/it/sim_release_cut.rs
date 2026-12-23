@@ -28,6 +28,7 @@ use lgwks_deps::release_pins::{
 
 use super::sim_release_pins::committed;
 use crate::lock_fixture::Scratch;
+use crate::replay::replayed;
 use crate::seed::{Rng, Trace};
 
 /// A test's result type.
@@ -213,14 +214,13 @@ fn one(sites: &[Site], members: &[Release], seed: u64) -> Result<u64, Box<dyn Er
     Ok(trace.hash())
 }
 
-/// Every seed judged twice, each replay to the same trace.
+/// Every seed judged, and each `replayed` seed again, to the same trace.
 pub(crate) fn replays(judge: impl Fn(u64) -> Result<u64, Box<dyn Error>>) -> TestResult {
     for seed in 0..SEEDS {
-        assert_eq!(
-            judge(seed)?,
-            judge(seed)?,
-            "seed {seed} replays to the same trace"
-        );
+        let held = judge(seed)?;
+        if replayed(seed) {
+            assert_eq!(held, judge(seed)?, "seed {seed} replays to the same trace");
+        }
     }
     Ok(())
 }

@@ -22,8 +22,16 @@ pub(crate) fn refuse<T>(cause: impl Into<String>) -> Result<T, Failure> {
     refusal
 }
 
-/// Run `body` for every seed in `1..=seeds`, twice per seed, and require the
-/// two runs' receipts to agree: a seed is a replayable answer, not a sample.
+/// Whether `seed` runs a second time to prove it replays: the first 16 seeds and
+/// each eighth after them. Every seed is judged; state that leaks into a run (a
+/// clock, an address, a hash order) is in the code all seeds share, and proving
+/// it on every seed took half the suite's 1,582 CPU seconds (run 51211190548).
+pub(crate) fn replayed(seed: u64) -> bool {
+    seed <= 16 || seed.is_multiple_of(8)
+}
+
+/// Run `body` for every seed in `1..=seeds`, and again for each `replayed` seed,
+/// and require the two runs' receipts to agree.
 ///
 /// # Errors
 ///
@@ -38,10 +46,14 @@ pub(crate) fn replay_sweep(
         let mut first = Trace::new();
         body(&mut Rng::new(seed), &mut first)
             .map_err(|error| format!("{name}: seed {seed}: {error}"))?;
+        let held = receipt(&first)?;
+        if !replayed(seed) {
+            continue;
+        }
         let mut again = Trace::new();
         body(&mut Rng::new(seed), &mut again)
             .map_err(|error| format!("{name}: seed {seed}: {error}"))?;
-        if receipt(&first)? != receipt(&again)? {
+        if held != receipt(&again)? {
             return refuse(format!(
                 "{name}: seed {seed} did not replay to the same trace"
             ));

@@ -412,7 +412,13 @@ pub(crate) fn override_problems(manifest: &Manifest, name: &str, text: &str) -> 
     for (at, line) in logical_lines(text) {
         if can_owe(&line) {
             let job = jobs.get(at).copied().flatten();
-            found.extend(line_problems(manifest, name, job, at.saturating_add(1), &line));
+            found.extend(line_problems(
+                manifest,
+                name,
+                job,
+                at.saturating_add(1),
+                &line,
+            ));
         }
     }
     found

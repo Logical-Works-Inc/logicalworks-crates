@@ -332,6 +332,9 @@ mod sim_seed_draws;
 mod sim_skill_hygiene;
 #[cfg(feature = "sqlite")]
 mod sim_sqlite_first_open;
+/// The shipped `check-target-matrix` driven over fake rustc, rustup and cargo: which targets a run checks, each once.
+#[cfg(unix)]
+mod sim_target_matrix_run;
 /// The parity gate over trees whose release pins are switched off, built before, or hidden in spellings and files rule 4 may not read.
 #[cfg(unix)]
 mod sim_toolchain_adversary_gate;

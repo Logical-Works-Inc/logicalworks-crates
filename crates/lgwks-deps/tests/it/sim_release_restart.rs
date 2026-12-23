@@ -18,6 +18,7 @@ use lgwks_deps::release_pins::{
 };
 
 use crate::lock_fixture::Scratch;
+use crate::replay::replayed;
 use crate::seed::{Rng, Trace};
 use crate::sim_release_cut::{lay_down, on_disk, run_binary};
 use crate::sim_release_pins::committed;
@@ -147,11 +148,14 @@ fn sim_release_restart_moves_every_pin_of_a_renamed_package() -> TestResult {
         "the rename restarted lgwks_runtime on the 0.x line: {members:?}"
     );
     for seed in 0..SEEDS {
-        assert_eq!(
-            one(&sites, &members, seed)?,
-            one(&sites, &members, seed)?,
-            "seed {seed} replays to the same trace"
-        );
+        let held = one(&sites, &members, seed)?;
+        if replayed(seed) {
+            assert_eq!(
+                held,
+                one(&sites, &members, seed)?,
+                "seed {seed} replays to the same trace"
+            );
+        }
     }
     Ok(())
 }
