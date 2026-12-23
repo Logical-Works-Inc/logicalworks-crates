@@ -67,8 +67,7 @@ use std::future::Future;
 /// which aborts the rest. Blocking and local tasks are absent too: blocking
 /// work needs a non-preemptible owner. Enforced by `tests/it/rt_joinset.rs`
 /// (#415): joins at 100 to 100,000 tasks, a drop aborting a parked task (seen
-/// through its own drop), and by `tests/it/t22_process_surface.rs`: a consumer
-/// that calls `detach_all` is refused with `E0599`.
+/// through its own drop), and by the `detach_all` case of `t22_process_surface`.
 pub struct JoinSet<T> {
     /// The driver set kept private so callers cannot detach its tasks.
     inner: lgwks_deps::tokio::task::JoinSet<T>,
