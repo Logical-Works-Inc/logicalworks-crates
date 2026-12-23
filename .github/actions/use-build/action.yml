@@ -10,6 +10,9 @@ inputs:
 runs:
   using: composite
   steps:
+    # Which build `target` holds is read off the disk, never written after the fact: of the
+    # two names in the note, it is the one with no folder apart. So a step killed between
+    # any two lines leaves a state the next call reads right (sim_build_swap).
     - name: Put the build in place
       shell: bash
       env:
@@ -17,13 +20,26 @@ runs:
       run: |
         set -euo pipefail
         builds="${RUNNER_TEMP}/lgwks-builds"
-        if [ ! -d "${builds}/${KEY}" ]; then
+        note="${RUNNER_TEMP}/lgwks-build-note"
+        start="${RUNNER_TEMP}/lgwks-build-start"
+        case "${KEY}" in
+          "" | . | .. | */*) echo "'${KEY}' names no build, so target stays as it is"; exit 0 ;;
+        esac
+        # The build a job with none of its own started from is its own from then on.
+        if [ -f "${start}" ] && [ "$(cat "${start}")" = "${KEY}" ]; then KEY=own; fi
+        holds=""
+        if [ -d target ]; then
+          holds=own
+          if [ -f "${note}" ]; then
+            { IFS= read -r from; IFS= read -r to; } < "${note}"
+            if [ -d "${builds}/${to}" ]; then holds="${from}"; else holds="${to}"; fi
+          fi
+        fi
+        if [ "${holds}" = "${KEY}" ] || [ ! -d "${builds}/${KEY}" ]; then
           echo "${KEY}: no build apart, so target stays as it is"
           exit 0
         fi
-        now=own
-        if [ -f "${builds}/now" ]; then now="$(cat "${builds}/now")"; fi
-        if [ -d target ]; then mv target "${builds}/${now}"; fi
+        printf '%s\n%s\n' "${holds:-${KEY}}" "${KEY}" > "${note}"
+        if [ -n "${holds}" ]; then mv target "${builds}/${holds}"; fi
         mv "${builds}/${KEY}" target
-        printf '%s' "${KEY}" > "${builds}/now"
         echo "target holds ${KEY}"

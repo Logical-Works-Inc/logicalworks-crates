@@ -425,7 +425,14 @@ runs:
         WORKSPACE: ${{ inputs.workspace }}
       run: |
         set -euo pipefail
-        mv "${WORKSPACE}/target" "${RUNNER_TEMP}/lgwks-builds/${KEY}"
+        case "${KEY}" in
+          "" | . | .. | */* | own) echo "::error::'${KEY}' cannot name a build kept apart"; exit 1 ;;
+        esac
+        # A job that failed before it compiled saved an entry with no target.
+        if [ ! -d "${WORKSPACE}/target" ]; then echo "${KEY}: ${MATCHED} holds no target"; exit 0; fi
+        place="${RUNNER_TEMP}/lgwks-builds/${KEY}"
+        if [ -d "${place}" ]; then place="$(mktemp -d "${RUNNER_TEMP}/lgwks-again.XXXXXX")/target"; fi
+        mv "${WORKSPACE}/target" "${place}"
         echo "${KEY}: ${MATCHED}"
     - name: Restore the dependency build of ${{ inputs.also-cache-2 }}
       if: steps.own-build.outcome == 'success' && inputs.also-cache-2 != ''
@@ -446,7 +453,14 @@ runs:
         WORKSPACE: ${{ inputs.workspace }}
       run: |
         set -euo pipefail
-        mv "${WORKSPACE}/target" "${RUNNER_TEMP}/lgwks-builds/${KEY}"
+        case "${KEY}" in
+          "" | . | .. | */* | own) echo "::error::'${KEY}' cannot name a build kept apart"; exit 1 ;;
+        esac
+        # A job that failed before it compiled saved an entry with no target.
+        if [ ! -d "${WORKSPACE}/target" ]; then echo "${KEY}: ${MATCHED} holds no target"; exit 0; fi
+        place="${RUNNER_TEMP}/lgwks-builds/${KEY}"
+        if [ -d "${place}" ]; then place="$(mktemp -d "${RUNNER_TEMP}/lgwks-again.XXXXXX")/target"; fi
+        mv "${WORKSPACE}/target" "${place}"
         echo "${KEY}: ${MATCHED}"
     # With no build of its own to put back, the job starts from the second one.
     - name: Put the job's own dependency build back
@@ -457,13 +471,14 @@ runs:
         WORKSPACE: ${{ inputs.workspace }}
       run: |
         set -euo pipefail
-        for build in own "${KEY}"; do
-          if [ -d "${RUNNER_TEMP}/lgwks-builds/${build}" ]; then
-            mv "${RUNNER_TEMP}/lgwks-builds/${build}" "${WORKSPACE}/target"
-            echo "target holds ${build}"
-            break
-          fi
-        done
+        builds="${RUNNER_TEMP}/lgwks-builds"
+        if [ -d "${builds}/own" ]; then
+          mv "${builds}/own" "${WORKSPACE}/target"
+        elif [ -d "${builds}/${KEY}" ]; then
+          printf '%s' "${KEY}" > "${RUNNER_TEMP}/lgwks-build-start"
+          mv "${builds}/${KEY}" "${WORKSPACE}/target"
+          echo "no build of the job's own: it starts from ${KEY}"
+        fi
     # A layer compiled against one dependency build fails over another with
     # E0463: main 843d85c2 saved its layer 27 s before its dependency build,
     # and every queue row between laid it over the older build its fallback

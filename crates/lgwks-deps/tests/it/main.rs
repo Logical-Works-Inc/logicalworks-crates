@@ -140,6 +140,12 @@ mod dependabot_rig;
 #[path = "../support/ws_layer_world.rs"]
 mod ws_layer_world;
 
+/// A runner's checkout and temp folder, the dependency builds laid in them, and a model of where
+/// each build should be.
+#[cfg(unix)]
+#[path = "../support/swap_world.rs"]
+mod swap_world;
+
 mod gate_consumer;
 mod gate_ownership;
 /// The doc tests held off the one critical path, by the shipped parity binary.
@@ -172,6 +178,12 @@ mod sim_run_reaper;
 mod sim_advisories_audit;
 mod sim_advisories_cli;
 mod sim_agent_start_page;
+/// A dependency build named for the job's own or for a path.
+#[cfg(unix)]
+mod sim_build_names;
+/// The swap that puts one dependency build in `target` and keeps the others apart.
+#[cfg(unix)]
+mod sim_build_swap;
 /// The runtime census held to its own totals and to the source tree.
 mod sim_census_runtime;
 /// `check`'s report layer held fail-closed in both output modes.
