@@ -176,6 +176,9 @@ mod ambiguous_commit;
 #[cfg(all(feature = "edge", feature = "ephemeral"))]
 #[cfg(any(not(lwc_it_group), lwc_it_group = "g7"))]
 mod app;
+#[cfg(all(feature = "edge", feature = "ephemeral"))]
+#[cfg(any(not(lwc_it_group), lwc_it_group = "g7"))]
+mod app_routing;
 #[cfg(any(not(lwc_it_group), lwc_it_group = "g4"))]
 mod approval;
 #[cfg(all(feature = "edge", feature = "script"))]

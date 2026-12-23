@@ -68,12 +68,13 @@ impl Rig {
     fn start(observer: Observer, bound: usize) -> Outcome<Self> {
         let app = counting();
         let authenticator = app.authenticator.clone();
-        let routes = app.route_names();
+        let routes = app.route_table();
         let host = app.start(4, 4_096)?;
         let clock = Clock::virtual_at(Duration::ZERO);
-        let observing = Observing::start(routes, clock, observer, bound)?;
+        let observing = Observing::start(Arc::clone(&routes), clock, observer, bound)?;
         let edge = Arc::new(Edge::new(
             &host,
+            routes,
             authenticator,
             None,
             CancellationToken::new(),
