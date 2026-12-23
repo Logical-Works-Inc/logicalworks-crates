@@ -16,7 +16,7 @@
 //! mismatch resolving <Courier as Execute>::Input == u16` — rather than a
 //! downcast miss discovered on a tick.
 //!
-//! `an_action_that_takes_another_type_is_refused_with_e0271` (`tests/it/t02_compile_surface.rs`) holds
+//! `a_source_condition_action_mismatch_is_refused_t02` (`tests/it/t02_compile_surface.rs`) holds
 //! it: a consumer crate declares an action whose `Input` is `u32` against a source that produces `u16`,
 //! and the compiler refuses it with `E0271`.
 //!

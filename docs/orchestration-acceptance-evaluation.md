@@ -24,8 +24,7 @@ Every row now names its tests in `docs/acceptance/t-rows.toml`, among them
 `crates/lgwks-runtime/tests/it/durable_dispatch.rs` and
 `crates/lgwks-runtime/tests/it/process_ownership.rs`, and the design they enforce is
 described in [effect-kernel.md](effect-kernel.md). **T22's tests are** in `crates/lgwks-runtime/tests/it/t22_process_surface.rs`
-(`public_process_description_rejects_direct_execution_t22`,
-`the_guaranteed_task_set_does_not_expose_detach_all` and
+(`public_process_description_rejects_direct_execution_t22` and
 `supervisor_is_the_sanctioned_process_runner`). Those are unit and
 integration journeys against the public surface. The acceptance campaign ran them
 at `dfc13a96`, and no row in the spec is marked accepted.

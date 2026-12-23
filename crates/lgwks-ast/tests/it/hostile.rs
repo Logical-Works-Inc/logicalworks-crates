@@ -42,8 +42,6 @@ use std::error::Error;
 
 #[cfg(feature = "lang-md")]
 use std::io::Write;
-#[cfg(feature = "lang-md")]
-use std::time::Duration;
 
 #[cfg(feature = "lang-md")]
 use crate::seed::Rng;

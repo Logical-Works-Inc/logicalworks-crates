@@ -2,20 +2,8 @@
 //! binding must be refused by the compiler, and the equivalent local
 //! borrowed/non-`Send` program must compile *and* run.
 //!
-//! | Test | What it pins |
-//! |---|---|
-//! | `a_correct_local_borrowed_non_send_consumer_compiles` | the probe harness can compile a valid consumer, so a negative probe cannot be a missing-dependency failure in disguise |
-//! | `a_source_condition_action_mismatch_is_refused_t02` | the typed chain builder refuses a condition/action that do not read the source's output |//! | `an_action_that_takes_another_type_is_refused_with_e0271` | an action whose `Input` is not the source's output is refused with `E0271` |
-//! | `a_cross_schema_result_binding_is_refused` | binding a `Report<T>` from one schema into a `Report<U>` is a type error |
-//! | `a_local_borrowed_non_send_body_runs_on_the_host` | an `Rc<RefCell<_>>`-holding body over a borrowed `&[u8]`, with an await in the middle, compiles and runs |
-//!
-//! # Why the probes are separate crates
-//!
-//! A compile-fail assertion cannot live in this test binary: this file must keep
-//! compiling. So each negative case is type-checked as a real downstream
-//! consumer by [`compile_probe`], against the workspace lockfile, and paired
-//! with a positive probe that must compile cleanly — otherwise a probe that
-//! failed for a missing dependency would read as the intended refusal.
+//! A refusal cannot be written in this test binary, which must keep compiling,
+//! so [`assert_verdicts`] type-checks each case as a downstream consumer.
 
 #![cfg(feature = "script")]
 
@@ -25,10 +13,7 @@ use std::rc::Rc;
 use lgwks_runtime::script::{FlowError, Scope};
 use lgwks_runtime::task::{Disposition, Host, Report, task};
 
-// The compile-probe harness, shared with `t22_process_surface`.
-use crate::compile;
-
-use compile::{assert_bound_refused, assert_compiles, assert_refused_for, compile_probe};
+use crate::compile::{Case, assert_verdicts};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -163,46 +148,28 @@ fn main() {
 }
 "#;
 
-/// A valid consumer must compile, so a neighbouring negative probe that failed
-/// for a missing dependency cannot be mistaken for the intended refusal.
-#[test]
-fn a_correct_local_borrowed_non_send_consumer_compiles() -> TestResult {
-    let output = compile_probe("t02-positive", "", POSITIVE_CONSUMER)?;
-    assert_compiles(&output);
-    Ok(())
-}
-
-/// A source/condition/action type mismatch in the typed chain builder is a
-/// compile error, not a downcast miss at tick time.
+/// A type mismatch in the typed chain, or a result bound into another schema, is
+/// a compile error and not a downcast miss discovered on a tick.
+///
+/// Which code rustc files the condition's unmet bound under is the toolchain's
+/// choice (E0277 on stable, E0271 on the nightly), so that case holds the bound
+/// with its generics and not the code (ADR 0066).
 #[test]
 fn a_source_condition_action_mismatch_is_refused_t02() -> TestResult {
-    let output = compile_probe("t02-chain-mismatch", "", MISMATCHED_CHAIN)?;
-    // The condition reads `String` while the source yields `u32`, so the
-    // `Evaluate<S::Output>` bound is unsatisfied. Which code rustc files it
-    // under is the toolchain's choice (E0277 on stable, E0271 on the nightly),
-    // so the test holds the bound, not the code (ADR 0066).
-    assert_bound_refused(&output, "Evaluate");
-    Ok(())
-}
-
-/// An action that takes another type than its source produces is a compile error, `E0271`, not a
-/// downcast miss discovered on a tick.
-#[test]
-fn an_action_that_takes_another_type_is_refused_with_e0271() -> TestResult {
-    let output = compile_probe("t02-action-mismatch", "", MISMATCHED_ACTION)?;
-    // `Courier::Input` is `u32` where the source's output is `u16`: a type mismatch resolving
-    // the associated type, which rustc reports as E0271 naming `Input`.
-    assert_refused_for(&output, "E0271", "Input");
-    Ok(())
-}
-
-/// Binding a result from one schema into another is a type error.
-#[test]
-fn a_cross_schema_result_binding_is_refused() -> TestResult {
-    let output = compile_probe("t02-cross-schema", "", CROSS_SCHEMA_BINDING)?;
-    // `host.run` yields `Report<String>`; the annotation asks for `Report<u32>`.
-    assert_refused_for(&output, "E0308", "Report");
-    Ok(())
+    assert_verdicts(
+        "check",
+        &[],
+        &[
+            Case::compiles("positive_consumer", POSITIVE_CONSUMER),
+            Case::refused("condition", MISMATCHED_CHAIN, &["error[E", "Evaluate<"]),
+            Case::refused("action", MISMATCHED_ACTION, &["error[E0271]", "Input"]),
+            Case::refused(
+                "cross_schema",
+                CROSS_SCHEMA_BINDING,
+                &["error[E0308]", "Report"],
+            ),
+        ],
+    )
 }
 
 /// The equivalent correct program — an `Rc<RefCell<_>>` body over a borrowed

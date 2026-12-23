@@ -34,7 +34,7 @@ id = "T02"
 requires = "DX-04/05"
 row = "Compile-fail source/condition/action mismatch and cross-schema result binding; equivalent correct local borrowed/non-Send program compiles and runs."
 state = "present"
-gap = "The Windows job runs only the row-named `_tNN` tests (its 5-minute bound), so this receipt covers 1 of the 4 tests `t-rows.toml` names for the row; the others are receipted on Linux."
+gap = "The Windows job runs only the row-named `_tNN` tests (its 5-minute bound), so this receipt covers 1 of the 2 tests `t-rows.toml` names for the row; the others are receipted on Linux."
 tests = [
   "it::t02_compile_surface::a_source_condition_action_mismatch_is_refused_t02",
 ]
@@ -253,7 +253,7 @@ id = "T22"
 requires = "DX-10"
 row = "External consumer cannot execute a public process description via `spawn`, `status`, `output`, mutable engine handle or Deref escape. Exercise the sanctioned path positively."
 state = "present"
-gap = "The Windows job runs only the row-named `_tNN` tests (its 5-minute bound), so this receipt covers 2 of the 10 tests `t-rows.toml` names for the row; the others are receipted on Linux."
+gap = "The Windows job runs only the row-named `_tNN` tests (its 5-minute bound), so this receipt covers 2 of the 4 tests `t-rows.toml` names for the row; the others are receipted on Linux."
 tests = [
   "it::t_rows_default::without_the_process_feature_a_process_description_is_unnameable_t22",
   "it::sim_t_rows_default::subject_names_validate_identically_for_every_seed_t22",

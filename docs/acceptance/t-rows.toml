@@ -43,8 +43,6 @@ state = "exercised"
 gap = ""
 tests = [
   "it::t02_compile_surface::a_source_condition_action_mismatch_is_refused_t02",
-  "it::t02_compile_surface::a_cross_schema_result_binding_is_refused",
-  "it::t02_compile_surface::a_correct_local_borrowed_non_send_consumer_compiles",
   "it::t02_compile_surface::a_local_borrowed_non_send_body_runs_on_the_host",
 ]
 
@@ -346,12 +344,6 @@ state = "exercised"
 gap = ""
 tests = [
   "it::t22_process_surface::public_process_description_rejects_direct_execution_t22",
-  "it::t22_process_surface::a_process_description_cannot_report_a_status",
-  "it::t22_process_surface::a_process_description_cannot_produce_output",
-  "it::t22_process_surface::a_process_description_exposes_no_mutable_engine_handle",
-  "it::t22_process_surface::a_process_description_cannot_deref_to_an_engine",
-  "it::t22_process_surface::the_readable_description_surface_compiles_for_an_external_consumer",
-  "it::t22_process_surface::the_sanctioned_runner_accepts_the_same_description",
   "it::t22_process_surface::supervisor_is_the_sanctioned_process_runner",
   "it::t_rows_default::without_the_process_feature_a_process_description_is_unnameable_t22",
   "it::sim_t_rows_default::subject_names_validate_identically_for_every_seed_t22",

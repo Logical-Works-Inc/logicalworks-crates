@@ -90,5 +90,5 @@ Refines ADR 0029 (the verdict runs in this repository) and ADR 0116 (the job rep
   macOS controls.
 - `gate_runner::a_pull_request_runs_the_fast_gates_and_main_runs_every_gate`: the `LCI_GATES` expression.
 - `gate_runner::adr_0118_cites_only_tests_that_exist`: each test this record cites in `gate_runner.rs` exists.
-- `workflow_idle_sleeps::the_logical_ci_verdict_never_fails_the_job`: every step continues on error and the engine
+- `logical_ci_job::the_logical_ci_verdict_never_fails_the_job`: every step continues on error and the engine
   runs only after its seal verifies.

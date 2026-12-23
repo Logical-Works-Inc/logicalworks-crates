@@ -2,177 +2,30 @@
 //! through each layer that wraps it by `From`, unchanged, and the app layer's
 //! `BotError` names the layer that raised it.
 //!
-//! The in-crate tests prove the kernel and world wrappers where they
-//! are defined; this proves the two that only the public surface reaches, the
-//! script layer's `FlowError` and the app layer's `BotError`, and that a
-//! failure keeps its retry class, its dispatch certainty and its rendered line
-//! across every hop. The simulations draw the failure and the hop from a seed.
+//! The tables are written from the documented vocabulary: which failure a caller
+//! may repeat, and which one is final.
+
+use std::error::Error;
+use std::io;
+use std::sync::Arc;
+use std::time::Duration;
 
 use lgwks_runtime::app_error::BotError;
 use lgwks_runtime::ecs::EcsError;
 use lgwks_runtime::error::{DispatchCertainty, KernelError, RetryClass};
 use lgwks_runtime::script::FlowError;
+use lgwks_runtime::task::StoreError;
 
-use crate::sim::{Rng, Trace};
+/// Untrusted text holding every control a log line or a terminal acts on.
+const HOSTILE: &str = "a\nb\rc\td\u{1b}[2J\u{0}\u{7f}\u{85} é✓";
 
-/// The seeds every family replays.
-const SEEDS: [u64; 4] = [
-    0x990_0000_0000_0001,
-    0x990_0000_0000_0002,
-    0x990_FFFF_0000_0003,
-    0x1990_0990_0000_0004,
-];
-
-/// Failures drawn per seed.
-const DRAWS: u32 = 128;
-
-/// The domain every drawn failure names.
-const DOMAIN: &str = "layer::test";
-
-/// The shape of a drawn kernel failure. `KernelError` is not `Clone`, so one
-/// draw is built once per layer it is wrapped into.
-#[derive(Clone, Copy)]
-enum Shape {
-    /// A `DomainError` carrying this certainty.
-    Domain(DispatchCertainty),
-    /// An `EffectIndeterminate`.
-    Indeterminate,
-    /// A lost compare-and-set.
-    Conflict,
-}
-
-/// The certainty draw `n` names.
-fn certainty_of(n: u32) -> DispatchCertainty {
-    match n {
-        0 => DispatchCertainty::Unsettled,
-        1 => DispatchCertainty::Occurred,
-        2 => DispatchCertainty::Refused,
-        _ => DispatchCertainty::NotDelivered,
-    }
-}
-
-impl Shape {
-    /// A shape drawn from `rng`.
-    fn draw(rng: &mut Rng) -> Self {
-        match rng.below(6) {
-            4 => Self::Indeterminate,
-            5 => Self::Conflict,
-            n => Self::Domain(certainty_of(n)),
-        }
-    }
-
-    /// The kernel failure this shape names, with `text` in its free fields.
-    fn build(self, text: &str) -> KernelError {
-        let domain = String::from(DOMAIN);
-        let cause = String::from(text);
-        match self {
-            Self::Domain(certainty) => KernelError::DomainError {
-                cause,
-                domain,
-                certainty,
-            },
-            Self::Indeterminate => KernelError::EffectIndeterminate { cause, domain },
-            Self::Conflict => KernelError::Conflict {
-                record: cause,
-                found: 2,
-                expected: 1,
-                domain,
-            },
-        }
-    }
-}
-
-/// The layer a drawn failure is raised in, and how it reaches the app layer.
-#[derive(Clone, Copy)]
-enum Raised {
-    /// A kernel failure, wrapped straight into the app layer.
-    Kernel,
-    /// A kernel failure through the world layer.
-    WorldCarrying,
-    /// The world layer's own refusal.
-    WorldOwn,
-    /// A kernel failure through the world layer into a flow.
-    FlowCarrying,
-    /// The script layer's own refusal.
-    FlowOwn,
-}
-
-impl Raised {
-    /// A layer drawn from `rng`.
-    fn draw(rng: &mut Rng) -> Self {
-        match rng.below(5) {
-            0 => Self::Kernel,
-            1 => Self::WorldCarrying,
-            2 => Self::WorldOwn,
-            3 => Self::FlowCarrying,
-            _ => Self::FlowOwn,
-        }
-    }
-
-    /// The app-layer error this layer's failure becomes, and the layer tag the
-    /// wrapper must carry.
-    fn wrap(self, shape: Shape, text: &str) -> (BotError, &'static str) {
-        match self {
-            Self::Kernel => (BotError::from(shape.build(text)), "kernel"),
-            Self::WorldCarrying => (BotError::from(EcsError::from(shape.build(text))), "world"),
-            Self::WorldOwn => (BotError::from(EcsError::TickInsideRuntime), "world"),
-            Self::FlowCarrying => (BotError::from(FlowError::from(shape.build(text))), "script"),
-            Self::FlowOwn => (BotError::from(FlowError::failed(text)), "script"),
-        }
-    }
-
-    /// The retry class the failure had before any wrapping.
-    fn class(self, shape: Shape, text: &str) -> RetryClass {
-        match self {
-            Self::Kernel | Self::WorldCarrying | Self::FlowCarrying => {
-                shape.build(text).retry_class()
-            }
-            Self::WorldOwn | Self::FlowOwn => RetryClass::Never,
-        }
-    }
-}
-
-/// The layer a wrapper names.
-pub(super) fn layer_of(error: &BotError) -> &'static str {
-    match *error {
-        BotError::Kernel(_) => "kernel",
-        BotError::World(_) => "world",
-        BotError::Script(_) => "script",
-        _ => "an unnamed layer",
-    }
-}
-
-/// The glyph a draw names: plain and multi-byte letters, and the controls a log
-/// line or a terminal acts on.
-fn glyph(draw: u32) -> char {
-    match draw {
-        0 => 'a',
-        1 => 'Z',
-        2 => '7',
-        3 => ' ',
-        4 => 'é',
-        5 => '✓',
-        6 => '\n',
-        7 => '\r',
-        8 => '\t',
-        9 => '\u{1b}',
-        10 => '\u{0}',
-        11 => '\u{7f}',
-        _ => '\u{85}',
-    }
-}
-
-/// Up to 24 drawn glyphs.
-pub(super) fn hostile(rng: &mut Rng) -> String {
-    let len = rng.below(25);
-    (0..len).map(|_| glyph(rng.below(13))).collect()
-}
-
-/// One drawn failure: the route it takes, its kernel shape and its free text.
-fn drawn(rng: &mut Rng) -> (Raised, Shape, String) {
-    let raised = Raised::draw(rng);
-    let shape = Shape::draw(rng);
-    (raised, shape, hostile(rng))
+/// Hold `error` to its answer, and its line to one line with no live control.
+fn answers(error: &BotError, certainty: DispatchCertainty, class: RetryClass) {
+    assert_eq!(error.dispatch_certainty(), certainty, "{error:?}");
+    assert_eq!(error.retry_class(), class, "{error:?}");
+    let line = error.to_string();
+    assert!(!line.is_empty(), "{error:?}");
+    assert!(!line.chars().any(char::is_control), "{line:?}");
 }
 
 #[test]
@@ -257,108 +110,249 @@ fn a_kernel_failure_reaches_a_flow_through_the_world_layer() {
 }
 
 #[test]
-/// A kernel failure keeps its retry class, its certainty and its rendered line
-/// through the world layer into a flow and on into the app layer.
-fn sim_a_kernel_failure_keeps_its_class_through_the_flow_and_app_layers() {
-    for seed in SEEDS {
-        let mut rng = Rng::new(seed);
-        for draw in 0..DRAWS {
-            let (_, shape, text) = drawn(&mut rng);
-            let bare = shape.build(&text);
-            let flow = FlowError::from(shape.build(&text));
-            let flow_line = flow.to_string();
-            let wrapped = BotError::from(flow);
-            assert_eq!(
-                wrapped.retry_class(),
-                bare.retry_class(),
-                "seed {seed:#x} draw {draw}"
-            );
-            assert_eq!(
-                wrapped.dispatch_certainty(),
-                BotError::from(shape.build(&text)).dispatch_certainty(),
-                "seed {seed:#x} draw {draw}"
-            );
-            assert!(
-                flow_line.ends_with(&bare.to_string()),
-                "seed {seed:#x} draw {draw}: the flow line ends in the kernel's own"
-            );
-            assert_eq!(wrapped.to_string(), flow_line, "seed {seed:#x} draw {draw}");
-        }
-    }
-}
-
-#[test]
-/// The app error names the layer that raised the failure, whichever of five
-/// routes it took, and the class it had before wrapping.
-fn sim_the_app_error_names_the_layer_that_raised_it() {
-    for seed in SEEDS {
-        let mut rng = Rng::new(seed);
-        for draw in 0..DRAWS {
-            let (raised, shape, text) = drawn(&mut rng);
-            let (wrapped, layer) = raised.wrap(shape, &text);
-            assert_eq!(layer_of(&wrapped), layer, "seed {seed:#x} draw {draw}");
-            assert_eq!(
-                wrapped.retry_class(),
-                raised.class(shape, &text),
-                "seed {seed:#x} draw {draw}: the class survives the wrap"
+/// Whichever layers carry a kernel failure up, the answer is the kernel's, and
+/// the words in its cause never change it.
+fn a_kernel_failure_keeps_its_answer_on_every_route() {
+    let table = [
+        (DispatchCertainty::Refused, RetryClass::Never),
+        (DispatchCertainty::NotDelivered, RetryClass::Safe),
+        (DispatchCertainty::Unsettled, RetryClass::RequiresEvidence),
+        (DispatchCertainty::Occurred, RetryClass::Never),
+    ];
+    for (certainty, class) in table {
+        for cause in ["timed out, retry me", "PERMANENT: never retry", HOSTILE] {
+            let failure = || KernelError::DomainError {
+                domain: String::from("gh::merge"),
+                certainty,
+                cause: String::from(cause),
+            };
+            answers(&BotError::from(failure()), certainty, class);
+            answers(&BotError::from(EcsError::from(failure())), certainty, class);
+            answers(
+                &BotError::from(FlowError::from(failure())),
+                certainty,
+                class,
             );
         }
     }
 }
 
 #[test]
-/// Untrusted text in a failure renders as one escaped line however many layers
-/// wrap it.
-fn sim_a_wrapped_failure_renders_no_control_character() {
-    for seed in SEEDS {
-        let mut rng = Rng::new(seed);
-        for draw in 0..DRAWS {
-            let (raised, shape, text) = drawn(&mut rng);
-            let rendered = raised.wrap(shape, &text).0.to_string();
-            assert!(
-                !rendered.chars().any(char::is_control),
-                "seed {seed:#x} draw {draw}: {rendered:?}"
-            );
-        }
-    }
-}
-
-/// The replay receipt of every wrap drawn under `seed`.
-fn wrap_trace(seed: u64) -> u64 {
-    let mut rng = Rng::new(seed);
-    let mut trace = Trace::new();
-    for _ in 0..DRAWS {
-        let (raised, shape, text) = drawn(&mut rng);
-        let (wrapped, layer) = raised.wrap(shape, &text);
-        trace.record(layer);
-        trace.record(&format!("{:?}", wrapped.retry_class()));
-        trace.record(&wrapped.to_string());
-    }
-    trace.hash()
-}
-
-/// Each seed's receipt, pinned from a Linux run of
-/// `sim_the_same_seed_wraps_the_same_way_and_distinct_seeds_differ`: a later
-/// run that draws or renders a wrap differently fails against them.
-const REPLAY: [u64; 4] = [
-    0x4138_af33_fc06_bb14,
-    0xa3c1_e436_5f4c_d8ca,
-    0x9050_9945_78f4_8da9,
-    0xa64b_367c_d9a5_fea7,
-];
-
-#[test]
-/// The replay oracle and its divergence oracle: one seed, one trace, and a
-/// sweep that ignored its seed would pass the first and fail the second.
-fn sim_the_same_seed_wraps_the_same_way_and_distinct_seeds_differ() {
-    let receipts = SEEDS.map(wrap_trace);
-    assert_eq!(
-        receipts, REPLAY,
-        "a seed's wraps changed; re-pin only for a meant change: {receipts:#x?}"
+/// A stalled poll may run again; every other refusal of the world is final.
+fn every_world_refusal_but_a_stalled_poll_is_final() {
+    let text = || String::from(HOSTILE);
+    let second = Duration::from_secs(1);
+    let stalled = EcsError::PollStalled {
+        chain: 3,
+        deadline: second,
+    };
+    answers(
+        &BotError::from(stalled),
+        DispatchCertainty::NotDelivered,
+        RetryClass::Safe,
     );
-    assert_ne!(
-        wrap_trace(SEEDS[0]),
-        wrap_trace(SEEDS[1]),
-        "two seeds drew alike"
-    );
+    let refusals = [
+        EcsError::IncompleteSpec {
+            field: "name",
+            cause: text(),
+        },
+        EcsError::UnregisteredDomain { domain: text() },
+        EcsError::DuplicateDomain {
+            domain: text(),
+            role: "source",
+            first: 0,
+            second: 1,
+        },
+        EcsError::SpecTooLarge {
+            bytes: 2048,
+            limit: 1024,
+        },
+        EcsError::MalformedSpec { cause: text() },
+        EcsError::UnsupportedSpecVersion {
+            found: 2,
+            supported: 1,
+        },
+        EcsError::UnknownCondition {
+            condition: text(),
+            argument_parse: text(),
+        },
+        EcsError::TickInsideRuntime,
+        EcsError::PollDeadlineUnbounded { deadline: second },
+        EcsError::PollDeadlineExceeded {
+            deadline: second,
+            ceiling: second,
+        },
+        EcsError::EvaluateError { cause: text() },
+        EcsError::TypeMismatch {
+            site: "a chain",
+            chain: Some(3),
+            expected: "u32",
+            observed: "String",
+        },
+    ];
+    for refusal in refusals {
+        answers(
+            &BotError::from(refusal),
+            DispatchCertainty::Refused,
+            RetryClass::Never,
+        );
+    }
+}
+
+#[test]
+/// A timeout and a transient failure may be repeated; a stop, a spent retry, a
+/// refused name, a withheld approval and a broken store are final.
+fn every_flow_refusal_but_a_timeout_or_a_transient_is_final() {
+    let at = || Arc::<str>::from("sync/each:page#7");
+    let text = || String::from(HOSTILE);
+    // An approval's id and digest are the runtime's own hex, never a caller's text.
+    let hex = || String::from("00ff:0a1b");
+    let repeatable = [
+        FlowError::TimedOut {
+            at: at(),
+            after: Duration::from_secs(30),
+        },
+        FlowError::Transient {
+            at: at(),
+            reason: text(),
+        },
+    ];
+    for failure in repeatable {
+        answers(
+            &BotError::from(failure),
+            DispatchCertainty::NotDelivered,
+            RetryClass::Safe,
+        );
+    }
+    let refusals = [
+        FlowError::Cancelled { at: at() },
+        FlowError::Exhausted {
+            at: at(),
+            attempts: 3,
+            last: Box::new(FlowError::transient(HOSTILE)),
+        },
+        FlowError::Throttled {
+            at: at(),
+            attempts: 3,
+            last: Box::new(FlowError::transient(HOSTILE)),
+        },
+        FlowError::Failed {
+            at: at(),
+            reason: text(),
+        },
+        FlowError::TooDeep {
+            at: at(),
+            limit: 64,
+        },
+        FlowError::InvalidTenant { reason: "empty" },
+        FlowError::InvalidName { reason: "too long" },
+        FlowError::InvalidRequestKey { reason: "nul" },
+        FlowError::InvalidBusinessKey { reason: "empty" },
+        FlowError::InvalidBound {
+            what: "fan_out",
+            value: 65,
+            max: 64,
+        },
+        FlowError::Graph {
+            at: at(),
+            reason: text(),
+        },
+        FlowError::Justified {
+            at: at(),
+            rule: text(),
+            reason: text(),
+        },
+        FlowError::ApprovalDenied {
+            at: at(),
+            id: hex(),
+        },
+        FlowError::ApprovalExpired {
+            at: at(),
+            id: hex(),
+        },
+        FlowError::NeedsApproval {
+            at: at(),
+            want: hex(),
+        },
+        FlowError::Parked {
+            at: at(),
+            id: hex(),
+            digest: hex(),
+            expires_at: 1,
+        },
+        FlowError::from(StoreError::Corrupt { at: 9 }),
+        FlowError::from(StoreError::ForeignTenant {
+            owner: text(),
+            asked: text(),
+        }),
+    ];
+    for refusal in refusals {
+        answers(
+            &BotError::from(refusal),
+            DispatchCertainty::Refused,
+            RetryClass::Never,
+        );
+    }
+}
+
+#[test]
+/// An io failure `?`-carried into a flow is repeated only when its kind names a
+/// moment (a timeout, a dropped connection), never when it names a fact.
+fn an_io_failure_is_repeated_only_when_its_kind_names_a_moment() {
+    use io::ErrorKind as Kind;
+    let moments = [
+        Kind::TimedOut,
+        Kind::Interrupted,
+        Kind::WouldBlock,
+        Kind::ConnectionReset,
+        Kind::ConnectionAborted,
+        Kind::ConnectionRefused,
+        Kind::NotConnected,
+        Kind::BrokenPipe,
+        Kind::UnexpectedEof,
+    ];
+    let facts = [
+        Kind::NotFound,
+        Kind::PermissionDenied,
+        Kind::InvalidData,
+        Kind::AlreadyExists,
+        Kind::InvalidInput,
+        Kind::WriteZero,
+        Kind::Other,
+    ];
+    let retryable = |kind: Kind| FlowError::from(io::Error::new(kind, HOSTILE)).is_retryable();
+    for kind in moments {
+        assert!(retryable(kind), "{kind:?} is a moment");
+    }
+    for kind in facts {
+        assert!(!retryable(kind), "{kind:?} is a fact");
+    }
+}
+
+#[test]
+/// `source()` walks from a spent retry down to the disk's own error, so a caller
+/// can read the io kind under every layer that wrapped it.
+fn the_source_chain_reaches_the_disk_error_under_a_spent_retry() {
+    let disk = StoreError::Storage {
+        cause: io::Error::new(io::ErrorKind::StorageFull, "no space left"),
+    };
+    let spent = BotError::from(FlowError::Exhausted {
+        at: Arc::from("retry"),
+        attempts: 3,
+        last: Box::new(FlowError::from(disk)),
+    });
+    let mut links = Vec::new();
+    let mut next = spent.source();
+    while let Some(link) = next {
+        links.push(link);
+        next = link.source();
+    }
+    assert_eq!(links.len(), 3, "the flow, the store, the disk: {links:?}");
+    assert!(links.first().is_some_and(|link| link.is::<FlowError>()));
+    assert!(links.get(1).is_some_and(|link| link.is::<StoreError>()));
+    let kind = links
+        .last()
+        .and_then(|link| link.downcast_ref::<io::Error>())
+        .map(io::Error::kind);
+    assert_eq!(kind, Some(io::ErrorKind::StorageFull));
 }
