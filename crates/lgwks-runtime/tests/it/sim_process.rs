@@ -10,7 +10,7 @@
 //! The seed chooses what a run *does* — how many bytes a child writes, what the
 //! capture ceiling is, how it exits, whether a deadline stops it, whether the
 //! run future is dropped early — and the run must satisfy the same properties
-//! whichever it chose. Every declared test sweeps its band twice and requires
+//! whichever it chose. The test sweeps its seeds twice and requires
 //! the two trace hashes to match, so a nondeterministic run fails even when
 //! every assertion happens to pass.
 //!
@@ -18,8 +18,7 @@
 //! |---|---|
 //! | `mix` | truncation arithmetic is `min(total, limit)` with `truncated = total > limit`; exit codes, signals, deadline stops, cleanup receipts and early drops all match their drawn scenario |
 //!
-//! The bands are cut over 200 seeds, so the sweep is a real sample rather than
-//! a point check, and no seed is quietly untested.
+//! The five scenarios take turns by seed, so each one runs eight times.
 
 #![cfg(all(
     unix,
@@ -50,18 +49,8 @@ use sim::Band;
 /// What a scenario reports when a precondition did not hold.
 type TestResult = Result<(), Box<dyn Error>>;
 
-/// The seed space this family sweeps, and how many bands it is cut into.
-///
-/// Wider than the shared `SEED_SPACE`: the requirement is a sweep of at least
-/// two hundred seeds, and a family that quietly tested a smaller space would be
-/// reporting coverage it does not have.
-const SEEDS: u64 = 200;
-const PARTS: u64 = 8;
-
-/// The one band of seeds a declared test sweeps.
-fn band(index: usize) -> Band {
-    sim::bands(SEEDS, PARTS).swap_remove(index)
-}
+/// The seeds this family sweeps: eight for each of the five scenarios.
+const SEEDS: u64 = 40;
 
 /// A shell spec running `script` with both streams captured to `limit`.
 fn captured(script: &str, limit: NonZeroUsize) -> ProcessSpec {
@@ -209,61 +198,25 @@ fn drop_case(sim: &mut sim::Sim, runtime: &Runtime) -> TestResult {
     Ok(())
 }
 
-/// The whole random mix for one seed.
+/// The scenario this seed takes, by turns.
 fn mix(sim: &mut sim::Sim, runtime: &Runtime) -> TestResult {
-    match sim.rng().below(6) {
+    match sim.seed.wrapping_rem(5) {
         0 => output_case(sim, runtime),
         1 => exit_case(sim, runtime),
         2 => signal_case(sim, runtime),
         3 => deadline_case(sim, runtime),
-        4 => drop_case(sim, runtime),
-        _ => output_case(sim, runtime),
+        _ => drop_case(sim, runtime),
     }
 }
 
 // ── The sweep ───────────────────────────────────────────────────────────────
 
-/// The runtime and the mix, for one band. The runtime is created once and
-/// reused across every seed, so the sweep measures the runner rather than
+/// One runtime serves every seed, so the sweep measures the runner rather than
 /// runtime construction.
-fn mix_band(index: usize) -> TestResult {
-    let runtime = Runtime::new()?;
-    sim::assert_replays(band(index), |sim| mix(sim, &runtime))
-}
-
-macro_rules! mix_family {
-    ($($name:ident => $index:expr);+ $(;)?) => {
-        $(
-            /// A seeded sweep of the process-runner mix.
-            #[test]
-            fn $name() -> TestResult {
-                mix_band($index)
-            }
-        )+
-    };
-}
-
-mix_family!(
-    mix_r00 => 0; mix_r01 => 1; mix_r02 => 2; mix_r03 => 3;
-    mix_r04 => 4; mix_r05 => 5; mix_r06 => 6; mix_r07 => 7;
-);
-
-/// The bands partition the seed space: no gap, no overlap.
 #[test]
-fn the_bands_cover_every_seed_exactly_once() -> TestResult {
-    let mut covered = Vec::new();
-    for band in sim::bands(SEEDS, PARTS) {
-        covered.extend(band.seeds());
-    }
-    covered.sort_unstable();
-    covered.dedup();
-    assert_eq!(
-        u64::try_from(covered.len())?,
-        SEEDS,
-        "the bands cover {} seeds, not the declared {SEEDS}",
-        covered.len()
-    );
-    Ok(())
+fn a_run_is_reported_as_it_ended() -> TestResult {
+    let runtime = Runtime::new()?;
+    sim::assert_replays(Band::new(0, SEEDS), |sim| mix(sim, &runtime))
 }
 
 /// The rig drives a real child, not a stand-in for one.

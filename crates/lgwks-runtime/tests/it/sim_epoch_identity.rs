@@ -320,7 +320,9 @@ fn identity_case(sim: &mut sim::Sim, field: u32) -> TestResult {
 /// the seven fields is wrong, so the band covers every arm; each wrong delivery
 /// must be refused with the variant its field calls for, and the correct delivery
 /// must still succeed — which is what a blanket "refuse everything" fails.
-fn every_identity_field_is_refused_by_its_own_check(band: sim::Band) -> TestResult {
+#[test]
+fn every_identity_field_is_refused_by_its_own_check() -> TestResult {
+    let band = sim::Band::new(0, 32);
     sim::assert_replays(band, |sim| {
         let field = sim.rng().below(FIELDS);
         sim.trace.record_number("field", u64::from(field));
@@ -531,7 +533,9 @@ fn epoch_case(sim: &mut sim::Sim, order: Order, attempts: u32) -> TestResult {
 }
 
 /// A seeded takeover order answers the same generation question every time.
-fn seeded_takeover_orders_keep_the_generation_on_the_disk(band: sim::Band) -> TestResult {
+#[test]
+fn seeded_takeover_orders_keep_the_generation_on_the_disk() -> TestResult {
+    let band = sim::Band::new(32, 32);
     sim::assert_replays(band, |sim| {
         let order = Order::drawn(sim);
         let attempts = sim.rng().between(1, 4);
@@ -545,7 +549,9 @@ fn seeded_takeover_orders_keep_the_generation_on_the_disk(band: sim::Band) -> Te
 ///
 /// The replay receipt, asserted directly as well as through
 /// [`sim::assert_replays`] so the two halves are separate failures.
-fn same_seed_same_trace_hash(band: sim::Band) -> TestResult {
+#[test]
+fn same_seed_same_trace_hash() -> TestResult {
+    let band = sim::Band::new(64, 16);
     let one_run = |sim: &mut sim::Sim| -> TestResult {
         let field = sim.rng().below(FIELDS);
         identity_case(sim, field)?;
@@ -562,59 +568,4 @@ fn same_seed_same_trace_hash(band: sim::Band) -> TestResult {
         "two seeds produced the same trace hash, so the hash is not a receipt of anything this scenario decided"
     );
     Ok(())
-}
-
-// The tests below are written out rather than declared through `band_family!`,
-// and that is deliberate: the gate that counts simulation evidence reads `#[test]`
-// attributes out of the sources, so a family declared through a macro is real,
-// runs, and is invisible to it. Each one names the band it sweeps.
-
-#[test]
-fn every_identity_field_is_refused_by_its_own_check_band_00() -> TestResult {
-    every_identity_field_is_refused_by_its_own_check(sim::band_of(0))
-}
-
-#[test]
-fn every_identity_field_is_refused_by_its_own_check_band_01() -> TestResult {
-    every_identity_field_is_refused_by_its_own_check(sim::band_of(1))
-}
-
-#[test]
-fn every_identity_field_is_refused_by_its_own_check_band_02() -> TestResult {
-    every_identity_field_is_refused_by_its_own_check(sim::band_of(2))
-}
-
-#[test]
-fn every_identity_field_is_refused_by_its_own_check_band_03() -> TestResult {
-    every_identity_field_is_refused_by_its_own_check(sim::band_of(3))
-}
-
-#[test]
-fn seeded_takeover_orders_keep_the_generation_on_the_disk_band_04() -> TestResult {
-    seeded_takeover_orders_keep_the_generation_on_the_disk(sim::band_of(4))
-}
-
-#[test]
-fn seeded_takeover_orders_keep_the_generation_on_the_disk_band_05() -> TestResult {
-    seeded_takeover_orders_keep_the_generation_on_the_disk(sim::band_of(5))
-}
-
-#[test]
-fn seeded_takeover_orders_keep_the_generation_on_the_disk_band_06() -> TestResult {
-    seeded_takeover_orders_keep_the_generation_on_the_disk(sim::band_of(6))
-}
-
-#[test]
-fn seeded_takeover_orders_keep_the_generation_on_the_disk_band_07() -> TestResult {
-    seeded_takeover_orders_keep_the_generation_on_the_disk(sim::band_of(7))
-}
-
-#[test]
-fn same_seed_same_trace_hash_band_08() -> TestResult {
-    same_seed_same_trace_hash(sim::band_of(8))
-}
-
-#[test]
-fn same_seed_same_trace_hash_band_09() -> TestResult {
-    same_seed_same_trace_hash(sim::band_of(9))
 }

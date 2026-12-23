@@ -16,7 +16,6 @@
 //! | Family | Property it pins |
 //! |---|---|
 //! | `shape` | every setter round-trips through its accessor, and validation agrees with the model |
-//! | `bands` | the seed space partitions with no gap and no overlap |
 
 #![cfg(all(
     unix,
@@ -39,9 +38,8 @@ use lgwks_runtime::rt::supervise::Supervisor;
 /// What a scenario reports when a precondition did not hold.
 type TestResult = Result<(), Box<dyn Error>>;
 
-/// The seed space this family sweeps, and how many bands it is cut into.
+/// The seeds this family sweeps.
 const SEEDS: u64 = 160;
-const PARTS: u64 = 4;
 
 /// Programs a drawn spec names; absolute paths, because a cleared child has
 /// no supervisor `PATH` to search.
@@ -99,9 +97,10 @@ fn draw_source(sim: &mut sim::Sim) -> Result<String, Box<dyn Error>> {
     Ok(source)
 }
 
-/// One band of the shape family, swept twice for the replay receipt.
-fn shape_band(index: usize) -> TestResult {
-    sim::assert_replays(sim::bands(SEEDS, PARTS).swap_remove(index), shape_case)
+/// Every setter of a drawn spec reads back through its accessor.
+#[test]
+fn a_spec_reads_back_as_it_was_drawn() -> TestResult {
+    sim::assert_replays(sim::Band::new(0, SEEDS), shape_case)
 }
 
 /// One seed: draw a spec shape, check the accessors against the draw.
@@ -201,40 +200,6 @@ fn shape_case(sim: &mut sim::Sim) -> TestResult {
     let again = spec.clone();
     assert_eq!(spec, again, "a spec is data: cloning it must compare equal");
     sim.record(if confined { "confined" } else { "plain" });
-    Ok(())
-}
-
-macro_rules! shape_family {
-    ($($name:ident => $index:expr);+ $(;)?) => {
-        $(
-            /// A seeded sweep of spec shapes against the draw model.
-            #[test]
-            fn $name() -> TestResult {
-                shape_band($index)
-            }
-        )+
-    };
-}
-
-shape_family!(
-    shape_band_00 => 0; shape_band_01 => 1; shape_band_02 => 2; shape_band_03 => 3;
-);
-
-/// The bands partition the seed space: no gap, no overlap.
-#[test]
-fn the_confinement_bands_cover_every_seed_exactly_once() -> TestResult {
-    let mut covered = Vec::new();
-    for band in sim::bands(SEEDS, PARTS) {
-        covered.extend(band.seeds());
-    }
-    covered.sort_unstable();
-    covered.dedup();
-    assert_eq!(
-        u64::try_from(covered.len())
-            .map_err(|error| format!("the seed count fits u64: {error}"))?,
-        SEEDS,
-        "every seed is swept exactly once"
-    );
     Ok(())
 }
 

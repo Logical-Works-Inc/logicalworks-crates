@@ -9,7 +9,9 @@ use super::*;
 /// here so the frame and size families are never observed without it. One worker
 /// is the point: the reader and the exit observation share the thread, so the
 /// reader's cost decides when the child's next write is serviced.
-fn a_seeded_flood_stays_bounded_on_one_worker(band: Band) -> TestResult {
+#[test]
+fn a_seeded_flood_stays_bounded_on_one_worker() -> TestResult {
+    let band = Band::new(56, 16);
     sim::assert_replays(band, |sim| {
         let ceiling = usize::try_from(sim.rng().between(4096, 65_536))?;
         // Large enough that the child cannot fit it in a pipe buffer, which is
@@ -49,16 +51,4 @@ fn a_seeded_flood_stays_bounded_on_one_worker(band: Band) -> TestResult {
         sim.trace.record_number("size", u64::from(size));
         Ok(())
     })
-}
-
-/// A seeded sweep of the one-worker flood over seeds 56..64.
-#[test]
-fn a_seeded_flood_stays_bounded_on_one_worker_band_00() -> TestResult {
-    a_seeded_flood_stays_bounded_on_one_worker(Band::new(56, 8))
-}
-
-/// A seeded sweep of the one-worker flood over seeds 64..72.
-#[test]
-fn a_seeded_flood_stays_bounded_on_one_worker_band_01() -> TestResult {
-    a_seeded_flood_stays_bounded_on_one_worker(Band::new(64, 8))
 }

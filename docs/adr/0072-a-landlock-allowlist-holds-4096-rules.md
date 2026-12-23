@@ -51,5 +51,5 @@ Refines the allowlist bound of #337. Answers #1114 and larry#382.
 
 `crates/lgwks-bot/tests/it/sim_landlock.rs`: `every_bound_admits_its_maximum_and_refuses_one_past_it` (4,096 rules
 pass, 4,097 are refused by name, 1 MiB of path bytes passes and one byte more is refused),
-`a_thousand_rule_allowlist_is_applied_by_the_kernel` (Linux) and the seeded `shape_band_*` sweep against the model.
+`a_thousand_rule_allowlist_is_applied_by_the_kernel` (Linux) and `a_rule_list_validates_as_the_documented_rule_says`.
 `crates/lgwks-bot/examples/landlock_cost.rs` prints the spawn time at p50, p95 and p99.

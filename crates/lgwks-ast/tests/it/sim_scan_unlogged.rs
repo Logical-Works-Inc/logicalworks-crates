@@ -20,26 +20,22 @@
 //!
 //! | Family | Property it pins |
 //! |---|---|
-//! | `unlogged_band_00..03` | 1,024 seeded functions agree with the model, replay to one trace, and reach every outcome |
-//! | `the_bands_cover_every_seed_exactly_once` | the bands partition the seed space |
+//! | `an_unlogged_return_is_found_as_the_model_finds_it` | 1,024 seeded functions agree with the model, replay to one trace, and reach every outcome |
 //! | `one_line_or_many_the_verdict_is_the_same` | reflowing a program never changes what it reports |
 //! | `two_tenants_scan_their_own_functions` | no state crosses between calls |
 //! | `a_seed_replays_and_distinct_seeds_diverge` | same seed, same trace; different seeds, different programs |
 
 #![cfg(feature = "scan")]
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::error::Error;
 
 use lgwks_ast::scan::{Rule, scan_source_with};
 
 use crate::sim::{Rng, Trace, receipt};
 
-/// Seeds the bands sweep.
+/// Seeds the family sweeps.
 const SEEDS: u64 = 1_024;
-
-/// How many bands the family is cut into, one declared test each.
-const BANDS: u64 = 4;
 
 /// The odd multiplier that spreads consecutive indices across the seed space.
 const SPREAD: u64 = 0x9e37_79b9_7f4a_7c15;
@@ -252,15 +248,6 @@ const fn seed_of(index: u64) -> u64 {
     0x5ca5_0000_0000_0000 ^ index.wrapping_mul(SPREAD)
 }
 
-/// The index range `band` sweeps.
-fn band_seeds(band: u64) -> Result<std::ops::Range<u64>, Box<dyn Error>> {
-    let per = SEEDS
-        .checked_div(BANDS)
-        .ok_or("the family is cut into a band")?;
-    let first = band.saturating_mul(per);
-    Ok(first..first.saturating_add(per))
-}
-
 /// One seed folded into a trace hash: the function and every finding.
 fn receipt_of(seed: u64) -> Result<u64, Box<dyn Error>> {
     let program = generate(seed)?;
@@ -273,13 +260,14 @@ fn receipt_of(seed: u64) -> Result<u64, Box<dyn Error>> {
     Ok(receipt(&trace)?)
 }
 
-/// Every scenario in `band`: each agrees with the model, replays to one trace,
-/// and the band reaches each outcome.
-fn unlogged_band(band: u64) -> Result<(), Box<dyn Error>> {
+/// Every generated function agrees with the model and replays to one trace, and the
+/// sweep reaches each outcome.
+#[test]
+fn an_unlogged_return_is_found_as_the_model_finds_it() -> Result<(), Box<dyn Error>> {
     let mut cleared = 0_usize;
     let mut reported = 0_usize;
     let mut misread = 0_usize;
-    for index in band_seeds(band)? {
+    for index in 0..SEEDS {
         let seed = seed_of(index);
         let program = generate(seed)?;
         let found = agree(seed, &program)?;
@@ -298,44 +286,11 @@ fn unlogged_band(band: u64) -> Result<(), Box<dyn Error>> {
             "seed {seed:#x} replays to one trace"
         );
     }
-    assert!(cleared > 0, "band {band} reached an evidenced return");
-    assert!(reported > 0, "band {band} reached an unevidenced return");
+    assert!(cleared > 0, "the sweep reached an evidenced return");
+    assert!(reported > 0, "the sweep reached an unevidenced return");
     assert!(
         misread > 0,
-        "band {band} reached a log that is not evidence for the return it precedes"
-    );
-    Ok(())
-}
-
-macro_rules! bands {
-    ($($name:ident => $band:expr);+ $(;)?) => {
-        $(
-            /// A seeded band of generated functions, each agreeing with the model.
-            #[test]
-            fn $name() -> Result<(), Box<dyn Error>> {
-                unlogged_band($band)
-            }
-        )+
-    };
-}
-
-bands!(
-    unlogged_band_00 => 0; unlogged_band_01 => 1; unlogged_band_02 => 2; unlogged_band_03 => 3;
-);
-
-/// The bands partition the seed space: no gap, no overlap.
-#[test]
-fn the_bands_cover_every_seed_exactly_once() -> Result<(), Box<dyn Error>> {
-    let mut covered = BTreeSet::new();
-    for band in 0..BANDS {
-        for index in band_seeds(band)? {
-            assert!(covered.insert(index), "seed {index} is in two bands");
-        }
-    }
-    assert_eq!(
-        u64::try_from(covered.len())?,
-        SEEDS,
-        "the bands cover every seed"
+        "the sweep reached a log that is not evidence for the return it precedes"
     );
     Ok(())
 }

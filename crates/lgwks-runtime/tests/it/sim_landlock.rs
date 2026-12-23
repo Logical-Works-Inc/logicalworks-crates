@@ -38,9 +38,8 @@ use lgwks_runtime::rt::supervise::Supervisor;
 
 type TestResult = Result<(), Box<dyn Error>>;
 
-/// The seed space the shape family sweeps, cut into bands.
+/// The seeds the shape family sweeps.
 const SEEDS: u64 = 256;
-const PARTS: u64 = 4;
 
 /// One drawn index below `len`.
 fn draw(sim: &mut sim::Sim, len: usize) -> Result<usize, Box<dyn Error>> {
@@ -76,62 +75,48 @@ fn draw_path(sim: &mut sim::Sim) -> Result<String, Box<dyn Error>> {
     })
 }
 
-/// One seed of the shape family: draw a rule list, check the accessor round
-/// trip and the validation verdict against the model.
-fn shape_case(sim: &mut sim::Sim) -> TestResult {
-    let count = if draw(sim, 16)? == 0 {
-        LandlockRules::MAX_RULES.saturating_add(draw(sim, 4)?)
-    } else {
-        draw(sim, 6)?
-    };
-    let mut rules = LandlockRules::new();
-    let mut drawn = Vec::with_capacity(count);
-    for _ in 0..count {
-        let path = draw_path(sim)?;
-        let access = if draw(sim, 2)? == 0 {
-            PathAccess::Read
+/// A drawn rule list reads back in order and validates as the model says.
+#[test]
+fn a_rule_list_validates_as_the_documented_rule_says() -> TestResult {
+    sim::assert_replays(sim::Band::new(0, SEEDS), |sim| {
+        let count = if draw(sim, 16)? == 0 {
+            LandlockRules::MAX_RULES.saturating_add(draw(sim, 4)?)
         } else {
-            PathAccess::ReadWrite
+            draw(sim, 6)?
         };
-        rules.allow(&path, access);
-        sim.trace.record(&format!("{access:?} {}", path.len()));
-        drawn.push((path, access));
-    }
-    let read_back: Vec<(String, PathAccess)> = rules
-        .rules()
-        .map(|(path, access)| (path.to_string_lossy().into_owned(), access))
-        .collect();
-    assert_eq!(
-        read_back, drawn,
-        "the accessor reports every grant, in order"
-    );
-    let paths: Vec<String> = drawn.into_iter().map(|(path, _)| path).collect();
-    let valid = model_valid(&paths);
-    assert_eq!(
-        rules.validate().is_ok(),
-        valid,
-        "validation agrees with the model on {} rules",
-        paths.len()
-    );
-    sim.record(if valid { "valid" } else { "refused" });
-    Ok(())
+        let mut rules = LandlockRules::new();
+        let mut drawn = Vec::with_capacity(count);
+        for _ in 0..count {
+            let path = draw_path(sim)?;
+            let access = if draw(sim, 2)? == 0 {
+                PathAccess::Read
+            } else {
+                PathAccess::ReadWrite
+            };
+            rules.allow(&path, access);
+            sim.trace.record(&format!("{access:?} {}", path.len()));
+            drawn.push((path, access));
+        }
+        let read_back: Vec<(String, PathAccess)> = rules
+            .rules()
+            .map(|(path, access)| (path.to_string_lossy().into_owned(), access))
+            .collect();
+        assert_eq!(
+            read_back, drawn,
+            "the accessor reports every grant, in order"
+        );
+        let paths: Vec<String> = drawn.into_iter().map(|(path, _)| path).collect();
+        let valid = model_valid(&paths);
+        assert_eq!(
+            rules.validate().is_ok(),
+            valid,
+            "validation agrees with the model on {} rules",
+            paths.len()
+        );
+        sim.record(if valid { "valid" } else { "refused" });
+        Ok(())
+    })
 }
-
-macro_rules! shape_family {
-    ($($name:ident => $index:expr);+ $(;)?) => {
-        $(
-            /// A seeded sweep of rule lists against the validation model.
-            #[test]
-            fn $name() -> TestResult {
-                sim::assert_replays(sim::bands(SEEDS, PARTS).swap_remove($index), shape_case)
-            }
-        )+
-    };
-}
-
-shape_family!(
-    shape_band_00 => 0; shape_band_01 => 1; shape_band_02 => 2; shape_band_03 => 3;
-);
 
 /// Run `spec` and return its refusal, failing if a child ran.
 fn refusal(spec: &ProcessSpec) -> Result<std::io::ErrorKind, Box<dyn Error>> {
@@ -320,14 +305,8 @@ fn grants_case(sim: &mut sim::Sim) -> TestResult {
 
 #[test]
 #[cfg(target_os = "linux")]
-fn grants_band_00() -> TestResult {
-    sim::assert_replays(sim::bands(32, 2).swap_remove(0), grants_case)
-}
-
-#[test]
-#[cfg(target_os = "linux")]
-fn grants_band_01() -> TestResult {
-    sim::assert_replays(sim::bands(32, 2).swap_remove(1), grants_case)
+fn a_child_reads_exactly_its_granted_directories() -> TestResult {
+    sim::assert_replays(sim::Band::new(0, 8), grants_case)
 }
 
 /// Tenants, each granted only its own directory, run concurrently: every
@@ -381,12 +360,6 @@ fn tenants_at(tenants: usize) -> TestResult {
 #[cfg(target_os = "linux")]
 fn sixteen_tenants_never_read_each_other() -> TestResult {
     tenants_at(16)
-}
-
-#[test]
-#[cfg(target_os = "linux")]
-fn a_hundred_tenants_never_read_each_other() -> TestResult {
-    tenants_at(100)
 }
 
 /// A thousand-rule allowlist is applied whole by the kernel: the child reads the

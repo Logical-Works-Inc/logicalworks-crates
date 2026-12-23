@@ -4,11 +4,11 @@
 use crate::sim::Rng;
 
 use super::allow::{allow_block, cfg_attr_block, include_block, spelled_block, unreadable_block};
+use super::doc::{DocSpec, PUBLIC_DOC, Seen, doc_block};
 use super::model::{
-    ALLOW, Block, CHAIN, DOC, DocSpec, Drawn, LOUD_LEVELS, Lints, PLACEMENTS, PUBLIC_DOC,
-    Placement, SEEDS, SPELLINGS, SPREAD, Seen, Shape, Spelling, TestResult, agree, assemble,
-    chain_block, doc_block, scanned, several, some_line_exceeds, some_line_holds, sweep,
-    swept_tally, trait_block,
+    ALLOW, Block, CHAIN, DOC, Drawn, LOUD_LEVELS, Lints, PLACEMENTS, Placement, SEEDS, SPELLINGS,
+    SPREAD, Shape, Spelling, TestResult, agree, assemble, chain_block, scanned, several,
+    some_line_exceeds, some_line_holds, sweep, swept_tally, trait_block,
 };
 
 /// The spellings that write a raw identifier somewhere.

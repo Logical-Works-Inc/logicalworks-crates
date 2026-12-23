@@ -111,7 +111,9 @@ fn ending_class(frames: &lgwks_runtime::rt::process::Frames) -> &'static str {
 /// bracket the ceiling on purpose: some runs truncate and some do not, so
 /// `truncated` is `size > ceiling` across the whole family rather than being
 /// uniformly true or uniformly false.
-fn sizes_stay_at_the_ceiling(band: Band) -> TestResult {
+#[test]
+fn sizes_stay_at_the_ceiling() -> TestResult {
+    let band = Band::new(0, 16);
     sim::assert_replays(band, |sim| {
         let ceiling = usize::try_from(sim.rng().between(1, 4096))?;
         // Drawn across the ceiling on purpose: the families above and below it
@@ -161,7 +163,9 @@ fn sizes_stay_at_the_ceiling(band: Band) -> TestResult {
 /// seeded point. Every cut point from "none of the payload arrived" to "all but
 /// one byte arrived" is swept, so the family covers the whole range a real
 /// interrupted write can land on rather than one convenient mid-payload case.
-fn cuts_are_refused_never_decoded(band: Band) -> TestResult {
+#[test]
+fn cuts_are_refused_never_decoded() -> TestResult {
+    let band = Band::new(16, 16);
     sim::assert_replays(band, |sim| {
         // The second record declares eight payload bytes; `cut` of them arrive.
         const DECLARED: usize = 8;
@@ -256,7 +260,9 @@ fn cuts_are_refused_never_decoded(band: Band) -> TestResult {
 /// be visible as the wrong byte rather than only as the wrong count. The point is
 /// not that two runs are equal — it is that neither run can see the other's
 /// bytes or total.
-fn two_tenants_never_cross(band: Band) -> TestResult {
+#[test]
+fn two_tenants_never_cross() -> TestResult {
+    let band = Band::new(32, 8);
     sim::assert_replays(band, |sim| {
         let ceiling = usize::try_from(sim.rng().between(64, 8192))?;
         let size = sim.rng().between(1, 20_000);
@@ -316,7 +322,9 @@ fn two_tenants_never_cross(band: Band) -> TestResult {
 /// The union of the families above, so the receipt covers byte counts, totals,
 /// truncation decisions and frame lengths rather than one scenario's shape. This
 /// is the assertion that would fail if any of them read the clock.
-fn the_same_seed_replays(band: Band) -> TestResult {
+#[test]
+fn the_same_seed_replays() -> TestResult {
+    let band = Band::new(40, 16);
     sim::assert_replays(band, |sim| {
         let ceiling = usize::try_from(sim.rng().between(1, 2048))?;
         let size = sim.rng().between(1, 8192);
@@ -337,48 +345,6 @@ fn the_same_seed_replays(band: Band) -> TestResult {
         sim.trace.record_number("size", u64::from(size));
         Ok(())
     })
-}
-
-/// A seeded sweep of `sizes_stay_at_the_ceiling` over seeds 0..8.
-#[test]
-fn sizes_stay_at_the_ceiling_band_00() -> TestResult {
-    sizes_stay_at_the_ceiling(Band::new(0, 8))
-}
-
-/// A seeded sweep of `sizes_stay_at_the_ceiling` over seeds 8..16.
-#[test]
-fn sizes_stay_at_the_ceiling_band_01() -> TestResult {
-    sizes_stay_at_the_ceiling(Band::new(8, 8))
-}
-
-/// A seeded sweep of `cuts_are_refused_never_decoded` over seeds 16..24.
-#[test]
-fn cuts_are_refused_never_decoded_band_00() -> TestResult {
-    cuts_are_refused_never_decoded(Band::new(16, 8))
-}
-
-/// A seeded sweep of `cuts_are_refused_never_decoded` over seeds 24..32.
-#[test]
-fn cuts_are_refused_never_decoded_band_01() -> TestResult {
-    cuts_are_refused_never_decoded(Band::new(24, 8))
-}
-
-/// A seeded sweep of `two_tenants_never_cross` over seeds 32..40.
-#[test]
-fn two_tenants_never_cross_band_00() -> TestResult {
-    two_tenants_never_cross(Band::new(32, 8))
-}
-
-/// A seeded sweep of `the_same_seed_replays` over seeds 40..48.
-#[test]
-fn the_same_seed_replays_band_00() -> TestResult {
-    the_same_seed_replays(Band::new(40, 8))
-}
-
-/// A seeded sweep of `the_same_seed_replays` over seeds 48..56.
-#[test]
-fn the_same_seed_replays_band_01() -> TestResult {
-    the_same_seed_replays(Band::new(48, 8))
 }
 
 /// The one payload byte a tenant's records carry, from its index.

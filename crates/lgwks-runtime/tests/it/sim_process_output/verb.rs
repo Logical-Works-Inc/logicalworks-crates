@@ -36,7 +36,9 @@ fn execute(process: &Process) -> Result<ProcessState, Box<dyn Error>> {
 /// and the payload byte; the assertion checks the reading against a model built
 /// from those draws, so the shipped reader and the model are compared rather
 /// than the test asserting whatever the reader produced.
-fn verb_framed_reads_agree_with_the_model(band: Band) -> TestResult {
+#[test]
+fn verb_framed_reads_agree_with_the_model() -> TestResult {
+    let band = Band::new(120, 16);
     sim::assert_replays(band, |sim| {
         let payload = usize::try_from(sim.rng().between(1, 32))?;
         let records = usize::try_from(sim.rng().between(1, 8))?;
@@ -92,7 +94,9 @@ fn verb_framed_reads_agree_with_the_model(band: Band) -> TestResult {
 /// its own payload byte. A crossed capture or a shared reader would show up as
 /// the wrong bytes rather than only as a wrong count, so the reading is checked
 /// against each tenant's own byte.
-fn verb_two_tenants_never_cross(band: Band) -> TestResult {
+#[test]
+fn verb_two_tenants_never_cross() -> TestResult {
+    let band = Band::new(136, 16);
     sim::assert_replays(band, |sim| {
         let payload = usize::try_from(sim.rng().between(1, 16))?;
         let records = usize::try_from(sim.rng().between(1, 5))?;
@@ -146,30 +150,6 @@ fn verb_two_tenants_never_cross(band: Band) -> TestResult {
             .record_number("second-total", second_state.stdout_total_bytes());
         Ok(())
     })
-}
-
-/// A seeded sweep of the verb's framed reading over seeds 120..128.
-#[test]
-fn verb_framed_reads_agree_with_the_model_band_00() -> TestResult {
-    verb_framed_reads_agree_with_the_model(Band::new(120, 8))
-}
-
-/// A seeded sweep of the verb's framed reading over seeds 128..136.
-#[test]
-fn verb_framed_reads_agree_with_the_model_band_01() -> TestResult {
-    verb_framed_reads_agree_with_the_model(Band::new(128, 8))
-}
-
-/// A seeded sweep of two tenants' verb readings over seeds 136..144.
-#[test]
-fn verb_two_tenants_never_cross_band_00() -> TestResult {
-    verb_two_tenants_never_cross(Band::new(136, 8))
-}
-
-/// A seeded sweep of two tenants' verb readings over seeds 144..152.
-#[test]
-fn verb_two_tenants_never_cross_band_01() -> TestResult {
-    verb_two_tenants_never_cross(Band::new(144, 8))
 }
 
 /// The verb path holds at the declared concurrency tiers.

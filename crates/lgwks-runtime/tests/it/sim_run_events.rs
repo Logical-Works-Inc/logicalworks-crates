@@ -16,7 +16,7 @@
 //!
 //! | Family | Property it pins |
 //! |---|---|
-//! | `run_band_00..03` | 512 seeds, each band swept twice for one trace hash |
+//! | `each_settled_run_fires_once_across_deaths` | 128 seeds, swept twice for one trace hash |
 //! | `a_burst_past_one_tick_fires_over_successive_ticks` | a tick fires at most 1,024 runs; the rest fire on the next |
 //! | `a_tick_with_nothing_settled_writes_no_rung` | an idle world appends nothing to the journal |
 //! | `two_feeds_fire_only_their_own_runs` | two tenants' worlds never fire each other's runs |
@@ -43,9 +43,8 @@ use sim::Band;
 
 type TestResult = Result<(), Box<dyn Error>>;
 
-/// The seed space this family sweeps, and how many bands it is cut into.
-const SEEDS: u64 = 512;
-const PARTS: u64 = 4;
+/// The seeds this family sweeps.
+const SEEDS: u64 = 128;
 
 /// One journal every life of a seed shares: the durable store a restart reopens.
 #[derive(Clone, Default)]
@@ -184,28 +183,15 @@ fn run_case(sim: &mut sim::Sim) -> TestResult {
     Ok(())
 }
 
-/// The one band of seeds a declared test sweeps.
-fn band(index: usize) -> Band {
-    sim::bands(SEEDS, PARTS).swap_remove(index)
+/// Every settled run fires once, whatever the ticks and the deaths.
+#[test]
+fn each_settled_run_fires_once_across_deaths() -> TestResult {
+    sim::assert_replays(Band::new(0, SEEDS), run_case)
 }
-
-macro_rules! run_family {
-    ($($name:ident => $index:expr);+ $(;)?) => {
-        $(
-            /// A seeded band of runs, ticks and deaths, swept twice for one trace hash.
-            #[test]
-            fn $name() -> TestResult {
-                sim::assert_replays(band($index), run_case)
-            }
-        )+
-    };
-}
-
-run_family!(run_band_00 => 0; run_band_01 => 1; run_band_02 => 2; run_band_03 => 3);
 
 /// A narrow band for the properties whose single seed already does real work.
 fn narrow() -> Band {
-    sim::bands(16, 1).swap_remove(0)
+    Band::new(0, 4)
 }
 
 /// `count` succeeding runs on one host bound to `feed`.

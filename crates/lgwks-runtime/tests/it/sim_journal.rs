@@ -649,27 +649,6 @@ band_family!(
     exploit_shapes_swept => exploit_shapes, 0..16;
 );
 
-/// The bands partition the seed space: no gap, no overlap.
-///
-/// A test rather than a comment, because a suite whose bands drifted apart
-/// would quietly stop covering seeds while still reporting a full sweep.
-#[test]
-fn the_bands_cover_every_seed_exactly_once() -> TestResult {
-    let mut covered = Vec::new();
-    for band in sim::bands(sim::SEED_SPACE, sim::BANDS) {
-        covered.extend(band.seeds());
-    }
-    covered.sort_unstable();
-    covered.dedup();
-    assert_eq!(
-        u64::try_from(covered.len())?,
-        sim::SEED_SPACE,
-        "the bands cover {} seeds, not the shared seed space",
-        covered.len()
-    );
-    Ok(())
-}
-
 /// Every family owns a distinct scratch tag: two sharing one would race.
 #[test]
 fn every_family_has_its_own_scratch_tag() {

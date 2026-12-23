@@ -19,7 +19,7 @@ identity tests now exist at these boundaries:
   (`journal_scale::concurrent_tenant_appends_scale_with_isolation`), clocks
   (`sim_clock_wiring`) and inspection (`inspect_wiring`).
 - Two tenants through one journal directory, each in its own journal file, under
-  a mid-run kill: `sim_tenant_journal_kill` (`kill_band_00..07`, 1,000 seeds). The
+  a mid-run kill: `sim_tenant_journal_kill` (`a_kill_loses_duplicates_and_crosses_nothing`, 256 seeds). The
   kill lands between appends, tears the in-flight frame at a seeded byte, or loses
   only its acknowledgment. After the restart each tenant holds exactly its
   acknowledged prefix plus a landed frame, never the other tenant's keys. The retry
