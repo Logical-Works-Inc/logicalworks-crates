@@ -655,8 +655,9 @@ jobs:
           # another rustc, so this job restored it and compiled all 218 crates
           # cold on every run (runs 45430022570, 45434287873, ADR 0086).
           cache-key: all-targets
-          # As the Linux rows: through it the apps took 143 s against 79 s (run 51265442985).
-          kache: ${{ github.event_name == 'push' && 'true' || 'false' }}
+          # On main too: through it the apps took 275 s there and the run ended at 369 s (run
+          # 51293929522), against 69 s without (run 51290925360).
+          kache: "false"
           # Main's build of the workspace crates: 222 s of this job compiled
           # them again (queue run 50282535625, ADR 0128).
           workspace-cache: "true"

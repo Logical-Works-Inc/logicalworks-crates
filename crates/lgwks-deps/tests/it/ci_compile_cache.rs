@@ -515,42 +515,42 @@ fn a_long_build_runs_in_the_job_that_restores_its_cache() -> TestResult {
 
 /// Source: runs 51257252674 and 51265442985. A kache hit is a download of about 1 s and
 /// these jobs compile hundreds of units that take less: two target jobs took 381 s through
-/// it and one took 122 s without. Requirement proved: each command that nests or repeats
-/// small builds runs in a job that reads no kache in the queue.
+/// it and one took 122 s without. On for main alone it still put main's run at 369 s
+/// (run 51293929522). Requirement proved: each command that nests or repeats small builds
+/// runs in a job that reads no kache on any event.
 #[test]
-fn a_job_of_many_small_compiles_reads_no_kache_in_the_queue() -> TestResult {
+fn a_job_of_many_small_compiles_never_reads_kache() -> TestResult {
     const COMMANDS: [&str; 4] = [
         "APPS_FILTER",
         "--test storefront_consumers ",
         "--bin check-target-matrix",
         "cargo clippy --locked --manifest-path",
     ];
-    const SKIPS: [&str; 2] = [
-        "          kache: \"false\"\n",
-        "          kache: ${{ github.event_name == 'push' && 'true' || 'false' }}\n",
-    ];
+    const OFF: &str = "          kache: \"false\"\n";
+    const OFF_BUT_ON_MAIN: &str =
+        "          kache: ${{ github.event_name == 'push' && 'true' || 'false' }}\n";
     let through = |workflow: &str| -> Vec<String> {
         jobs(workflow)
             .into_iter()
             .filter(|job| COMMANDS.iter().any(|command| job.1.contains(command)))
-            .filter(|job| !SKIPS.iter().any(|skip| job.1.contains(skip)))
+            .filter(|job| !job.1.contains(OFF))
             .map(|(id, _)| id.to_owned())
             .collect()
     };
     let workflow = fs::read_to_string(repo().join(".github/workflows/ci.yml"))?;
     assert_eq!(through(&workflow), Vec::<String>::new());
-    let read = SKIPS
-        .iter()
-        .fold(workflow, |text, skip| text.replace(skip, ""));
-    assert_eq!(
-        through(&read),
-        [
-            "workspace_all_targets",
-            "storefront-matrix",
-            "target-matrix",
-            "lints"
-        ]
-    );
+    for on in ["", OFF_BUT_ON_MAIN] {
+        assert_eq!(
+            through(&workflow.replace(OFF, on)),
+            [
+                "workspace_all_targets",
+                "storefront-matrix",
+                "target-matrix",
+                "lints"
+            ],
+            "{on:?}"
+        );
+    }
     Ok(())
 }
 
