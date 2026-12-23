@@ -347,8 +347,6 @@ fn sim_the_reads_the_workflows_make_are_found() -> Verdict {
         .map(|read| read.wanted)
         .collect();
     for name in [
-        "gate-evidence-simulation",
-        "gate-evidence",
         "receipts-tool",
         "lgwks-runtime-junit-*",
         "acceptance-junit-*",

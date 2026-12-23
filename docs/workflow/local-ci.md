@@ -41,11 +41,10 @@ ordinary unit-test counts.
   JSON success path and a fail-closed manifest fixture. It prints the successful
   end-to-end journey result CI must show.
 
-CI runs both lanes in the workspace job. It exposes each verdict as its own PR
-check row, `successful simulation result` and `successful end-to-end journey
-result`, so the checks list shows the result without opening the aggregate log. A
-check row reads the report its lane wrote and passes only on that lane's own pass
-line. It does not build the workspace again.
+CI runs each lane in one job, and the job's name shows the lane in the checks
+list: `Workspace build and simulation evidence` and `Workspace evidence and
+end-to-end journey`. The step that runs the lane passes only on the lane's own
+pass line.
 
 Every job runs on a GitHub-hosted runner, because the repository is public and a
 self-hosted runner would execute a fork's pull request on its host

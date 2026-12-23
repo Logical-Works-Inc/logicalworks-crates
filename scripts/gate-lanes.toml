@@ -315,7 +315,7 @@ command = '''set -euo pipefail
 for attempt in $(seq 1 60); do
   listed="$(curl -q --globoff --max-time 20 --fail --silent --show-error --retry 3 --retry-max-time 90 --header "Authorization: Bearer ${TOKEN}" -- "${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts?per_page=100" | tr -d ' \n')"
   missing=""
-  for suite in ${SUITES:-workspace bot-rest bot-it-scale bot-it-surface bot-it-refusals bot-it-g1 bot-it-g2 bot-it-g3 bot-it-g4 bot-it-g5 bot-it-g6 bot-it-g7 bot-it-g8}; do
+  for suite in ${SUITES:-workspace auth-search-rag bot-rest bot-it-g3-g6 bot-it-g7-g8 bot-it-scale-surface bot-it-refusals-g1-g2}; do
     case "${listed}" in *"\"name\":\"nextest-listing-${suite}-Linux\""*) ;; *) missing="${missing} ${suite}" ;; esac
   done
   if [ -z "${missing}" ]; then
@@ -594,26 +594,6 @@ surfaces = "local ci"
 required = true
 builtin = "debug-e2e"
 ci_step = "Debug doctor end-to-end journey"
-
-[[lane]]
-id = "simulation-evidence-check"
-surfaces = "ci"
-required = true
-# The check row reads the report `simulation-evidence` wrote in the workspace
-# job and passes only on that lane's own pass line; rebuilding the workspace to
-# list it a second time cost a runner 364 s per run (run 37579691890).
-command = "cat gate-evidence/simulation-evidence.txt && grep -q '^<== simulation-evidence: pass' gate-evidence/simulation-evidence.txt"
-ci_step = "Check successful simulation result"
-reason = "dedicated PR check row whose job name exposes the successful simulation result"
-
-[[lane]]
-id = "debug-e2e-check"
-surfaces = "ci"
-required = true
-# As above: the row reads the report `debug-e2e` wrote in the workspace job.
-command = "cat gate-evidence/debug-e2e.txt && grep -q '^<== debug-e2e: pass' gate-evidence/debug-e2e.txt"
-ci_step = "Check successful end-to-end journey result"
-reason = "dedicated PR check row whose job name exposes the successful end-to-end journey result"
 
 [[lane]]
 id = "lint"
@@ -1031,7 +1011,7 @@ cargo test --locked -p lgwks_deps --no-default-features --features appcui --lib 
 cargo test --locked -p lgwks_deps --no-default-features --features appcui --doc && \
 cargo clippy --locked -p lgwks_deps --no-default-features --features appcui --all-targets -- -D warnings\
 """
-ci_job = "AppCUI native storefront"
+ci_job = "Native storefront on macOS (AppCUI, GPU window, Metal ML)"
 platforms = ["linux", "darwin", "win32"]
 reason = "native storefront; three unnamed run steps, so it binds to the job name"
 
@@ -1045,18 +1025,6 @@ ci_step = "Check Candle Metal storefront features"
 platforms = ["darwin"]
 needs = ["bin:xcodebuild"]
 reason = "needs the Xcode Metal toolchain"
-
-# The repository's ruleset requires a check named "Clippy and scan", and the lint
-# job is a matrix whose legs report under their own names. This row carries the
-# required name and passes only when the matrix's aggregate result, which is
-# `success` only if every leg succeeded, says so.
-[[lane]]
-id = "clippy-verdict"
-surfaces = "ci"
-required = true
-command = "test \"${LEGS}\" = success"
-ci_step = "Every clippy leg passed"
-reason = "dedicated PR check row whose job name is the ruleset's required Clippy and scan"
 
 # The ruleset also requires "Build and workspace tests". The suites are built
 # once per platform into test archives and run from them in Linux and macOS

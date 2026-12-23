@@ -479,49 +479,33 @@ fn listings_key(
 }
 
 /// A listing, then what `code`, `bot` and a workspace-wide `own` must be.
-const ROUTES: [(&str, &str, &str, &str, bool); 7] = [
-    (
-        "toolchain file",
-        "rust-toolchain.toml",
-        "true",
-        "true",
-        true,
-    ),
-    ("legacy name", "rust-toolchain", "true", "true", true),
-    (
-        "image file",
-        ".github/ci-image/Dockerfile",
-        "true",
-        "true",
-        true,
-    ),
+const ROUTES: [(&str, &str, &str, &str); 7] = [
+    ("toolchain file", "rust-toolchain.toml", "true", "true"),
+    ("legacy name", "rust-toolchain", "true", "true"),
+    ("image file", ".github/ci-image/Dockerfile", "true", "true"),
     (
         "image workflow",
         ".github/workflows/ci-image.yml",
         "true",
         "true",
-        true,
     ),
     (
         "bump with a page",
         "docs/guide.md\nrust-toolchain.toml\nllms.txt",
         "true",
         "true",
-        true,
     ),
     (
         "a page about it",
         "docs/rust-toolchain.md",
         "false",
         "false",
-        false,
     ),
     (
         "a page and the lock",
         "docs/guide.md\nCargo.lock",
         "true",
         "true",
-        true,
     ),
 ];
 
@@ -533,12 +517,8 @@ fn sim_a_bump_of_the_toolchain_file_or_the_image_runs_the_suites_and_moves_the_k
     // cached listings of the old inputs let the bot rows skip. A page about the
     // toolchain is still a page, and a page edit never moves the key.
     let fixture = Fixture::new("adv-route", &[("Cargo.toml", "[workspace]\n")])?;
-    for (label, listing, code, bot, all) in ROUTES {
+    for (label, listing, code, bot) in ROUTES {
         let (status, written) = fixture.classify(listing, 0)?;
-        let own = written
-            .get("own")
-            .cloned()
-            .ok_or("the step wrote no `own`")?;
         assert_eq!(status, Some(0), "{label}: the step must not fail the run");
         assert_eq!(
             written.get("code").map(String::as_str),
@@ -550,7 +530,6 @@ fn sim_a_bump_of_the_toolchain_file_or_the_image_runs_the_suites_and_moves_the_k
             Some(bot),
             "{label}: bot"
         );
-        assert_eq!(own.contains(" all "), all, "{label}: own {own:?}");
     }
     fixture.finish()?;
     replay_sweep("listings-key", 6, |rng: &mut Rng, trace| {

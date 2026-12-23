@@ -28,12 +28,12 @@ const IDS: [&str; 10] = [
     "changes",
     "workspace_tail",
     "doc_tests",
-    "debug_e2e",
+    "tests_nodefault",
     "build_verdict",
     "package_smoke",
     "gate",
     "tests-linux",
-    "clippy_verdict",
+    "lints",
     "x9",
 ];
 
@@ -167,13 +167,13 @@ fn render(specs: &[Spec], fools: &Fools, stream: &mut Seeded) -> Result<String, 
     let mut text = String::from("name: CI\non:\n  push:\n    branches: [main]\n");
     if fools.has(Fool::Saboteur) {
         text.push_str(
-            "  doc_tests:\n    needs: [debug_e2e]\n    steps:\n      - name: Doc tests\n",
+            "  doc_tests:\n    needs: [tests_nodefault]\n    steps:\n      - name: Doc tests\n",
         );
     }
     text.push_str("jobs:\n");
     for spec in specs {
         if fools.has(Fool::Saboteur) {
-            text.push_str("  # debug_e2e:\n      # - name: Doc tests\n");
+            text.push_str("  # tests_nodefault:\n      # - name: Doc tests\n");
         }
         text.extend(["  ", spec.id, ":\n    name: Job ", spec.id, "\n"]);
         let needs = render_needs(&spec.needs, fools, stream)?;

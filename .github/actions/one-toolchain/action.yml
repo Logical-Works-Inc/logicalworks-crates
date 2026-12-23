@@ -110,7 +110,13 @@ runs:
             roots+=("${root}")
           fi
         done
-        prints "${roots[@]}" | sort -zu > "${list}" || fail "cannot walk the job's roots for cargo records"
+        # A dir deleted between its listing and its opening still fails find (queue run
+        # 51189968472), so a failed walk is walked again, whole, and the third failure stands.
+        walked=false
+        for _ in 1 2 3; do
+          if prints "${roots[@]}" | sort -zu > "${list}"; then walked=true; break; fi
+        done
+        [ "${walked}" = true ] || fail "cannot walk the job's roots for cargo records"
         checked=0
         while IFS= read -r -d '' print; do
           hash="$(compiler "${print}")" || fail "cannot read ${print}"

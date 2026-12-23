@@ -4,14 +4,13 @@
 //! workspace slice 1 of 4 ran 88 s of tests on a slow runner. The workspace
 //! rows were cut three times in 14 days (10 slices, then 4, then 6), each count
 //! picked by hand. Requirement proved (ADR 0127, INV-CI-SLICE-1): in 95 of 100
-//! orders the suite can take, no workspace slice of `ci.yml` runs its tests for
-//! longer than the suite's longest test plus 10%, the run wall's variation
-//! (Director 2026-12-04); and the model refuses the 4 slices that failed.
+//! orders the suite can take, every workspace slice of `ci.yml` ends its tests in
+//! the time the run wall leaves them, and the model refuses one slice fewer.
 //!
-//! The model is the suite as Oracle timed it on 2026-12-15 (JUnit of 4,132
-//! tests): every test of 5 s or more by its time, and the rest spread evenly.
-//! nextest slices by position, so each long test lands in a slice the order
-//! picks. When the slice's longest test starts first, its tests take the
+//! The model is the suite as queue run 51161778286 timed it on the hosted
+//! runners (4,593 tests): every test of 5 s or more by its time, and the rest
+//! spread evenly. nextest slices by position, so each long test lands in a slice
+//! the order picks. When the slice's longest test starts first, its tests take the
 //! longer of that test and their total over the runner's 4 CPUs; when it
 //! starts last, they take that test plus the rest over the 4 CPUs. Queue run
 //! 51096454425 ran slice 6 for 171 s on 494 s of tests, the late-start wall,
@@ -26,17 +25,24 @@ use crate::sim_pr_routing::linux_rows;
 
 const SEEDS: u64 = 1000;
 
-/// Each workspace test of 5 s or more, in milliseconds. The two longest are
-/// `sim_release_cut` and `sim_release_pins`.
-const LONG_MS: [u64; 49] = [
-    122_747, 112_500, 63_456, 62_270, 57_112, 56_296, 32_171, 29_786, 23_917, 22_363, 22_086,
-    19_683, 19_661, 16_784, 15_761, 15_102, 14_962, 14_546, 14_306, 12_916, 12_544, 11_565, 10_446,
-    10_316, 10_018, 9_539, 8_730, 8_147, 8_007, 7_332, 7_222, 6_966, 6_944, 6_745, 6_678, 6_156,
-    5_899, 5_740, 5_543, 5_541, 5_530, 5_495, 5_486, 5_343, 5_302, 5_247, 5_237, 5_070, 5_057,
+/// Each workspace test of 5 s or more, in milliseconds.
+const LONG_MS: [u64; 67] = [
+    66_297, 65_978, 63_414, 62_526, 61_175, 54_123, 50_806, 46_465, 38_496, 36_466, 35_451, 35_244,
+    29_382, 28_467, 27_394, 26_800, 25_314, 24_137, 21_901, 21_136, 20_052, 19_121, 18_698, 17_962,
+    16_042, 14_111, 13_520, 13_206, 12_649, 12_153, 11_974, 11_124, 10_831, 10_614, 9_313, 9_169,
+    9_150, 9_018, 8_870, 8_538, 8_498, 8_465, 8_322, 8_190, 7_908, 7_700, 7_672, 7_429, 7_344,
+    7_310, 6_893, 6_833, 6_767, 6_574, 6_295, 6_292, 6_268, 5_969, 5_871, 5_841, 5_715, 5_671,
+    5_532, 5_511, 5_478, 5_291, 5_122,
 ];
 
-/// The other 4,083 tests together, in milliseconds; none reaches 5 s.
-const REST_MS: u64 = 723_449;
+/// The other 4,526 tests together, in milliseconds; none reaches 5 s.
+const REST_MS: u64 = 507_450;
+
+/// The time the run wall leaves a slice's tests: the 330 s limit (300 s and the
+/// Director's 10%, 2026-12-04), less 144 s until the tests start (21 s to the
+/// runner, 45 s of container and toolchain, 78 s of build) and 17 s for the
+/// required row after them, each from run 51161778286.
+const LEFT_MS: u64 = 169_000;
 
 /// The CPUs of a hosted `ubuntu-24.04-arm` runner; nextest runs a test on each.
 const CPUS: u64 = 4;
@@ -83,23 +89,17 @@ fn p95(walls: &mut [u64]) -> Result<u64, Failure> {
     }
 }
 
-/// The committed workspace slice count and the bound a slice's tests must end under.
-fn slices_and_bound() -> Result<(u32, u64), Failure> {
+/// The committed workspace slice count.
+fn committed_slices() -> Result<u32, Failure> {
     let workflow = fs::read_to_string(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.github/workflows/ci.yml"),
     )?;
     let rows = linux_rows(&workflow);
     let slices = u32::try_from(rows.iter().filter(|row| row.archive == "workspace").count())?;
-    if slices == 0 {
-        return refuse("ci.yml has no workspace row");
+    if slices < 2 {
+        return refuse(format!("ci.yml has {slices} workspace rows"));
     }
-    let Some(&floor) = LONG_MS.iter().max() else {
-        return refuse("no long test");
-    };
-    Ok((
-        slices,
-        floor.saturating_mul(11).checked_div(10).ok_or("no bound")?,
-    ))
+    Ok(slices)
 }
 
 /// Whether `.config/nextest.toml` starts the workspace simulations first: the
@@ -135,7 +135,7 @@ fn simulations_start_first() -> Result<bool, Failure> {
 
 #[test]
 fn sim_a_slice_whose_longest_test_starts_last_outlasts_the_bound() -> Result<(), Failure> {
-    let (slices, bound) = slices_and_bound()?;
+    let slices = committed_slices()?;
     let mut late = Vec::new();
     replay_sweep(
         "workspace-slices-late",
@@ -148,14 +148,14 @@ fn sim_a_slice_whose_longest_test_starts_last_outlasts_the_bound() -> Result<(),
         },
     )?;
     let late = p95(&mut late)?;
-    if late <= bound {
+    if late <= LEFT_MS {
         return refuse(format!(
             "a late start fits {slices} slices: p95 {late} ms, so the model is blind to it"
         ));
     }
     if !simulations_start_first()? {
         return refuse(format!(
-            "nextest.toml starts no simulation first, so {slices} slices run p95 {late} ms, past {bound} ms"
+            "nextest.toml starts no simulation first, so {slices} slices run p95 {late} ms, past {LEFT_MS} ms"
         ));
     }
     Ok(())
@@ -163,32 +163,32 @@ fn sim_a_slice_whose_longest_test_starts_last_outlasts_the_bound() -> Result<(),
 
 #[test]
 fn sim_no_workspace_slice_outlasts_the_longest_test() -> Result<(), Failure> {
-    let (slices, bound) = slices_and_bound()?;
+    let slices = committed_slices()?;
     let first = simulations_start_first()?;
-    let (mut committed, mut four) = (Vec::new(), Vec::new());
+    let (mut committed, mut short) = (Vec::new(), Vec::new());
     replay_sweep(
         "workspace-slices",
         SEEDS,
         |rng: &mut Rng, trace: &mut Trace| {
             let wall = longest_slice(slices, first, rng)?;
-            let old = longest_slice(4, first, rng)?;
+            let fewer = longest_slice(slices.saturating_sub(1), first, rng)?;
             committed.push(wall);
-            four.push(old);
+            short.push(fewer);
             trace.record_number("wall", wall);
-            trace.record_number("four", old);
+            trace.record_number("fewer", fewer);
             Ok(())
         },
     )?;
     let committed = p95(&mut committed)?;
-    if committed > bound {
+    if committed > LEFT_MS {
         return refuse(format!(
-            "{slices} workspace slices: p95 {committed} ms of tests, past {bound} ms"
+            "{slices} workspace slices: p95 {committed} ms of tests, past {LEFT_MS} ms"
         ));
     }
-    let four = p95(&mut four)?;
-    if four <= bound {
+    let short = p95(&mut short)?;
+    if short <= LEFT_MS {
         return refuse(format!(
-            "the model accepts the 4 slices run 49617248356 failed with: p95 {four} ms"
+            "one slice fewer also fits, p95 {short} ms: cut the {slices} rows"
         ));
     }
     Ok(())

@@ -15,7 +15,7 @@ use crate::sim::{Rng, Trace};
 use crate::workflow_flow::{UploadStep, collisions, publications, upload_steps};
 use crate::workflow_text::{
     Row, Tree, Verdict, code, committed, edited, ensure, flow_map, indent, jobs_of, or_empty,
-    row_at, rows_of, site, step_field, step_of,
+    row_at, rows_of, site, step_field, step_of, unaliased,
 };
 
 /// The workflow that runs the matrix of Linux test rows.
@@ -49,12 +49,16 @@ fn lists(row: &Row) -> bool {
     }
 }
 
-/// The matrix rows written as flow mappings in a job, with their row numbers.
+/// The matrix rows written as flow mappings in each job whose name starts with
+/// `job`, with their row numbers: the queue's Linux rows are a job of their own.
 fn flow_rows(tree: &Tree, file: &str, job: &str) -> Vec<(usize, Row)> {
     let text = or_empty(tree.get(file).cloned());
     let rows = rows_of(&text);
     let mut found = Vec::new();
-    for owner in jobs_of(&rows).iter().filter(|owner| owner.name == job) {
+    for owner in jobs_of(&rows)
+        .iter()
+        .filter(|owner| owner.name.starts_with(job))
+    {
         for index in owner.start..owner.end {
             let line = code(row_at(&rows, index)).trim();
             if let Some(row) = line.strip_prefix("- ").and_then(flow_map) {
@@ -249,6 +253,21 @@ fn unguarded_listing(tree: &Tree, steps: &[UploadStep]) -> Verdict {
     let at = site(CI, listing.number);
     ensure(found.iter().any(|clash| clash.contains(&at)), || {
         format!("every row uploading a listing must collide, and nothing named {at}: {found:?}")
+    })
+}
+
+#[test]
+fn a_job_that_reuses_steps_through_an_alias_is_read_with_them() -> Verdict {
+    // An agent moves half a matrix into a second job and reuses the steps by an alias. A
+    // reader that skips the alias sees a job with no upload, so a name both jobs upload passes.
+    let text = "  a:\n    steps:\n      &shared\n      - run: one\n\n      - run: two\n  b:\n    steps: *shared\n  c:\n";
+    let read = unaliased(text)?;
+    let block = "    steps:\n      - run: one\n\n      - run: two\n";
+    ensure(read == format!("  a:\n{block}  b:\n{block}  c:\n"), || {
+        format!("the alias is read as {read:?}")
+    })?;
+    ensure(unaliased("    steps: *gone\n").is_err(), || {
+        "an alias with no anchor is refused".to_owned()
     })
 }
 

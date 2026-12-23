@@ -9,8 +9,8 @@
 //! and a failure of it is exempt only when the exact cc-rs toolchain phrases
 //! appear, which keeps the exemption from becoming a lid over a real regression.
 //!
-//! Usage: `check-target-matrix [--list] [TARGET ...]`, unset meaning every
-//! declared target plus the host triple. `--list` prints each check's cargo
+//! Usage: `check-target-matrix [--list] [TARGET ...]`: the named targets alone, or
+//! with none named every declared target plus the host triple. `--list` prints each check's cargo
 //! command and runs none.
 
 use std::error::Error;
@@ -252,16 +252,31 @@ struct Summary {
     exempt: usize,
 }
 
+/// The targets a run checks, each once: the named ones, or with none named every
+/// declared target and the host.
+fn covered(named: &[String], host: &str) -> Vec<String> {
+    if !named.is_empty() {
+        return named.to_vec();
+    }
+    let mut all: Vec<String> = DEFAULT_TARGETS
+        .iter()
+        .map(|target| (*target).to_owned())
+        .collect();
+    if !all.iter().any(|target| target == host) {
+        all.push(host.to_owned());
+    }
+    all
+}
+
 /// Runs the matrix for `targets`, writing every line to `out`.
 fn run(out: &mut impl Write, targets: &[String]) -> Result<Summary, MatrixError> {
     let host = host_triple()?;
+    let all = covered(targets, &host);
     writeln!(
         out,
         "cross-target matrix: host {host}, {} target(s)",
-        targets.len()
+        all.len()
     )?;
-    let mut all = targets.to_vec();
-    all.push(host);
     let mut summary = Summary {
         failures: 0,
         exempt: 0,
@@ -343,8 +358,8 @@ fn run(out: &mut impl Write, targets: &[String]) -> Result<Summary, MatrixError>
 
 /// Writes each check's cargo command for `targets` to `out`, running none.
 fn list(out: &mut impl Write, targets: &[String]) -> io::Result<()> {
-    for target in targets {
-        for check in checks_for(target) {
+    for target in covered(targets, DEFAULT_TARGETS[0]) {
+        for check in checks_for(&target) {
             writeln!(out, "cargo check --locked {}", check.arguments.join(" "))?;
         }
     }
@@ -355,18 +370,10 @@ fn main() -> ExitCode {
     let given: Vec<String> = std::env::args().skip(1).collect();
     let listing = given.first().is_some_and(|first| first == "--list");
     let arguments: Vec<String> = given.into_iter().skip(usize::from(listing)).collect();
-    let targets = if arguments.is_empty() {
-        DEFAULT_TARGETS
-            .iter()
-            .map(|target| (*target).to_owned())
-            .collect()
-    } else {
-        arguments
-    };
     let stdout = io::stdout();
     let mut out = stdout.lock();
     if listing {
-        return match list(&mut out, &targets) {
+        return match list(&mut out, &arguments) {
             Ok(()) => ExitCode::SUCCESS,
             Err(cause) => {
                 lgwks_std::trace::debug!(error = %cause, "matrix: the list could not be written");
@@ -374,7 +381,7 @@ fn main() -> ExitCode {
             }
         };
     }
-    let summary = match run(&mut out, &targets) {
+    let summary = match run(&mut out, &arguments) {
         Ok(summary) => summary,
         Err(cause) => {
             lgwks_std::trace::debug!(error = %cause, "matrix: the run could not start");
@@ -393,7 +400,21 @@ fn main() -> ExitCode {
 
 #[cfg(test)]
 mod tests {
-    use super::{Verdict, cause_lines, checks_for, is_exempt};
+    use super::{DEFAULT_TARGETS, Verdict, cause_lines, checks_for, covered, is_exempt};
+
+    /// Source: queue run 51161778286. Each of six rows named one target and
+    /// checked the host after it, 94 s a row. Requirement proved: a row checks
+    /// the targets it names alone, and a run that names none checks each
+    /// declared target and the host once.
+    #[test]
+    fn a_named_target_is_the_whole_run_and_the_host_is_checked_once() {
+        let named = ["wasm32-wasip1".to_owned()];
+        assert_eq!(covered(&named, "aarch64-unknown-linux-gnu"), named);
+        assert_eq!(covered(&[], "aarch64-unknown-linux-gnu"), DEFAULT_TARGETS);
+        let mac = covered(&[], "aarch64-apple-darwin");
+        assert_eq!(mac.len(), DEFAULT_TARGETS.len().saturating_add(1));
+        assert_eq!(mac.last().map(String::as_str), Some("aarch64-apple-darwin"));
+    }
 
     /// The exemption needs both halves: a cc-rs refusal *and* a missing tool.
     #[test]

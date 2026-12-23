@@ -307,13 +307,13 @@ const CONTROLS: [(&str, &str, &str, &str); 18] = [
         "workflow",
         "      - name: Upload the compile cache\n        if: ${{ always() }}\n        uses: ./.github/actions/kache-report\n",
         "",
-        "job workspace_all_targets compiles but never reports its cache",
+        "job workspace_build compiles but never reports its cache",
     ),
     (
         "workflow",
         "          kache: \"false\"\n",
         "",
-        "job gpu-native compiles but never reports its cache",
+        "job clippy compiles but never reports its cache",
     ),
 ];
 
@@ -365,14 +365,14 @@ fn twice_compiled(workflow: &str) -> Vec<&str> {
 
 #[test]
 fn a_job_that_builds_then_tests_compiles_its_closure_once() -> TestResult {
-    // Run 49616998679: gpu-native built gpui in 140 s, then nextest rebuilt the
+    // Run 49616998679: the GPU job built gpui in 140 s, then nextest rebuilt the
     // closure at the test profile's opt-level 3 for 392 s on macOS, 593 s on Windows.
     let workflow = fs::read_to_string(repo().join(".github/workflows/ci.yml"))?;
     assert_eq!(twice_compiled(&workflow), Vec::<&str>::new());
     let reused = "cargo nextest run --locked -p lgwks_gpu --cargo-profile dev";
     let broken = workflow.replacen(reused, "cargo nextest run --locked -p lgwks_gpu", 1);
     assert_ne!(broken, workflow, "the control must find: {reused}");
-    assert_eq!(twice_compiled(&broken), ["gpu-native"]);
+    assert_eq!(twice_compiled(&broken), ["appcui-native"]);
     Ok(())
 }
 
