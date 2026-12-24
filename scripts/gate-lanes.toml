@@ -488,9 +488,16 @@ ci_step = "Digest constant-time equality (dudect)"
 #
 # Measured cold in the repository's Linux container: the install 12 s, the darwin
 # seam 33 s (7 tests), the Windows seam 30 s (10 tests), 71 s for the lane; 16 s
-# on a warm darwin host. The negative control (the fill given a buffer of half
-# the length it names) is caught as an out-of-bounds dangling reference at
-# darwin/tests.rs:113 through darwin.rs:191.
+# on a warm darwin host.
+#
+# Miri interprets one test at a time, so three processes share the cores: the darwin
+# seam, `process::windows::tests`, and by `--skip` whatever else the Windows filters
+# name, so a new module is never in neither. `xargs` waits for all and fails if one does.
+# One after another they took 201 s and the queue run 357 s (run 51655683147);
+# side by side the same 74 tests took 87 s where they had taken 196 s.
+#
+# The negative control (the fill given a buffer of half the length it names) is caught
+# as an out-of-bounds dangling reference at darwin/tests.rs:113 through darwin.rs:191.
 [[lane]]
 id = "miri-unsafe"
 surfaces = "local ci"
@@ -500,8 +507,10 @@ set -o pipefail && rustup toolchain install nightly-2026-10-01 --profile minimal
 sysroot=$(rustc +nightly-2026-10-01 --print sysroot) && find "$sysroot/lib/rustlib/src" -type f -print0 | xargs -0 touch -t 202610010000 && \
 CARGO_BUILD_WARNINGS=warn CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER="" cargo +nightly-2026-10-01 miri setup --target aarch64-apple-darwin && \
 CARGO_BUILD_WARNINGS=warn CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER="" cargo +nightly-2026-10-01 miri setup --target x86_64-pc-windows-msvc && \
-CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER="" MIRIFLAGS=-Zmiri-strict-provenance cargo +nightly-2026-10-01 miri test -p lgwks_std --no-default-features --features process --locked --lib --target aarch64-apple-darwin process::darwin::tests && \
-CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER="" MIRIFLAGS=-Zmiri-strict-provenance cargo +nightly-2026-10-01 miri test -p lgwks_std --no-default-features --features process,fs-raw --locked --lib --target x86_64-pc-windows-msvc -- process::windows fs::windows::tests fs::capability::windows::tests\
+printf '%s\\n' "--features process --target aarch64-apple-darwin process::darwin::tests" \
+"--features process,fs-raw --target x86_64-pc-windows-msvc -- process::windows::tests" \
+"--features process,fs-raw --target x86_64-pc-windows-msvc -- process::windows fs::windows::tests fs::capability::windows::tests --skip process::windows::tests" | \
+CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER="" MIRIFLAGS=-Zmiri-strict-provenance xargs -P 3 -L 1 cargo +nightly-2026-10-01 miri test -p lgwks_std --no-default-features --locked --lib\
 """
 ci_step = "Prove the unsafe seams under Miri"
 needs = ["bin:rustup"]

@@ -1018,8 +1018,10 @@ jobs:
           sysroot=$(rustc +nightly-2026-10-01 --print sysroot) && find "$sysroot/lib/rustlib/src" -type f -print0 | xargs -0 touch -t 202610010000 && \
           CARGO_BUILD_WARNINGS=warn CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER="" cargo +nightly-2026-10-01 miri setup --target aarch64-apple-darwin && \
           CARGO_BUILD_WARNINGS=warn CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER="" cargo +nightly-2026-10-01 miri setup --target x86_64-pc-windows-msvc && \
-          CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER="" MIRIFLAGS=-Zmiri-strict-provenance cargo +nightly-2026-10-01 miri test -p lgwks_std --no-default-features --features process --locked --lib --target aarch64-apple-darwin process::darwin::tests && \
-          CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER="" MIRIFLAGS=-Zmiri-strict-provenance cargo +nightly-2026-10-01 miri test -p lgwks_std --no-default-features --features process,fs-raw --locked --lib --target x86_64-pc-windows-msvc -- process::windows fs::windows::tests fs::capability::windows::tests
+          printf '%s\n' "--features process --target aarch64-apple-darwin process::darwin::tests" \
+          "--features process,fs-raw --target x86_64-pc-windows-msvc -- process::windows::tests" \
+          "--features process,fs-raw --target x86_64-pc-windows-msvc -- process::windows fs::windows::tests fs::capability::windows::tests --skip process::windows::tests" | \
+          CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER="" MIRIFLAGS=-Zmiri-strict-provenance xargs -P 3 -L 1 cargo +nightly-2026-10-01 miri test -p lgwks_std --no-default-features --locked --lib
       - name: Save the Miri sysroots
         if: github.event_name == 'push' && steps.miri-sysroot.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
