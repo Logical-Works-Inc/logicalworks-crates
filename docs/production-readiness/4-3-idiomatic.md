@@ -4,7 +4,7 @@ Part of [production readiness](../production-readiness.md), §4, nine axes.
 
 **✅ Compiler-enforced, with one named hole in the proof chain.**
 
-- `unsafe_code = "forbid"` at workspace scope, with `lgwks_std`'s three syscall
+- `unsafe_code = "forbid"` at workspace scope, with `lgwks_std`'s four syscall
   modules as the named exception (INV-STD-UNSAFE-1). Not `deny`. A `deny` is defeated
   by any single `#[allow]` anywhere, including one smuggled in by a macro this
   workspace does not own. A `forbid` cannot be lowered from source, and a

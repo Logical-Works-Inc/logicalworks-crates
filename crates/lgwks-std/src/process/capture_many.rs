@@ -186,15 +186,8 @@ pub fn capture_descendants_many(roots: &[i32]) -> io::Result<BTreeMap<i32, Desce
 pub fn capture_descendants_many(roots: &[i32]) -> io::Result<BTreeMap<i32, DescendantSet>> {
     validate_common_roots(roots)?;
     for root in roots {
-        if let Err(error) = super::windows::pid_u32(*root) {
-            #[cfg(feature = "trace")]
-            crate::trace::debug!(
-                error = ?error,
-                root = *root,
-                "capture_descendants_many: invalid windows pid"
-            );
-            return Err(error);
-        }
+        // The refusal is traced where it is made.
+        super::windows::pid_u32(*root)?;
     }
     if roots.is_empty() {
         return Ok(BTreeMap::new());

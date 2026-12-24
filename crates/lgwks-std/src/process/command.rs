@@ -21,7 +21,8 @@
 //! is not held, and the census names it (ADR 0082); between the fork and the
 //! hold's write, about 100 µs, a SIGKILL of this process leaves the child. Off
 //! Unix there is no lifeline: a dropped child's tree is stopped, and a killed
-//! caller's is not.
+//! caller's is not. On Windows `Command::spawn_in_job` closes that gap: the
+//! child is in a job object from its creation (ADR 0130).
 
 use std::ffi::OsStr;
 use std::io;
@@ -33,6 +34,8 @@ use std::process::{ExitStatus, Output, Stdio};
 /// The started child and how it ends.
 mod child;
 
+#[cfg(windows)]
+use super::windows::{JobChild, LaunchError};
 pub use child::Child;
 #[cfg(unix)]
 use child::trace_error;
@@ -53,6 +56,9 @@ pub struct Command {
     /// Whether the caller chose each stream: [`Command::output`] captures the
     /// two outputs and closes the input only where the caller chose nothing.
     chosen: [bool; 3],
+    /// Whether the child inherits no variable, which `std` does not tell.
+    #[cfg(windows)]
+    cleared: bool,
 }
 
 /// The stream a choice is recorded for.
@@ -73,6 +79,8 @@ impl Command {
         Self {
             inner: std::process::Command::new(program),
             chosen: [false; 3],
+            #[cfg(windows)]
+            cleared: false,
         }
     }
 
@@ -148,6 +156,10 @@ impl Command {
     /// ```
     pub fn env_clear(&mut self) -> &mut Self {
         self.inner.env_clear();
+        #[cfg(windows)]
+        {
+            self.cleared = true;
+        }
         self
     }
 
@@ -253,6 +265,45 @@ impl Command {
         self.start()
     }
 
+    /// Start the child in a job object of its own, a member from its creation, so
+    /// it and everything it starts die with the returned [`JobChild`] and with
+    /// this process, however this process dies.
+    ///
+    /// All three streams are pipes, and the child inherits no other handle. It
+    /// opens no window. The program is the full path of a program file, with its
+    /// extension: no search path is read, and a batch file is refused.
+    ///
+    /// ```no_run
+    /// # fn main() -> std::io::Result<()> {
+    /// let child = lgwks_std::process::Command::new(r"C:\Windows\System32\whoami.exe")
+    ///     .arg("/user")
+    ///     .spawn_in_job()?;
+    /// assert!(child.wait()?.success());
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// One limit is left. This crate starts one process at a time, but a start
+    /// made at the same instant by anyone else, as through `std` or by the
+    /// supervisor of `lgwks_runtime`, can inherit an end of these pipes, and
+    /// end-of-file then waits for that process too.
+    ///
+    /// # Errors
+    ///
+    /// [`LaunchError`]: what the caller named is refused before anything starts,
+    /// a chosen stream included, and a process that Windows made outside its job
+    /// is stopped before it runs.
+    #[cfg(windows)]
+    pub fn spawn_in_job(&mut self) -> Result<JobChild, LaunchError> {
+        if self.chosen.contains(&true) {
+            let refusal = LaunchError::StreamChosen;
+            #[cfg(feature = "trace")]
+            crate::trace::debug!(error = %refusal, "spawn_in_job: returning an error to the caller");
+            return Err(refusal);
+        }
+        super::windows::spawn_in_job(&self.inner, self.cleared)
+    }
+
     /// Run the child to its end and return its status and both outputs. The
     /// outputs are captured and the input is closed, unless the caller chose
     /// them.
@@ -339,7 +390,12 @@ impl Command {
     /// Start the child; off Unix a group is its tree.
     #[cfg(not(unix))]
     fn start(&mut self) -> io::Result<Child> {
-        let inner = self.inner.spawn()?;
+        let inner = {
+            // `std` hands the child every inheritable handle of this process.
+            #[cfg(windows)]
+            let _alone = super::windows::one_start_at_a_time();
+            self.inner.spawn()?
+        };
         let root = i32::try_from(inner.id()).map_err(io::Error::other)?;
         Ok(Child::owned(inner, root, None))
     }

@@ -537,7 +537,7 @@ fn parent_pairs() -> io::Result<Vec<(i32, i32)>> {
                     #[cfg(feature = "trace")]
                     crate::trace::debug!(error = %error, pid, parent, "parent_pairs: an id is past i32");
                     #[cfg(not(feature = "trace"))]
-                    drop(error);
+                    let _untraced = error;
                     None
                 }
             })

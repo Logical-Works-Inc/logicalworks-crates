@@ -1004,7 +1004,7 @@ jobs:
         with:
           path: ~/.cache/miri
           key: miri-sysroot-${{ runner.os }}-${{ runner.arch }}-nightly-2026-10-01-darwin-windows
-      # INV-STD-UNSAFE-1: the Miri proof, on every change. The three `unsafe`
+      # INV-STD-UNSAFE-1: the Miri proof, on every change. The four `unsafe`
       # modules carry a function-pointer seam each so the interpreter can drive the
       # exact call sites. Every seam is cross-interpreted by `--target`: Miri interprets
       # the darwin and windows seams without linking for either, so the job runs on
@@ -1019,7 +1019,7 @@ jobs:
           CARGO_BUILD_WARNINGS=warn CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER="" cargo +nightly-2026-10-01 miri setup --target aarch64-apple-darwin && \
           CARGO_BUILD_WARNINGS=warn CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER="" cargo +nightly-2026-10-01 miri setup --target x86_64-pc-windows-msvc && \
           CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER="" MIRIFLAGS=-Zmiri-strict-provenance cargo +nightly-2026-10-01 miri test -p lgwks_std --no-default-features --features process --locked --lib --target aarch64-apple-darwin process::darwin::tests && \
-          CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER="" MIRIFLAGS=-Zmiri-strict-provenance cargo +nightly-2026-10-01 miri test -p lgwks_std --no-default-features --features process,fs-raw --locked --lib --target x86_64-pc-windows-msvc -- process::windows::tests fs::windows::tests
+          CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER="" MIRIFLAGS=-Zmiri-strict-provenance cargo +nightly-2026-10-01 miri test -p lgwks_std --no-default-features --features process,fs-raw --locked --lib --target x86_64-pc-windows-msvc -- process::windows fs::windows::tests
       - name: Save the Miri sysroots
         if: github.event_name == 'push' && steps.miri-sysroot.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
@@ -1215,11 +1215,15 @@ jobs:
       # ADR 0129: the owner-only files against the live kernel (lane `windows-files`).
       - name: Run the Windows owner-only file tests
         timeout-minutes: ${{ github.event_name == 'pull_request' && 1 || 4 }}
-        run: cargo nextest run --locked -p lgwks_std --no-default-features --features fs-raw --lib --cargo-profile dev --no-fail-fast -E 'test(/^fs::(private|windows)::/)'
+        run: cargo nextest run --locked -p lgwks_std --no-default-features --features process,fs-raw --lib --cargo-profile dev --no-fail-fast -E 'test(/^fs::(private|windows)::/)'
+      # ADR 0130: a process started inside its job (lane `windows-launch`), from the build above.
+      - name: Run the Windows process launch tests
+        timeout-minutes: ${{ github.event_name == 'pull_request' && 1 || 2 }}
+        run: cargo nextest run --locked -p lgwks_std --no-default-features --features process,fs-raw --lib --cargo-profile dev --no-fail-fast -E 'test(/^process::/)'
       - name: Run the Windows containment and row tests
         # The `dev` profile: the `test` one builds every dependency at opt-level 3.
-        # With the step above, stops before the job limit so the cache is saved.
-        timeout-minutes: ${{ github.event_name == 'pull_request' && 3 || 9 }}
+        # With the steps above, stops before the job limit so the cache is saved.
+        timeout-minutes: ${{ github.event_name == 'pull_request' && 3 || 7 }}
         run: cargo nextest run --locked -p lgwks_runtime --no-default-features --features 'process,script,ephemeral' --test process_job --test it --cargo-profile dev --profile ci --no-fail-fast -E 'binary(process_job) | test(/_t[0-9]{2}$/)'
       - name: Upload the Windows JUnit report
         if: ${{ !cancelled() }}

@@ -26,11 +26,18 @@
 
 use std::ffi::c_void;
 use std::io;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use super::capture::{ContainmentMechanism, DescendantSet};
 use super::wait::exited_from_wait;
 #[cfg(test)]
 use super::wait::{WAIT_OBJECT_0, WAIT_TIMEOUT};
+
+/// A process created inside its job, with its own calls (ADR 0130).
+mod launch;
+
+pub(super) use launch::spawn as spawn_in_job;
+pub use launch::{JobChild, LaunchError};
 
 /// A kernel object handle (`HANDLE`).
 type Handle = *mut c_void;
@@ -228,6 +235,18 @@ pub(super) const NATIVE: Api = Api {
     terminate_job: terminate_job_object,
     last_error: io::Error::last_os_error,
 };
+
+/// Held around every start this crate makes on Windows.
+///
+/// A start through `std` hands the child every handle that is inheritable at
+/// that instant, so while [`launch`] has a child's pipe ends inheritable, any
+/// other start would carry them away and hold their end-of-file back.
+static STARTS: Mutex<()> = Mutex::new(());
+
+/// The right to start a process, one caller at a time.
+pub(super) fn one_start_at_a_time() -> MutexGuard<'static, ()> {
+    STARTS.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 /// A handle this module opened, closed exactly once when dropped.
 pub(super) struct Owned<'api> {
@@ -546,7 +565,7 @@ struct PidList {
 /// `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` then kills every member. The one gap is
 /// the one Unix has: a process forked *before* [`Self::assign`] ran is not a
 /// member, so a caller assigns a child immediately after it spawns and sweeps
-/// the rest with `capture_descendants`.
+/// the rest with `capture_descendants`. `Command::spawn_in_job` has no such gap.
 pub struct ProcessJob {
     /// The table the job was made through, which also closes it.
     api: Api,

@@ -27,6 +27,9 @@ breaks are listed explicitly under the crate.
   open, made that way on Unix and Windows and checked through an open handle.
 - `lgwks_std` adds `fs::FileId` and `fs::link_count`: the device and inode on Unix,
   the volume serial number and the 128-bit file id on Windows.
+- `lgwks_std` adds `process::Command::spawn_in_job` on Windows: the process is in a job
+  object from its creation, so it and what it starts die with the returned `JobChild` or
+  with the launcher, and it inherits three pipes and no other handle.
 
 ## lgwks_runtime 0.2.0 / lgwks_std 8.2.0
 

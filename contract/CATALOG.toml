@@ -238,8 +238,8 @@ file = "crates/lgwks-std/src/process.rs"
 crate = "lgwks_std"
 feature = "process"
 default = "on"
-words = ["process", "kill", "process group", "subprocess", "pgid", "job object", "reap"]
-replaces = ["libc::kill by hand", "a kernel32 job object by hand"]
+words = ["process", "kill", "process group", "subprocess", "pgid", "job object", "reap", "start in a job", "launcher killed"]
+replaces = ["libc::kill by hand", "a kernel32 job object by hand", "CreateProcessW by hand"]
 
 [[capability]]
 name = "retry"
