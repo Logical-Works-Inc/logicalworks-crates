@@ -27,9 +27,9 @@ at that commit (`git show 37fbb264:<path>`), not in today's tree.
   (`resources.rs` line 172).
 - Since W3 the tick owns its state: `crates/lgwks-bot/src/ecs/state.rs` holds every former resource as a field
   and answers `Changed<Revision>` with change stamps, and no shipped build compiles `bevy_ecs`.
-- The cell host checkpoints by cloning a tenant's state (`crates/lgwks-runtime/src/cell.rs:554`). A bevy `World` is not
+- The cell host checkpoints by cloning a tenant's state (`crates/lgwks-runtime/src/cell.rs:666`). A bevy `World` is not
   `Clone` and has no wire form, so it cannot be that state.
-- The cell host catches panics today (`crates/lgwks-runtime/src/cell/host.rs:27`).
+- The cell host caught panics itself when this was written; W6 (#1006) removed that.
 - `cargo tree --locked -p lgwks_bot -i bevy_ecs -e normal --depth 0` printed `bevy_ecs v0.20.1`. ADR 0005 named 0.19.
 
 ## Decision
@@ -90,6 +90,9 @@ This replaces one word of ADR 0006 decision 1: "one ECS world" becomes "one worl
 ## Verification
 
 - The `doc-governance` lane holds this record's fields. The `doc-citations` lane pins each cited line.
-- `crates/lgwks-bot/tests/it/core_boundary.rs` holds decision 5 now: `a_new_catch_unwind_site_is_refused` refuses
-  a new site, and the walk refuses a listed file that stopped catching. The list leaves with W6 (#1006).
+- W6 (#1006) holds decision 5: `crates/lgwks-runtime/src/cell/host/sim_supervisor.rs` ends workers by the thousand,
+  and the cell host catches no panic. The bound is 64 crashes of one tenant in 60 s. A crash is any worker it ended,
+  so an effect's provider counts too, though its message is committed and nothing is rebuilt.
+- `crates/lgwks-runtime/tests/it/core_boundary.rs` refuses a new `catch_unwind`, and a listed file that stopped
+  catching. Two remain, both off the workers: the command pool and the probe that checks an app before it serves.
 - Decisions 1 to 4 and 6 are `review only` until W2 and W4 land, owner the agent of W4, dated 2026-11-14.

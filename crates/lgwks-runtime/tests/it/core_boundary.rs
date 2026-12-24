@@ -151,8 +151,8 @@ const KERNEL_SUPER: [&str; 2] = ["super::interface", "super::ecs"];
 const KERNEL_DRIVERS: [&str; 2] = ["tokio", "axum"];
 
 /// The files that still catch a panic (ADR 0053 decision 5). The list only
-/// shrinks; the cell host's site leaves with the supervisor (W6, #1006).
-const UNWIND_SITES: [&str; 3] = ["app/check.rs", "app/command.rs", "cell/host.rs"];
+/// shrinks; the cell host left it with its supervisor (W6, #1006).
+const UNWIND_SITES: [&str; 2] = ["app/check.rs", "app/command.rs"];
 
 /// The refusal a new panic catch site gets.
 const UNWIND_REFUSAL: &str = "catches a panic outside UNWIND_SITES (ADR 0053 decision 5)";
@@ -306,7 +306,7 @@ fn a_planted_driver_import_in_the_core_is_refused() {
 }
 
 #[test]
-/// ADR 0053 decision 5: a planted fourth `catch_unwind` is refused, a listed
+/// ADR 0053 decision 5: a planted third `catch_unwind` is refused, a listed
 /// site stands until it leaves the list, and comments and tests are not sites.
 fn a_new_catch_unwind_site_is_refused() {
     assert_eq!(
@@ -320,11 +320,16 @@ fn a_new_catch_unwind_site_is_refused() {
     );
     assert!(
         edges(
-            "cell/host.rs",
+            "app/command.rs",
             "use std::panic::{AssertUnwindSafe, catch_unwind};"
         )
         .is_empty(),
-        "a listed site stands until W6 removes it"
+        "a listed site stands until it leaves the list"
+    );
+    assert_eq!(
+        edges("cell/host.rs", "use std::panic::catch_unwind;").len(),
+        1,
+        "the cell host has a supervisor and catches nothing"
     );
     assert!(edges("rt/supervise.rs", "// never catch_unwind here").is_empty());
     let hosted = planted(&[("app.rs", "#[cfg(test)]\nmod sim_app;\n")]);

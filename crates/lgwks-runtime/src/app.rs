@@ -145,6 +145,12 @@ impl fmt::Display for Method {
 pub trait Provider: Send + Sync + 'static {
     /// Serve `effect` for `tenant`: the answer's bytes, or `None`.
     ///
+    /// A panic ends the worker, and the host starts another on the same tenants. The
+    /// effect is answered [`EffectResult::Unavailable`] and not tried again, the rest
+    /// are served, and no state is lost. A tenant whose code or effects end 64 workers
+    /// in a minute is answered `503` until that minute is over. Answers that arrive
+    /// meanwhile are kept, at most 1,024, and folded before its next request.
+    ///
     /// It runs on the worker that owns the tenant, so it must not wait. An
     /// [`Effect::Command`] never arrives here: it goes to [`Provider::command`].
     fn dispatch(&self, tenant: &str, effect: &Effect) -> Option<Vec<u8>>;
@@ -405,7 +411,8 @@ where
     /// [`EffectResult::Unavailable`] and nothing more. With one, the wait is
     /// parked under the tenant beside the answer, decidable through
     /// [`Host::decide`](crate::task::Host::decide) over the same file a flow's
-    /// park is decided through — one decision path for flows and apps.
+    /// park is decided through — one decision path for flows and apps. A provider that
+    /// panics parks nothing.
     #[must_use]
     pub fn approvals(mut self, store: RunStore) -> Self {
         self.approvals = Some(store);

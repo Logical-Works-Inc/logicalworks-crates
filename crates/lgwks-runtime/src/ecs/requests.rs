@@ -186,10 +186,11 @@ impl Response {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub struct RequestCounts {
-    /// Requests the handler answered, including contained panics.
+    /// Requests the handler answered, including those a panic answered `500`.
     pub settled: u64,
     /// Requests refused before the handler: the feed closed, the tenant
-    /// ceiling reached, a full mailbox, or a spent step budget.
+    /// ceiling reached, a full mailbox, a spent step budget, or a tenant that
+    /// ended 64 workers within a minute.
     pub refused: u64,
     /// Tenants dropped at the ceiling because they held nothing; one that
     /// holds state is never dropped.
@@ -199,7 +200,8 @@ pub struct RequestCounts {
     pub swept: u64,
     /// Tenants the feed holds state for.
     pub tenants: usize,
-    /// Handler panics the host contained and rebuilt the tenant from its log.
+    /// Workers a tenant's code ended and the host replaced. One request can end
+    /// more than one.
     pub panicked: u64,
     /// Liveness probes the edge answered itself, reaching no tenant.
     pub probes: u64,

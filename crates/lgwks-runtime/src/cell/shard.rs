@@ -1,9 +1,10 @@
 //! One worker's tenants: their table, the capacity the shard owns and the
 //! index of the tenants it may drop to make room.
 //!
-//! A shard is owned by one worker thread, so admission, eviction and the index
+//! A shard belongs to one worker thread at a time, and passes to the next when that
+//! one dies, so admission, eviction and the index
 //! take no lock, and read one atomic flag only when about to refuse. A tenant is evictable while it holds
-//! nothing (the host decides that after each apply and files the tenant here)
+//! nothing (the worker decides that after each commit and files the tenant here)
 //! and no command of it is out. The index holds exactly the evictable tenants,
 //! ordered by admission, so a full shard drops the first entry of the index, its
 //! oldest evictable tenant, and the same history always drops the same one.
@@ -18,11 +19,21 @@
 //! at every hold, so its list is at most the requests it has out plus one: the
 //! pool's per-tenant command limit (256 by default, 65,536 at most) bounds it.
 
-use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use super::reply::ReplySlot;
+use super::{CRASH_WINDOW, MAX_CRASHES};
+
+/// The most tenants whose crashes one shard counts. Past it, the record with the
+/// fewest crashes goes, so names used once cannot push out a tenant at its bound.
+const MAX_CRASHERS: usize = 1_024;
+
+/// The most answers kept for one quarantined tenant: as many as a mailbox holds
+/// by default. A quarantined tenant asks for no more work, so few reach it.
+const MAX_KEPT_ANSWERS: usize = 1_024;
 
 /// Tenant names by admission number.
 type ByAdmission = BTreeMap<u64, Box<str>>;
@@ -94,8 +105,8 @@ impl Filing {
     }
 }
 
-/// One tenant's cell: its state and the command log it is the fold of.
-pub(super) struct TenantCell<S, M> {
+/// One tenant's state and the command log it is the fold of.
+pub(super) struct World<S, M> {
     /// The live state: `checkpoint` folded with `tail`.
     pub(super) state: S,
     /// The state as of the last checkpoint.
@@ -104,6 +115,46 @@ pub(super) struct TenantCell<S, M> {
     pub(super) tail: Vec<M>,
     /// The tail's total weight.
     pub(super) tail_bytes: usize,
+}
+
+/// The workers one tenant ended, in a window counted from the first.
+struct Crashes<M> {
+    /// Workers ended since `since`.
+    count: u32,
+    /// When the window opened, on the host's clock.
+    since: Duration,
+    /// Answers that came while the tenant was refused, in order.
+    kept: VecDeque<M>,
+}
+
+impl<M> Crashes<M> {
+    /// One crash, which opens a window at `now`.
+    fn first(now: Duration) -> Self {
+        Self {
+            count: 1,
+            since: now,
+            kept: VecDeque::new(),
+        }
+    }
+
+    /// Whether the window is still open at `now`.
+    fn is_open(&self, now: Duration) -> bool {
+        now.saturating_sub(self.since) < CRASH_WINDOW
+    }
+}
+
+/// One tenant's cell: its world, and what the shard keeps about it. No code of
+/// the tenant's runs on anything here but the world.
+pub(super) struct TenantCell<S, M> {
+    /// The tenant's world. Only its worker locks it, so it is never contended: a
+    /// poisoned lock means the tenant's code ended a worker with it half changed.
+    pub(super) world: Mutex<World<S, M>>,
+    /// Whether comparing the state with the default ended a worker: it is not
+    /// compared again, and the tenant is never dropped.
+    pub(super) keep: bool,
+    /// The tail length below which no checkpoint is tried, after a clone of the
+    /// state ended a worker. Zero once a checkpoint has succeeded.
+    pub(super) retry_at: usize,
     /// The tenant's name, its key in the table.
     name: Box<str>,
     /// Admission order, its key in the index.
@@ -119,10 +170,14 @@ impl<S: Default, M> TenantCell<S, M> {
     /// A tenant holding nothing, admitted as number `seq`.
     fn new(name: Box<str>, seq: u64) -> Self {
         Self {
-            state: S::default(),
-            checkpoint: S::default(),
-            tail: Vec::new(),
-            tail_bytes: 0,
+            world: Mutex::new(World {
+                state: S::default(),
+                checkpoint: S::default(),
+                tail: Vec::new(),
+                tail_bytes: 0,
+            }),
+            keep: false,
+            retry_at: 0,
             name,
             seq,
             filed: Filed::No,
@@ -165,18 +220,90 @@ pub(super) enum Admission {
     Refused,
 }
 
+/// What admitting a tenant did, and the tenant it dropped. The caller drops that
+/// one last, since its state's own drop may panic.
+type Admitted<S, M> = (Admission, Option<TenantCell<S, M>>);
+
 /// A worker's tenants.
 pub(super) struct Shard<S, M> {
     /// The tenants by name.
     pub(super) table: BTreeMap<Box<str>, TenantCell<S, M>>,
     /// The evictable and the parked tenants.
     pub(super) filing: Filing,
+    /// The tenants that ended a worker lately, kept apart from `table` so that
+    /// dropping a tenant does not forget what it cost.
+    crashes: BTreeMap<Box<str>, Crashes<M>>,
     /// The most tenants the shard holds.
     capacity: usize,
     /// The admission number the next tenant takes.
     next_seq: u64,
     /// Looks at the parked tenants since the host last took the count.
     swept: u64,
+}
+
+impl<S, M> Shard<S, M> {
+    /// Record that `tenant` ended a worker at `now`.
+    pub(super) fn crashed(&mut self, tenant: &str, now: Duration) {
+        if let Some(crashes) = self.crashes.get_mut(tenant) {
+            if crashes.is_open(now) {
+                crashes.count = crashes.count.saturating_add(1);
+            } else {
+                crashes.count = 1;
+                crashes.since = now;
+            }
+            return;
+        }
+        if self.crashes.len() >= MAX_CRASHERS {
+            self.crashes
+                .retain(|_, crashes| crashes.is_open(now) || !crashes.kept.is_empty());
+        }
+        if self.crashes.len() >= MAX_CRASHERS {
+            let fewest = self.crashes.iter().min_by_key(|entry| entry.1.count);
+            if let Some(name) = fewest.map(|entry| entry.0.clone())
+                && let Some(gone) = self.crashes.remove(&name)
+                && !gone.kept.is_empty()
+            {
+                lgwks_std::trace::warn!(
+                    tenant = &*name,
+                    answers = gone.kept.len(),
+                    "cell: too many tenants crash; kept answers are dropped"
+                );
+            }
+        }
+        self.crashes.insert(tenant.into(), Crashes::first(now));
+    }
+
+    /// Whether `tenant` ended its most workers in a window still open. The clock
+    /// is read only for a tenant at the bound.
+    pub(super) fn is_quarantined(&self, tenant: &str, now: impl FnOnce() -> Duration) -> bool {
+        match self.crashes.get(tenant) {
+            Some(crashes) => crashes.count >= MAX_CRASHES && crashes.is_open(now()),
+            None => false,
+        }
+    }
+
+    /// Keep `answer` for a quarantined `tenant`.
+    pub(super) fn keep_answer(&mut self, tenant: &str, answer: M) {
+        match self.crashes.get_mut(tenant) {
+            Some(crashes) if crashes.kept.len() < MAX_KEPT_ANSWERS => {
+                crashes.kept.push_back(answer);
+            }
+            Some(_) | None => {
+                lgwks_std::trace::warn!(
+                    tenant,
+                    "cell: a quarantined tenant has too many answers; one is dropped"
+                );
+            }
+        }
+    }
+
+    /// Take the answers kept for `tenant`, in order.
+    pub(super) fn take_answers(&mut self, tenant: &str) -> VecDeque<M> {
+        match self.crashes.get_mut(tenant) {
+            Some(crashes) => core::mem::take(&mut crashes.kept),
+            None => VecDeque::new(),
+        }
+    }
 }
 
 impl<S: Default, M> Shard<S, M> {
@@ -191,6 +318,7 @@ impl<S: Default, M> Shard<S, M> {
         Self {
             table: BTreeMap::new(),
             filing: Filing::new(),
+            crashes: BTreeMap::new(),
             capacity,
             next_seq: 0,
             swept: 0,
@@ -198,48 +326,60 @@ impl<S: Default, M> Shard<S, M> {
     }
 
     /// Make room for `tenant` if it is new, dropping the oldest evictable
-    /// tenant when the shard is full.
-    pub(super) fn admit(&mut self, tenant: &str) -> Admission {
+    /// tenant when the shard is full. A newcomer holds nothing, so it is filed as
+    /// evictable until a message commits something.
+    pub(super) fn admit(&mut self, tenant: &str) -> Admitted<S, M> {
         if self.table.contains_key(tenant) {
-            return Admission::Present;
+            return (Admission::Present, None);
         }
         let full = self.table.len() >= self.capacity;
-        if full && !self.evict_one() {
+        if full && !self.may_evict() {
             lgwks_std::trace::warn!(
                 tenant,
                 "cell: the tenant's shard is full of tenants to keep"
             );
-            return Admission::Refused;
+            return (Admission::Refused, None);
         }
-        let seq = self.next_seq;
-        self.next_seq = seq.saturating_add(1);
-        self.table
-            .insert(tenant.into(), TenantCell::new(tenant.into(), seq));
-        if full {
+        // The state's own default may panic, so it runs before anything changes.
+        let mut fresh = TenantCell::new(tenant.into(), self.next_seq);
+        let evicted = if full { self.evict_one() } else { None };
+        if full && evicted.is_none() {
+            return (Admission::Refused, None);
+        }
+        self.next_seq = self.next_seq.saturating_add(1);
+        self.filing.file(&mut fresh, true);
+        self.table.insert(tenant.into(), fresh);
+        let admission = if full {
             Admission::Replaced
         } else {
             Admission::Room
-        }
+        };
+        (admission, evicted)
     }
 
-    /// Drop the oldest evictable tenant. When the index is empty the parked
-    /// tenants are looked at, but only if a held reply settled without its
-    /// answer reaching the shard since the last look: a refusal costs one
-    /// atomic swap, and the look costs the parked tenants once per such settling.
-    fn evict_one(&mut self) -> bool {
+    /// Whether a tenant is evictable. When the index is empty the parked tenants
+    /// are looked at, but only if a held reply settled without its answer
+    /// reaching the shard since the last look: a refusal costs one atomic swap,
+    /// and the look costs the parked tenants once per such settling.
+    fn may_evict(&mut self) -> bool {
         if self.filing.index.is_empty() && self.filing.settled.swap(false, Ordering::AcqRel) {
             self.release_settled();
         }
+        !self.filing.index.is_empty()
+    }
+
+    /// Take the oldest evictable tenant out.
+    fn evict_one(&mut self) -> Option<TenantCell<S, M>> {
         while let Some((_, name)) = self.filing.index.pop_first() {
-            if self.table.remove(&name).is_some() {
-                return true;
+            if let Some(evicted) = self.table.remove(&name) {
+                return Some(evicted);
             }
             lgwks_std::trace::warn!(
                 tenant = &*name,
                 "cell: the index named a tenant the table lacks"
             );
         }
-        false
+        None
     }
 
     /// File again the parked tenants whose replies have all settled.

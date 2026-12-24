@@ -105,7 +105,7 @@ impl Provider for SeededProvider {
 
 /// The app under simulation: `POST /add` folds `n`, asks when `n % 3 == 0`
 /// and fetches when `n % 5 == 0`, though `net` is never granted.
-fn ledger_app(provider: SeededProvider) -> App<Ledger> {
+fn ledger_app(provider: impl Provider) -> App<Ledger> {
     App::new("sim-ledger")
         .state::<Ledger>()
         .grant(Cap::new("app.ask"))
@@ -343,6 +343,59 @@ fn distinct_seeds_diverge() -> Result<(), SimFailed> {
         });
     }
     Ok(())
+}
+
+/// A provider whose every dispatch panics.
+struct PanickingProvider;
+
+impl Provider for PanickingProvider {
+    fn dispatch(&self, tenant: &str, _: &Effect) -> Option<Vec<u8>> {
+        assert!(tenant.is_empty(), "the provider panics for {tenant}");
+        None
+    }
+}
+
+/// A provider that panics costs one effect its answer. Both tenants share the one
+/// worker, which used to end with it: each lost its state, and later requests waited
+/// for ever.
+#[test]
+fn a_panicking_provider_leaves_its_worker_and_neighbours_whole() -> Result<(), SimFailed> {
+    let host = match ledger_app(PanickingProvider).start(1, 16) {
+        Ok(host) => host,
+        Err(cause) => return fail(SimFailed::App(cause)),
+    };
+    let mut hasher = Hasher::new();
+    let kept = call(&host, "neighbour", Method::POST, "/add", b"{\"n\":1}")?;
+    expect(&mut hasher, "neighbour", kept, 200, b"1")?;
+    // Three is an ask, so it reaches the provider.
+    let asked = call(&host, "asker", Method::POST, "/add", b"{\"n\":3}")?;
+    expect(&mut hasher, "asker", asked, 200, b"3")?;
+    let unavailable = call(&host, "asker", Method::GET, "/ledger", b"")?;
+    expect(&mut hasher, "asker", unavailable, 200, b"3,0,1,0")?;
+    let whole = call(&host, "neighbour", Method::GET, "/ledger", b"")?;
+    expect(&mut hasher, "neighbour", whole, 200, b"1,0,0,0")?;
+    host.close();
+    Ok(())
+}
+
+/// An effect's answer is kept for a quarantined tenant, and a request is not.
+#[test]
+fn an_on_message_is_an_answer_and_a_route_is_not() {
+    type Sim = AppCell<Ledger>;
+    let on = AppMessage::On {
+        tenant: "t".into(),
+        input: crate::cell::OnInput::new(ReplyTag::new("ask"), EffectResult::Unavailable),
+        principal: None,
+    };
+    let route = AppMessage::Route {
+        tenant: "t".into(),
+        method: Method::GET,
+        path: "/ledger".into(),
+        body: Box::default(),
+        principal: None,
+    };
+    assert!(<Sim as crate::cell::Cell>::is_answer(&on));
+    assert!(!<Sim as crate::cell::Cell>::is_answer(&route));
 }
 
 /// One seeded plan: up to three routes on a seeded verb and status, cut in

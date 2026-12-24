@@ -13,7 +13,8 @@ crates/lgwks-ast/src/parser.md:73	The bounds are not interchangeable. [`MAX_SOUR
 crates/lgwks-ast/src/parser/feature_matrix_tests.rs:172	const DECLARED_GRAMMARS: usize = 28;
 crates/lgwks-ast/src/parser/feature_matrix_tests.rs:329	assert_eq!(
 crates/lgwks-ast/src/parser/feature_matrix_tests.rs:332	"the fixture table must cover every grammar the manifest declares"
-crates/lgwks-runtime/src/app.rs:662	fn auto_workers() -> usize {
+crates/lgwks-deps/src/lib.rs:23	//! remote CI. It reads `cargo metadata --no-deps`, not the transitive lockfile
+crates/lgwks-runtime/src/app.rs:669	fn auto_workers() -> usize {
 crates/lgwks-runtime/src/cap.rs:16	//! before acting. This stops confused-deputy calls and accidental ungated
 crates/lgwks-runtime/src/cap.rs:58	pub const NET: &str = "bot.net";
 crates/lgwks-runtime/src/cap.rs:69	pub fn new(name: impl Into<Cow<'static, str>>) -> Self {
@@ -21,8 +22,7 @@ crates/lgwks-runtime/src/cap.rs:207	pub struct Deficit {
 crates/lgwks-runtime/src/cap.rs:293	pub fn to_grant_set(&self) -> GrantSet {
 crates/lgwks-runtime/src/cap.rs:457	pub(crate) fn new(mut caps: Vec<Cap>, blocking: BlockingPool) -> Self {
 crates/lgwks-runtime/src/cap.rs:596	pub fn check(&self, required: &[Cap]) -> Result<(), KernelError> {
-crates/lgwks-runtime/src/cell.rs:554	type State: Clone + Default + PartialEq + Send + 'static;
-crates/lgwks-runtime/src/cell/host.rs:27	use std::panic::{AssertUnwindSafe, catch_unwind};
+crates/lgwks-runtime/src/cell.rs:666	type State: Clone + Default + PartialEq + Send + 'static;
 crates/lgwks-runtime/src/domain/cas.rs:147	fn effect_lifetime(&self) -> verb::EffectLifetime {
 crates/lgwks-runtime/src/domain/sys.rs:47	/// rest is drained and counted, never retained.
 crates/lgwks-runtime/src/ecs.rs:219	pub(crate) use crate::cell::SubmitRefused;
@@ -37,7 +37,7 @@ crates/lgwks-runtime/src/ecs/fold.rs:96	if !inspect_polled(&mut state.error, sta
 crates/lgwks-runtime/src/ecs/fold.rs:257	first_error = std::mem::replace(result, Ok(None)).err();
 crates/lgwks-runtime/src/ecs/fold.rs:473	plan_chain(
 crates/lgwks-runtime/src/ecs/fold.rs:716	*failure = Some(error);
-crates/lgwks-runtime/src/ecs/requests.rs:299	fn auto_workers() -> usize {
+crates/lgwks-runtime/src/ecs/requests.rs:301	fn auto_workers() -> usize {
 crates/lgwks-runtime/src/ecs/state.rs:40	pub(super) error: Option<EcsError>,
 crates/lgwks-runtime/src/ecs/state.rs:163	observe_fold(self);
 crates/lgwks-runtime/src/ecs/watchdog.rs:36	pub(super) const MAX_IN_FLIGHT_POLLS: usize = 32;
@@ -82,6 +82,5 @@ crates/lgwks-runtime/src/task/ledger.rs:81	fn genesis_head() -> Digest {
 crates/lgwks-runtime/src/task/store.rs:143	fn genesis_head() -> Digest {
 crates/lgwks-runtime/src/task/store/sealed_read.rs:1	//! The run-store half of sealed records: what a sealed step read shows and
 crates/lgwks-runtime/src/tenant_store/record.rs:30	pub(super) fn genesis_head() -> Digest {
-crates/lgwks-deps/src/lib.rs:23	//! remote CI. It reads `cargo metadata --no-deps`, not the transitive lockfile
 crates/lgwks-std/src/process/identity.rs:388	pub fn reap_orphaned_group(leader: &ProcessIdentity) -> io::Result<OrphanReap> {
 crates/lgwks-std/src/task.rs:206	pub struct BlockingPool {

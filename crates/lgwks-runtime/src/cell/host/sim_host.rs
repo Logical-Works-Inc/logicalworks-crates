@@ -5,7 +5,7 @@
 //! The oracle is the worker itself, which waits on a gate for as long as the
 //! test keeps it shut: if the drop returned only after the worker gave up, the
 //! drop joined it. Two more fools: a system that cannot start the join thread,
-//! and a worker table poisoned by a panic.
+//! and a supervisor handle poisoned by a panic.
 
 use std::sync::mpsc::{RecvTimeoutError, SyncSender, sync_channel};
 use std::sync::{Arc, Condvar, Mutex};
@@ -92,7 +92,7 @@ enum DropFailed {
     Start(CellError),
     /// A worker handle was left after the join.
     Unjoined(&'static str),
-    /// The poisoned table did not read as poisoned.
+    /// The poisoned handle did not read as poisoned.
     NotPoisoned,
 }
 
@@ -107,7 +107,7 @@ impl std::fmt::Display for DropFailed {
             Self::Lost(cause) => write!(f, "a worker never finished: {cause}"),
             Self::Start(ref cause) => write!(f, "the host did not start: {cause}"),
             Self::Unjoined(how) => write!(f, "a worker was left unjoined after {how}"),
-            Self::NotPoisoned => f.write_str("the worker table did not read as poisoned"),
+            Self::NotPoisoned => f.write_str("the supervisor's handle did not read as poisoned"),
         }
     }
 }
@@ -240,9 +240,10 @@ fn sim_a_join_thread_that_cannot_start_leaves_the_join_to_the_dropping_thread()
 }
 
 #[test]
-fn a_poisoned_worker_table_reads_as_poisoned_and_a_drop_still_returns() -> Result<(), DropFailed> {
+fn a_poisoned_supervisor_handle_reads_as_poisoned_and_a_drop_still_returns()
+-> Result<(), DropFailed> {
     let host = idle_host(2)?;
-    let table = Arc::clone(&host.workers);
+    let table = Arc::clone(&host.supervisor);
     let poisoner = Builder::new()
         .name("sim-poison".to_owned())
         .spawn(move || {
@@ -252,7 +253,7 @@ fn a_poisoned_worker_table_reads_as_poisoned_and_a_drop_still_returns() -> Resul
     if poisoner.join().is_ok() {
         return broke(DropFailed::NotPoisoned);
     }
-    if !matches!(held(&host.workers), Err(CellError::Poisoned { .. })) || host.has_workers() {
+    if !matches!(held(&host.supervisor), Err(CellError::Poisoned { .. })) || host.has_workers() {
         return broke(DropFailed::NotPoisoned);
     }
     drop(host);

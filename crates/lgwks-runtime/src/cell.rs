@@ -3,12 +3,14 @@
 //! A [`Cell`] is the world's request system with its lock-striped partitions
 //! removed (issue #790): every tenant owns a cell, a cell is a fold of its
 //! tenant's command log, and a cell runs only on the worker thread that owns
-//! it, so no `Mutex` or `RwLock` sits on the hot path. Ingress is a bounded
+//! it, behind a lock nothing else contends for: the lock is the crash marker
+//! ADR 0053 decision 5 asks for. Ingress is a bounded
 //! mailbox per worker; a tenant is routed by the FNV-1a hash the partitions
 //! used, masked to the worker count, which is a power of two.
 //!
-//! The order of business for one message is fixed: the message is appended to
-//! the tenant's command log, then applied. The log is a checkpoint of the
+//! The order of business for one message is fixed: it is applied, then appended
+//! to the tenant's command log, then its effects are delivered. The append is
+//! the commit, so a message that never got there never happened. The log is a checkpoint of the
 //! state plus the messages applied since it, so the state is always the
 //! checkpoint folded with the tail. Every [`CHECKPOINT_EVERY`] messages or
 //! [`CHECKPOINT_BYTES`] of tail the state is cloned into a new checkpoint and
@@ -18,14 +20,16 @@
 //!
 //! `apply` is synchronous: no clock, no I/O, no lock. A step budget travels
 //! with every call, and a cell that spends past it is refused with a typed
-//! refusal rather than stopped. A panic inside `apply` is caught at the cell
-//! boundary: the half-mutated state is discarded, the poisoned message is
-//! dropped from the tail, the state is rebuilt from the checkpoint and the
-//! rest of the tail, the panic is counted and answered `500`, and no other
-//! tenant is touched. No poisoned lock is ever recovered with `into_inner`.
+//! refusal rather than stopped. Nothing here catches a panic. One in a tenant's
+//! code ends the worker thread and poisons that tenant's lock alone; the host's
+//! supervisor starts a new worker on the same tenants and mailbox. The message
+//! being applied is answered `500`, and its tenant is rebuilt from the
+//! checkpoint and the tail before its next message. A tenant that ends
+//! [`MAX_CRASHES`] workers within [`CRASH_WINDOW`] is answered `503` until the
+//! window ends. Answers to work it had already asked for are kept meanwhile, and
+//! folded before its next message once the window has ended.
 //!
-//! The log lives in the worker's memory. It survives a panic, which is what
-//! a cell must contain; it does not survive the process, because a handler's
+//! The log lives in the host's memory. It survives its worker; it does not survive the process, because a handler's
 //! state carries no codec to write a checkpoint with.
 //!
 //! Effects are data. `apply` returns them and the host hands them to the
@@ -39,6 +43,7 @@ use crate::app::Principal;
 use crate::cap::Cap;
 use core::fmt;
 use std::sync::Arc;
+use std::time::Duration;
 
 mod host;
 mod mailbox;
@@ -46,6 +51,8 @@ mod reply;
 mod shard;
 #[cfg(test)]
 mod sim_cell;
+mod supervisor;
+mod worker;
 
 pub(crate) use host::{CellHost, DynHost, HostCounts};
 #[cfg(test)]
@@ -67,6 +74,14 @@ pub(crate) const CHECKPOINT_EVERY: usize = 16;
 
 /// Bytes of tail, by [`Cell::weight`], before the state is checkpointed.
 pub(crate) const CHECKPOINT_BYTES: usize = 1024 * 1024;
+
+/// How many workers one tenant may end within [`CRASH_WINDOW`]. A new worker is a
+/// thread start and at most one checkpoint's rebuild, so the bound is what one
+/// tenant can cost its neighbours; it is an estimate, not a measurement.
+pub(crate) const MAX_CRASHES: u32 = 64;
+
+/// The window [`MAX_CRASHES`] is counted in, from a tenant's first crash.
+pub(crate) const CRASH_WINDOW: Duration = Duration::from_secs(60);
 
 /// How long an edge client is told to wait before retrying a full mailbox,
 /// in milliseconds. The edge renders whole seconds, rounding up.
@@ -456,19 +471,16 @@ impl OnInput {
 
 /// Delivers a cell's effects outside the cell, after `apply` returned.
 ///
-/// The runner never runs inside `apply`: the host calls it between the apply
-/// and the next message, and never for a message replayed in a rebuild, so a
-/// logged message's effects are delivered exactly once.
+/// The runner never runs inside `apply`: the host calls it once the message is
+/// in the tenant's log, and never for a message replayed in a rebuild, so no
+/// effect of a logged message is delivered twice.
 pub(crate) trait EffectRunner: Send + Sync {
-    /// Deliver `effects` for `tenant`, on behalf of `asker`, and say what becomes
-    /// of the request `reply` answers.
-    fn run(
-        &self,
-        tenant: &str,
-        asker: Option<&Principal>,
-        effects: Vec<Effect>,
-        reply: &Arc<ReplySlot>,
-    ) -> Delivery;
+    /// Deliver what is left in `outbox`, and say what becomes of its request.
+    ///
+    /// A runner that panics ends its worker. The next worker calls this again
+    /// with the same outbox, whose [`Outbox::cut_off`] names the effect that was
+    /// being served: that one is answered as lost, never served again.
+    fn run(&self, outbox: &mut Outbox) -> Delivery;
 
     /// Stop what the runner owns, once the host's workers have gone. Idempotent.
     fn close(&self) {}
@@ -485,29 +497,138 @@ pub(crate) enum Delivery {
     Silent,
 }
 
-/// The first [`Effect::Reply`] among `effects`; every other effect goes to
-/// `other`. A second reply for one message is dropped and logged, and the
-/// first stands.
-pub(crate) fn first_reply(
-    effects: Vec<Effect>,
-    mut other: impl FnMut(Effect),
-) -> Option<crate::ecs::Response> {
-    let mut answer = None;
-    for effect in effects {
-        match effect {
-            Effect::Reply(response) if answer.is_none() => answer = Some(response),
-            Effect::Reply(_) => {
-                lgwks_std::trace::debug!("cell: a second reply effect for one message is dropped");
-            }
-            effect @ Effect::Fetch { .. }
-            | effect @ Effect::Ask { .. }
-            | effect @ Effect::Send { .. }
-            | effect @ Effect::AwaitApproval { .. }
-            | effect @ Effect::After { .. }
-            | effect @ Effect::Command { .. } => other(effect),
+/// An effect whose service ended its worker.
+#[derive(Debug)]
+pub(crate) struct CutOff {
+    /// Which `on` handler waits for its answer.
+    pub(crate) reply_to: ReplyTag,
+    /// The request it held open, if it held one.
+    pub(crate) slot: Option<Arc<ReplySlot>>,
+}
+
+/// One logged message's effects, on their way out.
+///
+/// It outlives the worker that delivers it, so its next worker knows what was
+/// served, what was being served and what is left.
+#[derive(Debug)]
+pub(crate) struct Outbox {
+    /// Who the message was for.
+    tenant: Box<str>,
+    /// Who asked for it.
+    asker: Option<Principal>,
+    /// The request the message answers.
+    reply: Arc<ReplySlot>,
+    /// The effects not yet handed out.
+    left: std::vec::IntoIter<Effect>,
+    /// Which handler waits on the effect being served.
+    serving: Option<ReplyTag>,
+    /// Whether the effect being served took the request.
+    serving_holds: bool,
+    /// The first reply met.
+    answer: Option<crate::ecs::Response>,
+    /// Whether an effect may still take the request.
+    free: bool,
+    /// Whether an effect took the request.
+    held: bool,
+}
+
+impl Outbox {
+    /// The outbox of `effects`. A reply anywhere among them answers the request,
+    /// so no other effect may hold it: a handler may return them in either order.
+    pub(crate) fn new(
+        tenant: Box<str>,
+        asker: Option<Principal>,
+        reply: Arc<ReplySlot>,
+        effects: Vec<Effect>,
+    ) -> Self {
+        let answered = effects
+            .iter()
+            .any(|effect| matches!(*effect, Effect::Reply(_)));
+        Self {
+            tenant,
+            asker,
+            reply,
+            left: effects.into_iter(),
+            serving: None,
+            serving_holds: false,
+            answer: None,
+            free: !answered,
+            held: false,
         }
     }
-    answer
+
+    /// Who the message was for.
+    pub(crate) fn tenant(&self) -> &str {
+        &self.tenant
+    }
+
+    /// Who asked for it.
+    pub(crate) fn asker(&self) -> Option<&Principal> {
+        self.asker.as_ref()
+    }
+
+    /// Whether no effect is left.
+    #[cfg(test)]
+    pub(crate) fn is_empty(&self) -> bool {
+        self.left.as_slice().is_empty()
+    }
+
+    /// The effect a dead worker was serving, once.
+    pub(crate) fn cut_off(&mut self) -> Option<CutOff> {
+        let reply_to = self.serving.take()?;
+        let held = core::mem::take(&mut self.serving_holds);
+        Some(CutOff {
+            reply_to,
+            slot: held.then(|| Arc::clone(&self.reply)),
+        })
+    }
+
+    /// The next effect to serve. The first [`Effect::Reply`] is kept as the
+    /// answer; a second one is dropped and logged.
+    pub(crate) fn next(&mut self) -> Option<Effect> {
+        self.serving = None;
+        self.serving_holds = false;
+        for effect in self.left.by_ref() {
+            match effect {
+                Effect::Reply(response) if self.answer.is_none() => self.answer = Some(response),
+                Effect::Reply(_) => {
+                    lgwks_std::trace::debug!(
+                        "cell: a second reply effect for one message is dropped"
+                    );
+                }
+                other @ Effect::Fetch { .. }
+                | other @ Effect::Ask { .. }
+                | other @ Effect::Send { .. }
+                | other @ Effect::AwaitApproval { .. }
+                | other @ Effect::After { .. }
+                | other @ Effect::Command { .. } => {
+                    self.serving = other.reply_to().cloned();
+                    return Some(other);
+                }
+            }
+        }
+        None
+    }
+
+    /// Take the request for the effect being served: the first to ask gets it,
+    /// and none does when a reply answers it.
+    pub(crate) fn hold(&mut self) -> Option<Arc<ReplySlot>> {
+        if !core::mem::take(&mut self.free) {
+            return None;
+        }
+        self.held = true;
+        self.serving_holds = true;
+        Some(Arc::clone(&self.reply))
+    }
+
+    /// What became of the request, once every effect is served.
+    pub(crate) fn delivery(&mut self) -> Delivery {
+        match self.answer.take() {
+            Some(response) => Delivery::Answer(response),
+            None if self.held => Delivery::Held,
+            None => Delivery::Silent,
+        }
+    }
 }
 
 /// The world feed's runner: the first [`Effect::Reply`] is the answer.
@@ -518,24 +639,15 @@ pub(crate) fn first_reply(
 pub(crate) struct ReplyRunner;
 
 impl EffectRunner for ReplyRunner {
-    fn run(
-        &self,
-        tenant: &str,
-        _asker: Option<&Principal>,
-        effects: Vec<Effect>,
-        _reply: &Arc<ReplySlot>,
-    ) -> Delivery {
-        let answer = first_reply(effects, |effect| {
+    fn run(&self, outbox: &mut Outbox) -> Delivery {
+        while let Some(effect) = outbox.next() {
             lgwks_std::trace::debug!(
-                tenant,
+                tenant = outbox.tenant(),
                 ?effect,
                 "cell: the reply-only runner drops an effect"
             );
-        });
-        match answer {
-            Some(response) => Delivery::Answer(response),
-            None => Delivery::Silent,
         }
+        outbox.delivery()
     }
 }
 
@@ -566,6 +678,12 @@ pub(crate) trait Cell: Send + Sync + 'static {
     /// log, so a handler's effects cannot name anyone else.
     fn asker(_message: &Self::Message) -> Option<&Principal> {
         None
+    }
+
+    /// Whether `message` is the answer to work already done, not a new request. A
+    /// tenant past its crash bound has its answers kept until the window ends.
+    fn is_answer(_message: &Self::Message) -> bool {
+        false
     }
 
     /// Fold one logged message into the tenant's state.
