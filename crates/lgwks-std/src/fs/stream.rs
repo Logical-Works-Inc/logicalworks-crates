@@ -643,7 +643,7 @@ pub fn walk_dir_iter(
     Ok(walk)
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod sim_links;
 #[cfg(test)]
 mod tests;

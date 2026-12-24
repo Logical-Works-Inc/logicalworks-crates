@@ -24,14 +24,24 @@
 pub mod capability;
 /// The traversal engine every walk entry point runs through.
 mod engine;
+/// Which file a handle or a path names, on every platform.
+#[cfg(feature = "fs-raw")]
+mod identity;
 #[cfg(test)]
 mod predicate_tests;
+/// Files and directories only their owner can open, made and checked through
+/// open handles.
+#[cfg(feature = "fs-raw")]
+pub mod private;
 /// The one durable whole-file replace and the directory sync it ends with.
 mod replace;
 /// The streaming walk: entries out as they are read.
 mod stream;
 #[cfg(test)]
 mod tests;
+/// The Windows calls behind `private` and `FileId`.
+#[cfg(all(windows, feature = "fs-raw"))]
+mod windows;
 
 use std::fs;
 use std::io;
@@ -39,6 +49,8 @@ use std::path::{Path, PathBuf};
 
 use self::engine::{WalkMode, enter_everything, run_walk};
 
+#[cfg(feature = "fs-raw")]
+pub use identity::{FileId, link_count};
 pub use replace::{ReplaceError, replace, sync_directory, sync_parent};
 pub use stream::{OmissionAction, OmissionPolicy, WalkIter, WalkStreamEntry, walk_dir_iter};
 
