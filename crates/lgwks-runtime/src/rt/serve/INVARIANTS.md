@@ -14,6 +14,8 @@ and the rest is in the root [`INVARIANTS.md`](../../../../../INVARIANTS.md).
 - **INV-BOT-171** A host's runs share one retry budget whose credit expires and never pools past twice the reserve. · why: #647 · enforced by: `src/script/sim_policy.rs`
 - **INV-BOT-178** A `RequestFeed` hands a request only its tenant's cell and sheds a full mailbox as `503`. · why: ADR 0006 · enforced by: `src/ecs/requests/sim_requests.rs`
 - **INV-BOT-180** A panicking message rebuilds only its tenant, without the message, and is answered `500`. · why: #790 · enforced by: `src/cell/sim_cell.rs`
+- **INV-CELL-SUPERVISOR-1** A panic in a tenant's code ends one worker, and a new one takes its tenants and queue; every job hears one answer, and 64 in a minute is `503`. · why: ADR 0053, #1006 · enforced by: `cell::host::sim_supervisor`
+- **INV-APP-PANIC-1** An effect whose provider panics is answered `Unavailable` and never served again; the message and its other effects stand. · why: ADR 0053 · enforced by: `a_panicking_provider_leaves_its_worker_and_neighbours_whole`
 - **INV-BOT-181** An `App` decodes a body before its handler, and an effect needs a granted cap. · why: #791 · enforced by: `src/app/sim_app.rs`
 - **INV-BOT-185** `serve` takes the tenant from the authenticated path and runs each request key once. · why: #782 · enforced by: `tests/it/sim_serve.rs`
 - **INV-BOT-188** A model-written plan is admitted against the tenant's `Surface` and runs as compiled `script!` does. · why: #786 · enforced by: `tests/it/sim_apps.rs`

@@ -1,9 +1,10 @@
 //! One worker's tenants: their table, the capacity the shard owns and the
 //! index of the tenants it may drop to make room.
 //!
-//! A shard is owned by one worker thread, so admission, eviction and the index
+//! A shard belongs to one worker thread at a time, and passes to the next when that
+//! one dies, so admission, eviction and the index
 //! take no lock, and read one atomic flag only when about to refuse. A tenant is evictable while it holds
-//! nothing (the host decides that after each apply and files the tenant here)
+//! nothing (the worker decides that after each commit and files the tenant here)
 //! and no command of it is out. The index holds exactly the evictable tenants,
 //! ordered by admission, so a full shard drops the first entry of the index, its
 //! oldest evictable tenant, and the same history always drops the same one.
@@ -19,10 +20,12 @@
 //! pool's per-tenant command limit (256 by default, 65,536 at most) bounds it.
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use super::reply::ReplySlot;
+use super::{CRASH_WINDOW, MAX_CRASHES};
 
 /// Tenant names by admission number.
 type ByAdmission = BTreeMap<u64, Box<str>>;
@@ -94,8 +97,8 @@ impl Filing {
     }
 }
 
-/// One tenant's cell: its state and the command log it is the fold of.
-pub(super) struct TenantCell<S, M> {
+/// One tenant's state and the command log it is the fold of.
+pub(super) struct World<S, M> {
     /// The live state: `checkpoint` folded with `tail`.
     pub(super) state: S,
     /// The state as of the last checkpoint.
@@ -104,6 +107,28 @@ pub(super) struct TenantCell<S, M> {
     pub(super) tail: Vec<M>,
     /// The tail's total weight.
     pub(super) tail_bytes: usize,
+}
+
+/// The workers one tenant ended, in a window counted from the first.
+#[derive(Debug, Clone, Copy, Default)]
+struct Crashes {
+    /// Workers ended since `since`.
+    count: u32,
+    /// When the window opened, on the host's clock.
+    since: Duration,
+}
+
+/// One tenant's cell: its world, and what the shard keeps about it. No code of
+/// the tenant's runs on anything here but the world.
+pub(super) struct TenantCell<S, M> {
+    /// The tenant's world. Only its worker locks it, so it is never contended: a
+    /// poisoned lock means the tenant's code ended a worker with it half changed.
+    pub(super) world: Mutex<World<S, M>>,
+    /// Whether comparing the state with the default ended a worker: it is not
+    /// compared again, and the tenant is never dropped.
+    pub(super) keep: bool,
+    /// The workers this tenant ended.
+    crashes: Crashes,
     /// The tenant's name, its key in the table.
     name: Box<str>,
     /// Admission order, its key in the index.
@@ -119,10 +144,14 @@ impl<S: Default, M> TenantCell<S, M> {
     /// A tenant holding nothing, admitted as number `seq`.
     fn new(name: Box<str>, seq: u64) -> Self {
         Self {
-            state: S::default(),
-            checkpoint: S::default(),
-            tail: Vec::new(),
-            tail_bytes: 0,
+            world: Mutex::new(World {
+                state: S::default(),
+                checkpoint: S::default(),
+                tail: Vec::new(),
+                tail_bytes: 0,
+            }),
+            keep: false,
+            crashes: Crashes::default(),
             name,
             seq,
             filed: Filed::No,
@@ -132,6 +161,28 @@ impl<S: Default, M> TenantCell<S, M> {
 }
 
 impl<S, M> TenantCell<S, M> {
+    /// Record that this tenant ended a worker at `now`.
+    pub(super) fn crashed(&mut self, now: Duration) {
+        let open = now.saturating_sub(self.crashes.since) < CRASH_WINDOW;
+        self.crashes = if open && self.crashes.count > 0 {
+            Crashes {
+                count: self.crashes.count.saturating_add(1),
+                since: self.crashes.since,
+            }
+        } else {
+            Crashes {
+                count: 1,
+                since: now,
+            }
+        };
+    }
+
+    /// Whether the tenant ended its most workers in a window still open. The
+    /// clock is read only for a tenant at the bound.
+    pub(super) fn is_quarantined(&self, now: impl FnOnce() -> Duration) -> bool {
+        self.crashes.count >= MAX_CRASHES && now().saturating_sub(self.crashes.since) < CRASH_WINDOW
+    }
+
     /// Whether a command of this tenant still waits on its answer. A settled
     /// reply is forgotten.
     fn in_flight(&mut self) -> bool {
@@ -164,6 +215,10 @@ pub(super) enum Admission {
     /// The shard is full and holds no evictable tenant.
     Refused,
 }
+
+/// What admitting a tenant did, and the tenant it dropped. The caller drops that
+/// one last, since its state's own drop may panic.
+type Admitted<S, M> = (Admission, Option<TenantCell<S, M>>);
 
 /// A worker's tenants.
 pub(super) struct Shard<S, M> {
@@ -198,48 +253,60 @@ impl<S: Default, M> Shard<S, M> {
     }
 
     /// Make room for `tenant` if it is new, dropping the oldest evictable
-    /// tenant when the shard is full.
-    pub(super) fn admit(&mut self, tenant: &str) -> Admission {
+    /// tenant when the shard is full. A newcomer holds nothing, so it is filed as
+    /// evictable until a message commits something.
+    pub(super) fn admit(&mut self, tenant: &str) -> Admitted<S, M> {
         if self.table.contains_key(tenant) {
-            return Admission::Present;
+            return (Admission::Present, None);
         }
         let full = self.table.len() >= self.capacity;
-        if full && !self.evict_one() {
+        if full && !self.may_evict() {
             lgwks_std::trace::warn!(
                 tenant,
                 "cell: the tenant's shard is full of tenants to keep"
             );
-            return Admission::Refused;
+            return (Admission::Refused, None);
         }
-        let seq = self.next_seq;
-        self.next_seq = seq.saturating_add(1);
-        self.table
-            .insert(tenant.into(), TenantCell::new(tenant.into(), seq));
-        if full {
+        // The state's own default may panic, so it runs before anything changes.
+        let mut fresh = TenantCell::new(tenant.into(), self.next_seq);
+        let evicted = if full { self.evict_one() } else { None };
+        if full && evicted.is_none() {
+            return (Admission::Refused, None);
+        }
+        self.next_seq = self.next_seq.saturating_add(1);
+        self.filing.file(&mut fresh, true);
+        self.table.insert(tenant.into(), fresh);
+        let admission = if full {
             Admission::Replaced
         } else {
             Admission::Room
-        }
+        };
+        (admission, evicted)
     }
 
-    /// Drop the oldest evictable tenant. When the index is empty the parked
-    /// tenants are looked at, but only if a held reply settled without its
-    /// answer reaching the shard since the last look: a refusal costs one
-    /// atomic swap, and the look costs the parked tenants once per such settling.
-    fn evict_one(&mut self) -> bool {
+    /// Whether a tenant is evictable. When the index is empty the parked tenants
+    /// are looked at, but only if a held reply settled without its answer
+    /// reaching the shard since the last look: a refusal costs one atomic swap,
+    /// and the look costs the parked tenants once per such settling.
+    fn may_evict(&mut self) -> bool {
         if self.filing.index.is_empty() && self.filing.settled.swap(false, Ordering::AcqRel) {
             self.release_settled();
         }
+        !self.filing.index.is_empty()
+    }
+
+    /// Take the oldest evictable tenant out.
+    fn evict_one(&mut self) -> Option<TenantCell<S, M>> {
         while let Some((_, name)) = self.filing.index.pop_first() {
-            if self.table.remove(&name).is_some() {
-                return true;
+            if let Some(evicted) = self.table.remove(&name) {
+                return Some(evicted);
             }
             lgwks_std::trace::warn!(
                 tenant = &*name,
                 "cell: the index named a tenant the table lacks"
             );
         }
-        false
+        None
     }
 
     /// File again the parked tenants whose replies have all settled.

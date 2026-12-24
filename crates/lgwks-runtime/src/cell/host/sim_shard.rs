@@ -17,11 +17,11 @@ use lgwks_std::seeded::{DrawError, Seeded};
 use super::CellHost;
 
 mod sim_busy;
-use crate::app::Principal;
 use crate::cell::{
-    Cell, CellError, CellRefused, Delivery, DynHost, Effect, EffectRunner, HostCounts, ReplyRunner,
-    ReplySlot, Steps, SubmitRefused,
+    Cell, CellError, CellRefused, Delivery, DynHost, Effect, EffectRunner, HostCounts, Outbox,
+    ReplyRunner, ReplySlot, Steps, SubmitRefused,
 };
+use crate::clock::Clock;
 use crate::ecs::{MAX_TENANTS, Response};
 
 /// Comparisons made on counted states since the process began.
@@ -127,17 +127,11 @@ impl Cell for HeldCell {
 struct HoldRunner;
 
 impl EffectRunner for HoldRunner {
-    fn run(
-        &self,
-        tenant: &str,
-        asker: Option<&Principal>,
-        effects: Vec<Effect>,
-        reply: &Arc<ReplySlot>,
-    ) -> Delivery {
-        if effects.is_empty() {
+    fn run(&self, outbox: &mut Outbox) -> Delivery {
+        if outbox.is_empty() {
             Delivery::Held
         } else {
-            ReplyRunner.run(tenant, asker, effects, reply)
+            ReplyRunner.run(outbox)
         }
     }
 }
@@ -198,6 +192,7 @@ fn host(ceiling: usize) -> Result<CellHost<HeldCell>, ShardFailed> {
         1,
         64,
         ceiling,
+        Clock::wall(),
     )?)
 }
 

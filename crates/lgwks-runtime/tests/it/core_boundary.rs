@@ -151,8 +151,8 @@ const KERNEL_SUPER: [&str; 2] = ["super::interface", "super::ecs"];
 const KERNEL_DRIVERS: [&str; 2] = ["tokio", "axum"];
 
 /// The files that still catch a panic (ADR 0053 decision 5). The list only
-/// shrinks; the cell host's site leaves with the supervisor (W6, #1006).
-const UNWIND_SITES: [&str; 3] = ["app/check.rs", "app/command.rs", "cell/host.rs"];
+/// shrinks; the cell host left it with its supervisor (W6, #1006).
+const UNWIND_SITES: [&str; 2] = ["app/check.rs", "app/command.rs"];
 
 /// The refusal a new panic catch site gets.
 const UNWIND_REFUSAL: &str = "catches a panic outside UNWIND_SITES (ADR 0053 decision 5)";

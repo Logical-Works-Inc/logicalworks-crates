@@ -10,7 +10,7 @@ use super::{HostSlot, MAX_EFFECTS_PER_APPLY, Method, Principal, Provider};
 use crate::cap::Cap;
 use crate::cell::{
     COMMAND_CAP, Cell, CellHost, CellRefused, Delivery, DynHost, Effect, EffectResult,
-    EffectRunner, MAX_MESSAGE_BYTES, OnInput, ReplySlot, ReplyTag, Steps, first_reply,
+    EffectRunner, MAX_MESSAGE_BYTES, OnInput, Outbox, ReplySlot, ReplyTag, Steps,
 };
 use crate::ecs::Response;
 use crate::gate::GrantSet;
@@ -599,38 +599,39 @@ impl<S> EffectRunner for AppRunner<S>
 where
     S: Clone + Default + PartialEq + Send + 'static,
 {
-    fn run(
-        &self,
-        tenant: &str,
-        asker: Option<&Principal>,
-        effects: Vec<Effect>,
-        reply: &Arc<ReplySlot>,
-    ) -> Delivery {
-        // A reply anywhere in the list answers the request, so no command holds it:
-        // a handler may return them in either order.
-        let answered = effects
-            .iter()
-            .any(|effect| matches!(*effect, Effect::Reply(_)));
-        let mut holder = (!answered).then(|| Arc::clone(reply));
-        let mut held = false;
-        let answer = first_reply(effects, |effect| match effect {
-            Effect::Command { body, reply_to } => {
-                let slot = holder.take();
-                held = held || slot.is_some();
-                self.command(tenant, asker, body, reply_to, slot);
-            }
-            other @ Effect::Reply(_)
-            | other @ Effect::Fetch { .. }
-            | other @ Effect::Ask { .. }
-            | other @ Effect::Send { .. }
-            | other @ Effect::AwaitApproval { .. }
-            | other @ Effect::After { .. } => self.dispatch(tenant, asker, &other),
-        });
-        match answer {
-            Some(response) => Delivery::Answer(response),
-            None if held => Delivery::Held,
-            None => Delivery::Silent,
+    fn run(&self, outbox: &mut Outbox) -> Delivery {
+        // The provider ended the last worker on this effect. It may have run in
+        // part, so it is answered as unavailable and never tried again.
+        if let Some(lost) = outbox.cut_off() {
+            lgwks_std::trace::warn!(
+                tenant = outbox.tenant(),
+                "app: the provider panicked; its effect is unavailable"
+            );
+            self.answers.feed(
+                outbox.tenant(),
+                outbox.asker().cloned(),
+                lost.reply_to,
+                EffectResult::Unavailable,
+                lost.slot,
+            );
         }
+        while let Some(effect) = outbox.next() {
+            match effect {
+                Effect::Command { body, reply_to } => {
+                    let slot = outbox.hold();
+                    self.command(outbox.tenant(), outbox.asker(), body, reply_to, slot);
+                }
+                other @ Effect::Reply(_)
+                | other @ Effect::Fetch { .. }
+                | other @ Effect::Ask { .. }
+                | other @ Effect::Send { .. }
+                | other @ Effect::AwaitApproval { .. }
+                | other @ Effect::After { .. } => {
+                    self.dispatch(outbox.tenant(), outbox.asker(), &other);
+                }
+            }
+        }
+        outbox.delivery()
     }
 
     fn close(&self) {

@@ -1,0 +1,405 @@
+//! One worker's desk: its mailbox, its tenants and the message it is serving.
+//!
+//! A [`Desk`] outlives the thread that serves it. A panic in a tenant's code ends
+//! the thread; the [`supervisor`](super::supervisor) hands the desk to a new one,
+//! which reads from the desk how far the message had come and finishes it
+//! ([`Desk::recover`]). So the desk names each step before the tenant's code runs
+//! in it, and none of that code runs while the shard's own tables are changing.
+//!
+//! Every death uses up one step of one message: the message itself, one of its
+//! effects, one logged message that no longer replays, or the housekeeping after
+//! it. No step is tried twice, so a tenant that panics on everything still costs
+//! one worker per message, up to [`MAX_CRASHES`](super::MAX_CRASHES).
+
+use std::cell::Cell as LocalCell;
+use std::collections::VecDeque;
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, PoisonError};
+
+use super::host::HostCore;
+use super::mailbox::Mailbox;
+use super::reply::ReplySlot;
+use super::shard::{Admission, Shard, TenantCell, World};
+use super::{
+    CHECKPOINT_BYTES, CHECKPOINT_EVERY, Cell, CellRefused, Delivery, MAX_STEPS_PER_MESSAGE, Outbox,
+    Steps,
+};
+use crate::ecs::Response;
+
+thread_local! {
+    /// Whether this thread serves a desk.
+    static SERVING: LocalCell<bool> = const { LocalCell::new(false) };
+}
+
+/// Whether the caller is on a worker thread, which must not join the supervisor.
+pub(super) fn on_worker() -> bool {
+    SERVING.get()
+}
+
+/// One submission: a message and where its answer goes.
+///
+/// The message is `Some` until it is applied. A job dropped before its slot is
+/// settled answers `503` on the way out, unless the runner took the slot, and
+/// with it that same duty.
+pub(super) struct Job<M> {
+    /// The message, taken when it is applied.
+    message: Option<M>,
+    /// Where the answer goes.
+    reply: Arc<ReplySlot>,
+    /// Whether the runner holds the slot now.
+    held: bool,
+}
+
+impl<M> Job<M> {
+    /// `message`, answered through `reply`.
+    pub(super) fn new(message: M, reply: Arc<ReplySlot>) -> Self {
+        Self {
+            message: Some(message),
+            reply,
+            held: false,
+        }
+    }
+
+    /// Answer the submitter without the message having been applied.
+    pub(super) fn answer(&self, status: u16, body: &[u8]) {
+        self.reply.complete(Response::new(status, body.to_vec()));
+    }
+}
+
+impl<M> Drop for Job<M> {
+    fn drop(&mut self) {
+        if !self.held && !self.reply.is_settled() {
+            lgwks_std::trace::debug!("cell: a job was dropped unanswered");
+            self.answer(503, b"the cell host dropped the request");
+        }
+    }
+}
+
+/// How far the message in service has come.
+enum Step {
+    /// Its tenant is being admitted, or cloned out of its checkpoint.
+    Opening,
+    /// Its tenant is being rebuilt, and this place in the tail is replaying.
+    Replaying(usize),
+    /// It is being applied. A panic here commits nothing.
+    Applying,
+    /// It is in the tenant's log, and its effects are going out.
+    Delivering(Outbox),
+    /// It is answered, and its tenant is being checkpointed.
+    Checkpointing,
+    /// It is answered, and its tenant is being compared with an empty one.
+    Comparing,
+}
+
+/// The message in service.
+struct Service<M> {
+    /// The message and its submitter.
+    job: Job<M>,
+    /// Who it is for.
+    tenant: Box<str>,
+    /// How far it has come.
+    step: Step,
+}
+
+/// One worker's mailbox, tenants and unfinished work.
+pub(super) struct Desk<C: Cell> {
+    /// The cell, runner and counters.
+    pub(super) core: Arc<HostCore<C>>,
+    /// The mailbox this desk drains.
+    mailbox: Arc<Mailbox<Job<C::Message>>>,
+    /// The tenants, owned outright.
+    shard: Shard<C::State, C::Message>,
+    /// Jobs taken from the mailbox and not yet served.
+    batch: VecDeque<Job<C::Message>>,
+    /// The message being served.
+    now: Option<Service<C::Message>>,
+}
+
+impl<C: Cell> Desk<C> {
+    /// A desk with no tenant yet.
+    pub(super) fn new(
+        core: Arc<HostCore<C>>,
+        mailbox: Arc<Mailbox<Job<C::Message>>>,
+        shard: Shard<C::State, C::Message>,
+    ) -> Self {
+        Self {
+            core,
+            mailbox,
+            shard,
+            batch: VecDeque::new(),
+            now: None,
+        }
+    }
+
+    /// Finish what a dead worker left, then serve the mailbox, a batch at a
+    /// time, until it is closed and drained.
+    pub(super) fn serve(&mut self) {
+        SERVING.set(true);
+        self.recover();
+        loop {
+            while let Some(job) = self.batch.pop_front() {
+                self.serve_one(job);
+            }
+            match self.mailbox.take_batch(&mut self.batch) {
+                Ok(true) => {}
+                Ok(false) => return,
+                Err(error) => {
+                    lgwks_std::trace::warn!(%error, "cell: a worker stops on a broken mailbox");
+                    return;
+                }
+            }
+        }
+    }
+
+    /// Give up the desk when no thread can serve it: close its mailbox, and answer
+    /// everything on it `503` by dropping it.
+    pub(super) fn abandon(mut self) {
+        lgwks_std::trace::warn!("cell: a desk nobody can serve is given up; its jobs answer 503");
+        self.mailbox.close();
+        self.batch.clear();
+        while matches!(self.mailbox.take_batch(&mut self.batch), Ok(true)) {
+            self.batch.clear();
+        }
+    }
+
+    /// Finish the message a dead worker was serving, from the step it died in.
+    fn recover(&mut self) {
+        let Some(service) = self.now.take() else {
+            return;
+        };
+        if let Some(cell) = self.shard.table.get_mut(&service.tenant) {
+            cell.crashed(self.core.clock.now());
+        }
+        match service.step {
+            Step::Opening | Step::Applying => {
+                lgwks_std::trace::warn!(
+                    tenant = &*service.tenant,
+                    "cell: a message ended its worker; it was not applied"
+                );
+                self.core.settled.fetch_add(1, Ordering::Relaxed);
+                service.job.answer(
+                    500,
+                    b"the tenant cell panicked; the message was not applied",
+                );
+            }
+            Step::Replaying(at) => {
+                if let Some(cell) = self.shard.table.get_mut(&service.tenant) {
+                    forget::<C>(cell, at);
+                }
+                // The message itself has not been tried yet.
+                self.batch.push_front(service.job);
+            }
+            Step::Delivering(_) => {
+                self.now = Some(service);
+                self.deliver();
+            }
+            Step::Checkpointing => self.file_as_holding(&service.tenant, false),
+            Step::Comparing => self.file_as_holding(&service.tenant, true),
+        }
+    }
+
+    /// File `tenant` as one that holds something, when that could not be read;
+    /// with `keep`, for good.
+    fn file_as_holding(&mut self, tenant: &str, keep: bool) {
+        lgwks_std::trace::warn!(tenant, "cell: a tenant's clone or comparison panicked");
+        if let Some(cell) = self.shard.table.get_mut(tenant) {
+            cell.keep |= keep;
+            self.shard.filing.file(cell, false);
+        }
+    }
+
+    /// Admit the job's tenant, apply its message, log it, deliver its effects,
+    /// answer it and file the tenant.
+    fn serve_one(&mut self, job: Job<C::Message>) {
+        let Some(tenant) = job.message.as_ref().map(C::tenant).map(Box::from) else {
+            return;
+        };
+        let service = self.now.insert(Service {
+            job,
+            tenant,
+            step: Step::Opening,
+        });
+        let (admitted, evicted) = self.shard.admit(&service.tenant);
+        let swept = self.shard.take_swept();
+        if swept > 0 {
+            self.core.swept.fetch_add(swept, Ordering::Relaxed);
+        }
+        match admitted {
+            Admission::Room => {
+                self.core.tenants.fetch_add(1, Ordering::AcqRel);
+            }
+            Admission::Replaced => {
+                self.core.evicted.fetch_add(1, Ordering::Relaxed);
+            }
+            Admission::Present | Admission::Refused => {}
+        }
+        if self.transact() {
+            self.deliver();
+        }
+        self.now = None;
+        // Last, with nothing in service: dropping a state runs the tenant's code.
+        drop(evicted);
+    }
+
+    /// Apply the message in service and log it; `false` when it was refused and
+    /// answered.
+    fn transact(&mut self) -> bool {
+        let Some(service) = self.now.as_mut() else {
+            return false;
+        };
+        let core = &*self.core;
+        let refuse = |job: &Job<C::Message>, body: &[u8]| {
+            core.refused.fetch_add(1, Ordering::Relaxed);
+            job.answer(503, body);
+            false
+        };
+        let Some(cell) = self.shard.table.get_mut(&service.tenant) else {
+            return refuse(&service.job, b"tenant ceiling reached");
+        };
+        if cell.is_quarantined(|| core.clock.now()) {
+            lgwks_std::trace::debug!(
+                tenant = &*service.tenant,
+                "cell: a quarantined tenant is refused"
+            );
+            return refuse(
+                &service.job,
+                b"the tenant panicked too often; retry in a minute",
+            );
+        }
+        let mut world = match cell.world.lock() {
+            Ok(world) => world,
+            Err(poisoned) => {
+                let mut world = poisoned.into_inner();
+                rebuild(core, &mut world, &mut service.step);
+                cell.world.clear_poison();
+                world
+            }
+        };
+        let Some(message) = service.job.message.take() else {
+            return false;
+        };
+        service.step = Step::Applying;
+        let bytes = C::weight(&message);
+        let logged = message.clone();
+        let mut budget = Steps::new(MAX_STEPS_PER_MESSAGE);
+        let effects = match core.cell.apply(&mut world.state, message, &mut budget) {
+            Ok(effects) => effects,
+            Err(CellRefused::BudgetSpent) => {
+                return refuse(&service.job, b"the cell spent its step budget");
+            }
+        };
+        let asker = C::asker(&logged).cloned();
+        world.tail_bytes = world.tail_bytes.saturating_add(bytes);
+        world.tail.push(logged);
+        drop(world);
+        core.settled.fetch_add(1, Ordering::Relaxed);
+        service.step = Step::Delivering(Outbox::new(
+            service.tenant.clone(),
+            asker,
+            Arc::clone(&service.job.reply),
+            effects,
+        ));
+        true
+    }
+
+    /// Deliver what is left of the message's effects, answer it, then checkpoint
+    /// and file its tenant.
+    fn deliver(&mut self) {
+        let Some(service) = self.now.as_mut() else {
+            return;
+        };
+        let Step::Delivering(ref mut outbox) = service.step else {
+            return;
+        };
+        let delivery = self.core.runner.run(outbox);
+        service.step = Step::Checkpointing;
+        let Some(cell) = self.shard.table.get_mut(&service.tenant) else {
+            return;
+        };
+        // The answer settles its reply before the tenant is filed, so a tenant
+        // whose last command was just answered is filed as one with none out.
+        let reply = &service.job.reply;
+        match delivery {
+            Delivery::Answer(response) => reply.complete_applied(response),
+            Delivery::Held => {
+                service.job.held = true;
+                self.shard.filing.hold(cell, Arc::clone(reply));
+            }
+            Delivery::Silent => {
+                lgwks_std::trace::debug!("cell: the cell returned no reply effect");
+                reply.complete_applied(Response::new(500, b"the cell returned no answer".to_vec()));
+            }
+        }
+        let empty = match cell.world.lock() {
+            Ok(mut world) => {
+                checkpoint_if_due(&mut world);
+                service.step = Step::Comparing;
+                !cell.keep && holds_nothing(&world)
+            }
+            Err(_) => {
+                lgwks_std::trace::warn!("cell: a tenant's world broke after its commit");
+                false
+            }
+        };
+        self.shard.filing.file(cell, empty);
+        self.now = None;
+    }
+}
+
+/// Whether `world` holds nothing a fresh tenant would not: its live state and
+/// its checkpoint are the default, so the tail folds to the default too and
+/// dropping it loses no answer.
+fn holds_nothing<S: Default + PartialEq, M>(world: &World<S, M>) -> bool {
+    let nothing = S::default();
+    world.state == nothing && world.checkpoint == nothing
+}
+
+/// Make the live state the new checkpoint once the tail is long or heavy
+/// enough, and clear the tail. A clone that panics leaves the old checkpoint
+/// and tail in place, which still fold to the live state.
+fn checkpoint_if_due<S: Clone, M>(world: &mut World<S, M>) {
+    if world.tail.len() < CHECKPOINT_EVERY && world.tail_bytes < CHECKPOINT_BYTES {
+        return;
+    }
+    let checkpoint = world.state.clone();
+    world.tail.clear();
+    world.tail_bytes = 0;
+    world.checkpoint = checkpoint;
+}
+
+/// Drop the logged message at `at`, which panicked in replay: its handler is not
+/// a pure function of its state and message, so it cannot be folded again.
+fn forget<C: Cell>(cell: &mut TenantCell<C::State, C::Message>, at: usize) {
+    let world = cell.world.get_mut().unwrap_or_else(PoisonError::into_inner);
+    if at >= world.tail.len() {
+        return;
+    }
+    lgwks_std::trace::warn!(
+        at,
+        "cell: a logged message panicked in replay; it is dropped"
+    );
+    let after = world.tail.split_off(at.saturating_add(1));
+    if let Some(removed) = world.tail.pop() {
+        world.tail_bytes = world.tail_bytes.saturating_sub(C::weight(&removed));
+    }
+    world.tail.extend(after);
+}
+
+/// Rebuild the live state as the checkpoint folded with the tail, naming in
+/// `step` each logged message as it replays.
+///
+/// Replayed effects are discarded: the live run already delivered them. A
+/// checkpoint whose clone panics ends the worker and leaves the world poisoned
+/// with its log whole, so the tenant is refused rather than restarted empty.
+fn rebuild<C: Cell>(core: &HostCore<C>, world: &mut World<C::State, C::Message>, step: &mut Step) {
+    let mut state = world.checkpoint.clone();
+    for (at, message) in world.tail.iter().enumerate() {
+        *step = Step::Replaying(at);
+        let mut budget = Steps::new(MAX_STEPS_PER_MESSAGE);
+        if let Err(refused) = core.cell.apply(&mut state, message.clone(), &mut budget) {
+            lgwks_std::trace::warn!(%refused, at, "cell: a logged message was refused in replay");
+        }
+    }
+    *step = Step::Opening;
+    world.state = state;
+}
