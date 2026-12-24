@@ -115,6 +115,13 @@ pub(super) fn user_writable_mode() -> rustix::fs::Mode {
     rustix::fs::Mode::RUSR | rustix::fs::Mode::WUSR
 }
 
+/// Mode for a file as open as its surroundings make it: `0666`, of which the
+/// umask, or the directory's default access list, takes away.
+pub(super) fn ordinary_mode() -> rustix::fs::Mode {
+    use rustix::fs::Mode;
+    Mode::RUSR | Mode::WUSR | Mode::RGRP | Mode::WGRP | Mode::ROTH | Mode::WOTH
+}
+
 /// Mode for a directory this process owns: user `rwx`, nobody else's.
 pub(super) fn user_directory_mode() -> rustix::fs::Mode {
     rustix::fs::Mode::RWXU

@@ -29,7 +29,7 @@ the crate is the decision. An `off` row states why in ADR 0003.
 | seeded | `lgwks_std::seeded` | `lgwks_std` | `core` | on | seeded, deterministic, simulation seed, xoshiro, splitmix |
 | sign | `lgwks_std::sign` | `lgwks_std` | `sign` | on | sign, signature, ed25519, seal, verify sealed record |
 | similarity | `lgwks_std::similarity` | `lgwks_std` | `core` | on | similarity, cosine, jaccard, score, distance |
-| fs | `lgwks_std::fs` | `lgwks_std` | `core` | on | fs, filesystem, walk, walkdir, directory walk, read dir, openat, handle-relative, private file, owner-only, file identity |
+| fs | `lgwks_std::fs` | `lgwks_std` | `core` | on | fs, filesystem, walk, walkdir, directory walk, read dir, openat, handle-relative, rename over, directory sync, junction, private file, owner-only, file identity |
 | task | `lgwks_std::task` | `lgwks_std` | `core` | on | task, block_on, executor, spawn_blocking, join_all, pool |
 | process | `lgwks_std::process` | `lgwks_std` | `process` | on | process, kill, process group, subprocess, pgid, job object, reap, start in a job, launcher killed, sandbox, confine a command |
 | retry | `lgwks_std::retry` | `lgwks_std` | `core` | on | retry, backoff, exponential, attempts, deadline |

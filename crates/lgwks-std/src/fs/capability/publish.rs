@@ -1,24 +1,25 @@
 //! Publishing a finished part file under its final name, never replacing one
 //! (#1171, INV-FS-PUBLISH-1).
 //!
-//! `link(2)` fails with `EEXIST` and never replaces, where `rename(2)` replaces
-//! silently. So a publish links the part under the final name, syncs the held
-//! directory so the name survives a power loss, then unlinks the part. A crash
-//! before the link leaves the part alone; after it, the target is whole and the
-//! part a second name for the same bytes, which a restarted writer removes.
+//! A hard link fails when its name is taken and never replaces, where a rename
+//! replaces silently. So a publish links the part under the final name, syncs
+//! the held directory, then unlinks the part. A crash before the link leaves the
+//! part alone; after it, the target is whole and the part a second name for the
+//! same bytes, which a restarted writer removes.
 
 use std::io;
-use std::os::fd::AsFd as _;
 
-use super::Dir;
-use super::raw::{errno_to_io, single_component};
+use super::{Dir, platform};
 
 /// The steps of a publish, in order; a simulation injects a fault before one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Step {
+    /// Get what syncs the directory. First, so a directory this process may read
+    /// and not sync refuses before anything is linked.
+    OpenSync,
     /// Link the part under the final name, refusing a name that is set.
     Link,
-    /// Sync the directory, so the new name survives a power loss.
+    /// Sync the directory, for what [`Dir::sync`] promises on this system.
     SyncDirectory,
     /// Remove the part's own name.
     Unlink,
@@ -31,8 +32,8 @@ impl Dir {
     ///
     /// The caller writes and syncs `part` first (for example through
     /// [`Dir::create_new`] and `File::sync_all`). The publish links it under
-    /// `name` with `linkat(2)`, which never replaces, syncs this directory,
-    /// then unlinks `part`. If the process dies between the link and the
+    /// `name`, which never replaces, syncs this directory as [`Dir::sync`]
+    /// does, then unlinks `part`. If the process dies between the link and the
     /// unlink, `name` is whole and `part` is a second name for it; removing a
     /// part whose target exists is the sweep.
     ///
@@ -60,7 +61,13 @@ impl Dir {
     ///
     /// `InvalidInput` when either name is not one plain component;
     /// `AlreadyExists` when `name` is set, which is then untouched; the OS
-    /// error of the link, the directory sync or the unlink otherwise.
+    /// error of the link, the directory sync or the unlink otherwise. A volume
+    /// without hard links (FAT) refuses the link, on Windows as `Unsupported`,
+    /// and nothing is published.
+    ///
+    /// An error of the sync or the unlink comes after the link: `name` is then
+    /// published and whole, and `part` still names the same file. A second call
+    /// answers `AlreadyExists`; [`Dir::remove_file`] of `part` finishes the first.
     pub fn publish_new(&self, part: &str, name: &str) -> io::Result<()> {
         self.publish_new_with(part, name, |_step| Ok(()))
     }
@@ -73,36 +80,26 @@ impl Dir {
         name: &str,
         mut before: impl FnMut(Step) -> io::Result<()>,
     ) -> io::Result<()> {
-        let target = single_component(name)?;
-        let source = single_component(part)?;
-        let fd = self.fd.as_fd();
-        before(Step::Link)?;
-        rustix::fs::linkat(fd, &source, fd, &target, rustix::fs::AtFlags::empty())
-            .map_err(errno_to_io)?;
-        before(Step::SyncDirectory)?;
-        sync_held_directory(fd)?;
-        before(Step::Unlink)?;
-        rustix::fs::unlinkat(fd, &source, rustix::fs::AtFlags::empty()).map_err(errno_to_io)
+        let flusher = step(&mut before, Step::OpenSync, || {
+            platform::Flusher::try_from(&self.held)
+        })?;
+        step(&mut before, Step::Link, || {
+            platform::link(&self.held, part, name)
+        })?;
+        step(&mut before, Step::SyncDirectory, || flusher.flush())?;
+        step(&mut before, Step::Unlink, || {
+            platform::remove_file(&self.held, part)
+        })
     }
 }
 
-/// Make the names in the held directory durable: `F_FULLFSYNC` on Apple, where
-/// plain `fsync` leaves the drive cache unflushed (the flush `File::sync_all`
-/// makes there), and `fsync(2)` elsewhere.
-fn sync_held_directory(fd: std::os::fd::BorrowedFd<'_>) -> io::Result<()> {
-    #[cfg(any(
-        target_os = "macos",
-        target_os = "ios",
-        target_os = "tvos",
-        target_os = "watchos"
-    ))]
-    let synced = rustix::fs::fcntl_fullfsync(fd);
-    #[cfg(not(any(
-        target_os = "macos",
-        target_os = "ios",
-        target_os = "tvos",
-        target_os = "watchos"
-    )))]
-    let synced = rustix::fs::fsync(fd);
-    synced.map_err(errno_to_io)
+/// `act`, once `before` has let the step `at` begin: the two are one expression,
+/// so no step is taken in another place than where it is told.
+fn step<T>(
+    before: &mut impl FnMut(Step) -> io::Result<()>,
+    at: Step,
+    act: impl FnOnce() -> io::Result<T>,
+) -> io::Result<T> {
+    before(at)?;
+    act()
 }

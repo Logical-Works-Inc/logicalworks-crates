@@ -17,6 +17,14 @@ use super::{Dir, ListLimits, OpenFlags};
 /// A test's outcome.
 type Outcome = Result<(), Box<dyn std::error::Error>>;
 
+/// Every step, in order.
+const STEPS: [Step; 4] = [
+    Step::OpenSync,
+    Step::Link,
+    Step::SyncDirectory,
+    Step::Unlink,
+];
+
 /// The bytes a name holds, or `None` when it is absent.
 fn body_of(dir: &Dir, name: &str) -> io::Result<Option<String>> {
     if !dir
@@ -38,8 +46,8 @@ fn write_part(dir: &Dir) -> io::Result<()> {
 }
 
 /// Catches a crash that loses the target or the part, and a step taken out of
-/// order: a clean publish takes link, directory sync, unlink; a fault before
-/// each leaves the target absent or whole and the part whole.
+/// order: a clean publish gets its sync, then takes link, directory sync, unlink;
+/// a fault before each leaves the target absent or whole and the part whole.
 #[test]
 fn sim_publish_a_crash_between_link_and_unlink_leaves_the_target_whole() -> Outcome {
     let tmp = tempfile::tempdir()?;
@@ -50,12 +58,8 @@ fn sim_publish_a_crash_between_link_and_unlink_leaves_the_target_whole() -> Outc
         taken.push(step);
         Ok(())
     })?;
-    assert_eq!(
-        taken,
-        [Step::Link, Step::SyncDirectory, Step::Unlink],
-        "every step once, in order"
-    );
-    for fault in [Step::Link, Step::SyncDirectory, Step::Unlink] {
+    assert_eq!(taken, STEPS, "every step once, in order");
+    for fault in STEPS {
         let tmp = tempfile::tempdir()?;
         let dir = Dir::open(tmp.path())?;
         write_part(&dir)?;
@@ -73,7 +77,7 @@ fn sim_publish_a_crash_between_link_and_unlink_leaves_the_target_whole() -> Outc
             whole,
             "{fault:?}: the part stays whole"
         );
-        let linked = fault != Step::Link;
+        let linked = matches!(fault, Step::SyncDirectory | Step::Unlink);
         assert_eq!(
             body_of(&dir, "x")?,
             linked.then(|| "whole body".to_owned()),
@@ -97,6 +101,7 @@ fn sim_publish_a_crash_between_link_and_unlink_leaves_the_target_whole() -> Outc
 /// The descriptors this process holds now, read through `/dev/fd` (Linux and
 /// macOS both serve it); the read's own descriptor is counted the same way
 /// each time.
+#[cfg(unix)]
 fn open_descriptors() -> io::Result<usize> {
     Ok(std::fs::read_dir("/dev/fd")?.count())
 }
@@ -104,8 +109,10 @@ fn open_descriptors() -> io::Result<usize> {
 /// Catches a listing that leaks the fresh open of `.` it reads through: 64
 /// listings leave this process holding exactly the descriptors it held before.
 /// nextest runs each test in a process of its own, so no other test's opens
-/// are counted.
+/// are counted. Windows has no such directory; there the stand-ins of
+/// `windows::tests` count every handle a listing opens and closes.
 #[test]
+#[cfg(unix)]
 fn sim_publish_a_listing_closes_its_fresh_descriptor() -> Outcome {
     let tmp = tempfile::tempdir()?;
     let dir = Dir::open(tmp.path())?;

@@ -46,7 +46,7 @@ Part of the [lgwks_std consumer guide](index.md). Moved from the crate README.
 | `online` | TCP reachability probing, zero-dep | none |
 | `similarity` | Edit-distance and cosine scorers, weighted composition, acceptance thresholds | none |
 | `process` | Process-group signalling and unreaped exit observation (Unix and Windows) | none |
-| `fs::capability` | Handle-relative `openat`/`statat`/`unlinkat`/`mkdirat` access (Unix-only) | none |
+| `fs::capability` | Handle-relative open, create, rename, link, remove and list, on Unix and Windows | none |
 
 ## JSON and RON decoding
 

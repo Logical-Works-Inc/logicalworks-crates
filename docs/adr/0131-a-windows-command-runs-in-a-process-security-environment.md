@@ -40,6 +40,7 @@ fact holds for that build alone. ADR 0130 starts a process in a job, and its lau
   what is in it.
 - **What is granted stays where it is.** Run 51645129328 on the same build: Windows refused to move the tree into the scratch
   folder or the scratch folder into the tree. It refused to rename or delete a read-only direct child of the tree.
+  Run 51647316235: a denied and an ungranted folder stay closed by their short names and in another letter case.
 - **No rule names a whole volume.** Microsoft says that a grant of a volume's root does not reach the folders below it
   (`microsoft/mxc`, `docs/schema.md`). A denial of one was not measured, so it is refused as well. Device names are too.
 - **A command starts in its tree** unless its caller names a directory, and not where the launcher is.
@@ -87,7 +88,6 @@ Measured of the network: TCP over IPv4 to the internet is refused; TCP on `127.0
 Not proven yet:
 
 - whether a UDP datagram to another machine leaves, because Windows reports the send as done;
-- whether a closed folder stays closed by its short name or in other letter case (`live::confined::alias` asks);
 - any x64 Windows 11;
 - whether the environment's handle can be inherited by a start that another crate makes.
 
@@ -107,5 +107,5 @@ gains the API fails the lane instead of skipping.
 The confinement tests (`live::confined`) need Windows 11. The queue is at its limit of jobs, so they run in a workflow of
 their own, `windows-sandbox.yml` on `windows-11-arm`: weekly, by hand and on a pull request that touches these files. It
 is not a required check. Each refusal there has a control outside the sandbox that gets through.
-On build 26200.10251 all 110 passed (run 51645129328).
+On build 26200.10251 all 114 passed (run 51647316235).
 A sandboxed command that uses a handle it did not inherit is ended with `STATUS_INVALID_HANDLE` (run 51639556067).

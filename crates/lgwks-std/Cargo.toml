@@ -125,7 +125,8 @@ ed25519-dalek = { version = "3", default-features = false, features = ["alloc", 
 ureq = { version = "3.5.2", default-features = false, features = ["rustls"], optional = true }
 iri-string = { version = "0.7", optional = true }
 
-# Unix only: Windows reaches its kernel through `kernel32` in `process/windows.rs` and `fs/windows.rs`.
+# Unix only: Windows reaches its kernel through its own calls in `process/windows.rs`, `fs/windows.rs`
+# and `fs/capability/windows.rs`.
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1", default-features = false, features = ["std", "fs"], optional = true }
 
@@ -173,7 +174,8 @@ required-features = ["legacy"]
 # lint (`workspace = true` admits no per-member entry). ONE line differs:
 # `unsafe_code = "allow"`, for the direct syscalls behind FFI isolation the
 # Director admitted on 2026-10-12 (#345, #263, `src/process/darwin.rs` and `src/process/windows.rs`) and, for a few
-# new Windows-only files, on 2026-12-24 (larry#1068, `src/fs/windows.rs`). A source
+# new Windows-only files, on 2026-12-24 (larry#1068, `src/fs/windows.rs`,
+# `src/fs/capability/windows.rs`). A source
 # `#[allow(unsafe_code)]` is a suppression rust-guard refuses, and under the
 # workspace's `forbid` it would be E0453, so the exception lives here instead.
 # Two tests hold it closed: `lint_table_matches_the_workspace_but_for_unsafe`

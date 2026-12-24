@@ -1,8 +1,54 @@
+//! `Dir` through its public calls, on Unix and Windows alike, unless a test says
+//! why it is one system's.
+
 use super::*;
 
+use std::ffi::OsString;
 use std::fs as stdfs;
 use std::io::Write;
-use std::os::unix::fs::symlink;
+
+#[cfg(unix)]
+use super::raw::errno_to_io;
+
+/// `made`, once `link` is seen to be a link: an emulated Windows can answer
+/// success and make none, and a test of a link that is not there proves nothing.
+fn linked(made: io::Result<()>, link: &Path) -> io::Result<()> {
+    made?;
+    if stdfs::symlink_metadata(link)?.is_symlink() {
+        return Ok(());
+    }
+    Err(io::Error::other("no link was made"))
+}
+
+/// Makes `link` a symlink to the file `target`. On Windows this takes a privilege
+/// that the CI image grants; without it the test fails, and does not skip.
+fn symlink(target: impl AsRef<Path>, link: impl AsRef<Path>) -> io::Result<()> {
+    #[cfg(unix)]
+    let made = std::os::unix::fs::symlink(target, &link);
+    #[cfg(windows)]
+    let made = std::os::windows::fs::symlink_file(target, &link);
+    linked(made, link.as_ref())
+}
+
+/// Makes `link` a link to the directory `target`: a symlink, or on Windows the
+/// junction any user may make.
+pub(super) fn link_dir(target: &Path, link: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    let made = std::os::unix::fs::symlink(target, link);
+    #[cfg(windows)]
+    let made = std::process::Command::new("cmd")
+        .args(["/C", "mklink", "/J"])
+        .args([link, target])
+        .output()
+        .and_then(|run| {
+            if run.status.success() {
+                Ok(())
+            } else {
+                Err(io::Error::other(format!("mklink /J failed: {run:?}")))
+            }
+        });
+    linked(made, link)
+}
 
 /// Read a capability-opened file to a string.
 fn read_all(file: &mut std::fs::File) -> io::Result<String> {
@@ -23,9 +69,9 @@ fn open_reads_the_named_directory() -> io::Result<()> {
 fn open_refuses_a_file_as_a_directory() -> io::Result<()> {
     let tmp = tempfile::tempdir()?;
     stdfs::write(tmp.path().join("f.txt"), b"")?;
-    assert_ne!(
+    assert_eq!(
         kind_of(Dir::open(tmp.path().join("f.txt"))),
-        io::ErrorKind::Unsupported,
+        io::ErrorKind::NotADirectory,
         "a real refusal, not an absent capability"
     );
     Ok(())
@@ -142,6 +188,7 @@ fn create_new_refuses_an_existing_name() -> io::Result<()> {
 /// is not masked at all. This asserts the bits the caller actually asked
 /// for, before the umask, because that is what the code controls.
 #[test]
+#[cfg(unix)]
 fn a_created_file_is_not_writable_by_group_or_world() -> io::Result<()> {
     use std::os::unix::fs::PermissionsExt;
 
@@ -172,6 +219,7 @@ fn a_created_file_is_not_writable_by_group_or_world() -> io::Result<()> {
 }
 
 #[test]
+#[cfg(unix)]
 fn a_created_directory_is_not_accessible_by_group_or_world() -> io::Result<()> {
     use std::os::unix::fs::PermissionsExt;
 
@@ -204,6 +252,7 @@ fn a_created_directory_is_not_accessible_by_group_or_world() -> io::Result<()> {
 /// A probe the host refuses to create or stat fails the calling test with
 /// that error rather than standing in a mask, so a broken temp dir is reported
 /// as itself instead of as a permission mismatch.
+#[cfg(unix)]
 fn current_umask() -> io::Result<u32> {
     use std::os::unix::fs::PermissionsExt;
 
@@ -268,8 +317,9 @@ fn remove_dir_refuses_a_non_empty_directory() -> io::Result<()> {
     dir.create_dir("d")?;
     let child = dir.open_subdir("d")?;
     child.create_new("keep.txt")?;
-    assert!(
-        dir.remove_dir("d").is_err(),
+    assert_eq!(
+        kind_of(dir.remove_dir("d")),
+        io::ErrorKind::DirectoryNotEmpty,
         "rmdir must not delete a subtree; callers remove entries themselves"
     );
     assert_eq!(
@@ -301,7 +351,7 @@ fn remove_file_unlinks_a_symlink_not_its_target() -> io::Result<()> {
 fn kind_reports_a_symlink_without_following_it() -> io::Result<()> {
     let tmp = tempfile::tempdir()?;
     stdfs::create_dir(tmp.path().join("real"))?;
-    symlink("real", tmp.path().join("link"))?;
+    link_dir(&tmp.path().join("real"), &tmp.path().join("link"))?;
     let dir = Dir::open(tmp.path())?;
     assert_eq!(dir.kind("link")?, FileKind::Symlink);
     assert_eq!(dir.kind("real")?, FileKind::Directory);
@@ -311,11 +361,11 @@ fn kind_reports_a_symlink_without_following_it() -> io::Result<()> {
 #[test]
 fn read_link_returns_the_target_unresolved() -> io::Result<()> {
     let tmp = tempfile::tempdir()?;
-    symlink("../elsewhere/thing", tmp.path().join("link"))?;
+    symlink("elsewhere", tmp.path().join("link"))?;
     let dir = Dir::open(tmp.path())?;
     assert_eq!(
         dir.read_link("link")?,
-        OsString::from("../elsewhere/thing"),
+        OsString::from("elsewhere"),
         "the target is reported as stored, for the caller to judge"
     );
     Ok(())
@@ -345,10 +395,11 @@ fn open_entry_does_not_follow_a_symlink_by_default() -> io::Result<()> {
 fn open_subdir_refuses_to_follow_a_symlinked_directory() -> io::Result<()> {
     let tmp = tempfile::tempdir()?;
     stdfs::create_dir(tmp.path().join("real"))?;
-    symlink("real", tmp.path().join("link"))?;
+    link_dir(&tmp.path().join("real"), &tmp.path().join("link"))?;
     let dir = Dir::open(tmp.path())?;
-    assert!(
-        dir.open_subdir("link").is_err(),
+    assert_eq!(
+        kind_of(dir.open_subdir("link")),
+        io::ErrorKind::NotADirectory,
         "descending through a link must be an explicit, separate decision"
     );
     Ok(())
@@ -618,6 +669,7 @@ fn read_write_access_reads_and_writes_one_descriptor() -> io::Result<()> {
 /// return at once: a read open answers `Unsupported` after `fstat`, and a write
 /// open with no reader is `ENXIO` from the kernel itself.
 #[test]
+#[cfg(unix)]
 fn open_entry_refuses_a_fifo_without_blocking() -> io::Result<()> {
     let tmp = tempfile::tempdir()?;
     let made = std::process::Command::new("mkfifo")
@@ -640,6 +692,7 @@ fn open_entry_refuses_a_fifo_without_blocking() -> io::Result<()> {
 
 /// A device under the name is refused too, and never becomes a terminal.
 #[test]
+#[cfg(unix)]
 fn open_entry_refuses_a_character_device() -> io::Result<()> {
     let dev = Dir::open("/dev")?;
     assert_eq!(
@@ -658,6 +711,7 @@ fn open_entry_refuses_a_character_device() -> io::Result<()> {
 /// The file `open_entry` hands back does blocking I/O, as a caller expects:
 /// `O_NONBLOCK` guards only the open, and is cleared before the return.
 #[test]
+#[cfg(unix)]
 fn an_opened_regular_file_is_blocking() -> io::Result<()> {
     let tmp = tempfile::tempdir()?;
     stdfs::write(tmp.path().join("f.txt"), b"steady")?;
@@ -736,4 +790,384 @@ fn kind_of<T>(result: io::Result<T>) -> io::ErrorKind {
         Ok(_) => io::ErrorKind::UnexpectedEof,
         Err(error) => error.kind(),
     }
+}
+
+/// Whatever a `Dir` creates passes the owner-only check of `fs::private`: the
+/// mode on Unix, the access list on Windows.
+#[test]
+fn what_a_dir_creates_is_its_owners_alone() -> io::Result<()> {
+    use crate::fs::private;
+
+    let tmp = tempfile::tempdir()?;
+    let dir = Dir::open(tmp.path())?;
+    private::check(&dir.create_new("new")?)?;
+    private::check(&dir.open_entry("opened", OpenFlags::create_truncate())?)?;
+    dir.create_dir("d")?;
+    private::open_dir(tmp.path().join("d"))?;
+    Ok(())
+}
+
+/// `open_entry` with `create` makes an absent file, empties a set one only when
+/// told to, and keeps the bytes of one it refuses.
+#[test]
+fn open_entry_creates_and_truncates_only_when_told() -> io::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let dir = Dir::open(tmp.path())?;
+    assert_eq!(
+        kind_of(dir.open_entry("f", write_only())),
+        io::ErrorKind::NotFound,
+        "an open without create makes nothing"
+    );
+    dir.open_entry("f", OpenFlags::create_truncate())?
+        .write_all(b"first")?;
+    drop(dir.open_entry("f", write_only())?);
+    assert_eq!(stdfs::read(tmp.path().join("f"))?, b"first", "still whole");
+    dir.open_entry("f", OpenFlags::create_truncate())?
+        .write_all(b"2")?;
+    assert_eq!(stdfs::read(tmp.path().join("f"))?, b"2", "emptied first");
+    Ok(())
+}
+
+/// A directory under the name is refused by the same kinds on both systems, and
+/// so is every other wrong kind of name.
+#[test]
+fn a_wrong_kind_of_entry_is_refused_by_kind() -> io::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let dir = Dir::open(tmp.path())?;
+    dir.create_dir("d")?;
+    drop(dir.create_new("f")?);
+    let kinds = [
+        (
+            kind_of(dir.open_entry("d", OpenFlags::read())),
+            io::ErrorKind::Unsupported,
+        ),
+        (
+            kind_of(dir.open_entry("d", write_only())),
+            io::ErrorKind::IsADirectory,
+        ),
+        (kind_of(dir.open_subdir("f")), io::ErrorKind::NotADirectory),
+        (kind_of(dir.remove_dir("f")), io::ErrorKind::NotADirectory),
+        (kind_of(dir.create_dir("f")), io::ErrorKind::AlreadyExists),
+        (kind_of(dir.create_new("d")), io::ErrorKind::AlreadyExists),
+        (kind_of(dir.read_link("f")), io::ErrorKind::InvalidInput),
+        (
+            kind_of(dir.create_new(&"n".repeat(256))),
+            io::ErrorKind::InvalidFilename,
+        ),
+    ];
+    for (index, (found, want)) in kinds.into_iter().enumerate() {
+        assert_eq!(found, want, "case {index}");
+    }
+    assert!(dir.remove_file("d").is_err(), "a directory is not unlinked");
+    assert_eq!(dir.kind("d")?, FileKind::Directory, "it is still there");
+    Ok(())
+}
+
+/// A link to a directory is a link: described, read, refused as a directory,
+/// and removed without what it leads to.
+#[test]
+fn a_link_to_a_directory_is_removed_and_not_its_target() -> io::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let real = tmp.path().join("real");
+    stdfs::create_dir(&real)?;
+    stdfs::write(real.join("kept"), b"kept")?;
+    link_dir(&real, &tmp.path().join("link"))?;
+    let dir = Dir::open(tmp.path())?;
+    assert_eq!(dir.kind("link")?, FileKind::Symlink);
+    assert_eq!(
+        stdfs::canonicalize(dir.read_link("link")?)?,
+        stdfs::canonicalize(&real)?,
+        "the stored target opens"
+    );
+    assert_eq!(
+        kind_of(dir.remove_dir("link")),
+        io::ErrorKind::NotADirectory
+    );
+    assert_eq!(
+        kind_of(dir.create_dir("link")),
+        io::ErrorKind::AlreadyExists
+    );
+    assert!(dir.open_entry("link", OpenFlags::read()).is_err());
+    dir.remove_file("link")?;
+    assert_eq!(kind_of(dir.kind("link")), io::ErrorKind::NotFound);
+    assert_eq!(
+        stdfs::read(real.join("kept"))?,
+        b"kept",
+        "the target is whole"
+    );
+    Ok(())
+}
+
+/// Writes `body` to a new file `name`.
+fn put(dir: &Dir, name: &str, body: &str) -> io::Result<()> {
+    dir.create_new(name)?.write_all(body.as_bytes())
+}
+
+/// The bytes of `name`.
+fn body(dir: &Dir, name: &str) -> io::Result<String> {
+    io::read_to_string(dir.open_entry(name, OpenFlags::read())?)
+}
+
+/// `replace` swaps the name whole, over nothing and over a file, while the new
+/// file is still open, as larry holds it.
+#[test]
+fn replace_swaps_a_name_whole() -> io::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let dir = Dir::open(tmp.path())?;
+    put(&dir, "1", "one")?;
+    dir.replace("1", "f")?;
+    assert_eq!(body(&dir, "f")?, "one", "over nothing");
+    let mut writer = dir.create_new("2")?;
+    writer.write_all(b"two")?;
+    dir.replace("2", "f")?;
+    assert_eq!(body(&dir, "f")?, "two", "over a file");
+    writer.write_all(b"+")?;
+    assert_eq!(body(&dir, "f")?, "two+", "a writer keeps the file it made");
+    let listing = dir.entry_names(ListLimits::default())?;
+    assert_eq!(listing.names(), ["f"], "one name is left");
+    Ok(())
+}
+
+/// A reader of the old file does not stop a `replace`, and keeps the old bytes.
+#[test]
+fn replace_leaves_a_reader_the_old_file() -> io::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let dir = Dir::open(tmp.path())?;
+    put(&dir, "f", "old")?;
+    put(&dir, "new", "new")?;
+    let mut reader = dir.open_entry("f", OpenFlags::read())?;
+    dir.replace("new", "f")?;
+    assert_eq!(body(&dir, "f")?, "new");
+    assert_eq!(read_all(&mut reader)?, "old");
+    Ok(())
+}
+
+/// A read-only file is replaced and removed: the right is the directory's.
+#[test]
+fn a_read_only_file_is_replaced_and_removed() -> io::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let dir = Dir::open(tmp.path())?;
+    for name in ["f", "g"] {
+        put(&dir, name, "old")?;
+        let path = tmp.path().join(name);
+        let mut locked = stdfs::metadata(&path)?.permissions();
+        locked.set_readonly(true);
+        stdfs::set_permissions(&path, locked)?;
+    }
+    put(&dir, "new", "new")?;
+    dir.replace("new", "f")?;
+    assert_eq!(body(&dir, "f")?, "new");
+    dir.remove_file("g")?;
+    assert_eq!(kind_of(dir.kind("g")), io::ErrorKind::NotFound);
+    Ok(())
+}
+
+/// A name changes only its case.
+#[test]
+fn replace_changes_the_case_of_a_name() -> io::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let dir = Dir::open(tmp.path())?;
+    put(&dir, "Name", "x")?;
+    dir.replace("Name", "NAME")?;
+    let listing = dir.entry_names(ListLimits::default())?;
+    assert_eq!(listing.names(), ["NAME"]);
+    Ok(())
+}
+
+/// A directory is renamed with what is in it.
+#[test]
+fn replace_renames_a_directory() -> io::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let dir = Dir::open(tmp.path())?;
+    dir.create_dir("d")?;
+    put(&dir.open_subdir("d")?, "in", "in")?;
+    dir.replace("d", "e")?;
+    assert_eq!(body(&dir.open_subdir("e")?, "in")?, "in");
+    assert_eq!(kind_of(dir.kind("d")), io::ErrorKind::NotFound);
+    Ok(())
+}
+
+/// A refused `replace` leaves both names as they were.
+#[test]
+fn a_refused_replace_changes_nothing() -> io::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let dir = Dir::open(tmp.path())?;
+    put(&dir, "f", "f")?;
+    dir.create_dir("d")?;
+    put(&dir.open_subdir("d")?, "in", "in")?;
+    assert_eq!(kind_of(dir.replace("gone", "f")), io::ErrorKind::NotFound);
+    assert!(dir.replace("f", "d").is_err(), "a file is no directory");
+    for name in ["", ".", "..", "a/b", "../f"] {
+        let kinds = [dir.replace(name, "f"), dir.replace("f", name)].map(kind_of);
+        assert_eq!(kinds, [io::ErrorKind::InvalidInput; 2], "{name:?}");
+    }
+    assert_eq!(body(&dir, "f")?, "f");
+    assert_eq!(body(&dir.open_subdir("d")?, "in")?, "in");
+    Ok(())
+}
+
+/// `replace` puts the file where the link was, and leaves the link's target.
+#[test]
+fn replace_over_a_link_leaves_its_target() -> io::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let dir = Dir::open(tmp.path())?;
+    put(&dir, "target", "target")?;
+    symlink("target", tmp.path().join("link"))?;
+    put(&dir, "new", "new")?;
+    dir.replace("new", "link")?;
+    assert_eq!(dir.kind("link")?, FileKind::File);
+    assert_eq!(
+        (body(&dir, "link")?, body(&dir, "target")?),
+        ("new".to_owned(), "target".to_owned())
+    );
+    Ok(())
+}
+
+/// `sync` answers on an empty directory and after each change, through a clone
+/// as well.
+#[test]
+fn sync_answers_after_each_change() -> io::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let dir = Dir::open(tmp.path())?;
+    dir.sync()?;
+    put(&dir, "f", "f")?;
+    dir.sync()?;
+    dir.replace("f", "g")?;
+    dir.try_clone()?.sync()?;
+    dir.remove_file("g")?;
+    dir.sync()
+}
+
+/// A publish refuses a set name, a missing part and a name that is no component,
+/// and leaves what was there.
+#[test]
+fn a_refused_publish_changes_nothing() -> io::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let dir = Dir::open(tmp.path())?;
+    put(&dir, "part", "new")?;
+    put(&dir, "set", "old")?;
+    assert_eq!(
+        kind_of(dir.publish_new("part", "set")),
+        io::ErrorKind::AlreadyExists
+    );
+    assert_eq!(
+        kind_of(dir.publish_new("gone", "f")),
+        io::ErrorKind::NotFound
+    );
+    assert_eq!(
+        kind_of(dir.publish_new("part", "a/b")),
+        io::ErrorKind::InvalidInput
+    );
+    assert_eq!(
+        (body(&dir, "part")?, body(&dir, "set")?),
+        ("new".to_owned(), "old".to_owned())
+    );
+    dir.publish_new("part", "f")?;
+    let listing = dir.entry_names(ListLimits::default())?;
+    assert_eq!(listing.names(), ["f", "set"]);
+    Ok(())
+}
+
+/// `create_new_inherited` gives the access any program's new file has here, and
+/// refuses a set name as `create_new` does. The access lists of Windows are read
+/// in `windows::tests::live`.
+#[test]
+fn an_inherited_create_has_ordinary_access_and_never_replaces() -> io::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let dir = Dir::open(tmp.path())?;
+    dir.create_new_inherited("f")?.write_all(b"first")?;
+    assert_eq!(
+        kind_of(dir.create_new_inherited("f")),
+        io::ErrorKind::AlreadyExists
+    );
+    assert_eq!(
+        kind_of(dir.create_new_inherited("a/b")),
+        io::ErrorKind::InvalidInput
+    );
+    assert_eq!(stdfs::read(tmp.path().join("f"))?, b"first");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+
+        stdfs::write(tmp.path().join("ordinary"), b"")?;
+        let mode = |name| -> io::Result<u32> {
+            let found = stdfs::metadata(tmp.path().join(name))?;
+            Ok(found.permissions().mode() & 0o7777)
+        };
+        assert_eq!(mode("f")?, mode("ordinary")?, "as `std` creates");
+    }
+    Ok(())
+}
+
+/// Something the system cannot flush: a pipe.
+#[cfg(unix)]
+fn no_directory(_tmp: &Path) -> io::Result<Dir> {
+    let held = std::io::pipe()?.0.into();
+    Ok(Dir { held })
+}
+
+/// Something `sync` cannot open as a directory: a plain file.
+#[cfg(windows)]
+fn no_directory(tmp: &Path) -> io::Result<Dir> {
+    stdfs::write(tmp.join("f"), b"")?;
+    let held = std::fs::File::open(tmp.join("f"))?;
+    Ok(Dir { held })
+}
+
+/// `sync` reaches the system: what the system cannot sync is refused. No test can
+/// see a flush that worked, so this is what tells it from doing nothing.
+#[test]
+fn sync_asks_the_system() -> io::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    assert!(no_directory(tmp.path())?.sync().is_err());
+    Dir::open(tmp.path())?.sync()
+}
+
+/// A directory is renamed to an absent name on both systems.
+#[test]
+fn replace_renames_a_directory_to_an_absent_name() -> io::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let dir = Dir::open(tmp.path())?;
+    dir.create_dir("d")?;
+    drop(dir.open_subdir("d")?.create_new("kept")?);
+    dir.replace("d", "e")?;
+    assert_eq!(dir.entry_names(ListLimits::default())?.names(), ["e"]);
+    let inside = dir.open_subdir("e")?.entry_names(ListLimits::default())?;
+    assert_eq!(inside.names(), ["kept"]);
+    Ok(())
+}
+
+/// What the docs of `replace` say of Unix alone: an empty directory is replaced
+/// by a directory, and two names of one file both stay.
+#[test]
+#[cfg(unix)]
+fn replace_on_unix_takes_an_empty_directory_and_keeps_two_names_of_a_file() -> io::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let dir = Dir::open(tmp.path())?;
+    dir.create_dir("d")?;
+    drop(dir.open_subdir("d")?.create_new("kept")?);
+    dir.create_dir("empty")?;
+    dir.replace("d", "empty")?;
+    assert_eq!(dir.entry_names(ListLimits::default())?.names(), ["empty"]);
+    drop(dir.create_new("a")?);
+    stdfs::hard_link(tmp.path().join("a"), tmp.path().join("b"))?;
+    dir.replace("a", "b")?;
+    let names = dir.entry_names(ListLimits::default())?;
+    assert_eq!(names.names(), ["a", "b", "empty"]);
+    Ok(())
+}
+
+/// The name is the new file's, and another hard link of the old one keeps the
+/// old bytes.
+#[test]
+fn a_replace_is_the_new_files_and_other_links_keep_the_old() -> io::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let dir = Dir::open(tmp.path())?;
+    dir.create_new("f")?.write_all(b"old")?;
+    stdfs::hard_link(tmp.path().join("f"), tmp.path().join("link"))?;
+    dir.create_new_inherited("next")?.write_all(b"new")?;
+    dir.replace("next", "f")?;
+    assert_eq!(stdfs::read(tmp.path().join("f"))?, b"new");
+    assert_eq!(stdfs::read(tmp.path().join("link"))?, b"old");
+    Ok(())
 }

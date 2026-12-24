@@ -448,7 +448,7 @@ required = true
 command = "cargo run --release --locked -p lgwks_std --features hash --example digest_timing -- --samples 250000"
 ci_step = "Digest constant-time equality (dudect)"
 
-# INV-STD-UNSAFE-1: the Miri proof of the five `unsafe` modules, as a lane rather
+# INV-STD-UNSAFE-1: the Miri proof of the six `unsafe` modules, as a lane rather
 # than a paragraph. `cargo miri test` and not `cargo miri nextest run`: Miri
 # cannot be wrapped and `.config/nextest.toml` wraps every test on macOS in
 # `churn-slot`, so nextest handed the wrapper to the interpreter as a double
@@ -461,7 +461,8 @@ ci_step = "Digest constant-time equality (dudect)"
 # seam even on a Linux runner, and `process::windows` under
 # `--target x86_64-pc-windows-msvc` runs the kernel32 seam and the launch in a job
 # or a sandbox (`launch::tests`, ADR 0130; `sandbox::tests`, ADR 0131), with `fs::windows::tests`
-# (owner-only files and file identity, ADR 0129) in the same run. The live-kernel
+# (owner-only files and file identity, ADR 0129) and `fs::capability::windows::tests`
+# (work in a held directory, ADR 0132) in the same run. The live-kernel
 # tests are already `#[cfg(not(miri))]` in every module, and the seeded bands already
 # shrink under `#[cfg(miri)]`, so no filter is needed here.
 #
@@ -500,7 +501,7 @@ sysroot=$(rustc +nightly-2026-10-01 --print sysroot) && find "$sysroot/lib/rustl
 CARGO_BUILD_WARNINGS=warn CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER="" cargo +nightly-2026-10-01 miri setup --target aarch64-apple-darwin && \
 CARGO_BUILD_WARNINGS=warn CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER="" cargo +nightly-2026-10-01 miri setup --target x86_64-pc-windows-msvc && \
 CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER="" MIRIFLAGS=-Zmiri-strict-provenance cargo +nightly-2026-10-01 miri test -p lgwks_std --no-default-features --features process --locked --lib --target aarch64-apple-darwin process::darwin::tests && \
-CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER="" MIRIFLAGS=-Zmiri-strict-provenance cargo +nightly-2026-10-01 miri test -p lgwks_std --no-default-features --features process,fs-raw --locked --lib --target x86_64-pc-windows-msvc -- process::windows fs::windows::tests\
+CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER="" MIRIFLAGS=-Zmiri-strict-provenance cargo +nightly-2026-10-01 miri test -p lgwks_std --no-default-features --features process,fs-raw --locked --lib --target x86_64-pc-windows-msvc -- process::windows fs::windows::tests fs::capability::windows::tests\
 """
 ci_step = "Prove the unsafe seams under Miri"
 needs = ["bin:rustup"]
@@ -934,14 +935,15 @@ reason = "the job object is the Windows kernel's; every other host reports the l
 
 # ADR 0129 on Windows, executed: the owner-only files and the file identity
 # against the live kernel (a grant found, a junction refused, what a private
-# directory's children inherit), which the Miri lane's stand-ins cannot show. The
+# directory's children inherit), which the Miri lane's stand-ins cannot show. With it
+# ADR 0132: work in a held directory, a junction swapped into its place included. The
 # `dev` profile and the named tests alone, as `process-windows`, whose job runs it
 # first; nextest refuses a filter that matches no test.
 [[lane]]
 id = "windows-files"
 surfaces = "local ci"
 required = false
-command = "cargo nextest run --locked -p lgwks_std --no-default-features --features process,fs-raw --lib --cargo-profile dev --no-fail-fast -E 'test(/^fs::(private|windows)::/)'"
+command = "cargo nextest run --locked -p lgwks_std --no-default-features --features process,fs-raw --lib --cargo-profile dev --no-fail-fast --success-output final -E 'test(/^fs::(capability|private|windows)::/)'"
 ci_step = "Run the Windows owner-only file tests"
 platforms = ["win32"]
 reason = "the access lists and file ids are the Windows kernel's; every other host reports the lane skipped by name"

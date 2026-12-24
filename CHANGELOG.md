@@ -30,6 +30,16 @@ breaks are listed explicitly under the crate.
 - `lgwks_std` adds `process::Command::spawn_in_job` on Windows: the process is in a job
   object from its creation, so it and what it starts die with the returned `JobChild` or
   with the launcher, and it inherits three pipes and no other handle.
+- `lgwks_std::fs::capability::Dir` works on Windows, where every call answered
+  `Unsupported`: each name is opened relative to the held directory, and no link or
+  junction is followed unless the caller asks. The module docs list what differs.
+- `lgwks_std` adds `Dir::replace` and `Dir::sync` on every system. `sync` makes no
+  power-loss promise on Windows, since Microsoft documents none. After `replace` the
+  name has the new file's owner and access: the old file's access list or mode,
+  attributes (read-only too), named streams and other hard links are lost to it.
+- `lgwks_std` adds `Dir::create_new_inherited`, which makes a file with the access any
+  program's new file has there, for rewriting a file that is shared. A private file is
+  rewritten through `Dir::create_new`, whose file is its owner's alone.
 - On Windows, a `RecordJournal` or `FileJournal` that holds records reopens, streams and
   pages them, and continues into its successor. Its own lock refused its reads (os error
   33), and the cut of a torn tail and the flush of a successor were refused (os error 5)
