@@ -549,6 +549,41 @@ fn a_rule_that_a_rename_could_leave_behind_is_refused() -> Outcome {
     Ok(())
 }
 
+/// Letters that Windows may take for one are one here, those included whose upper
+/// case is several letters, or an ASCII one: where that is in doubt, it is refused.
+#[test]
+fn two_cases_of_any_letter_are_one_name() {
+    for (one, other) in [
+        ("a", "A"),
+        ("é", "É"),
+        ("\u{1fb3}", "\u{1fbc}"),
+        ("\u{1f80}", "\u{1f88}"),
+        ("ß", "\u{1e9e}"),
+        ("ǆ", "ǅ"),
+        ("k", "\u{212a}"),
+        ("s", "ſ"),
+        ("\u{10428}", "\u{10400}"),
+    ] {
+        for (grant, rule) in [(one, other), (other, one)] {
+            let base = || SandboxPolicy::for_tree(format!(r"C:\{grant}"), r"D:\s");
+            let mut same = base();
+            same.deny(format!(r"C:\{rule}"));
+            let mut deep = base();
+            deep.deny(format!(r"C:\{rule}\nest\closed"));
+            let scratch = SandboxPolicy::for_tree(format!(r"C:\{grant}"), format!(r"C:\{rule}\s"));
+            for policy in [same, deep, scratch] {
+                assert!(refusal(&policy).is_ok(), "{one} and {other}: {policy:?}");
+            }
+            let mut child = base();
+            child.deny(format!(r"C:\{rule}\closed"));
+            assert!(
+                child.specification().is_ok(),
+                "{one} and {other}: a direct child"
+            );
+        }
+    }
+}
+
 /// The scratch folder is apart from the tree, whatever the case and the form.
 #[test]
 fn a_scratch_folder_that_is_not_apart_from_the_tree_is_refused() -> Outcome {

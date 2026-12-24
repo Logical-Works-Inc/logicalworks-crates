@@ -325,6 +325,8 @@ fn launch(
 
 /// The calls of making an environment, in order.
 const MAKING: [&str; 10] = [
+    "OpenProcessToken",
+    "GetTokenInformation",
     "LoadLibraryExW",
     "GetProcAddress",
     "GetProcAddress",
@@ -332,8 +334,6 @@ const MAKING: [&str; 10] = [
     "GetProcAddress",
     "IsProcessSecurityEnvironmentVersionSupported",
     "QueryProcessSecurityEnvironmentSupport",
-    "OpenProcessToken",
-    "GetTokenInformation",
     "CreateProcessSecurityEnvironment",
 ];
 /// The place of the creation in them.
@@ -417,22 +417,22 @@ fn a_windows_without_the_sandbox_is_named_as_one() {
     );
     let weak = "the enforcement of denied and listed folders";
     for (fails, answers, expected) in [
-        (vec![0], lookup(126), "processmodel.dll"),
-        (vec![1], lookup(127), "CreateProcessSecurityEnvironment"),
-        (vec![2], lookup(127), "CloseProcessSecurityEnvironment"),
+        (vec![2], lookup(126), "processmodel.dll"),
+        (vec![3], lookup(127), "CreateProcessSecurityEnvironment"),
+        (vec![4], lookup(127), "CloseProcessSecurityEnvironment"),
         (
-            vec![3],
+            vec![5],
             lookup(127),
             "IsProcessSecurityEnvironmentVersionSupported",
         ),
         (
-            vec![4],
+            vec![6],
             lookup(127),
             "QueryProcessSecurityEnvironmentSupport",
         ),
         // E_NOTIMPL, and the HRESULT of ERROR_CALL_NOT_IMPLEMENTED.
-        (vec![5], refusal(-0x7FFF_BFFF), off),
-        (vec![6], refusal(-0x7FFF_BFFF), off),
+        (vec![7], refusal(-0x7FFF_BFFF), off),
+        (vec![8], refusal(-0x7FFF_BFFF), off),
         (vec![CREATION], refusal(-0x7FF8_FF88), off),
         (vec![], version(0, 2), old),
         (vec![], version(1, 0), old),
@@ -508,8 +508,8 @@ fn a_launcher_that_is_confined_itself_makes_no_sandbox() {
     kernel(|state| {
         assert_eq!(
             Some(state.calls.as_slice()),
-            MAKING.get(..CREATION),
-            "asked, and nothing made"
+            MAKING.get(..2),
+            "asked about itself, and nothing else"
         );
     });
     drop(refused);

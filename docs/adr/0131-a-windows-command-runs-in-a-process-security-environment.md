@@ -38,6 +38,8 @@ fact holds for that build alone. ADR 0130 starts a process in a job, and its lau
   grant has to be the grant's direct child, for each writable grant around it. Any other is refused before Windows is
   asked. Denied direct children held in that run: Windows refused to rename one, to make an absent one, and to link to
   what is in it.
+- **What is granted stays where it is.** Run 51645129328 on the same build: Windows refused to move the tree into the scratch
+  folder or the scratch folder into the tree. It refused to rename or delete a read-only direct child of the tree.
 - **No rule names a whole volume.** Microsoft says that a grant of a volume's root does not reach the folders below it
   (`microsoft/mxc`, `docs/schema.md`). A denial of one was not measured, so it is refused as well. Device names are too.
 - **A command starts in its tree** unless its caller names a directory, and not where the launcher is.
@@ -79,14 +81,13 @@ with its own rights, so the policy does not decide which program may be named.
 If Windows refuses even the stop of a process that was not let run, `LaunchError::NotStopped` says so and keeps the first
 cause. Closing the environment then ends it.
 
-Measured of the network: TCP over IPv4 to the internet is refused; TCP and UDP on `127.0.0.1` and `::1` do not get
-through, and a listening command is not reached from outside.
+Measured of the network: TCP over IPv4 to the internet is refused; TCP on `127.0.0.1` and `::1` and UDP on
+`127.0.0.1` do not get through. A listening command is not reached from outside the sandbox on the same machine.
 
 Not proven yet:
 
 - whether a UDP datagram to another machine leaves, because Windows reports the send as done;
-- whether a command can move its whole tree into its scratch folder, or the scratch folder into the tree;
-- whether a read-only direct child holds as a denied one does (`live::confined::escape` asks this and the one above);
+- whether a closed folder stays closed by its short name or in other letter case (`live::confined::alias` asks);
 - any x64 Windows 11;
 - whether the environment's handle can be inherited by a start that another crate makes.
 
@@ -106,5 +107,5 @@ gains the API fails the lane instead of skipping.
 The confinement tests (`live::confined`) need Windows 11. The queue is at its limit of jobs, so they run in a workflow of
 their own, `windows-sandbox.yml` on `windows-11-arm`: weekly, by hand and on a pull request that touches these files. It
 is not a required check. Each refusal there has a control outside the sandbox that gets through.
-On build 26200.10251 (run 51639556067) 90 of 91 passed. The last one used a handle that it had not inherited, and Windows
-ended it with `STATUS_INVALID_HANDLE`. The test now accepts that end.
+On build 26200.10251 all 110 passed (run 51645129328).
+A sandboxed command that uses a handle it did not inherit is ended with `STATUS_INVALID_HANDLE` (run 51639556067).

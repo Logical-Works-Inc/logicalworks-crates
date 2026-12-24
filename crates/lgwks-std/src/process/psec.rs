@@ -12,11 +12,8 @@
 //! `windows::sandbox` hands the bytes to Windows; elsewhere only the tests
 //! compile this module.
 
-use std::collections::BTreeSet;
 use std::fmt;
 use std::path::{Path, PathBuf};
-
-use super::command_line::folded;
 
 /// The names Windows gives to devices.
 mod device;
@@ -31,8 +28,7 @@ const VERSION: (u16, u16) = (1, 1);
 /// Every user-interface limit a job object has (`JOB_OBJECT_UILIMIT_*`, with
 /// input injection and the input method): the value MXC sends by default.
 const UI_RESTRICTIONS: u64 = 0x3FF;
-/// `\` as a path's 16-bit unit.
-const SEPARATOR: u16 = 0x5C;
+
 /// Why a rule further down in a writable folder is refused.
 const MOVABLE: &str =
     "below a folder that the command could rename, which takes it out of this rule";
@@ -278,8 +274,7 @@ impl SandboxPolicy {
             .iter()
             .map(|path| below_a_volume(path, "a denial of a whole volume"))
             .collect::<Result<Vec<_>, _>>()?;
-        let denied_keys: BTreeSet<Vec<u16>> = denied.iter().map(|path| key(path)).collect();
-        let grant = |path: &PathBuf| granted(path, &denied_keys);
+        let grant = |path: &PathBuf| granted(path, &denied);
 
         let tree = grant(&self.tree)?;
         // A denied folder above the tree stays in both lists: Windows hides its
@@ -319,9 +314,12 @@ impl SandboxPolicy {
 }
 
 /// `path` as a grant names it.
-fn granted(path: &Path, denied: &BTreeSet<Vec<u16>>) -> Result<String, PolicyRefusal> {
+fn granted(path: &Path, denied: &[String]) -> Result<String, PolicyRefusal> {
     let text = below_a_volume(path, "a grant of a whole volume")?;
-    if denied.contains(&key(&text)) {
+    if denied
+        .iter()
+        .any(|path| holds(path, &text) && holds(&text, path))
+    {
         return refused_path(path, "both granted and denied");
     }
     Ok(text)
@@ -347,19 +345,28 @@ fn can_be_moved(grant: &str, rule: &str) -> bool {
 }
 
 /// Whether `inner` is `outer` or lies in it, both as [`drive_path`] gives them.
+///
+/// It matters only that no two names Windows takes for one are told apart. Two that it
+/// tells apart may match here: the policy is then refused, and nothing is opened.
 fn holds(outer: &str, inner: &str) -> bool {
-    let (mut outer, mut inner) = (key(outer), key(inner));
-    for path in [&mut outer, &mut inner] {
-        if path.last() != Some(&SEPARATOR) {
-            path.push(SEPARATOR);
-        }
-    }
-    inner.starts_with(&outer)
+    let closed = |path: &str| {
+        let end = if path.ends_with('\\') { "" } else { r"\" };
+        format!("{path}{end}")
+    };
+    let inner = closed(inner);
+    let mut inner = inner.chars();
+    closed(outer)
+        .chars()
+        .all(|letter| inner.next().is_some_and(|other| same(letter, other)))
 }
 
-/// The form in which two spellings of one path are equal.
-fn key(path: &str) -> Vec<u16> {
-    folded(&path.encode_utf16().collect::<Vec<_>>())
+/// Whether two letters may be one to Windows, which folds case by a table of its own:
+/// they are if they have one upper case or one lower case. `ᾳ` and `ᾼ` have the same
+/// two letters for an upper case, so the full mappings are compared.
+fn same(one: char, other: char) -> bool {
+    one == other
+        || one.to_uppercase().eq(other.to_uppercase())
+        || one.to_lowercase().eq(other.to_lowercase())
 }
 
 /// `path` as `C:\folder\name`, or `C:\` for a whole volume: the only result

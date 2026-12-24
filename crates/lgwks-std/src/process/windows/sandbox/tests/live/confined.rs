@@ -21,6 +21,8 @@ use super::super::super::super::launch::{Contained, JobChild, StartText};
 use super::*;
 use crate::process::{Command, windows};
 
+/// A closed folder by its short name and in other letter case.
+mod alias;
 /// Ways around a denied folder: moved, made anew and linked names.
 mod escape;
 /// The network by the ways that the first test of it leaves out.
@@ -271,6 +273,17 @@ fn hold_a_child(before_its_job: bool) -> Result<(), Failure> {
 fn plays_the_part_it_is_given() -> Outcome {
     match std::env::var(PART).unwrap_or_default().as_str() {
         "rests" => rest(REST),
+        "asks for a sandbox" => {
+            let place = Place::of_the_part()?;
+            let made = Sandbox::new(&place.policy()).map(drop);
+            for answer in [Sandbox::support(), made] {
+                say(match answer {
+                    Ok(()) => "yes".to_owned(),
+                    Err(SandboxError::LauncherConfined) => "confined itself".to_owned(),
+                    Err(other) => format!("{other:?}"),
+                })?;
+            }
+        }
         "echoes" => {
             let mut input = String::new();
             io::stdin().read_to_string(&mut input)?;
@@ -303,7 +316,7 @@ fn plays_the_part_it_is_given() -> Outcome {
         "holds a child in its job" => hold_a_child(false)?,
         "" => {}
         other => assert!(
-            escape::plays(other)? || network::plays(other)?,
+            alias::plays(other)? || escape::plays(other)? || network::plays(other)?,
             "no part is named {other}"
         ),
     }
@@ -403,6 +416,26 @@ fn a_command_reaches_neither_the_internet_nor_this_machine() -> Outcome {
         answers.last().map(String::as_str),
         Some("forbidden"),
         "the internet"
+    );
+    Ok(())
+}
+
+/// A command that starts commands of its own cannot prove a sandbox of theirs.
+#[test]
+fn a_sandboxed_command_is_told_that_it_is_confined_itself() -> Outcome {
+    let folder = tempfile::tempdir()?;
+    let place = Place::new(&folder)?;
+    let mut command = place.plays("asks for a sandbox");
+    assert_eq!(
+        said(command.spawn_in_job()?)?,
+        ["yes", "yes"],
+        "outside a sandbox"
+    );
+    let sandbox = Sandbox::new(&place.policy())?;
+    assert_eq!(
+        said(command.spawn_in_sandbox(&sandbox)?)?,
+        ["confined itself", "confined itself"],
+        "inside one"
     );
     Ok(())
 }

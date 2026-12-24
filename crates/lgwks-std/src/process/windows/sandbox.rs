@@ -293,11 +293,11 @@ impl Exports {
     /// The calls, where this process can make a sandbox and later prove that a
     /// command is in it.
     fn usable(api: &Api) -> Result<Self, SandboxError> {
-        let exports = Self::find(api)?;
+        // Asked first: in an AppContainer the calls below may answer otherwise.
         // SAFETY: the call takes nothing and answers a constant that needs no close.
         let this_process = unsafe { (api.this_process)() };
         match in_app_container(api, this_process) {
-            Ok(false) => Ok(exports),
+            Ok(false) => Self::find(api),
             Ok(true) => refused(SandboxError::LauncherConfined),
             Err(source) => refused(SandboxError::Os {
                 action: "asking whether this process is confined itself",
@@ -605,8 +605,9 @@ impl Sandbox {
 
     /// A sandbox that grants what `policy` says and nothing else.
     ///
-    /// The folders need not exist yet. The scratch folder has to before the first
-    /// start.
+    /// The folders need not exist yet. Before the first start the scratch folder has
+    /// to, and so has the tree for a command that names no directory, because that is
+    /// where it starts.
     ///
     /// ```no_run
     /// # fn main() -> Result<(), lgwks_std::process::SandboxError> {
