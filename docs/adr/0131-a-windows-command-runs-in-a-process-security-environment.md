@@ -68,7 +68,7 @@ If Windows refuses even the stop of a process that was not let run, `LaunchError
 then ends it.
 
 Unproven: whether a UDP datagram leaves; any x64 Windows 11; whether the environment's handle can be inherited by a start
-that another crate makes; that `LOCALAPPDATA` may name the scratch folder itself, where larry's probe used a folder in it.
+that another crate makes.
 
 ## Correspondence
 
@@ -83,5 +83,6 @@ in turn, ignores the job and the sandbox, and requires that the child never ran 
 gains the API fails the lane instead of skipping.
 The confinement tests (`live::confined`) need Windows 11. The queue is at its limit of jobs, so they run in a workflow of
 their own, `windows-sandbox.yml` on `windows-11-arm`, by hand and on a pull request that touches these files. It is not a
-required check. Each refusal there has a control outside the sandbox that gets through. **They have not run yet**: until
-they pass, this record rests on larry's measurements and on the stand-ins.
+required check. Each refusal there has a control outside the sandbox that gets through.
+On build 26200.10251 (run 51639556067) 90 of 91 passed. The last one used a handle that it had not inherited, and Windows
+ended it with `STATUS_INVALID_HANDLE`. The test now accepts that end.

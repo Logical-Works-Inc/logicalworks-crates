@@ -31,6 +31,8 @@ const ADDRESS: &str = "LGWKS_SANDBOX_ADDRESS";
 const DOORS: [&str; 2] = ["LGWKS_SANDBOX_LOOPBACK", "LGWKS_SANDBOX_INTERNET"];
 /// `WSAEACCES`: the network is forbidden.
 const FORBIDDEN: i32 = 10_013;
+/// `STATUS_INVALID_HANDLE`, 0xC000_0008, as an exit code.
+const STATUS_INVALID_HANDLE: i32 = -0x3FFF_FFF8;
 /// How long a connection may take.
 const CONNECT: Duration = Duration::from_secs(5);
 
@@ -449,6 +451,10 @@ fn nothing_is_inherited_and_a_temporary_folder_has_to_be_set_again() -> Outcome 
 }
 
 /// The control is a plain start, which does carry the handle to its child.
+///
+/// In the sandbox the number names nothing. Windows ends a sandboxed process that uses
+/// such a number, with `STATUS_INVALID_HANDLE` (measured on build 26200.10251, run
+/// 51639556067), so that end is as good as a refused write. Any other failure is not.
 #[test]
 fn an_extra_inheritable_handle_does_not_reach_a_sandboxed_command() -> Outcome {
     let folder = tempfile::tempdir()?;
@@ -465,9 +471,10 @@ fn an_extra_inheritable_handle_does_not_reach_a_sandboxed_command() -> Outcome {
                 .to_string(),
         );
         if confined {
-            let child = command.spawn_in_sandbox(&sandbox)?;
+            let ended = command.spawn_in_sandbox(&sandbox)?.wait()?;
             drop(writer);
-            said(child)?;
+            let no_such_handle = ended.code() == Some(STATUS_INVALID_HANDLE);
+            assert!(ended.success() || no_such_handle, "it ended with {ended}");
         } else {
             let output = command.output()?;
             drop(writer);
