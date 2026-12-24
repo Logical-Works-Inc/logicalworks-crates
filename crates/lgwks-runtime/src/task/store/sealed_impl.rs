@@ -587,20 +587,25 @@ pub(super) fn sealed_duplicate(
 }
 
 /// Refuse a re-append under a burned slot: the tombstone still names the
-/// frame, so the slot stays refused past every reopen.
+/// frame, so the slot stays refused past every reopen. Another tenant's slot is
+/// refused as foreign, as the lookup refuses it.
 #[cfg(feature = "sealed")]
 pub(super) fn refuse_if_burned(
     index: &super::Index,
-    run: RunId,
+    stored: &record::Stored,
     key_hex: &str,
 ) -> Option<StoreError> {
-    index
-        .erased
-        .contains_key(&(run, key_hex.to_owned()))
-        .then(|| StoreError::SealedErased {
-            run: run.id().to_hex(),
-            key: key_hex.to_owned(),
-        })
+    let burned = index.erased.get(&(stored.run, key_hex.to_owned()))?;
+    if burned.tenant != stored.tenant {
+        return Some(StoreError::ForeignTenant {
+            owner: burned.tenant.clone(),
+            asked: stored.tenant.clone(),
+        });
+    }
+    Some(StoreError::SealedErased {
+        run: stored.run.id().to_hex(),
+        key: key_hex.to_owned(),
+    })
 }
 
 /// Frame `stored` over `previous`: seal under a fresh data key when `write`
@@ -626,11 +631,13 @@ pub(super) fn frame_stored(
 
 /// The index entry for a settled write: envelope material for a sealed
 /// record, the value for a plain one. The digest travels for the duplicate
-/// check; the plaintext never enters the index for a sealed step.
+/// check; the plaintext never enters the index for a sealed step. `ordinal` is
+/// the frame's position in the file, which every reopen counts again.
 #[cfg(feature = "sealed")]
 pub(super) fn held_for_settle(
     stored: &record::Stored,
     slot: Option<record::SealedFramed>,
+    ordinal: u64,
 ) -> super::Held {
     match slot {
         Some(slot) => super::Held {
@@ -643,9 +650,7 @@ pub(super) fn held_for_settle(
                 ciphertext: slot.ciphertext,
                 digest: slot.digest,
                 expires_at: slot.expires_at,
-                // Assigned at fold time from the frame counter, so the
-                // ordinal matches the frame's file position on every reopen.
-                ordinal: 0,
+                ordinal,
             }),
         },
         None => super::Held {
