@@ -38,6 +38,8 @@ const NO_SAVE: &[(&str, &str, usize, &str)] = &[
         "${{ startsWith(matrix.cache, 'feature-') }}",
     ),
     ("pages.yml", "pages", 0, "\"false\""),
+    // Off the queue and seldom run: it restores nothing and saves nothing (ADR 0131).
+    ("windows-sandbox.yml", "windows-sandbox", 0, "\"false\""),
     // A11 builds fewer dependencies, and a pull request restores what A02 needs.
     (
         "logical_ci.yml",

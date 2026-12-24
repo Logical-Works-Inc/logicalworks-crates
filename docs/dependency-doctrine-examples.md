@@ -23,7 +23,7 @@ tokio through the `lgwks_deps` storefront.
 **Async tier: `lgwks_runtime` (the async and runner surface of this workspace).** Timers, wakeable
 channels, async sockets, and a multi-threaded worker pool cannot be built on
 `std` without an I/O reactor and `unsafe`. The `lgwks_std` crate holds no reactor and
-keeps `unsafe` to its four named syscall modules (INV-STD-UNSAFE-1).
+keeps `unsafe` to its five named syscall modules (INV-STD-UNSAFE-1).
 So `lgwks_runtime` wraps **tokio core** through the `lgwks_deps` storefront,
 and `tokio` is registered in `contract/APPROVED.toml` with
 `owner = "lgwks_deps"`. The gate refuses any other workspace crate that authors

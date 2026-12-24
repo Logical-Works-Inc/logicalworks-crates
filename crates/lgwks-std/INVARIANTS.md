@@ -20,7 +20,7 @@ process start has [its own page](src/process/INVARIANTS.md); the rest is in [`IN
 - **INV-STD-HASH-1** A digest is a function of the bytes alone: incremental equals one-shot at every chunking. · enforced by: `tests/it/sim_hash.rs`
 - **INV-TIME-1** RFC 3339 parsing bounds offsets and refuses leap seconds; Unix conversion reports range failures, never the epoch. · why: #153 · enforced by: `tests/it/sim_time_profile.rs`
 - **INV-STD-LOCALE-1** Human-text readers answer the same under every locale and zone, and `run_ps` pins `TZ=UTC0` and `LC_ALL=C`. · why: #278 · enforced by: `tests/it/sim_locale.rs`
-- **INV-STD-UNSAFE-1** `unsafe` lives only in four Darwin and Windows syscall modules, behind a seam Miri drives. · why: #263, #345, Director 2026-10-12, 2026-12-24 · enforced by: `tests/it/unsafe_boundary.rs`, the `miri-unsafe` lane
+- **INV-STD-UNSAFE-1** `unsafe` lives only in five Darwin and Windows syscall modules, behind a seam Miri drives. · why: #263, #345, Director 2026-10-12, 2026-12-24 · enforced by: `tests/it/unsafe_boundary.rs`, the `miri-unsafe` lane
 - **INV-STD-HTTP-1** Failures keep a typed class and stage; redirects are bounded and strip headers across origins; one deadline bounds a call. · why: #163, #190 · enforced by: `http::tests::redirect_loop_refuses_at_the_configured_limit`
 - **INV-STD-HTTP-2** The body ceiling holds one fixed read window per call, so peak heap is independent of the body size. · why: #163 · enforced by: `tests/it/sim_http.rs`, `tests/http_alloc.rs`
 - **INV-STD-HTTP-3** An event stream decodes the same however the network splits it. · why: #913 · enforced by: `http::stream::sse_decode::sim_sse`

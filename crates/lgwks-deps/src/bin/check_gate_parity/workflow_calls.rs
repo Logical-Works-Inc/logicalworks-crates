@@ -784,4 +784,35 @@ mod tests {
         }
         Ok(())
     }
+
+    /// The value of `field = "…"` of the lane `id` in the lane table, with no
+    /// escape in it.
+    fn lane_field<'a>(lanes: &'a str, id: &str, field: &str) -> Option<&'a str> {
+        let (_, lane) = lanes.split_once(&format!("\nid = \"{id}\"\n"))?;
+        let lane = lane.split("[[lane]]").next()?;
+        let start = format!("{field} = \"");
+        lane.lines()
+            .find_map(|line| line.strip_prefix(start.as_str())?.strip_suffix('"'))
+    }
+
+    /// No step of ci.yml runs lane `windows-sandbox`, so rule 1 cannot compare it:
+    /// the workflow that runs it carries the lane's command as its last step.
+    #[test]
+    fn the_sandbox_workflow_runs_its_lanes_command() -> TestResult {
+        let lanes = std::fs::read_to_string(root().join(MANIFEST_REL))?;
+        let workflow =
+            std::fs::read_to_string(root().join(".github/workflows/windows-sandbox.yml"))?;
+        let command = lane_field(&lanes, "windows-sandbox", "command")
+            .ok_or("no lane `windows-sandbox` with a command")?;
+        assert!(
+            command.starts_with("cargo nextest run "),
+            "the lane was read: {command}"
+        );
+        assert_eq!(
+            workflow.trim_end().lines().last().map(str::trim),
+            Some(format!("run: {command}").as_str()),
+            "windows-sandbox.yml runs another command than its lane"
+        );
+        Ok(())
+    }
 }

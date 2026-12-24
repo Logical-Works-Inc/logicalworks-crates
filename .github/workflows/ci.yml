@@ -1004,7 +1004,7 @@ jobs:
         with:
           path: ~/.cache/miri
           key: miri-sysroot-${{ runner.os }}-${{ runner.arch }}-nightly-2026-10-01-darwin-windows
-      # INV-STD-UNSAFE-1: the Miri proof, on every change. The four `unsafe`
+      # INV-STD-UNSAFE-1: the Miri proof, on every change. The five `unsafe`
       # modules carry a function-pointer seam each so the interpreter can drive the
       # exact call sites. Every seam is cross-interpreted by `--target`: Miri interprets
       # the darwin and windows seams without linking for either, so the job runs on
@@ -1219,7 +1219,11 @@ jobs:
       # ADR 0130: a process started inside its job (lane `windows-launch`), from the build above.
       - name: Run the Windows process launch tests
         timeout-minutes: ${{ github.event_name == 'pull_request' && 1 || 2 }}
-        run: cargo nextest run --locked -p lgwks_std --no-default-features --features process,fs-raw --lib --cargo-profile dev --no-fail-fast -E 'test(/^process::/)'
+        # This image has no process sandbox (ADR 0131), so its typed refusal is the
+        # proof here. An image that gains one fails the step, and the word goes.
+        env:
+          LGWKS_SANDBOX_HOST: lacks
+        run: cargo nextest run --locked -p lgwks_std --no-default-features --features process,fs-raw --lib --cargo-profile dev --no-fail-fast -E 'test(/^process::/) - test(/^process::windows::sandbox::tests::live::confined::/)'
       - name: Run the Windows containment and row tests
         # The `dev` profile: the `test` one builds every dependency at opt-level 3.
         # With the steps above, stops before the job limit so the cache is saved.

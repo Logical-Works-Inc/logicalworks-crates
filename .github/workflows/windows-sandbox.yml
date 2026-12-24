@@ -1,0 +1,70 @@
+name: windows-sandbox
+# ADR 0131: what a sandboxed command reaches, asked of a Windows that has the
+# sandbox. `windows-latest` (Server 2025) lacks it, so the merge queue's Windows
+# job proves the refusal alone; `windows-11-arm` has it (larry run 51620058670).
+#
+# A workflow of its own, because the queue is at its limit of jobs. It is no part of
+# the queue and no required check. It is started by hand, and by a pull request that
+# touches the launch, the sandbox or this file: GitHub offers a start by hand only
+# once the file is on the default branch, and the proof is wanted before that. It
+# also runs once a week, because Windows changes under it when nothing here does.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "43 4 * * 2"
+  pull_request:
+    paths:
+      - ".github/actions/hosted-rust/**"
+      - ".github/workflows/windows-sandbox.yml"
+      - "Cargo.lock"
+      - "crates/lgwks-std/Cargo.toml"
+      - "crates/lgwks-std/src/process.rs"
+      - "crates/lgwks-std/src/process/command.rs"
+      - "crates/lgwks-std/src/process/command/**"
+      - "crates/lgwks-std/src/process/command_line.rs"
+      - "crates/lgwks-std/src/process/command_line/**"
+      - "crates/lgwks-std/src/process/psec.rs"
+      - "crates/lgwks-std/src/process/psec/**"
+      - "crates/lgwks-std/src/process/wait.rs"
+      - "crates/lgwks-std/src/process/windows.rs"
+      - "crates/lgwks-std/src/process/windows/**"
+      - "rust-toolchain.toml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-sandbox-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_INCREMENTAL: "0"
+  # As ci.yml: a stalled fetch fails and is retried (run 50424030760).
+  GIT_HTTP_LOW_SPEED_LIMIT: "1000"
+  GIT_HTTP_LOW_SPEED_TIME: "20"
+
+jobs:
+  confined:
+    name: Sandboxed commands on Windows 11
+    runs-on: windows-11-arm
+    timeout-minutes: 15
+    env:
+      RUSTC_WORKSPACE_WRAPPER: ""
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: Pin Rust nightly
+        uses: ./.github/actions/hosted-rust
+        with:
+          cache-key: windows-sandbox
+          save-cache: "false"
+          caches: "false"
+          kache: "false"
+          nextest: "true"
+      - name: Name this Windows
+        run: cmd.exe //c ver
+      # The command of lane `windows-sandbox`; a test in check-gate-parity holds the two equal.
+      - name: Run the Windows sandbox tests
+        run: cargo nextest run --locked -p lgwks_std --no-default-features --features process,fs-raw --lib --cargo-profile dev --no-fail-fast --success-output final -E 'test(/^process::/)'

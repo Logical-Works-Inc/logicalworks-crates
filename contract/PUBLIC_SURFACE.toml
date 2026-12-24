@@ -460,23 +460,32 @@
 "crates/lgwks-std/src/pattern.rs" = 29
 # +1: the `raise_open_files` re-export, which every HTTP edge sizes its connection cap from (ADR 0111, #1199).
 # +1: the `readable_within` re-export, a test child's stdin wait with a deadline (#1285).
-"crates/lgwks-std/src/process.rs" = 22
+"crates/lgwks-std/src/process.rs" = 23
 "crates/lgwks-std/src/process/capture.rs" = 26
 "crates/lgwks-std/src/process/cgroup.rs" = 10
 # `raise_open_files`: the soft descriptor limit raised within the hard one (ADR 0111, #1199).
 "crates/lgwks-std/src/process/open_files.rs" = 1
 # The owned start every raw `Command::new` moves to (#1164, ADR 0092).
 # +1: `spawn_in_job`, the start inside a job on Windows (ADR 0130, larry#1068).
-"crates/lgwks-std/src/process/command.rs" = 19
+# +1: `spawn_in_sandbox`, the same start confined (ADR 0131, larry#1068).
+"crates/lgwks-std/src/process/command.rs" = 20
 "crates/lgwks-std/src/process/command/child.rs" = 8
 "crates/lgwks-std/src/process/identity.rs" = 13
 "crates/lgwks-std/src/process/lifeline.rs" = 5
 "crates/lgwks-std/src/process/orphans.rs" = 3
 "crates/lgwks-std/src/process/readable.rs" = 1
 # +1: the re-export of the launch below.
-"crates/lgwks-std/src/process/windows.rs" = 6
-# `JobChild`, its eight methods and `LaunchError` (ADR 0130, larry#1068).
-"crates/lgwks-std/src/process/windows/launch.rs" = 10
+# +1: the re-export of the sandbox.
+"crates/lgwks-std/src/process/windows.rs" = 7
+# The re-exports of `JobChild` and `LaunchError` (ADR 0130, larry#1068).
+"crates/lgwks-std/src/process/windows/launch.rs" = 2
+# `JobChild` and its eight methods.
+"crates/lgwks-std/src/process/windows/launch/child.rs" = 9
+"crates/lgwks-std/src/process/windows/launch/error.rs" = 1
+# `SandboxError`, `Sandbox`, and its three methods (ADR 0131, larry#1068).
+"crates/lgwks-std/src/process/windows/sandbox.rs" = 5
+# `SandboxPolicy` and its five methods.
+"crates/lgwks-std/src/process/psec.rs" = 6
 "crates/lgwks-std/src/random.rs" = 8
 "crates/lgwks-std/src/retry.rs" = 6
 "crates/lgwks-std/src/ron.rs" = 10
@@ -510,10 +519,13 @@
 "crates/lgwks-std/src/legacy/limits.rs" = 1
 # `system_tool` is a host lookup below `script!`, so it shows its direct call (CWE-426).
 "crates/lgwks-std/src/process.rs" = 1
-"crates/lgwks-std/src/process/command.rs" = 18
+"crates/lgwks-std/src/process/command.rs" = 19
 "crates/lgwks-std/src/process/command/child.rs" = 8
-# ADR 0130: a launch sits below `script!`, so each door shows its direct call.
-"crates/lgwks-std/src/process/windows/launch.rs" = 10
+# ADR 0130 and 0131: a launch sits below `script!`, so each door shows its direct call.
+"crates/lgwks-std/src/process/psec.rs" = 6
+"crates/lgwks-std/src/process/windows/launch/child.rs" = 9
+"crates/lgwks-std/src/process/windows/launch/error.rs" = 1
+"crates/lgwks-std/src/process/windows/sandbox.rs" = 5
 # One example per digest door (#1184).
 "crates/lgwks-std/src/sign.rs" = 2
 # One example for the door whose bound changed: `RequestFeed::new` (`S: PartialEq`, #1270).

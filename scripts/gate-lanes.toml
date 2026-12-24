@@ -448,7 +448,7 @@ required = true
 command = "cargo run --release --locked -p lgwks_std --features hash --example digest_timing -- --samples 250000"
 ci_step = "Digest constant-time equality (dudect)"
 
-# INV-STD-UNSAFE-1: the Miri proof of the four `unsafe` modules, as a lane rather
+# INV-STD-UNSAFE-1: the Miri proof of the five `unsafe` modules, as a lane rather
 # than a paragraph. `cargo miri test` and not `cargo miri nextest run`: Miri
 # cannot be wrapped and `.config/nextest.toml` wraps every test on macOS in
 # `churn-slot`, so nextest handed the wrapper to the interpreter as a double
@@ -460,7 +460,7 @@ ci_step = "Digest constant-time equality (dudect)"
 # `process::darwin::tests` under `--target aarch64-apple-darwin` runs the sysctl
 # seam even on a Linux runner, and `process::windows` under
 # `--target x86_64-pc-windows-msvc` runs the kernel32 seam and the launch in a job
-# (`process::windows::launch::tests`, ADR 0130), with `fs::windows::tests`
+# or a sandbox (`launch::tests`, ADR 0130; `sandbox::tests`, ADR 0131), with `fs::windows::tests`
 # (owner-only files and file identity, ADR 0129) in the same run. The live-kernel
 # tests are already `#[cfg(not(miri))]` in every module, and the seeded bands already
 # shrink under `#[cfg(miri)]`, so no filter is needed here.
@@ -948,15 +948,32 @@ reason = "the access lists and file ids are the Windows kernel's; every other ho
 
 # ADR 0130 on Windows, executed: the process primitives of lgwks_std against the live
 # kernel, above all that a launcher killed at any instant leaves no process. The
-# features are those of `windows-files`, whose build this lane runs from.
+# features are those of `windows-files`, whose build this lane runs from. The tests
+# that need the sandbox are lane `windows-sandbox`; here one test asks which kind of
+# host this is, and the CI step says that its image `lacks` it, so the typed refusal
+# is what passes there. Unsaid, a host without the sandbox fails that test.
 [[lane]]
 id = "windows-launch"
 surfaces = "local ci"
 required = false
-command = "cargo nextest run --locked -p lgwks_std --no-default-features --features process,fs-raw --lib --cargo-profile dev --no-fail-fast -E 'test(/^process::/)'"
+command = "cargo nextest run --locked -p lgwks_std --no-default-features --features process,fs-raw --lib --cargo-profile dev --no-fail-fast -E 'test(/^process::/) - test(/^process::windows::sandbox::tests::live::confined::/)'"
 ci_step = "Run the Windows process launch tests"
 platforms = ["win32"]
 reason = "the job object and the creating call are the Windows kernel's; every other host reports the lane skipped by name"
+
+# ADR 0131 on a Windows that has the sandbox, executed: what a confined command
+# reaches, and what a killed launcher leaves. The merge queue's Windows image lacks
+# the sandbox and the queue is at its limit of jobs, so no job of ci.yml runs this:
+# `.github/workflows/windows-sandbox.yml` does, on `windows-11-arm`, weekly, by hand and on a
+# pull request that touches the launch or the sandbox. These tests fail, and do not
+# skip, on a Windows without it. The plain launch is asked again there, on ARM64.
+[[lane]]
+id = "windows-sandbox"
+surfaces = "local"
+required = false
+command = "cargo nextest run --locked -p lgwks_std --no-default-features --features process,fs-raw --lib --cargo-profile dev --no-fail-fast --success-output final -E 'test(/^process::/)'"
+platforms = ["win32"]
+reason = "the process security environment is in Windows 11 alone, from the builds ADR 0131 names; every other host reports the lane skipped by name"
 
 [[lane]]
 id = "appcui-native"

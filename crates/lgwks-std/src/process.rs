@@ -18,8 +18,8 @@
 //! `identity` process identities and orphaned-group reaping, `cgroup` the
 //! Linux kernel-level containment, `darwin` the one macOS process-table read
 //! (a `sysctl` syscall) and `windows` the `kernel32` calls, with those of a start
-//! in a job in `windows::launch`; those three and `fs::windows` hold the only
-//! `unsafe` in the workspace (INV-STD-UNSAFE-1, #345, #263).
+//! in a job in `windows::launch` and of a sandbox in `windows::sandbox`; those
+//! four and `fs::windows` hold the only `unsafe` in the workspace (INV-STD-UNSAFE-1, #345, #263).
 
 use std::io;
 
@@ -52,6 +52,10 @@ mod open_files;
 
 #[cfg(any(all(target_os = "linux", feature = "process"), test))]
 mod orphans;
+/// A sandbox policy as the bytes Windows creates a process security environment
+/// from (larry#1068). Pure, so every host's tests judge it.
+#[cfg(any(windows, test))]
+mod psec;
 /// Whether a descriptor turns readable before a deadline, with no runtime (#1285).
 #[cfg(all(unix, feature = "process"))]
 mod readable;
@@ -104,10 +108,12 @@ pub use open_files::raise_open_files;
 pub use orphans::Orphans;
 #[cfg(all(target_os = "linux", feature = "process"))]
 pub use orphans::{reap_until, stop_orphans};
+#[cfg(any(windows, test))]
+pub use psec::SandboxPolicy;
 #[cfg(all(unix, feature = "process"))]
 pub use readable::readable_within;
 #[cfg(windows)]
-pub use windows::{JobChild, LaunchError, ProcessJob};
+pub use windows::{JobChild, LaunchError, ProcessJob, Sandbox, SandboxError};
 
 /// Send SIGKILL to every process in group `pgid`.
 ///

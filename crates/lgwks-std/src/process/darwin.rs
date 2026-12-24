@@ -6,8 +6,8 @@
 //! fills a buffer with one `struct kinfo_proc` per process, carrying the pid,
 //! the parent, the group, the run state and the start instant.
 //!
-//! **One of the four `unsafe` modules in the workspace**, with `windows.rs`,
-//! `windows/launch.rs` and `fs/windows.rs` (INV-STD-UNSAFE-1; Director,
+//! **One of the five `unsafe` modules in the workspace**, with `windows.rs`,
+//! `windows/launch.rs`, `windows/sandbox.rs` and `fs/windows.rs` (INV-STD-UNSAFE-1; Director,
 //! 2026-10-12: unsafe is allowed for direct syscalls behind FFI isolation with a
 //! Miri proof). The isolation is this file:
 //!
