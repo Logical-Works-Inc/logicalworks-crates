@@ -448,7 +448,7 @@ required = true
 command = "cargo run --release --locked -p lgwks_std --features hash --example digest_timing -- --samples 250000"
 ci_step = "Digest constant-time equality (dudect)"
 
-# INV-STD-UNSAFE-1: the Miri proof of the five `unsafe` modules, as a lane rather
+# INV-STD-UNSAFE-1: the Miri proof of the six `unsafe` modules, as a lane rather
 # than a paragraph. `cargo miri test` and not `cargo miri nextest run`: Miri
 # cannot be wrapped and `.config/nextest.toml` wraps every test on macOS in
 # `churn-slot`, so nextest handed the wrapper to the interpreter as a double
@@ -461,7 +461,8 @@ ci_step = "Digest constant-time equality (dudect)"
 # seam even on a Linux runner, and `process::windows` under
 # `--target x86_64-pc-windows-msvc` runs the kernel32 seam and the launch in a job
 # or a sandbox (`launch::tests`, ADR 0130; `sandbox::tests`, ADR 0131), with `fs::windows::tests`
-# (owner-only files and file identity, ADR 0129) in the same run. The live-kernel
+# (owner-only files and file identity, ADR 0129) and `fs::capability::windows::tests`
+# (work in a held directory, ADR 0132) in the same run. The live-kernel
 # tests are already `#[cfg(not(miri))]` in every module, and the seeded bands already
 # shrink under `#[cfg(miri)]`, so no filter is needed here.
 #
@@ -487,9 +488,16 @@ ci_step = "Digest constant-time equality (dudect)"
 #
 # Measured cold in the repository's Linux container: the install 12 s, the darwin
 # seam 33 s (7 tests), the Windows seam 30 s (10 tests), 71 s for the lane; 16 s
-# on a warm darwin host. The negative control (the fill given a buffer of half
-# the length it names) is caught as an out-of-bounds dangling reference at
-# darwin/tests.rs:113 through darwin.rs:191.
+# on a warm darwin host.
+#
+# Miri interprets one test at a time, so three processes share the cores: the darwin
+# seam, `process::windows::tests`, and by `--skip` whatever else the Windows filters
+# name, so a new module is never in neither. `xargs` waits for all and fails if one does.
+# One after another they took 201 s and the queue run 357 s (run 51655683147);
+# side by side the same 74 tests took 87 s where they had taken 196 s.
+#
+# The negative control (the fill given a buffer of half the length it names) is caught
+# as an out-of-bounds dangling reference at darwin/tests.rs:113 through darwin.rs:191.
 [[lane]]
 id = "miri-unsafe"
 surfaces = "local ci"
@@ -499,8 +507,10 @@ set -o pipefail && rustup toolchain install nightly-2026-10-01 --profile minimal
 sysroot=$(rustc +nightly-2026-10-01 --print sysroot) && find "$sysroot/lib/rustlib/src" -type f -print0 | xargs -0 touch -t 202610010000 && \
 CARGO_BUILD_WARNINGS=warn CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER="" cargo +nightly-2026-10-01 miri setup --target aarch64-apple-darwin && \
 CARGO_BUILD_WARNINGS=warn CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER="" cargo +nightly-2026-10-01 miri setup --target x86_64-pc-windows-msvc && \
-CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER="" MIRIFLAGS=-Zmiri-strict-provenance cargo +nightly-2026-10-01 miri test -p lgwks_std --no-default-features --features process --locked --lib --target aarch64-apple-darwin process::darwin::tests && \
-CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER="" MIRIFLAGS=-Zmiri-strict-provenance cargo +nightly-2026-10-01 miri test -p lgwks_std --no-default-features --features process,fs-raw --locked --lib --target x86_64-pc-windows-msvc -- process::windows fs::windows::tests\
+printf '%s\\n' "--features process --target aarch64-apple-darwin process::darwin::tests" \
+"--features process,fs-raw --target x86_64-pc-windows-msvc -- process::windows::tests" \
+"--features process,fs-raw --target x86_64-pc-windows-msvc -- process::windows fs::windows::tests fs::capability::windows::tests --skip process::windows::tests" | \
+CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER="" MIRIFLAGS=-Zmiri-strict-provenance xargs -P 3 -L 1 cargo +nightly-2026-10-01 miri test -p lgwks_std --no-default-features --locked --lib\
 """
 ci_step = "Prove the unsafe seams under Miri"
 needs = ["bin:rustup"]
@@ -934,14 +944,15 @@ reason = "the job object is the Windows kernel's; every other host reports the l
 
 # ADR 0129 on Windows, executed: the owner-only files and the file identity
 # against the live kernel (a grant found, a junction refused, what a private
-# directory's children inherit), which the Miri lane's stand-ins cannot show. The
+# directory's children inherit), which the Miri lane's stand-ins cannot show. With it
+# ADR 0132: work in a held directory, a junction swapped into its place included. The
 # `dev` profile and the named tests alone, as `process-windows`, whose job runs it
 # first; nextest refuses a filter that matches no test.
 [[lane]]
 id = "windows-files"
 surfaces = "local ci"
 required = false
-command = "cargo nextest run --locked -p lgwks_std --no-default-features --features process,fs-raw --lib --cargo-profile dev --no-fail-fast -E 'test(/^fs::(private|windows)::/)'"
+command = "cargo nextest run --locked -p lgwks_std --no-default-features --features process,fs-raw --lib --cargo-profile dev --no-fail-fast --success-output final -E 'test(/^fs::(capability|private|windows)::/)'"
 ci_step = "Run the Windows owner-only file tests"
 platforms = ["win32"]
 reason = "the access lists and file ids are the Windows kernel's; every other host reports the lane skipped by name"

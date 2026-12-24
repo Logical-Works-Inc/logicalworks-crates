@@ -1,4 +1,4 @@
-//! The boundary around the five `unsafe` modules (#345, #263, Director
+//! The boundary around the six `unsafe` modules (#345, #263, Director
 //! 2026-10-12; larry#1068, Director 2026-12-24).
 //!
 //! `lgwks_std` carries its own copy of the workspace lint table because Cargo
@@ -6,10 +6,11 @@
 //! `unsafe_code = "allow"`, for the macOS `sysctl` syscall in
 //! `src/process/darwin.rs` and the Windows calls in `src/process/windows.rs`
 //! (processes), `src/process/windows/launch.rs` (a start inside a job),
-//! `src/process/windows/sandbox.rs` (a sandbox for one) and `src/fs/windows.rs`
-//! (owner-only files and file identity).
+//! `src/process/windows/sandbox.rs` (a sandbox for one), `src/fs/windows.rs`
+//! (owner-only files and file identity) and `src/fs/capability/windows.rs`
+//! (work in a held directory).
 //! The compiler no longer refuses `unsafe` anywhere in this crate, so these two
-//! tests are what keep the exception to those five files: the table cannot
+//! tests are what keep the exception to those six files: the table cannot
 //! drift from the workspace's, and no other source file may write `unsafe`. Linux reaches its kernel through `rustix` and holds none.
 
 use std::collections::BTreeMap;
@@ -284,6 +285,8 @@ fn only_the_named_syscall_modules_use_unsafe() -> Result<(), Box<dyn std::error:
         crate_dir.join("src/process/windows/launch/tests.rs"),
         crate_dir.join("src/process/windows/sandbox.rs"),
         crate_dir.join("src/process/windows/sandbox/tests.rs"),
+        crate_dir.join("src/fs/capability/windows.rs"),
+        crate_dir.join("src/fs/capability/windows/tests.rs"),
     ];
     let mut files = Vec::new();
     rust_files(&crate_dir.join("src"), &mut files)?;
@@ -306,7 +309,7 @@ fn only_the_named_syscall_modules_use_unsafe() -> Result<(), Box<dyn std::error:
     }
     assert!(
         offenders.is_empty(),
-        "unsafe outside the five syscall modules: {offenders:?}"
+        "unsafe outside the six syscall modules: {offenders:?}"
     );
     let darwin = std::fs::read_to_string(&admitted[0])?;
     assert!(
@@ -333,6 +336,12 @@ fn the_windows_modules_are_compiled_on_windows_alone() -> Result<(), Box<dyn std
     assert!(
         parent.contains("#[cfg(all(windows, feature = \"fs-raw\"))]\nmod windows;"),
         "fs.rs declares `mod windows` for Windows alone"
+    );
+    let parent =
+        std::fs::read_to_string(workspace()?.join("crates/lgwks-std/src/fs/capability.rs"))?;
+    assert!(
+        parent.contains("#[cfg(windows)]\nmod windows;"),
+        "capability.rs declares `mod windows` for Windows alone"
     );
     let parent = std::fs::read_to_string(workspace()?.join("crates/lgwks-std/src/process.rs"))?;
     assert!(

@@ -19,7 +19,8 @@
 //! Linux kernel-level containment, `darwin` the one macOS process-table read
 //! (a `sysctl` syscall) and `windows` the `kernel32` calls, with those of a start
 //! in a job in `windows::launch` and of a sandbox in `windows::sandbox`; those
-//! four and `fs::windows` hold the only `unsafe` in the workspace (INV-STD-UNSAFE-1, #345, #263).
+//! four, `fs::windows` and `fs::capability::windows` hold the only `unsafe` in the workspace
+//! (INV-STD-UNSAFE-1, #345, #263).
 
 use std::io;
 

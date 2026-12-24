@@ -89,9 +89,9 @@ struct SecurityAttributes {
 /// Room for one self-relative security descriptor. A list that needs more than
 /// 4096 bytes is refused unread: an owner-only one takes under 250.
 #[repr(C, align(4))]
-struct SecurityBuffer {
+pub(super) struct SecurityBuffer {
     /// The bytes, aligned as `SECURITY_DESCRIPTOR` asks.
-    bytes: [u8; 4096],
+    pub(super) bytes: [u8; 4096],
 }
 
 /// Room for `TOKEN_USER` or `TOKEN_OWNER` with the longest SID behind it (88
@@ -497,6 +497,12 @@ fn owner_only(api: &Api, directory: bool) -> Result<Box<SecurityBuffer>, Private
     };
     front.copy_from_slice(&made);
     Ok(buffer)
+}
+
+/// The descriptor of a new file, or of a new directory when `directory` is true,
+/// open to this user alone: what [`super::capability`] creates with.
+pub(super) fn protection(directory: bool) -> io::Result<Box<SecurityBuffer>> {
+    owner_only(&NATIVE, directory).map_err(io::Error::from)
 }
 
 /// Runs `create` with the security attributes that make an object this user's

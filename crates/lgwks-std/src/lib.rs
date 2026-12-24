@@ -48,10 +48,10 @@
 //! - `http` — http. Adds `ureq` (rustls-only TLS), `iri-string`.
 //! - `online` — online. Zero deps.
 //! - `fs-raw` — `fs::available_space`, and `fs::capability::Dir`: handle-relative
-//!   access (`openat`/`statat`/`unlinkat`/`mkdirat`/`readlinkat`) for trees that
-//!   are being rewritten while you walk them. On Unix and Windows also
+//!   access (`openat` and its kin on Unix, `NtCreateFile` on Windows) for trees that
+//!   are being rewritten while you walk them. Also
 //!   `fs::private` (files only their owner can open) and `fs::FileId`. Adds
-//!   `rustix` (Unix-only); Windows reaches `kernel32` and `advapi32` directly.
+//!   `rustix` (Unix-only); Windows reaches `ntdll`, `kernel32` and `advapi32` directly.
 //! - `process` — the two supervised-subprocess primitives:
 //!   `process::kill_process_group` (signal a whole group) and
 //!   `process::child_has_exited_without_reaping` (observe an exit *without*

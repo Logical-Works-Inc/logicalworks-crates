@@ -4,8 +4,8 @@
 //! requires zero external dependencies like `walkdir`. This path-based API is
 //! for trusted trees, not a race-safe sandbox against hostile concurrent path
 //! replacement. For that threat model use `fs::capability::Dir`, which opens a
-//! directory once and resolves every name beneath it with `openat`/`statat`
-//! from that one descriptor, so a name replaced mid-walk cannot redirect the
+//! directory once and resolves every name beneath it from
+//! that one handle, so a name replaced mid-walk cannot redirect the
 //! walk off the tree it was admitted to. It is behind the `fs-raw` feature,
 //! which is why the path is written out rather than linked: an intra-doc link
 //! from this always-on module to a default-off one resolves in one feature set
@@ -18,7 +18,7 @@
 //! classified it by and its path relative to the root (INV-FS-7).
 
 /// Handle-relative filesystem access, for trees that are being rewritten while
-/// you read them. Unix-only; other targets report
+/// you read them, on Unix and Windows; other targets report
 /// [`std::io::ErrorKind::Unsupported`].
 #[cfg(feature = "fs-raw")]
 pub mod capability;

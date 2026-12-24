@@ -9,12 +9,13 @@
 //! name that no longer refers to the object you checked.
 //!
 //! This module closes that gap by never resolving a name after the first one.
-//! [`Dir`] opens a directory once and holds the resulting descriptor, and
-//! every operation on it is `*at`: `openat`, `statat`, `unlinkat`, `mkdirat`,
-//! `readlinkat`. The kernel resolves each component from that descriptor at the
-//! instant of the call, so a name swapped underneath the walk cannot redirect
-//! it — the worst outcome becomes `ENOENT` on the entry that changed, and the
-//! caller reports an omission rather than silently reading someone else's file.
+//! [`Dir`] opens a directory once and holds the resulting handle, and every
+//! operation on it names one entry relative to that handle: the `*at` calls on
+//! Unix, and `NtCreateFile` with a root directory on Windows (ADR 0132). The
+//! kernel resolves each component from that handle at the instant of the call,
+//! so a name swapped underneath the walk cannot redirect it. The worst outcome
+//! becomes `NotFound` on the entry that changed, and the caller reports an
+//! omission rather than silently reading someone else's file.
 //!
 //! What this does *not* claim: holding a [`Dir`] does not freeze the tree. A
 //! file's *contents* can still change while you read them, and a subdirectory
@@ -26,43 +27,106 @@
 //! Symlinks are not followed implicitly. [`Dir::open_entry`] takes
 //! [`OpenFlags`] where the caller states [`SymlinkPolicy`], because "follow" is
 //! a policy decision with a security consequence and the default must be the one
-//! that cannot escape.
+//! that cannot escape. A Windows junction or volume mount point is a symlink
+//! here: [`Dir::kind`] calls it [`FileKind::Symlink`] and nothing goes through
+//! it.
+//!
+//! # Windows
+//!
+//! The same calls, with these differences:
+//!
+//! | | Unix | Windows |
+//! |---|---|---|
+//! | names refused before any call | empty, `.`, `..`, a `/`, a zero | those, and what Windows reads specially: `\ : < > " \| ? *`, a control character, a trailing dot or space, a device name such as `NUL` or `com1.txt`; and a name over 255 UTF-16 units |
+//! | a listing | counts names that are not UTF-8 as unaddressable | counts names that are not Unicode, and those refused above |
+//! | upper and lower case | as the file system has it | every name is asked for without regard to case |
+//! | a link to a directory | removed by [`Dir::remove_file`] | the same, for a junction too |
+//! | a short name such as `PROGRA~1` | no such thing | taken as it is given, and denotes the long name it stands for, where the volume makes them; a listing gives the long one |
+//! | created names | mode `0600` or `0700` | the owner-only access list of [`crate::fs::private`]; a volume without access lists (FAT) drops it without an error, as it drops a mode |
+//! | [`Dir::create_new_inherited`] | mode `0666` less the umask, or what the directory's default access list says | the access list a file made in the directory inherits, or the process's default list where there is nothing to inherit |
+//! | a name another program holds open | no matter | refused with the system's sharing error, if that program does not share it |
+//! | [`Dir::replace`] over a link | the link is replaced | the same on NTFS, a junction too; a volume with the older rename alone (FAT) may refuse |
+//! | [`Dir::replace`] over a directory | only by a directory, and only when it is empty | only by a directory; only when it is empty (measured on NTFS) |
+//! | [`Dir::replace`] between two names of one file | does nothing, and both names stay | not documented; do not rely on either |
+//! | what [`Dir::replace`] loses of the old file | its owner, mode, access list and attributes, and its tie to its other hard links | the same, and its named streams |
+//! | [`Dir::sync`] | needs no write access | needs the right to add files to the directory |
+//! | [`Dir::read_link`] | the text as stored | the target as stored, but `\??\` at its front reads `\\?\` |
+//!
+//! A reparse point that is no link (a cloud file, a deduplicated or compressed
+//! one) is an ordinary file or directory here, opened through the driver that
+//! owns it. A volume without the newer delete and rename (FAT) gets the older
+//! ones; there a removed name can stay until the last handle to it closes.
+//!
+//! Another program that may write the held directory can turn it into a junction
+//! while it is empty. Every call then answers `NotADirectory`: Windows stops each
+//! open itself, and a rename and a link are refused if the directory was a link
+//! just before; between that look and the change stays a window, in
+//! which that program would have to move the source out first, since a directory
+//! that is not empty cannot be made a junction.
 //!
 //! [`Dir`]: struct.Dir
+//! [`Dir::create_new_inherited`]: struct.Dir.html#method.create_new_inherited
+//! [`Dir::kind`]: struct.Dir.html#method.kind
 //! [`Dir::open_entry`]: struct.Dir.html#method.open_entry
+//! [`Dir::read_link`]: struct.Dir.html#method.read_link
+//! [`Dir::remove_file`]: struct.Dir.html#method.remove_file
+//! [`Dir::replace`]: struct.Dir.html#method.replace
+//! [`Dir::sync`]: struct.Dir.html#method.sync
+//! [`FileKind::Symlink`]: enum.FileKind.html#variant.Symlink
 //! [`OpenFlags`]: struct.OpenFlags.html
 //! [`SymlinkPolicy`]: enum.SymlinkPolicy.html
 
-#[cfg(unix)]
-use std::ffi::OsString;
-#[cfg(unix)]
 use std::io;
-#[cfg(unix)]
-use std::os::fd::AsFd;
-#[cfg(unix)]
-use std::os::unix::ffi::OsStringExt;
-#[cfg(unix)]
 use std::path::Path;
 
-// The same surface on every target: elsewhere each method reports
-// `Unsupported`, which is what the module and `fs` docs promise. Without this
-// re-export the refusing `Dir` was compiled and unreachable, so `--features fs-raw` on a
-// non-Unix target offered no `Dir` at all.
-#[cfg(not(unix))]
-pub use unsupported::Dir;
+#[cfg(unix)]
+mod unix;
+#[cfg(unix)]
+use unix as platform;
+
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+use windows as platform;
+
+#[cfg(not(any(unix, windows)))]
+mod unsupported;
+#[cfg(not(any(unix, windows)))]
+use unsupported as platform;
+
+// The bounded listing, one collector over every system's reader.
+mod list;
+// The no-replace publish of a finished part file (#1171).
+mod publish;
+// The private syscall helpers every Unix `*at` call shares.
+#[cfg(unix)]
+mod raw;
+// What Windows takes and answers as UTF-16, judged in safe code.
+#[cfg(any(windows, test))]
+mod wide;
+
+#[cfg(all(test, any(unix, windows)))]
+mod sim_publish;
+#[cfg(all(test, any(unix, windows)))]
+mod sim_swap;
+#[cfg(all(test, any(unix, windows)))]
+mod tests;
 
 /// A directory held open, for handle-relative access to what it contains.
 ///
 /// Usable as a walk cursor: [`self::Dir::try_clone`] gives another reference to the
-/// *same* directory, and dropping every one closes its own descriptor. It is
+/// *same* directory, and dropping every one closes its own handle. It is
 /// deliberately not `Clone` — see that method for why duplicating the
-/// descriptor can fail and is not allowed to be silently swallowed.
-#[cfg(unix)]
+/// handle can fail and is not allowed to be silently swallowed.
+///
+/// On a target that is neither Unix nor Windows every call reports
+/// [`io::ErrorKind::Unsupported`]: a shim built on paths would bring back the
+/// name-reuse race this type exists to remove.
 #[derive(Debug)]
 pub struct Dir {
-    /// The open descriptor. Every name below is resolved from this, never from
+    /// The open handle. Every name below is resolved from this, never from
     /// a stored path.
-    fd: std::os::fd::OwnedFd,
+    held: platform::Held,
 }
 
 /// How an entry's own name is interpreted when it is opened.
@@ -135,7 +199,7 @@ impl Default for ListLimits {
 pub struct Listing {
     /// Addressable names, sorted, without `.` and `..`.
     names: Vec<String>,
-    /// Entries whose names are not UTF-8.
+    /// Entries whose names no call takes.
     unaddressable: usize,
     /// Whether a ceiling stopped the listing before the directory ended.
     truncated: bool,
@@ -151,7 +215,8 @@ impl Listing {
         &self.names
     }
 
-    /// Entries seen whose names are not UTF-8 and so cannot be opened here.
+    /// Entries seen whose names are not UTF-8, or that Windows reads specially, and
+    /// so cannot be opened here.
     #[must_use]
     pub fn unaddressable(&self) -> usize {
         self.unaddressable
@@ -289,26 +354,6 @@ impl OpenFlags {
         self
     }
 
-    /// The access word, which `O_RDONLY` is `0` rather than a named flag.
-    ///
-    /// Exhaustive rather than defaulted, so adding a case is a compile error
-    /// instead of a silent fallthrough. `Neither` is refused by
-    /// [`OpenFlags::validate`] and so is unreachable here.
-    #[cfg(unix)]
-    fn access_flags(self) -> rustix::fs::OFlags {
-        match self.access {
-            Access::ReadWrite => rustix::fs::OFlags::RDWR,
-            Access::Write => rustix::fs::OFlags::WRONLY,
-            Access::Read => rustix::fs::OFlags::RDONLY,
-            // Refused by `validate`; returning RDONLY here would turn a refused
-            // request into a read, and with `truncate` set into data loss.
-            Access::Neither => rustix::fs::OFlags::RDONLY,
-        }
-    }
-}
-
-#[cfg(unix)]
-impl OpenFlags {
     /// Check these flags, refusing combinations the kernel answers inconsistently.
     ///
     /// `O_RDONLY | O_TRUNC` is the one that matters. POSIX leaves the
@@ -371,62 +416,45 @@ impl OpenFlags {
     }
 }
 
-#[cfg(unix)]
 impl Dir {
     /// Open the directory at `path`.
     ///
-    /// This is the only name-based call in the module, and it happens once per
-    /// tree rather than once per entry. Everything after it is `*at`.
+    /// This is the only path-based call in the module, and it happens once per
+    /// tree rather than once per entry. It follows links, as any open of a path
+    /// does. Everything after it is relative to the handle.
     ///
     /// # Errors
     ///
-    /// The OS error when `path` is not a directory or cannot be opened.
+    /// The OS error when `path` is not a directory or cannot be opened for
+    /// reading.
     pub fn open(path: impl AsRef<Path>) -> io::Result<Self> {
-        let fd = rustix::fs::open(
-            path.as_ref(),
-            rustix::fs::OFlags::RDONLY
-                | rustix::fs::OFlags::DIRECTORY
-                | rustix::fs::OFlags::CLOEXEC,
-            rustix::fs::Mode::empty(),
-        )
-        .map_err(errno_to_io)?;
-        Ok(Self { fd })
+        platform::open(path.as_ref()).map(|held| Self { held })
     }
 
     /// The directory `name` denotes within `self`, opened for reading.
     ///
-    /// `name` is resolved by the kernel from this descriptor. A `name` that is
+    /// `name` is resolved by the kernel from this handle. A `name` that is
     /// `.`, `..`, empty, or contains `/` is refused here rather than handed to
     /// the kernel, because those are the spellings that move out of the
-    /// directory this call was made on.
+    /// directory this call was made on. A link is refused, whatever it leads to.
     ///
     /// # Errors
     ///
     /// The OS error, or [`io::ErrorKind::InvalidInput`] when `name` is not a
     /// single component.
     pub fn open_subdir(&self, name: &str) -> io::Result<Self> {
-        let component = single_component(name)?;
-        let fd = rustix::fs::openat(
-            self.fd.as_fd(),
-            &component,
-            rustix::fs::OFlags::RDONLY
-                | rustix::fs::OFlags::DIRECTORY
-                | rustix::fs::OFlags::NOFOLLOW
-                | rustix::fs::OFlags::CLOEXEC,
-            rustix::fs::Mode::empty(),
-        )
-        .map_err(errno_to_io)?;
-        Ok(Self { fd })
+        platform::open_subdir(&self.held, name).map(|held| Self { held })
     }
 
     /// Open the regular file `name` within `self` under `flags`.
     ///
-    /// The open itself cannot block: another process can swap `name` for a
-    /// FIFO or a device between a listing and this call, and a blocking
-    /// `openat` on a FIFO waits for a peer forever (#913 item 5). So the name
-    /// is opened `O_NONBLOCK | O_NOCTTY`, checked with `fstat`, and anything
-    /// but a regular file is refused before blocking I/O is restored for the
-    /// caller.
+    /// The open itself cannot block on a peer: another process can swap `name`
+    /// for a FIFO or a device between a listing and this call, and a blocking
+    /// `openat` on a FIFO waits forever (#913 item 5). So on Unix the name is
+    /// opened `O_NONBLOCK | O_NOCTTY` and checked with `fstat`, and anything but
+    /// a regular file is refused before blocking I/O is restored for the caller.
+    /// Windows is asked what the opened handle holds, and a truncation happens
+    /// only after that answer.
     ///
     /// # Errors
     ///
@@ -434,271 +462,259 @@ impl Dir {
     /// single component; [`io::ErrorKind::Unsupported`] when `name` is not a
     /// regular file.
     pub fn open_entry(&self, name: &str, flags: OpenFlags) -> io::Result<std::fs::File> {
-        let component = single_component(name)?;
-        flags.validate()?;
-        let mut oflags = flags.access_flags()
-            | rustix::fs::OFlags::CLOEXEC
-            | rustix::fs::OFlags::NONBLOCK
-            | rustix::fs::OFlags::NOCTTY;
-        if flags.create {
-            oflags |= rustix::fs::OFlags::CREATE;
-        }
-        if flags.truncate {
-            oflags |= rustix::fs::OFlags::TRUNC;
-        }
-        if flags.symlinks == SymlinkPolicy::NoFollow {
-            oflags |= rustix::fs::OFlags::NOFOLLOW;
-        }
-        let fd = rustix::fs::openat(self.fd.as_fd(), component, oflags, user_writable_mode())
-            .map_err(errno_to_io)?;
-        let kind = classify(rustix::fs::fstat(&fd).map_err(errno_to_io)?.st_mode);
-        if kind != FileKind::File {
-            let refusal = Err(io::Error::new(
-                io::ErrorKind::Unsupported,
-                format!("open_entry opens regular files only; {name:?} is a {kind:?}"),
-            ));
-            #[cfg(feature = "trace")]
-            crate::trace::debug!(error = ?refusal.as_ref().err(), "open_entry: returning an error to the caller");
-            return refusal;
-        }
-        let status = rustix::fs::fcntl_getfl(&fd).map_err(errno_to_io)?;
-        rustix::fs::fcntl_setfl(&fd, status.difference(rustix::fs::OFlags::NONBLOCK))
-            .map_err(errno_to_io)?;
-        Ok(std::fs::File::from(fd))
+        platform::open_entry(&self.held, name, flags)
     }
 
     /// What `name` denotes in `self`, without following it.
     ///
     /// # Errors
     ///
-    /// The OS error, including `ENOENT` when the name was removed between the
+    /// The OS error, including `NotFound` when the name was removed between the
     /// listing and this call — which on a concurrently-rewritten tree is the
     /// expected outcome, not a bug.
     pub fn kind(&self, name: &str) -> io::Result<FileKind> {
-        let component = single_component(name)?;
-        let stat = rustix::fs::statat(
-            self.fd.as_fd(),
-            &component,
-            rustix::fs::AtFlags::SYMLINK_NOFOLLOW,
-        )
-        .map_err(errno_to_io)?;
-        Ok(classify(stat.st_mode))
+        platform::kind(&self.held, name)
     }
 
-    /// The target of the symlink `name` in `self`, unresolved.
+    /// The target of the link `name` in `self`, unresolved.
     ///
-    /// The target is returned exactly as stored: it may be relative, may
-    /// contain `..`, and may be empty. Deciding what to do with it is the
-    /// caller's — this exists so "follow this link" is a decision made with the
-    /// target in hand, not a side effect of opening.
+    /// The target is returned as stored: it may be relative, may contain `..`,
+    /// and may be empty. Deciding what to do with it is the caller's — this
+    /// exists so "follow this link" is a decision made with the target in hand,
+    /// not a side effect of opening.
+    ///
+    /// On Windows a symlink and a junction answer. An absolute target is stored
+    /// there in the kernel's own form, `\??\C:\dir`, and is returned as the
+    /// `\\?\C:\dir` that `std` opens.
     ///
     /// # Errors
     ///
     /// The OS error, or [`io::ErrorKind::InvalidInput`] when `name` is not a
-    /// single component.
+    /// single component or not a link.
     pub fn read_link(&self, name: &str) -> io::Result<std::ffi::OsString> {
-        let component = single_component(name)?;
-        let target =
-            rustix::fs::readlinkat(self.fd.as_fd(), &component, Vec::new()).map_err(errno_to_io)?;
-        Ok(OsString::from_vec(target.into_bytes()))
+        platform::read_link(&self.held, name)
     }
 
     /// Create `name` in `self` as an empty file, or refuse if it exists.
     ///
     /// There is no "overwrite" variant because overwrite must not be a default:
-    /// `O_EXCL` means a name another process created between the check and the
-    /// create is an error, not a truncated file.
+    /// a name another process created between the check and the create is an
+    /// error, not a truncated file. The file is its owner's alone;
+    /// [`Dir::create_new_inherited`] makes one with the directory's access.
     ///
     /// # Errors
     ///
-    /// The OS error, including `EEXIST` when the name is taken.
+    /// The OS error, including `AlreadyExists` when the name is taken.
     pub fn create_new(&self, name: &str) -> io::Result<std::fs::File> {
-        let component = single_component(name)?;
-        let fd = rustix::fs::openat(
-            self.fd.as_fd(),
-            &component,
-            // `O_EXCL` only ever creates a regular file, so this open cannot
-            // reach a FIFO and needs no `O_NONBLOCK`; `O_NOCTTY` keeps it
-            // from ever adopting a terminal (#913 item 5).
-            rustix::fs::OFlags::WRONLY
-                | rustix::fs::OFlags::CREATE
-                | rustix::fs::OFlags::EXCL
-                | rustix::fs::OFlags::NOFOLLOW
-                | rustix::fs::OFlags::NOCTTY
-                | rustix::fs::OFlags::CLOEXEC,
-            user_writable_mode(),
-        )
-        .map_err(errno_to_io)?;
-        Ok(std::fs::File::from(fd))
+        platform::create_new(&self.held, name)
     }
 
-    /// Create a directory `name` within `self`.
+    /// Create `name` in `self` as an empty file with the access any program's new
+    /// file has here, or refuse if it exists.
+    ///
+    /// **Unix.** Mode `0666` less the process's umask, whatever the directory's
+    /// own mode; a default access list on the directory decides in its place.
+    ///
+    /// **Windows.** The access list a file inherits from the directory. Where the
+    /// directory has nothing to inherit, the default list of the process.
+    ///
+    /// To rewrite a file by [`Dir::replace`], choose by the old file. Where it is
+    /// private, use [`Dir::create_new`]. Where it is shared, use this call, or
+    /// those it is shared with are locked out. **Do not use this call to rewrite
+    /// a file more private than its directory**: others can read the new content
+    /// from the moment the file is made, and still can after the replace. Access
+    /// set on the old file alone is not copied by either call.
+    ///
+    /// ```
+    /// # fn main() -> std::io::Result<()> {
+    /// use std::io::Write as _;
+    /// use lgwks_std::fs::capability::Dir;
+    ///
+    /// let tmp = tempfile::tempdir()?;
+    /// std::fs::write(tmp.path().join("shared.txt"), "old")?;
+    /// let dir = Dir::open(tmp.path())?;
+    /// let mut next = dir.create_new_inherited("shared.txt.tmp")?;
+    /// next.write_all(b"new")?;
+    /// next.sync_all()?;
+    /// dir.replace("shared.txt.tmp", "shared.txt")?;
+    /// assert_eq!(std::fs::read_to_string(tmp.path().join("shared.txt"))?, "new");
+    /// # Ok(())
+    /// # }
+    /// ```
     ///
     /// # Errors
     ///
-    /// The OS error, including `EEXIST` when the name is taken.
+    /// The OS error, including `AlreadyExists` when the name is taken.
+    pub fn create_new_inherited(&self, name: &str) -> io::Result<std::fs::File> {
+        platform::create_new_inherited(&self.held, name)
+    }
+
+    /// Create a directory `name` within `self`, its owner's alone.
+    ///
+    /// # Errors
+    ///
+    /// The OS error, including `AlreadyExists` when the name is taken.
     pub fn create_dir(&self, name: &str) -> io::Result<()> {
-        let component = single_component(name)?;
-        rustix::fs::mkdirat(self.fd.as_fd(), &component, user_directory_mode()).map_err(errno_to_io)
+        platform::create_dir(&self.held, name)
     }
 
     /// Remove the directory `name` within `self`.
     ///
     /// This is `rmdir(2)`, not a recursive delete: a non-empty directory
-    /// refuses with `ENOTEMPTY`, so a caller cannot lose a subtree by asking to
-    /// remove one name.
+    /// refuses with `DirectoryNotEmpty`, so a caller cannot lose a subtree by
+    /// asking to remove one name. A link to a directory is not one.
     ///
     /// # Errors
     ///
-    /// The OS error, including `ENOTEMPTY` when the directory still has
-    /// entries.
+    /// The OS error, including `DirectoryNotEmpty` when the directory still has
+    /// entries and `NotADirectory` when `name` is something else.
     pub fn remove_dir(&self, name: &str) -> io::Result<()> {
-        let component = single_component(name)?;
-        rustix::fs::unlinkat(self.fd.as_fd(), &component, rustix::fs::AtFlags::REMOVEDIR)
-            .map_err(errno_to_io)
+        platform::remove_dir(&self.held, name)
     }
 
-    /// Unlink the file or symlink `name` within `self`.
+    /// Unlink the file or link `name` within `self`.
     ///
-    /// Never removes a directory. A symlink is removed, not its target — which
+    /// Never removes a directory. A link is removed, not its target — which
     /// is the behaviour that makes this safe to call on a tree you did not
-    /// write.
+    /// write. A Windows junction is a link.
     ///
     /// # Errors
     ///
-    /// The OS error, including `EISDIR` when `name` is a directory.
+    /// The OS error when `name` is a directory (`IsADirectory` on Linux and
+    /// Windows), is absent, or cannot be removed.
     pub fn remove_file(&self, name: &str) -> io::Result<()> {
-        let component = single_component(name)?;
-        rustix::fs::unlinkat(self.fd.as_fd(), &component, rustix::fs::AtFlags::empty())
-            .map_err(errno_to_io)
+        platform::remove_file(&self.held, name)
+    }
+
+    /// Rename `from` to `to` within this directory, over whatever file or link
+    /// `to` names.
+    ///
+    /// One system call swaps the name. On Unix, and on a Windows volume with the
+    /// newer rename (NTFS), another process sees the old file or the new one
+    /// under `to`, never neither. For the older rename (FAT) Microsoft documents
+    /// no such thing, and this promises none. Both names are entries of the
+    /// directory this handle holds: neither is followed, and a rename of the
+    /// directory itself does not redirect them. Write and sync `from` first, and
+    /// call [`Dir::sync`] afterwards where the new name must last.
+    /// [`Dir::publish_new`] is the call that never replaces.
+    ///
+    /// **What becomes of the old file.** `to` is then the file `from` was, with
+    /// who may open it. So make `from` by [`Dir::create_new`] where the old file
+    /// is private, and by [`Dir::create_new_inherited`] where it is shared. The
+    /// first locks everyone else out of a shared file. The second must not be
+    /// used for a file more private than its directory: others can then read the
+    /// new content from the moment `from` is made, and still can under `to`.
+    ///
+    /// Whatever belonged to the old file is gone from `to`: its owner, its mode
+    /// or access list, its read-only and other attributes, and its named streams
+    /// on Windows. Its other hard links keep the old bytes.
+    ///
+    /// Windows also replaces a file another program holds open, where that
+    /// program shares it for deletion, and a read-only file, where the system
+    /// knows the flag for that. On a volume that knows only the older rename
+    /// (FAT), either is refused and `to` keeps its bytes.
+    ///
+    /// A link under `to`, a junction too, is replaced and never gone through. A
+    /// directory is replaced by a directory alone, on both systems. NTFS keeps to
+    /// that by itself; for other volumes this call looks at `to` just before the
+    /// rename. If another program puts a directory there in between, or this
+    /// process may not look at `to`, the volume decides, with its own error.
+    ///
+    /// This is for files. A directory can be renamed to an absent name on both
+    /// systems, and over an empty directory on Unix and on NTFS; a directory that
+    /// holds something is never replaced. When `from` and `to` are two hard links
+    /// to one file Unix does nothing and keeps both, and Windows documents no answer.
+    ///
+    /// ```
+    /// # fn main() -> std::io::Result<()> {
+    /// use std::io::Write as _;
+    /// use lgwks_std::fs::capability::{Dir, OpenFlags};
+    ///
+    /// let tmp = tempfile::tempdir()?;
+    /// let dir = Dir::open(tmp.path())?;
+    /// dir.create_new("settings.json")?.write_all(b"old")?;
+    /// let mut next = dir.create_new("settings.json.tmp")?;
+    /// next.write_all(b"new")?;
+    /// next.sync_all()?;
+    /// dir.replace("settings.json.tmp", "settings.json")?;
+    /// dir.sync()?;
+    ///
+    /// let body = std::io::read_to_string(dir.open_entry("settings.json", OpenFlags::read())?)?;
+    /// assert_eq!(body, "new");
+    /// assert!(dir.kind("settings.json.tmp").is_err());
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// [`io::ErrorKind::InvalidInput`] when either name is not a single
+    /// component; the OS error otherwise, including `NotFound` when `from` is
+    /// absent, `IsADirectory` when anything else would replace a directory, and
+    /// `NotADirectory` when a directory would replace anything else. After an
+    /// error both names are what they were.
+    pub fn replace(&self, from: &str, to: &str) -> io::Result<()> {
+        platform::replace(&self.held, from, to)
+    }
+
+    /// Ask the system to write this directory's names to the device.
+    ///
+    /// **Unix.** `fsync(2)`, or `F_FULLFSYNC` on Apple: a name made, replaced or
+    /// removed here before the call survives a power loss, as far as the file
+    /// system and the drive keep their word.
+    ///
+    /// **Windows.** `FlushFileBuffers` on a handle to this directory. Microsoft
+    /// documents no promise that a name survives a power loss after it, so this
+    /// makes none. Its published FAT driver answers success for any directory
+    /// but the volume's root and writes nothing. The call needs the right to add
+    /// files here, which reading the directory does not.
+    ///
+    /// ```
+    /// # fn main() -> std::io::Result<()> {
+    /// use lgwks_std::fs::capability::Dir;
+    ///
+    /// let tmp = tempfile::tempdir()?;
+    /// let dir = Dir::open(tmp.path())?;
+    /// dir.create_new("done")?.sync_all()?;
+    /// dir.sync()?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// The OS error, `PermissionDenied` on Windows when this process may not add
+    /// files to the directory included.
+    pub fn sync(&self) -> io::Result<()> {
+        platform::Flusher::try_from(&self.held)?.flush()
     }
 
     /// The descriptor backing this directory.
     ///
     /// Exposed for callers that must hand the same capability to a syscall this
     /// crate does not wrap. The descriptor stays owned by this `Dir`.
+    #[cfg(unix)]
     #[must_use]
     pub fn as_fd(&self) -> std::os::fd::BorrowedFd<'_> {
-        self.fd.as_fd()
+        std::os::fd::AsFd::as_fd(&self.held)
     }
-}
 
-#[cfg(unix)]
-impl Dir {
     /// Another owned reference to the same directory.
     ///
     /// # Errors
     ///
-    /// The OS error when the descriptor cannot be duplicated. The fallible form
+    /// The OS error when the handle cannot be duplicated. The fallible form
     /// is the point: a `Clone` that could not report failure would have to
-    /// either panic or hand back a shared descriptor, and the second closes the
+    /// either panic or hand back a shared handle, and the second closes the
     /// directory out from under the first holder.
     pub fn try_clone(&self) -> io::Result<Self> {
-        // `fcntl_dupfd_cloexec`, not `dup(2)`. `dup` explicitly clears
-        // FD_CLOEXEC, and every other descriptor this type creates sets it
-        // explicitly, so a plain `dup` would make the clone the one leaked into
-        // any child spawned during a walk — the exact case a walk cursor is
-        // likely to have. `try_clone` is the method a caller uses to hold two
-        // cursors over one directory, so it is the one that has to be right.
-        let fd = rustix::io::fcntl_dupfd_cloexec(self.fd.as_fd(), 0).map_err(errno_to_io)?;
-        Ok(Self { fd })
+        platform::duplicate(&self.held).map(|held| Self { held })
     }
 }
 
-#[cfg(not(unix))]
-mod unsupported {
-    //! The same surface, reporting absence rather than emulating it.
-    //!
-    //! Each refuses on purpose. `Dir` cannot exist without an `*at` family,
-    //! and a shim built on `path::` would reintroduce exactly the name-reuse
-    //! race this module exists to remove while advertising that it did not.
-
-    use std::io;
-    use std::path::Path;
-
-    use super::{FileKind, OpenFlags};
-
-    /// Handle-relative filesystem access. Unix-only.
-    #[derive(Debug)]
-    #[non_exhaustive]
-    pub struct Dir;
-
-    impl Dir {
-        /// Always reports [`io::ErrorKind::Unsupported`].
-        pub fn open(_path: impl AsRef<Path>) -> io::Result<Self> {
-            Err(unsupported("Dir::open"))
-        }
-
-        /// Always reports [`io::ErrorKind::Unsupported`].
-        pub fn open_subdir(&self, _name: &str) -> io::Result<Self> {
-            Err(unsupported("Dir::open_subdir"))
-        }
-
-        /// Always reports [`io::ErrorKind::Unsupported`].
-        pub fn open_entry(&self, _name: &str, _flags: OpenFlags) -> io::Result<std::fs::File> {
-            Err(unsupported("Dir::open_entry"))
-        }
-
-        /// Always reports [`io::ErrorKind::Unsupported`].
-        pub fn kind(&self, _name: &str) -> io::Result<FileKind> {
-            Err(unsupported("Dir::kind"))
-        }
-
-        /// Always reports [`io::ErrorKind::Unsupported`].
-        pub fn read_link(&self, _name: &str) -> io::Result<std::ffi::OsString> {
-            Err(unsupported("Dir::read_link"))
-        }
-
-        /// Always reports [`io::ErrorKind::Unsupported`].
-        pub fn create_new(&self, _name: &str) -> io::Result<std::fs::File> {
-            Err(unsupported("Dir::create_new"))
-        }
-
-        /// Always reports [`io::ErrorKind::Unsupported`].
-        pub fn create_dir(&self, _name: &str) -> io::Result<()> {
-            Err(unsupported("Dir::create_dir"))
-        }
-
-        /// Always reports [`io::ErrorKind::Unsupported`].
-        pub fn remove_dir(&self, _name: &str) -> io::Result<()> {
-            Err(unsupported("Dir::remove_dir"))
-        }
-
-        /// Always reports [`io::ErrorKind::Unsupported`].
-        pub fn remove_file(&self, _name: &str) -> io::Result<()> {
-            Err(unsupported("Dir::remove_file"))
-        }
-
-        /// Always reports [`io::ErrorKind::Unsupported`].
-        pub fn entry_names(&self, _limits: super::ListLimits) -> io::Result<super::Listing> {
-            Err(unsupported("Dir::entry_names"))
-        }
-    }
-
-    /// The refusal every method here returns, naming the method that was called.
-    fn unsupported(name: &'static str) -> io::Error {
-        io::Error::new(
-            io::ErrorKind::Unsupported,
-            format!("fs::capability::Dir::{name} is Unix-only"),
-        )
-    }
+/// `error` as a refusal, traced where it was decided.
+fn refused<T>(error: io::Error) -> io::Result<T> {
+    #[cfg(feature = "trace")]
+    crate::trace::debug!(%error, "capability: returning a refusal to the caller");
+    Err(error)
 }
-
-// The bounded listing, one collector over `getdents64` and `readdir(3)`.
-#[cfg(unix)]
-mod list;
-// The no-replace publish of a finished part file (#1171).
-#[cfg(unix)]
-mod publish;
-#[cfg(all(test, unix))]
-mod sim_publish;
-// The private syscall helpers every `*at` call above shares.
-#[cfg(unix)]
-mod raw;
-#[cfg(unix)]
-use raw::{classify, errno_to_io, single_component, user_directory_mode, user_writable_mode};
-
-// ── Tests ───────────────────────────────────────────────────────────────────
-
-#[cfg(all(test, unix))]
-mod tests;

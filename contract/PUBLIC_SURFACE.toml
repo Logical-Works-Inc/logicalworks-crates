@@ -400,7 +400,9 @@
 # +2: `private` and the `FileId` and `link_count` re-export (ADR 0129, larry#1068).
 "crates/lgwks-std/src/fs.rs" = 40
 # +4: `Access` and the `with_access`, `with_truncate` and `with_symlinks` setters; the fields went private (ADR 0122).
-"crates/lgwks-std/src/fs/capability.rs" = 41
+# -9: one `Dir` over a private file per system replaces two copies; `Dir::replace`, `Dir::sync` and
+# `Dir::create_new_inherited` are new (ADR 0132).
+"crates/lgwks-std/src/fs/capability.rs" = 32
 # #1171: `entry_names` moved here from capability.rs, one body for every Unix (ADR 0106).
 "crates/lgwks-std/src/fs/capability/list.rs" = 1
 # #1171: `Dir::publish_new`, the no-replace publish larry#613 needs (ADR 0106).
@@ -531,7 +533,8 @@
 # One example for the door whose bound changed: `RequestFeed::new` (`S: PartialEq`, #1270).
 "crates/lgwks-runtime/src/ecs/requests.rs" = 1
 # One example per new door: the OpenFlags constructors and setters (ADR 0122).
-"crates/lgwks-std/src/fs/capability.rs" = 4
+# +3: `Dir::replace`, `Dir::sync` and `Dir::create_new_inherited` sit below `script!` as the rest of `Dir` does (ADR 0132).
+"crates/lgwks-std/src/fs/capability.rs" = 7
 # lgwks_search and lgwks_rag carry sentinel's examples, one per public item (ADR 0121).
 # lgwks_gpu shows one example per public item (ADR 0123).
 "crates/lgwks-gpu/src/error.rs" = 1

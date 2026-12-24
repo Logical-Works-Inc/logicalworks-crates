@@ -74,3 +74,4 @@ Records 0051 to 0127 are in [the second part of the index](index/part-2.md), whi
 | [0129](0129-owner-only-files-and-file-identity-on-every-platform.md) | Owner-only files and file identity on Unix and Windows (proposed) |
 | [0130](0130-a-windows-process-starts-inside-its-job.md) | A Windows process starts inside its job (proposed) |
 | [0131](0131-a-windows-command-runs-in-a-process-security-environment.md) | A Windows command runs in a process security environment, or not at all (proposed) |
+| [0132](0132-a-held-directory-works-by-handle-on-windows.md) | A held directory works by handle on Windows, and replaces and syncs on every system (proposed) |

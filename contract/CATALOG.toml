@@ -218,7 +218,7 @@ file = "crates/lgwks-std/src/fs.rs"
 crate = "lgwks_std"
 feature = "core"
 default = "on"
-words = ["fs", "filesystem", "walk", "walkdir", "directory walk", "read dir", "openat", "handle-relative", "private file", "owner-only", "file identity"]
+words = ["fs", "filesystem", "walk", "walkdir", "directory walk", "read dir", "openat", "handle-relative", "rename over", "directory sync", "junction", "private file", "owner-only", "file identity"]
 replaces = ["walkdir as a direct edge", "a file made and then restricted", "std::fs::read_dir recursion written out"]
 
 [[capability]]

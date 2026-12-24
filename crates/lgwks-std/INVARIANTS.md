@@ -1,7 +1,8 @@
 # `lgwks_std` invariants
 
 The `lgwks_std` part of the invariant register, one short line per rule: rule · why · enforced by. A Windows
-process start has [its own page](src/process/INVARIANTS.md); the rest is in [`INVARIANTS.md`](../../INVARIANTS.md).
+process start has [its own page](src/process/INVARIANTS.md), and so has [a held directory](src/fs/INVARIANTS.md); the
+rest is in [`INVARIANTS.md`](../../INVARIANTS.md).
 
 - **INV-STD-SIM-1** `Geometry::score` accepts both `[f64; 4]` and `BoundingBox`. · why: #160 · enforced by: `tests/it/similarity_public_api.rs`
 - **INV-STD-SIM-2** Similarity keeps raw cosine in `[-1, 1]`; a refused component withdraws the verdict; no deficit is renormalized. · why: #160 · enforced by: `tests/it/similarity_evidence_contract.rs`, `tests/it/sim_similarity_sweep.rs`
@@ -20,7 +21,7 @@ process start has [its own page](src/process/INVARIANTS.md); the rest is in [`IN
 - **INV-STD-HASH-1** A digest is a function of the bytes alone: incremental equals one-shot at every chunking. · enforced by: `tests/it/sim_hash.rs`
 - **INV-TIME-1** RFC 3339 parsing bounds offsets and refuses leap seconds; Unix conversion reports range failures, never the epoch. · why: #153 · enforced by: `tests/it/sim_time_profile.rs`
 - **INV-STD-LOCALE-1** Human-text readers answer the same under every locale and zone, and `run_ps` pins `TZ=UTC0` and `LC_ALL=C`. · why: #278 · enforced by: `tests/it/sim_locale.rs`
-- **INV-STD-UNSAFE-1** `unsafe` lives only in five Darwin and Windows syscall modules, behind a seam Miri drives. · why: #263, #345, Director 2026-10-12, 2026-12-24 · enforced by: `tests/it/unsafe_boundary.rs`, the `miri-unsafe` lane
+- **INV-STD-UNSAFE-1** `unsafe` lives only in six Darwin and Windows syscall modules, behind a seam Miri drives. · why: #263, #345, Director 2026-10-12, 2026-12-24 · enforced by: `tests/it/unsafe_boundary.rs`, the `miri-unsafe` lane
 - **INV-STD-HTTP-1** Failures keep a typed class and stage; redirects are bounded and strip headers across origins; one deadline bounds a call. · why: #163, #190 · enforced by: `http::tests::redirect_loop_refuses_at_the_configured_limit`
 - **INV-STD-HTTP-2** The body ceiling holds one fixed read window per call, so peak heap is independent of the body size. · why: #163 · enforced by: `tests/it/sim_http.rs`, `tests/http_alloc.rs`
 - **INV-STD-HTTP-3** An event stream decodes the same however the network splits it. · why: #913 · enforced by: `http::stream::sse_decode::sim_sse`
@@ -35,11 +36,7 @@ process start has [its own page](src/process/INVARIANTS.md); the rest is in [`IN
 - **INV-WIRE-1** `lgwks_std::wire` is an rkyv facade with an observable format descriptor, not a canonical encoding. · why: #167 · enforced by: `tests/it/sim_wire.rs`
 - **INV-PATTERN-SAFE** Checked patterns enforce their ceilings before allocation and never return a partial replacement. · why: #168 · enforced by: `tests/it/sim_pattern.rs`
 - **INV-FS-2** A strict walk that succeeds has no known omissions, a tolerant walk returns them, and an unresolved root is refused; a directory cut by `max_depth` through a deep link is walked again through a shallower path. · why: #143, #913 · enforced by: `tests/it/sim_fs_walk.rs`
-- **INV-FS-3** Handle-relative access resolves one component under one admitted descriptor and never follows a symlink implicitly. · why: #174 · enforced by: `lgwks_std::fs::capability::tests`
-- **INV-FS-4** Created names are owner-only, descriptors close on exec, an inconsistent open request is refused, and `open_entry` opens regular files only without ever blocking on a FIFO or device. · why: #185, #913 · enforced by: `lgwks_std::fs::capability::tests`
 - **INV-FS-5** Walk output is rooted at the canonical root; budgets charge before retention and mark prefixes incomplete. · why: #166 · enforced by: `tests/it/sim_fs_walk.rs`
-- **INV-FS-6** A capability listing works on every Unix, is bounded by `ListLimits`, returns UTF-8 names only, says when it is incomplete, and reads through its own descriptor, so listings at once through clones each see every name. · why: #192, #913, #1171 · enforced by: `lgwks_std::fs::capability::tests`, `tests/it/sim_dir_publish.rs`
-- **INV-FS-PUBLISH-1** `Dir::publish_new` never replaces a set name, syncs the directory before it unlinks the part, and a crash at any step leaves the target absent or whole and the part whole. · why: #1171, ADR 0106 · enforced by: `sim_publish_a_set_target_is_never_replaced`, `sim_publish_a_crash_between_link_and_unlink_leaves_the_target_whole`
 - **INV-FS-7** A predicate walk offers each entry once with its `lstat`; `Skip` withholds an uncharged subtree and `Stop` ends the walk. · why: #343 · enforced by: `tests/it/sim_fs_walk_prune.rs`
 - **INV-FS-REPLACE-1** `fs::replace` leaves the whole old body or the whole new one after a fault at any step, syncs the directory after the rename, and never writes through a planted scratch link; estate stores replace and publish through it. · why: #1141 · enforced by: `lgwks_std::fs::replace::sim_replace`
 - **INV-FS-8** The streaming walk lists every link as `Symlink`, keeps a followed link's name and still lists a directory a link entered first. · why: #945 · enforced by: `lgwks_std::fs::stream::sim_links`
