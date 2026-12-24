@@ -437,6 +437,18 @@ jobs:
           SATURATION_BINARIES: "--test sim_review_path"
           SATURATION_FILTER: "binary(sim_review_path) & test(/^saturation_r32_tier_/)"
         run: cargo nextest run ${NEXTEST_BUILD:--p lgwks_runtime --locked --features full} --profile ci --ignore-default-filter ${SATURATION_BINARIES---test sim_review_path} -E "${SATURATION_FILTER:-binary(sim_review_path)}" ${PARTITION:+--partition $PARTITION}
+      # Two release-build timing gates, after the tiers so that nothing runs beside
+      # them. They were in the Miri job, which a change to lgwks_std makes compile the
+      # async rig cold (99 to 106 s in place of 16 s): that put three queue runs past
+      # the 330 s wall (runs 51522007564, 51523180428 and 51611451287).
+      - name: Digest constant-time equality (dudect)
+        # 250,000 samples per class: t scales with √N, and the early-exit
+        # control still reads four orders past the 4.5 threshold.
+        run: cargo run --release --locked -p lgwks_std --features hash --example digest_timing -- --samples 250000
+      - name: The hot calls hold their latency tails
+        # Every leaf call in lgwks_std, each bounded at 500 ns p50 and 1 500 ns
+        # p99 (ADR 0003).
+        run: cargo run --release --locked -p lgwks_std --example latency_tails
       - name: Upload Linux lgwks-runtime JUnit report
         if: needs.changes.outputs.bot != 'false'
         uses: actions/upload-artifact@v7.0.2
@@ -1000,14 +1012,6 @@ jobs:
         with:
           cache-key: bench-async
           workspace: bench/async
-      - name: Digest constant-time equality (dudect)
-        # 250,000 samples per class: t scales with √N, and the early-exit
-        # control still reads four orders past the 4.5 threshold.
-        run: cargo run --release --locked -p lgwks_std --features hash --example digest_timing -- --samples 250000
-      - name: The hot calls hold their latency tails
-        # Every leaf call in lgwks_std, each bounded at 500 ns p50 and 1 500 ns
-        # p99 (ADR 0003).
-        run: cargo run --release --locked -p lgwks_std --example latency_tails
       - name: Async fairness gate and concurrency ladder
         run: cargo test --locked --manifest-path bench/async/Cargo.toml --bin lgwks-bench-async && cargo run --release --locked --manifest-path bench/async/Cargo.toml -- --mutant-check && cargo run --release --locked --manifest-path bench/async/Cargo.toml -- --tiers && cargo run --release --locked --manifest-path bench/async/Cargo.toml -- --matrix
       - name: Upload the compile cache
