@@ -1,14 +1,13 @@
-//! Reading committed entries back: one frame at a time, from its own descriptor.
+//! Reading committed entries back: one frame at a time, from its own place in the file.
 
-use std::fs::File;
-use std::io::{BufReader, Read, Seek, SeekFrom};
+use std::io::{BufReader, Read as _};
 use std::marker::PhantomData;
-use std::path::Path;
 
 use super::super::file::verify_frame;
 use super::super::frame::{
     HEAD_BYTES, LENGTH_BYTES, SaturatingFrom, declared_length, decodable, framed_len,
 };
+use super::super::held::HeldReader;
 use super::super::{CorruptionKind, JournalError, JournalPosition};
 use super::scan::{Body, parse_body};
 use super::{Durable, refuse};
@@ -172,7 +171,7 @@ impl<R> RecordEntry<R> {
 /// ```
 pub struct RecordReplay<R> {
     /// The frame reader.
-    reader: BufReader<File>,
+    reader: BufReader<HeldReader>,
     /// What the next frame chains from.
     position: JournalPosition,
     /// Whether the next frame is the carried seal.
@@ -202,19 +201,17 @@ impl<R> std::fmt::Debug for RecordReplay<R> {
 
 impl<R: Durable> RecordReplay<R> {
     /// A stream of the frames in `offset..end`, the first chaining from `from`.
+    /// `reader` starts at `offset`.
     pub(super) fn open(
-        path: &Path,
+        reader: HeldReader,
         from: JournalPosition,
         checkpoint: bool,
         index: usize,
         offset: u64,
         end: u64,
-    ) -> Result<Self, JournalError> {
-        let mut file = File::open(path).map_err(JournalError::Storage)?;
-        file.seek(SeekFrom::Start(offset))
-            .map_err(JournalError::Storage)?;
-        Ok(Self {
-            reader: BufReader::new(file),
+    ) -> Self {
+        Self {
+            reader: BufReader::new(reader),
             position: from,
             checkpoint,
             index,
@@ -222,23 +219,19 @@ impl<R: Durable> RecordReplay<R> {
             end,
             done: false,
             record: PhantomData,
-        })
+        }
     }
 
-    /// The position the frame at `offset` chains from: the head stored just before
-    /// it, at the sequence the caller counted.
-    pub(super) fn position_before(
-        path: &Path,
-        offset: u64,
+    /// The position whose stored head `reader` starts at, at the sequence the
+    /// caller counted.
+    pub(super) fn position_at(
+        mut reader: HeldReader,
         sequence: u64,
     ) -> Result<JournalPosition, JournalError> {
-        let mut file = File::open(path).map_err(JournalError::Storage)?;
-        file.seek(SeekFrom::Start(
-            offset.saturating_sub(u64::saturating_from(HEAD_BYTES)),
-        ))
-        .map_err(JournalError::Storage)?;
         let mut head = [0u8; HEAD_BYTES];
-        file.read_exact(&mut head).map_err(JournalError::Storage)?;
+        reader
+            .read_exact(&mut head)
+            .map_err(JournalError::Storage)?;
         Ok(JournalPosition {
             sequence,
             head: lgwks_std::hash::Digest::from_bytes(head),

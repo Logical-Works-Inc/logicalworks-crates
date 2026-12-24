@@ -37,7 +37,7 @@ impl FileJournal {
     /// [`JournalError::Storage`] when this handle is stale and must be reopened.
     pub(super) fn fence(&self) -> Result<(), JournalError> {
         self.refuse_sealed()?;
-        if self.storage.poisoned() {
+        if self.held.storage().poisoned() {
             let refusal = Err(JournalError::Storage(std::io::Error::new(
                 std::io::ErrorKind::InvalidData,
                 "a previous append failed while writing; the file may hold \
@@ -46,7 +46,7 @@ impl FileJournal {
             lgwks_std::trace::debug!(error = ?refusal.as_ref().err(), "fence: returning an error to the caller");
             return refusal;
         }
-        if self.view.len()? != self.disk_len {
+        if self.held.len().map_err(JournalError::Storage)? != self.disk_len {
             let refusal = Err(JournalError::Storage(std::io::Error::new(
                 std::io::ErrorKind::InvalidData,
                 "the journal file moved under this controller; reopen before appending",
@@ -283,7 +283,8 @@ impl FileJournal {
     ) -> core::pin::Pin<Box<dyn core::future::Future<Output = Result<(), JournalError>> + 'a>> {
         let expected = self.disk_len;
         Box::pin(async move {
-            self.storage
+            self.held
+                .storage()
                 .submit_async(move |file, _state| commit(file, expected, &frames))
                 .await
                 .map(|_| ())
@@ -301,7 +302,8 @@ impl FileJournal {
     pub(super) fn write_and_sync_blocking(&self, frames: &[u8]) -> Result<(), JournalError> {
         let staged = frames.to_vec();
         let expected = self.disk_len;
-        self.storage
+        self.held
+            .storage()
             .submit(move |file, _state| commit(file, expected, &staged))
             .map(|_| ())
             .map_err(write_refusal)

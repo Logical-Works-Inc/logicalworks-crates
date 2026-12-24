@@ -78,8 +78,8 @@
 //! and this adapter adds a byte-length staleness check: an append from a view
 //! that no longer matches the file is refused.
 //!
-//! On top of that, [`FileJournal::open`] takes the file's **exclusive advisory
-//! lock** through `File::try_lock` *before* it reads, scans or repairs a byte,
+//! On top of that, [`FileJournal::open`] takes the file's **exclusive lock**
+//! through `File::try_lock` *before* it reads, scans or repairs a byte,
 //! and refuses a second opener with [`JournalError::Locked`] rather than
 //! scanning a file somebody else is writing. The lock lives for the lifetime of
 //! the returned journal, and a writer that dies releases it, so the next
@@ -87,14 +87,19 @@
 //!
 //! What that lock is, stated precisely, because the difference matters:
 //!
-//! - It is an **advisory** lock. It binds writers that come through
+//! - On **Unix** it is an **advisory** lock. It binds writers that come through
 //!   [`FileJournal::open`]. A writer that never asks for the lock is outside
 //!   its reach entirely, and a hostile editor that truncates or rewrites the
 //!   file behind the owner's back is not detected by it.
+//! - On **Windows** it is **mandatory**: while the journal is held, the system
+//!   refuses every other handle's read and write, whether or not it asked for the
+//!   lock, though not a rename or a delete. So this journal reads through the
+//!   handle that locked the file, a copy of the file must wait for its holder, and
+//!   a replay that outlives its journal fails once another handle opens the file.
 //! - It is **lifetime-scoped and local**. It is an operating-system file lock
 //!   on one host. It is not a distributed lease, and two controllers on two
 //!   hosts pointed at one network file are not serialized by it.
-//! - It depends on the **filesystem** implementing advisory locks. A
+//! - It depends on the **filesystem** implementing file locks. A
 //!   filesystem that does not is not refused; see [`JournalError::Locked`],
 //!   which states this.
 //!
@@ -132,7 +137,7 @@ use sealed_impl::SealedPending;
 /// accept folds is the unit: present in the signature, never constructed.
 #[cfg(not(feature = "sealed"))]
 pub(super) type SealedPending = ();
-use super::owner::{StorageGate, StorageOwner};
+use super::owner::StorageGate;
 use super::{
     AttemptStatus, ChainBreak, DurabilityPromise, DurableAck, EffectEvent, EffectEvidence,
     EffectJournal, EventKind, JournalEntry, JournalError, JournalLimitKind, JournalPosition,
@@ -199,13 +204,12 @@ type FramePiece = Piece;
 pub struct FileJournal {
     /// Where the journal lives.
     path: PathBuf,
-    /// The thread that holds the file, and the one door an append reaches the
-    /// disk through. It also carries the poison, so the handle never has to
-    /// guess whether a write it did not see succeed.
-    storage: StorageOwner<(), SealOutcome>,
-    /// A read-only window onto the same file, so the fence can check the
-    /// acknowledged length without a round trip to the storage owner.
-    view: FileView,
+    /// The locked file: the thread that holds it, the one door an append reaches
+    /// the disk through, and a read-only window onto it, so the fence can check the
+    /// acknowledged length without a round trip to that thread. The thread also
+    /// carries the poison, so the handle never has to guess whether a write it did
+    /// not see succeed.
+    pub(super) held: HeldFile,
     /// The replayed history, which is also the append fence's view.
     committed: Vec<JournalEntry>,
     /// The last kind recorded per key, the append fence's index, so an
@@ -351,7 +355,8 @@ impl FileJournal {
         let pause = self.pause.take();
         let sealed_at = successor.clone();
         let answer = self
-            .storage
+            .held
+            .storage()
             .submit(move |file, _state| seal_on_owner(file, expected, &framed, &sealed_at, pause))
             .map_err(write_refusal)?;
         match answer {
@@ -500,7 +505,7 @@ impl FileJournal {
     /// ordinary journal is opened with [`Self::open`] and is never gated.
     #[must_use]
     pub fn storage_gate(&self) -> StorageGate {
-        self.storage.gate()
+        self.held.storage().gate()
     }
 
     /// Let the outstanding flush proceed, and every flush after it.
@@ -616,7 +621,7 @@ fn fence_and_write(file: &mut File, expected_len: u64, bytes: &[u8]) -> std::io:
         lgwks_std::trace::debug!(error = ?refusal.as_ref().err(), "fence_and_write: returning an error to the caller");
         return refusal;
     }
-    file.write_all(bytes)
+    super::held::append_at(file, on_disk, bytes)
 }
 
 /// The device error for a file whose acknowledged length no longer matches.
@@ -698,8 +703,8 @@ pub use corruption::{Corruption, CorruptionKind};
 pub use replay::Replay;
 
 // The pieces the halves of the handle share across these files.
+use super::held::HeldFile;
 use adapter::ReplayCursor;
-use replay::FileView;
 pub(super) use scan::verify_frame;
 #[cfg(feature = "wire")]
 use scan::{ScanStop, read_exact_classified};

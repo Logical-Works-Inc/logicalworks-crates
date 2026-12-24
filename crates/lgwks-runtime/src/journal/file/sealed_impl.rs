@@ -13,7 +13,6 @@
 //! plain open, is refused rather than decoded as the other kind.
 
 use std::collections::HashSet;
-use std::fs::File;
 use std::io::BufReader;
 use std::sync::Arc;
 use std::time::Duration;
@@ -608,7 +607,7 @@ impl FileJournal {
             lgwks_std::trace::debug!(error = ?refusal.as_ref().err(), "verify_sealed_chain: returning an error to the caller");
             return refusal;
         };
-        let file = File::open(&self.path).map_err(JournalError::Storage)?;
+        let file = self.held.reader(0).map_err(JournalError::Storage)?;
         let mut reader = BufReader::new(file);
         let ctx = SealedOpen {
             provider: Arc::clone(&state.provider),

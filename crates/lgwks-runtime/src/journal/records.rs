@@ -21,8 +21,8 @@
 //!
 //! The handle keeps one offset per frame, at most [`MAX_JOURNAL_EVENTS`] of them,
 //! and no decoded record. [`RecordJournal::page`] and [`RecordJournal::replay`]
-//! read from their own descriptor and verify the chain as they go, so a fold over
-//! a full journal costs its largest frame rather than its whole log.
+//! read from their own place in the file and verify the chain as they go, so a fold
+//! over a full journal costs its largest frame rather than its whole log.
 //!
 //! # Continuation
 //!
@@ -41,7 +41,7 @@
 //! A journal is one chain under one lock. Tenants take a path each; the file name
 //! is theirs to derive, so two tenants never share a chain, a lock or a ceiling.
 
-use std::fs::{File, OpenOptions};
+use std::fs::File;
 use std::io::{BufReader, Read, Seek, SeekFrom};
 use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
@@ -53,9 +53,9 @@ use lgwks_std::wire::{Archive, Deserialize, Serialize, WireError};
 use super::continuation::{
     ContinuationPolicy, SealPause, is_generation_path, refuse_ambiguous_base, successor_path,
 };
-use super::file::{MAX_GENERATION_WALK, SealOutcome};
+use super::file::MAX_GENERATION_WALK;
 use super::frame::SaturatingFrom;
-use super::owner::StorageOwner;
+use super::held::{self, HeldFile};
 use super::{
     Corruption, CorruptionKind, JournalError, JournalLimitKind, JournalPosition, MAX_JOURNAL_BYTES,
     MAX_JOURNAL_EVENTS,
@@ -183,10 +183,9 @@ where
 pub struct RecordJournal<R> {
     /// Where the journal lives.
     path: PathBuf,
-    /// The thread that holds the file and the poison latch.
-    storage: StorageOwner<(), SealOutcome>,
-    /// A read-only descriptor, so the fence can read the length without the owner.
-    view: File,
+    /// The locked file: the thread that writes it and holds the poison latch, and the
+    /// way to its length and its bytes without that thread.
+    pub(super) held: HeldFile,
     /// Where each entry's frame begins, in commit order.
     offsets: Vec<u64>,
     /// The last committed position, including this handle's own seal.
@@ -327,20 +326,9 @@ impl<R: Durable> RecordJournal<R> {
     /// The one implementation every constructor takes.
     fn open_impl(path: &Path, policy: Option<ContinuationPolicy>) -> Result<Self, JournalError> {
         refuse_ambiguous_base(path)?;
-        let mut file = OpenOptions::new()
-            .read(true)
-            .append(true)
-            .create(true)
-            .open(path)
-            .map_err(JournalError::Storage)?;
         // The lock comes before the first read: the replay and the repair belong to
         // the lock's owner alone.
-        file.try_lock().map_err(|error| match error {
-            std::fs::TryLockError::WouldBlock => JournalError::Locked {
-                path: path.display().to_string(),
-            },
-            std::fs::TryLockError::Error(io) => JournalError::Storage(io),
-        })?;
+        let mut file = held::claim(path)?;
         let length = file.metadata().map_err(JournalError::Storage)?.len();
         bound_bytes(length, 0)?;
         file.seek(SeekFrom::Start(0))
@@ -379,12 +367,10 @@ impl<R: Durable> RecordJournal<R> {
             file.set_len(keep).map_err(JournalError::Storage)?;
             file.sync_all().map_err(JournalError::Storage)?;
         }
-        let storage = StorageOwner::spawn(file, (), false).map_err(JournalError::Storage)?;
-        let view = File::open(path).map_err(JournalError::Storage)?;
+        let held = HeldFile::of(file, path, false).map_err(JournalError::Storage)?;
         Ok(Self {
             path: path.to_path_buf(),
-            storage,
-            view,
+            held,
             offsets: scanned.offsets,
             position,
             base: scanned.base,
@@ -409,8 +395,8 @@ impl<R: Durable> RecordJournal<R> {
 /// device's, and reading it as absence would roll back an acknowledged seal and
 /// fork the history at the next append (INV-BOT-7, #910 defect 2).
 fn successor_holds(file: &mut File, seal: &SealAt, next: &Path) -> Result<bool, JournalError> {
-    let held = match File::open(next) {
-        Ok(held) => held,
+    let successor = match File::open(next) {
+        Ok(successor) => successor,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
         Err(error) => {
             let refusal = Err(JournalError::Storage(error));
@@ -423,10 +409,12 @@ fn successor_holds(file: &mut File, seal: &SealAt, next: &Path) -> Result<bool, 
         .map_err(JournalError::Storage)?;
     file.read_exact(&mut frame).map_err(JournalError::Storage)?;
     let mut theirs = Vec::with_capacity(frame.len());
-    held.take(seal.length)
-        .read_to_end(&mut theirs)
-        .map_err(JournalError::Storage)?;
-    Ok(theirs == frame)
+    match (&successor).take(seal.length).read_to_end(&mut theirs) {
+        Ok(_) => Ok(theirs == frame),
+        Err(refused) => {
+            held::held_by_its_owner(&successor, seal.length, refused).map_err(JournalError::Storage)
+        }
+    }
 }
 
 /// Refuse a count of entries past the event ceiling.

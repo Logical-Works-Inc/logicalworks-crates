@@ -104,7 +104,7 @@ fn writing_a_successor_reports_the_directory_it_created() -> TestResult {
 /// fails after the fence is what the poison latch exists for, and no
 /// filesystem produces one on demand.
 fn fail_next_write_of(journal: &FileJournal) {
-    journal.storage.fail_next_commit();
+    journal.held.storage().fail_next_commit();
 }
 
 /// A key for attempt `n`, so a frame count can be built without
@@ -323,7 +323,7 @@ fn a_dropped_waiter_poisons_the_handle_and_a_reopen_does_not_duplicate() -> Test
     // which on a real device is milliseconds, so a yield budget would be
     // racing the disk rather than the owner.
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    while !journal.storage.poisoned() {
+    while !journal.held.storage().poisoned() {
         if std::time::Instant::now() >= deadline {
             return Err("the storage owner never latched the poison".into());
         }

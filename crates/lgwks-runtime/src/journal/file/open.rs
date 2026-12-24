@@ -4,8 +4,8 @@
 use super::HashMap;
 #[cfg(feature = "wire")]
 use super::{
-    BufReader, ContinuationPolicy, EventKind, FileView, MAX_GENERATION_WALK, MAX_JOURNAL_BYTES,
-    OpenKind, OpenOptions, ReplayCursor, ScanStop, SealedOpen, StorageOwner, ladder_hold,
+    BufReader, ContinuationPolicy, EventKind, HeldFile, MAX_GENERATION_WALK, MAX_JOURNAL_BYTES,
+    OpenKind, ReplayCursor, ScanStop, SealedOpen, ladder_hold,
 };
 use super::{
     Continuation, EffectEvent, FileJournal, JournalEntry, JournalError, JournalLimitKind,
@@ -19,20 +19,11 @@ use super::{resolve_ambiguous_tail, scan, successor_is_complete};
 /// refuse one already past [`MAX_JOURNAL_BYTES`].
 ///
 /// Fail closed: a filesystem that cannot supply the lock refuses the open rather
-/// than getting an unfenced journal. The lock is advisory and binds writers
-/// through this constructor; see [`JournalError::Locked`] for the exact reach of
-/// that promise.
+/// than getting an unfenced journal. See [`JournalError::Locked`] for
+/// what the lock reaches.
 #[cfg(feature = "wire")]
 fn lock_within_bound(path: &Path) -> Result<std::fs::File, JournalError> {
-    let mut options = OpenOptions::new();
-    options.read(true).append(true).create(true);
-    let file = options.open(path).map_err(JournalError::Storage)?;
-    file.try_lock().map_err(|error| match error {
-        std::fs::TryLockError::WouldBlock => JournalError::Locked {
-            path: path.display().to_string(),
-        },
-        std::fs::TryLockError::Error(io) => JournalError::Storage(io),
-    })?;
+    let file = super::super::held::claim(path)?;
     let file_len = file.metadata().map_err(JournalError::Storage)?.len();
     if file_len > MAX_JOURNAL_BYTES {
         let refusal = Err(JournalError::CapacityExceeded {
@@ -97,7 +88,7 @@ impl FileJournal {
     /// Open the journal at `path`, creating the file when it does not exist
     /// and replaying it when it does.
     ///
-    /// The exclusive advisory file lock is taken before a single byte is
+    /// The exclusive file lock is taken before a single byte is
     /// read: the replay and the torn-tail repair belong to the lock's owner
     /// alone, and a second opener is refused with
     /// [`JournalError::Locked`] rather than allowed to scan or truncate a
@@ -400,9 +391,7 @@ impl FileJournal {
             }
         }
 
-        let storage =
-            StorageOwner::spawn(file, (), kind.stalled()).map_err(JournalError::Storage)?;
-        let view = FileView::read_only(&path)?;
+        let held = HeldFile::of(file, &path, kind.stalled()).map_err(JournalError::Storage)?;
         #[cfg(feature = "sealed")]
         let sealed = sealed.map(|open| super::sealed_impl::SealedJournalState {
             provider: std::sync::Arc::clone(&open.provider),
@@ -413,8 +402,7 @@ impl FileJournal {
         });
         Ok(Self {
             path,
-            storage,
-            view,
+            held,
             committed: entries,
             position: tail,
             ladder,
@@ -479,9 +467,12 @@ impl FileJournal {
     ///
     /// # Errors
     ///
-    /// [`JournalError::Storage`] when the read-only descriptor cannot be opened.
+    /// [`JournalError::Storage`] when the file cannot be opened for the read.
     pub fn replay(&self) -> Result<Replay, JournalError> {
-        Replay::open(&self.path)
+        self.held
+            .reader(0)
+            .map(Replay::open)
+            .map_err(JournalError::Storage)
     }
 
     /// What the journal has learned about each attempt.

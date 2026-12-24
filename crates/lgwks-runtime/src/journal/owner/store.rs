@@ -504,6 +504,21 @@ where
         lock(&self.slot).fail_next = true;
     }
 
+    /// What a job calls to wait, inside its own step, until the handle has closed.
+    ///
+    /// It is the one instant that shows what a drop does before it waits for the
+    /// job, and no caller outside the owner can observe it.
+    #[cfg(test)]
+    pub(crate) fn closing(&self) -> impl FnOnce() + Send + 'static {
+        let (slot, signal) = (Arc::clone(&self.slot), Arc::clone(&self.signal));
+        move || {
+            let mut held = lock(&slot);
+            while !held.closed() {
+                held = wait(&signal, held);
+            }
+        }
+    }
+
     /// Make the next batch's covering `sync_all` report a refusal instead of
     /// syncing.
     ///
@@ -683,13 +698,27 @@ where
     A: Send + 'static,
 {
     fn drop(&mut self) {
+        self.finish();
+    }
+}
+
+impl<S, A> StorageOwner<S, A>
+where
+    S: Send + 'static,
+    A: Send + 'static,
+{
+    /// Close the handle, wait until every admitted request has run and the file is
+    /// dropped, and join the thread. A second call returns at once.
+    ///
+    /// Drop does the same; an owner of more than this calls it to say what comes after.
+    pub(crate) fn finish(&mut self) {
         let mut slot = lock(&self.slot);
         if slot.life == Life::Open {
             slot.life = Life::Closed;
         }
         self.signal.notify_all();
         // Wait for the owner to report the file released, so the descriptor — and
-        // any advisory lock held on it — is gone before a caller reopens the same
+        // any lock only it holds — is gone before a caller reopens the same
         // path. The wait is bounded by the device: it ends when the owner's own
         // in-flight append ends, which is the same append whose bytes are on the
         // disk under the acknowledgment the caller may never see.

@@ -1,7 +1,8 @@
 //! What a handle answers without touching the owner: its counts, its pages and its replay.
 
 use super::super::continuation::ContinuationWatermark;
-use super::super::frame::SaturatingFrom;
+use super::super::frame::{HEAD_BYTES, SaturatingFrom};
+use super::super::held::HeldReader;
 use super::super::{
     DurabilityPromise, JournalError, JournalPosition, MAX_JOURNAL_BYTES, MAX_JOURNAL_EVENTS,
 };
@@ -59,7 +60,7 @@ impl<R: Durable> RecordJournal<R> {
             .collect()
     }
 
-    /// Stream every entry of this generation from its own descriptor.
+    /// Stream every entry of this generation, read from its own place in the file.
     ///
     /// # Examples
     ///
@@ -90,16 +91,43 @@ impl<R: Durable> RecordJournal<R> {
     fn replay_from(&self, index: usize) -> Result<RecordReplay<R>, JournalError> {
         let end = self.disk_len;
         let Some(previous) = index.checked_sub(1) else {
-            return RecordReplay::open(&self.path, self.base, self.carried, 0, 0, end);
+            return Ok(RecordReplay::open(
+                self.reader(0)?,
+                self.base,
+                self.carried,
+                0,
+                0,
+                end,
+            ));
         };
         let Some(offset) = self.offsets.get(index).copied() else {
-            return RecordReplay::open(&self.path, self.position, false, index, end, end);
+            return Ok(RecordReplay::open(
+                self.reader(end)?,
+                self.position,
+                false,
+                index,
+                end,
+                end,
+            ));
         };
         let sequence = self
             .first_sequence()
             .saturating_add(u64::saturating_from(previous));
-        let from = RecordReplay::<R>::position_before(&self.path, offset, sequence)?;
-        RecordReplay::open(&self.path, from, false, index, offset, end)
+        let head_at = offset.saturating_sub(u64::saturating_from(HEAD_BYTES));
+        let from = RecordReplay::<R>::position_at(self.reader(head_at)?, sequence)?;
+        Ok(RecordReplay::open(
+            self.reader(offset)?,
+            from,
+            false,
+            index,
+            offset,
+            end,
+        ))
+    }
+
+    /// A reader of this journal's own file that starts at byte `at`.
+    fn reader(&self, at: u64) -> Result<HeldReader, JournalError> {
+        self.held.reader(at).map_err(JournalError::Storage)
     }
 }
 

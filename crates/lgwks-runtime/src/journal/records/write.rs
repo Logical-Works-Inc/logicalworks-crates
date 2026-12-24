@@ -46,7 +46,8 @@ impl<R: Durable> RecordJournal<R> {
     ) -> Result<DurableAck, JournalError> {
         let (position, frames) = self.prepare(expected_tail, record)?;
         let (expected, length) = (self.disk_len, frames.len());
-        self.storage
+        self.held
+            .storage()
             .submit(move |file, _state| commit(file, expected, &frames))
             .map_err(write_refusal)?;
         Ok(self.accept(position, length))
@@ -85,7 +86,8 @@ impl<R: Durable> RecordJournal<R> {
     ) -> Result<DurableAck, JournalError> {
         let (position, frames) = self.prepare(expected_tail, record)?;
         let (expected, length) = (self.disk_len, frames.len());
-        self.storage
+        self.held
+            .storage()
             .enqueue_awaiting(move |file, _state| commit(file, expected, &frames))
             .await
             .map_err(write_refusal)?;
@@ -137,7 +139,8 @@ impl<R: Durable> RecordJournal<R> {
         }
         if !frames.is_empty() {
             let expected = self.disk_len;
-            self.storage
+            self.held
+                .storage()
                 .submit(move |file, _state| commit(file, expected, &frames))
                 .map_err(write_refusal)?;
         }
@@ -266,7 +269,8 @@ impl<R: Durable> RecordJournal<R> {
         bound_bytes(self.disk_len, framed.len())?;
         let (expected, pause, sealed_at) = (self.disk_len, self.pause.take(), successor.clone());
         let answer = self
-            .storage
+            .held
+            .storage()
             .submit(move |file, _state| seal_on_owner(file, expected, &framed, &sealed_at, pause))
             .map_err(write_refusal)?;
         self.sealed_by = Some(successor.clone());
@@ -309,8 +313,8 @@ impl<R> RecordJournal<R> {
             lgwks_std::trace::debug!(error = ?refusal.as_ref().err(), "RecordJournal: the caller's tail is stale");
             return refusal;
         }
-        if self.storage.poisoned()
-            || self.view.metadata().map_err(JournalError::Storage)?.len() != self.disk_len
+        if self.held.storage().poisoned()
+            || self.held.len().map_err(JournalError::Storage)? != self.disk_len
         {
             let refusal = Err(JournalError::Storage(std::io::Error::new(
                 std::io::ErrorKind::InvalidData,

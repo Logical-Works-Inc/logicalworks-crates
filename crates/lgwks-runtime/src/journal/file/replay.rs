@@ -1,10 +1,11 @@
-//! Streaming replay: the read-only file view and the Replay iterator.
+//! Streaming replay: the Replay iterator over a held journal's own file.
 
+use super::super::held::HeldReader;
 #[cfg(feature = "wire")]
 use super::EffectEvent;
 #[cfg(feature = "wire")]
 use super::resolve_ambiguous_tail;
-use super::{BufReader, File, JournalError, JournalPosition, OpenOptions, Path, ReplayCursor};
+use super::{BufReader, JournalError, JournalPosition};
 #[cfg(feature = "wire")]
 use super::{Continuation, verify_frame};
 #[cfg(feature = "wire")]
@@ -15,44 +16,13 @@ use super::{
 #[cfg(feature = "wire")]
 use super::{WireError, from_bytes};
 
-/// A read-only window onto the journal's file, for the handle's own fence.///
-/// It exists so the fence can ask how long the file is without asking the
-/// storage owner, and asking the owner would mean waiting for the device
-/// before deciding whether to append at all. It cannot write: it is opened
-/// without write permission, so the owner stays the only writer even though
-/// two descriptors exist.
-pub(super) struct FileView {
-    /// The read-only descriptor.
-    file: File,
-}
-
-impl FileView {
-    /// Open a read-only descriptor onto `path`.
-    pub(super) fn read_only(path: &Path) -> Result<Self, JournalError> {
-        Ok(Self {
-            file: OpenOptions::new()
-                .read(true)
-                .open(path)
-                .map_err(JournalError::Storage)?,
-        })
-    }
-
-    /// The file's current byte length.
-    pub(super) fn len(&self) -> Result<u64, JournalError> {
-        self.file
-            .metadata()
-            .map_err(JournalError::Storage)
-            .map(|meta| meta.len())
-    }
-}
-
 /// A bounded, streaming replay of a journal file.
 ///
 /// [`FileJournal::open`](crate::journal::FileJournal::open) must materialize the complete history, because the
 /// append fence, the ladder index and the outcome index are all built from it.
 /// A caller that only needs to *fold* the record — a recovery pass, an audit, a
 /// migration — does not need that, and this is the door for it: it reads one
-/// frame at a time from its own read-only descriptor and retains at most one
+/// frame at a time from its own place in the file and retains at most one
 /// decoded event, so its memory is the largest single frame rather than the
 /// whole log.
 ///
@@ -72,8 +42,8 @@ impl FileView {
 /// is refused. So the stream is exactly [`FileJournal::events`](crate::journal::FileJournal::events) on every file of a
 /// chain, which is what lets a successor be streamed at all.
 pub struct Replay {
-    /// The streaming frame reader, on its own descriptor.
-    reader: BufReader<File>,
+    /// The streaming frame reader, at its own place in the file.
+    reader: BufReader<HeldReader>,
     /// The position the next event must chain from.
     position: JournalPosition,
     /// How many events the stream has already yielded, for the event ceiling.
@@ -103,26 +73,17 @@ impl std::fmt::Debug for Replay {
 }
 
 impl Replay {
-    /// Open a fresh read-only descriptor at `path` and stream its frames.
-    ///
-    /// # Errors
-    ///
-    /// [`JournalError::Storage`] when the file cannot be opened or seeks.
-    pub(super) fn open(path: &Path) -> Result<Self, JournalError> {
-        let mut file = OpenOptions::new()
-            .read(true)
-            .open(path)
-            .map_err(JournalError::Storage)?;
-        file.seek_read_zero()?;
-        Ok(Self {
-            reader: BufReader::new(file),
+    /// Stream the frames `reader` holds from its first byte.
+    pub(super) fn open(reader: HeldReader) -> Self {
+        Self {
+            reader: BufReader::new(reader),
             position: JournalPosition::genesis(),
             yielded: 0,
             frames: 0,
             sealed: false,
             offset: 0,
             done: false,
-        })
+        }
     }
 
     /// Read exactly one more committed event, or end the stream.

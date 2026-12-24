@@ -921,11 +921,13 @@ command = "cargo run --locked -p lgwks_deps --bin check-gate-parity"
 # host, plus (#271) the `it` tests named for their row (`_tNN`), the portable half
 # of the row map. Its JUnit report is the Windows receipt of every row that
 # `docs/acceptance/t-rows-windows.toml` names.
+# The journal modules run here too (#1443): only the Windows kernel holds a lock
+# against every other read, so only this host shows a journal its own refusal.
 [[lane]]
 id = "process-windows"
 surfaces = "local ci"
 required = false
-command = "cargo nextest run --locked -p lgwks_runtime --no-default-features --features 'process,script,ephemeral' --test process_job --test it --cargo-profile dev --profile ci --no-fail-fast -E 'binary(process_job) | test(/_t[0-9]{2}$/)'"
+command = "cargo nextest run --locked -p lgwks_runtime --no-default-features --features 'process,script,ephemeral' --test process_job --test it --cargo-profile dev --profile ci --no-fail-fast -E 'binary(process_job) | test(/_t[0-9]{2}$/) | test(/^(sim_journal_reopen|journal_writer_fence|record_journal_cli)::/) | test(=journal_continuation::seal_probe::a_kill_at_every_seal_boundary_leaves_exactly_one_authoritative_journal)'"
 ci_step = "Run the Windows containment and row tests"
 platforms = ["win32"]
 reason = "the job object is the Windows kernel's; every other host reports the lane skipped by name"

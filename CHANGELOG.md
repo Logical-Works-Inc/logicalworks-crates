@@ -30,6 +30,10 @@ breaks are listed explicitly under the crate.
 - `lgwks_std` adds `process::Command::spawn_in_job` on Windows: the process is in a job
   object from its creation, so it and what it starts die with the returned `JobChild` or
   with the launcher, and it inherits three pipes and no other handle.
+- On Windows, a `RecordJournal` or `FileJournal` that holds records reopens, streams and
+  pages them, and continues into its successor. Its own lock refused its reads (os error
+  33), and the cut of a torn tail and the flush of a successor were refused (os error 5)
+  (#1443). The format, the API and the other platforms do not change.
 
 ## lgwks_runtime 0.2.0 / lgwks_std 8.2.0
 
