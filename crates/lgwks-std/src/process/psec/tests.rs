@@ -404,7 +404,10 @@ fn a_path_windows_would_read_otherwise_is_refused_in_every_list() -> Outcome {
         denies.deny(path);
         let tree = SandboxPolicy::for_tree(path, r"C:\s");
         let scratch = SandboxPolicy::for_tree(r"C:\w", path);
-        assert!(scratch.scratch().is_err(), "{path:?} names no scratch");
+        assert!(
+            scratch.tree_and_scratch().is_err(),
+            "{path:?} names no scratch"
+        );
         for policy in [tree, scratch, writes, reads, denies] {
             assert_eq!(
                 refusal(&policy)?,
@@ -439,11 +442,150 @@ fn a_path_that_is_not_unicode_is_refused() -> Outcome {
     Ok(())
 }
 
-/// A whole volume is never granted, though it may be denied; one path is never
-/// both granted and denied, in any case or form.
+/// A name that opens a device is refused in every case and with every extension, and
+/// one that only starts like it is taken.
 #[test]
-fn a_grant_of_a_volume_or_of_a_denied_path_is_refused() -> Outcome {
+fn a_device_is_no_name_in_a_path() -> Outcome {
+    for name in [
+        "CON",
+        "con",
+        "Prn",
+        "aux",
+        "NUL",
+        "nul.txt",
+        "nul .txt",
+        "NUL.a.b",
+        "CONIN$",
+        "conout$",
+        "COM1",
+        "com9.log",
+        "COM0",
+        "LPT1",
+        "lpt0",
+        "COM\u{b9}",
+        "LPT\u{b3}.x",
+    ] {
+        for path in [format!(r"C:\a\{name}"), format!(r"C:\{name}\a")] {
+            let mut policy = SandboxPolicy::for_tree(r"C:\w", r"C:\s");
+            policy.deny(&path);
+            assert_eq!(
+                refusal(&policy)?,
+                (
+                    PathBuf::from(&path),
+                    "a name that Windows keeps for a device"
+                ),
+                "{path}"
+            );
+        }
+    }
+    for name in [
+        "CONSOLE",
+        "null",
+        "COM",
+        "COM10",
+        "COM1x",
+        "xCOM1",
+        "LPT",
+        "a.nul",
+        "auxiliary",
+        ".con",
+        "COM\u{b4}",
+    ] {
+        let mut policy = SandboxPolicy::for_tree(r"C:\w", r"C:\s");
+        policy.deny(format!(r"C:\{name}"));
+        assert!(policy.specification().is_ok(), "{name} is a plain name");
+    }
+    Ok(())
+}
+
+/// A command that may rename a folder between its grant and a rule takes the rule's
+/// folder out of it (measured, run 51643108212), so such a rule is refused for each
+/// writable grant around it. A grant's direct child is taken.
+#[test]
+fn a_rule_that_a_rename_could_leave_behind_is_refused() -> Outcome {
+    let movable = "below a folder that the command could rename, which takes it out of this rule";
+    let base = || {
+        let mut policy = SandboxPolicy::for_tree(r"C:\w\tree", r"C:\w\s");
+        policy.read_write(r"D:\cache").read_write(r"D:\cache\a\b");
+        policy
+    };
+    let both = |path: &str| {
+        let (mut denies, mut reads) = (base(), base());
+        denies.deny(path);
+        reads.read_only(path);
+        [denies, reads]
+    };
+    for path in [
+        r"C:\w\tree\nest\closed",
+        r"C:\w\tree\a\b\c",
+        r"\\?\c:\W\TREE\nest\closed",
+        r"C:\w\s\nest\closed",
+        r"D:\cache\a\closed",
+        // A direct child of the inner grant, and further down in the outer one.
+        r"D:\cache\a\b\closed",
+    ] {
+        for policy in both(path) {
+            assert_eq!(refusal(&policy)?, (PathBuf::from(path), movable), "{path}");
+        }
+    }
+    for path in [
+        r"C:\w\tree\closed",
+        r"\\?\c:\W\tree\CLOSED",
+        r"C:\w\s\closed",
+        r"D:\cache\closed",
+        r"C:\w\tree2\nest\closed",
+        r"C:\w\state\nest\closed",
+        r"C:\w",
+        r"C:\w\t",
+    ] {
+        for policy in both(path) {
+            assert!(policy.specification().is_ok(), "{path}");
+        }
+    }
+    // Inside a folder that is only read, nothing can be renamed.
+    let mut policy = base();
+    policy.read_only(r"C:\Tools").deny(r"C:\Tools\a\b\closed");
+    assert!(policy.specification().is_ok(), "below a read-only folder");
+    Ok(())
+}
+
+/// The scratch folder is apart from the tree, whatever the case and the form.
+#[test]
+fn a_scratch_folder_that_is_not_apart_from_the_tree_is_refused() -> Outcome {
+    for (tree, scratch) in [
+        (r"C:\w", r"C:\w"),
+        (r"C:\Work", r"\\?\c:\wORK"),
+        (r"C:\w", r"C:\w\scratch"),
+        (r"C:\w\É", r"C:\W\é\a\b"),
+        (r"C:\s\w", r"C:\s"),
+        (r"\\?\C:\s\a\w", r"c:\S"),
+    ] {
+        let policy = SandboxPolicy::for_tree(tree, scratch);
+        let expected = (
+            PathBuf::from(scratch),
+            "the tree itself, a folder in it or above it",
+        );
+        assert_eq!(refusal(&policy)?, expected, "{tree} and {scratch}");
+        assert!(policy.tree_and_scratch().is_err(), "{tree} and {scratch}");
+    }
+    for (tree, scratch) in [
+        (r"C:\w", r"C:\w2"),
+        (r"C:\w2", r"C:\w"),
+        (r"C:\a\w", r"C:\a\s"),
+        (r"C:\w", r"D:\w"),
+    ] {
+        let policy = SandboxPolicy::for_tree(tree, scratch);
+        assert!(policy.specification().is_ok(), "{tree} and {scratch}");
+    }
+    Ok(())
+}
+
+/// A whole volume is neither granted nor denied; one path is never both granted and
+/// denied, in any case or form.
+#[test]
+fn a_rule_for_a_volume_or_a_grant_of_a_denied_path_is_refused() -> Outcome {
     let volume = "a grant of a whole volume";
+    let denial = "a denial of a whole volume";
     let both = "both granted and denied";
     let with = |tree: &str, write: &str, read: &str, deny: &str| {
         let mut policy = SandboxPolicy::for_tree(tree, write);
@@ -458,6 +600,12 @@ fn a_grant_of_a_volume_or_of_a_denied_path_is_refused() -> Outcome {
             volume,
         ),
         (with(r"C:\t", r"C:\w", r"D:\", r"C:\d"), r"D:\", volume),
+        (with(r"C:\t", r"C:\w", r"C:\r", r"C:\"), r"C:\", denial),
+        (
+            with(r"C:\t", r"C:\w", r"C:\r", r"\\?\d:\"),
+            r"\\?\d:\",
+            denial,
+        ),
         (
             with(r"C:\Tree", r"C:\w", r"C:\r", r"c:\tREE"),
             r"C:\Tree",
@@ -472,8 +620,7 @@ fn a_grant_of_a_volume_or_of_a_denied_path_is_refused() -> Outcome {
     ] {
         assert_eq!(refusal(&policy)?, (PathBuf::from(path), why), "{policy:?}");
     }
-    let lists = read(&with(r"C:\t", r"C:\w", r"C:\r", r"C:\").specification()?)?;
-    assert_eq!(lists.deny, owned(&[r"C:\"]), "a denied volume is taken");
+
     let lists = read(&with(r"C:\d\t", r"C:\d\w", r"C:\r", r"C:\d").specification()?)?;
     assert_eq!(
         lists.read_write,
@@ -507,14 +654,15 @@ fn a_policy_past_its_size_bound_is_refused() -> Outcome {
     Ok(())
 }
 
-/// The scratch folder is named to a command as a plain path.
+/// Both folders are named to a command as plain paths.
 #[test]
-fn the_scratch_folder_loses_its_verbatim_prefix() -> Outcome {
-    for given in [r"C:\work\scratch", r"\\?\C:\work\scratch"] {
+fn the_two_folders_lose_their_verbatim_prefix() -> Outcome {
+    for front in ["", r"\\?\"] {
+        let folder = |path: &str| format!("{front}{path}");
         assert_eq!(
-            SandboxPolicy::for_tree(r"C:\w", given).scratch()?,
-            PathBuf::from(r"C:\work\scratch"),
-            "{given}"
+            SandboxPolicy::for_tree(folder(r"C:\w"), folder(r"C:\work\s")).tree_and_scratch()?,
+            (PathBuf::from(r"C:\w"), PathBuf::from(r"C:\work\s")),
+            "{front}"
         );
     }
     Ok(())

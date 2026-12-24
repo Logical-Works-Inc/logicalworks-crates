@@ -6,17 +6,29 @@ name: windows-sandbox
 # A workflow of its own, because the queue is at its limit of jobs. It is no part of
 # the queue and no required check. It is started by hand, and by a pull request that
 # touches the launch, the sandbox or this file: GitHub offers a start by hand only
-# once the file is on the default branch, and the proof is wanted before that.
+# once the file is on the default branch, and the proof is wanted before that. It
+# also runs once a week, because Windows changes under it when nothing here does.
 on:
   workflow_dispatch:
+  schedule:
+    - cron: "43 4 * * 2"
   pull_request:
     paths:
+      - ".github/actions/hosted-rust/**"
       - ".github/workflows/windows-sandbox.yml"
+      - "Cargo.lock"
+      - "crates/lgwks-std/Cargo.toml"
+      - "crates/lgwks-std/src/process.rs"
       - "crates/lgwks-std/src/process/command.rs"
+      - "crates/lgwks-std/src/process/command/**"
       - "crates/lgwks-std/src/process/command_line.rs"
+      - "crates/lgwks-std/src/process/command_line/**"
       - "crates/lgwks-std/src/process/psec.rs"
+      - "crates/lgwks-std/src/process/psec/**"
+      - "crates/lgwks-std/src/process/wait.rs"
       - "crates/lgwks-std/src/process/windows.rs"
       - "crates/lgwks-std/src/process/windows/**"
+      - "rust-toolchain.toml"
 
 permissions:
   contents: read

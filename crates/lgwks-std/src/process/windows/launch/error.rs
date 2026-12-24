@@ -5,8 +5,8 @@ use std::fmt;
 use std::io;
 use std::path::PathBuf;
 
-/// Why a process was not started in a job. Nothing it names is running, except
-/// where [`LaunchError::Os`] says that a stop was refused.
+/// Why a process was not started in a job. Nothing of it runs. Nothing of it is left
+/// either, except where [`LaunchError::NotStopped`] says so.
 ///
 /// ```no_run
 /// use lgwks_std::process::{Command, LaunchError};
@@ -46,8 +46,16 @@ pub enum LaunchError {
     /// Windows made the process outside its sandbox. It was stopped before it
     /// ran an instruction.
     NotConfined,
-    /// The operating system refused a step. When the step is stopping a process
-    /// that was not let run, that process may still exist, suspended.
+    /// A process was made, was not let run because of `cause`, and could not be
+    /// stopped. It may still exist, suspended. In a sandbox it ends with the
+    /// sandbox.
+    NotStopped {
+        /// Why it was not let run.
+        cause: Box<LaunchError>,
+        /// Why it was not stopped.
+        source: io::Error,
+    },
+    /// The operating system refused a step.
     Os {
         /// The step.
         action: &'static str,
@@ -74,6 +82,10 @@ impl fmt::Display for LaunchError {
             }
             Self::NotConfined => formatter
                 .write_str("Windows made the process outside its sandbox, so it was stopped"),
+            Self::NotStopped { ref source, .. } => write!(
+                formatter,
+                "a process that was not let run could not be stopped ({source})"
+            ),
             Self::Os { action, .. } => write!(formatter, "{action} failed"),
         }
     }
@@ -81,10 +93,17 @@ impl fmt::Display for LaunchError {
 
 impl std::error::Error for LaunchError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        if let Self::Os { ref source, .. } = *self {
-            Some(source)
-        } else {
-            None
+        match *self {
+            // The first cause: the message holds the other one.
+            Self::NotStopped { ref cause, .. } => Some(cause.as_ref()),
+            Self::Os { ref source, .. } => Some(source),
+            Self::Program { .. }
+            | Self::Argument { .. }
+            | Self::Environment { .. }
+            | Self::Directory { .. }
+            | Self::StreamChosen
+            | Self::NotInJob
+            | Self::NotConfined => None,
         }
     }
 }
@@ -99,7 +118,9 @@ impl From<LaunchError> for io::Error {
             | LaunchError::Directory { .. }
             | LaunchError::StreamChosen => io::ErrorKind::InvalidInput,
             LaunchError::NotInJob | LaunchError::NotConfined => io::ErrorKind::Other,
-            LaunchError::Os { ref source, .. } => source.kind(),
+            LaunchError::NotStopped { ref source, .. } | LaunchError::Os { ref source, .. } => {
+                source.kind()
+            }
         };
         Self::new(kind, error)
     }

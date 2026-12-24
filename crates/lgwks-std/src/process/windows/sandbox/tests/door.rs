@@ -42,6 +42,11 @@ fn a_command_named_for_a_sandbox_is_made_in_that_sandbox() -> Outcome {
         let asked = state.asked.clone().unwrap_or_default();
         assert_eq!(asked.application, PROGRAM, "the program");
         assert_eq!(
+            asked.directory.as_deref(),
+            Some(r"C:\work\tree"),
+            "it starts in its tree"
+        );
+        assert_eq!(
             (asked.jobs, asked.sandboxes),
             (Vec::new(), vec![sandbox.environment.handle().addr()]),
             "the creating call names this sandbox"

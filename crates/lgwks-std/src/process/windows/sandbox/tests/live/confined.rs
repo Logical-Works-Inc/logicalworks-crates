@@ -254,7 +254,7 @@ fn hold_a_child(before_its_job: bool) -> Result<(), Failure> {
     say("up")?;
     io::stdin().read_exact(&mut [0])?;
     let command = place.part_of(place.program(), "rests");
-    let text = StartText::of(&command, true, Some(sandbox.scratch()))?;
+    let text = StartText::of(&command, true, Some(sandbox.folders()))?;
     let ends = [io::pipe()?, io::pipe()?, io::pipe()?].map(|pipe| pipe.0);
     let api = if before_its_job {
         &HELD_UNASSIGNED

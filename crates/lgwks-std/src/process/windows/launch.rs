@@ -249,6 +249,15 @@ fn failed<T>(api: &Api, action: &'static str) -> Result<T, LaunchError> {
     refused(step(action)((api.kernel.last_error)()))
 }
 
+/// The folders of a sandbox that a start names to its command.
+#[derive(Clone, Copy)]
+pub(super) struct Folders<'sandbox> {
+    /// Where the command starts, unless its caller named a directory.
+    pub(super) tree: &'sandbox Path,
+    /// What its variables name.
+    pub(super) scratch: &'sandbox Path,
+}
+
 /// What the caller asked for, encoded: each text ends in a NUL.
 pub(super) struct StartText {
     /// The program's absolute path, so no search path is read.
@@ -263,12 +272,11 @@ pub(super) struct StartText {
 
 impl StartText {
     /// What `command` asks for. `cleared` says that it inherits no variable,
-    /// which `std` does not tell. `scratch` is the scratch folder of the sandbox
-    /// it is for.
+    /// which `std` does not tell. `folders` are those of the sandbox it is for.
     pub(super) fn of(
         command: &std::process::Command,
         cleared: bool,
-        scratch: Option<&Path>,
+        folders: Option<Folders<'_>>,
     ) -> Result<Self, LaunchError> {
         let mut application = program(command.get_program())?;
         let arguments: Vec<Vec<u16>> = command.get_args().map(wide).collect();
@@ -292,8 +300,8 @@ impl StartText {
             .get_envs()
             .map(|(name, change)| (wide(name), change.map(wide)))
             .collect();
-        if let Some(folder) = scratch {
-            for_a_sandbox(&mut changes, cleared, folder)?;
+        if let Some(sandbox) = folders {
+            for_a_sandbox(&mut changes, cleared, sandbox.scratch)?;
         }
         let environment = match environment_block(
             inherited
@@ -310,7 +318,13 @@ impl StartText {
                 });
             }
         };
-        let directory = command.get_current_dir().map(directory).transpose()?;
+        // Without a directory of its own a command starts where this process is,
+        // which no policy names. A sandboxed one starts in its tree.
+        let directory = command
+            .get_current_dir()
+            .or(folders.map(|sandbox| sandbox.tree))
+            .map(directory)
+            .transpose()?;
         Ok(Self {
             application,
             line,
@@ -777,8 +791,13 @@ impl Contained {
             }),
             Err(refusal) => {
                 // In the job or not, it has run nothing and is not left behind.
-                stop(&made.process).map_err(step("stopping a process that was not let run"))?;
-                Err(refusal)
+                match stop(&made.process) {
+                    Ok(()) => Err(refusal),
+                    Err(source) => refused(LaunchError::NotStopped {
+                        cause: Box::new(refusal),
+                        source,
+                    }),
+                }
             }
         }
     }

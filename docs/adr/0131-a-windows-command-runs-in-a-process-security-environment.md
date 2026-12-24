@@ -29,9 +29,21 @@ fact holds for that build alone. ADR 0130 starts a process in a job, and its lau
 - **There is no fallback.** No path starts a sandboxed command another way. Where the calls, version 1.1 of the policy or
   the enforcement of denied and listed folders are missing, the answer is `SandboxError::Unavailable`. Its message names
   the first Windows builds that have them, from Microsoft's support table. The API is asked, not the build number.
-- **The network is always denied.** The policy has no setting for it.
+- **The network is always denied.** The policy has no setting for it. What was measured of that is below.
 - **A policy names folders.** The tree and a scratch folder are written, others are read, written or denied. A state
-  directory is denied beside the workspaces. A folder denied inside a granted one is closed (measured).
+  directory is denied beside the workspaces. The scratch folder lies apart from the tree.
+- **A rule follows a name, not a folder** (CWE-41, CWE-367). Run 51643108212 on build 26200.10251 denied
+  `tree\nest\closed`. A command renamed `tree\nest` and then read and changed the denied file through the new path. It did
+  the same through the scratch folder, within one command and across two. So a denied or read-only path in a writable
+  grant has to be the grant's direct child, for each writable grant around it. Any other is refused before Windows is
+  asked. Denied direct children held in that run: Windows refused to rename one, to make an absent one, and to link to
+  what is in it.
+- **No rule names a whole volume.** Microsoft says that a grant of a volume's root does not reach the folders below it
+  (`microsoft/mxc`, `docs/schema.md`). A denial of one was not measured, so it is refused as well. Device names are too.
+- **A command starts in its tree** unless its caller names a directory, and not where the launcher is.
+- **The launcher is no AppContainer.** The token check says "an AppContainer", not which one. A launcher that is in one is
+  refused with `SandboxError::LauncherConfined`, so its children's tokens can only come from the environment.
+- **A plain and a sandboxed start are two functions.** No optional sandbox is passed on the way, so none can be left out.
 - **Listing is asked for.** `list_above_tree` lets the folders above the tree be listed. Windows lists recursively, so
   that shows names on the whole volume, except below a denied folder (measured). Git needs it in some places only.
 - **Nothing is inherited.** A command whose environment was not cleared is refused, and so is one without `SystemRoot`.
@@ -61,14 +73,22 @@ Making an environment costs about 23 ms at the median, and a start in one 6 to 9
 A folder whose access list names `ALL APPLICATION PACKAGES` is readable without a grant, unless it is denied. That is
 Windows' rule (`microsoft/mxc`, `docs/backends/process-container/filesystem.md`).
 
-The token check says "an AppContainer", not which one. A launcher that is itself in an AppContainer could pass it with a
-child outside the environment. No such launcher is known.
+Commands of one sandbox are not kept apart: they share its tree and its scratch folder. The launcher opens the program
+with its own rights, so the policy does not decide which program may be named.
 
-If Windows refuses even the stop of a process that was not let run, `LaunchError::Os` says so. Closing the environment
-then ends it.
+If Windows refuses even the stop of a process that was not let run, `LaunchError::NotStopped` says so and keeps the first
+cause. Closing the environment then ends it.
 
-Unproven: whether a UDP datagram leaves; any x64 Windows 11; whether the environment's handle can be inherited by a start
-that another crate makes.
+Measured of the network: TCP over IPv4 to the internet is refused; TCP and UDP on `127.0.0.1` and `::1` do not get
+through, and a listening command is not reached from outside.
+
+Not proven yet:
+
+- whether a UDP datagram to another machine leaves, because Windows reports the send as done;
+- whether a command can move its whole tree into its scratch folder, or the scratch folder into the tree;
+- whether a read-only direct child holds as a denied one does (`live::confined::escape` asks this and the one above);
+- any x64 Windows 11;
+- whether the environment's handle can be inherited by a start that another crate makes.
 
 ## Correspondence
 
@@ -79,11 +99,12 @@ INV-STD-SANDBOX-1 and, for the bytes of a policy, INV-STD-SANDBOX-SPEC-1.
 
 `process::windows::sandbox::tests` drives every call against stand-ins under Miri (lane `miri-unsafe`). It fails each call
 in turn, ignores the job and the sandbox, and requires that the child never ran and every handle was closed once.
-`windows-latest` has no such API. Its lane `windows-launch` says so and requires the typed refusal, so an image that
+`Command::spawn_in_sandbox` itself is driven on the same stand-ins (`tests::door`), in the lane `windows-launch`.
+`windows-latest` has no such API. That lane says so and requires the typed refusal, so an image that
 gains the API fails the lane instead of skipping.
 
 The confinement tests (`live::confined`) need Windows 11. The queue is at its limit of jobs, so they run in a workflow of
-their own, `windows-sandbox.yml` on `windows-11-arm`, by hand and on a pull request that touches these files. It is not a
-required check. Each refusal there has a control outside the sandbox that gets through.
+their own, `windows-sandbox.yml` on `windows-11-arm`: weekly, by hand and on a pull request that touches these files. It
+is not a required check. Each refusal there has a control outside the sandbox that gets through.
 On build 26200.10251 (run 51639556067) 90 of 91 passed. The last one used a handle that it had not inherited, and Windows
 ended it with `STATUS_INVALID_HANDLE`. The test now accepts that end.

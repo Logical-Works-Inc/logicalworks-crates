@@ -13,7 +13,7 @@
 //! under the convention of 2026-10-12 (INV-STD-UNSAFE-1). The isolation is this
 //! file, as in the modules beside it:
 //!
-//! - one `extern "system"` block, with two functions of `kernel32` and two of
+//! - one `extern "system"` block, with three functions of `kernel32` and two of
 //!   `advapi32`; the four of `processmodel.dll` are pointers found through them;
 //! - every call goes through [`Api`], a table of function pointers, or through the
 //!   [`Exports`] it found, so the tests drive these exact `unsafe` call sites
@@ -26,6 +26,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use super::launch::Folders;
 use super::{Bool, Handle, Owned};
 use crate::process::psec::{PolicyRefusal, SandboxPolicy};
 
@@ -94,6 +95,8 @@ pub(super) struct Api {
     load_library: unsafe extern "system" fn(*const u16, Handle, u32) -> Handle,
     /// `GetProcAddress(library, name)`.
     find_export: unsafe extern "system" fn(Handle, *const u8) -> Option<Export>,
+    /// `GetCurrentProcess()`.
+    this_process: unsafe extern "system" fn() -> Handle,
     /// `OpenProcessToken(process, access, token)`.
     open_token: unsafe extern "system" fn(Handle, u32, *mut Handle) -> Bool,
     /// `GetTokenInformation(token, class, info, length, returned)`.
@@ -111,6 +114,8 @@ unsafe extern "system" {
     fn load_library_ex_w(name: *const u16, reserved: Handle, flags: u32) -> Handle;
     #[link_name = "GetProcAddress"]
     fn get_proc_address(library: Handle, name: *const u8) -> Option<Export>;
+    #[link_name = "GetCurrentProcess"]
+    fn get_current_process() -> Handle;
     #[link_name = "OpenProcessToken"]
     fn open_process_token(process: Handle, access: u32, token: *mut Handle) -> Bool;
     #[link_name = "GetTokenInformation"]
@@ -128,6 +133,7 @@ pub(super) const NATIVE: Api = Api {
     launch: super::launch::NATIVE,
     load_library: load_library_ex_w,
     find_export: get_proc_address,
+    this_process: get_current_process,
     open_token: open_process_token,
     token_information: get_token_information,
 };
@@ -159,6 +165,9 @@ pub enum SandboxError {
     },
     /// An administrator's policy forbids it on this machine.
     BlockedByPolicy,
+    /// This process itself runs in an `AppContainer`. What it starts can be in one
+    /// too, so the question by which a start proves its sandbox would prove nothing.
+    LauncherConfined,
     /// A path of the policy is not one it can hold.
     Path {
         /// The path, as the caller named it.
@@ -189,6 +198,10 @@ impl fmt::Display for SandboxError {
             Self::BlockedByPolicy => {
                 formatter.write_str("an administrator's policy forbids the sandbox")
             }
+            Self::LauncherConfined => formatter.write_str(
+                "this process runs in an AppContainer itself, so it cannot prove that a command \
+                 it starts is in a sandbox of its own",
+            ),
             Self::Path { ref path, why } => {
                 write!(
                     formatter,
@@ -218,6 +231,7 @@ impl From<SandboxError> for io::Error {
         let kind = match error {
             SandboxError::Unavailable { .. } => io::ErrorKind::Unsupported,
             SandboxError::BlockedByPolicy => io::ErrorKind::PermissionDenied,
+            SandboxError::LauncherConfined => io::ErrorKind::Other,
             SandboxError::Path { .. } | SandboxError::TooLarge => io::ErrorKind::InvalidInput,
             SandboxError::Os { ref source, .. } => source.kind(),
         };
@@ -276,6 +290,22 @@ struct Exports {
 }
 
 impl Exports {
+    /// The calls, where this process can make a sandbox and later prove that a
+    /// command is in it.
+    fn usable(api: &Api) -> Result<Self, SandboxError> {
+        let exports = Self::find(api)?;
+        // SAFETY: the call takes nothing and answers a constant that needs no close.
+        let this_process = unsafe { (api.this_process)() };
+        match in_app_container(api, this_process) {
+            Ok(false) => Ok(exports),
+            Ok(true) => refused(SandboxError::LauncherConfined),
+            Err(source) => refused(SandboxError::Os {
+                action: "asking whether this process is confined itself",
+                source,
+            }),
+        }
+    }
+
     /// Find the calls and ask whether they enforce what a policy says.
     ///
     /// The library is never let go, so a pointer into it stays good.
@@ -374,6 +404,40 @@ fn enforces(version: Version, support: Support) -> Result<(), SandboxError> {
     Ok(())
 }
 
+/// Whether the kernel says that `process`, an open handle or the constant that
+/// means this process, runs with an `AppContainer` token.
+fn in_app_container(api: &Api, process: Handle) -> io::Result<bool> {
+    let kernel = &api.launch.kernel;
+    let mut token: Handle = std::ptr::null_mut();
+    // SAFETY: `process` is open with every right its creation gave, or means this
+    // process; `token` is a live out-pointer.
+    let opened = unsafe { (api.open_token)(process, TOKEN_QUERY, &raw mut token) };
+    if opened == 0 {
+        return super::refused((kernel.last_error)(), "OpenProcessToken");
+    }
+    let token = Owned {
+        api: kernel,
+        handle: token,
+    };
+    let mut inside: u32 = 0;
+    let mut returned: u32 = 0;
+    // SAFETY: `token` is open with `TOKEN_QUERY`; `inside` is a live `DWORD` of the
+    // four bytes named, and `returned` another.
+    let read = unsafe {
+        (api.token_information)(
+            token.handle,
+            TOKEN_IS_APP_CONTAINER,
+            (&raw mut inside).cast::<c_void>(),
+            u32::BITS.div_ceil(u8::BITS),
+            &raw mut returned,
+        )
+    };
+    if read == 0 {
+        return super::refused((kernel.last_error)(), "GetTokenInformation");
+    }
+    Ok(inside != 0)
+}
+
 /// A process security environment, closed once when dropped. Closing it ends every
 /// process still in it.
 pub(super) struct Environment {
@@ -413,7 +477,7 @@ impl Drop for Environment {
 impl Environment {
     /// Make the environment `specification` describes.
     pub(super) fn new(api: &'static Api, specification: &[u8]) -> Result<Self, SandboxError> {
-        let exports = Exports::find(api)?;
+        let exports = Exports::usable(api)?;
         let Ok(size) = u32::try_from(specification.len()) else {
             return refused(SandboxError::TooLarge);
         };
@@ -458,46 +522,29 @@ impl Environment {
     }
 
     /// Whether the kernel says that `process` runs with an `AppContainer` token,
-    /// as every process of an environment does (measured, larry's ADR 0272).
+    /// as every process of an environment does (measured, larry's ADR 0272). The
+    /// process that asks has none itself, so its child's came from the creating call.
     pub(super) fn confines(&self, process: &Owned<'_>) -> io::Result<bool> {
-        let kernel = &self.api.launch.kernel;
-        let mut token: Handle = std::ptr::null_mut();
-        // SAFETY: `process` is open with every right its creation gave; `token`
-        // is a live out-pointer.
-        let opened = unsafe { (self.api.open_token)(process.handle, TOKEN_QUERY, &raw mut token) };
-        if opened == 0 {
-            return super::refused((kernel.last_error)(), "OpenProcessToken");
-        }
-        let token = Owned {
-            api: kernel,
-            handle: token,
-        };
-        let mut inside: u32 = 0;
-        let mut returned: u32 = 0;
-        // SAFETY: `token` is open with `TOKEN_QUERY`; `inside` is a live `DWORD`
-        // of the four bytes named, and `returned` another.
-        let read = unsafe {
-            (self.api.token_information)(
-                token.handle,
-                TOKEN_IS_APP_CONTAINER,
-                (&raw mut inside).cast::<c_void>(),
-                u32::BITS.div_ceil(u8::BITS),
-                &raw mut returned,
-            )
-        };
-        if read == 0 {
-            return super::refused((kernel.last_error)(), "GetTokenInformation");
-        }
-        Ok(inside != 0)
+        in_app_container(self.api, process.handle)
     }
 }
 
 /// A sandbox made from one [`SandboxPolicy`], for any number of commands, one after
 /// another or at once. [`Command::spawn_in_sandbox`] starts them.
 ///
-/// The network is always denied: no policy can allow it. Making a sandbox costs more
-/// than a start in one (23 ms at the median on one machine, larry's ADR 0272), so
-/// keep it for commands of the same policy.
+/// Making a sandbox costs more than a start in one (23 ms at the median on one
+/// machine, larry's ADR 0272), so keep it for commands of the same policy.
+///
+/// **The network.** Every policy denies it and none can allow it. Measured on Windows
+/// 11 build 26200 (larry's ADR 0272): a TCP connection over IPv4 to the internet is
+/// refused, and TCP and UDP on `127.0.0.1` and `::1` do not get through. **Not
+/// measured:** whether a UDP datagram to another machine leaves. Windows reports such
+/// a send as done, so do not count on it that none leaves.
+///
+/// **Commands of one sandbox are not kept apart.** They hold the same rights on the
+/// same tree and scratch folder, one after another or at once, so one can read and
+/// change what another left there. Commands that must not meet need a sandbox and
+/// folders each.
 ///
 /// **Dropping it** ends no command that still runs: each [`JobChild`] keeps the
 /// sandbox open and dies as its own type says. The sandbox is closed once, after the
@@ -531,6 +578,8 @@ impl Environment {
 pub struct Sandbox {
     /// The environment, shared with each command in it.
     environment: Arc<Environment>,
+    /// The policy's tree, where a command starts that names no directory.
+    tree: PathBuf,
     /// The policy's scratch folder, as a variable names it.
     scratch: PathBuf,
 }
@@ -547,10 +596,11 @@ impl Sandbox {
     ///
     /// # Errors
     ///
-    /// [`SandboxError::Unavailable`] where Windows has no such sandbox, and the
-    /// operating system's refusal otherwise.
+    /// [`SandboxError::Unavailable`] where Windows has no such sandbox,
+    /// [`SandboxError::LauncherConfined`] where this process is in one of the kind
+    /// itself, and the operating system's refusal otherwise.
     pub fn support() -> Result<(), SandboxError> {
-        Exports::find(&NATIVE).map(|_exports| ())
+        Exports::usable(&NATIVE).map(|_exports| ())
     }
 
     /// A sandbox that grants what `policy` says and nothing else.
@@ -581,12 +631,13 @@ impl Sandbox {
             Ok(bytes) => bytes,
             Err(refusal) => return unwritable(refusal),
         };
-        let scratch = match policy.scratch() {
-            Ok(folder) => folder,
+        let (tree, scratch) = match policy.tree_and_scratch() {
+            Ok(folders) => folders,
             Err(refusal) => return unwritable(refusal),
         };
         Ok(Self {
             environment: Arc::new(Environment::new(api, &specification)?),
+            tree,
             scratch,
         })
     }
@@ -608,6 +659,14 @@ impl Sandbox {
     #[must_use]
     pub fn scratch(&self) -> &Path {
         &self.scratch
+    }
+
+    /// The folders a start names to its command.
+    pub(super) fn folders(&self) -> Folders<'_> {
+        Folders {
+            tree: &self.tree,
+            scratch: &self.scratch,
+        }
     }
 
     /// The environment, for one more command.

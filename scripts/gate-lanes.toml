@@ -964,7 +964,7 @@ reason = "the job object and the creating call are the Windows kernel's; every o
 # ADR 0131 on a Windows that has the sandbox, executed: what a confined command
 # reaches, and what a killed launcher leaves. The merge queue's Windows image lacks
 # the sandbox and the queue is at its limit of jobs, so no job of ci.yml runs this:
-# `.github/workflows/windows-sandbox.yml` does, on `windows-11-arm`, by hand and on a
+# `.github/workflows/windows-sandbox.yml` does, on `windows-11-arm`, weekly, by hand and on a
 # pull request that touches the launch or the sandbox. These tests fail, and do not
 # skip, on a Windows without it. The plain launch is asked again there, on ARM64.
 [[lane]]

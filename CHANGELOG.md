@@ -36,8 +36,12 @@ breaks are listed explicitly under the crate.
   (#1443). The format, the API and the other platforms do not change.
 - `lgwks_std` adds `process::Sandbox`, `SandboxPolicy`, `SandboxError` and
   `process::Command::spawn_in_sandbox` on Windows 11: a command reaches only the folders its
-  policy grants and no network, and runs only once the kernel says that it is confined. A
-  Windows without the sandbox refuses by type and starts nothing.
+  policy grants, and runs only once the kernel says that it is confined. Its policy denies the
+  network: TCP to the internet and TCP and UDP on the same machine were measured closed, and
+  whether a UDP datagram to another machine leaves was not measured. A denied or read-only
+  path deeper in a writable folder than its direct child is refused, because a command that
+  renames a folder above it takes it out of its rule. A Windows without the sandbox refuses
+  by type and starts nothing.
 
 ## lgwks_runtime 0.2.0 / lgwks_std 8.2.0
 

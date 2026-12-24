@@ -214,7 +214,7 @@ pub(in crate::process) fn spawn_confined(
     cleared: bool,
     sandbox: &Sandbox,
 ) -> Result<JobChild, LaunchError> {
-    let text = StartText::of(command, cleared, Some(sandbox.scratch()))?;
+    let text = StartText::of(command, cleared, Some(sandbox.folders()))?;
     let environment = sandbox.environment();
     let api = environment.launches_with();
     piped(|ends| Contained::start_confined(api, text, ends, environment))

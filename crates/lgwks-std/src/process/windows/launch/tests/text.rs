@@ -3,6 +3,16 @@
 
 use super::*;
 
+/// What a test here fails with.
+type Failure = Box<dyn std::error::Error>;
+/// The folders of a sandbox.
+fn folders() -> Folders<'static> {
+    Folders {
+        tree: Path::new(r"C:\t"),
+        scratch: Path::new(r"C:\s"),
+    }
+}
+
 #[test]
 fn a_command_is_read_whole() -> Outcome {
     let mut command = std::process::Command::new(r"C:\tools\.\git.exe");
@@ -113,11 +123,41 @@ fn sandboxed(
 ) -> Result<String, Box<dyn std::error::Error>> {
     let mut command = std::process::Command::new(r"C:\tools\git.exe");
     command.envs(variables.iter().copied());
-    match StartText::of(&command, cleared, Some(Path::new(r"C:\s"))) {
+    match StartText::of(&command, cleared, Some(folders())) {
         Ok(text) => Ok(String::from_utf16(&text.environment)?.replace('\0', "|")),
         Err(LaunchError::Environment { why }) => Ok(why.to_owned()),
         Err(other) => Err(other.into()),
     }
+}
+
+/// This process may be anywhere, so a sandboxed command does not start where it is.
+#[test]
+fn a_sandboxed_command_starts_in_its_tree_unless_told_otherwise() -> Outcome {
+    let start = |named: Option<&str>, sandbox| -> Result<Option<String>, Failure> {
+        let mut command = std::process::Command::new(r"C:\tools\git.exe");
+        command.env("SystemRoot", r"C:\Windows");
+        if let Some(folder) = named {
+            command.current_dir(folder);
+        }
+        let text = StartText::of(&command, true, sandbox)?;
+        Ok(text
+            .directory
+            .map(|units| String::from_utf16(&units))
+            .transpose()?)
+    };
+    let below = r"C:\t\below";
+    assert_eq!(
+        start(None, Some(folders()))?.as_deref(),
+        Some("C:\\t\0"),
+        "none named"
+    );
+    assert_eq!(
+        start(Some(below), Some(folders()))?.as_deref(),
+        Some("C:\\t\\below\0"),
+        "one named"
+    );
+    assert_eq!(start(None, None)?, None, "a plain start is left as it was");
+    Ok(())
 }
 
 /// The scratch folder is what the three variables name, whatever the caller set,

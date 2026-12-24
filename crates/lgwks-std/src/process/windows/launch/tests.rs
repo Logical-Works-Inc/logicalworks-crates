@@ -59,7 +59,7 @@ pub(in crate::process::windows) struct Asked {
     /// The environment block's units, without the closing NUL of the block.
     pub(in crate::process::windows) environment: String,
     /// The directory.
-    directory: Option<String>,
+    pub(in crate::process::windows) directory: Option<String>,
     /// Whether handles are inherited, and the creation flags.
     inherit_and_flags: (Bool, u32),
     /// The addresses of the three streams.
@@ -877,10 +877,8 @@ fn sim_any_calls_failing_leave_at_most_a_named_child_that_never_ran() -> Outcome
         let started_ok = started.is_ok();
         let stop_refused = matches!(
             started,
-            Err(LaunchError::Os {
-                action: "stopping a process that was not let run",
-                ..
-            })
+            Err(LaunchError::NotStopped { ref cause, .. })
+                if matches!(**cause, LaunchError::NotInJob | LaunchError::Os { .. })
         );
         drop(started);
         if let Some(made) = kernel(|state| state.made) {

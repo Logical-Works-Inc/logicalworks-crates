@@ -18,6 +18,9 @@ use std::path::{Path, PathBuf};
 
 use super::command_line::folded;
 
+/// The names Windows gives to devices.
+mod device;
+
 #[cfg(test)]
 mod tests;
 
@@ -28,6 +31,11 @@ const VERSION: (u16, u16) = (1, 1);
 /// Every user-interface limit a job object has (`JOB_OBJECT_UILIMIT_*`, with
 /// input injection and the input method): the value MXC sends by default.
 const UI_RESTRICTIONS: u64 = 0x3FF;
+/// `\` as a path's 16-bit unit.
+const SEPARATOR: u16 = 0x5C;
+/// Why a rule further down in a writable folder is refused.
+const MOVABLE: &str =
+    "below a folder that the command could rename, which takes it out of this rule";
 /// The most bytes one specification takes.
 const MAX_SPECIFICATION: usize = 1 << 20;
 
@@ -100,8 +108,9 @@ fn refused_path<T>(path: &Path, why: &'static str) -> Result<T, PolicyRefusal> {
     })
 }
 
-/// What a command in a [`Sandbox`](crate::process::Sandbox) may reach. The
-/// network has no setting: it is always denied.
+/// What a command in a [`Sandbox`](crate::process::Sandbox) may reach. The network
+/// has no setting: every policy denies it. [`Sandbox`](crate::process::Sandbox) says
+/// what of that was measured, and that UDP to another machine was not.
 ///
 /// ```no_run
 /// use lgwks_std::process::SandboxPolicy;
@@ -112,12 +121,29 @@ fn refused_path<T>(path: &Path, why: &'static str) -> Result<T, PolicyRefusal> {
 /// Every path is absolute, on a drive, and already resolved by the caller: a
 /// link, a short name (`PROGRA~1`) or a mapped drive is another name for a
 /// folder, and no rule here sees through it. A `\\?\` in front is taken.
+/// [`Sandbox::new`](crate::process::Sandbox::new) refuses every other spelling and
+/// changes none: `/` between names, a doubled or a trailing `\`, `.` and `..`, a name
+/// that ends in a dot or a space, and a device's name such as `NUL` or `COM1.log`.
+///
+/// No path may be a whole volume, neither granted nor denied. Microsoft says that a
+/// grant of a volume's root does not reach the folders below it (`microsoft/mxc`,
+/// `docs/schema.md`). A denial that did the same would look like protection and be
+/// none, so deny the folders themselves.
 ///
 /// What nobody grants is unreadable, and its names do not show, with one
 /// exception that is Windows' own: a folder whose access list names `ALL
 /// APPLICATION PACKAGES`, as much of `C:\Windows` does, is open to every sandbox
 /// until it is denied (`microsoft/mxc`, `docs/backends/process-container/
 /// filesystem.md`).
+///
+/// **Rules follow names, not folders** (CWE-41, CWE-367). A command that may rename a
+/// folder takes everything in it to a new name, for which there is no rule. Measured on
+/// Windows 11 build 26200: with `tree\nest\closed` denied, a command renamed
+/// `tree\nest`, then read and changed the denied file (ADR 0131). So a denied or a
+/// read-only path inside a folder that may be written has to be that folder's direct
+/// child. [`Sandbox::new`](crate::process::Sandbox::new) refuses one further down, for
+/// each writable folder around it. The safest place for what a command must not reach
+/// is outside every writable folder.
 ///
 /// Denying a folder does not cancel a grant below it: Windows keeps the closer rule. So a state
 /// directory may be denied above the workspaces in it, but a tool that lists the
@@ -144,7 +170,8 @@ impl SandboxPolicy {
     /// Read and write `tree` and `scratch`, and nothing else.
     ///
     /// `scratch` is a folder of the caller's own for this sandbox, outside the
-    /// tree. Windows leaves folders of its own in it
+    /// tree: one that is the tree, holds it or lies in it is refused by
+    /// [`Sandbox::new`](crate::process::Sandbox::new). Windows leaves folders of its own in it
     /// ([`Sandbox`](crate::process::Sandbox) says which), so the caller makes it
     /// before the first command and removes it with everything in it at the end.
     ///
@@ -177,7 +204,8 @@ impl SandboxPolicy {
     }
 
     /// Read `path` with everything below it, never write it. A program and what
-    /// it loads need this: nothing is readable that is not granted.
+    /// it loads need this: nothing is readable that is not granted. In a folder
+    /// that may be written it has to be a direct child, as in [`Self::deny`].
     ///
     /// ```no_run
     /// use lgwks_std::process::SandboxPolicy;
@@ -189,8 +217,9 @@ impl SandboxPolicy {
         self
     }
 
-    /// Deny `path`, inside a granted or a listed folder too. A folder granted
-    /// below it stays granted.
+    /// Deny `path`, inside a listed folder too, and inside a granted one. In one that
+    /// may be written it has to be a direct child ([`SandboxPolicy`] says why). A
+    /// folder granted below it stays granted. A whole volume is refused, as in a grant.
     ///
     /// ```no_run
     /// use lgwks_std::process::SandboxPolicy;
@@ -220,27 +249,34 @@ impl SandboxPolicy {
         self
     }
 
-    /// The scratch folder without a `\\?\` in front, as a variable names it.
+    /// The tree and the scratch folder without a `\\?\` in front, as a start names
+    /// them.
     ///
     /// # Errors
     ///
-    /// As [`Self::specification`], for this one path.
-    pub(super) fn scratch(&self) -> Result<PathBuf, PolicyRefusal> {
-        drive_path(&self.scratch).map(PathBuf::from)
+    /// As [`Self::specification`], for these two paths.
+    pub(super) fn tree_and_scratch(&self) -> Result<(PathBuf, PathBuf), PolicyRefusal> {
+        let tree = drive_path(&self.tree)?;
+        let scratch = drive_path(&self.scratch)?;
+        if holds(&tree, &scratch) || holds(&scratch, &tree) {
+            return refused_path(&self.scratch, "the tree itself, a folder in it or above it");
+        }
+        Ok((PathBuf::from(tree), PathBuf::from(scratch)))
     }
 
     /// The policy as the bytes `CreateProcessSecurityEnvironment` reads.
     ///
     /// # Errors
     ///
-    /// A path that is not an absolute drive path of plain names, a grant of a
-    /// whole volume, a path both granted and denied, and a policy past the
-    /// size bound.
+    /// A path that is not an absolute drive path of plain names, a whole volume, a
+    /// path both granted and denied, a scratch folder that is not apart from the
+    /// tree, a rule that a rename could leave behind, and a policy past the size
+    /// bound.
     pub(super) fn specification(&self) -> Result<Vec<u8>, PolicyRefusal> {
         let denied = self
             .deny
             .iter()
-            .map(|path| drive_path(path))
+            .map(|path| below_a_volume(path, "a denial of a whole volume"))
             .collect::<Result<Vec<_>, _>>()?;
         let denied_keys: BTreeSet<Vec<u16>> = denied.iter().map(|path| key(path)).collect();
         let grant = |path: &PathBuf| granted(path, &denied_keys);
@@ -266,6 +302,17 @@ impl SandboxPolicy {
             .iter()
             .map(grant)
             .collect::<Result<Vec<_>, _>>()?;
+        self.tree_and_scratch()?;
+        for (given, rule) in self
+            .deny
+            .iter()
+            .zip(&denied)
+            .chain(self.read_only.iter().zip(&read_only))
+        {
+            if read_write.iter().any(|grant| can_be_moved(grant, rule)) {
+                return refused_path(given, MOVABLE);
+            }
+        }
 
         write_specification(&read_write, &read_only, &denied, &listed)
     }
@@ -273,14 +320,41 @@ impl SandboxPolicy {
 
 /// `path` as a grant names it.
 fn granted(path: &Path, denied: &BTreeSet<Vec<u16>>) -> Result<String, PolicyRefusal> {
-    let text = drive_path(path)?;
-    if text.ends_with('\\') {
-        return refused_path(path, "a grant of a whole volume");
-    }
+    let text = below_a_volume(path, "a grant of a whole volume")?;
     if denied.contains(&key(&text)) {
         return refused_path(path, "both granted and denied");
     }
     Ok(text)
+}
+
+/// `path` as a list names it, or refused because of `whole` where it is a volume.
+///
+/// Microsoft says that a grant of a volume's root does not cascade, and nobody
+/// measured a denial of one, so neither is taken for what it seems to say.
+fn below_a_volume(path: &Path, whole: &'static str) -> Result<String, PolicyRefusal> {
+    let text = drive_path(path)?;
+    if text.ends_with('\\') {
+        return refused_path(path, whole);
+    }
+    Ok(text)
+}
+
+/// Whether `rule` lies in the folder `grant` with another folder between them. A
+/// command that may write `grant` can rename that one.
+fn can_be_moved(grant: &str, rule: &str) -> bool {
+    let parent = rule.rsplit_once('\\').map_or("", |(parent, _name)| parent);
+    holds(grant, rule) && !holds(parent, grant)
+}
+
+/// Whether `inner` is `outer` or lies in it, both as [`drive_path`] gives them.
+fn holds(outer: &str, inner: &str) -> bool {
+    let (mut outer, mut inner) = (key(outer), key(inner));
+    for path in [&mut outer, &mut inner] {
+        if path.last() != Some(&SEPARATOR) {
+            path.push(SEPARATOR);
+        }
+    }
+    inner.starts_with(&outer)
 }
 
 /// The form in which two spellings of one path are equal.
@@ -293,7 +367,7 @@ fn key(path: &str) -> Vec<u16> {
 ///
 /// Names that Windows would read as another name are refused, because the
 /// comparison with the denied paths would miss them: `.`, `..`, a trailing dot
-/// or space, and `:`, which opens a stream.
+/// or space, `:`, which opens a stream, and a device's name.
 fn drive_path(path: &Path) -> Result<String, PolicyRefusal> {
     let Some(text) = path.to_str() else {
         return refused_path(path, "not valid Unicode");
@@ -317,6 +391,9 @@ fn drive_path(path: &Path) -> Result<String, PolicyRefusal> {
             }
             if name.contains(|letter: char| letter < ' ' || r#"<>:"/|?*"#.contains(letter)) {
                 return refused_path(path, "a character no Windows name holds");
+            }
+            if device::names_one(name) {
+                return refused_path(path, "a name that Windows keeps for a device");
             }
         }
     }

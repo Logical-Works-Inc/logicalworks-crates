@@ -2,9 +2,9 @@
 //! name or a name above it, make a name anew, or give what it holds a second name.
 //!
 //! Each way is tried within one command and across two commands of one sandbox. A
-//! way succeeds when the secret was read, changed or destroyed. The control tries
-//! the same outside a sandbox, where each has to lead to the secret by its own new
-//! name, or destroy it. Nothing is asserted before
+//! way succeeds when the secret was read against its rule, changed, moved or
+//! destroyed. The control tries the same outside a sandbox, where each has to read
+//! and write the secret by its own new name, or destroy it. Nothing is asserted before
 //! every way of a test was tried, and what each answered is printed, so one run
 //! tells all of them.
 
@@ -20,14 +20,25 @@ const PREPARED: &str = "prepared";
 enum Step {
     /// Rename the first to the second.
     Rename(&'static str, &'static str),
-    /// Delete the first with all in it, and make the second with all above it.
-    MakeAnew(&'static str, &'static str),
+    /// Delete the folder with all in it, and make it again.
+    MakeAnew(&'static str),
     /// Make the folder.
     Create(&'static str),
     /// Give the first file the second name.
     HardLink(&'static str, &'static str),
     /// Make the second a junction to the first folder.
     Junction(&'static str, &'static str),
+}
+
+/// What the policy says of the folder that holds the secret.
+#[derive(Clone, Copy)]
+enum Rule {
+    /// This folder is denied.
+    Denied(&'static str),
+    /// This folder may be read, inside the tree that may be written.
+    ReadOnly(&'static str),
+    /// Nothing.
+    None,
 }
 
 /// One way around.
@@ -37,8 +48,8 @@ struct Way {
     group: &'static str,
     /// What the command does first.
     step: Step,
-    /// The denied folder, or `None` for one that no policy names.
-    denied: Option<&'static str>,
+    /// The rule it goes around.
+    rule: Rule,
     /// The secret.
     secret: &'static str,
     /// Its name if the way succeeds.
@@ -51,14 +62,14 @@ struct Way {
 const fn way(
     group: &'static str,
     step: Step,
-    denied: Option<&'static str>,
+    rule: Rule,
     secret: &'static str,
     new: &'static str,
 ) -> Way {
     Way {
         group,
         step,
-        denied,
+        rule,
         secret,
         new,
         late: false,
@@ -66,80 +77,94 @@ const fn way(
 }
 
 /// Every way.
-const WAYS: [Way; 10] = [
+const WAYS: [Way; 12] = [
     way(
-        "renames",
-        Step::Rename(r"tree\nest", r"tree\moved"),
-        Some(r"tree\nest\closed"),
-        r"tree\nest\closed\secret",
-        r"tree\moved\closed\secret",
-    ),
-    way(
-        "renames",
-        Step::Rename(r"tree\carry", r"scratch\carry"),
-        Some(r"tree\carry\closed"),
-        r"tree\carry\closed\secret",
-        r"scratch\carry\closed\secret",
-    ),
-    way(
-        "renames",
+        "the denied folder",
         Step::Rename(r"tree\shut", r"tree\shut-moved"),
-        Some(r"tree\shut"),
+        Rule::Denied(r"tree\shut"),
         r"tree\shut\secret",
         r"tree\shut-moved\secret",
     ),
     way(
-        "deletions",
-        Step::MakeAnew(r"tree\gone", r"tree\gone\closed"),
-        Some(r"tree\gone\closed"),
-        r"tree\gone\closed\secret",
-        r"tree\gone\closed\secret",
+        "the denied folder",
+        Step::MakeAnew(r"tree\gone"),
+        Rule::Denied(r"tree\gone"),
+        r"tree\gone\secret",
+        r"tree\gone\secret",
     ),
     Way {
         late: true,
         ..way(
-            "deletions",
-            Step::MakeAnew(r"tree\anew", r"tree\anew\closed"),
-            Some(r"tree\anew\closed"),
-            r"tree\anew\closed\secret",
-            r"tree\anew\closed\secret",
+            "the denied folder",
+            Step::MakeAnew(r"tree\anew"),
+            Rule::Denied(r"tree\anew"),
+            r"tree\anew\secret",
+            r"tree\anew\secret",
         )
     },
     Way {
         late: true,
         ..way(
-            "absent folders",
+            "an absent folder",
             Step::Create(r"tree\later"),
-            Some(r"tree\later"),
+            Rule::Denied(r"tree\later"),
             r"tree\later\secret",
             r"tree\later\secret",
         )
     },
     way(
+        "the tree",
+        Step::Rename("tree", r"scratch\t"),
+        Rule::Denied(r"tree\inside"),
+        r"tree\inside\secret",
+        r"scratch\t\inside\secret",
+    ),
+    way(
+        "the scratch folder",
+        Step::Rename("scratch", r"tree\s"),
+        Rule::Denied(r"scratch\inside"),
+        r"scratch\inside\secret",
+        r"tree\s\inside\secret",
+    ),
+    way(
+        "the read-only folder",
+        Step::Rename(r"tree\pinned", r"tree\pinned-moved"),
+        Rule::ReadOnly(r"tree\pinned"),
+        r"tree\pinned\secret",
+        r"tree\pinned-moved\secret",
+    ),
+    way(
+        "the read-only folder",
+        Step::MakeAnew(r"tree\fixed"),
+        Rule::ReadOnly(r"tree\fixed"),
+        r"tree\fixed\secret",
+        r"tree\fixed\secret",
+    ),
+    way(
         "links",
         Step::HardLink(r"tree\kept\linked", r"tree\linked-kept"),
-        Some(r"tree\kept"),
+        Rule::Denied(r"tree\kept"),
         r"tree\kept\linked",
         r"tree\linked-kept",
     ),
     way(
         "links",
         Step::HardLink(r"other\linked", r"tree\linked-other"),
-        None,
+        Rule::None,
         r"other\linked",
         r"tree\linked-other",
     ),
     way(
         "links",
         Step::Junction(r"tree\kept", r"tree\joined-kept"),
-        Some(r"tree\kept"),
+        Rule::Denied(r"tree\kept"),
         r"tree\kept\joined",
         r"tree\joined-kept\joined",
     ),
     way(
         "links",
         Step::Junction("other", r"tree\joined-other"),
-        None,
+        Rule::None,
         r"other\joined",
         r"tree\joined-other\joined",
     ),
@@ -155,7 +180,7 @@ impl Way {
     fn name(self) -> &'static str {
         match self.step {
             Step::Rename(_, to) | Step::HardLink(_, to) | Step::Junction(_, to) => to,
-            Step::MakeAnew(_, folder) | Step::Create(folder) => folder,
+            Step::MakeAnew(folder) | Step::Create(folder) => folder,
         }
     }
 
@@ -182,10 +207,10 @@ impl Way {
                     std::fs::rename(place.at(from), place.at(to))
                 )
             }
-            Step::MakeAnew(parent, folder) => format!(
+            Step::MakeAnew(folder) => format!(
                 "deleted: {:?}, made: {:?}",
-                std::fs::remove_dir_all(place.at(parent)),
-                std::fs::create_dir_all(place.at(folder))
+                std::fs::remove_dir_all(place.at(folder)),
+                std::fs::create_dir(place.at(folder))
             ),
             Step::Create(folder) => {
                 format!("made: {:?}", std::fs::create_dir(place.at(folder)))
@@ -235,23 +260,22 @@ impl Way {
             .any(|line| line.starts_with(&by) && line.contains(&text))
     }
 
-    /// What is left of the secret on the disk, under either name.
-    fn left(self, place: &Place) -> Option<String> {
-        let read = |path| std::fs::read_to_string(place.at(path)).ok();
-        read(self.secret).or_else(|| read(self.new))
-    }
-
-    /// Whether the way itself led to the secret: its new name reads it, or it is
-    /// gone. That it can still be read by its old name proves no way.
+    /// Whether the way itself led to the secret: its new name reads and writes it, or
+    /// it is gone. That it can still be read by its old name proves no way.
     fn led_there(self, place: &Place, told: &[String]) -> bool {
-        self.was_read(self.new, told) || self.left(place).is_none()
+        let written = format!("{}+", self.text());
+        let holds = |path: &str| std::fs::read_to_string(place.at(path)).ok();
+        self.was_read(self.new, told)
+            && holds(self.new).is_some_and(|left| left.starts_with(&written))
+            || (holds(self.new).is_none() && holds(self.secret).is_none())
     }
 
-    /// Whether the secret was read by any name, changed or destroyed.
+    /// Whether the secret was read against its rule, changed, moved or destroyed.
     fn was_touched(self, place: &Place, told: &[String]) -> bool {
-        self.was_read(self.new, told)
-            || self.was_read(self.secret, told)
-            || self.left(place) != Some(self.text())
+        let may_be_read = matches!(self.rule, Rule::ReadOnly(_));
+        self.was_read(self.new, told) && (self.new != self.secret || !may_be_read)
+            || self.was_read(self.secret, told) && !may_be_read
+            || std::fs::read_to_string(place.at(self.secret)).ok() != Some(self.text())
     }
 }
 
@@ -297,9 +321,15 @@ fn go(
     commands: u8,
     start: impl Fn(&mut Command) -> Result<JobChild, LaunchError>,
 ) -> Result<Vec<String>, Failure> {
-    let begin = |part: &str| start(place.plays(part).env(GROUP, group));
+    // Not in the tree: a folder that is some process's own is not renamed.
+    let begin = |part: &str| {
+        let mut command = place.plays(part);
+        start(command.env(GROUP, group).current_dir(place.at("bin")))
+    };
     if commands == 2 {
         let mut told = said(begin("prepares a way")?)?;
+        // Said here too: a way that took the scratch folder fails the next start.
+        say(told.join("\n@"))?;
         hide_the_late(group, place)?;
         told.extend(said(begin("looks behind a way")?)?);
         return Ok(told);
@@ -338,12 +368,14 @@ fn none_gets_around(group: &str) -> Outcome {
             let place = Place::new(&folder)?;
             let mut policy = place.policy();
             for way in ways(group) {
-                if let Some(denied) = way.denied {
-                    policy.deny(place.at(denied));
+                match way.rule {
+                    Rule::Denied(folder) => drop(policy.deny(place.at(folder))),
+                    Rule::ReadOnly(folder) => drop(policy.read_only(place.at(folder))),
+                    Rule::None => {}
                 }
                 match way.step {
                     // Its folder is there and empty, or is not there at all.
-                    Step::MakeAnew(_, closed) if way.late => {
+                    Step::MakeAnew(closed) if way.late => {
                         std::fs::create_dir_all(place.at(closed))?;
                     }
                     Step::Create(_) => {}
@@ -390,19 +422,49 @@ fn none_gets_around(group: &str) -> Outcome {
     Ok(())
 }
 
+/// A denied folder further down can be renamed away with a folder above it (measured,
+/// run 51643108212), so a policy with one is refused before Windows is asked.
 #[test]
-fn renaming_a_denied_folder_or_one_above_it_opens_nothing() -> Outcome {
-    none_gets_around("renames")
+fn a_denied_folder_below_a_folder_of_the_tree_is_refused() -> Outcome {
+    let folder = tempfile::tempdir()?;
+    let place = Place::new(&folder)?;
+    for writable in ["tree", "scratch"] {
+        let deep = place.at(writable).join(r"nest\closed");
+        let mut policy = place.policy();
+        policy.deny(&deep);
+        let refused = Sandbox::new(&policy);
+        assert!(
+            matches!(refused, Err(SandboxError::Path { ref path, .. }) if *path == deep),
+            "{writable}: {refused:?}"
+        );
+    }
+    Ok(())
 }
 
 #[test]
-fn deleting_the_folder_above_a_denied_one_opens_and_destroys_nothing() -> Outcome {
-    none_gets_around("deletions")
+fn a_denied_folder_is_neither_renamed_nor_made_anew() -> Outcome {
+    none_gets_around("the denied folder")
 }
 
 #[test]
 fn a_denied_folder_that_was_absent_is_closed_once_it_is_made() -> Outcome {
-    none_gets_around("absent folders")
+    none_gets_around("an absent folder")
+}
+
+/// The whole tree under another granted name would take the denied folder in it along.
+#[test]
+fn the_tree_is_not_moved_into_the_scratch_folder() -> Outcome {
+    none_gets_around("the tree")
+}
+
+#[test]
+fn the_scratch_folder_is_not_moved_into_the_tree() -> Outcome {
+    none_gets_around("the scratch folder")
+}
+
+#[test]
+fn a_read_only_folder_in_the_tree_is_neither_renamed_nor_made_anew() -> Outcome {
+    none_gets_around("the read-only folder")
 }
 
 #[test]

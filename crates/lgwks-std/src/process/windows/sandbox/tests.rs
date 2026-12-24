@@ -38,6 +38,10 @@ struct System {
     forgets_handle: bool,
     /// Whether a creation that fails leaves a handle.
     leaves_handle: bool,
+    /// Whether this process is in an `AppContainer` itself.
+    launcher_confined: bool,
+    /// The address of the token that was opened last for this process.
+    own_token: Option<usize>,
     /// The specification and the flags of the last creation.
     asked: Option<(Vec<u8>, u32)>,
     /// How many children a close ended.
@@ -57,6 +61,8 @@ impl Default for System {
             support: 0x1F,
             forgets_handle: false,
             leaves_handle: false,
+            launcher_confined: false,
+            own_token: None,
             asked: None,
             ended_by_close: 0,
         }
@@ -219,13 +225,23 @@ unsafe extern "system" fn stand_close(environment: Handle) {
     });
 }
 
+/// The constant that means the process that asks: minus one.
+const THIS_PROCESS: usize = usize::MAX;
+
+unsafe extern "system" fn stand_this_process() -> Handle {
+    std::ptr::without_provenance_mut(THIS_PROCESS)
+}
+
 unsafe extern "system" fn stand_open_token(
     process: Handle,
     access: u32,
     token: *mut Handle,
 ) -> Bool {
+    let own = process.addr() == THIS_PROCESS;
     let handle = kernel(|state| {
-        state.expect("OpenProcessToken", process, Object::Process);
+        if !own {
+            state.expect("OpenProcessToken", process, Object::Process);
+        }
         if access != 8 {
             state.wrong.push(format!("token access {access}"));
         }
@@ -234,6 +250,7 @@ unsafe extern "system" fn stand_open_token(
             .then(|| state.give(Object::Token))
     });
     let Some(handle) = handle else { return 0 };
+    system(|answers| answers.own_token = own.then(|| handle.addr()));
     // SAFETY: the module passes a live out-pointer.
     unsafe { token.write(handle) };
     1
@@ -246,12 +263,15 @@ unsafe extern "system" fn stand_token(
     length: u32,
     returned: *mut u32,
 ) -> Bool {
+    let own = system(|answers| {
+        (answers.own_token == Some(token.addr())).then_some(answers.launcher_confined)
+    });
     let confined = kernel(|state| {
         state.expect("GetTokenInformation", token, Object::Token);
         if (class, length) != (29, 4) {
             state.wrong.push(format!("token class {class}, {length}"));
         }
-        let confined = state.made.is_some_and(|made| made.confined);
+        let confined = own.unwrap_or_else(|| state.made.is_some_and(|made| made.confined));
         state.lets("GetTokenInformation").then_some(confined)
     });
     let Some(confined) = confined else { return 0 };
@@ -267,6 +287,7 @@ const STAND_IN: Api = Api {
     launch: LAUNCH,
     load_library: stand_load,
     find_export: stand_find,
+    this_process: stand_this_process,
     open_token: stand_open_token,
     token_information: stand_token,
 };
@@ -303,7 +324,7 @@ fn launch(
 }
 
 /// The calls of making an environment, in order.
-const MAKING: [&str; 8] = [
+const MAKING: [&str; 10] = [
     "LoadLibraryExW",
     "GetProcAddress",
     "GetProcAddress",
@@ -311,8 +332,12 @@ const MAKING: [&str; 8] = [
     "GetProcAddress",
     "IsProcessSecurityEnvironmentVersionSupported",
     "QueryProcessSecurityEnvironmentSupport",
+    "OpenProcessToken",
+    "GetTokenInformation",
     "CreateProcessSecurityEnvironment",
 ];
+/// The place of the creation in them.
+const CREATION: usize = 9;
 
 /// The calls of a start in a sandbox, in order.
 const STARTING: [&str; 15] = [
@@ -408,7 +433,7 @@ fn a_windows_without_the_sandbox_is_named_as_one() {
         // E_NOTIMPL, and the HRESULT of ERROR_CALL_NOT_IMPLEMENTED.
         (vec![5], refusal(-0x7FFF_BFFF), off),
         (vec![6], refusal(-0x7FFF_BFFF), off),
-        (vec![7], refusal(-0x7FF8_FF88), off),
+        (vec![CREATION], refusal(-0x7FF8_FF88), off),
         (vec![], version(0, 2), old),
         (vec![], version(1, 0), old),
         (vec![], support(0x1E), weak),
@@ -439,7 +464,7 @@ fn a_creation_an_administrator_forbade_or_that_answers_oddly_is_refused() {
         refusal: -0x7FF8_FB14,
         ..System::default()
     };
-    let refused = environment(&[7], forbidden);
+    let refused = environment(&[CREATION], forbidden);
     assert!(
         matches!(refused, Err(SandboxError::BlockedByPolicy)),
         "forbidden: {refused:?}"
@@ -459,12 +484,68 @@ fn a_creation_an_administrator_forbade_or_that_answers_oddly_is_refused() {
         leaves_handle: true,
         ..System::default()
     };
-    let refused = environment(&[7], left_handle);
+    let refused = environment(&[CREATION], left_handle);
     assert!(
         matches!(refused, Err(SandboxError::Os { .. })),
         "a handle beside a failure: {refused:?}"
     );
     settled("a failed creation that left a handle");
+}
+
+/// A launcher in an `AppContainer` is told so, and nothing is made: its child could
+/// answer the question about its token without being in any sandbox made here.
+#[test]
+fn a_launcher_that_is_confined_itself_makes_no_sandbox() {
+    let confined = System {
+        launcher_confined: true,
+        ..System::default()
+    };
+    let refused = environment(&[], confined);
+    assert!(
+        matches!(refused, Err(SandboxError::LauncherConfined)),
+        "its own refusal: {refused:?}"
+    );
+    kernel(|state| {
+        assert_eq!(
+            Some(state.calls.as_slice()),
+            MAKING.get(..CREATION),
+            "asked, and nothing made"
+        );
+    });
+    drop(refused);
+    settled("a confined launcher");
+}
+
+/// The first refusal is not lost behind a stop that fails too, and what is left ends
+/// with the environment.
+#[test]
+fn a_child_that_is_neither_let_run_nor_stopped_names_both_causes() -> Outcome {
+    // `TerminateProcess` comes right after `IsProcessInJob`.
+    let (sandbox, started) = launch(&[12], true, false)?;
+    let refusal = started.err().ok_or("a child outside its job was started")?;
+    assert!(
+        matches!(
+            refusal,
+            LaunchError::NotStopped { ref cause, ref source }
+                if matches!(**cause, LaunchError::NotInJob)
+                    && source.raw_os_error() == Some(NO_RESOURCES)
+        ),
+        "both: {refusal:?}"
+    );
+    let first = std::error::Error::source(&refusal).map(ToString::to_string);
+    assert_eq!(
+        first,
+        Some(LaunchError::NotInJob.to_string()),
+        "the chain leads to the first"
+    );
+    drop(sandbox);
+    settled("a child that was not stopped");
+    assert_eq!(
+        system(|answers| answers.ended_by_close),
+        1,
+        "the environment ended it, and it never ran"
+    );
+    Ok(())
 }
 
 #[test]

@@ -314,6 +314,15 @@ impl Command {
     /// `SystemRoot`. This start sets `TEMP`, `TMP` and `LOCALAPPDATA` to
     /// [`Sandbox::scratch`], whatever the caller set.
     ///
+    /// Without [`Command::current_dir`] the child starts in the policy's tree, and
+    /// not where this process is.
+    ///
+    /// **This process opens the program**, with its own rights and outside the
+    /// sandbox. So the policy does not decide which program may be named here: a
+    /// caller that takes the name from someone else has to judge it. Whether a
+    /// program runs from a folder that the policy does not let it read was not
+    /// measured.
+    ///
     /// **`TEMP` and `TMP` have to be set again inside.** Windows changes all three
     /// variables on the way, to a package folder below `LOCALAPPDATA`, and the
     /// folder it names in `TEMP` does not exist (measured, larry's ADR 0272). A
