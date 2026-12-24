@@ -21,7 +21,8 @@ breaks are listed explicitly under the crate.
   is each run's, and a write that would pass it is now refused before it is written.
 - Three sealed or batched `RunStore` answers now hold. A record batched before a shred
   could later be shredded into a file that never opened again. A duplicate was answered
-  as recorded when its batch's flush failed. A fully shredded run took its steps again.
+  as recorded when the first one's write or flush failed. A fully shredded run took its
+  steps again.
 
 ## lgwks_runtime 0.2.0 / lgwks_std 8.2.0
 

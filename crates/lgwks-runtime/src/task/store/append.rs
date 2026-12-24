@@ -203,11 +203,12 @@ fn decide_and_write(
     {
         index.frames = index.frames.saturating_add(1);
     }
-    index.staged.insert(staged_key, stored.value.clone());
 
     file.write_all(&framed)
         .map_err(StoreError::storage)
         .map_err(refusal)?;
+    // Only once written: a later member of this batch answers from this entry.
+    index.staged.insert(staged_key, stored.value.clone());
 
     #[cfg(feature = "sealed")]
     let held = sealed_impl::held_for_settle(stored, sealed_slot, ordinal);

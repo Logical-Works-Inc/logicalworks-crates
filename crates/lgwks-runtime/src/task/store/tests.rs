@@ -348,6 +348,40 @@ fn a_duplicate_in_a_batch_whose_flush_failed_is_not_answered_recorded() -> TestR
     Ok(())
 }
 
+/// A duplicate behind a record whose write failed is refused, not answered recorded:
+/// the record is not on the file, and the batch's flush says nothing about it.
+#[test]
+fn a_duplicate_of_a_record_whose_write_failed_is_not_answered_recorded() -> TestResult {
+    let scratch = Scratch::new("store-write-failed")?;
+    written(scratch.path(), 1)?;
+    // Read-only, so the write is the step that fails.
+    let mut file = std::fs::File::open(scratch.path())?;
+    let shared = Arc::new(Mutex::new(replay(&mut file)?));
+    let run = RunId::from_hex(&format!("a{}", "0".repeat(31)))?;
+    let identity = DefinitionIdentity::new("tail", 1, Digest::from_bytes([1; 32]), 1);
+    let key = StepKey::from_digest(Digest::from_bytes([1; 32]));
+    let staged = Staged {
+        record: Stored {
+            run,
+            key: key.as_bytes().to_vec(),
+            tenant: "acme".to_owned(),
+            path: "s".to_owned(),
+            definition: StoredDefinition::of(&identity),
+            value: vec![1; 40],
+        },
+        key,
+        #[cfg(feature = "sealed")]
+        sealed: None,
+    };
+    for member in 0..2 {
+        assert!(
+            append_on_owner(&mut file, &shared, &staged).is_err(),
+            "member {member} of the batch was answered"
+        );
+    }
+    Ok(())
+}
+
 /// The sealed store's own batches: what they write, the next open reads.
 #[cfg(feature = "sealed")]
 mod sealed {
