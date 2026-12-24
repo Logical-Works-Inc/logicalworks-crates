@@ -6,10 +6,10 @@
 //! with nobody to serve it.
 
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use super::{LONGEST_PAUSE, Seat, pause, replace_dead};
+use super::{LONGEST_PAUSE, Payload, Reaper, Seat, pause, replace_dead};
 use crate::cell::Mailbox;
 use crate::cell::host::sim_supervisor::{Act, Bench, SimFailed, broke};
 
@@ -62,4 +62,30 @@ fn the_pause_grows_and_stays_bounded() {
     assert!(pauses.is_sorted(), "a pause shrank: {pauses:?}");
     assert_eq!(pause(1), Duration::from_millis(5));
     assert_eq!(pause(u32::MAX), LONGEST_PAUSE);
+}
+
+/// A payload whose drop always panics, even while another panic unwinds.
+struct Loud(Arc<AtomicU64>);
+
+impl Drop for Loud {
+    fn drop(&mut self) {
+        let before = self.0.fetch_add(1, Ordering::Relaxed);
+        assert_eq!(before, u64::MAX, "a payload's drop panics");
+    }
+}
+
+/// Payloads still queued as the host closes are dropped one to a thread, so two
+/// that panic are two dead threads and not an aborted process.
+#[test]
+fn payloads_left_at_the_close_never_share_an_unwind() {
+    let dropped = Arc::new(AtomicU64::new(0));
+    let mut reaper = Reaper::default();
+    for _ in 0..12 {
+        let payload: Payload = Box::new(Loud(Arc::clone(&dropped)));
+        reaper.waiting.push_back(payload);
+        let spent: Payload = Box::new(Loud(Arc::clone(&dropped)));
+        reaper.spent.push(spent);
+    }
+    reaper.finish();
+    assert_eq!(dropped.load(Ordering::Relaxed), 24, "a payload was missed");
 }

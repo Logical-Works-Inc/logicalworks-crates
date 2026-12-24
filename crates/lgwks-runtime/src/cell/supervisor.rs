@@ -39,6 +39,10 @@ const LONGEST_PAUSE: Duration = Duration::from_millis(320);
 /// The most payloads dropped at once. A drop that blocks holds one of these.
 const MAX_REAPING: usize = 4;
 
+/// Rounds of dropping at the close. A payload takes one more for each time its
+/// drop panics with another, and one that never stops is given up on.
+const LAST_ROUNDS: u32 = 8;
+
 /// What a panic carried. Its drop may be the tenant's own code.
 pub(super) type Payload = Box<dyn Any + Send>;
 
@@ -154,11 +158,30 @@ impl Reaper {
         }
     }
 
-    /// Join every thread, then drop what is left here: the host has closed, and a
-    /// drop that panics now ends only this thread.
+    /// Drop everything, once the host has closed, still one payload to a thread:
+    /// two drops that panic in one unwind would abort the process. What a drop
+    /// panics with is dropped in the next round.
     pub(super) fn finish(mut self) {
-        let live = core::mem::take(&mut self.live);
-        self.collect(live);
+        for _ in 0..LAST_ROUNDS {
+            self.reap(None);
+            while !self.live.is_empty() {
+                let live = core::mem::take(&mut self.live);
+                self.collect(live);
+                self.reap(None);
+            }
+            if !self.waiting.is_empty() {
+                // The system refuses even one thread.
+                std::thread::park_timeout(LONGEST_PAUSE);
+            }
+            self.waiting.extend(self.spent.drain(..));
+            if self.waiting.is_empty() {
+                return;
+            }
+        }
+        lgwks_std::trace::warn!(
+            left = self.waiting.len(),
+            "cell: panic payloads could not be dropped on threads of their own"
+        );
     }
 }
 
