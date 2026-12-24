@@ -46,7 +46,7 @@
 //! | [`Dir::create_new_inherited`] | mode `0666` less the umask, or what the directory's default access list says | the access list a file made in the directory inherits, or the process's default list where there is nothing to inherit |
 //! | a name another program holds open | no matter | refused with the system's sharing error, if that program does not share it |
 //! | [`Dir::replace`] over a link | the link is replaced | the same on NTFS, a junction too; a volume with the older rename alone (FAT) may refuse |
-//! | [`Dir::replace`] over a directory | only by a directory, and only when it is empty | only by a directory; whether an empty one is replaced depends on the volume |
+//! | [`Dir::replace`] over a directory | only by a directory, and only when it is empty | only by a directory; only when it is empty (measured on NTFS) |
 //! | [`Dir::replace`] between two names of one file | does nothing, and both names stay | not documented; do not rely on either |
 //! | what [`Dir::replace`] loses of the old file | its owner, mode, access list and attributes, and its tie to its other hard links | the same, and its named streams |
 //! | [`Dir::sync`] | needs no write access | needs the right to add files to the directory |
@@ -615,13 +615,14 @@ impl Dir {
     /// (FAT), either is refused and `to` keeps its bytes.
     ///
     /// A link under `to`, a junction too, is replaced and never gone through. A
-    /// directory is replaced by a directory alone, on both systems. Windows is
-    /// not relied on for that: this call looks at `to` just before the rename. If
-    /// another program puts a directory there in between, the volume decides.
+    /// directory is replaced by a directory alone, on both systems. NTFS keeps to
+    /// that by itself; for other volumes this call looks at `to` just before the
+    /// rename. If another program puts a directory there in between, the volume
+    /// decides.
     ///
     /// This is for files. A directory can be renamed to an absent name on both
-    /// systems; over an empty directory Unix renames it, and on Windows that
-    /// depends on the volume. When `from` and `to` are two hard links to one file
+    /// systems, and over an empty directory on Unix and on NTFS; a directory that
+    /// holds something is never replaced. When `from` and `to` are two hard links to one file
     /// Unix does nothing and keeps both, and Windows documents no answer.
     ///
     /// ```

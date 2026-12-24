@@ -1559,12 +1559,17 @@ mod live {
 
     /// Where the directory hands nothing down, `create_new_inherited` gives the
     /// default list of the process, as any program's new file has it. The entry
-    /// for everyone is the directory's own: no `(OI)`, so no file takes it.
+    /// for everyone is the directory's own: no `(OI)`, so no file takes it. The others
+    /// are removed by name too: a new directory may hold what it inherited without
+    /// the mark that `/inheritance:r` goes by.
     #[test]
     fn a_file_has_the_default_access_where_nothing_is_inherited() -> Outcome {
         let tmp = tempfile::tempdir()?;
         let bare = ["/inheritance:r", "/grant:r", "*S-1-1-0:(F)"];
         set_access(tmp.path(), &bare)?;
+        let user = std::env::var("USERNAME")?;
+        let others = ["/remove", "*S-1-5-18", "*S-1-5-32-544", "*S-1-3-0", &user];
+        set_access(tmp.path(), &others)?;
         let [inherited, _owners, ordinary] = lists_of_new_files(tmp.path())?;
         assert!(!ordinary.contains("(I)"), "an ordinary file: {ordinary}");
         assert_eq!(inherited, ordinary);

@@ -49,9 +49,10 @@ Larry also calls `renameat` and `fsync` itself, for want of a replace and a sync
 - **`replace`** renames one entry over another by the source's handle and names the held directory as the target, so a
   source that was moved away still lands inside. It has POSIX semantics where the volume has them. A link under the new
   name is replaced and not followed; NTFS does so to a junction too (measured, the same run).
-- **`replace` puts only a directory over a directory**, as `rename(2)` does. That a file took a junction's place shows
-  that NTFS does not refuse a target for being a directory. So the target is looked at just before the rename. A
-  directory put there in between is left to the volume's answer.
+- **`replace` puts only a directory over a directory**, as `rename(2)` does. NTFS keeps to that by itself. It refuses a file over
+  a directory, refuses a directory over a file or over a full directory, and lets one replace an empty directory
+  (measured, windows-latest, CI run 51652095739). Other volumes are unmeasured, and the errors differ from Unix. So the
+  target is looked at just before the rename. A directory put there in between is left to the volume's answer.
 - **`create_new_inherited`** is `create_new` with the access any program's new file has there. On Unix that is `0666`
   less the umask, or what the directory's default access list says. On Windows it is the inherited access list, or the
   process's default one where nothing is inherited. `replace` gives the name the new file's access, so a shared file is
