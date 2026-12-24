@@ -562,6 +562,9 @@ fn verbatim(absolute: Vec<u16>) -> Vec<u16> {
 
 /// Make the file `path` as this user's alone, and read that back from the
 /// handle that made it.
+///
+/// `BACKUP_SEMANTICS` lets the name of a directory be found taken. Without it
+/// the kernel answers "access denied", since what is asked for is no directory.
 fn make_file<'api>(api: &'api Api, path: &WidePath) -> Result<Owned<'api>, PrivateError> {
     let made = with_protection(api, false, |attributes| {
         // SAFETY: `path` ends in a zero and is live, as are `attributes` and the
@@ -574,7 +577,7 @@ fn make_file<'api>(api: &'api Api, path: &WidePath) -> Result<Owned<'api>, Priva
                 SHARE_ALL,
                 &raw const *attributes,
                 CREATE_NEW,
-                OPEN_REPARSE_POINT,
+                BACKUP_SEMANTICS | OPEN_REPARSE_POINT,
                 std::ptr::null_mut(),
             )
         };

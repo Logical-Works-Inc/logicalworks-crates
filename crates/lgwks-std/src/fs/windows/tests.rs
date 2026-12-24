@@ -422,7 +422,7 @@ fn a_create_carries_its_protection_and_closes_once() -> Outcome {
         KERNEL.with_borrow(|kernel| (kernel.asked.clone(), kernel.descriptor.clone()));
     let mut expected = Asked {
         name: r"C:\k".encode_utf16().collect(),
-        file: Some([0xC000_0000, 7, 1, 0x0020_0000]),
+        file: Some([0xC000_0000, 7, 1, 0x0220_0000]),
         inherit: 0,
     };
     assert_eq!(asked.as_ref(), Some(&expected));

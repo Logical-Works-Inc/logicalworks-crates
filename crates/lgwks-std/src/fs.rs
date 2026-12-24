@@ -29,8 +29,6 @@ mod engine;
 mod identity;
 #[cfg(test)]
 mod predicate_tests;
-/// Files and directories only their owner can open, made and checked through
-/// open handles.
 #[cfg(feature = "fs-raw")]
 pub mod private;
 /// The one durable whole-file replace and the directory sync it ends with.
