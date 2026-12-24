@@ -6,7 +6,8 @@
 //! The supervisor joins the dead thread and seats a new one at the same desk, so
 //! the tenants, the queue and the message in service are never lost. While the
 //! host serves, no code of a tenant's runs on this thread, and nothing here
-//! catches a panic.
+//! catches a panic. That includes the drop of a panic's payload: one that is not
+//! text is kept until the last worker has left.
 //!
 //! A thread the system refuses comes back the same way, since the refused closure
 //! drops its seat. It is tried again after a pause until the host closes, while
@@ -61,16 +62,12 @@ struct Seat<C: Cell> {
     refused: u32,
     /// The supervisor's queue.
     reports: Reports<C>,
-    /// What the last worker's panic carried, for this one to drop.
-    remains: Option<Payload>,
 }
 
 impl<C: Cell> Seat<C> {
     /// Serve the desk until its mailbox is closed and drained.
     fn serve(mut self) {
         self.refused = 0;
-        // First, and here: if this drop panics, it ends a worker like any other.
-        drop(self.remains.take());
         if let Some(desk) = self.desk.as_mut() {
             desk.serve();
         }
@@ -139,7 +136,6 @@ fn supervise<C: Cell>(desks: Vec<Desk<C>>, report: &SyncSender<std::io::Result<(
             desk: Some(desk),
             refused: 0,
             reports: Arc::clone(&reports),
-            remains: None,
         });
         threads.push(match hired {
             Ok(thread) => Some(thread),
@@ -152,34 +148,32 @@ fn supervise<C: Cell>(desks: Vec<Desk<C>>, report: &SyncSender<std::io::Result<(
     if report.send(started).is_err() {
         lgwks_std::trace::warn!("cell: nobody waits for the supervisor's report");
     }
-    let remains = replace_dead(&reports, threads);
+    let kept = replace_dead(&reports, threads);
     // Last, with every thread joined: a drop here may panic.
-    drop(remains);
+    drop(kept);
 }
 
 /// Join each worker that leaves and seat another at a desk not yet finished,
-/// until every one is. Returns what the workers that died while finishing
-/// carried.
+/// until every one is. Returns the payloads [`join`] would not drop.
 fn replace_dead<C: Cell>(
     reports: &Reports<C>,
     mut threads: Vec<Option<JoinHandle<()>>>,
 ) -> Vec<Payload> {
-    let mut unclaimed = Vec::new();
+    let mut kept = Vec::new();
     let mut open = threads.len();
     while open > 0 {
         let left = match reports.take_one() {
             Ok(Some(left)) => left,
-            Ok(None) => return unclaimed,
+            Ok(None) => return kept,
             Err(error) => {
                 lgwks_std::trace::warn!(%error, "cell: the supervisor stops on a broken queue");
-                return unclaimed;
+                return kept;
             }
         };
         let place = threads.get_mut(left.worker);
-        let remains = place.and_then(Option::take).and_then(join);
+        kept.extend(place.and_then(Option::take).and_then(join));
         let Some(desk) = left.desk else {
             open = open.saturating_sub(1);
-            unclaimed.extend(remains);
             continue;
         };
         if left.refused == 0 {
@@ -197,13 +191,12 @@ fn replace_dead<C: Cell>(
             desk: Some(desk),
             refused: left.refused,
             reports: Arc::clone(reports),
-            remains,
         });
         if let (Ok(thread), Some(place)) = (hired, threads.get_mut(left.worker)) {
             *place = Some(thread);
         }
     }
-    unclaimed
+    kept
 }
 
 /// The pause after `refused` refusals in a row.
@@ -226,16 +219,18 @@ fn hire<C: Cell>(mut seat: Seat<C>) -> std::io::Result<JoinHandle<()>> {
         })
 }
 
-/// Join `thread`; what its panic carried, logged, when one ended it.
+/// Join `thread`, logging the panic that ended it. A payload that is not text is
+/// handed back, because its drop is the tenant's own code.
 fn join(thread: JoinHandle<()>) -> Option<Payload> {
     let payload = thread.join().err()?;
-    let text = match payload.downcast_ref::<String>() {
-        Some(text) => text.as_str(),
-        None => match payload.downcast_ref::<&'static str>() {
-            Some(text) => text,
-            None => "a panic with no text",
-        },
-    };
-    lgwks_std::trace::warn!(panic = text, "cell: a worker died");
+    if let Some(text) = payload.downcast_ref::<String>() {
+        lgwks_std::trace::warn!(panic = text.as_str(), "cell: a worker died");
+        return None;
+    }
+    if let Some(text) = payload.downcast_ref::<&'static str>() {
+        lgwks_std::trace::warn!(panic = *text, "cell: a worker died");
+        return None;
+    }
+    lgwks_std::trace::warn!("cell: a worker died of a panic with no text");
     Some(payload)
 }

@@ -40,8 +40,10 @@ pub(crate) enum Trap {
     Clone,
     /// Its comparison.
     Compare,
-    /// Its drop, once, unless the thread is already unwinding.
+    /// Its drop, unless the thread is already unwinding.
     Drop,
+    /// Its drop, even while the thread unwinds, which aborts the process.
+    DropAlways,
 }
 
 /// A tenant's state: a count, and one method that may panic.
@@ -72,17 +74,24 @@ impl PartialEq for Counted {
 
 impl Drop for Counted {
     fn drop(&mut self) {
-        let sprung = self.trap == Trap::Drop && !std::thread::panicking();
+        let sprung = match self.trap {
+            Trap::Drop => !std::thread::panicking(),
+            Trap::DropAlways => true,
+            Trap::Off | Trap::Clone | Trap::Compare => false,
+        };
         assert!(!sprung, "a trapped state was dropped");
     }
 }
 
-/// A panic's payload whose own drop panics, unless the thread is unwinding.
-struct Grenade;
+/// A panic's payload whose own drop panics, once, with another, unless the thread
+/// is unwinding. The flag says whether this one still will.
+struct Grenade(bool);
 
 impl Drop for Grenade {
     fn drop(&mut self) {
-        assert!(std::thread::panicking(), "a payload was dropped");
+        if self.0 && !std::thread::panicking() {
+            std::panic::resume_unwind(Box::new(Self(false)));
+        }
     }
 }
 
@@ -144,7 +153,7 @@ impl Cell for Counter {
                 assert_ne!(state.n, 1_000_000, "the handler panics half way");
             }
             Act::Set(trap) => state.trap = trap,
-            Act::Grenade => std::panic::resume_unwind(Box::new(Grenade)),
+            Act::Grenade => std::panic::resume_unwind(Box::new(Grenade(true))),
             Act::Serve(mask) => {
                 state.n = state.n.saturating_add(1);
                 for place in 0..3_u8 {
@@ -564,7 +573,7 @@ fn a_dropped_state_that_panics_ends_no_message() -> Result<(), SimFailed> {
     }
 }
 
-/// A payload whose drop panics ends one more worker, never the supervisor.
+/// A payload whose drop panics is not dropped while the host serves, so it ends the worker it was raised on and no other.
 #[test]
 fn a_payload_whose_drop_panics_does_not_reach_the_supervisor() -> Result<(), SimFailed> {
     let sim = Sim::new(1, 8)?;
@@ -574,11 +583,60 @@ fn a_payload_whose_drop_panics_does_not_reach_the_supervisor() -> Result<(), Sim
         sim.ask("t", Act::Read, 200, 1)?;
         sim.ask("neighbour", Act::Read, 200, 0)?;
     }
-    sim.host.close();
     match sim.host.counts().panicked {
-        10 => Ok(()),
-        _ => broke("a payload was not one more crash"),
+        5 => Ok(()),
+        _ => broke("a payload ended another worker"),
     }
+}
+
+/// A clone that always panics costs a worker for each doubling of the log, and the
+/// tenant is served throughout.
+#[test]
+fn a_state_that_never_clones_is_served_without_a_worker_a_message() -> Result<(), SimFailed> {
+    let sim = Sim::new(1, 8)?;
+    sim.ask("odd", Act::Set(Trap::Clone), 200, 0)?;
+    for n in 1..=500 {
+        sim.ask("odd", Act::Bump, 200, n)?;
+    }
+    match sim.host.counts().panicked {
+        // At 16, 32, 64, 128, 256 and, once, a message or so past each.
+        1..=8 => Ok(()),
+        _ => broke("a clone known to panic was tried too often"),
+    }
+}
+
+/// An evicted state is dropped apart from the message that evicted it, so its own
+/// panic and the newcomer's are two crashes and not one abort.
+#[test]
+fn a_dropped_state_and_its_newcomer_may_both_panic() -> Result<(), SimFailed> {
+    let sim = Sim::new(1, 1)?;
+    sim.ask("odd", Act::Set(Trap::DropAlways), 200, 0)?;
+    sim.ask("newcomer", Act::Boom, 500, 0)?;
+    sim.ask("newcomer", Act::Read, 200, 0)?;
+    match sim.host.counts().panicked {
+        2 => Ok(()),
+        _ => broke("two panics were not two crashes"),
+    }
+}
+
+/// Two tenants that always panic and turn each other out of the last free place
+/// are each refused at the bound all the same.
+#[test]
+fn an_eviction_does_not_forget_a_tenants_crashes() -> Result<(), SimFailed> {
+    let sim = Sim::new(1, 2)?;
+    sim.ask("keep", Act::Bump, 200, 1)?;
+    for _ in 0..MAX_CRASHES {
+        sim.ask("left", Act::Boom, 500, 0)?;
+        sim.ask("right", Act::Boom, 500, 0)?;
+    }
+    sim.ask("left", Act::Boom, 503, 0)?;
+    sim.ask("right", Act::Boom, 503, 0)?;
+    sim.ask("keep", Act::Read, 200, 1)?;
+    // Two thousand names that crash once each do not push the two out.
+    for name in 0..2_000 {
+        sim.ask(&format!("once-{name}"), Act::Boom, 500, 0)?;
+    }
+    sim.ask("left", Act::Boom, 503, 0)
 }
 
 /// Tenants whose first message panics hold nothing, so they never fill a shard.

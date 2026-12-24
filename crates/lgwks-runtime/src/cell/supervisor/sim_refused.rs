@@ -24,15 +24,14 @@ fn refused_once(closed: bool) -> Result<u16, SimFailed> {
         desk: Some(bench.desk()),
         refused: 1,
         reports: Arc::clone(&reports),
-        remains: None,
     });
     if closed {
         bench.core.closed.store(true, Ordering::Release);
     }
     // A worker that starts leaves once its closed mailbox is drained.
     bench.mailbox.close();
-    let remains = replace_dead(&reports, vec![None]);
-    if !remains.is_empty()
+    let kept = replace_dead(&reports, vec![None]);
+    if !kept.is_empty()
         || Arc::strong_count(&bench.core) != 1
         || bench.core.panicked.load(Ordering::Relaxed) != 0
     {

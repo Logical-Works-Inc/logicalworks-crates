@@ -27,6 +27,10 @@ use std::time::Duration;
 use super::reply::ReplySlot;
 use super::{CRASH_WINDOW, MAX_CRASHES};
 
+/// The most tenants whose crashes one shard counts. Past it, the record with the
+/// fewest crashes goes, so names used once cannot push out a tenant at its bound.
+const MAX_CRASHERS: usize = 1_024;
+
 /// Tenant names by admission number.
 type ByAdmission = BTreeMap<u64, Box<str>>;
 
@@ -110,12 +114,27 @@ pub(super) struct World<S, M> {
 }
 
 /// The workers one tenant ended, in a window counted from the first.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy)]
 struct Crashes {
     /// Workers ended since `since`.
     count: u32,
     /// When the window opened, on the host's clock.
     since: Duration,
+}
+
+impl Crashes {
+    /// One crash, which opens a window at `now`.
+    fn first(now: Duration) -> Self {
+        Self {
+            count: 1,
+            since: now,
+        }
+    }
+
+    /// Whether the window is still open at `now`.
+    fn is_open(&self, now: Duration) -> bool {
+        now.saturating_sub(self.since) < CRASH_WINDOW
+    }
 }
 
 /// One tenant's cell: its world, and what the shard keeps about it. No code of
@@ -127,8 +146,9 @@ pub(super) struct TenantCell<S, M> {
     /// Whether comparing the state with the default ended a worker: it is not
     /// compared again, and the tenant is never dropped.
     pub(super) keep: bool,
-    /// The workers this tenant ended.
-    crashes: Crashes,
+    /// The tail length below which no checkpoint is tried, after a clone of the
+    /// state ended a worker. Zero once a checkpoint has succeeded.
+    pub(super) retry_at: usize,
     /// The tenant's name, its key in the table.
     name: Box<str>,
     /// Admission order, its key in the index.
@@ -151,7 +171,7 @@ impl<S: Default, M> TenantCell<S, M> {
                 tail_bytes: 0,
             }),
             keep: false,
-            crashes: Crashes::default(),
+            retry_at: 0,
             name,
             seq,
             filed: Filed::No,
@@ -161,28 +181,6 @@ impl<S: Default, M> TenantCell<S, M> {
 }
 
 impl<S, M> TenantCell<S, M> {
-    /// Record that this tenant ended a worker at `now`.
-    pub(super) fn crashed(&mut self, now: Duration) {
-        let open = now.saturating_sub(self.crashes.since) < CRASH_WINDOW;
-        self.crashes = if open && self.crashes.count > 0 {
-            Crashes {
-                count: self.crashes.count.saturating_add(1),
-                since: self.crashes.since,
-            }
-        } else {
-            Crashes {
-                count: 1,
-                since: now,
-            }
-        };
-    }
-
-    /// Whether the tenant ended its most workers in a window still open. The
-    /// clock is read only for a tenant at the bound.
-    pub(super) fn is_quarantined(&self, now: impl FnOnce() -> Duration) -> bool {
-        self.crashes.count >= MAX_CRASHES && now().saturating_sub(self.crashes.since) < CRASH_WINDOW
-    }
-
     /// Whether a command of this tenant still waits on its answer. A settled
     /// reply is forgotten.
     fn in_flight(&mut self) -> bool {
@@ -226,12 +224,48 @@ pub(super) struct Shard<S, M> {
     pub(super) table: BTreeMap<Box<str>, TenantCell<S, M>>,
     /// The evictable and the parked tenants.
     pub(super) filing: Filing,
+    /// The tenants that ended a worker lately, kept apart from `table` so that
+    /// dropping a tenant does not forget what it cost.
+    crashes: BTreeMap<Box<str>, Crashes>,
     /// The most tenants the shard holds.
     capacity: usize,
     /// The admission number the next tenant takes.
     next_seq: u64,
     /// Looks at the parked tenants since the host last took the count.
     swept: u64,
+}
+
+impl<S, M> Shard<S, M> {
+    /// Record that `tenant` ended a worker at `now`.
+    pub(super) fn crashed(&mut self, tenant: &str, now: Duration) {
+        if let Some(crashes) = self.crashes.get_mut(tenant) {
+            if crashes.is_open(now) {
+                crashes.count = crashes.count.saturating_add(1);
+            } else {
+                *crashes = Crashes::first(now);
+            }
+            return;
+        }
+        if self.crashes.len() >= MAX_CRASHERS {
+            self.crashes.retain(|_, crashes| crashes.is_open(now));
+        }
+        if self.crashes.len() >= MAX_CRASHERS {
+            let fewest = self.crashes.iter().min_by_key(|entry| entry.1.count);
+            if let Some(name) = fewest.map(|entry| entry.0.clone()) {
+                self.crashes.remove(&name);
+            }
+        }
+        self.crashes.insert(tenant.into(), Crashes::first(now));
+    }
+
+    /// Whether `tenant` ended its most workers in a window still open. The clock
+    /// is read only for a tenant at the bound.
+    pub(super) fn is_quarantined(&self, tenant: &str, now: impl FnOnce() -> Duration) -> bool {
+        match self.crashes.get(tenant) {
+            Some(crashes) => crashes.count >= MAX_CRASHES && crashes.is_open(now()),
+            None => false,
+        }
+    }
 }
 
 impl<S: Default, M> Shard<S, M> {
@@ -246,6 +280,7 @@ impl<S: Default, M> Shard<S, M> {
         Self {
             table: BTreeMap::new(),
             filing: Filing::new(),
+            crashes: BTreeMap::new(),
             capacity,
             next_seq: 0,
             swept: 0,

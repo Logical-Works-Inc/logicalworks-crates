@@ -113,6 +113,9 @@ pub(super) struct Desk<C: Cell> {
     batch: VecDeque<Job<C::Message>>,
     /// The message being served.
     now: Option<Service<C::Message>>,
+    /// The tenant the last admission dropped. It waits here, not on the stack, so
+    /// that another tenant's panic never unwinds through its drop.
+    evicted: Option<TenantCell<C::State, C::Message>>,
 }
 
 impl<C: Cell> Desk<C> {
@@ -128,6 +131,7 @@ impl<C: Cell> Desk<C> {
             shard,
             batch: VecDeque::new(),
             now: None,
+            evicted: None,
         }
     }
 
@@ -136,9 +140,11 @@ impl<C: Cell> Desk<C> {
     pub(super) fn serve(&mut self) {
         SERVING.set(true);
         self.recover();
+        self.discard();
         loop {
             while let Some(job) = self.batch.pop_front() {
                 self.serve_one(job);
+                self.discard();
             }
             match self.mailbox.take_batch(&mut self.batch) {
                 Ok(true) => {}
@@ -162,14 +168,17 @@ impl<C: Cell> Desk<C> {
         }
     }
 
+    /// Drop the evicted tenant, with nothing in service: that runs its own code.
+    fn discard(&mut self) {
+        drop(self.evicted.take());
+    }
+
     /// Finish the message a dead worker was serving, from the step it died in.
     fn recover(&mut self) {
         let Some(service) = self.now.take() else {
             return;
         };
-        if let Some(cell) = self.shard.table.get_mut(&service.tenant) {
-            cell.crashed(self.core.clock.now());
-        }
+        self.shard.crashed(&service.tenant, self.core.clock.now());
         match service.step {
             Step::Opening | Step::Applying => {
                 lgwks_std::trace::warn!(
@@ -199,11 +208,18 @@ impl<C: Cell> Desk<C> {
     }
 
     /// File `tenant` as one that holds something, when that could not be read;
-    /// with `keep`, for good.
+    /// with `keep`, for good, and otherwise put its next checkpoint off.
     fn file_as_holding(&mut self, tenant: &str, keep: bool) {
         lgwks_std::trace::warn!(tenant, "cell: a tenant's clone or comparison panicked");
         if let Some(cell) = self.shard.table.get_mut(tenant) {
-            cell.keep |= keep;
+            if keep {
+                cell.keep = true;
+            } else {
+                // Tried again at twice the tail, so a clone that always panics
+                // ends one worker for each doubling and not one for each message.
+                let world = cell.world.get_mut().unwrap_or_else(PoisonError::into_inner);
+                cell.retry_at = world.tail.len().saturating_mul(2);
+            }
             self.shard.filing.file(cell, false);
         }
     }
@@ -219,7 +235,24 @@ impl<C: Cell> Desk<C> {
             tenant,
             step: Step::Opening,
         });
+        // Before admission, so a quarantined tenant takes nobody's place.
+        if self
+            .shard
+            .is_quarantined(&service.tenant, || self.core.clock.now())
+        {
+            lgwks_std::trace::debug!(
+                tenant = &*service.tenant,
+                "cell: a quarantined tenant is refused"
+            );
+            self.core.refused.fetch_add(1, Ordering::Relaxed);
+            service
+                .job
+                .answer(503, b"the tenant panicked too often; retry in a minute");
+            self.now = None;
+            return;
+        }
         let (admitted, evicted) = self.shard.admit(&service.tenant);
+        self.evicted = evicted;
         let swept = self.shard.take_swept();
         if swept > 0 {
             self.core.swept.fetch_add(swept, Ordering::Relaxed);
@@ -237,8 +270,6 @@ impl<C: Cell> Desk<C> {
             self.deliver();
         }
         self.now = None;
-        // Last, with nothing in service: dropping a state runs the tenant's code.
-        drop(evicted);
     }
 
     /// Apply the message in service and log it; `false` when it was refused and
@@ -256,16 +287,6 @@ impl<C: Cell> Desk<C> {
         let Some(cell) = self.shard.table.get_mut(&service.tenant) else {
             return refuse(&service.job, b"tenant ceiling reached");
         };
-        if cell.is_quarantined(|| core.clock.now()) {
-            lgwks_std::trace::debug!(
-                tenant = &*service.tenant,
-                "cell: a quarantined tenant is refused"
-            );
-            return refuse(
-                &service.job,
-                b"the tenant panicked too often; retry in a minute",
-            );
-        }
         let mut world = match cell.world.lock() {
             Ok(world) => world,
             Err(poisoned) => {
@@ -332,7 +353,10 @@ impl<C: Cell> Desk<C> {
         }
         let empty = match cell.world.lock() {
             Ok(mut world) => {
-                checkpoint_if_due(&mut world);
+                if is_due(&world, cell.retry_at) {
+                    checkpoint(&mut world);
+                    cell.retry_at = 0;
+                }
                 service.step = Step::Comparing;
                 !cell.keep && holds_nothing(&world)
             }
@@ -354,13 +378,17 @@ fn holds_nothing<S: Default + PartialEq, M>(world: &World<S, M>) -> bool {
     world.state == nothing && world.checkpoint == nothing
 }
 
-/// Make the live state the new checkpoint once the tail is long or heavy
-/// enough, and clear the tail. A clone that panics leaves the old checkpoint
-/// and tail in place, which still fold to the live state.
-fn checkpoint_if_due<S: Clone, M>(world: &mut World<S, M>) {
-    if world.tail.len() < CHECKPOINT_EVERY && world.tail_bytes < CHECKPOINT_BYTES {
-        return;
-    }
+/// Whether the tail is long or heavy enough to checkpoint, and at least
+/// `retry_at` long.
+fn is_due<S, M>(world: &World<S, M>, retry_at: usize) -> bool {
+    let full = world.tail.len() >= CHECKPOINT_EVERY || world.tail_bytes >= CHECKPOINT_BYTES;
+    full && world.tail.len() >= retry_at
+}
+
+/// Make the live state the new checkpoint and clear the tail. A clone that
+/// panics leaves the old checkpoint and tail in place, which still fold to the
+/// live state.
+fn checkpoint<S: Clone, M>(world: &mut World<S, M>) {
     let checkpoint = world.state.clone();
     world.tail.clear();
     world.tail_bytes = 0;
