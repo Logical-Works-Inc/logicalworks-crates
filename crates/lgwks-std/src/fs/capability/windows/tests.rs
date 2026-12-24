@@ -984,7 +984,8 @@ fn a_replace_names_the_held_directory() -> Outcome {
 
 /// A directory takes a directory's name alone, and nothing else takes one; a link
 /// to a directory and a driver's directory are what they are to every call. A
-/// refusal, and a target that cannot be looked at, tell the kernel nothing.
+/// refusal tells the kernel nothing. A look that was denied decides nothing: the
+/// rename asks for another right.
 #[test]
 fn a_replace_looks_at_what_it_replaces() {
     let cases = [
@@ -998,7 +999,8 @@ fn a_replace_looks_at_what_it_replaces() {
         (FILE, Ok(CLOUD_DIRECTORY), Some(336)),
         (DIRECTORY, Ok(FILE), Some(267)),
         (DIRECTORY, Ok(LINKED), Some(267)),
-        (FILE, Err(DENIED), Some(5)),
+        (FILE, Err(DENIED), None),
+        (FILE, Err(IN_USE), Some(32)),
     ];
     for (source, target, want) in cases {
         let done = served(&[Ok(source), target], plain, |root| {
@@ -1252,6 +1254,26 @@ mod live {
         drop(held);
         assert_eq!(fs::read(tmp.path().join("f"))?, b"kept");
         assert_eq!(fs::read(tmp.path().join("new"))?, b"new");
+        Ok(())
+    }
+
+    /// The right on the directory is enough to replace a file that names only
+    /// others, as on Unix: here one that only the system may open.
+    #[test]
+    fn a_file_of_others_is_replaced_by_the_directorys_right() -> Outcome {
+        let tmp = tempfile::tempdir()?;
+        let dir = Dir::open(tmp.path())?;
+        dir.create_new("f")?.write_all(b"theirs")?;
+        dir.create_new("new")?.write_all(b"new")?;
+        let user = std::env::var("USERNAME")?;
+        set_access(&tmp.path().join("f"), &["/remove", &user])?;
+        let root = Open::of(&NATIVE, &dir.held);
+        let look = open_one(&root, &Component::of("f")?, Ask::itself(0)).map(drop);
+        writeln!(io::stderr(), "a look at it: {look:?}")?;
+        assert_eq!(code(look), Some(5), "the look is denied");
+        dir.replace("new", "f")?;
+        assert_eq!(fs::read(tmp.path().join("f"))?, b"new");
+        assert!(dir.kind("new").is_err(), "the old name is gone");
         Ok(())
     }
 

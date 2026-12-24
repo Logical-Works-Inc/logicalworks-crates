@@ -144,6 +144,8 @@ const STATUS_REPARSE_POINT: NtStatus = 0xC000_050B_u32.cast_signed();
 
 /// `ERROR_FILE_NOT_FOUND`.
 const NOT_FOUND: i32 = 2;
+/// `ERROR_ACCESS_DENIED`.
+const ACCESS_DENIED: i32 = 5;
 /// `ERROR_NO_MORE_FILES`: the end of a listing.
 const NO_MORE_FILES: i32 = 18;
 /// `ERROR_DIRECTORY`, as `ENOTDIR`.
@@ -1037,10 +1039,11 @@ fn set_name(
 /// Renames `from` over `to`, both in `directory`. A directory takes the name of a
 /// directory alone, and anything else never does, as `rename(2)` has it.
 ///
-/// The rename is not relied on for that: NTFS puts a file in the place of a
-/// junction, which is a directory too (measured, CI run 51649293795). So the
-/// target is looked at first. Another program can put a directory there between
-/// the look and the rename; what then happens is the file system's answer.
+/// NTFS keeps to that by itself (measured, CI run 51652095739); for the errors of
+/// Unix, and for other volumes, the target is looked at first. Another program can
+/// put a directory there between the look and the rename, and a target that this
+/// process may not look at can still be its to replace, by its right to delete what
+/// the directory holds: in both the file system answers.
 fn replace_at(directory: &Open<'_>, from: &Component, to: &Component) -> io::Result<()> {
     let owned = open_one(directory, from, Ask::itself(DELETE))?;
     let moved = traced(Facts::of(&owned.open()))?.is_real_directory();
@@ -1055,7 +1058,7 @@ fn replace_at(directory: &Open<'_>, from: &Component, to: &Component) -> io::Res
                 }));
             }
         }
-        Err(error) if error.raw_os_error() == Some(NOT_FOUND) => {}
+        Err(error) if matches!(error.raw_os_error(), Some(NOT_FOUND | ACCESS_DENIED)) => {}
         Err(error) => return refused(error),
     }
     rename_over(&owned.open(), directory, to)

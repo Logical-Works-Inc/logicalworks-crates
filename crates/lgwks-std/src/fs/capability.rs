@@ -617,13 +617,13 @@ impl Dir {
     /// A link under `to`, a junction too, is replaced and never gone through. A
     /// directory is replaced by a directory alone, on both systems. NTFS keeps to
     /// that by itself; for other volumes this call looks at `to` just before the
-    /// rename. If another program puts a directory there in between, the volume
-    /// decides.
+    /// rename. If another program puts a directory there in between, or this
+    /// process may not look at `to`, the volume decides, with its own error.
     ///
     /// This is for files. A directory can be renamed to an absent name on both
     /// systems, and over an empty directory on Unix and on NTFS; a directory that
-    /// holds something is never replaced. When `from` and `to` are two hard links to one file
-    /// Unix does nothing and keeps both, and Windows documents no answer.
+    /// holds something is never replaced. When `from` and `to` are two hard links
+    /// to one file Unix does nothing and keeps both, and Windows documents no answer.
     ///
     /// ```
     /// # fn main() -> std::io::Result<()> {
