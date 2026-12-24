@@ -437,6 +437,18 @@ jobs:
           SATURATION_BINARIES: "--test sim_review_path"
           SATURATION_FILTER: "binary(sim_review_path) & test(/^saturation_r32_tier_/)"
         run: cargo nextest run ${NEXTEST_BUILD:--p lgwks_runtime --locked --features full} --profile ci --ignore-default-filter ${SATURATION_BINARIES---test sim_review_path} -E "${SATURATION_FILTER:-binary(sim_review_path)}" ${PARTITION:+--partition $PARTITION}
+      # Two release-build timing gates, after the tiers so that nothing runs beside
+      # them. They were in the Miri job, which a change to lgwks_std makes compile the
+      # async rig cold (99 to 112 s in place of 16 s): that put two queue runs past
+      # the 330 s wall (runs 51522007564 and 51523180428).
+      - name: Digest constant-time equality (dudect)
+        # 250,000 samples per class: t scales with √N, and the early-exit
+        # control still reads four orders past the 4.5 threshold.
+        run: cargo run --release --locked -p lgwks_std --features hash --example digest_timing -- --samples 250000
+      - name: The hot calls hold their latency tails
+        # Every leaf call in lgwks_std, each bounded at 500 ns p50 and 1 500 ns
+        # p99 (ADR 0003).
+        run: cargo run --release --locked -p lgwks_std --example latency_tails
       - name: Upload Linux lgwks-runtime JUnit report
         if: needs.changes.outputs.bot != 'false'
         uses: actions/upload-artifact@v7.0.2
@@ -619,14 +631,6 @@ jobs:
           pkill -KILL -x cargo-nextest || true
           pkill -KILL -x cargo || true
           timeout 10 bash -c 'while pgrep -f "${GITHUB_WORKSPACE}/target/" > /dev/null; do sleep 0.2; done'
-      - name: AppCUI native storefront
-        if: github.event_name != 'pull_request'
-        env:
-          RUSTC_WORKSPACE_WRAPPER: clippy-driver
-        run: |
-          cargo test --locked -p lgwks_deps --no-default-features --features appcui --lib && \
-          cargo test --locked -p lgwks_deps --no-default-features --features appcui --doc && \
-          cargo clippy --locked -p lgwks_deps --no-default-features --features appcui --all-targets -- -D warnings
       - name: Upload the compile cache
         if: ${{ always() }}
         uses: ./.github/actions/kache-report
@@ -932,6 +936,16 @@ jobs:
         env:
           PARTITION: ${{ matrix.partition }}
         run: cargo nextest run --locked -p lgwks_deps --test storefront_consumers ${PARTITION:+--partition $PARTITION}
+      # Beside the shorter half: at the end of `workspace_tail` it took that job to 331 s
+      # when a change to lgwks_std compiled its tests cold (run 51614417183).
+      - name: AppCUI native storefront
+        if: matrix.part == 'consumers-2'
+        env:
+          RUSTC_WORKSPACE_WRAPPER: clippy-driver
+        run: |
+          cargo test --locked -p lgwks_deps --no-default-features --features appcui --lib && \
+          cargo test --locked -p lgwks_deps --no-default-features --features appcui --doc && \
+          cargo clippy --locked -p lgwks_deps --no-default-features --features appcui --all-targets -- -D warnings
       - name: Upload the compile cache
         if: ${{ always() }}
         uses: ./.github/actions/kache-report
@@ -979,6 +993,17 @@ jobs:
     timeout-minutes: ${{ github.event_name == 'pull_request' && 5 || 15 }}
     steps:
       - uses: actions/checkout@v7.0.1
+      # The two sysroots are the pinned nightly's own standard library, 20 s each to
+      # build. `cargo miri setup` still runs: it compares a hash and builds what does not match.
+      # That hash covers the date of every source file, which rustup sets at each install, so
+      # the step below gives them one date.
+      # Main alone saves, since an entry of a queue branch reaches no other run.
+      - name: Restore the Miri sysroots
+        id: miri-sysroot
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.cache/miri
+          key: miri-sysroot-${{ runner.os }}-${{ runner.arch }}-nightly-2026-10-01-darwin-windows
       # INV-STD-UNSAFE-1: the Miri proof, on every change. The two `unsafe` modules
       # carry a function-pointer seam each so the interpreter can drive the exact
       # call sites. Both seams are cross-interpreted by `--target`: Miri interprets
@@ -989,25 +1014,24 @@ jobs:
       # it is the toolchain's own `sysroot` package (run 40719181967).
       - name: Prove the process unsafe seams under Miri
         run: |
-          rustup toolchain install nightly-2026-10-01 --profile minimal --component miri --component rust-src && \
+          set -o pipefail && rustup toolchain install nightly-2026-10-01 --profile minimal --component miri --component rust-src && \
+          sysroot=$(rustc +nightly-2026-10-01 --print sysroot) && find "$sysroot/lib/rustlib/src" -type f -print0 | xargs -0 touch -t 202610010000 && \
           CARGO_BUILD_WARNINGS=warn CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER="" cargo +nightly-2026-10-01 miri setup --target aarch64-apple-darwin && \
           CARGO_BUILD_WARNINGS=warn CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER="" cargo +nightly-2026-10-01 miri setup --target x86_64-pc-windows-msvc && \
           CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER="" MIRIFLAGS=-Zmiri-strict-provenance cargo +nightly-2026-10-01 miri test -p lgwks_std --no-default-features --features process --locked --lib --target aarch64-apple-darwin process::darwin::tests && \
           CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER="" MIRIFLAGS=-Zmiri-strict-provenance cargo +nightly-2026-10-01 miri test -p lgwks_std --no-default-features --features process --locked --lib --target x86_64-pc-windows-msvc process::windows::tests
+      - name: Save the Miri sysroots
+        if: github.event_name == 'push' && steps.miri-sysroot.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ~/.cache/miri
+          key: ${{ steps.miri-sysroot.outputs.cache-primary-key }}
       # After Miri: this removes every toolchain but the pin.
       - name: Pin Rust nightly
         uses: ./.github/actions/hosted-rust
         with:
           cache-key: bench-async
           workspace: bench/async
-      - name: Digest constant-time equality (dudect)
-        # 250,000 samples per class: t scales with √N, and the early-exit
-        # control still reads four orders past the 4.5 threshold.
-        run: cargo run --release --locked -p lgwks_std --features hash --example digest_timing -- --samples 250000
-      - name: The hot calls hold their latency tails
-        # Every leaf call in lgwks_std, each bounded at 500 ns p50 and 1 500 ns
-        # p99 (ADR 0003).
-        run: cargo run --release --locked -p lgwks_std --example latency_tails
       - name: Async fairness gate and concurrency ladder
         run: cargo test --locked --manifest-path bench/async/Cargo.toml --bin lgwks-bench-async && cargo run --release --locked --manifest-path bench/async/Cargo.toml -- --mutant-check && cargo run --release --locked --manifest-path bench/async/Cargo.toml -- --tiers && cargo run --release --locked --manifest-path bench/async/Cargo.toml -- --matrix
       - name: Upload the compile cache

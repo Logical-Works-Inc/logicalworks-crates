@@ -473,6 +473,9 @@ ci_step = "Digest constant-time equality (dudect)"
 # the Windows stand-in's handles would be if they stopped using
 # `without_provenance_mut`.
 #
+# The sources get one date, since the sysroot hash covers it and an install stamps its own
+# time: a cached sysroot would never match.
+#
 # `--no-default-features --features process` states the one capability the proof
 # needs. With the default set on, `hash` pulled `blake3`, whose C/NEON build ran
 # the runner's Linux `cc` with `-arch arm64 -mmacosx-version-min=11.0` and failed
@@ -489,7 +492,8 @@ id = "miri-unsafe"
 surfaces = "local ci"
 required = true
 command = """\
-rustup toolchain install nightly-2026-10-01 --profile minimal --component miri --component rust-src && \
+set -o pipefail && rustup toolchain install nightly-2026-10-01 --profile minimal --component miri --component rust-src && \
+sysroot=$(rustc +nightly-2026-10-01 --print sysroot) && find "$sysroot/lib/rustlib/src" -type f -print0 | xargs -0 touch -t 202610010000 && \
 CARGO_BUILD_WARNINGS=warn CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER="" cargo +nightly-2026-10-01 miri setup --target aarch64-apple-darwin && \
 CARGO_BUILD_WARNINGS=warn CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER="" cargo +nightly-2026-10-01 miri setup --target x86_64-pc-windows-msvc && \
 CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER="" MIRIFLAGS=-Zmiri-strict-provenance cargo +nightly-2026-10-01 miri test -p lgwks_std --no-default-features --features process --locked --lib --target aarch64-apple-darwin process::darwin::tests && \
