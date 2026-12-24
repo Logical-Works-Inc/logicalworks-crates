@@ -301,7 +301,8 @@ impl Command {
     }
 
     /// Start the child in `sandbox` and in a job object of its own, so it reaches
-    /// only what the sandbox's policy grants, and dies as one started by
+    /// what the sandbox's policy grants and what Windows opens to every sandbox (see
+    /// [`SandboxPolicy`](crate::process::SandboxPolicy)), and dies as one started by
     /// [`Command::spawn_in_job`] does. It has the same three pipes and the same
     /// rules for the program.
     ///

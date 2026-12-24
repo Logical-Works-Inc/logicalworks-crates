@@ -13,8 +13,8 @@
 
 | Crate | Version | Docs | What it gives you |
 |---|---|---|---|
-| `lgwks_std` | 8.2.0 | [docs.rs](https://docs.rs/lgwks_std) | Primitives with no async runtime: JSON/RON/wire codecs, a blocking HTTP client, retry, structured logging, time, hashing, ids, globs and process control |
-| `lgwks_runtime` | 0.2.0 | [docs.rs](https://docs.rs/lgwks_runtime) | Orchestration: `script!` flows with bounded fan-out, deadlines, retries, sagas, live feeds, durable steps and admission of untrusted plans |
+| `lgwks_std` | 8.3.0 | [docs.rs](https://docs.rs/lgwks_std) | Primitives with no async runtime: JSON/RON/wire codecs, a blocking HTTP client, retry, structured logging, time, hashing, ids, globs and process control |
+| `lgwks_runtime` | 0.3.0 | [docs.rs](https://docs.rs/lgwks_runtime) | Orchestration: `script!` flows with bounded fan-out, deadlines, retries, sagas, live feeds, durable steps and admission of untrusted plans |
 | `lgwks_ast` | 7.0.0 | [docs.rs](https://docs.rs/lgwks_ast) | Many languages parsed into one typed AST |
 | `lgwks_macros` | 3.0.0 | [docs.rs](https://docs.rs/lgwks_macros) | The `script!` compiler behind `lgwks_runtime` |
 | `lgwks_deps` | 9.4.0 | [docs.rs](https://docs.rs/lgwks_deps) | One audited place to opt into third-party stacks, with `lgwks-deps check` and `lgwks-deps debug` to prove the wiring |

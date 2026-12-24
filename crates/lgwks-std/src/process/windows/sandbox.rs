@@ -536,10 +536,15 @@ impl Environment {
 /// machine, larry's ADR 0272), so keep it for commands of the same policy.
 ///
 /// **The network.** Every policy denies it and none can allow it. Measured on Windows
-/// 11 build 26200 (larry's ADR 0272): a TCP connection over IPv4 to the internet is
-/// refused, and TCP and UDP on `127.0.0.1` and `::1` do not get through. **Not
-/// measured:** whether a UDP datagram to another machine leaves. Windows reports such
-/// a send as done, so do not count on it that none leaves.
+/// 11 build 26200 on ARM64 (ADR 0131): a TCP connection over IPv4 to the internet is
+/// refused, and neither TCP on `127.0.0.1` and `::1` nor UDP on `127.0.0.1` gets
+/// through. **Not measured:** UDP on `::1`, and whether a UDP datagram to another
+/// machine leaves. Windows reports such a send as done, so do not count on it that
+/// none leaves.
+///
+/// **Where it was measured.** What is called measured here and in [`SandboxPolicy`]
+/// was measured on ARM64. No x64 Windows 11 has been tried. On every machine a start
+/// asks the kernel whether the process is confined, and stops it if it is not.
 ///
 /// **Commands of one sandbox are not kept apart.** They hold the same rights on the
 /// same tree and scratch folder, one after another or at once, so one can read and
@@ -603,7 +608,9 @@ impl Sandbox {
         Exports::usable(&NATIVE).map(|_exports| ())
     }
 
-    /// A sandbox that grants what `policy` says and nothing else.
+    /// A sandbox that grants what `policy` says. Beyond that, Windows opens to every
+    /// sandbox a folder whose access list names `ALL APPLICATION PACKAGES`, until the
+    /// policy denies it.
     ///
     /// The folders need not exist yet. Before the first start the scratch folder has
     /// to, and so has the tree for a command that names no directory, because that is

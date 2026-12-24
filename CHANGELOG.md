@@ -7,12 +7,16 @@ semantic from 1.0.0: a major bump breaks, a minor adds, a patch fixes
 (`docs/releasing.md` §3). Before 1.0.0 any minor could break, and those
 breaks are listed explicitly under the crate.
 
-## Unreleased
+## lgwks_runtime 0.3.0 / lgwks_std 8.3.0
 
 - **Breaking, `lgwks_runtime`:** an `App` answers `415` to a body whose `Content-Type` is
   not `application/json` or `application/*+json`. A client that sends no type must add
   one; an empty body still needs none. A web page could post JSON to an `App` on another
   site as `text/plain`, with no preflight (CWE-352).
+- `lgwks_runtime`: an `App` answers a verb its path does not take `405` with `Allow`, an
+  unknown path `404` whatever the verb, and `HEAD` from the `GET` route. The edge answers
+  a body that breaks off `400`, where it was `413`. The 0.2.0 notes listed these answers,
+  and 0.2.0 does not have them.
 - `lgwks_runtime` stores reopen with everything they acknowledged. The first write to a
   `RunStore`, `RunLedger` or `TenantStore` after a torn-tail repair landed past the cut,
   and the next open refused the file. A `TenantStore` opened on a snapshot of its whole
@@ -47,21 +51,23 @@ breaks are listed explicitly under the crate.
   33), and the cut of a torn tail and the flush of a successor were refused (os error 5)
   (#1443). The format, the API and the other platforms do not change.
 - `lgwks_std` adds `process::Sandbox`, `SandboxPolicy`, `SandboxError` and
-  `process::Command::spawn_in_sandbox` on Windows 11: a command reaches only the folders its
-  policy grants, and runs only once the kernel says that it is confined. Its policy denies the
-  network: TCP to the internet and TCP and UDP on the same machine were measured closed, and
-  whether a UDP datagram to another machine leaves was not measured. A denied or read-only
+  `process::Command::spawn_in_sandbox` on Windows 11: a command reaches the folders its
+  policy grants and those Windows opens to every app package, as much of `C:\Windows` is, until
+  the policy denies them. It runs only once the kernel says that it is confined. Its policy
+  denies the network: TCP over IPv4 to the internet, TCP on the same machine and UDP on
+  `127.0.0.1` were measured closed. UDP on `::1` or to another machine was not measured, and
+  neither was any x64 machine: the measurements are from ARM64. A denied or read-only
   path deeper in a writable folder than its direct child is refused, because a command that
   renames a folder above it takes it out of its rule. A Windows without the sandbox refuses
   by type and starts nothing.
+- Receipts: `a_body_that_is_not_declared_json_is_415`,
+  `sim_swap_a_race_with_the_swap_never_leaves_the_folder`,
+  `a_short_name_opens_no_closed_folder`.
 
 ## lgwks_runtime 0.2.0 / lgwks_std 8.2.0
 
 - `lgwks_runtime` 0.2.0 drops `session`, `language`, `semantic`, `world`, the
   `ron` feature and `world-bench` (ADR 0055 dropped, #1410).
-- An `App` answers a verb its path does not take `405` with `Allow`, an unknown path `404`
-  whatever the verb, and `HEAD` from the `GET` route.
-- The edge answers a body that breaks off `400`, where it was `413`.
 - Spawns find `sh`, `bwrap`, `unshare`, `mount`, `setpriv`, `sandbox-exec` and
   `getconf` in `/bin` and `/usr/bin` only; `lgwks_std` 8.2.0 adds that
   lookup as `process::system_tool` (CWE-426).
@@ -81,6 +87,7 @@ breaks are listed explicitly under the crate.
 
 ## Releases, newest first
 
+- lgwks_runtime 0.3.0 / lgwks_std 8.3.0 - 2026-12-24: [notes](CHANGELOG.md)
 - lgwks_runtime 0.2.0 / lgwks_std 8.2.0 - 2026-12-22: [notes](CHANGELOG.md)
 - lgwks_runtime 0.1.0 / lgwks_ast 7.0.0 / lgwks_macros 3.0.0 - 2026-12-16: [notes](CHANGELOG.md)
 - lgwks_gpu 0.1.0 - 2026-12-15: [notes](docs/governance/ledger-2026-12-10.md)
