@@ -39,23 +39,26 @@
 
 use std::ffi::{OsStr, c_void};
 use std::fmt;
-use std::io::{self, PipeReader, PipeWriter};
+use std::io;
 use std::marker::PhantomData;
 use std::os::windows::ffi::OsStrExt as _;
-use std::os::windows::io::{AsRawHandle, OwnedHandle};
+use std::os::windows::io::AsRawHandle;
 use std::os::windows::process::ExitStatusExt as _;
 use std::path::Path;
 use std::process::ExitStatus;
 use std::sync::Arc;
 
-use super::sandbox::{Environment, SECURITY_ENVIRONMENT, Sandbox};
+use super::sandbox::{Environment, SECURITY_ENVIRONMENT};
 use super::{Bool, Handle, Owned, ProcessJob, exited_from_wait};
-use crate::process::DescendantSet;
 use crate::process::command_line::{command_line, environment_block, folded};
 
+/// The child a caller holds, and the starts that make one.
+mod child;
 /// Why a process was not started.
 mod error;
 
+pub use child::JobChild;
+pub(in crate::process) use child::{spawn, spawn_confined};
 pub use error::LaunchError;
 
 /// `HANDLE_FLAG_INHERIT`.
@@ -217,7 +220,7 @@ unsafe extern "system" {
 }
 
 /// The real kernel.
-const NATIVE: Api = Api {
+pub(super) const NATIVE: Api = Api {
     kernel: super::NATIVE,
     set_handle_information,
     initialize_list: initialize_proc_thread_attribute_list,
@@ -599,15 +602,15 @@ fn create<End: AsRawHandle>(
     })
 }
 
-/// Resume `made`, once the kernel says it is in `job` and, where it was made in
-/// `sandbox`, confined. That one is put in the job here first.
+/// Resume `made`, once the kernel says it is in `job` and, where `within` is a
+/// sandbox, confined. That one is put in the job here first.
 fn resume_in(
     api: &Api,
     made: &Suspended,
     job: &ProcessJob,
-    sandbox: Option<&Environment>,
+    within: &Within,
 ) -> Result<(), LaunchError> {
-    if sandbox.is_some() {
+    if let Within::Sandbox(_) = *within {
         job.hold(&made.process)
             .map_err(step("putting the process in its job"))?;
     }
@@ -622,7 +625,7 @@ fn resume_in(
     if inside == 0 {
         return refused(LaunchError::NotInJob);
     }
-    if let Some(environment) = sandbox
+    if let Within::Sandbox(ref environment) = *within
         && !environment
             .confines(&made.process)
             .map_err(step("asking whether the process is confined"))?
@@ -663,6 +666,15 @@ fn stop(process: &Owned<'_>) -> io::Result<()> {
     super::refused(io::ErrorKind::TimedOut.into(), "WaitForSingleObject")
 }
 
+/// What a process is started in beside its job. Said in words by each start, and no
+/// `Option`, so that no start is unconfined because a value was left out.
+enum Within {
+    /// Nothing: a plain start.
+    JobAlone,
+    /// This security environment.
+    Sandbox(Arc<Environment>),
+}
+
 /// A running process in the job made for it, which dies with this value.
 pub(super) struct Contained {
     /// The table the process was made through.
@@ -673,9 +685,9 @@ pub(super) struct Contained {
     pub(super) job: ProcessJob,
     /// Its id.
     id: u32,
-    /// The sandbox it runs in. The last field, so that it is let go only after
-    /// the job is closed.
-    _sandbox: Option<Arc<Environment>>,
+    /// What it runs in beside the job. The last field, so that a sandbox is let go
+    /// only after the job is closed.
+    _within: Within,
 }
 
 // SAFETY: a process handle names a kernel object that every thread of this
@@ -705,24 +717,45 @@ impl Drop for Contained {
 
 impl Contained {
     /// Start what `text` describes in a job of its own, with `ends` as its
-    /// streams, in `sandbox` where there is one.
+    /// streams.
     pub(super) fn start<End: AsRawHandle>(
+        api: &'static Api,
+        text: StartText,
+        ends: [End; 3],
+    ) -> Result<Self, LaunchError> {
+        Self::start_within(api, text, ends, Within::JobAlone)
+    }
+
+    /// The same in `sandbox` as well.
+    pub(super) fn start_confined<End: AsRawHandle>(
+        api: &'static Api,
+        text: StartText,
+        ends: [End; 3],
+        sandbox: Arc<Environment>,
+    ) -> Result<Self, LaunchError> {
+        Self::start_within(api, text, ends, Within::Sandbox(sandbox))
+    }
+
+    /// The start both of the above make.
+    fn start_within<End: AsRawHandle>(
         api: &'static Api,
         mut text: StartText,
         ends: [End; 3],
-        sandbox: Option<Arc<Environment>>,
+        within: Within,
     ) -> Result<Self, LaunchError> {
         let job = ProcessJob::with_api(api.kernel).map_err(step("making the job"))?;
-        let tie = sandbox.as_deref().map_or(Tie::Job(&job), Tie::Sandbox);
+        let tie = match within {
+            Within::JobAlone => Tie::Job(&job),
+            Within::Sandbox(ref environment) => Tie::Sandbox(environment),
+        };
         let made = {
             let _alone = super::one_start_at_a_time();
             create(api, &mut text, tie, ends)?
         };
-        Self::let_run(api, made, job, sandbox)
+        Self::let_run(api, made, job, within)
     }
 
-    /// Let `made` run once the kernel says it is in `job` and `sandbox`, or end
-    /// it.
+    /// Let `made` run once the kernel says it is in `job` and `within`, or end it.
     ///
     /// How it came to be in the job is not assumed: a creation that succeeded is
     /// no proof. On Windows 11 build 26200 one that also names a security
@@ -731,16 +764,16 @@ impl Contained {
         api: &'static Api,
         made: Suspended,
         job: ProcessJob,
-        sandbox: Option<Arc<Environment>>,
+        within: Within,
     ) -> Result<Self, LaunchError> {
         // A refusal was logged where it was made; it is handed on as it is.
-        match resume_in(api, &made, &job, sandbox.as_deref()) {
+        match resume_in(api, &made, &job, &within) {
             Ok(()) => Ok(Self {
                 api,
                 process: made.process,
                 job,
                 id: made.id,
-                _sandbox: sandbox,
+                _within: within,
             }),
             Err(refusal) => {
                 // In the job or not, it has run nothing and is not left behind.
@@ -764,213 +797,6 @@ impl Contained {
         }
         Ok(Some(ExitStatus::from_raw(code)))
     }
-}
-
-/// A process started by [`Command::spawn_in_job`] or
-/// [`Command::spawn_in_sandbox`], and the job that owns it and everything it
-/// starts.
-///
-/// The job lives as long as this value. Dropping it, or this process dying by
-/// any path, kills every process in the job, even after the first one ended.
-///
-/// ```no_run
-/// # fn main() -> std::io::Result<()> {
-/// use std::io::Read as _;
-/// let mut child =
-///     lgwks_std::process::Command::new(r"C:\Windows\System32\whoami.exe").spawn_in_job()?;
-/// let mut said = String::new();
-/// if let Some(mut output) = child.take_stdout() {
-///     output.read_to_string(&mut said)?;
-/// }
-/// assert!(child.wait()?.success());
-/// # Ok(())
-/// # }
-/// ```
-///
-/// [`Command::spawn_in_job`]: crate::process::Command::spawn_in_job
-/// [`Command::spawn_in_sandbox`]: crate::process::Command::spawn_in_sandbox
-#[derive(Debug)]
-pub struct JobChild {
-    /// The process and its job.
-    process: Contained,
-    /// The child's input, when not yet taken.
-    stdin: Option<PipeWriter>,
-    /// The child's output, when not yet taken.
-    stdout: Option<PipeReader>,
-    /// The child's error stream, when not yet taken.
-    stderr: Option<PipeReader>,
-}
-
-impl JobChild {
-    /// The id of the process that was started.
-    ///
-    /// ```no_run
-    /// # fn main() -> std::io::Result<()> {
-    /// let child =
-    ///     lgwks_std::process::Command::new(r"C:\Windows\System32\whoami.exe").spawn_in_job()?;
-    /// assert!(child.id() > 0);
-    /// # Ok(())
-    /// # }
-    /// ```
-    #[must_use]
-    pub fn id(&self) -> u32 {
-        self.process.id
-    }
-
-    /// The child's input, taken. The child reads end-of-file once it is dropped.
-    ///
-    /// ```no_run
-    /// # fn main() -> std::io::Result<()> {
-    /// use std::io::Write as _;
-    /// let mut child =
-    ///     lgwks_std::process::Command::new(r"C:\Windows\System32\sort.exe").spawn_in_job()?;
-    /// if let Some(mut input) = child.take_stdin() {
-    ///     input.write_all(b"b\r\na\r\n")?;
-    /// }
-    /// child.wait()?;
-    /// # Ok(())
-    /// # }
-    /// ```
-    pub fn take_stdin(&mut self) -> Option<PipeWriter> {
-        self.stdin.take()
-    }
-
-    /// The child's output, taken. It ends once no process in the job holds it.
-    ///
-    /// ```no_run
-    /// # fn main() -> std::io::Result<()> {
-    /// let mut child =
-    ///     lgwks_std::process::Command::new(r"C:\Windows\System32\whoami.exe").spawn_in_job()?;
-    /// assert!(child.take_stdout().is_some());
-    /// # Ok(())
-    /// # }
-    /// ```
-    pub fn take_stdout(&mut self) -> Option<PipeReader> {
-        self.stdout.take()
-    }
-
-    /// The child's error stream, taken. It ends as the output does.
-    ///
-    /// ```no_run
-    /// # fn main() -> std::io::Result<()> {
-    /// let mut child =
-    ///     lgwks_std::process::Command::new(r"C:\Windows\System32\whoami.exe").spawn_in_job()?;
-    /// assert!(child.take_stderr().is_some());
-    /// # Ok(())
-    /// # }
-    /// ```
-    pub fn take_stderr(&mut self) -> Option<PipeReader> {
-        self.stderr.take()
-    }
-
-    /// The exit status of the process that was started, and `None` while it
-    /// runs. What it started may still run.
-    ///
-    /// ```no_run
-    /// # fn main() -> std::io::Result<()> {
-    /// let child =
-    ///     lgwks_std::process::Command::new(r"C:\Windows\System32\sort.exe").spawn_in_job()?;
-    /// assert!(child.try_wait()?.is_none());
-    /// # Ok(())
-    /// # }
-    /// ```
-    ///
-    /// # Errors
-    ///
-    /// The operating system's error when the process cannot be asked.
-    pub fn try_wait(&self) -> io::Result<Option<ExitStatus>> {
-        self.process.status_within(0)
-    }
-
-    /// Wait for the process that was started to end. What it started may still
-    /// run.
-    ///
-    /// Nothing is closed first, unlike in `std`, so that another thread can
-    /// [`kill`](Self::kill) meanwhile: a child that reads its input to the end
-    /// waits until [`take_stdin`](Self::take_stdin)'s pipe is dropped, and one
-    /// that fills a pipe nobody reads waits for a reader.
-    ///
-    /// ```no_run
-    /// # fn main() -> std::io::Result<()> {
-    /// let child =
-    ///     lgwks_std::process::Command::new(r"C:\Windows\System32\whoami.exe").spawn_in_job()?;
-    /// assert!(child.wait()?.success());
-    /// # Ok(())
-    /// # }
-    /// ```
-    ///
-    /// # Errors
-    ///
-    /// The operating system's error when the wait fails.
-    pub fn wait(&self) -> io::Result<ExitStatus> {
-        match self.process.status_within(INFINITE)? {
-            Some(status) => Ok(status),
-            None => super::refused(io::ErrorKind::TimedOut.into(), "WaitForSingleObject"),
-        }
-    }
-
-    /// Kill every process in the job at once. A job already empty is no error.
-    ///
-    /// ```no_run
-    /// # fn main() -> std::io::Result<()> {
-    /// let child =
-    ///     lgwks_std::process::Command::new(r"C:\Windows\System32\sort.exe").spawn_in_job()?;
-    /// child.kill()?;
-    /// assert!(!child.wait()?.success());
-    /// # Ok(())
-    /// # }
-    /// ```
-    ///
-    /// # Errors
-    ///
-    /// The operating system's error when the job cannot be terminated.
-    pub fn kill(&self) -> io::Result<()> {
-        self.process.job.terminate()
-    }
-
-    /// Every process now in the job, as the kernel lists them. An ended process
-    /// leaves the list, so an empty one says that nothing is left.
-    ///
-    /// ```no_run
-    /// # fn main() -> std::io::Result<()> {
-    /// let child =
-    ///     lgwks_std::process::Command::new(r"C:\Windows\System32\sort.exe").spawn_in_job()?;
-    /// assert!(!child.members()?.is_empty());
-    /// # Ok(())
-    /// # }
-    /// ```
-    ///
-    /// # Errors
-    ///
-    /// The operating system's error when the list cannot be read.
-    pub fn members(&self) -> io::Result<DescendantSet> {
-        self.process.job.members()
-    }
-}
-
-/// Start `command` in a job of its own with three pipes, and in `sandbox` where
-/// there is one. `cleared` says that it inherits no variable.
-pub(in crate::process) fn spawn(
-    command: &std::process::Command,
-    cleared: bool,
-    sandbox: Option<&Sandbox>,
-) -> Result<JobChild, LaunchError> {
-    let text = StartText::of(command, cleared, sandbox.map(Sandbox::scratch))?;
-    let pipe = || io::pipe().map_err(step("making the process's pipes"));
-    let (child_input, stdin) = pipe()?;
-    let (stdout, child_output) = pipe()?;
-    let (stderr, child_errors) = pipe()?;
-    let ends = [
-        OwnedHandle::from(child_input),
-        OwnedHandle::from(child_output),
-        OwnedHandle::from(child_errors),
-    ];
-    Ok(JobChild {
-        process: Contained::start(&NATIVE, text, ends, sandbox.map(Sandbox::environment))?,
-        stdin: Some(stdin),
-        stdout: Some(stdout),
-        stderr: Some(stderr),
-    })
 }
 
 /// The stand-ins, the seam under Miri, and the live kernel.

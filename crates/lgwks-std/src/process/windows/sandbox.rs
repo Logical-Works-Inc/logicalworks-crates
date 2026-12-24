@@ -87,8 +87,9 @@ type Support = unsafe extern "system" fn(*mut u64) -> HResult;
 /// `unsafe` call sites against stand-ins.
 #[derive(Clone, Copy)]
 pub(super) struct Api {
-    /// The calls of the module above: `CloseHandle` and the last error.
-    kernel: super::Api,
+    /// The calls of a launch, which a start in a sandbox of this table makes, and
+    /// with them those of the module above.
+    launch: super::launch::Api,
     /// `LoadLibraryExW(name, reserved, flags)`.
     load_library: unsafe extern "system" fn(*const u16, Handle, u32) -> Handle,
     /// `GetProcAddress(library, name)`.
@@ -124,7 +125,7 @@ unsafe extern "system" {
 
 /// The real system.
 pub(super) const NATIVE: Api = Api {
-    kernel: super::NATIVE,
+    launch: super::launch::NATIVE,
     load_library: load_library_ex_w,
     find_export: get_proc_address,
     open_token: open_process_token,
@@ -333,7 +334,7 @@ fn missing<T>(
     missed: &'static str,
     action: &'static str,
 ) -> Result<T, SandboxError> {
-    let source = (api.kernel.last_error)();
+    let source = (api.launch.kernel.last_error)();
     refused(if source.raw_os_error() == Some(absent) {
         SandboxError::Unavailable { missing: missed }
     } else {
@@ -451,10 +452,15 @@ impl Environment {
         self.handle
     }
 
+    /// The calls that start a process in it.
+    pub(super) const fn launches_with(&self) -> &'static super::launch::Api {
+        &self.api.launch
+    }
+
     /// Whether the kernel says that `process` runs with an `AppContainer` token,
     /// as every process of an environment does (measured, larry's ADR 0272).
     pub(super) fn confines(&self, process: &Owned<'_>) -> io::Result<bool> {
-        let kernel = &self.api.kernel;
+        let kernel = &self.api.launch.kernel;
         let mut token: Handle = std::ptr::null_mut();
         // SAFETY: `process` is open with every right its creation gave; `token`
         // is a live out-pointer.
@@ -566,6 +572,11 @@ impl Sandbox {
     /// [`SandboxError`]: a policy that cannot be stated is refused before Windows is
     /// asked, and where Windows cannot enforce it there is no sandbox.
     pub fn new(policy: &SandboxPolicy) -> Result<Self, SandboxError> {
+        Self::with_api(&NATIVE, policy)
+    }
+
+    /// The same through `api`.
+    fn with_api(api: &'static Api, policy: &SandboxPolicy) -> Result<Self, SandboxError> {
         let specification = match policy.specification() {
             Ok(bytes) => bytes,
             Err(refusal) => return unwritable(refusal),
@@ -575,7 +586,7 @@ impl Sandbox {
             Err(refusal) => return unwritable(refusal),
         };
         Ok(Self {
-            environment: Arc::new(Environment::new(&NATIVE, &specification)?),
+            environment: Arc::new(Environment::new(api, &specification)?),
             scratch,
         })
     }

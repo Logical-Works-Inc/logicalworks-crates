@@ -81,6 +81,7 @@ INV-STD-SANDBOX-1 and, for the bytes of a policy, INV-STD-SANDBOX-SPEC-1.
 in turn, ignores the job and the sandbox, and requires that the child never ran and every handle was closed once.
 `windows-latest` has no such API. Its lane `windows-launch` says so and requires the typed refusal, so an image that
 gains the API fails the lane instead of skipping.
+
 The confinement tests (`live::confined`) need Windows 11. The queue is at its limit of jobs, so they run in a workflow of
 their own, `windows-sandbox.yml` on `windows-11-arm`, by hand and on a pull request that touches these files. It is not a
 required check. Each refusal there has a control outside the sandbox that gets through.

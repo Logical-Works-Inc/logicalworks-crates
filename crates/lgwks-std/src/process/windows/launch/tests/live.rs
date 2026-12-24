@@ -2,7 +2,7 @@
 //! launcher is killed. The launched programs are this test binary itself,
 //! playing the part its environment names. Not under Miri.
 
-use std::io::{BufReader, Read as _, Write as _};
+use std::io::{BufReader, PipeReader, Read as _, Write as _};
 use std::time::{Duration, Instant};
 
 use super::*;
@@ -131,7 +131,7 @@ fn plays_the_part_it_is_given() -> Outcome {
             io::stdin().read_exact(&mut [0])?;
             let text = StartText::of(&plain("rests")?, false, None)?;
             let ends = [io::pipe()?, io::pipe()?, io::pipe()?].map(|pipe| pipe.0);
-            let _held = Contained::start(&HELD, text, ends, None)?;
+            let _held = Contained::start(&HELD, text, ends)?;
         }
         "starts one the plain way" => {
             let mut child = plain("rests")?.spawn()?;

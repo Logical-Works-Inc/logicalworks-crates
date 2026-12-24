@@ -19,6 +19,11 @@ use super::*;
 #[cfg(not(miri))]
 mod live;
 
+/// A start through the crate's own door. Not under Miri, which has none of the calls
+/// `std` makes a pipe and reads a `Command` through.
+#[cfg(not(miri))]
+mod door;
+
 /// What the stand-in library answers, and what it was asked.
 struct System {
     /// The error of a library call that fails, by `GetLastError`.
@@ -259,7 +264,7 @@ unsafe extern "system" fn stand_token(
 
 /// The stand-in table of pointers.
 const STAND_IN: Api = Api {
-    kernel: LAUNCH.kernel,
+    launch: LAUNCH,
     load_library: stand_load,
     find_export: stand_find,
     open_token: stand_open_token,
@@ -293,7 +298,7 @@ fn launch(
         state.ignores_job = ignores_job;
         state.ignores_sandbox = ignores_sandbox;
     });
-    let started = launch_in(Some(Arc::clone(&sandbox)));
+    let started = launch_in(Arc::clone(&sandbox));
     Ok((sandbox, started))
 }
 
@@ -513,7 +518,7 @@ fn one_environment_takes_one_child_after_another() -> Outcome {
             state.made = None;
             state.asked = None;
         });
-        let next = launch_in(Some(Arc::clone(&sandbox)))?;
+        let next = launch_in(Arc::clone(&sandbox))?;
         assert!(
             kernel(|state| state.made.is_some_and(|made| made.ran && made.confined)),
             "round {round}: it runs confined"

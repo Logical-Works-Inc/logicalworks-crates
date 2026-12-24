@@ -53,11 +53,11 @@ pub(in crate::process::windows) struct Made {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(in crate::process::windows) struct Asked {
     /// The program.
-    application: String,
+    pub(in crate::process::windows) application: String,
     /// The command line.
     line: String,
     /// The environment block's units, without the closing NUL of the block.
-    environment: String,
+    pub(in crate::process::windows) environment: String,
     /// The directory.
     directory: Option<String>,
     /// Whether handles are inherited, and the creation flags.
@@ -88,6 +88,9 @@ pub(in crate::process::windows) struct Kernel {
     /// Whether the job is taken and not followed: by the creation, and by an
     /// assignment.
     pub(in crate::process::windows) ignores_job: bool,
+    /// Whether the pipe ends are real ones, which this kernel first hears of when
+    /// they are made inheritable and never sees closed.
+    pub(in crate::process::windows) real_ends: bool,
     /// Whether creation takes the security environment and does not follow it.
     pub(in crate::process::windows) ignores_sandbox: bool,
     /// The attribute list's values, while there is a list.
@@ -316,6 +319,12 @@ unsafe extern "system" fn stand_set_handle(handle: Handle, mask: u32, flags: u32
         if (mask, flags) != (1, 1) {
             state.wrong.push(format!("handle flags {mask} {flags}"));
         }
+        if state.real_ends {
+            state
+                .open
+                .entry(handle.addr())
+                .or_insert(Object::End(false));
+        }
         state.expect("SetHandleInformation", handle, Object::End(false));
         let let_through = state.lets("SetHandleInformation");
         if let_through {
@@ -482,6 +491,11 @@ unsafe extern "system" fn stand_create(
                     .push("a listed handle cannot be inherited".to_owned());
             }
         }
+        if state.real_ends {
+            state
+                .open
+                .retain(|address, _| !asked.listed.contains(address));
+        }
         let named = asked
             .jobs
             .iter()
@@ -645,16 +659,19 @@ fn launch(fails: &[usize], ignores_job: bool) -> Result<Contained, LaunchError> 
         ignores_job,
         ..Kernel::default()
     });
-    launch_in(None)
+    Contained::start(&STAND_IN, git_status(), ends())
 }
 
-/// Start [`git_status`] on the stand-in kernel as it is, in `sandbox` where there
-/// is one.
+/// Start [`git_status`] on the stand-in kernel as it is, in `sandbox`.
 pub(in crate::process::windows) fn launch_in(
-    sandbox: Option<Arc<Environment>>,
+    sandbox: Arc<Environment>,
 ) -> Result<Contained, LaunchError> {
-    let ends = [(); 3].map(|()| End(kernel(|state| state.give(Object::End(false)))));
-    Contained::start(&STAND_IN, git_status(), ends, sandbox)
+    Contained::start_confined(&STAND_IN, git_status(), ends(), sandbox)
+}
+
+/// Three new pipe ends of the stand-in kernel.
+fn ends() -> [End; 3] {
+    [(); 3].map(|()| End(kernel(|state| state.give(Object::End(false)))))
 }
 
 /// Everything given out was taken back once, and no child is left.

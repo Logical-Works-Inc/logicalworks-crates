@@ -55,4 +55,4 @@ jobs:
         run: cmd.exe //c ver
       # The command of lane `windows-sandbox`; a test in check-gate-parity holds the two equal.
       - name: Run the Windows sandbox tests
-        run: cargo nextest run --locked -p lgwks_std --no-default-features --features process,fs-raw --lib --cargo-profile dev --no-fail-fast -E 'test(/^process::/)'
+        run: cargo nextest run --locked -p lgwks_std --no-default-features --features process,fs-raw --lib --cargo-profile dev --no-fail-fast --success-output final -E 'test(/^process::/)'

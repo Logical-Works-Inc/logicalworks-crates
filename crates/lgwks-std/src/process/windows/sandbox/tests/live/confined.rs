@@ -21,6 +21,11 @@ use super::super::super::super::launch::{Contained, JobChild, StartText};
 use super::*;
 use crate::process::{Command, windows};
 
+/// Ways around a denied folder: moved, made anew and linked names.
+mod escape;
+/// The network by the ways that the first test of it leaves out.
+mod network;
+
 /// The variable that names the part.
 const PART: &str = "LGWKS_SANDBOX_PART";
 /// The variable that names the folder of the test.
@@ -46,18 +51,18 @@ struct Place {
 }
 
 impl Place {
-    /// New folders below `within`: `bin` with the program, `tree` with a denied
-    /// `tree\.state` in it, `scratch`, and beside them a denied `state` and an
-    /// `other` that no policy names. Each but `scratch` holds a `secret`.
+    /// New folders below `within`: `bin` with the program, which may only be read,
+    /// `tree` with a denied `tree\.state` in it, `scratch`, and beside them a denied
+    /// `state` and an `other` that no policy names. Each but `scratch` holds a
+    /// `secret`.
     fn new(within: &tempfile::TempDir) -> Result<Self, Failure> {
         let root = within.path().canonicalize()?;
         let root = root.to_str().ok_or("a folder that is no Unicode")?;
         let place = Self {
             root: PathBuf::from(root.strip_prefix(r"\\?\").unwrap_or(root)),
         };
-        std::fs::create_dir(place.at("bin"))?;
         std::fs::create_dir(place.at("scratch"))?;
-        for folder in ["tree", r"tree\.state", "state", "other"] {
+        for folder in ["bin", "tree", r"tree\.state", "state", "other"] {
             std::fs::create_dir(place.at(folder))?;
             std::fs::write(place.at(folder).join("secret"), folder)?;
         }
@@ -178,17 +183,18 @@ fn said(mut child: JobChild) -> Result<Vec<String>, Failure> {
         stream.read_to_string(&mut errors)?;
     }
     let status = child.wait()?;
-    if !status.success() {
-        return Err(format!("{status}: {output}\n{errors}").into());
-    }
     let lines = output.lines().filter_map(|line| line.split_once('@'));
-    Ok(lines.map(|line| line.1.to_owned()).collect())
+    let told = lines.map(|line| line.1.to_owned()).collect();
+    status
+        .success()
+        .then_some(told)
+        .ok_or_else(|| format!("{status}: {output}\n{errors}").into())
 }
 
 /// Try every door of the test's folders and say of each whether it opened.
 fn try_every_door() -> Result<(), Failure> {
     let place = Place::of_the_part()?;
-    for folder in ["other", "state", r"tree\.state", "tree"] {
+    for folder in ["other", "state", r"tree\.state", "bin", "tree"] {
         let at = place.at(folder);
         let reads = std::fs::read(at.join("secret")).is_ok();
         let lists = std::fs::read_dir(&at).is_ok_and(|mut names| names.any(|name| name.is_ok()));
@@ -255,7 +261,7 @@ fn hold_a_child(before_its_job: bool) -> Result<(), Failure> {
     } else {
         &HELD
     };
-    let _held = Contained::start(api, text, ends, Some(sandbox.environment()))?;
+    let _held = Contained::start_confined(api, text, ends, sandbox.environment())?;
     Ok(())
 }
 
@@ -295,13 +301,17 @@ fn plays_the_part_it_is_given() -> Outcome {
         "launches until killed" => launch_until_killed()?,
         "holds a child before its job" => hold_a_child(true)?,
         "holds a child in its job" => hold_a_child(false)?,
-        _ => {}
+        "" => {}
+        other => assert!(
+            escape::plays(other)? || network::plays(other)?,
+            "no part is named {other}"
+        ),
     }
     Ok(())
 }
 
 /// The control first: outside a sandbox every door opens. Then inside, where only
-/// the tree and the scratch folder do.
+/// the tree and the scratch folder do, and the program's folder can be read.
 #[test]
 fn a_command_reaches_its_tree_and_its_scratch_folder_alone() -> Outcome {
     let folder = tempfile::tempdir()?;
@@ -309,21 +319,23 @@ fn a_command_reaches_its_tree_and_its_scratch_folder_alone() -> Outcome {
     let open = "reads true, lists true, writes true, appends true";
     let shut = "reads false, lists false, writes false, appends false";
     let names_only = "reads false, lists true, writes false, appends false";
-    let expected = |other: &str, denied: &str| {
+    let read_only = "reads true, lists true, writes false, appends false";
+    let expected = |other: &str, denied: &str, bin: &str| {
         vec![
             format!("other: {other}"),
             format!("state: {denied}"),
             format!(r"tree\.state: {denied}"),
+            format!("bin: {bin}"),
             format!("tree: {open}"),
             "scratch: writes true".to_owned(),
         ]
     };
     assert_eq!(
         said(place.plays("tries every door").spawn_in_job()?)?,
-        expected(open, open),
+        expected(open, open, open),
         "outside a sandbox"
     );
-    let shut_folders = ["other", "state", r"tree\.state"].map(|name| place.at(name));
+    let shut_folders = ["other", "state", r"tree\.state", "bin"].map(|name| place.at(name));
     for folder in &shut_folders {
         std::fs::remove_file(folder.join("new"))?;
         std::fs::write(folder.join("secret"), "as it was")?;
@@ -338,7 +350,7 @@ fn a_command_reaches_its_tree_and_its_scratch_folder_alone() -> Outcome {
         let sandbox = Sandbox::new(&policy)?;
         assert_eq!(
             said(place.plays("tries every door").spawn_in_sandbox(&sandbox)?)?,
-            expected(other, shut),
+            expected(other, shut, read_only),
             "{case}"
         );
         for folder in &shut_folders {

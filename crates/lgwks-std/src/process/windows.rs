@@ -38,8 +38,8 @@ mod launch;
 /// A process security environment, with its own calls (ADR 0131).
 mod sandbox;
 
-pub(super) use launch::spawn;
 pub use launch::{JobChild, LaunchError};
+pub(super) use launch::{spawn, spawn_confined};
 pub use sandbox::{Sandbox, SandboxError};
 
 /// A kernel object handle (`HANDLE`).

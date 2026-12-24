@@ -477,8 +477,10 @@
 # +1: the re-export of the launch below.
 # +1: the re-export of the sandbox.
 "crates/lgwks-std/src/process/windows.rs" = 7
-# `JobChild`, its eight methods and the re-export of `LaunchError` (ADR 0130, larry#1068).
-"crates/lgwks-std/src/process/windows/launch.rs" = 10
+# The re-exports of `JobChild` and `LaunchError` (ADR 0130, larry#1068).
+"crates/lgwks-std/src/process/windows/launch.rs" = 2
+# `JobChild` and its eight methods.
+"crates/lgwks-std/src/process/windows/launch/child.rs" = 9
 "crates/lgwks-std/src/process/windows/launch/error.rs" = 1
 # `SandboxError`, `Sandbox`, and its three methods (ADR 0131, larry#1068).
 "crates/lgwks-std/src/process/windows/sandbox.rs" = 5
@@ -521,7 +523,7 @@
 "crates/lgwks-std/src/process/command/child.rs" = 8
 # ADR 0130 and 0131: a launch sits below `script!`, so each door shows its direct call.
 "crates/lgwks-std/src/process/psec.rs" = 6
-"crates/lgwks-std/src/process/windows/launch.rs" = 9
+"crates/lgwks-std/src/process/windows/launch/child.rs" = 9
 "crates/lgwks-std/src/process/windows/launch/error.rs" = 1
 "crates/lgwks-std/src/process/windows/sandbox.rs" = 5
 # One example per digest door (#1184).

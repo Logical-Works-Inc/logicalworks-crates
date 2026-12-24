@@ -971,7 +971,7 @@ reason = "the job object and the creating call are the Windows kernel's; every o
 id = "windows-sandbox"
 surfaces = "local"
 required = false
-command = "cargo nextest run --locked -p lgwks_std --no-default-features --features process,fs-raw --lib --cargo-profile dev --no-fail-fast -E 'test(/^process::/)'"
+command = "cargo nextest run --locked -p lgwks_std --no-default-features --features process,fs-raw --lib --cargo-profile dev --no-fail-fast --success-output final -E 'test(/^process::/)'"
 platforms = ["win32"]
 reason = "the process security environment is in Windows 11 alone, from the builds ADR 0131 names; every other host reports the lane skipped by name"
 

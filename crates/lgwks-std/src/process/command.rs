@@ -296,7 +296,8 @@ impl Command {
     /// is stopped before it runs.
     #[cfg(windows)]
     pub fn spawn_in_job(&mut self) -> Result<JobChild, LaunchError> {
-        self.start_piped(None)
+        self.leave_streams()?;
+        super::windows::spawn(&self.inner, self.cleared)
     }
 
     /// Start the child in `sandbox` and in a job object of its own, so it reaches
@@ -347,19 +348,20 @@ impl Command {
     /// sandbox, which is stopped before it runs.
     #[cfg(windows)]
     pub fn spawn_in_sandbox(&mut self, sandbox: &Sandbox) -> Result<JobChild, LaunchError> {
-        self.start_piped(Some(sandbox))
+        self.leave_streams()?;
+        super::windows::spawn_confined(&self.inner, self.cleared, sandbox)
     }
 
-    /// The start both of the above make.
+    /// Refuse a chosen stream: a start in a job pipes all three.
     #[cfg(windows)]
-    fn start_piped(&self, sandbox: Option<&Sandbox>) -> Result<JobChild, LaunchError> {
+    fn leave_streams(&self) -> Result<(), LaunchError> {
         if self.chosen.contains(&true) {
             let refusal = LaunchError::StreamChosen;
             #[cfg(feature = "trace")]
-            crate::trace::debug!(error = %refusal, "start_piped: returning an error to the caller");
+            crate::trace::debug!(error = %refusal, "leave_streams: returning an error to the caller");
             return Err(refusal);
         }
-        super::windows::spawn(&self.inner, self.cleared, sandbox)
+        Ok(())
     }
 
     /// Run the child to its end and return its status and both outputs. The
