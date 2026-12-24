@@ -374,10 +374,8 @@ impl RunStore {
         // Trim the incomplete tail rather than appending after it: a write past
         // an interrupted frame leaves a file whose prefix is a prefix of a
         // record and whose middle is another record, which no reader could fold.
-        if file.metadata().map_err(StoreError::storage)?.len() != index.committed {
-            file.set_len(index.committed).map_err(StoreError::storage)?;
-            file.sync_all().map_err(StoreError::storage)?;
-        }
+        crate::journal::frame::ready_to_append(&mut file, index.committed)
+            .map_err(StoreError::storage)?;
         debug_assert!(
             index.committed >= header,
             "the header is part of the committed length"

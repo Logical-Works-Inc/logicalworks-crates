@@ -15,6 +15,7 @@ use super::{
     Control, Entry, Index, LEDGER_MAGIC, MAX_LEDGER_RECORD_BYTES, MAX_LEDGER_RECORDS_PER_RUN,
     genesis_head,
 };
+use crate::effect::RunId;
 use crate::journal::frame::{self, Cursor, HEAD_BYTES, SaturatingFrom};
 use crate::task::store::{StoreError, StoreLimitKind};
 
@@ -24,6 +25,9 @@ pub(super) fn write_entry(
     index: &mut Index,
     entry: &Entry,
 ) -> Result<(), StoreError> {
+    // Refused here, before a byte moves: an entry past the ceiling would be charged
+    // now and refuse the whole ledger at the next open.
+    within_run_ceiling(entries_of(index, &entry.run).saturating_add(1))?;
     let previous = index.tail;
     let (framed, head) = frame(entry, &previous)?;
     let staged = u64::saturating_from(framed.len());
@@ -63,6 +67,8 @@ pub(super) fn write_entry(
 /// extended rather than replaced for the same reason: a ticket applied by an
 /// earlier entry is still applied.
 fn fold(index: &mut Index, entry: &Entry) {
+    let held = entries_of(index, &entry.run).saturating_add(1);
+    index.entries.insert(entry.run, held);
     let run = index.runs.entry(entry.run).or_insert_with(|| Control {
         tenant: entry.tenant.clone(),
         attempts: 0,
@@ -165,6 +171,7 @@ pub(super) fn replay(file: &mut File) -> Result<Index, StoreError> {
     }
     let mut index = Index {
         runs: HashMap::new(),
+        entries: HashMap::new(),
         committed: u64::saturating_from(LEDGER_MAGIC.len()),
         tail: genesis_head(),
     };
@@ -192,25 +199,36 @@ pub(super) fn replay(file: &mut File) -> Result<Index, StoreError> {
         index.committed = index.committed.saturating_add(frame_len);
         index.tail = entry.head_from(&previous);
         previous = index.tail;
-        at = bump_entry_count(at)?;
+        at = at.saturating_add(1);
         fold(&mut index, &entry);
+        within_run_ceiling(entries_of(&index, &entry.run))?;
     }
     Ok(index)
 }
 
-/// Count one more replayed entry, refusing past the per-run ledger ceiling.
-fn bump_entry_count(at: u64) -> Result<u64, StoreError> {
-    let at = at.saturating_add(1);
-    if at > MAX_LEDGER_RECORDS_PER_RUN {
+/// How many entries the ledger holds for `run`.
+fn entries_of(index: &Index, run: &RunId) -> u64 {
+    match index.entries.get(run) {
+        Some(held) => *held,
+        None => 0,
+    }
+}
+
+/// Refuse a run holding `held` entries when that is past the per-run ceiling.
+///
+/// The write asks before its bytes move and the replay after each fold, so an open
+/// refuses only what a charge would have refused.
+fn within_run_ceiling(held: u64) -> Result<(), StoreError> {
+    if held > MAX_LEDGER_RECORDS_PER_RUN {
         let refusal = Err(StoreError::Limit {
             kind: StoreLimitKind::Records,
-            requested: at,
+            requested: held,
             limit: MAX_LEDGER_RECORDS_PER_RUN,
         });
-        lgwks_std::trace::debug!(error = ?refusal.as_ref().err(), "replay: returning an error to the caller");
+        lgwks_std::trace::debug!(error = ?refusal.as_ref().err(), "within_run_ceiling: returning an error to the caller");
         return refusal;
     }
-    Ok(at)
+    Ok(())
 }
 
 /// Read `buf` in full, reporting whether all of it arrived.
@@ -237,7 +255,7 @@ mod tests {
     use std::io::Write;
 
     use super::super::{Entry, Index, LEDGER_MAGIC, MAX_LEDGER_RECORDS_PER_RUN, genesis_head};
-    use super::{bump_entry_count, replay, write_entry};
+    use super::{replay, within_run_ceiling, write_entry};
     use crate::effect::RunId;
     use crate::journal::frame::SaturatingFrom;
     use crate::journal::frame::probe::Scratch;
@@ -257,6 +275,7 @@ mod tests {
         file.write_all(LEDGER_MAGIC)?;
         let index = Index {
             runs: HashMap::new(),
+            entries: HashMap::new(),
             committed: u64::saturating_from(LEDGER_MAGIC.len()),
             tail: genesis_head(),
         };
@@ -305,20 +324,14 @@ mod tests {
         Ok(())
     }
 
-    /// The ledger ceiling admits exactly `MAX_LEDGER_RECORDS_PER_RUN` entries:
-    /// the last one fits, the next is refused naming the count it reached.
+    /// The ledger ceiling admits exactly `MAX_LEDGER_RECORDS_PER_RUN` entries of one
+    /// run: the last one fits, the next is refused naming the count it reached.
     #[test]
     fn ledger_disk_entry_count_admits_the_ceiling_and_refuses_past_it() -> TestResult {
-        assert_eq!(bump_entry_count(0)?, 1, "the first entry counts as one");
-        let last = MAX_LEDGER_RECORDS_PER_RUN.saturating_sub(1);
-        assert_eq!(
-            bump_entry_count(last)?,
-            MAX_LEDGER_RECORDS_PER_RUN,
-            "the ceiling fits"
-        );
+        within_run_ceiling(MAX_LEDGER_RECORDS_PER_RUN)?;
         assert!(
             matches!(
-                bump_entry_count(MAX_LEDGER_RECORDS_PER_RUN),
+                within_run_ceiling(MAX_LEDGER_RECORDS_PER_RUN.saturating_add(1)),
                 Err(StoreError::Limit { requested, limit, .. })
                     if requested == MAX_LEDGER_RECORDS_PER_RUN.saturating_add(1)
                         && limit == MAX_LEDGER_RECORDS_PER_RUN

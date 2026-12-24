@@ -175,3 +175,324 @@ fn a_ceiling_sized_noise_tail_is_trimmed_in_bounded_time() -> TestResult {
     );
     Ok(())
 }
+
+/// Append step `step` of `run` through the store's own door.
+fn append_step(store: &RunStore, run: RunId, step: u8) -> Result<Appended, FlowError> {
+    let identity = DefinitionIdentity::new("tail", 1, Digest::from_bytes([1; 32]), 3);
+    RunRecords::append(
+        store,
+        "acme",
+        run,
+        StepKey::from_digest(Digest::from_bytes([step; 32])),
+        &format!("s{step}"),
+        &identity,
+        vec![step; 40],
+    )
+}
+
+/// A record acknowledged after a repair is still there at the next open. The
+/// repair used to leave the cursor past the cut, so the next record landed after a
+/// run of zeros and the open after that refused every record in the file.
+#[test]
+fn records_acknowledged_after_a_repair_survive_the_next_open() -> TestResult {
+    let scratch = Scratch::new("store-after-repair")?;
+    let bytes = written(scratch.path(), 3)?;
+    let run = RunId::from_hex(&format!("a{}", "0".repeat(31)))?;
+    let last = *frame_starts(&bytes, STORE_HEADER.len())?
+        .get(2)
+        .ok_or("three records were written")?;
+    let whole = bytes.len() - last;
+    for cut in [1, 4, whole >> 1, whole - 32, whole - 1] {
+        std::fs::write(
+            scratch.path(),
+            bytes.get(..last + cut).ok_or("cut past the end")?,
+        )?;
+        let store = RunStore::open(scratch.path())?;
+        for step in [2, 3] {
+            assert_eq!(
+                append_step(&store, run, step)?,
+                Appended::Recorded,
+                "cut {cut}: step {step} after the repair"
+            );
+        }
+        drop(store);
+        let reopened =
+            RunStore::open(scratch.path()).map_err(|error| format!("cut {cut}: {error}"))?;
+        assert_eq!(reopened.record_count(run), 4, "cut {cut}");
+    }
+    Ok(())
+}
+
+/// A store image holding `per_run` records for each run in `runs`.
+fn image(runs: &[RunId], per_run: u64) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    let identity = DefinitionIdentity::new("many", 1, Digest::from_bytes([1; 32]), 1);
+    let mut bytes = STORE_HEADER.to_vec();
+    let mut previous = genesis_head();
+    for run in runs {
+        for step in 0..per_run {
+            let mut key = vec![0; 24];
+            key.extend_from_slice(&step.to_be_bytes());
+            let stored = Stored {
+                run: *run,
+                key,
+                tenant: "acme".to_owned(),
+                path: "s".to_owned(),
+                definition: StoredDefinition::of(&identity),
+                value: Vec::new(),
+            };
+            let (framed, head) = frame(&stored, &previous)?;
+            bytes.extend_from_slice(&framed);
+            previous = head;
+        }
+    }
+    Ok(bytes)
+}
+
+/// The record ceiling is each run's, so a tenant's file may hold more records than
+/// one run may, and an open refuses only what an append would have refused.
+#[test]
+fn a_store_past_one_runs_ceiling_in_total_still_opens() -> TestResult {
+    let scratch = Scratch::new("store-many-runs")?;
+    let first = RunId::from_hex(&format!("a{}", "0".repeat(31)))?;
+    let second = RunId::from_hex(&format!("b{}", "0".repeat(31)))?;
+    let per_run = (MAX_RECORDS_PER_RUN >> 1) + 1;
+    std::fs::write(scratch.path(), image(&[first, second], per_run)?)?;
+    let store = RunStore::open(scratch.path())?;
+    let held = usize::try_from(per_run)?;
+    assert_eq!(store.record_count(first), held);
+    assert_eq!(store.record_count(second), held);
+    drop(store);
+
+    std::fs::write(scratch.path(), image(&[first], MAX_RECORDS_PER_RUN + 1)?)?;
+    assert!(
+        matches!(
+            RunStore::open(scratch.path()),
+            Err(StoreError::Limit {
+                kind: StoreLimitKind::Records,
+                ..
+            })
+        ),
+        "one run past its own ceiling is still refused"
+    );
+    Ok(())
+}
+
+/// Records staged in one batch count against their run's ceiling, so a batch never
+/// commits a record the next open would refuse.
+#[test]
+fn a_batch_cannot_carry_a_run_past_its_ceiling() -> TestResult {
+    let scratch = Scratch::new("store-batch-ceiling")?;
+    let run = RunId::from_hex(&format!("a{}", "0".repeat(31)))?;
+    std::fs::write(scratch.path(), image(&[run], MAX_RECORDS_PER_RUN - 1)?)?;
+    let mut file = OpenOptions::new()
+        .read(true)
+        .append(true)
+        .open(scratch.path())?;
+    let shared = Arc::new(Mutex::new(replay(&mut file)?));
+    let identity = DefinitionIdentity::new("many", 1, Digest::from_bytes([1; 32]), 1);
+    // Neither answer is settled, as inside one batch before its flush.
+    let mut stage = |step: u8| {
+        let key = StepKey::from_digest(Digest::from_bytes([step; 32]));
+        append_on_owner(
+            &mut file,
+            &shared,
+            &Staged {
+                record: Stored {
+                    run,
+                    key: key.as_bytes().to_vec(),
+                    tenant: "acme".to_owned(),
+                    path: "s".to_owned(),
+                    definition: StoredDefinition::of(&identity),
+                    value: Vec::new(),
+                },
+                key,
+                #[cfg(feature = "sealed")]
+                sealed: None,
+            },
+        )
+        .is_ok()
+    };
+    assert!(stage(0xfe), "the last record the run may hold");
+    assert!(!stage(0xff), "one past it, in the same batch");
+    drop(file);
+    RunStore::open(scratch.path())?;
+    Ok(())
+}
+
+/// A duplicate of a record in the same batch is owed the batch's flush too: when
+/// that flush fails the record may not be on the device, so neither is told it is
+/// recorded.
+#[test]
+fn a_duplicate_in_a_batch_whose_flush_failed_is_not_answered_recorded() -> TestResult {
+    let scratch = Scratch::new("store-batch-duplicate")?;
+    let store = RunStore::open_with_stalled_device(scratch.path())?;
+    let run = RunId::from_hex(&format!("a{}", "0".repeat(31)))?;
+    let identity = DefinitionIdentity::new("tail", 1, Digest::from_bytes([1; 32]), 1);
+    let key = StepKey::from_digest(Digest::from_bytes([1; 32]));
+    let append = || {
+        let record = RunRecords::stage(&store, "acme", run, key, "s", &identity, vec![1; 40]);
+        RunRecords::append_async(&store, record)
+    };
+    let mut both = [append(), append()];
+    // The device is parked, so one poll each queues both into one batch.
+    let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+    for pending in &mut both {
+        assert!(pending.as_mut().poll(&mut context).is_pending());
+    }
+    store.fail_next_flush();
+    store.release_device();
+    for (member, pending) in both.into_iter().enumerate() {
+        let answered = crate::rt::runtime::block_on(pending);
+        assert!(answered.is_err(), "member {member}: {answered:?}");
+    }
+    Ok(())
+}
+
+/// A duplicate behind a record whose write failed is refused, not answered recorded:
+/// the record is not on the file, and the batch's flush says nothing about it.
+#[test]
+fn a_duplicate_of_a_record_whose_write_failed_is_not_answered_recorded() -> TestResult {
+    let scratch = Scratch::new("store-write-failed")?;
+    written(scratch.path(), 1)?;
+    // Read-only, so the write is the step that fails.
+    let mut file = std::fs::File::open(scratch.path())?;
+    let shared = Arc::new(Mutex::new(replay(&mut file)?));
+    let run = RunId::from_hex(&format!("a{}", "0".repeat(31)))?;
+    let identity = DefinitionIdentity::new("tail", 1, Digest::from_bytes([1; 32]), 1);
+    let key = StepKey::from_digest(Digest::from_bytes([1; 32]));
+    let staged = Staged {
+        record: Stored {
+            run,
+            key: key.as_bytes().to_vec(),
+            tenant: "acme".to_owned(),
+            path: "s".to_owned(),
+            definition: StoredDefinition::of(&identity),
+            value: vec![1; 40],
+        },
+        key,
+        #[cfg(feature = "sealed")]
+        sealed: None,
+    };
+    for member in 0..2 {
+        assert!(
+            append_on_owner(&mut file, &shared, &staged).is_err(),
+            "member {member} of the batch was answered"
+        );
+    }
+    Ok(())
+}
+
+/// The sealed store's own batches: what they write, the next open reads.
+#[cfg(feature = "sealed")]
+mod sealed {
+    use super::*;
+    use crate::sealed::keys::{KeyProvider, SoftwareProvider};
+    use crate::task::store::record::replay_sealed;
+    use crate::task::store::sealed_impl::SealedWrite;
+    use crate::task::store::sealed_read::ShredOutcome;
+    use crate::task::store::sealed_shred::{ShredJob, shred_on_owner};
+
+    /// Fold what a step staged, as its batch's flush does.
+    fn settle(stage: owner::Stage<Appended, Arc<Mutex<Index>>>, shared: &mut Arc<Mutex<Index>>) {
+        if let owner::Stage::Unsynced { settle, .. } = stage {
+            settle(shared);
+        }
+    }
+
+    /// A record written in one batch before a shred keeps the ordinal of its own
+    /// frame. It used to take the ordinal after the tombstone, so shredding it later
+    /// wrote a tombstone naming the wrong frame and the store never opened again.
+    #[test]
+    fn a_record_batched_before_a_shred_can_be_shredded_and_reopened() -> TestResult {
+        let scratch = Scratch::new("store-batch-shred")?;
+        let keys = Scratch::new("store-batch-shred-keys")?;
+        let provider: Arc<dyn KeyProvider> = Arc::new(SoftwareProvider::open(keys.path())?);
+        let run = RunId::from_hex(&format!("a{}", "0".repeat(31)))?;
+        let store = RunStore::open_sealed(scratch.path(), Arc::clone(&provider))?;
+        append_step(&store, run, 1)?;
+        drop(store);
+
+        let mut file = OpenOptions::new()
+            .read(true)
+            .append(true)
+            .open(scratch.path())?;
+        let mut shared = Arc::new(Mutex::new(replay_sealed(&mut file, &provider)?));
+        let shred = |file: &mut std::fs::File, shared: &mut Arc<Mutex<Index>>, step: u8| {
+            let key_hex = Digest::from_bytes([step; 32]).to_hex();
+            let held = owner::lock(shared)
+                .runs
+                .get(&run)
+                .and_then(|held| held.steps.get(&key_hex))
+                .and_then(|step| step.sealed.clone())
+                .ok_or("the step is live")?;
+            let job = ShredJob {
+                run,
+                key_hex,
+                key_id: held.key_id,
+                ordinal: held.ordinal,
+                was_pending: false,
+                tenant: "acme".to_owned(),
+            };
+            Ok::<_, Box<dyn std::error::Error>>(shred_on_owner(file, shared, job)?)
+        };
+        let identity = DefinitionIdentity::new("tail", 1, Digest::from_bytes([1; 32]), 3);
+        let key = StepKey::from_digest(Digest::from_bytes([2; 32]));
+        let appended = append_on_owner(
+            &mut file,
+            &shared,
+            &Staged {
+                record: Stored {
+                    run,
+                    key: key.as_bytes().to_vec(),
+                    tenant: "acme".to_owned(),
+                    path: "s2".to_owned(),
+                    definition: StoredDefinition::of(&identity),
+                    value: vec![2; 40],
+                },
+                key,
+                sealed: Some(SealedWrite {
+                    provider: Arc::clone(&provider),
+                    expires_at: None,
+                }),
+            },
+        )?;
+        let shredded = shred(&mut file, &mut shared, 1)?;
+        settle(appended, &mut shared);
+        settle(shredded, &mut shared);
+        // The next batch: shred the record the first one appended.
+        let later = shred(&mut file, &mut shared, 2)?;
+        settle(later, &mut shared);
+        drop(file);
+
+        let reopened = RunStore::open_sealed(scratch.path(), provider)?;
+        assert_eq!(reopened.record_count(run), 0, "both steps are shredded");
+        std::fs::remove_dir_all(keys.path())?;
+        Ok(())
+    }
+
+    /// A step of a run whose every step is shredded stays refused, on this handle
+    /// and after a reopen. It used to be answered recorded, though every read of it
+    /// said erased and no shred could reach it.
+    #[test]
+    fn a_fully_shredded_run_refuses_its_burned_steps() -> TestResult {
+        let scratch = Scratch::new("store-burned-run")?;
+        let keys = Scratch::new("store-burned-run-keys")?;
+        let provider: Arc<dyn KeyProvider> = Arc::new(SoftwareProvider::open(keys.path())?);
+        let run = RunId::from_hex(&format!("a{}", "0".repeat(31)))?;
+        let store = RunStore::open_sealed(scratch.path(), Arc::clone(&provider))?;
+        append_step(&store, run, 1)?;
+        let key = StepKey::from_digest(Digest::from_bytes([1; 32]));
+        assert!(matches!(
+            store.shred_record("acme", run, key)?,
+            ShredOutcome::Shredded { .. }
+        ));
+        let refused = append_step(&store, run, 1);
+        assert!(refused.is_err(), "on this handle: {refused:?}");
+        drop(store);
+        let store = RunStore::open_sealed(scratch.path(), provider)?;
+        let refused = append_step(&store, run, 1);
+        assert!(refused.is_err(), "after a reopen: {refused:?}");
+        std::fs::remove_dir_all(keys.path())?;
+        Ok(())
+    }
+}
