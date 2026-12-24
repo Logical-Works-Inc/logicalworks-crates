@@ -13,6 +13,12 @@ breaks are listed explicitly under the crate.
   not `application/json` or `application/*+json`. A client that sends no type must add
   one; an empty body still needs none. A web page could post JSON to an `App` on another
   site as `text/plain`, with no preflight (CWE-352).
+- `lgwks_runtime` stores reopen with everything they acknowledged. The first write to a
+  `RunStore`, `RunLedger` or `TenantStore` after a torn-tail repair landed past the cut,
+  and the next open refused the file. A `TenantStore` opened on a snapshot of its whole
+  file wrote its next record over the header, with no crash needed.
+- A `RunStore` or `RunLedger` of many runs opens past 65,536 records in total. The ceiling
+  is each run's, and a write that would pass it is now refused before it is written.
 
 ## lgwks_runtime 0.2.0 / lgwks_std 8.2.0
 

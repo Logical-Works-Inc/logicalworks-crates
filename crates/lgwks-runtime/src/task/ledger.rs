@@ -150,6 +150,8 @@ impl Entry {
 struct Index {
     /// Per run, its live control state.
     runs: HashMap<RunId, Control>,
+    /// Per run, how many entries this file holds for it.
+    entries: HashMap<RunId, u64>,
     /// The file length every indexed entry accounts for.
     committed: u64,
     /// The chain head the next entry follows.
@@ -366,10 +368,8 @@ impl RunLedger {
                 .map_err(StoreError::storage)?;
         }
         let index = replay(&mut file)?;
-        if file.metadata().map_err(StoreError::storage)?.len() != index.committed {
-            file.set_len(index.committed).map_err(StoreError::storage)?;
-            file.sync_all().map_err(StoreError::storage)?;
-        }
+        crate::journal::frame::ready_to_append(&mut file, index.committed)
+            .map_err(StoreError::storage)?;
         let index = Arc::new(Mutex::new(index));
         let owner =
             StorageOwner::spawn(file, Arc::clone(&index), false).map_err(StoreError::storage)?;

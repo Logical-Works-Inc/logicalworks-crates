@@ -110,25 +110,22 @@ fn empty_index() -> Index {
     }
 }
 
-/// Count one more committed frame, refusing past the per-run record ceiling.
+/// Refuse a run holding `held` records when that is past the per-run ceiling.
 ///
-/// One definition because both replays bound the same loop by the same
-/// ceiling, and two spellings would be two chances to admit a different
-/// count for one file.
-fn bump_frame_count(at: u64) -> Result<u64, StoreError> {
-    let at = at.saturating_add(1);
-    if at > MAX_RECORDS_PER_RUN {
-        lgwks_std::trace::debug!(
-            at,
-            "replay: the file holds more frames than one run retains"
-        );
+/// Counted per run and not per file, as the append counts it: a tenant's file holds
+/// many runs, and an open that refused their sum would refuse records this store
+/// acknowledged. One definition because both replays hold the same ceiling.
+fn within_run_ceiling(held: usize) -> Result<(), StoreError> {
+    let held = u64::saturating_from(held);
+    if held > MAX_RECORDS_PER_RUN {
+        lgwks_std::trace::debug!(held, "replay: a run holds more records than one may");
         return Err(StoreError::Limit {
             kind: StoreLimitKind::Records,
-            requested: at,
+            requested: held,
             limit: MAX_RECORDS_PER_RUN,
         });
     }
-    Ok(at)
+    Ok(())
 }
 
 /// Whether a frame of `frame_len` bytes runs past the end of the file: an
@@ -282,7 +279,7 @@ pub(in crate::task::store) fn replay(file: &mut File) -> Result<Index, StoreErro
         index.committed = index.committed.saturating_add(frame_len);
         index.tail = chained;
         previous = chained;
-        at = bump_frame_count(at)?;
+        at = at.saturating_add(1);
         let run = index.runs.entry(stored.run).or_insert_with(|| RunIndex {
             tenant: stored.tenant.clone(),
             definition: stored.definition.to_identity(),
@@ -297,6 +294,7 @@ pub(in crate::task::store) fn replay(file: &mut File) -> Result<Index, StoreErro
                 sealed: None,
             },
         );
+        within_run_ceiling(run.steps.len())?;
         count_approval(&mut index, &stored.tenant, &stored.value);
     }
     Ok(index)
@@ -360,7 +358,7 @@ pub(in crate::task::store) fn replay_sealed(
         index.committed = index.committed.saturating_add(frame_len);
         index.tail = head;
         previous = head;
-        at = bump_frame_count(at)?;
+        at = at.saturating_add(1);
     }
     index.frames = at;
     Ok(index)
@@ -448,6 +446,7 @@ fn fold_record(
                     }),
                 },
             );
+            within_run_ceiling(run_index.steps.len())?;
             count_approval(index, &record.tenant, &stored.value);
             Ok(())
         }
@@ -600,30 +599,26 @@ fn next_sealed_frame(
 
 #[cfg(test)]
 mod tests {
-    use super::bump_frame_count;
+    use super::within_run_ceiling;
     use crate::task::store::{MAX_RECORDS_PER_RUN, StoreError, StoreLimitKind};
 
-    /// The per-run record ceiling admits exactly `MAX_RECORDS_PER_RUN` frames:
-    /// the last one fits, the next is refused naming the count it reached.
+    /// The per-run record ceiling admits exactly `MAX_RECORDS_PER_RUN` records: the
+    /// last one fits, the next is refused naming the count it reached.
     #[test]
-    fn replay_frame_count_admits_the_ceiling_and_refuses_past_it() -> Result<(), StoreError> {
-        assert_eq!(bump_frame_count(0)?, 1, "the first frame counts as one");
-        let last = MAX_RECORDS_PER_RUN.saturating_sub(1);
-        assert_eq!(
-            bump_frame_count(last)?,
-            MAX_RECORDS_PER_RUN,
-            "the ceiling itself fits"
-        );
+    fn replay_record_count_admits_the_ceiling_and_refuses_past_it()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let ceiling = usize::try_from(MAX_RECORDS_PER_RUN)?;
+        within_run_ceiling(ceiling)?;
         assert!(
             matches!(
-                bump_frame_count(MAX_RECORDS_PER_RUN),
+                within_run_ceiling(ceiling.saturating_add(1)),
                 Err(StoreError::Limit {
                     kind: StoreLimitKind::Records,
                     requested,
                     limit,
                 }) if requested == MAX_RECORDS_PER_RUN.saturating_add(1) && limit == MAX_RECORDS_PER_RUN
             ),
-            "one frame past the ceiling is refused"
+            "one record past the ceiling is refused"
         );
         Ok(())
     }

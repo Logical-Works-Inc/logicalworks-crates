@@ -246,6 +246,9 @@ impl TenantStore {
         let (record, answer) = apply(&mut index)?;
         if let Some(stored) = record {
             let (framed, head) = frame_record(&stored, &index.tail)?;
+            // Not every refresh reads the file, so the cursor is placed here, where
+            // the write that depends on it is.
+            trim_to_committed(&mut file, &index)?;
             file.write_all(&framed).map_err(TenantStoreError::storage)?;
             file.sync_all().map_err(TenantStoreError::storage)?;
             index.committed = index

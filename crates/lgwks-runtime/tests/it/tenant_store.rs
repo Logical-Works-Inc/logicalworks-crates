@@ -531,6 +531,72 @@ fn a_cut_append_is_trimmed_and_kept_frames_survive() -> TestResult {
     Ok(())
 }
 
+/// A run begun after a torn tail was trimmed is still there at the next open,
+/// whether the trim was the open's or a later transaction's.
+#[test]
+fn runs_begun_after_a_trim_survive_the_next_open() -> TestResult {
+    for held_open in [false, true] {
+        let scratch = Scratch::new("tenant-store-after-trim")?;
+        let dir = scratch.path();
+        let mut store = TenantStore::open(dir)?;
+        begin_many(&store, "kept", 0, 2)?;
+        // Forty bytes no frame completes: a possible length, then a cut payload.
+        let mut torn = 64u32.to_be_bytes().to_vec();
+        torn.resize(40, 0x5a);
+        let mut file = std::fs::OpenOptions::new()
+            .append(true)
+            .open(dir.join("tenant.store"))?;
+        std::io::Write::write_all(&mut file, &torn)?;
+        if !held_open {
+            drop(store);
+            store = TenantStore::open(dir)?;
+        }
+        begin_many(&store, "after", 2, 2)?;
+        drop(store);
+        let reopened =
+            TenantStore::open(dir).map_err(|error| format!("held open {held_open}: {error}"))?;
+        for run in ["kept-000", "kept-001", "after-002", "after-003"] {
+            assert_eq!(
+                reopened.lanes(run)?.len(),
+                1,
+                "held open {held_open}: {run}"
+            );
+        }
+    }
+    Ok(())
+}
+
+/// A store whose snapshot covers its whole file keeps every run through the next
+/// open and write. The open drains nothing then, and used to leave the cursor at the
+/// start of the file, so the next run was written over the header.
+#[test]
+fn a_run_begun_on_a_whole_snapshot_overwrites_nothing() -> TestResult {
+    let scratch = Scratch::new("tenant-store-whole-snapshot")?;
+    let dir = scratch.path();
+    let store = TenantStore::open(dir)?;
+    // One snapshot interval of frames, so the last one writes the snapshot.
+    begin_many(&store, "early", 0, 256)?;
+    drop(store);
+    assert!(
+        dir.join("tenant.snapshot").exists(),
+        "the interval wrote it"
+    );
+    let before = std::fs::read(dir.join("tenant.store"))?;
+
+    let store = TenantStore::open(dir)?;
+    begin_simple(&store, "late", &["only"], 1, "lock", &moment(256))?;
+    drop(store);
+    assert!(
+        std::fs::read(dir.join("tenant.store"))?.starts_with(&before),
+        "acknowledged bytes moved"
+    );
+    let reopened = TenantStore::open(dir)?;
+    for run in ["early-000", "early-255", "late"] {
+        assert_eq!(reopened.lanes(run)?.len(), 1, "{run}");
+    }
+    Ok(())
+}
+
 /// A lock held past the bound is a typed busy refusal, and the store opens
 /// once the lock is gone: contention waits, then tells. The lock is the
 /// operating system's, so the holder here is a real advisory lock taken the

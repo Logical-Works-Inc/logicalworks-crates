@@ -175,3 +175,146 @@ fn a_ceiling_sized_noise_tail_is_trimmed_in_bounded_time() -> TestResult {
     );
     Ok(())
 }
+
+/// Append step `step` of `run` through the store's own door.
+fn append_step(store: &RunStore, run: RunId, step: u8) -> Result<Appended, FlowError> {
+    let identity = DefinitionIdentity::new("tail", 1, Digest::from_bytes([1; 32]), 3);
+    RunRecords::append(
+        store,
+        "acme",
+        run,
+        StepKey::from_digest(Digest::from_bytes([step; 32])),
+        &format!("s{step}"),
+        &identity,
+        vec![step; 40],
+    )
+}
+
+/// A record acknowledged after a repair is still there at the next open. The
+/// repair used to leave the cursor past the cut, so the next record landed after a
+/// run of zeros and the open after that refused every record in the file.
+#[test]
+fn records_acknowledged_after_a_repair_survive_the_next_open() -> TestResult {
+    let scratch = Scratch::new("store-after-repair")?;
+    let bytes = written(scratch.path(), 3)?;
+    let run = RunId::from_hex(&format!("a{}", "0".repeat(31)))?;
+    let last = *frame_starts(&bytes, STORE_HEADER.len())?
+        .get(2)
+        .ok_or("three records were written")?;
+    let whole = bytes.len() - last;
+    for cut in [1, 4, whole >> 1, whole - 32, whole - 1] {
+        std::fs::write(
+            scratch.path(),
+            bytes.get(..last + cut).ok_or("cut past the end")?,
+        )?;
+        let store = RunStore::open(scratch.path())?;
+        for step in [2, 3] {
+            assert_eq!(
+                append_step(&store, run, step)?,
+                Appended::Recorded,
+                "cut {cut}: step {step} after the repair"
+            );
+        }
+        drop(store);
+        let reopened =
+            RunStore::open(scratch.path()).map_err(|error| format!("cut {cut}: {error}"))?;
+        assert_eq!(reopened.record_count(run), 4, "cut {cut}");
+    }
+    Ok(())
+}
+
+/// A store image holding `per_run` records for each run in `runs`.
+fn image(runs: &[RunId], per_run: u64) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    let identity = DefinitionIdentity::new("many", 1, Digest::from_bytes([1; 32]), 1);
+    let mut bytes = STORE_HEADER.to_vec();
+    let mut previous = genesis_head();
+    for run in runs {
+        for step in 0..per_run {
+            let mut key = vec![0; 24];
+            key.extend_from_slice(&step.to_be_bytes());
+            let stored = Stored {
+                run: *run,
+                key,
+                tenant: "acme".to_owned(),
+                path: "s".to_owned(),
+                definition: StoredDefinition::of(&identity),
+                value: Vec::new(),
+            };
+            let (framed, head) = frame(&stored, &previous)?;
+            bytes.extend_from_slice(&framed);
+            previous = head;
+        }
+    }
+    Ok(bytes)
+}
+
+/// The record ceiling is each run's, so a tenant's file may hold more records than
+/// one run may, and an open refuses only what an append would have refused.
+#[test]
+fn a_store_past_one_runs_ceiling_in_total_still_opens() -> TestResult {
+    let scratch = Scratch::new("store-many-runs")?;
+    let first = RunId::from_hex(&format!("a{}", "0".repeat(31)))?;
+    let second = RunId::from_hex(&format!("b{}", "0".repeat(31)))?;
+    let per_run = (MAX_RECORDS_PER_RUN >> 1) + 1;
+    std::fs::write(scratch.path(), image(&[first, second], per_run)?)?;
+    let store = RunStore::open(scratch.path())?;
+    let held = usize::try_from(per_run)?;
+    assert_eq!(store.record_count(first), held);
+    assert_eq!(store.record_count(second), held);
+    drop(store);
+
+    std::fs::write(scratch.path(), image(&[first], MAX_RECORDS_PER_RUN + 1)?)?;
+    assert!(
+        matches!(
+            RunStore::open(scratch.path()),
+            Err(StoreError::Limit {
+                kind: StoreLimitKind::Records,
+                ..
+            })
+        ),
+        "one run past its own ceiling is still refused"
+    );
+    Ok(())
+}
+
+/// Records staged in one batch count against their run's ceiling, so a batch never
+/// commits a record the next open would refuse.
+#[test]
+fn a_batch_cannot_carry_a_run_past_its_ceiling() -> TestResult {
+    let scratch = Scratch::new("store-batch-ceiling")?;
+    let run = RunId::from_hex(&format!("a{}", "0".repeat(31)))?;
+    std::fs::write(scratch.path(), image(&[run], MAX_RECORDS_PER_RUN - 1)?)?;
+    let mut file = OpenOptions::new()
+        .read(true)
+        .append(true)
+        .open(scratch.path())?;
+    let shared = Arc::new(Mutex::new(replay(&mut file)?));
+    let identity = DefinitionIdentity::new("many", 1, Digest::from_bytes([1; 32]), 1);
+    // Neither answer is settled, as inside one batch before its flush.
+    let mut stage = |step: u8| {
+        let key = StepKey::from_digest(Digest::from_bytes([step; 32]));
+        append_on_owner(
+            &mut file,
+            &shared,
+            &Staged {
+                record: Stored {
+                    run,
+                    key: key.as_bytes().to_vec(),
+                    tenant: "acme".to_owned(),
+                    path: "s".to_owned(),
+                    definition: StoredDefinition::of(&identity),
+                    value: Vec::new(),
+                },
+                key,
+                #[cfg(feature = "sealed")]
+                sealed: None,
+            },
+        )
+        .is_ok()
+    };
+    assert!(stage(0xfe), "the last record the run may hold");
+    assert!(!stage(0xff), "one past it, in the same batch");
+    drop(file);
+    RunStore::open(scratch.path())?;
+    Ok(())
+}

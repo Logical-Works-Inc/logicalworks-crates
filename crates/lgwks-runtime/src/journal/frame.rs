@@ -514,6 +514,28 @@ where
     ))
 }
 
+/// Leave `file` ending at `committed`, with its next write going there.
+///
+/// Every store that writes at a cursor calls this once its replay is done. A torn
+/// tail is cut and the cut is synced. The cursor is then moved, because a replay
+/// ends wherever it stopped reading: cutting the file does not move it, so the next
+/// record would land past the new end, behind a run of zeros no reader can fold.
+///
+/// # Errors
+///
+/// Whatever the device answers.
+#[cfg(feature = "wire")]
+pub(crate) fn ready_to_append(
+    file: &mut std::fs::File,
+    committed: u64,
+) -> Result<(), std::io::Error> {
+    if file.metadata()?.len() != committed {
+        file.set_len(committed)?;
+        file.sync_all()?;
+    }
+    file.seek(SeekFrom::Start(committed)).map(|_at| ())
+}
+
 /// The bytes of one whole frame: the payload and the head that follows it.
 #[cfg(feature = "script")]
 pub(crate) struct Raw {

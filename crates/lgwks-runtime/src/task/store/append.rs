@@ -70,20 +70,38 @@ fn prior_answer(index: &Index, stored: &Stored, key: StepKey) -> std::io::Result
             lgwks_std::trace::debug!(error = ?refusal.as_ref().err(), "decide_and_write: the step's slot is burned");
             return refusal;
         }
-        if u64::saturating_from(owned.steps.len()) >= MAX_RECORDS_PER_RUN {
-            let refusal = Err(refusal(StoreError::Limit {
-                kind: StoreLimitKind::Records,
-                requested: u64::saturating_from(owned.steps.len()).saturating_add(1),
-                limit: MAX_RECORDS_PER_RUN,
-            }));
-            lgwks_std::trace::debug!(error = ?refusal.as_ref().err(), "decide_and_write: returning an error to the caller");
-            return refusal;
-        }
     }
-    match index.staged.get(&(stored.run, key.to_hex())) {
-        Some(bytes) => Ok(Some(echoed(bytes, &stored.value))),
-        None => Ok(None),
+    if let Some(bytes) = index.staged.get(&(stored.run, key.to_hex())) {
+        return Ok(Some(echoed(bytes, &stored.value)));
     }
+    let held = records_of(index, stored.run);
+    if held >= MAX_RECORDS_PER_RUN {
+        let refusal = Err(refusal(StoreError::Limit {
+            kind: StoreLimitKind::Records,
+            requested: held.saturating_add(1),
+            limit: MAX_RECORDS_PER_RUN,
+        }));
+        lgwks_std::trace::debug!(error = ?refusal.as_ref().err(), "prior_answer: returning an error to the caller");
+        return refusal;
+    }
+    Ok(None)
+}
+
+/// How many records `run` holds, those written in the batch now flushing included:
+/// they are on the file, so the next open counts them.
+///
+/// The batch is walked only when it could decide the ceiling.
+fn records_of(index: &Index, run: RunId) -> u64 {
+    let settled = match index.runs.get(&run) {
+        Some(owned) => owned.steps.len(),
+        None => 0,
+    };
+    let most = u64::saturating_from(settled.saturating_add(index.staged.len()));
+    if most < MAX_RECORDS_PER_RUN {
+        return most;
+    }
+    let staged = index.staged.keys().filter(|held| held.0 == run).count();
+    u64::saturating_from(settled.saturating_add(staged))
 }
 
 /// The answer to a record whose step already holds `held`: recorded when

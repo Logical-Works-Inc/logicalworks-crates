@@ -623,13 +623,9 @@ pub(super) fn refresh(file: &mut File, index: &mut Index) -> Result<(), TenantSt
     trim_to_committed(file, index)
 }
 
-/// Truncate a torn tail past the committed length, so the next append does not
-/// write past an interrupted frame and fork the file.
+/// Truncate a torn tail past the committed length and leave the next write there, so
+/// it neither follows an interrupted frame nor lands on an acknowledged one.
+#[cfg(feature = "wire")]
 pub(super) fn trim_to_committed(file: &mut File, index: &Index) -> Result<(), TenantStoreError> {
-    if file.metadata().map_err(TenantStoreError::storage)?.len() != index.committed {
-        file.set_len(index.committed)
-            .map_err(TenantStoreError::storage)?;
-        file.sync_all().map_err(TenantStoreError::storage)?;
-    }
-    Ok(())
+    frame::ready_to_append(file, index.committed).map_err(TenantStoreError::storage)
 }

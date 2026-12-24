@@ -119,3 +119,98 @@ fn length_after_reopening(
     drop(RunLedger::open(path)?);
     Ok(std::fs::metadata(path)?.len())
 }
+
+/// Charge `run` one attempt through the ledger's own door.
+fn charge(ledger: &RunLedger, run: RunId) -> Result<Control, String> {
+    crate::rt::runtime::block_on(ledger.charge("acme", run, None, 1, u64::MAX, u64::MAX))
+        .map_err(|error| error.to_string())
+}
+
+/// A charge acknowledged after a repair is still there at the next open: the repair
+/// used to leave the cursor past the cut, and the ledger could not be read again.
+#[test]
+fn charges_acknowledged_after_a_repair_survive_the_next_open() -> TestResult {
+    let scratch = Scratch::new("ledger-after-repair")?;
+    let bytes = written(scratch.path(), 3)?;
+    let run = RunId::from_hex(&format!("b{}", "0".repeat(31)))?;
+    let last = *frame_starts(&bytes, LEDGER_MAGIC.len())?
+        .get(2)
+        .ok_or("three entries were written")?;
+    let whole = bytes.len() - last;
+    for cut in [1, 4, whole >> 1, whole - 32, whole - 1] {
+        std::fs::write(
+            scratch.path(),
+            bytes.get(..last + cut).ok_or("cut past the end")?,
+        )?;
+        let ledger = RunLedger::open(scratch.path())?;
+        charge(&ledger, run)?;
+        charge(&ledger, run)?;
+        drop(ledger);
+        let reopened =
+            RunLedger::open(scratch.path()).map_err(|error| format!("cut {cut}: {error}"))?;
+        let control = reopened.control(run).ok_or("the run was charged")?;
+        assert_eq!(control.attempts(), 4, "cut {cut}: two kept, two charged");
+    }
+    Ok(())
+}
+
+/// The bytes of `count` charges to each of `runs`.
+fn charged(runs: &[RunId], count: u64) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    let mut bytes = LEDGER_MAGIC.to_vec();
+    let mut previous = genesis_head();
+    for run in runs {
+        for attempts in 1..=count {
+            let entry = Entry {
+                run: *run,
+                tenant: "acme".to_owned(),
+                attempts,
+                spend: attempts,
+                epoch: 0,
+                applied: None,
+            };
+            let (framed, head) = frame(&entry, &previous)?;
+            bytes.extend_from_slice(&framed);
+            previous = head;
+        }
+    }
+    Ok(bytes)
+}
+
+/// The entry ceiling is each run's: a tenant's ledger may hold more than one run
+/// may, and the charge that would pass a run's own ceiling is refused before it is
+/// written, not at the next open.
+#[test]
+fn a_ledger_past_one_runs_ceiling_in_total_still_opens() -> TestResult {
+    let scratch = Scratch::new("ledger-many-runs")?;
+    let first = RunId::from_hex(&format!("b{}", "0".repeat(31)))?;
+    let second = RunId::from_hex(&format!("c{}", "0".repeat(31)))?;
+    let half = (MAX_LEDGER_RECORDS_PER_RUN >> 1) + 1;
+    std::fs::write(scratch.path(), charged(&[first, second], half)?)?;
+    let ledger = RunLedger::open(scratch.path())?;
+    assert_eq!(
+        ledger.control(second).map(|held| held.attempts()),
+        Some(half)
+    );
+    drop(ledger);
+
+    std::fs::write(
+        scratch.path(),
+        charged(&[first], MAX_LEDGER_RECORDS_PER_RUN - 1)?,
+    )?;
+    let ledger = RunLedger::open(scratch.path())?;
+    charge(&ledger, first)?;
+    let full = std::fs::metadata(scratch.path())?.len();
+    assert!(charge(&ledger, first).is_err(), "one past the ceiling");
+    assert_eq!(
+        std::fs::metadata(scratch.path())?.len(),
+        full,
+        "a refused charge moves no byte"
+    );
+    drop(ledger);
+    let reopened = RunLedger::open(scratch.path())?;
+    assert_eq!(
+        reopened.control(first).map(|held| held.attempts()),
+        Some(MAX_LEDGER_RECORDS_PER_RUN)
+    );
+    Ok(())
+}
