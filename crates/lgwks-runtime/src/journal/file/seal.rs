@@ -97,7 +97,16 @@ pub(super) fn successor_is_complete(
         }
     };
     let mut prefix = [0u8; LENGTH_BYTES];
-    if read_prefix(&mut file, &mut prefix)? != Prefix::Full {
+    let opening = match read_prefix(&mut file, &mut prefix) {
+        Ok(opening) => opening,
+        Err(refused) => {
+            // The successor opens with this seal's own frame, so its length is known.
+            let payload = seal.to_payload().map_err(std::io::Error::other)?;
+            let whole = super::super::frame::framed_len(payload.len());
+            return super::super::held::held_by_its_owner(&file, whole, refused);
+        }
+    };
+    if opening != Prefix::Full {
         return Ok(false);
     }
     let declared = declared_length(&prefix);
@@ -210,7 +219,12 @@ pub(in crate::journal) fn seal_on_owner(
     let Some(paused) = paused_at(pause, SealPause::AfterSealWrite) else {
         let created_directory = write_successor(successor, frame)?;
         let Some(paused) = paused_at(pause, SealPause::AfterSuccessorWrite) else {
-            OpenOptions::new().read(true).open(successor)?.sync_all()?;
+            // Windows flushes only through a handle that may write (os error 5).
+            OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(successor)?
+                .sync_all()?;
             let Some(paused) = paused_at(pause, SealPause::AfterSuccessorSync) else {
                 sync_successor_directory(successor, created_directory)?;
                 let Some(paused) = paused_at(pause, SealPause::AfterDirectorySync) else {

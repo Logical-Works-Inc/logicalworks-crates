@@ -464,6 +464,9 @@ mod sim_journal;
 #[cfg(any(not(lwc_it_group), lwc_it_group = "g4"))]
 mod sim_journal_liveness;
 #[cfg(all(feature = "ecs", feature = "wire"))]
+#[cfg(any(not(lwc_it_group), lwc_it_group = "g4"))]
+mod sim_journal_reopen;
+#[cfg(all(feature = "ecs", feature = "wire"))]
 #[cfg(any(not(lwc_it_group), lwc_it_group = "g6"))]
 mod sim_journal_tail;
 #[cfg(any(not(lwc_it_group), lwc_it_group = "g2"))]

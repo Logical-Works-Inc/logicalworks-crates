@@ -117,6 +117,10 @@ pub use continuation::{
 #[cfg(feature = "wire")]
 pub use file::{Corruption, CorruptionKind, FileJournal, Replay};
 
+/// The locked file under both journals: its claim, its readers and its appends.
+#[cfg(feature = "wire")]
+mod held;
+
 /// The durable journal over a consumer's own record, on the grammar, the owner
 /// thread and the seal step the effect journal uses.
 #[cfg(feature = "wire")]

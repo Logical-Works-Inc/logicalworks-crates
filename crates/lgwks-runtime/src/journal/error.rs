@@ -159,12 +159,13 @@ pub enum JournalError {
     /// refused before a single byte of the file is read — the replay and the
     /// torn-tail repair are the owner's alone.
     ///
-    /// The fence is the operating system's advisory file lock: it binds
-    /// cooperating writers that go through this constructor, and it is
-    /// released by the kernel when the holder closes the file or dies. It is
-    /// not containment against a writer that never asks for the lock, and it
-    /// does not coordinate writers on other hosts — a distributed lease is a
-    /// different mechanism.
+    /// The fence is the operating system's file lock, released by the kernel when
+    /// the holder closes the file or dies. On Unix it is advisory: it binds
+    /// cooperating writers that go through this constructor, and it is not
+    /// containment against a writer that never asks for the lock. On Windows it is
+    /// mandatory: every other handle's read or write of the file is refused while it
+    /// is held, though a rename or a delete is not. On neither does it coordinate
+    /// writers on other hosts — a distributed lease is a different mechanism.
     Locked {
         /// Where the contended journal lives.
         path: String,

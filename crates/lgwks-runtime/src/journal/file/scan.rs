@@ -1,8 +1,6 @@
 //! Scanning a journal file: reading frames, classifying a torn or lying tail, and verifying each frame's chain.
 
 #[cfg(feature = "wire")]
-use super::File;
-#[cfg(feature = "wire")]
 use super::{ChainBreak, Continuation, JournalEntry, JournalPosition};
 use super::{
     Corruption, CorruptionKind, FramePiece, HEAD_BYTES, JournalError, JournalLimitKind,
@@ -62,7 +60,7 @@ pub(super) fn read_exact_classified(
 /// while it was being opened).
 #[cfg(feature = "wire")]
 pub(super) fn resolve_ambiguous_tail(
-    file: &mut File,
+    file: &mut (impl Read + std::io::Seek),
     offset: u64,
     position: JournalPosition,
     index: u64,

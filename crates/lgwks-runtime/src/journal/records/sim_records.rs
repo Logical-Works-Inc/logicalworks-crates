@@ -587,7 +587,7 @@ fn sim_records_saboteur_forged_bytes_and_a_failing_device_are_not_believed() -> 
     let mut journal = RecordJournal::<Fact>::open(&path)?;
     journal.compare_and_append(journal.tail(), &fact(1, 1, b"kept"))?;
     let tail = journal.tail();
-    journal.storage.fail_next_commit();
+    journal.held.storage().fail_next_commit();
     let lost = journal.compare_and_append(tail, &fact(1, 2, b"unknown"));
     assert!(matches!(lost, Err(JournalError::OutcomeUnknown { .. })));
     let refused = journal.compare_and_append(tail, &fact(1, 3, b"after"));

@@ -8,11 +8,13 @@
 # other row names the tests of the `it` binary that carry its row id (`_tNN`, the
 # suffix `tests/it/t_rows.rs` documents) and that passed on a hosted Windows
 # runner (probe run 38956193594, 2026-10-16; T16's after #575 moved its journal
-# reads behind the lock); the job runs exactly the `_tNN` tests, so the receipt
-# tool fails the run when a named test goes missing or fails. A row's `gap` says
-# how many of the tests `t-rows.toml` names for it the Windows job does not run;
-# the tests that need a Unix process model (a fake `gh` on `PATH`, a signal, a
-# process group) are `cfg(unix)`, do not build there and are among them.
+# reads behind the lock); the job runs every `_tNN` test, so the receipt tool
+# fails the run when a named test goes missing or fails. It also runs the journal
+# tests that answer for the Windows file lock (#1443), which map to no row here.
+# A row's `gap` says how many of the tests `t-rows.toml` names for it the Windows
+# job does not run; the tests that need a Unix process model (a fake `gh` on
+# `PATH`, a signal, a process group) are `cfg(unix)`, do not build there and are
+# among them.
 # Every entry is a nextest name, `<binary>::<test>`, and `state` and `gap` mean
 # what they mean in `t-rows.toml`.
 
