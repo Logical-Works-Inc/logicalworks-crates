@@ -51,10 +51,12 @@ breaks are listed explicitly under the crate.
   33), and the cut of a torn tail and the flush of a successor were refused (os error 5)
   (#1443). The format, the API and the other platforms do not change.
 - `lgwks_std` adds `process::Sandbox`, `SandboxPolicy`, `SandboxError` and
-  `process::Command::spawn_in_sandbox` on Windows 11: a command reaches only the folders its
-  policy grants, and runs only once the kernel says that it is confined. Its policy denies the
-  network: TCP to the internet and TCP and UDP on the same machine were measured closed, and
-  whether a UDP datagram to another machine leaves was not measured. A denied or read-only
+  `process::Command::spawn_in_sandbox` on Windows 11: a command reaches the folders its
+  policy grants and those Windows opens to every app package, as much of `C:\Windows` is, until
+  the policy denies them. It runs only once the kernel says that it is confined. Its policy
+  denies the network: TCP over IPv4 to the internet, TCP on the same machine and UDP on
+  `127.0.0.1` were measured closed. UDP on `::1` or to another machine was not measured, and
+  neither was any x64 machine: the measurements are from ARM64. A denied or read-only
   path deeper in a writable folder than its direct child is refused, because a command that
   renames a folder above it takes it out of its rule. A Windows without the sandbox refuses
   by type and starts nothing.
