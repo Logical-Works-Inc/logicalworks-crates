@@ -561,13 +561,14 @@ fn every_group_of_the_runtime_suite_runs_in_one_linux_row() -> TestResult {
     Ok(())
 }
 
-/// Source: ADR 0127. Three queue lanes sit in jobs a pull request also runs, where a job of
-/// their own would pass the budget: AppCUI on Linux, 101 s, the package smoke, 45 s,
-/// and the doc tests, 81 s (runs 51265442985 and 51288813464). Requirement proved: none spends a pull request's time.
+/// Source: ADR 0127. Three queue lanes would pass the budget in a job of their own: AppCUI on
+/// Linux, 101 s, the package smoke, 45 s, and the doc tests, 81 s (runs 51265442985 and
+/// 51288813464). The last two sit in jobs a pull request also runs; AppCUI left
+/// `workspace_tail` for a queue job, whose own condition holds it (run 51614417183).
+/// Requirement proved: none spends a pull request's time.
 #[test]
 fn a_queue_lane_in_a_pull_request_job_waits_for_the_queue() -> TestResult {
-    const LANES: [(&str, &str); 3] = [
-        ("workspace_tail", "name: AppCUI native storefront\n"),
+    const LANES: [(&str, &str); 2] = [
         ("docs", "name: Run package smoke test\n"),
         ("gate", "name: Doc tests\n"),
     ];
@@ -587,9 +588,19 @@ fn a_queue_lane_in_a_pull_request_job_waits_for_the_queue() -> TestResult {
     };
     let text = workflow()?;
     assert_eq!(spends(&text)?, Vec::<&str>::new());
-    assert_eq!(
-        spends(&text.replace(QUEUE, "\n"))?,
-        ["workspace_tail", "docs", "gate"]
+    assert_eq!(spends(&text.replace(QUEUE, "\n"))?, ["docs", "gate"]);
+    let appcui = |text: &str| -> bool {
+        crate::ci_compile_cache::jobs(text).into_iter().any(|(id, job)| {
+            id == "storefront-matrix"
+                && job.contains("name: AppCUI native storefront\n")
+                && job.contains("\n    if: needs.changes.outputs.code == 'true' && github.event_name != 'pull_request'\n")
+        })
+    };
+    assert!(appcui(&text));
+    let open = text.replace(" && github.event_name != 'pull_request'\n", "\n");
+    assert!(
+        !appcui(&open),
+        "a storefront job open to pull requests is seen"
     );
     Ok(())
 }
