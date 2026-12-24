@@ -45,8 +45,8 @@
 //! | created names | mode `0600` or `0700` | the owner-only access list of [`crate::fs::private`]; a volume without access lists (FAT) drops it without an error, as it drops a mode |
 //! | [`Dir::create_new_inherited`] | mode `0666` less the umask, or what the directory's default access list says | the access list a file made in the directory inherits, or the process's default list where there is nothing to inherit |
 //! | a name another program holds open | no matter | refused with the system's sharing error, if that program does not share it |
-//! | [`Dir::replace`] over a link | the link is replaced | the same, but a link to a directory is refused, as a directory is |
-//! | [`Dir::replace`] of a directory | takes an absent name or an empty directory | takes an absent name; more depends on the volume |
+//! | [`Dir::replace`] over a link | the link is replaced | the same on NTFS, a junction too; a volume with the older rename alone (FAT) may refuse |
+//! | [`Dir::replace`] over a directory | only by a directory, and only when it is empty | only by a directory; whether an empty one is replaced depends on the volume |
 //! | [`Dir::replace`] between two names of one file | does nothing, and both names stay | not documented; do not rely on either |
 //! | what [`Dir::replace`] loses of the old file | its owner, mode, access list and attributes, and its tie to its other hard links | the same, and its named streams |
 //! | [`Dir::sync`] | needs no write access | needs the right to add files to the directory |
@@ -58,8 +58,9 @@
 //! ones; there a removed name can stay until the last handle to it closes.
 //!
 //! Another program that may write the held directory can turn it into a junction
-//! while it is empty. Every open then refuses. A rename and a link are refused if
-//! it was one just before; between that look and the change stays a window, in
+//! while it is empty. Every call then answers `NotADirectory`: Windows stops each
+//! open itself, and a rename and a link are refused if the directory was a link
+//! just before; between that look and the change stays a window, in
 //! which that program would have to move the source out first, since a directory
 //! that is not empty cannot be made a junction.
 //!
@@ -613,6 +614,11 @@ impl Dir {
     /// knows the flag for that. On a volume that knows only the older rename
     /// (FAT), either is refused and `to` keeps its bytes.
     ///
+    /// A link under `to`, a junction too, is replaced and never gone through. A
+    /// directory is replaced by a directory alone, on both systems. Windows is
+    /// not relied on for that: this call looks at `to` just before the rename. If
+    /// another program puts a directory there in between, the volume decides.
+    ///
     /// This is for files. A directory can be renamed to an absent name on both
     /// systems; over an empty directory Unix renames it, and on Windows that
     /// depends on the volume. When `from` and `to` are two hard links to one file
@@ -643,7 +649,8 @@ impl Dir {
     ///
     /// [`io::ErrorKind::InvalidInput`] when either name is not a single
     /// component; the OS error otherwise, including `NotFound` when `from` is
-    /// absent and a refusal when a file would replace a directory. After an
+    /// absent, `IsADirectory` when anything else would replace a directory, and
+    /// `NotADirectory` when a directory would replace anything else. After an
     /// error both names are what they were.
     pub fn replace(&self, from: &str, to: &str) -> io::Result<()> {
         platform::replace(&self.held, from, to)

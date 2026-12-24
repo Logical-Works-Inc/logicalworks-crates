@@ -28,6 +28,8 @@ const TAKEN: NtStatus = 0xC000_0035_u32.cast_signed();
 const IN_USE: NtStatus = 0xC000_0043_u32.cast_signed();
 /// `STATUS_NOT_SUPPORTED`.
 const NOT_SUPPORTED: NtStatus = 0xC000_00BB_u32.cast_signed();
+/// `STATUS_REPARSE_POINT_NOT_RESOLVED`, which the system's table makes 1921.
+const NOT_RESOLVED: NtStatus = 0xC000_0280_u32.cast_signed();
 /// `STATUS_DIRECTORY_NOT_EMPTY`.
 const NOT_EMPTY: NtStatus = 0xC000_0101_u32.cast_signed();
 
@@ -339,6 +341,7 @@ unsafe extern "system" fn stand_dos_error(status: NtStatus) -> u32 {
         STATUS_INVALID_PARAMETER => 87,
         NOT_EMPTY => 145,
         TAKEN => 183,
+        NOT_RESOLVED => 1921,
         STATUS_REPARSE_POINT => 4395,
         _ => 317,
     }
@@ -514,8 +517,11 @@ fn plain(_kernel: &mut Kernel) {}
 /// The options and object attributes of an open of a name itself.
 const ITSELF: (u32, u32) = (0x20_0020, 0x1040);
 
+/// A call in the held directory.
+type Call = fn(&Open<'_>) -> io::Result<()>;
+
 /// Every call that takes the held directory and one name, or none.
-const CALLS: [fn(&Open<'_>) -> io::Result<()>; 11] = [
+const CALLS: [Call; 11] = [
     |root| directory_at(root, &name(), READ_DIRECTORY).map(drop),
     |root| entry_at(root, &name(), OpenFlags::read()).map(drop),
     |root| entry_at(root, &name(), OpenFlags::create_truncate()).map(drop),
@@ -604,11 +610,16 @@ fn an_unknown_flag_is_left_out_and_nothing_else() {
 }
 
 /// A held directory that has become a junction refuses every call by type, both
-/// where the kernel met it and where the kernel does not know the flag; it is
-/// not asked again.
+/// where the kernel met it, by either of its answers, and where the kernel does
+/// not know the flag; it is not asked again. A directory that is no link keeps
+/// the kernel's answer.
 #[test]
 fn a_held_directory_that_became_a_link_refuses_every_call() {
-    for status in [STATUS_REPARSE_POINT, STATUS_INVALID_PARAMETER] {
+    for (index, call) in CALLS.into_iter().enumerate() {
+        let kept = served(&[Err(NOT_RESOLVED)], plain, call);
+        assert_eq!(code(kept), Some(1921), "call {index}");
+    }
+    for status in [STATUS_REPARSE_POINT, NOT_RESOLVED, STATUS_INVALID_PARAMETER] {
         for (index, call) in CALLS.into_iter().enumerate() {
             let refused = served(&[Err(status)], |kernel| kernel.root = LINKED, call);
             assert_eq!(code(refused), Some(267), "{status:x}, call {index}");
@@ -647,10 +658,11 @@ fn a_change_is_not_made_in_a_directory_that_became_a_link() {
         (code(refused), told().len())
     };
     let replace: fn(&Open<'_>) -> io::Result<()> = |root| replace_at(root, &name(), &name());
-    assert_eq!(turned(1, &[], replace), (Some(267), 0));
-    assert_eq!(turned(2, &[NOT_SUPPORTED], replace), (Some(267), 1));
+    // The source is opened, then the name it is to take is looked at.
+    assert_eq!(turned(2, &[], replace), (Some(267), 0));
+    assert_eq!(turned(3, &[NOT_SUPPORTED], replace), (Some(267), 1));
     let both = [NOT_SUPPORTED; 2];
-    assert_eq!(turned(3, &both, replace), (Some(267), 2));
+    assert_eq!(turned(4, &both, replace), (Some(267), 2));
     assert_eq!(
         turned(1, &[], |root| link_at(root, &name(), &name())),
         (Some(267), 0)
@@ -970,6 +982,36 @@ fn a_replace_names_the_held_directory() -> Outcome {
     Ok(())
 }
 
+/// A directory takes a directory's name alone, and nothing else takes one; a link
+/// to a directory and a driver's directory are what they are to every call. A
+/// refusal, and a target that cannot be looked at, tell the kernel nothing.
+#[test]
+fn a_replace_looks_at_what_it_replaces() {
+    let cases = [
+        (FILE, Ok(FILE), None),
+        (FILE, Ok(LINKED), None),
+        (LINKED, Ok(FILE), None),
+        (DIRECTORY, Ok(DIRECTORY), None),
+        (FILE, Err(ABSENT), None),
+        (FILE, Ok(DIRECTORY), Some(336)),
+        (LINKED, Ok(DIRECTORY), Some(336)),
+        (FILE, Ok(CLOUD_DIRECTORY), Some(336)),
+        (DIRECTORY, Ok(FILE), Some(267)),
+        (DIRECTORY, Ok(LINKED), Some(267)),
+        (FILE, Err(DENIED), Some(5)),
+    ];
+    for (source, target, want) in cases {
+        let done = served(&[Ok(source), target], plain, |root| {
+            replace_at(root, &name(), &name())
+        });
+        assert_eq!(code(done), want, "{source:x?} over {target:x?}");
+        let changes = usize::from(want.is_none());
+        assert_eq!(told().len(), changes, "{source:x?} over {target:x?}");
+        let look = asked().last().map(|look| (look.access, look.options));
+        assert_eq!(look, Some((0x10_0080, 0x20_0020)), "a look, at the name");
+    }
+}
+
 /// The longest name fits what a rename is told.
 #[test]
 fn the_longest_name_is_told_whole() -> Outcome {
@@ -1012,14 +1054,15 @@ fn a_link_never_replaces() -> Outcome {
 #[test]
 fn an_unanswered_look_is_not_a_missing_operation() {
     for (_status, missing) in MISSING {
-        for call in [
-            |root: &Open<'_>| link_at(root, &name(), &name()),
-            |root: &Open<'_>| replace_at(root, &name(), &name()),
-        ] {
+        // A replace has asked its source what it is before.
+        let link: Call = |root| link_at(root, &name(), &name());
+        let replace: Call = |root| replace_at(root, &name(), &name());
+        let calls = [(0, link), (1, replace)];
+        for (answered, call) in calls {
             let refused = served(
                 &[Ok(FILE)],
                 |kernel| {
-                    kernel.answers = Some(0);
+                    kernel.answers = Some(answered);
                     kernel.unanswered = missing;
                 },
                 call,
@@ -1342,15 +1385,60 @@ mod live {
             ("link", link_as(&source.open(), &root, &planted)),
             ("rename", rename_over(&source.open(), &root, &planted)),
         ];
-        // Which error each open answers is the kernel's to say; the lane shows it.
         for &(call, ref answered) in &calls {
             writeln!(io::stderr(), "{call}: {answered:?}")?;
         }
         assert_eq!(contents(&outside)?, before, "`outside` is untouched");
         for (call, answered) in calls {
-            assert!(answered.is_err(), "{call} refuses");
+            assert_eq!(code(answered), Some(267), "{call} refuses the held link");
         }
+        // What stops a call that does not look first is Windows and the flag.
+        let victim = Component::of("victim")?;
+        let stopped = open_at(&root, &victim, Ask::itself(0)).map(drop);
+        writeln!(io::stderr(), "the kernel's own answer: {stopped:x?}")?;
+        let status = stopped.err().ok_or("the flag stops the open")?;
+        assert_eq!(status_error(&NATIVE, status).raw_os_error(), Some(1921));
         assert_eq!(fs::read(tmp.path().join("moved"))?, b"in", "still there");
+        Ok(())
+    }
+
+    /// What this Windows does when a rename meets a directory, without the look
+    /// `replace` takes first: shown for the record, since Microsoft documents it
+    /// for the older rename alone. What must hold is asserted: a directory with
+    /// something in it is never lost, and neither is what was to be renamed.
+    #[test]
+    fn a_rename_never_loses_what_a_directory_holds() -> Outcome {
+        for (source, target) in [
+            ("file", "empty"),
+            ("file", "full"),
+            ("folder", "file"),
+            ("folder", "empty"),
+            ("folder", "full"),
+        ] {
+            let tmp = tempfile::tempdir()?;
+            let dir = Dir::open(tmp.path())?;
+            dir.create_new("file")?.write_all(b"file")?;
+            for (name, inside) in [("empty", None), ("full", Some("a")), ("folder", Some("b"))] {
+                dir.create_dir(name)?;
+                if let Some(inside) = inside {
+                    drop(dir.open_subdir(name)?.create_new(inside)?);
+                }
+            }
+            let root = Open::of(&NATIVE, &dir.held);
+            let opened = open_one(&root, &Component::of(source)?, Ask::itself(DELETE))?;
+            let done = rename_over(&opened.open(), &root, &Component::of(target)?);
+            drop(opened);
+            writeln!(io::stderr(), "{source} over {target}: {done:?}")?;
+            let full = contents(&tmp.path().join("full"))?;
+            assert!(full.contains_key(&OsString::from("a")), "{source}: kept");
+            let now = tmp.path().join(if done.is_ok() { target } else { source });
+            if source == "file" {
+                assert_eq!(fs::read(now)?, b"file", "over {target}");
+            } else {
+                let moved = contents(&now)?;
+                assert!(moved.contains_key(&OsString::from("b")), "over {target}");
+            }
+        }
         Ok(())
     }
 
@@ -1428,21 +1516,58 @@ mod live {
         Ok(said.replace(&shown, "").split_whitespace().collect())
     }
 
-    /// `create_new_inherited` gives the list any program's new file has there,
-    /// each entry inherited (`(I)`); `create_new` inherits none.
+    /// Changes the access list of `path` by `icacls` with `told`.
+    fn set_access(path: &Path, told: &[&str]) -> Outcome {
+        let run = Command::new("icacls").arg(path).args(told).output()?;
+        if run.status.success() {
+            Ok(())
+        } else {
+            Err(format!("icacls {told:?} failed: {run:?}").into())
+        }
+    }
+
+    /// The lists of a file made in `path` by `create_new_inherited`, by
+    /// `create_new` and by `std`.
+    fn lists_of_new_files(path: &Path) -> Result<[String; 3], Box<dyn std::error::Error>> {
+        let dir = Dir::open(path)?;
+        drop(dir.create_new_inherited("inherited")?);
+        drop(dir.create_new("owners")?);
+        fs::write(path.join("ordinary"), b"")?;
+        let lists = [
+            access_list(&path.join("inherited"))?,
+            access_list(&path.join("owners"))?,
+            access_list(&path.join("ordinary"))?,
+        ];
+        writeln!(io::stderr(), "inherited, owners, ordinary: {lists:?}")?;
+        assert!(lists.iter().all(|list| list.contains(":(")), "{lists:?}");
+        Ok(lists)
+    }
+
+    /// `create_new_inherited` gives the list any program's new file has there:
+    /// with the entry the directory hands down (`(I)`), for everyone (`S-1-1-0`)
+    /// to read; `create_new` takes none.
     #[test]
     fn an_inherited_file_has_its_directorys_access() -> Outcome {
         let tmp = tempfile::tempdir()?;
-        let dir = Dir::open(tmp.path())?;
-        drop(dir.create_new_inherited("a")?);
-        drop(dir.create_new("b")?);
-        fs::write(tmp.path().join("c"), b"")?;
-        let ordinary = access_list(&tmp.path().join("c"))?;
-        assert!(ordinary.contains("(I)"), "an ordinary file: {ordinary}");
-        assert_eq!(access_list(&tmp.path().join("a"))?, ordinary);
-        let owners = access_list(&tmp.path().join("b"))?;
-        assert!(owners.contains("(F)"), "the owner's file: {owners}");
+        set_access(tmp.path(), &["/grant", "*S-1-1-0:(OI)(CI)(R)"])?;
+        let [inherited, owners, ordinary] = lists_of_new_files(tmp.path())?;
+        assert!(ordinary.contains("(I)(R)"), "an ordinary file: {ordinary}");
+        assert_eq!(inherited, ordinary);
         assert!(!owners.contains("(I)"), "the owner's file: {owners}");
+        Ok(())
+    }
+
+    /// Where the directory hands nothing down, `create_new_inherited` gives the
+    /// default list of the process, as any program's new file has it. The entry
+    /// for everyone is the directory's own: no `(OI)`, so no file takes it.
+    #[test]
+    fn a_file_has_the_default_access_where_nothing_is_inherited() -> Outcome {
+        let tmp = tempfile::tempdir()?;
+        let bare = ["/inheritance:r", "/grant:r", "*S-1-1-0:(F)"];
+        set_access(tmp.path(), &bare)?;
+        let [inherited, _owners, ordinary] = lists_of_new_files(tmp.path())?;
+        assert!(!ordinary.contains("(I)"), "an ordinary file: {ordinary}");
+        assert_eq!(inherited, ordinary);
         Ok(())
     }
 

@@ -170,18 +170,24 @@ fn sim_swap_a_held_folder_is_worked_in_wherever_its_name_leads() -> Outcome {
     Ok(())
 }
 
-/// Catches a rename over the link that lands behind it. Unix puts the file in the
-/// link's place; Windows refuses, since a junction is a directory to it.
+/// Catches a rename over the link that lands behind it: the file is in the link's
+/// place, and what the link led to is untouched. NTFS does this to a junction as
+/// Unix does it to a symlink (CI run 51649293795). A volume with the older rename
+/// alone may refuse; no test has one.
 #[test]
 fn sim_swap_a_replace_over_the_link_stays_inside() -> Outcome {
     let scene = Scene::new()?;
     let root = Dir::open(scene.root())?;
     root.create_new("new")?.write_all(b"new")?;
     let done = root.replace("new", "link");
-    assert_eq!(done.is_ok(), cfg!(unix), "{done:?}");
-    let left = if cfg!(unix) { "link" } else { "new" };
-    assert_eq!(fs::read(scene.root().join(left))?, b"new");
     scene.untouched()?;
+    done?;
+    assert_eq!(root.kind("link")?, FileKind::File, "the link is gone");
+    assert_eq!(fs::read(scene.root().join("link"))?, b"new");
+    assert_eq!(
+        root.kind("new").err().map(|error| error.kind()),
+        Some(io::ErrorKind::NotFound)
+    );
     Ok(())
 }
 

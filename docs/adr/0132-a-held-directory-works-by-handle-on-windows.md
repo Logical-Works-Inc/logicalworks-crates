@@ -31,10 +31,13 @@ Larry also calls `renameat` and `fsync` itself, for want of a replace and a sync
   reparse point on the way (`OBJ_DONT_REPARSE`), as `std` opens to remove a tree. What it is, is asked of the handle, so
   no later swap matters.
 - **The held directory can become a junction** while it is empty, by any program that may write it. The second flag
-  refuses it. A Windows that does not know the flag answers "invalid parameter"; it is asked again without it, once the
-  held directory is seen to be no link. A rename, a hard link and a stated follow cannot carry the flag, so the held
-  directory is asked just before each. What remains is the time between that look and the change. In it a program would
-  have to move the source out, since Microsoft documents that a directory that is not empty cannot be made a junction.
+  refuses it: on NTFS each open below such a directory was stopped by Windows itself (measured, windows-latest, CI run
+  51649293795, error 1921). After such an answer the held directory is judged, and a link is `NotADirectory`, as for the
+  calls that look first. A Windows that does not know the flag answers "invalid parameter"; it is asked again without
+  it, once the held directory is seen to be no link. A rename, a hard link and a stated follow cannot carry the flag, so
+  the held directory is asked just before each. What remains is the time between that look and the change. In it a
+  program would have to move the source out, since Microsoft documents that a directory that is not empty cannot be made
+  a junction.
 - **A link is a name-surrogate tag**, as `std` has it: a symlink, a junction, a mount point. It is refused by each call
   that would go through it and removed as itself.
 - **Other reparse tags are not links.** A cloud or deduplicated file is opened once more through its driver, with
@@ -44,7 +47,11 @@ Larry also calls `renameat` and `fsync` itself, for want of a replace and a sync
   volume without lists the system drops it without an error, as Unix drops a mode on FAT. `fs::private` is the call that
   refuses there.
 - **`replace`** renames one entry over another by the source's handle and names the held directory as the target, so a
-  source that was moved away still lands inside. It has POSIX semantics where the volume has them.
+  source that was moved away still lands inside. It has POSIX semantics where the volume has them. A link under the new
+  name is replaced and not followed; NTFS does so to a junction too (measured, the same run).
+- **`replace` puts only a directory over a directory**, as `rename(2)` does. That a file took a junction's place shows
+  that NTFS does not refuse a target for being a directory. So the target is looked at just before the rename. A
+  directory put there in between is left to the volume's answer.
 - **`create_new_inherited`** is `create_new` with the access any program's new file has there. On Unix that is `0666`
   less the umask, or what the directory's default access list says. On Windows it is the inherited access list, or the
   process's default one where nothing is inherited. `replace` gives the name the new file's access, so a shared file is
@@ -74,9 +81,9 @@ Larry also calls `renameat` and `fsync` itself, for want of a replace and a sync
 
 ## Consequences
 
-Each open costs one more question than a path open, and a driver's file one more open. An old Windows pays a second open
-each time. `replace` loses the old file's owner, access list, attributes, streams and other hard links. A caller that
-must keep an access list set on that file alone has no call for it here. A program that opens a file without
+Each open costs one more question than a path open, and a driver's file one more open. A replace opens its target too.
+An old Windows pays a second open each time. `replace` loses the old file's owner, access list, attributes, streams and
+other hard links. A caller that must keep an access list set on that file alone has no call for it here. A program that opens a file without
 sharing it blocks its replace and removal. A directory with an open file below it cannot be renamed. `sync` needs the
 right to add files. A short name (`PROGRA~1`) is an ordinary name here and may denote a long one.
 

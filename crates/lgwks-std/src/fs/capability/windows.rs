@@ -27,7 +27,9 @@
 //! First as itself, with `FILE_OPEN_REPARSE_POINT`, which takes the name for what
 //! it is, and `OBJ_DONT_REPARSE`, under which the kernel goes through no reparse
 //! point on the way. The one way there is, is the held directory: another program
-//! can turn it into a junction while it is empty. `std` opens so to remove a tree
+//! can turn it into a junction while it is empty. NTFS does look at it: with the
+//! flag, Windows refused each open below such a directory (measured,
+//! windows-latest, CI run 51649293795). `std` opens so to remove a tree
 //! (`sys/fs/windows/remove_dir_all.rs`), and like it a Windows that does not know
 //! the second flag is asked again without it; here only once the held directory
 //! is seen to be no link.
@@ -152,8 +154,13 @@ const DELETE_PENDING: i32 = 303;
 const IS_A_DIRECTORY: i32 = 336;
 /// `ERROR_CANT_ACCESS_FILE`: a file whose driver is absent.
 const CANNOT_ACCESS: i32 = 1920;
-/// `ERROR_CANT_RESOLVE_FILENAME`, as the `ELOOP` of a link not followed.
+/// `ERROR_CANT_RESOLVE_FILENAME`, as the `ELOOP` of a link not followed. Windows
+/// itself answers it where `OBJ_DONT_REPARSE` stopped an open at a held directory
+/// that is a junction (measured, windows-latest, CI run 51649293795).
 const IS_A_LINK: i32 = 1921;
+/// `ERROR_REPARSE_POINT_ENCOUNTERED`, the error named after the status that
+/// Microsoft documents for the same.
+const MET_A_LINK: i32 = 4395;
 /// What a file system without an operation answers: `ERROR_INVALID_FUNCTION`,
 /// `ERROR_NOT_SUPPORTED`, `ERROR_INVALID_PARAMETER`. `std` falls back on these.
 const NO_SUCH_OPERATION: [i32; 3] = [1, 50, 87];
@@ -673,12 +680,16 @@ fn open_one<'api>(
         Ok(owned) => return Ok(owned),
         Err(status) => status,
     };
+    let error = status_error(directory.api, status);
     let unknown = status == STATUS_INVALID_PARAMETER && ask.object & DONT_REPARSE != 0;
-    if unknown || status == STATUS_REPARSE_POINT {
+    // The name itself is not gone through, so what stopped the open is the held
+    // directory, if it is a link now. Any other cause keeps its own error.
+    let stopped = matches!(error.raw_os_error(), Some(IS_A_LINK | MET_A_LINK));
+    if unknown || stopped {
         no_link_held(directory)?;
     }
     if !unknown {
-        return refused(status_error(directory.api, status));
+        return refused(error);
     }
     open_at(directory, name, Ask { object: 0, ..ask })
         .or_else(|status| refused(status_error(directory.api, status)))
@@ -735,6 +746,11 @@ impl Facts {
             directory: basic.attributes & ATTRIBUTE_DIRECTORY != 0,
             tag,
         })
+    }
+
+    /// Whether it is a directory and no link to one.
+    fn is_real_directory(self) -> bool {
+        self.directory && !self.is_link()
     }
 
     /// Whether it stands for another name: a symlink, a junction, a mount point.
@@ -977,7 +993,7 @@ fn dispose(open: &Open<'_>) -> io::Result<()> {
 fn remove_at(directory: &Open<'_>, name: &Component, is_directory: bool) -> io::Result<()> {
     let owned = open_one(directory, name, Ask::itself(DELETE))?;
     let facts = traced(Facts::of(&owned.open()))?;
-    let found = facts.directory && !facts.is_link();
+    let found = facts.is_real_directory();
     if found != is_directory {
         return refused(io::Error::from_raw_os_error(if found {
             IS_A_DIRECTORY
@@ -1018,9 +1034,30 @@ fn set_name(
     set(source, class, &*told)
 }
 
-/// Renames `from` over `to`, both in `directory`.
+/// Renames `from` over `to`, both in `directory`. A directory takes the name of a
+/// directory alone, and anything else never does, as `rename(2)` has it.
+///
+/// The rename is not relied on for that: NTFS puts a file in the place of a
+/// junction, which is a directory too (measured, CI run 51649293795). So the
+/// target is looked at first. Another program can put a directory there between
+/// the look and the rename; what then happens is the file system's answer.
 fn replace_at(directory: &Open<'_>, from: &Component, to: &Component) -> io::Result<()> {
     let owned = open_one(directory, from, Ask::itself(DELETE))?;
+    let moved = traced(Facts::of(&owned.open()))?.is_real_directory();
+    match open_one(directory, to, Ask::itself(0)) {
+        Ok(target) => {
+            let found = traced(Facts::of(&target.open()))?.is_real_directory();
+            if found != moved {
+                return refused(io::Error::from_raw_os_error(if found {
+                    IS_A_DIRECTORY
+                } else {
+                    NOT_A_DIRECTORY
+                }));
+            }
+        }
+        Err(error) if error.raw_os_error() == Some(NOT_FOUND) => {}
+        Err(error) => return refused(error),
+    }
     rename_over(&owned.open(), directory, to)
 }
 

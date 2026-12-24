@@ -994,9 +994,18 @@ fn a_refused_replace_changes_nothing() -> io::Result<()> {
     let dir = Dir::open(tmp.path())?;
     put(&dir, "f", "f")?;
     dir.create_dir("d")?;
+    dir.create_dir("empty")?;
     put(&dir.open_subdir("d")?, "in", "in")?;
     assert_eq!(kind_of(dir.replace("gone", "f")), io::ErrorKind::NotFound);
-    assert!(dir.replace("f", "d").is_err(), "a file is no directory");
+    for (from, to, want) in [
+        ("f", "d", io::ErrorKind::IsADirectory),
+        ("f", "empty", io::ErrorKind::IsADirectory),
+        ("d", "f", io::ErrorKind::NotADirectory),
+        ("empty", "f", io::ErrorKind::NotADirectory),
+    ] {
+        assert_eq!(kind_of(dir.replace(from, to)), want, "{from} over {to}");
+    }
+    assert_eq!(dir.kind("empty")?, FileKind::Directory);
     for name in ["", ".", "..", "a/b", "../f"] {
         let kinds = [dir.replace(name, "f"), dir.replace("f", name)].map(kind_of);
         assert_eq!(kinds, [io::ErrorKind::InvalidInput; 2], "{name:?}");

@@ -34,9 +34,11 @@ breaks are listed explicitly under the crate.
   `Unsupported`: each name is opened relative to the held directory, and no link or
   junction is followed unless the caller asks. The module docs list what differs.
 - `lgwks_std` adds `Dir::replace` and `Dir::sync` on every system. `sync` makes no
-  power-loss promise on Windows, since Microsoft documents none. After `replace` the
-  name has the new file's owner and access: the old file's access list or mode,
-  attributes (read-only too), named streams and other hard links are lost to it.
+  power-loss promise on Windows, since Microsoft documents none. A `replace` puts a file
+  in the place of a link, a junction too, and never goes through it; it replaces a
+  directory by a directory alone, on both systems. The name then has the new file's
+  owner and access. The old file's access list or mode, attributes (read-only too),
+  named streams and other hard links are lost to it.
 - `lgwks_std` adds `Dir::create_new_inherited`, which makes a file with the access any
   program's new file has there, for rewriting a file that is shared. A private file is
   rewritten through `Dir::create_new`, whose file is its owner's alone.
