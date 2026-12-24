@@ -1,6 +1,7 @@
 //! The orphan reap: a recorded leader is signalled only while it is still the
 //! process the record names, and every descendant below it stops.
 
+#[cfg(unix)]
 use super::*;
 
 /// The process census's sims (#1128 G2b).

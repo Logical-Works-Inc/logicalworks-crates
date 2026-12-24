@@ -486,12 +486,11 @@ fn a_live_child_is_terminated_and_observed_exited() -> io::Result<()> {
     let pid = child.id();
     assert!(running(&NATIVE, pid)?, "the premise: the child runs");
     terminate(&NATIVE, pid)?;
+    // The kernel ends a process after the call returns, so the bound is time.
+    let started = std::time::Instant::now();
     let mut stopped = false;
-    for _ in 0..4000 {
-        if !running(&NATIVE, pid)? {
-            stopped = true;
-            break;
-        }
+    while !stopped && started.elapsed() < std::time::Duration::from_secs(20) {
+        stopped = !running(&NATIVE, pid)?;
         std::thread::yield_now();
     }
     assert!(stopped, "a terminated child stops running");
@@ -675,6 +674,7 @@ fn a_live_job_holds_a_grandchild_and_terminate_stops_the_tree() -> io::Result<()
 }
 
 /// Dropping the job is enough: its kill-on-close stops a child nobody killed.
+/// The time tells, not the status: a job that closes may end its members with 0.
 /// Not under Miri.
 #[test]
 #[cfg(not(miri))]
@@ -685,8 +685,13 @@ fn a_live_job_dropped_kills_a_child_nobody_killed() -> io::Result<()> {
         .stdout(std::process::Stdio::null())
         .spawn()?;
     job.assign(i32::try_from(child.id()).map_err(io::Error::other)?)?;
+    assert!(child.try_wait()?.is_none(), "the premise: the child runs");
+    let closed = std::time::Instant::now();
     drop(job);
     let status = child.wait()?;
-    assert!(!status.success(), "kill-on-close stopped the child");
+    assert!(
+        closed.elapsed() < std::time::Duration::from_secs(60),
+        "kill-on-close stopped a child that takes ten minutes: {status}"
+    );
     Ok(())
 }

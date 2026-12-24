@@ -17,8 +17,9 @@
 //! primitives, `capture` the descendant capture and the running check,
 //! `identity` process identities and orphaned-group reaping, `cgroup` the
 //! Linux kernel-level containment, `darwin` the one macOS process-table read
-//! (a `sysctl` syscall) and `windows` the `kernel32` calls; those two and
-//! `fs::windows` hold the only `unsafe` in the workspace (INV-STD-UNSAFE-1, #345, #263).
+//! (a `sysctl` syscall) and `windows` the `kernel32` calls, with those of a start
+//! in a job in `windows::launch`; those three and `fs::windows` hold the only
+//! `unsafe` in the workspace (INV-STD-UNSAFE-1, #345, #263).
 
 use std::io;
 
@@ -32,6 +33,10 @@ mod cgroup;
 /// The one process start: every child held, its group ended with it (#1164).
 #[cfg(feature = "process")]
 mod command;
+/// The Windows command line and environment block, as text (larry#1068). Pure,
+/// so every host's tests judge it.
+#[cfg(any(windows, test))]
+mod command_line;
 /// The macOS process table through one `sysctl(KERN_PROC)` syscall (#345).
 #[cfg(target_os = "macos")]
 mod darwin;
@@ -102,7 +107,7 @@ pub use orphans::{reap_until, stop_orphans};
 #[cfg(all(unix, feature = "process"))]
 pub use readable::readable_within;
 #[cfg(windows)]
-pub use windows::ProcessJob;
+pub use windows::{JobChild, LaunchError, ProcessJob};
 
 /// Send SIGKILL to every process in group `pgid`.
 ///

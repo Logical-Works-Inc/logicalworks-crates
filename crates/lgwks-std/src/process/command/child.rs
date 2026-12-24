@@ -183,7 +183,7 @@ impl Child {
         #[cfg(unix)]
         let exited = crate::process::child_has_exited_without_reaping(self.pgid)?;
         #[cfg(not(unix))]
-        let exited = matches!(self.inner.try_wait()?, Some(_));
+        let exited = self.inner.try_wait()?.is_some();
         if exited {
             self.finish().map(Some)
         } else {

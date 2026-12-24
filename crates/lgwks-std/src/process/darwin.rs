@@ -6,11 +6,10 @@
 //! fills a buffer with one `struct kinfo_proc` per process, carrying the pid,
 //! the parent, the group, the run state and the start instant.
 //!
-//! **One of the three `unsafe` modules in the workspace**, with `windows.rs` and
-//! `fs/windows.rs`
-//! (INV-STD-UNSAFE-1; Director, 2026-10-12: unsafe is
-//! allowed for direct syscalls behind FFI isolation with a Miri proof). The
-//! isolation is this file:
+//! **One of the four `unsafe` modules in the workspace**, with `windows.rs`,
+//! `windows/launch.rs` and `fs/windows.rs` (INV-STD-UNSAFE-1; Director,
+//! 2026-10-12: unsafe is allowed for direct syscalls behind FFI isolation with a
+//! Miri proof). The isolation is this file:
 //!
 //! - one `extern "C"` declaration, `sysctl` from libSystem, the C entry of the
 //!   `__sysctl` syscall; nothing else is foreign;
