@@ -439,8 +439,8 @@ jobs:
         run: cargo nextest run ${NEXTEST_BUILD:--p lgwks_runtime --locked --features full} --profile ci --ignore-default-filter ${SATURATION_BINARIES---test sim_review_path} -E "${SATURATION_FILTER:-binary(sim_review_path)}" ${PARTITION:+--partition $PARTITION}
       # Two release-build timing gates, after the tiers so that nothing runs beside
       # them. They were in the Miri job, which a change to lgwks_std makes compile the
-      # async rig cold (99 to 112 s in place of 16 s): that put four queue runs past
-      # the 330 s wall (runs 51522007564, 51523180428, 51611451287 and 51614417183).
+      # async rig cold (99 to 112 s in place of 16 s): that put two queue runs past
+      # the 330 s wall (runs 51522007564 and 51523180428).
       - name: Digest constant-time equality (dudect)
         # 250,000 samples per class: t scales with √N, and the early-exit
         # control still reads four orders past the 4.5 threshold.
@@ -995,6 +995,8 @@ jobs:
       - uses: actions/checkout@v7.0.1
       # The two sysroots are the pinned nightly's own standard library, 20 s each to
       # build. `cargo miri setup` still runs: it compares a hash and builds what does not match.
+      # That hash covers the date of every source file, which rustup sets at each install, so
+      # the step below gives them one date.
       # Main alone saves, since an entry of a queue branch reaches no other run.
       - name: Restore the Miri sysroots
         id: miri-sysroot
@@ -1012,7 +1014,8 @@ jobs:
       # it is the toolchain's own `sysroot` package (run 40719181967).
       - name: Prove the process unsafe seams under Miri
         run: |
-          rustup toolchain install nightly-2026-10-01 --profile minimal --component miri --component rust-src && \
+          set -o pipefail && rustup toolchain install nightly-2026-10-01 --profile minimal --component miri --component rust-src && \
+          sysroot=$(rustc +nightly-2026-10-01 --print sysroot) && find "$sysroot/lib/rustlib/src" -type f -print0 | xargs -0 touch -t 202610010000 && \
           CARGO_BUILD_WARNINGS=warn CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER="" cargo +nightly-2026-10-01 miri setup --target aarch64-apple-darwin && \
           CARGO_BUILD_WARNINGS=warn CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER="" cargo +nightly-2026-10-01 miri setup --target x86_64-pc-windows-msvc && \
           CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER="" MIRIFLAGS=-Zmiri-strict-provenance cargo +nightly-2026-10-01 miri test -p lgwks_std --no-default-features --features process --locked --lib --target aarch64-apple-darwin process::darwin::tests && \

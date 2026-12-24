@@ -592,7 +592,8 @@ fn a_queue_lane_in_a_pull_request_job_waits_for_the_queue() -> TestResult {
     let appcui = |text: &str| -> bool {
         crate::ci_compile_cache::jobs(text).into_iter().any(|(id, job)| {
             id == "storefront-matrix"
-                && job.contains("name: AppCUI native storefront\n")
+                && job.contains("- { part: consumers-2,")
+                && job.contains("name: AppCUI native storefront\n        if: matrix.part == 'consumers-2'\n")
                 && job.contains("\n    if: needs.changes.outputs.code == 'true' && github.event_name != 'pull_request'\n")
         })
     };
@@ -602,5 +603,7 @@ fn a_queue_lane_in_a_pull_request_job_waits_for_the_queue() -> TestResult {
         !appcui(&open),
         "a storefront job open to pull requests is seen"
     );
+    let renamed = text.replace("- { part: consumers-2,", "- { part: second,");
+    assert!(!appcui(&renamed), "a condition that names no row is seen");
     Ok(())
 }
