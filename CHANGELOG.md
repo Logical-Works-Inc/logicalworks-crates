@@ -13,6 +13,10 @@ breaks are listed explicitly under the crate.
   not `application/json` or `application/*+json`. A client that sends no type must add
   one; an empty body still needs none. A web page could post JSON to an `App` on another
   site as `text/plain`, with no preflight (CWE-352).
+- `lgwks_std` adds `fs::private`: files and directories that only their owner can
+  open, made that way on Unix and Windows and checked through an open handle.
+- `lgwks_std` adds `fs::FileId` and `fs::link_count`: the device and inode on Unix,
+  the volume serial number and the 128-bit file id on Windows.
 
 ## lgwks_runtime 0.2.0 / lgwks_std 8.2.0
 

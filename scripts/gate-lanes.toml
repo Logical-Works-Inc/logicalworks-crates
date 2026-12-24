@@ -448,19 +448,20 @@ required = true
 command = "cargo run --release --locked -p lgwks_std --features hash --example digest_timing -- --samples 250000"
 ci_step = "Digest constant-time equality (dudect)"
 
-# INV-STD-UNSAFE-1: the Miri proof of the two `unsafe` modules, as a lane rather
+# INV-STD-UNSAFE-1: the Miri proof of the three `unsafe` modules, as a lane rather
 # than a paragraph. `cargo miri test` and not `cargo miri nextest run`: Miri
 # cannot be wrapped and `.config/nextest.toml` wraps every test on macOS in
 # `churn-slot`, so nextest handed the wrapper to the interpreter as a double
 # spawn and the run failed with exit 70 before a test started; Miri also
-# recompiles the test crate once per test, and all seventeen of these tests live
-# in one lib binary.
+# recompiles the test crate once per test, and all of these tests live in one lib
+# binary.
 #
-# Both halves are cross-interpreted by name, so one host proves both modules:
+# Each target is cross-interpreted by name, so one host proves every module:
 # `process::darwin::tests` under `--target aarch64-apple-darwin` runs the sysctl
 # seam even on a Linux runner, and `process::windows::tests` under
-# `--target x86_64-pc-windows-msvc` runs the kernel32 seam. The live-kernel tests
-# are already `#[cfg(not(miri))]` in both modules, and the seeded bands already
+# `--target x86_64-pc-windows-msvc` runs the kernel32 seam, with `fs::windows::tests`
+# (owner-only files and file identity, ADR 0129) in the same run. The live-kernel
+# tests are already `#[cfg(not(miri))]` in every module, and the seeded bands already
 # shrink under `#[cfg(miri)]`, so no filter is needed here.
 #
 # The nightly is pinned in this lane, not in `rust-toolchain.toml`: the gate keeps
@@ -476,11 +477,12 @@ ci_step = "Digest constant-time equality (dudect)"
 # The sources get one date, since the sysroot hash covers it and an install stamps its own
 # time: a cached sysroot would never match.
 #
-# `--no-default-features --features process` states the one capability the proof
-# needs. With the default set on, `hash` pulled `blake3`, whose C/NEON build ran
+# `--no-default-features --features process` (with `fs-raw` on Windows) states the
+# capabilities the proof needs. With the default set on, `hash` pulled `blake3`,
+# whose C/NEON build ran
 # the runner's Linux `cc` with `-arch arm64 -mmacosx-version-min=11.0` and failed
-# before Miri started (run 39842979620): the proof is about `lgwks_std`'s two
-# syscall modules, and no hash is involved in either.
+# before Miri started (run 39842979620): the proof is about `lgwks_std`'s
+# syscall modules, and no hash is involved in any.
 #
 # Measured cold in the repository's Linux container: the install 12 s, the darwin
 # seam 33 s (7 tests), the Windows seam 30 s (10 tests), 71 s for the lane; 16 s
@@ -497,9 +499,9 @@ sysroot=$(rustc +nightly-2026-10-01 --print sysroot) && find "$sysroot/lib/rustl
 CARGO_BUILD_WARNINGS=warn CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER="" cargo +nightly-2026-10-01 miri setup --target aarch64-apple-darwin && \
 CARGO_BUILD_WARNINGS=warn CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER="" cargo +nightly-2026-10-01 miri setup --target x86_64-pc-windows-msvc && \
 CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER="" MIRIFLAGS=-Zmiri-strict-provenance cargo +nightly-2026-10-01 miri test -p lgwks_std --no-default-features --features process --locked --lib --target aarch64-apple-darwin process::darwin::tests && \
-CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER="" MIRIFLAGS=-Zmiri-strict-provenance cargo +nightly-2026-10-01 miri test -p lgwks_std --no-default-features --features process --locked --lib --target x86_64-pc-windows-msvc process::windows::tests\
+CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER="" MIRIFLAGS=-Zmiri-strict-provenance cargo +nightly-2026-10-01 miri test -p lgwks_std --no-default-features --features process,fs-raw --locked --lib --target x86_64-pc-windows-msvc -- process::windows::tests fs::windows::tests\
 """
-ci_step = "Prove the process unsafe seams under Miri"
+ci_step = "Prove the unsafe seams under Miri"
 needs = ["bin:rustup"]
 
 [[lane]]
@@ -926,6 +928,20 @@ command = "cargo nextest run --locked -p lgwks_runtime --no-default-features --f
 ci_step = "Run the Windows containment and row tests"
 platforms = ["win32"]
 reason = "the job object is the Windows kernel's; every other host reports the lane skipped by name"
+
+# ADR 0129 on Windows, executed: the owner-only files and the file identity
+# against the live kernel (a grant found, a junction refused, what a private
+# directory's children inherit), which the Miri lane's stand-ins cannot show. The
+# `dev` profile and the named tests alone, as `process-windows`, whose job runs it
+# first; nextest refuses a filter that matches no test.
+[[lane]]
+id = "windows-files"
+surfaces = "local ci"
+required = false
+command = "cargo nextest run --locked -p lgwks_std --no-default-features --features fs-raw --lib --cargo-profile dev --no-fail-fast -E 'test(/^fs::(private|windows)::/)'"
+ci_step = "Run the Windows owner-only file tests"
+platforms = ["win32"]
+reason = "the access lists and file ids are the Windows kernel's; every other host reports the lane skipped by name"
 
 [[lane]]
 id = "appcui-native"
