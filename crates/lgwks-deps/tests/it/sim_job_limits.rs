@@ -46,21 +46,37 @@ const LAYOUT_ROW: &str =
 
 const SEEDS: u64 = 64;
 
+/// The two arms, pull request then queue, of a step's `timeout-minutes` line.
+fn step_arms(line: &str) -> Option<(u32, u32)> {
+    let rest =
+        line.strip_prefix("        timeout-minutes: ${{ github.event_name == 'pull_request' && ")?;
+    let (pull, queue) = rest.split_once(" || ")?;
+    Some((pull.parse().ok()?, queue.strip_suffix(" }}")?.parse().ok()?))
+}
+
+/// Each job of `workflow` whose step limits add up to its 15 minutes in the queue
+/// or more, by id: the steps run one after another, so the job is cancelled
+/// before its last step stops, and the build is not saved.
+fn overrun_jobs(workflow: &str) -> Vec<&str> {
+    jobs(workflow)
+        .into_iter()
+        .filter(|job| {
+            let queue = job.1.lines().filter_map(step_arms).map(|arms| arms.1);
+            queue.fold(0, u32::saturating_add) >= 15
+        })
+        .map(|(id, _)| id)
+        .collect()
+}
+
 /// The step limits of `workflow` that do not leave the job time to save its
 /// cache: each must be `${{ github.event_name == 'pull_request' && Q || P }}`
 /// with Q under 5 and P under 15. Run 45532085813: a fixed 4-minute Windows step cut
 /// main's cold compile at test 94 of 119, though its job had 15 minutes.
 fn bad_step_limits(workflow: &str) -> Vec<String> {
-    let arms = |line: &str| -> Option<(u32, u32)> {
-        let rest = line
-            .strip_prefix("        timeout-minutes: ${{ github.event_name == 'pull_request' && ")?;
-        let (other, rest) = rest.split_once(" || ")?;
-        Some((rest.strip_suffix(" }}")?.parse().ok()?, other.parse().ok()?))
-    };
     workflow
         .lines()
         .filter(|line| line.starts_with("        timeout-minutes:"))
-        .filter(|line| !arms(line).is_some_and(|(push, other)| push < 15 && other < 5))
+        .filter(|line| !step_arms(line).is_some_and(|(pull, queue)| pull < 5 && queue < 15))
         .map(str::to_owned)
         .collect()
 }
@@ -108,6 +124,23 @@ fn sim_every_wrong_job_limit_is_refused_by_name() -> Result<(), Failure> {
     let steps = bad_step_limits(&workflow);
     if !steps.is_empty() {
         return refuse(format!("step limits not keyed on the event: {steps:?}"));
+    }
+    let overrun = overrun_jobs(&workflow);
+    if !overrun.is_empty() {
+        return refuse(format!(
+            "step limits add up past the job limit: {overrun:?}"
+        ));
+    }
+    let limits = |first: u32, second: u32| {
+        let step = |queue: u32| {
+            format!(
+                "        timeout-minutes: ${{{{ github.event_name == 'pull_request' && 1 || {queue} }}}}\n"
+            )
+        };
+        format!("jobs:\n  long:\n{}{}", step(first), step(second))
+    };
+    if overrun_jobs(&limits(6, 14)) != ["long"] || !overrun_jobs(&limits(4, 9)).is_empty() {
+        return refuse("a job is judged by one step limit and not by their sum");
     }
     for wrong in [
         "        timeout-minutes: 4",

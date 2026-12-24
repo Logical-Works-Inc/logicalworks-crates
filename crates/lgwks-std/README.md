@@ -43,7 +43,7 @@ and iri-string, `fs-raw` and `process` share rustix): `id::Uuid` (`random`),
 
 To fetch a URL somebody else supplied, set `http::Options::address_rule`. It
 judges every address the exchange could dial before a socket opens, and uses no
-proxy.
+proxy. To keep a key or a transcript, make it with `fs::private::create_file` (`fs-raw`): no other ordinary account can open it, on Unix or Windows.
 
 > **A derive on a JSON or RON type needs `#[serde(crate = ...)]`.** Point it at
 > `lgwks_std::json::serde` or `lgwks_std::ron::serde`; the RON path needs

@@ -71,3 +71,4 @@ Records 0051 to 0127 are in [the second part of the index](index/part-2.md), whi
 | Record | Decision |
 |---|---|
 | [0128](0128-main-saves-the-workspace-crates-build-and-every-row-lays-it-over-its-dependencies.md) | Main saves the workspace crates' build, and every row lays it over its dependencies |
+| [0129](0129-owner-only-files-and-file-identity-on-every-platform.md) | Owner-only files and file identity on Unix and Windows (proposed) |

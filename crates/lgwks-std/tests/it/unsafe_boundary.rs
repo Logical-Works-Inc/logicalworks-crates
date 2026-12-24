@@ -1,14 +1,14 @@
-//! The boundary around the two `unsafe` modules (#345, #263, Director
-//! 2026-10-12).
+//! The boundary around the three `unsafe` modules (#345, #263, Director
+//! 2026-10-12; larry#1068, Director 2026-12-24).
 //!
 //! `lgwks_std` carries its own copy of the workspace lint table because Cargo
 //! cannot lower one inherited lint, and the copy differs in exactly one entry:
 //! `unsafe_code = "allow"`, for the macOS `sysctl` syscall in
-//! `src/process/darwin.rs` and the Windows `kernel32` calls in
-//! `src/process/windows.rs`. The compiler no longer refuses `unsafe` anywhere
-//! in this crate, so these two tests are what keep the exception to those two
-//! files: the table cannot drift from the workspace's, and no other source file
-//! may write `unsafe`. Linux reaches its kernel through `rustix` and holds none.
+//! `src/process/darwin.rs` and the Windows calls in `src/process/windows.rs`
+//! (processes) and `src/fs/windows.rs` (owner-only files and file identity).
+//! The compiler no longer refuses `unsafe` anywhere in this crate, so these two
+//! tests are what keep the exception to those three files: the table cannot
+//! drift from the workspace's, and no other source file may write `unsafe`. Linux reaches its kernel through `rustix` and holds none.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -265,18 +265,19 @@ fn forbids_unsafe(text: &str) -> bool {
     })
 }
 
-/// No source or test file of this crate writes `unsafe` except the darwin and
-/// windows syscall modules and their own tests, and a file that forbids
+/// No source or test file of this crate writes `unsafe` except the three named
+/// syscall modules and their own tests, and a file that forbids
 /// `unsafe` code itself is held to that by the compiler.
 #[test]
-fn only_the_darwin_and_windows_syscall_modules_use_unsafe() -> Result<(), Box<dyn std::error::Error>>
-{
+fn only_the_named_syscall_modules_use_unsafe() -> Result<(), Box<dyn std::error::Error>> {
     let crate_dir = workspace()?.join("crates/lgwks-std");
     let admitted = [
         crate_dir.join("src/process/darwin.rs"),
         crate_dir.join("src/process/darwin/tests.rs"),
         crate_dir.join("src/process/windows.rs"),
         crate_dir.join("src/process/windows/tests.rs"),
+        crate_dir.join("src/fs/windows.rs"),
+        crate_dir.join("src/fs/windows/tests.rs"),
     ];
     let mut files = Vec::new();
     rust_files(&crate_dir.join("src"), &mut files)?;
@@ -299,17 +300,34 @@ fn only_the_darwin_and_windows_syscall_modules_use_unsafe() -> Result<(), Box<dy
     }
     assert!(
         offenders.is_empty(),
-        "unsafe outside src/process/darwin.rs and src/process/windows.rs: {offenders:?}"
+        "unsafe outside the three syscall modules: {offenders:?}"
     );
     let darwin = std::fs::read_to_string(&admitted[0])?;
     assert!(
         darwin.contains("unsafe extern \"C\""),
         "the admitted macOS module is the one that declares the syscall"
     );
-    let windows = std::fs::read_to_string(&admitted[2])?;
+    for module in [&admitted[2], &admitted[4]] {
+        let windows = std::fs::read_to_string(module)?;
+        assert_eq!(
+            windows.matches("unsafe extern \"system\" {").count(),
+            1,
+            "each admitted Windows module declares its calls in one block: {}",
+            module.display()
+        );
+    }
+    Ok(())
+}
+
+/// The Windows file module is built for Windows alone, so its `unsafe` reaches
+/// no other target.
+#[test]
+fn the_windows_file_module_is_compiled_on_windows_alone() -> Result<(), Box<dyn std::error::Error>>
+{
+    let parent = std::fs::read_to_string(workspace()?.join("crates/lgwks-std/src/fs.rs"))?;
     assert!(
-        windows.contains("unsafe extern \"system\""),
-        "the admitted Windows module is the one that declares kernel32"
+        parent.contains("#[cfg(all(windows, feature = \"fs-raw\"))]\nmod windows;"),
+        "fs.rs declares `mod windows` for Windows alone"
     );
     Ok(())
 }

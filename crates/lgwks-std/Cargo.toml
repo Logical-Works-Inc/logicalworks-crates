@@ -96,7 +96,7 @@ wire = ["dep:rkyv"]
 legacy = []
 http = ["dep:ureq", "dep:iri-string"]
 online = []
-fs-raw = ["dep:rustix"]
+fs-raw = ["dep:rustix", "rustix?/process"]
 process = ["dep:rustix", "rustix?/process", "rustix?/event"]
 standard = ["trace", "trace-install", "random", "hash", "build", "sign", "pattern", "json", "ron", "wire", "online", "fs-raw", "process", "legacy"]
 full = ["standard", "http"]
@@ -125,7 +125,7 @@ ed25519-dalek = { version = "3", default-features = false, features = ["alloc", 
 ureq = { version = "3.5.2", default-features = false, features = ["rustls"], optional = true }
 iri-string = { version = "0.7", optional = true }
 
-# Unix only: Windows reaches its kernel through `kernel32` in `process/windows.rs`.
+# Unix only: Windows reaches its kernel through `kernel32` in `process/windows.rs` and `fs/windows.rs`.
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1", default-features = false, features = ["std", "fs"], optional = true }
 
@@ -172,12 +172,13 @@ required-features = ["legacy"]
 # The workspace lint table, copied because Cargo cannot override one inherited
 # lint (`workspace = true` admits no per-member entry). ONE line differs:
 # `unsafe_code = "allow"`, for the direct syscalls behind FFI isolation the
-# Director admitted on 2026-10-12 (#345, #263, `src/process/darwin.rs` and `src/process/windows.rs`). A source
+# Director admitted on 2026-10-12 (#345, #263, `src/process/darwin.rs` and `src/process/windows.rs`) and, for a few
+# new Windows-only files, on 2026-12-24 (larry#1068, `src/fs/windows.rs`). A source
 # `#[allow(unsafe_code)]` is a suppression rust-guard refuses, and under the
 # workspace's `forbid` it would be E0453, so the exception lives here instead.
 # Two tests hold it closed: `lint_table_matches_the_workspace_but_for_unsafe`
 # (every other entry equals the workspace's) and
-# `only_the_darwin_and_windows_syscall_modules_use_unsafe` (no other file in this crate
+# `only_the_named_syscall_modules_use_unsafe` (no other file in this crate
 # writes `unsafe`).
 [lints.rust]
 missing_docs = "deny"

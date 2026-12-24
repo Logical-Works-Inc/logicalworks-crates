@@ -68,6 +68,10 @@ R1 to R13 live on their own pages, and the gate reads them with this one: [A. Au
 
 Newest first. One entry per requirement whose normative sentence changed.
 
+- **R11, 2026-12-24.** The Director admitted `unsafe` in a few new Windows-only files of
+  `lgwks_std`: private file permissions, folder access, process launch and the sandbox.
+  The convention of 2026-10-12 and INV-STD-UNSAFE-1 bind them; nothing outside Windows
+  gains any. The first such file is `fs/windows.rs` (ADR 0129).
 - **R12, 2026-11-09.** The register held rows M1 to M12 and named three further
   classes. Rows M13 to M17 add those three and two the evidence had already met, and
   M7 and M10 to M12 move to `handled` on the tests they name.
