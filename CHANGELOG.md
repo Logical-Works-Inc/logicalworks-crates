@@ -23,6 +23,10 @@ breaks are listed explicitly under the crate.
   could later be shredded into a file that never opened again. A duplicate was answered
   as recorded when the first one's write or flush failed. A fully shredded run took its
   steps again.
+- `lgwks_std` adds `fs::private`: files and directories that only their owner can
+  open, made that way on Unix and Windows and checked through an open handle.
+- `lgwks_std` adds `fs::FileId` and `fs::link_count`: the device and inode on Unix,
+  the volume serial number and the 128-bit file id on Windows.
 
 ## lgwks_runtime 0.2.0 / lgwks_std 8.2.0
 

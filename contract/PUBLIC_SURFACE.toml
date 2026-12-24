@@ -397,13 +397,18 @@
 "crates/lgwks-search/src/spec.rs" = 7
 "crates/lgwks-std/src/encoding.rs" = 8
 # +1: the `pub use` of the durable replace below (#1141).
-"crates/lgwks-std/src/fs.rs" = 38
+# +2: `private` and the `FileId` and `link_count` re-export (ADR 0129, larry#1068).
+"crates/lgwks-std/src/fs.rs" = 40
 # +4: `Access` and the `with_access`, `with_truncate` and `with_symlinks` setters; the fields went private (ADR 0122).
 "crates/lgwks-std/src/fs/capability.rs" = 41
 # #1171: `entry_names` moved here from capability.rs, one body for every Unix (ADR 0106).
 "crates/lgwks-std/src/fs/capability/list.rs" = 1
 # #1171: `Dir::publish_new`, the no-replace publish larry#613 needs (ADR 0106).
 "crates/lgwks-std/src/fs/capability/publish.rs" = 1
+# `FileId`, its four methods and `link_count`, one identity for Unix and Windows (ADR 0129, larry#1068).
+"crates/lgwks-std/src/fs/identity.rs" = 6
+# The two creates, two opens, `check`, `Owner` and `PrivateError` (ADR 0129, larry#1068).
+"crates/lgwks-std/src/fs/private.rs" = 7
 # The one durable whole-file replace, its typed error and the directory syncs
 # every estate store calls (#1141); a store writing its own rename is the defect.
 "crates/lgwks-std/src/fs/replace.rs" = 4
@@ -722,6 +727,9 @@
 # #1171: `Dir` is a core primitive below `script!`; its listing and publish show their direct use.
 "crates/lgwks-std/src/fs/capability/list.rs" = 1
 "crates/lgwks-std/src/fs/capability/publish.rs" = 1
+# ADR 0129: both sit below `script!`, so each door shows its direct call.
+"crates/lgwks-std/src/fs/identity.rs" = 6
+"crates/lgwks-std/src/fs/private.rs" = 7
 # #1213: each key door shows its direct call; a key below `script!` has no script form (ADR 0109).
 "crates/lgwks-std/src/hash.rs" = 8
 # The replace, its error and both syncs show their direct call (#1141).
