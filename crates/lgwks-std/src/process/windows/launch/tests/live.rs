@@ -14,7 +14,7 @@ const PART: &str = "LGWKS_LAUNCH_PART";
 const ADDRESS: &str = "LGWKS_LAUNCH_ADDRESS";
 /// How long a part that waits to be killed waits, so a failed test leaves
 /// nothing for long.
-const REST: Duration = Duration::from_secs(60);
+pub(in crate::process::windows) const REST: Duration = Duration::from_secs(60);
 /// How long the kernel is given to empty a job.
 const SETTLE: Duration = Duration::from_secs(20);
 
@@ -38,14 +38,16 @@ fn actor(part: &str) -> io::Result<Command> {
 }
 
 /// Say one line the test reads, told from the test harness's own by its `@`.
-fn say(text: impl fmt::Display) -> io::Result<()> {
+pub(in crate::process::windows) fn say(text: impl fmt::Display) -> io::Result<()> {
     let mut output = io::stdout().lock();
     writeln!(output, "@{text}")?;
     output.flush()
 }
 
 /// The next line said, `None` at end-of-file.
-fn heard(output: &mut impl io::BufRead) -> io::Result<Option<String>> {
+pub(in crate::process::windows) fn heard(
+    output: &mut impl io::BufRead,
+) -> io::Result<Option<String>> {
     let mut line = String::new();
     while output.read_line(&mut line)? != 0 {
         if let Some((_, said)) = line.trim_end().split_once('@') {
@@ -57,7 +59,7 @@ fn heard(output: &mut impl io::BufRead) -> io::Result<Option<String>> {
 }
 
 /// Do nothing for `time`.
-fn rest(time: Duration) {
+pub(in crate::process::windows) fn rest(time: Duration) {
     let until = Instant::now().checked_add(time);
     while let Some(left) = until.and_then(|until| until.checked_duration_since(Instant::now())) {
         if left.is_zero() {
@@ -68,7 +70,9 @@ fn rest(time: Duration) {
 }
 
 /// Whether `done` answers yes within [`SETTLE`].
-fn soon(mut done: impl FnMut() -> io::Result<bool>) -> io::Result<bool> {
+pub(in crate::process::windows) fn soon(
+    mut done: impl FnMut() -> io::Result<bool>,
+) -> io::Result<bool> {
     let started = Instant::now();
     while started.elapsed() < SETTLE {
         if done()? {
@@ -125,9 +129,9 @@ fn plays_the_part_it_is_given() -> Outcome {
         "holds its child suspended" => {
             say("up")?;
             io::stdin().read_exact(&mut [0])?;
-            let text = StartText::of(&plain("rests")?, false)?;
+            let text = StartText::of(&plain("rests")?, false, None)?;
             let ends = [io::pipe()?, io::pipe()?, io::pipe()?].map(|pipe| pipe.0);
-            let _held = Contained::start(&HELD, text, ends)?;
+            let _held = Contained::start(&HELD, text, ends, None)?;
         }
         "starts one the plain way" => {
             let mut child = plain("rests")?.spawn()?;
@@ -140,7 +144,9 @@ fn plays_the_part_it_is_given() -> Outcome {
 }
 
 /// The child's output, line by line.
-fn lines_of(child: &mut JobChild) -> io::Result<BufReader<PipeReader>> {
+pub(in crate::process::windows) fn lines_of(
+    child: &mut JobChild,
+) -> io::Result<BufReader<PipeReader>> {
     child
         .take_stdout()
         .map(BufReader::new)
@@ -148,12 +154,17 @@ fn lines_of(child: &mut JobChild) -> io::Result<BufReader<PipeReader>> {
 }
 
 /// The pid said next.
-fn pid_said(output: &mut impl io::BufRead) -> Result<u32, Box<dyn std::error::Error>> {
+pub(in crate::process::windows) fn pid_said(
+    output: &mut impl io::BufRead,
+) -> Result<u32, Box<dyn std::error::Error>> {
     Ok(heard(output)?.ok_or("nothing was said")?.parse()?)
 }
 
 /// Whether the job of `child` holds `pid`.
-fn holds(child: &JobChild, pid: u32) -> Result<bool, Box<dyn std::error::Error>> {
+pub(in crate::process::windows) fn holds(
+    child: &JobChild,
+    pid: u32,
+) -> Result<bool, Box<dyn std::error::Error>> {
     Ok(child.members()?.pids().contains(&i32::try_from(pid)?))
 }
 
@@ -338,7 +349,7 @@ fn other_starts_of_this_crate_hold_no_end_of_file_back() -> Outcome {
 
 /// Kill the launcher alone, as a crash or a task manager would, and say how many
 /// processes of the job around it are left once it had time to empty.
-fn left_after_killing(launcher: &JobChild) -> io::Result<usize> {
+pub(in crate::process::windows) fn left_after_killing(launcher: &JobChild) -> io::Result<usize> {
     windows::terminate(&windows::NATIVE, launcher.id())?;
     launcher.wait()?;
     let _emptied = soon(|| Ok(launcher.members()?.is_empty()))?;

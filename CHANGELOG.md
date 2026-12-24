@@ -34,6 +34,10 @@ breaks are listed explicitly under the crate.
   pages them, and continues into its successor. Its own lock refused its reads (os error
   33), and the cut of a torn tail and the flush of a successor were refused (os error 5)
   (#1443). The format, the API and the other platforms do not change.
+- `lgwks_std` adds `process::Sandbox`, `SandboxPolicy`, `SandboxError` and
+  `process::Command::spawn_in_sandbox` on Windows 11: a command reaches only the folders its
+  policy grants and no network, and runs only once the kernel says that it is confined. A
+  Windows without the sandbox refuses by type and starts nothing.
 
 ## lgwks_runtime 0.2.0 / lgwks_std 8.2.0
 

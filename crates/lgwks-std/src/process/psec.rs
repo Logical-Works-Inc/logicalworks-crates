@@ -1,0 +1,514 @@
+//! The specification a Windows process security environment is created from: a
+//! policy as version 1.1 of the `PSEC` FlatBuffer.
+//!
+//! Pure, so every host judges the bytes. The layout is the one Microsoft
+//! publishes in `microsoft/mxc`, `external/windows-sdk/
+//! ProcessSecurityEnvironment.fbs`; one fixed shape needs no FlatBuffers
+//! dependency. The buffer is built from its end, as FlatBuffers builds it, so
+//! the bytes equal those of Microsoft's own generated writer.
+//!
+//! The network has no setter: every specification denies it.
+//!
+//! `windows::sandbox` hands the bytes to Windows; elsewhere only the tests
+//! compile this module.
+
+use std::collections::BTreeSet;
+use std::fmt;
+use std::path::{Path, PathBuf};
+
+use super::command_line::folded;
+
+#[cfg(test)]
+mod tests;
+
+/// The FlatBuffer's file identifier.
+const IDENTIFIER: &[u8; 4] = b"PSEC";
+/// The schema version: 1.1 is the first with the list-only folders.
+const VERSION: (u16, u16) = (1, 1);
+/// Every user-interface limit a job object has (`JOB_OBJECT_UILIMIT_*`, with
+/// input injection and the input method): the value MXC sends by default.
+const UI_RESTRICTIONS: u64 = 0x3FF;
+/// The most bytes one specification takes.
+const MAX_SPECIFICATION: usize = 1 << 20;
+
+/// The width of an offset, a count and a table's link to its vtable.
+const WORD: usize = 4;
+/// The widest value in the buffer, `ui_restrictions`, which its end aligns to.
+const WIDEST: usize = 8;
+
+/// Vtable offsets of the root table's fields. Two fields keep the schema's
+/// default and are left out: `capabilities` (6), so there are none, and
+/// `disallow_win32k_system_calls` (8), because PowerShell does not load
+/// without win32k.
+mod root {
+    /// `version`.
+    pub(super) const VERSION: u16 = 4;
+    /// `ui_restrictions`.
+    pub(super) const UI_RESTRICTIONS: u16 = 10;
+    /// `fs_read_write`.
+    pub(super) const READ_WRITE: u16 = 12;
+    /// `fs_read_only`.
+    pub(super) const READ_ONLY: u16 = 14;
+    /// `fs_deny`.
+    pub(super) const DENY: u16 = 16;
+    /// `network_policy`.
+    pub(super) const NETWORK: u16 = 18;
+    /// `fs_enumerate`, from version 1.1.
+    pub(super) const ENUMERATE: u16 = 20;
+}
+
+/// The vtable offset of `egress` in the network policy.
+const NETWORK_EGRESS: u16 = 6;
+
+/// Why a policy was refused.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum PolicyRefusal {
+    /// A path the specification cannot name.
+    Path {
+        /// The path, as the caller gave it.
+        path: PathBuf,
+        /// What is wrong with it.
+        why: &'static str,
+    },
+    /// The specification is larger than its bound.
+    TooLarge,
+}
+
+impl fmt::Display for PolicyRefusal {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match *self {
+            Self::Path { ref path, why } => write!(out, "{}: {why}", path.display()),
+            Self::TooLarge => write!(out, "the policy takes over {MAX_SPECIFICATION} bytes"),
+        }
+    }
+}
+
+impl std::error::Error for PolicyRefusal {}
+
+/// `refusal` as an `Err`, traced on the way out.
+fn refused<T>(refusal: PolicyRefusal) -> Result<T, PolicyRefusal> {
+    #[cfg(feature = "trace")]
+    crate::trace::debug!(error = %refusal, "sandbox policy: returning an error to the caller");
+    Err(refusal)
+}
+
+/// `path` refused because of `why`.
+fn refused_path<T>(path: &Path, why: &'static str) -> Result<T, PolicyRefusal> {
+    refused(PolicyRefusal::Path {
+        path: path.to_path_buf(),
+        why,
+    })
+}
+
+/// What a command in a [`Sandbox`](crate::process::Sandbox) may reach. The
+/// network has no setting: it is always denied.
+///
+/// ```no_run
+/// use lgwks_std::process::SandboxPolicy;
+/// let mut policy = SandboxPolicy::for_tree(r"C:\work\t1\tree", r"C:\work\t1\scratch");
+/// policy.read_only(r"C:\Windows").deny(r"C:\work-state");
+/// ```
+///
+/// Every path is absolute, on a drive, and already resolved by the caller: a
+/// link, a short name (`PROGRA~1`) or a mapped drive is another name for a
+/// folder, and no rule here sees through it. A `\\?\` in front is taken.
+///
+/// What nobody grants is unreadable, and its names do not show, with one
+/// exception that is Windows' own: a folder whose access list names `ALL
+/// APPLICATION PACKAGES`, as much of `C:\Windows` does, is open to every sandbox
+/// until it is denied (`microsoft/mxc`, `docs/backends/process-container/
+/// filesystem.md`).
+///
+/// Denying a folder does not cancel a grant below it: Windows keeps the closer rule. So a state
+/// directory may be denied above the workspaces in it, but a tool that lists the
+/// folders above its own, as git does, can then fail. A state directory beside the
+/// workspaces, denied, with the folders above listed, is the layout in which larry's
+/// ADR 0272 measured git at work and the state's names hidden for both its accounts.
+#[derive(Clone, Debug)]
+pub struct SandboxPolicy {
+    /// The working tree: read and written.
+    tree: PathBuf,
+    /// The scratch folder: read and written, and what `LOCALAPPDATA` names.
+    scratch: PathBuf,
+    /// Further folders read and written.
+    read_write: Vec<PathBuf>,
+    /// Folders read, never written.
+    read_only: Vec<PathBuf>,
+    /// Folders denied.
+    deny: Vec<PathBuf>,
+    /// Whether each folder above the tree is listed.
+    lists_above: bool,
+}
+
+impl SandboxPolicy {
+    /// Read and write `tree` and `scratch`, and nothing else.
+    ///
+    /// `scratch` is a folder of the caller's own for this sandbox, outside the
+    /// tree. Windows leaves folders of its own in it
+    /// ([`Sandbox`](crate::process::Sandbox) says which), so the caller makes it
+    /// before the first command and removes it with everything in it at the end.
+    ///
+    /// ```no_run
+    /// use lgwks_std::process::SandboxPolicy;
+    /// let policy = SandboxPolicy::for_tree(r"C:\work\t1\tree", r"C:\work\t1\scratch");
+    /// ```
+    #[must_use]
+    pub fn for_tree(tree: impl Into<PathBuf>, scratch: impl Into<PathBuf>) -> Self {
+        Self {
+            tree: tree.into(),
+            scratch: scratch.into(),
+            read_write: Vec::new(),
+            read_only: Vec::new(),
+            deny: Vec::new(),
+            lists_above: false,
+        }
+    }
+
+    /// Read and write `path` too, with everything below it.
+    ///
+    /// ```no_run
+    /// use lgwks_std::process::SandboxPolicy;
+    /// let mut policy = SandboxPolicy::for_tree(r"C:\work\t1\tree", r"C:\work\t1\scratch");
+    /// policy.read_write(r"D:\build-cache");
+    /// ```
+    pub fn read_write(&mut self, path: impl Into<PathBuf>) -> &mut Self {
+        self.read_write.push(path.into());
+        self
+    }
+
+    /// Read `path` with everything below it, never write it. A program and what
+    /// it loads need this: nothing is readable that is not granted.
+    ///
+    /// ```no_run
+    /// use lgwks_std::process::SandboxPolicy;
+    /// let mut policy = SandboxPolicy::for_tree(r"C:\work\t1\tree", r"C:\work\t1\scratch");
+    /// policy.read_only(r"C:\Windows").read_only(r"C:\Program Files");
+    /// ```
+    pub fn read_only(&mut self, path: impl Into<PathBuf>) -> &mut Self {
+        self.read_only.push(path.into());
+        self
+    }
+
+    /// Deny `path`, inside a granted or a listed folder too. A folder granted
+    /// below it stays granted.
+    ///
+    /// ```no_run
+    /// use lgwks_std::process::SandboxPolicy;
+    /// let mut policy = SandboxPolicy::for_tree(r"C:\work\t1\tree", r"C:\work\t1\scratch");
+    /// policy.deny(r"C:\work-state");
+    /// ```
+    pub fn deny(&mut self, path: impl Into<PathBuf>) -> &mut Self {
+        self.deny.push(path.into());
+        self
+    }
+
+    /// Let each folder above the tree be listed, its volume included.
+    ///
+    /// **Listing is recursive**: Windows shows the names in every folder below a
+    /// listed one, so this shows the names on the tree's whole volume, except
+    /// below a denied folder. No content is readable by it. Leave it out unless a
+    /// tool fails without it; git in a workspace is such a tool in some places
+    /// and not in others (larry's ADR 0272), so try it rather than infer it.
+    ///
+    /// ```no_run
+    /// use lgwks_std::process::SandboxPolicy;
+    /// let mut policy = SandboxPolicy::for_tree(r"C:\work\t1\tree", r"C:\work\t1\scratch");
+    /// policy.list_above_tree().deny(r"C:\work-state");
+    /// ```
+    pub fn list_above_tree(&mut self) -> &mut Self {
+        self.lists_above = true;
+        self
+    }
+
+    /// The scratch folder without a `\\?\` in front, as a variable names it.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::specification`], for this one path.
+    pub(super) fn scratch(&self) -> Result<PathBuf, PolicyRefusal> {
+        drive_path(&self.scratch).map(PathBuf::from)
+    }
+
+    /// The policy as the bytes `CreateProcessSecurityEnvironment` reads.
+    ///
+    /// # Errors
+    ///
+    /// A path that is not an absolute drive path of plain names, a grant of a
+    /// whole volume, a path both granted and denied, and a policy past the
+    /// size bound.
+    pub(super) fn specification(&self) -> Result<Vec<u8>, PolicyRefusal> {
+        let denied = self
+            .deny
+            .iter()
+            .map(|path| drive_path(path))
+            .collect::<Result<Vec<_>, _>>()?;
+        let denied_keys: BTreeSet<Vec<u16>> = denied.iter().map(|path| key(path)).collect();
+        let grant = |path: &PathBuf| granted(path, &denied_keys);
+
+        let tree = grant(&self.tree)?;
+        // A denied folder above the tree stays in both lists: Windows hides its
+        // names then, and shows those of the granted folders below it (measured,
+        // larry's ADR 0272).
+        let listed = if self.lists_above {
+            folders_above(&tree)
+        } else {
+            Vec::new()
+        };
+        let read_write = std::iter::once(Ok(tree))
+            .chain(
+                std::iter::once(&self.scratch)
+                    .chain(&self.read_write)
+                    .map(grant),
+            )
+            .collect::<Result<Vec<_>, _>>()?;
+        let read_only = self
+            .read_only
+            .iter()
+            .map(grant)
+            .collect::<Result<Vec<_>, _>>()?;
+
+        write_specification(&read_write, &read_only, &denied, &listed)
+    }
+}
+
+/// `path` as a grant names it.
+fn granted(path: &Path, denied: &BTreeSet<Vec<u16>>) -> Result<String, PolicyRefusal> {
+    let text = drive_path(path)?;
+    if text.ends_with('\\') {
+        return refused_path(path, "a grant of a whole volume");
+    }
+    if denied.contains(&key(&text)) {
+        return refused_path(path, "both granted and denied");
+    }
+    Ok(text)
+}
+
+/// The form in which two spellings of one path are equal.
+fn key(path: &str) -> Vec<u16> {
+    folded(&path.encode_utf16().collect::<Vec<_>>())
+}
+
+/// `path` as `C:\folder\name`, or `C:\` for a whole volume: the only result
+/// that ends in a backslash.
+///
+/// Names that Windows would read as another name are refused, because the
+/// comparison with the denied paths would miss them: `.`, `..`, a trailing dot
+/// or space, and `:`, which opens a stream.
+fn drive_path(path: &Path) -> Result<String, PolicyRefusal> {
+    let Some(text) = path.to_str() else {
+        return refused_path(path, "not valid Unicode");
+    };
+    let text = text.strip_prefix(r"\\?\").unwrap_or(text);
+    let mut rest = text.chars();
+    let drive = rest
+        .next()
+        .is_some_and(|letter| letter.is_ascii_alphabetic());
+    if !drive || rest.next() != Some(':') || rest.next() != Some('\\') {
+        return refused_path(path, "not an absolute path on a drive");
+    }
+    let names = rest.as_str();
+    if !names.is_empty() {
+        for name in names.split('\\') {
+            if name.is_empty() {
+                return refused_path(path, "an empty name");
+            }
+            if name.ends_with(['.', ' ']) {
+                return refused_path(path, "a name that ends in a dot or a space");
+            }
+            if name.contains(|letter: char| letter < ' ' || r#"<>:"/|?*"#.contains(letter)) {
+                return refused_path(path, "a character no Windows name holds");
+            }
+        }
+    }
+    Ok(text.to_owned())
+}
+
+/// Each folder above `tree`, the nearest first and the volume last.
+fn folders_above(tree: &str) -> Vec<String> {
+    let mut above = Vec::new();
+    let mut folder = tree;
+    while let Some((parent, _name)) = folder.rsplit_once('\\') {
+        if parent.contains('\\') {
+            above.push(parent.to_owned());
+        } else {
+            above.push(format!("{parent}\\"));
+        }
+        folder = parent;
+    }
+    above
+}
+
+/// The buffer for the four path lists, with the network denied.
+fn write_specification(
+    read_write: &[String],
+    read_only: &[String],
+    denied: &[String],
+    listed: &[String],
+) -> Result<Vec<u8>, PolicyRefusal> {
+    let mut buffer = TailFirst::default();
+    let read_write = buffer.paths(read_write)?;
+    let read_only = buffer.paths(read_only)?;
+    let denied = buffer.paths(denied)?;
+    // An egress table with no field set denies every destination. Without the
+    // table, no egress rule is stated at all.
+    let egress = buffer.table(&[])?;
+    let network = buffer.table(&[(NETWORK_EGRESS, Field::Offset(egress))])?;
+    let listed = buffer.paths(listed)?;
+
+    let mut fields = vec![(root::UI_RESTRICTIONS, Field::Wide(UI_RESTRICTIONS))];
+    for (slot, offset) in [
+        (root::ENUMERATE, listed),
+        (root::NETWORK, Some(network)),
+        (root::DENY, denied),
+        (root::READ_ONLY, read_only),
+        (root::READ_WRITE, read_write),
+    ] {
+        fields.extend(offset.map(|offset| (slot, Field::Offset(offset))));
+    }
+    fields.push((root::VERSION, Field::Version(VERSION.0, VERSION.1)));
+    let specification = buffer.table(&fields)?;
+    buffer.finish(specification)
+}
+
+/// One field of a table.
+#[derive(Clone, Copy)]
+enum Field {
+    /// The version structure, its major and minor number held in the table.
+    Version(u16, u16),
+    /// A 64-bit number.
+    Wide(u64),
+    /// Something already written, named by its distance from the buffer's end.
+    Offset(u32),
+}
+
+/// A FlatBuffer under construction, held last byte first, so a length is also
+/// a distance from the finished buffer's end.
+#[derive(Default)]
+struct TailFirst {
+    /// The bytes so far, in reverse.
+    bytes: Vec<u8>,
+}
+
+impl TailFirst {
+    /// Put `value` in front of what is written.
+    fn put(&mut self, value: &[u8]) {
+        self.bytes.extend(value.iter().rev());
+    }
+
+    /// Pad so that, once `length` more bytes are in front, the front is a
+    /// multiple of `width` from the end.
+    fn align(&mut self, length: usize, width: usize) {
+        while !self
+            .bytes
+            .len()
+            .saturating_add(length)
+            .is_multiple_of(width)
+        {
+            self.bytes.push(0);
+        }
+    }
+
+    /// The distance from the end to what was written last.
+    fn front(&self) -> Result<u32, PolicyRefusal> {
+        if self.bytes.len() > MAX_SPECIFICATION {
+            return refused(PolicyRefusal::TooLarge);
+        }
+        number(self.bytes.len())
+    }
+
+    /// An aligned link to `target`, which counts from the link itself.
+    fn link(&mut self, target: u32) -> Result<(), PolicyRefusal> {
+        self.align(WORD, WORD);
+        let own = number(self.bytes.len().saturating_add(WORD))?;
+        self.put(&own.saturating_sub(target).to_le_bytes());
+        Ok(())
+    }
+
+    /// A vector of strings; `None` for no path, which leaves the field out.
+    fn paths(&mut self, paths: &[String]) -> Result<Option<u32>, PolicyRefusal> {
+        if paths.is_empty() {
+            return Ok(None);
+        }
+        let mut written = Vec::with_capacity(paths.len());
+        for path in paths {
+            // A string is its length, its bytes and a NUL the length leaves out.
+            self.align(path.len().saturating_add(1), WORD);
+            self.put(&[0]);
+            self.put(path.as_bytes());
+            self.put(&number(path.len())?.to_le_bytes());
+            written.push(self.front()?);
+        }
+        self.align(0, WORD);
+        for &path in written.iter().rev() {
+            self.link(path)?;
+        }
+        self.put(&number(paths.len())?.to_le_bytes());
+        self.front().map(Some)
+    }
+
+    /// A table of `fields`, the first of them last in the buffer. Its vtable
+    /// goes in front of it: no two tables here have one shape to share.
+    fn table(&mut self, fields: &[(u16, Field)]) -> Result<u32, PolicyRefusal> {
+        let end = self.front()?;
+        let mut placed = Vec::with_capacity(fields.len());
+        for &(slot, field) in fields {
+            match field {
+                Field::Version(major, minor) => {
+                    self.align(WORD, 2);
+                    self.put(&minor.to_le_bytes());
+                    self.put(&major.to_le_bytes());
+                }
+                Field::Wide(value) => {
+                    self.align(WIDEST, WIDEST);
+                    self.put(&value.to_le_bytes());
+                }
+                Field::Offset(target) => self.link(target)?,
+            }
+            placed.push((slot, self.front()?));
+        }
+        self.align(WORD, WORD);
+        let table = number(self.bytes.len().saturating_add(WORD))?;
+
+        let last = fields.iter().map(|&(slot, _)| slot).max();
+        let size = last.map_or(4, |slot| slot.saturating_add(2));
+        let mut vtable = Vec::from(size.to_le_bytes());
+        vtable.extend(short(table.saturating_sub(end))?.to_le_bytes());
+        for slot in (4..size).step_by(2) {
+            let found = placed.iter().find(|&&(held, _)| held == slot);
+            let offset = found.map_or(0, |&(_, at)| table.saturating_sub(at));
+            vtable.extend(short(offset)?.to_le_bytes());
+        }
+
+        // The vtable starts its own size in front of the table.
+        self.put(&u32::from(size).to_le_bytes());
+        self.put(&vtable);
+        self.front()?;
+        Ok(table)
+    }
+
+    /// The finished buffer, whose root table is `table`.
+    fn finish(mut self, table: u32) -> Result<Vec<u8>, PolicyRefusal> {
+        self.align(WORD.saturating_add(IDENTIFIER.len()), WIDEST);
+        self.put(IDENTIFIER);
+        self.link(table)?;
+        self.front()?;
+        self.bytes.reverse();
+        Ok(self.bytes)
+    }
+}
+
+/// `length` as the format's 32-bit number.
+fn number(length: usize) -> Result<u32, PolicyRefusal> {
+    let Ok(length) = u32::try_from(length) else {
+        return refused(PolicyRefusal::TooLarge);
+    };
+    Ok(length)
+}
+
+/// `length` as a vtable's 16-bit number.
+fn short(length: u32) -> Result<u16, PolicyRefusal> {
+    let Ok(length) = u16::try_from(length) else {
+        return refused(PolicyRefusal::TooLarge);
+    };
+    Ok(length)
+}

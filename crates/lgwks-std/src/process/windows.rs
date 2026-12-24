@@ -35,9 +35,12 @@ use super::wait::{WAIT_OBJECT_0, WAIT_TIMEOUT};
 
 /// A process created inside its job, with its own calls (ADR 0130).
 mod launch;
+/// A process security environment, with its own calls (ADR 0131).
+mod sandbox;
 
-pub(super) use launch::spawn as spawn_in_job;
+pub(super) use launch::spawn;
 pub use launch::{JobChild, LaunchError};
+pub use sandbox::{Sandbox, SandboxError};
 
 /// A kernel object handle (`HANDLE`).
 type Handle = *mut c_void;
@@ -652,9 +655,15 @@ impl ProcessJob {
                 "assign: OpenProcess",
             );
         };
+        self.hold(&owned)
+    }
+
+    /// Put `process` in the job.
+    fn hold(&self, process: &Owned<'_>) -> io::Result<()> {
         // SAFETY: both handles are open; the job was made by this struct and
-        // `owned` carries the rights `AssignProcessToJobObject` requires.
-        let assigned = unsafe { (self.api.assign_job)(self.handle, owned.handle) };
+        // `process` carries the rights `AssignProcessToJobObject` requires: it
+        // was opened with them, or its creation gave every right.
+        let assigned = unsafe { (self.api.assign_job)(self.handle, process.handle) };
         if assigned == 0 {
             return refused((self.api.last_error)(), "AssignProcessToJobObject");
         }

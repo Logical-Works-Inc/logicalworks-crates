@@ -127,13 +127,14 @@ const PAGES_REL: &str = ".github/workflows/pages.yml";
 
 /// The workflows only rules 5 and 7 read: logical_ci (ADR 0029), the consumer gate, the
 /// cache budget (ADR 0041), the Linux test image (ADR 0115), the Dependabot merge and its warm run.
-const OTHER_WORKFLOWS_REL: [&str; 6] = [
+const OTHER_WORKFLOWS_REL: [&str; 7] = [
     ".github/workflows/dependabot-merge.yml",
     ".github/workflows/dependabot-warm.yml",
     ".github/workflows/logical_ci.yml",
     ".github/workflows/consumer-gate.yml",
     ".github/workflows/cache-budget.yml",
     ".github/workflows/ci-image.yml",
+    ".github/workflows/windows-sandbox.yml",
 ];
 
 /// Step-name prefixes that are setup, not gate.

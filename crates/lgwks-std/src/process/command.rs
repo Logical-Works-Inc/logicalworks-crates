@@ -23,6 +23,7 @@
 //! Unix there is no lifeline: a dropped child's tree is stopped, and a killed
 //! caller's is not. On Windows `Command::spawn_in_job` closes that gap: the
 //! child is in a job object from its creation (ADR 0130).
+//! `Command::spawn_in_sandbox` starts it confined as well (ADR 0131).
 
 use std::ffi::OsStr;
 use std::io;
@@ -35,7 +36,7 @@ use std::process::{ExitStatus, Output, Stdio};
 mod child;
 
 #[cfg(windows)]
-use super::windows::{JobChild, LaunchError};
+use super::windows::{JobChild, LaunchError, Sandbox};
 pub use child::Child;
 #[cfg(unix)]
 use child::trace_error;
@@ -295,13 +296,70 @@ impl Command {
     /// is stopped before it runs.
     #[cfg(windows)]
     pub fn spawn_in_job(&mut self) -> Result<JobChild, LaunchError> {
+        self.start_piped(None)
+    }
+
+    /// Start the child in `sandbox` and in a job object of its own, so it reaches
+    /// only what the sandbox's policy grants, and dies as one started by
+    /// [`Command::spawn_in_job`] does. It has the same three pipes and the same
+    /// rules for the program.
+    ///
+    /// Before its first instruction the kernel is asked whether the child is in
+    /// its job and whether it is confined. If either is not so, it is stopped and
+    /// this is an error. Nothing is ever started unconfined instead.
+    ///
+    /// The child's environment is only what the caller sets: without
+    /// [`Command::env_clear`] the start is refused, and so it is without
+    /// `SystemRoot`. This start sets `TEMP`, `TMP` and `LOCALAPPDATA` to
+    /// [`Sandbox::scratch`], whatever the caller set.
+    ///
+    /// **`TEMP` and `TMP` have to be set again inside.** Windows changes all three
+    /// variables on the way, to a package folder below `LOCALAPPDATA`, and the
+    /// folder it names in `TEMP` does not exist (measured, larry's ADR 0272). A
+    /// command that needs a temporary folder is started through a shell that first
+    /// sets both to [`Sandbox::scratch`], as below.
+    ///
+    /// ```no_run
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// use lgwks_std::process::{Command, Sandbox, SandboxPolicy};
+    /// let mut policy = SandboxPolicy::for_tree(r"C:\work\t1\tree", r"C:\work\t1\scratch");
+    /// policy.read_only(r"C:\Windows");
+    /// let sandbox = Sandbox::new(&policy)?;
+    /// let scratch = sandbox.scratch().display();
+    /// let child = Command::new(r"C:\Windows\System32\cmd.exe")
+    ///     .args(["/d", "/c", &format!("set TEMP={scratch}&& set TMP={scratch}&& ver")])
+    ///     .env_clear()
+    ///     .env("SystemRoot", r"C:\Windows")
+    ///     .current_dir(r"C:\work\t1\tree")
+    ///     .spawn_in_sandbox(&sandbox)?;
+    /// assert!(child.wait()?.success());
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// The limit on other starts at the same instant is that of
+    /// [`Command::spawn_in_job`].
+    ///
+    /// # Errors
+    ///
+    /// [`LaunchError`], as for [`Command::spawn_in_job`], and
+    /// [`LaunchError::NotConfined`] for a process that Windows made outside the
+    /// sandbox, which is stopped before it runs.
+    #[cfg(windows)]
+    pub fn spawn_in_sandbox(&mut self, sandbox: &Sandbox) -> Result<JobChild, LaunchError> {
+        self.start_piped(Some(sandbox))
+    }
+
+    /// The start both of the above make.
+    #[cfg(windows)]
+    fn start_piped(&self, sandbox: Option<&Sandbox>) -> Result<JobChild, LaunchError> {
         if self.chosen.contains(&true) {
             let refusal = LaunchError::StreamChosen;
             #[cfg(feature = "trace")]
-            crate::trace::debug!(error = %refusal, "spawn_in_job: returning an error to the caller");
+            crate::trace::debug!(error = %refusal, "start_piped: returning an error to the caller");
             return Err(refusal);
         }
-        super::windows::spawn_in_job(&self.inner, self.cleared)
+        super::windows::spawn(&self.inner, self.cleared, sandbox)
     }
 
     /// Run the child to its end and return its status and both outputs. The

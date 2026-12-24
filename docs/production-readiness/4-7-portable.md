@@ -92,7 +92,7 @@ on any of these targets gets when the source fails.
   deadline, exit and drop terminate the whole job. The receipt is `CleanupConfirmed` with
   `ContainmentMechanism::JobObject` only when the kernel reads the job's membership empty. A spec
   that captures a stream is refused before the fork. The calls are fourteen `kernel32` externs in
-  `lgwks_std::process::windows`, one of three Windows `unsafe` leaves (an exception the guard's register
+  `lgwks_std::process::windows`, one of four Windows `unsafe` leaves (an exception the guard's register
   names), with no Windows API crate.
 - **Windows evidence.** The settle decision table runs on every host against a scripted job (7
   tests), and the Windows target type-checks for both crates, tests included. The leaf's ten

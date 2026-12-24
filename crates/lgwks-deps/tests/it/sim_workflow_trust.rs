@@ -22,7 +22,7 @@ use crate::workflow_text::{
 
 /// (workflow file, job or "" for the top level, scope, highest level), with the
 /// levels none = 0, read = 1, write = 2.
-const CEILINGS: [(&str, &str, &str, u8); 19] = [
+const CEILINGS: [(&str, &str, &str, u8); 20] = [
     ("ci.yml", "", "contents", 1),
     ("ci.yml", "", "packages", 2),
     ("ci.yml", "changes", "contents", 1),
@@ -36,6 +36,7 @@ const CEILINGS: [(&str, &str, &str, u8); 19] = [
     ("logical_ci.yml", "", "contents", 1),
     ("logical_ci.yml", "", "packages", 2),
     ("consumer-gate.yml", "", "contents", 1),
+    ("windows-sandbox.yml", "", "contents", 1),
     ("cache-budget.yml", "", "actions", 2),
     // Dispatching ci.yml's warm run and re-running a run both need `actions: write` (#1382).
     ("dependabot-warm.yml", "warm", "actions", 2),

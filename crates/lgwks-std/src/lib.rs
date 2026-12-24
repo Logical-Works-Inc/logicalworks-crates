@@ -60,8 +60,8 @@
 //!   `process::readable_within`, a descriptor wait with a deadline and no
 //!   runtime (#1285). Unix adds `rustix/process` and `rustix/event`;
 //!   Windows reaches `kernel32` directly (`process::ProcessJob` is its job
-//!   object, and `process::Command::spawn_in_job` starts a process inside one)
-//!   and adds no dependency.
+//!   object, `process::Command::spawn_in_job` starts a process inside one, and
+//!   `spawn_in_sandbox` confines it as well) and adds no dependency.
 //!
 //! Lint contract: workspace `missing_docs` deny, `unsafe_code` forbid,
 //! `broken_intra_doc_links` deny; see the workspace root `Cargo.toml`.

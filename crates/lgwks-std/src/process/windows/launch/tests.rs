@@ -14,11 +14,14 @@ use super::*;
 
 /// The live kernel.
 #[cfg(not(miri))]
-mod live;
+pub(in crate::process::windows) mod live;
+/// What a launch reads of a command.
+#[cfg(not(miri))]
+mod text;
 
 /// What a handle of the stand-in names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Object {
+pub(in crate::process::windows) enum Object {
     /// The job.
     Job,
     /// The child.
@@ -27,22 +30,28 @@ enum Object {
     Thread,
     /// A pipe end held for the child, and whether a child may inherit it.
     End(bool),
+    /// A security environment.
+    Environment,
+    /// The child's token.
+    Token,
 }
 
 /// The process the stand-in made.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Made {
+pub(in crate::process::windows) struct Made {
     /// Whether it is in the job.
-    member: bool,
+    pub(in crate::process::windows) member: bool,
+    /// Whether it is in a security environment.
+    pub(in crate::process::windows) confined: bool,
     /// Whether its first thread was let run.
-    ran: bool,
+    pub(in crate::process::windows) ran: bool,
     /// Its exit code, once it ended.
-    ended: Option<u32>,
+    pub(in crate::process::windows) ended: Option<u32>,
 }
 
 /// What `CreateProcessW` was asked for, read through its pointers.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-struct Asked {
+pub(in crate::process::windows) struct Asked {
     /// The program.
     application: String,
     /// The command line.
@@ -58,32 +67,37 @@ struct Asked {
     /// The addresses in the handle list.
     listed: Vec<usize>,
     /// The addresses in the job list.
-    jobs: Vec<usize>,
+    pub(in crate::process::windows) jobs: Vec<usize>,
+    /// The addresses in the attribute that names a security environment.
+    pub(in crate::process::windows) sandboxes: Vec<usize>,
 }
 
 /// The stand-in kernel's state for one test.
 #[derive(Default)]
-struct Kernel {
+pub(in crate::process::windows) struct Kernel {
     /// Every open handle, by address.
-    open: BTreeMap<usize, Object>,
+    pub(in crate::process::windows) open: BTreeMap<usize, Object>,
     /// The last address given out.
-    last_address: usize,
+    pub(in crate::process::windows) last_address: usize,
     /// The calls made that may fail, in order.
-    calls: Vec<&'static str>,
+    pub(in crate::process::windows) calls: Vec<&'static str>,
     /// The places in `calls` that fail.
-    fails: Vec<usize>,
+    pub(in crate::process::windows) fails: Vec<usize>,
     /// The error the last failed call left.
-    error: i32,
-    /// Whether creation takes the job list and does not follow it.
-    ignores_job: bool,
+    pub(in crate::process::windows) error: i32,
+    /// Whether the job is taken and not followed: by the creation, and by an
+    /// assignment.
+    pub(in crate::process::windows) ignores_job: bool,
+    /// Whether creation takes the security environment and does not follow it.
+    pub(in crate::process::windows) ignores_sandbox: bool,
     /// The attribute list's values, while there is a list.
-    list: Option<Vec<(usize, *const c_void, usize)>>,
+    pub(in crate::process::windows) list: Option<Vec<(usize, *const c_void, usize)>>,
     /// The child.
-    made: Option<Made>,
+    pub(in crate::process::windows) made: Option<Made>,
     /// What it was asked for with.
-    asked: Option<Asked>,
+    pub(in crate::process::windows) asked: Option<Asked>,
     /// What must never happen, and did.
-    wrong: Vec<String>,
+    pub(in crate::process::windows) wrong: Vec<String>,
 }
 
 thread_local! {
@@ -92,7 +106,7 @@ thread_local! {
 }
 
 /// `ERROR_NO_SYSTEM_RESOURCES`: the error of every call made to fail.
-const NO_RESOURCES: i32 = 1450;
+pub(in crate::process::windows) const NO_RESOURCES: i32 = 1450;
 /// The size the stand-in's attribute list asks for: no multiple of a word, so
 /// that rounding down would show.
 const LIST_BYTES: usize = 75;
@@ -101,14 +115,14 @@ const CHILD: u32 = 4321;
 
 impl Kernel {
     /// A new handle for `object`.
-    fn give(&mut self, object: Object) -> Handle {
+    pub(in crate::process::windows) fn give(&mut self, object: Object) -> Handle {
         self.last_address = self.last_address.saturating_add(4);
         self.open.insert(self.last_address, object);
         std::ptr::without_provenance_mut(self.last_address)
     }
 
     /// Whether the call `name` is let through; if not, its error is left.
-    fn lets(&mut self, name: &'static str) -> bool {
+    pub(in crate::process::windows) fn lets(&mut self, name: &'static str) -> bool {
         let refuses = self.fails.contains(&self.calls.len());
         self.calls.push(name);
         if refuses {
@@ -118,7 +132,12 @@ impl Kernel {
     }
 
     /// Record that `call` was given `handle` for something it is not.
-    fn expect(&mut self, call: &str, handle: Handle, object: Object) {
+    pub(in crate::process::windows) fn expect(
+        &mut self,
+        call: &str,
+        handle: Handle,
+        object: Object,
+    ) {
         let found = self.open.get(&handle.addr());
         if found != Some(&object) {
             self.wrong.push(format!("{call} was given {found:?}"));
@@ -126,7 +145,7 @@ impl Kernel {
     }
 
     /// End the child with `code`, if it still runs.
-    fn end(&mut self, code: u32) {
+    pub(in crate::process::windows) fn end(&mut self, code: u32) {
         if let Some(made) = self.made.as_mut()
             && made.ended.is_none()
         {
@@ -143,7 +162,7 @@ impl Kernel {
 }
 
 /// Run `call` on the stand-in kernel.
-fn kernel<T>(call: impl FnOnce(&mut Kernel) -> T) -> T {
+pub(in crate::process::windows) fn kernel<T>(call: impl FnOnce(&mut Kernel) -> T) -> T {
     KERNEL.with_borrow_mut(call)
 }
 
@@ -185,14 +204,36 @@ unsafe extern "system" fn stand_entry(
     stray("Process32FirstW")
 }
 
-unsafe extern "system" fn stand_assign(_job: Handle, _process: Handle) -> Bool {
-    stray("AssignProcessToJobObject")
+/// Only a launch in a sandbox makes this call.
+unsafe extern "system" fn stand_assign(job: Handle, process: Handle) -> Bool {
+    let sandboxed = |state: &mut Kernel| {
+        let asked = state.asked.as_ref();
+        asked.is_some_and(|asked| !asked.sandboxes.is_empty())
+    };
+    if !kernel(sandboxed) {
+        return stray("AssignProcessToJobObject");
+    }
+    kernel(|state| {
+        state.expect("AssignProcessToJobObject", job, Object::Job);
+        state.expect("AssignProcessToJobObject", process, Object::Process);
+        let let_through = state.lets("AssignProcessToJobObject");
+        let follows = let_through && !state.ignores_job;
+        if let Some(made) = state.made.as_mut() {
+            made.member |= follows;
+        }
+        Bool::from(let_through)
+    })
 }
 
 unsafe extern "system" fn stand_close(handle: Handle) -> Bool {
     kernel(|state| match state.open.remove(&handle.addr()) {
         Some(Object::Job) => state.end_members(),
-        Some(Object::Process | Object::Thread | Object::End(_)) => {}
+        Some(Object::Environment) => {
+            state
+                .wrong
+                .push("CloseHandle closed an environment".to_owned());
+        }
+        Some(Object::Process | Object::Thread | Object::End(_) | Object::Token) => {}
         None => state.wrong.push(format!("closed twice: {handle:?}")),
     });
     1
@@ -418,6 +459,7 @@ unsafe extern "system" fn stand_create(
         streams: startup.streams.iter().map(|end| end.addr()).collect(),
         listed: handles_of(&list, HANDLE_LIST),
         jobs: handles_of(&list, JOB_LIST),
+        sandboxes: handles_of(&list, SECURITY_ENVIRONMENT),
     };
     // The kernel may write to the line, so a line that is only lent is an error
     // Miri stops at.
@@ -444,12 +486,18 @@ unsafe extern "system" fn stand_create(
             .jobs
             .iter()
             .any(|job| state.open.get(job) == Some(&Object::Job));
+        let confined = asked
+            .sandboxes
+            .iter()
+            .any(|sandbox| state.open.get(sandbox) == Some(&Object::Environment));
         state.asked = Some(asked);
         if !state.lets("CreateProcessW") {
             return None;
         }
         state.made = Some(Made {
-            member: named && !state.ignores_job,
+            // Beside a security environment Windows ignores the job list.
+            member: named && !confined && !state.ignores_job,
+            confined: confined && !state.ignores_sandbox,
             ran: flags & 0x4 == 0,
             ended: None,
         });
@@ -495,10 +543,19 @@ unsafe extern "system" fn stand_resume(thread: Handle) -> u32 {
         if !state.lets("ResumeThread") {
             return u32::MAX;
         }
+        let sandboxed = state
+            .asked
+            .as_ref()
+            .is_some_and(|asked| !asked.sandboxes.is_empty());
         if let Some(made) = state.made.as_mut() {
             made.ran = true;
             if !made.member {
                 state.wrong.push("the child ran outside its job".to_owned());
+            }
+            if made.confined != sandboxed {
+                state
+                    .wrong
+                    .push("the child ran outside its sandbox".to_owned());
             }
         }
         1
@@ -518,7 +575,7 @@ unsafe extern "system" fn stand_exit_code(process: Handle, code: *mut u32) -> Bo
 }
 
 /// The stand-in table of pointers.
-const STAND_IN: Api = Api {
+pub(in crate::process::windows) const STAND_IN: Api = Api {
     kernel: super::super::Api {
         open_process: stand_open,
         close_handle: stand_close,
@@ -562,7 +619,7 @@ impl Drop for End {
 }
 
 /// What the tests' error is.
-type Outcome = Result<(), Box<dyn std::error::Error>>;
+pub(in crate::process::windows) type Outcome = Result<(), Box<dyn std::error::Error>>;
 
 /// `C:\tools\git.exe status "a b"` as a start reads it. Written out, since
 /// `std` reads a `Command` and a path through calls Miri does not have.
@@ -576,19 +633,32 @@ fn git_status() -> StartText {
     }
 }
 
+/// Begin a test with the stand-in kernel `state`.
+pub(in crate::process::windows) fn begin(state: Kernel) {
+    KERNEL.set(state);
+}
+
 /// Start [`git_status`] on a new stand-in kernel where the calls at `fails` fail.
 fn launch(fails: &[usize], ignores_job: bool) -> Result<Contained, LaunchError> {
-    KERNEL.set(Kernel {
+    begin(Kernel {
         fails: fails.to_vec(),
         ignores_job,
         ..Kernel::default()
     });
+    launch_in(None)
+}
+
+/// Start [`git_status`] on the stand-in kernel as it is, in `sandbox` where there
+/// is one.
+pub(in crate::process::windows) fn launch_in(
+    sandbox: Option<Arc<Environment>>,
+) -> Result<Contained, LaunchError> {
     let ends = [(); 3].map(|()| End(kernel(|state| state.give(Object::End(false)))));
-    Contained::start(&STAND_IN, git_status(), ends)
+    Contained::start(&STAND_IN, git_status(), ends, sandbox)
 }
 
 /// Everything given out was taken back once, and no child is left.
-fn settled(case: &str) {
+pub(in crate::process::windows) fn settled(case: &str) {
     kernel(|state| {
         assert_eq!(
             state.wrong,
@@ -631,6 +701,7 @@ fn a_launch_names_its_job_and_three_handles_in_the_creating_call() -> Outcome {
                 streams: streams.clone(),
                 listed: streams,
                 jobs: vec![16],
+                sandboxes: Vec::new(),
             },
             "the creating call, whole"
         );
@@ -643,6 +714,7 @@ fn a_launch_names_its_job_and_three_handles_in_the_creating_call() -> Outcome {
             state.made,
             Some(Made {
                 member: true,
+                confined: false,
                 ran: true,
                 ended: None
             }),
@@ -815,118 +887,29 @@ fn sim_any_calls_failing_leave_at_most_a_named_child_that_never_ran() -> Outcome
     Ok(())
 }
 
-#[test]
-#[cfg(not(miri))]
-fn a_command_is_read_whole() -> Outcome {
-    let mut command = std::process::Command::new(r"C:\tools\.\git.exe");
-    command
-        .args(["status", "a b"])
-        .env("lang", "C")
-        .env("=C:", r"C:\work")
-        .current_dir(r"C:\work");
-    let read = StartText::of(&command, true)?;
-    let expected = git_status();
-    assert_eq!(read.application, expected.application, "the program");
-    assert_eq!(read.line, expected.line, "the command line");
-    assert_eq!(read.environment, expected.environment, "the environment");
-    assert_eq!(read.directory, expected.directory, "the directory");
-    Ok(())
-}
-
-#[test]
-#[cfg(not(miri))]
-fn a_program_that_is_searched_for_or_read_by_cmd_is_refused() {
-    let why = |name: &str| match program(OsStr::new(name)) {
-        Err(LaunchError::Program { path, why }) if path == Path::new(name) => Some(why),
-        _ => None,
-    };
-    for relative in ["git", "git.exe", r".\git.exe", r"\git.exe", "C:git.exe", ""] {
-        assert_eq!(
-            why(relative),
-            Some("it is not an absolute path"),
-            "{relative}"
-        );
-    }
-    for batch in [
-        r"C:\a\run.bat",
-        r"C:\a\run.CMD",
-        r"C:\a\run.bat. .",
-        r"C:\a\.cmd",
-        r"\\host\share\run.Bat",
-        r"\\?\C:\a\run.cmd",
-    ] {
-        assert_eq!(
-            why(batch),
-            Some("it is a batch file, whose arguments cmd.exe would read again"),
-            "{batch}"
-        );
-    }
-    assert_eq!(
-        why("C:\\a\0.exe"),
-        Some("its name holds a zero character"),
-        "a zero"
-    );
-    assert_eq!(
-        why(r"C:\bat\cmd\git.exe"),
-        None,
-        "a folder's name is not the program's"
-    );
-}
-
-#[test]
-#[cfg(not(miri))]
-fn what_cannot_be_encoded_is_refused_before_anything_starts() {
-    let refusal = |change: fn(&mut crate::process::Command)| {
-        let mut command = crate::process::Command::new(r"C:\tools\git.exe");
-        change(command.env_clear());
-        command.spawn_in_job().err()
-    };
-    let text = |change| refusal(change).map(|error| error.to_string());
-    assert_eq!(
-        text(|command| {
-            command.arg("a\0b");
-        })
-        .as_deref(),
-        Some("the program or an argument holds a NUL"),
-        "an argument"
-    );
-    assert_eq!(
-        text(|command| {
-            command.env("a=b", "c");
-        })
-        .as_deref(),
-        Some("a variable's name holds an equals sign"),
-        "a variable"
-    );
-    assert_eq!(
-        text(|command| {
-            command.current_dir("a\0b");
-        })
-        .as_deref(),
-        Some("a\0b holds a zero character"),
-        "a directory"
-    );
-    let chosen = refusal(|command| {
-        command.stdout(std::process::Stdio::null());
-    });
-    assert!(
-        matches!(chosen, Some(LaunchError::StreamChosen)),
-        "a chosen stream is refused, not ignored: {chosen:?}"
-    );
-    assert_eq!(
-        chosen.map(|error| io::Error::from(error).kind()),
-        Some(io::ErrorKind::InvalidInput),
-        "the caller's mistake reads as one"
-    );
-}
-
 /// A launch whose child stays suspended: this process stops where it asks
 /// whether the child is in its job.
 #[cfg(not(miri))]
-const HELD: Api = Api {
+pub(in crate::process::windows) const HELD: Api = Api {
     is_process_in_job: stand_hold,
     ..NATIVE
 };
+
+/// A launch in a sandbox that stops before the child is put in its job.
+#[cfg(not(miri))]
+pub(in crate::process::windows) const HELD_UNASSIGNED: Api = Api {
+    kernel: super::super::Api {
+        assign_job: stand_hold_unassigned,
+        ..super::super::NATIVE
+    },
+    ..NATIVE
+};
+
+#[cfg(not(miri))]
+unsafe extern "system" fn stand_hold_unassigned(_job: Handle, _process: Handle) -> Bool {
+    live::hold();
+    0
+}
 
 #[cfg(not(miri))]
 unsafe extern "system" fn stand_hold(_process: Handle, _job: Handle, _result: *mut Bool) -> Bool {
@@ -936,7 +919,7 @@ unsafe extern "system" fn stand_hold(_process: Handle, _job: Handle, _result: *m
 
 /// Let every child started from now on inherit `end`.
 #[cfg(not(miri))]
-fn make_inheritable(end: &impl AsRawHandle) -> io::Result<()> {
+pub(in crate::process::windows) fn make_inheritable(end: &impl AsRawHandle) -> io::Result<()> {
     // SAFETY: `end` is open while it is borrowed; the flags are plain values.
     let set = unsafe {
         (NATIVE.set_handle_information)(
@@ -954,7 +937,7 @@ fn make_inheritable(end: &impl AsRawHandle) -> io::Result<()> {
 
 /// Write one byte to whatever this process holds at `address`, if anything.
 #[cfg(not(miri))]
-fn write_at(address: usize) -> io::Result<()> {
+pub(in crate::process::windows) fn write_at(address: usize) -> io::Result<()> {
     use std::os::windows::io::FromRawHandle as _;
     // SAFETY: the handle is only written through and never closed; the kernel
     // refuses one that is not open.

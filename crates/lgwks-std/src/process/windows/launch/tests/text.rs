@@ -1,0 +1,156 @@
+//! What a launch reads of a command, judged as text: nothing is started. Not
+//! under Miri, which has none of the calls `std` reads a `Command` through.
+
+use super::*;
+
+#[test]
+fn a_command_is_read_whole() -> Outcome {
+    let mut command = std::process::Command::new(r"C:\tools\.\git.exe");
+    command
+        .args(["status", "a b"])
+        .env("lang", "C")
+        .env("=C:", r"C:\work")
+        .current_dir(r"C:\work");
+    let read = StartText::of(&command, true, None)?;
+    let expected = git_status();
+    assert_eq!(read.application, expected.application, "the program");
+    assert_eq!(read.line, expected.line, "the command line");
+    assert_eq!(read.environment, expected.environment, "the environment");
+    assert_eq!(read.directory, expected.directory, "the directory");
+    Ok(())
+}
+
+#[test]
+fn a_program_that_is_searched_for_or_read_by_cmd_is_refused() {
+    let why = |name: &str| match program(OsStr::new(name)) {
+        Err(LaunchError::Program { path, why }) if path == Path::new(name) => Some(why),
+        _ => None,
+    };
+    for relative in ["git", "git.exe", r".\git.exe", r"\git.exe", "C:git.exe", ""] {
+        assert_eq!(
+            why(relative),
+            Some("it is not an absolute path"),
+            "{relative}"
+        );
+    }
+    for batch in [
+        r"C:\a\run.bat",
+        r"C:\a\run.CMD",
+        r"C:\a\run.bat. .",
+        r"C:\a\.cmd",
+        r"\\host\share\run.Bat",
+        r"\\?\C:\a\run.cmd",
+    ] {
+        assert_eq!(
+            why(batch),
+            Some("it is a batch file, whose arguments cmd.exe would read again"),
+            "{batch}"
+        );
+    }
+    assert_eq!(
+        why("C:\\a\0.exe"),
+        Some("its name holds a zero character"),
+        "a zero"
+    );
+    assert_eq!(
+        why(r"C:\bat\cmd\git.exe"),
+        None,
+        "a folder's name is not the program's"
+    );
+}
+
+#[test]
+fn what_cannot_be_encoded_is_refused_before_anything_starts() {
+    let refusal = |change: fn(&mut crate::process::Command)| {
+        let mut command = crate::process::Command::new(r"C:\tools\git.exe");
+        change(command.env_clear());
+        command.spawn_in_job().err()
+    };
+    let text = |change| refusal(change).map(|error| error.to_string());
+    assert_eq!(
+        text(|command| {
+            command.arg("a\0b");
+        })
+        .as_deref(),
+        Some("the program or an argument holds a NUL"),
+        "an argument"
+    );
+    assert_eq!(
+        text(|command| {
+            command.env("a=b", "c");
+        })
+        .as_deref(),
+        Some("a variable's name holds an equals sign"),
+        "a variable"
+    );
+    assert_eq!(
+        text(|command| {
+            command.current_dir("a\0b");
+        })
+        .as_deref(),
+        Some("a\0b holds a zero character"),
+        "a directory"
+    );
+    let chosen = refusal(|command| {
+        command.stdout(std::process::Stdio::null());
+    });
+    assert!(
+        matches!(chosen, Some(LaunchError::StreamChosen)),
+        "a chosen stream is refused, not ignored: {chosen:?}"
+    );
+    assert_eq!(
+        chosen.map(|error| io::Error::from(error).kind()),
+        Some(io::ErrorKind::InvalidInput),
+        "the caller's mistake reads as one"
+    );
+}
+
+/// `StartText::of` for a sandbox whose scratch folder is `C:\s`, by its
+/// variables or by why it is refused.
+fn sandboxed(
+    cleared: bool,
+    variables: &[(&str, &str)],
+) -> Result<String, Box<dyn std::error::Error>> {
+    let mut command = std::process::Command::new(r"C:\tools\git.exe");
+    command.envs(variables.iter().copied());
+    match StartText::of(&command, cleared, Some(Path::new(r"C:\s"))) {
+        Ok(text) => Ok(String::from_utf16(&text.environment)?.replace('\0', "|")),
+        Err(LaunchError::Environment { why }) => Ok(why.to_owned()),
+        Err(other) => Err(other.into()),
+    }
+}
+
+/// The scratch folder is what the three variables name, whatever the caller set,
+/// and nothing of this process's environment is there.
+#[test]
+fn a_sandboxed_command_gets_its_scratch_folder_and_nothing_inherited() -> Outcome {
+    let expected = r"LOCALAPPDATA=C:\s|SYSTEMROOT=C:\Windows|TEMP=C:\s|TMP=C:\s||";
+    for variables in [
+        &[("SYSTEMROOT", r"C:\Windows")][..],
+        &[
+            ("SYSTEMROOT", r"C:\Windows"),
+            ("Temp", r"C:\elsewhere"),
+            ("tmp", r"C:\elsewhere"),
+            ("LocalAppData", r"C:\Users\dev\AppData\Local"),
+        ],
+    ] {
+        assert_eq!(sandboxed(true, variables)?, expected, "{variables:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_sandboxed_command_that_would_inherit_or_not_start_is_refused() -> Outcome {
+    let root = ("SystemRoot", r"C:\Windows");
+    assert_eq!(
+        sandboxed(false, &[root])?,
+        "a sandboxed command inherits no variable: call env_clear and set each it needs",
+        "not cleared"
+    );
+    assert_eq!(
+        sandboxed(true, &[("PATH", r"C:\tools")])?,
+        "a sandboxed command needs SystemRoot, without which Windows does not start it",
+        "no SystemRoot"
+    );
+    Ok(())
+}
