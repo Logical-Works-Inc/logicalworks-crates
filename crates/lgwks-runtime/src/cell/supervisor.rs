@@ -7,16 +7,17 @@
 //! the tenants, the queue and the message in service are never lost. While the
 //! host serves, no code of a tenant's runs on this thread, and nothing here
 //! catches a panic. That includes the drop of a panic's payload: one that is not
-//! text is kept until the last worker has left.
+//! text is dropped on a thread of its own ([`Reaper`]).
 //!
 //! A thread the system refuses comes back the same way, since the refused closure
 //! drops its seat. It is tried again after a pause until the host closes, while
 //! its jobs wait and a full mailbox answers `503`.
 
 use std::any::Any;
-use std::sync::Arc;
+use std::collections::VecDeque;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::{SyncSender, sync_channel};
+use std::sync::{Arc, Mutex};
 use std::thread::{Builder, JoinHandle};
 use std::time::Duration;
 
@@ -35,8 +36,11 @@ const FIRST_PAUSE: Duration = Duration::from_millis(5);
 /// most this much of one.
 const LONGEST_PAUSE: Duration = Duration::from_millis(320);
 
+/// The most payloads dropped at once. A drop that blocks holds one of these.
+const MAX_REAPING: usize = 4;
+
 /// What a panic carried. Its drop may be the tenant's own code.
-type Payload = Box<dyn Any + Send>;
+pub(super) type Payload = Box<dyn Any + Send>;
 
 /// What a seat tells the supervisor as it is dropped.
 struct Left<C: Cell> {
@@ -100,6 +104,75 @@ impl<C: Cell> Drop for Seat<C> {
     }
 }
 
+/// Drops panics' payloads, each on a thread of its own, since the drop is the
+/// tenant's code: it may block, or panic with another payload.
+#[derive(Default)]
+pub(super) struct Reaper {
+    /// Payloads with no thread yet.
+    waiting: VecDeque<Payload>,
+    /// The threads dropping one, at most [`MAX_REAPING`].
+    live: Vec<JoinHandle<()>>,
+    /// What came out of drops that panicked, tried no further while the host
+    /// serves.
+    spent: Vec<Payload>,
+}
+
+impl Reaper {
+    /// Take in `payload`, collect the threads that are done and start others.
+    pub(super) fn reap(&mut self, payload: Option<Payload>) {
+        self.waiting.extend(payload);
+        let (done, live) = core::mem::take(&mut self.live)
+            .into_iter()
+            .partition(JoinHandle::is_finished);
+        self.live = live;
+        self.collect(done);
+        while self.live.len() < MAX_REAPING {
+            let Some(next) = self.waiting.pop_front() else {
+                return;
+            };
+            // Shared, so a refused thread does not drop the payload here.
+            let shared = Arc::new(Mutex::new(Some(next)));
+            let theirs = Arc::clone(&shared);
+            let started = Builder::new()
+                .name("lgwks-cell-reap".to_owned())
+                .spawn(move || drop(take_payload(&theirs)));
+            match started {
+                Ok(thread) => self.live.push(thread),
+                Err(error) => {
+                    lgwks_std::trace::warn!(%error, "cell: a panic's payload waits for a thread");
+                    self.waiting.extend(take_payload(&shared));
+                    return;
+                }
+            }
+        }
+    }
+
+    /// Join `threads`, keeping what any of them died with.
+    fn collect(&mut self, threads: Vec<JoinHandle<()>>) {
+        for thread in threads {
+            self.spent.extend(join(thread));
+        }
+    }
+
+    /// Join every thread, then drop what is left here: the host has closed, and a
+    /// drop that panics now ends only this thread.
+    pub(super) fn finish(mut self) {
+        let live = core::mem::take(&mut self.live);
+        self.collect(live);
+    }
+}
+
+/// Take the payload out of `shared`.
+fn take_payload(shared: &Mutex<Option<Payload>>) -> Option<Payload> {
+    match shared.lock() {
+        Ok(mut payload) => payload.take(),
+        Err(poisoned) => {
+            lgwks_std::trace::warn!("cell: a payload's lock is poisoned");
+            poisoned.into_inner().take()
+        }
+    }
+}
+
 /// Start the supervisor, and through it a worker for each of `desks`. Returns its
 /// handle, and the first refusal when a worker could not start: the caller then
 /// closes the mailboxes and joins.
@@ -148,30 +221,25 @@ fn supervise<C: Cell>(desks: Vec<Desk<C>>, report: &SyncSender<std::io::Result<(
     if report.send(started).is_err() {
         lgwks_std::trace::warn!("cell: nobody waits for the supervisor's report");
     }
-    let kept = replace_dead(&reports, threads);
-    // Last, with every thread joined: a drop here may panic.
-    drop(kept);
+    replace_dead(&reports, threads).finish();
 }
 
 /// Join each worker that leaves and seat another at a desk not yet finished,
-/// until every one is. Returns the payloads [`join`] would not drop.
-fn replace_dead<C: Cell>(
-    reports: &Reports<C>,
-    mut threads: Vec<Option<JoinHandle<()>>>,
-) -> Vec<Payload> {
-    let mut kept = Vec::new();
+/// until every one is. Returns the reaper of what they died with.
+fn replace_dead<C: Cell>(reports: &Reports<C>, mut threads: Vec<Option<JoinHandle<()>>>) -> Reaper {
+    let mut reaper = Reaper::default();
     let mut open = threads.len();
     while open > 0 {
         let left = match reports.take_one() {
             Ok(Some(left)) => left,
-            Ok(None) => return kept,
+            Ok(None) => return reaper,
             Err(error) => {
                 lgwks_std::trace::warn!(%error, "cell: the supervisor stops on a broken queue");
-                return kept;
+                return reaper;
             }
         };
         let place = threads.get_mut(left.worker);
-        kept.extend(place.and_then(Option::take).and_then(join));
+        reaper.reap(place.and_then(Option::take).and_then(join));
         let Some(desk) = left.desk else {
             open = open.saturating_sub(1);
             continue;
@@ -196,7 +264,7 @@ fn replace_dead<C: Cell>(
             *place = Some(thread);
         }
     }
-    kept
+    reaper
 }
 
 /// The pause after `refused` refusals in a row.

@@ -26,7 +26,8 @@
 //! being applied is answered `500`, and its tenant is rebuilt from the
 //! checkpoint and the tail before its next message. A tenant that ends
 //! [`MAX_CRASHES`] workers within [`CRASH_WINDOW`] is answered `503` until the
-//! window ends.
+//! window ends. Answers to work it had already asked for are kept meanwhile, and
+//! folded before its next message once the window has ended.
 //!
 //! The log lives in the host's memory. It survives its worker; it does not survive the process, because a handler's
 //! state carries no codec to write a checkpoint with.
@@ -677,6 +678,12 @@ pub(crate) trait Cell: Send + Sync + 'static {
     /// log, so a handler's effects cannot name anyone else.
     fn asker(_message: &Self::Message) -> Option<&Principal> {
         None
+    }
+
+    /// Whether `message` is the answer to work already done, not a new request. A
+    /// tenant past its crash bound has its answers kept until the window ends.
+    fn is_answer(_message: &Self::Message) -> bool {
+        false
     }
 
     /// Fold one logged message into the tenant's state.

@@ -19,7 +19,7 @@
 //! at every hold, so its list is at most the requests it has out plus one: the
 //! pool's per-tenant command limit (256 by default, 65,536 at most) bounds it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -30,6 +30,10 @@ use super::{CRASH_WINDOW, MAX_CRASHES};
 /// The most tenants whose crashes one shard counts. Past it, the record with the
 /// fewest crashes goes, so names used once cannot push out a tenant at its bound.
 const MAX_CRASHERS: usize = 1_024;
+
+/// The most answers kept for one quarantined tenant: as many as a mailbox holds
+/// by default. A quarantined tenant asks for no more work, so few reach it.
+const MAX_KEPT_ANSWERS: usize = 1_024;
 
 /// Tenant names by admission number.
 type ByAdmission = BTreeMap<u64, Box<str>>;
@@ -114,20 +118,22 @@ pub(super) struct World<S, M> {
 }
 
 /// The workers one tenant ended, in a window counted from the first.
-#[derive(Debug, Clone, Copy)]
-struct Crashes {
+struct Crashes<M> {
     /// Workers ended since `since`.
     count: u32,
     /// When the window opened, on the host's clock.
     since: Duration,
+    /// Answers that came while the tenant was refused, in order.
+    kept: VecDeque<M>,
 }
 
-impl Crashes {
+impl<M> Crashes<M> {
     /// One crash, which opens a window at `now`.
     fn first(now: Duration) -> Self {
         Self {
             count: 1,
             since: now,
+            kept: VecDeque::new(),
         }
     }
 
@@ -226,7 +232,7 @@ pub(super) struct Shard<S, M> {
     pub(super) filing: Filing,
     /// The tenants that ended a worker lately, kept apart from `table` so that
     /// dropping a tenant does not forget what it cost.
-    crashes: BTreeMap<Box<str>, Crashes>,
+    crashes: BTreeMap<Box<str>, Crashes<M>>,
     /// The most tenants the shard holds.
     capacity: usize,
     /// The admission number the next tenant takes.
@@ -242,17 +248,26 @@ impl<S, M> Shard<S, M> {
             if crashes.is_open(now) {
                 crashes.count = crashes.count.saturating_add(1);
             } else {
-                *crashes = Crashes::first(now);
+                crashes.count = 1;
+                crashes.since = now;
             }
             return;
         }
         if self.crashes.len() >= MAX_CRASHERS {
-            self.crashes.retain(|_, crashes| crashes.is_open(now));
+            self.crashes
+                .retain(|_, crashes| crashes.is_open(now) || !crashes.kept.is_empty());
         }
         if self.crashes.len() >= MAX_CRASHERS {
             let fewest = self.crashes.iter().min_by_key(|entry| entry.1.count);
-            if let Some(name) = fewest.map(|entry| entry.0.clone()) {
-                self.crashes.remove(&name);
+            if let Some(name) = fewest.map(|entry| entry.0.clone())
+                && let Some(gone) = self.crashes.remove(&name)
+                && !gone.kept.is_empty()
+            {
+                lgwks_std::trace::warn!(
+                    tenant = &*name,
+                    answers = gone.kept.len(),
+                    "cell: too many tenants crash; kept answers are dropped"
+                );
             }
         }
         self.crashes.insert(tenant.into(), Crashes::first(now));
@@ -264,6 +279,29 @@ impl<S, M> Shard<S, M> {
         match self.crashes.get(tenant) {
             Some(crashes) => crashes.count >= MAX_CRASHES && crashes.is_open(now()),
             None => false,
+        }
+    }
+
+    /// Keep `answer` for a quarantined `tenant`.
+    pub(super) fn keep_answer(&mut self, tenant: &str, answer: M) {
+        match self.crashes.get_mut(tenant) {
+            Some(crashes) if crashes.kept.len() < MAX_KEPT_ANSWERS => {
+                crashes.kept.push_back(answer);
+            }
+            Some(_) | None => {
+                lgwks_std::trace::warn!(
+                    tenant,
+                    "cell: a quarantined tenant has too many answers; one is dropped"
+                );
+            }
+        }
+    }
+
+    /// Take the answers kept for `tenant`, in order.
+    pub(super) fn take_answers(&mut self, tenant: &str) -> VecDeque<M> {
+        match self.crashes.get_mut(tenant) {
+            Some(crashes) => core::mem::take(&mut crashes.kept),
+            None => VecDeque::new(),
         }
     }
 }

@@ -378,6 +378,26 @@ fn a_panicking_provider_leaves_its_worker_and_neighbours_whole() -> Result<(), S
     Ok(())
 }
 
+/// An effect's answer is kept for a quarantined tenant, and a request is not.
+#[test]
+fn an_on_message_is_an_answer_and_a_route_is_not() {
+    type Sim = AppCell<Ledger>;
+    let on = AppMessage::On {
+        tenant: "t".into(),
+        input: crate::cell::OnInput::new(ReplyTag::new("ask"), EffectResult::Unavailable),
+        principal: None,
+    };
+    let route = AppMessage::Route {
+        tenant: "t".into(),
+        method: Method::GET,
+        path: "/ledger".into(),
+        body: Box::default(),
+        principal: None,
+    };
+    assert!(<Sim as crate::cell::Cell>::is_answer(&on));
+    assert!(!<Sim as crate::cell::Cell>::is_answer(&route));
+}
+
 /// One seeded plan: up to three routes on a seeded verb and status, cut in
 /// half one time in eight.
 fn seeded_plan(stream: &mut Seeded) -> Result<Vec<u8>, SimFailed> {

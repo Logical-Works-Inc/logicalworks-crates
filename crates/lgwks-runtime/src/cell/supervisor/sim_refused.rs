@@ -30,8 +30,8 @@ fn refused_once(closed: bool) -> Result<u16, SimFailed> {
     }
     // A worker that starts leaves once its closed mailbox is drained.
     bench.mailbox.close();
-    let kept = replace_dead(&reports, vec![None]);
-    if !kept.is_empty()
+    let reaper = replace_dead(&reports, vec![None]);
+    if !(reaper.waiting.is_empty() && reaper.spent.is_empty())
         || Arc::strong_count(&bench.core) != 1
         || bench.core.panicked.load(Ordering::Relaxed) != 0
     {

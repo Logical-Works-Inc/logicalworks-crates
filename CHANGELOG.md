@@ -14,7 +14,8 @@ breaks are listed explicitly under the crate.
   The host now starts another worker on the same tenants and queue. The effect is
   answered `Unavailable` and not tried again, and its message and other effects stand.
 - `lgwks_runtime`: a tenant whose code ends 64 workers within a minute is answered `503`
-  until that minute is over, with its state kept. A state whose `Clone` panics in a
+  until that minute is over, with its state kept. Answers to work it had already asked
+  for are kept too, and folded before its next message. A state whose `Clone` panics in a
   rebuild answers `500` with its log whole, where the tenant was restarted empty.
 
 ## lgwks_runtime 0.3.0 / lgwks_std 8.3.0

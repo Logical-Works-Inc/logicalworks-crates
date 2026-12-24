@@ -101,7 +101,7 @@ all 18. They were `api_path`; `with_language`, `with_language_version`, `with_ru
 ## Merge: same job twice
 - `genesis_head`, one signature, three copies: `crates/lgwks-runtime/src/task/ledger.rs:81`,
   `crates/lgwks-runtime/src/task/store.rs:143`, `crates/lgwks-runtime/src/tenant_store/record.rs:30`.
-- `auto_workers`, one signature: `crates/lgwks-runtime/src/app.rs:668` and `crates/lgwks-runtime/src/ecs/requests.rs:299`.
+- `auto_workers`, one signature: `crates/lgwks-runtime/src/app.rs:669` and `crates/lgwks-runtime/src/ecs/requests.rs:301`.
 - The two repeated blocks above, and the `serve` and `estate` test pairs.
 
 ## Move: wrong layer

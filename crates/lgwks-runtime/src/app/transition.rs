@@ -276,6 +276,10 @@ where
         }
     }
 
+    fn is_answer(message: &AppMessage) -> bool {
+        matches!(*message, AppMessage::On { .. })
+    }
+
     fn weight(message: &AppMessage) -> usize {
         match *message {
             AppMessage::Route {

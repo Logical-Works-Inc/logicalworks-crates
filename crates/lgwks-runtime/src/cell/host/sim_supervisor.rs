@@ -18,6 +18,7 @@ use lgwks_std::seeded::{DrawError, Seeded};
 use super::{CellHost, HostCore};
 use crate::cell::mailbox::Mailbox;
 use crate::cell::shard::Shard;
+use crate::cell::supervisor::Reaper;
 use crate::cell::worker::{Desk, Job};
 use crate::cell::{
     CHECKPOINT_EVERY, CRASH_WINDOW, Cell, CellError, CellRefused, Delivery, DynHost, Effect,
@@ -29,6 +30,18 @@ use crate::ecs::{MAX_TENANTS, Response};
 /// How long a simulation waits for something that must happen. One that passes
 /// never waits this long.
 const SAFETY: Duration = Duration::from_secs(20);
+
+/// The next stamp.
+static STAMPS: AtomicU64 = AtomicU64::new(1_000);
+
+/// What a panic's payload counts as it is freed.
+struct Freed(Arc<AtomicU64>);
+
+impl Drop for Freed {
+    fn drop(&mut self) {
+        self.0.fetch_add(1, Ordering::Relaxed);
+    }
+}
 
 /// Which of a state's own methods panics.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -107,6 +120,11 @@ pub(crate) enum Act {
     /// Add one, send three effects of which the services of those in the mask
     /// panic, and answer the count.
     Serve(u8),
+    /// Add one, as the answer to work already done.
+    Answer,
+    /// Make the count one no other message was given, and answer it: a handler
+    /// that is not a pure function.
+    Stamp,
     /// Set a trap and answer the count.
     Set(Trap),
     /// Panic with a value whose own drop panics.
@@ -137,6 +155,10 @@ impl Cell for Counter {
         message.tenant.len()
     }
 
+    fn is_answer(message: &Msg) -> bool {
+        matches!(message.act, Act::Answer)
+    }
+
     fn apply(
         &self,
         state: &mut Counted,
@@ -147,7 +169,8 @@ impl Cell for Counter {
         let mut effects = Vec::new();
         match message.act {
             Act::Read => {}
-            Act::Bump => state.n = state.n.saturating_add(1),
+            Act::Bump | Act::Answer => state.n = state.n.saturating_add(1),
+            Act::Stamp => state.n = STAMPS.fetch_add(1, Ordering::Relaxed),
             Act::Boom => {
                 state.n = 1_000_000;
                 assert_ne!(state.n, 1_000_000, "the handler panics half way");
@@ -573,7 +596,7 @@ fn a_dropped_state_that_panics_ends_no_message() -> Result<(), SimFailed> {
     }
 }
 
-/// A payload whose drop panics is not dropped while the host serves, so it ends the worker it was raised on and no other.
+/// A payload whose drop panics is dropped on a thread of its own, so it ends the worker it was raised on and no other.
 #[test]
 fn a_payload_whose_drop_panics_does_not_reach_the_supervisor() -> Result<(), SimFailed> {
     let sim = Sim::new(1, 8)?;
@@ -603,6 +626,69 @@ fn a_state_that_never_clones_is_served_without_a_worker_a_message() -> Result<()
         1..=8 => Ok(()),
         _ => broke("a clone known to panic was tried too often"),
     }
+}
+
+/// A failed clone or comparison leaves the live state alone: a count no replay
+/// could give again is still there.
+#[test]
+fn a_failed_checkpoint_or_comparison_keeps_the_live_state() -> Result<(), SimFailed> {
+    for trap in [Trap::Clone, Trap::Compare] {
+        let sim = Sim::new(1, 8)?;
+        for _ in 0..CHECKPOINT_EVERY.saturating_sub(2) {
+            sim.post("odd", Act::Bump)?.wait_blocking()?;
+        }
+        let stamped = sim.post("odd", Act::Stamp)?.wait_blocking()?.into_body();
+        sim.post("odd", Act::Set(trap))?.wait_blocking()?;
+        let read = sim.post("odd", Act::Read)?.wait_blocking()?;
+        if read.status() != 200 || read.into_body() != stamped {
+            return broke("a healthy state was rebuilt");
+        }
+        if sim.host.counts().panicked != 1 {
+            return broke("the trap was not sprung once");
+        }
+    }
+    Ok(())
+}
+
+/// Answers that reach a quarantined tenant are folded, in order and once, before
+/// its next message after the window; whoever waited on them hears `503` at once.
+#[test]
+fn a_quarantined_tenants_answers_are_kept() -> Result<(), SimFailed> {
+    let sim = Sim::new(1, 1)?;
+    for _ in 0..MAX_CRASHES {
+        sim.ask("bad", Act::Boom, 500, 0)?;
+    }
+    for _ in 0..5 {
+        sim.ask("bad", Act::Answer, 503, 0)?;
+        sim.ask("bad", Act::Bump, 503, 0)?;
+    }
+    // The tenant itself holds nothing and is turned out; its answers stay.
+    sim.ask("other", Act::Read, 200, 0)?;
+    if sim.clock.advance(CRASH_WINDOW).is_err() {
+        return broke("the virtual clock did not advance");
+    }
+    sim.ask("bad", Act::Read, 200, 5)?;
+    sim.ask("bad", Act::Read, 200, 5)
+}
+
+/// Every payload that is not text is freed while the host serves.
+#[test]
+fn a_payload_is_freed_while_the_host_serves() -> Result<(), SimFailed> {
+    let freed = Arc::new(AtomicU64::new(0));
+    let mut reaper = Reaper::default();
+    for _ in 0..50 {
+        reaper.reap(Some(Box::new(Freed(Arc::clone(&freed)))));
+    }
+    let began = std::time::Instant::now();
+    while freed.load(Ordering::Relaxed) < 50 {
+        if began.elapsed() > SAFETY {
+            return broke("a payload was kept");
+        }
+        reaper.reap(None);
+        std::thread::yield_now();
+    }
+    reaper.finish();
+    Ok(())
 }
 
 /// An evicted state is dropped apart from the message that evicted it, so its own

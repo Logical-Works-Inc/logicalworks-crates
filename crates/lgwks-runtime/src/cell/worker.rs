@@ -212,6 +212,9 @@ impl<C: Cell> Desk<C> {
     fn file_as_holding(&mut self, tenant: &str, keep: bool) {
         lgwks_std::trace::warn!(tenant, "cell: a tenant's clone or comparison panicked");
         if let Some(cell) = self.shard.table.get_mut(tenant) {
+            // A clone and a comparison only read the state, and a new checkpoint is
+            // whole before the old one drops, so there is nothing to rebuild.
+            cell.world.clear_poison();
             if keep {
                 cell.keep = true;
             } else {
@@ -248,7 +251,23 @@ impl<C: Cell> Desk<C> {
             service
                 .job
                 .answer(503, b"the tenant panicked too often; retry in a minute");
+            if let Some(answer) = service.job.message.take_if(|message| C::is_answer(message)) {
+                self.shard.keep_answer(&service.tenant, answer);
+            }
             self.now = None;
+            return;
+        }
+        let kept = self.shard.take_answers(&service.tenant);
+        if !kept.is_empty() {
+            // They came first, so they are folded first. Whoever waited on them
+            // was answered when they were kept.
+            if let Some(service) = self.now.take() {
+                self.batch.push_front(service.job);
+            }
+            for answer in kept.into_iter().rev() {
+                self.batch
+                    .push_front(Job::new(answer, Arc::new(ReplySlot::new())));
+            }
             return;
         }
         let (admitted, evicted) = self.shard.admit(&service.tenant);

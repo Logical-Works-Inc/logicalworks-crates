@@ -95,8 +95,8 @@ const REFUSED_BODY: &[u8] = b"the host could not take the answer; retry with the
 pub(crate) struct HostCounts {
     /// Messages the cell answered, including those a panic answered `500`.
     pub(crate) settled: u64,
-    /// Submissions refused before the cell: closed, full, or past the tenant
-    /// ceiling.
+    /// Submissions refused before the cell: closed, full, past the tenant
+    /// ceiling, or for a tenant past its crash bound.
     pub(crate) refused: u64,
     /// Tenants dropped at the ceiling because they held nothing: default state
     /// and default checkpoint. A tenant with state is never counted here.

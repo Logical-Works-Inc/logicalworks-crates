@@ -148,7 +148,8 @@ pub trait Provider: Send + Sync + 'static {
     /// A panic ends the worker, and the host starts another on the same tenants. The
     /// effect is answered [`EffectResult::Unavailable`] and not tried again, the rest
     /// are served, and no state is lost. A tenant whose code or effects end 64 workers
-    /// in a minute is answered `503` until that minute is over.
+    /// in a minute is answered `503` until that minute is over. Answers that arrive
+    /// meanwhile are kept, at most 1,024, and folded before its next request.
     ///
     /// It runs on the worker that owns the tenant, so it must not wait. An
     /// [`Effect::Command`] never arrives here: it goes to [`Provider::command`].
