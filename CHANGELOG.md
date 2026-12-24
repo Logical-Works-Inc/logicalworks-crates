@@ -7,12 +7,16 @@ semantic from 1.0.0: a major bump breaks, a minor adds, a patch fixes
 (`docs/releasing.md` §3). Before 1.0.0 any minor could break, and those
 breaks are listed explicitly under the crate.
 
-## Unreleased
+## lgwks_runtime 0.3.0 / lgwks_std 8.3.0
 
 - **Breaking, `lgwks_runtime`:** an `App` answers `415` to a body whose `Content-Type` is
   not `application/json` or `application/*+json`. A client that sends no type must add
   one; an empty body still needs none. A web page could post JSON to an `App` on another
   site as `text/plain`, with no preflight (CWE-352).
+- `lgwks_runtime`: an `App` answers a verb its path does not take `405` with `Allow`, an
+  unknown path `404` whatever the verb, and `HEAD` from the `GET` route. The edge answers
+  a body that breaks off `400`, where it was `413`. The 0.2.0 notes listed these answers,
+  and 0.2.0 does not have them.
 - `lgwks_runtime` stores reopen with everything they acknowledged. The first write to a
   `RunStore`, `RunLedger` or `TenantStore` after a torn-tail repair landed past the cut,
   and the next open refused the file. A `TenantStore` opened on a snapshot of its whole
@@ -54,14 +58,14 @@ breaks are listed explicitly under the crate.
   path deeper in a writable folder than its direct child is refused, because a command that
   renames a folder above it takes it out of its rule. A Windows without the sandbox refuses
   by type and starts nothing.
+- Receipts: `a_body_that_is_not_declared_json_is_415`,
+  `sim_swap_a_race_with_the_swap_never_leaves_the_folder`,
+  `a_short_name_opens_no_closed_folder`.
 
 ## lgwks_runtime 0.2.0 / lgwks_std 8.2.0
 
 - `lgwks_runtime` 0.2.0 drops `session`, `language`, `semantic`, `world`, the
   `ron` feature and `world-bench` (ADR 0055 dropped, #1410).
-- An `App` answers a verb its path does not take `405` with `Allow`, an unknown path `404`
-  whatever the verb, and `HEAD` from the `GET` route.
-- The edge answers a body that breaks off `400`, where it was `413`.
 - Spawns find `sh`, `bwrap`, `unshare`, `mount`, `setpriv`, `sandbox-exec` and
   `getconf` in `/bin` and `/usr/bin` only; `lgwks_std` 8.2.0 adds that
   lookup as `process::system_tool` (CWE-426).
@@ -81,6 +85,7 @@ breaks are listed explicitly under the crate.
 
 ## Releases, newest first
 
+- lgwks_runtime 0.3.0 / lgwks_std 8.3.0 - 2026-12-24: [notes](CHANGELOG.md)
 - lgwks_runtime 0.2.0 / lgwks_std 8.2.0 - 2026-12-22: [notes](CHANGELOG.md)
 - lgwks_runtime 0.1.0 / lgwks_ast 7.0.0 / lgwks_macros 3.0.0 - 2026-12-16: [notes](CHANGELOG.md)
 - lgwks_gpu 0.1.0 - 2026-12-15: [notes](docs/governance/ledger-2026-12-10.md)

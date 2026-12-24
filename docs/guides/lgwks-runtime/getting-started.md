@@ -16,5 +16,5 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-lgwks_runtime = "0.2"
+lgwks_runtime = "0.3"
 ```
