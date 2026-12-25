@@ -13,6 +13,13 @@ pub(crate) struct Unread {
     pub(crate) cause: io::Error,
 }
 
+/// Whether `cause` says that nothing is at the path. A path through a plain file
+/// (`crates/a-file/README.md`) is as absent as one through a missing directory, and the
+/// two platforms name it by different kinds.
+fn is_absent(cause: &io::Error) -> bool {
+    matches!(cause.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory)
+}
+
 /// Logs the refusal of `path`, then hands it back as the `Err`.
 fn refuse<T>(path: &Path, cause: io::Error) -> Result<T, Unread> {
     lgwks_std::trace::debug!(%cause, ?path, "a path could not be read");
@@ -41,14 +48,7 @@ pub(crate) fn required(directory: &Path) -> Result<Vec<PathBuf>, Unread> {
 /// [`Unread`] on every other failure.
 pub(crate) fn optional(directory: &Path) -> Result<Vec<PathBuf>, Unread> {
     match required(directory) {
-        Err(unread)
-            if matches!(
-                unread.cause.kind(),
-                ErrorKind::NotFound | ErrorKind::NotADirectory
-            ) =>
-        {
-            Ok(Vec::new())
-        }
+        Err(unread) if is_absent(&unread.cause) => Ok(Vec::new()),
         listed => listed,
     }
 }
@@ -75,7 +75,7 @@ pub(crate) fn gather(
 pub(crate) fn leads_to(path: &Path, holds: fn(&fs::Metadata) -> bool) -> Result<bool, Unread> {
     match fs::metadata(path) {
         Ok(metadata) => Ok(holds(&metadata)),
-        Err(cause) if cause.kind() == ErrorKind::NotFound => Ok(false),
+        Err(cause) if is_absent(&cause) => Ok(false),
         Err(cause) => refuse(path, cause),
     }
 }

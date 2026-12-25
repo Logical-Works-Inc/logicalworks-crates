@@ -157,6 +157,42 @@ fn sim_the_lexer_and_the_grammar_agree_on_every_literal_form() -> TestResult {
     Ok(())
 }
 
+/// The first line is a shell's or an attribute's by the rule of rustc's `strip_shebang`:
+/// what follows `#!` past whitespace and plain comments is a `[`, or the line is hidden.
+#[test]
+fn a_first_line_is_a_shells_unless_its_bracket_opens_an_attribute() -> TestResult {
+    for (line, code) in [
+        ("#![a] x", "#![a] x"),
+        ("#! [a] x", "#! [a] x"),
+        ("#!/**/[a] x", "#!    [a] x"),
+        ("#!/* /* */ \n */ [a] x", "#!         \n    [a] x"),
+        ("#!/***/[a] x", "#!     [a] x"),
+        ("#! // c\n[a] x", "#!     \n[a] x"),
+        ("#!//// c\n// d\n[a] x", "#!      \n    \n[a] x"),
+        ("\u{feff}#!/**/[a] x", "\u{feff}#!    [a] x"),
+        (
+            "#!\u{85}\u{200e}\u{2028}[a] x",
+            "#!\u{85}\u{200e}\u{2028}[a] x",
+        ),
+        // No whitespace to rustc, though Unicode calls it so.
+        ("#!\u{a0}[a] x", "        "),
+        ("#!/bin/sh [a] x", "               "),
+        ("#!/** d */[a] x", "               "),
+        ("#!/*! d */[a] x", "               "),
+        ("#!/// d\n[a] x", "       \n[a] x"),
+        ("#!//! d\n[a] x", "       \n[a] x"),
+        ("#!/* open", "         "),
+        ("#!", "  "),
+        ("\u{feff}#!/bin/sh", "          "),
+        (" #!/**/[a] x", " #!    [a] x"),
+        ("x\n#!/bin/sh", "x\n#!/bin/sh"),
+    ] {
+        let read = code_only(line).map_err(|error| format!("{line:?}: {error}"))?;
+        assert_eq!(read, code, "{line:?}");
+    }
+    Ok(())
+}
+
 /// A file whose last literal or comment never closes is refused by the line it opens on.
 #[test]
 fn a_literal_nothing_closes_is_refused_by_its_line() {

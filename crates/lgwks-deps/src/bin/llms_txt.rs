@@ -179,11 +179,18 @@ fn entries_of(directory: &Path, site: &'static str) -> Result<Vec<fs::DirEntry>,
     Ok(entries)
 }
 
-/// Whether `path` leads to a directory; a link to nothing does not.
+/// Whether `path` leads to a directory; a link to nothing, or through a plain file, does not.
 fn is_directory(path: &Path) -> Result<bool, IndexError> {
     match fs::metadata(path) {
         Ok(metadata) => Ok(metadata.is_dir()),
-        Err(cause) if cause.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(cause)
+            if matches!(
+                cause.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+            ) =>
+        {
+            Ok(false)
+        }
         Err(cause) => fail(
             IndexError::Io {
                 path: path.to_path_buf(),

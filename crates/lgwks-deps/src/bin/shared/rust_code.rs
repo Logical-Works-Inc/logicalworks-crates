@@ -11,23 +11,9 @@ pub(crate) fn is_word(ch: char) -> bool {
     ch.is_ascii_alphanumeric() || ch == '_' || (!ch.is_ascii() && ch.is_alphanumeric())
 }
 
-/// The index of the first `needle` in `chars` at or after `from`.
-fn find_sequence(chars: &[char], needle: &[char], from: usize) -> Option<usize> {
-    if needle.is_empty() {
-        return Some(from);
-    }
-    let last = chars.len().checked_sub(needle.len())?;
-    (from..=last).find(|&at| chars.get(at..at.saturating_add(needle.len())) == Some(needle))
-}
-
-/// Blanks `start..end` of `out` to spaces, keeping newlines.
-fn blank(out: &mut [char], start: usize, end: usize) {
-    let stop = end.min(out.len());
-    for slot in out.iter_mut().take(stop).skip(start) {
-        if *slot != '\n' {
-            *slot = ' ';
-        }
-    }
+/// Adds `hidden` to `out` as spaces, keeping its newlines.
+fn blank(out: &mut String, hidden: &[char]) {
+    out.extend(hidden.iter().map(|ch| if *ch == '\n' { '\n' } else { ' ' }));
 }
 
 /// The index of the first `target` in `chars` at or after `from`, else `chars.len()`.
@@ -119,6 +105,20 @@ fn quoted_end(chars: &[char], from: usize, quote: char) -> Option<usize> {
     }
 }
 
+/// The index just past the raw string whose text starts at `from` and closes with a
+/// quote and `hashes` hashes.
+fn raw_end(chars: &[char], from: usize, hashes: usize) -> Option<usize> {
+    let mut cursor = from;
+    loop {
+        let after = find_char_or_end(chars, '"', cursor).saturating_add(1);
+        let end = after.saturating_add(hashes);
+        if chars.get(after..end)?.iter().all(|ch| *ch == '#') {
+            return Some(end);
+        }
+        cursor = after;
+    }
+}
+
 /// What the token at some index is.
 enum Token {
     /// Code, up to this index.
@@ -146,10 +146,7 @@ fn word_token(chars: &[char], at: usize) -> Option<Token> {
     if chars.get(quote_at) != Some(&'"') {
         return Some(Token::Code(name_end(chars, at)));
     }
-    let mut closing = vec!['"'];
-    closing.extend(std::iter::repeat_n('#', hashes));
-    let found = find_sequence(chars, &closing, quote_at.saturating_add(1))?;
-    Some(Token::Hidden(found.saturating_add(closing.len())))
+    raw_end(chars, quote_at.saturating_add(1), hashes).map(Token::Hidden)
 }
 
 /// The token at `at`, or none when it is a comment or literal that nothing closes.
@@ -170,17 +167,42 @@ fn token(chars: &[char], at: usize) -> Option<Token> {
     }
 }
 
-/// The index of the line end of a first line that is a shell's (`#!/usr/bin/env`), or 0;
-/// `#![..]` is an attribute, and rustc looks for its bracket past any space.
+/// Whether rustc's lexer calls `ch` whitespace: Unicode's `Pattern_White_Space`.
+const fn is_rust_space(ch: char) -> bool {
+    matches!(
+        ch,
+        '\t'..='\r' | ' ' | '\u{85}' | '\u{200e}' | '\u{200f}' | '\u{2028}' | '\u{2029}'
+    )
+}
+
+/// The index of the line end of a first line that is a shell's (`#!/usr/bin/env`), or 0.
+///
+/// It is rustc's `strip_shebang`: past whitespace and comments that document nothing, a
+/// `[` makes the `#!` an attribute's, and anything else makes the line a shell's.
 fn shell_line_end(chars: &[char]) -> usize {
     let start = usize::from(chars.first() == Some(&'\u{feff}'));
     let after = start.saturating_add(2);
-    let opens = chars.iter().skip(after).find(|ch| !ch.is_whitespace());
-    if chars.get(start..after) == Some(&['#', '!']) && opens != Some(&'[') {
-        find_char_or_end(chars, '\n', after)
-    } else {
-        0
+    if chars.get(start..after) != Some(&['#', '!']) {
+        return 0;
     }
+    let mut cursor = after;
+    while let Some(&ch) = chars.get(cursor) {
+        let ahead = |offset: usize| chars.get(cursor.saturating_add(offset)).copied();
+        cursor = match (ch, ahead(1), ahead(2)) {
+            ('[', _, _) => return 0,
+            ('/', Some('/' | '*'), Some('!')) => break,
+            ('/', Some('/'), Some('/')) if ahead(3) != Some('/') => break,
+            ('/', Some('*'), Some('*')) if !matches!(ahead(3), Some('*' | '/')) => break,
+            ('/', Some('/'), _) => find_char_or_end(chars, '\n', cursor),
+            ('/', Some('*'), _) => match block_comment_end(chars, cursor) {
+                Some(end) => end,
+                None => break,
+            },
+            _ if is_rust_space(ch) => cursor.saturating_add(1),
+            _ => break,
+        };
+    }
+    find_char_or_end(chars, '\n', after)
 }
 
 /// The text with every comment and literal blanked, offsets preserved.
@@ -201,25 +223,33 @@ fn shell_line_end(chars: &[char]) -> usize {
 /// [`Unclosed`] when a comment or literal runs to the end of the text.
 pub(crate) fn code_only(text: &str) -> Result<String, Unclosed> {
     let chars: Vec<char> = text.chars().collect();
-    let mut out = chars.clone();
+    let mut out = String::with_capacity(text.len());
     let mut index = shell_line_end(&chars);
-    blank(&mut out, 0, index);
-    while index < chars.len() {
-        match token(&chars, index) {
-            Some(Token::Code(end)) => index = end,
-            Some(Token::Hidden(end)) if end <= chars.len() => {
-                blank(&mut out, index, end);
-                index = end;
-            }
-            Some(Token::Hidden(_)) | None => {
-                let before = chars.iter().take(index).filter(|ch| **ch == '\n');
-                let line = before.count().saturating_add(1);
-                lgwks_std::trace::debug!(line, "a comment or literal is not closed");
-                return Err(Unclosed { line });
-            }
-        }
+    if let Some(line) = chars.get(..index) {
+        blank(&mut out, line);
     }
-    Ok(out.into_iter().collect())
+    // Where the code not yet added to `out` starts.
+    let mut code = index;
+    while index < chars.len() {
+        let read = token(&chars, index).and_then(|token| match token {
+            Token::Code(end) => Some(end),
+            Token::Hidden(end) => {
+                out.extend(chars.get(code..index)?);
+                blank(&mut out, chars.get(index..end)?);
+                code = end;
+                Some(end)
+            }
+        });
+        let Some(end) = read else {
+            let before = chars.iter().take(index).filter(|ch| **ch == '\n');
+            let line = before.count().saturating_add(1);
+            lgwks_std::trace::debug!(line, "a comment or literal is not closed");
+            return Err(Unclosed { line });
+        };
+        index = end;
+    }
+    out.extend(chars.iter().skip(code));
+    Ok(out)
 }
 
 /// Whether an attribute's text gates its item on `test`: `cfg(test)`, or a

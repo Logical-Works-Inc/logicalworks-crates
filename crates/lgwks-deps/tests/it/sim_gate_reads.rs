@@ -115,6 +115,68 @@ fn the_unbroken_checkout_passes_every_gate() -> TestResult {
     Ok(())
 }
 
+/// A plain file in `crates/`, as a file manager leaves one, is no crate and no fault: no
+/// gate that reads `crates/` answers otherwise for it.
+#[test]
+fn a_plain_file_among_the_crates_changes_no_verdict() -> TestResult {
+    let scratch = Scratch::new("gate-reads-stray")?;
+    let root = scratch.path();
+    workspace(root)?;
+    for directory in ["docs", "crates/lgwks-std/src"] {
+        fs::create_dir_all(root.join(directory))?;
+    }
+    for (path, text) in [
+        (
+            "README.md",
+            "# Demo\n\nA demo.\n\n## Crates\n\n\
+             | `demo` | - | [docs](https://docs.rs/demo) | One. |\n\
+             | `lgwks_std` | - | [docs](https://docs.rs/lgwks_std) | Two. |\n",
+        ),
+        ("docs/README.md", "# Docs\n\n## Documentation\n"),
+        ("crates/demo/README.md", "# Demo\n"),
+        ("crates/lgwks-std/src/lib.rs", "fn std_case() {}\n"),
+        (
+            "crates/lgwks-std/Cargo.toml",
+            "[package]\nname = \"lgwks_std\"\nversion = \"0.1.0\"\n\
+             repository = \"https://example.com/demo\"\n",
+        ),
+        (
+            "Cargo.toml",
+            "[workspace]\nmembers = [\"crates/demo\", \"crates/lgwks-std\"]\n",
+        ),
+    ] {
+        fs::write(root.join(path), text)?;
+    }
+    let mut gates = CRATE_GATES.to_vec();
+    gates.push((env!("CARGO_BIN_EXE_llms-txt"), &[]));
+    let passing = gates.len();
+    // These two refuse this small tree for what it lacks, once they have read `crates/`.
+    gates.push((env!("CARGO_BIN_EXE_check-doc-citations"), &[]));
+    #[cfg(feature = "lgwks")]
+    gates.push((env!("CARGO_BIN_EXE_check-docs"), &[]));
+    let verdicts = || -> Result<Vec<Output>, Box<dyn Error>> {
+        let mut found = Vec::new();
+        for &(program, arguments) in &gates {
+            found.push(run(program, arguments, root)?);
+        }
+        Ok(found)
+    };
+    let before = verdicts()?;
+    for output in before.iter().take(passing) {
+        assert!(output.status.success(), "the control: {output:?}");
+    }
+    fs::write(root.join("crates/.DS_Store"), "not a crate\n")?;
+    for ((gate, was), is) in gates.iter().zip(before).zip(verdicts()?) {
+        assert_eq!(is.status, was.status, "{gate:?}: {is:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&is.stderr),
+            String::from_utf8_lossy(&was.stderr),
+            "{gate:?}"
+        );
+    }
+    Ok(())
+}
+
 /// A `crates` that is missing or is a file holds no crate to pass.
 #[test]
 fn sim_a_missing_or_misplaced_crates_directory_is_refused_by_name() -> TestResult {
@@ -250,6 +312,59 @@ fn sim_a_raw_c_string_hides_no_code_from_either_gate() -> TestResult {
     Ok(())
 }
 
+/// A comment between `#!` and its bracket leaves an attribute, not a shell's line, so the
+/// rest of that line is judged and a string opened on it still closes.
+#[test]
+fn sim_an_attribute_behind_a_comment_is_read_as_code() -> TestResult {
+    let scratch = Scratch::new("gate-reads-shebang")?;
+    workspace(scratch.path())?;
+    let source = scratch.path().join("crates/demo/src/lib.rs");
+    let (std_first, arguments) = CRATE_GATES[3];
+    fs::write(
+        &source,
+        "#!/**/[allow(unused)] pub fn shown() {}\nfn real_case() {}\n",
+    )?;
+    refuses(
+        std_first,
+        arguments,
+        scratch.path(),
+        &["1 public declaration(s)"],
+    )?;
+    fs::write(&source, "#!/**/[doc = \"\none\"]\nfn real_case() {}\n")?;
+    for (program, arguments) in CRATE_GATES {
+        let output = run(program, arguments, scratch.path())?;
+        assert!(
+            output.status.success(),
+            "{program} {arguments:?}: {output:?}"
+        );
+    }
+    Ok(())
+}
+
+/// A header names the same table with and without quotes, so a quoted `lane` still runs.
+#[test]
+fn sim_a_quoted_table_header_is_not_passed_over() -> TestResult {
+    let scratch = Scratch::new("gate-reads-quoted")?;
+    workspace(scratch.path())?;
+    let table = scratch.path().join("scripts/gate-lanes.toml");
+    for header in ["[[\"lane\"]]", "[['lane']]", "[[ \"l\\u0061ne\" ]]"] {
+        fs::write(
+            &table,
+            format!(
+                "{header}\nid = \"hidden\"\nsurfaces = \"local\"\nbuiltin = \"suppressions\"\n"
+            ),
+        )?;
+        let output = run(
+            env!("CARGO_BIN_EXE_ci-local"),
+            &["--list", "--root"],
+            scratch.path(),
+        )?;
+        let shown = String::from_utf8_lossy(&output.stdout);
+        assert!(shown.contains("hidden"), "{header}: {output:?}");
+    }
+    Ok(())
+}
+
 /// A literal nothing closes hides the rest of its file, so the file is refused.
 #[test]
 fn sim_a_literal_nothing_closes_is_refused_by_file_and_line() -> TestResult {
@@ -297,6 +412,7 @@ fn sim_a_malformed_toml_line_is_refused_by_file_and_line() -> TestResult {
     for (program, arguments, file) in readers {
         for bad in [
             "required false",
+            "required = 0false",
             "needs = [\"one\",",
             "command = \"never closed",
             "[[lane",

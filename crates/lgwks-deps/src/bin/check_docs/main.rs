@@ -129,6 +129,15 @@ impl fmt::Display for CheckError {
     }
 }
 
+impl From<listing::Unread> for CheckError {
+    fn from(unread: listing::Unread) -> Self {
+        Self::Io {
+            path: unread.path,
+            cause: unread.cause,
+        }
+    }
+}
+
 impl std::error::Error for CheckError {
     /// The operating system's error.
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
@@ -448,10 +457,7 @@ fn execute(
         path: root.to_path_buf(),
         cause,
     };
-    let pages = prose::pages(root).map_err(|unread| CheckError::Io {
-        path: unread.path,
-        cause: unread.cause,
-    })?;
+    let pages = prose::pages(root)?;
     let added = match base {
         Some(base) => Some(lgwks_ast::hunks::added_since(root, base, "*.md").map_err(read_error)?),
         None => None,

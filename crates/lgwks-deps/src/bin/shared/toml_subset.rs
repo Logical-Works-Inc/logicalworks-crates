@@ -3,7 +3,9 @@
 //!
 //! It reads tables, array-of-tables headers, `key = value` lines, strings (basic,
 //! literal, and their multi-line forms), arrays by their strings, and every other
-//! value as text. It does not refuse a key or a table written twice.
+//! value as text. It does not refuse a key or a table written twice, an inline table
+//! may span lines and end in a comma as TOML v1.1.0 has it, and a table spelled as a
+//! dotted key or an inline value stays an entry of the table it stands in.
 //! One reader serves every binary that includes this file, so a fix to it is a
 //! fix to all of them. A line it cannot read refuses the file: a gate that skipped it
 //! would judge entries nobody saw.
@@ -22,7 +24,7 @@ pub(crate) enum Value {
 
 /// One `key = value` line.
 pub(crate) struct Entry {
-    /// The key as written, with surrounding quotes removed.
+    /// The key, its parts without their quotes and joined by dots.
     pub(crate) key: String,
     /// The value.
     pub(crate) value: Value,
@@ -30,7 +32,9 @@ pub(crate) struct Entry {
 
 /// One table or array-of-tables element.
 pub(crate) struct Table {
-    /// The header's path, e.g. `dependencies` or `target.'cfg(unix)'.dependencies`.
+    /// The header's path, e.g. `dependencies` or `target.'cfg(unix)'.dependencies`: its
+    /// parts joined by dots, quoted only where a part is no bare key, so that every
+    /// spelling of a header is one path.
     pub(crate) path: String,
     /// Whether the header was `[[path]]`.
     pub(crate) array: bool,
@@ -103,6 +107,121 @@ enum Shape {
     List,
     /// A number, a boolean, a date or an inline table.
     Raw,
+}
+
+/// Whether `text` is digits of `radix`, with single underscores between them.
+fn is_digits(text: &str, radix: u32) -> bool {
+    text.split('_')
+        .all(|run| !run.is_empty() && run.chars().all(|ch| ch.is_digit(radix)))
+}
+
+/// `text` without the one sign it may start with.
+fn unsigned(text: &str) -> &str {
+    match text.strip_prefix(['+', '-']) {
+        Some(rest) => rest,
+        None => text,
+    }
+}
+
+/// Whether `word` is a TOML integer or float.
+fn is_number(word: &str) -> bool {
+    for (prefix, radix) in [("0x", 16), ("0o", 8), ("0b", 2)] {
+        if let Some(digits) = word.strip_prefix(prefix) {
+            return is_digits(digits, radix);
+        }
+    }
+    let size = unsigned(word);
+    if matches!(size, "inf" | "nan") {
+        return true;
+    }
+    let (mantissa, exponent) = match size.split_once(['e', 'E']) {
+        Some((mantissa, exponent)) => (mantissa, Some(exponent)),
+        None => (size, None),
+    };
+    let (whole, fraction) = match mantissa.split_once('.') {
+        Some((whole, fraction)) => (whole, Some(fraction)),
+        None => (mantissa, None),
+    };
+    is_digits(whole, 10)
+        && (whole == "0" || !whole.starts_with('0'))
+        && fraction.is_none_or(|digits| is_digits(digits, 10))
+        && exponent.is_none_or(|digits| is_digits(unsigned(digits), 10))
+}
+
+/// The numbers of `text`, which `separator` parts into exactly `N` runs of the `widths`.
+fn fields<const N: usize>(text: &str, separator: char, widths: [usize; N]) -> Option<[u32; N]> {
+    let mut parts = text.split(separator);
+    let mut found = [0_u32; N];
+    for (slot, width) in found.iter_mut().zip(widths) {
+        let part = parts.next()?;
+        if part.len() != width {
+            return None;
+        }
+        for ch in part.chars() {
+            *slot = slot.checked_mul(10)?.checked_add(ch.to_digit(10)?)?;
+        }
+    }
+    parts.next().is_none().then_some(found)
+}
+
+/// Whether `text` is a day of the calendar, `YYYY-MM-DD`.
+fn is_date(text: &str) -> bool {
+    let Some([year, month, day]) = fields(text, '-', [4, 2, 2]) else {
+        return false;
+    };
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    let last = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if leap => 29,
+        2 => 28,
+        _ => return false,
+    };
+    (1..=last).contains(&day)
+}
+
+/// Whether `text` is a time of day, `HH:MM:SS` and a fraction or none.
+fn is_time(text: &str) -> bool {
+    let (clock, fraction) = match text.split_once('.') {
+        Some((clock, fraction)) => (clock, Some(fraction)),
+        None => (text, None),
+    };
+    // A leap second is second 60.
+    fields(clock, ':', [2, 2, 2])
+        .is_some_and(|[hour, minute, second]| hour < 24 && minute < 60 && second <= 60)
+        && fraction
+            .is_none_or(|digits| !digits.is_empty() && digits.bytes().all(|ch| ch.is_ascii_digit()))
+}
+
+/// Whether `word` is a TOML date, time, or date and time with an offset or none.
+fn is_moment(word: &str) -> bool {
+    let Some((date, time)) = word.split_once(['T', 't', ' ']) else {
+        return is_date(word) || is_time(word);
+    };
+    let time = if let Some(utc) = time.strip_suffix(['Z', 'z']) {
+        utc
+    } else if let Some((time, offset)) = time.split_once(['+', '-']) {
+        let known = fields(offset, ':', [2, 2]);
+        if !known.is_some_and(|[hour, minute]| hour < 24 && minute < 60) {
+            return false;
+        }
+        time
+    } else {
+        time
+    };
+    is_date(date) && is_time(time)
+}
+
+/// One part of a header path as [`Table::path`] spells it.
+fn header_part(part: String) -> String {
+    let bare = |ch: char| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-');
+    if !part.is_empty() && part.chars().all(bare) {
+        part
+    } else if part.contains('\'') {
+        format!("{part:?}")
+    } else {
+        format!("'{part}'")
+    }
 }
 
 /// The cursor over one file.
@@ -283,8 +402,8 @@ impl Reader {
         self.refuse(start, "a string that is not closed")
     }
 
-    /// A key, dotted or not, with the quotes of its parts removed.
-    fn key(&mut self) -> Result<String, Malformed> {
+    /// The parts of a key, dotted or not, without their quotes.
+    fn key(&mut self) -> Result<Vec<String>, Malformed> {
         let mut parts = Vec::new();
         loop {
             self.spaces();
@@ -308,7 +427,7 @@ impl Reader {
             }
             self.spaces();
             if !self.eat(".") {
-                return Ok(parts.join("."));
+                return Ok(parts);
             }
         }
     }
@@ -329,7 +448,7 @@ impl Reader {
 
     /// A key and the `=` after it.
     fn assigned(&mut self) -> Result<String, Malformed> {
-        let key = self.key()?;
+        let key = self.key()?.join(".");
         if !self.eat("=") {
             return self.refuse(self.at, "a key without `=`");
         }
@@ -408,11 +527,7 @@ impl Reader {
             word.push(ch);
             self.skip(1);
         }
-        let unsigned = word.trim_start_matches(['+', '-']);
-        if matches!(unsigned, "inf" | "nan")
-            || matches!(word.as_str(), "true" | "false")
-            || unsigned.starts_with(|ch: char| ch.is_ascii_digit())
-        {
+        if matches!(word.as_str(), "true" | "false") || is_number(&word) || is_moment(&word) {
             return Ok(Shape::Raw);
         }
         self.refuse(start, "no value TOML defines")
@@ -435,6 +550,11 @@ pub(crate) fn read_tables(text: &str) -> Result<Vec<Table>, Malformed> {
         at: 0,
         comments: Vec::new(),
     };
+    // A comment that a bare carriage return ends would hide the line after it.
+    let control = |ch: &char| ch.is_ascii_control() && !matches!(*ch, '\t' | '\n');
+    if let Some(at) = reader.chars.iter().position(control) {
+        return reader.refuse(at, "a control character TOML does not allow");
+    }
     let mut tables = Vec::new();
     let mut table = Table {
         path: String::new(),
@@ -453,9 +573,8 @@ pub(crate) fn read_tables(text: &str) -> Result<Vec<Table>, Malformed> {
                 reader.skip(1);
             }
             let start = reader.at;
-            reader.comments.clear();
-            reader.key()?;
-            let path = reader.written(start);
+            let parts = reader.key()?.into_iter().map(header_part);
+            let path = parts.collect::<Vec<_>>().join(".");
             if !reader.eat(if array { "]]" } else { "]" }) {
                 return reader.refuse(start, "a table header that is not closed");
             }
@@ -565,12 +684,148 @@ mod tests {
             ("[]", 3),
             ("[lane] id = 1", 3),
             ("]", 3),
+            ("[ [lane]]", 3),
+            ("a = \"\u{1}\"", 3),
+            ("# one\ra = 1", 3),
         ] {
             let read = read_tables(&format!("first = 1\n# note\n{bad}"));
             assert_eq!(read.err().map(|found| found.line), Some(line), "{bad:?}");
         }
         let deep = format!("a = {}{}", "[".repeat(100_000), "]".repeat(100_000));
         assert!(read_tables(&deep).is_err(), "nesting is bounded");
+    }
+
+    /// A bare value is one of TOML v1.0.0's integers, floats, booleans or date-times
+    /// ("Integer" to "Local Time"), whole, and nothing that only starts like one.
+    #[test]
+    fn a_bare_value_is_held_to_the_toml_grammar() -> Result<(), Malformed> {
+        for sound in [
+            "0",
+            "+0",
+            "-17",
+            "1_000",
+            "0xDEAD_beef",
+            "0x00",
+            "0o755",
+            "0b1101_0110",
+            "0.0",
+            "-0.1",
+            "3.14_15",
+            "5e+22",
+            "1e06",
+            "-2E-2",
+            "6.6_2e-3_4",
+            "inf",
+            "+inf",
+            "-nan",
+            "true",
+            "false",
+            "1979-05-27T07:32:00Z",
+            "1979-05-27t00:32:00.999999-07:00",
+            "1979-05-27 07:32:00z",
+            "1979-05-27T07:32:00",
+            "2024-02-29",
+            "2000-02-29",
+            "1979-12-31",
+            "07:32:00",
+            "23:59:60.5",
+        ] {
+            let table = top(&format!("a = {sound} # note\n"))?;
+            assert_eq!(raw(&table, "a"), Some(sound));
+        }
+        for bad in [
+            "1abc",
+            "0x",
+            "1.2.3",
+            "++1",
+            "+-1",
+            "1__0",
+            "0false",
+            "1true",
+            "_1",
+            "1_",
+            "01",
+            "-01",
+            "00",
+            "+0x1",
+            "0X1",
+            "0xg",
+            "0x_1",
+            "0b2",
+            "0o8",
+            "1.",
+            ".1",
+            "1._0",
+            "1_.0",
+            "1.0_",
+            "01.0",
+            "1e",
+            "1e+",
+            "1e1.0",
+            "1e1e1",
+            "++inf",
+            "infinity",
+            "Inf",
+            "NaN",
+            "True",
+            "1:2",
+            "1979-05-27T",
+            "1979-5-27",
+            "1979-13-01",
+            "1979-00-01",
+            "1979-05-00",
+            "1979-04-31",
+            "1979-02-29",
+            "1900-02-29",
+            "79-05-27",
+            "1979-05-27-01",
+            "1979-05-27T07:32",
+            "1979-05-27T24:00:00",
+            "1979-05-27T07:60:00",
+            "1979-05-27T07:32:61",
+            "1979-05-27T07:32:00.",
+            "1979-05-27T07:32:00+7:00",
+            "1979-05-27T07:32:00+24:00",
+            "1979-05-27T07:32:00ZZ",
+            "1979-05-27Z",
+            "07:32",
+            "07:32:00Z",
+            "07:32:00+01:00",
+            "1979-05-27 7:32:00",
+            "+07:32:00",
+        ] {
+            assert!(read_tables(&format!("a = {bad}\n")).is_err(), "{bad:?}");
+        }
+        Ok(())
+    }
+
+    /// One header path has one spelling, whatever quotes the file puts on its parts.
+    #[test]
+    fn a_header_part_keeps_quotes_only_where_it_needs_them() -> Result<(), Malformed> {
+        for (header, path) in [
+            ("[\"lane\"]", "lane"),
+            ("['lane']", "lane"),
+            ("[ \"a\" . 'b-c' . \"d\\u005f1\" ]", "a.b-c.d_1"),
+            (
+                "[target.\"cfg(unix)\".'dependencies']",
+                "target.'cfg(unix)'.dependencies",
+            ),
+            (
+                "[target.'cfg(unix)'.dependencies]",
+                "target.'cfg(unix)'.dependencies",
+            ),
+            ("[\"a.b\"]", "'a.b'"),
+            ("[\"\"]", "''"),
+            ("[\"it's\"]", "\"it's\""),
+        ] {
+            let read = read_tables(header)?;
+            assert_eq!(
+                read.last().map(|table| table.path.as_str()),
+                Some(path),
+                "{header}"
+            );
+        }
+        Ok(())
     }
 
     /// The spellings TOML v1.0.0 allows and the gates' files may take up.
