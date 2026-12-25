@@ -25,9 +25,10 @@ debug line, and its `on` handler never ran. ADR 0025 had already put commands on
    at most. An effect the host refuses unrun is heard of at once, ahead of those still out.
 
    **A command starts after the other effects returned in front of it in its message have ended,** as before, so audit
-   then pay holds. While it waits it holds a place of the effect pool and no thread. It takes a place of the command
-   pool when its turn comes; if there is none it is answered `503` then, as at a full pool, and past its deadline it
-   is not run. A refused effect does not hold it. A command with nothing in front of it runs beside whatever its
+   then pay holds. While it waits it holds no thread, and a place among the waiting commands. Those have the two
+   ceilings of `CommandLimits` to themselves, so a tenant allowed one of each can still pay after an audit. It takes a
+   place of the command pool when its turn comes; if there is none it is answered `503` then, as at a full pool. Past
+   its deadline it is not run. A refused effect does not hold it. A command with nothing in front of it runs beside whatever its
    tenant has out.
 3. **Two orders are given up, because each is the stall itself.** A request can be served before the effects of the
    requests before it are answered. And a request's reply goes out before its own effects have run: a client can hear
@@ -70,6 +71,8 @@ debug line, and its `on` handler never ran. ADR 0025 had already put commands on
 - **A command beside the effects in front of it.** It could pay, answer and commit before its audit had run.
 - **A place in the command pool from hand-over.** Four tenants with slow asks could take all 1,024, and every other
   tenant would hear `503` while the threads were idle.
+- **A place in the effect pool while it waits.** A tenant allowed one effect has given it to the audit, so its payment
+  would hear `503` every time.
 - **Later answers sent down the refusals' lane, to keep them in order.** Nothing would bound their bytes there.
 - **A larger mailbox.** It moves the size at which an answer is lost.
 - **Queueing every answer whatever the mailbox holds.** The permits bound the count, but at 2 MiB each not the memory.
@@ -84,8 +87,10 @@ debug line, and its `on` handler never ran. ADR 0025 had already put commands on
   the effect, and replies from its `on` handler.
 - A `Provider::dispatch` that waits an hour, for a timer or a person, holds its tenant's later effects, any command
   returned after it, and one thread. That command's deadline counts from hand-over, so it can lapse as it waits, and it
-  keeps its place among the effects until its turn. So a command after an effect can hear `503` for want of room in
-  either pool, and slow effects can still fill the pool of effects.
+  keeps its place until its turn. So a command after an effect can hear `503` twice over: with too many waiting, and
+  with no place at its turn. Slow effects of enough tenants can fill the pool of effects, and the places to wait.
+- A client told `503` for a command must retry with its key: the effects in front of that command may have run, and
+  they run again.
 - Refusals from the pools can take a mailbox past its bound, by as many as the pools' permits. Until the worker has
   brought it below again, new requests hear `503`.
 - A pool thread that a fault ends is not replaced while the host lives, and the effect it ran is not heard of.

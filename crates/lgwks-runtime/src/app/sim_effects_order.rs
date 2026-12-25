@@ -185,8 +185,8 @@ fn sim_effects_neighbour_waiting_commands_leave_room_for_those_that_can_run() ->
     let (host, gate, log) = till(CommandLimits::new(4, 4, 2, LONG))?;
     let mut behind = Vec::new();
     for tenant in ["a", "b"] {
-        // The second command is past the tenant's own two places, and is told at once.
-        behind.push(order(&host, tenant, "ask:audit pay:one pay:over")?);
+        // The last command is past the tenant's own two places, and is told at once.
+        behind.push(order(&host, tenant, "ask:audit pay:one pay:two pay:over")?);
     }
     gate.arrived(2)?;
     let mut told = Vec::new();
@@ -202,28 +202,38 @@ fn sim_effects_neighbour_waiting_commands_leave_room_for_those_that_can_run() ->
     }
     settled(&*host);
     for tenant in ["a", "b"] {
-        assert_eq!(heard(&host, tenant)?, "unavailable|audit|one");
+        // The two run beside each other, so either may be heard first.
+        let said = heard(&host, tenant)?;
+        assert!(
+            ["unavailable|audit|one|two", "unavailable|audit|two|one"].contains(&&*said),
+            "{said}"
+        );
     }
     host.close();
     Ok(())
 }
 
-/// Pins which pool a waiting command is charged to: the effects', whose one place the
-/// ask in front of it has. A command with nothing in front of it still runs.
+/// Catches a waiting command charged to the effects it waits for, or to the commands
+/// that can run: a tenant allowed one of each could then never pay after an audit.
 #[test]
-fn sim_effects_order_a_waiting_command_takes_its_place_from_the_effects() -> Outcome {
+fn sim_effects_order_a_tenant_with_one_place_can_pay_after_an_audit() -> Outcome {
     let (host, gate, log) = till(CommandLimits::new(1, 1, 1, LONG))?;
-    let first = order(&host, "a", "ask:audit pay:one")?;
-    let told = answered(&first)?;
+    let first = order(&host, "a", "ask:audit pay:one pay:over")?;
     gate.arrived(1)?;
     let beside = answered(&order(&host, "b", "pay:two")?);
     let early = ran(&log)?;
     gate.open()?;
-    assert_eq!(told.status(), 503, "the one place is taken");
     assert_eq!(beside?.into_body(), b"two");
     assert_eq!(early, ["two"], "while the audit is still held");
+    assert_eq!(answered(&first)?.into_body(), b"one");
     settled(&*host);
-    assert_eq!(heard(&host, "a")?, "unavailable|audit");
+    assert_eq!(heard(&host, "a")?, "unavailable|audit|one");
+    for _ in 0..20 {
+        let paid = answered(&order(&host, "a", "ask:audit pay:one")?)?;
+        assert_eq!((paid.status(), paid.into_body()), (200, b"one".to_vec()));
+        settled(&*host);
+    }
+    assert_eq!(ran(&log)?.len(), 43);
     host.close();
     Ok(())
 }

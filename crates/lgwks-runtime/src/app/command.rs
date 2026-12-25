@@ -42,7 +42,8 @@ impl CommandLimits {
     ///
     /// The other effects have a pool with the same three bounds and no deadline. There
     /// a tenant has one thread at most, so `threads` is how many tenants' effects run
-    /// at once. A command that waits for the effects in front of it counts there.
+    /// at once. Commands that wait for the effects in front of them are counted apart
+    /// from both, up to `waiting` and `per_tenant` again.
     ///
     /// # Examples
     ///

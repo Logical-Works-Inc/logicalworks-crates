@@ -12,9 +12,10 @@
 //! - Commands of one tenant run beside each other. Its other effects run one at a
 //!   time, in the order its log gave them, and so take one thread at most.
 //! - A command that follows other effects of its message waits for them to end, so a
-//!   handler that audits and then pays never pays first. It waits on a place of the
-//!   effect pool and no thread, and takes a place of the command pool when its turn
-//!   comes, so what waits never keeps out a command that could run. With no place then
+//!   handler that audits and then pays never pays first. It holds no thread, and a
+//!   place among the waiting commands, which have ceilings of their own. When its turn
+//!   comes it takes a place of the command pool for that one, so what waits keeps out
+//!   neither a command that could run nor the effects it waits for. With no place then
 //!   it is answered as at a full pool ([`Pool::hand_after`]).
 //! - A command queued past the deadline is not run, since whoever waited on it has
 //!   heard `504`. Another effect has no deadline.
@@ -134,6 +135,15 @@ struct Permits {
 }
 
 impl Permits {
+    /// The ceilings of `limits`, with nothing out.
+    fn of(limits: &CommandLimits) -> Arc<Self> {
+        Arc::new(Self {
+            held: Mutex::new(Held::default()),
+            waiting: limits.waiting,
+            per_tenant: limits.per_tenant,
+        })
+    }
+
     /// Charge one effect to `tenant`, or `None` past either ceiling.
     fn admit(permits: &Arc<Self>, tenant: &str) -> Option<Permit> {
         let Ok(mut held) = permits.held.lock() else {
@@ -260,9 +270,10 @@ impl Drop for Ticket {
     }
 }
 
-/// What a client hears when its command finds no place.
+/// What a client hears when its command finds no place. It speaks of the command
+/// alone, since the effects returned in front of it may have run.
 pub(super) const FULL: &[u8] =
-    b"the command queue is full and nothing ran; retry with the request's key";
+    b"there is no room for the command and it did not run; retry with the request's key";
 
 /// What waits for the effect of its tenant before it to end.
 enum Behind {
@@ -312,6 +323,11 @@ struct PoolCore {
     queue: Mailbox<Ticket>,
     /// The ceilings charged before an effect queues or waits here.
     permits: Arc<Permits>,
+    /// The ceilings on this pool's commands that wait for effects of another. They are
+    /// apart from `permits`, or slow effects would keep out commands that could run,
+    /// and apart from the effects', or a tenant with one place there could never have a
+    /// command run after an effect.
+    behind: Arc<Permits>,
     /// The effects that wait for their tenant's turn, and the commands among them.
     turns: Mutex<Turns>,
     /// Who serves them.
@@ -371,7 +387,7 @@ impl PoolCore {
         }
     }
 
-    /// Keep `ticket`, a command of `pool` with a place here, until what its tenant has
+    /// Keep `ticket`, a command of `pool` with a place among those that wait, until what its tenant has
     /// here has ended. It comes back when the tenant has nothing here.
     fn follow(&self, ticket: Ticket, pool: &Arc<Self>) -> Option<Ticket> {
         let Ok(mut turns) = self.turns.lock() else {
@@ -583,11 +599,8 @@ impl Pool {
         let pool = Self {
             core: Arc::new(PoolCore {
                 queue: Mailbox::new(limits.waiting),
-                permits: Arc::new(Permits {
-                    held: Mutex::new(Held::default()),
-                    waiting: limits.waiting,
-                    per_tenant: limits.per_tenant,
-                }),
+                permits: Permits::of(limits),
+                behind: Permits::of(limits),
                 turns: Mutex::new(Turns::new()),
                 provider,
                 feed,
@@ -633,7 +646,7 @@ impl Pool {
     ///
     /// The request itself, past the host's or the tenant's ceiling.
     pub(super) fn hand<'tenant>(&self, request: Request<'tenant>) -> Result<(), Request<'tenant>> {
-        let ticket = self.ticket(request)?;
+        let ticket = self.ticket(request, &self.core.permits)?;
         if let Some(ticket) = self.core.take_turn(ticket) {
             self.core.enqueue(ticket);
         }
@@ -641,28 +654,32 @@ impl Pool {
     }
 
     /// [`Pool::hand`] for a command that must not start before the effects its tenant
-    /// has on `effects` have ended. Until then it is charged to `effects`, and it takes
-    /// a place here as its turn comes, or is answered then if there is none. Its
-    /// deadline counts from now, as its client's does.
+    /// has on `effects` have ended. Until then it is charged to the commands that wait,
+    /// and it takes a place here as its turn comes, or is answered then if there is
+    /// none. Its deadline counts from now, as its client's does.
     ///
     /// # Errors
     ///
-    /// The request itself, past the host's or the tenant's ceiling on `effects`.
+    /// The request itself, past the host's or the tenant's ceiling on waiting commands.
     pub(super) fn hand_after<'tenant>(
         &self,
         request: Request<'tenant>,
         effects: &Self,
     ) -> Result<(), Request<'tenant>> {
-        let ticket = effects.ticket(request)?;
+        let ticket = self.ticket(request, &self.core.behind)?;
         if let Some(ticket) = effects.core.follow(ticket, &self.core) {
             self.core.start(ticket);
         }
         Ok(())
     }
 
-    /// `request` with its place taken, or the request back past a ceiling.
-    fn ticket<'tenant>(&self, request: Request<'tenant>) -> Result<Ticket, Request<'tenant>> {
-        let Some(permit) = Permits::admit(&self.core.permits, request.tenant) else {
+    /// `request` with a place of `places` taken, or the request back past a ceiling.
+    fn ticket<'tenant>(
+        &self,
+        request: Request<'tenant>,
+        places: &Arc<Permits>,
+    ) -> Result<Ticket, Request<'tenant>> {
+        let Some(permit) = Permits::admit(places, request.tenant) else {
             lgwks_std::trace::debug!(tenant = %request.tenant, "app: a pool ceiling refused this request");
             return Err(request);
         };

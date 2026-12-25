@@ -461,10 +461,10 @@ where
     /// the same three bounds.
     ///
     /// Past a bound a command is answered `503`, and another effect
-    /// [`EffectResult::Refused`] naming `app.pool`. A command that waits for the effects
-    /// in front of it counts as one of them, and its deadline runs. It takes a place
-    /// among the commands when its turn comes, and is answered `503` then if there is
-    /// none. Each pool costs its threads for as long as the app serves, 32 by default.
+    /// [`EffectResult::Refused`] naming `app.pool`. Commands that wait for the effects
+    /// in front of them are counted apart, under the same two ceilings, and their
+    /// deadline runs. Each takes a place among the running commands when its turn
+    /// comes, and is answered `503` then if there is none. Each pool costs its threads for as long as the app serves, 32 by default.
     ///
     /// # Examples
     ///
