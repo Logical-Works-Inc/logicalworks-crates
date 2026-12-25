@@ -4,8 +4,8 @@
 //! why there is none. A pool thread waits for room in a full mailbox, for so long.
 //! What no longer fits after that, or never could, becomes a refusal, which goes into
 //! the mailbox whatever it holds. So a tenant hears of its effects in the order they
-//! ended, lost answers included. An effect that never ran is owed as a refusal on a
-//! lane beside the mailbox. Only a closed host tells nobody.
+//! ended, lost answers included. An effect the worker refused is owed as a refusal on
+//! a lane beside the mailbox. Only a closed host tells nobody.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Weak};
@@ -94,11 +94,11 @@ where
         host
     }
 
-    /// Tell the tenant that its effect was refused, without waiting. The caller has
-    /// counted the refusal against the tenant.
-    pub(super) fn owe(&self, answer: Answer) {
+    /// Tell the tenant that its effect was refused, without waiting. `room` bounds the
+    /// refusal, or with none the caller has counted it against the tenant.
+    pub(super) fn owe(&self, answer: Answer, room: Option<Room>) {
         if let Some(host) = self.host(&answer.tenant, &answer.seat) {
-            self.owe_through(&host, answer, None);
+            self.owe_through(&host, answer, room);
         }
         self.refused.fetch_add(1, Ordering::Release);
     }
@@ -199,6 +199,10 @@ where
             cap,
             "app: an effect ran and its answer was lost; its handler is told"
         );
+    }
+
+    fn refuse(&self, answer: Answer, room: Room) {
+        self.owe(answer, Some(room));
     }
 
     fn unfed(&self) {

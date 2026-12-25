@@ -478,6 +478,8 @@ struct Deaf;
 
 impl Feedback for Deaf {
     fn feed(&self, _answer: Answer, _room: Room) {}
+
+    fn refuse(&self, _answer: Answer, _room: Room) {}
 }
 
 /// Catches the threads of one pool left behind when the app's next step at start

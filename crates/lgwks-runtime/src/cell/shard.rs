@@ -85,7 +85,7 @@ impl Filing {
         if out.is_empty() {
             return;
         }
-        cell.held.retain(|held| !held.is_settled());
+        cell.held.retain(|held| !held.is_released());
         for slot in &out {
             slot.watch(&self.settled);
         }
@@ -208,7 +208,7 @@ impl<S, M> TenantCell<S, M> {
     /// Whether a command of this tenant still waits on its answer. A settled
     /// reply is forgotten.
     fn in_flight(&mut self) -> bool {
-        self.held.retain(|slot| !slot.is_settled());
+        self.held.retain(|slot| !slot.is_released());
         !self.held.is_empty()
     }
 
@@ -217,7 +217,7 @@ impl<S, M> TenantCell<S, M> {
     /// requests it has out, and one more. Every command of one request's chain
     /// holds the same slot, so a slot already held is not recorded again.
     fn hold(&mut self, slot: Arc<ReplySlot>) {
-        self.held.retain(|held| !held.is_settled());
+        self.held.retain(|held| !held.is_released());
         if self.held.iter().any(|held| Arc::ptr_eq(held, &slot)) {
             return;
         }
@@ -457,6 +457,25 @@ mod tests {
         }
         cell.hold(reply());
         assert_eq!(cell.held.len(), 1, "answered replies were kept");
+    }
+
+    /// Catches a tenant dropped for a newcomer once its client was told, while the
+    /// refusal its handler is owed is still on its way.
+    #[test]
+    fn an_early_answer_keeps_the_tenants_place_until_the_slot_completes() {
+        let mut filing = Filing::new();
+        let mut cell = stateful();
+        let early = reply();
+        filing.hold(&mut cell, Arc::clone(&early));
+        early.answer_early(Response::new(502, Vec::new()));
+        assert!(early.is_settled(), "the client is told");
+        filing.file(&mut cell, true);
+        assert_eq!(cell.filed, Filed::Parked);
+        assert!(!filing.settled.load(Ordering::Acquire));
+        answer(&early);
+        assert!(filing.settled.load(Ordering::Acquire));
+        filing.file(&mut cell, true);
+        assert_eq!(cell.filed, Filed::Index);
     }
 
     #[test]

@@ -267,6 +267,10 @@ impl Feedback for Tally {
             lgwks_std::trace::debug!("sim: the tally is full");
         }
     }
+
+    fn refuse(&self, answer: Answer, room: Room) {
+        self.feed(answer, room);
+    }
 }
 
 /// A command for the pool alone, held open by `slot`.
@@ -345,6 +349,10 @@ impl Feedback for ClosesItsPool {
             pool.close();
         }
         seat.slot.complete(said(200, b"closed"));
+    }
+
+    fn refuse(&self, answer: Answer, room: Room) {
+        self.feed(answer, room);
     }
 }
 

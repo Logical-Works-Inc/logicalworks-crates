@@ -13,7 +13,7 @@
 //! It is bounded by who may push there, which [`Mailbox::push_owed`] states.
 
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -35,7 +35,14 @@ pub(crate) struct Mailbox<J> {
     owing: AtomicBool,
     /// Whether an answer waits for room, written under the lock, so a worker nobody
     /// waits on takes no lock between the messages of a batch.
+    ///
+    /// An answer writes this and then reads `serving`; a worker writes `serving` and
+    /// then reads this. Both use one total order (`SeqCst`), so at least one sees the
+    /// other, and no answer sleeps beside a place it did not see.
     awaited: AtomicBool,
+    /// Jobs of the batch the worker took last that it has not ended. They count
+    /// against the bound with the queue. Only the worker writes it.
+    serving: AtomicUsize,
 }
 
 /// What a mailbox holds.
@@ -49,16 +56,16 @@ struct Inner<J> {
     /// How many takers are parked on the work bell, so a push rings it only when
     /// someone is listening.
     parked: usize,
-    /// Jobs of the batch the worker took last and may still be serving; they
-    /// count against the bound with the queue until the next take.
-    serving: usize,
     /// Pushes refused as full since a counting take last read them.
     full: u64,
     /// Jobs owed whatever the queue holds, in arrival order.
     owed: VecDeque<J>,
-    /// Answers waiting for room. Each outranks a new submission, or a flood of
-    /// those would take every place that frees.
-    waiting: usize,
+    /// The answers waiting for room, oldest first, by the number each drew. Each
+    /// outranks a new submission, or a flood of those would take every place that
+    /// frees. The threads that feed answers bound it.
+    waiting: VecDeque<u64>,
+    /// The number the next answer draws.
+    drawn: u64,
 }
 
 /// Why a push did not queue. The job travels back so the caller decides what
@@ -81,17 +88,24 @@ impl<J> Mailbox<J> {
                 queue: VecDeque::new(),
                 closed: false,
                 parked: 0,
-                serving: 0,
                 full: 0,
                 owed: VecDeque::new(),
-                waiting: 0,
+                waiting: VecDeque::new(),
+                drawn: 0,
             }),
             room: Condvar::new(),
             work: Condvar::new(),
             bound: bound.max(1),
             owing: AtomicBool::new(false),
             awaited: AtomicBool::new(false),
+            serving: AtomicUsize::new(0),
         }
+    }
+
+    /// The jobs admitted and not ended: what the bound counts.
+    fn held(&self, inner: &Inner<J>) -> usize {
+        let serving = self.serving.load(Ordering::SeqCst);
+        inner.queue.len().saturating_add(serving)
     }
 
     /// Lock the mailbox, or `None` when a holder panicked under it.
@@ -119,8 +133,8 @@ impl<J> Mailbox<J> {
             lgwks_std::trace::debug!(bound = self.bound, "cell: a push met a closed mailbox");
             return Err(PushRefused::Closed(job));
         }
-        let held = inner.queue.len().saturating_add(inner.serving);
-        if held.saturating_add(inner.waiting) >= self.bound {
+        let held = self.held(&inner);
+        if held.saturating_add(inner.waiting.len()) >= self.bound {
             inner.full = inner.full.saturating_add(1);
             lgwks_std::trace::debug!(held, bound = self.bound, "cell: a push met a full mailbox");
             return Err(PushRefused::Full(job));
@@ -134,8 +148,8 @@ impl<J> Mailbox<J> {
         Ok(())
     }
 
-    /// Queue `job`, waiting at most `patience` for room, ahead of every new
-    /// submission.
+    /// Queue `job`, waiting at most `patience` for room, behind the answers that came
+    /// before it and ahead of every new submission.
     ///
     /// # Errors
     ///
@@ -146,19 +160,21 @@ impl<J> Mailbox<J> {
             return Err(PushRefused::Poisoned(job));
         };
         let began = Instant::now();
-        inner.waiting = inner.waiting.saturating_add(1);
-        self.awaited.store(true, Ordering::Release);
+        let mine = inner.drawn;
+        inner.drawn = inner.drawn.wrapping_add(1);
+        inner.waiting.push_back(mine);
+        self.awaited.store(true, Ordering::SeqCst);
         loop {
             if inner.closed {
-                self.wait_ends(&mut inner);
+                self.wait_ends(&mut inner, mine);
                 lgwks_std::trace::debug!(
                     bound = self.bound,
                     "cell: an answer met a closed mailbox"
                 );
                 return Err(PushRefused::Closed(job));
             }
-            if inner.queue.len().saturating_add(inner.serving) < self.bound {
-                self.wait_ends(&mut inner);
+            if inner.waiting.front() == Some(&mine) && self.held(&inner) < self.bound {
+                self.wait_ends(&mut inner, mine);
                 inner.queue.push_back(job);
                 drop(inner);
                 self.work.notify_one();
@@ -166,7 +182,7 @@ impl<J> Mailbox<J> {
             }
             let left = patience.saturating_sub(began.elapsed());
             if left.is_zero() {
-                self.wait_ends(&mut inner);
+                self.wait_ends(&mut inner, mine);
                 inner.full = inner.full.saturating_add(1);
                 lgwks_std::trace::debug!(bound = self.bound, "cell: no room came for an answer");
                 return Err(PushRefused::Full(job));
@@ -184,21 +200,28 @@ impl<J> Mailbox<J> {
         }
     }
 
-    /// One answer waits no more.
-    fn wait_ends(&self, inner: &mut Inner<J>) {
-        inner.waiting = inner.waiting.saturating_sub(1);
-        self.awaited.store(inner.waiting > 0, Ordering::Release);
+    /// The answer that drew `mine` waits no more. The next in line looks again, since
+    /// it may have slept through a bell while it was not the first.
+    fn wait_ends(&self, inner: &mut Inner<J>, mine: u64) {
+        inner.waiting.retain(|drawn| *drawn != mine);
+        let more = !inner.waiting.is_empty();
+        self.awaited.store(more, Ordering::SeqCst);
+        if more {
+            self.room.notify_all();
+        }
     }
 
     /// Give back the places of the batch in service but for the `left` jobs not yet
-    /// served, when an answer waits for one. A worker calls it after each job, or a
-    /// long batch would keep an answer out however fast the worker goes.
+    /// served. A worker calls it after each job, or a long batch would keep an answer
+    /// out however fast the worker goes. It takes the lock only when an answer waits.
     pub(super) fn make_room(&self, left: usize) {
-        if !self.awaited.load(Ordering::Acquire) {
+        self.serving.fetch_min(left, Ordering::SeqCst);
+        if !self.awaited.load(Ordering::SeqCst) {
             return;
         }
-        if let Some(mut inner) = self.lock() {
-            inner.serving = inner.serving.min(left);
+        // Taken and let go, so the bell cannot fall between an answer's look and its
+        // sleep.
+        if let Some(inner) = self.lock() {
             drop(inner);
             self.room.notify_all();
         }
@@ -207,8 +230,8 @@ impl<J> Mailbox<J> {
     /// Queue `job` whatever the queue holds, behind all that is there. It counts
     /// against the bound, so nothing else is queued until the queue is below it.
     ///
-    /// It is for the refusal that stands for a lost answer, which must reach its tenant
-    /// in that answer's place. Each brings the permit of its effect, kept until the
+    /// It is for the refusal a pool sends for a lost answer or a command it did not run,
+    /// which must reach its tenant in that answer's place. Each brings the permit of its effect, kept until the
     /// worker takes it, so the pools' ceilings bound how many there are.
     ///
     /// # Errors
@@ -270,7 +293,13 @@ impl<J> Mailbox<J> {
     /// Whether an answer waits for room, for a sim that must act once one does.
     #[cfg(test)]
     pub(super) fn is_awaited(&self) -> bool {
-        self.lock().is_some_and(|inner| inner.waiting > 0)
+        self.lock().is_some_and(|inner| !inner.waiting.is_empty())
+    }
+
+    /// Whether the owed lane holds anything, for a sim of what goes there.
+    #[cfg(test)]
+    pub(super) fn is_owing(&self) -> bool {
+        self.owing.load(Ordering::Acquire)
     }
 
     /// Whether the mailbox is closed, for a sim that must act once it is.
@@ -303,7 +332,7 @@ impl<J> Mailbox<J> {
                 );
                 return Err(CellError::Closed);
             }
-            if inner.queue.len().saturating_add(inner.serving) < self.bound {
+            if self.held(&inner) < self.bound {
                 inner.queue.push_back(job);
                 drop(inner);
                 self.work.notify_one();
@@ -337,12 +366,12 @@ impl<J> Mailbox<J> {
             lgwks_std::trace::warn!(bound = self.bound, "cell: a worker met a poisoned mailbox");
             return Err(CellError::Poisoned { what: "mailbox" });
         };
-        inner.serving = 0;
+        self.serving.store(0, Ordering::SeqCst);
         self.room.notify_all();
         loop {
             if !inner.queue.is_empty() {
                 core::mem::swap(&mut inner.queue, batch);
-                inner.serving = batch.len();
+                self.serving.store(batch.len(), Ordering::SeqCst);
                 return Ok(true);
             }
             if !inner.owed.is_empty() {
@@ -489,6 +518,46 @@ mod tests {
         }
         assert!(mailbox.take_batch(&mut batch)?);
         assert_eq!(batch, [3, 5, 6]);
+        Ok(())
+    }
+
+    /// Catches room that a batch has made and an answer cannot see, because nobody
+    /// waited when it was made: the answer is lost beside free places.
+    #[test]
+    fn room_a_batch_made_before_an_answer_came_is_seen() -> Result<(), CellError> {
+        let mailbox = Mailbox::new(3);
+        for job in [0, 1, 2] {
+            assert!(mailbox.try_push(job).is_ok());
+        }
+        let mut batch = VecDeque::new();
+        assert!(mailbox.take_batch(&mut batch)?);
+        assert!(mailbox.push_within(3, Duration::ZERO).is_err(), "all held");
+        mailbox.make_room(1);
+        for job in [4, 5] {
+            assert!(mailbox.push_within(job, Duration::ZERO).is_ok());
+        }
+        assert!(mailbox.push_within(6, Duration::ZERO).is_err(), "no more");
+        Ok(())
+    }
+
+    /// Catches an answer that takes the place an older one has waited for.
+    #[test]
+    fn answers_get_room_in_the_order_they_came() -> Result<(), CellError> {
+        for _ in 0..200 {
+            let mailbox = Mailbox::new(1);
+            assert!(mailbox.try_push("first").is_ok());
+            let mut batch = VecDeque::new();
+            assert!(mailbox.take_batch(&mut batch)?);
+            std::thread::scope(|scope| {
+                let waits = scope.spawn(|| mailbox.push_within("older", PATIENCE));
+                while !mailbox.is_awaited() {
+                    std::thread::yield_now();
+                }
+                mailbox.make_room(0);
+                assert!(mailbox.push_within("newer", Duration::ZERO).is_err());
+                assert!(matches!(waits.join(), Ok(Ok(()))));
+            });
+        }
         Ok(())
     }
 

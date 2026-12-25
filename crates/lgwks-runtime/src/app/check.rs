@@ -206,6 +206,7 @@ where
             authenticator: None,
             commands: super::CommandLimits::default(),
             patience: super::ANSWER_PATIENCE,
+            tenants: crate::ecs::MAX_TENANTS,
             budget: None,
             observer: None,
             observe_clock: None,

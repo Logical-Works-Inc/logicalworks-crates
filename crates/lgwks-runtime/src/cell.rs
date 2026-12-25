@@ -522,7 +522,7 @@ pub(crate) struct EffectCounts {
     /// Answers of the app's provider, queued for their `on` handlers.
     pub(crate) answered: u64,
     /// Answers the host made in the provider's place, for want of a cap, budget,
-    /// provider or room, and those a closing host had nobody to tell.
+    /// provider, room or time, and those a closing host had nobody to tell.
     pub(crate) refused: u64,
 }
 

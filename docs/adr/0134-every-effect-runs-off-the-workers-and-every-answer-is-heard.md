@@ -19,13 +19,16 @@ debug line, and its `on` handler never ran. ADR 0025 had already put commands on
 ## Decision
 
 1. **One pool mechanism, two pools.** `app::pool` serves commands and all other effects. An app has a pool for each,
-   so slow asks cannot use up the threads a held request needs. `CommandLimits` sets the size of both.
+   so slow asks use up neither the threads nor the places a held request needs. `CommandLimits` sets the size of both.
 2. **The effects of one tenant keep their order.** Those that are not commands run one at a time, in log order, and
    what became of them is folded in that order, a lost answer's refusal in its place. One tenant so takes one thread
-   at most. An effect the host refuses unrun is heard of at once, ahead of those still out. **A command starts after
-   the other effects returned in front of it in its message have ended,** as before, so audit then pay holds. Its
-   place in the command pool is taken at hand-over, it holds no thread while it waits, and a refused effect does not
-   hold it. A command with nothing in front of it runs beside whatever its tenant has out.
+   at most. An effect the host refuses unrun is heard of at once, ahead of those still out.
+
+   **A command starts after the other effects returned in front of it in its message have ended,** as before, so audit
+   then pay holds. While it waits it holds a place of the effect pool and no thread. It takes a place of the command
+   pool when its turn comes; if there is none it is answered `503` then, as at a full pool, and past its deadline it
+   is not run. A refused effect does not hold it. A command with nothing in front of it runs beside whatever its
+   tenant has out.
 3. **Two orders are given up, because each is the stall itself.** A request can be served before the effects of the
    requests before it are answered. And a request's reply goes out before its own effects have run: a client can hear
    `202` before the approval it speaks of is parked, or `200` before a send that a kill then loses. A handler whose
@@ -34,13 +37,13 @@ debug line, and its `on` handler never ran. ADR 0025 had already put commands on
 4. **The worker never waits.** Past a ceiling the effect does not run, and its handler hears `Refused` naming
    `app.pool`. A command there answers `503`, as ADR 0025 says.
 5. **An answer waits for room, then becomes a refusal.** A pool thread waits up to 1 s, ahead of new submissions, and
-   each message the worker ends makes room for one answer, so a long batch keeps none out. After that the handler
-   hears `Refused` naming `app.mailbox`, and for an answer past 2 MiB, `app.answer`. In both cases the effect ran. The
-   names follow `app.budget`, so a handler reads one kind of answer for all.
-6. **A refusal cannot be refused for room.** One that stands for a lost answer goes to the back of the mailbox, past
-   its bound, and keeps the permit of its effect until the worker takes it. One the worker makes goes on a lane beside
-   the mailbox, which the worker empties by eight after each message, and counts against its tenant. At 1,024 the
-   tenant's requests are answered `503`. At 4,096, which only a handler that answers a refusal with several more
+   each message the worker ends makes room for the answer that came first, so a long batch keeps none out. Then the
+   handler hears `Refused` naming `app.mailbox`, and for an answer past 2 MiB, `app.answer`. In both cases the effect
+   ran. The names follow `app.budget`, so a handler reads one kind of answer for all.
+6. **A refusal cannot be refused for room.** One a pool makes, for a lost answer or a command it did not run, goes to
+   the back of the mailbox, past its bound, and keeps its permit until the worker takes it. One the worker makes goes
+   beside the mailbox, which the worker empties by eight after each message, and counts against its tenant. At 1,024
+   the tenant's requests are answered `503`. At 4,096, which only a handler that answers a refusal with several more
    refused effects can reach, one is dropped with a warning, and counted.
 7. **A panic stays on its pool thread.** It is caught there and answered `Unavailable`. The effect is never tried
    again, and the drop of the payload is caught too. No worker ends, so it no longer counts towards the 64 crashes of
@@ -50,7 +53,8 @@ debug line, and its `on` handler never ran. ADR 0025 had already put commands on
    thread that waits on it. A closing pool answers its queued commands `503`, and one that waits for an effect once
    that ends. It runs every other effect it had taken, because nobody would learn that it did not. Answers then have
    no reader. They are counted as refused.
-9. **A tenant with an effect out keeps its place in its shard,** as one with a command out does.
+9. **A tenant with an effect out keeps its place in its shard,** as one with a command out does, until the answer or
+   refusal is folded. A client told early of a lost answer does not end it.
 10. **An app with neither a provider nor an approval store starts no effect pool.** Others pay its threads, 32 unless
    set.
 
@@ -64,6 +68,8 @@ debug line, and its `on` handler never ran. ADR 0025 had already put commands on
 - **A reply held until its request's effects have run.** It keeps the old meaning of a `200`, and makes every client
   wait on every notice. `Effect::Command` already says which effect a reply waits for.
 - **A command beside the effects in front of it.** It could pay, answer and commit before its audit had run.
+- **A place in the command pool from hand-over.** Four tenants with slow asks could take all 1,024, and every other
+  tenant would hear `503` while the threads were idle.
 - **Later answers sent down the refusals' lane, to keep them in order.** Nothing would bound their bytes there.
 - **A larger mailbox.** It moves the size at which an answer is lost.
 - **Queueing every answer whatever the mailbox holds.** The permits bound the count, but at 2 MiB each not the memory.
@@ -77,8 +83,10 @@ debug line, and its `on` handler never ran. ADR 0025 had already put commands on
   can be found by `Host::decide`. An app that relied on either returns a command after the effect, or as
   the effect, and replies from its `on` handler.
 - A `Provider::dispatch` that waits an hour, for a timer or a person, holds its tenant's later effects, any command
-  returned after it, and one thread. That command's deadline counts from hand-over, so it can lapse as it waits.
-- Refusals of lost answers can take a mailbox past its bound, by as many as the pools' permits. Until the worker has
+  returned after it, and one thread. That command's deadline counts from hand-over, so it can lapse as it waits, and it
+  keeps its place among the effects until its turn. So a command after an effect can hear `503` for want of room in
+  either pool, and slow effects can still fill the pool of effects.
+- Refusals from the pools can take a mailbox past its bound, by as many as the pools' permits. Until the worker has
   brought it below again, new requests hear `503`.
 - A pool thread that a fault ends is not replaced while the host lives, and the effect it ran is not heard of.
 - An app that set `command_limits` for its commands now has its other effects held to the same numbers.
@@ -103,7 +111,8 @@ that section puts in the command pool is now in `app/pool.rs`, for both pools. B
 
 - `crates/lgwks-runtime/src/app/sim_effects.rs`, one simulation for each decision from 2 to 8 and 10, and the load run.
 - `a_default_tenant_with_an_effect_out_keeps_its_place_until_it_is_answered` holds decision 9.
-- `crates/lgwks-runtime/src/app/sim_effects_order.rs` holds the order of decisions 2 and 3, room within a batch, a close
-  behind an effect, and a dying pool thread. `tests/it/app_approvals.rs` holds the approval a reply speaks of.
-- `cell::mailbox::tests` holds the rank of a waiting answer, room within a batch and the owed lane.
+- `crates/lgwks-runtime/src/app/sim_effects_order.rs` holds the order of decisions 2 and 3, and the places a waiting
+  command takes. It also holds room within a batch, a close behind an effect, a dying pool thread, and the place of a
+  tenant whose answer was lost. `tests/it/app_approvals.rs` holds the approval a reply speaks of.
+- `cell::mailbox::tests` holds the order of waiting answers, room within a batch and the owed lane.
 - INV-APP-EFFECT-1 to INV-APP-EFFECT-5 and INV-APP-PANIC-1 in `crates/lgwks-runtime/src/rt/serve/INVARIANTS.md`.
