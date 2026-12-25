@@ -56,8 +56,8 @@
 //! A document changed under a live store is found by its identity, length or
 //! modification time, and the store's next attempt writes the whole of what it
 //! holds over it: the change is lost, and no conflict reported after it is. A
-//! change that leaves all three as they were is not seen, and the conflicts
-//! reported after it are missing at the next open.
+//! change that leaves all three as they were is not seen, and every conflict
+//! since the last applied write is then missing at the next open.
 //!
 //! # Bounds
 //!

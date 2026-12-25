@@ -154,16 +154,14 @@ impl Permits {
             Some(count) => *count,
             None => 0,
         };
-        if held.total >= permits.waiting || mine >= permits.per_tenant {
-            lgwks_std::trace::debug!(
-                tenant,
-                mine,
-                total = held.total,
-                "app: an effect is past its ceiling"
-            );
+        let total = held.total;
+        if total >= permits.waiting || mine >= permits.per_tenant {
+            // Outside the lock, which a subscriber that panics would break for everyone.
+            drop(held);
+            lgwks_std::trace::debug!(tenant, mine, total, "app: an effect is past its ceiling");
             return None;
         }
-        held.total = held.total.saturating_add(1);
+        held.total = total.saturating_add(1);
         held.by_tenant.insert(tenant.into(), mine.saturating_add(1));
         drop(held);
         Some(Permit {
@@ -270,10 +268,10 @@ impl Drop for Ticket {
     }
 }
 
-/// What a client hears when its command finds no place. It speaks of the command
-/// alone, since the effects returned in front of it may have run.
+/// What a client hears when its command, or an effect in front of it, finds no place. It
+/// speaks of the command alone, since effects returned in front of it may have run.
 pub(super) const FULL: &[u8] =
-    b"there is no room for the command and it did not run; retry with the request's key";
+    b"the host is full and the command did not run; retry with the request's key";
 
 /// What waits for the effect of its tenant before it to end.
 enum Behind {

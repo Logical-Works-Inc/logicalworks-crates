@@ -80,7 +80,7 @@ takes it below 128 leaves less than a full ring, and it is refused.
 Where a file has no identity or no modification time, each conflict writes the document. A change that leaves all three
 values equal is not seen. A file system may give a freed file number out again at once, so a second holder that replaces
 the document twice can cause that. So can an edit in place that keeps the length and falls in the same clock tick or
-restores the time. The conflicts that follow are then missing at the next open, which still succeeds. If a
+restores the time. Every conflict since the last applied write is then missing at the next open, which succeeds. If a
 device refuses both a sync and the cut that takes the line back, a reopen may count a conflict that was reported as
 failed. A write of the document whose directory sync fails may be found at the next open, as before.
 

@@ -420,25 +420,29 @@ fn sim_effects_wrong_order_one_tenants_effects_run_one_at_a_time_in_order() -> O
 fn sim_effects_neighbour_a_full_pool_refuses_at_once_and_recovers() -> Outcome {
     let gate = Arc::new(Gate::default());
     let host = asking(held_at(&gate, &Arc::default()))
-        .command_limits(CommandLimits::new(1, 3, 2, LONG))
+        .command_limits(CommandLimits::new(1, 12, 8, LONG))
         .start(1, 64)?;
-    answered(&post(&host, "noisy", "one two three")?)?;
+    // A message has at most eight effects, and here its reply is one of them.
+    answered(&post(&host, "noisy", "a b c d e f g")?)?;
+    answered(&post(&host, "noisy", "h")?)?;
+    assert_eq!(heard(&host, "noisy")?, "", "eight places");
+    answered(&post(&host, "noisy", "over")?)?;
     assert_eq!(
         heard(&host, "noisy")?,
         "refused app.pool",
         "its own ceiling"
     );
-    answered(&post(&host, "quiet", "four")?)?;
+    answered(&post(&host, "quiet", "i j k l")?)?;
     answered(&post(&host, "third", "five")?)?;
     assert_eq!(heard(&host, "third")?, "refused app.pool", "the host's");
     gate.open()?;
     settled(&*host);
-    assert_eq!(heard(&host, "noisy")?, "refused app.pool|one|two");
-    assert_eq!(heard(&host, "quiet")?, "four");
+    assert_eq!(heard(&host, "noisy")?, "refused app.pool|a|b|c|d|e|f|g|h");
+    assert_eq!(heard(&host, "quiet")?, "i|j|k|l");
     answered(&post(&host, "third", "six")?)?;
     settled(&*host);
     assert_eq!(heard(&host, "third")?, "refused app.pool|six");
-    assert_eq!(tally(&host), (6, 4, 2));
+    assert_eq!(tally(&host), (15, 13, 2));
     host.close();
     Ok(())
 }

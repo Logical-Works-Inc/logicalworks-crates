@@ -355,6 +355,18 @@ where
 /// What a refusal names when an effect's pool has no room. The effect never ran.
 const POOL_CAP: &str = "app.pool";
 
+/// What became of the effects in front of a command in its message.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Ahead {
+    /// None is out: a command starts at once.
+    Nothing,
+    /// Some may be out: a command waits for them.
+    Out,
+    /// One found no room and never ran: no command after it runs, or a host under load
+    /// would pay without the audit it was told to write first.
+    Crowded,
+}
+
 /// A provider that leaves an approval nobody decided yet in a store.
 ///
 /// The park is decidable through [`Host::decide`](crate::task::Host::decide) over
@@ -486,12 +498,12 @@ where
         Ok(pool)
     }
 
-    /// Hand `effect` to its pool, or owe its handler the reason it was not run. With
-    /// `follows`, a command starts only once the tenant's other effects have ended.
-    /// Answers whether the effect pool took it.
-    fn dispatch(&self, outbox: &mut Outbox, effect: Effect, follows: bool) -> bool {
+    /// Hand `effect` to its pool, or owe its handler the reason it was not run. What
+    /// is `ahead` of a command decides whether it runs, and when. Answers what is ahead
+    /// of the next effect.
+    fn dispatch(&self, outbox: &mut Outbox, effect: Effect, ahead: Ahead) -> Ahead {
         let Some(reply_to) = effect.reply_to().cloned() else {
-            return false;
+            return ahead;
         };
         self.answers.dispatched();
         let command = matches!(effect, Effect::Command { .. });
@@ -502,11 +514,16 @@ where
                 client: false,
             },
         };
+        if command && ahead == Ahead::Crowded {
+            seat.settle(503, FULL);
+            self.refuse(outbox, reply_to, EffectResult::Unavailable, seat);
+            return ahead;
+        }
         let pool = match self.admit(outbox.tenant(), &effect) {
             Ok(pool) => pool,
             Err(refusal) => {
                 self.refuse(outbox, reply_to, refusal, seat);
-                return false;
+                return ahead;
             }
         };
         let request = Request {
@@ -524,22 +541,30 @@ where
             reply_to,
             seat,
         };
-        let handed = match self.effects.as_ref().filter(|_| command && follows) {
+        let handed = match self
+            .effects
+            .as_ref()
+            .filter(|_| command && ahead == Ahead::Out)
+        {
             Some(effects) => pool.hand_after(request, effects),
             None => pool.hand(request),
         };
         let Err(back) = handed else {
-            return !command;
+            return match ahead {
+                Ahead::Nothing if !command => Ahead::Out,
+                Ahead::Nothing | Ahead::Out | Ahead::Crowded => ahead,
+            };
         };
         let (reply_to, seat) = (back.reply_to, back.seat);
         if command {
             seat.settle(503, FULL);
             self.refuse(outbox, reply_to, EffectResult::Unavailable, seat);
+            ahead
         } else {
             let refusal = EffectResult::Refused(Cap::new(POOL_CAP));
             self.refuse(outbox, reply_to, refusal, seat);
+            Ahead::Crowded
         }
-        false
     }
 
     /// Owe the handler of `reply_to` the `result` of an effect that did not run.
@@ -568,9 +593,12 @@ where
         // subscriber, can have ended a worker on an effect. Whether a pool took it
         // is not known, so it is answered as unavailable and never handed on again.
         let lost = outbox.cut_off();
-        // Whether a command must wait for an effect in front of it. The worker that
-        // ended knew what it had handed over, and this one does not, so it waits.
-        let mut follows = lost.is_some();
+        // The worker that ended knew what it had handed over, and this one does not, so
+        // a command waits.
+        let mut ahead = match lost {
+            Some(_) => Ahead::Out,
+            None => Ahead::Nothing,
+        };
         if let Some(lost) = lost {
             lgwks_std::trace::warn!(
                 tenant = outbox.tenant(),
@@ -589,7 +617,7 @@ where
             self.refuse(outbox, lost.reply_to, EffectResult::Unavailable, seat);
         }
         while let Some(effect) = outbox.next() {
-            follows |= self.dispatch(outbox, effect, follows);
+            ahead = self.dispatch(outbox, effect, ahead);
         }
         outbox.delivery()
     }

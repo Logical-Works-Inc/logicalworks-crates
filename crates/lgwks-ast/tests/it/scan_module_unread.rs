@@ -205,6 +205,9 @@ fn every_spelling_of_a_crate_root_in_a_manifest_is_read() -> TestResult {
         ("[lib]\npath = \"src/root.in\"\n", true),
         ("lib = { \"path\" = 'src/root.in' }\n", true),
         ("[package]\nbuild=\"src/root.in\"\n", true),
+        ("[lib]\npath = \"\"\"\nsrc/root.in\"\"\"\n", true),
+        ("[lib]\npath = '''\r\nsrc/root.in'''\n", true),
+        ("[lib]\npath = \"\"\"\\\n   src/root.in\"\"\"\n", true),
         (
             "[lib]\npath = \"src/lib.rs\"\n[dependencies]\na = { path = \"src\" }\n",
             false,

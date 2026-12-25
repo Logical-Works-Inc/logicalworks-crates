@@ -149,6 +149,14 @@ fn unescaped(text: &str) -> String {
     read
 }
 
+/// A string of a manifest without the line break its first line may be, which TOML
+/// drops after `"""`, or after a backslash with the blanks that follow.
+fn on_one_line(part: &str) -> &str {
+    let text = part.strip_prefix('\\').unwrap_or(part);
+    let breaks = text.trim_start_matches([' ', '\t', '\r']).starts_with('\n');
+    if breaks { text.trim_start() } else { part }
+}
+
 /// Whether the text before a string of a manifest makes it the value of a `path`
 /// or a `build`, whichever table that is in. A quoted key is the string before
 /// that. A longer key that ends in one of the two (`config-path`) is another.
@@ -244,6 +252,7 @@ impl Tree {
         for text in [text, &unescaped(text)] {
             let (mut earlier, mut before) = ("", "");
             for part in text.split(['"', '\'']).filter(|part| !part.is_empty()) {
+                let part = on_one_line(part);
                 if is_rust(Path::new(part)) {
                     self.named_roots.insert(normal(&at.join(part)));
                 } else if is_target(earlier, before) {

@@ -2,10 +2,13 @@
 
 use std::time::Duration;
 
+use crate::cell::MAX_EFFECTS_PER_APPLY;
+
 /// The most threads one pool starts.
 const MAX_THREADS: usize = 256;
 
-/// The most commands one host may hold, queued and running.
+/// The most commands one host may hold, queued and running. As many again may wait
+/// behind other effects.
 const MAX_WAITING: usize = 65_536;
 
 /// The bounds commands and other effects run under, each kind on a pool of its own.
@@ -42,7 +45,8 @@ impl CommandLimits {
     ///
     /// The other effects have a pool with the same three bounds and no deadline. There
     /// a tenant has one thread at most, so `threads` is how many tenants' effects run
-    /// at once. Commands that wait for the effects in front of them are counted apart
+    /// at once, and both ceilings are at least 8, the most effects one message has.
+    /// Commands that wait for the effects in front of them are counted apart
     /// from both, up to `waiting` and `per_tenant` again.
     ///
     /// # Examples
@@ -64,6 +68,16 @@ impl CommandLimits {
             waiting: held,
             per_tenant: per_tenant.clamp(1, held),
             deadline,
+        }
+    }
+
+    /// These bounds for the effects that are not commands. Each ceiling holds one whole
+    /// message, or a host with nothing out would refuse part of what one handler returns.
+    pub(super) fn for_effects(self) -> Self {
+        Self {
+            waiting: self.waiting.max(MAX_EFFECTS_PER_APPLY),
+            per_tenant: self.per_tenant.max(MAX_EFFECTS_PER_APPLY),
+            ..self
         }
     }
 

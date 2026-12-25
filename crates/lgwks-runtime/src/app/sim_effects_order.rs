@@ -157,23 +157,57 @@ fn sim_effects_order_a_command_waits_for_the_effects_in_front_of_it() -> Outcome
     Ok(())
 }
 
-/// Catches a command held behind an effect that was refused and never ran, for want
-/// of a cap or of room.
+/// Catches a command held behind an effect that was refused for want of a cap, which
+/// never ran and never will.
 #[test]
-fn sim_effects_order_a_refused_effect_holds_no_command() -> Outcome {
-    let (host, gate, log) = till(CommandLimits::new(1, 8, 1, LONG))?;
+fn sim_effects_order_an_effect_without_its_cap_holds_no_command() -> Outcome {
+    let (host, _, log) = till(CommandLimits::new(1, 8, 1, LONG))?;
     let no_cap = order(&host, "a", "net:example pay:one")?;
     assert_eq!(answered(&no_cap)?.into_body(), b"one");
-    answered(&post(&host, "a", "held")?)?;
+    settled(&*host);
+    assert_eq!(ran(&log)?, ["one"]);
+    host.close();
+    Ok(())
+}
+
+/// Catches a payment that runs although the host had no room for the audit in front of
+/// it. Every later command of the message is held to it too, and later requests are not.
+#[test]
+fn sim_effects_order_a_command_after_an_effect_with_no_room_is_not_run() -> Outcome {
+    let (host, gate, log) = till(CommandLimits::new(1, 64, 1, LONG))?;
+    // Eight places, however small the limits. The reply is an effect of each message too.
+    answered(&post(&host, "a", "a b c d e f g")?)?;
+    answered(&post(&host, "a", "h")?)?;
     gate.arrived(1)?;
-    let no_room = order(&host, "a", "ask:late pay:two")?;
-    let told = answered(&no_room);
+    let crowded = answered(&order(&host, "a", "ask:late net:example pay:one pay:two")?);
+    let beside = answered(&order(&host, "a", "pay:alone")?);
     let early = ran(&log)?;
     gate.open()?;
-    assert_eq!(told?.into_body(), b"two");
-    assert_eq!(early, ["one", "two"], "while the ask is still held");
+    assert_eq!(crowded?.status(), 503);
+    assert_eq!(beside?.into_body(), b"alone");
+    assert_eq!(early, ["alone"], "while the asks are still held");
     settled(&*host);
-    assert_eq!(ran(&log)?, ["one", "two", "held"]);
+    assert_eq!(ran(&log)?.len(), 9);
+    let paid = order(&host, "a", "ask:late pay:one")?;
+    assert_eq!(answered(&paid)?.into_body(), b"one", "once there is room");
+    host.close();
+    Ok(())
+}
+
+/// Catches a host with nothing out that refuses part of one message, because its limits
+/// are smaller than what a handler may return.
+#[test]
+fn sim_effects_order_an_idle_host_has_room_for_a_whole_message() -> Outcome {
+    let (host, gate, log) = till(CommandLimits::new(1, 1, 1, LONG))?;
+    gate.open()?;
+    let words = ["a", "b", "c", "d", "e", "f", "g"];
+    let message = format!("ask:{} pay:one", words.join(" ask:"));
+    for _ in 0..10 {
+        assert_eq!(answered(&order(&host, "a", &message)?)?.into_body(), b"one");
+        settled(&*host);
+    }
+    let wanted: Vec<&str> = words.into_iter().chain(["one"]).collect();
+    assert_eq!(ran(&log)?, wanted.repeat(10));
     host.close();
     Ok(())
 }

@@ -28,8 +28,9 @@ debug line, and its `on` handler never ran. ADR 0025 had already put commands on
    then pay holds. While it waits it holds no thread, and a place among the waiting commands. Those have the two
    ceilings of `CommandLimits` to themselves, so a tenant allowed one of each can still pay after an audit. It takes a
    place of the command pool when its turn comes; if there is none it is answered `503` then, as at a full pool. Past
-   its deadline it is not run. A refused effect does not hold it. A command with nothing in front of it runs beside whatever its
-   tenant has out.
+   its deadline it is not run. An effect in front of it refused for its cap or the budget does not hold it. One
+   refused for room does: the command is answered `503` and not run, or a host under load would pay without the audit.
+   A command with nothing in front of it runs beside whatever its tenant has out.
 3. **Two orders are given up, because each is the stall itself.** A request can be served before the effects of the
    requests before it are answered. And a request's reply goes out before its own effects have run: a client can hear
    `202` before the approval it speaks of is parked, or `200` before a send that a kill then loses. A handler whose
@@ -90,11 +91,12 @@ debug line, and its `on` handler never ran. ADR 0025 had already put commands on
   keeps its place until its turn. So a command after an effect can hear `503` twice over: with too many waiting, and
   with no place at its turn. Slow effects of enough tenants can fill the pool of effects, and the places to wait.
 - A client told `503` for a command must retry with its key: the effects in front of that command may have run, and
-  they run again.
+  they run again. The place to wait is free once the handler has heard, so a retry at once can meet a `503` again.
 - Refusals from the pools can take a mailbox past its bound, by as many as the pools' permits. Until the worker has
   brought it below again, new requests hear `503`.
 - A pool thread that a fault ends is not replaced while the host lives, and the effect it ran is not heard of.
-- An app that set `command_limits` for its commands now has its other effects held to the same numbers.
+- An app that set `command_limits` for its commands now has its other effects held to the same numbers. Both ceilings
+  on those are at least 8, the most effects a message has, so a host with nothing out never refuses part of one.
 - An effect's permit lasts until its answer is folded, so a slow worker makes the pool look fuller.
 - A stuck worker with a full mailbox can hold every pool thread, for 1 s for each answer meant for it.
 - A close waits for each call in progress, as it did on the workers.

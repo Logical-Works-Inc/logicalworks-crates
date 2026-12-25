@@ -449,8 +449,9 @@ where
     ///
     /// The approval is parked off the worker, once the provider has left it open, so
     /// `decide` may not find it yet when the client hears the reply returned beside it.
-    /// It is there when the effect's `on` handler hears, and when an
-    /// [`Effect::Command`] returned after it starts.
+    /// It is there when the effect's `on` handler hears that it is unavailable, and when
+    /// an [`Effect::Command`] returned after it starts, unless a cap or the budget
+    /// refused the approval.
     #[must_use]
     pub fn approvals(mut self, store: RunStore) -> Self {
         self.approvals = Some(store);
@@ -458,13 +459,15 @@ where
     }
 
     /// Run commands under `limits`, and every other effect on a pool of its own with
-    /// the same three bounds.
+    /// the same three bounds, but room for at least the 8 effects one message may have.
     ///
     /// Past a bound a command is answered `503`, and another effect
-    /// [`EffectResult::Refused`] naming `app.pool`. Commands that wait for the effects
+    /// [`EffectResult::Refused`] naming `app.pool`. A command after such a refusal in its
+    /// message is not run either, and is answered `503`. Commands that wait for the effects
     /// in front of them are counted apart, under the same two ceilings, and their
     /// deadline runs. Each takes a place among the running commands when its turn
-    /// comes, and is answered `503` then if there is none. Each pool costs its threads for as long as the app serves, 32 by default.
+    /// comes, and is answered `503` then if there is none.
+    /// Each pool costs its threads for as long as the app serves, 32 by default.
     ///
     /// # Examples
     ///
@@ -693,13 +696,13 @@ where
             Some(provider) => provider,
             None => Arc::new(NoProvider),
         };
-        let pool = |name: &str, provider: Arc<dyn Provider>| {
+        let pool = |name: &str, limits: CommandLimits, provider: Arc<dyn Provider>| {
             let feed: Arc<dyn pool::Feedback> = Arc::<Answers<S>>::clone(&answers);
-            Pool::start(name, &self.commands, provider, feed)
+            Pool::start(name, &limits, provider, feed)
                 .or_else(|cause| refused(AppError::Spawn { cause }))
         };
         let commands = match runs_commands {
-            true => Some(pool("command", Arc::clone(&provider))?),
+            true => Some(pool("command", self.commands, Arc::clone(&provider))?),
             false => None,
         };
         let service: Arc<dyn Provider> = match self.approvals {
@@ -707,7 +710,7 @@ where
             None => provider,
         };
         let effects = match serves {
-            true => Some(pool("effect", service)?),
+            true => Some(pool("effect", self.commands.for_effects(), service)?),
             false => None,
         };
         let ledger = self
