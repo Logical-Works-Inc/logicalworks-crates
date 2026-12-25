@@ -372,6 +372,11 @@ impl Lexed {
     }
 }
 
+/// Every file of `source`, read and lexed.
+fn lexed(source: &[PathBuf]) -> Result<Vec<Lexed>, AuditError> {
+    source.iter().map(|path| Lexed::read(path)).collect()
+}
+
 /// Scans one crate's files, recording findings and reached edges.
 fn scan_crate(
     repo: &Path,
@@ -516,10 +521,7 @@ fn audit_repository(repo: &Path) -> Result<Audit, AuditError> {
         .iter()
         .map(|(name, member)| (member.directory_name.clone(), name.clone()))
         .collect();
-    let lexed = source
-        .iter()
-        .map(|path| Lexed::read(path))
-        .collect::<Result<Vec<Lexed>, AuditError>>()?;
+    let lexed = lexed(&source)?;
     let mut by_crate: BTreeMap<String, Vec<&Lexed>> = members
         .keys()
         .map(|name| (name.clone(), Vec::new()))
@@ -568,7 +570,7 @@ fn audit_repository(repo: &Path) -> Result<Audit, AuditError> {
     audit.consumers = storefront_consumers(repo, &lexed, &owned);
     let marker = policy_only_findings(&approved, &audit.consumers);
     audit.findings.extend(marker);
-    let surface = surface::findings(repo, &source)?;
+    let surface = surface::findings(repo, &lexed)?;
     audit.findings.extend(surface);
     let crates: BTreeSet<String> = members.keys().cloned().collect();
     let examples = examples::findings(repo, &source, &crates)?;
@@ -691,7 +693,7 @@ fn execute(
 fn record_surface(root: &Path, out: &mut impl Write) -> Result<u8, AuditError> {
     let source = files::source_files(root)?;
     let crates: BTreeSet<String> = workspace(root)?.into_keys().collect();
-    surface::baseline(root, &source, out)?;
+    surface::baseline(root, &lexed(&source)?, out)?;
     examples::baseline(root, &source, &crates, out)?;
     Ok(0)
 }
