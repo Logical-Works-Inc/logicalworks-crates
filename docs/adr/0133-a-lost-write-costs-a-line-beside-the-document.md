@@ -75,6 +75,7 @@ A log that counts and is damaged before its last line refuses the open, as a dam
 opens with every record. Damage in the last line reads as an unfinished append, so it costs that one conflict, reported
 or not, and a warning. Without the newline before it the last two lines read as one, and both are dropped. Only where a
 crash fell between a replace at the bound and its append is that log one conflict short of a full ring and refused.
+
 Where a file has no identity or no modification time, each conflict writes the document. One gap is left between two
 holders of one path. A file system may give a freed file number out again at once, so a document replaced twice since a
 holder last looked may show the same three values. That holder's conflict is then missing at the next open, which still
