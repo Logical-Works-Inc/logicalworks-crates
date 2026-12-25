@@ -136,12 +136,16 @@ pub(super) fn use_tree(body: &str, prefix: &str) -> (BTreeSet<String>, BTreeSet<
     (roots, names)
 }
 
-/// The byte offsets at which a line starts, including the first.
+/// The byte offsets at which a line starts that holds more than spaces and tabs: a
+/// statement starts on no other, and a blanked comment leaves many.
 fn line_starts(code: &str) -> Vec<usize> {
-    let mut starts = vec![0_usize];
-    for (index, ch) in code.char_indices() {
-        if ch == '\n' {
-            starts.push(index.saturating_add(1));
+    let mut starts = Vec::new();
+    let mut line = Some(0_usize);
+    for (index, byte) in code.bytes().enumerate() {
+        match byte {
+            b'\n' => line = Some(index.saturating_add(1)),
+            b' ' | b'\t' => {}
+            _ => starts.extend(line.take()),
         }
     }
     starts
