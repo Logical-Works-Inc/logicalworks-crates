@@ -17,8 +17,8 @@ Issue #946 found two misses. The scan read each file alone. So a file loaded by 
 was judged as shipped code, and every `return Err` of a test helper in it was a finding. And `unlogged-err-return` read
 `return Err(..)` only, so `Err(e)?` or a last expression `Err(e)` passed with the same failure unlogged.
 
-Reading every spelling finds 1,485 sites in this repository today: 1,291 under `crates/` (619 in `src`, 597 in `tests`,
-75 in `examples`) and 194 under `bench/`. A first attempt (#1269) logged each one, touched 300 files and could not merge.
+Reading every spelling finds 1,558 sites in this repository today: 1,364 under `crates/` (668 in `src`, 617 in `tests`,
+79 in `examples` and `benches`) and 194 under `bench/`. A first attempt (#1269) logged each one, touched 300 files and could not merge.
 
 ## Decision
 
@@ -27,20 +27,31 @@ Reading every spelling finds 1,485 sites in this repository today: 1,291 under `
   and no shipped one does. The rules that pass over test code in a file then pass over that file.
 - **What is not known ships.** A crate root, by name or by its manifest, ships whoever else loads it. So does a file
   shipped code includes or a macro names, one nothing loads, and files that only load each other. When shipped code
-  holds a file the scan could not read, or a path only a macro knows, no file is passed as test code.
+  loads a file nobody read, or a path only a macro knows, no file is passed as test code.
+- **A file nobody read** is one that was refused, or one not in the scan that may hold Rust. That is one on the disk,
+  one an `include!` or a macro names, one that is no `.rs` file, or one whose path is spelled for Windows. A partial
+  scan meets this often, and then judges all it was given. A `mod` whose file is not on the disk, as in a template,
+  hides nothing.
+- **A macro's text is read whole**, repetitions at any depth included. A `mod` or an `include!` whose name the text does
+  not hold is a path only a macro knows. An `include!` there is known by file name, because its directory is that of the
+  file that calls the macro.
+- **Files compare by absolute path**, so the verdict does not depend on the working directory, and the nearest manifest
+  above it is read. With no working directory nothing is passed as test code.
 - **A second rule reads the other spellings.** `unlogged-err-raise` reads `Err(..)?`, an `Err(..)` a function ends in
-  through `if` and `match`, and a `.map_err(..)` that builds a failure there. The evidence is the same as for
-  `unlogged-err-return`. `--rule` with both names reads every spelling over a whole tree.
-- **A callee's failure is the callee's.** `?` on a call is not a site, nor is a `.map_err(..)` that calls a function. No
-  log can run in a `const fn`, so neither rule judges one.
+  through `if`, `match` and `break`, and a `.map_err(..)` that builds a failure there, each also when adapters that keep
+  the failure follow it. The evidence is the same as for `unlogged-err-return`. `--rule` with both names reads every
+  spelling over a whole tree.
+- **A callee's failure is the callee's.** `?` on a call is not a site, nor is a `.map_err(..)` that calls a function or
+  a `from`. A type's `new`, `other` or `msg` (`io::Error::other`) only builds a value and logs nothing, so a call of one
+  is a failure made here, and so are `anyhow!` and `eyre!`. No log can run in a `const fn`, so neither rule judges one.
 - **The new rule is held to the lines a change adds.** It is opt-in (`Rule::OPT_IN`), so a bare scan refuses what it
   refused before. The `raises` lane runs it with `--base` over `crates` and `bench`, in the job that runs `scan`.
 
 ## Alternatives rejected
 
-- **Widen `unlogged-err-return`.** Every consumer's whole-tree gate would turn red on upgrade, and this one with 1,485
+- **Widen `unlogged-err-return`.** Every consumer's whole-tree gate would turn red on upgrade, and this one with 1,558
   findings.
-- **Log all 1,485 sites now.** Nearly half are in tests and examples, and many of the rest are
+- **Log all 1,558 sites now.** Nearly half are in tests and examples, and many of the rest are
   thin conversions. It is the change that could not merge.
 - **A flag on `scan`** for the spellings. `--rule` and `--base` already compose, and a finding's rule name says which
   bar it missed.
@@ -50,10 +61,13 @@ Reading every spelling finds 1,485 sites in this repository today: 1,291 under `
 ## Consequences
 
 - A consumer's count drops by its test-only files. An older failure is refused once its line is edited.
-- A scan given only part of a crate knows only the declarations in that part. A file another crate ships by `#[path]`
-  is passed when that crate is not scanned.
-- The rule does not read a failure made by `.ok_or(..)`, one a closure or an `async` block ends in, one inside a
-  macro's arguments, or one a `.map_err(..)` closure names in a `let` and then returns.
+- A scan knows only the declarations it is given. It passes a file as test code that only an unseen load ships. Such a
+  load is in a crate that is not scanned, or is written by a macro from elsewhere or by a build script. A crate root
+  that is a link is another, and so is a path whose `..` follows a linked directory.
+- The rule does not read a failure made by `.ok_or(..)` or `bail!`, or one a closure or an `async` block ends in. Nor
+  one inside a macro's arguments or another value (`Some(Err(..))`), or held by name before it is returned. Nor one
+  followed by an adapter that may drop, replace or log it: `.ok()`, `.or_else(..)`, `.inspect_err(..)`.
+- `--base` refuses a file outside the working directory, where git's names do not reach.
 - A whole scan here takes about 1.1 s more, and the new lane about 5 s of one job with no new build.
 - `Rule::OPT_IN` grows from two entries to three, so its array type changes.
 

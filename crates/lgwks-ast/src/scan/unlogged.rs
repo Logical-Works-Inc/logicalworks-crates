@@ -5,18 +5,27 @@
 //! (#946, ADR 0135), by the same evidence:
 //!
 //! - `Err(..)?`;
-//! - an `Err(..)` the function ends in, through the last expression of blocks
-//!   and the branches of `if` and `match`, or the same under a `return`;
+//! - an `Err(..)` the function ends in, through the last expression of blocks,
+//!   the branches of `if` and `match` and what a loop or a labelled block breaks
+//!   with, or the same under a `return`;
 //! - a `.map_err(..)` in one of those places, or under a `?`, whose argument
-//!   builds a failure: a constructor (`E::Io`), or a closure that ends in one
-//!   (`|cause| E::Io { cause }`, `E::Io(..)`, `format!(..)`).
+//!   builds a failure: a constructor (`E::Io`, `io::Error::other`), or a closure
+//!   that ends in one or returns one (`|cause| E::Io { cause }`, `E::Io(..)`,
+//!   `io::Error::new(..)`, `Box::new(E::Flat)`, `format!(..)`, `anyhow!(..)`).
+//!
+//! Either is read through the adapters after it that hand the failure on
+//! ([`HANDS_ON`]) and an `.await`.
 //!
 //! `?` on a call is not a site: the callee made the failure and logs it. Nor is
 //! a `.map_err(..)` that calls a function (`|cause| refused(cause)`, `E::from`),
-//! for the same reason. Neither rule asks anything of a `const fn`, where no log
-//! can run. What a macro's arguments hold, what a closure or an `async` block
-//! ends in, a failure `.ok_or(..)` makes, and one a `.map_err(..)` closure holds
-//! by name before it returns it are not read.
+//! for the same reason. An associated `new`, `other` or `msg` of a type is not
+//! such a function: by those names it builds a value and logs nothing. Neither
+//! rule asks anything of a `const fn`, where no log can run.
+//!
+//! Not read: what a macro's arguments hold; what an `async` block or any other
+//! closure ends in (`.or_else(..)`); a failure `.ok_or(..)` or `bail!` makes; one
+//! inside another value (`Some(Err(..))`); one held by name before it is
+//! returned; and one an adapter not in [`HANDS_ON`] follows.
 //!
 //! The evidence is a log *statement* that runs unconditionally on the way into
 //! the failure — earlier in the same block, or in an enclosing block before the
@@ -88,6 +97,21 @@ const SNIPPET: &str = "return Err(...) with no log emission that runs before it 
 /// The evidence text of the raise rule.
 const RAISE_SNIPPET: &str = "a failure this function makes (Err(...)?, a tail Err(...), or a .map_err(...) that builds one) with no log emission that runs before it — the caller sees only a value, not a signal. Log the error with enough context to diagnose it; a closure logs before the value it ends in.";
 
+/// The methods that hand on the failure of the value they are called on. One
+/// absent here may take it away (`.ok()`), make another (`.or_else(..)`), or log
+/// it (`.inspect_err(..)`).
+const HANDS_ON: &[&str] = &["map", "and_then", "inspect", "cloned", "copied", "map_err"];
+
+/// The names an associated function that only builds its type goes by. `from`
+/// is not one: what it converts is a callee's failure.
+const CONSTRUCTORS: &[&str] = &["new", "other", "msg"];
+
+/// The types whose `new` holds what it is given and makes nothing.
+const HOLDERS: &[&str] = &["Box", "Arc", "Rc"];
+
+/// The macros that build a failure from their arguments.
+const BUILDING_MACROS: &[&str] = &["format", "anyhow", "eyre"];
+
 /// One rule's name, its evidence text, and the failures it reads.
 struct Spelling<'t> {
     /// The rule name its findings carry.
@@ -137,7 +161,7 @@ pub(super) fn raised(source: &str, root: Node<'_>, hits: &mut Vec<Hit>) {
             "try_expression" => value_of(node),
             _ => None,
         };
-        for value in given.into_iter().flat_map(endings) {
+        for value in given.into_iter().flat_map(|value| endings(source, value)) {
             for failure in failures(source, value) {
                 let (line, key) = (syntax::line(failure), failure.id());
                 sites.insert(key, Site { failure, line, key });
@@ -185,15 +209,18 @@ fn value_of(node: Node<'_>) -> Option<Node<'_>> {
 }
 
 /// The expressions `value` can end in: itself, or what the last expression of
-/// its blocks and the branches of its `if`s and `match`es end in. An expression
-/// statement with no `;` before the last one is an ending too, because only a
-/// `cfg` on each lets a value stand there.
-fn endings(value: Node<'_>) -> Vec<Node<'_>> {
+/// its blocks, the branches of its `if`s and `match`es and the `break`s of its
+/// loops and labelled blocks end in. An expression statement with no `;` before
+/// the last one is an ending too, because only a `cfg` on each lets a value
+/// stand there.
+fn endings<'t>(source: &str, value: Node<'t>) -> Vec<Node<'t>> {
     let mut found = Vec::new();
     let mut pending = vec![value];
     while let Some(node) = pending.pop() {
         match node.kind() {
+            "loop_expression" => pending.extend(breaks(source, node)),
             "block" => {
+                pending.extend(breaks(source, node));
                 let mut statements = syntax::named_kids(node);
                 statements.retain(|statement| !is_not_statement(*statement));
                 let last = statements.last().copied();
@@ -225,28 +252,120 @@ fn endings(value: Node<'_>) -> Vec<Node<'_>> {
     found
 }
 
-/// The failures an ending makes: an `Err(..)` is one, and so is each a
-/// `.map_err(..)` builds.
-fn failures<'t>(source: &str, ending: Node<'t>) -> Vec<Node<'t>> {
-    if err_call(source, ending).is_some() {
-        return vec![ending];
+/// The values the `break`s of a `loop` or of a labelled block give it. A
+/// `break` with no label is of the nearest loop, and never of a block.
+fn breaks<'t>(source: &str, target: Node<'t>) -> Vec<Node<'t>> {
+    let label = label_of(source, target);
+    if target.kind() == "block" && label.is_none() {
+        return Vec::new();
     }
-    let Some(argument) = map_err_argument(source, ending) else {
+    let mut found = Vec::new();
+    let nested = target.kind() == "block";
+    let mut pending: Vec<_> = syntax::named_kids(target)
+        .into_iter()
+        .map(|child| (child, nested))
+        .collect();
+    while let Some((node, nested)) = pending.pop() {
+        let mut nested = nested;
+        match node.kind() {
+            kind if is_other_body(kind) => continue,
+            "loop_expression" | "while_expression" | "for_expression" => nested = true,
+            "break_expression" => {
+                let named = label_of(source, node);
+                let ours = if named.is_some() {
+                    named == label
+                } else {
+                    !nested
+                };
+                let mut given = syntax::named_kids(node);
+                given.retain(|child| child.kind() != "label");
+                if ours {
+                    found.extend(given.first());
+                }
+            }
+            _ => {}
+        }
+        let children = syntax::named_kids(node).into_iter();
+        pending.extend(children.map(|child| (child, nested)));
+    }
+    found
+}
+
+/// The label a loop or a block has, or a `break` names.
+fn label_of<'s>(source: &'s str, node: Node<'_>) -> Option<&'s str> {
+    let mut children = syntax::named_kids(node).into_iter();
+    let label = children.find(|child| child.kind() == "label")?;
+    Some(syntax::text(source, label))
+}
+
+/// Whether a node of this kind holds a body of its own, which a `break` or a
+/// `return` inside does not leave.
+fn is_other_body(kind: &str) -> bool {
+    matches!(kind, "closure_expression" | "function_item" | "async_block")
+}
+
+/// The failures an ending makes: an `Err(..)` is one, and so is each a
+/// `.map_err(..)` builds. Read from the last call back, through the ones that
+/// hand a failure on, to the first that makes one.
+fn failures<'t>(source: &str, ending: Node<'t>) -> Vec<Node<'t>> {
+    let mut value = ending;
+    loop {
+        if err_call(source, value).is_some() {
+            return vec![value];
+        }
+        let receiver = if value.kind() == "await_expression" {
+            value_of(value)
+        } else {
+            let Some((receiver, method)) = method_call(source, value) else {
+                return Vec::new();
+            };
+            if method == "map_err" {
+                let made = mapped(source, value);
+                if !made.is_empty() {
+                    return made;
+                }
+            }
+            HANDS_ON.contains(&method).then_some(receiver)
+        };
+        match receiver {
+            Some(receiver) => value = receiver,
+            None => return Vec::new(),
+        }
+    }
+}
+
+/// The failures the argument of a `.map_err(..)` builds.
+fn mapped<'t>(source: &str, call: Node<'t>) -> Vec<Node<'t>> {
+    let arguments = call.by_field("arguments");
+    let Some(argument) = arguments.and_then(value_of) else {
         return Vec::new();
     };
-    let mut made = match argument.kind() {
-        "closure_expression" => match argument.by_field("body") {
-            Some(body) => endings(body),
-            None => Vec::new(),
-        },
-        _ => vec![argument],
+    if argument.kind() != "closure_expression" {
+        let named = is_constructor(source, argument) || is_builder(source, argument);
+        return if named { vec![argument] } else { Vec::new() };
+    }
+    let Some(body) = argument.by_field("body") else {
+        return Vec::new();
     };
+    let mut made = endings(source, body);
+    let mut pending = vec![body];
+    while let Some(node) = pending.pop() {
+        if is_other_body(node.kind()) {
+            continue;
+        }
+        if node.kind() == "return_expression"
+            && let Some(value) = value_of(node)
+        {
+            made.extend(endings(source, value));
+        }
+        pending.extend(syntax::named_kids(node));
+    }
     made.retain(|value| builds(source, *value));
     made
 }
 
-/// The argument of a `.map_err(..)` call.
-fn map_err_argument<'t>(source: &str, node: Node<'t>) -> Option<Node<'t>> {
+/// The receiver and the name of a method call.
+fn method_call<'t, 's>(source: &'s str, node: Node<'t>) -> Option<(Node<'t>, &'s str)> {
     if node.kind() != "call_expression" {
         return None;
     }
@@ -254,18 +373,17 @@ fn map_err_argument<'t>(source: &str, node: Node<'t>) -> Option<Node<'t>> {
     if method.kind() == "generic_function" {
         method = method.by_field("function")?;
     }
-    let name = method.by_field("field")?;
-    if syntax::text(source, name) != "map_err" {
+    if method.kind() != "field_expression" {
         return None;
     }
-    syntax::named_kids(node.by_field("arguments")?)
-        .into_iter()
-        .next()
+    let name = syntax::text(source, method.by_field("field")?);
+    Some((method.by_field("value")?, syntax::unraw(name)))
 }
 
 /// Whether an expression builds a value here and not in a function it calls: a
-/// struct, a variant with or without its fields, a `format!` or a string, and
-/// any of them through `.into()`, `.to_owned()` or `.to_string()`.
+/// struct, a variant with or without its fields, a type's constructor, a string
+/// or a macro that makes one, a box of any of them, and whatever a method of any
+/// of them answers (`.into()`, `.at(line)`).
 fn builds(source: &str, value: Node<'_>) -> bool {
     match value.kind() {
         "struct_expression" | "string_literal" | "raw_string_literal" => true,
@@ -273,24 +391,45 @@ fn builds(source: &str, value: Node<'_>) -> bool {
         "macro_invocation" => value
             .by_field("macro")
             .and_then(|name| Path::of(source, name))
-            .is_some_and(|path| path.last() == Some("format")),
-        "call_expression" => value.by_field("function").is_some_and(|callee| {
-            if callee.kind() != "field_expression" {
-                return is_constructor(source, callee);
+            .is_some_and(|path| {
+                path.last()
+                    .is_some_and(|name| BUILDING_MACROS.contains(&name))
+            }),
+        "call_expression" => {
+            if let Some((receiver, _)) = method_call(source, value) {
+                return builds(source, receiver);
             }
-            let converts = callee.by_field("field").is_some_and(|method| {
-                matches!(
-                    syntax::text(source, method),
-                    "into" | "to_owned" | "to_string"
-                )
-            });
-            converts
-                && callee
-                    .by_field("value")
-                    .is_some_and(|receiver| builds(source, receiver))
-        }),
+            let Some(callee) = value.by_field("function") else {
+                return false;
+            };
+            if owner_of(source, callee, &["new"]).is_some_and(|owner| is_holder(&owner)) {
+                let held = value.by_field("arguments").and_then(value_of);
+                return held.is_some_and(|held| builds(source, held));
+            }
+            is_constructor(source, callee) || is_builder(source, callee)
+        }
         _ => false,
     }
+}
+
+/// The type whose associated function, by one of `names`, a path is.
+fn owner_of(source: &str, path: Node<'_>, names: &[&str]) -> Option<String> {
+    let segments = Path::of(source, path)?.segments;
+    let [.., ref owner, ref name] = *segments.as_slice() else {
+        return None;
+    };
+    let is_type = owner.starts_with(char::is_uppercase);
+    (is_type && names.contains(&name.as_str())).then(|| owner.clone())
+}
+
+/// Whether a type only holds the failure it is made with.
+fn is_holder(name: &str) -> bool {
+    HOLDERS.contains(&name)
+}
+
+/// Whether a path is an associated function that builds its type.
+fn is_builder(source: &str, path: Node<'_>) -> bool {
+    owner_of(source, path, CONSTRUCTORS).is_some_and(|owner| !is_holder(&owner))
 }
 
 /// Whether a path names a type or a variant, by the case of its last segment.
