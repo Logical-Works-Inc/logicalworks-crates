@@ -11,7 +11,8 @@
 //! The order is the guarantee:
 //!
 //! 1. everything the caller wrote is judged and encoded, in safe code;
-//! 2. the job is made, armed to kill its members when its handle closes;
+//! 2. the job is made, armed to kill its members when its handle closes, with the
+//!    caller's limits in the same call;
 //! 3. the process is created in that job, suspended, with its three pipe ends
 //!    and no other handle, and this process closes those ends at once;
 //! 4. the kernel is asked whether the process is in the job, and only then does
@@ -51,6 +52,7 @@ use std::sync::Arc;
 use super::sandbox::{Environment, SECURITY_ENVIRONMENT};
 use super::{Bool, Handle, Owned, ProcessJob, exited_from_wait};
 use crate::process::command_line::{command_line, environment_block, folded};
+use crate::process::job_limits::{Encoded, JobLimits};
 
 /// The child a caller holds, and the starts that make one.
 mod child;
@@ -268,9 +270,19 @@ pub(super) struct StartText {
     environment: Vec<u16>,
     /// The directory to start in, or this process's own.
     directory: Option<Vec<u16>>,
+    /// What the job may use.
+    limits: Encoded,
 }
 
 impl StartText {
+    /// The same start in a job that may use no more than `limits`.
+    pub(super) fn limited(self, limits: &JobLimits) -> Result<Self, LaunchError> {
+        match limits.encoded() {
+            Ok(limits) => Ok(Self { limits, ..self }),
+            Err(why) => refused(LaunchError::Limit { why }),
+        }
+    }
+
     /// What `command` asks for. `cleared` says that it inherits no variable,
     /// which `std` does not tell. `folders` are those of the sandbox it is for.
     pub(super) fn of(
@@ -330,6 +342,7 @@ impl StartText {
             line,
             environment,
             directory,
+            limits: Encoded::default(),
         })
     }
 }
@@ -757,7 +770,8 @@ impl Contained {
         ends: [End; 3],
         within: Within,
     ) -> Result<Self, LaunchError> {
-        let job = ProcessJob::with_api(api.kernel).map_err(step("making the job"))?;
+        let job = ProcessJob::with_api(api.kernel, &text.limits)
+            .map_err(step("making the job and setting its limits"))?;
         let tie = match within {
             Within::JobAlone => Tie::Job(&job),
             Within::Sandbox(ref environment) => Tie::Sandbox(environment),

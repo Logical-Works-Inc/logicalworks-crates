@@ -3,7 +3,7 @@
 //! caller to the creating call fails here and not only where a sandbox can be had.
 
 use super::*;
-use crate::process::{Command, JobChild};
+use crate::process::{Command, JobChild, JobLimits};
 
 /// The program, which no machine has: a start that leaves the stand-ins fails.
 const PROGRAM: &str = r"C:\no-such-folder\confined.exe";
@@ -25,11 +25,21 @@ fn sandbox(ignores_job: bool, ignores_sandbox: bool) -> Result<Sandbox, SandboxE
     made
 }
 
+/// Some limits as a caller sets them.
+fn limits() -> JobLimits {
+    JobLimits {
+        active_processes: Some(5),
+        job_memory: Some(1 << 30),
+        ..JobLimits::default()
+    }
+}
+
 /// Start [`PROGRAM`] in `sandbox` as a caller does.
 fn start(sandbox: &Sandbox) -> Result<JobChild, LaunchError> {
     Command::new(PROGRAM)
         .env_clear()
         .env("SystemRoot", r"C:\Windows")
+        .job_limits(limits())
         .spawn_in_sandbox(sandbox)
 }
 
@@ -39,6 +49,7 @@ fn a_command_named_for_a_sandbox_is_made_in_that_sandbox() -> Outcome {
     let child = start(&sandbox)?;
     kernel(|state| {
         assert_eq!(state.calls, STARTING, "the calls of a confined start");
+        assert_eq!(state.limits, limits().encoded().ok(), "its job's limits");
         let asked = state.asked.clone().unwrap_or_default();
         assert_eq!(asked.application, PROGRAM, "the program");
         assert_eq!(
@@ -100,6 +111,27 @@ fn a_command_that_windows_leaves_outside_the_sandbox_never_runs() -> Outcome {
         drop(sandbox);
         settled(&case);
     }
+    Ok(())
+}
+
+/// A limit that cannot be set is refused before Windows is asked for anything.
+#[test]
+fn a_sandboxed_command_with_a_limit_of_nothing_is_refused() -> Outcome {
+    let sandbox = sandbox(false, false)?;
+    let mut limits = limits();
+    limits.process_memory = Some(0);
+    let refused = Command::new(PROGRAM)
+        .env_clear()
+        .env("SystemRoot", r"C:\Windows")
+        .job_limits(limits)
+        .spawn_in_sandbox(&sandbox);
+    assert!(
+        matches!(refused, Err(LaunchError::Limit { .. })),
+        "{refused:?}"
+    );
+    assert_eq!(kernel(|state| state.calls.len()), 0, "nothing was asked");
+    drop(sandbox);
+    settled("a refused limit");
     Ok(())
 }
 

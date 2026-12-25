@@ -99,6 +99,105 @@ fn the_descriptor_a_create_uses_is_accepted_and_protected() -> Outcome {
     Ok(())
 }
 
+/// A list goes out as it came in, whatever its entries are: allowing, denying, of
+/// a kind that is not read here, none, no list, and both flags. No owner is told.
+#[test]
+fn a_list_is_told_as_it_was_read() -> Outcome {
+    let user = account(1001);
+    let mixed = [
+        (1, 0, 2, everyone()),
+        (0, 0, 1, user.clone()),
+        (9, 0, 1, user.clone()),
+        (0, 0x10, 1, everyone()),
+    ];
+    let full: Vec<Raw> = vec![(1, 0, 1, everyone()); if cfg!(miri) { 175 } else { 3276 }];
+    let lists: [Option<&[Raw]>; 4] = [Some(&mixed), Some(&[]), None, Some(&full)];
+    for entries in lists {
+        for flags in [0, DACL_PROTECTED, DACL_AUTO_INHERITED, 0x1400] {
+            let mut found = bytes(&user, entries)?;
+            let bits = (SELF_RELATIVE | DACL_PRESENT | flags).to_le_bytes();
+            drop(found.splice(2..4, bits));
+            let read = AccessList::read(&found)?;
+            assert_eq!(read.protected, flags & DACL_PROTECTED != 0);
+            let count = read.entries.as_ref().map(Vec::len);
+            assert_eq!(count, entries.map(<[Raw]>::len));
+            let told = read.descriptor().ok_or("it fits")?;
+            assert_eq!(told.get(2..4), Some(bits.as_slice()), "the flags");
+            assert_eq!(told.get(4..16), Some([0; 12].as_slice()), "no owner");
+            // All behind the owner, which is the list, is the same.
+            let list = found.get(20 + user.bytes().len()..);
+            assert_eq!(told.get(20..), list, "every byte of the list");
+            assert_eq!(AccessList::read(&told)?, read);
+        }
+    }
+    let mut unlisted = bytes(&user, Some(&mixed))?;
+    drop(unlisted.splice(2..3, [0]));
+    let unlisted = AccessList::read(&unlisted)?;
+    assert_eq!(
+        unlisted.entries, None,
+        "a list that is not said to be there"
+    );
+    Ok(())
+}
+
+/// What a comparison sees: the protection, the presence, and each entry with its
+/// flags and its place; not how Windows writes the list down.
+#[test]
+fn a_changed_list_is_told_from_a_kept_one() {
+    let one = vec![0, 0, 8, 0, 1, 0, 0, 0];
+    let two = vec![1, 0, 8, 0, 1, 0, 0, 0];
+    let inherited = vec![0, 0x10, 8, 0, 1, 0, 0, 0];
+    let list = |protected, entries| AccessList {
+        protected,
+        auto_inherited: false,
+        revision: 2,
+        entries,
+    };
+    let old = list(false, Some(vec![one.clone(), two.clone()]));
+    let written_anew = AccessList {
+        auto_inherited: true,
+        revision: 4,
+        ..old.clone()
+    };
+    assert_eq!(old.lost_in(&written_anew), None);
+    for other in [
+        list(true, old.entries.clone()),
+        list(false, None),
+        list(false, Some(Vec::new())),
+        list(false, Some(vec![one.clone()])),
+        list(false, Some(vec![two.clone(), one.clone()])),
+        list(false, Some(vec![one, two.clone(), two.clone()])),
+        list(false, Some(vec![inherited, two])),
+    ] {
+        assert!(old.lost_in(&other).is_some(), "{other:?}");
+        assert!(other.lost_in(&old).is_some(), "{other:?}");
+    }
+    let (none, empty) = (list(true, None), list(true, Some(Vec::new())));
+    assert!(none.lost_in(&empty).is_some(), "everyone is not no one");
+}
+
+/// A list cut short anywhere, or longer than the 16 bits that count it, is no list.
+#[test]
+fn a_damaged_or_endless_list_is_refused() -> Outcome {
+    let user = account(1001);
+    let whole = bytes(
+        &user,
+        Some(&[(0, 0, 1, user.clone()), (1, 0, 1, everyone())]),
+    )?;
+    for end in 0..whole.len() {
+        let cut = whole.get(..end).unwrap_or_default();
+        assert!(AccessList::read(cut).is_err(), "cut at {end}");
+    }
+    let endless = AccessList {
+        protected: true,
+        auto_inherited: false,
+        revision: 2,
+        entries: Some(vec![vec![0; 20]; 3277]),
+    };
+    assert_eq!(endless.descriptor(), None);
+    Ok(())
+}
+
 /// The owner rule: the group's file passes only for a process that makes such
 /// files itself, and nobody else's passes at all.
 #[test]

@@ -64,6 +64,10 @@ struct Kernel {
     descriptor: Vec<u8>,
     /// Keeps `descriptor` over the one a create names.
     ignores_protection: bool,
+    /// The room each read of a descriptor offered.
+    rooms: Vec<u32>,
+    /// Whether the descriptor is always four bytes longer than the room offered.
+    grows: bool,
     /// The object's id.
     id: [u8; 16],
     /// The create that was asked for.
@@ -93,6 +97,8 @@ impl Default for Kernel {
             attributes: 0x20,
             descriptor: Vec::new(),
             ignores_protection: false,
+            rooms: Vec::new(),
+            grows: false,
             id: [7; 16],
             asked: None,
             handle: plain_handle(),
@@ -137,6 +143,33 @@ fn fail(code: i32) -> Bool {
     0
 }
 
+/// The self-relative descriptor at `pointer`, read as the kernel reads it: the
+/// header, then the list as far as the list itself says. Every byte is read
+/// through the pointer, so one outside the buffer is an error Miri stops at.
+///
+/// # Safety
+///
+/// `pointer` is null, or points at a live descriptor aligned to four bytes.
+pub(in crate::fs) unsafe fn descriptor_at(pointer: *const c_void) -> Option<Vec<u8>> {
+    if pointer.is_null() {
+        return None;
+    }
+    assert_eq!(pointer.addr() % 4, 0, "aligned for a descriptor");
+    let start = pointer.cast::<u8>();
+    // SAFETY: the caller passes a live descriptor, which starts with 20 bytes.
+    let header = unsafe { start.cast::<[u8; 20]>().read() };
+    let mut whole = header.to_vec();
+    let at = usize::from(u16::from_le_bytes([header[16], header[17]]));
+    if at != 0 {
+        // SAFETY: the list is where the header says, and starts with its size.
+        let list = unsafe { start.wrapping_add(at).cast::<[u8; 4]>().read() };
+        let end = at.saturating_add(usize::from(u16::from_le_bytes([list[2], list[3]])));
+        // SAFETY: the list goes as far as it says.
+        whole.extend((20..end).map(|at| unsafe { start.wrapping_add(at).read() }));
+    }
+    Some(whole)
+}
+
 /// Record a create: its name read to the closing zero, and its protection.
 fn record(name: *const u16, security: *const SecurityAttributes, file: Option<[u32; 4]>) {
     let mut read = Vec::new();
@@ -161,7 +194,7 @@ fn record(name: *const u16, security: *const SecurityAttributes, file: Option<[u
         "nLength is the size of the struct"
     );
     // SAFETY: the module passes a live, aligned descriptor buffer.
-    let Some(buffer) = (unsafe { attributes.descriptor.cast::<SecurityBuffer>().as_ref() }) else {
+    let Some(told) = (unsafe { descriptor_at(attributes.descriptor) }) else {
         return;
     };
     KERNEL.with_borrow_mut(|kernel| {
@@ -171,7 +204,7 @@ fn record(name: *const u16, security: *const SecurityAttributes, file: Option<[u
             inherit: attributes.inherit,
         });
         if !kernel.ignores_protection {
-            kernel.descriptor = buffer.bytes.to_vec();
+            kernel.descriptor = told;
         }
     });
 }
@@ -356,11 +389,18 @@ unsafe extern "system" fn stand_security(
     size: u32,
     needed: *mut u32,
 ) -> Bool {
-    assert_eq!(parts, OWNER_AND_LIST);
+    assert!(parts == OWNER_AND_LIST || parts == LIST, "{parts}");
     if failing(Call::Security) {
         return 0;
     }
-    let descriptor = KERNEL.with_borrow(|kernel| kernel.descriptor.clone());
+    let descriptor = KERNEL.with_borrow_mut(|kernel| {
+        kernel.rooms.push(size);
+        if kernel.grows {
+            vec![0; usize::try_from(size.saturating_add(4)).unwrap_or_default()]
+        } else {
+            kernel.descriptor.clone()
+        }
+    });
     fill(buffer, size, needed, &descriptor)
 }
 
@@ -645,6 +685,64 @@ fn an_answer_that_does_not_read_is_a_refusal() -> Outcome {
             Err(PrivateError::Unreadable { .. })
         ));
     }
+    Ok(())
+}
+
+/// Enough entries to pass the first room; as Miri is slow, fewer there.
+const MANY: usize = if cfg!(miri) { 175 } else { 2000 };
+
+/// The rooms that were offered since the test began.
+fn rooms() -> Vec<u32> {
+    KERNEL.with_borrow(|kernel| kernel.rooms.clone())
+}
+
+/// A long list is read whole, in the room the kernel says it needs, and the
+/// decision goes over its last entry too. One that never fits, or that no list can
+/// be as long as, ends in a refusal.
+#[test]
+fn a_long_list_is_read_whole_or_refused() -> Outcome {
+    let user = Sid::read(&user_sid()).ok_or("a whole SID")?;
+    let entry = |kind: u8, who: &[u8]| [&[kind, 0, 24, 0, 1, 0, 0, 0], who].concat();
+    let mut long = AccessList {
+        protected: true,
+        auto_inherited: false,
+        revision: 2,
+        entries: Some(vec![entry(1, &user_sid()); MANY]),
+    };
+    for (last, private) in [
+        (user_sid(), true),
+        (vec![1, 2, 0, 0, 0, 0, 0, 5, 21, 0, 0, 0, 8, 0, 0, 0], false),
+    ] {
+        long.entries.get_or_insert_default().push(entry(0, &last));
+        let mut whole = long.descriptor().ok_or("it fits")?;
+        serve(|kernel| kernel.descriptor.clone_from(&whole));
+        assert_eq!(list(&there())?, long, "every entry");
+        let needed = u32::try_from(whole.len())?;
+        assert_eq!(rooms(), [4096, needed], "asked again for what it needs");
+
+        // The same with an owner behind it, for the decision.
+        let owner = u32::try_from(whole.len())?;
+        whole.extend(user.bytes());
+        drop(whole.splice(4..8, owner.to_le_bytes()));
+        serve(|kernel| kernel.descriptor = whole);
+        assert_eq!(inspect(&there(), None).is_ok(), private);
+    }
+    serve(|kernel| kernel.grows = true);
+    let refused = list(&there());
+    assert!(
+        matches!(refused, Err(PrivateError::Unreadable { .. })),
+        "{refused:?}"
+    );
+    assert_eq!(rooms(), [4096, 4100, 4104, 4108], "and not for ever");
+    serve(|kernel| kernel.descriptor = vec![0; 0x2_0000]);
+    let refused = list(&there());
+    assert!(
+        matches!(refused, Err(PrivateError::Unreadable { .. })),
+        "{refused:?}"
+    );
+    assert_eq!(rooms(), [4096], "no list is as long as that");
+    serve(|kernel| kernel.fails = Some((Call::Security, 5)));
+    assert_eq!(list(&there()).err().as_ref().and_then(code), Some(5));
     Ok(())
 }
 

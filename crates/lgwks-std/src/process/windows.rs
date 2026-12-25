@@ -29,6 +29,7 @@ use std::io;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use super::capture::{ContainmentMechanism, DescendantSet};
+use super::job_limits::Encoded;
 use super::wait::exited_from_wait;
 #[cfg(test)]
 use super::wait::{WAIT_OBJECT_0, WAIT_TIMEOUT};
@@ -605,11 +606,12 @@ impl ProcessJob {
     ///
     /// The operating system's error when the job cannot be created or armed.
     pub fn new() -> io::Result<Self> {
-        Self::with_api(NATIVE)
+        Self::with_api(NATIVE, &Encoded::default())
     }
 
-    /// [`Self::new`] through `api`, so the tests drive the same call sites.
-    pub(super) fn with_api(api: Api) -> io::Result<Self> {
+    /// [`Self::new`] with `limits` as well, set before any process is in the job,
+    /// and through `api`, so the tests drive the same call sites.
+    pub(super) fn with_api(api: Api, limits: &Encoded) -> io::Result<Self> {
         // SAFETY: null attributes and a null name make an unnamed job with the
         // default security; nothing is read through a pointer.
         let handle = unsafe { (api.create_job)(std::ptr::null_mut(), std::ptr::null()) };
@@ -618,7 +620,12 @@ impl ProcessJob {
         }
         let job = Self { api, handle };
         let mut limit = ExtendedLimit::default();
-        limit.basic.flags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        // The limits come beside the kill, never in its place.
+        limit.basic.flags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | limits.flags;
+        limit.basic.per_process_user_time = limits.process_user_time;
+        limit.basic.active_process_limit = limits.active_processes;
+        limit.process_memory = limits.process_memory;
+        limit.job_memory = limits.job_memory;
         let size = u32::try_from(std::mem::size_of::<ExtendedLimit>()).map_err(|error| {
             io::Error::new(
                 io::ErrorKind::InvalidData,

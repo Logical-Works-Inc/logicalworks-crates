@@ -530,7 +530,7 @@ fn a_live_child_that_exits_with_259_reads_as_exited() -> io::Result<()> {
 #[test]
 fn a_job_is_armed_to_kill_on_close_and_dropping_it_kills_its_members() -> io::Result<()> {
     serve(&[(4, 0, 1), (5, 4, 2), (6, 0, 3)]);
-    let job = ProcessJob::with_api(STAND_IN)?;
+    let job = ProcessJob::with_api(STAND_IN, &Encoded::default())?;
     job.assign(4)?;
     job.assign(5)?;
     let members = job.members()?;
@@ -559,7 +559,7 @@ fn a_job_is_armed_to_kill_on_close_and_dropping_it_kills_its_members() -> io::Re
 #[test]
 fn terminating_a_job_empties_it_and_the_list_says_so() -> io::Result<()> {
     serve(&[(4, 0, 1), (5, 4, 2)]);
-    let job = ProcessJob::with_api(STAND_IN)?;
+    let job = ProcessJob::with_api(STAND_IN, &Encoded::default())?;
     job.assign(4)?;
     job.assign(5)?;
     job.terminate()?;
@@ -572,7 +572,7 @@ fn terminating_a_job_empties_it_and_the_list_says_so() -> io::Result<()> {
 #[test]
 fn an_absent_or_non_positive_id_is_refused_by_assign() -> io::Result<()> {
     serve(&[(4, 0, 1)]);
-    let job = ProcessJob::with_api(STAND_IN)?;
+    let job = ProcessJob::with_api(STAND_IN, &Encoded::default())?;
     assert_eq!(
         job.assign(9).map_err(|error| error.raw_os_error()),
         Err(Some(ERROR_INVALID_PARAMETER)),
@@ -594,7 +594,7 @@ fn a_job_past_the_list_capacity_reports_a_prefix_not_the_whole() -> io::Result<(
     let count = u32::try_from(JOB_LIST_CAPACITY).map_err(io::Error::other)? + 20;
     let table: Vec<(u32, u32, u64)> = (1..=count).map(|pid| (pid, 0, 1)).collect();
     serve(&table);
-    let job = ProcessJob::with_api(STAND_IN)?;
+    let job = ProcessJob::with_api(STAND_IN, &Encoded::default())?;
     for pid in 1..=count {
         job.assign(i32::try_from(pid).map_err(io::Error::other)?)?;
     }
@@ -617,7 +617,7 @@ fn a_member_whose_id_is_not_a_pid_is_never_read_as_an_empty_job() -> io::Result<
     KERNEL.with_borrow_mut(|kernel| {
         kernel.members.insert(wide);
     });
-    let job = ProcessJob::with_api(STAND_IN)?;
+    let job = ProcessJob::with_api(STAND_IN, &Encoded::default())?;
     let members = job.members()?;
     assert!(
         members.is_empty(),

@@ -27,6 +27,18 @@ fn a_command_is_read_whole() -> Outcome {
     assert_eq!(read.line, expected.line, "the command line");
     assert_eq!(read.environment, expected.environment, "the environment");
     assert_eq!(read.directory, expected.directory, "the directory");
+    assert_eq!(
+        read.limits,
+        Encoded::default(),
+        "no limit unless one is set"
+    );
+    let limits = JobLimits {
+        active_processes: Some(3),
+        ..JobLimits::default()
+    };
+    let limited = read.limited(&limits)?;
+    assert_eq!(limited.limits, limits.encoded()?, "the limits");
+    assert_eq!(limited.line, expected.line, "and all else as it was");
     Ok(())
 }
 
@@ -101,6 +113,16 @@ fn what_cannot_be_encoded_is_refused_before_anything_starts() {
         Some("a\0b holds a zero character"),
         "a directory"
     );
+    let limited = refusal(|command| {
+        command.job_limits(JobLimits {
+            job_memory: Some(0),
+            ..JobLimits::default()
+        });
+    });
+    assert!(
+        matches!(limited, Some(LaunchError::Limit { .. })),
+        "a limit of nothing: {limited:?}"
+    );
     let chosen = refusal(|command| {
         command.stdout(std::process::Stdio::null());
     });
@@ -112,6 +134,31 @@ fn what_cannot_be_encoded_is_refused_before_anything_starts() {
         chosen.map(|error| io::Error::from(error).kind()),
         Some(io::ErrorKind::InvalidInput),
         "the caller's mistake reads as one"
+    );
+}
+
+/// A start with no job would drop the limits in silence, so each refuses. Without a
+/// limit the same command is tried, and its program is not found.
+#[test]
+fn a_start_with_no_job_refuses_limits() {
+    let kinds = |limits: JobLimits| {
+        let mut command = crate::process::Command::new(r"C:\no-such-folder\program.exe");
+        command.job_limits(limits);
+        [
+            command.spawn().err(),
+            command.output().err(),
+            command.status().err(),
+        ]
+        .map(|error| error.map(|error| error.kind()))
+    };
+    let limits = JobLimits {
+        active_processes: Some(3),
+        ..JobLimits::default()
+    };
+    assert_eq!(kinds(limits), [Some(io::ErrorKind::InvalidInput); 3]);
+    assert_eq!(
+        kinds(JobLimits::default()),
+        [Some(io::ErrorKind::NotFound); 3]
     );
 }
 

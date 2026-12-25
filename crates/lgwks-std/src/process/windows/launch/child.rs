@@ -10,7 +10,7 @@ use std::process::ExitStatus;
 
 use super::super::sandbox::Sandbox;
 use super::{Contained, INFINITE, LaunchError, NATIVE, StartText, step};
-use crate::process::DescendantSet;
+use crate::process::{DescendantSet, JobLimits};
 
 /// A process started by [`Command::spawn_in_job`] or
 /// [`Command::spawn_in_sandbox`], and the job that owns it and everything it
@@ -197,24 +197,26 @@ impl JobChild {
 /// The three pipe ends of a child, in the order of its streams.
 type Ends = [OwnedHandle; 3];
 
-/// Start `command` in a job of its own with three pipes. `cleared` says that it
-/// inherits no variable.
+/// Start `command` in a job of its own, which may use no more than `limits`, with
+/// three pipes. `cleared` says that it inherits no variable.
 pub(in crate::process) fn spawn(
     command: &std::process::Command,
     cleared: bool,
+    limits: &JobLimits,
 ) -> Result<JobChild, LaunchError> {
-    let text = StartText::of(command, cleared, None)?;
+    let text = StartText::of(command, cleared, None)?.limited(limits)?;
     piped(|ends| Contained::start(&NATIVE, text, ends))
 }
 
-/// Start `command` in `sandbox` and in a job of its own with three pipes. `cleared`
-/// says that it inherits no variable.
+/// Start `command` in `sandbox` and in a job of its own, which may use no more than
+/// `limits`, with three pipes. `cleared` says that it inherits no variable.
 pub(in crate::process) fn spawn_confined(
     command: &std::process::Command,
     cleared: bool,
+    limits: &JobLimits,
     sandbox: &Sandbox,
 ) -> Result<JobChild, LaunchError> {
-    let text = StartText::of(command, cleared, Some(sandbox.folders()))?;
+    let text = StartText::of(command, cleared, Some(sandbox.folders()))?.limited(limits)?;
     let environment = sandbox.environment();
     let api = environment.launches_with();
     piped(|ends| Contained::start_confined(api, text, ends, environment))
