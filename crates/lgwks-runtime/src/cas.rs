@@ -34,8 +34,14 @@
 //! The log names the exact document it was started against and counts only
 //! beside it. So one rename commits an applied write and retires the log, and a
 //! crash between the two files can neither lose a conflict nor count it twice.
-//! A line a crash cut short is dropped; any other damage to the log is
+//! A line a crash cut short is dropped; any other damage to a log that counts,
+//! or to the line that says whether it does, is
 //! [`CasError::Corrupt`](crate::cas::CasError::Corrupt).
+//!
+//! The log's name is 16 bytes longer than the document's, and replacing it
+//! takes 14 more. Where the filesystem refuses such a name (225 bytes is the
+//! longest document name with room for it where names end at 255) there is no
+//! log, and a conflict replaces the document like an applied write.
 //!
 //! **Moving a store moves both files.** The document alone opens with every
 //! record, and without the conflicts since its last applied write. The same
@@ -364,7 +370,7 @@ impl RecordStore {
                     evicted_before,
                 }),
             };
-            disk.write_conflict(&self.path, pending.state)?;
+            disk.write_conflict(&self.path, pending.state, pending.evicted())?;
             pending.keep();
             lgwks_std::trace::warn!(
                 "cas store write: refusing the write to {record} that named version {expected} against version {found}"
@@ -425,6 +431,14 @@ struct Pending<'write> {
 }
 
 impl Pending<'_> {
+    /// The conflict that the pending one pushed out of the ring, if it did.
+    const fn evicted(&self) -> Option<&ConflictEntry> {
+        match self.undo {
+            Some(Undo::Conflict { ref evicted, .. }) => evicted.as_ref(),
+            Some(Undo::Record { .. }) | None => None,
+        }
+    }
+
     /// The write reached the disk: keep it.
     fn keep(mut self) {
         self.undo = None;

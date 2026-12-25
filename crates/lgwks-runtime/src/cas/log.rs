@@ -85,11 +85,9 @@ pub(super) fn recorded(state: &StoreState) -> Option<u64> {
     state.evicted.checked_add(retained)
 }
 
-/// A log read back: the document it was started against, and its conflicts.
+/// The conflicts of a log, read back.
 #[derive(Debug)]
 pub(super) struct Log {
-    /// The hash of that document.
-    base: Digest,
     /// Each conflict under its number, in order and with no number missing.
     lines: Vec<(u64, ConflictEntry)>,
     /// How many bytes the whole lines take.
@@ -97,8 +95,10 @@ pub(super) struct Log {
 }
 
 impl Log {
-    /// Read `bytes`, dropping an append a crash cut short.
-    pub(super) fn read(bytes: &[u8]) -> Result<Self, CasError> {
+    /// Read `bytes`, dropping an append a crash cut short. A log whose first
+    /// line checks out and names a document other than the one `document` is the
+    /// hash of is `None`: it does not count, so the rest is not read.
+    pub(super) fn read(bytes: &[u8], document: &Digest) -> Result<Option<Self>, CasError> {
         let whole = bytes
             .iter()
             .rposition(|byte| *byte == b'\n')
@@ -116,6 +116,9 @@ impl Log {
         let Ok(base) = Digest::from_hex(&header.base) else {
             return damaged("its first line names no document".to_owned());
         };
+        if base != *document {
+            return Ok(None);
+        }
         let mut lines: Vec<(u64, ConflictEntry)> = Vec::new();
         for (row, number) in rows.zip(2_usize..) {
             if lines.len() == MAX_LOG_LINES {
@@ -137,12 +140,7 @@ impl Log {
                 },
             ));
         }
-        Ok(Self { base, lines, whole })
-    }
-
-    /// Whether this log was started against the document `base` is the hash of.
-    pub(super) fn follows(&self, base: &Digest) -> bool {
-        self.base == *base
+        Ok(Some(Self { lines, whole }))
     }
 
     /// How many conflicts the log holds.
@@ -155,18 +153,14 @@ impl Log {
         self.whole
     }
 
-    /// The number of the newest conflict, if the log holds one.
-    pub(super) fn newest(&self) -> Option<u64> {
-        self.lines.last().map(|line| line.0)
-    }
-
     /// Add the conflicts to `state`, the document this log follows.
     ///
     /// The first line carries on from the document's count. A log rewritten at
     /// its bound may start later: it then holds a full ring, so every conflict
     /// before it is one the ring has evicted.
     pub(super) fn fold_into(self, state: &mut StoreState) -> Result<(), CasError> {
-        let (Some(&(first, _)), Some(newest)) = (self.lines.first(), self.newest()) else {
+        let (Some(&(first, _)), Some(&(newest, _))) = (self.lines.first(), self.lines.last())
+        else {
             return Ok(());
         };
         let next = recorded(state).and_then(|count| count.checked_add(1));

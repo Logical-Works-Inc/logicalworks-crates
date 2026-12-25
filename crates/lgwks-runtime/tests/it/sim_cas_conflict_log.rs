@@ -6,8 +6,9 @@
 //! changed was written whole, one that kept it grew by what was appended. The
 //! crash images are built from the files before and after each operation: the
 //! operation must have changed one file, so its crash points are every prefix
-//! of an append, or a torn scratch and the finished rename of a replace. Each
-//! image opens to the reference model before the operation or after it.
+//! of an append, a torn scratch and the finished rename of a replace, or, for a
+//! log replaced before its append, the one and then the other. Each image opens
+//! to the reference model before the operation or after it.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -38,7 +39,10 @@ fn bytes_at(path: &Path) -> Result<Option<Vec<u8>>, std::io::Error> {
     match std::fs::read(path) {
         Ok(bytes) => Ok(Some(bytes)),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(error),
+        Err(error) => {
+            lgwks_std::trace::warn!(%error, "cas log test: cannot read {}", path.display());
+            Err(error)
+        }
     }
 }
 
@@ -270,23 +274,34 @@ fn crash_everywhere(
     } else {
         let written = after.log.as_deref().ok_or("the log vanished")?;
         let grown = before.log.as_deref().filter(|had| written.starts_with(had));
-        if let Some(had) = grown {
-            for cut in had.len()..written.len() {
-                let image = Image {
-                    document: before.document.clone(),
-                    log: Some(written.get(..cut).ok_or("a cut in range")?.to_vec()),
-                };
-                image.put(path, None)?;
-                let go_on = cut.saturating_sub(had.len()) % 64 == 1;
-                survives(path, old, go_on).map_err(|error| format!("cut {cut}: {error}"))?;
-            }
-        } else {
-            for cut in [0, written.len().div_euclid(2), written.len()] {
+        // A log is replaced with what was reported before, so without the new
+        // line; the line is then appended to it.
+        let last = written
+            .split_inclusive(|byte| *byte == b'\n')
+            .next_back()
+            .ok_or("the log holds a line")?;
+        let had = match grown {
+            Some(had) => had,
+            None => written.strip_suffix(last).ok_or("a line ends the log")?,
+        };
+        if grown.is_none() {
+            for cut in [0, had.len().div_euclid(2), had.len()] {
                 before.put(
                     path,
-                    Some((&log_path(path), written.get(..cut).ok_or("a cut in range")?)),
+                    Some((&log_path(path), had.get(..cut).ok_or("a cut in range")?)),
                 )?;
                 survives(path, old, cut == 0)?;
+            }
+        }
+        for cut in had.len()..written.len() {
+            let image = Image {
+                document: before.document.clone(),
+                log: Some(written.get(..cut).ok_or("a cut in range")?.to_vec()),
+            };
+            image.put(path, None)?;
+            let go_on = cut.saturating_sub(had.len()) % 64 <= 1;
+            if let Err(error) = survives(path, old, go_on) {
+                return refuse(format!("cut {cut}: {error}"));
             }
         }
     }
@@ -424,6 +439,69 @@ fn a_damaged_log_is_refused_as_corrupt() -> TestResult {
         matches!(RecordStore::open(&path), Err(CasError::Corrupt { .. })),
         "an empty log was never written by this store"
     );
+    Ok(())
+}
+
+/// A log the document has taken over is read no further than its first line,
+/// so damage after that line refuses nothing. Damage in it still refuses: what
+/// the log was started against is then unknown.
+#[test]
+fn damage_in_a_retired_log_refuses_nothing() -> TestResult {
+    let dir = Scratch::new("sim-cas-log-retired")?;
+    let path = store_path(dir.path());
+    let store = RecordStore::open(&path)?;
+    store.write("record", NO_VERSION, "winner")?;
+    for expected in 2..4 {
+        lose(&store, "record", expected)?;
+    }
+    store.write("record", 1, "second")?;
+    let state = store.state();
+    let whole = bytes_at(&log_path(&path))?.ok_or("an applied write leaves the retired log")?;
+    let header = whole
+        .iter()
+        .position(|byte| *byte == b'\n')
+        .ok_or("the log has a first line")?;
+    for at in 0..whole.len() {
+        let mut damaged = whole.clone();
+        *damaged.get_mut(at).ok_or("an offset in range")? ^= 0x01;
+        std::fs::write(log_path(&path), &damaged)?;
+        match RecordStore::open(&path) {
+            Ok(opened) if at > header => assert_eq!(opened.state(), state, "byte {at}"),
+            Err(CasError::Corrupt { .. }) if at <= header => {}
+            other => return refuse(format!("byte {at} changed gave {other:?}")),
+        }
+    }
+    lose(&store, "record", 9)?;
+    assert_eq!(RecordStore::open(&path)?.state(), store.state());
+    Ok(())
+}
+
+/// A document whose name leaves no room for the log's works without a log: 225
+/// bytes is the longest that has one, 239 the longest whose log can be named
+/// but not replaced, 241 the longest document a replace can write.
+#[test]
+fn a_name_too_long_for_a_log_still_records_conflicts() -> TestResult {
+    let dir = Scratch::new("sim-cas-log-name")?;
+    for (length, logged) in [(225, true), (226, false), (239, false), (241, false)] {
+        let path = dir.path().join("n".repeat(length));
+        let store = RecordStore::open(&path)?;
+        lose(&store, "record", 3)?;
+        store.write("record", NO_VERSION, "winner")?;
+        for expected in 2..5 {
+            lose(&store, "record", expected)?;
+            assert_eq!(
+                RecordStore::open(&path)?.state(),
+                store.state(),
+                "{length} bytes: a reported conflict is on disk"
+            );
+        }
+        assert_eq!(store.state().conflicts().len(), 4);
+        assert_eq!(
+            log_path(&path).exists(),
+            logged,
+            "{length} bytes: whether there is a log"
+        );
+    }
     Ok(())
 }
 

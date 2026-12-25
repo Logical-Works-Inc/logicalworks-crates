@@ -1,8 +1,11 @@
 //! The faults only a failing device shows: a sync that refuses after the bytes
 //! are written, in either of the two ways a conflict reaches the log.
 
+use lgwks_std::fs::ReplaceError;
+
 use super::*;
-use crate::cas::{ConflictEntry, NO_VERSION};
+use crate::cas::{NO_VERSION, RecordStore};
+use crate::journal::owner::lock;
 use crate::skew::WallStamp;
 
 /// The crate's test idiom: `Result` and `?`, real values in every assert.
@@ -39,9 +42,59 @@ fn two_lost(path: &Path) -> Result<(StoreState, Disk), CasError> {
     disk.write_document(path, &state)?;
     for expected in 1..3 {
         lost(&mut state, expected);
-        disk.write_conflict(path, &state)?;
+        disk.write_conflict(path, &state, None)?;
     }
     Ok((state, disk))
+}
+
+/// Make one write to `record` that must lose.
+fn lose(store: &RecordStore) -> TestResult {
+    match store.write("record", u64::MAX, "loser") {
+        Err(CasError::Conflict { .. }) => Ok(()),
+        other => {
+            lgwks_std::trace::warn!("cas disk test: a stale write returned {other:?}");
+            Err(format!("a stale write returned {other:?}").into())
+        }
+    }
+}
+
+/// Over a store with `lost` conflicts since its document, and with its log
+/// taken away when `gone`, make `device` refuse one more. The conflict must be
+/// neither held nor on disk, and the next one must be both.
+fn refuses(path: &Path, lost: usize, gone: bool, device: Device) -> TestResult {
+    let store = RecordStore::open(path)?;
+    let current = store
+        .state()
+        .records()
+        .get("record")
+        .map_or(NO_VERSION, crate::cas::Record::version);
+    store.write("record", current, "winner")?;
+    for _ in 0..lost {
+        lose(&store)?;
+    }
+    if gone {
+        std::fs::remove_file(log_path(path))?;
+    }
+    let before = store.state();
+    let real = std::mem::replace(&mut lock(&store.held).disk.device, device);
+    let refused = store.write("record", u64::MAX, "loser");
+    assert!(
+        matches!(refused, Err(CasError::Io { .. })),
+        "{lost} lost, gone {gone}: the device's error reaches the caller, got {refused:?}"
+    );
+    assert_eq!(store.state(), before, "a refused conflict is not held");
+    // A log that was gone, and that the device did not let back, has nothing.
+    if log_path(path).exists() {
+        assert_eq!(
+            RecordStore::open(path)?.state(),
+            before,
+            "{lost} lost, gone {gone}: only the refused conflict is missing"
+        );
+    }
+    lock(&store.held).disk.device = real;
+    lose(&store)?;
+    assert_eq!(RecordStore::open(path)?.state(), store.state());
+    Ok(())
 }
 
 /// Bytes written and then refused by the sync are taken back, so a reopen does
@@ -49,72 +102,60 @@ fn two_lost(path: &Path) -> Result<(StoreState, Disk), CasError> {
 #[test]
 fn an_append_whose_sync_fails_leaves_no_line() -> TestResult {
     let path = scratch("append")?;
-    let (state, disk) = two_lost(&path)?;
-    let tail = disk
-        .document
-        .and_then(|document| document.log)
-        .ok_or("two conflicts leave a log")?;
-    let entry = state.conflicts.back().ok_or("a conflict is held")?;
-    let refused = append(&log_path(&path), tail, line(3, entry)?.as_bytes(), |_| {
-        Err(io::Error::other("the device refused the sync"))
-    });
-    assert!(refused.is_err(), "the sync's error reaches the caller");
-    assert_eq!(
-        Disk::open(&path)?.0,
-        state,
-        "the refused conflict must not be on disk"
-    );
+    let device = Device {
+        sync: |_| Err(io::Error::other("the device refused the sync")),
+        ..Device::default()
+    };
+    for (lost, gone) in [
+        (2, false),
+        (MAX_LOG_LINES, false),
+        (3, true),
+        (MAX_CONFLICTS + 1, true),
+        (200, true),
+    ] {
+        refuses(&path, lost, gone, device)?;
+    }
     remove_all(&path)
 }
 
 /// A log replaced and then refused by its directory's sync loses only the
-/// conflict that was refused; a replace that never renamed changes nothing.
+/// conflict that was refused, at the log's bound and after a lost log too; a
+/// replace that never renamed changes nothing.
 #[test]
 fn a_replace_whose_directory_sync_fails_leaves_no_line() -> TestResult {
     let path = scratch("replace")?;
-    let (mut state, disk) = two_lost(&path)?;
-    let document = disk.document.ok_or("the document is known")?;
-    let before = state.clone();
-    lost(&mut state, 3);
-    let entry = state.conflicts.back().ok_or("a conflict is held")?;
-    let added = line(3, entry)?;
-    let (text, lines) = fresh_log(&document, 3, &state, &added)?;
-    assert_eq!(
-        lines, 3,
-        "a fresh log holds every conflict since the document"
-    );
-    let beside = log_path(&path);
-    replace_durably(&beside, text.as_bytes())?;
-    let kept = length(&text).saturating_sub(length(&added));
-    let source = || io::Error::other("the device refused the sync");
-    take_back_replaced(
-        &beside,
-        &ReplaceError::Write {
-            scratch: beside.clone(),
-            source: source(),
+    let renamed = Device {
+        replace: |target, bytes| {
+            replace_durably(target, bytes)?;
+            Err(ReplaceError::SyncDirectory {
+                target: target.to_owned(),
+                source: io::Error::other("the device refused the sync"),
+            }
+            .into())
+        },
+        ..Device::default()
+    };
+    let unwritten = Device {
+        replace: |target, _| {
+            Err(ReplaceError::Write {
+                scratch: target.to_owned(),
+                source: io::Error::other("the device refused the scratch"),
+            }
+            .into())
+        },
+        ..Device::default()
+    };
+    for device in [renamed, unwritten] {
+        for (lost, gone) in [
+            (MAX_LOG_LINES, false),
+            (3, true),
+            (MAX_CONFLICTS, true),
+            (MAX_CONFLICTS + 1, true),
+            (200, true),
+        ] {
+            refuses(&path, lost, gone, device)?;
         }
-        .into(),
-        kept,
-    );
-    assert_eq!(
-        Disk::open(&path)?.0,
-        state,
-        "a replace that stopped before its rename leaves the log alone"
-    );
-    take_back_replaced(
-        &beside,
-        &ReplaceError::SyncDirectory {
-            target: beside.clone(),
-            source: source(),
-        }
-        .into(),
-        kept,
-    );
-    assert_eq!(
-        Disk::open(&path)?.0,
-        before,
-        "only the refused conflict is taken back"
-    );
+    }
     remove_all(&path)
 }
 
@@ -126,7 +167,7 @@ fn a_conflict_after_a_failed_document_write_writes_the_document() -> TestResult 
     let (mut state, mut disk) = two_lost(&path)?;
     disk.document = None;
     lost(&mut state, 3);
-    disk.write_conflict(&path, &state)?;
+    disk.write_conflict(&path, &state, None)?;
     let document = std::fs::read_to_string(&path)?;
     assert_eq!(
         recorded(&decode(&document)?),
@@ -147,7 +188,7 @@ fn a_count_past_its_range_stays_in_the_document() -> TestResult {
     state.evicted = u64::MAX;
     disk.write_document(&path, &state)?;
     lost(&mut state, 1);
-    disk.write_conflict(&path, &state)?;
+    disk.write_conflict(&path, &state, None)?;
     assert!(!log_path(&path).exists(), "no line has a number to carry");
     assert_eq!(Disk::open(&path)?.0, state);
     remove_all(&path)
