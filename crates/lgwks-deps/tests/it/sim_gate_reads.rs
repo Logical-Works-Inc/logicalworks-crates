@@ -224,7 +224,8 @@ fn sim_a_raw_c_string_hides_no_code_from_either_gate() -> TestResult {
             (
                 env!("CARGO_BIN_EXE_ci-local"),
                 &["--lane", "unwrap-scan", "--root"][..],
-                "#[cfg(test)] mod t { \"",
+                // Two braces: the function's own close takes one, so the false module runs on.
+                "#[cfg(test)] mod t { { \"",
                 "crates/demo/src/lib.rs:2",
             ),
             (
