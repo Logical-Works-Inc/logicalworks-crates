@@ -87,7 +87,8 @@ debug line, and its `on` handler never ran. ADR 0025 had already put commands on
 - A close waits for each call in progress, as it did on the workers.
 - An instant answer now costs two thread hand-overs. `edge-load app-ask`, 64 connections, 64,000 posts, eight runs
   each in turn on a shared 4-core host, not a release build: median 107,600 posts a second before and 89,300 after,
-  17% less.
+  17% less. Decision 2's wait for a command and decision 5's room within a batch came after that run, which was not
+  repeated.
 - 1 s, 1,024 and 4,096 are estimates, not measurements. Not decided: limits of its own for the effect pool.
 - The load #816 names is a row of the bench of #789, which this tree does not hold. A test runs it instead, without
   the delays, so it shows completion and no latency.
