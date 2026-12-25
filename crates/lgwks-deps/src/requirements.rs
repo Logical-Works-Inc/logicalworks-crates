@@ -32,6 +32,8 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
+use crate::listing;
+
 use digest::digest_of;
 
 mod digest;
@@ -142,6 +144,15 @@ impl fmt::Display for CheckError {
     }
 }
 
+impl From<listing::Unread> for CheckError {
+    fn from(unread: listing::Unread) -> Self {
+        Self::Io {
+            path: unread.path,
+            cause: unread.cause,
+        }
+    }
+}
+
 impl std::error::Error for CheckError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match *self {
@@ -213,24 +224,8 @@ fn read(path: &Path) -> Result<String, CheckError> {
 /// The continuation pages under `root`, in name order. No directory is no pages,
 /// so a repository that keeps one file reads as it always did.
 fn continuation_pages(root: &Path) -> Result<Vec<PathBuf>, CheckError> {
-    let directory = root.join(PAGES_DIR);
-    if !directory.is_dir() {
-        return Ok(Vec::new());
-    }
-    let unreadable = |cause: io::Error| CheckError::Io {
-        path: directory.clone(),
-        cause,
-    };
-    let reader = match fs::read_dir(&directory) {
-        Ok(reader) => reader,
-        Err(cause) => return fail(unreadable(cause), "continuation_pages"),
-    };
     let mut pages = Vec::new();
-    for entry in reader {
-        let path = match entry {
-            Ok(entry) => entry.path(),
-            Err(cause) => return fail(unreadable(cause), "continuation_pages"),
-        };
+    for path in listing::optional(&root.join(PAGES_DIR))? {
         if path.extension().is_some_and(|extension| extension == "md") {
             pages.push(path);
         }

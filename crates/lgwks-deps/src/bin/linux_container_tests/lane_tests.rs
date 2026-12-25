@@ -5,18 +5,18 @@ use std::error::Error;
 
 use crate::plan::{shell_line, suite_commands};
 use crate::tests::repo_file;
-use crate::toml_subset::{read_tables, text};
+use crate::toml_subset::{Malformed, read_tables, text};
 
 type TestResult = Result<(), Box<dyn Error>>;
 
 /// The `command` of the lane called `id` in the lane table.
-fn lane_command(lanes: &str, id: &str) -> Option<String> {
-    read_tables(lanes)
+fn lane_command(lanes: &str, id: &str) -> Result<Option<String>, Malformed> {
+    Ok(read_tables(lanes)?
         .iter()
         .filter(|table| table.path == "lane")
         .find(|table| text(table, "id") == Some(id))
         .and_then(|table| text(table, "command"))
-        .map(str::to_owned)
+        .map(str::to_owned))
 }
 
 /// `command` as a shell runs it with every `${...}` slot unset: a
@@ -44,7 +44,7 @@ fn the_commands_are_the_ones_the_lane_table_names() -> TestResult {
         ("apps", "app-builds"),
         ("bot-full", "tests-bot-full"),
     ] {
-        let command = lane_command(&lanes, lane).ok_or("a lane is missing from the table")?;
+        let command = lane_command(&lanes, lane)?.ok_or("a lane is missing from the table")?;
         // The leg single-quotes an argument that a lane double-quotes for its slot.
         let command = with_slots_unset(&command)?.replace('"', "'");
         let ours: Vec<String> = suite_commands(suite, None)

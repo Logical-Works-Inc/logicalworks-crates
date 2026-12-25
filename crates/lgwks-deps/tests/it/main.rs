@@ -234,6 +234,8 @@ mod sim_dependency_policy;
 /// Every indexed member held to the docs.rs lane under seeded drift.
 mod sim_docs_index;
 mod sim_freshness_cli;
+/// Each shipped gate over directories, TOML and Rust it cannot read.
+mod sim_gate_reads;
 mod sim_invariant_register;
 mod sim_job_limits;
 /// The kache install step run under bash against a model of the release server.

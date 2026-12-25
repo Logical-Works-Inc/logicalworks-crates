@@ -4,7 +4,7 @@
 //! Every function here is a pure function of its arguments, so what a run
 //! decides is checked without Docker.
 
-use crate::toml_subset::{list, raw, read_tables, text};
+use crate::toml_subset::{Table, list, raw, read_tables, text};
 use crate::{Failure, fail};
 
 /// The suites the leg runs, in the order a bare invocation runs them. The two
@@ -47,12 +47,20 @@ const IMAGE_PACKAGES: &str = "lld sqlite3";
 /// half unpacked.
 const REGISTRY_SOURCES: &str = "/usr/local/cargo/registry/src";
 
+/// The tables of `text`, the file called `name`.
+fn tables_of(name: &str, text: &str) -> Result<Vec<Table>, Failure> {
+    match read_tables(text) {
+        Ok(tables) => Ok(tables),
+        Err(error) => fail(format!("{name}: {error}"), "tables_of"),
+    }
+}
+
 /// The toolchain channel that `rust-toolchain.toml` pins.
-pub(crate) fn toolchain_channel(manifest: &str) -> Option<String> {
-    read_tables(manifest)
+pub(crate) fn toolchain_channel(manifest: &str) -> Result<Option<String>, Failure> {
+    Ok(tables_of("rust-toolchain.toml", manifest)?
         .iter()
         .filter(|table| !table.array && table.path == "toolchain")
-        .find_map(|table| text(table, "channel").map(str::to_owned))
+        .find_map(|table| text(table, "channel").map(str::to_owned)))
 }
 
 /// The rustflags under `[target.<triple>]` in a cargo configuration: an array,
@@ -62,7 +70,7 @@ pub(crate) fn toolchain_channel(manifest: &str) -> Option<String> {
 /// the machine's flags.
 pub(crate) fn target_rustflags(config: &str, triple: &str) -> Result<Vec<String>, Failure> {
     let wanted = format!("target.{triple}");
-    let tables = read_tables(config);
+    let tables = tables_of("the cargo configuration", config)?;
     let Some(table) = tables
         .iter()
         .find(|table| !table.array && table.path == wanted)

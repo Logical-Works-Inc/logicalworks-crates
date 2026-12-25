@@ -4,7 +4,7 @@
 
 use super::builtins::{pass, refuse};
 use super::toml_subset::{Table, list, raw, read_tables, text};
-use super::{Context, GateError, Verdict, read};
+use super::{Context, GateError, Verdict, read, tables_of, understood};
 
 /// The lane table, relative to the repository root.
 const LANE_TABLE: &str = "scripts/gate-lanes.toml";
@@ -43,14 +43,13 @@ fn table<'all>(tables: &'all [Table], path: &str) -> Option<&'all Table> {
 
 /// The `rust-version` a member declares, resolving `rust-version.workspace =
 /// true` against the root's `[workspace.package]`.
-fn declared(root_tables: &[Table], member: &str) -> Option<String> {
-    let tables = read_tables(member);
-    let package = table(&tables, "package")?;
+fn declared(root_tables: &[Table], tables: &[Table]) -> Option<String> {
+    let package = table(tables, "package")?;
     if let Some(version) = text(package, "rust-version") {
         return Some(version.to_owned());
     }
     let inherited = raw(package, "rust-version.workspace") == Some("true")
-        || table(&tables, "package.rust-version").and_then(|found| raw(found, "workspace"))
+        || table(tables, "package.rust-version").and_then(|found| raw(found, "workspace"))
             == Some("true");
     if !inherited {
         return None;
@@ -62,16 +61,19 @@ fn declared(root_tables: &[Table], member: &str) -> Option<String> {
 
 /// Every member whose `rust-version` is missing, unreadable or below
 /// `release`, one line each.
-fn stale(release: &str, root_manifest: &str, members: &[(&str, &str)]) -> Vec<String> {
+fn stale(
+    release: &str,
+    root_tables: &[Table],
+    members: &[(&str, &str)],
+) -> Result<Vec<String>, GateError> {
     let Some(floor) = parts(release) else {
-        return vec![format!(
+        return Ok(vec![format!(
             "{LANE_TABLE}: release toolchain {release:?} is not a version"
-        )];
+        )]);
     };
-    let root_tables = read_tables(root_manifest);
     let mut found = Vec::new();
     for &(path, manifest) in members {
-        match declared(&root_tables, manifest) {
+        match declared(root_tables, &understood(path, read_tables(manifest))?) {
             None => found.push(format!("{path}: declares no rust-version; ADR 0125 requires {release}")),
             Some(version) => match parts(&version) {
                 Some(numbers) if !is_below(&numbers, &floor) => {}
@@ -81,19 +83,18 @@ fn stale(release: &str, root_manifest: &str, members: &[(&str, &str)]) -> Vec<St
             },
         }
     }
-    found
+    Ok(found)
 }
 
 /// Runs the lane: reads the release toolchain and the manifest of every entry
 /// of the root's `[workspace] members`, wherever it lives.
 pub(super) fn toolchain_latest(context: &Context<'_>) -> Result<Verdict, GateError> {
-    let lane_tables = read_tables(&read(&context.root.join(LANE_TABLE))?);
+    let lane_tables = tables_of(&context.root.join(LANE_TABLE))?;
     let Some(release) = table(&lane_tables, "toolchain").and_then(|found| text(found, "release"))
     else {
         return Ok(refuse(format!("{LANE_TABLE} names no [toolchain] release")));
     };
-    let root_manifest = read(&context.root.join("Cargo.toml"))?;
-    let root_tables = read_tables(&root_manifest);
+    let root_tables = tables_of(&context.root.join("Cargo.toml"))?;
     let Some(listed) = table(&root_tables, "workspace").and_then(|found| list(found, "members"))
     else {
         return Ok(refuse("Cargo.toml lists no [workspace] members".to_owned()));
@@ -107,7 +108,7 @@ pub(super) fn toolchain_latest(context: &Context<'_>) -> Result<Verdict, GateErr
         .iter()
         .map(|entry| (entry.0.as_str(), entry.1.as_str()))
         .collect();
-    let found = stale(release, &root_manifest, &members);
+    let found = stale(release, &root_tables, &members)?;
     if found.is_empty() {
         return Ok(pass(&format!(
             "{} members declare rust-version {release} or newer",
@@ -119,17 +120,31 @@ pub(super) fn toolchain_latest(context: &Context<'_>) -> Result<Verdict, GateErr
 
 #[cfg(test)]
 mod tests {
-    use super::stale;
+    use super::GateError;
     use crate::fixture::Fixture;
+    use crate::toml_subset::read_tables;
 
     const ROOT: &str = "[workspace]\nmembers = [\"crates/a\"]\n\n[workspace.package]\nrust-version = \"1.100.1\"\n";
+
+    /// [`super::stale`] over a root manifest's text.
+    fn stale(
+        release: &str,
+        root: &str,
+        members: &[(&str, &str)],
+    ) -> Result<Vec<String>, GateError> {
+        super::stale(
+            release,
+            &crate::understood("root", read_tables(root))?,
+            members,
+        )
+    }
 
     /// ADR 0125 point 3: a member below the release toolchain refuses the lane,
     /// and the refusal names the member, its pin and the floor.
     #[test]
-    fn a_member_below_the_release_toolchain_is_refused() {
+    fn a_member_below_the_release_toolchain_is_refused() -> Result<(), GateError> {
         let member = "[package]\nname = \"a\"\nrust-version = \"1.98\"\n";
-        let found = stale("1.100.1", ROOT, &[("crates/a/Cargo.toml", member)]);
+        let found = stale("1.100.1", ROOT, &[("crates/a/Cargo.toml", member)])?;
         assert_eq!(found.len(), 1, "{found:?}");
         let line = found.first().map(String::as_str);
         assert!(
@@ -139,58 +154,63 @@ mod tests {
             "{found:?}"
         );
         let patch_below = "[package]\nname = \"a\"\nrust-version = \"1.100.0\"\n";
-        assert_eq!(stale("1.100.1", ROOT, &[("m", patch_below)]).len(), 1);
+        assert_eq!(stale("1.100.1", ROOT, &[("m", patch_below)])?.len(), 1);
+        Ok(())
     }
 
     /// ADR 0125 point 1: every member declares a version; none means refused.
     #[test]
-    fn a_member_with_no_rust_version_is_refused() {
+    fn a_member_with_no_rust_version_is_refused() -> Result<(), GateError> {
         let member = "[package]\nname = \"a\"\nversion = \"1.0.0\"\n";
-        let found = stale("1.100.1", ROOT, &[("crates/a/Cargo.toml", member)]);
+        let found = stale("1.100.1", ROOT, &[("crates/a/Cargo.toml", member)])?;
         assert!(
             found
                 .first()
                 .is_some_and(|line| line.contains("declares no rust-version")),
             "{found:?}"
         );
+        Ok(())
     }
 
     /// `rust-version.workspace = true` reads `[workspace.package]`, in both
     /// the dotted and the table spelling.
     #[test]
-    fn a_workspace_inherited_rust_version_is_read_from_the_root() {
+    fn a_workspace_inherited_rust_version_is_read_from_the_root() -> Result<(), GateError> {
         let dotted = "[package]\nname = \"a\"\nrust-version.workspace = true\n";
         let tabled = "[package]\nname = \"b\"\n\n[package.rust-version]\nworkspace = true\n";
-        assert!(stale("1.100.1", ROOT, &[("a", dotted), ("b", tabled)]).is_empty());
+        assert!(stale("1.100.1", ROOT, &[("a", dotted), ("b", tabled)])?.is_empty());
         let old_root = "[workspace.package]\nrust-version = \"1.99\"\n";
         assert_eq!(
-            stale("1.100.1", old_root, &[("a", dotted), ("b", tabled)]).len(),
+            stale("1.100.1", old_root, &[("a", dotted), ("b", tabled)])?.len(),
             2
         );
+        Ok(())
     }
 
     /// A pin at or above the floor passes, a shorter `1.101` included.
     #[test]
-    fn members_at_the_release_toolchain_pass() {
+    fn members_at_the_release_toolchain_pass() -> Result<(), GateError> {
         let equal = "[package]\nname = \"a\"\nrust-version = \"1.100.1\"\n";
         let newer = "[package]\nname = \"b\"\nrust-version = \"1.101\"\n";
-        assert!(stale("1.100.1", ROOT, &[("a", equal), ("b", newer)]).is_empty());
+        assert!(stale("1.100.1", ROOT, &[("a", equal), ("b", newer)])?.is_empty());
         let garbage = "[package]\nname = \"c\"\nrust-version = \"one\"\n";
-        assert_eq!(stale("1.100.1", ROOT, &[("c", garbage)]).len(), 1);
+        assert_eq!(stale("1.100.1", ROOT, &[("c", garbage)])?.len(), 1);
+        Ok(())
     }
 
     /// A release that is not a version refuses, rather than admitting every
     /// member against no floor.
     #[test]
-    fn a_release_that_is_not_a_version_refuses_every_member() {
+    fn a_release_that_is_not_a_version_refuses_every_member() -> Result<(), GateError> {
         let member = "[package]\nname = \"a\"\nrust-version = \"1.100.1\"\n";
-        let found = stale("one", ROOT, &[("crates/a/Cargo.toml", member)]);
+        let found = stale("one", ROOT, &[("crates/a/Cargo.toml", member)])?;
         assert!(
             found
                 .first()
                 .is_some_and(|line| line.contains("is not a version")),
             "{found:?}"
         );
+        Ok(())
     }
 
     type Outcome = Result<(), Box<dyn std::error::Error>>;

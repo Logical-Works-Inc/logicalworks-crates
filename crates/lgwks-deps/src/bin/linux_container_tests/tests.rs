@@ -61,7 +61,7 @@ fn container_of<'run>(layout: &'run Names, cap: Option<&'run Cap>) -> Container<
 fn the_pinned_channel_is_the_one_the_image_is_built_from() -> TestResult {
     // rust-toolchain.toml is the repository's pin; the image must be that toolchain.
     let manifest = repo_file("rust-toolchain.toml")?;
-    let channel = toolchain_channel(&manifest).ok_or("no channel in rust-toolchain.toml")?;
+    let channel = toolchain_channel(&manifest)?.ok_or("no channel in rust-toolchain.toml")?;
     let layout = names(&channel, "local", &suites(&["workspace"]));
     assert_eq!(
         layout.image,
@@ -69,7 +69,7 @@ fn the_pinned_channel_is_the_one_the_image_is_built_from() -> TestResult {
         "the base image"
     );
     assert_eq!(
-        toolchain_channel("[toolchain]\ncomponents = [\"clippy\"]\n"),
+        toolchain_channel("[toolchain]\ncomponents = [\"clippy\"]\n")?,
         None,
         "a manifest without a channel names none"
     );

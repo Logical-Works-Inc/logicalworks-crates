@@ -7,12 +7,12 @@ use std::path::Path;
 
 use lgwks_std::json::{self, Value};
 
-use super::builtins::{crate_directories, pass, refuse};
+use super::builtins::{crate_directories, is_file, pass, refuse};
 use super::children::Launch;
 use super::fixture::Fixture;
 use super::lanes::{RUN_BOUND, flag};
-use super::toml_subset::{list, read_tables, text};
-use super::{Context, GateError, Verdict, read};
+use super::toml_subset::{Table, list, text};
+use super::{Context, GateError, Verdict, read, tables_of};
 
 /// The seeded sim of the docs.rs plans, mounted here so it runs in this
 /// module's own path.
@@ -48,8 +48,7 @@ fn launch<'run>(
 /// names no toolchain: `rust-toolchain.toml` pins the dated nightly, and a
 /// `+nightly` here outranked it and asked for an undated nightly a hosted
 /// runner never installs (ADR 0066).
-fn doc_plan(manifest: &str) -> Option<(String, Vec<String>)> {
-    let tables = read_tables(manifest);
+fn doc_plan(tables: &[Table]) -> Option<(String, Vec<String>)> {
     let docs = tables
         .iter()
         .find(|table| table.path == "package.metadata.docs.rs")?;
@@ -85,10 +84,10 @@ fn doc_plan(manifest: &str) -> Option<(String, Vec<String>)> {
 /// [`GateError`] when a crate's manifest cannot be read.
 fn doc_plans(root: &Path) -> Result<Vec<(String, Vec<String>)>, GateError> {
     let mut plans = Vec::new();
-    for directory in crate_directories(root) {
+    for directory in crate_directories(root)? {
         let manifest = directory.join("Cargo.toml");
-        if manifest.is_file()
-            && let Some(plan) = doc_plan(&read(&manifest)?)
+        if is_file(&manifest)?
+            && let Some(plan) = doc_plan(&tables_of(&manifest)?)
         {
             plans.push(plan);
         }

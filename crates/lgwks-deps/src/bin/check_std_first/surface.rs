@@ -18,10 +18,10 @@ use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use super::lexer::{code_only, is_word};
+use super::lexer::is_word;
 use super::ratchet::{Ratchet, ceilings, judge};
 use super::rust_code::{attributes, gates_on_test, item_end};
-use super::{AuditError, posix_relative, read};
+use super::{AuditError, Lexed, posix_relative};
 
 /// How the surface ratchet reads its table and words its findings.
 const SURFACE: Ratchet = Ratchet {
@@ -84,9 +84,10 @@ fn introduces_item(text: &str, index: usize) -> bool {
     ITEMS.contains(&word.as_str())
 }
 
-/// How many `pub` declarations `source` makes outside test-only and hidden items.
-fn declarations(source: &str) -> usize {
-    let text = visible(&code_only(source));
+/// How many `pub` declarations `code`, a blanked source, makes outside test-only and
+/// hidden items.
+fn declarations(code: &str) -> usize {
+    let text = visible(code);
     text.match_indices("pub")
         .filter(|&(index, _)| introduces_item(&text, index))
         .count()
@@ -104,26 +105,26 @@ pub(super) fn is_library(relative: &str) -> bool {
 }
 
 /// Library file -> its declaration count, for every file that declares any.
-fn counts(repo: &Path, source: &[PathBuf]) -> Result<BTreeMap<String, usize>, AuditError> {
+fn counts(repo: &Path, source: &[Lexed]) -> BTreeMap<String, usize> {
     let mut found = BTreeMap::new();
-    for path in source {
-        let relative = posix_relative(repo, path);
+    for file in source {
+        let relative = posix_relative(repo, &file.path);
         if !is_library(&relative) {
             continue;
         }
-        let total = declarations(&read(path)?);
+        let total = declarations(&file.code);
         if total > 0 {
             found.insert(relative, total);
         }
     }
-    Ok(found)
+    found
 }
 
 /// Every surface finding of the tree `source` names, against the contract.
-pub(super) fn findings(repo: &Path, source: &[PathBuf]) -> Result<Vec<String>, AuditError> {
+pub(super) fn findings(repo: &Path, source: &[Lexed]) -> Result<Vec<String>, AuditError> {
     Ok(judge(
         &SURFACE,
-        &counts(repo, source)?,
+        &counts(repo, source),
         &ceilings(repo, &SURFACE)?,
     ))
 }
@@ -131,7 +132,7 @@ pub(super) fn findings(repo: &Path, source: &[PathBuf]) -> Result<Vec<String>, A
 /// Writes the contract the tree implies, to record a legitimate change.
 pub(super) fn baseline(
     repo: &Path,
-    source: &[PathBuf],
+    source: &[Lexed],
     out: &mut impl Write,
 ) -> Result<(), AuditError> {
     let written = |cause: std::io::Error| AuditError::Io {
@@ -146,7 +147,7 @@ pub(super) fn baseline(
     )
     .map_err(written)?;
     writeln!(out, "[{}]", SURFACE.table).map_err(written)?;
-    for (file, count) in counts(repo, source)? {
+    for (file, count) in counts(repo, source) {
         writeln!(out, "\"{file}\" = {count}").map_err(written)?;
     }
     Ok(())
@@ -156,7 +157,10 @@ pub(super) fn baseline(
 mod tests {
     use super::{SURFACE, baseline, declarations, findings, is_library};
     use crate::files::{Scratch, put, says, source_files};
+    use crate::lexed;
+    use crate::lexer::code_only;
     use crate::ratchet::{CONTRACT, judge};
+    use crate::rust_code::Unclosed;
     use std::collections::BTreeMap;
     use std::error::Error;
     use std::path::Path;
@@ -165,7 +169,7 @@ mod tests {
 
     /// Every surface finding of the scratch repository as the disk holds it now.
     fn judged(root: &Path) -> Result<Vec<String>, Box<dyn Error>> {
-        Ok(findings(root, &source_files(root)?)?)
+        Ok(findings(root, &lexed(&source_files(root)?)?)?)
     }
 
     /// A ceiling table from rows.
@@ -179,24 +183,34 @@ mod tests {
     /// is the unrestricted form, `pub(crate)` and its kin are not, a field is not
     /// an item, and prose that spells `pub fn` is not code.
     #[test]
-    fn only_unrestricted_pub_items_in_code_are_declarations() {
+    fn only_unrestricted_pub_items_in_code_are_declarations() -> Result<(), Unclosed> {
         let source = "pub fn a() {}\npub(crate) fn b() {}\npub struct S { pub field: u8 }\n\
                       pub use x::y;\npub async fn c() {}\npub unsafe fn d() {}\n\
                       // pub fn in_a_comment() {}\n\
                       const T: &str = \"pub fn in_a_string() {}\";\n";
-        assert_eq!(declarations(source), 5, "a, S, the use, c and d");
+        assert_eq!(
+            declarations(&code_only(source)?),
+            5,
+            "a, S, the use, c and d"
+        );
+        Ok(())
     }
 
     /// Requirement #526: test-only and hidden items are not the supported surface,
     /// and a `cfg` that compiles in a shipped build still is.
     #[test]
-    fn test_only_and_hidden_items_are_not_counted_and_shipped_cfgs_are() {
+    fn test_only_and_hidden_items_are_not_counted_and_shipped_cfgs_are() -> Result<(), Unclosed> {
         let source = "pub fn kept() {}\n#[cfg(test)]\nmod tests {\n    pub fn helper() {}\n    \
                       fn nested() { let _x = [0; 3]; }\n}\n#[doc(hidden)]\npub mod support;\n\
                       #[doc(hidden)]\npub struct Hidden { pub f: [u8; 4] }\n\
                       #[cfg(not(test))]\npub fn also_kept() {}\n\
                       #[cfg(any(test, unix))]\npub fn conditional() {}\n";
-        assert_eq!(declarations(source), 3, "kept, also_kept and conditional");
+        assert_eq!(
+            declarations(&code_only(source)?),
+            3,
+            "kept, also_kept and conditional"
+        );
+        Ok(())
     }
 
     /// Requirement #526: a rise is a finding, an unlisted file is held to zero, and
@@ -306,7 +320,7 @@ mod tests {
         );
 
         let mut recorded = Vec::new();
-        baseline(root, &source_files(root)?, &mut recorded)?;
+        baseline(root, &lexed(&source_files(root)?)?, &mut recorded)?;
         put(root, CONTRACT, &String::from_utf8(recorded)?)?;
         assert!(
             judged(root)?.is_empty(),

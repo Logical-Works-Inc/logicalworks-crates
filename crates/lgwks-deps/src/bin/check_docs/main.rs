@@ -37,6 +37,8 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+#[path = "../shared/listing.rs"]
+mod listing;
 mod prose;
 
 /// The directory holding the architecture decision records.
@@ -123,6 +125,15 @@ impl fmt::Display for CheckError {
                 ref cause,
             } => write!(formatter, "{}: {cause}", path.display()),
             Self::Write { ref cause } => write!(formatter, "cannot write the verdict: {cause}"),
+        }
+    }
+}
+
+impl From<listing::Unread> for CheckError {
+    fn from(unread: listing::Unread) -> Self {
+        Self::Io {
+            path: unread.path,
+            cause: unread.cause,
         }
     }
 }
@@ -446,7 +457,7 @@ fn execute(
         path: root.to_path_buf(),
         cause,
     };
-    let pages = prose::pages(root).map_err(read_error)?;
+    let pages = prose::pages(root)?;
     let added = match base {
         Some(base) => Some(lgwks_ast::hunks::added_since(root, base, "*.md").map_err(read_error)?),
         None => None,

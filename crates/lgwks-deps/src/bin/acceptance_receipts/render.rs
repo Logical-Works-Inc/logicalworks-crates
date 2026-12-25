@@ -97,7 +97,10 @@ pub(super) fn load_rows(map_path: &Path) -> Result<(Header, Vec<Row>), Failure> 
         Ok(source) => source,
         Err(error) => return fail(format!("{}: {error}", map_path.display()), "load_rows"),
     };
-    let tables = read_tables(&source);
+    let tables = match read_tables(&source) {
+        Ok(tables) => tables,
+        Err(error) => return fail(format!("{}: {error}", map_path.display()), "load_rows"),
+    };
     let top = tables.iter().find(|table| table.path.is_empty());
     let schema = top.and_then(|table| raw(table, "schema"));
     if schema != Some("1") {

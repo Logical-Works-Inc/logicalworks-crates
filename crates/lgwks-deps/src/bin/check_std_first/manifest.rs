@@ -168,7 +168,7 @@ pub(super) fn approvals(tables: &[Table]) -> BTreeMap<String, Record> {
 #[cfg(test)]
 mod tests {
     use super::{approvals, crate_name, declared_dependencies, workspace_members};
-    use crate::toml_subset::read_tables;
+    use crate::toml_subset::{Malformed, read_tables};
 
     const MANIFEST: &str = "[package]\nname = \"lgwks-demo\"\n\n\
         [dependencies]\nserde = { version = \"1\", features = [\"derive\"] }\nlgwks_std.workspace = true\n\n\
@@ -177,8 +177,8 @@ mod tests {
         [features]\nfull = [\"a\"]\n";
 
     #[test]
-    fn a_manifest_names_its_crate_and_every_declared_dependency() {
-        let tables = read_tables(MANIFEST);
+    fn a_manifest_names_its_crate_and_every_declared_dependency() -> Result<(), Malformed> {
+        let tables = read_tables(MANIFEST)?;
         assert_eq!(
             crate_name(&tables).as_deref(),
             Some("lgwks_demo"),
@@ -191,24 +191,26 @@ mod tests {
             vec!["lgwks_std", "proptest", "rustix", "serde"],
             "inline, dotted, sub-table and target forms all count; features do not"
         );
+        Ok(())
     }
 
     #[test]
-    fn a_workspace_lists_its_members_across_lines() {
+    fn a_workspace_lists_its_members_across_lines() -> Result<(), Malformed> {
         let tables =
-            read_tables("[workspace]\nmembers = [\n  \"crates/a\", # one\n  \"crates/b\",\n]\n");
+            read_tables("[workspace]\nmembers = [\n  \"crates/a\", # one\n  \"crates/b\",\n]\n")?;
         assert_eq!(
             workspace_members(&tables),
             vec!["crates/a", "crates/b"],
             "a multi-line array"
         );
+        Ok(())
     }
 
     #[test]
-    fn approvals_merge_per_crate_and_keep_the_first_owner() {
+    fn approvals_merge_per_crate_and_keep_the_first_owner() -> Result<(), Malformed> {
         let register = "[[approved]]\ncrate = \"tracing\"\nowner = \"lgwks_std\"\nreason = \"\"\"a \\\n   b\"\"\"\nallowed_consumers = \"lgwks_std\"\n\n\
             [[approved]]\ncrate = \"tracing\"\nowner = \"lgwks_ast\"\nallowed_consumers = \"lgwks-ast, lgwks_std\"\n";
-        let merged = approvals(&read_tables(register));
+        let merged = approvals(&read_tables(register)?);
         let record = merged.get("tracing");
         assert_eq!(
             record.map(|found| found.owner.as_deref()),
@@ -225,5 +227,6 @@ mod tests {
             Some("a b"),
             "a continued line folds"
         );
+        Ok(())
     }
 }

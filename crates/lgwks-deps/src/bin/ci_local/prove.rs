@@ -21,8 +21,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::builtins::{pass, refuse};
 use super::invariants::resolution_candidates;
 use super::modules::{collect_module_paths, kani_harnesses};
-use super::toml_subset::{Table, list, raw, read_tables, text};
-use super::{Context, GateError, Verdict, read};
+use super::toml_subset::{Table, list, raw, text};
+use super::{Context, GateError, Verdict, tables_of};
 
 #[cfg(test)]
 mod sim_prove;
@@ -189,9 +189,9 @@ pub(super) fn judge(tables: &[Table], world: &World<'_>) -> Vec<Gap> {
 }
 
 /// Every lane of `scripts/gate-lanes.toml`, by id.
-fn lanes_of(table_text: &str) -> BTreeMap<String, Lane> {
+fn lanes_of(tables: &[Table]) -> BTreeMap<String, Lane> {
     let mut lanes = BTreeMap::new();
-    for table in read_tables(table_text)
+    for table in tables
         .iter()
         .filter(|table| table.path == "lane" && table.array)
     {
@@ -214,8 +214,8 @@ fn lanes_of(table_text: &str) -> BTreeMap<String, Lane> {
 /// The `prove` builtin: every catalog kind holds its three proofs.
 pub(super) fn prove(context: &Context<'_>) -> Result<Verdict, GateError> {
     let root = context.root;
-    let tables = read_tables(&read(&root.join(REGISTER))?);
-    let lanes = lanes_of(&read(&root.join("scripts/gate-lanes.toml"))?);
+    let tables = tables_of(&root.join(REGISTER))?;
+    let lanes = lanes_of(&tables_of(&root.join("scripts/gate-lanes.toml"))?);
     let harnesses = kani_harnesses(root)?;
     let modules = collect_module_paths(root)?;
     let resolves = |name: &str| !resolution_candidates(&modules, name).is_empty();

@@ -11,6 +11,7 @@ use lgwks_std::seeded::{DrawError, Seeded};
 
 use super::{doc_plan, doc_plans};
 use crate::GateError;
+use crate::toml_subset::read_tables;
 
 /// Manifests drawn per seed.
 const MANIFESTS: u64 = 2_000;
@@ -73,12 +74,12 @@ fn draw(stream: &mut Seeded) -> Result<Drawn, DrawError> {
 
 /// Plans every manifest of `seed`, holds each plan to its manifest, and
 /// returns the trace hash of the plans.
-fn simulate(seed: u64) -> Result<u64, DrawError> {
+fn simulate(seed: u64) -> Result<u64, Box<dyn std::error::Error>> {
     let mut stream = Seeded::from_seed(seed);
     let mut trace: u64 = 0xCBF2_9CE4_8422_2325;
     for _ in 0..MANIFESTS {
         let drawn = draw(&mut stream)?;
-        let plan = doc_plan(&drawn.text);
+        let plan = doc_plan(&read_tables(&drawn.text)?);
         assert_eq!(
             plan.is_some(),
             drawn.declared,
@@ -118,7 +119,8 @@ fn simulate(seed: u64) -> Result<u64, DrawError> {
 }
 
 #[test]
-fn sim_docsrs_plans_name_no_toolchain_and_follow_the_manifest() -> Result<(), DrawError> {
+fn sim_docsrs_plans_name_no_toolchain_and_follow_the_manifest()
+-> Result<(), Box<dyn std::error::Error>> {
     for seed in SEEDS {
         let first = simulate(seed)?;
         assert_eq!(first, simulate(seed)?, "seed {seed} replays its trace");

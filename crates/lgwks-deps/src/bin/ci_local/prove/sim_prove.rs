@@ -136,7 +136,7 @@ fn sim_prove_judge_matches_the_model_over_hostile_registers()
     for seed in 0..SEEDS {
         let mut rng = Seeded::from_seed(seed);
         let (text, gapped, count) = draw(&mut rng)?;
-        let gaps = judge(&read_tables(&text), &world);
+        let gaps = judge(&read_tables(&text)?, &world);
         let named: BTreeSet<String> = gaps.iter().map(|gap| gap.kind.clone()).collect();
         assert_eq!(named, gapped, "seed {seed}: {gaps:?}\n{text}");
         assert_eq!(gaps.len(), count, "seed {seed}: {gaps:?}\n{text}");
@@ -151,7 +151,7 @@ fn sim_prove_judge_matches_the_model_over_hostile_registers()
             "[\"census_reads_the_table\"]",
         ]));
     }
-    assert_eq!(judge(&read_tables(&whole), &world), Vec::new());
+    assert_eq!(judge(&read_tables(&whole)?, &world), Vec::new());
     Ok(())
 }
 
@@ -162,8 +162,8 @@ fn sim_prove_judge_matches_the_model_over_hostile_registers()
 #[test]
 fn sim_prove_the_live_register_models_the_process_kind() -> Result<(), crate::GateError> {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let tables = read_tables(&crate::read(&root.join(super::REGISTER))?);
-    let lanes = super::lanes_of(&crate::read(&root.join("scripts/gate-lanes.toml"))?);
+    let tables = crate::tables_of(&root.join(super::REGISTER))?;
+    let lanes = super::lanes_of(&crate::tables_of(&root.join("scripts/gate-lanes.toml"))?);
     let harnesses = crate::modules::kani_harnesses(&root)?;
     let filters = match lanes.get("kani") {
         Some(kani) => super::harness_filters(&kani.command),
