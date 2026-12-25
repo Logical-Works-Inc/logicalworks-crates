@@ -22,6 +22,11 @@ breaks are listed explicitly under the crate.
   access any program's new one has there.
 - `lgwks_std::fs::private` reads an access list of any length; it refused one past 4096
   bytes.
+- Receipts: `a_job_commits_no_more_than_its_limit`,
+  `the_job_of_a_sandbox_holds_no_more_processes_than_its_limit`,
+  `a_file_and_its_new_self_in_one_folder_have_one_list`,
+  `an_inherited_directory_has_ordinary_access_and_never_replaces`,
+  `a_long_list_is_read_whole_or_refused`.
 
 ## lgwks_runtime 0.3.0 / lgwks_std 8.3.0
 
