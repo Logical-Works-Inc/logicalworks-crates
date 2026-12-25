@@ -24,7 +24,7 @@ type Case = (
 );
 
 /// Every way a helper file can be loaded, by name.
-const CASES: [Case; 17] = [
+const CASES: [Case; 38] = [
     (
         "a file a cfg(test) #[path] mod loads is test code",
         &[
@@ -202,11 +202,248 @@ const CASES: [Case; 17] = [
         ],
         &[],
     ),
+    (
+        "a mod in a macro repetition may load any file",
+        &[
+            (
+                "src/lib.rs",
+                "#[cfg(test)]\n#[path = \"t.rs\"]\nmod sim_t;\nmacro_rules! load {\n    ($($name:ident),*) => { $(pub mod $name;)* };\n}\nload!(t);\n",
+            ),
+            ("src/t.rs", HELPER),
+        ],
+        &["src/t.rs"],
+    ),
+    (
+        "so may one in a repetition of a repetition",
+        &[
+            (
+                "src/lib.rs",
+                "#[cfg(test)]\n#[path = \"t.rs\"]\nmod sim_t;\nmacro_rules! load {\n    ($($($name:ident)*),*) => { mod held { $($(pub mod $name;)*)* } };\n}\nload!(t);\n",
+            ),
+            ("src/t.rs", HELPER),
+        ],
+        &["src/t.rs"],
+    ),
+    (
+        "so may one whose semicolon separates the repetition",
+        &[
+            (
+                "src/lib.rs",
+                "#[cfg(test)]\n#[path = \"t.rs\"]\nmod sim_t;\nmacro_rules! load {\n    ($($name:ident),*) => { $(mod $name);*; };\n}\nload!(t);\n",
+            ),
+            ("src/t.rs", HELPER),
+        ],
+        &["src/t.rs"],
+    ),
+    (
+        "so may one in a macro another macro writes",
+        &[
+            (
+                "src/lib.rs",
+                "#[cfg(test)]\n#[path = \"t.rs\"]\nmod sim_t;\nmake! { macro_rules! load { ($($name:ident)*) => { $(mod $name;)* }; } }\nload!(t);\n",
+            ),
+            ("src/t.rs", HELPER),
+        ],
+        &["src/t.rs"],
+    ),
+    (
+        "a mod written out in a repetition ships its file",
+        &[
+            (
+                "src/lib.rs",
+                "#[cfg(test)]\nmod t;\nmacro_rules! load {\n    ($(pub $on:literal)?) => { $(const ON: u8 = $on; pub mod t;)? };\n}\nload!(pub 1);\n",
+            ),
+            ("src/t.rs", HELPER),
+        ],
+        &["src/t.rs"],
+    ),
+    (
+        "a #[path] in a repetition ships its file",
+        &[
+            (
+                "src/lib.rs",
+                "#[cfg(test)]\nmod t;\nmacro_rules! load {\n    ($($name:ident)*) => { $(#[path = \"t.rs\"] mod $name { })* };\n}\n",
+            ),
+            ("src/t.rs", HELPER),
+        ],
+        &["src/t.rs"],
+    ),
+    (
+        "an include in a repetition ships its file",
+        &[
+            (
+                "src/lib.rs",
+                "#[cfg(test)]\nmod t;\nmacro_rules! load {\n    ($($name:ident)*) => { $(mod $name { include!(\"t.rs\"); })* };\n}\n",
+            ),
+            ("src/t.rs", HELPER),
+        ],
+        &["src/t.rs"],
+    ),
+    (
+        "an include of a path a repetition holds may load any file",
+        &[
+            (
+                "src/lib.rs",
+                "#[cfg(test)]\nmod t;\nmacro_rules! load {\n    ($($at:literal)*) => { $(include!($at);)* };\n}\n",
+            ),
+            ("src/t.rs", HELPER),
+        ],
+        &["src/t.rs"],
+    ),
+    (
+        "an include a macro writes is from the file that calls the macro",
+        &[
+            ("src/lib.rs", "#[macro_use]\nmod load;\nmod a;\n"),
+            (
+                "src/load.rs",
+                "macro_rules! load {\n    () => { include!(\"t.rs\"); };\n}\n",
+            ),
+            ("src/a/mod.rs", "#[cfg(test)]\nmod t;\nload!();\n"),
+            ("src/a/t.rs", HELPER),
+        ],
+        &["src/a/t.rs"],
+    ),
+    (
+        "a mod whose attribute only a macro knows may load any file",
+        &[
+            (
+                "src/lib.rs",
+                "#[cfg(test)]\nmod t;\nmacro_rules! load {\n    ($(#[$on:meta])*) => { $(#[$on])* mod u; };\n}\nload!(#[doc = \"u\"]);\n",
+            ),
+            ("src/t.rs", HELPER),
+            ("src/u.rs", ""),
+        ],
+        &["src/t.rs"],
+    ),
+    (
+        "so may one whose conditional attribute only a macro knows",
+        &[
+            (
+                "src/lib.rs",
+                "#[cfg(test)]\nmod t;\nmacro_rules! load {\n    ($on:meta) => { #[cfg_attr(unix, $on)] mod u; };\n}\nload!(path = \"t.rs\");\n",
+            ),
+            ("src/t.rs", HELPER),
+            ("src/u.rs", ""),
+        ],
+        &["src/t.rs"],
+    ),
+    (
+        "include under another name may load any file",
+        &[
+            (
+                "src/lib.rs",
+                "#[cfg(test)]\nmod t;\nuse core::include as load;\nload!(\"t.rs\");\n",
+            ),
+            ("src/t.rs", HELPER),
+        ],
+        &["src/t.rs"],
+    ),
+    (
+        "include handed to a macro may load any file",
+        &[
+            (
+                "src/lib.rs",
+                "#[cfg(test)]\nmod t;\nmacro_rules! call {\n    ($with:ident, $at:literal) => { $with!($at); };\n}\ncall!(include, \"t.rs\");\n",
+            ),
+            ("src/t.rs", HELPER),
+        ],
+        &["src/t.rs"],
+    ),
+    (
+        "an included file that is no Rust file may load any file",
+        &[
+            (
+                "src/lib.rs",
+                "#[cfg(test)]\nmod t;\ninclude!(\"parts.in\");\n",
+            ),
+            ("src/t.rs", HELPER),
+            ("src/parts.in", "#[path = \"t.rs\"]\npub mod shipped;\n"),
+        ],
+        &["src/t.rs"],
+    ),
+    (
+        "so may a module in a file that is no Rust file",
+        &[
+            (
+                "src/lib.rs",
+                "#[cfg(test)]\nmod t;\n#[path = \"parts.in\"]\nmod parts;\n",
+            ),
+            ("src/t.rs", HELPER),
+            ("src/parts.in", "#[path = \"t.rs\"]\npub mod shipped;\n"),
+        ],
+        &["src/t.rs"],
+    ),
+    (
+        "a path only another system reads may name any file",
+        &[
+            (
+                "src/lib.rs",
+                "#[cfg(test)]\nmod t;\n#[path = r\".\\t.rs\"]\nmod g;\n",
+            ),
+            ("src/t.rs", HELPER),
+        ],
+        &["src/t.rs"],
+    ),
+    (
+        "a shipped module no build has a file for loads nothing",
+        &[
+            ("src/lib.rs", "#[cfg(test)]\nmod t;\nmod gone;\n"),
+            ("src/t.rs", HELPER),
+        ],
+        &[],
+    ),
+    (
+        "an include of a file a build may write may load any file",
+        &[
+            (
+                "src/lib.rs",
+                "#[cfg(test)]\nmod t;\ninclude!(\"gone.rs\");\n",
+            ),
+            ("src/t.rs", HELPER),
+        ],
+        &["src/t.rs"],
+    ),
+    (
+        "so may one a macro names",
+        &[
+            (
+                "src/lib.rs",
+                "#[cfg(test)]\nmod t;\ncfg_if! { if #[cfg(unix)] { mod gone; } }\n",
+            ),
+            ("src/t.rs", HELPER),
+        ],
+        &["src/t.rs"],
+    ),
+    (
+        "a path for each system needs no file by the plain name",
+        &[
+            (
+                "src/lib.rs",
+                "#[cfg(test)]\nmod t;\n#[cfg_attr(unix, path = \"u.rs\")]\n#[cfg_attr(windows, path = \"w.rs\")]\nmod sys;\n",
+            ),
+            ("src/t.rs", HELPER),
+            ("src/u.rs", ""),
+            ("src/w.rs", ""),
+        ],
+        &[],
+    ),
+    (
+        "a mod with a body in a macro loads nothing",
+        &[
+            (
+                "src/lib.rs",
+                "#[cfg(test)]\nmod t;\nmacro_rules! hold {\n    ($name:ident) => { mod $name { const INCLUDE: u8 = 1; } };\n}\n",
+            ),
+            ("src/t.rs", HELPER),
+        ],
+        &[],
+    ),
 ];
 
 /// Every case is judged as a build without `test` would compile it.
 #[test]
 fn a_file_is_test_code_only_when_nothing_ships_it() -> TestResult {
+    let mut wrong = Vec::new();
     for (name, files, reported) in CASES {
         let tree = Scratch::new("scan-module-files")?;
         for &(path, contents) in files {
@@ -216,16 +453,18 @@ fn a_file_is_test_code_only_when_nothing_ships_it() -> TestResult {
         let (out, err) = text(&run);
         for &(path, contents) in files {
             if contents.contains("return Err") {
-                assert_eq!(
-                    out.contains(&format!("{path}:")),
-                    reported.contains(&path),
-                    "{name}: {path}\n{out}{err}"
-                );
+                let judged = out.contains(&format!("{path}:"));
+                if judged != reported.contains(&path) {
+                    wrong.push(format!("{name}: {path}\n{out}{err}"));
+                }
             }
         }
         let expected = i32::from(!reported.is_empty());
-        assert_eq!(run.status.code(), Some(expected), "{name}\n{out}{err}");
+        if run.status.code() != Some(expected) {
+            wrong.push(format!("{name}: {:?}\n{out}{err}", run.status.code()));
+        }
     }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     Ok(())
 }
 
@@ -290,6 +529,103 @@ fn a_scan_below_the_manifest_reads_its_roots() -> TestResult {
         "{out}{err}"
     );
     assert!(err.contains("1 findings across 2 files"), "{out}{err}");
+    Ok(())
+}
+
+/// The verdict does not depend on the directory the tool runs in: from inside
+/// `src` it still finds the manifest above, and reads its roots from there.
+#[test]
+fn a_scan_from_inside_src_reads_the_same_roots() -> TestResult {
+    let tree = Scratch::new("scan-module-inside")?;
+    plant(
+        tree.path(),
+        "Cargo.toml",
+        "[[bin]]\nname = \"t\"\npath = \"src/t.rs\"\n",
+    )?;
+    plant(
+        tree.path(),
+        "src/lib.rs",
+        "#[cfg(test)]\nmod t;\n#[cfg(test)]\nmod u;\n",
+    )?;
+    plant(tree.path(), "src/t.rs", HELPER)?;
+    plant(tree.path(), "src/u.rs", HELPER)?;
+    let runs: [&[&str]; 4] = [
+        &["scan"],
+        &["scan", "lib.rs", "t.rs", "u.rs"],
+        &["scan", "../src"],
+        &["scan", ".."],
+    ];
+    for args in runs {
+        let run = tool(&tree.path().join("src"), args)?;
+        let (out, err) = text(&run);
+        assert!(
+            out.contains("t.rs:2: [unlogged-err-return]"),
+            "{args:?}\n{out}{err}"
+        );
+        assert!(!out.contains("u.rs:"), "{args:?}\n{out}{err}");
+        assert_eq!(run.status.code(), Some(1), "{args:?}\n{out}{err}");
+    }
+    Ok(())
+}
+
+/// A shipped module whose file was not named may load any other, and so may the
+/// file a conditional path falls back on.
+#[test]
+fn a_file_left_out_of_a_partial_scan_exempts_nothing() -> TestResult {
+    let left_out = [
+        "mod s;\n",
+        "#[cfg_attr(windows, path = \"w.rs\")]\nmod s;\n",
+    ];
+    for declared in left_out {
+        let tree = Scratch::new("scan-module-left-out")?;
+        let root = format!("#[cfg(test)]\nmod t;\n{declared}");
+        plant(tree.path(), "src/lib.rs", &root)?;
+        plant(tree.path(), "src/w.rs", "")?;
+        plant(tree.path(), "src/t.rs", HELPER)?;
+        plant(tree.path(), "src/s.rs", "#[path = \"t.rs\"]\nmod t;\n")?;
+        let args = ["scan", "src/lib.rs", "src/w.rs", "src/t.rs"];
+        let run = tool(tree.path(), &args)?;
+        let (out, err) = text(&run);
+        assert!(
+            out.contains("src/t.rs:2: [unlogged-err-return]"),
+            "{declared}{out}{err}"
+        );
+    }
+    Ok(())
+}
+
+/// The walk follows no link, so shipped code behind one is code the scan did
+/// not read. A link nothing shipped goes through costs nothing.
+#[cfg(unix)]
+#[test]
+fn a_link_the_walk_does_not_follow_exempts_nothing() -> TestResult {
+    use std::os::unix::fs::symlink;
+    let links = [
+        ("mod s;\n", "t.rs", "src/s.rs", true),
+        (
+            "#[cfg_attr(windows, path = \"w.rs\")]\nmod s;\n",
+            "../held",
+            "src/s",
+            true,
+        ),
+        ("", "../held", "src/s", false),
+    ];
+    for (declared, target, link, reported) in links {
+        let tree = Scratch::new("scan-module-link")?;
+        let root = format!("#[cfg(test)]\nmod t;\n{declared}");
+        plant(tree.path(), "src/lib.rs", &root)?;
+        plant(tree.path(), "src/w.rs", "")?;
+        plant(tree.path(), "src/t.rs", HELPER)?;
+        plant(tree.path(), "held/mod.rs", "")?;
+        symlink(target, tree.path().join(link))?;
+        let run = tool(tree.path(), &["scan"])?;
+        let (out, err) = text(&run);
+        assert_eq!(
+            out.contains("src/t.rs:2: [unlogged-err-return]"),
+            reported,
+            "{declared}{out}{err}"
+        );
+    }
     Ok(())
 }
 

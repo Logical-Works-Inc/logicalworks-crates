@@ -6,7 +6,7 @@
 //!
 //! The files are scanned as one tree: a file only test-only `mod` declarations
 //! load is test code, and the error rules pass it over (#946). A shipped file the
-//! scan could not read may load any other, so beside one nothing is passed over.
+//! scan did not read may load any other, so beside one nothing is passed over.
 //!
 //! The five detectors of `lgwks_ast::scan` run through the checked parse, so a
 //! file past the byte, node, depth or time bound is refused by name and counted,
@@ -23,7 +23,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Write};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Component, Path, PathBuf, absolute};
 use std::process::ExitCode;
 
 use lgwks_ast::hunks;
@@ -142,7 +142,7 @@ impl Counts {
 /// whether they are scanned and answered for too.
 fn scan_paths(
     named: Vec<Result<PathBuf, ScanReading>>,
-    above: Vec<PathBuf>,
+    above: BTreeSet<PathBuf>,
     rules: &[Rule],
     manifests: bool,
 ) -> Vec<ScanReading> {
@@ -181,16 +181,44 @@ fn scan_paths(
     readings
 }
 
-/// The nearest `Cargo.toml` above `root`, when `root` has none of its own: a
-/// scan of `src` alone still learns which of its files are crate roots.
-fn manifest_above(root: &Path) -> Option<PathBuf> {
-    if root.join("Cargo.toml").is_file() {
-        return None;
+/// The nearest `Cargo.toml` above `root` on the disk, when `root` has none of
+/// its own: a scan of `src` alone, or from inside it, still learns which of its
+/// files are crate roots. One that may be there counts, and reading it decides.
+///
+/// # Errors
+///
+/// The error of a working directory the system cannot name.
+fn manifest_above(root: &Path) -> io::Result<Option<PathBuf>> {
+    let is_there = |manifest: &PathBuf| match std::fs::metadata(manifest) {
+        Ok(_) => true,
+        Err(cause) => !matches!(
+            cause.kind(),
+            io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+        ),
+    };
+    if is_there(&root.join("Cargo.toml")) {
+        return Ok(None);
     }
-    root.ancestors()
-        .skip(1)
-        .map(|above| above.join("Cargo.toml"))
-        .find(|manifest| manifest.is_file())
+    let from = resolved(root)?;
+    let mut manifests = from.ancestors().skip(1).map(|dir| dir.join("Cargo.toml"));
+    Ok(manifests.find(is_there))
+}
+
+/// The absolute path of `path`, with each `..` taking back the part before it.
+///
+/// # Errors
+///
+/// The error of a working directory the system cannot name.
+fn resolved(path: &Path) -> io::Result<PathBuf> {
+    let mut parts = PathBuf::new();
+    for part in absolute(path)?.components() {
+        if part == Component::ParentDir {
+            parts.pop();
+        } else {
+            parts.push(part);
+        }
+    }
+    Ok(parts)
 }
 
 /// What a scan judges: the detectors, and the revision whose added lines alone
@@ -222,7 +250,16 @@ pub(super) fn run(
     let rules = selection.rules;
     let manifests = rules.contains(&Rule::AllowSilence);
     let mut named = Vec::new();
+    let mut above = BTreeSet::new();
     for root in roots {
+        match manifest_above(root) {
+            Ok(manifest) => above.extend(manifest),
+            // One that cannot be read may name any file a crate root.
+            Err(cause) => {
+                lgwks_std::trace::warn!(%cause, root = %root.display(), "no manifest looked for");
+                above.insert(root.join("Cargo.toml"));
+            }
+        }
         // Only ALLOW-SILENCE reads a manifest, so one named by itself without
         // it is refused: never read as Rust, and never passed unread.
         if !manifests && is_manifest(root) && root.is_file() {
@@ -243,11 +280,7 @@ pub(super) fn run(
             })),
         }
     }
-    let above: BTreeSet<PathBuf> = roots
-        .iter()
-        .filter_map(|root| manifest_above(root))
-        .collect();
-    let mut readings = scan_paths(named, above.into_iter().collect(), rules, manifests);
+    let mut readings = scan_paths(named, above, rules, manifests);
     if let Some(base) = selection.base {
         keep_added(base, &mut readings);
     }
@@ -263,7 +296,8 @@ pub(super) fn run(
 
 /// Drop every finding off the lines added since `base`, read by the one diff
 /// reader; a file the change did not touch keeps none. A base git cannot read
-/// becomes one refusal naming it.
+/// becomes one refusal naming it, and so does each file outside the working
+/// directory, from which git names files down.
 fn keep_added(base: &str, readings: &mut Vec<ScanReading>) {
     let added = match hunks::added_since(Path::new("."), base, "*") {
         Ok(added) => added,
@@ -279,7 +313,14 @@ fn keep_added(base: &str, readings: &mut Vec<ScanReading>) {
         let Ok(ref mut hits) = reading.outcome else {
             continue;
         };
-        match added.get(&relative_name(&reading.path)) {
+        let Some(name) = relative_name(&reading.path) else {
+            reading.outcome = Err(format!(
+                "{}: outside the working directory, where --base reads no change",
+                reading.path.display()
+            ));
+            continue;
+        };
+        match added.get(&name) {
             Some(ranges) => hits.retain(|hit| {
                 ranges
                     .iter()
@@ -290,13 +331,21 @@ fn keep_added(base: &str, readings: &mut Vec<ScanReading>) {
     }
 }
 
-/// A walked path as git names it: `/`-separated, with no `.` component.
-fn relative_name(path: &Path) -> String {
-    path.components()
-        .filter(|component| *component != Component::CurDir)
-        .map(|component| component.as_os_str().to_string_lossy())
-        .collect::<Vec<_>>()
-        .join("/")
+/// A walked path as git names it: `/`-separated, from the working directory
+/// down, or `None` for a path that is not below it.
+fn relative_name(path: &Path) -> Option<String> {
+    let (path, cwd) = match (resolved(path), resolved(Path::new("."))) {
+        (Ok(path), Ok(cwd)) => (path, cwd),
+        (Err(cause), _) | (_, Err(cause)) => {
+            lgwks_std::trace::warn!(%cause, path = %path.display(), "no path to compare");
+            return None;
+        }
+    };
+    let names = path.strip_prefix(cwd).ok()?.components();
+    let names: Vec<_> = names
+        .map(|name| name.as_os_str().to_string_lossy())
+        .collect();
+    Some(names.join("/"))
 }
 
 /// The closing line: `OK` on stdout for a clean tree, `REFUSED` on stderr when

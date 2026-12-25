@@ -17,10 +17,14 @@
 //! - a file shipped code includes, or a macro names, judged by its file name;
 //! - what a test-only declaration may load, when its own file could be read
 //!   either way because the file that loads it is not in the set;
-//! - every file, when shipped code holds a file nobody could read or a path only
-//!   a macro or a build knows.
+//! - every file, when shipped code loads one nobody read ([`may_hold_code`]) or
+//!   a path only a macro knows: that file may load any other.
+//!
+//! Files are held by absolute path, so the directory a scan runs in changes no
+//! answer. Links are not followed: a `..` after one is read as text.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
 
@@ -77,6 +81,8 @@ impl Dir {
 struct Load {
     /// Whether only a test build reads it.
     test: bool,
+    /// Whether it is an `include!`, which a build may write the file of.
+    included: bool,
     /// The files it may load, each with whether that file then owns its own
     /// directory: first when the declaring file owns its own, then when not.
     targets: [Vec<(PathBuf, bool)>; 2],
@@ -95,8 +101,9 @@ impl Load {
 pub(super) struct Reading {
     /// Its declarations and its shipped `include!`s of a written path.
     loads: Vec<Load>,
-    /// File names its shipped macros name, `x.rs` or `x/mod.rs`.
-    names: BTreeSet<String>,
+    /// The files its shipped macros load, each by the names it may have (`x.rs`
+    /// or `x/mod.rs`), and whether the set must hold it.
+    names: BTreeMap<Vec<String>, bool>,
     /// Whether it may load a file it does not name.
     blind: bool,
 }
@@ -106,7 +113,7 @@ impl Reading {
     pub(super) const fn unread() -> Self {
         Self {
             loads: Vec::new(),
-            names: BTreeSet::new(),
+            names: BTreeMap::new(),
             blind: true,
         }
     }
@@ -150,15 +157,22 @@ impl Reading {
                 }
                 "macro_invocation" if includes(source, node) => {
                     if !test && let Some(tree) = syntax::macro_tokens(node) {
-                        reading.include(&at, &syntax::tokens(source, tree));
+                        reading.include(Some(&at), &syntax::tokens(source, tree));
                     }
                     continue;
                 }
                 "token_tree" => {
                     if !test {
-                        reading.macro_text(&at, &syntax::tokens(source, node));
+                        reading.macro_text(&syntax::tokens(source, node));
                     }
                     continue;
+                }
+                // `include!` under another name is not looked for.
+                "use_as_clause" => {
+                    let from = node.by_field("path");
+                    let from = from.and_then(|path| syntax::Path::of(source, path));
+                    let renamed = from.is_some_and(|path| path.last() == Some("include"));
+                    reading.blind |= renamed && !test;
                 }
                 _ => {}
             }
@@ -218,74 +232,179 @@ impl Reading {
             }
             found
         });
-        self.loads.push(Load { test, targets });
+        self.loads.push(Load {
+            test,
+            included: false,
+            targets,
+        });
         None
     }
 
+    /// Hold a file a macro loads, by the names it may have. The directory is not
+    /// known, so one the set must hold is not looked for on the disk.
+    fn name(&mut self, names: Vec<String>, needed: bool) {
+        *self.names.entry(names).or_default() |= needed;
+    }
+
     /// Read the arguments of an `include!` in shipped code. A written path is
-    /// from the file's own directory; one a macro ends in (`concat!(.., "/x.rs")`)
-    /// is known by its file name; any other is not known.
-    fn include(&mut self, at: &Path, arguments: &[Tok]) {
+    /// from the directory `at`. Inside a macro's own text there is none, because
+    /// it is that of the file the macro is called in, so there the file name is
+    /// what is known. So it is of a path a macro ends in (`concat!(.., "/x.rs")`),
+    /// and only one from `OUT_DIR` need not be in the set. Any other is unknown.
+    fn include(&mut self, at: Option<&Path>, arguments: &[Tok]) {
         let arguments = match arguments {
             &[ref rest @ .., ref last] if last.punct() == Some(",") => rest,
             whole => whole,
         };
         let only = arguments.first().filter(|_| arguments.len() == 1);
         if let Some(path) = only.and_then(Tok::literal).and_then(written) {
-            let target = vec![(normal(&at.join(path)), true)];
-            self.loads.push(Load {
-                test: false,
-                targets: [target.clone(), target],
-            });
+            match at {
+                Some(at) => {
+                    let target = vec![(normal(&at.join(path)), true)];
+                    self.loads.push(Load {
+                        test: false,
+                        included: true,
+                        targets: [target.clone(), target],
+                    });
+                }
+                None => match base_name(path) {
+                    Some(name) => self.name(vec![name], true),
+                    None => self.blind = true,
+                },
+            }
             return;
         }
         let ending = last_token(arguments)
             .and_then(Tok::literal)
             .and_then(written);
         match ending.as_deref().and_then(|path| path.rsplit_once('/')) {
-            Some((_, name)) => {
-                self.names.insert(name.to_owned());
-            }
+            Some((_, name)) => self.name(vec![name.to_owned()], !from_out_dir(arguments)),
             None => self.blind = true,
         }
     }
 
     /// Read what a shipped macro's own text would load: `include!(..)`,
     /// `mod x;` and `#[path = ".."]`, wherever the macro puts them.
-    fn macro_text(&mut self, at: &Path, tokens: &[Tok]) {
-        for (index, token) in tokens.iter().enumerate() {
-            let after = |offset: usize| tokens.get(index.saturating_add(offset));
-            let punct = |offset: usize, text: &str| {
-                after(offset)
-                    .and_then(Tok::punct)
-                    .is_some_and(|found| found == text)
-            };
-            if token.ident() == Some("include")
-                && punct(1, "!")
-                && let Some(arguments) = after(2).and_then(Tok::group)
-            {
-                self.include(at, arguments);
-            } else if token.ident() == Some("mod") && punct(2, ";") {
-                match after(1).and_then(Tok::ident) {
-                    Some(name) => {
-                        let name = syntax::unraw(name);
-                        self.names.insert(format!("{name}.rs"));
-                        self.names.insert(format!("{name}/mod.rs"));
-                    }
-                    None => self.blind = true,
+    fn macro_text(&mut self, tokens: &[Tok]) {
+        let mut flat = Vec::new();
+        flatten(tokens, &mut flat);
+        // What the attributes just read say of the `mod` they are above.
+        let (mut pathed, mut unknown) = (false, false);
+        for (index, &token) in flat.iter().enumerate() {
+            let ahead = |offset: usize| flat.get(index.saturating_add(offset)).copied();
+            let next = ahead(1);
+            let next_punct = next.and_then(Tok::punct);
+            match token.ident().map(syntax::unraw) {
+                Some("mod") => {
+                    self.macro_module(&flat, index, pathed);
+                    self.blind |= unknown;
+                    (pathed, unknown) = (false, false);
                 }
-            } else if token.punct() == Some("#")
-                && let Some(attribute) = after(1).and_then(Tok::group)
+                Some("include") if next_punct == Some("!") => match ahead(2).and_then(Tok::group) {
+                    Some(arguments) => self.include(None, arguments),
+                    None => self.blind = true,
+                },
+                // The macro's name handed on: what it includes is not here.
+                Some("include") => {
+                    let before = index.checked_sub(1).and_then(|at| flat.get(at));
+                    let field = before.and_then(|token| token.punct()) == Some(".");
+                    let labels = matches!(next_punct, Some("=" | ":" | "." | "::"));
+                    self.blind |= !field && !labels;
+                }
+                _ => {}
+            }
+            if token.punct() == Some("#")
+                && let Some(attribute) = next.and_then(Tok::group)
             {
                 let mut paths = Vec::new();
                 self.blind |= !path_values(attribute, &mut paths);
-                self.names.extend(paths.iter().filter_map(base_name));
+                pathed |= !paths.is_empty();
+                unknown |= may_be_path(attribute);
+                for path in paths {
+                    match base_name(path) {
+                        Some(name) => self.name(vec![name], true),
+                        None => self.blind = true,
+                    }
+                }
+            }
+            if token.punct() == Some(";") {
+                (pathed, unknown) = (false, false);
             }
             if let Some(inner) = token.group() {
-                self.macro_text(at, inner);
+                self.macro_text(inner);
             }
         }
     }
+
+    /// Read the `mod` at `index` of a macro's own text. One with a body loads
+    /// nothing itself; the name of one below a `#[path]` is no file's.
+    fn macro_module(&mut self, flat: &[&Tok], index: usize, pathed: bool) {
+        let after = flat.iter().skip(index).skip(1).take(NAME_TOKENS);
+        let inline = after
+            .take_while(|token| token.punct() != Some(";"))
+            .any(|token| token.is_call());
+        if inline {
+            return;
+        }
+        let name = flat.get(index.saturating_add(1));
+        match name.and_then(|token| token.ident()).map(syntax::unraw) {
+            Some(name) => self.name(
+                vec![format!("{name}.rs"), format!("{name}/mod.rs")],
+                !pathed,
+            ),
+            None => self.blind = true,
+        }
+    }
+}
+
+/// The most tokens the name of a `mod` and the brace after it take in a macro:
+/// `$`, the name, and the brace where the grammar reads no metavariable.
+const NAME_TOKENS: usize = 3;
+
+/// Append `tokens` with each repetition replaced by what it repeats. The text of
+/// a macro written inside another's arguments is `$` and a group there.
+fn flatten<'k>(tokens: &'k [Tok], flat: &mut Vec<&'k Tok>) {
+    let mut dollar = false;
+    for token in tokens {
+        match *token {
+            Tok::Repetition(ref inner) => flatten(inner, flat),
+            Tok::Group { ref inner, .. } if dollar => flatten(inner, flat),
+            Tok::Ident(_) | Tok::Punct(_) | Tok::Literal(_) | Tok::Group { .. } | Tok::Other => {
+                flat.push(token);
+            }
+        }
+        dollar = token.punct() == Some("$");
+    }
+}
+
+/// Whether an attribute in a macro's text may turn out to be a `#[path]`: all of
+/// it, or some of a `cfg_attr`, is what the macro is given.
+fn may_be_path(attribute: &[Tok]) -> bool {
+    let conditional = |name: &str| syntax::unraw(name) == "cfg_attr";
+    match *attribute {
+        [Tok::Ident(ref name), ref rest @ ..] => conditional(name) && holds_given(rest),
+        [ref first, ..] => holds_given(std::slice::from_ref(first)),
+        [] => false,
+    }
+}
+
+/// Whether some token, at any depth, stands for what a macro is given.
+fn holds_given(tokens: &[Tok]) -> bool {
+    tokens.iter().any(|token| match *token {
+        Tok::Other | Tok::Repetition(_) => true,
+        Tok::Punct(ref text) => text == "$",
+        Tok::Group { ref inner, .. } => holds_given(inner),
+        Tok::Ident(_) | Tok::Literal(_) => false,
+    })
+}
+
+/// Whether tokens hold `env!("OUT_DIR")`, where a build script writes files no
+/// scan of the sources reads.
+fn from_out_dir(tokens: &[Tok]) -> bool {
+    tokens.iter().any(|token| match token.group() {
+        Some(inner) => from_out_dir(inner),
+        None => token.literal() == Some("\"OUT_DIR\""),
+    })
 }
 
 /// The `#[path]`s written above one `mod`.
@@ -336,7 +455,9 @@ fn path_values(tokens: &[Tok], paths: &mut Vec<String>) -> bool {
     let mut known = true;
     for (index, token) in tokens.iter().enumerate() {
         let after = |offset: usize| tokens.get(index.saturating_add(offset));
-        if token.ident() == Some("path") && after(1).and_then(Tok::punct) == Some("=") {
+        if token.ident().map(syntax::unraw) == Some("path")
+            && after(1).and_then(Tok::punct) == Some("=")
+        {
             match after(2).and_then(Tok::literal).and_then(written) {
                 Some(path) => paths.push(path),
                 None => known = false,
@@ -388,6 +509,23 @@ fn covers(spans: &[TestSpan], at: usize) -> bool {
         .is_some_and(|span| span.bytes.contains(&at))
 }
 
+/// Whether a path the set does not hold may still hold Rust: it is on the disk,
+/// behind a link or outside the scan; it is no `.rs` file, which no scan reads;
+/// or it is spelled for another system, where `\\` parts it. Otherwise no build
+/// has the file, as in a template or for the plain name beside a path for each
+/// system.
+fn may_hold_code(path: &Path) -> bool {
+    let foreign = std::path::MAIN_SEPARATOR == '/' && path.to_string_lossy().contains('\\');
+    let absent = std::fs::symlink_metadata(path)
+        .is_err_and(|cause| matches!(cause.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory));
+    foreign || !absent || path.extension().is_none_or(|extension| extension != "rs")
+}
+
+/// Whether a path is a package manifest's.
+pub(super) fn is_manifest(path: &Path) -> bool {
+    path.file_name().is_some_and(|name| name == "Cargo.toml")
+}
+
 /// The directory a file is in.
 fn parent(file: &Path) -> PathBuf {
     match file.parent() {
@@ -404,7 +542,7 @@ fn base_name(path: impl AsRef<Path>) -> Option<String> {
 
 /// A path with `.` dropped and each `..` taking back the part before it, so two
 /// spellings of one file compare equal.
-pub(super) fn normal(path: &Path) -> PathBuf {
+fn normal(path: &Path) -> PathBuf {
     let mut parts: Vec<Component<'_>> = Vec::new();
     for part in path.components() {
         match part {
@@ -421,9 +559,11 @@ pub(super) fn normal(path: &Path) -> PathBuf {
     parts.iter().collect()
 }
 
-/// The files of one scan and what each loads, keyed by [`normal`] path.
-#[derive(Default)]
+/// The files of one scan and what each loads, by [`Tree::key`].
 pub(super) struct Tree {
+    /// The working directory, which relative paths start from, or `None` when
+    /// the system does not name it: then nothing is test code.
+    cwd: Option<PathBuf>,
     /// Every Rust file.
     files: BTreeMap<PathBuf, Reading>,
     /// Every directory with a manifest.
@@ -433,21 +573,46 @@ pub(super) struct Tree {
 }
 
 impl Tree {
-    /// Hold what `file` loads. A file named twice keeps the first reading, and
-    /// stays unread when either was.
-    pub(super) fn insert(&mut self, file: &Path, reading: Reading) {
-        let blind = reading.blind;
-        self.files.entry(normal(file)).or_insert(reading).blind |= blind;
+    /// A tree of no files.
+    pub(super) fn new() -> Self {
+        let cwd = match std::env::current_dir() {
+            Ok(cwd) => Some(cwd),
+            Err(cause) => {
+                tracing::warn!(%cause, "no working directory: no file is read as test code");
+                None
+            }
+        };
+        Self {
+            cwd,
+            files: BTreeMap::new(),
+            packages: BTreeSet::new(),
+            named_roots: BTreeSet::new(),
+        }
     }
 
-    /// Hold the crate roots of the manifest at `file`: every string in it that
+    /// The one path a file is held under, however it is spelled.
+    pub(super) fn key(&self, path: &Path) -> PathBuf {
+        match self.cwd {
+            Some(ref cwd) => normal(&cwd.join(path)),
+            None => normal(path),
+        }
+    }
+
+    /// Hold what the file at `key` loads. A file named twice keeps the first
+    /// reading, and stays unread when either was.
+    pub(super) fn insert(&mut self, key: PathBuf, reading: Reading) {
+        let blind = reading.blind;
+        self.files.entry(key).or_insert(reading).blind |= blind;
+    }
+
+    /// Hold the crate roots of the manifest at `key`: every string in it that
     /// ends in `.rs`, a target's `path` and the package's `build` among them.
-    pub(super) fn manifest(&mut self, file: &Path, text: &str) {
-        let at = parent(file);
+    pub(super) fn manifest(&mut self, key: &Path, text: &str) {
+        let at = parent(key);
         let strings = text.split(['"', '\'']).filter(|part| part.ends_with(".rs"));
         self.named_roots
             .extend(strings.map(|path| normal(&at.join(path))));
-        self.packages.insert(normal(&at));
+        self.packages.insert(at);
     }
 
     /// Whether cargo builds `file` as a crate of its own outside a test run.
@@ -476,10 +641,15 @@ impl Tree {
 
     /// Whether `dir` is a package's own directory. A module may share the name
     /// of a directory cargo searches for crates, so below `src` only a manifest
-    /// makes one.
+    /// makes one. The `src` is the nearest package's, or with none known one
+    /// below the working directory: where a checkout is kept says nothing.
     fn is_package(&self, dir: &Path) -> bool {
-        let below_src = dir.components().any(|part| part.as_os_str() == "src");
-        !below_src || self.packages.contains(dir)
+        let package = dir.ancestors().find(|&above| self.packages.contains(above));
+        let inside = match package.or(self.cwd.as_deref()) {
+            Some(above) => dir.strip_prefix(above).unwrap_or(dir),
+            None => dir,
+        };
+        !inside.components().any(|part| part.as_os_str() == "src")
     }
 
     /// The modules of the set among `targets`.
@@ -490,8 +660,32 @@ impl Tree {
         })
     }
 
+    /// Whether shipped code may load a file nobody read, and so any other.
+    fn is_blind(&self, shipped: &Modules<'_>) -> bool {
+        let named = self.by_name();
+        let is_held = |names: &Vec<String>| names.iter().any(|name| named.contains_key(name));
+        shipped.iter().any(|&(file, owns)| {
+            self.files.get(file).is_none_or(|reading| {
+                let mut names = reading.names.iter();
+                let mut loads = reading.loads.iter().filter(|load| !load.test);
+                reading.blind
+                    || names.any(|(names, needed)| *needed && !is_held(names))
+                    || loads.any(|load| {
+                        let mut targets = load.from(owns).iter();
+                        targets.any(|target| {
+                            !self.files.contains_key(&target.0)
+                                && (load.included || may_hold_code(&target.0))
+                        })
+                    })
+            })
+        })
+    }
+
     /// The files only a test build compiles.
     pub(super) fn test_only(&self) -> BTreeSet<&Path> {
+        if self.cwd.is_none() {
+            return BTreeSet::new();
+        }
         let mut loaded: BTreeSet<&Path> = BTreeSet::new();
         for (file, reading) in &self.files {
             for target in reading.loads.iter().flat_map(|load| &load.targets) {
@@ -509,11 +703,10 @@ impl Tree {
             seeds.extend(every().filter(|file| !reached.contains(file)));
             found = self.settle(&seeds);
         }
-        let shipped: BTreeSet<&Path> = found.0.into_iter().map(|at| at.0).collect();
-        let blind = |file: &&Path| self.files.get(*file).is_some_and(|reading| reading.blind);
-        if shipped.iter().any(blind) {
+        if self.is_blind(&found.0) {
             return BTreeSet::new();
         }
+        let shipped: BTreeSet<&Path> = found.0.into_iter().map(|at| at.0).collect();
         let tested = found.1.into_iter().map(|at| at.0);
         tested.filter(|file| !shipped.contains(file)).collect()
     }
@@ -540,7 +733,7 @@ impl Tree {
             for load in reading.loads.iter().filter(|load| !load.test) {
                 pending.extend(self.held(load.from(module.1)));
             }
-            for name in &reading.names {
+            for name in reading.names.keys().flatten() {
                 for &file in named.get(name).into_iter().flatten() {
                     pending.extend([(file, true), (file, false)]);
                 }

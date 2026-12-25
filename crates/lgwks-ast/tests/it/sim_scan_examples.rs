@@ -273,6 +273,62 @@ fn the_shipped_scan_holds_a_change_to_its_added_lines() -> TestResult {
     Ok(())
 }
 
+/// The `raises` lane's own rule and flag: an older unlogged failure is counted
+/// by a bare run and passed with `--base`, and an added one is refused at the
+/// line that makes it, which in a closure is not the line its statement starts on.
+#[cfg(feature = "tool")]
+#[test]
+fn an_added_raise_is_refused_and_an_older_one_is_not() -> TestResult {
+    let tree = Scratch::new("scan-raise-base")?;
+    let root = tree.path();
+    let old = "fn old() -> Result<(), E> {\n    Err(E::Old)\n}\n";
+    let step = "\nfn step() -> Result<(), E> {\n    call().map_err(|cause| {\n        drop(cause);\n        E::Step\n    })?;\n    Ok(())\n}\n";
+    let edited = step.replace("E::Step", "E::Edited");
+    plant(root, "src/lib.rs", &format!("{old}{step}"))?;
+    git(root, &["init", "-q"])?;
+    git(root, &["add", "-A"])?;
+    git(root, &["commit", "-q", "-m", "base"])?;
+    plant(root, "src/lib.rs", &format!("{old}{edited}"))?;
+
+    let rule = ["scan", "--rule", "unlogged-err-raise"];
+    let bare = tool(root, &[&rule[..], &["src"]].concat())?;
+    let (out, err) = text(&bare);
+    assert_eq!(bare.status.code(), Some(1), "{out}{err}");
+    assert!(err.contains("2 findings across 1 files"), "{out}{err}");
+
+    let held = tool(root, &[&rule[..], &["--base", "HEAD", "src"]].concat())?;
+    let (out, err) = text(&held);
+    assert_eq!(held.status.code(), Some(1), "{out}{err}");
+    assert!(
+        out.contains("src/lib.rs:8: [unlogged-err-raise]"),
+        "{out}{err}"
+    );
+    assert!(err.contains("1 findings across 1 files"), "{out}{err}");
+
+    // Git names files from the working directory down, so a path spelled any
+    // other way is found by where it is, and one outside is not measured.
+    let whole = root.join("src").display().to_string();
+    let spelled = tool(root, &[&rule[..], &["--base", "HEAD", &whole]].concat())?;
+    let (out, err) = text(&spelled);
+    assert_eq!(spelled.status.code(), Some(1), "{out}{err}");
+    let inside = root.join("src");
+    let above = tool(
+        &inside,
+        &[&rule[..], &["--base", "HEAD", "../src"]].concat(),
+    )?;
+    let (out, err) = text(&above);
+    assert_eq!(above.status.code(), Some(1), "{out}{err}");
+    plant(root, "beside/a.rs", old)?;
+    let outside = tool(
+        &inside,
+        &[&rule[..], &["--base", "HEAD", "../beside"]].concat(),
+    )?;
+    let (out, err) = text(&outside);
+    assert_eq!(outside.status.code(), Some(2), "{out}{err}");
+    assert!(err.contains("outside the working directory"), "{out}{err}");
+    Ok(())
+}
+
 /// A moved file is judged by what the move changed, not as a new file: a
 /// `mod.rs` renamed to its parent's name keeps its old unexampled item unjudged,
 /// and the one item the change wrote beside it is refused at its line.
