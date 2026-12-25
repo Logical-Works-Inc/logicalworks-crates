@@ -17,12 +17,21 @@ use std::process::Command;
 /// A hunk that only deletes adds no range, and a deleted file (`+++
 /// /dev/null`) adds no entry. A header it cannot read is skipped rather than
 /// guessed at, so a malformed diff narrows what is judged and never widens it.
+/// A file is named only above its first hunk, so an added line whose own text is
+/// `++ b/x` names none.
 fn added_lines(diff: &str) -> BTreeMap<String, Vec<(usize, usize)>> {
     let mut found: BTreeMap<String, Vec<(usize, usize)>> = BTreeMap::new();
     let mut current: Option<String> = None;
+    let mut in_header = true;
     for line in diff.lines() {
-        if let Some(path) = line.strip_prefix("+++ ") {
-            current = path.strip_prefix("b/").map(str::to_owned);
+        if line.starts_with("diff ") {
+            in_header = true;
+            current = None;
+        } else if line.starts_with("@@ ") {
+            in_header = false;
+        }
+        if in_header && let Some(path) = line.strip_prefix("+++ ") {
+            current = unquoted(path).strip_prefix("b/").map(str::to_owned);
         } else if let (Some(hunk), Some(name)) = (line.strip_prefix("@@ "), current.as_ref())
             && let Some(range) = hunk_range(hunk)
         {
@@ -30,6 +39,47 @@ fn added_lines(diff: &str) -> BTreeMap<String, Vec<(usize, usize)>> {
         }
     }
     found
+}
+
+/// The path a `+++` line spells. Git ends one that holds a space with a tab, and
+/// writes one that holds a quote, a backslash or a control character as a C
+/// string, whose escapes may each be one byte of a longer character.
+fn unquoted(path: &str) -> String {
+    let path = path.strip_suffix('\t').unwrap_or(path);
+    let quoted = path
+        .strip_prefix('"')
+        .and_then(|rest| rest.strip_suffix('"'));
+    let Some(quoted) = quoted else {
+        return path.to_owned();
+    };
+    let mut read = Vec::with_capacity(quoted.len());
+    let mut rest = quoted.bytes();
+    while let Some(byte) = rest.next() {
+        if byte != b'\\' {
+            read.push(byte);
+            continue;
+        }
+        let Some(escape) = rest.next() else {
+            break;
+        };
+        read.push(match escape {
+            b'a' => 7,
+            b'b' => 8,
+            b't' => b'\t',
+            b'n' => b'\n',
+            b'v' => 11,
+            b'f' => 12,
+            b'r' => b'\r',
+            b'0'..=b'7' => {
+                let digits = rest.by_ref().take(2);
+                digits.fold(escape.wrapping_sub(b'0'), |value, digit| {
+                    value.wrapping_mul(8).wrapping_add(digit.wrapping_sub(b'0'))
+                })
+            }
+            other => other,
+        });
+    }
+    String::from_utf8_lossy(&read).into_owned()
 }
 
 /// The lines each file matching `pathspec` added since the revision `base`, in
@@ -41,6 +91,10 @@ fn added_lines(diff: &str) -> BTreeMap<String, Vec<(usize, usize)>> {
 /// changed count as added. Moving a file is not writing it: without the pairing,
 /// a `foo/mod.rs` renamed to `foo.rs` read as every line new, and a gate held
 /// text nobody wrote in this change to a bar it was never written against.
+/// Lines moved into another file are added lines of that file.
+///
+/// The names and the form of the diff are asked for, not left to the settings of
+/// the repository, and every file is read as text, so none is left out.
 ///
 /// # Examples
 ///
@@ -67,8 +121,15 @@ pub fn added_since(
     let diff = git(
         root,
         &[
+            "-c",
+            "core.quotePath=false",
             "diff",
             "--unified=0",
+            "--inter-hunk-context=0",
+            "--src-prefix=a/",
+            "--dst-prefix=b/",
+            "--text",
+            "--no-textconv",
             "--no-color",
             "--no-ext-diff",
             "--find-renames",
@@ -81,9 +142,16 @@ pub fn added_since(
     let mut found = added_lines(&diff);
     let untracked = git(
         root,
-        &["ls-files", "--others", "--exclude-standard", "--", pathspec],
+        &[
+            "ls-files",
+            "-z",
+            "--others",
+            "--exclude-standard",
+            "--",
+            pathspec,
+        ],
     )?;
-    for name in untracked.lines() {
+    for name in untracked.split_terminator('\0') {
         found.insert(name.to_owned(), vec![(1, usize::MAX)]);
     }
     Ok(found)
@@ -141,7 +209,26 @@ fn hunk_range(hunk: &str) -> Option<(usize, usize)> {
 
 #[cfg(test)]
 mod tests {
-    use super::{added_lines, hunk_range};
+    use super::{added_lines, hunk_range, unquoted};
+
+    #[test]
+    fn a_path_reads_as_the_file_it_names() {
+        assert_eq!(unquoted("b/a b.rs\t"), "b/a b.rs");
+        assert_eq!(
+            unquoted(r#""b/\"\\\t\303\251\001.rs""#),
+            "b/\"\\\t\u{e9}\u{1}.rs"
+        );
+        assert_eq!(unquoted("b/a\"b\".rs"), "b/a\"b\".rs");
+    }
+
+    #[test]
+    fn an_added_line_that_looks_like_a_header_names_no_file() {
+        let diff = "diff --git a/a.rs b/a.rs\n+++ b/a.rs\n@@ -1 +1 @@\n+++ b/x.rs\n@@ -4 +4 @@\n+x\ndiff --git a/b.rs b/b.rs\n+++ b/b.rs\n@@ -2 +2 @@\n";
+        let added = added_lines(diff);
+        assert_eq!(added.get("a.rs"), Some(&vec![(1, 1), (4, 4)]));
+        assert_eq!(added.get("b.rs"), Some(&vec![(2, 2)]));
+        assert_eq!(added.len(), 2);
+    }
 
     #[test]
     fn every_added_range_of_a_file_is_read_in_hunk_order() {

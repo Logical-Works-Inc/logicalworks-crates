@@ -18,6 +18,7 @@ mod scan_cases;
 mod scan_cfg_spans;
 mod scan_evidence;
 mod scan_module_files;
+mod scan_module_unread;
 mod scan_unlogged_evidence;
 mod scan_verdicts;
 mod script_dodges;

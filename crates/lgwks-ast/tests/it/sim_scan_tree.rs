@@ -63,7 +63,7 @@ fn scan(files: &Files, rules: &[Rule]) -> Answers {
     let read = files
         .iter()
         .map(|(path, text)| (path.clone(), Some(text.clone())));
-    scan_tree(read, rules).into_iter().collect()
+    scan_tree(read, rules).0.into_iter().collect()
 }
 
 /// What the generator wrote, and what the model says of each file.

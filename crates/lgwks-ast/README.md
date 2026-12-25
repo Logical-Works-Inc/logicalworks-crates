@@ -79,7 +79,7 @@ through the same checked parse as the rest of the crate, so a file past a bound 
 name and counted, never passed.
 Files are read as one tree: one that only test-only modules load is test code, and the error
 rules pass it over. When shipped code loads a file the scan did not read, no file is passed
-over, so scan a whole crate. With `--base REV`, only findings on lines added since `REV` stand.
+over, and stderr names the file that loads it, so scan a whole crate. With `--base REV`, only findings on lines added since `REV` stand.
 With `--rule`, only the detectors named run, and three run only so: `missing-example`,
 `raw-process` and `unlogged-err-raise`. The last reads `Err(..)?`, a tail `Err(..)` and a
 `.map_err(..)` that builds a failure (`E::Io`, `io::Error::other`, `anyhow!(..)`). For every
