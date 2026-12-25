@@ -12,8 +12,10 @@
 //! - Commands of one tenant run beside each other. Its other effects run one at a
 //!   time, in the order its log gave them, and so take one thread at most.
 //! - A command that follows other effects of its message waits for them to end, so a
-//!   handler that audits and then pays never pays first. It holds its place in the
-//!   command pool meanwhile, and no thread ([`Pool::hand_after`]).
+//!   handler that audits and then pays never pays first. It waits on a place of the
+//!   effect pool and no thread, and takes a place of the command pool when its turn
+//!   comes, so what waits never keeps out a command that could run. With no place then
+//!   it is answered as at a full pool ([`Pool::hand_after`]).
 //! - A command queued past the deadline is not run, since whoever waited on it has
 //!   heard `504`. Another effect has no deadline.
 //! - A close runs no more commands, and tells whoever waits. It runs every other
@@ -80,6 +82,10 @@ pub(super) trait Feedback: Send + Sync {
     /// Hand `answer` to its tenant, waiting for room if it must, and settle its seat
     /// if nothing else can. `room` goes with it.
     fn feed(&self, answer: Answer, room: Room);
+
+    /// Tell the tenant that its effect did not run, never waiting. `room` goes with
+    /// the refusal, and bounds how many there are.
+    fn refuse(&self, answer: Answer, room: Room);
 
     /// Count an effect whose ticket was dropped, so that no handler hears of it.
     fn unfed(&self) {}
@@ -215,6 +221,23 @@ impl Ticket {
     fn takes_turns(&self) -> bool {
         matches!(self.work, Work::Effect(_))
     }
+
+    /// `result` as the answer this owes, with the charge that goes with it.
+    fn come_to(mut self, result: EffectResult) -> Option<(Answer, Room)> {
+        let Due {
+            asker,
+            seat,
+            permit,
+        } = self.due.take()?;
+        let answer = Answer {
+            tenant: self.tenant.clone(),
+            asker,
+            reply_to: self.reply_to.clone(),
+            result,
+            seat,
+        };
+        Some((answer, Box::new(permit)))
+    }
 }
 
 impl Drop for Ticket {
@@ -237,11 +260,15 @@ impl Drop for Ticket {
     }
 }
 
+/// What a client hears when its command finds no place.
+pub(super) const FULL: &[u8] =
+    b"the command queue is full and nothing ran; retry with the request's key";
+
 /// What waits for the effect of its tenant before it to end.
 enum Behind {
     /// The tenant's next effect.
     Effect(Ticket),
-    /// A command, and the pool that has its place.
+    /// A command, and the pool it runs on.
     Command(Ticket, Arc<PoolCore>),
 }
 
@@ -283,7 +310,9 @@ impl Drop for Turn<'_> {
 struct PoolCore {
     /// The queue, bounded by the host's ceiling.
     queue: Mailbox<Ticket>,
-    /// The effects that wait for their tenant's turn.
+    /// The ceilings charged before an effect queues or waits here.
+    permits: Arc<Permits>,
+    /// The effects that wait for their tenant's turn, and the commands among them.
     turns: Mutex<Turns>,
     /// Who serves them.
     provider: Arc<dyn Provider>,
@@ -342,24 +371,59 @@ impl PoolCore {
         }
     }
 
-    /// Hand `ticket`, a command with its place in `pool`, to that pool once what
-    /// `tenant` has here has ended, or now when it has nothing here.
-    fn follow(&self, ticket: Ticket, pool: &Arc<Self>) {
-        match self.turns.lock() {
-            Ok(mut turns) => {
-                if let Some(behind) = turns.get_mut(&ticket.tenant) {
-                    behind.push_back(Behind::Command(ticket, Arc::clone(pool)));
-                    return;
-                }
+    /// Keep `ticket`, a command of `pool` with a place here, until what its tenant has
+    /// here has ended. It comes back when the tenant has nothing here.
+    fn follow(&self, ticket: Ticket, pool: &Arc<Self>) -> Option<Ticket> {
+        let Ok(mut turns) = self.turns.lock() else {
+            // Whether an effect is out cannot be read, so the command does not run:
+            // the ticket answers its waiter as it drops.
+            lgwks_std::trace::warn!("app: the effect turns lock is poisoned");
+            return None;
+        };
+        let Some(behind) = turns.get_mut(&ticket.tenant) else {
+            return Some(ticket);
+        };
+        behind.push_back(Behind::Command(ticket, Arc::clone(pool)));
+        None
+    }
+
+    /// Queue `ticket`, a command whose turn has come, on a place of this pool in
+    /// exchange for the one it waited on. With no place here, or past its deadline, it
+    /// does not run, and is answered at once.
+    fn start(&self, mut ticket: Ticket) {
+        if self.has_lapsed(&ticket) {
+            self.refuse(ticket);
+            return;
+        }
+        let place = Permits::admit(&self.permits, &ticket.tenant);
+        let Some(ref mut due) = ticket.due else {
+            return;
+        };
+        match place {
+            Some(place) => {
+                due.permit = place;
+                self.enqueue(ticket);
             }
-            Err(_) => {
-                // Whether an effect is out cannot be read, so the command does not run:
-                // the ticket answers its waiter as it drops.
-                lgwks_std::trace::warn!("app: the effect turns lock is poisoned");
-                return;
+            None => {
+                due.seat.settle(503, FULL);
+                self.refuse(ticket);
             }
         }
-        pool.enqueue(ticket);
+    }
+
+    /// Whether `ticket` is a command past its deadline, whose client has heard `504`.
+    fn has_lapsed(&self, ticket: &Ticket) -> bool {
+        !ticket.takes_turns() && ticket.queued.elapsed() >= self.deadline
+    }
+
+    /// Tell the handler of `ticket` that it is unavailable and did not run.
+    fn refuse(&self, ticket: Ticket) {
+        let tenant = ticket.tenant.clone();
+        if let Some((answer, room)) = ticket.come_to(EffectResult::Unavailable) {
+            self.feed.refuse(answer, room);
+        }
+        // Last, so that a subscriber that panics here takes no refusal with it.
+        lgwks_std::trace::debug!(tenant = &*tenant, "app: a command found no place in time");
     }
 
     /// Queue `ticket`. Its permit was charged first and outlasts the queue, so the
@@ -389,7 +453,14 @@ impl PoolCore {
     fn pass_turn(&self, tenant: &str) -> Option<Ticket> {
         let ticket = loop {
             match self.next_behind(tenant)? {
-                Behind::Command(ticket, pool) => pool.enqueue(ticket),
+                Behind::Command(ticket, pool) => {
+                    // A fault of the host's own must not cost the tenant its turn.
+                    let started = catch_unwind(AssertUnwindSafe(|| pool.start(ticket)));
+                    if let Err(payload) = started {
+                        lgwks_std::trace::warn!(tenant, "app: starting a command panicked");
+                        discard(payload);
+                    }
+                }
                 Behind::Effect(ticket) => break ticket,
             }
         };
@@ -442,36 +513,18 @@ impl PoolCore {
 
     /// Run one effect, unless it is a command and the pool is stopping or it queued
     /// too long, and feed its answer back.
-    fn run_one(&self, mut ticket: Ticket) {
-        let command = !ticket.takes_turns();
-        if command && self.closing.load(Ordering::Acquire) {
+    fn run_one(&self, ticket: Ticket) {
+        if !ticket.takes_turns() && self.closing.load(Ordering::Acquire) {
             return;
         }
-        let result = if command && ticket.queued.elapsed() >= self.deadline {
-            lgwks_std::trace::debug!(
-                tenant = &*ticket.tenant,
-                "app: a command queued past its deadline"
-            );
-            EffectResult::Unavailable
-        } else {
-            self.serve_work(&ticket)
-        };
-        let Some(Due {
-            asker,
-            seat,
-            permit,
-        }) = ticket.due.take()
-        else {
+        if self.has_lapsed(&ticket) {
+            self.refuse(ticket);
             return;
-        };
-        let answer = Answer {
-            tenant: ticket.tenant.clone(),
-            asker,
-            reply_to: ticket.reply_to.clone(),
-            result,
-            seat,
-        };
-        self.feed.feed(answer, Box::new(permit));
+        }
+        let result = self.serve_work(&ticket);
+        if let Some((answer, room)) = ticket.come_to(result) {
+            self.feed.feed(answer, room);
+        }
     }
 
     /// What the provider answers. It is called once: a service that panics may have
@@ -511,8 +564,6 @@ fn discard(mut payload: Box<dyn std::any::Any + Send>) {
 pub(super) struct Pool {
     /// What the threads share.
     core: Arc<PoolCore>,
-    /// The ceilings charged before an effect queues.
-    permits: Arc<Permits>,
     /// The threads, taken and joined on close.
     threads: Mutex<Vec<JoinHandle<()>>>,
 }
@@ -532,16 +583,16 @@ impl Pool {
         let pool = Self {
             core: Arc::new(PoolCore {
                 queue: Mailbox::new(limits.waiting),
+                permits: Arc::new(Permits {
+                    held: Mutex::new(Held::default()),
+                    waiting: limits.waiting,
+                    per_tenant: limits.per_tenant,
+                }),
                 turns: Mutex::new(Turns::new()),
                 provider,
                 feed,
                 deadline: limits.deadline(),
                 closing: AtomicBool::new(false),
-            }),
-            permits: Arc::new(Permits {
-                held: Mutex::new(Held::default()),
-                waiting: limits.waiting,
-                per_tenant: limits.per_tenant,
             }),
             threads: Mutex::new(Vec::with_capacity(limits.threads)),
         };
@@ -590,26 +641,28 @@ impl Pool {
     }
 
     /// [`Pool::hand`] for a command that must not start before the effects its tenant
-    /// has on `effects` have ended. Its place is taken now, so that a full pool
-    /// refuses it now and never later. Its deadline counts from now too, as its
-    /// client's does.
+    /// has on `effects` have ended. Until then it is charged to `effects`, and it takes
+    /// a place here as its turn comes, or is answered then if there is none. Its
+    /// deadline counts from now, as its client's does.
     ///
     /// # Errors
     ///
-    /// The request itself, past the host's or the tenant's ceiling.
+    /// The request itself, past the host's or the tenant's ceiling on `effects`.
     pub(super) fn hand_after<'tenant>(
         &self,
         request: Request<'tenant>,
         effects: &Self,
     ) -> Result<(), Request<'tenant>> {
-        let ticket = self.ticket(request)?;
-        effects.core.follow(ticket, &self.core);
+        let ticket = effects.ticket(request)?;
+        if let Some(ticket) = effects.core.follow(ticket, &self.core) {
+            self.core.start(ticket);
+        }
         Ok(())
     }
 
     /// `request` with its place taken, or the request back past a ceiling.
     fn ticket<'tenant>(&self, request: Request<'tenant>) -> Result<Ticket, Request<'tenant>> {
-        let Some(permit) = Permits::admit(&self.permits, request.tenant) else {
+        let Some(permit) = Permits::admit(&self.core.permits, request.tenant) else {
             lgwks_std::trace::debug!(tenant = %request.tenant, "app: a pool ceiling refused this request");
             return Err(request);
         };

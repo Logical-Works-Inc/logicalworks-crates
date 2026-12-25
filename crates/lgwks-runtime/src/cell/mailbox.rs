@@ -230,8 +230,8 @@ impl<J> Mailbox<J> {
     /// Queue `job` whatever the queue holds, behind all that is there. It counts
     /// against the bound, so nothing else is queued until the queue is below it.
     ///
-    /// It is for the refusal that stands for a lost answer, which must reach its tenant
-    /// in that answer's place. Each brings the permit of its effect, kept until the
+    /// It is for the refusal a pool sends for a lost answer or a command it did not run,
+    /// which must reach its tenant in that answer's place. Each brings the permit of its effect, kept until the
     /// worker takes it, so the pools' ceilings bound how many there are.
     ///
     /// # Errors

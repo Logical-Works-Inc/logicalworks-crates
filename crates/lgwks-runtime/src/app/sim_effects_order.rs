@@ -33,6 +33,8 @@ fn ran(ran: &Ran) -> Outcome<Vec<String>> {
 struct Till {
     /// Held by every ask.
     gate: Arc<Gate>,
+    /// Held by every command `slow`.
+    slow: Arc<Gate>,
     /// What ran.
     ran: Ran,
 }
@@ -55,7 +57,11 @@ impl Provider for Till {
     }
 
     fn command(&self, _: &str, _: Option<&Principal>, body: &[u8]) -> Option<Vec<u8>> {
-        self.note(String::from_utf8_lossy(body).into_owned())
+        let word = String::from_utf8_lossy(body);
+        if word == "slow" {
+            self.slow.hold();
+        }
+        self.note(word.into_owned())
     }
 }
 
@@ -97,9 +103,15 @@ fn selling(provider: impl Provider) -> App<Heard> {
 
 /// A host of [`selling`] over [`Till`], under `limits`.
 fn till(limits: CommandLimits) -> Outcome<(Host, Arc<Gate>, Ran)> {
+    till_beside(limits, &Arc::default())
+}
+
+/// [`till`], where a command `slow` is held at the gate of that name.
+fn till_beside(limits: CommandLimits, slow: &Arc<Gate>) -> Outcome<(Host, Arc<Gate>, Ran)> {
     let (gate, ran) = (Arc::new(Gate::default()), Ran::default());
     let provider = Till {
         gate: Arc::clone(&gate),
+        slow: Arc::clone(slow),
         ran: Arc::clone(&ran),
     };
     let host = selling(provider).command_limits(limits).start(1, 64)?;
@@ -166,19 +178,101 @@ fn sim_effects_order_a_refused_effect_holds_no_command() -> Outcome {
     Ok(())
 }
 
-/// Catches a command refused after its message was answered for: its place is taken
-/// when it is handed over, not when its turn comes.
+/// Catches commands that wait behind slow effects and take the places of the command
+/// pool: every neighbour is refused while its threads are idle.
 #[test]
-fn sim_effects_order_a_waiting_command_keeps_its_place_in_the_pool() -> Outcome {
+fn sim_effects_neighbour_waiting_commands_leave_room_for_those_that_can_run() -> Outcome {
+    let (host, gate, log) = till(CommandLimits::new(4, 4, 2, LONG))?;
+    let mut behind = Vec::new();
+    for tenant in ["a", "b"] {
+        // The second command is past the tenant's own two places, and is told at once.
+        behind.push(order(&host, tenant, "ask:audit pay:one pay:over")?);
+    }
+    gate.arrived(2)?;
+    let mut told = Vec::new();
+    for _ in 0..8 {
+        told.push(answered(&order(&host, "c", "pay:c")?)?.status());
+    }
+    let early = ran(&log)?;
+    gate.open()?;
+    assert_eq!(told, [200; 8]);
+    assert_eq!(early, ["c"; 8], "while the audits are still held");
+    for reply in &behind {
+        assert_eq!(answered(reply)?.into_body(), b"one");
+    }
+    settled(&*host);
+    for tenant in ["a", "b"] {
+        assert_eq!(heard(&host, tenant)?, "unavailable|audit|one");
+    }
+    host.close();
+    Ok(())
+}
+
+/// Pins which pool a waiting command is charged to: the effects', whose one place the
+/// ask in front of it has. A command with nothing in front of it still runs.
+#[test]
+fn sim_effects_order_a_waiting_command_takes_its_place_from_the_effects() -> Outcome {
     let (host, gate, log) = till(CommandLimits::new(1, 1, 1, LONG))?;
     let first = order(&host, "a", "ask:audit pay:one")?;
+    let told = answered(&first)?;
     gate.arrived(1)?;
-    let over = order(&host, "b", "pay:two")?;
-    let told = answered(&over);
+    let beside = answered(&order(&host, "b", "pay:two")?);
+    let early = ran(&log)?;
     gate.open()?;
-    assert_eq!(told?.status(), 503, "the one place is taken");
-    assert_eq!(answered(&first)?.into_body(), b"one");
-    assert_eq!(ran(&log)?, ["audit", "one"]);
+    assert_eq!(told.status(), 503, "the one place is taken");
+    assert_eq!(beside?.into_body(), b"two");
+    assert_eq!(early, ["two"], "while the audit is still held");
+    settled(&*host);
+    assert_eq!(heard(&host, "a")?, "unavailable|audit");
+    host.close();
+    Ok(())
+}
+
+/// Catches a command whose turn comes at a full pool left unanswered, run past the
+/// ceiling, or kept from running once there is room.
+#[test]
+fn sim_effects_order_a_command_whose_turn_finds_no_place_is_told_so() -> Outcome {
+    let slow = Arc::new(Gate::default());
+    let (host, gate, log) = till_beside(CommandLimits::new(2, 2, 2, LONG), &slow)?;
+    let paid = order(&host, "a", "ask:audit pay:one")?;
+    gate.arrived(1)?;
+    // Both threads and both places of the command pool.
+    let beside = order(&host, "b", "pay:slow pay:slow")?;
+    slow.arrived(2)?;
+    gate.open()?;
+    let told = answered(&paid)?;
+    while tally(&host).2 == 0 {
+        std::thread::yield_now();
+    }
+    let (early, said) = (ran(&log)?, heard(&host, "a")?);
+    slow.open()?;
+    assert_eq!(told.status(), 503);
+    assert!(String::from_utf8(told.into_body())?.contains("retry"));
+    assert_eq!(
+        (&*early, &*said),
+        (&["audit".to_owned()][..], "audit|unavailable")
+    );
+    assert_eq!(answered(&beside)?.into_body(), b"slow");
+    settled(&*host);
+    let later = order(&host, "a", "ask:again pay:two")?;
+    assert_eq!(answered(&later)?.into_body(), b"two");
+    host.close();
+    Ok(())
+}
+
+/// Catches a command run after its client has stopped waiting, because the effect in
+/// front of it was slow.
+#[test]
+fn sim_effects_order_a_command_that_waits_past_its_deadline_is_not_run() -> Outcome {
+    let limits = CommandLimits::new(1, 8, 8, std::time::Duration::ZERO);
+    let (host, gate, log) = till(limits)?;
+    let paid = order(&host, "a", "ask:audit pay:one ask:notice")?;
+    gate.arrived(1)?;
+    gate.open()?;
+    assert_eq!(answered(&paid)?.into_body(), b"unavailable");
+    settled(&*host);
+    assert_eq!(ran(&log)?, ["audit", "notice"]);
+    assert_eq!(heard(&host, "a")?, "audit|unavailable|notice");
     host.close();
     Ok(())
 }
@@ -215,6 +309,10 @@ impl Feedback for Counts {
         self.note(true);
     }
 
+    fn refuse(&self, answer: Answer, room: Room) {
+        self.feed(answer, room);
+    }
+
     fn unfed(&self) {
         self.note(false);
     }
@@ -241,6 +339,7 @@ fn sim_effects_order_a_close_answers_a_command_that_still_waits() -> Outcome {
     let (gate, log) = (Arc::new(Gate::default()), Ran::default());
     let provider = Arc::new(Till {
         gate: Arc::clone(&gate),
+        slow: Arc::default(),
         ran: Arc::clone(&log),
     });
     let (fed, hears) = sync_channel(16);
@@ -283,6 +382,7 @@ fn sim_effects_pulled_plug_a_dying_thread_passes_its_tenants_turn_on() -> Outcom
     let (gate, log) = (Arc::new(Gate::default()), Ran::default());
     let provider = Till {
         gate: Arc::clone(&gate),
+        slow: Arc::default(),
         ran: Arc::clone(&log),
     };
     let (fed, hears) = sync_channel(16);
@@ -300,6 +400,47 @@ fn sim_effects_pulled_plug_a_dying_thread_passes_its_tenants_turn_on() -> Outcom
     }
     assert_eq!(ran(&log)?, ["one", "two", "three"]);
     pool.close();
+    Ok(())
+}
+
+/// Catches a tenant whose later effects never run, or a pool that loses its thread,
+/// because telling of a command that came too late went wrong.
+#[test]
+fn sim_effects_pulled_plug_a_fault_as_a_command_starts_costs_no_turn_and_no_thread() -> Outcome {
+    let (gate, log) = (Arc::new(Gate::default()), Ran::default());
+    let provider = Arc::new(Till {
+        gate: Arc::clone(&gate),
+        slow: Arc::default(),
+        ran: Arc::clone(&log),
+    });
+    let (fed, hears) = sync_channel(16);
+    // One thread, and a deadline that any command which waited is past.
+    let limits = CommandLimits::new(1, 8, 8, std::time::Duration::ZERO);
+    let served: Arc<dyn Provider> = Arc::<Till>::clone(&provider);
+    let commands = Pool::start("command", &limits, served, Counts::new(fed.clone(), true))?;
+    let effects = Pool::start("effect", &limits, provider, Counts::new(fed, false))?;
+    let slots = [(); 3].map(|()| Arc::new(ReplySlot::new()));
+    let [ref first, ref late, ref second] = slots;
+    assert!(
+        effects
+            .hand(handed(Work::Effect(ask("one")), first))
+            .is_ok()
+    );
+    let waits = handed(Work::Command(Box::default()), late);
+    assert!(commands.hand_after(waits, &effects).is_ok());
+    assert!(
+        effects
+            .hand(handed(Work::Effect(ask("two")), second))
+            .is_ok()
+    );
+    gate.arrived(1)?;
+    gate.open()?;
+    for _ in 0..2 {
+        assert!(hears.recv_timeout(SAFETY)?, "it ran and was fed back");
+    }
+    assert_eq!(ran(&log)?, ["one", "two"]);
+    commands.close();
+    effects.close();
     Ok(())
 }
 

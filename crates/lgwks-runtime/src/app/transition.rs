@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use super::answers::Answers;
 use super::budget::{BUDGET_CAP, Charge, Ledger};
-use super::pool::{Answer, Pool, Request, Seat, Work};
+use super::pool::{Answer, FULL, Pool, Request, Seat, Work};
 use super::{Method, Principal, Provider};
 use crate::cap::Cap;
 use crate::cell::{
@@ -533,10 +533,7 @@ where
         };
         let (reply_to, seat) = (back.reply_to, back.seat);
         if command {
-            seat.settle(
-                503,
-                b"the command queue is full and nothing ran; retry with the request's key",
-            );
+            seat.settle(503, FULL);
             self.refuse(outbox, reply_to, EffectResult::Unavailable, seat);
         } else {
             let refusal = EffectResult::Refused(Cap::new(POOL_CAP));
@@ -555,7 +552,7 @@ where
             seat,
         };
         if outbox.owe() {
-            self.answers.owe(answer);
+            self.answers.owe(answer, None);
         } else {
             self.answers.lose(&answer);
         }

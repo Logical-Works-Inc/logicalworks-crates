@@ -380,8 +380,8 @@ impl<C: Cell> CellHost<C> {
     }
 
     /// Queue `message`, a refusal the tenant is owed, whatever its mailbox holds.
-    /// With `room` it stands for the lost answer of an effect that ran, and is heard in
-    /// that answer's place. With none it is heard after the message in service, and
+    /// With `room` it comes from a pool, for the lost answer of an effect that ran or a
+    /// command that did not, and is heard in that answer's place. With none it is heard after the message in service, and
     /// counts against [`MAX_OWED`](super::MAX_OWED), which the caller has asked
     /// [`Outbox::owe`](super::Outbox::owe) about.
     ///
@@ -395,9 +395,9 @@ impl<C: Cell> CellHost<C> {
         reply: Arc<ReplySlot>,
         room: Option<Room>,
     ) -> Result<(), SubmitRefused> {
-        let ran = room.is_some();
+        let pooled = room.is_some();
         let job = Job::new(message, reply).charged(room);
-        match self.mailbox_of(tenant).map(|mailbox| match ran {
+        match self.mailbox_of(tenant).map(|mailbox| match pooled {
             true => mailbox.push_over(job),
             false => mailbox.push_owed(job),
         }) {
