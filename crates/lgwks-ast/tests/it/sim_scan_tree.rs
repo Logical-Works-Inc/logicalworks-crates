@@ -266,7 +266,7 @@ fn campaign(seed: u64) -> Result<(u64, usize, usize), Box<dyn Error>> {
             .get(file)
             .ok_or("a file has no answer")?
             .as_ref()
-            .map_err(|error| format!("seed {seed}: {} refused: {error}", file.display()))?;
+            .map_err(ScanError::clone)?;
         let got: Vec<(usize, String)> = hits
             .iter()
             .map(|hit| (hit.line(), hit.rule().to_owned()))

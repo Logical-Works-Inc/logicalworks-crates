@@ -24,7 +24,7 @@ type Case = (
 );
 
 /// Every way a helper file can be loaded, by name.
-const CASES: [Case; 14] = [
+const CASES: [Case; 17] = [
     (
         "a file a cfg(test) #[path] mod loads is test code",
         &[
@@ -157,6 +157,39 @@ const CASES: [Case; 14] = [
             ),
         ],
         &["src/b.rs"],
+    ),
+    (
+        "a path only a macro knows, in shipped code, may load any file",
+        &[
+            (
+                "src/lib.rs",
+                "#[cfg(test)]\nmod t;\nmacro_rules! load {\n    ($at:literal) => { #[path = $at] mod u; };\n}\n",
+            ),
+            ("src/t.rs", HELPER),
+        ],
+        &["src/t.rs"],
+    ),
+    (
+        "a generated include names no file here",
+        &[
+            (
+                "src/lib.rs",
+                "#[cfg(test)]\nmod t;\ninclude!(concat!(env!(\"OUT_DIR\"), \"/table.rs\"));\n",
+            ),
+            ("src/t.rs", HELPER),
+        ],
+        &[],
+    ),
+    (
+        "a test-only path nothing here can read exempts no file",
+        &[
+            (
+                "src/lib.rs",
+                "#[cfg(test)]\n#[path = \"\\u{74}.rs\"]\nmod t;\n",
+            ),
+            ("src/t.rs", HELPER),
+        ],
+        &["src/t.rs"],
     ),
     (
         "a file that loads itself under test is judged once",
@@ -292,5 +325,27 @@ fn the_raise_rule_reads_what_a_whole_scan_leaves_out() -> TestResult {
         );
     }
     assert!(err.contains("3 findings across 1 files"), "{out}{err}");
+    Ok(())
+}
+
+/// A module name long enough to cost its length again for every declaration
+/// under it is not followed, and in shipped code nothing is passed beside it.
+#[test]
+fn a_module_path_past_the_bound_is_not_followed() -> TestResult {
+    let long = "a".repeat(5_000);
+    let inner = "mod x;\n".repeat(2_000);
+    let tree = Scratch::new("scan-module-long")?;
+    plant(
+        tree.path(),
+        "src/lib.rs",
+        &format!("#[cfg(test)]\nmod t;\nmod {long} {{\n{inner}}}\n"),
+    )?;
+    plant(tree.path(), "src/t.rs", HELPER)?;
+    let run = tool(tree.path(), &["scan"])?;
+    let (out, err) = text(&run);
+    assert!(
+        out.contains("src/t.rs:2: [unlogged-err-return]"),
+        "{out}{err}"
+    );
     Ok(())
 }

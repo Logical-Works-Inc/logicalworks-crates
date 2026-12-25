@@ -29,6 +29,11 @@ use tree_sitter::Node;
 use super::syntax::{self, Fielded, Tok};
 use super::{TestSpan, cfg};
 
+/// The longest path a declaration may add up to. Each declaration in a module
+/// holds that module's path, so without a bound one long name costs its length
+/// for every line below it. No system opens a longer one by name.
+const MAX_PATH_BYTES: usize = 4096;
+
 /// A file, and whether it owns its own directory (`true`) or the one named
 /// after it, when it is loaded.
 type Module<'t> = (&'t Path, bool);
@@ -91,7 +96,7 @@ pub(super) struct Reading {
     /// Its declarations and its shipped `include!`s of a written path.
     loads: Vec<Load>,
     /// File names its shipped macros name, `x.rs` or `x/mod.rs`.
-    names: Vec<String>,
+    names: BTreeSet<String>,
     /// Whether it may load a file it does not name.
     blind: bool,
 }
@@ -101,7 +106,7 @@ impl Reading {
     pub(super) const fn unread() -> Self {
         Self {
             loads: Vec::new(),
-            names: Vec::new(),
+            names: BTreeSet::new(),
             blind: true,
         }
     }
@@ -183,15 +188,21 @@ impl Reading {
         let paths = Paths::of(source, item);
         let body = item.by_field("body");
         // Which directory a conditional path gives an inline module depends on
-        // the build, so what its body loads is not known.
-        let unknown = paths.unknown || (body.is_some() && !paths.conditional.is_empty());
-        self.blind |= unknown && !test;
+        // the build. Whatever is not known here loads nothing under test, and
+        // may load anything in shipped code.
+        let inside = dirs
+            .clone()
+            .map(|dir| dir.inside(name, paths.always.as_deref()));
+        let long = |dir: &Dir| dir.at.as_os_str().len() > MAX_PATH_BYTES;
+        if paths.unknown
+            || inside.iter().any(long)
+            || (body.is_some() && !paths.conditional.is_empty())
+        {
+            self.blind |= !test;
+            return None;
+        }
         if let Some(body) = body {
-            return Some((
-                body,
-                dirs.clone()
-                    .map(|dir| dir.inside(name, paths.always.as_deref())),
-            ));
+            return Some((body, inside));
         }
         let targets = dirs.clone().map(|dir| {
             let mut found: Vec<(PathBuf, bool)> = paths
@@ -232,7 +243,9 @@ impl Reading {
             .and_then(Tok::literal)
             .and_then(written);
         match ending.as_deref().and_then(|path| path.rsplit_once('/')) {
-            Some((_, name)) => self.names.push(name.to_owned()),
+            Some((_, name)) => {
+                self.names.insert(name.to_owned());
+            }
             None => self.blind = true,
         }
     }
@@ -256,8 +269,8 @@ impl Reading {
                 match after(1).and_then(Tok::ident) {
                     Some(name) => {
                         let name = syntax::unraw(name);
-                        self.names.push(format!("{name}.rs"));
-                        self.names.push(format!("{name}/mod.rs"));
+                        self.names.insert(format!("{name}.rs"));
+                        self.names.insert(format!("{name}/mod.rs"));
                     }
                     None => self.blind = true,
                 }
@@ -336,8 +349,8 @@ fn path_values(tokens: &[Tok], paths: &mut Vec<String>) -> bool {
     known
 }
 
-/// The text of a string literal, or `None` for any other token and for a string
-/// with an escape, which is not read here.
+/// The text of a string literal, or `None` for any other token, and for a string
+/// with an escape or past [`MAX_PATH_BYTES`], which is no path this reads.
 fn written(literal: &str) -> Option<String> {
     let raw = literal.strip_prefix('r');
     let quoted = match raw {
@@ -345,7 +358,8 @@ fn written(literal: &str) -> Option<String> {
         None => literal,
     };
     let inner = quoted.strip_prefix('"')?.strip_suffix('"')?;
-    (raw.is_some() || !inner.contains('\\')).then(|| inner.to_owned())
+    let read = inner.len() <= MAX_PATH_BYTES && (raw.is_some() || !inner.contains('\\'));
+    read.then(|| inner.to_owned())
 }
 
 /// The last token of `tokens`, inside the groups it ends in.
