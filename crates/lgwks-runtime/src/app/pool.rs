@@ -21,8 +21,8 @@
 //!
 //! A [`Ticket`] carries the slot its answer settles, and with it the rule that a
 //! dropped job answers: a ticket dropped on any path before its slot was handed on
-//! answers `503` from its own `Drop`, and is counted there. Its [`Permit`] travels on with the answer,
-//! until a worker takes that.
+//! answers `503` from its own `Drop`, and is counted there. Its [`Permit`] travels on
+//! with the answer, until a worker takes that.
 
 use std::cell::Cell;
 use std::collections::{BTreeMap, VecDeque};
@@ -351,7 +351,12 @@ impl PoolCore {
                     return;
                 }
             }
-            Err(_) => lgwks_std::trace::warn!("app: the effect turns lock is poisoned"),
+            Err(_) => {
+                // Whether an effect is out cannot be read, so the command does not run:
+                // the ticket answers its waiter as it drops.
+                lgwks_std::trace::warn!("app: the effect turns lock is poisoned");
+                return;
+            }
         }
         pool.enqueue(ticket);
     }

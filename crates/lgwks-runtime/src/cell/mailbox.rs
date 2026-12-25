@@ -4,9 +4,9 @@
 //! Blocking submitters wait for room on the room bell, the worker waits for
 //! work on the work bell, and closing rings both, so no waiter parks past the
 //! shutdown. The bound is declared at construction and never grows; only what
-//! [`Mailbox::push_over`] adds may pass it. No holder
-//! runs user code under the lock, so a poisoned lock names a bug in this file
-//! and is reported as one, never recovered.
+//! [`Mailbox::push_over`] adds may pass it. No holder runs user code under the
+//! lock, so a poisoned lock names a bug in this file and is reported as one,
+//! never recovered.
 //!
 //! Beside the queue is the owed lane, which the bound does not count and which is
 //! never full: what a worker owes its own tenants, which it could not wait to queue.
