@@ -127,6 +127,13 @@ pub(super) fn user_directory_mode() -> rustix::fs::Mode {
     rustix::fs::Mode::RWXU
 }
 
+/// Mode for a directory as open as its surroundings make it: `0777`, of which the
+/// umask, or the parent's default access list, takes away.
+pub(super) fn ordinary_directory_mode() -> rustix::fs::Mode {
+    use rustix::fs::Mode;
+    Mode::RWXU | Mode::RWXG | Mode::RWXO
+}
+
 /// Convert a rustix errno into the std error surface.
 pub(super) fn errno_to_io(errno: rustix::io::Errno) -> io::Error {
     io::Error::from_raw_os_error(errno.raw_os_error())

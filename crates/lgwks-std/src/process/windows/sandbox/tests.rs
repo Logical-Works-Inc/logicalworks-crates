@@ -9,8 +9,8 @@
 use std::cell::RefCell;
 
 use super::super::launch::tests::{
-    Kernel, Made, NO_RESOURCES, Object, Outcome, STAND_IN as LAUNCH, begin, kernel, launch_in,
-    settled,
+    Kernel, LIMITS, Made, NO_RESOURCES, Object, Outcome, STAND_IN as LAUNCH, begin, kernel,
+    launch_in, settled,
 };
 use super::super::launch::{Contained, LaunchError};
 use super::*;
@@ -560,6 +560,7 @@ fn a_sandboxed_child_is_assigned_and_asked_about_before_it_runs() -> Outcome {
             (Vec::new(), vec![sandbox.handle().addr()]),
             "the creating call names the environment and no job"
         );
+        assert_eq!(state.limits, Some(LIMITS), "the job was told its limits");
         assert_eq!(
             state.made,
             Some(Made {

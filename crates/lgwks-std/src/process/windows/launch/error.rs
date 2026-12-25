@@ -38,6 +38,12 @@ pub enum LaunchError {
         /// The directory, as the caller named it.
         path: PathBuf,
     },
+    /// A limit of the job is zero, a memory limit is under one page (4096 bytes), or
+    /// a limit is more than Windows can hold.
+    Limit {
+        /// What is wrong with it.
+        why: &'static str,
+    },
     /// The caller chose a stream; all three are pipes here.
     StreamChosen,
     /// Windows made the process outside its job. It was stopped before it ran
@@ -70,7 +76,9 @@ impl fmt::Display for LaunchError {
             Self::Program { ref path, why } => {
                 write!(formatter, "{} was not started: {why}", path.display())
             }
-            Self::Argument { why } | Self::Environment { why } => formatter.write_str(why),
+            Self::Argument { why } | Self::Environment { why } | Self::Limit { why } => {
+                formatter.write_str(why)
+            }
             Self::Directory { ref path } => {
                 write!(formatter, "{} holds a zero character", path.display())
             }
@@ -101,6 +109,7 @@ impl std::error::Error for LaunchError {
             | Self::Argument { .. }
             | Self::Environment { .. }
             | Self::Directory { .. }
+            | Self::Limit { .. }
             | Self::StreamChosen
             | Self::NotInJob
             | Self::NotConfined => None,
@@ -116,6 +125,7 @@ impl From<LaunchError> for io::Error {
             | LaunchError::Argument { .. }
             | LaunchError::Environment { .. }
             | LaunchError::Directory { .. }
+            | LaunchError::Limit { .. }
             | LaunchError::StreamChosen => io::ErrorKind::InvalidInput,
             LaunchError::NotInJob | LaunchError::NotConfined => io::ErrorKind::Other,
             LaunchError::NotStopped { ref source, .. } | LaunchError::Os { ref source, .. } => {

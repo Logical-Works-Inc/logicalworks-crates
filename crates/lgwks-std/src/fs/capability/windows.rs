@@ -61,10 +61,11 @@ use std::io;
 use std::mem::{ManuallyDrop, offset_of};
 use std::os::windows::ffi::OsStringExt as _;
 use std::os::windows::fs::OpenOptionsExt as _;
-use std::os::windows::io::{AsRawHandle as _, FromRawHandle as _, OwnedHandle};
+use std::os::windows::io::{AsRawHandle as _, BorrowedHandle, FromRawHandle as _, OwnedHandle};
 use std::path::Path;
 
-use super::super::windows::{SecurityBuffer, protection};
+use super::super::private::acl::AccessList;
+use super::super::windows::{SecurityBuffer, access_list, protection};
 use super::list::Collector;
 use super::wide::{self, Component};
 use super::{Access, FileKind, ListLimits, Listing, OpenFlags, SymlinkPolicy, refused};
@@ -426,7 +427,9 @@ struct Api {
     /// The error the last failed Win32 call left (`GetLastError`).
     last_error: fn() -> io::Error,
     /// The owner-only access list of a new directory (`true`) or file.
-    protection: fn(bool) -> io::Result<Box<SecurityBuffer>>,
+    protection: fn(bool) -> io::Result<SecurityBuffer>,
+    /// The access list of what an open handle holds.
+    access_list: fn(BorrowedHandle<'_>) -> io::Result<AccessList>,
 }
 
 // SAFETY (declaration): each function is `ntdll`'s or `kernel32`'s, with the
@@ -498,6 +501,7 @@ const NATIVE: Api = Api {
     flush: flush_file_buffers,
     last_error: io::Error::last_os_error,
     protection,
+    access_list,
 };
 
 /// A handle this module opened, closed exactly once when dropped.
@@ -634,7 +638,7 @@ fn open_at<'api>(
         attributes: CASE_INSENSITIVE | ask.object,
         descriptor: ask
             .protection
-            .map_or(std::ptr::null(), |list| std::ptr::from_ref(list).cast()),
+            .map_or(std::ptr::null(), SecurityBuffer::pointer),
         quality: std::ptr::null(),
     };
     let mut handle: Handle = std::ptr::null_mut();
@@ -859,7 +863,7 @@ fn entry_at<'api>(
     let mut ask = Ask::itself(entry_access(flags.access));
     if flags.create {
         ask.disposition = OPEN_OR_CREATE;
-        ask.protection = list.as_deref();
+        ask.protection = list.as_ref();
     }
     let (owned, facts) = if flags.symlinks == SymlinkPolicy::FollowFinal {
         // Stated by the caller, for the name alone; never with `create`.
@@ -891,14 +895,18 @@ fn entry_at<'api>(
 }
 
 /// What a create makes.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum New {
+#[derive(Clone, Copy)]
+enum New<'told> {
     /// A file, its owner's alone.
     OwnersFile,
     /// A file with the access list its directory gives: no descriptor is told.
     InheritingFile,
+    /// A file told this access list.
+    ToldFile(&'told SecurityBuffer),
     /// A directory, its owner's alone.
     OwnersDirectory,
+    /// A directory with the access list its parent gives.
+    InheritingDirectory,
 }
 
 /// A new object `name`, or a refusal when the name is set.
@@ -909,20 +917,103 @@ fn create_at<'api>(
     directory: &Open<'api>,
     name: &Component,
     access: u32,
-    new: New,
+    new: New<'_>,
 ) -> io::Result<Owned<'api>> {
+    let owners;
     let list = match new {
-        New::OwnersFile => Some((directory.api.protection)(false)?),
-        New::InheritingFile => None,
-        New::OwnersDirectory => Some((directory.api.protection)(true)?),
+        New::OwnersFile | New::OwnersDirectory => {
+            owners = (directory.api.protection)(matches!(new, New::OwnersDirectory))?;
+            Some(&owners)
+        }
+        New::ToldFile(told) => Some(told),
+        New::InheritingFile | New::InheritingDirectory => None,
     };
     let mut ask = Ask::itself(access);
     ask.disposition = CREATE;
-    ask.protection = list.as_deref();
-    if new == New::OwnersDirectory {
+    ask.protection = list;
+    if matches!(new, New::OwnersDirectory | New::InheritingDirectory) {
         ask.options |= ONLY_DIRECTORY;
     }
     open_one(directory, name, ask)
+}
+
+/// The access list of what `open` holds.
+fn list_of(open: &Open<'_>) -> io::Result<AccessList> {
+    // SAFETY: `open.handle` is open for as long as `open` is borrowed, and it is
+    // neither null nor closed here.
+    let handle = unsafe { BorrowedHandle::borrow_raw(open.handle) };
+    (open.api.access_list)(handle)
+}
+
+/// Refuses what is not a regular file of a disk. A pipe is asked for nothing but
+/// its type, since the other question may wait for its peer.
+fn is_regular_file(open: &Open<'_>) -> io::Result<()> {
+    // SAFETY: `open.handle` is open, and the call takes nothing else.
+    let served_by = unsafe { (open.api.file_type)(open.handle) };
+    if served_by == TYPE_DISK {
+        match traced(Facts::of(open))?.kind() {
+            FileKind::File => return Ok(()),
+            FileKind::Directory => {
+                return refused(io::Error::from_raw_os_error(IS_A_DIRECTORY));
+            }
+            FileKind::Symlink => return refused(io::Error::from_raw_os_error(IS_A_LINK)),
+            FileKind::Fifo
+            | FileKind::CharDevice
+            | FileKind::BlockDevice
+            | FileKind::Socket
+            | FileKind::Unknown => {}
+        }
+    }
+    refused(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "only a regular file has an access list to take",
+    ))
+}
+
+/// A new file `name` with the access list of the file `old` holds, told in the
+/// creating call and read back from the new handle.
+///
+/// Windows kept every list it was told, an unprotected one in a folder that hands
+/// down an entry included (measured, builds 26100.34034 and 26200.10251). Microsoft
+/// documents a merge with the parent's entries there ("DACL for a New Object"), so
+/// the list is still read back. A file with another one is removed, still empty,
+/// and this is an error.
+fn create_like_at<'api>(
+    directory: &Open<'api>,
+    name: &Component,
+    old: &Open<'_>,
+) -> io::Result<Owned<'api>> {
+    is_regular_file(old)?;
+    let wanted = list_of(old)?;
+    let Some(told) = wanted.descriptor() else {
+        return refused(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "the access list of the old file does not fit a list",
+        ));
+    };
+    let told = SecurityBuffer::of(&told);
+    let made = create_at(directory, name, GENERIC_WRITE, New::ToldFile(&told))?;
+    let error = match list_of(&made.open()) {
+        Ok(got) => match wanted.lost_in(&got) {
+            None => return Ok(made),
+            Some(lost) => io::Error::new(
+                io::ErrorKind::Unsupported,
+                format!("Windows gave the new file another access list than the old one's: {lost}"),
+            ),
+        },
+        Err(error) => error,
+    };
+    // The file itself is opened anew, so no other that has taken its name goes.
+    let removed = open_at(&made.open(), &Component::itself(), Ask::itself(DELETE))
+        .map_err(|status| status_error(directory.api, status))
+        .and_then(|file| dispose(&file.open()));
+    refused(match removed {
+        Ok(()) => error,
+        Err(left) => io::Error::new(
+            error.kind(),
+            format!("{error}; and the new file, which is empty, is still there: {left}"),
+        ),
+    })
 }
 
 /// What became of a change the file system did not refuse.
@@ -1239,6 +1330,20 @@ pub(super) fn create_new_inherited(held: &Held, name: &str) -> io::Result<File> 
 pub(super) fn create_dir(held: &Held, name: &str) -> io::Result<()> {
     let name = Component::of(name)?;
     create_at(&Open::of(&NATIVE, held), &name, 0, New::OwnersDirectory).map(drop)
+}
+
+/// A new empty file `name`, with the access list of the open file `old`.
+pub(super) fn create_new_like(held: &Held, name: &str, old: &File) -> io::Result<File> {
+    let name = Component::of(name)?;
+    let old = Open::of(&NATIVE, old);
+    create_like_at(&Open::of(&NATIVE, held), &name, &old).map(Owned::into_file)
+}
+
+/// A new directory `name`, with the access list the held one gives.
+pub(super) fn create_dir_inherited(held: &Held, name: &str) -> io::Result<()> {
+    let name = Component::of(name)?;
+    let held = Open::of(&NATIVE, held);
+    create_at(&held, &name, 0, New::InheritingDirectory).map(drop)
 }
 
 /// Remove the empty directory `name`.

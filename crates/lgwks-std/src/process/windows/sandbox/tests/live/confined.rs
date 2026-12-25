@@ -25,8 +25,14 @@ use crate::process::{Command, windows};
 mod alias;
 /// Ways around a denied folder: moved, made anew and linked names.
 mod escape;
+/// The limits of a job on a process that joined it after it was made.
+mod limits;
 /// The network by the ways that the first test of it leaves out.
 mod network;
+
+/// Granted folders that are their owner's alone.
+#[cfg(feature = "fs-raw")]
+mod private;
 
 /// The variable that names the part.
 const PART: &str = "LGWKS_SANDBOX_PART";
@@ -315,6 +321,8 @@ fn plays_the_part_it_is_given() -> Outcome {
         "holds a child before its job" => hold_a_child(true)?,
         "holds a child in its job" => hold_a_child(false)?,
         "" => {}
+        #[cfg(feature = "fs-raw")]
+        other if private::plays(other)? => {}
         other => assert!(
             alias::plays(other)? || escape::plays(other)? || network::plays(other)?,
             "no part is named {other}"

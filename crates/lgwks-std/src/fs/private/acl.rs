@@ -13,6 +13,8 @@ use super::{Owner, PrivateError, refused};
 
 /// `SE_DACL_PRESENT`.
 const DACL_PRESENT: u16 = 0x0004;
+/// `SE_DACL_AUTO_INHERITED`: the inherited entries are marked as such.
+const DACL_AUTO_INHERITED: u16 = 0x0400;
 /// `SE_DACL_PROTECTED`: a parent's entries are never inherited.
 const DACL_PROTECTED: u16 = 0x1000;
 /// `SE_SELF_RELATIVE`: the four links are offsets into these bytes.
@@ -160,8 +162,8 @@ fn entry(bytes: &[u8]) -> Result<Entry, &'static str> {
     }
 }
 
-/// The entries of the access list `bytes` start with.
-fn list(bytes: &[u8]) -> Result<Vec<Entry>, &'static str> {
+/// The entries of the access list `bytes` start with, each as its own bytes.
+fn split(bytes: &[u8]) -> Result<Vec<&[u8]>, &'static str> {
     let short = "the access list is shorter than its header";
     let size = usize::from(half(bytes, 2).ok_or(short)?);
     let count = half(bytes, 4).ok_or(short)?;
@@ -178,10 +180,98 @@ fn list(bytes: &[u8]) -> Result<Vec<Entry>, &'static str> {
         let (one, after) = rest
             .split_at_checked(size)
             .ok_or("an entry runs past the access list")?;
-        entries.push(entry(one)?);
+        entries.push(one);
         rest = after;
     }
     Ok(entries)
+}
+
+/// The control bits of the self-relative descriptor in `bytes`.
+fn control(bytes: &[u8]) -> Result<u16, &'static str> {
+    let control = half(bytes, 2).ok_or("the descriptor is shorter than its header")?;
+    if bytes.first() != Some(&1) || control & SELF_RELATIVE == 0 {
+        return refused("the descriptor is not in its self-relative form");
+    }
+    Ok(control)
+}
+
+/// An access list as its bytes, to be given to another object: no entry of any
+/// kind is read, so none is lost.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct AccessList {
+    /// The parent adds nothing to it.
+    pub(crate) protected: bool,
+    /// Its inherited entries are marked as such.
+    pub(crate) auto_inherited: bool,
+    /// The revision of the list.
+    pub(crate) revision: u8,
+    /// The entries, `None` when there is no list, which grants everyone all. Each
+    /// says in its own flags whether it was inherited.
+    pub(crate) entries: Option<Vec<Vec<u8>>>,
+}
+
+impl AccessList {
+    /// The access list of the descriptor in `bytes`, which need name no owner.
+    ///
+    /// # Errors
+    ///
+    /// What did not parse.
+    pub(crate) fn read(bytes: &[u8]) -> Result<Self, &'static str> {
+        let control = control(bytes)?;
+        let found = linked(bytes, 16)?.filter(|_found| control & DACL_PRESENT != 0);
+        let revision = found.and_then(|found| found.first().copied());
+        let entries = found.map(split).transpose()?;
+        Ok(Self {
+            protected: control & DACL_PROTECTED != 0,
+            auto_inherited: control & DACL_AUTO_INHERITED != 0,
+            revision: revision.unwrap_or(2),
+            entries: entries.map(|all| all.into_iter().map(<[u8]>::to_vec).collect()),
+        })
+    }
+
+    /// The self-relative descriptor that tells this list and no owner, a missing
+    /// list told as missing. `None` when it is longer than a list can be.
+    pub(crate) fn descriptor(&self) -> Option<Vec<u8>> {
+        let mut control = SELF_RELATIVE | DACL_PRESENT;
+        if self.protected {
+            control |= DACL_PROTECTED;
+        }
+        if self.auto_inherited {
+            control |= DACL_AUTO_INHERITED;
+        }
+        let mut made = vec![1, 0];
+        made.extend(control.to_le_bytes());
+        // No owner, no group and no audit list.
+        made.extend([0; 12]);
+        let Some(entries) = self.entries.as_ref() else {
+            made.extend([0; 4]);
+            return Some(made);
+        };
+        let size = entries.iter().map(Vec::len).sum::<usize>();
+        let size = size.checked_add(LIST_HEADER_LEN)?;
+        made.extend(u32::try_from(HEADER_LEN).ok()?.to_le_bytes());
+        made.extend([self.revision, 0]);
+        made.extend(u16::try_from(size).ok()?.to_le_bytes());
+        made.extend(u16::try_from(entries.len()).ok()?.to_le_bytes());
+        made.extend([0, 0]);
+        for entry in entries {
+            made.extend(entry);
+        }
+        Some(made)
+    }
+
+    /// What of this list `other` does not have, `None` when it has all of it and
+    /// nothing else. Whether entries are marked as inherited is in the entries, so
+    /// the bit that says that they are, and the revision, are not compared.
+    pub(crate) fn lost_in(&self, other: &Self) -> Option<&'static str> {
+        if self.protected != other.protected {
+            Some("whether its folder adds to it")
+        } else if self.entries != other.entries {
+            Some("its entries")
+        } else {
+            None
+        }
+    }
 }
 
 impl Descriptor {
@@ -191,16 +281,18 @@ impl Descriptor {
     ///
     /// What did not parse.
     pub(crate) fn read(bytes: &[u8]) -> Result<Self, &'static str> {
-        let control = half(bytes, 2).ok_or("the descriptor is shorter than its header")?;
-        if bytes.first() != Some(&1) || control & SELF_RELATIVE == 0 {
-            return refused("the descriptor is not in its self-relative form");
-        }
+        let control = control(bytes)?;
         let owner = linked(bytes, 4)?
             .ok_or("the descriptor names no owner")
             .and_then(|found| Sid::read(found).ok_or("the owner is not a whole SID"))?;
         let found = linked(bytes, 16)?;
         let entries = match found {
-            Some(found) if control & DACL_PRESENT != 0 => Some(list(found)?),
+            Some(found) if control & DACL_PRESENT != 0 => Some(
+                split(found)?
+                    .into_iter()
+                    .map(entry)
+                    .collect::<Result<_, _>>()?,
+            ),
             _ => None,
         };
         Ok(Self { owner, entries })

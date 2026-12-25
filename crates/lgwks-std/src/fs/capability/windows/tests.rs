@@ -10,6 +10,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, VecDeque};
 
 use super::*;
+use crate::fs::windows::tests::descriptor_at;
 
 /// What a test returns.
 type Outcome = Result<(), Box<dyn std::error::Error>>;
@@ -64,8 +65,8 @@ struct Asked {
     options: u32,
     /// The object attributes.
     object: u32,
-    /// The first byte of the access list, when one was given.
-    list: Option<u8>,
+    /// The descriptor, when one was given.
+    list: Option<Vec<u8>>,
 }
 
 /// What a change was told.
@@ -105,6 +106,8 @@ struct Kernel {
     file_type: u32,
     /// The stored link, or the error of asking for it.
     stored: Result<Vec<u8>, i32>,
+    /// The access list of each object that is asked for one, in order, or the error.
+    lists: VecDeque<Result<AccessList, i32>>,
     /// Whether an access list cannot be made.
     unlisted: bool,
     /// The error of a flush.
@@ -113,6 +116,8 @@ struct Kernel {
     flushed: usize,
     /// What the held directory is.
     root: Object,
+    /// What the file whose list is taken is.
+    old: Object,
     /// How many opens and changes are answered before the held directory has
     /// become a junction.
     turns: Option<usize>,
@@ -122,6 +127,8 @@ struct Kernel {
 
 /// The directory every call is made in: never dereferenced, never closed.
 const ROOT: usize = 0x40;
+/// The open file whose list is taken: the same.
+const OLD: usize = 0x80;
 
 impl Default for Kernel {
     fn default() -> Self {
@@ -138,10 +145,12 @@ impl Default for Kernel {
             listing: VecDeque::new(),
             file_type: TYPE_DISK,
             stored: Ok(Vec::new()),
+            lists: VecDeque::new(),
             unlisted: false,
             unflushed: None,
             flushed: 0,
             root: DIRECTORY,
+            old: FILE,
             turns: None,
             error: 0,
         }
@@ -186,6 +195,7 @@ fn served<T>(
         assert!(kernel.held.is_empty(), "every handle is closed");
         assert!(kernel.finds.is_empty(), "every scripted open was made");
         assert!(kernel.changes.is_empty(), "every scripted change was made");
+        assert!(kernel.lists.is_empty(), "every scripted list was read");
     });
     done
 }
@@ -211,6 +221,9 @@ fn fail(code: i32) -> Bool {
 fn object(handle: Handle) -> Object {
     if handle.addr() == ROOT {
         return KERNEL.with_borrow(|kernel| kernel.root);
+    }
+    if handle.addr() == OLD {
+        return KERNEL.with_borrow(|kernel| kernel.old);
     }
     let found = KERNEL.with_borrow(|kernel| kernel.held.get(&handle.addr()).copied());
     assert!(found.is_some(), "the handle is open");
@@ -250,7 +263,6 @@ unsafe extern "system" fn stand_create_file(
         Ok(size_of::<ObjectAttributes>()),
         "Length is the size of the structure"
     );
-    assert_eq!(object.root.addr(), ROOT, "relative to the held directory");
     assert!(object.quality.is_null(), "no quality of service");
     // SAFETY: the module passes a live name.
     let Some(name) = (unsafe { object.name.as_ref() }) else {
@@ -261,8 +273,15 @@ unsafe extern "system" fn stand_create_file(
     // empty name still has an aligned, non-null buffer.
     let units =
         unsafe { std::slice::from_raw_parts(name.buffer, usize::from(name.length.midpoint(0))) };
+    if object.root.addr() != ROOT {
+        let _held = self::object(object.root);
+        assert!(
+            units.is_empty(),
+            "only the object itself is asked for there"
+        );
+    }
     // SAFETY: the module passes null or a live, aligned descriptor buffer.
-    let list = unsafe { object.descriptor.cast::<SecurityBuffer>().as_ref() };
+    let list = unsafe { descriptor_at(object.descriptor) };
     KERNEL.with_borrow_mut(|kernel| {
         kernel.asked.push(Asked {
             name: String::from_utf16_lossy(units),
@@ -270,7 +289,7 @@ unsafe extern "system" fn stand_create_file(
             disposition,
             options,
             object: object.attributes,
-            list: list.map(|list| list.bytes[0]),
+            list,
         });
         kernel.turn();
         let found = match kernel.finds.pop_front() {
@@ -471,15 +490,30 @@ fn stand_last_error() -> io::Error {
     io::Error::from_raw_os_error(KERNEL.with_borrow(|kernel| kernel.error))
 }
 
-/// A list whose first byte says what it was made for: 1 a file, 2 a directory.
-fn stand_protection(directory: bool) -> io::Result<Box<SecurityBuffer>> {
-    let mut list = Box::new(SecurityBuffer { bytes: [0; 4096] });
-    list.bytes[0] = if directory { 2 } else { 1 };
+/// The owner-only descriptor of the stand-in, for a directory or a file: no list,
+/// and a first byte that says which.
+fn owners(directory: bool) -> Vec<u8> {
+    let mut told = vec![if directory { 2 } else { 1 }];
+    told.resize(20, 0);
+    told
+}
+
+/// [`owners`], unless the test says that there is none.
+fn stand_protection(directory: bool) -> io::Result<SecurityBuffer> {
     if KERNEL.with_borrow(|kernel| kernel.unlisted) {
         Err(io::Error::other("no list"))
     } else {
-        Ok(list)
+        Ok(SecurityBuffer::of(&owners(directory)))
     }
+}
+
+/// The next list of the script.
+fn stand_access_list(handle: BorrowedHandle<'_>) -> io::Result<AccessList> {
+    let _held = object(handle.as_raw_handle());
+    KERNEL
+        .with_borrow_mut(|kernel| kernel.lists.pop_front())
+        .unwrap_or(Err(1450))
+        .map_err(io::Error::from_raw_os_error)
 }
 
 /// The stand-in table of pointers.
@@ -494,6 +528,7 @@ const STAND_IN: Api = Api {
     flush: stand_flush,
     last_error: stand_last_error,
     protection: stand_protection,
+    access_list: stand_access_list,
 };
 
 /// The name every test asks for.
@@ -521,12 +556,13 @@ const ITSELF: (u32, u32) = (0x20_0020, 0x1040);
 type Call = fn(&Open<'_>) -> io::Result<()>;
 
 /// Every call that takes the held directory and one name, or none.
-const CALLS: [Call; 11] = [
+const CALLS: [Call; 12] = [
     |root| directory_at(root, &name(), READ_DIRECTORY).map(drop),
     |root| entry_at(root, &name(), OpenFlags::read()).map(drop),
     |root| entry_at(root, &name(), OpenFlags::create_truncate()).map(drop),
     |root| create_at(root, &name(), GENERIC_WRITE, New::OwnersFile).map(drop),
     |root| create_at(root, &name(), GENERIC_WRITE, New::InheritingFile).map(drop),
+    |root| create_at(root, &name(), 0, New::InheritingDirectory).map(drop),
     |root| remove_at(root, &name(), false),
     |root| replace_at(root, &name(), &name()),
     |root| link_at(root, &name(), &name()),
@@ -715,9 +751,12 @@ fn a_drivers_file_is_opened_through_the_driver() -> Outcome {
     let [ref first, ref second] = opens[..] else {
         return Err("two opens".into());
     };
-    assert_eq!((first.disposition, first.list), (3, Some(1)));
+    assert_eq!(
+        (first.disposition, first.list.clone()),
+        (3, Some(owners(false)))
+    );
     assert_eq!((first.options, first.object), ITSELF);
-    assert_eq!((second.disposition, second.list), (1, None));
+    assert_eq!((second.disposition, second.list.clone()), (1, None));
     assert_eq!((second.options, second.object), (0x20, 0x1040));
     assert_eq!(second.access, first.access);
     served(&[Ok(CLOUD_DIRECTORY), Ok(DIRECTORY)], plain, |root| {
@@ -855,9 +894,10 @@ fn a_kind_is_read_from_the_attributes_and_the_tag() {
 #[test]
 fn a_create_carries_its_protection() -> Outcome {
     for (new, options, list) in [
-        (New::OwnersFile, 0x20_0020, Some(1)),
+        (New::OwnersFile, 0x20_0020, Some(owners(false))),
         (New::InheritingFile, 0x20_0020, None),
-        (New::OwnersDirectory, 0x20_0021, Some(2)),
+        (New::OwnersDirectory, 0x20_0021, Some(owners(true))),
+        (New::InheritingDirectory, 0x20_0021, None),
     ] {
         served(&[Ok(FILE)], plain, |root| {
             create_at(root, &name(), GENERIC_WRITE, new).map(drop)
@@ -1189,6 +1229,9 @@ fn a_handle_given_to_a_file_is_closed_by_the_file_alone() -> Outcome {
     Ok(())
 }
 
+/// A new file with the access list of another.
+mod like;
+
 /// The live kernel, for what Unix has no word for.
 #[cfg(not(miri))]
 mod live {
@@ -1374,6 +1417,7 @@ mod live {
         assert_eq!(contents(&inner)?, before, "the path leads to `outside` now");
 
         let planted = Component::of("planted")?;
+        let source_file = File::open(tmp.path().join("moved"))?;
         let follow = OpenFlags::read().with_symlinks(SymlinkPolicy::FollowFinal);
         let calls = [
             ("subdir", dir.open_subdir("sub").map(drop)),
@@ -1395,6 +1439,11 @@ mod live {
                 dir.create_new_inherited("planted").map(drop),
             ),
             ("create_dir", dir.create_dir("planted")),
+            ("create_dir_inherited", dir.create_dir_inherited("planted")),
+            (
+                "create_new_like",
+                dir.create_new_like("planted", &source_file).map(drop),
+            ),
             ("remove_file", dir.remove_file("victim")),
             ("remove_dir", dir.remove_dir("sub")),
             ("replace", dir.replace("victim", "planted")),
@@ -1531,7 +1580,7 @@ mod live {
     }
 
     /// What `icacls` says of `path`, without the path.
-    fn access_list(path: &Path) -> Result<String, Box<dyn std::error::Error>> {
+    pub(super) fn icacls(path: &Path) -> Result<String, Box<dyn std::error::Error>> {
         let run = Command::new("icacls").arg(path).output()?;
         let said = String::from_utf8_lossy(&run.stdout).into_owned();
         let shown = path.display().to_string();
@@ -1539,7 +1588,7 @@ mod live {
     }
 
     /// Changes the access list of `path` by `icacls` with `told`.
-    fn set_access(path: &Path, told: &[&str]) -> Outcome {
+    pub(super) fn set_access(path: &Path, told: &[&str]) -> Outcome {
         let run = Command::new("icacls").arg(path).args(told).output()?;
         if run.status.success() {
             Ok(())
@@ -1556,9 +1605,9 @@ mod live {
         drop(dir.create_new("owners")?);
         fs::write(path.join("ordinary"), b"")?;
         let lists = [
-            access_list(&path.join("inherited"))?,
-            access_list(&path.join("owners"))?,
-            access_list(&path.join("ordinary"))?,
+            icacls(&path.join("inherited"))?,
+            icacls(&path.join("owners"))?,
+            icacls(&path.join("ordinary"))?,
         ];
         writeln!(io::stderr(), "inherited, owners, ordinary: {lists:?}")?;
         assert!(lists.iter().all(|list| list.contains(":(")), "{lists:?}");
@@ -1576,6 +1625,13 @@ mod live {
         assert!(ordinary.contains("(I)(R)"), "an ordinary file: {ordinary}");
         assert_eq!(inherited, ordinary);
         assert!(!owners.contains("(I)"), "the owner's file: {owners}");
+        // A directory takes the entry with what it hands on in its turn.
+        Dir::open(tmp.path())?.create_dir_inherited("made")?;
+        fs::create_dir(tmp.path().join("std"))?;
+        let [made, plain] = ["made", "std"].map(|name| icacls(&tmp.path().join(name)));
+        let (made, plain) = (made?, plain?);
+        assert!(plain.contains("(I)(OI)(CI)(R)"), "a directory: {plain}");
+        assert_eq!(made, plain);
         Ok(())
     }
 

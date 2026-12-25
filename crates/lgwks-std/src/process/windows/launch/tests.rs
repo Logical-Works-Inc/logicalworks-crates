@@ -99,6 +99,8 @@ pub(in crate::process::windows) struct Kernel {
     pub(in crate::process::windows) made: Option<Made>,
     /// What it was asked for with.
     pub(in crate::process::windows) asked: Option<Asked>,
+    /// The limits the job was told, beside the kill of its members.
+    pub(in crate::process::windows) limits: Option<Encoded>,
     /// What must never happen, and did.
     pub(in crate::process::windows) wrong: Vec<String>,
 }
@@ -167,11 +169,6 @@ impl Kernel {
 /// Run `call` on the stand-in kernel.
 pub(in crate::process::windows) fn kernel<T>(call: impl FnOnce(&mut Kernel) -> T) -> T {
     KERNEL.with_borrow_mut(call)
-}
-
-/// The call `name` with nothing to it but whether it is let through.
-fn answer(name: &'static str) -> Bool {
-    Bool::from(kernel(|state| state.lets(name)))
 }
 
 /// A call of the module above that a launch never makes.
@@ -280,12 +277,42 @@ unsafe extern "system" fn stand_create_job(_attributes: *mut c_void, _name: *con
 }
 
 unsafe extern "system" fn stand_set_job_info(
-    _job: Handle,
-    _class: i32,
-    _info: *mut c_void,
-    _length: u32,
+    job: Handle,
+    class: i32,
+    info: *mut c_void,
+    length: u32,
 ) -> Bool {
-    answer("SetInformationJobObject")
+    let sized = usize::try_from(length) == Ok(std::mem::size_of::<super::super::ExtendedLimit>());
+    // SAFETY: the module passes a live `ExtendedLimit` of the length it names.
+    let told = unsafe { info.cast::<super::super::ExtendedLimit>().as_ref() };
+    kernel(|state| {
+        state.expect("SetInformationJobObject", job, Object::Job);
+        let kill = super::super::JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        match told {
+            Some(told)
+                if sized
+                    && class == super::super::JOB_EXTENDED_CLASS
+                    && told.basic.flags & kill != 0 =>
+            {
+                state.limits = Some(Encoded {
+                    flags: told.basic.flags & !kill,
+                    job_memory: told.job_memory,
+                    process_memory: told.process_memory,
+                    active_processes: told.basic.active_process_limit,
+                    process_user_time: told.basic.per_process_user_time,
+                });
+            }
+            _ => state
+                .wrong
+                .push("a job that does not kill its members".to_owned()),
+        }
+        if state.made.is_some() {
+            state
+                .wrong
+                .push("a limit came after the child was made".to_owned());
+        }
+        Bool::from(state.lets("SetInformationJobObject"))
+    })
 }
 
 unsafe extern "system" fn stand_query_job(
@@ -644,8 +671,19 @@ fn git_status() -> StartText {
         line: ended(r#""C:\tools\git.exe" status "a b""#),
         environment: ended("=C:=C:\\work\0lang=C\0"),
         directory: Some(ended(r"C:\work")),
+        limits: LIMITS,
     }
 }
+
+/// The limits of [`git_status`]: each field another number, so that two that were
+/// swapped would show.
+pub(in crate::process::windows) const LIMITS: Encoded = Encoded {
+    flags: 0x30A,
+    job_memory: 0x4000_0000,
+    process_memory: 0x2000_0000,
+    active_processes: 7,
+    process_user_time: 50_000_000,
+};
 
 /// Begin a test with the stand-in kernel `state`.
 pub(in crate::process::windows) fn begin(state: Kernel) {
@@ -727,6 +765,7 @@ fn a_launch_names_its_job_and_three_handles_in_the_creating_call() -> Outcome {
             [Object::Job, Object::Process],
             "a started launch holds the job and the process alone"
         );
+        assert_eq!(state.limits, Some(LIMITS), "the job was told its limits");
         assert_eq!(
             state.made,
             Some(Made {

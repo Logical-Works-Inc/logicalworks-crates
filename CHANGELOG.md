@@ -94,6 +94,19 @@ breaks are listed explicitly under the crate.
   strings (`cr#"..."#`) as text, so one can no longer hide code from them. They tell a
   `#!` shell line from an attribute as rustc does. A comment or literal that never closes
   is refused by its line (#1270).
+- `lgwks_std` adds `process::JobLimits` and `Command::job_limits` on Windows: the memory
+  of a job and of each process in it, how many processes it holds, and the user time of
+  each. They are set before the process is made, in a sandbox too. A limit that cannot be
+  set starts nothing, and a start that has no job refuses them.
+- `lgwks_std` adds `fs::capability::Dir::create_new_like`: a new file as open as a file
+  that is held open, to rewrite that one by `Dir::replace`. On Windows it has the same
+  access list or the call fails. On Unix it takes the mode, the group where that matters,
+  and on Linux the POSIX access list. A group that the process may not give is left with
+  the rights everyone has, or the call fails where that would let it in.
+- `lgwks_std` adds `fs::capability::Dir::create_dir_inherited`: a directory with the
+  access any program's new one has there.
+- `lgwks_std::fs::private` reads an access list of any length; it refused one past 4096
+  bytes.
 
 ## lgwks_runtime 0.3.0 / lgwks_std 8.3.0
 
