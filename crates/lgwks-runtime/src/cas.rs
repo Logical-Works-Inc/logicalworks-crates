@@ -18,21 +18,45 @@
 //!
 //! # Durability (issue #278, row 5)
 //!
-//! The store is a file, and every attempt — applied or refused — is recorded
-//! in it before the outcome is reported: the file holds the records and a
-//! bounded log of the conflicts that lost against them. Reopening the store
-//! reads both back, so "what changed" is answerable after a restart, and a
-//! conflict is never a silent drop. The write path is atomic-rename
-//! (temp file plus rename into place), which is the protocol
-//! [`crate::stability`] recognises: a reader never observes a half-written
-//! store.
+//! Every attempt — applied or refused — is on disk before its outcome is
+//! reported, and reopening the store reads the records and the conflicts back.
+//! So "what changed" is answerable after a restart, and a conflict is never a
+//! silent drop. The store is two files (ADR 0133):
+//!
+//! - The document, at the path the store was opened with: every record, and
+//!   the conflicts up to the last applied write. An applied write replaces it
+//!   whole by atomic rename, the protocol [`crate::stability`] recognises, so a
+//!   reader never observes a half-written store.
+//! - The conflict log, `<path>.lgwks-conflicts`: the conflicts since then, one
+//!   checked line each. A conflict costs a line and a sync, however many
+//!   records the store holds.
+//!
+//! The log names the exact document it was started against and counts only
+//! beside it. So one rename commits an applied write and retires the log, and a
+//! crash between the two files can neither lose a conflict nor count it twice.
+//! A line a crash cut short is dropped; any other damage to a log that counts,
+//! or to the line that says whether it does, is
+//! [`CasError::Corrupt`](crate::cas::CasError::Corrupt).
+//!
+//! The log's name is 16 bytes longer than the document's, and replacing it
+//! takes 14 more. Where the filesystem refuses such a name (225 bytes is the
+//! longest document name with room for it where names end at 255) there is no
+//! log, and a conflict replaces the document like an applied write.
+//!
+//! **Moving a store moves both files.** The document alone opens with every
+//! record, and without the conflicts since its last applied write. The same
+//! holds for a version of this crate from before the log, which reads and
+//! writes only the document, and for a document edited by hand: what they write
+//! is not the document the log was started against, so the log no longer counts.
+//! Delete the document to delete the store; a log without one is ignored.
 //!
 //! # Bounds
 //!
 //! The conflict log is ring-bounded at [`MAX_CONFLICTS`](crate::cas::MAX_CONFLICTS): a hot record under
-//! contention must not grow the file without limit, and the eviction count
-//! says how much history the bound discarded. The store serialises whole-file
-//! state under one in-process mutex; cross-process writers are **not**
+//! contention must not grow the files without limit, and the eviction count
+//! says how much history the bound discarded. The log on disk is rewritten with
+//! the newest of them at twice that many. The store serialises its attempts
+//! under one in-process mutex; cross-process writers are **not**
 //! fenced here — that fence is the journal's compare-and-append
 //! (`crate::journal::owner`), named as the seam rather than reimplemented.
 //! One process, many threads: this module. Many processes, one file: the
@@ -47,11 +71,11 @@ use std::time::SystemTime;
 use crate::journal::owner::lock;
 use crate::skew::WallStamp;
 
-/// How many lost-write conflicts the store file retains.
+/// How many lost-write conflicts the store retains.
 ///
 /// A bound, not a refusal: beyond it the oldest conflict is evicted and
 /// [`StoreState::evicted`] counts it, so a hot record under contention cannot
-/// grow the file without limit and the count says how much history the bound
+/// grow the store without limit and the count says how much history the bound
 /// discarded. Refusing writes past a history cap would trade availability for
 /// archaeology.
 pub const MAX_CONFLICTS: usize = 128;
@@ -79,8 +103,8 @@ pub enum CasError {
         /// The version the store holds.
         found: u64,
     },
-    /// The store file could not be read back: torn, truncated, or written by
-    /// something that is not this store.
+    /// The document or its conflict log could not be read back: torn,
+    /// truncated, or written by something that is not this store.
     Corrupt {
         /// What the read found, for the operator.
         cause: String,
@@ -113,7 +137,7 @@ impl fmt::Display for CasError {
 
 impl std::error::Error for CasError {}
 
-/// One lost write, as the store file records it.
+/// One lost write, as the store records it.
 ///
 /// A stamp, not a deadline: [`WallStamp`] tells an operator when the conflict
 /// lost; the versions tell a writer what to do next. The two are kept apart by
@@ -199,6 +223,15 @@ pub struct StoreState {
 }
 
 impl StoreState {
+    /// The state of a store nothing was written to.
+    fn empty() -> Self {
+        Self {
+            records: HashMap::new(),
+            conflicts: VecDeque::new(),
+            evicted: 0,
+        }
+    }
+
     /// Every live record keyed by name; a name absent here was never written, never silently deleted.
     ///
     /// Cloned out rather than handed by reference at the store boundary, so callers hold
@@ -223,13 +256,13 @@ impl StoreState {
 
 /// A file-backed store of versioned shared records.
 ///
-/// The whole state is written to a temp file and renamed over the old one,
-/// under one in-process mutex. Cross-process writers are outside this fence by construction
-/// (see the module docs); two processes sharing one path need the journal's
+/// An applied write replaces the document whole; a lost one appends to the
+/// conflict log beside it. Both happen under one in-process mutex. Cross-process
+/// writers are outside this fence by construction (see the module docs); two processes sharing one path need the journal's
 /// compare-and-append, not this store.
 #[derive(Debug)]
 pub struct RecordStore {
-    /// The file the state lives in.
+    /// The document; the conflict log is beside it.
     path: PathBuf,
     /// Serialises read-modify-write cycles in this process.
     ///
@@ -237,44 +270,38 @@ pub struct RecordStore {
     /// (`crate::journal::owner::lock`), never held across `.await`: the
     /// critical section is synchronous file I/O, and an async writer awaits
     /// nothing while holding it.
-    state: Mutex<StoreState>,
+    held: Mutex<Held>,
+}
+
+/// What the lock guards: the state, and what is known of its files.
+#[derive(Debug)]
+struct Held {
+    /// The state every reported outcome is in.
+    state: StoreState,
+    /// Where the next attempt is written.
+    disk: Disk,
 }
 
 impl RecordStore {
     /// Open the store at `path`, reading back whatever a previous holder left
     /// — records, conflicts, and the eviction count — or starting empty when
-    /// the file does not exist.
+    /// the file does not exist. Opening changes nothing on disk.
     ///
     /// # Errors
     ///
-    /// [`CasError::Corrupt`] when the file is present but is not this store's
-    /// state; [`CasError::Io`] when the operating system refuses the read.
+    /// [`CasError::Corrupt`] when the file or its conflict log is present but is
+    /// not this store's state; [`CasError::Io`] when the operating system refuses the read.
     pub fn open(path: impl Into<PathBuf>) -> Result<Self, CasError> {
         let path = path.into();
-        let state = match std::fs::read_to_string(&path) {
-            Ok(text) => decode(&text)?,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => StoreState {
-                records: HashMap::new(),
-                conflicts: VecDeque::new(),
-                evicted: 0,
-            },
-            Err(error) => {
-                lgwks_std::trace::warn!(
-                    "cas store open: the file at {} cannot be read, refusing to start: {error}",
-                    path.display()
-                );
-                return Err(CasError::Io {
-                    cause: format!("reading {}: {error}", path.display()),
-                });
-            }
-        };
+        let (state, disk) = Disk::open(&path)?;
         Ok(Self {
             path,
-            state: Mutex::new(state),
+            held: Mutex::new(Held { state, disk }),
         })
     }
 
-    /// The file this store persists to.
+    /// The document this store persists to; its conflict log is beside it, under
+    /// this name with `.lgwks-conflicts` added.
     #[must_use]
     pub fn path(&self) -> &Path {
         &self.path
@@ -287,7 +314,7 @@ impl RecordStore {
     /// what it believes it observed.
     #[must_use]
     pub fn state(&self) -> StoreState {
-        lock(&self.state).clone()
+        lock(&self.held).state.clone()
     }
 
     /// Write `value` to `record` only when the store still holds `expected`.
@@ -305,7 +332,11 @@ impl RecordStore {
     /// recording the loss in the bounded conflict log; [`CasError::Io`] when
     /// the persist fails, in which case nothing was applied.
     pub fn write(&self, record: &str, expected: u64, value: &str) -> Result<u64, CasError> {
-        let mut state = lock(&self.state);
+        let mut held = lock(&self.held);
+        let Held {
+            ref mut state,
+            ref mut disk,
+        } = *held;
         // The next state is applied in place and undone if it does not reach
         // the disk: a persist that fails must leave memory as the file has it,
         // or the live store reports a write (or a conflict) a reopen never
@@ -333,13 +364,13 @@ impl RecordStore {
                 None
             };
             let pending = Pending {
-                state: &mut state,
+                state: &mut *state,
                 undo: Some(Undo::Conflict {
                     evicted,
                     evicted_before,
                 }),
             };
-            persist(&self.path, pending.state)?;
+            disk.write_conflict(&self.path, pending.state, pending.evicted())?;
             pending.keep();
             lgwks_std::trace::warn!(
                 "cas store write: refusing the write to {record} that named version {expected} against version {found}"
@@ -359,10 +390,10 @@ impl RecordStore {
             },
         );
         let pending = Pending {
-            state: &mut state,
+            state: &mut *state,
             undo: Some(Undo::Record { record, previous }),
         };
-        persist(&self.path, pending.state)?;
+        disk.write_document(&self.path, pending.state)?;
         pending.keep();
         Ok(version)
     }
@@ -400,6 +431,14 @@ struct Pending<'write> {
 }
 
 impl Pending<'_> {
+    /// The conflict that the pending one pushed out of the ring, if it did.
+    const fn evicted(&self) -> Option<&ConflictEntry> {
+        match self.undo {
+            Some(Undo::Conflict { ref evicted, .. }) => evicted.as_ref(),
+            Some(Undo::Record { .. }) | None => None,
+        }
+    }
+
     /// The write reached the disk: keep it.
     fn keep(mut self) {
         self.undo = None;
@@ -637,27 +676,12 @@ fn decode_stamp(raw: Option<&str>) -> WallStamp {
     }
 }
 
-/// Persist `state` durably before the write is acknowledged.
-///
-/// The atomic-rename protocol [`crate::stability`] recognises, with the bytes
-/// and the directory synced around the rename (`durable::replace_durably`): a
-/// reader either sees the previous complete state or the next one, a power loss
-/// cannot keep the rename and lose the bytes, and a failure leaves the previous
-/// state in place with the error reported rather than an outcome the store
-/// never recorded (#910 defect 8).
-fn persist(path: &Path, state: &StoreState) -> Result<(), CasError> {
-    let text = encode(state).map_err(|error| CasError::Io {
-        cause: format!("encoding {}: {error}", path.display()),
-    })?;
-    crate::durable::replace_durably(path, text.as_bytes()).map_err(|error| CasError::Io {
-        cause: format!("persisting {}: {error}", path.display()),
-    })
-}
-
+mod disk;
+use disk::Disk;
 mod file;
-use file::encode;
 #[cfg(test)]
-use file::stamp_text;
+use file::{encode, stamp_text};
+mod log;
 
 #[cfg(test)]
 mod tests;
