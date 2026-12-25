@@ -105,6 +105,8 @@ mod ci_image;
 mod ci_one_toolchain_mark;
 /// The shipped `ci-receipt` binary, driven on real failed-job logs.
 mod ci_receipt_cli;
+/// The tests with a wall-clock budget, by name, against the tests there are.
+mod ci_serial_budget;
 /// A toolchain bump warmed on `main` before it queues.
 #[cfg(unix)]
 mod ci_toolchain_warm;
