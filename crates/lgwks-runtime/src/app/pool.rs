@@ -552,3 +552,10 @@ impl Pool {
         }
     }
 }
+
+impl Drop for Pool {
+    /// Closes a pool whose host never started, so its threads do not wait for ever.
+    fn drop(&mut self) {
+        self.close();
+    }
+}

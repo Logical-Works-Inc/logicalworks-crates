@@ -8,17 +8,18 @@
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{RecvTimeoutError, SyncSender, sync_channel};
+use std::sync::mpsc::{RecvTimeoutError, SyncSender, TryRecvError, sync_channel};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use super::pool::{Answer, Feedback, Pool};
 use super::sim_command::{Gate, LONG, Outcome, settled};
 use super::transition::{AppCell, AppMessage};
 use super::{
     App, BudgetLimits, CommandLimits, Effect, EffectResult, Method, OnInput, Provider, ReplyTag,
 };
 use crate::cap::Cap;
-use crate::cell::{CellHost, DynHost, MAX_MESSAGE_BYTES, MAX_OWED, ReplySlot};
+use crate::cell::{CellHost, DynHost, MAX_MESSAGE_BYTES, MAX_OWED, ReplySlot, Room};
 use crate::clock::Clock;
 use crate::ecs::Response;
 
@@ -469,6 +470,33 @@ fn sim_effects_liar_upstream_a_panic_costs_its_effect_and_no_thread() -> Outcome
     assert_eq!(heard(&host, "liar")?, "unavailable|fine|unavailable|fine");
     assert_eq!(host.counts().panicked, 0, "no worker ended");
     host.close();
+    Ok(())
+}
+
+/// Drops every answer.
+struct Deaf;
+
+impl Feedback for Deaf {
+    fn feed(&self, _answer: Answer, _room: Room) {}
+}
+
+/// Catches the threads of one pool left behind when the app's next step at start
+/// fails: nobody closes a host that never was.
+#[test]
+fn sim_effects_pulled_plug_a_pool_dropped_unclosed_ends_its_threads() -> Outcome {
+    let (alive, ended) = sync_channel::<()>(1);
+    let provider = Serves(move |_: &str, _: &str| {
+        let _alive = &alive;
+        None
+    });
+    let limits = CommandLimits::new(4, 8, 8, LONG);
+    drop(Pool::start(
+        "orphan",
+        &limits,
+        Arc::new(provider),
+        Arc::new(Deaf),
+    )?);
+    assert_eq!(ended.try_recv(), Err(TryRecvError::Disconnected));
     Ok(())
 }
 
