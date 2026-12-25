@@ -17,7 +17,7 @@ Issue #946 found two misses. The scan read each file alone. So a file loaded by 
 was judged as shipped code, and every `return Err` of a test helper in it was a finding. And `unlogged-err-return` read
 `return Err(..)` only, so `Err(e)?` or a last expression `Err(e)` passed with the same failure unlogged.
 
-Reading every spelling finds 1,558 sites in this repository today: 1,364 under `crates/` (668 in `src`, 617 in `tests`,
+Reading every spelling found 1,558 sites when the rule was written: 1,364 under `crates/` (668 in `src`, 617 in `tests`,
 79 in `examples` and `benches`) and 194 under `bench/`. A first attempt (#1269) logged each one, touched 300 files and could not merge.
 
 ## Decision
