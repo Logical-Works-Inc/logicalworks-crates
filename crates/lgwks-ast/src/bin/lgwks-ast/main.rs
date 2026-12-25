@@ -4,7 +4,8 @@
 //! between two checked-out source roots (#655); and
 //! `lgwks-ast scan [--json] [--rule NAME...] [PATH...]`, the zero-gate source
 //! detectors (INV-SCAN-ZERO, #408), narrowed to the detectors a `--rule` names
-//! (#699).
+//! (#699). It reads the files as one tree, so a file only a test loads is test
+//! code (#946).
 //!
 //! `map` prints each invocation's architecture map, written exactly as the
 //! `ARCHITECTURE` the macro emits for it renders. `check` prints only what the
@@ -67,12 +68,14 @@ const USAGE: &str = "usage: lgwks-ast script map|check|census|diff [--json] [--t
   scan    run the zero-gate detectors (error swallow, unlogged returns, lint\n\
           allowances, try chains, docs); exit 0 when the tree is clean, 1 when\n\
           findings stand against a tree every file of which was read, 2 when a\n\
-          file could not be read, 64 when the command line is wrong\n\
+          file could not be read, 64 when the command line is wrong. A file\n\
+          only test-only mods load is test code when its loader is scanned too\n\
   --json  one JSON document on stdout instead of text (map, check, diff and scan)\n\
   --top   how many shapes a census prints\n\
   --rule  run only the named scan detector, repeatable: ERROR-SWALLOW,\n\
           unlogged-err-return, ALLOW-SILENCE, long-try-chain, tautological-doc,\n\
-          and the opt-in missing-example\n\
+          and the opt-in missing-example, raw-process and unlogged-err-raise\n\
+          (an unlogged Err(..)?, tail Err(..) or .map_err(..) that builds one)\n\
   --base  keep only the findings on lines added since the git revision REV\n\
   PATH    a directory to walk for .rs files (and, for scan, Cargo.toml), or one\n\
           file; default `.`\n";
@@ -418,15 +421,11 @@ fn run_scan(
 enum Wanted {
     /// Every `.rs` file: the input of the script verbs.
     Rust,
-    /// Every `.rs` file for the source scan, and with `manifests` every
-    /// `Cargo.toml` too: where a package lowers a lint for a whole table, which
-    /// the source scan cannot see (#699). One walk keeps both, so a tree is
-    /// listed once however many readers the scan owns.
+    /// Every `.rs` file for the source scan, and every `Cargo.toml`: where a
+    /// package lowers a lint for a whole table (#699) and names its crate roots
+    /// (#946), neither of which the sources say.
     #[cfg(feature = "scan")]
-    Scan {
-        /// Whether manifests are kept as well.
-        manifests: bool,
-    },
+    Scan,
 }
 
 impl Wanted {
@@ -436,7 +435,7 @@ impl Wanted {
         match self {
             Self::Rust => rust,
             #[cfg(feature = "scan")]
-            Self::Scan { manifests } => rust || (manifests && is_manifest(path)),
+            Self::Scan => rust || is_manifest(path),
         }
     }
 }

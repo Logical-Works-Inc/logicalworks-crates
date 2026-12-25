@@ -181,7 +181,7 @@ fn next_token(node: Node<'_>) -> Option<Node<'_>> {
 fn macro_attribute(source: &str, hash: Node<'_>) -> Vec<String> {
     if !hash
         .parent()
-        .is_some_and(|parent| parent.kind() == "token_tree")
+        .is_some_and(|parent| matches!(parent.kind(), "token_tree" | "token_repetition"))
     {
         return Vec::new();
     }

@@ -33,7 +33,7 @@ Each row below is a change and what must land in the same commit, or a lane refu
 - Typed errors, with no `unwrap`, `expect` or `panic` outside tests. A wrapped error keeps its `source()`.
 - Every queue, cache, fan-out and payload has a bound and an overflow answer. Every spawned task has an owner that stops it.
 - No lock held across `.await`. No print from a library: `lgwks_std::trace` is the path.
-- Log at the site that returns an error, or the `scan` lane reports `unlogged-err-return`.
+- Log at the site that returns an error, or the `scan` lane reports `unlogged-err-return`. A new `Err(..)?`, tail `Err(..)` or `.map_err(..)` that builds a failure needs it too, or the `raises` lane reports `unlogged-err-raise`.
 - A file holds at most 750 code lines, and 1000 lines in all. Split at a real seam before the limit.
 
 ## Writing the tests

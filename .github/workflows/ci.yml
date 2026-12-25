@@ -852,6 +852,12 @@ jobs:
         env:
           CARGO_PROFILE_RELEASE_LTO: "false"
         run: cargo run --locked --release -p lgwks_ast --no-default-features --features tool,scan --bin lgwks-ast -- scan --rule missing-example crates/lgwks-ast/src crates/lgwks-macros/src
+      # ADR 0135 (#946): a failure this change makes in any spelling is logged.
+      - name: New failures are logged where they are made
+        env:
+          CARGO_PROFILE_RELEASE_LTO: "false"
+          DOCS_BASE: HEAD^1
+        run: cargo run --locked --release -p lgwks_ast --no-default-features --features tool,scan --bin lgwks-ast -- scan --rule unlogged-err-raise --base ${DOCS_BASE:-origin/main} crates bench
       # #384: every `script!` in the tree, read by the one parser the macro
       # calls (SL-2), without compiling it.
       - name: Every script! in the repository reads

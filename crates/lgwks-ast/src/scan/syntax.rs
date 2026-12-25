@@ -231,7 +231,9 @@ pub(super) enum Tok {
         /// Whether the delimiters were square brackets.
         square: bool,
     },
-    /// Anything else (a metavariable, a repetition).
+    /// A repetition (`$(..),*`) of a macro's own text: the tokens it repeats.
+    Repetition(Vec<Self>),
+    /// Anything else, which in this grammar is a metavariable (`$name`).
     Other,
 }
 
@@ -240,7 +242,11 @@ impl Tok {
     pub(super) fn ident(&self) -> Option<&str> {
         match *self {
             Self::Ident(ref name) => Some(name.as_str()),
-            Self::Punct(_) | Self::Literal(_) | Self::Group { .. } | Self::Other => None,
+            Self::Punct(_)
+            | Self::Literal(_)
+            | Self::Group { .. }
+            | Self::Repetition(_)
+            | Self::Other => None,
         }
     }
 
@@ -248,7 +254,11 @@ impl Tok {
     pub(super) fn punct(&self) -> Option<&str> {
         match *self {
             Self::Punct(ref text) => Some(text.as_str()),
-            Self::Ident(_) | Self::Literal(_) | Self::Group { .. } | Self::Other => None,
+            Self::Ident(_)
+            | Self::Literal(_)
+            | Self::Group { .. }
+            | Self::Repetition(_)
+            | Self::Other => None,
         }
     }
 
@@ -256,7 +266,11 @@ impl Tok {
     pub(super) fn group(&self) -> Option<&[Self]> {
         match *self {
             Self::Group { ref inner, .. } => Some(inner.as_slice()),
-            Self::Ident(_) | Self::Punct(_) | Self::Literal(_) | Self::Other => None,
+            Self::Ident(_)
+            | Self::Punct(_)
+            | Self::Literal(_)
+            | Self::Repetition(_)
+            | Self::Other => None,
         }
     }
 
@@ -270,7 +284,11 @@ impl Tok {
     pub(super) fn literal(&self) -> Option<&str> {
         match *self {
             Self::Literal(ref text) => Some(text.as_str()),
-            Self::Ident(_) | Self::Punct(_) | Self::Group { .. } | Self::Other => None,
+            Self::Ident(_)
+            | Self::Punct(_)
+            | Self::Group { .. }
+            | Self::Repetition(_)
+            | Self::Other => None,
         }
     }
 }
@@ -292,6 +310,20 @@ pub(super) fn tokens(source: &str, tree: Node<'_>) -> Vec<Tok> {
     found
 }
 
+/// The tokens a `token_repetition` node repeats: between `$(` and the last `)`,
+/// which only the separator and the operator follow.
+fn repeated(source: &str, repetition: Node<'_>) -> Vec<Tok> {
+    let mut children = kids(repetition);
+    let end = children.iter().rposition(|child| child.kind() == ")");
+    children.truncate(end.unwrap_or(children.len()));
+    children
+        .into_iter()
+        .skip(2)
+        .filter(|child| !child.is_extra())
+        .map(|child| token(source, child))
+        .collect()
+}
+
 /// One child of a token tree as a token.
 fn token(source: &str, node: Node<'_>) -> Tok {
     let spelled = text(source, node);
@@ -300,6 +332,7 @@ fn token(source: &str, node: Node<'_>) -> Tok {
             inner: tokens(source, node),
             square: spelled.starts_with('['),
         },
+        "token_repetition" => Tok::Repetition(repeated(source, node)),
         "identifier" | "self" | "super" | "crate" | "primitive_type" | "mutable_specifier"
         | "boolean_literal" => Tok::Ident(spelled.to_owned()),
         "string_literal" | "raw_string_literal" | "char_literal" | "integer_literal"

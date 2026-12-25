@@ -26,6 +26,7 @@ To read one failed job, run `gh run view <run-id> --log-failed`.
 | `deps-register` | An edge with no approval, an approval with no edge, or a missing exit | `skills/lgwks-dependency-admission/SKILL.md` |
 | `lockfile` | A lock that is out of date | Update it, then move every nested lock too: `skills/lgwks-release/SKILL.md` |
 | `scan` | A swallowed error, an unlogged `return Err`, a silenced lint, a long `?` chain or an empty docstring | Fix the code. Silencing is itself a finding |
+| `raises` | A failure the change makes as `Err(..)?`, a tail `Err(..)` or a `.map_err(..)`, with no log before it | Log it where it is made; a `map_err` closure logs before the value it ends in |
 | `examples`, `examples-held` | A new `pub` item with no fenced example | Add one in the item's doc |
 | `invariants` | An `INVARIANTS.md` line that breaks the register or names a test that is gone | Fix the line or the test |
 | `contract-drift` | A dependency missing from the `lgwks_std` README, or a crate README without its publisher block | Restore the bullet or the block (INV-DOC-4) |

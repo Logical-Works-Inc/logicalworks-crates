@@ -399,8 +399,8 @@ fn scan_path_reads_what_scan_source_reads() -> TestResult {
 }
 
 /// The shipped binary on a scratch tree: a raw-identifier allow, an allow in a
-/// macro body and an `include!` of a file the walker never reads each scanned
-/// clean before #758 while rustc honoured them, and each is refused now, with its
+/// macro body, one in a repetition there and an `include!` of a file the walker
+/// never reads are each honoured by rustc (#758), so each is refused with its
 /// rule and line, and exit status 1 (the status a gate reads).
 #[cfg(feature = "tool")]
 #[test]
@@ -416,6 +416,11 @@ fn the_shipped_scan_refuses_every_spelling_rustc_honours() -> TestResult {
         "src/body.rs",
         "macro_rules! make {\n    () => {\n        #[allow(dead_code)]\n        fn unused() {}\n    };\n}\nmake!();\n",
     )?;
+    plant(
+        tree.path(),
+        "src/repeated.rs",
+        "macro_rules! make {\n    ($($name:ident)*) => {\n        $(\n            #[allow(dead_code)]\n            fn $name() {}\n        )*\n    };\n}\nmake!(unused);\n",
+    )?;
     plant(tree.path(), "src/hosted.rs", "include!(\"lint.inc\");\n")?;
     plant(
         tree.path(),
@@ -430,7 +435,8 @@ fn the_shipped_scan_refuses_every_spelling_rustc_honours() -> TestResult {
         "src/raw.rs:1: [ALLOW-SILENCE] #[allow(dead_code)]",
         "src/body.rs:3: [ALLOW-SILENCE] #[allow(dead_code)]",
         "src/hosted.rs:1: [ALLOW-SILENCE] include!(\"lint.inc\") — names a file the scan never reads",
-        "REFUSED  scan: 3 findings across 3 files",
+        "src/repeated.rs:4: [ALLOW-SILENCE] #[allow(dead_code)]",
+        "REFUSED  scan: 4 findings across 4 files",
     ] {
         assert!(shown.contains(finding), "`{finding}` is missing:\n{shown}");
     }
