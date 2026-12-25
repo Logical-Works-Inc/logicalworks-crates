@@ -23,7 +23,7 @@ use super::{CasError, ConflictEntry, MAX_CONFLICTS, StoreState, decode_stamp};
 pub(super) const MAX_LOG_LINES: usize = MAX_CONFLICTS.saturating_mul(2);
 
 /// The tag a log's first line carries.
-const TAG: &str = "lgwks-bot-cas-conflicts/1";
+const TAG: &str = "lgwks-runtime-cas-conflicts/1";
 
 /// How many hex digits the check that opens a line takes.
 const CHECK_DIGITS: usize = 64;
