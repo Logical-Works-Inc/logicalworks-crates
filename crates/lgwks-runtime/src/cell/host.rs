@@ -240,7 +240,7 @@ impl<C: Cell> CellHost<C> {
 
     /// [`CellHost::start`] with `ceiling` tenants shared among the shards, and
     /// crash windows counted on `clock`.
-    fn start_under(
+    pub(crate) fn start_under(
         cell: C,
         runner: Arc<dyn EffectRunner>,
         workers: usize,

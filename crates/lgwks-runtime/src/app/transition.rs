@@ -537,11 +537,6 @@ where
                 503,
                 b"the command queue is full and nothing ran; retry with the request's key",
             );
-            // The client has left the slot, so another keeps the tenant's place.
-            let seat = Seat {
-                slot: outbox.park(),
-                client: false,
-            };
             self.refuse(outbox, reply_to, EffectResult::Unavailable, seat);
         } else {
             let refusal = EffectResult::Refused(Cap::new(POOL_CAP));

@@ -88,7 +88,7 @@ impl<M> Job<M> {
 
 impl<M> Drop for Job<M> {
     fn drop(&mut self) {
-        if !self.held && !self.reply.is_settled() {
+        if !self.held && !self.reply.is_released() {
             lgwks_std::trace::debug!("cell: a job was dropped unanswered");
             self.answer(503, b"the cell host dropped the request");
         }

@@ -45,17 +45,18 @@ thread_local! {
 
 /// The slot an answer settles.
 pub(super) struct Seat {
-    /// The slot. Until it settles the tenant keeps its place in its shard.
+    /// The slot. Until it is completed the tenant keeps its place in its shard.
     pub(super) slot: Arc<ReplySlot>,
     /// Whether a client waits on it.
     pub(super) client: bool,
 }
 
 impl Seat {
-    /// Tell the client, if one waits, that its request ends with `status`.
+    /// Tell the client, if one waits, that its request ends with `status`. The tenant
+    /// keeps its place, since its handler has still to hear.
     pub(super) fn settle(&self, status: u16, body: &[u8]) {
         if self.client {
-            self.slot.complete(Response::new(status, body.to_vec()));
+            self.slot.answer_early(Response::new(status, body.to_vec()));
         }
     }
 }
@@ -225,7 +226,7 @@ impl Drop for Ticket {
         // Before its waiter hears, so a client that has its answer finds its room
         // already free.
         drop(permit);
-        if !seat.slot.is_settled() {
+        if !seat.slot.is_released() {
             seat.slot.complete(Response::new(
                 503,
                 b"the command did not run; retry with the request's key".to_vec(),

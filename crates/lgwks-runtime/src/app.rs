@@ -54,6 +54,7 @@ use std::time::Duration;
 use crate::cap::Cap;
 use crate::cell::{COMMAND_CAP, CellError, CellHost, DEFAULT_MAILBOX_BOUND, EffectRunner};
 use crate::clock::Clock;
+use crate::ecs::MAX_TENANTS;
 use crate::gate::GrantSet;
 use crate::rt::edge::EdgeStop;
 use crate::task::RunStore;
@@ -243,6 +244,8 @@ pub struct App<S = ()> {
     commands: CommandLimits,
     /// How long an effect's answer waits for room in a full mailbox.
     patience: Duration,
+    /// The most tenants the host holds.
+    tenants: usize,
     /// The per-tenant budget and the clock it is read on, when the app has one.
     budget: Option<(BudgetLimits, Clock)>,
     /// Who is told of each answer, when the app names one.
@@ -283,6 +286,7 @@ impl App<()> {
             authenticator: None,
             commands: CommandLimits::default(),
             patience: ANSWER_PATIENCE,
+            tenants: MAX_TENANTS,
             budget: None,
             observer: None,
             observe_clock: None,
@@ -309,6 +313,7 @@ impl App<()> {
             authenticator: self.authenticator,
             commands: self.commands,
             patience: self.patience,
+            tenants: self.tenants,
             budget: self.budget,
             observer: self.observer,
             observe_clock: self.observe_clock,
@@ -475,6 +480,13 @@ where
     #[must_use]
     pub fn command_limits(mut self, limits: CommandLimits) -> Self {
         self.commands = limits;
+        self
+    }
+
+    /// Hold at most `tenants` tenants, for a sim of a full host.
+    #[cfg(test)]
+    fn tenants(mut self, tenants: usize) -> Self {
+        self.tenants = tenants;
         self
     }
 
@@ -704,7 +716,14 @@ where
         let runner = AppRunner::new(ledger, self.grants, answers, commands, effects);
         let cell = AppCell::new(self.routes, self.ons);
         let erased: Arc<dyn EffectRunner> = Arc::new(runner);
-        let host = match CellHost::start(cell, erased, workers, mailbox_bound) {
+        let host = match CellHost::start_under(
+            cell,
+            erased,
+            workers,
+            mailbox_bound,
+            self.tenants,
+            Clock::wall(),
+        ) {
             Ok(host) => Arc::new(host),
             Err(CellError::Spawn(cause)) => return refused(AppError::Spawn { cause }),
             Err(error) => {

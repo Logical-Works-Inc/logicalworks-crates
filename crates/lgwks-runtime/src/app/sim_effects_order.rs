@@ -9,7 +9,7 @@ use std::sync::mpsc::{SyncSender, sync_channel};
 use std::sync::{Arc, Mutex};
 
 use super::pool::{Answer, Feedback, Pool, Request, Seat, Work};
-use super::sim_command::{Gate, LONG, Outcome, settled};
+use super::sim_command::{Gate, LONG, Outcome, Service, settled};
 use super::sim_effects::{
     Heard, Host, SAFETY, Serves, answered, ask, asking, heard, line, post, send, stall, stalling,
     tally,
@@ -77,17 +77,11 @@ fn named(word: &str) -> Option<Effect> {
     }
 }
 
-/// A host over [`Till`], one thread to a pool. `POST /do` returns the effects its body
-/// names, and the first command of them holds the request.
-fn till(limits: CommandLimits) -> Outcome<(Host, Arc<Gate>, Ran)> {
-    let (gate, ran) = (Arc::new(Gate::default()), Ran::default());
-    let provider = Till {
-        gate: Arc::clone(&gate),
-        ran: Arc::clone(&ran),
-    };
-    let host = asking(provider)
+/// An app over `provider`. `POST /do` returns the effects its body names, and the first
+/// command of them holds the request.
+fn selling(provider: impl Provider) -> App<Heard> {
+    asking(provider)
         .grant(Cap::new("app.command"))
-        .command_limits(limits)
         .route(Method::POST, "/do", |_: &mut Heard, words: String| {
             words.split_whitespace().filter_map(named).collect()
         })
@@ -99,7 +93,16 @@ fn till(limits: CommandLimits) -> Outcome<(Host, Arc<Gate>, Ran)> {
                 vec![Effect::reply(200, said.into_bytes())]
             },
         )
-        .start(1, 64)?;
+}
+
+/// A host of [`selling`] over [`Till`], under `limits`.
+fn till(limits: CommandLimits) -> Outcome<(Host, Arc<Gate>, Ran)> {
+    let (gate, ran) = (Arc::new(Gate::default()), Ran::default());
+    let provider = Till {
+        gate: Arc::clone(&gate),
+        ran: Arc::clone(&ran),
+    };
+    let host = selling(provider).command_limits(limits).start(1, 64)?;
     Ok((host, gate, ran))
 }
 
@@ -367,6 +370,40 @@ fn sim_effects_order_an_answer_stays_behind_the_refusal_before_it() -> Outcome {
     );
     settled(&*host);
     assert_eq!(heard(&host, "ordered")?, "refused app.answer|two");
+    host.close();
+    Ok(())
+}
+
+/// Catches a tenant dropped for a newcomer while the refusal of its lost answer is on
+/// its way: the refusal would find a full host, and no handler would hear it.
+#[test]
+fn sim_effects_neighbour_a_lost_answer_keeps_its_tenants_place_until_it_is_heard() -> Outcome {
+    let [service, worker] = [(); 2].map(|()| Arc::new(Gate::default()));
+    let held = Arc::clone(&service);
+    let provider = Service(move |_: &str, _: Option<&Principal>, _: &[u8]| {
+        held.hold();
+        Some(vec![b'x'; MAX_MESSAGE_BYTES.saturating_add(1)])
+    });
+    let host = stalling(selling(provider), &worker)
+        .route(Method::POST, "/keep", |heard: &mut Heard, word: String| {
+            heard.push(word);
+            vec![Effect::reply(200, Vec::new())]
+        })
+        .tenants(1)
+        .start(1, 64)?;
+    let paid = order(&host, "asker", "pay:giant")?;
+    service.arrived(1)?;
+    let stalled = send(&host, "asker", (Method::POST, "/stall"), "\"stall\"")?;
+    worker.arrived(1)?;
+    let newcomer = send(&host, "newcomer", (Method::POST, "/keep"), "\"mine\"")?;
+    service.open()?;
+    settled(&*host);
+    let told = answered(&paid);
+    worker.open()?;
+    assert_eq!(told?.status(), 502, "told while the worker is still held");
+    answered(&stalled)?;
+    assert_eq!(answered(&newcomer)?.status(), 503, "the one place is taken");
+    assert_eq!(heard(&host, "asker")?, "refused app.answer");
     host.close();
     Ok(())
 }
