@@ -36,8 +36,9 @@
 //! crash between the two files can neither lose a conflict nor count it twice.
 //! A last line a crash left unfinished is dropped with a warning. That is every
 //! last line that fails its check, so damage there costs that conflict, or two
-//! when it joins the last two lines; any other damage to a log that counts, or
-//! to the line that says whether it does, is
+//! when it joins the last two lines. Where that leaves a log just rewritten at
+//! its bound short of a full ring, and for any other damage to a log that
+//! counts, or to the line that says whether it does, the open is
 //! [`CasError::Corrupt`](crate::cas::CasError::Corrupt).
 //!
 //! The log's name is 16 bytes longer than the document's, and replacing it
@@ -54,7 +55,9 @@
 //!
 //! A document changed under a live store is found by its identity, length or
 //! modification time, and the store's next attempt writes the whole of what it
-//! holds over it: the change is lost, and no conflict reported after it is.
+//! holds over it: the change is lost, and no conflict reported after it is. A
+//! change that leaves all three as they were is not seen, and the conflicts
+//! reported after it are missing at the next open.
 //!
 //! # Bounds
 //!

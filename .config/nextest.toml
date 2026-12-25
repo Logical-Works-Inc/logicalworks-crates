@@ -324,9 +324,9 @@ serial-budget = { max-threads = 1 }
 # (larry#224: 0.96 s alone, 6.56 s under the parallel suite). A group limits only
 # its own members, so `serial-budget` alone still ran one of these beside the
 # rest of the suite: `threads-required` gives each one every slot, and priority
-# 100 runs them first, for the reason `journal_scale` states above. The 17 of
-# lgwks_runtime took 8 s in all (2026-12-25). Not here: the waits that give up
-# on something that never comes, and `journal_scale`, `process_fire` and `http_alloc`, which are
+# 100 runs them first, for the reason `journal_scale` states above. 17 of
+# lgwks_runtime's took 8 s in all (2026-12-25). Not here: the waits that give up
+# on something that never comes (`sim_tenancy::flood`), and `journal_scale`, `process_fire` and `http_alloc`, which are
 # exclusive above. A name matches whole, so a renamed test must be renamed here;
 # `tests/it/ci_serial_budget.rs` of lgwks_deps holds the two together.
 [[profile.default.overrides]]
@@ -359,6 +359,8 @@ filter = '''
 | test(/(^|::)glob_match_latency_is_linear_after_the_repair$/)
 | test(/(^|::)checked_composition_latency_is_a_single_pass_over_its_components$/)
 | test(/(^|::)budget_refusal_precedes_amplification_and_is_measurable$/)
+| test(/(^|::)hundred_emit_integration$/)
+| test(/(^|::)the_same_seed_replays_the_same_clock_trace$/)
 '''
 test-group = 'serial-budget'
 threads-required = 'num-test-threads'

@@ -73,14 +73,16 @@ Where names end at 255 bytes, a document name past 225 bytes has no log, and the
 
 A log that counts and is damaged before its last line refuses the open, as a damaged document does; without it the store
 opens with every record. Damage in the last line reads as an unfinished append, so it costs that one conflict, reported
-or not, and a warning. Without the newline before it the last two lines read as one, and both are dropped. Only where a
-crash fell between a replace at the bound and its append is that log one conflict short of a full ring and refused.
+or not, and a warning. Without the newline before it the last two lines read as one, and both are dropped. The log just
+after a replace at the bound has little to spare: it holds the newest 128 and at most the one appended next. Damage that
+takes it below 128 leaves less than a full ring, and it is refused.
 
-Where a file has no identity or no modification time, each conflict writes the document. One gap is left between two
-holders of one path. A file system may give a freed file number out again at once, so a document replaced twice since a
-holder last looked may show the same three values. That holder's conflict is then missing at the next open, which still
-succeeds. If a device refuses both a sync and the cut that takes the line back, a reopen may count a conflict that was
-reported as failed. A write of the document whose directory sync fails may be found at the next open, as before.
+Where a file has no identity or no modification time, each conflict writes the document. A change that leaves all three
+values equal is not seen. A file system may give a freed file number out again at once, so a second holder that replaces
+the document twice can cause that. So can an edit in place that keeps the length and falls in the same clock tick or
+restores the time. The conflicts that follow are then missing at the next open, which still succeeds. If a
+device refuses both a sync and the cut that takes the line back, a reopen may count a conflict that was reported as
+failed. A write of the document whose directory sync fails may be found at the next open, as before.
 
 ## Correspondence
 

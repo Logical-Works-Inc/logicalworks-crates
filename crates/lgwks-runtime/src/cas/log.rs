@@ -9,7 +9,8 @@
 //! its bytes: a prefix, or its end with a hole before it. So bytes after the
 //! last newline, or a last line that does not check out, are an unfinished
 //! append and are dropped; damage to the newline before that line joins two
-//! lines into one, and drops both. A line that does not check out and has
+//! lines into one, and drops both. A log just rewritten at its bound may then
+//! hold less than a full ring, and is refused. A line that does not check out and has
 //! anything after it was whole once: that is damage, and it is refused. So is a
 //! first line that does not check out, because it is never appended.
 
