@@ -275,10 +275,10 @@ impl Tenure {
 }
 
 /// The `sh` that runs `churn-slot --release-shared` once `$2` seconds pass:
-/// `$0` is the binary and `$1` the flag, both passed as arguments, never
-/// spliced into the text.
+/// `$0` is the binary, `$1` the flag and `$3` the system's `sleep`, all passed
+/// as arguments, never spliced into the text.
 #[cfg(target_os = "macos")]
-const DELAYED: &str = r#"/bin/sleep "$2" && exec "$0" "$1""#;
+const DELAYED: &str = r#""$3" "$2" && exec "$0" "$1""#;
 
 /// The lock the one scheduled release holds, as its standard input, from the
 /// moment it is scheduled until its check ends.
@@ -334,12 +334,13 @@ fn schedule_release(dir: &Path, after: Duration, due: Due) {
     };
     let seconds = after.as_secs().saturating_add(1).to_string();
     let started = std::env::current_exe().and_then(|exe| {
-        Command::new("/bin/sh")
+        Command::new(lgwks_std::process::system_tool("sh")?)
             .arg("-c")
             .arg(DELAYED)
             .arg(exe)
             .arg(RELEASE_FLAG)
             .arg(seconds)
+            .arg(lgwks_std::process::system_tool("sleep")?)
             .env(SCHEDULED_VAR, "1")
             .process_group(0)
             .stdin(input)

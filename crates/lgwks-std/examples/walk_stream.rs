@@ -113,12 +113,14 @@ fn rss_kib() -> Option<u64> {
     }
     #[cfg(target_os = "macos")]
     {
-        let output = std::process::Command::new("/bin/ps")
-            .arg("-o")
-            .arg("rss=")
-            .arg("-p")
-            .arg(std::process::id().to_string())
-            .output();
+        let output = lgwks_std::process::system_tool("ps").and_then(|ps| {
+            std::process::Command::new(ps)
+                .arg("-o")
+                .arg("rss=")
+                .arg("-p")
+                .arg(std::process::id().to_string())
+                .output()
+        });
         match output {
             Ok(answered) => String::from_utf8_lossy(&answered.stdout)
                 .trim()
@@ -201,11 +203,11 @@ fn materialized(root: &Path, options: &WalkOptions) -> io::Result<Measurement> {
     })
 }
 
-/// The platform reference: `/usr/bin/find` over the same tree.
+/// The platform reference: the system's `find` over the same tree.
 #[cfg(unix)]
 fn platform_find(root: &Path) -> io::Result<Measurement> {
     let started = Instant::now();
-    let output = std::process::Command::new("/usr/bin/find")
+    let output = std::process::Command::new(lgwks_std::process::system_tool("find")?)
         .arg(root)
         .output()?;
     if !output.status.success() {
