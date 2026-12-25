@@ -152,7 +152,7 @@ const KERNEL_DRIVERS: [&str; 2] = ["tokio", "axum"];
 
 /// The files that still catch a panic (ADR 0053 decision 5). The list only
 /// shrinks; the cell host left it with its supervisor (W6, #1006).
-const UNWIND_SITES: [&str; 2] = ["app/check.rs", "app/command.rs"];
+const UNWIND_SITES: [&str; 2] = ["app/check.rs", "app/pool.rs"];
 
 /// The refusal a new panic catch site gets.
 const UNWIND_REFUSAL: &str = "catches a panic outside UNWIND_SITES (ADR 0053 decision 5)";
@@ -320,7 +320,7 @@ fn a_new_catch_unwind_site_is_refused() {
     );
     assert!(
         edges(
-            "app/command.rs",
+            "app/pool.rs",
             "use std::panic::{AssertUnwindSafe, catch_unwind};"
         )
         .is_empty(),

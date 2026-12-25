@@ -17,6 +17,7 @@ use lgwks_std::seeded::{DrawError, Seeded};
 use super::CellHost;
 
 mod sim_busy;
+mod sim_out;
 use crate::cell::{
     Cell, CellError, CellRefused, Delivery, DynHost, Effect, EffectRunner, HostCounts, Outbox,
     ReplyRunner, ReplySlot, Steps, SubmitRefused,

@@ -1,6 +1,6 @@
 # ADR 0053: a world per tenant on an owned engine
 
-Status: **accepted**, 2026-11-14, for #1001 under #985.
+Status: **accepted**, 2026-11-14, for #1001 under #985; decision 5 refined by ADR 0134 (proposed), 2026-12-25: a provider's panic ends no worker.
 
 Stakeholders: the Director; an app author on the host; the agent of each world leaf (W2 to W6).
 Concerns: how a bot and a person pass information cheaply; Erlang-level fault tolerance per tenant; an admitted

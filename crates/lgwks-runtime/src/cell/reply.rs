@@ -178,6 +178,29 @@ impl ReplySlot {
             };
         }
     }
+
+    /// [`ReplySlot::wait_blocking`], giving up after `limit` with `None`.
+    ///
+    /// # Errors
+    ///
+    /// [`CellError::Poisoned`] when the slot lock is poisoned.
+    #[cfg(test)]
+    pub(crate) fn wait_within(
+        &self,
+        limit: std::time::Duration,
+    ) -> Result<Option<Response>, CellError> {
+        let guard = self.lock()?;
+        match self
+            .bell
+            .wait_timeout_while(guard, limit, |inner| inner.settled.is_none())
+        {
+            Ok((mut guard, _timed_out)) => Ok(guard.settled.take()),
+            Err(_) => {
+                lgwks_std::trace::warn!("cell: the reply slot broke under a bounded waiter");
+                Err(CellError::Poisoned { what: "reply slot" })
+            }
+        }
+    }
 }
 
 impl fmt::Display for ReplySlot {

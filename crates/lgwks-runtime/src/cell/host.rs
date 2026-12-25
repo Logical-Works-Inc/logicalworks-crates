@@ -16,6 +16,11 @@
 //! submitter `503` from its own `Drop`, so no edge future waits on a reply that
 //! will never come.
 //!
+//! The runner's own threads answer through [`CellHost::answer`], which may wait for
+//! room, and [`CellHost::owe`], which never does. A worker never waits for one of
+//! them. The mailboxes close first, which wakes a thread that waits, then the
+//! workers are joined, then the runner is closed, so no two wait on each other.
+//!
 //! A host holds at most [`MAX_TENANTS`] tenants, split among its workers: each
 //! worker's shard owns `MAX_TENANTS / workers` slots (the remainder to the low
 //! shards) and the tenant's hash fixes its shard. A newcomer to a full shard
@@ -28,6 +33,7 @@
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{Builder, JoinHandle};
+use std::time::Duration;
 
 use super::mailbox::{Mailbox, PushRefused};
 use super::reply::ReplySlot;
@@ -35,10 +41,11 @@ use super::shard::Shard;
 use super::supervisor;
 use super::worker::{Desk, Job, on_worker};
 use super::{
-    Cell, CellError, EffectRunner, MAX_MESSAGE_BYTES, MAX_WORKERS, RETRY_AFTER_MS, SubmitRefused,
+    Cell, CellError, EffectCounts, EffectRunner, MAX_MESSAGE_BYTES, MAX_WORKERS, RETRY_AFTER_MS,
+    Room, SubmitRefused,
 };
 use crate::clock::Clock;
-use crate::ecs::MAX_TENANTS;
+use crate::ecs::{MAX_TENANTS, Response};
 use crate::journal::frame::SaturatingFrom;
 
 #[cfg(test)]
@@ -108,6 +115,19 @@ pub(crate) struct HostCounts {
     pub(crate) tenants: usize,
     /// Workers a panic ended and the supervisor replaced.
     pub(crate) panicked: u64,
+    /// What became of the effects the messages asked for.
+    pub(crate) effects: EffectCounts,
+}
+
+/// Why an effect's answer was not queued. Unless the host is closed its slot is
+/// untouched, and what it was charged to comes back for the refusal owed instead.
+pub(crate) enum AnswerRefused {
+    /// It is past [`MAX_MESSAGE_BYTES`].
+    TooLarge(Option<Room>),
+    /// The mailbox stayed full.
+    Full(Option<Room>),
+    /// The host is closed, and the slot is settled.
+    Closed,
 }
 
 /// The erased host behind [`RequestFeed`](crate::ecs::RequestFeed): the feed
@@ -320,6 +340,90 @@ impl<C: Cell> CellHost<C> {
         }
     }
 
+    /// Queue `message`, the answer to an effect, waiting at most `patience` for
+    /// room. Never called on a worker, which may be the one to make it.
+    ///
+    /// # Errors
+    ///
+    /// [`AnswerRefused`], and nothing is queued.
+    pub(crate) fn answer(
+        &self,
+        tenant: &str,
+        message: C::Message,
+        reply: Arc<ReplySlot>,
+        room: Room,
+        patience: Duration,
+    ) -> Result<(), AnswerRefused> {
+        let bytes = C::weight(&message);
+        if bytes > MAX_MESSAGE_BYTES {
+            lgwks_std::trace::debug!(tenant, bytes, "cell: an answer is past the ceiling");
+            return Err(AnswerRefused::TooLarge(Some(room)));
+        }
+        let Some(mailbox) = self.mailbox_of(tenant) else {
+            lgwks_std::trace::debug!(tenant, "cell: a host with no worker takes no answer");
+            reply.complete(Response::new(503, REFUSED_BODY.to_vec()));
+            return Err(AnswerRefused::Closed);
+        };
+        let job = Job::new(message, reply).charged(Some(room));
+        match mailbox.push_within(job, patience) {
+            Ok(()) => Ok(()),
+            Err(PushRefused::Full(job)) => {
+                lgwks_std::trace::debug!(tenant, "cell: a full mailbox took no answer");
+                Err(AnswerRefused::Full(job.into_room()))
+            }
+            Err(PushRefused::Closed(job) | PushRefused::Poisoned(job)) => {
+                lgwks_std::trace::debug!(tenant, "cell: a closed mailbox took no answer");
+                job.answer(503, REFUSED_BODY);
+                Err(AnswerRefused::Closed)
+            }
+        }
+    }
+
+    /// Queue `message`, a refusal the tenant is owed, whatever its mailbox holds.
+    /// With `room` it stands for the lost answer of an effect that ran, and is heard in
+    /// that answer's place. With none it is heard after the message in service, and
+    /// counts against [`MAX_OWED`](super::MAX_OWED), which the caller has asked
+    /// [`Outbox::owe`](super::Outbox::owe) about.
+    ///
+    /// # Errors
+    ///
+    /// [`SubmitRefused::Closed`], and the slot is settled.
+    pub(crate) fn owe(
+        &self,
+        tenant: &str,
+        message: C::Message,
+        reply: Arc<ReplySlot>,
+        room: Option<Room>,
+    ) -> Result<(), SubmitRefused> {
+        let ran = room.is_some();
+        let job = Job::new(message, reply).charged(room);
+        match self.mailbox_of(tenant).map(|mailbox| match ran {
+            true => mailbox.push_over(job),
+            false => mailbox.push_owed(job),
+        }) {
+            Some(Ok(())) => Ok(()),
+            // A job dropped here answers its slot itself.
+            Some(Err(_)) | None => {
+                lgwks_std::trace::debug!(tenant, "cell: a closed host takes no refusal");
+                Err(SubmitRefused::Closed)
+            }
+        }
+    }
+
+    /// Whether an answer waits for room in `tenant`'s mailbox.
+    #[cfg(test)]
+    pub(crate) fn is_awaited(&self, tenant: &str) -> bool {
+        self.mailbox_of(tenant)
+            .is_some_and(|mailbox| mailbox.is_awaited())
+    }
+
+    /// Whether `tenant`'s mailbox is closed, which the host refuses before.
+    #[cfg(test)]
+    pub(crate) fn is_closed(&self, tenant: &str) -> bool {
+        self.mailbox_of(tenant)
+            .is_some_and(|mailbox| mailbox.is_closed())
+    }
+
     /// Refuse later submissions and close every mailbox, so each worker
     /// answers what is queued and leaves. Does not wait for any of them.
     fn signal(&self) {
@@ -456,6 +560,7 @@ impl<C: Cell> DynHost<C::Message> for CellHost<C> {
             swept: self.core.swept.load(Ordering::Relaxed),
             tenants: usize::saturating_from(self.core.tenants.load(Ordering::Acquire)),
             panicked: self.core.panicked.load(Ordering::Relaxed),
+            effects: self.core.runner.effects(),
         }
     }
 
