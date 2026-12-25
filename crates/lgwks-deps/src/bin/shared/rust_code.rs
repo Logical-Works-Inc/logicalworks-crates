@@ -134,10 +134,10 @@ fn word_token(chars: &[char], at: usize) -> Option<Token> {
     let end = word_end(chars, at);
     let hashes = match *chars.get(at..end)? {
         ['b' | 'c'] if chars.get(end) == Some(&'"') => {
-            return Some(Token::Hidden(quoted_end(chars, end, '"')?));
+            return quoted_end(chars, end, '"').map(Token::Hidden);
         }
         ['b'] if chars.get(end) == Some(&'\'') => {
-            return Some(Token::Hidden(quoted_end(chars, end, '\'')?));
+            return quoted_end(chars, end, '\'').map(Token::Hidden);
         }
         ['r'] | ['b' | 'c', 'r'] => chars.iter().skip(end).take_while(|ch| **ch == '#').count(),
         _ => return Some(Token::Code(end)),
@@ -157,9 +157,9 @@ fn token(chars: &[char], at: usize) -> Option<Token> {
     let next = chars.get(at.saturating_add(1)).copied();
     match (*chars.get(at)?, next) {
         ('/', Some('/')) => Some(Token::Hidden(find_char_or_end(chars, '\n', at))),
-        ('/', Some('*')) => Some(Token::Hidden(block_comment_end(chars, at)?)),
-        ('"', _) => Some(Token::Hidden(quoted_end(chars, at, '"')?)),
-        ('\'', Some('\\')) => Some(Token::Hidden(quoted_end(chars, at, '\'')?)),
+        ('/', Some('*')) => block_comment_end(chars, at).map(Token::Hidden),
+        ('"', _) => quoted_end(chars, at, '"').map(Token::Hidden),
+        ('\'', Some('\\')) => quoted_end(chars, at, '\'').map(Token::Hidden),
         ('\'', _) if chars.get(at.saturating_add(2)) == Some(&'\'') => {
             Some(Token::Hidden(at.saturating_add(3)))
         }
@@ -194,7 +194,7 @@ fn shell_line_end(chars: &[char]) -> usize {
 /// becomes a space and every newline is kept, so an offset and a line number mean the
 /// same thing in the result as in the file. It is a lexer and not `lgwks_ast`'s parser
 /// because that parser is a C grammar, which this crate's default build must not need;
-/// `sim_rust_code` holds the two to one answer over every source file here.
+/// `sim_readers` holds the two to one answer over every source file here.
 ///
 /// # Errors
 ///

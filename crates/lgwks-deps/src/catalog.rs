@@ -351,19 +351,6 @@ fn read_row(table: &Table, index: usize) -> Result<Capability, CatalogError> {
     })
 }
 
-/// The tables of the TOML file at `path`.
-fn tables_of(path: &Path) -> Result<Vec<Table>, CatalogError> {
-    let text = fs::read_to_string(path).map_err(|cause| CatalogError::Io {
-        path: path.to_path_buf(),
-        cause,
-    })?;
-    read_tables(&text).map_err(|found| CatalogError::Malformed {
-        path: path.to_path_buf(),
-        line: found.line,
-        why: found.why,
-    })
-}
-
 /// Reads `root/CATALOG_PATH`.
 pub fn read(root: &Path) -> Result<Catalog, CatalogError> {
     let mut rows = Vec::new();
@@ -379,6 +366,25 @@ pub fn read(root: &Path) -> Result<Catalog, CatalogError> {
         return Err(refusal);
     }
     Ok(Catalog { rows })
+}
+
+/// The tables of the TOML file at `path`.
+fn tables_of(path: &Path) -> Result<Vec<Table>, CatalogError> {
+    let text = fs::read_to_string(path).map_err(|cause| {
+        lgwks_std::trace::debug!(%cause, ?path, "a register could not be read");
+        CatalogError::Io {
+            path: path.to_path_buf(),
+            cause,
+        }
+    })?;
+    read_tables(&text).map_err(|found| {
+        lgwks_std::trace::debug!(%found, ?path, "a register is not TOML");
+        CatalogError::Malformed {
+            path: path.to_path_buf(),
+            line: found.line,
+            why: found.why,
+        }
+    })
 }
 
 /// The features a manifest declares, from its `[features]` tables.
