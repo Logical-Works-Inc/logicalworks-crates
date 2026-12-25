@@ -275,6 +275,7 @@ fn append(
     file.seek(SeekFrom::Start(tail.bytes))?;
     let written = file.write_all(added).and_then(|()| sync(&file));
     if let Err(error) = written {
+        lgwks_std::trace::warn!(%error, "cas conflict log: an append failed, taking it back");
         cut_back(beside, &file, tail.bytes);
         return Err(error);
     }

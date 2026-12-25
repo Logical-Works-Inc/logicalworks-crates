@@ -52,11 +52,12 @@ records and 5.7 MB beside 2. Under load a sweep of such stores ran past 300 seco
 An applied write still costs the whole document. A copy or a move must take both files: the document alone opens with
 every record, and without the conflicts since its last applied write. A version from before this record reads and writes
 the document alone, so it does not show those conflicts, and once it writes, the log no longer counts. The same holds
-for a document edited by hand. The open warns when it ignores a log that holds more than the document. A damaged log
-refuses the open, as a damaged document does; removing the log opens the store with every record. If the last newline is
-damaged, the last line reads as one a crash cut short. If a device refuses both a sync and the cut that takes the line
-back, a reopen may count a conflict that was reported as failed. An applied write whose directory sync fails may be
-found applied at the next open, as before.
+for a document edited by hand. The open warns when it ignores a log that holds more than the document.
+
+A damaged log refuses the open, as a damaged document does; removing the log opens the store with every record. If the
+last newline is damaged, the last line reads as one a crash cut short. If a device refuses both a sync and the cut that
+takes the line back, a reopen may count a conflict that was reported as failed. An applied write whose directory sync
+fails may be found applied at the next open, as before.
 
 ## Correspondence
 
@@ -65,7 +66,7 @@ are not fenced from each other, as before: that is the journal's work.
 
 ## Verification
 
-`tests/it/sim_cas_conflict_log.rs`: bytes written per conflict beside 2 and 5,000 records; every crash point of every
-operation in seeded histories, every byte of an append included, held to a reference model; every byte of a log but the
-last newline damaged; the log beside a copied, edited and recreated document. `cas::disk::tests` injects the sync
+`tests/it/sim_cas_conflict_log.rs` counts the bytes a conflict writes beside 2 and 5,000 records. It holds every crash
+point of seeded histories to a reference model, every byte of an append included. It damages every byte of a log but
+the last newline, and puts a log beside a copied, an edited and a recreated document. `cas::disk::tests` injects the sync
 failures. No test cuts the power; the order of the syncs is by review.

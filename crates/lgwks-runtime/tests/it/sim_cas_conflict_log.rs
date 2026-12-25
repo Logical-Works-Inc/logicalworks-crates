@@ -142,9 +142,7 @@ fn conflict_cost(records: usize) -> Result<(u64, u64, u64), Box<dyn std::error::
                 (_, None) => 0,
             });
         }
-        if cost == 0 {
-            return Err("a conflict was reported and no file was written".into());
-        }
+        assert!(cost > 0, "a conflict was reported and no file was written");
         total = total.saturating_add(cost);
         worst = worst.max(cost);
         before = after;
