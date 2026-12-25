@@ -67,7 +67,7 @@ This is the doctest on `App::route_as` in `crates/lgwks-runtime/src/app.rs`. `ap
 | `on(tag, handler)` | Takes the answer to an effect the handler asked for |
 | `grant(cap)` and `provider(p)` | An effect whose cap is not granted is answered `Refused` and never reaches the provider. `Provider::dispatch` runs on a pool off the workers, one effect of a tenant at a time and in order |
 | `budget(BudgetLimits::new(units, window, tenants), clock)` | A unit allowance per tenant per window; one past it is `Refused` |
-| `approvals(store)` | Parks `AwaitApproval` through the same store a flow's approval uses |
+| `approvals(store)` | Parks `AwaitApproval` through the same store a flow's approval uses, once the provider has left it open: after the reply, before the `on` handler hears |
 | `command_limits(limits)` | Bounds `Effect::Command` on its own pool, and every other effect on another of the same size |
 | `observe(f)` and `observe_clock(c)` | One call per answer the edge writes, refusals included, on a thread of its own |
 | `limits(EdgeLimits, clock)` | Every tenant's body bytes, in-flight cap and token-bucket rate: past the rate is 429 and past the cap 503, both with Retry-After, past the body 413, before the body is read (ADR 0107) |
@@ -90,7 +90,8 @@ A plan from a model, at most 64 KiB, goes through `App::from_plan` and the same 
 ## Traps
 
 - A handler that blocks stalls its tenant's worker. Put slow work behind an effect and a `Provider`, which may block (ADR 0134).
-- A request can be served before the effects of the last one are answered. Hold it with `Effect::Command` when it must not be.
+- A request can be served before the effects of the last one are answered, and its reply goes out before its own effects run. A `200` beside a `Send` does not say it was sent, and an approval may not be there to decide when the client hears. When the reply must mean that it happened, return an `Effect::Command` with no reply, and reply from its `on` handler.
+- A command starts after the other effects in front of it in the same `Vec` have ended, so audit then pay is safe. Its deadline runs while it waits.
 - `Refused` names why. After `app.mailbox` or `app.answer` the effect ran and only its answer is lost, so asking again acts twice. After any other name it did not run.
 - Handlers run once per message and a client may retry, so a command honours the idempotency key in its body (ADR 0025).
 - `authenticate` compares secrets however its author writes it, so compare a digest.
