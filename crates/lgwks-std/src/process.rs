@@ -43,6 +43,10 @@ mod command_line;
 mod darwin;
 /// Process identities and orphaned-group reaping.
 mod identity;
+/// What a job on Windows may use, as numbers (larry#1068). Pure, so every host's
+/// tests judge it.
+#[cfg(any(windows, test))]
+mod job_limits;
 /// The lifeline: holds released when this process ends, SIGKILL included (#1160).
 #[cfg(all(unix, feature = "process"))]
 mod lifeline;
@@ -101,6 +105,8 @@ pub use identity::{
     MAX_START_TOKEN_BYTES, OrphanReap, ProcessIdentity, ProcessIdentityError, identify_process,
     reap_orphaned_group,
 };
+#[cfg(any(windows, test))]
+pub use job_limits::JobLimits;
 #[cfg(all(unix, feature = "process"))]
 pub use lifeline::{LifelineHold, hold_device, hold_group, hold_run, lifeline_pid};
 #[cfg(all(unix, feature = "process"))]

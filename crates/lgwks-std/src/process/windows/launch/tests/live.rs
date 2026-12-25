@@ -8,6 +8,9 @@ use std::time::{Duration, Instant};
 use super::*;
 use crate::process::{Command, windows};
 
+/// Whether each limit of a job bites.
+pub(in crate::process::windows) mod limits;
+
 /// The variable that names the part.
 const PART: &str = "LGWKS_LAUNCH_PART";
 /// The variable that names a handle by its address.

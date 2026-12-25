@@ -44,6 +44,8 @@
 //! | a short name such as `PROGRA~1` | no such thing | taken as it is given, and denotes the long name it stands for, where the volume makes them; a listing gives the long one |
 //! | created names | mode `0600` or `0700` | the owner-only access list of [`crate::fs::private`]; a volume without access lists (FAT) drops it without an error, as it drops a mode |
 //! | [`Dir::create_new_inherited`] | mode `0666` less the umask, or what the directory's default access list says | the access list a file made in the directory inherits, or the process's default list where there is nothing to inherit |
+//! | [`Dir::create_dir_inherited`] | mode `0777` less the umask, or what the directory's default access list says | the same as for a file |
+//! | [`Dir::create_new_like`] | the old file's mode, its group where that matters or less for the group, and on Linux its POSIX access list | the old file's access list, or an error where the new file got another one |
 //! | a name another program holds open | no matter | refused with the system's sharing error, if that program does not share it |
 //! | [`Dir::replace`] over a link | the link is replaced | the same on NTFS, a junction too; a volume with the older rename alone (FAT) may refuse |
 //! | [`Dir::replace`] over a directory | only by a directory, and only when it is empty | only by a directory; only when it is empty (measured on NTFS) |
@@ -65,7 +67,9 @@
 //! that is not empty cannot be made a junction.
 //!
 //! [`Dir`]: struct.Dir
+//! [`Dir::create_dir_inherited`]: struct.Dir.html#method.create_dir_inherited
 //! [`Dir::create_new_inherited`]: struct.Dir.html#method.create_new_inherited
+//! [`Dir::create_new_like`]: struct.Dir.html#method.create_new_like
 //! [`Dir::kind`]: struct.Dir.html#method.kind
 //! [`Dir::open_entry`]: struct.Dir.html#method.open_entry
 //! [`Dir::read_link`]: struct.Dir.html#method.read_link
@@ -518,12 +522,10 @@ impl Dir {
     /// **Windows.** The access list a file inherits from the directory. Where the
     /// directory has nothing to inherit, the default list of the process.
     ///
-    /// To rewrite a file by [`Dir::replace`], choose by the old file. Where it is
-    /// private, use [`Dir::create_new`]. Where it is shared, use this call, or
-    /// those it is shared with are locked out. **Do not use this call to rewrite
-    /// a file more private than its directory**: others can read the new content
-    /// from the moment the file is made, and still can after the replace. Access
-    /// set on the old file alone is not copied by either call.
+    /// To rewrite a file by [`Dir::replace`], use [`Dir::create_new_like`], which
+    /// takes the old file's own access. **Do not use this call to rewrite a file
+    /// more private than its directory**: others can read the new content from the
+    /// moment the file is made, and still can after the replace.
     ///
     /// ```
     /// # fn main() -> std::io::Result<()> {
@@ -549,6 +551,64 @@ impl Dir {
         platform::create_new_inherited(&self.held, name)
     }
 
+    /// Create `name` in `self` as an empty file that is as open as `old` is, or
+    /// refuse if it exists: the first step of rewriting `old` by [`Dir::replace`].
+    ///
+    /// `old` is asked through its handle. It may be open for reading only, come
+    /// from another directory, and have been renamed since. Its owner is not
+    /// copied: the new file is this process's.
+    ///
+    /// **Windows.** The new file has the old one's access list, entry by entry, with
+    /// which of them are inherited and whether the directory adds to it. The list is
+    /// told in the creating call and read back from the new file. Windows kept each
+    /// list it was told when this was measured, on builds 26100 and 26200, but
+    /// Microsoft documents that it may merge in what this directory hands down. Where
+    /// the new file has another list, it is removed, still empty, and the call answers
+    /// `Unsupported`. So a file with another list is never returned, and never written
+    /// to. The integrity label is neither copied nor compared. Do not use this call
+    /// for the files of [`crate::fs::private`]: in an elevated process the new file
+    /// would belong to the Administrators group.
+    ///
+    /// **Unix.** The file starts with mode `0600`. Then it gets the old one's group,
+    /// where the mode or a list tells the group from everyone else; on Linux its
+    /// POSIX access list; and last its mode, without the set-id and sticky bits.
+    /// Where this process may not give the file the old group, and there is no list,
+    /// the file keeps this process's group with only the rights that everyone has:
+    /// `0664` becomes `0644`, and `0640` becomes `0600`. That lets nobody new in, and
+    /// the old group loses what it had beyond that. Where the old group has less than
+    /// everyone, as in `0604`, that would let it in, so the call fails, as it does
+    /// where any other step is refused. The access lists of macOS and the BSDs are not
+    /// read.
+    ///
+    /// ```
+    /// # fn main() -> std::io::Result<()> {
+    /// use std::io::Write as _;
+    /// use lgwks_std::fs::capability::{Dir, OpenFlags};
+    ///
+    /// let tmp = tempfile::tempdir()?;
+    /// let dir = Dir::open(tmp.path())?;
+    /// dir.create_new("notes")?.write_all(b"old")?;
+    /// let old = dir.open_entry("notes", OpenFlags::read())?;
+    /// let mut next = dir.create_new_like("notes.tmp", &old)?;
+    /// next.write_all(b"new")?;
+    /// next.sync_all()?;
+    /// dir.replace("notes.tmp", "notes")?;
+    /// assert_eq!(std::fs::read_to_string(tmp.path().join("notes"))?, "new");
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// The OS error, including `AlreadyExists` when the name is taken,
+    /// `IsADirectory` when `old` is a directory, and the error of reading the
+    /// access of `old`; [`io::ErrorKind::Unsupported`] when `old` is no regular file
+    /// or its access cannot be given to a file here. After an error there is no new
+    /// file, unless the error says that it could not be removed.
+    pub fn create_new_like(&self, name: &str, old: &std::fs::File) -> io::Result<std::fs::File> {
+        platform::create_new_like(&self.held, name, old)
+    }
+
     /// Create a directory `name` within `self`, its owner's alone.
     ///
     /// # Errors
@@ -556,6 +616,35 @@ impl Dir {
     /// The OS error, including `AlreadyExists` when the name is taken.
     pub fn create_dir(&self, name: &str) -> io::Result<()> {
         platform::create_dir(&self.held, name)
+    }
+
+    /// Create a directory `name` within `self` with the access any program's new
+    /// directory has here, or refuse if the name is taken.
+    ///
+    /// **Unix.** Mode `0777` less the process's umask; a default access list on this
+    /// directory decides in its place.
+    ///
+    /// **Windows.** The access list a directory inherits from this one. Where there
+    /// is nothing to inherit, the default list of the process.
+    ///
+    /// ```
+    /// # fn main() -> std::io::Result<()> {
+    /// use lgwks_std::fs::capability::Dir;
+    ///
+    /// let tmp = tempfile::tempdir()?;
+    /// let dir = Dir::open(tmp.path())?;
+    /// dir.create_dir_inherited("src")?;
+    /// dir.open_subdir("src")?.create_new_inherited("main.rs")?;
+    /// assert!(tmp.path().join("src/main.rs").is_file());
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// The OS error, including `AlreadyExists` when the name is taken.
+    pub fn create_dir_inherited(&self, name: &str) -> io::Result<()> {
+        platform::create_dir_inherited(&self.held, name)
     }
 
     /// Remove the directory `name` within `self`.
@@ -599,11 +688,11 @@ impl Dir {
     /// [`Dir::publish_new`] is the call that never replaces.
     ///
     /// **What becomes of the old file.** `to` is then the file `from` was, with
-    /// who may open it. So make `from` by [`Dir::create_new`] where the old file
-    /// is private, and by [`Dir::create_new_inherited`] where it is shared. The
-    /// first locks everyone else out of a shared file. The second must not be
-    /// used for a file more private than its directory: others can then read the
-    /// new content from the moment `from` is made, and still can under `to`.
+    /// who may open it. So make `from` by [`Dir::create_new_like`] from the old
+    /// file. [`Dir::create_new`] locks everyone else out of a shared file, and
+    /// [`Dir::create_new_inherited`] must not be used for a file more private than
+    /// its directory: others can then read the new content from the moment `from`
+    /// is made, and still can under `to`.
     ///
     /// Whatever belonged to the old file is gone from `to`: its owner, its mode
     /// or access list, its read-only and other attributes, and its named streams

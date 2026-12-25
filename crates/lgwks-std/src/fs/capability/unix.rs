@@ -1,17 +1,19 @@
 //! [`super::Dir`] on Unix: one `*at` call per operation, through `rustix`.
 
 use std::ffi::OsString;
-use std::fs::File;
+use std::fs::{File, Permissions};
 use std::io;
 use std::os::fd::{AsFd as _, BorrowedFd, OwnedFd};
 use std::os::unix::ffi::OsStringExt as _;
+use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
 use std::path::Path;
 
 use rustix::fs::{AtFlags, Mode, OFlags};
 
 use super::list::Collector;
 use super::raw::{
-    classify, errno_to_io, ordinary_mode, single_component, user_directory_mode, user_writable_mode,
+    classify, errno_to_io, ordinary_directory_mode, ordinary_mode, single_component,
+    user_directory_mode, user_writable_mode,
 };
 use super::{Access, FileKind, ListLimits, Listing, OpenFlags, SymlinkPolicy, refused};
 
@@ -147,6 +149,157 @@ fn create_file(held: &Held, name: &str, mode: Mode) -> io::Result<File> {
 pub(super) fn create_dir(held: &Held, name: &str) -> io::Result<()> {
     let component = single_component(name)?;
     rustix::fs::mkdirat(held.as_fd(), &component, user_directory_mode()).map_err(errno_to_io)
+}
+
+/// A new directory `name`, as `std` makes one: `0777` less the umask.
+pub(super) fn create_dir_inherited(held: &Held, name: &str) -> io::Result<()> {
+    let component = single_component(name)?;
+    rustix::fs::mkdirat(held.as_fd(), &component, ordinary_directory_mode()).map_err(errno_to_io)
+}
+
+/// A new empty file `name`, its owner's alone until it has the access of `old`.
+pub(super) fn create_new_like(held: &Held, name: &str, old: &File) -> io::Result<File> {
+    single_component(name)?;
+    let found = old.metadata()?;
+    if !found.is_file() {
+        return refused(if found.is_dir() {
+            errno_to_io(rustix::io::Errno::ISDIR)
+        } else {
+            io::Error::new(
+                io::ErrorKind::Unsupported,
+                "only a regular file has an access to take",
+            )
+        });
+    }
+    #[cfg(target_os = "linux")]
+    let list = posix_list(old)?;
+    // No access list beside the mode is read elsewhere.
+    #[cfg(not(target_os = "linux"))]
+    let list: Option<Vec<u8>> = None;
+    let made = create_new(held, name)?;
+    if let Err(error) = open_like(&made, &found, list.as_deref()) {
+        return refused(take_back(held, name, &made, error));
+    }
+    Ok(made)
+}
+
+/// `error`, once the new file `made` is removed; where it stays, `error` with the
+/// reason for that beside it.
+pub(super) fn take_back(held: &Held, name: &str, made: &File, error: io::Error) -> io::Error {
+    match remove_made(held, name, made) {
+        Ok(()) => error,
+        Err(left) => io::Error::new(
+            error.kind(),
+            format!("{error}; and the new file, which is empty, is still there: {left}"),
+        ),
+    }
+}
+
+/// Removes `name` while it is still the name of `made`. Where another program has
+/// removed `made` meanwhile there is nothing to do; where it has moved it, the file
+/// is out of reach.
+fn remove_made(held: &Held, name: &str, made: &File) -> io::Result<()> {
+    let component = single_component(name)?;
+    let ours = rustix::fs::fstat(made).map_err(errno_to_io)?;
+    if ours.st_nlink == 0 {
+        return Ok(());
+    }
+    let named = rustix::fs::statat(held.as_fd(), &component, AtFlags::SYMLINK_NOFOLLOW)
+        .map_err(errno_to_io)?;
+    if (named.st_dev, named.st_ino) != (ours.st_dev, ours.st_ino) {
+        return refused(io::Error::other("another file has its name now"));
+    }
+    remove_file(held, name)
+}
+
+/// Gives `made` the access of a file with the facts `old` and the access list
+/// `list`, each step no wider than the last one allows.
+///
+/// The group comes first, since the mode's middle bits would else open the file
+/// to another group; it is left where those bits give no more and no less than
+/// everyone has. The set-id bits stay behind: they lend an owner that is not
+/// copied.
+fn open_like(made: &File, old: &std::fs::Metadata, list: Option<&[u8]>) -> io::Result<()> {
+    let mut mode = old.mode() & 0o777;
+    let says_nothing_of_the_group = list.is_none() && (mode >> 3) & 0o7 == mode & 0o7;
+    if made.metadata()?.gid() != old.gid()
+        && !says_nothing_of_the_group
+        && let Err(error) = give_group(made, old.gid())
+    {
+        mode = without_the_group(mode, list.is_some(), error)?;
+    }
+    #[cfg(target_os = "linux")]
+    set_posix_list(made, list)?;
+    made.set_permissions(Permissions::from_mode(mode))
+}
+
+/// Gives `made` the group `group`, or answers why it does not have it. A volume that
+/// ignores owners, as a disk image on a Mac does, says yes and keeps the group it had.
+/// That is answered as a group that this process may not give.
+fn give_group(made: &File, group: u32) -> io::Result<()> {
+    std::os::unix::fs::fchown(made, None, Some(group))?;
+    if made.metadata()?.gid() == group {
+        Ok(())
+    } else {
+        refused(errno_to_io(rustix::io::Errno::PERM))
+    }
+}
+
+/// The mode of a new file whose group could not be made the old one's, because of
+/// `error`: `mode`, with the group's rights cut to those that everyone has.
+///
+/// The members of the new file's own group had everyone's rights on the old file,
+/// so they gain nothing. The old group's members have everyone's rights on the new
+/// one. So `error` stands where the old group had less than that, and where the file
+/// `has_list`, since that names what its own group may do. It also stands where it is
+/// not that this process may not give the group.
+pub(super) fn without_the_group(mode: u32, has_list: bool, error: io::Error) -> io::Result<u32> {
+    let (group, everyone) = ((mode >> 3) & 0o7, mode & 0o7);
+    let not_permitted = error.raw_os_error() == Some(rustix::io::Errno::PERM.raw_os_error());
+    if has_list || !not_permitted || everyone & !group != 0 {
+        return refused(error);
+    }
+    Ok((mode & 0o707) | ((group & everyone) << 3))
+}
+
+/// The extended attribute that holds a file's POSIX access list.
+#[cfg(target_os = "linux")]
+const POSIX_LIST: &std::ffi::CStr = c"system.posix_acl_access";
+
+/// The POSIX access list of `file`, as the kernel stores it. The group bits of a
+/// file that has one are the most that any of its entries grants, so a copy of the
+/// mode alone could be wider.
+#[cfg(target_os = "linux")]
+fn posix_list(file: &File) -> io::Result<Option<Vec<u8>>> {
+    use rustix::io::Errno;
+    // `XATTR_SIZE_MAX`: no attribute is longer.
+    let mut value = vec![0_u8; 0x1_0000];
+    match rustix::fs::fgetxattr(file, POSIX_LIST, value.as_mut_slice()) {
+        Ok(size) => {
+            value.truncate(size);
+            Ok(Some(value))
+        }
+        Err(Errno::NODATA | Errno::OPNOTSUPP) => Ok(None),
+        Err(errno) => refused(errno_to_io(errno)),
+    }
+}
+
+/// Gives `file` the POSIX access list `list`, or takes away the one it got from its
+/// directory, whose entries the mode would else open.
+#[cfg(target_os = "linux")]
+fn set_posix_list(file: &File, list: Option<&[u8]>) -> io::Result<()> {
+    use rustix::io::Errno;
+    let done = match list {
+        Some(list) => {
+            let flags = rustix::fs::XattrFlags::empty();
+            rustix::fs::fsetxattr(file, POSIX_LIST, list, flags)
+        }
+        None => match rustix::fs::fremovexattr(file, POSIX_LIST) {
+            Err(Errno::NODATA | Errno::OPNOTSUPP) => Ok(()),
+            done => done,
+        },
+    };
+    done.map_err(errno_to_io)
 }
 
 /// `rmdir(2)` of `name`.

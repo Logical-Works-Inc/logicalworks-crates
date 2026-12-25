@@ -50,8 +50,9 @@ as `(st_dev, st_ino)` does. The Director admitted `unsafe` on 2026-12-24 for a f
 ## Consequences
 
 An administrator can still take the files, as root can on Unix. A file an elevated process left without naming an
-owner is refused to the same person's ordinary process. That person removes it or gives it back. A list longer than
-4096 bytes is refused unread. A macOS extended access list is not read. Nothing here narrows an existing object.
+owner is refused to the same person's ordinary process. That person removes it or gives it back. A list is read in the
+room Windows says it needs, up to the 64 KiB that a list can take; one that grows at every read is refused. A macOS
+extended access list is not read. Nothing here narrows an existing object.
 
 ## Correspondence
 

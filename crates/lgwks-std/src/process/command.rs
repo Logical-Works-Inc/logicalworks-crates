@@ -36,6 +36,8 @@ use std::process::{ExitStatus, Output, Stdio};
 mod child;
 
 #[cfg(windows)]
+use super::job_limits::JobLimits;
+#[cfg(windows)]
 use super::windows::{JobChild, LaunchError, Sandbox};
 pub use child::Child;
 #[cfg(unix)]
@@ -60,6 +62,9 @@ pub struct Command {
     /// Whether the child inherits no variable, which `std` does not tell.
     #[cfg(windows)]
     cleared: bool,
+    /// What the job of a start in one may use.
+    #[cfg(windows)]
+    limits: JobLimits,
 }
 
 /// The stream a choice is recorded for.
@@ -82,6 +87,8 @@ impl Command {
             chosen: [false; 3],
             #[cfg(windows)]
             cleared: false,
+            #[cfg(windows)]
+            limits: JobLimits::default(),
         }
     }
 
@@ -172,6 +179,30 @@ impl Command {
     /// ```
     pub fn current_dir(&mut self, dir: impl AsRef<Path>) -> &mut Self {
         self.inner.current_dir(dir);
+        self
+    }
+
+    /// What the child and everything it starts may use, for a start by
+    /// [`Command::spawn_in_job`] or [`Command::spawn_in_sandbox`]. A second call
+    /// replaces every limit of the first.
+    ///
+    /// The limits are set on the job before the child is made. One that is zero or
+    /// that Windows cannot hold is refused then, and where Windows refuses one,
+    /// nothing starts. [`JobLimits`] says what each does.
+    ///
+    /// Any other start has no job to hold them, so with a limit set
+    /// [`Command::spawn`], [`Command::output`] and [`Command::status`] refuse.
+    ///
+    /// ```no_run
+    /// use lgwks_std::process::{Command, JobLimits};
+    /// let mut limits = JobLimits::default();
+    /// limits.active_processes = Some(16);
+    /// let mut command = Command::new(r"C:\Windows\System32\whoami.exe");
+    /// command.job_limits(limits);
+    /// ```
+    #[cfg(windows)]
+    pub fn job_limits(&mut self, limits: JobLimits) -> &mut Self {
+        self.limits = limits;
         self
     }
 
@@ -292,12 +323,12 @@ impl Command {
     /// # Errors
     ///
     /// [`LaunchError`]: what the caller named is refused before anything starts,
-    /// a chosen stream included, and a process that Windows made outside its job
+    /// a chosen stream and a limit that cannot be set included, and a process that Windows made outside its job
     /// is stopped before it runs.
     #[cfg(windows)]
     pub fn spawn_in_job(&mut self) -> Result<JobChild, LaunchError> {
         self.leave_streams()?;
-        super::windows::spawn(&self.inner, self.cleared)
+        super::windows::spawn(&self.inner, self.cleared, &self.limits)
     }
 
     /// Start the child in `sandbox` and in a job object of its own, so it reaches
@@ -359,7 +390,7 @@ impl Command {
     #[cfg(windows)]
     pub fn spawn_in_sandbox(&mut self, sandbox: &Sandbox) -> Result<JobChild, LaunchError> {
         self.leave_streams()?;
-        super::windows::spawn_confined(&self.inner, self.cleared, sandbox)
+        super::windows::spawn_confined(&self.inner, self.cleared, &self.limits, sandbox)
     }
 
     /// Refuse a chosen stream: a start in a job pipes all three.
@@ -460,6 +491,16 @@ impl Command {
     /// Start the child; off Unix a group is its tree.
     #[cfg(not(unix))]
     fn start(&mut self) -> io::Result<Child> {
+        #[cfg(windows)]
+        if !self.limits.is_empty() {
+            let refusal = io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "job limits hold only in a job: start by spawn_in_job or spawn_in_sandbox",
+            );
+            #[cfg(feature = "trace")]
+            crate::trace::debug!(error = %refusal, "start: returning an error to the caller");
+            return Err(refusal);
+        }
         let inner = {
             // `std` hands the child every inheritable handle of this process.
             #[cfg(windows)]

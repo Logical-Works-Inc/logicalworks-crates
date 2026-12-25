@@ -75,6 +75,16 @@ pub(super) fn create_dir(held: &Held, _name: &str) -> io::Result<()> {
 }
 
 /// Unreachable: no directory is held.
+pub(super) fn create_new_like(held: &Held, _name: &str, _old: &File) -> io::Result<File> {
+    match held.0 {}
+}
+
+/// Unreachable: no directory is held.
+pub(super) fn create_dir_inherited(held: &Held, _name: &str) -> io::Result<()> {
+    match held.0 {}
+}
+
+/// Unreachable: no directory is held.
 pub(super) fn remove_dir(held: &Held, _name: &str) -> io::Result<()> {
     match held.0 {}
 }

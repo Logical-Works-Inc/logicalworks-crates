@@ -17,8 +17,8 @@
 //! - the handle this module opens is an [`Owned`] that closes once, on drop,
 //!   unless it is handed whole to a [`File`], which then closes it once; every
 //!   other handle is borrowed from a live one as an [`Open`];
-//! - every buffer handed to the kernel is a `#[repr(C)]` value of the size it
-//!   declares, zeroed first, and what the kernel wrote is read as plain bytes
+//! - every buffer handed to the kernel is a `#[repr(C)]` value, or a run of whole
+//!   words, of the size it declares, zeroed first, and what the kernel wrote is read as plain bytes
 //!   by the safe code of [`acl`]: no pointer the kernel wrote is followed.
 
 use std::ffi::c_void;
@@ -27,10 +27,10 @@ use std::io;
 use std::mem::ManuallyDrop;
 use std::os::windows::ffi::OsStrExt as _;
 use std::os::windows::fs::OpenOptionsExt as _;
-use std::os::windows::io::{AsRawHandle as _, FromRawHandle as _, OwnedHandle};
+use std::os::windows::io::{AsRawHandle as _, BorrowedHandle, FromRawHandle as _, OwnedHandle};
 use std::path::Path;
 
-use super::private::acl::{self, Descriptor, Sid};
+use super::private::acl::{self, AccessList, Descriptor, Sid};
 use super::private::{Owner, PrivateError, Want, refused};
 
 /// A kernel object handle (`HANDLE`).
@@ -56,6 +56,8 @@ const ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
 const PERSISTENT_ACLS: u32 = 0x8;
 /// `OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION`.
 const OWNER_AND_LIST: u32 = 0x1 | 0x4;
+/// `DACL_SECURITY_INFORMATION`.
+const LIST: u32 = 0x4;
 /// `TokenUser`: the user.
 const TOKEN_USER: i32 = 1;
 /// `TokenOwner`: the owner given to what is made without naming one.
@@ -86,12 +88,57 @@ struct SecurityAttributes {
     inherit: Bool,
 }
 
-/// Room for one self-relative security descriptor. A list that needs more than
-/// 4096 bytes is refused unread: an owner-only one takes under 250.
-#[repr(C, align(4))]
-pub(super) struct SecurityBuffer {
-    /// The bytes, aligned as `SECURITY_DESCRIPTOR` asks.
-    pub(super) bytes: [u8; 4096],
+/// The room a descriptor is first read into. An owner-only one takes under 250
+/// bytes.
+const FIRST_ROOM: usize = 4096;
+/// The most room it is given: a list counts its bytes in 16 bits, and the header
+/// and the owner take under 100 more.
+const MOST_ROOM: usize = 0x1_0000 + 256;
+/// How often a descriptor that grows while it is read is asked for again.
+const READS: usize = 4;
+
+/// Room for one self-relative security descriptor, in whole words: aligned as
+/// `SECURITY_DESCRIPTOR` asks, and never empty. Every Windows is little endian.
+pub(super) struct SecurityBuffer(Vec<u32>);
+
+impl SecurityBuffer {
+    /// Zeroed room for `size` bytes and at least one.
+    fn room(size: usize) -> Self {
+        Self(vec![0; size.div_ceil(size_of::<u32>()).max(1)])
+    }
+
+    /// The descriptor `bytes`, filled up with zeros to a whole word.
+    pub(super) fn of(bytes: &[u8]) -> Self {
+        let mut room = Self::room(bytes.len());
+        for (word, part) in room.0.iter_mut().zip(bytes.chunks(size_of::<u32>())) {
+            let mut whole = [0; size_of::<u32>()];
+            for (slot, byte) in whole.iter_mut().zip(part) {
+                *slot = *byte;
+            }
+            *word = u32::from_le_bytes(whole);
+        }
+        room
+    }
+
+    /// The size in bytes.
+    fn size(&self) -> usize {
+        size_of_val(self.0.as_slice())
+    }
+
+    /// The bytes.
+    pub(super) fn bytes(&self) -> Vec<u8> {
+        self.0.iter().flat_map(|word| word.to_le_bytes()).collect()
+    }
+
+    /// Where the kernel reads the descriptor.
+    pub(super) fn pointer(&self) -> *const c_void {
+        self.0.as_ptr().cast()
+    }
+
+    /// Where the kernel writes one.
+    fn pointer_mut(&mut self) -> *mut c_void {
+        self.0.as_mut_ptr().cast()
+    }
 }
 
 /// Room for `TOKEN_USER` or `TOKEN_OWNER` with the longest SID behind it (88
@@ -334,7 +381,7 @@ impl<'held> Open<'held> {
 }
 
 /// The size of `T` as the kernel takes it.
-fn size_of<T>() -> io::Result<u32> {
+fn size_of_u32<T>() -> io::Result<u32> {
     u32::try_from(std::mem::size_of::<T>()).map_err(io::Error::other)
 }
 
@@ -355,7 +402,7 @@ fn not_made(action: &'static str, source: io::Error) -> PrivateError {
 /// One fixed-size fact about the object `open` holds.
 fn information<T: Information>(open: &Open<'_>) -> io::Result<T> {
     let mut found = T::EMPTY;
-    let size = size_of::<T>()?;
+    let size = size_of_u32::<T>()?;
     // SAFETY: `open.handle` is open; `found` is a live `#[repr(C)]` value of the
     // `size` bytes named, laid out as the class `T::CLASS` answers.
     let read = unsafe {
@@ -405,7 +452,7 @@ fn keeps_lists(open: &Open<'_>) -> Result<(), PrivateError> {
 fn token_account(api: &Api, class: i32) -> Result<Sid, PrivateError> {
     let action = "reading the account this process runs as";
     let mut answer = TokenBuffer { bytes: [0; 96] };
-    let size = size_of::<TokenBuffer>().map_err(step(action))?;
+    let size = size_of_u32::<TokenBuffer>().map_err(step(action))?;
     let mut needed: u32 = 0;
     let buffer = (&raw mut answer).cast::<c_void>();
     // SAFETY: the token is a pseudo handle that is always open; `buffer` points
@@ -429,33 +476,65 @@ fn token_account(api: &Api, class: i32) -> Result<Sid, PrivateError> {
         })
 }
 
+/// The `parts` of the security descriptor of the object `open` holds, whole: the
+/// room grows to what the kernel says it needs, up to [`MOST_ROOM`].
+fn security(open: &Open<'_>, parts: u32) -> Result<Vec<u8>, PrivateError> {
+    let action = "reading its owner and access list";
+    let mut room = FIRST_ROOM;
+    for _ in 0..READS {
+        let mut found = SecurityBuffer::room(room);
+        let size = u32::try_from(found.size()).map_err(|error| PrivateError::Io {
+            action,
+            source: io::Error::other(error),
+        })?;
+        let mut needed: u32 = 0;
+        // SAFETY: `open.handle` is open; `found` is live, zeroed, aligned for a
+        // descriptor and of the `size` bytes named, and `needed` is a live `u32`.
+        let read = unsafe {
+            (open.api.object_security)(
+                open.handle,
+                parts,
+                found.pointer_mut(),
+                size,
+                &raw mut needed,
+            )
+        };
+        if read != 0 {
+            return Ok(found.bytes());
+        }
+        let error = (open.api.last_error)();
+        if error.raw_os_error() != Some(ERROR_INSUFFICIENT_BUFFER) {
+            return refused(step(action)(error));
+        }
+        match usize::try_from(needed) {
+            Ok(needed) if needed > room && needed <= MOST_ROOM => room = needed,
+            _ => break,
+        }
+    }
+    refused(PrivateError::Unreadable {
+        what: "the access list is longer than is read here",
+    })
+}
+
 /// The owner and access list of the object `open` holds.
 fn descriptor(open: &Open<'_>) -> Result<Descriptor, PrivateError> {
-    let action = "reading its owner and access list";
-    let mut found = Box::new(SecurityBuffer { bytes: [0; 4096] });
-    let size = size_of::<SecurityBuffer>().map_err(step(action))?;
-    let mut needed: u32 = 0;
-    // SAFETY: `open.handle` is open; `found` is a live `#[repr(C)]` value of the
-    // `size` bytes named, aligned for a descriptor, and `needed` a live `u32`.
-    let read = unsafe {
-        (open.api.object_security)(
-            open.handle,
-            OWNER_AND_LIST,
-            (&raw mut *found).cast::<c_void>(),
-            size,
-            &raw mut needed,
-        )
-    };
-    if read == 0 {
-        let error = (open.api.last_error)();
-        if error.raw_os_error() == Some(ERROR_INSUFFICIENT_BUFFER) {
-            return refused(PrivateError::Unreadable {
-                what: "the access list is longer than is read here",
-            });
-        }
-        return refused(step(action)(error));
-    }
-    Descriptor::read(&found.bytes).map_err(|what| PrivateError::Unreadable { what })
+    Descriptor::read(&security(open, OWNER_AND_LIST)?)
+        .map_err(|what| PrivateError::Unreadable { what })
+}
+
+/// The access list alone of the object `open` holds.
+fn list(open: &Open<'_>) -> Result<AccessList, PrivateError> {
+    AccessList::read(&security(open, LIST)?).map_err(|what| PrivateError::Unreadable { what })
+}
+
+/// The access list of the object `handle` holds: what [`super::capability`] gives
+/// to a new file.
+pub(super) fn access_list(handle: BorrowedHandle<'_>) -> io::Result<AccessList> {
+    list(&Open {
+        api: &NATIVE,
+        handle: handle.as_raw_handle(),
+    })
+    .map_err(io::Error::from)
 }
 
 /// Whose the object `open` holds is, once it is on a volume that keeps lists, no
@@ -483,25 +562,19 @@ fn inspect(open: &Open<'_>, want: Option<Want>) -> Result<Owner, PrivateError> {
 }
 
 /// The descriptor a new object is made with, open to this user alone.
-fn owner_only(api: &Api, directory: bool) -> Result<Box<SecurityBuffer>, PrivateError> {
-    let unmade = PrivateError::Unreadable {
-        what: "the account this process runs as",
-    };
+fn owner_only(api: &Api, directory: bool) -> Result<SecurityBuffer, PrivateError> {
     let user = token_account(api, TOKEN_USER)?;
     let Some(made) = acl::owner_only(&user, directory) else {
-        return refused(unmade);
+        return refused(PrivateError::Unreadable {
+            what: "the account this process runs as",
+        });
     };
-    let mut buffer = Box::new(SecurityBuffer { bytes: [0; 4096] });
-    let Some(front) = buffer.bytes.get_mut(..made.len()) else {
-        return refused(unmade);
-    };
-    front.copy_from_slice(&made);
-    Ok(buffer)
+    Ok(SecurityBuffer::of(&made))
 }
 
 /// The descriptor of a new file, or of a new directory when `directory` is true,
 /// open to this user alone: what [`super::capability`] creates with.
-pub(super) fn protection(directory: bool) -> io::Result<Box<SecurityBuffer>> {
+pub(super) fn protection(directory: bool) -> io::Result<SecurityBuffer> {
     owner_only(&NATIVE, directory).map_err(io::Error::from)
 }
 
@@ -513,10 +586,10 @@ fn with_protection<T>(
     create: impl FnOnce(&SecurityAttributes) -> Result<T, PrivateError>,
 ) -> Result<T, PrivateError> {
     let mut descriptor = owner_only(api, directory)?;
-    let length = size_of::<SecurityAttributes>().map_err(step("sizing the protection"))?;
+    let length = size_of_u32::<SecurityAttributes>().map_err(step("sizing the protection"))?;
     let attributes = SecurityAttributes {
         length,
-        descriptor: (&raw mut *descriptor).cast::<c_void>(),
+        descriptor: descriptor.pointer_mut(),
         inherit: 0,
     };
     create(&attributes)
@@ -699,4 +772,4 @@ pub(super) fn links_of(file: &File) -> io::Result<u64> {
 
 /// The stand-ins, the seam under Miri, and the live kernel.
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

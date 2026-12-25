@@ -1108,6 +1108,57 @@ fn an_inherited_create_has_ordinary_access_and_never_replaces() -> io::Result<()
     Ok(())
 }
 
+/// `create_dir_inherited` gives the access any program's new directory has here,
+/// and refuses a set name, a link's too, and a name that is not one component.
+#[test]
+fn an_inherited_directory_has_ordinary_access_and_never_replaces() -> io::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let dir = Dir::open(tmp.path())?;
+    dir.create_dir_inherited("d")?;
+    dir.open_subdir("d")?.create_new("kept")?;
+    dir.create_new("f")?.write_all(b"kept")?;
+    symlink("absent", tmp.path().join("dangling"))?;
+    for taken in ["d", "f", "dangling"] {
+        assert_eq!(
+            kind_of(dir.create_dir_inherited(taken)),
+            io::ErrorKind::AlreadyExists,
+            "{taken}"
+        );
+    }
+    for name in ["", ".", "..", "a/b", "../a", "a\0b"] {
+        assert_eq!(
+            kind_of(dir.create_dir_inherited(name)),
+            io::ErrorKind::InvalidInput,
+            "{name:?}"
+        );
+    }
+    #[cfg(windows)]
+    for name in ["d:s", "NUL", "com1.txt", r"a\b", "a.", "a "] {
+        assert_eq!(
+            kind_of(dir.create_dir_inherited(name)),
+            io::ErrorKind::InvalidInput,
+            "{name:?}"
+        );
+    }
+    assert!(tmp.path().join("d/kept").is_file(), "nothing is replaced");
+    assert_eq!(stdfs::read(tmp.path().join("f"))?, b"kept");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+
+        stdfs::create_dir(tmp.path().join("ordinary"))?;
+        let mode = |name| -> io::Result<u32> {
+            let found = stdfs::metadata(tmp.path().join(name))?;
+            Ok(found.permissions().mode() & 0o7777)
+        };
+        assert_eq!(mode("d")?, mode("ordinary")?, "as `std` creates");
+    }
+    Ok(())
+}
+
+/// A new file with the access of an open one.
+mod like;
+
 /// Something the system cannot flush: a pipe.
 #[cfg(unix)]
 fn no_directory(_tmp: &Path) -> io::Result<Dir> {

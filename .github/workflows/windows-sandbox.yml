@@ -23,6 +23,8 @@ on:
       - "crates/lgwks-std/src/process/command/**"
       - "crates/lgwks-std/src/process/command_line.rs"
       - "crates/lgwks-std/src/process/command_line/**"
+      - "crates/lgwks-std/src/process/job_limits.rs"
+      - "crates/lgwks-std/src/process/job_limits/**"
       - "crates/lgwks-std/src/process/psec.rs"
       - "crates/lgwks-std/src/process/psec/**"
       - "crates/lgwks-std/src/process/wait.rs"
