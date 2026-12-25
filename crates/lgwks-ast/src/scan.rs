@@ -558,18 +558,23 @@ fn detect(source: &str, path: &str, root: Node<'_>, rules: &[Rule]) -> Vec<Hit> 
     hits
 }
 
+/// Each file with a text, and its findings or why it could not be read.
+type Scanned = Vec<(PathBuf, Result<Vec<Hit>, ScanError>)>;
+
 /// Scans the files of a tree together with `rules`, so a file only test-only
 /// `mod` declarations load is read as the test code it is (#946).
 ///
 /// Each item is a path and its text, or `None` for a file that could not be
-/// read. The answer holds one entry for each file with a text, in the order
+/// read. The list answered holds one entry for each file with a text, in the order
 /// given. Such a test-only file (`#[cfg(test)] #[path = "sim.rs"] mod sim;`, or
 /// any module under one) keeps only the findings of the rules that read test
 /// code; every other file keeps what [`scan_source_with`] finds in it. A file
 /// that also ships, by a second `mod`, an `include!` or as a crate root, is
 /// judged. So is every file when shipped code loads one that could not be read
 /// or parsed, or that is not among the items and is on the disk, because that one
-/// may load any other. Give a file held elsewhere and left out as `None`.
+/// may load any other. The path answered beside the list, an absolute one, is the
+/// file it is loaded from, when that is why test code was judged.
+/// Give a file held elsewhere and left out as `None`.
 ///
 /// A `Cargo.toml` among the items names crate roots, and is scanned with
 /// [`scan_manifest`] when [`Rule::AllowSilence`] is selected. A relative path
@@ -591,25 +596,27 @@ fn detect(source: &str, path: &str, root: Node<'_>, rules: &[Rule]) -> Vec<Hit> 
 /// ];
 /// let read = files.map(|(path, text)| (PathBuf::from(path), Some(text.to_owned())));
 /// let mut found = Vec::new();
-/// for (_, hits) in scan_tree(read, &Rule::ALL) {
+/// let (scanned, unread) = scan_tree(read, &Rule::ALL);
+/// for (_, hits) in scanned {
 ///     found.push(hits?.len());
 /// }
 /// assert_eq!(found, [0, 1, 0]);
+/// assert_eq!(unread, None);
 /// # Ok::<(), lgwks_ast::scan::ScanError>(())
 /// ```
 #[must_use]
 pub fn scan_tree(
     files: impl IntoIterator<Item = (PathBuf, Option<String>)>,
     rules: &[Rule],
-) -> Vec<(PathBuf, Result<Vec<Hit>, ScanError>)> {
+) -> (Scanned, Option<PathBuf>) {
     let mut tree = tree::Tree::new();
     let mut found = Vec::new();
     for (path, text) in files {
+        let key = tree.key(&path);
         let Some(text) = text else {
-            tree.insert(tree.key(&path), tree::Reading::unread());
+            tree.unread(key);
             continue;
         };
-        let key = tree.key(&path);
         let outcome = if tree::is_manifest(&key) {
             tree.manifest(&key, &text);
             let silences = rules.contains(&Rule::AllowSilence);
@@ -619,13 +626,22 @@ pub fn scan_tree(
                 Vec::new()
             })
         } else {
-            let (reading, outcome) = read_and_scan(&path, &key, &text, rules);
-            tree.insert(key, reading);
-            outcome
+            let named = path.display().to_string();
+            match try_parse(&text, Language::Rust) {
+                Ok(parsed) => {
+                    let root = parsed.root().get_inner_node();
+                    tree.read(key, &text, root);
+                    Ok(detect(&text, &named, root, rules))
+                }
+                Err(refusal) => {
+                    tree.unread(key);
+                    Err(refused(&text, &named, refusal))
+                }
+            }
         };
         found.push((path, outcome));
     }
-    let test_only = tree.test_only();
+    let (test_only, blamed) = tree.test_only();
     for &mut (ref path, ref mut outcome) in &mut found {
         if let Ok(ref mut hits) = *outcome
             && test_only.contains(tree.key(path).as_path())
@@ -633,28 +649,7 @@ pub fn scan_tree(
             hits.retain(|hit| Rule::from_name(hit.rule).is_some_and(Rule::judges_test_code));
         }
     }
-    found
-}
-
-/// What the Rust file held under `key` loads and what `rules` find in it, from
-/// one parse.
-fn read_and_scan(
-    path: &Path,
-    key: &Path,
-    text: &str,
-    rules: &[Rule],
-) -> (tree::Reading, Result<Vec<Hit>, ScanError>) {
-    let named = path.display().to_string();
-    match try_parse(text, Language::Rust) {
-        Ok(parsed) => {
-            let root = parsed.root().get_inner_node();
-            (
-                tree::Reading::of(key, text, root),
-                Ok(detect(text, &named, root, rules)),
-            )
-        }
-        Err(refusal) => (tree::Reading::unread(), Err(refused(text, &named, refusal))),
-    }
+    (found, blamed.map(Path::to_path_buf))
 }
 
 /// Scans one `.rs` file from disk with the five detectors of [`Rule::ALL`].

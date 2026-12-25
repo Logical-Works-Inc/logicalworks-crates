@@ -356,9 +356,24 @@ fn is_test_attribute(source: &str, item: Node<'_>) -> bool {
     attr.path.single() == Some("cfg")
         && attr
             .arguments
-            .map(|tree| syntax::tokens(source, tree))
-            .and_then(|tokens| single_meta(&tokens))
-            .is_some_and(|meta| requires_test(&meta))
+            .is_some_and(|tree| is_test_predicate(&syntax::tokens(source, tree)))
+}
+
+/// Whether the arguments of a `cfg` are one predicate that needs `test`.
+fn is_test_predicate(arguments: &[Tok]) -> bool {
+    single_meta(arguments).is_some_and(|meta| requires_test(&meta))
+}
+
+/// Whether the tokens of an attribute in a macro's text are a `cfg` that needs
+/// `test`.
+pub(super) fn is_test_cfg(attribute: &[Tok]) -> bool {
+    match *attribute {
+        [ref name, ref arguments] => {
+            name.ident().map(syntax::unraw) == Some("cfg")
+                && arguments.group().is_some_and(is_test_predicate)
+        }
+        _ => false,
+    }
 }
 
 /// True for an item whose attributes mark it test-only.

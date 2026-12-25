@@ -223,13 +223,15 @@ pub(super) enum Tok {
     Punct(String),
     /// A literal, with its quotes.
     Literal(String),
-    /// A delimited group, without its delimiters; `square` is whether it was
-    /// written `[..]`, which after a name is an index and not a call.
+    /// A delimited group, without its delimiters. One written `[..]` is an index
+    /// after a name and not a call, and one written `{..}` ends an item.
     Group {
         /// The tokens inside the delimiters.
         inner: Vec<Tok>,
         /// Whether the delimiters were square brackets.
         square: bool,
+        /// Whether they were braces.
+        brace: bool,
     },
     /// A repetition (`$(..),*`) of a macro's own text: the tokens it repeats.
     Repetition(Vec<Self>),
@@ -278,6 +280,11 @@ impl Tok {
     /// `{..}`, not `[..]`.
     pub(super) fn is_call(&self) -> bool {
         matches!(*self, Self::Group { square: false, .. })
+    }
+
+    /// Whether this token is a group written `{..}`.
+    pub(super) fn is_brace(&self) -> bool {
+        matches!(*self, Self::Group { brace: true, .. })
     }
 
     /// The text of the literal this token is.
@@ -331,6 +338,7 @@ fn token(source: &str, node: Node<'_>) -> Tok {
         "token_tree" => Tok::Group {
             inner: tokens(source, node),
             square: spelled.starts_with('['),
+            brace: spelled.starts_with('{'),
         },
         "token_repetition" => Tok::Repetition(repeated(source, node)),
         "identifier" | "self" | "super" | "crate" | "primitive_type" | "mutable_specifier"

@@ -147,7 +147,7 @@ fn the_log_must_carry_the_error() -> TestResult {
 }
 
 /// Failures not spelled `return Err(..)`, and the lines the raise rule reports.
-const RAISE_CASES: [(&str, &[usize]); 18] = [
+const RAISE_CASES: [(&str, &[usize]); 22] = [
     // Each of two values a `cfg` chooses between is an ending.
     (
         "fn f() -> Result<(), E> {\n    #[cfg(unix)]\n    {\n        Err(E::A)\n    }\n    #[cfg(not(unix))]\n    {\n        Err(E::B)\n    }\n}\n",
@@ -233,6 +233,27 @@ const RAISE_CASES: [(&str, &[usize]); 18] = [
     (
         "fn f() -> Result<(), E> {\n    a().map_err(E::Io).ok();\n    a().map_err(E::Io).inspect_err(|e| error!(%e))?;\n    a().map_err(E::Io).or_else(retry)\n}\n",
         &[],
+    ),
+    // A value in parentheses is the same value, after `break` too.
+    (
+        "fn f() -> Result<(), E> {\n    loop {\n        break (Err(E::A));\n    }\n}\nfn g() -> Result<(), E> {\n    'a: loop {\n        break 'a (Err(E::A)).map_err(refused);\n    }\n}\nfn h() -> Result<(), E> {\n    loop {\n        break (Err(E::A))?;\n    }\n}\nfn i() -> Result<(), E> {\n    loop {\n        break (Ok(()), Err(E::A)).0;\n    }\n}\nfn j() -> Result<(), E> {\n    (a().map_err(E::Io)).map(drop)\n}\n",
+        &[3, 8, 13, 22],
+    ),
+    // A label is the nearest one's by that name, and no `break` leaves a closure.
+    (
+        "fn f() -> Result<(), E> {\n    'a: loop {\n        'a: loop {\n            break 'a Err(E::Inner);\n        }\n        keep(|| 'a: loop { break 'a Err(E::Held); });\n        break 'a Err(E::A);\n    }\n}\nfn g() -> Result<(), E> {\n    'a: {\n        'a: while x() {\n            break 'a;\n        }\n        break 'a Err(E::B);\n    }\n}\n",
+        &[7, 15],
+    ),
+    // A log that sees the failure before the call that wraps it evidences it.
+    (
+        "fn f() -> Result<(), E> {\n    a().inspect_err(|e| error!(%e, \"x\")).map_err(E::Io)?;\n    a().inspect_err(|e| { error!(\"no {e}\"); }).map(drop).map_err(|cause| E::Step { cause })?;\n    a().inspect_err(|e| error!(\"no {e:?}\")).await.map_err(|cause| E::Step { cause })\n}\n",
+        &[],
+    ),
+    // One that says nothing of it does not, nor one that may not run, nor one
+    // before a call that can fail by itself, nor a function that may not log.
+    (
+        "fn f() -> Result<(), E> {\n    a().inspect_err(|e| error!(\"no\")).map_err(|cause| E::Step { cause })?;\n    a().inspect_err(|e| { if x() { error!(%e); } }).map_err(E::Io)?;\n    a().inspect_err(|e| error!(%e)).and_then(b).map_err(E::Io)?;\n    a().inspect_err(note).map_err(E::Io)?;\n    a().inspect(|v| error!(%v)).map_err(E::Io)?;\n    a().inspect_err(|e| { if x() { return; } error!(%e); }).map_err(E::Io)\n}\n",
+        &[2, 3, 4, 5, 6, 7],
     ),
 ];
 

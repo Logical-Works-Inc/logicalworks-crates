@@ -14,7 +14,8 @@
 //!   `io::Error::new(..)`, `Box::new(E::Flat)`, `format!(..)`, `anyhow!(..)`).
 //!
 //! Either is read through the adapters after it that hand the failure on
-//! ([`HANDS_ON`]) and an `.await`.
+//! ([`HANDS_ON`]), an `.await` and parentheses. An `.inspect_err(..)` before a
+//! `.map_err(..)` is evidence for it when its closure starts with a log.
 //!
 //! `?` on a call is not a site: the callee made the failure and logs it. Nor is
 //! a `.map_err(..)` that calls a function (`|cause| refused(cause)`, `E::from`),
@@ -60,6 +61,8 @@
 //! place before the return leaves the return unevidenced, and an unevidenced
 //! return is reported.
 
+mod endings;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use tree_sitter::Node;
@@ -68,6 +71,7 @@ use super::Hit;
 use super::cfg;
 use super::syntax::Fielded;
 use super::syntax::{self, Path, Tok};
+use endings::{Breaks, endings, is_other_body, unwrapped};
 
 /// Macro names that emit a log line, reached through any path: `warn!`,
 /// `tracing::warn!`, `lgwks_std::trace::warn!`. A name absent from this list is a
@@ -101,6 +105,9 @@ const RAISE_SNIPPET: &str = "a failure this function makes (Err(...)?, a tail Er
 /// absent here may take it away (`.ok()`), make another (`.or_else(..)`), or log
 /// it (`.inspect_err(..)`).
 const HANDS_ON: &[&str] = &["map", "and_then", "inspect", "cloned", "copied", "map_err"];
+
+/// The ones of [`HANDS_ON`] that can make no failure of their own.
+const KEEPS_FAILURE: &[&str] = &["map", "inspect", "cloned", "copied", "map_err"];
 
 /// The names an associated function that only builds its type goes by. `from`
 /// is not one: what it converts is a callee's failure.
@@ -154,6 +161,7 @@ pub(super) fn returned(source: &str, root: Node<'_>, hits: &mut Vec<Hit>) {
 /// Runs unlogged-err-raise over a whole file.
 pub(super) fn raised(source: &str, root: Node<'_>, hits: &mut Vec<Hit>) {
     let mut sites = BTreeMap::new();
+    let breaks = Breaks::of(source, root);
     super::each_node(root, |node| {
         let given = match node.kind() {
             "function_item" => node.by_field("body"),
@@ -161,8 +169,8 @@ pub(super) fn raised(source: &str, root: Node<'_>, hits: &mut Vec<Hit>) {
             "try_expression" => value_of(node),
             _ => None,
         };
-        for value in given.into_iter().flat_map(|value| endings(source, value)) {
-            for failure in failures(source, value) {
+        for value in given.into_iter().flat_map(|value| endings(&breaks, value)) {
+            for failure in failures(source, &breaks, value) {
                 let (line, key) = (syntax::line(failure), failure.id());
                 sites.insert(key, Site { failure, line, key });
             }
@@ -208,120 +216,27 @@ fn value_of(node: Node<'_>) -> Option<Node<'_>> {
     syntax::named_kids(node).into_iter().next()
 }
 
-/// The expressions `value` can end in: itself, or what the last expression of
-/// its blocks, the branches of its `if`s and `match`es and the `break`s of its
-/// loops and labelled blocks end in. An expression statement with no `;` before
-/// the last one is an ending too, because only a `cfg` on each lets a value
-/// stand there.
-fn endings<'t>(source: &str, value: Node<'t>) -> Vec<Node<'t>> {
-    let mut found = Vec::new();
-    let mut pending = vec![value];
-    while let Some(node) = pending.pop() {
-        match node.kind() {
-            "loop_expression" => pending.extend(breaks(source, node)),
-            "block" => {
-                pending.extend(breaks(source, node));
-                let mut statements = syntax::named_kids(node);
-                statements.retain(|statement| !is_not_statement(*statement));
-                let last = statements.last().copied();
-                pending.extend(statements.into_iter().filter(|statement| {
-                    statement.kind() == "expression_statement"
-                        || last.is_some_and(|last| last.id() == statement.id())
-                }));
-            }
-            "expression_statement" => {
-                let dropped = syntax::kids(node)
-                    .last()
-                    .is_some_and(|end| end.kind() == ";");
-                if !dropped {
-                    pending.extend(syntax::named_kids(node));
-                }
-            }
-            "if_expression" => {
-                pending.extend(node.by_field("consequence"));
-                pending.extend(node.by_field("alternative"));
-            }
-            "match_expression" => pending.extend(node.by_field("body")),
-            "match_arm" => pending.extend(node.by_field("value")),
-            "else_clause" | "match_block" | "unsafe_block" | "parenthesized_expression" => {
-                pending.extend(syntax::named_kids(node));
-            }
-            _ => found.push(node),
-        }
-    }
-    found
-}
-
-/// The values the `break`s of a `loop` or of a labelled block give it. A
-/// `break` with no label is of the nearest loop, and never of a block.
-fn breaks<'t>(source: &str, target: Node<'t>) -> Vec<Node<'t>> {
-    let label = label_of(source, target);
-    if target.kind() == "block" && label.is_none() {
-        return Vec::new();
-    }
-    let mut found = Vec::new();
-    let nested = target.kind() == "block";
-    let mut pending: Vec<_> = syntax::named_kids(target)
-        .into_iter()
-        .map(|child| (child, nested))
-        .collect();
-    while let Some((node, nested)) = pending.pop() {
-        let mut nested = nested;
-        match node.kind() {
-            kind if is_other_body(kind) => continue,
-            "loop_expression" | "while_expression" | "for_expression" => nested = true,
-            "break_expression" => {
-                let named = label_of(source, node);
-                let ours = if named.is_some() {
-                    named == label
-                } else {
-                    !nested
-                };
-                let mut given = syntax::named_kids(node);
-                given.retain(|child| child.kind() != "label");
-                if ours {
-                    found.extend(given.first());
-                }
-            }
-            _ => {}
-        }
-        let children = syntax::named_kids(node).into_iter();
-        pending.extend(children.map(|child| (child, nested)));
-    }
-    found
-}
-
-/// The label a loop or a block has, or a `break` names.
-fn label_of<'s>(source: &'s str, node: Node<'_>) -> Option<&'s str> {
-    let mut children = syntax::named_kids(node).into_iter();
-    let label = children.find(|child| child.kind() == "label")?;
-    Some(syntax::text(source, label))
-}
-
-/// Whether a node of this kind holds a body of its own, which a `break` or a
-/// `return` inside does not leave.
-fn is_other_body(kind: &str) -> bool {
-    matches!(kind, "closure_expression" | "function_item" | "async_block")
-}
-
 /// The failures an ending makes: an `Err(..)` is one, and so is each a
 /// `.map_err(..)` builds. Read from the last call back, through the ones that
-/// hand a failure on, to the first that makes one.
-fn failures<'t>(source: &str, ending: Node<'t>) -> Vec<Node<'t>> {
+/// hand a failure on, to the first that makes one. One an `.inspect_err(..)`
+/// before the `.map_err(..)` has logged is left out.
+fn failures<'t>(source: &str, breaks: &Breaks<'t>, ending: Node<'t>) -> Vec<Node<'t>> {
     let mut value = ending;
     loop {
         if err_call(source, value).is_some() {
             return vec![value];
         }
-        let receiver = if value.kind() == "await_expression" {
-            value_of(value)
+        let receiver = if let Some(inner) = same_failure(value) {
+            Some(inner)
         } else {
             let Some((receiver, method)) = method_call(source, value) else {
                 return Vec::new();
             };
             if method == "map_err" {
-                let made = mapped(source, value);
+                let mut made = mapped(source, breaks, value);
                 if !made.is_empty() {
+                    let logs = inspected(source, receiver);
+                    made.retain(|failure| !observed(source, &logs, *failure));
                     return made;
                 }
             }
@@ -334,8 +249,60 @@ fn failures<'t>(source: &str, ending: Node<'t>) -> Vec<Node<'t>> {
     }
 }
 
+/// The value whose failure a node in parentheses or an `.await` has.
+fn same_failure(value: Node<'_>) -> Option<Node<'_>> {
+    if value.kind() == "await_expression" {
+        return value_of(value);
+    }
+    unwrapped(value)
+}
+
+/// The logs that ran on every failure `value` can have: those an
+/// `.inspect_err(..)` closure starts with, when only calls that make no failure
+/// follow it. A log that names what the closure is given says what failed,
+/// whatever the next closure calls it.
+fn inspected(source: &str, value: Node<'_>) -> Vec<SeenLog> {
+    let mut value = value;
+    loop {
+        if let Some(inner) = same_failure(value) {
+            value = inner;
+            continue;
+        }
+        match method_call(source, value) {
+            Some((_, "inspect_err")) => break,
+            Some((receiver, method)) if KEEPS_FAILURE.contains(&method) => value = receiver,
+            _ => return Vec::new(),
+        }
+    }
+    let closure = value.by_field("arguments").and_then(value_of);
+    let Some(closure) = closure.filter(|given| given.kind() == "closure_expression") else {
+        return Vec::new();
+    };
+    let Some(body) = closure.by_field("body") else {
+        return Vec::new();
+    };
+    let given = match closure.by_field("parameters") {
+        Some(parameters) => carried(source, parameters),
+        None => Vec::new(),
+    };
+    let statements = if body.kind() == "block" {
+        syntax::named_kids(body)
+    } else {
+        vec![body]
+    };
+    statements
+        .into_iter()
+        .map_while(|statement| seen_log(source, statement))
+        .map(|log| SeenLog {
+            carries_context: log.carries_context
+                || log.names.iter().any(|name| given.contains(name)),
+            ..log
+        })
+        .collect()
+}
+
 /// The failures the argument of a `.map_err(..)` builds.
-fn mapped<'t>(source: &str, call: Node<'t>) -> Vec<Node<'t>> {
+fn mapped<'t>(source: &str, breaks: &Breaks<'t>, call: Node<'t>) -> Vec<Node<'t>> {
     let arguments = call.by_field("arguments");
     let Some(argument) = arguments.and_then(value_of) else {
         return Vec::new();
@@ -347,7 +314,7 @@ fn mapped<'t>(source: &str, call: Node<'t>) -> Vec<Node<'t>> {
     let Some(body) = argument.by_field("body") else {
         return Vec::new();
     };
-    let mut made = endings(source, body);
+    let mut made = endings(breaks, body);
     let mut pending = vec![body];
     while let Some(node) = pending.pop() {
         if is_other_body(node.kind()) {
@@ -356,7 +323,7 @@ fn mapped<'t>(source: &str, call: Node<'t>) -> Vec<Node<'t>> {
         if node.kind() == "return_expression"
             && let Some(value) = value_of(node)
         {
-            made.extend(endings(source, value));
+            made.extend(endings(breaks, value));
         }
         pending.extend(syntax::named_kids(node));
     }
@@ -759,6 +726,24 @@ fn carried(source: &str, failure: Node<'_>) -> Vec<String> {
     names
 }
 
+/// Whether `logs`, which have run, carry what this failure does.
+///
+/// An error with no carried value has nothing for a log to name, so the log
+/// is the whole signal. An error that carries values is observed when either
+/// a log names one of them, or a log carries context of its own beyond a bare
+/// message: `debug!(index, "..")` says which frame failed, while
+/// `eprintln!("zero")` says nothing about the failure it precedes.
+fn observed(source: &str, logs: &[SeenLog], failure: Node<'_>) -> bool {
+    if logs.is_empty() {
+        return false;
+    }
+    let carried = carried(source, failure);
+    carried.is_empty()
+        || logs
+            .iter()
+            .any(|log| log.carries_context || carried.iter().any(|name| log.names.contains(name)))
+}
+
 /// Visit state for the evidence pass.
 struct EvidenceWalker<'a, 's> {
     /// The text the tree was parsed from.
@@ -779,7 +764,7 @@ impl<'a> EvidenceWalker<'a, '_> {
     /// Visit a node and everything under it.
     fn walk(&mut self, node: Node<'a>) {
         if let Some(site) = self.sites.get(&node.id())
-            && self.observed(site.failure)
+            && observed(self.source, &self.logs, site.failure)
         {
             self.evidenced.insert(site.key);
         }
@@ -804,26 +789,6 @@ impl<'a> EvidenceWalker<'a, '_> {
         for child in syntax::named_kids(node) {
             self.walk(child);
         }
-    }
-
-    /// Whether a log already on this path carries what this failure does.
-    ///
-    /// An error with no carried value has nothing for a log to name, so the log
-    /// is the whole signal. An error that carries values is observed when either
-    /// a log names one of them, or a log carries context of its own beyond a bare
-    /// message: `debug!(index, "..")` says which frame failed, while
-    /// `eprintln!("zero")` says nothing about the failure it precedes.
-    fn observed(&self, failure: Node<'_>) -> bool {
-        if self.logs.is_empty() {
-            return false;
-        }
-        let carried = carried(self.source, failure);
-        if carried.is_empty() {
-            return true;
-        }
-        self.logs
-            .iter()
-            .any(|log| log.carries_context || carried.iter().any(|name| log.names.contains(name)))
     }
 
     /// A block inherits the evidence of the statement that encloses it and grows

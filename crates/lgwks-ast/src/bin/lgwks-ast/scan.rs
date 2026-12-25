@@ -139,13 +139,14 @@ impl Counts {
 /// Each file is read under the byte bound, and one that cannot be read is a
 /// refusal, not a pass. The manifests name the crate roots whatever the rules
 /// are, so the scan also reads the nearest one above each root; `manifests` is
-/// whether they are scanned and answered for too.
+/// whether they are scanned and answered for too. Second is the file that kept
+/// test code from being passed over, if one did.
 fn scan_paths(
     named: Vec<Result<PathBuf, ScanReading>>,
     above: BTreeSet<PathBuf>,
     rules: &[Rule],
     manifests: bool,
-) -> Vec<ScanReading> {
+) -> (Vec<ScanReading>, Option<PathBuf>) {
     let mut unread = BTreeMap::new();
     let files = named.iter().flatten().cloned().chain(above).map(|path| {
         let text = match read_bounded(&path) {
@@ -157,7 +158,8 @@ fn scan_paths(
         };
         (path, text)
     });
-    let mut scanned = scan_tree(files, rules).into_iter();
+    let (scanned, blamed) = scan_tree(files, rules);
+    let mut scanned = scanned.into_iter();
     let mut readings = Vec::with_capacity(named.len());
     for entry in named {
         let path = match entry {
@@ -178,7 +180,7 @@ fn scan_paths(
             readings.push(ScanReading { path, outcome });
         }
     }
-    readings
+    (readings, blamed)
 }
 
 /// The nearest `Cargo.toml` above `root` on the disk, when `root` has none of
@@ -280,7 +282,14 @@ pub(super) fn run(
             })),
         }
     }
-    let mut readings = scan_paths(named, above, rules, manifests);
+    let (mut readings, blamed) = scan_paths(named, above, rules, manifests);
+    if let Some(file) = blamed {
+        writeln!(
+            err,
+            "scan note: test code in files of its own is judged too, because {} may load a file the scan did not read",
+            file.display()
+        )?;
+    }
     if let Some(base) = selection.base {
         keep_added(base, &mut readings);
     }
@@ -332,16 +341,18 @@ fn keep_added(base: &str, readings: &mut Vec<ScanReading>) {
 }
 
 /// A walked path as git names it: `/`-separated, from the working directory
-/// down, or `None` for a path that is not below it.
+/// down, or `None` for a path that is not below it. Links are followed on both
+/// sides, because git names a file by where it is.
 fn relative_name(path: &Path) -> Option<String> {
-    let (path, cwd) = match (resolved(path), resolved(Path::new("."))) {
-        (Ok(path), Ok(cwd)) => (path, cwd),
+    let real = std::fs::canonicalize(path);
+    let (real, cwd) = match (real, std::fs::canonicalize(".")) {
+        (Ok(real), Ok(cwd)) => (real, cwd),
         (Err(cause), _) | (_, Err(cause)) => {
             lgwks_std::trace::warn!(%cause, path = %path.display(), "no path to compare");
             return None;
         }
     };
-    let names = path.strip_prefix(cwd).ok()?.components();
+    let names = real.strip_prefix(cwd).ok()?.components();
     let names: Vec<_> = names
         .map(|name| name.as_os_str().to_string_lossy())
         .collect();
