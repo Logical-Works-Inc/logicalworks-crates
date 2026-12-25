@@ -6,9 +6,15 @@
 //! shutdown. The bound is declared at construction and never grows. No holder
 //! runs user code under the lock, so a poisoned lock names a bug in this file
 //! and is reported as one, never recovered.
+//!
+//! Beside the queue is the owed lane, which the bound does not count and which is
+//! never full: what a tenant must be told when the queue had no room for it. It is
+//! bounded by who may push there, which [`Mailbox::push_owed`] states.
 
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 
 use super::CellError;
 
@@ -23,6 +29,9 @@ pub(crate) struct Mailbox<J> {
     work: Condvar,
     /// Jobs the mailbox holds before it refuses.
     bound: usize,
+    /// Whether the owed lane holds anything, written under the lock, so a worker
+    /// with an empty lane takes no lock to learn it.
+    owing: AtomicBool,
 }
 
 /// What a mailbox holds.
@@ -41,6 +50,11 @@ struct Inner<J> {
     serving: usize,
     /// Pushes refused as full since a counting take last read them.
     full: u64,
+    /// Jobs owed whatever the queue holds, in arrival order.
+    owed: VecDeque<J>,
+    /// Answers waiting for room. Each outranks a new submission, or a flood of
+    /// those would take every place that frees.
+    waiting: usize,
 }
 
 /// Why a push did not queue. The job travels back so the caller decides what
@@ -65,10 +79,13 @@ impl<J> Mailbox<J> {
                 parked: 0,
                 serving: 0,
                 full: 0,
+                owed: VecDeque::new(),
+                waiting: 0,
             }),
             room: Condvar::new(),
             work: Condvar::new(),
             bound: bound.max(1),
+            owing: AtomicBool::new(false),
         }
     }
 
@@ -98,7 +115,7 @@ impl<J> Mailbox<J> {
             return Err(PushRefused::Closed(job));
         }
         let held = inner.queue.len().saturating_add(inner.serving);
-        if held >= self.bound {
+        if held.saturating_add(inner.waiting) >= self.bound {
             inner.full = inner.full.saturating_add(1);
             lgwks_std::trace::debug!(held, bound = self.bound, "cell: a push met a full mailbox");
             return Err(PushRefused::Full(job));
@@ -110,6 +127,100 @@ impl<J> Mailbox<J> {
             self.work.notify_one();
         }
         Ok(())
+    }
+
+    /// Queue `job`, waiting at most `patience` for room, ahead of every new
+    /// submission.
+    ///
+    /// # Errors
+    ///
+    /// [`PushRefused`] carrying the job back.
+    pub(super) fn push_within(&self, job: J, patience: Duration) -> Result<(), PushRefused<J>> {
+        let Some(mut inner) = self.lock() else {
+            lgwks_std::trace::debug!(bound = self.bound, "cell: an answer met a poisoned mailbox");
+            return Err(PushRefused::Poisoned(job));
+        };
+        let began = Instant::now();
+        inner.waiting = inner.waiting.saturating_add(1);
+        loop {
+            if inner.closed {
+                inner.waiting = inner.waiting.saturating_sub(1);
+                lgwks_std::trace::debug!(
+                    bound = self.bound,
+                    "cell: an answer met a closed mailbox"
+                );
+                return Err(PushRefused::Closed(job));
+            }
+            if inner.queue.len().saturating_add(inner.serving) < self.bound {
+                inner.waiting = inner.waiting.saturating_sub(1);
+                inner.queue.push_back(job);
+                drop(inner);
+                self.work.notify_one();
+                return Ok(());
+            }
+            let left = patience.saturating_sub(began.elapsed());
+            if left.is_zero() {
+                inner.waiting = inner.waiting.saturating_sub(1);
+                inner.full = inner.full.saturating_add(1);
+                lgwks_std::trace::debug!(bound = self.bound, "cell: no room came for an answer");
+                return Err(PushRefused::Full(job));
+            }
+            inner = match self.room.wait_timeout(inner, left) {
+                Ok((woke, _timed_out)) => woke,
+                Err(_) => {
+                    lgwks_std::trace::warn!(
+                        bound = self.bound,
+                        "cell: the mailbox broke under a waiting answer"
+                    );
+                    return Err(PushRefused::Poisoned(job));
+                }
+            };
+        }
+    }
+
+    /// Queue `job` on the owed lane, which is never full.
+    ///
+    /// Its bound is its two callers': a pool answer brings a permit of its pool's
+    /// ceilings, kept until the worker takes it, and a worker stops at
+    /// [`MAX_OWED`](super::MAX_OWED) for one tenant.
+    ///
+    /// # Errors
+    ///
+    /// [`PushRefused::Closed`] or [`PushRefused::Poisoned`], carrying the job back.
+    pub(super) fn push_owed(&self, job: J) -> Result<(), PushRefused<J>> {
+        let Some(mut inner) = self.lock() else {
+            lgwks_std::trace::debug!(bound = self.bound, "cell: a refusal met a poisoned mailbox");
+            return Err(PushRefused::Poisoned(job));
+        };
+        if inner.closed {
+            lgwks_std::trace::debug!(bound = self.bound, "cell: a refusal met a closed mailbox");
+            return Err(PushRefused::Closed(job));
+        }
+        inner.owed.push_back(job);
+        self.owing.store(true, Ordering::Release);
+        let parked = inner.parked > 0;
+        drop(inner);
+        if parked {
+            self.work.notify_one();
+        }
+        Ok(())
+    }
+
+    /// Take the oldest job of the owed lane, if there is one.
+    pub(super) fn take_owed(&self) -> Option<J> {
+        if !self.owing.load(Ordering::Acquire) {
+            return None;
+        }
+        let mut inner = self.lock()?;
+        let job = inner.owed.pop_front();
+        self.owing.store(!inner.owed.is_empty(), Ordering::Release);
+        job
+    }
+
+    /// Whether an answer waits for room, for a sim that must act once one does.
+    #[cfg(test)]
+    pub(super) fn is_awaited(&self) -> bool {
+        self.lock().is_some_and(|inner| inner.waiting > 0)
     }
 
     /// Queue `job`, waiting for room, refusing only a closed mailbox.
@@ -157,7 +268,8 @@ impl<J> Mailbox<J> {
 
     /// Move every queued job into `batch`, which the worker hands back empty
     /// once it has served the last one, waiting while there are none; `false`
-    /// once the closed mailbox has drained. One lock per batch rather than
+    /// once the closed mailbox has drained. `true` with an empty batch says that
+    /// only the owed lane holds work. One lock per batch rather than
     /// per job; the bound counts the batch in service with the queue, so at
     /// most `bound` jobs are ever admitted and unanswered.
     ///
@@ -175,6 +287,9 @@ impl<J> Mailbox<J> {
             if !inner.queue.is_empty() {
                 core::mem::swap(&mut inner.queue, batch);
                 inner.serving = batch.len();
+                return Ok(true);
+            }
+            if !inner.owed.is_empty() {
                 return Ok(true);
             }
             if inner.closed {
@@ -248,5 +363,81 @@ impl<J> Mailbox<J> {
         }
         self.room.notify_all();
         self.work.notify_all();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// How long an answer may wait here. One that passes never waits so long.
+    const PATIENCE: Duration = Duration::from_secs(60);
+
+    /// Catches a flood of submissions taking each place that frees, while an answer
+    /// that came first waits out its patience.
+    #[test]
+    fn a_waiting_answer_is_queued_before_any_newer_submission() -> Result<(), CellError> {
+        for _ in 0..200 {
+            let mailbox = Mailbox::new(1);
+            assert!(mailbox.try_push("first").is_ok());
+            let flooding = AtomicBool::new(true);
+            let mut batch = VecDeque::new();
+            let next = std::thread::scope(|scope| -> Result<Option<&str>, CellError> {
+                scope.spawn(|| assert!(mailbox.push_within("answer", PATIENCE).is_ok()));
+                while !mailbox.is_awaited() {
+                    std::thread::yield_now();
+                }
+                scope.spawn(|| {
+                    while flooding.load(Ordering::Acquire) {
+                        if mailbox.try_push("flood").is_ok() {
+                            return;
+                        }
+                    }
+                });
+                mailbox.take_batch(&mut batch)?;
+                batch.clear();
+                mailbox.take_batch(&mut batch)?;
+                flooding.store(false, Ordering::Release);
+                Ok(batch.pop_front())
+            })?;
+            assert_eq!(next, Some("answer"));
+        }
+        Ok(())
+    }
+
+    /// Catches a refusal refused for want of room, one queued on a closed mailbox,
+    /// where its handler could go on for ever, and an answer that outwaits a close.
+    #[test]
+    fn the_owed_lane_is_never_full_and_closes_with_the_mailbox() -> Result<(), CellError> {
+        let mailbox = Mailbox::new(1);
+        assert!(mailbox.try_push(0).is_ok());
+        assert!(matches!(
+            mailbox.push_within(1, Duration::ZERO),
+            Err(PushRefused::Full(1))
+        ));
+        for owed in 2..100 {
+            assert!(mailbox.push_owed(owed).is_ok());
+        }
+        std::thread::scope(|scope| {
+            let waits = scope.spawn(|| mailbox.push_within(100, PATIENCE));
+            while !mailbox.is_awaited() {
+                std::thread::yield_now();
+            }
+            mailbox.close();
+            assert!(matches!(waits.join(), Ok(Err(PushRefused::Closed(100)))));
+        });
+        assert!(matches!(
+            mailbox.push_owed(101),
+            Err(PushRefused::Closed(101))
+        ));
+        let mut batch = VecDeque::new();
+        assert!(mailbox.take_batch(&mut batch)?);
+        assert_eq!(batch, [0]);
+        batch.clear();
+        assert!(mailbox.take_batch(&mut batch)?, "the lane still holds work");
+        let owed: Vec<i32> = std::iter::from_fn(|| mailbox.take_owed()).collect();
+        assert_eq!(owed, (2..100).collect::<Vec<_>>());
+        assert!(!mailbox.take_batch(&mut batch)?, "closed and drained");
+        Ok(())
     }
 }

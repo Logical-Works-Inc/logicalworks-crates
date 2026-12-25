@@ -197,6 +197,18 @@ pub(super) fn send(
     Ok(reply)
 }
 
+/// Wait until every effect dispatched so far has its answer or refusal queued, so
+/// that a tenant's next request is served after what it was told.
+pub(super) fn settled<M>(host: &impl DynHost<M>) {
+    loop {
+        let effects = host.counts().effects;
+        if effects.answered.saturating_add(effects.refused) >= effects.dispatched {
+            return;
+        }
+        std::thread::yield_now();
+    }
+}
+
 /// `POST /do` for `tenant`, waiting for its answer.
 pub(super) fn run_command(host: &Host, tenant: &str, text: &str) -> Outcome<Response> {
     let reply = send(host, tenant, (Method::POST, "/do"), text, None)?;
@@ -391,7 +403,12 @@ fn sim_command_liar_upstream_a_panic_a_none_and_a_giant_each_answer() -> Outcome
         said(200, b"fine"),
         "the one thread survived all three"
     );
-    assert_eq!(book_of(&host, tenant)?, "1,2,0", "the giant never folded");
+    settled(&*host);
+    assert_eq!(
+        book_of(&host, tenant)?,
+        "1,2,1",
+        "the giant's handler heard that it was refused"
+    );
     host.close();
     Ok(())
 }

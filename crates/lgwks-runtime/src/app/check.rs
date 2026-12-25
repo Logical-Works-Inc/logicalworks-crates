@@ -5,11 +5,11 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use super::transition::RouteEntry;
 use super::{
-    App, AppError, MAX_EFFECTS_PER_APPLY, MAX_NAME_BYTES, MAX_PATH_BYTES, MAX_PLAN_BYTES,
-    MAX_ROUTES, Method, NoProvider, Principal, normalise_path, refused,
+    App, AppError, MAX_NAME_BYTES, MAX_PATH_BYTES, MAX_PLAN_BYTES, MAX_ROUTES, Method, Principal,
+    normalise_path, refused,
 };
 use crate::cap::Cap;
-use crate::cell::{Effect, EffectResult, OnInput};
+use crate::cell::{Effect, EffectResult, MAX_EFFECTS_PER_APPLY, OnInput};
 use crate::gate::GrantSet;
 
 /// The bodies a route is probed with: each JSON shape a handler's input can
@@ -201,10 +201,11 @@ where
         let app = Self {
             name: crate::cell::clip(&plan.name, MAX_NAME_BYTES.saturating_add(1)),
             grants: GrantSet::empty(),
-            provider: std::sync::Arc::new(NoProvider),
+            provider: None,
             approvals: None,
             authenticator: None,
             commands: super::CommandLimits::default(),
+            patience: super::ANSWER_PATIENCE,
             budget: None,
             observer: None,
             observe_clock: None,

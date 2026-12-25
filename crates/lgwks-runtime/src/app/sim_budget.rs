@@ -17,7 +17,9 @@ use lgwks_std::hash::{Digest, Hasher};
 use lgwks_std::seeded::{DrawError, Seeded};
 
 use super::budget::{BUDGET_CAP, BudgetLimits, Charge, Ledger};
-use super::sim_command::{Host, Outcome, Service, book_app, book_of, roomy, run_command, said};
+use super::sim_command::{
+    Host, Outcome, Service, book_app, book_of, roomy, run_command, said, settled,
+};
 use super::transition::{AppCell, AppMessage};
 use super::{App, AppError, Effect, EffectResult, Method, Principal, Provider, ReplyTag};
 use crate::cap::Cap;
@@ -206,8 +208,8 @@ fn draw(stream: &mut Seeded, bound: u64) -> Result<u64, SimFailed> {
         .or_else(|cause| fail(SimFailed::Draw(cause)))
 }
 
-/// Send one request and wait for its answer. Every effect is charged and its
-/// answer fed back before the reply settles.
+/// Send one request and wait for its answer. Every effect is charged before the
+/// reply settles.
 fn call(
     host: &CellHost<AppCell<Tally>>,
     tenant: &str,
@@ -295,6 +297,7 @@ fn run(seed: u64) -> Result<Digest, SimFailed> {
         }
     }
     let (mut served, mut refused) = (0_u64, 0_u64);
+    settled(&*host);
     for (tenant, entry) in &model {
         let tally = &entry.1;
         let response = call(&host, tenant, (Method::GET, "/tally"), b"")?;

@@ -65,10 +65,10 @@ This is the doctest on `App::route_as` in `crates/lgwks-runtime/src/app.rs`. `ap
 | `route(method, path, handler)` | Body decoded as JSON `T`; one not sent as `application/json` or `+json` is 415; `GET` and `POST` only. A `GET` route answers `HEAD`, a verb the path does not take is 405 with `Allow`, an unknown path 404 |
 | `route_as` and `authenticate` | A refusal is 401 with nothing read or queued; a head past 64 headers or 16 KiB is 431 |
 | `on(tag, handler)` | Takes the answer to an effect the handler asked for |
-| `grant(cap)` and `provider(p)` | An effect whose cap is not granted is answered `Refused` and never reaches the provider |
+| `grant(cap)` and `provider(p)` | An effect whose cap is not granted is answered `Refused` and never reaches the provider. `Provider::dispatch` runs on a pool off the workers, one effect of a tenant at a time and in order |
 | `budget(BudgetLimits::new(units, window, tenants), clock)` | A unit allowance per tenant per window; one past it is `Refused` |
 | `approvals(store)` | Parks `AwaitApproval` through the same store a flow's approval uses |
-| `command_limits(limits)` | Bounds `Effect::Command` on its own pool |
+| `command_limits(limits)` | Bounds `Effect::Command` on its own pool, and every other effect on another of the same size |
 | `observe(f)` and `observe_clock(c)` | One call per answer the edge writes, refusals included, on a thread of its own |
 | `limits(EdgeLimits, clock)` | Every tenant's body bytes, in-flight cap and token-bucket rate: past the rate is 429 and past the cap 503, both with Retry-After, past the body 413, before the body is read (ADR 0107) |
 | `tenant_limits(f)` | A tenant's own `EdgeLimits`, asked once on its first request; limits that admit nothing serve `limits` instead |
@@ -89,7 +89,9 @@ A plan from a model, at most 64 KiB, goes through `App::from_plan` and the same 
 
 ## Traps
 
-- A handler that blocks stalls its tenant's worker. Put slow work behind `Effect::Command` and a `Provider`.
+- A handler that blocks stalls its tenant's worker. Put slow work behind an effect and a `Provider`, which may block (ADR 0134).
+- A request can be served before the effects of the last one are answered. Hold it with `Effect::Command` when it must not be.
+- `Refused` names why. After `app.mailbox` or `app.answer` the effect ran and only its answer is lost, so asking again acts twice. After any other name it did not run.
 - Handlers run once per message and a client may retry, so a command honours the idempotency key in its body (ADR 0025).
 - `authenticate` compares secrets however its author writes it, so compare a digest.
 - One transition dispatches at most 8 effects and the rest are dropped and logged.
