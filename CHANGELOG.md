@@ -9,14 +9,91 @@ breaks are listed explicitly under the crate.
 
 ## Unreleased
 
-- `lgwks_runtime`: a panic no longer stops the tenants that share its worker. One in
-  `Provider::dispatch` ended the worker thread, and every tenant on it hung from then on.
-  The host now starts another worker on the same tenants and queue. The effect is
-  answered `Unavailable` and not tried again, and its message and other effects stand.
+- **Breaking, `lgwks_runtime`:** an `App` answers a request before the request's own
+  effects have run. A `200` beside an `Effect::Send` no longer says it was sent, and an
+  approval may not be there for `Host::decide` when the client hears. When the reply must
+  mean that something happened, return an `Effect::Command` with no reply beside it and
+  reply from its `on` handler (#816, ADR 0134).
+- **Breaking, `lgwks_runtime`:** a request can be served before the effects of the one
+  before it are answered. `Provider::dispatch` runs on a bounded pool off the cell
+  workers, as commands do, so a `Provider` that waits no longer stalls other tenants. One
+  tenant's effects still run one at a time, in order, and the answers of those that ran
+  arrive in that order. A command still starts only after the other effects returned in
+  front of it in its message have ended or been refused; its deadline counts while it
+  waits (#816).
+- `lgwks_runtime`: an effect's answer is no longer lost without a word. It waits up to one
+  second for room in the tenant's mailbox, which a worker makes as it ends each message. After
+  that the `on` handler hears `EffectResult::Refused` naming `app.mailbox`, or
+  `app.answer` when the answer is past 2 MiB. In both cases the effect ran, so asking
+  again acts twice. `app.pool` means that too many effects were out and this one did not
+  run (#816).
+- `lgwks_runtime`: `App::command_limits` now also bounds the effects that are not
+  commands, on a second pool of the same size. An app with a provider or an approvals
+  store starts those threads, 32 by default; an app with neither starts none.
+- `lgwks_runtime`: a panic no longer stops the tenants that share its worker. One in a
+  tenant's handler ends the worker thread, and the host starts another on the same
+  tenants and queue. One in `Provider::dispatch` ends no worker and does not count
+  towards the 64 a tenant may end in a minute; the effect is answered `Unavailable` and
+  not tried again, and its message and other effects stand.
 - `lgwks_runtime`: a tenant whose code ends 64 workers within a minute is answered `503`
   until that minute is over, with its state kept. Answers to work it had already asked
   for are kept too, and folded before its next message. A state whose `Clone` panics in a
   rebuild answers `500` with its log whole, where the tenant was restarted empty.
+- **`lgwks_runtime`: a lost write no longer rewrites the record store.**
+  `cas::RecordStore` records a conflict as one synced line in `<path>.lgwks-conflicts`,
+  beside the document, so its cost no longer grows with the number of records (#899, ADR
+  0133). Stores written by earlier releases open unchanged. Where the filesystem has no
+  room for the log's name (a document name past 225 bytes where names end at 255), a
+  conflict still rewrites the document, as before.
+- **Move or back up both files of a record store.** The document alone opens with every
+  record, but without the conflicts since its last applied write. An earlier release
+  reads and writes only the document. Once it writes, or the document is edited by hand,
+  the log no longer counts. The open warns whenever it finds a log started against
+  another document, which is also the case after an ordinary applied write that followed
+  a conflict.
+- **A damaged conflict log refuses the open** as `CasError::Corrupt`, naming the file,
+  when the log counts or its first line is damaged. Without that file the store opens
+  with every record. Damage past the first line of a log the document has already taken
+  over refuses nothing.
+- `lgwks_ast`: `lgwks-ast scan` reads the files it is given as one tree. A file that only
+  test-only modules load (`#[cfg(test)] #[path = "sim.rs"] mod sim;`, and any module
+  under one) is test code, so the error rules pass it over, and a count of findings no
+  longer includes it. A file that also ships stays judged: by a second `mod`, an
+  `include!`, a macro that names it, or as a crate root. When shipped code loads a file
+  the scan did not read, or a path only a macro knows, nothing is passed over. Scan a
+  whole crate, not one file, for this to apply. The verdict does not depend on the
+  working directory (#946).
+- `lgwks_ast`: new `scan::scan_tree`, the same reading for a caller of the library.
+- `lgwks_ast`: new opt-in rule `unlogged-err-raise` (`Rule::UnloggedRaise`). It reports a
+  failure with no log before it that is not spelled `return Err(..)`: `Err(..)?`, an
+  `Err(..)` a function ends in or breaks its last loop with, and a `.map_err(..)` that
+  builds one (`E::Io`, `io::Error::other`, `Box::new(E::Flat)`, `anyhow!(..)`). A bare
+  scan does not run it. For every spelling over a whole tree, pass `--rule
+  unlogged-err-return --rule unlogged-err-raise`; add `--base REV` to judge only the
+  lines a change adds.
+- `lgwks_ast`: `unlogged-err-return` no longer judges a `const fn`, where no log can run.
+- `lgwks_ast`: `ALLOW-SILENCE` reports a lint silenced inside a macro repetition (`$(
+  #[allow(dead_code)] fn $name() {} )*`), which it passed before.
+- `lgwks_ast`: `lgwks-ast scan --base REV` finds a file however its path is spelled, and
+  refuses one outside the working directory (exit 2). Before, it passed both unread.
+- `lgwks_ast`: `Rule::OPT_IN` holds three rules, so its type is now `[Rule; 3]`.
+- `lgwks_ast`: a scan that cannot read a `Cargo.toml` it walks exits 2 whatever rules are
+  selected, because the manifest names the crate roots.
+- **Fixed (`lgwks_deps`):** the repository gates (`ci-local`, `check-std-first`,
+  `check-docs`, `check-doc-citations`, `check-requirements`) refuse a directory they
+  cannot list and name it. Before, some of them scanned nothing and passed. An optional
+  directory still counts as empty when it does not exist, and a plain file in `crates/`
+  is no fault (#1270).
+- **Fixed (`lgwks_deps`):** a TOML line the gates cannot read is refused by file and
+  line; it was skipped. A bare value must be a TOML number, boolean or date-time, so
+  `required = False` and `required = 0false` in `scripts/gate-lanes.toml` are refused. A
+  quoted header such as `[["lane"]]` names the same table as `[[lane]]`; it was passed
+  over. `catalog::read` and `catalog::check` report an unreadable line as the new
+  `CatalogError::Malformed` (#1270).
+- **Fixed (`lgwks_deps`):** the `unwrap-scan` lane and `check-std-first` read raw C
+  strings (`cr#"..."#`) as text, so one can no longer hide code from them. They tell a
+  `#!` shell line from an attribute as rustc does. A comment or literal that never closes
+  is refused by its line (#1270).
 
 ## lgwks_runtime 0.3.0 / lgwks_std 8.3.0
 
