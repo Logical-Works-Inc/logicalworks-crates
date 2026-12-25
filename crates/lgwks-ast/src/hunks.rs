@@ -3,8 +3,8 @@
 //!
 //! A gate that holds a change to a bar the older text does not meet yet judges
 //! only the lines the change wrote. `check-docs --base` does it for prose and
-//! `lgwks-ast scan --base` for the missing-example rule; both read the change
-//! here, so the two cannot disagree about which lines it added.
+//! `lgwks-ast scan --base` for the opt-in rules; both read the change here, so
+//! the two cannot disagree about which lines it added.
 
 use std::collections::BTreeMap;
 use std::io;

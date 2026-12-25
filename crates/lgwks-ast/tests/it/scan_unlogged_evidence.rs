@@ -23,7 +23,7 @@
 
 #![cfg(feature = "scan")]
 
-use lgwks_ast::scan::{Hit, ScanError, scan_source};
+use lgwks_ast::scan::{Hit, Rule, ScanError, scan_source, scan_source_with};
 
 /// Propagates a failure with `?` rather than aborting the run.
 type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -142,6 +142,63 @@ fn the_log_must_carry_the_error() -> TestResult {
     for (source, expected) in EVIDENCE_CASES {
         let hits = scan(source)?;
         assert_eq!(unlogged_lines(&hits), expected, "{source:?} -> {hits:?}");
+    }
+    Ok(())
+}
+
+/// Failures not spelled `return Err(..)`, and the lines the raise rule reports.
+const RAISE_CASES: [(&str, &[usize]); 9] = [
+    // Each of two values a `cfg` chooses between is an ending.
+    (
+        "fn f() -> Result<(), E> {\n    #[cfg(unix)]\n    {\n        Err(E::A)\n    }\n    #[cfg(not(unix))]\n    {\n        Err(E::B)\n    }\n}\n",
+        &[4, 8],
+    ),
+    // Two arms on one line are two sites, and one log excuses only its own.
+    (
+        "fn f(x: bool) -> Result<(), E> {\n    match x { true => { error!(\"a\"); Err(E::A) } false => Err(E::B) }\n}\n",
+        &[2],
+    ),
+    // A closure logs before the failure it ends in.
+    (
+        "fn f() -> Result<(), E> {\n    step().map_err(|cause| {\n        error!(%cause, \"no step\");\n        E::Step { cause }\n    })\n}\n",
+        &[],
+    ),
+    // So does each branch of one, and a branch that does not is found.
+    (
+        "fn f() -> Result<(), E> {\n    step().map_err(|cause| if cause.is_empty() {\n        E::Empty\n    } else {\n        error!(%cause);\n        E::Step(cause)\n    })?;\n    Ok(())\n}\n",
+        &[3],
+    ),
+    // `return Err(..)` belongs to the other rule.
+    ("fn f() -> Result<(), E> {\n    return Err(E::A);\n}\n", &[]),
+    // An `Err(..)` that is no function's value is not handed to a caller.
+    (
+        "fn f() {\n    let held = Err(E::A);\n    keep(Err(E::B), || Err(E::C));\n    drop(held);\n}\n",
+        &[],
+    ),
+    // A `const fn` cannot log, and a function inside one can.
+    (
+        "const fn f() -> Result<(), E> {\n    fn g() -> Result<(), E> {\n        Err(E::A)\n    }\n    Err(E::B)\n}\n",
+        &[3],
+    ),
+    // Test code owes no log.
+    (
+        "#[test]\nfn t() -> Result<(), E> {\n    Err(E::A)\n}\n",
+        &[],
+    ),
+    // A method's tail is a function's.
+    (
+        "impl T {\n    async fn f(&self) -> Result<(), E> {\n        Err(E::A)\n    }\n}\n",
+        &[3],
+    ),
+];
+
+/// Every row reports exactly the failures the function makes itself.
+#[test]
+fn a_raised_failure_is_read_where_it_is_made() -> TestResult {
+    for (source, lines) in RAISE_CASES {
+        let hits = scan_source_with(source, "test.rs", &[Rule::UnloggedRaise])?;
+        let found: Vec<usize> = hits.iter().map(Hit::line).collect();
+        assert_eq!(found, lines, "{source}");
     }
     Ok(())
 }

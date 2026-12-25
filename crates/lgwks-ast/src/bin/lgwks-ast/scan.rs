@@ -4,6 +4,10 @@
 //! every `Cargo.toml` when ALLOW-SILENCE is among them, and held to the lines
 //! added since `REV` when `--base` names one (ADR 0012).
 //!
+//! The files are scanned as one tree: a file only test-only `mod` declarations
+//! load is test code, and the error rules pass it over (#946). A shipped file the
+//! scan could not read may load any other, so beside one nothing is passed over.
+//!
 //! The five detectors of `lgwks_ast::scan` run through the checked parse, so a
 //! file past the byte, node, depth or time bound is refused by name and counted,
 //! never passed and never an abort. Nothing stops at the first problem: one run
@@ -17,12 +21,13 @@
 //! `64` (EX_USAGE) is a command line the tool could not read: the caller's
 //! mistake, not the tree's.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
 use std::process::ExitCode;
 
 use lgwks_ast::hunks;
-use lgwks_ast::scan::{Hit, Rule, scan_manifest, scan_source_with};
+use lgwks_ast::scan::{Hit, Rule, scan_tree};
 use lgwks_std::json::Value;
 
 use super::{Wanted, files_under, is_manifest, object, read_bounded};
@@ -127,47 +132,65 @@ impl Counts {
     }
 }
 
-/// Scan one file: read it under the byte bound, then run `rules` over it.
-fn scan_file(path: PathBuf, rules: &[Rule]) -> ScanReading {
-    let outcome = read_bounded(&path)
-        .map_err(|refusal| refusal.to_string())
-        .and_then(|text| {
-            scan_source_with(&text, &path.display().to_string(), rules)
-                .map_err(|refusal| refusal.to_string())
-        });
-    ScanReading { path, outcome }
-}
-
-/// Scan one manifest: read it under the byte bound, then read its lint tables.
+/// Scan every path the walks (or the command line) named as one tree, so a file
+/// only test-only `mod` declarations load is read as test code (#946). A path is
+/// answered in the order it was named, and one already refused stays so.
 ///
-/// A manifest that cannot be read is a refusal, not a pass, for the reason a
-/// source file is: the scan exists to read what silences a lint, and a table it
-/// never saw is one it cannot clear.
-fn scan_manifest_file(path: PathBuf) -> ScanReading {
-    let outcome = read_bounded(&path)
-        .map_err(|refusal| refusal.to_string())
-        .map(|text| scan_manifest(&text));
-    ScanReading { path, outcome }
-}
-
-/// Scan one file the walk (or the command line) named, with the reader that owns
-/// it: a `Cargo.toml` is read for its lint tables and anything else as Rust.
-///
-/// A manifest named on the command line while ALLOW-SILENCE is not selected has
-/// no detector to read it with. It is refused by name, never read as Rust, which
-/// it is not, and never passed unread.
-fn scan_path(path: PathBuf, rules: &[Rule], manifests: bool) -> ScanReading {
-    match (is_manifest(&path), manifests) {
-        (false, _) => scan_file(path, rules),
-        (true, true) => scan_manifest_file(path),
-        (true, false) => ScanReading {
-            outcome: Err(format!(
-                "{} is a manifest, and only ALLOW-SILENCE reads one",
-                path.display()
-            )),
-            path,
-        },
+/// Each file is read under the byte bound, and one that cannot be read is a
+/// refusal, not a pass. The manifests name the crate roots whatever the rules
+/// are, so the scan also reads the nearest one above each root; `manifests` is
+/// whether they are scanned and answered for too.
+fn scan_paths(
+    named: Vec<Result<PathBuf, ScanReading>>,
+    above: Vec<PathBuf>,
+    rules: &[Rule],
+    manifests: bool,
+) -> Vec<ScanReading> {
+    let mut unread = BTreeMap::new();
+    let files = named.iter().flatten().cloned().chain(above).map(|path| {
+        let text = match read_bounded(&path) {
+            Ok(text) => Some(text),
+            Err(refusal) => {
+                unread.insert(path.clone(), refusal.to_string());
+                None
+            }
+        };
+        (path, text)
+    });
+    let mut scanned = scan_tree(files, rules).into_iter();
+    let mut readings = Vec::with_capacity(named.len());
+    for entry in named {
+        let path = match entry {
+            Ok(path) => path,
+            Err(refused) => {
+                readings.push(refused);
+                continue;
+            }
+        };
+        let outcome = match unread.get(&path) {
+            Some(refusal) => Err(refusal.clone()),
+            None => match scanned.next() {
+                Some((_, outcome)) => outcome.map_err(|refusal| refusal.to_string()),
+                None => Err(format!("{}: the scan gave no answer", path.display())),
+            },
+        };
+        if manifests || outcome.is_err() || !is_manifest(&path) {
+            readings.push(ScanReading { path, outcome });
+        }
     }
+    readings
+}
+
+/// The nearest `Cargo.toml` above `root`, when `root` has none of its own: a
+/// scan of `src` alone still learns which of its files are crate roots.
+fn manifest_above(root: &Path) -> Option<PathBuf> {
+    if root.join("Cargo.toml").is_file() {
+        return None;
+    }
+    root.ancestors()
+        .skip(1)
+        .map(|above| above.join("Cargo.toml"))
+        .find(|manifest| manifest.is_file())
 }
 
 /// What a scan judges: the detectors, and the revision whose added lines alone
@@ -183,9 +206,9 @@ pub(super) struct Selection<'a> {
 /// Run `scan` over `roots`: findings on stdout one per line as
 /// `path:line: [rule] evidence`, a refused file on stderr, then the summary.
 ///
-/// Each root is walked once. A manifest is kept by that walk only when
-/// ALLOW-SILENCE is selected, because a manifest carries lint levels and no other
-/// rule reads one; a root that cannot be walked is one refusal naming the root.
+/// Each root is walked once, for sources and manifests. A manifest is judged only
+/// when ALLOW-SILENCE is selected, because no other rule reads one; a root that
+/// cannot be walked is one refusal naming the root.
 /// With a base, a finding off the lines the change added is dropped, and a base
 /// git cannot read is one refusal naming it: the scan never passes a change it
 /// could not measure.
@@ -198,20 +221,33 @@ pub(super) fn run(
 ) -> io::Result<ExitCode> {
     let rules = selection.rules;
     let manifests = rules.contains(&Rule::AllowSilence);
-    let mut readings = Vec::new();
+    let mut named = Vec::new();
     for root in roots {
-        match files_under(root, Wanted::Scan { manifests }) {
-            Ok(files) => readings.extend(
-                files
-                    .into_iter()
-                    .map(|path| scan_path(path, rules, manifests)),
-            ),
-            Err(error) => readings.push(ScanReading {
+        // Only ALLOW-SILENCE reads a manifest, so one named by itself without
+        // it is refused: never read as Rust, and never passed unread.
+        if !manifests && is_manifest(root) && root.is_file() {
+            named.push(Err(ScanReading {
+                outcome: Err(format!(
+                    "{} is a manifest, and only ALLOW-SILENCE reads one",
+                    root.display()
+                )),
+                path: root.clone(),
+            }));
+            continue;
+        }
+        match files_under(root, Wanted::Scan) {
+            Ok(files) => named.extend(files.into_iter().map(Ok)),
+            Err(error) => named.push(Err(ScanReading {
                 path: root.clone(),
                 outcome: Err(error.to_string()),
-            }),
+            })),
         }
     }
+    let above: BTreeSet<PathBuf> = roots
+        .iter()
+        .filter_map(|root| manifest_above(root))
+        .collect();
+    let mut readings = scan_paths(named, above.into_iter().collect(), rules, manifests);
     if let Some(base) = selection.base {
         keep_added(base, &mut readings);
     }

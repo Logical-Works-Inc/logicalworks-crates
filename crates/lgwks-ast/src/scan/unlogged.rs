@@ -1,8 +1,24 @@
-//! Detector unlogged-err-return: a `return Err(..)` in production code that no
-//! log statement runs before.
+//! Detectors unlogged-err-return and unlogged-err-raise: a failure production
+//! code makes and hands to its caller, that no log statement runs before.
+//!
+//! The first rule reads `return Err(..)`. The second reads the other spellings
+//! (#946, ADR 0135), by the same evidence:
+//!
+//! - `Err(..)?`;
+//! - an `Err(..)` the function ends in, through the last expression of blocks
+//!   and the branches of `if` and `match`, or the same under a `return`;
+//! - a `.map_err(..)` in one of those places, or under a `?`, whose argument
+//!   builds a failure: a constructor (`E::Io`), or a closure that ends in one
+//!   (`|cause| E::Io { cause }`, `E::Io(..)`, `format!(..)`).
+//!
+//! `?` on a call is not a site: the callee made the failure and logs it. Nor is
+//! a `.map_err(..)` that calls a function (`|cause| refused(cause)`, `E::from`),
+//! for the same reason. Neither rule asks anything of a `const fn`, where no log
+//! can run. What a macro's arguments hold, what a closure or an `async` block
+//! ends in, and a failure `.ok_or(..)` makes are not read.
 //!
 //! The evidence is a log *statement* that runs unconditionally on the way into
-//! the return — earlier in the same block, or in an enclosing block before the
+//! the failure — earlier in the same block, or in an enclosing block before the
 //! statement that encloses the return — and that says something about the
 //! failure it precedes (#699): it names a value the error carries, or it carries
 //! context of its own beyond a bare message. `eprintln!("zero"); return Err(e);`
@@ -34,7 +50,7 @@
 //! place before the return leaves the return unevidenced, and an unevidenced
 //! return is reported.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use tree_sitter::Node;
 
@@ -68,25 +84,220 @@ const NOT_VALUES: &[&str] = &[
 /// name, and a stable snippet keeps that mapping total across every hit.
 const SNIPPET: &str = "return Err(...) with no log emission that runs before it — the caller sees only a value, not a signal. Log the error with enough context to diagnose it. Wording, line wrapping, and formatting do not matter: the check reads parsed statements, never physical lines.";
 
-/// Runs the unlogged-error detector over a whole file.
+/// The evidence text of the raise rule.
+const RAISE_SNIPPET: &str = "a failure this function makes (Err(...)?, a tail Err(...), or a .map_err(...) that builds one) with no log emission that runs before it — the caller sees only a value, not a signal. Log the error with enough context to diagnose it; a closure logs before the value it ends in.";
+
+/// One rule's name, its evidence text, and the failures it reads.
+struct Spelling<'t> {
+    /// The rule name its findings carry.
+    rule: &'static str,
+    /// The evidence text.
+    snippet: &'static str,
+    /// Each site by the id of its node.
+    sites: BTreeMap<usize, Site<'t>>,
+}
+
+/// A failure handed to the caller.
+#[derive(Clone, Copy)]
+struct Site<'t> {
+    /// The node that makes the failure, read for the values it carries.
+    failure: Node<'t>,
+    /// The line reported.
+    line: usize,
+    /// What the evidence is held by: the line for a `return Err(..)`, and the
+    /// node for every other spelling, where one line may hold several.
+    key: usize,
+}
+
+/// Runs unlogged-err-return over a whole file.
+pub(super) fn returned(source: &str, root: Node<'_>, hits: &mut Vec<Hit>) {
+    let mut sites = BTreeMap::new();
+    super::each_node(root, |node| {
+        if let Some((failure, line)) = err_return(source, node) {
+            let key = line;
+            sites.insert(node.id(), Site { failure, line, key });
+        }
+    });
+    let spelling = Spelling {
+        rule: "unlogged-err-return",
+        snippet: SNIPPET,
+        sites,
+    };
+    detect(source, root, &spelling, hits);
+}
+
+/// Runs unlogged-err-raise over a whole file.
+pub(super) fn raised(source: &str, root: Node<'_>, hits: &mut Vec<Hit>) {
+    let mut sites = BTreeMap::new();
+    super::each_node(root, |node| {
+        let given = match node.kind() {
+            "function_item" => node.by_field("body"),
+            "return_expression" if err_return(source, node).is_none() => value_of(node),
+            "try_expression" => value_of(node),
+            _ => None,
+        };
+        for value in given.into_iter().flat_map(endings) {
+            for failure in failures(source, value) {
+                let (line, key) = (syntax::line(failure), failure.id());
+                sites.insert(key, Site { failure, line, key });
+            }
+        }
+    });
+    let spelling = Spelling {
+        rule: "unlogged-err-raise",
+        snippet: RAISE_SNIPPET,
+        sites,
+    };
+    detect(source, root, &spelling, hits);
+}
+
+/// Report every site of one spelling that no log runs before.
 ///
-/// The evidence set is computed once up front and shared with every return the
-/// second walk visits, so the two passes cannot disagree about which returns are
-/// already explained.
-pub(super) fn detect(source: &str, root: Node<'_>, hits: &mut Vec<Hit>) {
+/// The evidence set is computed once up front and shared with every site the
+/// second walk visits, so the two passes cannot disagree about which failures
+/// are already explained.
+fn detect<'t>(source: &str, root: Node<'t>, spelling: &Spelling<'t>, hits: &mut Vec<Hit>) {
+    if spelling.sites.is_empty() {
+        return;
+    }
     let mut evidence = EvidenceWalker {
         source,
+        sites: &spelling.sites,
         evidenced: BTreeSet::new(),
         logs: Vec::new(),
     };
     evidence.walk(root);
-    let mut walker = ErrReturnWalker {
+    let mut walker = SiteWalker {
         source,
+        spelling,
         hits,
         test_scopes: Vec::new(),
+        in_const_fn: false,
         evidenced: &evidence.evidenced,
     };
     walker.walk(root);
+}
+
+/// The value a `return` or a `?` is given.
+fn value_of(node: Node<'_>) -> Option<Node<'_>> {
+    syntax::named_kids(node).into_iter().next()
+}
+
+/// The expressions `value` can end in: itself, or what the last expression of
+/// its blocks and the branches of its `if`s and `match`es end in. An expression
+/// statement with no `;` before the last one is an ending too, because only a
+/// `cfg` on each lets a value stand there.
+fn endings(value: Node<'_>) -> Vec<Node<'_>> {
+    let mut found = Vec::new();
+    let mut pending = vec![value];
+    while let Some(node) = pending.pop() {
+        match node.kind() {
+            "block" => {
+                let mut statements = syntax::named_kids(node);
+                statements.retain(|statement| !is_not_statement(*statement));
+                let last = statements.last().copied();
+                pending.extend(statements.into_iter().filter(|statement| {
+                    statement.kind() == "expression_statement"
+                        || last.is_some_and(|last| last.id() == statement.id())
+                }));
+            }
+            "expression_statement" => {
+                let dropped = syntax::kids(node)
+                    .last()
+                    .is_some_and(|end| end.kind() == ";");
+                if !dropped {
+                    pending.extend(syntax::named_kids(node));
+                }
+            }
+            "if_expression" => {
+                pending.extend(node.by_field("consequence"));
+                pending.extend(node.by_field("alternative"));
+            }
+            "match_expression" => pending.extend(node.by_field("body")),
+            "match_arm" => pending.extend(node.by_field("value")),
+            "else_clause" | "match_block" | "unsafe_block" | "parenthesized_expression" => {
+                pending.extend(syntax::named_kids(node));
+            }
+            _ => found.push(node),
+        }
+    }
+    found
+}
+
+/// The failures an ending makes: an `Err(..)` is one, and so is each a
+/// `.map_err(..)` builds.
+fn failures<'t>(source: &str, ending: Node<'t>) -> Vec<Node<'t>> {
+    if err_call(source, ending).is_some() {
+        return vec![ending];
+    }
+    let Some(argument) = map_err_argument(source, ending) else {
+        return Vec::new();
+    };
+    let mut made = match argument.kind() {
+        "closure_expression" => match argument.by_field("body") {
+            Some(body) => endings(body),
+            None => Vec::new(),
+        },
+        _ => vec![argument],
+    };
+    made.retain(|value| builds(source, *value));
+    made
+}
+
+/// The argument of a `.map_err(..)` call.
+fn map_err_argument<'t>(source: &str, node: Node<'t>) -> Option<Node<'t>> {
+    if node.kind() != "call_expression" {
+        return None;
+    }
+    let mut method = node.by_field("function")?;
+    if method.kind() == "generic_function" {
+        method = method.by_field("function")?;
+    }
+    let name = method.by_field("field")?;
+    if syntax::text(source, name) != "map_err" {
+        return None;
+    }
+    syntax::named_kids(node.by_field("arguments")?)
+        .into_iter()
+        .next()
+}
+
+/// Whether an expression builds a value here and not in a function it calls: a
+/// struct, a variant with or without its fields, a `format!` or a string, and
+/// any of them through `.into()`, `.to_owned()` or `.to_string()`.
+fn builds(source: &str, value: Node<'_>) -> bool {
+    match value.kind() {
+        "struct_expression" | "string_literal" | "raw_string_literal" => true,
+        "identifier" | "scoped_identifier" => is_constructor(source, value),
+        "macro_invocation" => value
+            .by_field("macro")
+            .and_then(|name| Path::of(source, name))
+            .is_some_and(|path| path.last() == Some("format")),
+        "call_expression" => value.by_field("function").is_some_and(|callee| {
+            if callee.kind() != "field_expression" {
+                return is_constructor(source, callee);
+            }
+            let converts = callee.by_field("field").is_some_and(|method| {
+                matches!(
+                    syntax::text(source, method),
+                    "into" | "to_owned" | "to_string"
+                )
+            });
+            converts
+                && callee
+                    .by_field("value")
+                    .is_some_and(|receiver| builds(source, receiver))
+        }),
+        _ => false,
+    }
+}
+
+/// Whether a path names a type or a variant, by the case of its last segment.
+fn is_constructor(source: &str, path: Node<'_>) -> bool {
+    Path::of(source, path).is_some_and(|path| {
+        path.last()
+            .is_some_and(|name| name.starts_with(char::is_uppercase))
+    })
 }
 
 /// The kinds that are not statements of a block: attributes, its label, and a
@@ -113,17 +324,32 @@ fn callee_name<'s>(source: &'s str, function: Node<'_>) -> Option<&'s str> {
     }
 }
 
-/// The line of a `return Err(..)` expression, and `None` for any other node.
-fn err_return_line(source: &str, node: Node<'_>) -> Option<usize> {
+/// `node` when it is a direct `Err(..)` construction.
+fn err_call<'t>(source: &str, node: Node<'t>) -> Option<Node<'t>> {
+    if node.kind() != "call_expression" {
+        return None;
+    }
+    let function = node.by_field("function")?;
+    (callee_name(source, function) == Some("Err")).then_some(node)
+}
+
+/// The `Err(..)` of a `return Err(..)` expression and the line it is reported
+/// on, and `None` for any other node.
+fn err_return<'t>(source: &str, node: Node<'t>) -> Option<(Node<'t>, usize)> {
     if node.kind() != "return_expression" {
         return None;
     }
-    let value = syntax::named_kids(node).into_iter().next()?;
-    if value.kind() != "call_expression" {
-        return None;
-    }
-    let function = value.by_field("function")?;
-    (callee_name(source, function) == Some("Err")).then(|| return_line(node))
+    let call = err_call(source, value_of(node)?)?;
+    Some((call, return_line(node)))
+}
+
+/// Whether a function item is a `const fn`.
+fn is_const_fn(function: Node<'_>) -> bool {
+    syntax::kids(function)
+        .into_iter()
+        .filter(|kid| kid.kind() == "function_modifiers")
+        .flat_map(syntax::kids)
+        .any(|modifier| modifier.kind() == "const")
 }
 
 /// The line a `return` expression starts on, which is where its first outer
@@ -369,23 +595,17 @@ fn is_a_name(node: Node<'_>) -> bool {
     }
 }
 
-/// The identifiers a `return Err(..)` carries to its caller, in source order.
+/// The identifiers a failure carries to the caller, in source order.
 ///
 /// A type and a variant are not a carried value (`E`, `Flat`, `Refusal`), a field
 /// name is the label on a value rather than the value, and a callee or a macro is
 /// a name, so only identifiers that begin a value's name — lowercase or `_`, the
-/// Rust spelling of a binding — are returned. A return that carries none
+/// Rust spelling of a binding — are returned. A failure that carries none
 /// (`Err(E::Flat)`, `Err("denied")`) has nothing a log could name, and the caller
 /// treats the log itself as the signal.
-fn carried(source: &str, node: Node<'_>) -> Vec<String> {
-    let Some(value) = syntax::named_kids(node).into_iter().next() else {
-        return Vec::new();
-    };
-    let Some(arguments) = value.by_field("arguments") else {
-        return Vec::new();
-    };
+fn carried(source: &str, failure: Node<'_>) -> Vec<String> {
     let mut names: Vec<String> = Vec::new();
-    super::each_node(arguments, |child| {
+    super::each_node(failure, |child| {
         if child.kind() != "identifier" || is_a_name(child) {
             return;
         }
@@ -400,32 +620,31 @@ fn carried(source: &str, node: Node<'_>) -> Vec<String> {
 }
 
 /// Visit state for the evidence pass.
-struct EvidenceWalker<'a> {
+struct EvidenceWalker<'a, 's> {
     /// The text the tree was parsed from.
-    source: &'a str,
-    /// Lines of `return Err(..)` expressions a log has already run before.
+    source: &'s str,
+    /// The failures to judge, by node id.
+    sites: &'s BTreeMap<usize, Site<'a>>,
+    /// Keys of the sites a log has already run before.
     evidenced: BTreeSet<usize>,
     /// Every log statement that certainly runs before the node currently being
     /// visited, on every path that reaches it, with the values it names and
     /// whether it carries context. A stack rather than a flag, because the
-    /// evidence a return needs is what the log says: it has to say something
+    /// evidence a failure needs is what the log says: it has to say something
     /// about the value the error carries (#699).
     logs: Vec<SeenLog>,
 }
 
-impl<'a> EvidenceWalker<'a> {
+impl<'a> EvidenceWalker<'a, '_> {
     /// Visit a node and everything under it.
     fn walk(&mut self, node: Node<'a>) {
+        if let Some(site) = self.sites.get(&node.id())
+            && self.observed(site.failure)
+        {
+            self.evidenced.insert(site.key);
+        }
         match node.kind() {
             "block" => self.walk_block(node),
-            "return_expression" => {
-                if let Some(line) = err_return_line(self.source, node)
-                    && self.observed(node)
-                {
-                    self.evidenced.insert(line);
-                }
-                self.walk_children(node);
-            }
             // A function body starts with no evidence: an enclosing block's log
             // did not run inside a function that may be called from anywhere. A
             // trait's default method is no exception in the source it is written
@@ -447,18 +666,18 @@ impl<'a> EvidenceWalker<'a> {
         }
     }
 
-    /// Whether a log already on this path carries what this return emits.
+    /// Whether a log already on this path carries what this failure does.
     ///
     /// An error with no carried value has nothing for a log to name, so the log
     /// is the whole signal. An error that carries values is observed when either
     /// a log names one of them, or a log carries context of its own beyond a bare
     /// message: `debug!(index, "..")` says which frame failed, while
     /// `eprintln!("zero")` says nothing about the failure it precedes.
-    fn observed(&self, node: Node<'_>) -> bool {
+    fn observed(&self, failure: Node<'_>) -> bool {
         if self.logs.is_empty() {
             return false;
         }
-        let carried = carried(self.source, node);
+        let carried = carried(self.source, failure);
         if carried.is_empty() {
             return true;
         }
@@ -488,9 +707,11 @@ impl<'a> EvidenceWalker<'a> {
 }
 
 /// Walker state for the reporting pass.
-struct ErrReturnWalker<'a> {
+struct SiteWalker<'a, 't> {
     /// The text the tree was parsed from.
     source: &'a str,
+    /// The rule that reports, and the failures it reads.
+    spelling: &'a Spelling<'t>,
     /// Findings accumulated during the walk, in visit order.
     hits: &'a mut Vec<Hit>,
     /// One entry per enclosing function, `true` when that function is test-only.
@@ -498,18 +719,28 @@ struct ErrReturnWalker<'a> {
     /// needed because an inner non-test fn inside a test module is still test
     /// code, and an inner test helper inside a production fn is still exempt.
     test_scopes: Vec<bool>,
-    /// Lines whose `return Err(..)` a log statement runs before.
+    /// Whether the innermost function is a `const fn`, where no log can run.
+    in_const_fn: bool,
+    /// Keys of the sites a log statement runs before.
     evidenced: &'a BTreeSet<usize>,
 }
 
-impl ErrReturnWalker<'_> {
+impl SiteWalker<'_, '_> {
     /// Visit a node and everything under it.
     fn walk(&mut self, node: Node<'_>) {
+        self.check(node);
         match node.kind() {
-            "function_item" if !syntax::is_in_trait(node) => {
-                self.open_scope(cfg::is_test_or_helper(self.source, node));
-                self.walk_children(node);
-                self.test_scopes.pop();
+            "function_item" => {
+                let outer = self.in_const_fn;
+                self.in_const_fn = is_const_fn(node);
+                if syntax::is_in_trait(node) {
+                    self.walk_children(node);
+                } else {
+                    self.open_scope(cfg::is_test_or_helper(self.source, node));
+                    self.walk_children(node);
+                    self.test_scopes.pop();
+                }
+                self.in_const_fn = outer;
             }
             // A module under a `cfg` that cannot hold outside `test` is test
             // code for every item it holds: the exemption is a scope, not a
@@ -518,10 +749,6 @@ impl ErrReturnWalker<'_> {
                 self.open_scope(cfg::is_test_item(self.source, node));
                 self.walk_children(node);
                 self.test_scopes.pop();
-            }
-            "return_expression" => {
-                self.check(node);
-                self.walk_children(node);
             }
             _ => self.walk_children(node),
         }
@@ -542,19 +769,20 @@ impl ErrReturnWalker<'_> {
         }
     }
 
-    /// Records a finding when a `return Err(..)` in production code has no log
-    /// emission that runs before it. A return outside any function (a `const`
+    /// Records a finding when a failure production code hands over has no log
+    /// emission that runs before it. One outside any function (a `const`
     /// initializer, say) is not in a disabled scope.
     fn check(&mut self, node: Node<'_>) {
-        if self.test_scopes.last().copied() == Some(true) {
+        if self.in_const_fn || self.test_scopes.last().copied() == Some(true) {
             return;
         }
-        let Some(line) = err_return_line(self.source, node) else {
+        let Some(site) = self.spelling.sites.get(&node.id()) else {
             return;
         };
-        if !self.evidenced.contains(&line) {
+        if !self.evidenced.contains(&site.key) {
+            let snippet = self.spelling.snippet.to_owned();
             self.hits
-                .push(Hit::new("unlogged-err-return", line, SNIPPET.to_owned()));
+                .push(Hit::new(self.spelling.rule, site.line, snippet));
         }
     }
 }

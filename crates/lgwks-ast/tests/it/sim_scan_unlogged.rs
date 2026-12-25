@@ -1,6 +1,11 @@
-//! Deterministic simulation of the evidence rule of unlogged-err-return:
-//! generated functions held to a model written from the rule's contract rather
-//! than from the detector (#699).
+//! Deterministic simulation of the evidence rule of unlogged-err-return and
+//! unlogged-err-raise: generated functions held to a model written from the
+//! rules' contract rather than from the detector (#699, #946).
+//!
+//! A failure the function makes is spelled in many ways, and every one is judged
+//! alike: `return Err(..)` by the first rule, any other by the second. A failure
+//! a callee made (`step()?`, `.map_err(refused)?`) is never a finding, and
+//! neither is one in a `const fn`, where no log can run.
 //!
 //! The model is three statements. A `return Err(..)` is evidenced only by a log
 //! statement that runs on the way into it: in its own block before it, or in an
@@ -99,17 +104,65 @@ static OTHERS: [&str; 6] = [
     "catalog::emit!(\"x\");",
 ];
 
-/// The returns a generated function ends in, with the values each carries.
-static RETURNS: [(&str, &[&str]); 3] = [
-    ("return Err(e);", &["e"]),
-    ("return Err(E::Wrapped(e));", &["e"]),
-    ("return Err(E::Flat);", &[]),
+/// The failures a generated function makes, with the values each carries.
+static ERRORS: [(&str, &[&str]); 3] = [("e", &["e"]), ("E::Wrapped(e)", &["e"]), ("E::Flat", &[])];
+
+/// How a generated function hands a failure back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Shape {
+    /// `return Err(..);`
+    Return,
+    /// `Err(..)?;`
+    Raise,
+    /// `Err(..)` as the value the function, or its last `if`, ends in.
+    Tail,
+    /// `match flag { .. => Err(..) }` as that value.
+    Arm,
+    /// `return match flag { .. => Err(..) };`
+    ReturnedArm,
+    /// `step().map_err(..)?;` with a closure or a constructor.
+    Map,
+    /// A failure a callee made.
+    Callee,
+}
+
+/// Every shape, for the generator's draw.
+static SHAPES: [Shape; 7] = [
+    Shape::Return,
+    Shape::Raise,
+    Shape::Tail,
+    Shape::Arm,
+    Shape::ReturnedArm,
+    Shape::Map,
+    Shape::Callee,
+];
+
+/// What a `.map_err(..)` is given to build a failure from, with the values that
+/// failure carries.
+static BUILDERS: [(&str, &[&str]); 4] = [
+    ("E::Wrapped", &[]),
+    ("|_| E::Flat", &[]),
+    ("|e| E::Named { e }", &["e"]),
+    ("|_| { drop(1); format!(\"no {e}\").into() }", &[]),
+];
+
+/// A callee's failure, handed on with or without a conversion.
+static CALLEES: [&str; 5] = [
+    "step()?;",
+    "step().map_err(refused)?;",
+    "step().map_err(|cause| refused(cause))?;",
+    "step().map_err(E::from)?;",
+    "let value = step().map_err(|cause| cause.to_string())?;",
 ];
 
 /// One generated function: its text and the lines the model expects a finding on.
 struct Program {
     /// The file's text.
     text: String,
+    /// The rule that owns the finding.
+    rule: Rule,
+    /// How the failure is spelled.
+    shape: Shape,
     /// The finding lines, ascending.
     expected: Vec<usize>,
     /// Whether a log was on the path to the return.
@@ -190,7 +243,12 @@ fn statement(
 fn generate(seed: u64) -> Result<Program, Box<dyn Error>> {
     let mut rng = Rng::new(seed);
     let mut out = Builder::default();
-    out.push(0, "fn f(flag: bool) -> Result<(), E> {");
+    let constant = rng.below(8) == 0;
+    let qualifier = if constant { "const " } else { "" };
+    out.push(
+        0,
+        &format!("{qualifier}fn f(flag: bool) -> Result<(), E> {{"),
+    );
     out.push(1, "let e = E::Flat;");
     let mut path: Vec<&'static Log> = Vec::new();
     for _ in 0..rng.between(0, 4) {
@@ -204,35 +262,82 @@ fn generate(seed: u64) -> Result<Program, Box<dyn Error>> {
             statement(&mut rng, &mut out, indent, &mut path)?;
         }
     }
-    let &(text, carried) = rng.pick_named("returns", &RETURNS)?;
-    let line = out.push(indent, text);
-    if nested {
+    let shape = *rng.pick_named("shapes", &SHAPES)?;
+    let &(error, mut carried) = rng.pick_named("errors", &ERRORS)?;
+    let line = match shape {
+        Shape::Return => out.push(indent, &format!("return Err({error});")),
+        Shape::Raise => out.push(indent, &format!("Err({error})?;")),
+        Shape::Tail => out.push(indent, &format!("Err({error})")),
+        Shape::Arm | Shape::ReturnedArm => {
+            let returned = shape == Shape::ReturnedArm;
+            out.push(
+                indent,
+                if returned {
+                    "return match flag {"
+                } else {
+                    "match flag {"
+                },
+            );
+            out.push(indent.saturating_add(1), "true => Ok(()),");
+            let line = out.push(indent.saturating_add(1), &format!("false => Err({error}),"));
+            out.push(indent, if returned { "};" } else { "}" });
+            line
+        }
+        Shape::Map => {
+            let &(builder, values) = rng.pick_named("builders", &BUILDERS)?;
+            carried = values;
+            out.push(indent, &format!("step().map_err({builder})?;"))
+        }
+        Shape::Callee => out.push(indent, rng.pick_named("callees", &CALLEES)?),
+    };
+    let is_value = matches!(shape, Shape::Tail | Shape::Arm);
+    if nested && is_value {
+        // The `if` is the function's value, so nothing may follow it.
+        out.push(1, "} else {");
+        out.push(2, "Ok(())");
         out.push(1, "}");
+    } else {
+        if nested {
+            out.push(1, "}");
+        }
+        if !is_value {
+            out.push(1, "Ok(())");
+        }
     }
-    out.push(1, "Ok(())");
     out.push(0, "}");
     let had_logs = !path.is_empty();
-    let expected = if evidenced(&path, carried) {
-        Vec::new()
-    } else {
-        vec![line]
-    };
+    let excused = constant || shape == Shape::Callee || evidenced(&path, carried);
+    let expected = if excused { Vec::new() } else { vec![line] };
     Ok(Program {
         text: out.text,
+        rule: match shape {
+            Shape::Return => Rule::UnloggedError,
+            Shape::Raise
+            | Shape::Tail
+            | Shape::Arm
+            | Shape::ReturnedArm
+            | Shape::Map
+            | Shape::Callee => Rule::UnloggedRaise,
+        },
+        shape,
         expected,
         had_logs,
     })
 }
 
-/// The lines the detector reports for `text`, with no other rule running.
-fn scanned(text: &str) -> Result<Vec<usize>, Box<dyn Error>> {
-    let hits = scan_source_with(text, "sim.rs", &[Rule::UnloggedError])?;
+/// The lines the two rules report for `text`, each by the rule that owns it.
+fn scanned(text: &str, owner: Rule) -> Result<Vec<usize>, Box<dyn Error>> {
+    let rules = [Rule::UnloggedError, Rule::UnloggedRaise];
+    let hits = scan_source_with(text, "sim.rs", &rules)?;
+    for hit in &hits {
+        assert_eq!(hit.rule(), owner.name(), "{text}");
+    }
     Ok(hits.iter().map(|hit| hit.line()).collect())
 }
 
 /// Scans one generated function and refuses any disagreement with the model.
 fn agree(seed: u64, program: &Program) -> Result<Vec<usize>, Box<dyn Error>> {
-    let observed = scanned(&program.text)?;
+    let observed = scanned(&program.text, program.rule)?;
     if observed == program.expected {
         return Ok(observed);
     }
@@ -267,6 +372,7 @@ fn an_unlogged_return_is_found_as_the_model_finds_it() -> Result<(), Box<dyn Err
     let mut cleared = 0_usize;
     let mut reported = 0_usize;
     let mut misread = 0_usize;
+    let mut shapes: BTreeMap<String, usize> = BTreeMap::new();
     for index in 0..SEEDS {
         let seed = seed_of(index);
         let program = generate(seed)?;
@@ -274,6 +380,8 @@ fn an_unlogged_return_is_found_as_the_model_finds_it() -> Result<(), Box<dyn Err
         if found.is_empty() {
             cleared = cleared.saturating_add(1);
         } else {
+            let seen = shapes.entry(format!("{:?}", program.shape)).or_default();
+            *seen = seen.saturating_add(1);
             reported = reported.saturating_add(1);
             if program.had_logs {
                 // A log was on the path and still did not excuse the return.
@@ -288,6 +396,11 @@ fn an_unlogged_return_is_found_as_the_model_finds_it() -> Result<(), Box<dyn Err
     }
     assert!(cleared > 0, "the sweep reached an evidenced return");
     assert!(reported > 0, "the sweep reached an unevidenced return");
+    assert_eq!(
+        shapes.len(),
+        SHAPES.len().saturating_sub(1),
+        "every shape but a callee's was reported: {shapes:?}"
+    );
     assert!(
         misread > 0,
         "the sweep reached a log that is not evidence for the return it precedes"
@@ -303,7 +416,7 @@ fn one_line_or_many_the_verdict_is_the_same() -> Result<(), Box<dyn Error>> {
         let seed = seed_of(index ^ 0x0d0d);
         let program = generate(seed)?;
         let wrapped = program.text.replace('\n', " ");
-        let found = scanned(&wrapped)?;
+        let found = scanned(&wrapped, program.rule)?;
         assert_eq!(
             found.len(),
             program.expected.len(),
@@ -330,7 +443,8 @@ fn two_tenants_scan_their_own_functions() -> Result<(), Box<dyn Error>> {
             let program = &entry.1;
             handles.push(scope.spawn(move || -> Result<(), String> {
                 for _ in 0..8 {
-                    let observed = scanned(&program.text).map_err(|failure| failure.to_string())?;
+                    let observed = scanned(&program.text, program.rule)
+                        .map_err(|failure| failure.to_string())?;
                     if observed != program.expected {
                         return Err(format!("seed {seed:#x}: {observed:?}"));
                     }
