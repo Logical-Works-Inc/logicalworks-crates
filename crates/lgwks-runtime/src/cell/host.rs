@@ -417,6 +417,13 @@ impl<C: Cell> CellHost<C> {
             .is_some_and(|mailbox| mailbox.is_awaited())
     }
 
+    /// Whether the owed lane beside `tenant`'s mailbox holds anything.
+    #[cfg(test)]
+    pub(crate) fn is_owing(&self, tenant: &str) -> bool {
+        self.mailbox_of(tenant)
+            .is_some_and(|mailbox| mailbox.is_owing())
+    }
+
     /// Whether `tenant`'s mailbox is closed, which the host refuses before.
     #[cfg(test)]
     pub(crate) fn is_closed(&self, tenant: &str) -> bool {

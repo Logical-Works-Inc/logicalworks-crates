@@ -356,8 +356,15 @@ fn sim_effects_order_an_answer_stays_behind_the_refusal_before_it() -> Outcome {
     while !host.is_awaited("ordered") {
         std::thread::yield_now();
     }
+    // Every refusal is out and the worker is held, so this shows where they went. What
+    // is heard below would not: the worker may empty the lane before "two" is queued.
+    let aside = host.is_owing("ordered");
     worker.open()?;
     answered(&stalled)?;
+    assert!(
+        !aside,
+        "a lost answer's refusal left its place in the mailbox"
+    );
     settled(&*host);
     assert_eq!(heard(&host, "ordered")?, "refused app.answer|two");
     host.close();
