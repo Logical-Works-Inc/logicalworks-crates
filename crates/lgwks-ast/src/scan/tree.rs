@@ -150,13 +150,16 @@ fn unescaped(text: &str) -> String {
 }
 
 /// Whether the text before a string of a manifest makes it the value of a `path`
-/// or a `build`. A quoted key is the string before that.
+/// or a `build`, whichever table that is in. A quoted key is the string before
+/// that. A longer key that ends in one of the two (`config-path`) is another.
 fn is_target(earlier: &str, before: &str) -> bool {
     let Some(key) = before.trim_end().strip_suffix('=').map(str::trim_end) else {
         return false;
     };
     let key = if key.is_empty() { earlier } else { key };
-    key.ends_with("path") || key.ends_with("build")
+    let bare = |letter: char| letter.is_alphanumeric() || matches!(letter, '-' | '_');
+    let name = key.rsplit(|letter| !bare(letter)).next();
+    matches!(name, Some("path" | "build"))
 }
 
 /// The files of one scan and what each loads, by [`Tree::key`].
@@ -426,6 +429,9 @@ impl Tree {
     /// declarations reach beyond them.
     fn settle<'t>(&'t self, seeds: &BTreeSet<&'t Path>) -> (Modules<'t>, Modules<'t>) {
         let named = self.by_name();
+        // What a name loads does not depend on the file that names it, so each
+        // is followed once however many macros hold it.
+        let mut followed: BTreeSet<&String> = BTreeSet::new();
         let mut shipped = Modules::new();
         let mut pending: Vec<Module<'t>> = Vec::new();
         for &seed in seeds {
@@ -445,6 +451,9 @@ impl Tree {
                 pending.extend(self.held(load.from(module.1)));
             }
             for name in reading.names.keys().flatten() {
+                if !followed.insert(name) {
+                    continue;
+                }
                 for &file in named.get(name).into_iter().flatten() {
                     pending.extend([(file, true), (file, false)]);
                 }

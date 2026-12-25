@@ -115,6 +115,39 @@ fn a_macro_blinds_the_scan_only_where_it_may_load_a_file() -> TestResult {
     Ok(())
 }
 
+/// A macro from a crate nobody scanned may write `mod t;` from any text that
+/// holds the two words, so only a brace right after the name is a body.
+#[test]
+fn a_brace_after_other_text_is_no_module_body() -> TestResult {
+    for (given, ships) in [
+        ("mod t;", true),
+        ("mod t => { on }", true),
+        ("mod t, { on }", true),
+        ("mod t { }", false),
+    ] {
+        let root = format!("#[cfg(test)]\nmod t;\next::mods! {{ {given} }}\n");
+        let (judged, err) = judges(&[("src/lib.rs", &root)])?;
+        assert_eq!(judged, ships, "{given}\n{err}");
+    }
+    Ok(())
+}
+
+/// The note about a file nobody read is for the rules that pass test code over.
+#[test]
+fn a_rule_that_judges_test_code_has_no_note_to_give() -> TestResult {
+    let tree = Scratch::new("scan-module-note")?;
+    plant(tree.path(), "src/lib.rs", "#[cfg(test)]\nmod t;\n")?;
+    plant(tree.path(), "Cargo.toml", "[lib]\npath = \"src/root.in\"\n")?;
+    plant(tree.path(), "src/root.in", "")?;
+    plant(tree.path(), "src/t.rs", HELPER)?;
+    for (rule, noted) in [("raw-process", false), ("unlogged-err-return", true)] {
+        let run = tool(tree.path(), &["scan", "--rule", rule])?;
+        let (out, err) = text(&run);
+        assert_eq!(err.contains("scan note:"), noted, "{rule}\n{out}{err}");
+    }
+    Ok(())
+}
+
 /// A file a macro names is looked for beside each shipped file, so one the walk
 /// left out is not hidden by another of its name.
 #[cfg(unix)]
@@ -174,6 +207,10 @@ fn every_spelling_of_a_crate_root_in_a_manifest_is_read() -> TestResult {
         ("[package]\nbuild=\"src/root.in\"\n", true),
         (
             "[lib]\npath = \"src/lib.rs\"\n[dependencies]\na = { path = \"src\" }\n",
+            false,
+        ),
+        (
+            "[package.metadata.a]\nconfig-path = \"src/root.in\"\n",
             false,
         ),
         (

@@ -11,10 +11,6 @@ use super::reading::{Reading, written};
 use crate::scan::cfg;
 use crate::scan::syntax::{self, Tok};
 
-/// The most tokens the name of a `mod` and the brace after it take in a macro:
-/// `$`, the name, and the brace where the grammar reads no metavariable.
-const NAME_TOKENS: usize = 3;
-
 /// What the attributes just read say of the `mod` they are above. One that
 /// excuses is held with the number of repetitions around it, because one written
 /// above a repetition is above its first round alone.
@@ -106,14 +102,15 @@ impl<'k> Flat<'k> {
     }
 
     /// Whether the `mod` at `index` has a body, which then loads nothing itself.
+    /// Only a brace right after the name is one: a macro may take any other text
+    /// before a brace and still write `mod x;`. A name is `$` and an identifier
+    /// where the grammar reads no metavariable.
     fn has_body(&self, index: usize) -> bool {
-        let after = self.tokens.iter().enumerate();
-        after
-            .skip(index)
-            .skip(1)
-            .take(NAME_TOKENS)
-            .take_while(|&(_, token)| token.punct() != Some(";"))
-            .any(|(at, token)| token.is_brace() && self.is_sure(index, at))
+        let name = index.saturating_add(1);
+        let dollar = self.tokens.get(name).and_then(|token| token.punct()) == Some("$");
+        let after = name.saturating_add(if dollar { 2 } else { 1 });
+        let brace = self.tokens.get(after).is_some_and(|token| token.is_brace());
+        brace && self.is_sure(index, after)
     }
 }
 

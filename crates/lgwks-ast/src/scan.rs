@@ -649,7 +649,8 @@ pub fn scan_tree(
             hits.retain(|hit| Rule::from_name(hit.rule).is_some_and(Rule::judges_test_code));
         }
     }
-    (found, blamed.map(Path::to_path_buf))
+    let exempts = rules.iter().any(|rule| !rule.judges_test_code());
+    (found, blamed.filter(|_| exempts).map(Path::to_path_buf))
 }
 
 /// Scans one `.rs` file from disk with the five detectors of [`Rule::ALL`].
