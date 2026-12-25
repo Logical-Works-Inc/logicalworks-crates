@@ -7,16 +7,8 @@ semantic from 1.0.0: a major bump breaks, a minor adds, a patch fixes
 (`docs/releasing.md` §3). Before 1.0.0 any minor could break, and those
 breaks are listed explicitly under the crate.
 
-## Unreleased
+## lgwks_std 8.4.0
 
-- `lgwks_runtime`: a panic no longer stops the tenants that share its worker. One in
-  `Provider::dispatch` ended the worker thread, and every tenant on it hung from then on.
-  The host now starts another worker on the same tenants and queue. The effect is
-  answered `Unavailable` and not tried again, and its message and other effects stand.
-- `lgwks_runtime`: a tenant whose code ends 64 workers within a minute is answered `503`
-  until that minute is over, with its state kept. Answers to work it had already asked
-  for are kept too, and folded before its next message. A state whose `Clone` panics in a
-  rebuild answers `500` with its log whole, where the tenant was restarted empty.
 - `lgwks_std` adds `process::JobLimits` and `Command::job_limits` on Windows: the memory
   of a job and of each process in it, how many processes it holds, and the user time of
   each. They are set before the process is made, in a sandbox too. A limit that cannot be
@@ -84,6 +76,14 @@ breaks are listed explicitly under the crate.
   path deeper in a writable folder than its direct child is refused, because a command that
   renames a folder above it takes it out of its rule. A Windows without the sandbox refuses
   by type and starts nothing.
+- `lgwks_runtime`: a panic no longer stops the tenants that share its worker. One in
+  `Provider::dispatch` ended the worker thread, and every tenant on it hung from then on.
+  The host now starts another worker on the same tenants and queue. The effect is
+  answered `Unavailable` and not tried again, and its message and other effects stand.
+- `lgwks_runtime`: a tenant whose code ends 64 workers within a minute is answered `503`
+  until that minute is over, with its state kept. Answers to work it had already asked
+  for are kept too, and folded before its next message. A state whose `Clone` panics in a
+  rebuild answers `500` with its log whole, where the tenant was restarted empty.
 - Receipts: `a_body_that_is_not_declared_json_is_415`,
   `sim_swap_a_race_with_the_swap_never_leaves_the_folder`,
   `a_short_name_opens_no_closed_folder`.
@@ -111,6 +111,7 @@ breaks are listed explicitly under the crate.
 
 ## Releases, newest first
 
+- lgwks_std 8.4.0 - 2026-12-25: [notes](CHANGELOG.md)
 - lgwks_runtime 0.3.0 / lgwks_std 8.3.0 - 2026-12-24: [notes](CHANGELOG.md)
 - lgwks_runtime 0.2.0 / lgwks_std 8.2.0 - 2026-12-22: [notes](CHANGELOG.md)
 - lgwks_runtime 0.1.0 / lgwks_ast 7.0.0 / lgwks_macros 3.0.0 - 2026-12-16: [notes](CHANGELOG.md)
