@@ -60,6 +60,8 @@ debug line, and its `on` handler never ran. ADR 0025 had already put commands on
 - An effect's permit lasts until its answer is folded, so a slow worker makes the pool look fuller.
 - A stuck worker with a full mailbox can hold every pool thread, for 1 s for each answer meant for it.
 - A close waits for each call in progress, as it did on the workers.
+- An instant answer now costs two thread hand-overs. `edge-load app-ask`, 64 connections, 64,000 posts, two runs each on a
+  shared 4-core host: 95,000 posts a second before and 81,000 after, p99 1.6 ms and 1.8 ms. Every ask was answered.
 - 1 s, 1,024 and 4,096 are estimates, not measurements. Not decided: limits of its own for the effect pool.
 - The load #816 names is a row of the bench of #789, which this tree does not hold. A test runs it instead, without the
   delays, so it shows completion and no latency.
