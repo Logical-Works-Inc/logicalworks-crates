@@ -10,8 +10,8 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use super::toml_subset::{raw, read_tables};
-use super::{AuditError, fail, read};
+use super::toml_subset::raw;
+use super::{AuditError, fail, tables_of};
 
 /// The contract file, relative to the repository root.
 pub(super) const CONTRACT: &str = "contract/PUBLIC_SURFACE.toml";
@@ -36,7 +36,7 @@ pub(super) fn ceilings(
     ratchet: &Ratchet,
 ) -> Result<BTreeMap<String, usize>, AuditError> {
     let path = repo.join(CONTRACT);
-    let tables = read_tables(&read(&path)?);
+    let tables = tables_of(&path)?;
     let mut found = BTreeMap::new();
     for table in tables.iter().filter(|table| table.path == ratchet.table) {
         for entry in &table.entries {

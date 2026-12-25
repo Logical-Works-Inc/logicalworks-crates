@@ -20,8 +20,8 @@ use std::path::{Path, PathBuf};
 
 use super::lexer::{code_only, is_word};
 use super::ratchet::{Ratchet, ceilings, judge};
-use super::rust_code::{attributes, gates_on_test, item_end};
-use super::{AuditError, posix_relative, read};
+use super::rust_code::{Unclosed, attributes, gates_on_test, item_end};
+use super::{AuditError, posix_relative, read, understood};
 
 /// How the surface ratchet reads its table and words its findings.
 const SURFACE: Ratchet = Ratchet {
@@ -85,11 +85,12 @@ fn introduces_item(text: &str, index: usize) -> bool {
 }
 
 /// How many `pub` declarations `source` makes outside test-only and hidden items.
-fn declarations(source: &str) -> usize {
-    let text = visible(&code_only(source));
-    text.match_indices("pub")
+fn declarations(source: &str) -> Result<usize, Unclosed> {
+    let text = visible(&code_only(source)?);
+    Ok(text
+        .match_indices("pub")
         .filter(|&(index, _)| introduces_item(&text, index))
-        .count()
+        .count())
 }
 
 /// Whether `relative` is a library source file: under a crate's `src`, not a
@@ -111,7 +112,7 @@ fn counts(repo: &Path, source: &[PathBuf]) -> Result<BTreeMap<String, usize>, Au
         if !is_library(&relative) {
             continue;
         }
-        let total = declarations(&read(path)?);
+        let total = understood(path, declarations(&read(path)?))?;
         if total > 0 {
             found.insert(relative, total);
         }
@@ -154,7 +155,7 @@ pub(super) fn baseline(
 
 #[cfg(test)]
 mod tests {
-    use super::{SURFACE, baseline, declarations, findings, is_library};
+    use super::{SURFACE, Unclosed, baseline, declarations, findings, is_library};
     use crate::files::{Scratch, put, says, source_files};
     use crate::ratchet::{CONTRACT, judge};
     use std::collections::BTreeMap;
@@ -179,24 +180,26 @@ mod tests {
     /// is the unrestricted form, `pub(crate)` and its kin are not, a field is not
     /// an item, and prose that spells `pub fn` is not code.
     #[test]
-    fn only_unrestricted_pub_items_in_code_are_declarations() {
+    fn only_unrestricted_pub_items_in_code_are_declarations() -> Result<(), Unclosed> {
         let source = "pub fn a() {}\npub(crate) fn b() {}\npub struct S { pub field: u8 }\n\
                       pub use x::y;\npub async fn c() {}\npub unsafe fn d() {}\n\
                       // pub fn in_a_comment() {}\n\
                       const T: &str = \"pub fn in_a_string() {}\";\n";
-        assert_eq!(declarations(source), 5, "a, S, the use, c and d");
+        assert_eq!(declarations(source)?, 5, "a, S, the use, c and d");
+        Ok(())
     }
 
     /// Requirement #526: test-only and hidden items are not the supported surface,
     /// and a `cfg` that compiles in a shipped build still is.
     #[test]
-    fn test_only_and_hidden_items_are_not_counted_and_shipped_cfgs_are() {
+    fn test_only_and_hidden_items_are_not_counted_and_shipped_cfgs_are() -> Result<(), Unclosed> {
         let source = "pub fn kept() {}\n#[cfg(test)]\nmod tests {\n    pub fn helper() {}\n    \
                       fn nested() { let _x = [0; 3]; }\n}\n#[doc(hidden)]\npub mod support;\n\
                       #[doc(hidden)]\npub struct Hidden { pub f: [u8; 4] }\n\
                       #[cfg(not(test))]\npub fn also_kept() {}\n\
                       #[cfg(any(test, unix))]\npub fn conditional() {}\n";
-        assert_eq!(declarations(source), 3, "kept, also_kept and conditional");
+        assert_eq!(declarations(source)?, 3, "kept, also_kept and conditional");
+        Ok(())
     }
 
     /// Requirement #526: a rise is a finding, an unlisted file is held to zero, and

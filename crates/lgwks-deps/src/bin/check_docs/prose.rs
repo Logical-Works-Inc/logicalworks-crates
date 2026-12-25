@@ -13,6 +13,8 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use super::listing::{self, Unread};
+
 /// The most words one sentence may hold. Plain-language guidance (the US
 /// Federal Plain Language Guidelines, the GOV.UK style guide) puts the readable
 /// average near 20 and treats 25 as long, so a sentence past this is two.
@@ -52,17 +54,16 @@ fn generated(name: &str) -> bool {
 }
 
 /// Every `*.md` under `directory`, at most `depth` directories down.
-fn markdown_under(directory: &Path, depth: usize, out: &mut Vec<PathBuf>) -> io::Result<()> {
+fn markdown_under(directory: &Path, depth: usize, out: &mut Vec<PathBuf>) -> Result<(), Unread> {
     if depth > MAX_DEPTH {
         lgwks_std::trace::warn!(directory = %directory.display(), depth, "docs tree past its depth bound");
-        return Err(io::Error::other(format!(
-            "{} is more than {MAX_DEPTH} directories deep",
-            directory.display()
-        )));
+        return Err(Unread {
+            path: directory.to_path_buf(),
+            cause: io::Error::other(format!("more than {MAX_DEPTH} directories deep")),
+        });
     }
-    for entry in fs::read_dir(directory)? {
-        let path = entry?.path();
-        if path.is_dir() {
+    for path in listing::optional(directory)? {
+        if listing::is_directory(&path)? {
             markdown_under(&path, depth.saturating_add(1), out)?;
         } else if path.extension().is_some_and(|ext| ext == "md") {
             out.push(path);
@@ -72,25 +73,19 @@ fn markdown_under(directory: &Path, depth: usize, out: &mut Vec<PathBuf>) -> io:
 }
 
 /// The reader-facing pages under `root`, sorted by name.
-pub(crate) fn pages(root: &Path) -> io::Result<Vec<Page>> {
+pub(crate) fn pages(root: &Path) -> Result<Vec<Page>, Unread> {
     let mut paths: Vec<PathBuf> = Vec::new();
-    for entry in fs::read_dir(root)? {
-        let path = entry?.path();
-        if path.is_file() && path.extension().is_some_and(|ext| ext == "md") {
+    for path in listing::required(root)? {
+        let is_page = path.extension().is_some_and(|ext| ext == "md");
+        if is_page && listing::leads_to(&path, fs::Metadata::is_file)? {
             paths.push(path);
         }
     }
-    let docs = root.join("docs");
-    if docs.is_dir() {
-        markdown_under(&docs, 0, &mut paths)?;
-    }
-    let crates = root.join("crates");
-    if crates.is_dir() {
-        for entry in fs::read_dir(&crates)? {
-            let readme = entry?.path().join("README.md");
-            if readme.is_file() {
-                paths.push(readme);
-            }
+    markdown_under(&root.join("docs"), 0, &mut paths)?;
+    for member in listing::optional(&root.join("crates"))? {
+        let readme = member.join("README.md");
+        if listing::leads_to(&readme, fs::Metadata::is_file)? {
+            paths.push(readme);
         }
     }
     let mut found = Vec::new();
@@ -102,7 +97,13 @@ pub(crate) fn pages(root: &Path) -> io::Result<Vec<Page>> {
         if generated(&name) {
             continue;
         }
-        let text = fs::read_to_string(&path)?;
+        let text = match fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(cause) => {
+                lgwks_std::trace::debug!(%cause, ?path, "a page could not be read");
+                return Err(Unread { path, cause });
+            }
+        };
         found.push(Page { name, text });
     }
     found.sort_by(|left, right| left.name.cmp(&right.name));

@@ -224,7 +224,10 @@ pub(super) fn channel_faults(source: Option<&str>) -> Vec<String> {
     if !shape.is_empty() {
         return shape;
     }
-    let tables = read_tables(source);
+    let tables = match read_tables(source) {
+        Ok(tables) => tables,
+        Err(error) => return vec![format!("rust-toolchain.toml: {error}")],
+    };
     let mut toolchains = tables
         .iter()
         .filter(|table| !table.array && table.path == "toolchain");
@@ -250,9 +253,21 @@ pub(super) fn channel_faults(source: Option<&str>) -> Vec<String> {
     }
 }
 
-/// Reads `[toolchain] release` and every `[[lane]]` of the lane table.
+/// Reads `[toolchain] release` and every `[[lane]]` of the lane table. A table with a
+/// line nobody can read holds no lane and one fault, which rule 1 refuses.
 pub(super) fn read_manifest(source: &str) -> Manifest {
-    let tables = read_tables(source);
+    let tables = match read_tables(source) {
+        Ok(tables) => tables,
+        Err(error) => {
+            return Manifest {
+                faults: vec![format!("scripts/gate-lanes.toml: {error}")],
+                release: String::new(),
+                release_jobs: Vec::new(),
+                required: 0,
+                lanes: Vec::new(),
+            };
+        }
+    };
     let toolchain = tables
         .iter()
         .find(|table| !table.array && table.path == "toolchain");
@@ -290,6 +305,21 @@ mod tests {
              [[lane]]\nid = \"c\"\nrequired = true\n[[lane]]\nid = \"d\"\nrequired = \"false\"\n",
         );
         assert_eq!((manifest.lanes.len(), manifest.required), (4, 3));
+    }
+
+    /// A lane table with a line nobody can read is a fault that names the line.
+    #[test]
+    fn a_line_that_is_not_toml_is_a_fault() {
+        let manifest = super::read_manifest("[[lane]]\nid = \"a\"\nrequired false\n");
+        assert_eq!(manifest.faults.len(), 1, "{:?}", manifest.faults);
+        assert!(
+            manifest
+                .faults
+                .iter()
+                .all(|fault| fault.starts_with("scripts/gate-lanes.toml: line 3: ")),
+            "{:?}",
+            manifest.faults
+        );
     }
 
     /// Only a dated nightly on a real calendar day passes; 2028-02-29 is a leap day.

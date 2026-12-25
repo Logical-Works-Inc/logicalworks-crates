@@ -1,11 +1,14 @@
 //! The TOML subset the gate binaries read: crate manifests, the approval
 //! register and the lane table.
 //!
-//! This is not a general TOML parser. It reads tables, array-of-tables headers,
-//! `key = value` lines, strings (basic, literal, and their multi-line forms),
-//! arrays and inline tables as text, which is every construct those files use.
+//! It reads tables, array-of-tables headers, `key = value` lines, strings (basic,
+//! literal, and their multi-line forms), arrays by their strings, and every other
+//! value as text. It does not refuse a key or a table written twice.
 //! One reader serves every binary that includes this file, so a fix to it is a
-//! fix to all of them.
+//! fix to all of them. A line it cannot read refuses the file: a gate that skipped it
+//! would judge entries nobody saw.
+
+use std::fmt;
 
 /// A value as the gate binaries need it.
 pub(crate) enum Value {
@@ -72,360 +75,548 @@ pub(crate) fn list<'table>(table: &'table Table, key: &str) -> Option<&'table [S
         })
 }
 
-/// The lexical state of the scalar being scanned.
-enum Mode {
-    /// Outside any string.
-    Normal,
-    /// Inside `"…"`.
-    Basic,
-    /// Inside `'…'`.
-    Literal,
-    /// Inside `"""…"""`.
-    MultiBasic,
-    /// Inside `'''…'''`.
-    MultiLiteral,
+/// The deepest an array or inline table may nest.
+const MAX_NESTING: usize = 64;
+
+/// A line this reader could not read, so nothing in the file is known.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct Malformed {
+    /// The 1-based line the unreadable part starts on.
+    pub(crate) line: usize,
+    /// What is wrong with it.
+    pub(crate) why: &'static str,
 }
 
-/// Whether `chars` at `at` starts with `needle`.
-fn starts_at(chars: &[char], at: usize, needle: &str) -> bool {
-    needle
-        .chars()
-        .enumerate()
-        .all(|(offset, expected)| chars.get(at.saturating_add(offset)) == Some(&expected))
-}
-
-/// The value text of the line starting at `lines[*cursor]` after `=`, with
-/// comments stripped, continued over following lines while a string, array or
-/// inline table is open. Advances `cursor` to the last line consumed.
-fn collect_value(lines: &[&str], cursor: &mut usize, first: &str) -> String {
-    let mut raw = String::new();
-    let mut mode = Mode::Normal;
-    let mut depth = 0_i64;
-    let mut current = first.to_owned();
-    loop {
-        let chars: Vec<char> = current.chars().collect();
-        let mut index = 0_usize;
-        while let Some(&ch) = chars.get(index) {
-            match mode {
-                Mode::Normal => {
-                    if starts_at(&chars, index, "\"\"\"") {
-                        mode = Mode::MultiBasic;
-                        raw.push_str("\"\"\"");
-                        index = index.saturating_add(3);
-                        continue;
-                    }
-                    if starts_at(&chars, index, "'''") {
-                        mode = Mode::MultiLiteral;
-                        raw.push_str("'''");
-                        index = index.saturating_add(3);
-                        continue;
-                    }
-                    match ch {
-                        '#' => break,
-                        '"' => mode = Mode::Basic,
-                        '\'' => mode = Mode::Literal,
-                        '[' | '{' => depth = depth.saturating_add(1),
-                        ']' | '}' => depth = depth.saturating_sub(1),
-                        _ => {}
-                    }
-                    raw.push(ch);
-                }
-                Mode::Basic => {
-                    raw.push(ch);
-                    if ch == '\\' {
-                        index = index.saturating_add(1);
-                        if let Some(next) = chars.get(index) {
-                            raw.push(*next);
-                        }
-                    } else if ch == '"' {
-                        mode = Mode::Normal;
-                    }
-                }
-                Mode::Literal => {
-                    raw.push(ch);
-                    if ch == '\'' {
-                        mode = Mode::Normal;
-                    }
-                }
-                Mode::MultiBasic => {
-                    if ch == '\\' {
-                        raw.push(ch);
-                        index = index.saturating_add(1);
-                        if let Some(next) = chars.get(index) {
-                            raw.push(*next);
-                        }
-                    } else if starts_at(&chars, index, "\"\"\"") {
-                        raw.push_str("\"\"\"");
-                        index = index.saturating_add(3);
-                        mode = Mode::Normal;
-                        continue;
-                    } else {
-                        raw.push(ch);
-                    }
-                }
-                Mode::MultiLiteral => {
-                    if starts_at(&chars, index, "'''") {
-                        raw.push_str("'''");
-                        index = index.saturating_add(3);
-                        mode = Mode::Normal;
-                        continue;
-                    }
-                    raw.push(ch);
-                }
-            }
-            index = index.saturating_add(1);
-        }
-        if depth <= 0 && matches!(mode, Mode::Normal) {
-            return raw;
-        }
-        raw.push('\n');
-        *cursor = cursor.saturating_add(1);
-        match lines.get(*cursor) {
-            Some(next) => {
-                current.clear();
-                current.push_str(next);
-            }
-            None => return raw,
-        }
+impl fmt::Display for Malformed {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "line {}: {}", self.line, self.why)
     }
 }
 
-/// A basic string's text, with escapes undone and line continuations folded.
-fn unescape(raw: &str, multiline: bool) -> String {
-    let mut out = String::new();
-    let mut chars = raw.chars().peekable();
-    while let Some(ch) = chars.next() {
-        if ch != '\\' {
-            out.push(ch);
-            continue;
+impl std::error::Error for Malformed {}
+
+/// What a value turned out to be.
+enum Shape {
+    /// A string.
+    Text,
+    /// An array.
+    List,
+    /// A number, a boolean, a date or an inline table.
+    Raw,
+}
+
+/// The cursor over one file.
+struct Reader {
+    /// The file, with `\n` line ends.
+    chars: Vec<char>,
+    /// The next character to read.
+    at: usize,
+    /// The comments passed since the last value began, as ranges of `chars`.
+    comments: Vec<(usize, usize)>,
+}
+
+impl Reader {
+    /// The next character.
+    fn peek(&self) -> Option<char> {
+        self.chars.get(self.at).copied()
+    }
+
+    /// Moves over `count` characters.
+    fn skip(&mut self, count: usize) {
+        self.at = self.at.saturating_add(count);
+    }
+
+    /// Whether `expected` is next.
+    fn sees(&self, expected: &str) -> bool {
+        expected
+            .chars()
+            .enumerate()
+            .all(|(offset, ch)| self.chars.get(self.at.saturating_add(offset)) == Some(&ch))
+    }
+
+    /// Moves over `expected` when it is next, and says whether it was.
+    fn eat(&mut self, expected: &str) -> bool {
+        let found = self.sees(expected);
+        if found {
+            self.skip(expected.chars().count());
         }
-        match chars.next() {
-            Some('n') => out.push('\n'),
-            Some('t') => out.push('\t'),
-            Some('r') => out.push('\r'),
-            Some('"') => out.push('"'),
-            Some('\\') => out.push('\\'),
-            Some('\n') if multiline => {
-                while chars.peek().is_some_and(|next| next.is_whitespace()) {
-                    chars.next();
+        found
+    }
+
+    /// Refuses the file for what stands at `at`.
+    fn refuse<T>(&self, at: usize, why: &'static str) -> Result<T, Malformed> {
+        let line = self
+            .chars
+            .iter()
+            .take(at)
+            .filter(|ch| **ch == '\n')
+            .count()
+            .saturating_add(1);
+        lgwks_std::trace::debug!(line, why, "a TOML line could not be read");
+        Err(Malformed { line, why })
+    }
+
+    /// Moves over spaces and tabs.
+    fn spaces(&mut self) {
+        while matches!(self.peek(), Some(' ' | '\t')) {
+            self.skip(1);
+        }
+    }
+
+    /// Moves over a comment, up to its line end.
+    fn comment(&mut self) {
+        if self.peek() == Some('#') {
+            let start = self.at;
+            while self.peek().is_some_and(|ch| ch != '\n') {
+                self.skip(1);
+            }
+            self.comments.push((start, self.at));
+        }
+    }
+
+    /// Moves over spaces, line ends and comments.
+    fn blank(&mut self) {
+        loop {
+            self.spaces();
+            self.comment();
+            if !self.eat("\n") {
+                return;
+            }
+        }
+    }
+
+    /// Holds the rest of the line to spaces and a comment.
+    fn line_end(&mut self) -> Result<(), Malformed> {
+        self.spaces();
+        self.comment();
+        if self.eat("\n") || self.at >= self.chars.len() {
+            return Ok(());
+        }
+        self.refuse(self.at, "text after the end of a value or a header")
+    }
+
+    /// One escape of a basic string, after its backslash.
+    fn escape(&mut self, out: &mut String, multiline: bool) -> Result<(), Malformed> {
+        let start = self.at;
+        let digits = match self.peek() {
+            Some('u') => 4_usize,
+            Some('U') => 8,
+            Some(ch @ (' ' | '\t' | '\n')) if multiline => {
+                self.spaces();
+                if ch != '\n' && self.peek() != Some('\n') {
+                    return self.refuse(start, "an escape TOML does not define");
                 }
+                while matches!(self.peek(), Some(' ' | '\t' | '\n')) {
+                    self.skip(1);
+                }
+                return Ok(());
             }
-            Some(other) => {
-                out.push('\\');
-                out.push(other);
+            named => {
+                let Some(ch) = named.and_then(|name| match name {
+                    'n' => Some('\n'),
+                    't' => Some('\t'),
+                    'r' => Some('\r'),
+                    'b' => Some('\u{8}'),
+                    'f' => Some('\u{c}'),
+                    '"' | '\\' => Some(name),
+                    _ => None,
+                }) else {
+                    return self.refuse(start, "an escape TOML does not define");
+                };
+                out.push(ch);
+                self.skip(1);
+                return Ok(());
             }
-            None => out.push('\\'),
-        }
+        };
+        let first = start.saturating_add(1);
+        let last = first.saturating_add(digits);
+        let code: Option<u32> = self.chars.get(first..last).and_then(|held| {
+            held.iter().try_fold(0_u32, |code, ch| {
+                code.checked_mul(16)?.checked_add(ch.to_digit(16)?)
+            })
+        });
+        let Some(ch) = code.and_then(char::from_u32) else {
+            return self.refuse(start, "an escape that names no character");
+        };
+        out.push(ch);
+        self.at = last;
+        Ok(())
     }
-    out
-}
 
-/// `body` without one leading newline.
-fn without_first_newline(body: String) -> String {
-    match body.strip_prefix('\n') {
-        Some(rest) => rest.to_owned(),
-        None => body,
-    }
-}
-
-/// Every string in `raw` (basic or literal, single or multi-line), in order.
-fn strings_in(raw: &str) -> Vec<String> {
-    let chars: Vec<char> = raw.chars().collect();
-    let mut found = Vec::new();
-    let mut index = 0_usize;
-    while let Some(&ch) = chars.get(index) {
-        if starts_at(&chars, index, "\"\"\"") || starts_at(&chars, index, "'''") {
-            let quote = if ch == '"' { "\"\"\"" } else { "'''" };
-            let start = index.saturating_add(3);
-            let mut end = start;
-            while end < chars.len() && !starts_at(&chars, end, quote) {
-                end = end.saturating_add(if ch == '"' && chars.get(end) == Some(&'\\') {
-                    2
-                } else {
-                    1
-                });
-            }
-            let body: String = chars
-                .iter()
-                .skip(start)
-                .take(end.saturating_sub(start))
-                .collect();
-            let body = without_first_newline(body);
-            found.push(if ch == '"' {
-                unescape(&body, true)
-            } else {
-                body
-            });
-            index = end.saturating_add(3);
-        } else if ch == '"' {
-            let start = index.saturating_add(1);
-            let mut end = start;
-            while chars.get(end).is_some_and(|next| *next != '"') {
-                end = end.saturating_add(if chars.get(end) == Some(&'\\') { 2 } else { 1 });
-            }
-            let body: String = chars
-                .iter()
-                .skip(start)
-                .take(end.saturating_sub(start))
-                .collect();
-            found.push(unescape(&body, false));
-            index = end.saturating_add(1);
-        } else if ch == '\'' {
-            let start = index.saturating_add(1);
-            let mut end = start;
-            while chars.get(end).is_some_and(|next| *next != '\'') {
-                end = end.saturating_add(1);
-            }
-            found.push(
-                chars
-                    .iter()
-                    .skip(start)
-                    .take(end.saturating_sub(start))
-                    .collect(),
-            );
-            index = end.saturating_add(1);
+    /// The string that opens here, with its escapes undone.
+    fn string(&mut self) -> Result<String, Malformed> {
+        let start = self.at;
+        let (quote, triple) = if self.peek() == Some('"') {
+            ('"', "\"\"\"")
         } else {
-            index = index.saturating_add(1);
+            ('\'', "'''")
+        };
+        let multiline = self.eat(triple);
+        if multiline {
+            self.eat("\n");
+        } else {
+            self.skip(1);
         }
-    }
-    found
-}
-
-/// Classifies a collected value.
-fn classify(raw: &str) -> Value {
-    let trimmed = raw.trim();
-    if trimmed.starts_with('[') {
-        return Value::List(strings_in(trimmed));
-    }
-    if trimmed.starts_with(['"', '\'']) {
-        let mut strings = strings_in(trimmed);
-        if !strings.is_empty() {
-            return Value::Text(strings.swap_remove(0));
-        }
-    }
-    Value::Raw(trimmed.to_owned())
-}
-
-/// The header path of a `[table]` or `[[table]]` line, and whether it is an array.
-fn header(trimmed: &str) -> Option<(String, bool)> {
-    if let Some(inner) = trimmed.strip_prefix("[[") {
-        let (path, _) = inner.split_once("]]")?;
-        return Some((path.trim().to_owned(), true));
-    }
-    let inner = trimmed.strip_prefix('[')?;
-    let (path, _) = inner.rsplit_once(']')?;
-    Some((path.trim().to_owned(), false))
-}
-
-/// The key of a `key = value` line, quotes removed, and the text after `=`.
-fn key_value(trimmed: &str) -> Option<(String, &str)> {
-    let mut quote: Option<char> = None;
-    for (index, ch) in trimmed.char_indices() {
-        match quote {
-            Some(open) if ch == open => quote = None,
-            Some(_) => {}
-            None if ch == '"' || ch == '\'' => quote = Some(ch),
-            None if ch == '=' => {
-                let key = trimmed
-                    .get(..index)?
-                    .trim()
-                    .trim_matches(['"', '\''])
-                    .to_owned();
-                let rest = trimmed.get(index.saturating_add(1)..)?;
-                return Some((key, rest));
+        let mut out = String::new();
+        while let Some(ch) = self.peek() {
+            if ch == quote && (!multiline || self.sees(triple)) {
+                self.skip(if multiline { 3 } else { 1 });
+                // Up to two quotes may stand right before the closing three.
+                for _ in 0..2 {
+                    if multiline && self.peek() == Some(quote) {
+                        out.push(quote);
+                        self.skip(1);
+                    }
+                }
+                return Ok(out);
             }
-            None => {}
+            if ch == '\n' && !multiline {
+                break;
+            }
+            self.skip(1);
+            if ch == '\\' && quote == '"' {
+                self.escape(&mut out, multiline)?;
+            } else {
+                out.push(ch);
+            }
+        }
+        self.refuse(start, "a string that is not closed")
+    }
+
+    /// A key, dotted or not, with the quotes of its parts removed.
+    fn key(&mut self) -> Result<String, Malformed> {
+        let mut parts = Vec::new();
+        loop {
+            self.spaces();
+            if matches!(self.peek(), Some('"' | '\'')) {
+                if self.sees("\"\"\"") || self.sees("'''") {
+                    return self.refuse(self.at, "a key that is a multi-line string");
+                }
+                parts.push(self.string()?);
+            } else {
+                let start = self.at;
+                while self
+                    .peek()
+                    .is_some_and(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-'))
+                {
+                    self.skip(1);
+                }
+                if self.at == start {
+                    return self.refuse(start, "no key, table header or comment");
+                }
+                parts.push(self.written(start));
+            }
+            self.spaces();
+            if !self.eat(".") {
+                return Ok(parts.join("."));
+            }
         }
     }
-    None
+
+    /// The text from `start` to the cursor as the file spells it, comments left out.
+    fn written(&self, start: usize) -> String {
+        let text: String = (start..self.at)
+            .filter(|at| {
+                !self
+                    .comments
+                    .iter()
+                    .any(|held| (held.0..held.1).contains(at))
+            })
+            .filter_map(|at| self.chars.get(at))
+            .collect();
+        text.trim().to_owned()
+    }
+
+    /// A key and the `=` after it.
+    fn assigned(&mut self) -> Result<String, Malformed> {
+        let key = self.key()?;
+        if !self.eat("=") {
+            return self.refuse(self.at, "a key without `=`");
+        }
+        self.spaces();
+        Ok(key)
+    }
+
+    /// The value that opens here; every string in it goes to `strings`, in order.
+    fn value(&mut self, strings: &mut Vec<String>, depth: usize) -> Result<Shape, Malformed> {
+        if depth > MAX_NESTING {
+            return self.refuse(self.at, "a value nested too deep");
+        }
+        match self.peek() {
+            Some('"' | '\'') => {
+                strings.push(self.string()?);
+                Ok(Shape::Text)
+            }
+            Some('[') => {
+                self.members("]", strings, depth)?;
+                Ok(Shape::List)
+            }
+            Some('{') => {
+                self.members("}", strings, depth)?;
+                Ok(Shape::Raw)
+            }
+            _ => self.scalar(),
+        }
+    }
+
+    /// The comma-separated members of an array or inline table, up to `closer`.
+    fn members(
+        &mut self,
+        closer: &'static str,
+        strings: &mut Vec<String>,
+        depth: usize,
+    ) -> Result<(), Malformed> {
+        let start = self.at;
+        self.skip(1);
+        loop {
+            self.blank();
+            if self.eat(closer) {
+                return Ok(());
+            }
+            if self.at < self.chars.len() {
+                if closer == "}" {
+                    self.assigned()?;
+                }
+                self.value(strings, depth.saturating_add(1))?;
+                self.blank();
+            }
+            if self.at >= self.chars.len() {
+                return self.refuse(start, "an array or inline table that is not closed");
+            }
+            if !self.eat(",") && !self.sees(closer) {
+                return self.refuse(self.at, "a member that no comma or closing bracket follows");
+            }
+        }
+    }
+
+    /// A number, a boolean or a date.
+    fn scalar(&mut self) -> Result<Shape, Malformed> {
+        let start = self.at;
+        let mut word = String::new();
+        while let Some(ch) = self.peek() {
+            // A date and its time may be parted by one space.
+            let parts_a_date = ch == ' '
+                && word.len() == 10
+                && word.matches('-').count() == 2
+                && self
+                    .chars
+                    .get(self.at.saturating_add(1))
+                    .is_some_and(char::is_ascii_digit);
+            if !(ch.is_ascii_alphanumeric() || "+-._:".contains(ch) || parts_a_date) {
+                break;
+            }
+            word.push(ch);
+            self.skip(1);
+        }
+        let unsigned = word.trim_start_matches(['+', '-']);
+        if matches!(unsigned, "inf" | "nan")
+            || matches!(word.as_str(), "true" | "false")
+            || unsigned.starts_with(|ch: char| ch.is_ascii_digit())
+        {
+            return Ok(Shape::Raw);
+        }
+        self.refuse(start, "no value TOML defines")
+    }
 }
 
 /// Reads every table of `text`, starting with the headerless top level.
-pub(crate) fn read_tables(text: &str) -> Vec<Table> {
-    let lines: Vec<&str> = text.lines().collect();
-    let mut tables = vec![Table {
+///
+/// # Errors
+///
+/// [`Malformed`] at the first line that is not TOML this reader knows: a table read
+/// without it would answer for entries nobody saw.
+pub(crate) fn read_tables(text: &str) -> Result<Vec<Table>, Malformed> {
+    let mut reader = Reader {
+        chars: text
+            .trim_start_matches('\u{feff}')
+            .replace("\r\n", "\n")
+            .chars()
+            .collect(),
+        at: 0,
+        comments: Vec::new(),
+    };
+    let mut tables = Vec::new();
+    let mut table = Table {
         path: String::new(),
         array: false,
         entries: Vec::new(),
-    }];
-    let mut cursor = 0_usize;
-    while let Some(line) = lines.get(cursor) {
-        let trimmed = line.trim();
-        if trimmed.is_empty() || trimmed.starts_with('#') {
-            cursor = cursor.saturating_add(1);
-            continue;
+    };
+    loop {
+        reader.blank();
+        if reader.at >= reader.chars.len() {
+            tables.push(table);
+            return Ok(tables);
         }
-        if trimmed.starts_with('[')
-            && let Some((path, array)) = header(trimmed)
-        {
-            tables.push(Table {
+        if reader.peek() == Some('[') {
+            let array = reader.eat("[[");
+            if !array {
+                reader.skip(1);
+            }
+            let start = reader.at;
+            reader.comments.clear();
+            reader.key()?;
+            let path = reader.written(start);
+            if !reader.eat(if array { "]]" } else { "]" }) {
+                return reader.refuse(start, "a table header that is not closed");
+            }
+            let next = Table {
                 path,
                 array,
                 entries: Vec::new(),
-            });
-            cursor = cursor.saturating_add(1);
-            continue;
+            };
+            tables.push(std::mem::replace(&mut table, next));
+        } else {
+            let mut strings = Vec::new();
+            let key = reader.assigned()?;
+            let start = reader.at;
+            reader.comments.clear();
+            let value = match reader.value(&mut strings, 0)? {
+                Shape::Text => Value::Text(strings.concat()),
+                Shape::List => Value::List(strings),
+                Shape::Raw => Value::Raw(reader.written(start)),
+            };
+            table.entries.push(Entry { key, value });
         }
-        if let Some((key, rest)) = key_value(trimmed) {
-            let raw = collect_value(&lines, &mut cursor, rest);
-            if let Some(table) = tables.last_mut() {
-                table.entries.push(Entry {
-                    key,
-                    value: classify(&raw),
-                });
-            }
-        }
-        cursor = cursor.saturating_add(1);
+        reader.line_end()?;
     }
-    tables
 }
 
 #[cfg(test)]
 mod tests {
-    //! The scan loops of `collect_value` and `strings_in`, held to TOML v1.0.0
+    //! The reader, held to TOML v1.0.0
     //! (toml.io/en/v1.0.0, "String"): a basic string's `\"` does not close it, a
     //! literal string has no escapes, and a multi-line value runs to its closer.
 
-    use super::{Table, list, raw, read_tables, text};
+    use super::{Malformed, Table, list, raw, read_tables, text};
 
     /// The top-level table of `source`, the one every key below lands in.
-    fn top(source: &str) -> Table {
-        read_tables(source).swap_remove(0)
+    fn top(source: &str) -> Result<Table, Malformed> {
+        Ok(read_tables(source)?.swap_remove(0))
     }
 
     #[test]
-    fn a_basic_string_keeps_an_escaped_quote_inside() {
-        let table = top("name = \"a\\\"b\"\nnext = 1\n");
+    fn a_basic_string_keeps_an_escaped_quote_inside() -> Result<(), Malformed> {
+        let table = top("name = \"a\\\"b\"\nnext = 1\n")?;
         assert_eq!(text(&table, "name"), Some("a\"b"));
         assert_eq!(raw(&table, "next"), Some("1"));
+        Ok(())
     }
 
     #[test]
-    fn a_literal_string_keeps_its_backslash() {
-        let table = top("pattern = 'a\\d+'\n");
+    fn a_literal_string_keeps_its_backslash() -> Result<(), Malformed> {
+        let table = top("pattern = 'a\\d+'\n")?;
         assert_eq!(text(&table, "pattern"), Some("a\\d+"));
+        Ok(())
     }
 
     #[test]
-    fn a_multi_line_basic_string_skips_an_escaped_quote_run() {
-        let table = top("doc = \"\"\"\nx\\\"\"\"y\"\"\"\n");
+    fn a_multi_line_basic_string_skips_an_escaped_quote_run() -> Result<(), Malformed> {
+        let table = top("doc = \"\"\"\nx\\\"\"\"y\"\"\"\n")?;
         assert_eq!(text(&table, "doc"), Some("x\"\"\"y"));
+        Ok(())
     }
 
     #[test]
-    fn a_multi_line_literal_string_keeps_escapes_as_written() {
-        let table = top("doc = '''\nline\\n'''\nafter = 2\n");
+    fn a_multi_line_literal_string_keeps_escapes_as_written() -> Result<(), Malformed> {
+        let table = top("doc = '''\nline\\n'''\nafter = 2\n")?;
         assert_eq!(text(&table, "doc"), Some("line\\n"));
         assert_eq!(raw(&table, "after"), Some("2"));
+        Ok(())
     }
 
     #[test]
-    fn an_array_runs_over_lines_and_drops_comments() {
-        let table = top("deps = [\n  \"a\",\n  'b', # \"not-c\"\n]\nnext = 3\n");
+    fn an_array_runs_over_lines_and_drops_comments() -> Result<(), Malformed> {
+        let table = top("deps = [\n  \"a\",\n  'b', # \"not-c\"\n]\nnext = 3\n")?;
         assert_eq!(
             list(&table, "deps"),
             Some(["a".to_owned(), "b".to_owned()].as_slice())
         );
         assert_eq!(raw(&table, "next"), Some("3"));
+        Ok(())
+    }
+
+    /// Every kind of line that is not TOML is named by its line, never skipped.
+    #[test]
+    fn a_line_that_is_not_toml_is_refused_by_its_number() {
+        for (bad, line) in [
+            ("required false", 3),
+            ("required", 3),
+            ("= 1", 3),
+            ("a b = 1", 3),
+            ("a =", 3),
+            ("a = yes", 3),
+            ("a = 1 2", 3),
+            ("a = \"open", 3),
+            ("a = 'open", 3),
+            ("a = \"\"\"open\n\nmore", 3),
+            ("a = '''open\n", 3),
+            ("a = [\n  \"x\",\n", 3),
+            ("a = [\"x\" \"y\"]", 3),
+            ("a = [\n  \"x\",\n  y,\n]", 5),
+            ("a = [1}", 3),
+            ("a = { b = 1", 3),
+            ("a = { b }", 3),
+            ("a = \"x\" y", 3),
+            ("a = \"\\q\"", 3),
+            ("a = \"\\uD800\"", 3),
+            ("[lane", 3),
+            ("[[lane]", 3),
+            ("[lane]]", 3),
+            ("[]", 3),
+            ("[lane] id = 1", 3),
+            ("]", 3),
+        ] {
+            let read = read_tables(&format!("first = 1\n# note\n{bad}"));
+            assert_eq!(read.err().map(|found| found.line), Some(line), "{bad:?}");
+        }
+        let deep = format!("a = {}{}", "[".repeat(100_000), "]".repeat(100_000));
+        assert!(read_tables(&deep).is_err(), "nesting is bounded");
+    }
+
+    /// The spellings TOML v1.0.0 allows and the gates' files may take up.
+    #[test]
+    fn every_spelling_of_a_value_is_read_as_written() -> Result<(), Malformed> {
+        let source = "\u{feff}\"quoted key\" = 'x' # note\r\n\
+            dotted . 'key' = true\r\n\
+            when = 1979-05-27 07:32:00Z\n\
+            size = -1_000.5e+3\n\
+            table = { a = [\"p\", 'q'], b = \"#}\" } # end\n\
+            nested = [[\"a\"], [], [\"b\", 1]]\n\
+            quotes = \"\"\"\"a\"\"\"\"\"\n\
+            folded = \"\"\"a \\  \n\n   b\\u00e9\"\"\"\n\
+            [ target.'cfg(any(unix, target_os = \"x\"))'.dependencies ] # note\n\
+            [[row]]";
+        let tables = read_tables(source)?;
+        let paths: Vec<(&str, bool)> = tables
+            .iter()
+            .map(|table| (table.path.as_str(), table.array))
+            .collect();
+        assert_eq!(
+            paths,
+            [
+                ("", false),
+                (
+                    "target.'cfg(any(unix, target_os = \"x\"))'.dependencies",
+                    false
+                ),
+                ("row", true),
+            ]
+        );
+        let table = top(source)?;
+        assert_eq!(text(&table, "quoted key"), Some("x"));
+        assert_eq!(raw(&table, "dotted.key"), Some("true"));
+        assert_eq!(raw(&table, "when"), Some("1979-05-27 07:32:00Z"));
+        assert_eq!(raw(&table, "size"), Some("-1_000.5e+3"));
+        assert_eq!(
+            raw(&table, "table"),
+            Some("{ a = [\"p\", 'q'], b = \"#}\" }")
+        );
+        assert_eq!(
+            list(&table, "nested"),
+            Some(["a".to_owned(), "b".to_owned()].as_slice())
+        );
+        assert_eq!(text(&table, "quotes"), Some("\"a\"\""));
+        assert_eq!(text(&table, "folded"), Some("a b\u{e9}"));
+        Ok(())
     }
 }

@@ -5,14 +5,17 @@
 //! resolver is its own module.
 
 use std::collections::BTreeSet;
-use std::fs;
-use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
+use super::listing;
 use super::receipt::git;
 use super::test_gated::unwrap_lines;
-use super::toml_subset::{read_tables, text};
-use super::{Context, GateError, Verdict, fail, read};
+use super::toml_subset::{Table, text};
+use super::{Context, GateError, Verdict, fail, read, tables_of, understood};
+
+#[cfg(test)]
+#[path = "sim_directory_reads.rs"]
+mod sim_directory_reads;
 
 /// Build output and caches that must never be tracked or staged.
 const FORBIDDEN_PREFIXES: [&str; 5] = [
@@ -74,29 +77,16 @@ fn collect_rust(
             "collect_rust",
         );
     }
-    let reader = match fs::read_dir(directory) {
-        Ok(reader) => reader,
-        Err(error) => {
-            lgwks_std::trace::debug!(%error, path = ?directory, "a directory could not be read");
-            return Ok(());
-        }
-    };
-    for entry in reader.flatten() {
-        let path = entry.path();
-        let name = entry.file_name().to_string_lossy().into_owned();
-        if skip.contains(&name.as_str()) {
+    for path in listing::optional(directory)? {
+        let skipped = path
+            .file_name()
+            .is_some_and(|name| skip.contains(&name.to_string_lossy().as_ref()));
+        if skipped {
             continue;
         }
-        // `file_type` never follows a link, so a directory link (`up -> ..`) is never
-        // entered and cannot loop the walk or read another checkout.
-        let kind = match entry.file_type() {
-            Ok(kind) => kind,
-            Err(error) => {
-                lgwks_std::trace::debug!(%error, ?path, "an entry's type could not be read");
-                continue;
-            }
-        };
-        if kind.is_dir() {
+        // A directory link (`up -> ..`) is never entered, so it cannot loop the walk or
+        // read another checkout.
+        if own_type(&path)?.is_dir() {
             collect_rust(&path, skip, found, depth.saturating_add(1))?;
         } else if path.extension().is_some_and(|extension| extension == "rs") {
             found.push(path);
@@ -105,21 +95,34 @@ fn collect_rust(
     Ok(())
 }
 
-/// The directories directly under `crates/`, sorted.
-pub(super) fn crate_directories(root: &Path) -> Vec<PathBuf> {
-    let mut found: Vec<PathBuf> = match fs::read_dir(root.join("crates")) {
-        Ok(reader) => reader
-            .flatten()
-            .map(|entry| entry.path())
-            .filter(|path| path.is_dir())
-            .collect(),
-        Err(error) => {
-            lgwks_std::trace::debug!(%error, "there is no crates directory");
-            Vec::new()
+/// What `path` itself is: a link is a link, whatever it leads to.
+pub(super) fn own_type(path: &Path) -> Result<std::fs::FileType, GateError> {
+    match std::fs::symlink_metadata(path) {
+        Ok(metadata) => Ok(metadata.file_type()),
+        Err(cause) => fail(
+            GateError::Io {
+                path: path.to_path_buf(),
+                cause,
+            },
+            "own_type",
+        ),
+    }
+}
+
+/// The directories directly under `crates/`, sorted; a repository without one is refused.
+pub(super) fn crate_directories(root: &Path) -> Result<Vec<PathBuf>, GateError> {
+    let mut found = Vec::new();
+    for path in listing::required(&root.join("crates"))? {
+        if listing::is_directory(&path)? {
+            found.push(path);
         }
-    };
-    found.sort();
-    found
+    }
+    Ok(found)
+}
+
+/// Whether `path` is a file; one the operating system will not describe is refused.
+pub(super) fn is_file(path: &Path) -> Result<bool, GateError> {
+    Ok(listing::leads_to(path, std::fs::Metadata::is_file)?)
 }
 
 /// `path` relative to `root`, with `/` separators.
@@ -151,10 +154,10 @@ pub(super) fn refuse(detail: String) -> Verdict {
 /// `cfg(test)` (`test_gated`).
 pub(super) fn unwrap_scan(context: &Context<'_>) -> Result<Verdict, GateError> {
     let mut hits = Vec::new();
-    for directory in crate_directories(context.root) {
+    for directory in crate_directories(context.root)? {
         for path in rust_files_under(&directory.join("src"), &[])? {
             let source = read(&path)?;
-            for number in unwrap_lines(&source) {
+            for number in understood(path.display(), unwrap_lines(&source))? {
                 hits.push(format!(
                     "unwrap outside tests: {}:{number}",
                     relative(context.root, &path)
@@ -183,7 +186,7 @@ fn is_suppression(line: &str) -> bool {
 /// Every `allow` / `expect` attribute carries a `reason =` in the next lines.
 pub(super) fn suppressions(context: &Context<'_>) -> Result<Verdict, GateError> {
     let mut hits = Vec::new();
-    for directory in crate_directories(context.root) {
+    for directory in crate_directories(context.root)? {
         for path in rust_files_under(&directory, &["target"])? {
             let source = read(&path)?;
             let lines: Vec<&str> = source.lines().collect();
@@ -226,23 +229,9 @@ fn forbidden_in(label: &str, listing: &str, offenders: &mut Vec<String>) {
     }
 }
 
-/// Whether `directory` exists and holds anything. A directory that is not there
-/// (or is not a directory) holds nothing; one the operating system refuses to
-/// list is an error, because "could not look" is not "found nothing".
+/// Whether `directory` exists and holds anything.
 fn is_populated(directory: &Path) -> Result<bool, GateError> {
-    match fs::read_dir(directory) {
-        Ok(mut entries) => Ok(entries.next().is_some()),
-        Err(cause) if matches!(cause.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
-            Ok(false)
-        }
-        Err(cause) => fail(
-            GateError::Io {
-                path: directory.to_path_buf(),
-                cause,
-            },
-            "is_populated",
-        ),
-    }
+    Ok(!listing::optional(directory)?.is_empty())
 }
 
 /// Derived output must not be tracked or staged (issue #127, defect 3).
@@ -385,7 +374,7 @@ fn package_field(
     relative_path: &str,
     key: &str,
 ) -> Result<String, GateError> {
-    let tables = read_tables(&read(&context.root.join(relative_path))?);
+    let tables = tables_of(&context.root.join(relative_path))?;
     match tables
         .iter()
         .find(|table| table.path == "package")
@@ -418,8 +407,8 @@ fn bolded_names(section: &str) -> Vec<String> {
 /// The dependency names `manifest` declares: its `[dependencies]` table and every
 /// `[target.<cfg>.dependencies]` one, so a dependency moved under a target (as
 /// `rustix` is, for Unix only) is not read as one the crate dropped.
-fn dependency_names(manifest: &str) -> BTreeSet<String> {
-    read_tables(manifest)
+fn dependency_names(tables: &[Table]) -> BTreeSet<String> {
+    tables
         .iter()
         .filter(|table| {
             table.path == "dependencies"
@@ -432,9 +421,8 @@ fn dependency_names(manifest: &str) -> BTreeSet<String> {
 
 /// The dependency names the standard-library crate's manifest declares.
 fn declared_in_manifest(context: &Context<'_>) -> Result<BTreeSet<String>, GateError> {
-    Ok(dependency_names(&read(
-        &context.root.join("crates/lgwks-std/Cargo.toml"),
-    )?))
+    let manifest = context.root.join("crates/lgwks-std/Cargo.toml");
+    Ok(dependency_names(&tables_of(&manifest)?))
 }
 
 /// README dependency philosophy and version pins track the manifests, and every
@@ -488,12 +476,12 @@ pub(super) fn contract_drift(context: &Context<'_>) -> Result<Verdict, GateError
         ));
     }
     let mut documents = vec![context.root.join("README.md")];
-    documents.extend(
-        crate_directories(context.root)
-            .into_iter()
-            .map(|directory| directory.join("README.md"))
-            .filter(|path| path.is_file()),
-    );
+    for directory in crate_directories(context.root)? {
+        let page = directory.join("README.md");
+        if is_file(&page)? {
+            documents.push(page);
+        }
+    }
     let mut bad = Vec::new();
     for document in documents {
         let body = read(&document)?;
@@ -582,16 +570,20 @@ pub(super) fn readme_quickstart(context: &Context<'_>) -> Result<Verdict, GateEr
 #[cfg(test)]
 mod tests {
     use super::{bolded_names, dependency_names, is_suppression, rust_blocks, stale_pins};
+    use crate::toml_subset::{Malformed, read_tables};
 
     #[test]
-    fn a_dependency_moved_under_a_target_is_still_declared() {
+    fn a_dependency_moved_under_a_target_is_still_declared() -> Result<(), Malformed> {
         let manifest = "[dependencies]\nserde = \"1\"\n\n[target.'cfg(unix)'.dependencies]\nrustix = { version = \"1\", optional = true }\n\n[target.'cfg(windows)'.dev-dependencies]\nwinapi = \"0\"\n\n[dev-dependencies]\ntempfile = \"3\"\n";
-        let names: Vec<String> = dependency_names(manifest).into_iter().collect();
+        let names: Vec<String> = dependency_names(&read_tables(manifest)?)
+            .into_iter()
+            .collect();
         assert_eq!(
             names,
             vec!["rustix", "serde"],
             "the plain and the target-gated tables count, the dev tables do not"
         );
+        Ok(())
     }
 
     #[test]

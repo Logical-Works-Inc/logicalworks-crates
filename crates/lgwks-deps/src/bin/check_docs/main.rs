@@ -37,6 +37,8 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+#[path = "../shared/listing.rs"]
+mod listing;
 mod prose;
 
 /// The directory holding the architecture decision records.
@@ -446,7 +448,10 @@ fn execute(
         path: root.to_path_buf(),
         cause,
     };
-    let pages = prose::pages(root).map_err(read_error)?;
+    let pages = prose::pages(root).map_err(|unread| CheckError::Io {
+        path: unread.path,
+        cause: unread.cause,
+    })?;
     let added = match base {
         Some(base) => Some(lgwks_ast::hunks::added_since(root, base, "*.md").map_err(read_error)?),
         None => None,

@@ -51,6 +51,8 @@ mod console;
 mod fixture;
 mod invariants;
 mod lanes;
+#[path = "../shared/listing.rs"]
+mod listing;
 mod modules;
 mod process;
 mod prove;
@@ -75,6 +77,8 @@ mod workspace_defaults;
 
 #[cfg(all(test, unix))]
 mod cli_tests;
+#[cfg(test)]
+mod sim_readers;
 #[cfg(test)]
 mod sim_wall_budget;
 
@@ -149,6 +153,15 @@ impl From<io::Error> for GateError {
     }
 }
 
+impl From<listing::Unread> for GateError {
+    fn from(unread: listing::Unread) -> Self {
+        Self::Io {
+            path: unread.path,
+            cause: unread.cause,
+        }
+    }
+}
+
 /// Logs `error` at the site that produced it, then hands it back as the `Err`.
 pub(crate) fn fail<T>(error: GateError, site: &'static str) -> Result<T, GateError> {
     lgwks_std::trace::debug!(error = ?error, site, "returning an error to the caller");
@@ -167,6 +180,25 @@ pub(crate) fn read(path: &Path) -> Result<String, GateError> {
             "read",
         ),
     }
+}
+
+/// `parsed`, or the refusal that names the file `name` and the reader's reason.
+pub(crate) fn understood<T, E: fmt::Display>(
+    name: impl fmt::Display,
+    parsed: Result<T, E>,
+) -> Result<T, GateError> {
+    match parsed {
+        Ok(found) => Ok(found),
+        Err(error) => fail(
+            GateError::Manifest(format!("{name}: {error}")),
+            "understood",
+        ),
+    }
+}
+
+/// The tables of the TOML file at `path`.
+pub(crate) fn tables_of(path: &Path) -> Result<Vec<toml_subset::Table>, GateError> {
+    understood(path.display(), toml_subset::read_tables(&read(path)?))
 }
 
 /// How a lane ended.
