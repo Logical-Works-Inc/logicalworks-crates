@@ -10,7 +10,7 @@
 //! [`CasError::Corrupt`], an unreadable path is [`CasError::Io`], and neither
 //! resurrects records at version zero.
 //!
-//! What is out of reach, said plainly: the store carries no checksum, so a
+//! What is out of reach, said plainly: the document carries no checksum, so a
 //! byte flipped *inside* a value string decodes as a different value. Only
 //! damage to the document's structure is held to a refusal here.
 

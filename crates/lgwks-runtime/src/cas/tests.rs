@@ -18,10 +18,14 @@ fn scratch(name: &str) -> Result<PathBuf, lgwks_std::random::EntropyError> {
     Ok(path)
 }
 
-/// Remove a scratch file, saying so when it was already gone.
+/// Remove a scratch store's two files, saying so when it was already gone.
 fn remove(path: &Path) {
-    if let Err(error) = std::fs::remove_file(path) {
-        lgwks_std::trace::debug!(%error, "cas test: the scratch file was not there");
+    let mut log = path.as_os_str().to_os_string();
+    log.push(".lgwks-conflicts");
+    for file in [path, Path::new(&log)] {
+        if let Err(error) = std::fs::remove_file(file) {
+            lgwks_std::trace::debug!(%error, "cas test: the scratch file was not there");
+        }
     }
 }
 
@@ -212,7 +216,10 @@ fn a_failed_persist_restores_an_eviction_and_a_replaced_record() -> TestResult {
     let unwritable = std::env::temp_dir().join("lgwks-runtime-cas-test-missing-dir-restore");
     let blocked = RecordStore {
         path: unwritable.join("store.json"),
-        state: Mutex::new(before.clone()),
+        held: Mutex::new(Held {
+            state: before.clone(),
+            disk: Disk::default(),
+        }),
     };
     assert!(
         matches!(
