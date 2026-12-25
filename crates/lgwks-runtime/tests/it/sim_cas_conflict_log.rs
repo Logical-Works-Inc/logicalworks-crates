@@ -46,6 +46,15 @@ fn bytes_at(path: &Path) -> Result<Option<Vec<u8>>, std::io::Error> {
     }
 }
 
+/// Where the last line of `log` starts.
+fn last_line(log: &[u8]) -> Result<usize, Box<dyn std::error::Error>> {
+    let last = log
+        .split_inclusive(|byte| *byte == b'\n')
+        .next_back()
+        .ok_or("the log holds a line")?;
+    Ok(log.len().saturating_sub(last.len()))
+}
+
 /// Make one write that must lose.
 fn lose(store: &RecordStore, name: &str, expected: u64) -> TestResult {
     match store.write(name, expected, "loser") {
@@ -276,13 +285,11 @@ fn crash_everywhere(
         let grown = before.log.as_deref().filter(|had| written.starts_with(had));
         // A log is replaced with what was reported before, so without the new
         // line; the line is then appended to it.
-        let last = written
-            .split_inclusive(|byte| *byte == b'\n')
-            .next_back()
-            .ok_or("the log holds a line")?;
         let had = match grown {
             Some(had) => had,
-            None => written.strip_suffix(last).ok_or("a line ends the log")?,
+            None => written
+                .get(..last_line(written)?)
+                .ok_or("a line ends the log")?,
         };
         if grown.is_none() {
             for cut in [0, had.len().div_euclid(2), had.len()] {
@@ -398,29 +405,68 @@ fn the_log_is_bounded_and_exact_across_its_rewrites() -> TestResult {
     Ok(())
 }
 
-/// Any byte changed before the log's last one is refused as corrupt with the
-/// files untouched; nothing is read as an empty or a shorter history.
+/// Any byte changed before the log's last line is refused as corrupt. In the
+/// last line it reads as an append a crash left unfinished, which can reach the
+/// disk with its newline and without its first bytes: that one conflict is
+/// dropped and nothing else. Without the newline before it the last two lines
+/// are one, so both are dropped. The open changes no file either way.
 #[test]
-fn a_damaged_log_is_refused_as_corrupt() -> TestResult {
+fn damage_before_the_last_line_is_refused_and_in_it_drops_one_conflict() -> TestResult {
     let dir = Scratch::new("sim-cas-log-damage")?;
     let path = store_path(dir.path());
     let store = RecordStore::open(&path)?;
     store.write("record", NO_VERSION, "winner")?;
-    for expected in 2..5 {
-        lose(&store, "record", expected)?;
-    }
+    lose(&store, "record", 2)?;
+    let before_two = store.state();
+    lose(&store, "record", 3)?;
+    let before_last = store.state();
+    lose(&store, "record", 4)?;
     drop(store);
     let whole = bytes_at(&log_path(&path))?.ok_or("a lost write leaves a log")?;
-    for at in 0..whole.len().saturating_sub(1) {
+    let last = last_line(&whole)?;
+    for at in 0..whole.len() {
         let mut damaged = whole.clone();
         *damaged.get_mut(at).ok_or("an offset in range")? ^= 0x01;
         std::fs::write(log_path(&path), &damaged)?;
         match RecordStore::open(&path) {
-            Err(CasError::Corrupt { .. }) => {}
+            Ok(opened) if at.saturating_add(1) == last => {
+                assert_eq!(opened.state(), before_two, "byte {at}");
+            }
+            Err(CasError::Corrupt { .. }) if at < last => {}
+            Ok(opened) if at >= last => assert_eq!(opened.state(), before_last, "byte {at}"),
             other => return refuse(format!("byte {at} changed gave {other:?}")),
         }
         if std::fs::read(log_path(&path))? != damaged {
-            return refuse("a refused open rewrote the damaged log");
+            return refuse("an open rewrote the damaged log");
+        }
+    }
+    // Not a changed byte but a hole: the line's first bytes never arrived.
+    for hole in [1, 40, whole.len().saturating_sub(last).saturating_sub(1)] {
+        let mut torn = whole.clone();
+        torn.get_mut(last..last.saturating_add(hole))
+            .ok_or("a hole in range")?
+            .fill(0);
+        std::fs::write(log_path(&path), &torn)?;
+        let store = RecordStore::open(&path)?;
+        assert_eq!(store.state(), before_last, "a hole of {hole} bytes");
+        lose(&store, "record", 9)?;
+        assert_eq!(
+            RecordStore::open(&path)?.state(),
+            store.state(),
+            "the next conflict replaces the unfinished line"
+        );
+    }
+    // The first line is never appended, so damage in it is not an append's.
+    let first = whole
+        .iter()
+        .position(|byte| *byte == b'\n')
+        .ok_or("the log has a first line")?;
+    for at in 0..first {
+        let mut alone = whole.get(..=first).ok_or("in range")?.to_vec();
+        *alone.get_mut(at).ok_or("an offset in range")? ^= 0x01;
+        std::fs::write(log_path(&path), &alone)?;
+        if !matches!(RecordStore::open(&path), Err(CasError::Corrupt { .. })) {
+            return refuse(format!("byte {at} of a log of one line was not refused"));
         }
     }
     // A whole line gone from the middle leaves lines that all check out.
@@ -593,6 +639,84 @@ fn a_conflict_survives_a_file_taken_from_a_live_store() -> TestResult {
             .map_err(|error| format!("step {step}: {error}"))?;
     }
     Ok(())
+}
+
+/// A conflict reported after something else rewrote the document under a live
+/// store is there at the next open: edited in place, or replaced by a file of
+/// the same length.
+#[test]
+fn a_conflict_after_the_document_was_rewritten_is_on_disk() -> TestResult {
+    let dir = Scratch::new("sim-cas-log-rewritten")?;
+    let path = store_path(dir.path());
+    let store = RecordStore::open(&path)?;
+    store.write("record", NO_VERSION, "winner")?;
+    for step in 0..6_u64 {
+        lose(&store, "record", 20_u64.saturating_add(step))?;
+        let mut document = std::fs::read_to_string(&path)?;
+        if step % 2 == 0 {
+            document.push('\n');
+            std::fs::write(&path, document)?;
+        } else {
+            let restored = dir.path().join("restored.json");
+            std::fs::write(&restored, document.replace("winner", "WINNER"))?;
+            std::fs::rename(&restored, &path)?;
+        }
+        lose(&store, "record", 30_u64.saturating_add(step))?;
+        assert_eq!(
+            RecordStore::open(&path)?.state(),
+            store.state(),
+            "step {step}: every reported conflict is on disk"
+        );
+    }
+    Ok(())
+}
+
+/// Two holders of one path are not fenced and can lose each other's writes, but
+/// whatever they do the store opens. A holder's outcome is also there at the
+/// next open, unless the other ran more than once in between: a file system may
+/// then have given the number of the document it knew to a later one.
+#[test]
+fn two_holders_of_one_path_never_leave_a_store_that_cannot_open() -> TestResult {
+    sweep("two-holders", 24, |seed, trace| {
+        let mut rng = Rng::new(seed);
+        let dir = Scratch::new("sim-cas-two-holders")?;
+        let path = store_path(dir.path());
+        RecordStore::open(&path)?.write("record-0", NO_VERSION, "first")?;
+        let holders = [RecordStore::open(&path)?, RecordStore::open(&path)?];
+        // How often the other holder ran since each one last did.
+        let mut since = [0_u32; 2];
+        for round in 0..rng.between(20, 60) {
+            let turn = usize::from(rng.chance(500));
+            let store = holders.get(turn).ok_or("one of two holders")?;
+            let current = match store.state().records().get("record-0") {
+                Some(record) => record.version(),
+                None => NO_VERSION,
+            };
+            if rng.chance(300) {
+                store.write("record-0", current, "value")?;
+            } else {
+                lose(store, "record-0", current.saturating_add(1))?;
+            }
+            let opened = RecordStore::open(&path)
+                .map_err(|error| format!("round {round}, holder {turn}: {error}"))?;
+            if since.get(turn).is_some_and(|others| *others <= 1) {
+                assert_eq!(
+                    opened.state(),
+                    store.state(),
+                    "seed {seed} round {round}: holder {turn}'s outcome is on disk"
+                );
+            }
+            for (holder, others) in since.iter_mut().enumerate() {
+                *others = if holder == turn {
+                    0
+                } else {
+                    others.saturating_add(1)
+                };
+            }
+            trace.record_number("holder", turn);
+        }
+        Ok(())
+    })
 }
 
 /// A log that cannot be replaced refuses the conflict, and neither the live

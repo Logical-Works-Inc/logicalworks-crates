@@ -5,9 +5,13 @@
 //! line is one lost write and its number, counted from the store's first. JSON
 //! escapes a newline inside a string, so a newline only ever ends a line.
 //!
-//! An append leaves a prefix of its bytes, so bytes after the last newline were
-//! never acknowledged and are not read. A line that has its newline and does
-//! not check out was whole once: that is damage, and it is refused.
+//! An append a crash cut short was never acknowledged, and it can leave any of
+//! its bytes: a prefix, or its end with a hole before it. So bytes after the
+//! last newline, or a last line that does not check out, are an unfinished
+//! append and are dropped; damage to the newline before that line joins two
+//! lines into one, and drops both. A line that does not check out and has
+//! anything after it was whole once: that is damage, and it is refused. So is a
+//! first line that does not check out, because it is never appended.
 
 use std::borrow::Cow;
 use std::collections::VecDeque;
@@ -95,11 +99,11 @@ pub(super) struct Log {
 }
 
 impl Log {
-    /// Read `bytes`, dropping an append a crash cut short. A log whose first
+    /// Read `bytes`, dropping an unfinished append. A log whose first
     /// line checks out and names a document other than the one `document` is the
     /// hash of is `None`: it does not count, so the rest is not read.
     pub(super) fn read(bytes: &[u8], document: &Digest) -> Result<Option<Self>, CasError> {
-        let whole = bytes
+        let mut whole = bytes
             .iter()
             .rposition(|byte| *byte == b'\n')
             .map_or(0, |at| at.saturating_add(1));
@@ -120,7 +124,12 @@ impl Log {
             return Ok(None);
         }
         let mut lines: Vec<(u64, ConflictEntry)> = Vec::new();
-        for (row, number) in rows.zip(2_usize..) {
+        let mut rows = rows.zip(2_usize..).peekable();
+        while let Some((row, number)) = rows.next() {
+            if rows.peek().is_none() && whole == bytes.len() && json(row).is_none() {
+                whole = whole.saturating_sub(row.len()).saturating_sub(1);
+                break;
+            }
             if lines.len() == MAX_LOG_LINES {
                 return damaged(format!("it holds more than {MAX_LOG_LINES} conflicts"));
             }
@@ -180,17 +189,18 @@ impl Log {
     }
 }
 
-/// The JSON of the log's line `number`, once its check agrees with it.
+/// The JSON of a line, or `None` when its check does not agree with it.
+fn json(row: &[u8]) -> Option<&str> {
+    let (check, json) = std::str::from_utf8(row)
+        .ok()?
+        .split_at_checked(CHECK_DIGITS)?;
+    let json = json.strip_prefix(' ')?;
+    (blake3(json.as_bytes()).to_hex() == check).then_some(json)
+}
+
+/// What the log's line `number` says, once its check agrees with it.
 fn body<'line, T: Deserialize<'line>>(row: &'line [u8], number: usize) -> Result<T, CasError> {
-    let parsed = std::str::from_utf8(row).ok().and_then(|text| {
-        let (check, json) = text.split_at_checked(CHECK_DIGITS)?;
-        let json = json.strip_prefix(' ')?;
-        if blake3(json.as_bytes()).to_hex() != check {
-            return None;
-        }
-        lgwks_std::json::from_str(json).ok()
-    });
-    match parsed {
+    match json(row).and_then(|json| lgwks_std::json::from_str(json).ok()) {
         Some(value) => Ok(value),
         None => damaged(format!("line {number} does not match its check")),
     }

@@ -34,8 +34,10 @@
 //! The log names the exact document it was started against and counts only
 //! beside it. So one rename commits an applied write and retires the log, and a
 //! crash between the two files can neither lose a conflict nor count it twice.
-//! A line a crash cut short is dropped; any other damage to a log that counts,
-//! or to the line that says whether it does, is
+//! A last line a crash left unfinished is dropped with a warning. That is every
+//! last line that fails its check, so damage there costs that conflict, or two
+//! when it joins the last two lines; any other damage to a log that counts, or
+//! to the line that says whether it does, is
 //! [`CasError::Corrupt`](crate::cas::CasError::Corrupt).
 //!
 //! The log's name is 16 bytes longer than the document's, and replacing it
@@ -50,14 +52,19 @@
 //! is not the document the log was started against, so the log no longer counts.
 //! Delete the document to delete the store; a log without one is ignored.
 //!
+//! A document changed under a live store is found by its identity, length or
+//! modification time, and the store's next attempt writes the whole of what it
+//! holds over it: the change is lost, and no conflict reported after it is.
+//!
 //! # Bounds
 //!
 //! The conflict log is ring-bounded at [`MAX_CONFLICTS`](crate::cas::MAX_CONFLICTS): a hot record under
 //! contention must not grow the files without limit, and the eviction count
 //! says how much history the bound discarded. The log on disk is rewritten with
 //! the newest of them at twice that many. The store serialises its attempts
-//! under one in-process mutex; cross-process writers are **not**
-//! fenced here — that fence is the journal's compare-and-append
+//! under one in-process mutex; a second holder of one path, in this process or
+//! another, is **not** fenced here: each can lose what the other wrote, and the
+//! store still opens. That fence is the journal's compare-and-append
 //! (`crate::journal::owner`), named as the seam rather than reimplemented.
 //! One process, many threads: this module. Many processes, one file: the
 //! journal.

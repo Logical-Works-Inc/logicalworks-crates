@@ -28,18 +28,23 @@ records and 5.7 MB beside 2. Under load a sweep of such stores ran past 300 seco
   A retired log is not read past its first line, so damage after that line refuses nothing.
 - **The log is bounded** at 256 conflicts, twice what the store retains. The next conflict replaces it with one that
   holds the newest 128, so a rewrite never touches the records and is paid for by 128 appends.
-- **A log that is not as the store left it is replaced**, from memory, by the next conflict: shorter, longer or gone.
-  With no document on disk, or when a failed replace leaves it unknown which one is there, a conflict writes the
-  document.
+- **A log that is not as the store left it is replaced**, from memory, by the next conflict. A store knows its log by
+  its length and its last line, so a line only ever follows the line that same store wrote before it, and two holders
+  of one path cannot make a log that the next open refuses.
+- **A log is written only beside the document it names.** A store knows its document by the file's identity, length and
+  modification time, which costs one open and no read. When they differ, when there is no document, or when a failed
+  replace leaves it unknown which one is there, a conflict writes the document.
 - **A replacement holds only conflicts already reported.** The new one is then appended like any other, at the price of
   a third sync. So whichever step fails, a whole log is left, and only an appended line ever has to be taken back. It
   is cut off before the error is returned.
 - **A name with no room for the log's has no log.** The log's name is 16 bytes longer than the document's, and its
   replace takes 14 more. Where the filesystem refuses either as too long, a conflict writes the document, as before
   this record.
-- **Opening changes nothing on disk.** Bytes after the last newline are an append a crash cut short: they are ignored,
-  and the next conflict removes them. A line that has its newline and fails its check, or a missing number, is
-  `Corrupt`. A log with no document is a deleted store's; it is ignored, and removed before a document is written again.
+- **Opening changes nothing on disk.** The end of a log that does not check out is an append a crash left unfinished, as
+  in any write-ahead log: a disk may keep the line's newline and not its first bytes. So bytes after the last newline,
+  or a last line that fails its check, are dropped with a warning that names the file, and the next conflict removes
+  them. A line before the last that fails its check, a first line that does, and a missing number are `Corrupt`. A log
+  with no document is a deleted store's; it is ignored, and removed before a document is written again.
 - **The document's format does not change.** It keeps its tag, and stores without a log open as before.
 
 ## Alternatives rejected
@@ -60,15 +65,21 @@ records and 5.7 MB beside 2. Under load a sweep of such stores ran past 300 seco
 An applied write still costs the whole document. A copy or a move must take both files: the document alone opens with
 every record, and without the conflicts since its last applied write. A version from before this record reads and writes
 the document alone, so it does not show those conflicts, and once it writes, the log no longer counts. The same holds
-for a document edited by hand. The open warns whenever it finds a log started against another document. It does so after
-an ordinary applied write too: what the log holds is not read, so the open cannot tell the two apart.
+for a document edited by hand with no store open; under a live store, its next attempt replaces the edit. The open warns
+whenever it finds a log started against another document. It does so after an ordinary applied write too: what the log
+holds is not read, so the open cannot tell the two apart.
 
 Where names end at 255 bytes, a document name past 225 bytes has no log, and there a conflict still costs every record.
 
-A damaged log that counts refuses the open, as a damaged document does; without it the store opens with every record. If
-the last newline is damaged, the last line reads as one a crash cut short. If a device refuses both a sync and the cut
-that takes the line back, a reopen may count a conflict that was reported as failed. A write of the document whose
-directory sync fails may be found at the next open, as before.
+A log that counts and is damaged before its last line refuses the open, as a damaged document does; without it the store
+opens with every record. Damage in the last line reads as an unfinished append, so it costs that one conflict, reported
+or not, and a warning. Without the newline before it the last two lines read as one, and both are dropped. Only where a
+crash fell between a replace at the bound and its append is that log one conflict short of a full ring and refused.
+Where a file has no identity or no modification time, each conflict writes the document. Between two holders of one
+path, a document replaced twice since a holder last looked may show the same three values, on a file system that gives a
+freed file number out again at once; that holder's conflict is then missing at the next open, which still succeeds. If a
+device refuses both a sync and the cut that takes the line back, a reopen may count a conflict that was reported as
+failed. A write of the document whose directory sync fails may be found at the next open, as before.
 
 ## Correspondence
 
@@ -78,7 +89,8 @@ are not fenced from each other, as before: that is the journal's work.
 ## Verification
 
 `tests/it/sim_cas_conflict_log.rs` counts the bytes a conflict writes beside 2 and 5,000 records. It holds every crash
-point of seeded histories to a reference model, every byte of an append included. It damages every byte of a log but
-the last newline, and of a retired one, and puts a log beside a copied, an edited and a recreated document. It takes
-document names of 225 to 241 bytes. `cas::disk::tests` makes the device refuse a store's replace or sync, at the log's
-bound and after a lost log. No test cuts the power; the order of the syncs is by review.
+point of seeded histories to a reference model, every byte of an append included. It damages every byte of a log and of
+a retired one, tears holes in the last line, and puts a log beside a copied, an edited and a recreated document. It
+rewrites the document under a live store, and runs two holders of one path in seeded turns. It takes document names of
+225 to 241 bytes. `cas::disk::tests` makes the device refuse a store's replace or sync, at the log's bound and after a
+lost log. No test cuts the power; the order of the syncs is by review.
