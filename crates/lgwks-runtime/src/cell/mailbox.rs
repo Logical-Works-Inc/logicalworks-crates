@@ -3,13 +3,14 @@
 //!
 //! Blocking submitters wait for room on the room bell, the worker waits for
 //! work on the work bell, and closing rings both, so no waiter parks past the
-//! shutdown. The bound is declared at construction and never grows. No holder
+//! shutdown. The bound is declared at construction and never grows; only what
+//! [`Mailbox::push_over`] adds may pass it. No holder
 //! runs user code under the lock, so a poisoned lock names a bug in this file
 //! and is reported as one, never recovered.
 //!
 //! Beside the queue is the owed lane, which the bound does not count and which is
-//! never full: what a tenant must be told when the queue had no room for it. It is
-//! bounded by who may push there, which [`Mailbox::push_owed`] states.
+//! never full: what a worker owes its own tenants, which it could not wait to queue.
+//! It is bounded by who may push there, which [`Mailbox::push_owed`] states.
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -32,6 +33,9 @@ pub(crate) struct Mailbox<J> {
     /// Whether the owed lane holds anything, written under the lock, so a worker
     /// with an empty lane takes no lock to learn it.
     owing: AtomicBool,
+    /// Whether an answer waits for room, written under the lock, so a worker nobody
+    /// waits on takes no lock between the messages of a batch.
+    awaited: AtomicBool,
 }
 
 /// What a mailbox holds.
@@ -86,6 +90,7 @@ impl<J> Mailbox<J> {
             work: Condvar::new(),
             bound: bound.max(1),
             owing: AtomicBool::new(false),
+            awaited: AtomicBool::new(false),
         }
     }
 
@@ -142,9 +147,10 @@ impl<J> Mailbox<J> {
         };
         let began = Instant::now();
         inner.waiting = inner.waiting.saturating_add(1);
+        self.awaited.store(true, Ordering::Release);
         loop {
             if inner.closed {
-                inner.waiting = inner.waiting.saturating_sub(1);
+                self.wait_ends(&mut inner);
                 lgwks_std::trace::debug!(
                     bound = self.bound,
                     "cell: an answer met a closed mailbox"
@@ -152,7 +158,7 @@ impl<J> Mailbox<J> {
                 return Err(PushRefused::Closed(job));
             }
             if inner.queue.len().saturating_add(inner.serving) < self.bound {
-                inner.waiting = inner.waiting.saturating_sub(1);
+                self.wait_ends(&mut inner);
                 inner.queue.push_back(job);
                 drop(inner);
                 self.work.notify_one();
@@ -160,7 +166,7 @@ impl<J> Mailbox<J> {
             }
             let left = patience.saturating_sub(began.elapsed());
             if left.is_zero() {
-                inner.waiting = inner.waiting.saturating_sub(1);
+                self.wait_ends(&mut inner);
                 inner.full = inner.full.saturating_add(1);
                 lgwks_std::trace::debug!(bound = self.bound, "cell: no room came for an answer");
                 return Err(PushRefused::Full(job));
@@ -178,16 +184,61 @@ impl<J> Mailbox<J> {
         }
     }
 
+    /// One answer waits no more.
+    fn wait_ends(&self, inner: &mut Inner<J>) {
+        inner.waiting = inner.waiting.saturating_sub(1);
+        self.awaited.store(inner.waiting > 0, Ordering::Release);
+    }
+
+    /// Give back the places of the batch in service but for the `left` jobs not yet
+    /// served, when an answer waits for one. A worker calls it after each job, or a
+    /// long batch would keep an answer out however fast the worker goes.
+    pub(super) fn make_room(&self, left: usize) {
+        if !self.awaited.load(Ordering::Acquire) {
+            return;
+        }
+        if let Some(mut inner) = self.lock() {
+            inner.serving = inner.serving.min(left);
+            drop(inner);
+            self.room.notify_all();
+        }
+    }
+
+    /// Queue `job` whatever the queue holds, behind all that is there. It counts
+    /// against the bound, so nothing else is queued until the queue is below it.
+    ///
+    /// It is for the refusal that stands for a lost answer, which must reach its tenant
+    /// in that answer's place. Each brings the permit of its effect, kept until the
+    /// worker takes it, so the pools' ceilings bound how many there are.
+    ///
+    /// # Errors
+    ///
+    /// [`PushRefused::Closed`] or [`PushRefused::Poisoned`], carrying the job back.
+    pub(super) fn push_over(&self, job: J) -> Result<(), PushRefused<J>> {
+        self.push_unbounded(job, |inner, job| inner.queue.push_back(job))
+    }
+
     /// Queue `job` on the owed lane, which is never full.
     ///
-    /// Its bound is its two callers': a pool answer brings a permit of its pool's
-    /// ceilings, kept until the worker takes it, and a worker stops at
-    /// [`MAX_OWED`](super::MAX_OWED) for one tenant.
+    /// Its bound is its caller's: a worker stops at [`MAX_OWED`](super::MAX_OWED) for
+    /// one tenant.
     ///
     /// # Errors
     ///
     /// [`PushRefused::Closed`] or [`PushRefused::Poisoned`], carrying the job back.
     pub(super) fn push_owed(&self, job: J) -> Result<(), PushRefused<J>> {
+        self.push_unbounded(job, |inner, job| {
+            inner.owed.push_back(job);
+            self.owing.store(true, Ordering::Release);
+        })
+    }
+
+    /// `put` `job` where the bound does not refuse it, unless the mailbox is closed.
+    fn push_unbounded(
+        &self,
+        job: J,
+        put: impl FnOnce(&mut Inner<J>, J),
+    ) -> Result<(), PushRefused<J>> {
         let Some(mut inner) = self.lock() else {
             lgwks_std::trace::debug!(bound = self.bound, "cell: a refusal met a poisoned mailbox");
             return Err(PushRefused::Poisoned(job));
@@ -196,8 +247,7 @@ impl<J> Mailbox<J> {
             lgwks_std::trace::debug!(bound = self.bound, "cell: a refusal met a closed mailbox");
             return Err(PushRefused::Closed(job));
         }
-        inner.owed.push_back(job);
-        self.owing.store(true, Ordering::Release);
+        put(&mut inner, job);
         let parked = inner.parked > 0;
         drop(inner);
         if parked {
@@ -221,6 +271,12 @@ impl<J> Mailbox<J> {
     #[cfg(test)]
     pub(super) fn is_awaited(&self) -> bool {
         self.lock().is_some_and(|inner| inner.waiting > 0)
+    }
+
+    /// Whether the mailbox is closed, for a sim that must act once it is.
+    #[cfg(test)]
+    pub(super) fn is_closed(&self) -> bool {
+        self.lock().is_some_and(|inner| inner.closed)
     }
 
     /// Queue `job`, waiting for room, refusing only a closed mailbox.
@@ -402,6 +458,37 @@ mod tests {
             })?;
             assert_eq!(next, Some("answer"));
         }
+        Ok(())
+    }
+
+    /// Catches a batch that keeps the places of the jobs it has served, one that gives
+    /// back more than those, and a lost answer's refusal heard out of its place.
+    #[test]
+    fn a_batch_makes_room_as_it_goes_and_a_lost_answer_keeps_its_place() -> Result<(), CellError> {
+        let mailbox = Mailbox::new(3);
+        for job in [0, 1, 2] {
+            assert!(mailbox.try_push(job).is_ok());
+        }
+        let mut batch = VecDeque::new();
+        assert!(mailbox.take_batch(&mut batch)?);
+        batch.clear();
+        std::thread::scope(|scope| {
+            let waits = scope.spawn(|| mailbox.push_within(3, PATIENCE));
+            while !mailbox.is_awaited() {
+                std::thread::yield_now();
+            }
+            mailbox.make_room(2);
+            assert!(matches!(waits.join(), Ok(Ok(()))));
+        });
+        assert!(
+            matches!(mailbox.try_push(4), Err(PushRefused::Full(4))),
+            "one job served is one place"
+        );
+        for lost in [5, 6] {
+            assert!(mailbox.push_over(lost).is_ok(), "past the bound");
+        }
+        assert!(mailbox.take_batch(&mut batch)?);
+        assert_eq!(batch, [3, 5, 6]);
         Ok(())
     }
 

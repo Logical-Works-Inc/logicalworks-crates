@@ -428,30 +428,38 @@ where
         }
     }
 
-    /// Spend a unit of `tenant`'s budget; the refusal to answer with when it
-    /// cannot be spent, `None` when the effect may run or the app has no budget.
+    /// Spend a unit of `tenant`'s budget, when the app has one.
     ///
-    /// The refusal names the budget cap, as an ungranted effect names its own, so
-    /// an `on` handler reads one kind of answer for both.
-    fn overspent(&self, tenant: &str) -> Option<EffectResult> {
-        let ledger = self.budget.as_ref()?;
-        let charge = ledger.charge(tenant);
-        match charge {
-            Charge::Granted => return None,
-            Charge::Spent | Charge::BadTenant => {
+    /// # Errors
+    ///
+    /// The refusal to answer with when it cannot be spent. It names the budget cap, as
+    /// an ungranted effect names its own, so an `on` handler reads one kind of answer
+    /// for both.
+    fn spend(&self, tenant: &str) -> Result<(), EffectResult> {
+        let Some(ledger) = self.budget.as_ref() else {
+            return Ok(());
+        };
+        match ledger.charge(tenant) {
+            Charge::Granted => Ok(()),
+            charge @ (Charge::Spent | Charge::BadTenant) => {
                 lgwks_std::trace::debug!(tenant, ?charge, "app: an effect was refused its budget");
+                Err(EffectResult::Refused(Cap::new(BUDGET_CAP)))
             }
             Charge::TableFull => {
                 lgwks_std::trace::warn!(
                     tenant,
                     "app: the budget ledger is full; refusing a new tenant"
                 );
+                Err(EffectResult::Refused(Cap::new(BUDGET_CAP)))
             }
         }
-        Some(EffectResult::Refused(Cap::new(BUDGET_CAP)))
     }
 
-    /// Why `effect` is not run, and the pool that runs it when nothing is wrong.
+    /// The pool that runs `effect`.
+    ///
+    /// # Errors
+    ///
+    /// Why it is not run.
     fn admit(&self, tenant: &str, effect: &Effect) -> Result<&Pool, EffectResult> {
         if let Some(needed) = effect.required_cap()
             && !self.grants.grants(&needed)
@@ -474,16 +482,16 @@ where
             lgwks_std::trace::debug!(tenant, "app: nobody serves this effect; it was not run");
             return Err(EffectResult::Unavailable);
         };
-        match self.overspent(tenant) {
-            Some(refusal) => Err(refusal),
-            None => Ok(pool),
-        }
+        self.spend(tenant)?;
+        Ok(pool)
     }
 
-    /// Hand `effect` to its pool, or owe its handler the reason it was not run.
-    fn dispatch(&self, outbox: &mut Outbox, effect: Effect) {
+    /// Hand `effect` to its pool, or owe its handler the reason it was not run. With
+    /// `follows`, a command starts only once the tenant's other effects have ended.
+    /// Answers whether the effect pool took it.
+    fn dispatch(&self, outbox: &mut Outbox, effect: Effect, follows: bool) -> bool {
         let Some(reply_to) = effect.reply_to().cloned() else {
-            return;
+            return false;
         };
         self.answers.dispatched();
         let command = matches!(effect, Effect::Command { .. });
@@ -496,7 +504,10 @@ where
         };
         let pool = match self.admit(outbox.tenant(), &effect) {
             Ok(pool) => pool,
-            Err(refusal) => return self.refuse(outbox, reply_to, refusal, seat),
+            Err(refusal) => {
+                self.refuse(outbox, reply_to, refusal, seat);
+                return false;
+            }
         };
         let request = Request {
             tenant: outbox.tenant(),
@@ -513,12 +524,15 @@ where
             reply_to,
             seat,
         };
-        if let Err(back) = pool.hand(request) {
-            let (reply_to, seat) = (back.reply_to, back.seat);
-            if !command {
-                let refusal = EffectResult::Refused(Cap::new(POOL_CAP));
-                return self.refuse(outbox, reply_to, refusal, seat);
-            }
+        let handed = match self.effects.as_ref().filter(|_| command && follows) {
+            Some(effects) => pool.hand_after(request, effects),
+            None => pool.hand(request),
+        };
+        let Err(back) = handed else {
+            return !command;
+        };
+        let (reply_to, seat) = (back.reply_to, back.seat);
+        if command {
             seat.settle(
                 503,
                 b"the command queue is full and nothing ran; retry with the request's key",
@@ -529,7 +543,11 @@ where
                 client: false,
             };
             self.refuse(outbox, reply_to, EffectResult::Unavailable, seat);
+        } else {
+            let refusal = EffectResult::Refused(Cap::new(POOL_CAP));
+            self.refuse(outbox, reply_to, refusal, seat);
         }
+        false
     }
 
     /// Owe the handler of `reply_to` the `result` of an effect that did not run.
@@ -542,7 +560,7 @@ where
             seat,
         };
         if outbox.owe() {
-            self.answers.owe(answer, None);
+            self.answers.owe(answer);
         } else {
             self.answers.lose(&answer);
         }
@@ -557,7 +575,11 @@ where
         // No service runs here, so only a fault of the host's own, or of a trace
         // subscriber, can have ended a worker on an effect. Whether a pool took it
         // is not known, so it is answered as unavailable and never handed on again.
-        if let Some(lost) = outbox.cut_off() {
+        let lost = outbox.cut_off();
+        // Whether a command must wait for an effect in front of it. The worker that
+        // ended knew what it had handed over, and this one does not, so it waits.
+        let mut follows = lost.is_some();
+        if let Some(lost) = lost {
             lgwks_std::trace::warn!(
                 tenant = outbox.tenant(),
                 "app: a worker ended on an effect; it is unavailable"
@@ -575,7 +597,7 @@ where
             self.refuse(outbox, lost.reply_to, EffectResult::Unavailable, seat);
         }
         while let Some(effect) = outbox.next() {
-            self.dispatch(outbox, effect);
+            follows |= self.dispatch(outbox, effect, follows);
         }
         outbox.delivery()
     }

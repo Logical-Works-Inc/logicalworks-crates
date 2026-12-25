@@ -24,16 +24,16 @@ use crate::clock::Clock;
 use crate::ecs::Response;
 
 /// How long a sim waits for what must happen. One that passes never waits so long.
-const SAFETY: Duration = Duration::from_secs(60);
+pub(super) const SAFETY: Duration = Duration::from_secs(60);
 
 /// What one tenant's handler heard, in order.
-type Heard = Vec<String>;
+pub(super) type Heard = Vec<String>;
 
 /// A host over [`Heard`].
-type Host = Arc<CellHost<AppCell<Heard>>>;
+pub(super) type Host = Arc<CellHost<AppCell<Heard>>>;
 
 /// A provider that is one function.
-struct Serves<F>(F);
+pub(super) struct Serves<F>(pub(super) F);
 
 impl<F> Provider for Serves<F>
 where
@@ -53,7 +53,7 @@ where
 }
 
 /// An ask of `prompt`, heard at `heard`.
-fn ask(prompt: &str) -> Effect {
+pub(super) fn ask(prompt: &str) -> Effect {
     Effect::Ask {
         prompt: prompt.into(),
         reply_to: ReplyTag::new("heard"),
@@ -61,7 +61,7 @@ fn ask(prompt: &str) -> Effect {
 }
 
 /// `result` as a line of [`Heard`].
-fn line(result: &EffectResult) -> String {
+pub(super) fn line(result: &EffectResult) -> String {
     match *result {
         EffectResult::Value(ref bytes) => String::from_utf8_lossy(bytes).into_owned(),
         EffectResult::Refused(ref cap) => format!("refused {}", cap.as_str()),
@@ -71,7 +71,7 @@ fn line(result: &EffectResult) -> String {
 
 /// The app under simulation: `POST /ask` asks each word of its body and answers at
 /// once, and `GET /heard` reads what the handler heard.
-fn asking(provider: impl Provider) -> App<Heard> {
+pub(super) fn asking(provider: impl Provider) -> App<Heard> {
     App::new("sim-effects")
         .state::<Heard>()
         .grant(Cap::new("app.ask"))
@@ -94,7 +94,7 @@ fn asking(provider: impl Provider) -> App<Heard> {
 }
 
 /// Queue one request and hand back what it will answer into.
-fn send<S>(
+pub(super) fn send<S>(
     host: &CellHost<AppCell<S>>,
     tenant: &str,
     (method, path): (Method, &str),
@@ -116,25 +116,25 @@ where
 }
 
 /// `POST /ask` for `tenant`.
-fn post(host: &Host, tenant: &str, words: &str) -> Outcome<Arc<ReplySlot>> {
+pub(super) fn post(host: &Host, tenant: &str, words: &str) -> Outcome<Arc<ReplySlot>> {
     let body = format!("\"{words}\"");
     send(host, tenant, (Method::POST, "/ask"), &body)
 }
 
 /// The answer `reply` gets, or a failure when none comes.
-fn answered(reply: &Arc<ReplySlot>) -> Outcome<Response> {
+pub(super) fn answered(reply: &Arc<ReplySlot>) -> Outcome<Response> {
     let answer = reply.wait_within(SAFETY)?;
     Ok(answer.ok_or("no answer came")?)
 }
 
 /// What `tenant`'s handler has heard.
-fn heard(host: &Host, tenant: &str) -> Outcome<String> {
+pub(super) fn heard(host: &Host, tenant: &str) -> Outcome<String> {
     let reply = send(host, tenant, (Method::GET, "/heard"), "")?;
     Ok(String::from_utf8(answered(&reply)?.into_body())?)
 }
 
 /// The host's effect counts: dispatched, answered, refused.
-fn tally(host: &Host) -> (u64, u64, u64) {
+pub(super) fn tally(host: &Host) -> (u64, u64, u64) {
     let effects = host.counts().effects;
     (effects.dispatched, effects.answered, effects.refused)
 }
@@ -201,7 +201,7 @@ fn sim_effects_giant_an_oversized_answer_is_heard_as_a_refusal() -> Outcome {
 }
 
 /// The app with one more route, whose handler holds its worker at `gate`.
-fn stalling(app: App<Heard>, gate: &Arc<Gate>) -> App<Heard> {
+pub(super) fn stalling(app: App<Heard>, gate: &Arc<Gate>) -> App<Heard> {
     let gate = Arc::clone(gate);
     app.route(
         Method::POST,
@@ -217,7 +217,7 @@ fn stalling(app: App<Heard>, gate: &Arc<Gate>) -> App<Heard> {
 }
 
 /// Hold the one worker of `host` at the gate of [`stalling`].
-fn stall(host: &Host, gate: &Gate) -> Outcome<Arc<ReplySlot>> {
+pub(super) fn stall(host: &Host, gate: &Gate) -> Outcome<Arc<ReplySlot>> {
     let reply = send(host, "staller", (Method::POST, "/stall"), "\"stall\"")?;
     gate.arrived(1)?;
     Ok(reply)
@@ -363,8 +363,8 @@ fn sim_effects_pulled_plug_a_close_still_runs_what_was_queued() -> Outcome {
     gate.arrived(1)?;
     std::thread::scope(|scope| -> Outcome {
         scope.spawn(|| host.close());
-        // The host refuses once its close has begun.
-        while send(&host, "a", (Method::GET, "/heard"), "").is_ok() {
+        // An answer that comes before its mailbox closes would still be heard.
+        while !host.is_closed("a") {
             std::thread::yield_now();
         }
         gate.open()

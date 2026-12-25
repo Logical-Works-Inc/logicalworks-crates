@@ -165,6 +165,7 @@ impl<C: Cell> Desk<C> {
             while let Some(job) = self.batch.pop_front() {
                 self.serve_one(job);
                 self.discard();
+                self.mailbox.make_room(self.batch.len());
                 self.serve_owed();
             }
             match self.mailbox.take_batch(&mut self.batch) {
@@ -179,9 +180,9 @@ impl<C: Cell> Desk<C> {
         }
     }
 
-    /// Tell tenants what the queue had no room for: at most as many as one message
-    /// can add, so the lane does not grow behind the queue, and a tenant that asks
-    /// again at every refusal does not keep the queue waiting.
+    /// Tell tenants of the effects this worker refused them: at most as many as one
+    /// message can add, so the lane does not grow behind the queue, and a tenant that
+    /// asks again at every refusal does not keep the queue waiting.
     fn serve_owed(&mut self) {
         for _ in 0..MAX_EFFECTS_PER_APPLY {
             let Some(job) = self.mailbox.take_owed() else {

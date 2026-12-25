@@ -380,8 +380,10 @@ impl<C: Cell> CellHost<C> {
     }
 
     /// Queue `message`, a refusal the tenant is owed, whatever its mailbox holds.
-    /// With no `room` it counts against [`MAX_OWED`](super::MAX_OWED), which the
-    /// caller has asked [`Outbox::owe`](super::Outbox::owe) about.
+    /// With `room` it stands for the lost answer of an effect that ran, and is heard in
+    /// that answer's place. With none it is heard after the message in service, and
+    /// counts against [`MAX_OWED`](super::MAX_OWED), which the caller has asked
+    /// [`Outbox::owe`](super::Outbox::owe) about.
     ///
     /// # Errors
     ///
@@ -393,11 +395,12 @@ impl<C: Cell> CellHost<C> {
         reply: Arc<ReplySlot>,
         room: Option<Room>,
     ) -> Result<(), SubmitRefused> {
+        let ran = room.is_some();
         let job = Job::new(message, reply).charged(room);
-        match self
-            .mailbox_of(tenant)
-            .map(|mailbox| mailbox.push_owed(job))
-        {
+        match self.mailbox_of(tenant).map(|mailbox| match ran {
+            true => mailbox.push_over(job),
+            false => mailbox.push_owed(job),
+        }) {
             Some(Ok(())) => Ok(()),
             // A job dropped here answers its slot itself.
             Some(Err(_)) | None => {
@@ -412,6 +415,13 @@ impl<C: Cell> CellHost<C> {
     pub(crate) fn is_awaited(&self, tenant: &str) -> bool {
         self.mailbox_of(tenant)
             .is_some_and(|mailbox| mailbox.is_awaited())
+    }
+
+    /// Whether `tenant`'s mailbox is closed, which the host refuses before.
+    #[cfg(test)]
+    pub(crate) fn is_closed(&self, tenant: &str) -> bool {
+        self.mailbox_of(tenant)
+            .is_some_and(|mailbox| mailbox.is_closed())
     }
 
     /// Refuse later submissions and close every mailbox, so each worker

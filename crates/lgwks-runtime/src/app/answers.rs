@@ -2,8 +2,10 @@
 //!
 //! Every effect is heard of once, as the provider's answer or as a refusal that says
 //! why there is none. A pool thread waits for room in a full mailbox, for so long.
-//! What no longer fits after that, or never could, is owed as a refusal, on a lane
-//! the mailbox does not refuse. Only a closed host tells nobody.
+//! What no longer fits after that, or never could, becomes a refusal, which goes into
+//! the mailbox whatever it holds. So a tenant hears of its effects in the order they
+//! ended, lost answers included. An effect that never ran is owed as a refusal on a
+//! lane beside the mailbox. Only a closed host tells nobody.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Weak};
@@ -15,9 +17,10 @@ use super::transition::{AppCell, AppMessage};
 use crate::cap::Cap;
 use crate::cell::{AnswerRefused, CellHost, EffectCounts, EffectResult, OnInput, Room};
 
-/// How long a pool thread waits for room in a full mailbox. An estimate: a healthy
-/// worker frees its mailbox in milliseconds, and a stuck one holds each thread that
-/// waits on it this long for each answer.
+/// How long a pool thread waits for room in a full mailbox. Each message the worker
+/// ends makes room for one answer that waits, so an answer is lost only when the worker
+/// ends fewer messages in this time than there are answers waiting before it. An
+/// estimate: a stuck worker holds each thread that waits on it this long.
 pub(super) const ANSWER_PATIENCE: Duration = Duration::from_secs(1);
 
 /// What a refusal names when the tenant's mailbox stayed full. The effect ran.
@@ -91,12 +94,11 @@ where
         host
     }
 
-    /// Tell the tenant that its effect was refused, without waiting. `room` is the
-    /// charge of an effect that had one; without it the caller has counted the
-    /// refusal against the tenant.
-    pub(super) fn owe(&self, answer: Answer, room: Option<Room>) {
+    /// Tell the tenant that its effect was refused, without waiting. The caller has
+    /// counted the refusal against the tenant.
+    pub(super) fn owe(&self, answer: Answer) {
         if let Some(host) = self.host(&answer.tenant, &answer.seat) {
-            self.owe_through(&host, answer, room);
+            self.owe_through(&host, answer, None);
         }
         self.refused.fetch_add(1, Ordering::Release);
     }
@@ -182,13 +184,8 @@ where
                 (MAILBOX_CAP, room)
             }
         };
-        lgwks_std::trace::warn!(
-            tenant = &*tenant,
-            cap,
-            "app: an effect ran and its answer was lost; its handler is told"
-        );
         let owed = Answer {
-            tenant,
+            tenant: tenant.clone(),
             asker,
             reply_to,
             result: EffectResult::Refused(Cap::new(cap)),
@@ -196,6 +193,12 @@ where
         };
         self.owe_through(&host, owed, room);
         self.unfed();
+        // Last, so that a subscriber that panics here takes no refusal with it.
+        lgwks_std::trace::warn!(
+            tenant = &*tenant,
+            cap,
+            "app: an effect ran and its answer was lost; its handler is told"
+        );
     }
 
     fn unfed(&self) {

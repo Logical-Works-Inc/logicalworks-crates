@@ -13,8 +13,12 @@
 //! [`EffectResult::Refused`] and never reaches the provider. So is one the pool
 //! has no room for, and an answer that cannot be delivered (ADR 0134).
 //!
-//! A request does not wait for the effects of the requests before it: it can be
-//! served before their answers arrive.
+//! A request does not wait for effects. It can be served before those of the requests
+//! before it are answered, and its reply goes out before its own have run. So a reply
+//! beside a [`Effect::Send`] does not say that it was sent. When the reply must mean
+//! that something happened, return an [`Effect::Command`] with no reply beside it, and
+//! reply from its `on` handler. A command starts only after the other effects in front
+//! of it in the same `Vec` have ended or been refused.
 //!
 //! [`App::check`] refuses an app before it serves: a name, route or handler
 //! count past its ceiling, two routes on one verb and path, or a handler that
@@ -75,6 +79,8 @@ mod sim_command;
 mod sim_command_faults;
 #[cfg(test)]
 mod sim_effects;
+#[cfg(test)]
+mod sim_effects_order;
 #[cfg(test)]
 mod sim_observe;
 #[cfg(feature = "tls")]
@@ -153,11 +159,16 @@ pub trait Provider: Send + Sync + 'static {
     /// Serve `effect` for `tenant`: the answer's bytes, or `None`.
     ///
     /// It runs on the app's effect pool, off every worker, so it may block without
-    /// stalling a request. One tenant's effects run one at a time, in the order its
-    /// handlers returned them, and their answers arrive in that order. Tenants run
-    /// beside each other, at most as many as [`CommandLimits`] has threads. A call
-    /// that waits long therefore holds its tenant's later effects, and one thread. A
-    /// closing host waits for every effect it has taken.
+    /// stalling a request. The reply returned beside `effect` does not wait for it
+    /// either: the client can hear before this is called, and a process that dies in
+    /// between never calls it.
+    ///
+    /// One tenant's effects run one at a time, in the order its handlers returned them,
+    /// and their answers arrive in that order; one refused before it ran is heard of
+    /// sooner. Tenants run beside each other, at most as many as [`CommandLimits`] has
+    /// threads. A call that waits long therefore holds its tenant's later effects, any
+    /// command returned after it, and one thread. A closing host waits for every effect
+    /// it has taken.
     ///
     /// A panic is answered [`EffectResult::Unavailable`] and not tried again. An
     /// [`Effect::Command`] never arrives here: it goes to [`Provider::command`].
@@ -167,7 +178,9 @@ pub trait Provider: Send + Sync + 'static {
     /// has landed; `None` is answered [`EffectResult::Unavailable`], and so is a panic.
     ///
     /// It runs on the app's command pool, off every worker, so it may block on a
-    /// durable write without stalling a tenant. The principal comes from the log and
+    /// durable write without stalling a tenant. It is called once the other effects
+    /// returned in front of the command in its message have ended or been refused, and
+    /// beside everything else its tenant has out. The principal comes from the log and
     /// not from the handler, so it cannot be forged. A client that loses its answer
     /// retries, and this can run twice for one act: the body carries an idempotency
     /// key, and this method honours it (ADR 0025).
@@ -428,6 +441,11 @@ where
     /// [`Host::decide`](crate::task::Host::decide) over the same file a flow's
     /// park is decided through — one decision path for flows and apps. A provider that
     /// panics parks nothing.
+    ///
+    /// The approval is parked off the worker, once the provider has left it open, so
+    /// `decide` may not find it yet when the client hears the reply returned beside it.
+    /// It is there when the effect's `on` handler hears, and when an
+    /// [`Effect::Command`] returned after it starts.
     #[must_use]
     pub fn approvals(mut self, store: RunStore) -> Self {
         self.approvals = Some(store);
@@ -438,7 +456,8 @@ where
     /// the same three bounds.
     ///
     /// Past a bound a command is answered `503`, and another effect
-    /// [`EffectResult::Refused`] naming `app.pool`. Each pool costs its threads for as
+    /// [`EffectResult::Refused`] naming `app.pool`. A command that waits for the effects
+    /// in front of it has its place already, and its deadline runs. Each pool costs its threads for as
     /// long as the app serves, 32 by default.
     ///
     /// # Examples
