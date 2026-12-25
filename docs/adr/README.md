@@ -39,7 +39,7 @@ Every architecture decision in this repository is a record here, and the record 
 | [0022](0022-an-agents-start-page-held-by-a-test.md) | An agent's start page, held by a test |
 | [0023](0023-every-page-judged-whole.md) | Every page judged whole |
 | [0024](0024-a-view-fed-ahead-of-its-journal.md) | A view fed ahead of its journal |
-| [0025](0025-a-command-holds-its-request.md) | A command holds its request |
+| [0025](0025-a-command-holds-its-request.md) | A command holds its request (decisions 2 and 3 refined by 0134) |
 | [0026](0026-tests-run-on-a-shared-ram-volume.md) | A macOS test on the default directory runs on one shared RAM volume at one slot per core |
 | [0027](0027-the-repository-profile-wins-over-the-home-one.md) | The repository's dev profile wins over the home one, scratch apps included |
 | [0028](0028-a-cold-run-fits-the-budget.md) | A cold run fits the budget |
@@ -75,3 +75,6 @@ Records 0051 to 0127 are in [the second part of the index](index/part-2.md), whi
 | [0130](0130-a-windows-process-starts-inside-its-job.md) | A Windows process starts inside its job (proposed) |
 | [0131](0131-a-windows-command-runs-in-a-process-security-environment.md) | A Windows command runs in a process security environment, or not at all (proposed) |
 | [0132](0132-a-held-directory-works-by-handle-on-windows.md) | A held directory works by handle on Windows, and replaces and syncs on every system (proposed) |
+| [0133](0133-a-lost-write-costs-a-line-beside-the-document.md) | A lost write costs a line in a log beside the record document (proposed) |
+| [0134](0134-every-effect-runs-off-the-workers-and-every-answer-is-heard.md) | Every effect runs off the workers on a bounded pool, and every answer or refusal is heard (proposed) |
+| [0135](0135-the-scan-reads-files-as-one-tree-and-every-spelling-of-a-failure.md) | The scan reads files as one tree, and every spelling of a failure (proposed) |

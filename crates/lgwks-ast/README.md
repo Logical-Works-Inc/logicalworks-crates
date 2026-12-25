@@ -72,11 +72,18 @@ registers its own through `CustomLang`.
 
 ## The zero-gate scan
 
-`lgwks-ast scan [--json] [PATH...]` runs five detectors over every `.rs` file
-under the paths named: a swallowed error, a `return Err(..)` nothing logs, a
-silenced lint, an overlong `?` chain, and a docstring that only paraphrases its
-function. It reads Rust through the same checked parse as the rest of the crate,
-so a file past a bound is refused by name and counted, never passed.
+`lgwks-ast scan [--json] [--rule NAME...] [--base REV] [PATH...]` runs five detectors over every
+`.rs` file under the paths named: a swallowed error, a `return Err(..)` nothing logs, a silenced
+lint, an overlong `?` chain, and a docstring that only paraphrases its function. It reads Rust
+through the same checked parse as the rest of the crate, so a file past a bound is refused by
+name and counted, never passed.
+Files are read as one tree: one that only test-only modules load is test code, and the error
+rules pass it over. When shipped code loads a file the scan did not read, no file is passed
+over, and stderr names the file that loads it, so scan a whole crate. With `--base REV`, only findings on lines added since `REV` stand.
+With `--rule`, only the detectors named run, and three run only so: `missing-example`,
+`raw-process` and `unlogged-err-raise`. The last reads `Err(..)?`, a tail `Err(..)` and a
+`.map_err(..)` that builds a failure (`E::Io`, `io::Error::other`, `anyhow!(..)`). For every
+spelling, run `scan --rule unlogged-err-return --rule unlogged-err-raise`.
 
 The exit status is the verdict: `0` when the tree is clean, `1` when findings
 stand against a tree whose every file was read, `2` when a file could not be

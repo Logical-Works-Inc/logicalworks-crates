@@ -199,6 +199,9 @@ pub(crate) fn seeded_store(
     for _ in 0..rng.between(0, 16) {
         step(rng, &store, &mut model, records, 650, trace)?;
     }
+    // Ends on an applied write, which leaves every conflict in the document:
+    // `unstamp` rewrites it, and a log is void beside a rewritten document.
+    step(rng, &store, &mut model, records, 1000, trace)?;
     drop(store);
     unstamp(&path)?;
     Ok((dir, path, model, records))
@@ -400,7 +403,7 @@ fn failed_persist(seed: u64, fresh_per_mille: u32, trace: &mut Trace) -> TestRes
 
 /// A hot record overruns the conflict log: the log holds exactly the cap, the
 /// eviction count says how many were discarded, and both survive a reopen.
-/// Sixteen seeds: every loser is a whole-file rewrite.
+/// Sixteen seeds: every loser is a synced line.
 #[test]
 fn the_conflict_log_is_bounded_and_counts_evictions() -> TestResult {
     sweep("bound", 16, |seed, trace| {

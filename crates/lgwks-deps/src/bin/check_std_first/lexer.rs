@@ -136,12 +136,16 @@ pub(super) fn use_tree(body: &str, prefix: &str) -> (BTreeSet<String>, BTreeSet<
     (roots, names)
 }
 
-/// The byte offsets at which a line starts, including the first.
+/// The byte offsets at which a line starts that holds more than spaces and tabs: a
+/// statement starts on no other, and a blanked comment leaves many.
 fn line_starts(code: &str) -> Vec<usize> {
-    let mut starts = vec![0_usize];
-    for (index, ch) in code.char_indices() {
-        if ch == '\n' {
-            starts.push(index.saturating_add(1));
+    let mut starts = Vec::new();
+    let mut line = Some(0_usize);
+    for (index, byte) in code.bytes().enumerate() {
+        match byte {
+            b'\n' => line = Some(index.saturating_add(1)),
+            b' ' | b'\t' => {}
+            _ => starts.extend(line.take()),
         }
     }
     starts
@@ -354,38 +358,40 @@ mod tests {
     use super::{
         Kind, code_only, module_names, path_heads, path_reaches, reaches, statements, use_tree,
     };
+    use crate::rust_code::Unclosed;
 
     /// The bodies of the `use` statements in `source`, as the audit sees them.
-    fn scan_uses(source: &str) -> Vec<String> {
-        statements(&code_only(source))
+    fn scan_uses(source: &str) -> Result<Vec<String>, Unclosed> {
+        Ok(statements(&code_only(source)?)
             .into_iter()
             .filter_map(|statement| match statement.kind {
                 Kind::Use { body } => Some(body),
                 Kind::Extern { .. } => None,
             })
-            .collect()
+            .collect())
     }
 
     #[test]
-    fn a_use_line_inside_a_multiline_string_is_not_a_statement() {
+    fn a_use_line_inside_a_multiline_string_is_not_a_statement() -> Result<(), Unclosed> {
         // The refuse.rs shape that put prose into the crate list (#195).
         let source = "let m = \"flows stop here: \\\n    use `?` or `.or_fail()?` (permanent)\";\nuse std::fmt;\n";
         assert_eq!(
-            scan_uses(source),
+            scan_uses(source)?,
             vec!["std::fmt"],
             "only the real statement"
         );
+        Ok(())
     }
 
     #[test]
-    fn raw_strings_comments_and_char_literals_hide_code_like_text() {
+    fn raw_strings_comments_and_char_literals_hide_code_like_text() -> Result<(), Unclosed> {
         let source = "let a = r#\"use serde::Value; \"quoted\" tokio::spawn\"#;\n\
                       /* use regex::Regex; /* nested */ still comment */\n\
                       let q = '\"'; let e = '\\''; // tokio::spawn\n\
                       use lgwks_std::json;\n";
-        let code = code_only(source);
+        let code = code_only(source)?;
         assert_eq!(
-            scan_uses(source),
+            scan_uses(source)?,
             vec!["lgwks_std::json"],
             "only the real statement"
         );
@@ -397,12 +403,13 @@ mod tests {
             !code.contains("regex::"),
             "the nested block comment is blanked"
         );
+        Ok(())
     }
 
     #[test]
-    fn lifetimes_stay_code_and_offsets_are_preserved() {
+    fn lifetimes_stay_code_and_offsets_are_preserved() -> Result<(), Unclosed> {
         let source = "fn f<'a>(x: &'a str) -> &'a str { serde_json::from_str(x) }\n\"\n\"";
-        let code = code_only(source);
+        let code = code_only(source)?;
         assert_eq!(code.len(), source.len(), "offsets are preserved");
         assert_eq!(
             code.matches('\n').count(),
@@ -411,6 +418,7 @@ mod tests {
         );
         assert!(code.contains("serde_json::"), "code stays code");
         assert!(code.contains("'a"), "a lifetime is not a literal");
+        Ok(())
     }
 
     #[test]

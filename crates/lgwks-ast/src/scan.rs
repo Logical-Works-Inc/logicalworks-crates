@@ -18,8 +18,12 @@
 //! name and pays for one parse (#699). [`Rule::OPT_IN`] holds the detectors a
 //! whole scan leaves out and a caller names: missing-example, the public item
 //! whose doc shows no call to copy, which the gate holds to the lines a change
-//! adds (ADR 0012); and raw-process, a process `Command` built by hand where the
-//! `Supervisor` belongs (#1160).
+//! adds (ADR 0012); raw-process, a process `Command` built by hand where the
+//! `Supervisor` belongs (#1160); and unlogged-err-raise, which reads the
+//! spellings of a returned failure that unlogged-err-return does not (ADR 0135).
+//!
+//! [`scan_tree`] scans files together, so one that only test-only `mod`
+//! declarations load is read as test code (#946).
 //!
 //! # Examples
 //!
@@ -52,6 +56,7 @@
 //! [`scan_manifest`]: crate::scan::scan_manifest
 //! [`scan_source_with`]: crate::scan::scan_source_with
 //! [`scan_source`]: crate::scan::scan_source
+//! [`scan_tree`]: crate::scan::scan_tree
 //! [`Rule`]: crate::scan::Rule
 //! [`Rule::ALL`]: crate::scan::Rule::ALL
 //! [`Rule::OPT_IN`]: crate::scan::Rule::OPT_IN
@@ -66,6 +71,7 @@ mod manifest;
 mod raw_process;
 mod swallow;
 mod syntax;
+mod tree;
 mod unlogged;
 
 pub use manifest::scan_manifest;
@@ -73,7 +79,7 @@ pub use manifest::scan_manifest;
 use std::error::Error;
 use std::fmt;
 use std::ops::{Range, RangeInclusive};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use tree_sitter::Node;
 
@@ -254,7 +260,7 @@ impl Error for ScanError {}
 pub enum Rule {
     /// `ERROR-SWALLOW`: an error value that nothing reads.
     SwallowedError,
-    /// `unlogged-err-return`: a return whose failure no log carries.
+    /// `unlogged-err-return`: a `return Err(..)` whose failure no log carries.
     UnloggedError,
     /// `ALLOW-SILENCE`: a lint silenced, in source or in a manifest.
     AllowSilence,
@@ -270,6 +276,10 @@ pub enum Rule {
     /// belongs (#1160). Opt-in: the crates that own process starts pass the
     /// zero gate, and a consumer's gate selects it.
     RawProcess,
+    /// `unlogged-err-raise`: the same failure in every other spelling, an
+    /// `Err(..)?`, a tail `Err(..)` and a `.map_err(..)` that builds one (#946).
+    /// Opt-in: select it with [`Rule::UnloggedError`] to read every spelling.
+    UnloggedRaise,
 }
 
 impl Rule {
@@ -307,7 +317,7 @@ impl Rule {
     /// assert!(scan_source_with(documented, "lib.rs", &Rule::OPT_IN)?.is_empty());
     /// # Ok::<(), lgwks_ast::scan::ScanError>(())
     /// ```
-    pub const OPT_IN: [Self; 2] = [Self::MissingExample, Self::RawProcess];
+    pub const OPT_IN: [Self; 3] = [Self::MissingExample, Self::RawProcess, Self::UnloggedRaise];
 
     /// The rule name a finding of this detector carries, verbatim.
     ///
@@ -329,6 +339,21 @@ impl Rule {
             Self::TautologicalDoc => "tautological-doc",
             Self::MissingExample => "missing-example",
             Self::RawProcess => "raw-process",
+            Self::UnloggedRaise => "unlogged-err-raise",
+        }
+    }
+
+    /// Whether the detector judges test code too: a lint silenced and a process
+    /// started by hand are defects there, and an error dropped is not.
+    const fn judges_test_code(self) -> bool {
+        match self {
+            Self::AllowSilence | Self::RawProcess => true,
+            Self::SwallowedError
+            | Self::UnloggedError
+            | Self::LongTryChain
+            | Self::TautologicalDoc
+            | Self::MissingExample
+            | Self::UnloggedRaise => false,
         }
     }
 
@@ -508,7 +533,11 @@ pub fn scan_source(source: &str, path: &str) -> Result<Vec<Hit>, ScanError> {
 pub fn scan_source_with(source: &str, path: &str, rules: &[Rule]) -> Result<Vec<Hit>, ScanError> {
     let parsed =
         try_parse(source, Language::Rust).map_err(|refusal| refused(source, path, refusal))?;
-    let root = parsed.root().get_inner_node();
+    Ok(detect(source, path, parsed.root().get_inner_node(), rules))
+}
+
+/// Run `rules`, each once, over one parsed file: the findings ordered by line.
+fn detect(source: &str, path: &str, root: Node<'_>, rules: &[Rule]) -> Vec<Hit> {
     let mut selected = rules.to_vec();
     selected.sort_unstable();
     selected.dedup();
@@ -516,16 +545,112 @@ pub fn scan_source_with(source: &str, path: &str, rules: &[Rule]) -> Result<Vec<
     for rule in selected {
         match rule {
             Rule::SwallowedError => swallow::detect(source, root, &mut hits),
-            Rule::UnloggedError => unlogged::detect(source, root, &mut hits),
+            Rule::UnloggedError => unlogged::returned(source, root, &mut hits),
             Rule::AllowSilence => allow::detect(source, root, &mut hits),
             Rule::LongTryChain => chain::detect(source, root, &mut hits),
             Rule::TautologicalDoc => doc::detect(source, root, &mut hits),
             Rule::MissingExample => example::detect(source, path, root, &mut hits),
             Rule::RawProcess => raw_process::detect(source, root, &mut hits),
+            Rule::UnloggedRaise => unlogged::raised(source, root, &mut hits),
         }
     }
     hits.sort_by(|left, right| (left.line, left.rule).cmp(&(right.line, right.rule)));
-    Ok(hits)
+    hits
+}
+
+/// Each file with a text, and its findings or why it could not be read.
+type Scanned = Vec<(PathBuf, Result<Vec<Hit>, ScanError>)>;
+
+/// Scans the files of a tree together with `rules`, so a file only test-only
+/// `mod` declarations load is read as the test code it is (#946).
+///
+/// Each item is a path and its text, or `None` for a file that could not be
+/// read. The list answered holds one entry for each file with a text, in the order
+/// given. Such a test-only file (`#[cfg(test)] #[path = "sim.rs"] mod sim;`, or
+/// any module under one) keeps only the findings of the rules that read test
+/// code; every other file keeps what [`scan_source_with`] finds in it. A file
+/// that also ships, by a second `mod`, an `include!` or as a crate root, is
+/// judged. So is every file when shipped code loads one that could not be read
+/// or parsed, or that is not among the items and is on the disk, because that one
+/// may load any other. The path answered beside the list, an absolute one, is the
+/// file it is loaded from, when that is why test code was judged.
+/// Give a file held elsewhere and left out as `None`.
+///
+/// A `Cargo.toml` among the items names crate roots, and is scanned with
+/// [`scan_manifest`] when [`Rule::AllowSilence`] is selected. A relative path
+/// starts from the working directory; without one, every file is judged. One text
+/// is held at a time.
+///
+/// # Examples
+///
+/// ```
+/// use std::path::PathBuf;
+///
+/// use lgwks_ast::scan::{Rule, scan_tree};
+///
+/// let helper = "fn helper(v: u8) -> Result<(), u8> {\n    return Err(v);\n}\n";
+/// let files = [
+///     ("src/lib.rs", "mod a;\n#[cfg(test)]\nmod sim;\n"),
+///     ("src/a.rs", helper),
+///     ("src/sim.rs", helper),
+/// ];
+/// let read = files.map(|(path, text)| (PathBuf::from(path), Some(text.to_owned())));
+/// let mut found = Vec::new();
+/// let (scanned, unread) = scan_tree(read, &Rule::ALL);
+/// for (_, hits) in scanned {
+///     found.push(hits?.len());
+/// }
+/// assert_eq!(found, [0, 1, 0]);
+/// assert_eq!(unread, None);
+/// # Ok::<(), lgwks_ast::scan::ScanError>(())
+/// ```
+#[must_use]
+pub fn scan_tree(
+    files: impl IntoIterator<Item = (PathBuf, Option<String>)>,
+    rules: &[Rule],
+) -> (Scanned, Option<PathBuf>) {
+    let mut tree = tree::Tree::new();
+    let mut found = Vec::new();
+    for (path, text) in files {
+        let key = tree.key(&path);
+        let Some(text) = text else {
+            tree.unread(key);
+            continue;
+        };
+        let outcome = if tree::is_manifest(&key) {
+            tree.manifest(&key, &text);
+            let silences = rules.contains(&Rule::AllowSilence);
+            Ok(if silences {
+                scan_manifest(&text)
+            } else {
+                Vec::new()
+            })
+        } else {
+            let named = path.display().to_string();
+            match try_parse(&text, Language::Rust) {
+                Ok(parsed) => {
+                    let root = parsed.root().get_inner_node();
+                    tree.read(key, &text, root);
+                    Ok(detect(&text, &named, root, rules))
+                }
+                Err(refusal) => {
+                    tree.unread(key);
+                    Err(refused(&text, &named, refusal))
+                }
+            }
+        };
+        found.push((path, outcome));
+    }
+    let (test_only, blamed) = tree.test_only();
+    for &mut (ref path, ref mut outcome) in &mut found {
+        if let Ok(ref mut hits) = *outcome
+            && test_only.contains(tree.key(path).as_path())
+        {
+            hits.retain(|hit| Rule::from_name(hit.rule).is_some_and(Rule::judges_test_code));
+        }
+    }
+    let exempts = rules.iter().any(|rule| !rule.judges_test_code());
+    (found, blamed.filter(|_| exempts).map(Path::to_path_buf))
 }
 
 /// Scans one `.rs` file from disk with the five detectors of [`Rule::ALL`].

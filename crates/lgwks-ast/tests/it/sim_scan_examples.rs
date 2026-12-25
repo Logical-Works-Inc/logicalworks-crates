@@ -273,6 +273,62 @@ fn the_shipped_scan_holds_a_change_to_its_added_lines() -> TestResult {
     Ok(())
 }
 
+/// The `raises` lane's own rule and flag: an older unlogged failure is counted
+/// by a bare run and passed with `--base`, and an added one is refused at the
+/// line that makes it, which in a closure is not the line its statement starts on.
+#[cfg(feature = "tool")]
+#[test]
+fn an_added_raise_is_refused_and_an_older_one_is_not() -> TestResult {
+    let tree = Scratch::new("scan-raise-base")?;
+    let root = tree.path();
+    let old = "fn old() -> Result<(), E> {\n    Err(E::Old)\n}\n";
+    let step = "\nfn step() -> Result<(), E> {\n    call().map_err(|cause| {\n        drop(cause);\n        E::Step\n    })?;\n    Ok(())\n}\n";
+    let edited = step.replace("E::Step", "E::Edited");
+    plant(root, "src/lib.rs", &format!("{old}{step}"))?;
+    git(root, &["init", "-q"])?;
+    git(root, &["add", "-A"])?;
+    git(root, &["commit", "-q", "-m", "base"])?;
+    plant(root, "src/lib.rs", &format!("{old}{edited}"))?;
+
+    let rule = ["scan", "--rule", "unlogged-err-raise"];
+    let bare = tool(root, &[&rule[..], &["src"]].concat())?;
+    let (out, err) = text(&bare);
+    assert_eq!(bare.status.code(), Some(1), "{out}{err}");
+    assert!(err.contains("2 findings across 1 files"), "{out}{err}");
+
+    let held = tool(root, &[&rule[..], &["--base", "HEAD", "src"]].concat())?;
+    let (out, err) = text(&held);
+    assert_eq!(held.status.code(), Some(1), "{out}{err}");
+    assert!(
+        out.contains("src/lib.rs:8: [unlogged-err-raise]"),
+        "{out}{err}"
+    );
+    assert!(err.contains("1 findings across 1 files"), "{out}{err}");
+
+    // Git names files from the working directory down, so a path spelled any
+    // other way is found by where it is, and one outside is not measured.
+    let whole = root.join("src").display().to_string();
+    let spelled = tool(root, &[&rule[..], &["--base", "HEAD", &whole]].concat())?;
+    let (out, err) = text(&spelled);
+    assert_eq!(spelled.status.code(), Some(1), "{out}{err}");
+    let inside = root.join("src");
+    let above = tool(
+        &inside,
+        &[&rule[..], &["--base", "HEAD", "../src"]].concat(),
+    )?;
+    let (out, err) = text(&above);
+    assert_eq!(above.status.code(), Some(1), "{out}{err}");
+    plant(root, "beside/a.rs", old)?;
+    let outside = tool(
+        &inside,
+        &[&rule[..], &["--base", "HEAD", "../beside"]].concat(),
+    )?;
+    let (out, err) = text(&outside);
+    assert_eq!(outside.status.code(), Some(2), "{out}{err}");
+    assert!(err.contains("outside the working directory"), "{out}{err}");
+    Ok(())
+}
+
 /// A moved file is judged by what the move changed, not as a new file: a
 /// `mod.rs` renamed to its parent's name keeps its old unexampled item unjudged,
 /// and the one item the change wrote beside it is refused at its line.
@@ -314,5 +370,114 @@ fn the_shipped_scan_judges_a_moved_file_by_the_lines_the_move_changed() -> TestR
         err.contains("REFUSED  scan: 1 findings across 1 files"),
         "{out}{err}"
     );
+    Ok(())
+}
+
+/// Git names a file by where it is, so a path spelled through a link is held to
+/// its change whichever side the link is on, and is never passed unread.
+#[cfg(all(feature = "tool", unix))]
+#[test]
+fn a_change_is_found_through_a_linked_directory() -> TestResult {
+    use std::os::unix::fs::symlink;
+    let tree = Scratch::new("scan-base-link")?;
+    let real = tree.path().join("real");
+    let failing = "fn new() -> Result<(), E> {\n    Err(E::New)\n}\n";
+    plant(&real, "src/lib.rs", "")?;
+    git(&real, &["init", "-q"])?;
+    git(&real, &["add", "-A"])?;
+    git(&real, &["commit", "-q", "-m", "base"])?;
+    plant(&real, "src/lib.rs", failing)?;
+    symlink("real", tree.path().join("link"))?;
+    symlink("src", real.join("inner"))?;
+    symlink("src/lib.rs", real.join("one.rs"))?;
+    plant(tree.path(), "beside/a.rs", failing)?;
+    symlink("../beside", real.join("beside"))?;
+
+    let through = tree.path().join("link/src").display().to_string();
+    let rows = [
+        (through.as_str(), 1),
+        ("inner", 1),
+        ("one.rs", 1),
+        ("src", 1),
+        ("beside", 2),
+    ];
+    for from in [tree.path().join("link"), real] {
+        for (root, code) in rows {
+            let args = [
+                "scan",
+                "--rule",
+                "unlogged-err-raise",
+                "--base",
+                "HEAD",
+                root,
+            ];
+            let run = tool(&from, &args)?;
+            let (out, err) = text(&run);
+            assert_eq!(run.status.code(), Some(code), "{root}\n{out}{err}");
+        }
+    }
+    Ok(())
+}
+
+/// An added failure is found in a file of any name, under any diff setting of
+/// the repository, and beside text that looks like a header of the diff.
+#[cfg(all(feature = "tool", unix))]
+#[test]
+fn a_change_is_found_whatever_git_calls_the_file() -> TestResult {
+    let settings: [&[&str]; 6] = [
+        &["config", "user.name", "a"],
+        &["config", "diff.noprefix", "true"],
+        &["config", "diff.mnemonicPrefix", "true"],
+        &["config", "diff.srcPrefix", "x/"],
+        &["config", "diff.dstPrefix", "y/"],
+        &["config", "core.quotePath", "true"],
+    ];
+    let names = [
+        "src/lib.rs",
+        "src/\u{e9}.rs",
+        "src/a b.rs",
+        "src/a\"b\\c\td\u{e9}.rs",
+        "src/nul.rs",
+        "src/attr.rs",
+        "src/header.rs",
+        "src/new \"\u{e9}\".rs",
+    ];
+    for setting in settings {
+        let tree = Scratch::new("scan-base-names")?;
+        let root = tree.path();
+        plant(root, ".gitattributes", "src/attr.rs binary\n")?;
+        for name in names.iter().filter(|name| !name.contains("new")) {
+            plant(root, name, "// one\n// two\n")?;
+        }
+        git(root, &["init", "-q"])?;
+        git(root, setting)?;
+        git(root, &["add", "-A"])?;
+        git(root, &["commit", "-q", "-m", "base"])?;
+        for name in names {
+            let first = match name {
+                "src/nul.rs" => "const A: &str = \"\0\";\n",
+                "src/header.rs" => "/*\n++ b/src/other.rs\n*/\n",
+                _ => "",
+            };
+            let failing = "fn new() -> Result<(), E> {\n    Err(E::New)\n}\n";
+            plant(root, name, &format!("// one\n{first}// two\n{failing}"))?;
+        }
+        let args = [
+            "scan",
+            "--rule",
+            "unlogged-err-raise",
+            "--base",
+            "HEAD",
+            "src",
+        ];
+        let run = tool(root, &args)?;
+        let (out, err) = text(&run);
+        for name in names {
+            let found = out
+                .lines()
+                .any(|line| line.starts_with(&format!("{name}:")));
+            assert!(found, "{setting:?} {name}\n{out}{err}");
+        }
+    }
     Ok(())
 }

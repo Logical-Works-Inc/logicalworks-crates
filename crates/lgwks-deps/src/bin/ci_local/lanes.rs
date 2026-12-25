@@ -12,10 +12,10 @@ use std::path::Path;
 use std::time::{Duration, Instant, SystemTime};
 
 use super::children::{Children, Launch, forget_launched_crate, inherited_env};
-use super::toml_subset::{Table, list, raw, read_tables, text};
+use super::toml_subset::{Table, list, raw, text};
 use super::{
-    Context, GateError, LaneResult, Status, Verdict, builtins, fail, invariants, prove, read,
-    runners, skill_hygiene, toolchain_latest,
+    Context, GateError, LaneResult, Status, Verdict, builtins, fail, invariants, prove, runners,
+    skill_hygiene, tables_of, toolchain_latest,
 };
 
 /// The lane table, relative to the repository root.
@@ -150,10 +150,10 @@ fn build_lane(table: &Table, place: &str, seen: &mut BTreeSet<String>) -> Result
 
 /// Reads and validates the lane table under `root`.
 pub(super) fn load_lanes(root: &Path) -> Result<Manifest, GateError> {
-    let tables = read_tables(&read(&root.join(MANIFEST_REL))?);
+    let tables = tables_of(&root.join(MANIFEST_REL))?;
     let toolchain = root.join("rust-toolchain.toml");
-    let channel = if toolchain.is_file() {
-        read_tables(&read(&toolchain)?)
+    let channel = if builtins::is_file(&toolchain)? {
+        tables_of(&toolchain)?
             .iter()
             .find(|table| table.path == "toolchain")
             .and_then(|table| text(table, "channel"))
@@ -687,7 +687,7 @@ mod tests {
     #[test]
     fn a_lane_table_reads_strings_flags_lists_and_multiline_commands() -> Result<(), String> {
         let source = "[toolchain]\nrust = \"1.99.0\"\n\n# a comment\n[[lane]]\nid = \"alpha\"\nrequired = false\nneeds = [\"bin:cargo\", \"script:a.sh\"]\ncommand = \"\"\"\\\ncargo one && \\\ncargo two\\\n\"\"\"\n";
-        let tables = read_tables(source);
+        let tables = read_tables(source).map_err(|error| error.to_string())?;
         let lane = tables
             .iter()
             .find(|table| table.path == "lane")
@@ -709,7 +709,8 @@ mod tests {
 
     #[test]
     fn a_missing_key_is_absent_not_defaulted() -> Result<(), String> {
-        let tables = read_tables("[[lane]]\nid = \"alpha\"\n");
+        let tables =
+            read_tables("[[lane]]\nid = \"alpha\"\n").map_err(|error| error.to_string())?;
         let lane = tables
             .iter()
             .find(|table| table.path == "lane")

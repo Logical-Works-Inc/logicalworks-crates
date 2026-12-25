@@ -27,6 +27,8 @@
 mod examples;
 mod files;
 mod lexer;
+#[path = "../shared/listing.rs"]
+mod listing;
 mod manifest;
 mod ratchet;
 #[path = "../shared/rust_code.rs"]
@@ -114,6 +116,13 @@ pub(crate) enum AuditError {
         /// What is missing.
         missing: &'static str,
     },
+    /// A file was read and is not the language it should be.
+    Unreadable {
+        /// The file.
+        path: PathBuf,
+        /// The line and what is wrong with it.
+        why: String,
+    },
 }
 
 impl fmt::Display for AuditError {
@@ -133,11 +142,23 @@ impl fmt::Display for AuditError {
             Self::Manifest { ref path, missing } => {
                 write!(formatter, "{}: {missing}", path.display())
             }
+            Self::Unreadable { ref path, ref why } => {
+                write!(formatter, "{}: {why}", path.display())
+            }
         }
     }
 }
 
 impl std::error::Error for AuditError {}
+
+impl From<listing::Unread> for AuditError {
+    fn from(unread: listing::Unread) -> Self {
+        Self::Io {
+            path: unread.path,
+            cause: unread.cause,
+        }
+    }
+}
 
 /// Logs `error` at the site that produced it, then hands it back as the `Err`.
 pub(crate) fn fail<T>(error: AuditError, site: &'static str) -> Result<T, AuditError> {
@@ -171,6 +192,28 @@ fn read(path: &Path) -> Result<String, AuditError> {
     }
 }
 
+/// `parsed`, or the refusal that names `path` and the reader's reason.
+pub(crate) fn understood<T, E: fmt::Display>(
+    path: &Path,
+    parsed: Result<T, E>,
+) -> Result<T, AuditError> {
+    match parsed {
+        Ok(found) => Ok(found),
+        Err(error) => fail(
+            AuditError::Unreadable {
+                path: path.to_path_buf(),
+                why: error.to_string(),
+            },
+            "understood",
+        ),
+    }
+}
+
+/// The tables of the TOML file at `path`.
+pub(crate) fn tables_of(path: &Path) -> Result<Vec<Table>, AuditError> {
+    understood(path, read_tables(&read(path)?))
+}
+
 /// A workspace member: the directory holding it and the crates it declares.
 struct Member {
     /// Its directory's final name.
@@ -182,12 +225,12 @@ struct Member {
 /// Workspace member crate name -> the member.
 fn workspace(repo: &Path) -> Result<BTreeMap<String, Member>, AuditError> {
     let root_path = repo.join("Cargo.toml");
-    let root = read_tables(&read(&root_path)?);
+    let root = tables_of(&root_path)?;
     let mut members = BTreeMap::new();
     for entry in manifest::workspace_members(&root) {
         let directory = repo.join(&entry);
         let member_path = directory.join("Cargo.toml");
-        let tables = read_tables(&read(&member_path)?);
+        let tables = tables_of(&member_path)?;
         let Some(name) = manifest::crate_name(&tables) else {
             return fail(
                 AuditError::Manifest {
@@ -214,7 +257,7 @@ fn workspace(repo: &Path) -> Result<BTreeMap<String, Member>, AuditError> {
 
 /// The register, merged per crate.
 fn register(repo: &Path) -> Result<BTreeMap<String, Record>, AuditError> {
-    let tables: Vec<Table> = read_tables(&read(&repo.join("contract/APPROVED.toml"))?);
+    let tables = tables_of(&repo.join("contract/APPROVED.toml"))?;
     Ok(manifest::approvals(&tables))
 }
 
@@ -311,23 +354,27 @@ struct Audit {
 struct Lexed {
     /// Where it was read from.
     path: PathBuf,
-    /// Its text, as [`files::cleaned_text`] gives it.
+    /// Its text without its comment lines ([`files::without_comment_lines`]).
     text: String,
-    /// That text with every comment and literal blanked ([`code_only`]).
+    /// Its whole text with every comment and literal blanked ([`code_only`]).
     code: String,
 }
 
 impl Lexed {
     /// Reads and lexes `path`.
     fn read(path: &Path) -> Result<Self, AuditError> {
-        let text = files::cleaned_text(path)?;
-        let code = code_only(&text);
+        let source = files::source_text(path)?;
         Ok(Self {
             path: path.to_path_buf(),
-            text,
-            code,
+            text: files::without_comment_lines(&source),
+            code: understood(path, code_only(&source))?,
         })
     }
+}
+
+/// Every file of `source`, read and lexed.
+fn lexed(source: &[PathBuf]) -> Result<Vec<Lexed>, AuditError> {
+    source.iter().map(|path| Lexed::read(path)).collect()
 }
 
 /// Scans one crate's files, recording findings and reached edges.
@@ -474,10 +521,7 @@ fn audit_repository(repo: &Path) -> Result<Audit, AuditError> {
         .iter()
         .map(|(name, member)| (member.directory_name.clone(), name.clone()))
         .collect();
-    let lexed = source
-        .iter()
-        .map(|path| Lexed::read(path))
-        .collect::<Result<Vec<Lexed>, AuditError>>()?;
+    let lexed = lexed(&source)?;
     let mut by_crate: BTreeMap<String, Vec<&Lexed>> = members
         .keys()
         .map(|name| (name.clone(), Vec::new()))
@@ -526,7 +570,7 @@ fn audit_repository(repo: &Path) -> Result<Audit, AuditError> {
     audit.consumers = storefront_consumers(repo, &lexed, &owned);
     let marker = policy_only_findings(&approved, &audit.consumers);
     audit.findings.extend(marker);
-    let surface = surface::findings(repo, &source)?;
+    let surface = surface::findings(repo, &lexed)?;
     audit.findings.extend(surface);
     let crates: BTreeSet<String> = members.keys().cloned().collect();
     let examples = examples::findings(repo, &source, &crates)?;
@@ -649,7 +693,7 @@ fn execute(
 fn record_surface(root: &Path, out: &mut impl Write) -> Result<u8, AuditError> {
     let source = files::source_files(root)?;
     let crates: BTreeSet<String> = workspace(root)?.into_keys().collect();
-    surface::baseline(root, &source, out)?;
+    surface::baseline(root, &lexed(&source)?, out)?;
     examples::baseline(root, &source, &crates, out)?;
     Ok(0)
 }

@@ -7,10 +7,18 @@
 //! the tenant. Effects are values. After a transition returns, the runner
 //! answers the request from the first [`Effect::Reply`]. It serves every
 //! other effect through the app's [`Provider`] only when the app was granted
-//! the effect's cap, and feeds the answer back as a message to the `on`
-//! handler the effect names, through the tenant's own bounded mailbox. An
-//! ungranted effect is answered [`EffectResult::Refused`] and never reaches
-//! the provider.
+//! the effect's cap, on a bounded pool off the workers, and feeds the answer
+//! back as a message to the `on` handler the effect names, through the
+//! tenant's own bounded mailbox. An ungranted effect is answered
+//! [`EffectResult::Refused`] and never reaches the provider. So is one the pool
+//! has no room for, and an answer that cannot be delivered (ADR 0134).
+//!
+//! A request does not wait for effects. It can be served before those of the requests
+//! before it are answered, and its reply goes out before its own have run. So a reply
+//! beside a [`Effect::Send`] does not say that it was sent. When the reply must mean
+//! that something happened, return an [`Effect::Command`] with no reply beside it, and
+//! reply from its `on` handler. A command starts only after the other effects in front
+//! of it in the same `Vec` have ended or been refused.
 //!
 //! [`App::check`] refuses an app before it serves: a name, route or handler
 //! count past its ceiling, two routes on one verb and path, or a handler that
@@ -41,14 +49,17 @@
 use core::fmt;
 use std::net::TcpListener;
 use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 
 use crate::cap::Cap;
 use crate::cell::{COMMAND_CAP, CellError, CellHost, DEFAULT_MAILBOX_BOUND, EffectRunner};
 use crate::clock::Clock;
+use crate::ecs::MAX_TENANTS;
 use crate::gate::GrantSet;
 use crate::rt::edge::EdgeStop;
 use crate::task::RunStore;
 
+mod answers;
 mod auth;
 mod budget;
 mod check;
@@ -56,6 +67,7 @@ mod command;
 mod error;
 mod limits;
 mod observe;
+mod pool;
 mod routes;
 mod serve;
 #[cfg(test)]
@@ -66,6 +78,10 @@ mod sim_budget;
 mod sim_command;
 #[cfg(test)]
 mod sim_command_faults;
+#[cfg(test)]
+mod sim_effects;
+#[cfg(test)]
+mod sim_effects_order;
 #[cfg(test)]
 mod sim_observe;
 #[cfg(feature = "tls")]
@@ -82,11 +98,13 @@ pub use observe::Answered;
 #[cfg(feature = "tls")]
 pub use tls::{Tls, TlsRefusal};
 
+use answers::{ANSWER_PATIENCE, Answers};
 use auth::Authenticate;
 use budget::Ledger;
 use error::refused;
 use observe::Observing;
-use transition::{Answers, AppCell, AppRunner, OnEntry, RouteEntry};
+use pool::Pool;
+use transition::{AppCell, AppRunner, OnEntry, Parking, RouteEntry};
 
 /// A plan may carry at most this many bytes.
 const MAX_PLAN_BYTES: usize = 64 * 1_024;
@@ -99,10 +117,6 @@ const MAX_NAME_BYTES: usize = 64;
 
 /// A route path is at most this many bytes.
 const MAX_PATH_BYTES: usize = 256;
-
-/// One transition dispatches at most this many effects; the rest are dropped
-/// and logged.
-const MAX_EFFECTS_PER_APPLY: usize = 8;
 
 /// The HTTP verb a route answers to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -138,20 +152,26 @@ impl fmt::Display for Method {
 /// Serves the effects an app's handlers return: fetch, ask, send, approval and
 /// timers.
 ///
-/// The runner calls it only for an effect whose cap the app was granted,
+/// The app calls it only for an effect whose cap the app was granted,
 /// outside the cell and never for a replayed message. It feeds the answer back
 /// to the `on` handler the effect names. `None` is answered
 /// [`EffectResult::Unavailable`].
 pub trait Provider: Send + Sync + 'static {
     /// Serve `effect` for `tenant`: the answer's bytes, or `None`.
     ///
-    /// A panic ends the worker, and the host starts another on the same tenants. The
-    /// effect is answered [`EffectResult::Unavailable`] and not tried again, the rest
-    /// are served, and no state is lost. A tenant whose code or effects end 64 workers
-    /// in a minute is answered `503` until that minute is over. Answers that arrive
-    /// meanwhile are kept, at most 1,024, and folded before its next request.
+    /// It runs on the app's effect pool, off every worker, so it may block without
+    /// stalling a request. The reply returned beside `effect` does not wait for it
+    /// either: the client can hear before this is called, and a process that dies in
+    /// between never calls it.
     ///
-    /// It runs on the worker that owns the tenant, so it must not wait. An
+    /// One tenant's effects run one at a time, in the order its handlers returned them,
+    /// and their answers arrive in that order; one refused before it ran is heard of
+    /// sooner. Tenants run beside each other, at most as many as [`CommandLimits`] has
+    /// threads. A call that waits long therefore holds its tenant's later effects, any
+    /// command returned after it, and one thread. A closing host waits for every effect
+    /// it has taken.
+    ///
+    /// A panic is answered [`EffectResult::Unavailable`] and not tried again. An
     /// [`Effect::Command`] never arrives here: it goes to [`Provider::command`].
     fn dispatch(&self, tenant: &str, effect: &Effect) -> Option<Vec<u8>>;
 
@@ -159,7 +179,9 @@ pub trait Provider: Send + Sync + 'static {
     /// has landed; `None` is answered [`EffectResult::Unavailable`], and so is a panic.
     ///
     /// It runs on the app's command pool, off every worker, so it may block on a
-    /// durable write without stalling a tenant. The principal comes from the log and
+    /// durable write without stalling a tenant. It is called once the other effects
+    /// returned in front of the command in its message have ended or been refused, and
+    /// beside everything else its tenant has out. The principal comes from the log and
     /// not from the handler, so it cannot be forged. A client that loses its answer
     /// retries, and this can run twice for one act: the body carries an idempotency
     /// key, and this method honours it (ADR 0025).
@@ -210,16 +232,20 @@ pub struct App<S = ()> {
     name: Box<str>,
     /// The caps the runner may dispatch under.
     grants: GrantSet,
-    /// Who serves the effects the handlers return.
-    provider: Arc<dyn Provider>,
+    /// Who serves the effects the handlers return, when the app names one.
+    provider: Option<Arc<dyn Provider>>,
     /// The file store an `AwaitApproval` effect parks through, when the app
     /// was given one: the park is decidable through the same path as a flow's
     /// park, over the same file.
     approvals: Option<RunStore>,
     /// Who decides who a request is, when the app names one.
     authenticator: Option<Authenticate>,
-    /// The bounds commands run under.
+    /// The bounds commands, and the other effects, run under.
     commands: CommandLimits,
+    /// How long an effect's answer waits for room in a full mailbox.
+    patience: Duration,
+    /// The most tenants the host holds.
+    tenants: usize,
     /// The per-tenant budget and the clock it is read on, when the app has one.
     budget: Option<(BudgetLimits, Clock)>,
     /// Who is told of each answer, when the app names one.
@@ -255,10 +281,12 @@ impl App<()> {
         Self {
             name: crate::cell::clip(name, MAX_NAME_BYTES.saturating_add(1)),
             grants: GrantSet::empty(),
-            provider: Arc::new(NoProvider),
+            provider: None,
             approvals: None,
             authenticator: None,
             commands: CommandLimits::default(),
+            patience: ANSWER_PATIENCE,
+            tenants: MAX_TENANTS,
             budget: None,
             observer: None,
             observe_clock: None,
@@ -284,6 +312,8 @@ impl App<()> {
             approvals: self.approvals,
             authenticator: self.authenticator,
             commands: self.commands,
+            patience: self.patience,
+            tenants: self.tenants,
             budget: self.budget,
             observer: self.observer,
             observe_clock: self.observe_clock,
@@ -399,9 +429,12 @@ where
     }
 
     /// Serve the handlers' effects through `provider`.
+    ///
+    /// An app with a provider or an [`App::approvals`] store has a pool of threads for
+    /// them, and an app with neither has none. [`App::command_limits`] sets its size.
     #[must_use]
     pub fn provider(mut self, provider: impl Provider) -> Self {
-        self.provider = Arc::new(provider);
+        self.provider = Some(Arc::new(provider));
         self
     }
 
@@ -413,13 +446,28 @@ where
     /// [`Host::decide`](crate::task::Host::decide) over the same file a flow's
     /// park is decided through — one decision path for flows and apps. A provider that
     /// panics parks nothing.
+    ///
+    /// The approval is parked off the worker, once the provider has left it open, so
+    /// `decide` may not find it yet when the client hears the reply returned beside it.
+    /// It is there when the effect's `on` handler hears that it is unavailable, and when
+    /// an [`Effect::Command`] returned after it starts, unless a cap or the budget
+    /// refused the approval.
     #[must_use]
     pub fn approvals(mut self, store: RunStore) -> Self {
         self.approvals = Some(store);
         self
     }
 
-    /// Run commands under `limits`.
+    /// Run commands under `limits`, and every other effect on a pool of its own with
+    /// the same three bounds, but room for at least the 8 effects one message may have.
+    ///
+    /// Past a bound a command is answered `503`, and another effect
+    /// [`EffectResult::Refused`] naming `app.pool`. A command after such a refusal in its
+    /// message is not run either, and is answered `503`. Commands that wait for the effects
+    /// in front of them are counted apart, under the same two ceilings, and their
+    /// deadline runs. Each takes a place among the running commands when its turn
+    /// comes, and is answered `503` then if there is none.
+    /// Each pool costs its threads for as long as the app serves, 32 by default.
     ///
     /// # Examples
     ///
@@ -436,6 +484,20 @@ where
     #[must_use]
     pub fn command_limits(mut self, limits: CommandLimits) -> Self {
         self.commands = limits;
+        self
+    }
+
+    /// Hold at most `tenants` tenants, for a sim of a full host.
+    #[cfg(test)]
+    fn tenants(mut self, tenants: usize) -> Self {
+        self.tenants = tenants;
+        self
+    }
+
+    /// Let an answer wait at most `patience` for room in a full mailbox.
+    #[cfg(test)]
+    fn patience(mut self, patience: Duration) -> Self {
+        self.patience = patience;
         self
     }
 
@@ -625,31 +687,47 @@ where
         mailbox_bound: usize,
     ) -> Result<Arc<CellHost<AppCell<S>>>, AppError> {
         self.check()?;
-        let answers = Arc::new(Answers::new());
-        let commands = if self.runs_commands() {
-            let feed: Arc<dyn command::Feedback> = Arc::<Answers<S>>::clone(&answers);
-            let provider = Arc::clone(&self.provider);
-            match command::CommandPool::start(&self.commands, provider, feed) {
-                Ok(pool) => Some(pool),
-                Err(cause) => return refused(AppError::Spawn { cause }),
-            }
-        } else {
-            None
+        let answers = Arc::new(Answers::new(self.patience));
+        let runs_commands = self.runs_commands();
+        // With nobody to serve an effect and nowhere to park an approval there is
+        // nothing to run, so such an app has no thread for it.
+        let serves = self.provider.is_some() || self.approvals.is_some();
+        let provider = match self.provider {
+            Some(provider) => provider,
+            None => Arc::new(NoProvider),
+        };
+        let pool = |name: &str, limits: CommandLimits, provider: Arc<dyn Provider>| {
+            let feed: Arc<dyn pool::Feedback> = Arc::<Answers<S>>::clone(&answers);
+            Pool::start(name, &limits, provider, feed)
+                .or_else(|cause| refused(AppError::Spawn { cause }))
+        };
+        let commands = match runs_commands {
+            true => Some(pool("command", self.commands, Arc::clone(&provider))?),
+            false => None,
+        };
+        let service: Arc<dyn Provider> = match self.approvals {
+            Some(store) => Arc::new(Parking { provider, store }),
+            None => provider,
+        };
+        let effects = match serves {
+            true => Some(pool("effect", self.commands.for_effects(), service)?),
+            false => None,
         };
         let ledger = self
             .budget
             .map(|(limits, clock)| Arc::new(Ledger::new(limits, clock)));
-        let runner = Arc::new(AppRunner::new(
-            ledger,
-            self.grants,
-            self.provider,
-            self.approvals,
-            answers,
-            commands,
-        ));
+        let bound = Arc::clone(&answers);
+        let runner = AppRunner::new(ledger, self.grants, answers, commands, effects);
         let cell = AppCell::new(self.routes, self.ons);
-        let erased: Arc<dyn EffectRunner> = Arc::<AppRunner<S>>::clone(&runner);
-        let host = match CellHost::start(cell, erased, workers, mailbox_bound) {
+        let erased: Arc<dyn EffectRunner> = Arc::new(runner);
+        let host = match CellHost::start_under(
+            cell,
+            erased,
+            workers,
+            mailbox_bound,
+            self.tenants,
+            Clock::wall(),
+        ) {
             Ok(host) => Arc::new(host),
             Err(CellError::Spawn(cause)) => return refused(AppError::Spawn { cause }),
             Err(error) => {
@@ -657,7 +735,7 @@ where
                 return refused(AppError::Closed);
             }
         };
-        runner.bind(&host);
+        bound.bind(&host);
         Ok(host)
     }
 }

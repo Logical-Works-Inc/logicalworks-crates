@@ -157,7 +157,10 @@ fn read_cap(entry: &Table) -> Result<Cap, Failure> {
 
 /// The profile in `source`.
 pub(crate) fn parse(source: &str) -> Result<Profile, Failure> {
-    let tables = read_tables(source);
+    let tables = match read_tables(source) {
+        Ok(tables) => tables,
+        Err(error) => return fail(format!("{PROFILE}: {error}"), "parse"),
+    };
     let build = table(&tables, "build")?;
     let cap = table(&tables, "cap")?;
     let mut reports = Vec::new();

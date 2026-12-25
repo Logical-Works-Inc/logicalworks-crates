@@ -105,6 +105,8 @@ mod ci_image;
 mod ci_one_toolchain_mark;
 /// The shipped `ci-receipt` binary, driven on real failed-job logs.
 mod ci_receipt_cli;
+/// The tests with a wall-clock budget, by name, against the tests there are.
+mod ci_serial_budget;
 /// A toolchain bump warmed on `main` before it queues.
 #[cfg(unix)]
 mod ci_toolchain_warm;
@@ -234,6 +236,8 @@ mod sim_dependency_policy;
 /// Every indexed member held to the docs.rs lane under seeded drift.
 mod sim_docs_index;
 mod sim_freshness_cli;
+/// Each shipped gate over directories, TOML and Rust it cannot read.
+mod sim_gate_reads;
 mod sim_invariant_register;
 mod sim_job_limits;
 /// The kache install step run under bash against a model of the release server.

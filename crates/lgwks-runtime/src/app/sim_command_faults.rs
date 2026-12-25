@@ -8,13 +8,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{SyncSender, sync_channel};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use super::command::{CommandPool, CommandRequest, Feedback};
+use super::pool::{Answer, Feedback, Pool, Request, Seat, Work};
 use super::sim_command::{
     Book, Gate, LONG, Outcome, Service, book_app, book_of, granted, roomy, run_command, said, send,
 };
 use super::{CommandLimits, Effect, EffectResult, Method, OnInput, Principal, ReplyTag};
 use crate::cap::Cap;
-use crate::cell::{DynHost, ReplySlot};
+use crate::cell::{DynHost, ReplySlot, Room};
 
 /// Catches one tenant's queue spending another's room, a ceiling that never binds,
 /// and a permit that never comes back.
@@ -256,17 +256,9 @@ fn sim_command_double_clicker_every_waiter_is_answered_at_every_level() -> Outco
 struct Tally(SyncSender<bool>);
 
 impl Feedback for Tally {
-    fn feed(
-        &self,
-        _tenant: &str,
-        _asker: Option<Principal>,
-        _reply_to: ReplyTag,
-        result: EffectResult,
-        slot: Option<Arc<ReplySlot>>,
-    ) {
-        if let Some(waiting) = slot {
-            waiting.complete(said(200, b"fed"));
-        }
+    fn feed(&self, Answer { result, seat, .. }: Answer, room: Room) {
+        drop(room);
+        seat.slot.complete(said(200, b"fed"));
         if self
             .0
             .try_send(matches!(result, EffectResult::Value(_)))
@@ -275,16 +267,23 @@ impl Feedback for Tally {
             lgwks_std::trace::debug!("sim: the tally is full");
         }
     }
+
+    fn refuse(&self, answer: Answer, room: Room) {
+        self.feed(answer, room);
+    }
 }
 
 /// A command for the pool alone, held open by `slot`.
-fn queued_for<'tenant>(tenant: &'tenant str, slot: &Arc<ReplySlot>) -> CommandRequest<'tenant> {
-    CommandRequest {
+fn queued_for<'tenant>(tenant: &'tenant str, slot: &Arc<ReplySlot>) -> Request<'tenant> {
+    Request {
         tenant,
         asker: None,
-        body: Box::default(),
+        work: Work::Command(Box::default()),
         reply_to: ReplyTag::new("done"),
-        slot: Some(Arc::clone(slot)),
+        seat: Seat {
+            slot: Arc::clone(slot),
+            client: true,
+        },
     }
 }
 
@@ -298,7 +297,8 @@ fn sim_command_pulled_plug_a_closing_pool_answers_what_it_will_not_run() -> Outc
         Some(Vec::new())
     });
     let (sent, fed) = sync_channel(16);
-    let pool = CommandPool::start(
+    let pool = Pool::start(
+        "command",
         &CommandLimits::new(1, 8, 8, LONG),
         Arc::new(service),
         Arc::new(Tally(sent)),
@@ -341,23 +341,18 @@ fn sim_command_pulled_plug_a_closing_pool_answers_what_it_will_not_run() -> Outc
 /// Closes its own pool from the thread that served the command, as a host's last
 /// handle dropped on that thread would.
 #[derive(Default)]
-struct ClosesItsPool(OnceLock<Arc<CommandPool>>);
+struct ClosesItsPool(OnceLock<Arc<Pool>>);
 
 impl Feedback for ClosesItsPool {
-    fn feed(
-        &self,
-        _tenant: &str,
-        _asker: Option<Principal>,
-        _reply_to: ReplyTag,
-        _result: EffectResult,
-        slot: Option<Arc<ReplySlot>>,
-    ) {
+    fn feed(&self, Answer { seat, .. }: Answer, _room: Room) {
         if let Some(pool) = self.0.get() {
             pool.close();
         }
-        if let Some(waiting) = slot {
-            waiting.complete(said(200, b"closed"));
-        }
+        seat.slot.complete(said(200, b"closed"));
+    }
+
+    fn refuse(&self, answer: Answer, room: Room) {
+        self.feed(answer, room);
     }
 }
 
@@ -368,7 +363,7 @@ fn sim_command_pulled_plug_a_close_on_a_pools_own_thread_joins_the_others() -> O
     let feed = Arc::new(ClosesItsPool::default());
     let handed: Arc<dyn Feedback> = Arc::<ClosesItsPool>::clone(&feed);
     let limits = CommandLimits::new(4, 8, 8, LONG);
-    let pool = Arc::new(CommandPool::start(&limits, Arc::new(service), handed)?);
+    let pool = Arc::new(Pool::start("command", &limits, Arc::new(service), handed)?);
     assert!(feed.0.set(Arc::clone(&pool)).is_ok());
     let slot = Arc::new(ReplySlot::new());
     assert!(pool.hand(queued_for("plug", &slot)).is_ok());
@@ -390,7 +385,7 @@ fn sim_command_wrong_order_a_command_after_close_or_past_the_ceiling_is_answered
         Some(Vec::new())
     });
     let limits = CommandLimits::new(1, 1, 1, LONG);
-    let pool = CommandPool::start(&limits, Arc::new(service), Arc::new(Tally(sent)))?;
+    let pool = Pool::start("command", &limits, Arc::new(service), Arc::new(Tally(sent)))?;
     let first = Arc::new(ReplySlot::new());
     assert!(pool.hand(queued_for("late", &first)).is_ok());
     gate.arrived(1)?;

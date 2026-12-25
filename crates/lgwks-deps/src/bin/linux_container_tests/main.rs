@@ -271,7 +271,7 @@ fn run_in_container(suites: &[String], runs: &[Run]) -> Result<u8, Failure> {
         }
     };
     let manifest = read(&root.join("rust-toolchain.toml"))?;
-    let Some(toolchain) = toolchain_channel(&manifest) else {
+    let Some(toolchain) = toolchain_channel(&manifest)? else {
         return fail(
             "rust-toolchain.toml names no channel".to_owned(),
             "run_in_container",

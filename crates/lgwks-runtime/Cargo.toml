@@ -207,12 +207,13 @@ full = [
 [dependencies]
 # `json`, `hash` and `trace` are the vocabulary every build speaks: JSON for the
 # documents, BLAKE3 for the content identities, and the tracing facade for the
-# diagnostics. Default features are off and exactly these three are named, so a
+# diagnostics. `fs-raw` is the file identity the `cas` store knows its document
+# by; its `rustix` was in every build already. Default features are off, so a
 # process-only consumer compiles no TLS stack, no archive format and no
 # subscriber (#687). `net` adds `lgwks_std/http`, `process` adds
 # `lgwks_std/process`, `ephemeral` adds `lgwks_std/random`, `wire` carries
 # the encoding; each gated module implies the feature it reads through.
-lgwks_std = { workspace = true, default-features = false, features = ["json", "hash", "trace", "random"] }
+lgwks_std = { workspace = true, default-features = false, features = ["json", "hash", "trace", "random", "fs-raw"] }
 # Optional: each driver feature (`tokio-*` and the rest) enables this
 # dependency for its own edge when it is on. The `ecs` substrate needs none of
 # it, so a process-only build compiles no storefront edge at all (#687).

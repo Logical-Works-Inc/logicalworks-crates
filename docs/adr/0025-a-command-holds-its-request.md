@@ -1,6 +1,6 @@
 # ADR 0025: a command holds its request
 
-Status: **accepted**, 2026-11-09. Implements #898.
+Status: **accepted**, 2026-11-09. Implements #898. Decisions 2 and 3 refined by ADR 0134 (proposed), 2026-12-25: every effect runs on a pool.
 
 Stakeholders: the Director; consumers whose route must answer with what a durable write did; `lgwks_bot` maintainers.
 Concerns: a blocking write stalling every tenant on a worker; a client hanging on an answer that was dropped; a retry writing twice; a rebuild running a write again; one tenant filling a shared queue.

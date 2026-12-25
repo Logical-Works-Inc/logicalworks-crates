@@ -625,7 +625,7 @@ fn setpriv_supports_landlock() -> io::Result<()> {
         lgwks_std::trace::warn!("setpriv on this host has no Landlock support");
         Err(io::Error::new(
             io::ErrorKind::Unsupported,
-            "lgwks_runtime: Landlock confinement needs util-linux setpriv 2.40 or later at /usr/bin/setpriv",
+            "lgwks_runtime: Landlock confinement needs util-linux setpriv 2.40 or later in a system directory",
         ))
     }
 }

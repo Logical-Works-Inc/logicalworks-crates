@@ -319,20 +319,52 @@ file-churn = { max-threads = 3 }
 storefront-cargo = { max-threads = 1 }
 serial-budget = { max-threads = 1 }
 
-# A test that asserts a wall-clock budget runs alone in its group, so its bound
-# measures the code and not its neighbours' load (larry#224: 0.96 s alone, 6.56 s
-# under the parallel suite). The noise-tail repair search is bounded at 5 s, the
-# trickled-body deadline at 1.5 s, the redirect chain at seven and a half
-# per-hop units, a review client hung for 30 s at 15 s, and the issue flows
-# whose fence and settle run on the flow's clock at under 11 s and 15.75 s.
+# Every test that reads a real clock and fails when the time it read is past a
+# bound, by name (#1266). The bound must measure the code and not its neighbours
+# (larry#224: 0.96 s alone, 6.56 s under the parallel suite). A group limits only
+# its own members, so `serial-budget` alone still ran one of these beside the
+# rest of the suite: `threads-required` gives each one every slot, and priority
+# 100 runs them first, for the reason `journal_scale` states above. 17 of
+# lgwks_runtime's took 8 s in all (2026-12-25). Not here: the waits that give up
+# on something that never comes (`sim_tenancy::flood`), and `journal_scale`, `process_fire` and `http_alloc`, which are
+# exclusive above. A name matches whole, so a renamed test must be renamed here;
+# `tests/it/ci_serial_budget.rs` of lgwks_deps holds the two together.
 [[profile.default.overrides]]
-filter = 'test(a_ceiling_sized_noise_tail_is_trimmed_in_bounded_time) | test(a_deadline_bounds_a_trickled_body) | test(a_deadline_bounds_the_whole_redirect_chain) | test(deadline_stop_r32) | test(a_flow_opens_an_issue_and_reads_it_back) | test(a_lost_answer_that_landed_nowhere_is_indeterminate_after_the_settle)'
+filter = '''
+  test(/(^|::)hundred_subscriber_fanout_completes$/)
+| test(/(^|::)the_walk_costs_the_same_per_node_however_wide_the_tree_is$/)
+| test(/(^|::)the_watchdog_ends_once_the_groups_it_stopped_are_gone$/)
+| test(/(^|::)a_stalled_device_does_not_stop_the_task_waiting_on_it$/)
+| test(/(^|::)a_waiting_spawn_keeps_its_place_in_the_pool_queue$/)
+| test(/(^|::)deadline_stop_r32$/)
+| test(/(^|::)a_hanging_client_is_stopped_as_a_whole_group_and_reports_no_exit_code$/)
+| test(/(^|::)a_flow_opens_an_issue_and_reads_it_back$/)
+| test(/(^|::)a_lost_answer_that_landed_nowhere_is_indeterminate_after_the_settle$/)
+| test(/(^|::)a_slow_source_does_not_block_an_independent_chain$/)
+| test(/(^|::)a_wait_is_budgeted_cancellable_and_immediate_when_already_released$/)
+| test(/(^|::)a_descendant_holding_the_pipe_cannot_hold_the_run$/)
+| test(/(^|::)identified_spawns_at_scale_report_their_cost$/)
+| test(/(^|::)serve_openapi_emit_cost_is_linear_and_bounded$/)
+| test(/(^|::)racing_logical_time_leaves_the_wall_watchdog_independent$/)
+| test(/(^|::)an_advanced_clock_stops_the_real_budget_loop_the_same_way_real_time_does$/)
+| test(/(^|::)one_declaration_one_call_returns_a_typed_value$/)
+| test(/(^|::)a_noisy_tenant_cannot_starve_a_quiet_one$/)
+| test(/(^|::)a_tenant_that_submits_ten_thousand_tasks_cannot_starve_another$/)
+| test(/(^|::)every_tenant_is_provisioned_at_each_in_flight_tier$/)
+| test(/(^|::)a_deadline_bounds_a_trickled_body$/)
+| test(/(^|::)a_deadline_bounds_the_whole_redirect_chain$/)
+| test(/(^|::)a_live_job_dropped_kills_a_child_nobody_killed$/)
+| test(/(^|::)delay_work_is_bounded_independently_of_the_attempt_value$/)
+| test(/(^|::)retry_delay_latency_is_flat_across_the_attempt_range$/)
+| test(/(^|::)glob_match_latency_is_linear_after_the_repair$/)
+| test(/(^|::)checked_composition_latency_is_a_single_pass_over_its_components$/)
+| test(/(^|::)budget_refusal_precedes_amplification_and_is_measurable$/)
+| test(/(^|::)hundred_emit_integration$/)
+| test(/(^|::)the_same_seed_replays_the_same_clock_trace$/)
+'''
 test-group = 'serial-budget'
-
-# 120 OpenAPI routes register and emit in a second each, measured alone.
-[[profile.default.overrides]]
-filter = 'test(serve_openapi_emit_cost_is_linear_and_bounded)'
-test-group = 'serial-budget'
+threads-required = 'num-test-threads'
+priority = 100
 
 # The markdown container count over 4 MiB holds no clock of its own (a clock
 # measured the suite's load): the harness stops it at 30 s instead, so a
@@ -342,7 +374,7 @@ filter = 'test(the_container_count_is_linear_in_the_bytes_and_holds_no_line)'
 slow-timeout = { period = "10s", terminate-after = 3 }
 
 [[profile.default.overrides]]
-filter = '(package(lgwks_runtime) & binary(it) & test(/^(sim_cas_disk|sim_cas_corrupt|sim_cas_execute|sim_cas|sim_journal|sim_tenant_store)::/)) | (package(lgwks_deps) & binary(it) & test(/^sim_vendor_coverage::/)) | (package(lgwks_std) & binary(it) & test(/^sim_fs_walk(_prune)?::/))'
+filter = '(package(lgwks_runtime) & binary(it) & test(/^(sim_cas_disk|sim_cas_corrupt|sim_cas_execute|sim_cas_conflict_log|sim_cas|sim_journal|sim_tenant_store)::/)) | (package(lgwks_deps) & binary(it) & test(/^sim_vendor_coverage::/)) | (package(lgwks_std) & binary(it) & test(/^sim_fs_walk(_prune)?::/))'
 platform = 'cfg(target_os = "macos")'
 test-group = 'file-churn'
 

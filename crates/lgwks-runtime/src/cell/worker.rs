@@ -21,8 +21,8 @@ use super::mailbox::Mailbox;
 use super::reply::ReplySlot;
 use super::shard::{Admission, Shard, TenantCell, World};
 use super::{
-    CHECKPOINT_BYTES, CHECKPOINT_EVERY, Cell, CellRefused, Delivery, MAX_STEPS_PER_MESSAGE, Outbox,
-    Steps,
+    CHECKPOINT_BYTES, CHECKPOINT_EVERY, Cell, CellRefused, Delivery, MAX_EFFECTS_PER_APPLY,
+    MAX_STEPS_PER_MESSAGE, OWED_GATE, Outbox, Room, Steps,
 };
 use crate::ecs::Response;
 
@@ -48,6 +48,10 @@ pub(super) struct Job<M> {
     reply: Arc<ReplySlot>,
     /// Whether the runner holds the slot now.
     held: bool,
+    /// What the job is charged to, given back when a worker takes it.
+    room: Option<Room>,
+    /// Whether it counts against its tenant's [`MAX_OWED`](super::MAX_OWED).
+    owed: bool,
 }
 
 impl<M> Job<M> {
@@ -57,7 +61,23 @@ impl<M> Job<M> {
             message: Some(message),
             reply,
             held: false,
+            room: None,
+            owed: false,
         }
+    }
+
+    /// This job, holding `room` until a worker takes it. One that holds none is a
+    /// refusal its own worker made, which its tenant's count bounds instead.
+    pub(super) fn charged(mut self, room: Option<Room>) -> Self {
+        self.owed = room.is_none();
+        self.room = room;
+        self
+    }
+
+    /// What a job that was not queued is charged to, leaving its slot unanswered.
+    pub(super) fn into_room(mut self) -> Option<Room> {
+        self.held = true;
+        self.room.take()
     }
 
     /// Answer the submitter without the message having been applied.
@@ -68,7 +88,7 @@ impl<M> Job<M> {
 
 impl<M> Drop for Job<M> {
     fn drop(&mut self) {
-        if !self.held && !self.reply.is_settled() {
+        if !self.held && !self.reply.is_released() {
             lgwks_std::trace::debug!("cell: a job was dropped unanswered");
             self.answer(503, b"the cell host dropped the request");
         }
@@ -145,15 +165,31 @@ impl<C: Cell> Desk<C> {
             while let Some(job) = self.batch.pop_front() {
                 self.serve_one(job);
                 self.discard();
+                self.mailbox.make_room(self.batch.len());
+                self.serve_owed();
             }
             match self.mailbox.take_batch(&mut self.batch) {
-                Ok(true) => {}
+                // Before the batch, which was sent later.
+                Ok(true) => self.serve_owed(),
                 Ok(false) => return,
                 Err(error) => {
                     lgwks_std::trace::warn!(%error, "cell: a worker stops on a broken mailbox");
                     return;
                 }
             }
+        }
+    }
+
+    /// Tell tenants of the effects this worker refused them: at most as many as one
+    /// message can add, so the lane does not grow behind the queue, and a tenant that
+    /// asks again at every refusal does not keep the queue waiting.
+    fn serve_owed(&mut self) {
+        for _ in 0..MAX_EFFECTS_PER_APPLY {
+            let Some(job) = self.mailbox.take_owed() else {
+                return;
+            };
+            self.serve_one(job);
+            self.discard();
         }
     }
 
@@ -165,6 +201,7 @@ impl<C: Cell> Desk<C> {
         self.batch.clear();
         while matches!(self.mailbox.take_batch(&mut self.batch), Ok(true)) {
             self.batch.clear();
+            while self.mailbox.take_owed().is_some() {}
         }
     }
 
@@ -229,10 +266,17 @@ impl<C: Cell> Desk<C> {
 
     /// Admit the job's tenant, apply its message, log it, deliver its effects,
     /// answer it and file the tenant.
-    fn serve_one(&mut self, job: Job<C::Message>) {
+    fn serve_one(&mut self, mut job: Job<C::Message>) {
         let Some(tenant) = job.message.as_ref().map(C::tenant).map(Box::from) else {
             return;
         };
+        // Before the message runs, so whoever its answer frees finds the room free.
+        drop(job.room.take());
+        if core::mem::take(&mut job.owed)
+            && let Some(cell) = self.shard.table.get_mut(&tenant)
+        {
+            cell.owed = cell.owed.saturating_sub(1);
+        }
         let service = self.now.insert(Service {
             job,
             tenant,
@@ -270,6 +314,21 @@ impl<C: Cell> Desk<C> {
             }
             return;
         }
+        if self.shard.owed(&service.tenant) >= OWED_GATE
+            && !service.job.message.as_ref().is_some_and(C::is_answer)
+        {
+            lgwks_std::trace::debug!(
+                tenant = &*service.tenant,
+                "cell: a tenant with too many refusals to hear is refused a request"
+            );
+            self.core.refused.fetch_add(1, Ordering::Relaxed);
+            service.job.answer(
+                503,
+                b"the tenant has too many refused effects to hear of first; retry",
+            );
+            self.now = None;
+            return;
+        }
         let (admitted, evicted) = self.shard.admit(&service.tenant);
         self.evicted = evicted;
         let swept = self.shard.take_swept();
@@ -304,6 +363,12 @@ impl<C: Cell> Desk<C> {
             false
         };
         let Some(cell) = self.shard.table.get_mut(&service.tenant) else {
+            if service.job.message.as_ref().is_some_and(C::is_answer) {
+                lgwks_std::trace::warn!(
+                    tenant = &*service.tenant,
+                    "cell: an answer found no place for its tenant and is lost"
+                );
+            }
             return refuse(&service.job, b"tenant ceiling reached");
         };
         let mut world = match cell.world.lock() {
@@ -329,6 +394,7 @@ impl<C: Cell> Desk<C> {
             }
         };
         let asker = C::asker(&logged).cloned();
+        let owed = cell.owed;
         world.tail_bytes = world.tail_bytes.saturating_add(bytes);
         world.tail.push(logged);
         drop(world);
@@ -338,6 +404,7 @@ impl<C: Cell> Desk<C> {
             asker,
             Arc::clone(&service.job.reply),
             effects,
+            owed,
         ));
         true
     }
@@ -352,10 +419,13 @@ impl<C: Cell> Desk<C> {
             return;
         };
         let delivery = self.core.runner.run(outbox);
+        let (owed, out) = outbox.settle_up();
         service.step = Step::Checkpointing;
         let Some(cell) = self.shard.table.get_mut(&service.tenant) else {
             return;
         };
+        cell.owed = owed;
+        self.shard.filing.hold_all(cell, out);
         // The answer settles its reply before the tenant is filed, so a tenant
         // whose last command was just answered is filed as one with none out.
         let reply = &service.job.reply;

@@ -91,6 +91,15 @@ pub enum CatalogError {
         /// The field as written.
         field: String,
     },
+    /// A line of a TOML file is not TOML.
+    Malformed {
+        /// The file.
+        path: PathBuf,
+        /// The 1-based line.
+        line: usize,
+        /// What is wrong with it.
+        why: &'static str,
+    },
     /// The register declares no capability.
     Empty,
     /// A formatted write into the rendered page failed, which a `String` cannot.
@@ -123,6 +132,11 @@ impl fmt::Display for CatalogError {
                 formatter,
                 "{CATALOG_PATH}: {row} has an unknown field `{field}`"
             ),
+            Self::Malformed {
+                ref path,
+                line,
+                why,
+            } => write!(formatter, "{}: line {line}: {why}", path.display()),
             Self::Empty => write!(formatter, "{CATALOG_PATH} declares no capability"),
             Self::Render { ref cause } => write!(formatter, "rendering failed: {cause}"),
         }
@@ -138,6 +152,7 @@ impl std::error::Error for CatalogError {
             | Self::Missing { .. }
             | Self::BadValue { .. }
             | Self::UnknownField { .. }
+            | Self::Malformed { .. }
             | Self::Empty => None,
         }
     }
@@ -338,13 +353,8 @@ fn read_row(table: &Table, index: usize) -> Result<Capability, CatalogError> {
 
 /// Reads `root/CATALOG_PATH`.
 pub fn read(root: &Path) -> Result<Catalog, CatalogError> {
-    let path = root.join(CATALOG_PATH);
-    let text = fs::read_to_string(&path).map_err(|cause| CatalogError::Io {
-        path: path.clone(),
-        cause,
-    })?;
     let mut rows = Vec::new();
-    for table in read_tables(&text)
+    for table in tables_of(&root.join(CATALOG_PATH))?
         .iter()
         .filter(|table| table.path == "capability" && table.array)
     {
@@ -358,6 +368,25 @@ pub fn read(root: &Path) -> Result<Catalog, CatalogError> {
     Ok(Catalog { rows })
 }
 
+/// The tables of the TOML file at `path`.
+fn tables_of(path: &Path) -> Result<Vec<Table>, CatalogError> {
+    let text = fs::read_to_string(path).map_err(|cause| {
+        lgwks_std::trace::debug!(%cause, ?path, "a register could not be read");
+        CatalogError::Io {
+            path: path.to_path_buf(),
+            cause,
+        }
+    })?;
+    read_tables(&text).map_err(|found| {
+        lgwks_std::trace::debug!(%found, ?path, "a register is not TOML");
+        CatalogError::Malformed {
+            path: path.to_path_buf(),
+            line: found.line,
+            why: found.why,
+        }
+    })
+}
+
 /// The features a manifest declares, from its `[features]` tables.
 fn declared_features(root: &Path, krate: &str) -> Result<BTreeSet<String>, CatalogError> {
     if krate == "repository" {
@@ -367,12 +396,8 @@ fn declared_features(root: &Path, krate: &str) -> Result<BTreeSet<String>, Catal
         .join("crates")
         .join(krate.replace('_', "-"))
         .join("Cargo.toml");
-    let text = fs::read_to_string(&path).map_err(|cause| CatalogError::Io {
-        path: path.clone(),
-        cause,
-    })?;
     let mut features = BTreeSet::new();
-    for table in read_tables(&text) {
+    for table in tables_of(&path)? {
         if table.path == "features" {
             for entry in table.entries {
                 features.insert(entry.key);
@@ -579,7 +604,7 @@ mod tests {
     fn an_off_row_without_a_reason_is_refused() -> TestResult {
         let text = "[[capability]]\nname = \"x\"\nfile = \"f\"\ncrate = \"lgwks_std\"\n\
                     feature = \"core\"\ndefault = \"off\"\n";
-        let tables = toml_subset::read_tables(text);
+        let tables = toml_subset::read_tables(text)?;
         let Some(table) = tables.get(1) else {
             return Err("the fixture must declare one capability table".into());
         };

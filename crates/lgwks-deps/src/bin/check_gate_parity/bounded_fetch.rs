@@ -293,10 +293,19 @@ pub(crate) fn action_files(root: &Path) -> Result<Actions, ParityError> {
         for name in names(root, &dir)? {
             let rel = format!("{dir}/{name}");
             let path = root.join(&rel);
-            if ACTION_NAMES.contains(&name.as_str()) && path.is_file() {
-                found.insert(rel);
-            } else if path.is_dir() && !path.is_symlink() {
+            let own = match path.symlink_metadata() {
+                Ok(meta) => meta,
+                Err(cause) => {
+                    return fail(
+                        ParityError::Io { path, cause },
+                        "bounded_fetch::action_files",
+                    );
+                }
+            };
+            if own.is_dir() {
                 dirs.push(rel);
+            } else if ACTION_NAMES.contains(&name.as_str()) {
+                found.insert(rel);
             }
         }
     }

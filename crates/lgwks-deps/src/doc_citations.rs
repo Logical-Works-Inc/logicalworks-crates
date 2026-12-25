@@ -36,6 +36,8 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
+use crate::listing;
+
 use lock::{Drift, clip, drift, read_lock, spell, text_of, write_lock};
 use scan::{collect, inventory_failures};
 
@@ -97,6 +99,15 @@ impl fmt::Display for CiteError {
                     path.display()
                 )
             }
+        }
+    }
+}
+
+impl From<listing::Unread> for CiteError {
+    fn from(unread: listing::Unread) -> Self {
+        Self::Io {
+            path: unread.path,
+            cause: unread.cause,
         }
     }
 }

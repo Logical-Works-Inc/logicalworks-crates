@@ -5,7 +5,11 @@ use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 
-use super::{AuditError, MAX_DEPTH, fail};
+use super::{AuditError, MAX_DEPTH, fail, listing};
+
+#[cfg(test)]
+#[path = "sim_directory_reads.rs"]
+mod sim_directory_reads;
 
 /// Where source lives. `src` is the shipped surface; the rest are compiled by
 /// `--all-targets` and are held to the same rule, because a test that reaches a
@@ -68,28 +72,8 @@ fn files_under(
             "files_under",
         );
     }
-    let reader = match fs::read_dir(directory) {
-        Ok(reader) => reader,
-        Err(error) => {
-            lgwks_std::trace::debug!(%error, path = ?directory, "a source directory is absent");
-            return Ok(());
-        }
-    };
-    for entry in reader {
-        let entry = match entry {
-            Ok(entry) => entry,
-            Err(cause) => {
-                return fail(
-                    AuditError::Io {
-                        path: directory.to_path_buf(),
-                        cause,
-                    },
-                    "files_under",
-                );
-            }
-        };
-        let path = entry.path();
-        if path.is_dir() {
+    for path in listing::optional(directory)? {
+        if listing::is_directory(&path)? {
             files_under(&path, depth.saturating_add(1), extension, out)?;
         } else if path.extension().is_some_and(|found| found == extension) {
             out.insert(path);
@@ -108,29 +92,9 @@ fn files_under(
 pub(super) fn source_files(repo: &Path) -> Result<Vec<PathBuf>, AuditError> {
     let held = repository_files(repo);
     let mut matched = BTreeSet::new();
-    let crates = repo.join("crates");
-    let members = match fs::read_dir(&crates) {
-        Ok(reader) => reader,
-        Err(error) => {
-            lgwks_std::trace::debug!(%error, path = ?crates, "there is no crates directory");
-            return Ok(Vec::new());
-        }
-    };
-    for member in members {
-        let member = match member {
-            Ok(member) => member,
-            Err(cause) => {
-                return fail(
-                    AuditError::Io {
-                        path: crates,
-                        cause,
-                    },
-                    "source_files",
-                );
-            }
-        };
+    for member in listing::required(&repo.join("crates"))? {
         for directory in SOURCE_DIRECTORIES {
-            files_under(&member.path().join(directory), 0, "rs", &mut matched)?;
+            files_under(&member.join(directory), 0, "rs", &mut matched)?;
         }
     }
     Ok(match held {
@@ -153,26 +117,29 @@ pub(super) fn markdown_files(repo: &Path) -> Result<Vec<PathBuf>, AuditError> {
     })
 }
 
-/// The file's text with comment-only lines blanked, newlines preserved.
+/// The file's text.
+pub(super) fn source_text(path: &Path) -> Result<String, AuditError> {
+    match fs::read_to_string(path) {
+        Ok(text) => Ok(text),
+        Err(cause) => fail(
+            AuditError::Io {
+                path: path.to_path_buf(),
+                cause,
+            },
+            "source_text",
+        ),
+    }
+}
+
+/// `text` with comment-only lines blanked, newlines preserved.
 ///
 /// A pattern quoted inside a comment is documentation about the pattern, not an
 /// instance of it. Blanking rather than deleting keeps every offset on its own
-/// line, so a reported line number is the one a reader opens.
-pub(super) fn cleaned_text(path: &Path) -> Result<String, AuditError> {
-    let text = match fs::read_to_string(path) {
-        Ok(text) => text,
-        Err(cause) => {
-            return fail(
-                AuditError::Io {
-                    path: path.to_path_buf(),
-                    cause,
-                },
-                "cleaned_text",
-            );
-        }
-    };
-    Ok(text
-        .lines()
+/// line, so a reported line number is the one a reader opens. It reads lines, not
+/// Rust: a literal can close on a line that starts with slashes, so code is lexed
+/// from the whole text.
+pub(super) fn without_comment_lines(text: &str) -> String {
+    text.lines()
         .map(|line| {
             if line.trim_start().starts_with("//") {
                 ""
@@ -181,7 +148,7 @@ pub(super) fn cleaned_text(path: &Path) -> Result<String, AuditError> {
             }
         })
         .collect::<Vec<_>>()
-        .join("\n"))
+        .join("\n")
 }
 
 /// The crate a source file belongs to, from its directory under `crates/`.
@@ -279,7 +246,7 @@ pub(super) fn says(found: &[String], file: &str, text: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{Scratch, cleaned_text, owning_crate, source_files};
+    use super::{Scratch, owning_crate, source_files, without_comment_lines};
     use std::collections::BTreeMap;
     use std::error::Error;
     use std::fs;
@@ -351,16 +318,12 @@ mod tests {
     }
 
     #[test]
-    fn a_comment_only_line_is_blanked_and_the_line_count_kept() -> TestResult {
-        let scratch = Scratch::new()?;
-        let path = scratch.root.join("a.rs");
-        fs::write(&path, "let a = 1;\n  // use serde::Value;\nlet b = 2;\n")?;
+    fn a_comment_only_line_is_blanked_and_the_line_count_kept() {
         assert_eq!(
-            cleaned_text(&path)?,
+            without_comment_lines("let a = 1;\n  // use serde::Value;\nlet b = 2;\n"),
             "let a = 1;\n\nlet b = 2;",
             "the comment line is empty"
         );
-        Ok(())
     }
 
     #[test]

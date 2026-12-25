@@ -130,9 +130,12 @@ fn holds_script(code: &str) -> bool {
     })
 }
 
-/// Whether a Rust block names a workspace crate as a path and holds no `script!`.
+/// Whether a Rust block names a workspace crate as a path and holds no `script!`. A
+/// block with a literal nothing closes counts, because what it names is not known.
 fn direct(body: &str, crates: &BTreeSet<String>) -> bool {
-    let code = code_only(body);
+    let Ok(code) = code_only(body) else {
+        return true;
+    };
     !holds_script(&code)
         && crates
             .iter()

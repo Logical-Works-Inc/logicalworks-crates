@@ -16,6 +16,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use lgwks_std::hash::{Digest, Hasher};
 use lgwks_std::seeded::{DrawError, Seeded};
 
+use super::sim_command::settled;
 use super::transition::{AppCell, AppMessage};
 use super::{App, AppError, Effect, EffectResult, Method, Provider, ReplyTag};
 use crate::cap::Cap;
@@ -209,9 +210,7 @@ fn draw(stream: &mut Seeded, bound: u64) -> Result<u64, SimFailed> {
     }
 }
 
-/// Send one request and wait for its answer. The runner feeds every effect's
-/// answer back before the reply settles, so the next request for the tenant
-/// queues behind it.
+/// Send one request and wait for its answer. Its effects may still be out.
 fn call(
     host: &CellHost<AppCell<Ledger>>,
     tenant: &str,
@@ -304,6 +303,7 @@ fn run(seed: u64) -> Result<Digest, SimFailed> {
             }
         }
     }
+    settled(&*host);
     for (tenant, ledger) in &model {
         let response = call(&host, tenant, Method::GET, "/ledger", b"")?;
         expect(&mut hasher, tenant, response, 200, &ledger.render())?;
@@ -355,9 +355,7 @@ impl Provider for PanickingProvider {
     }
 }
 
-/// A provider that panics costs one effect its answer. Both tenants share the one
-/// worker, which used to end with it: each lost its state, and later requests waited
-/// for ever.
+/// A provider that panics costs one effect its answer, and no worker its thread.
 #[test]
 fn a_panicking_provider_leaves_its_worker_and_neighbours_whole() -> Result<(), SimFailed> {
     let host = match ledger_app(PanickingProvider).start(1, 16) {
@@ -370,10 +368,14 @@ fn a_panicking_provider_leaves_its_worker_and_neighbours_whole() -> Result<(), S
     // Three is an ask, so it reaches the provider.
     let asked = call(&host, "asker", Method::POST, "/add", b"{\"n\":3}")?;
     expect(&mut hasher, "asker", asked, 200, b"3")?;
+    settled(&*host);
     let unavailable = call(&host, "asker", Method::GET, "/ledger", b"")?;
     expect(&mut hasher, "asker", unavailable, 200, b"3,0,1,0")?;
     let whole = call(&host, "neighbour", Method::GET, "/ledger", b"")?;
     expect(&mut hasher, "neighbour", whole, 200, b"1,0,0,0")?;
+    let counts = host.counts();
+    assert_eq!(counts.panicked, 0, "the panic was off the worker");
+    assert_eq!(counts.effects.answered, 1, "served once, never again");
     host.close();
     Ok(())
 }

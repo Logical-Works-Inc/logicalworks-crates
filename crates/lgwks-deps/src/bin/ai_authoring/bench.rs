@@ -483,7 +483,15 @@ impl Bench {
 
     /// The benchmark a manifest's text declares, rooted at `root`.
     pub(super) fn parse(root: &Path, manifest: &str) -> Result<Self, BenchError> {
-        let tables = read_tables(manifest);
+        let tables = match read_tables(manifest) {
+            Ok(tables) => tables,
+            Err(error) => {
+                return fail(
+                    BenchError::Manifest(format!("{MANIFEST}: {error}")),
+                    "parse",
+                );
+            }
+        };
         let top = only(&tables, "")?;
         let template = only(&tables, "template")?;
         let limits = only(&tables, "limits")?;

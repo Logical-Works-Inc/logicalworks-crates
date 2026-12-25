@@ -402,6 +402,8 @@ mod sim_cap_token_policy;
 #[cfg(any(not(lwc_it_group), lwc_it_group = "g6"))]
 mod sim_cas;
 #[cfg(any(not(lwc_it_group), lwc_it_group = "g8"))]
+mod sim_cas_conflict_log;
+#[cfg(any(not(lwc_it_group), lwc_it_group = "g8"))]
 mod sim_cas_corrupt;
 #[cfg(any(not(lwc_it_group), lwc_it_group = "g8"))]
 mod sim_cas_disk;
@@ -741,6 +743,13 @@ mod sim_rig_percentiles;
     any(not(lwc_it_group), lwc_it_group = "g7")
 ))]
 mod app_command;
+
+#[cfg(all(
+    feature = "edge",
+    feature = "ephemeral",
+    any(not(lwc_it_group), lwc_it_group = "g7")
+))]
+mod app_approvals;
 
 #[cfg(all(
     feature = "edge",

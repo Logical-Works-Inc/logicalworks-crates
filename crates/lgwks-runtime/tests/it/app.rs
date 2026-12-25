@@ -274,6 +274,15 @@ impl Client {
         }
         Ok(())
     }
+
+    /// Read `path` until it answers `wanted`, as it does once the effects sent
+    /// before are answered. One that never does is ended by the runner's own bound.
+    pub(crate) fn comes_to(self, path: &str, wanted: &str) -> Result<(), JourneyFailed> {
+        while self.exchange("GET", path, b"")? != (200, wanted.to_owned()) {
+            std::thread::yield_now();
+        }
+        Ok(())
+    }
 }
 
 /// Serve `app` on a loopback port until `journey` finishes; its result. The
@@ -313,7 +322,7 @@ fn provider_saw(seen: &AtomicU64, wanted: u64) -> Result<(), JourneyFailed> {
 }
 
 /// The reference app serves its routes, feeds each ask's answer to its `on`
-/// handler before the next request, refuses the ungranted fetch at dispatch,
+/// handler in the order the asks were made, refuses the ungranted fetch at dispatch,
 /// and keeps each tenant's notes apart.
 #[test]
 fn the_reference_app_serves_routes_and_feeds_answers_to_on_handlers()
@@ -324,7 +333,7 @@ fn the_reference_app_serves_routes_and_feeds_answers_to_on_handlers()
         let link = br#"{"text":"https://x.example"}"#;
         client.answers("POST", "/t/acme/notes", link, 201, "2")?;
         let page = "2 notes; acme:8 chars|acme:17 chars; 1 refused";
-        client.answers("GET", "/t/acme/notes", b"", 200, page)?;
+        client.comes_to("/t/acme/notes", page)?;
         client.answers("GET", "/t/globex/notes", b"", 200, "0 notes; ; 0 refused")
     })?;
     Ok(provider_saw(&seen, 2)?)
@@ -428,7 +437,7 @@ fn a_hundred_concurrent_tenants_read_only_their_own_notes() -> Result<(), Box<dy
                             let page = format!(
                                 "2 notes; tenant-{tenant}:1 chars|tenant-{tenant}:2 chars; 0 refused"
                             );
-                            client.answers("GET", &path, b"", 200, &page)?;
+                            client.comes_to(&path, &page)?;
                         }
                         Ok(())
                     })

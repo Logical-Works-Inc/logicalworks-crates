@@ -12,12 +12,14 @@
 //! (`sim_a_flood_of_newcomers_at_a_full_shard_costs_one_comparison_each`).
 //!
 //! A tenant that holds nothing but has a command out is parked, outside the
-//! index, and filed again when the answer applies. A reply settled without its
+//! index, and filed again when the answer applies. So is one with any other effect
+//! out, or its answer could come back to a full shard with no place for it. A reply settled without its
 //! answer reaching the shard raises a flag, and a shard that would refuse looks
 //! at its parked tenants once for each raising, so it refuses only when none is
 //! free. A tenant keeps each reply it has out once, and forgets the settled ones
-//! at every hold, so its list is at most the requests it has out plus one: the
-//! pool's per-tenant command limit (256 by default, 65,536 at most) bounds it.
+//! at every hold, so its list is at most what it has out plus one message's
+//! effects: the pools' per-tenant ceiling (256 each by default, 65,536 at most) and
+//! [`MAX_OWED`](super::MAX_OWED) bound it.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -75,6 +77,19 @@ impl Filing {
     pub(super) fn hold<S, M>(&self, cell: &mut TenantCell<S, M>, slot: Arc<ReplySlot>) {
         slot.watch(&self.settled);
         cell.hold(slot);
+    }
+
+    /// Record `out`, the slots of the effects `cell` has just sent out, and watch
+    /// each as [`Filing::hold`] does.
+    pub(super) fn hold_all<S, M>(&self, cell: &mut TenantCell<S, M>, out: Vec<Arc<ReplySlot>>) {
+        if out.is_empty() {
+            return;
+        }
+        cell.held.retain(|held| !held.is_released());
+        for slot in &out {
+            slot.watch(&self.settled);
+        }
+        cell.held.extend(out);
     }
 
     /// File `cell` where it belongs once `empty` is known: nowhere when it holds
@@ -155,14 +170,16 @@ pub(super) struct TenantCell<S, M> {
     /// The tail length below which no checkpoint is tried, after a clone of the
     /// state ended a worker. Zero once a checkpoint has succeeded.
     pub(super) retry_at: usize,
+    /// Refusals its own worker made and it has not heard yet.
+    pub(super) owed: usize,
     /// The tenant's name, its key in the table.
     name: Box<str>,
     /// Admission order, its key in the index.
     seq: u64,
     /// Where the tenant is filed under `seq`.
     filed: Filed,
-    /// Replies the runner holds for commands this tenant has out, one entry per
-    /// reply, until their answers settle them.
+    /// Replies the runner holds for commands and other effects this tenant has out,
+    /// one entry per reply, until their answers settle them.
     held: Vec<Arc<ReplySlot>>,
 }
 
@@ -178,6 +195,7 @@ impl<S: Default, M> TenantCell<S, M> {
             }),
             keep: false,
             retry_at: 0,
+            owed: 0,
             name,
             seq,
             filed: Filed::No,
@@ -190,7 +208,7 @@ impl<S, M> TenantCell<S, M> {
     /// Whether a command of this tenant still waits on its answer. A settled
     /// reply is forgotten.
     fn in_flight(&mut self) -> bool {
-        self.held.retain(|slot| !slot.is_settled());
+        self.held.retain(|slot| !slot.is_released());
         !self.held.is_empty()
     }
 
@@ -199,7 +217,7 @@ impl<S, M> TenantCell<S, M> {
     /// requests it has out, and one more. Every command of one request's chain
     /// holds the same slot, so a slot already held is not recorded again.
     fn hold(&mut self, slot: Arc<ReplySlot>) {
-        self.held.retain(|held| !held.is_settled());
+        self.held.retain(|held| !held.is_released());
         if self.held.iter().any(|held| Arc::ptr_eq(held, &slot)) {
             return;
         }
@@ -280,6 +298,11 @@ impl<S, M> Shard<S, M> {
             Some(crashes) => crashes.count >= MAX_CRASHES && crashes.is_open(now()),
             None => false,
         }
+    }
+
+    /// Refusals `tenant` has still to hear.
+    pub(super) fn owed(&self, tenant: &str) -> usize {
+        self.table.get(tenant).map_or(0, |cell| cell.owed)
     }
 
     /// Keep `answer` for a quarantined `tenant`.
@@ -434,6 +457,25 @@ mod tests {
         }
         cell.hold(reply());
         assert_eq!(cell.held.len(), 1, "answered replies were kept");
+    }
+
+    /// Catches a tenant dropped for a newcomer once its client was told, while the
+    /// refusal its handler is owed is still on its way.
+    #[test]
+    fn an_early_answer_keeps_the_tenants_place_until_the_slot_completes() {
+        let mut filing = Filing::new();
+        let mut cell = stateful();
+        let early = reply();
+        filing.hold(&mut cell, Arc::clone(&early));
+        early.answer_early(Response::new(502, Vec::new()));
+        assert!(early.is_settled(), "the client is told");
+        filing.file(&mut cell, true);
+        assert_eq!(cell.filed, Filed::Parked);
+        assert!(!filing.settled.load(Ordering::Acquire));
+        answer(&early);
+        assert!(filing.settled.load(Ordering::Acquire));
+        filing.file(&mut cell, true);
+        assert_eq!(cell.filed, Filed::Index);
     }
 
     #[test]

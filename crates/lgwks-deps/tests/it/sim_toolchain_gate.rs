@@ -24,7 +24,7 @@ const RELEASE_PIN: &str = "toolchain: \"1.100.1\"";
 /// The ways a lane says whether it gates a merge: the line, and `Some(gates)` when
 /// the table's own documentation settles it, `None` where only the two readers
 /// of the table must agree.
-const REQUIRED_SPELLINGS: [(&str, Option<bool>); 11] = [
+const REQUIRED_SPELLINGS: [(&str, Option<bool>); 10] = [
     ("required = true", Some(true)),
     ("", Some(true)),
     ("required = \"false\"", Some(true)),
@@ -34,7 +34,6 @@ const REQUIRED_SPELLINGS: [(&str, Option<bool>); 11] = [
     ("required   =   false", Some(false)),
     ("required = false # a note", Some(false)),
     ("\"required\" = false", Some(false)),
-    ("required = False", None),
     ("required = 0", None),
 ];
 
@@ -248,6 +247,43 @@ fn sim_a_lane_gates_a_merge_by_the_same_words_in_the_gate_and_the_runner() -> Te
         }
         Ok(())
     })
+}
+
+#[test]
+fn a_required_line_that_is_not_toml_is_refused_by_the_gate_and_the_runner() -> TestResult {
+    // Story: a person writes Python's `False`. Neither reader guesses what it means:
+    // both refuse the table and name the line.
+    let tree = Tree::new("required-malformed")?;
+    tree.edit("scripts/gate-lanes.toml", |text| {
+        format!("{text}{}", lane(0, "required = False"))
+    })?;
+    let table = fs::read_to_string(tree.root.join("scripts/gate-lanes.toml"))?;
+    let line = table
+        .lines()
+        .position(|line| line == "required = False")
+        .ok_or("the line was not written")?
+        .saturating_add(1);
+    let verdict = tree.parity()?;
+    let runner = Command::new(env!("CARGO_BIN_EXE_ci-local"))
+        .arg("--root")
+        .arg(&tree.root)
+        .arg("--list")
+        .output()?;
+    tree.finish()?;
+    let named = format!("scripts/gate-lanes.toml: line {line}: ");
+    let said = String::from_utf8_lossy(&runner.stderr);
+    assert!(
+        verdict.code == Some(1) && verdict.stderr.contains(&named),
+        "the gate: {:?} {}",
+        verdict.code,
+        verdict.stderr
+    );
+    assert!(
+        !runner.status.success() && said.contains(&named),
+        "the runner: {:?} {said}",
+        runner.status
+    );
+    Ok(())
 }
 
 /// Removes the `nth` line of `text` that contains `needle`.

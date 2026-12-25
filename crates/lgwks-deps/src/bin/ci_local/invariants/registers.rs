@@ -6,8 +6,8 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::builtins::crate_directories;
-use crate::{GateError, fail};
+use crate::builtins::own_type;
+use crate::{GateError, listing};
 
 /// The width a reader's terminal wraps a register line at.
 const COLUMNS: usize = 120;
@@ -18,13 +18,13 @@ const MAX_LINES: usize = 120;
 /// The deepest directory below a crate root that register discovery visits.
 const MAX_DEPTH: usize = 16;
 
-/// The register's files: the root `INVARIANTS.md`, then each crate's exact
-/// `INVARIANTS.md` filenames, sorted by path.
-pub(super) fn files(root: &Path) -> Result<Vec<PathBuf>, GateError> {
+/// The register's files: the root `INVARIANTS.md`, then the exact `INVARIANTS.md`
+/// filenames of each of `crates`, sorted by path.
+pub(super) fn files(root: &Path, crates: &[PathBuf]) -> Result<Vec<PathBuf>, GateError> {
     let mut found = vec![root.join("INVARIANTS.md")];
-    for directory in crate_directories(root) {
+    for directory in crates {
         let mut parts = Vec::new();
-        collect_registers(&directory, 0, &mut parts)?;
+        collect_registers(directory, 0, &mut parts)?;
         parts.sort();
         found.extend(parts);
     }
@@ -39,44 +39,14 @@ fn collect_registers(
     depth: usize,
     found: &mut Vec<PathBuf>,
 ) -> Result<(), GateError> {
-    let reader = match std::fs::read_dir(directory) {
-        Ok(reader) => reader,
-        Err(cause) => {
-            return fail(
-                GateError::Io {
-                    path: directory.to_path_buf(),
-                    cause,
-                },
-                "collect_registers",
-            );
-        }
-    };
-    for entry in reader {
-        let entry = match entry {
-            Ok(entry) => entry,
-            Err(cause) => {
-                return fail(
-                    GateError::Io {
-                        path: directory.to_path_buf(),
-                        cause,
-                    },
-                    "collect_registers",
-                );
-            }
-        };
-        let path = entry.path();
+    for path in listing::required(directory)? {
         let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
             continue;
         };
         if (depth == 0 && name == "target") || name.starts_with('.') {
             continue;
         }
-        let kind = match entry.file_type() {
-            Ok(kind) => kind,
-            Err(cause) => {
-                return fail(GateError::Io { path, cause }, "collect_registers");
-            }
-        };
+        let kind = own_type(&path)?;
         if kind.is_symlink() {
             continue;
         }
@@ -115,6 +85,7 @@ pub(super) fn past_the_law(path: &Path, text: &str) -> Option<String> {
 mod tests {
     use super::super::tests::{lane, tree_of, write_fixture};
     use super::{GateError, collect_registers, files, visual_lines};
+    use crate::builtins::crate_directories;
     use std::error::Error;
 
     type TestResult = Result<(), Box<dyn Error>>;
@@ -178,7 +149,7 @@ mod tests {
             ],
         )?;
         assert_eq!(
-            files(fixture.path())?,
+            files(fixture.path(), &crate_directories(fixture.path())?)?,
             vec![
                 fixture.path().join("INVARIANTS.md"),
                 fixture.path().join("crates/demo/INVARIANTS.md"),

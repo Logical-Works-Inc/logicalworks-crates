@@ -68,8 +68,10 @@ struct Held {
 }
 
 impl Provider for Held {
-    fn dispatch(&self, _: &str, _: &Effect) -> Option<Vec<u8>> {
-        None
+    fn dispatch(&self, tenant: &str, _: &Effect) -> Option<Vec<u8>> {
+        self.gate.hold()?;
+        self.served.fetch_add(1, Ordering::AcqRel);
+        Some(tenant.as_bytes().to_vec())
     }
 
     fn command(&self, tenant: &str, who: Option<&Principal>, body: &[u8]) -> Option<Vec<u8>> {
@@ -142,6 +144,34 @@ fn a_held_request_answers_from_the_on_handler_while_the_worker_serves_others()
             assert_eq!(answered, (200, String::from("acme:None:x")));
             client.answers("GET", "/t/acme/folded", b"", 200, "1")
         })
+    })?;
+    assert_eq!(served.load(Ordering::Acquire), 1);
+    Ok(())
+}
+
+/// Catches a provider's slow call holding the worker of its tenant (#816): the same
+/// tenant's next requests are served while its ask is still held.
+#[test]
+fn a_held_ask_leaves_its_own_tenants_worker_free() -> Result<(), Box<dyn std::error::Error>> {
+    let (provider, gate, served) = rig();
+    let app = held_app(provider, Duration::from_secs(600))
+        .grant(Cap::new("app.ask"))
+        .route(Method::POST, "/ask", |_: &mut u64, prompt: String| {
+            vec![
+                Effect::reply(202, b"asked".to_vec()),
+                Effect::Ask {
+                    prompt: prompt.into(),
+                    reply_to: ReplyTag::new("done"),
+                },
+            ]
+        });
+    serve_app(app, |client| {
+        client.answers("POST", "/t/acme/ask", b"\"x\"", 202, "asked")?;
+        gate.arrived()?;
+        client.answers("GET", "/t/acme/folded", b"", 200, "0")?;
+        client.answers("GET", "/t/globex/folded", b"", 200, "0")?;
+        gate.open()?;
+        client.comes_to("/t/acme/folded", "1")
     })?;
     assert_eq!(served.load(Ordering::Acquire), 1);
     Ok(())

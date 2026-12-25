@@ -23,7 +23,7 @@
 
 #![cfg(feature = "scan")]
 
-use lgwks_ast::scan::{Hit, ScanError, scan_source};
+use lgwks_ast::scan::{Hit, Rule, ScanError, scan_source, scan_source_with};
 
 /// Propagates a failure with `?` rather than aborting the run.
 type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -143,5 +143,131 @@ fn the_log_must_carry_the_error() -> TestResult {
         let hits = scan(source)?;
         assert_eq!(unlogged_lines(&hits), expected, "{source:?} -> {hits:?}");
     }
+    Ok(())
+}
+
+/// Failures not spelled `return Err(..)`, and the lines the raise rule reports.
+const RAISE_CASES: [(&str, &[usize]); 22] = [
+    // Each of two values a `cfg` chooses between is an ending.
+    (
+        "fn f() -> Result<(), E> {\n    #[cfg(unix)]\n    {\n        Err(E::A)\n    }\n    #[cfg(not(unix))]\n    {\n        Err(E::B)\n    }\n}\n",
+        &[4, 8],
+    ),
+    // Two arms on one line are two sites, and one log excuses only its own.
+    (
+        "fn f(x: bool) -> Result<(), E> {\n    match x { true => { error!(\"a\"); Err(E::A) } false => Err(E::B) }\n}\n",
+        &[2],
+    ),
+    // A closure logs before the failure it ends in.
+    (
+        "fn f() -> Result<(), E> {\n    step().map_err(|cause| {\n        error!(%cause, \"no step\");\n        E::Step { cause }\n    })\n}\n",
+        &[],
+    ),
+    // So does each branch of one, and a branch that does not is found.
+    (
+        "fn f() -> Result<(), E> {\n    step().map_err(|cause| if cause.is_empty() {\n        E::Empty\n    } else {\n        error!(%cause);\n        E::Step(cause)\n    })?;\n    Ok(())\n}\n",
+        &[3],
+    ),
+    // `return Err(..)` belongs to the other rule.
+    ("fn f() -> Result<(), E> {\n    return Err(E::A);\n}\n", &[]),
+    // An `Err(..)` that is no function's value is not handed to a caller.
+    (
+        "fn f() {\n    let held = Err(E::A);\n    keep(Err(E::B), || Err(E::C));\n    drop(held);\n}\n",
+        &[],
+    ),
+    // A `const fn` cannot log, and a function inside one can.
+    (
+        "const fn f() -> Result<(), E> {\n    fn g() -> Result<(), E> {\n        Err(E::A)\n    }\n    Err(E::B)\n}\n",
+        &[3],
+    ),
+    // Test code owes no log.
+    (
+        "#[test]\nfn t() -> Result<(), E> {\n    Err(E::A)\n}\n",
+        &[],
+    ),
+    // A method's tail is a function's.
+    (
+        "impl T {\n    async fn f(&self) -> Result<(), E> {\n        Err(E::A)\n    }\n}\n",
+        &[3],
+    ),
+    // A constructor by its usual name builds the failure, called or handed over.
+    (
+        "fn f() -> Result<(), E> {\n    a().map_err(|e| io::Error::new(K::Other, e))?;\n    a().map_err(io::Error::other)?;\n    a().map_err(|e| Error::msg(e))?;\n    a().map_err(|e| anyhow!(\"no {e}\"))?;\n    a().map_err(|e| eyre::eyre!(e))\n}\n",
+        &[2, 3, 4, 5, 6],
+    ),
+    // A box holds what it is given: a failure built here, or a callee's.
+    (
+        "fn f() -> Result<(), E> {\n    a().map_err(|e| Box::new(E::Io(e)))?;\n    a().map_err(|e| Box::new(refused(e)))?;\n    a().map_err(Box::new)?;\n    a().map_err(|e| Box::<dyn Error>::from(e))?;\n    a().map_err(|e| wire::new(e))\n}\n",
+        &[2],
+    ),
+    // A method on a failure built here does not make it a callee's.
+    (
+        "fn f() -> Result<(), E> {\n    a().map_err(|e| E::new(e).at(1))?;\n    a().map_err(|e| e.at(1))\n}\n",
+        &[2],
+    ),
+    // A log excuses these as it does any other.
+    (
+        "fn f() -> Result<(), E> {\n    a().map_err(|e| {\n        error!(%e);\n        io::Error::other(e)\n    })\n}\n",
+        &[],
+    ),
+    // What a tail loop or a labelled block breaks with is what it ends in.
+    (
+        "fn f(x: bool) -> Result<(), E> {\n    'out: loop {\n        loop {\n            if x {\n                break Err(E::Inner);\n            }\n            break 'out Err(E::A);\n        }\n        keep(|| loop { break Err(E::B); });\n        break if x { Ok(()) } else { Err(E::C) };\n    }\n}\n",
+        &[7, 10],
+    ),
+    (
+        "fn f(x: bool) -> Result<(), E> {\n    'all: {\n        if x {\n            break 'all Err(E::A);\n        }\n        loop {\n            break;\n        }\n        Ok(())\n    }\n}\n",
+        &[4],
+    ),
+    // A `return` in a `.map_err(..)` closure is another of its endings.
+    (
+        "fn f() -> Result<(), E> {\n    a().map_err(|e| {\n        if e.is_empty() {\n            return E::Empty;\n        }\n        let held = || return E::Held;\n        refused(e, held)\n    })\n}\n",
+        &[4],
+    ),
+    // What only touches the value hands the failure on.
+    (
+        "fn f() -> Result<(), E> {\n    a().map_err(|e| E::Io(e)).map(|x| x)?;\n    a().map_err(E::Io).and_then(b).map_err(refused)?;\n    fetch().map_err(E::Io).await?;\n    Err(E::A).map_err(refused)\n}\n",
+        &[2, 3, 4, 5],
+    ),
+    // What takes the failure away, or may log it, does not.
+    (
+        "fn f() -> Result<(), E> {\n    a().map_err(E::Io).ok();\n    a().map_err(E::Io).inspect_err(|e| error!(%e))?;\n    a().map_err(E::Io).or_else(retry)\n}\n",
+        &[],
+    ),
+    // A value in parentheses is the same value, after `break` too.
+    (
+        "fn f() -> Result<(), E> {\n    loop {\n        break (Err(E::A));\n    }\n}\nfn g() -> Result<(), E> {\n    'a: loop {\n        break 'a (Err(E::A)).map_err(refused);\n    }\n}\nfn h() -> Result<(), E> {\n    loop {\n        break (Err(E::A))?;\n    }\n}\nfn i() -> Result<(), E> {\n    loop {\n        break (Ok(()), Err(E::A)).0;\n    }\n}\nfn j() -> Result<(), E> {\n    (a().map_err(E::Io)).map(drop)\n}\n",
+        &[3, 8, 13, 22],
+    ),
+    // A label is the nearest one's by that name, and no `break` leaves a closure.
+    (
+        "fn f() -> Result<(), E> {\n    'a: loop {\n        'a: loop {\n            break 'a Err(E::Inner);\n        }\n        keep(|| 'a: loop { break 'a Err(E::Held); });\n        break 'a Err(E::A);\n    }\n}\nfn g() -> Result<(), E> {\n    'a: {\n        'a: while x() {\n            break 'a;\n        }\n        break 'a Err(E::B);\n    }\n}\n",
+        &[7, 15],
+    ),
+    // A log that sees the failure before the call that wraps it evidences it.
+    (
+        "fn f() -> Result<(), E> {\n    a().inspect_err(|e| error!(%e, \"x\")).map_err(E::Io)?;\n    a().inspect_err(|e| { error!(\"no {e}\"); }).map(drop).map_err(|cause| E::Step { cause })?;\n    a().inspect_err(|e| error!(\"no {e:?}\")).await.map_err(|cause| E::Step { cause })\n}\n",
+        &[],
+    ),
+    // One that says nothing of it does not, nor one that may not run, nor one
+    // before a call that can fail by itself, nor a function that may not log.
+    (
+        "fn f() -> Result<(), E> {\n    a().inspect_err(|e| error!(\"no\")).map_err(|cause| E::Step { cause })?;\n    a().inspect_err(|e| { if x() { error!(%e); } }).map_err(E::Io)?;\n    a().inspect_err(|e| error!(%e)).and_then(b).map_err(E::Io)?;\n    a().inspect_err(note).map_err(E::Io)?;\n    a().inspect(|v| error!(%v)).map_err(E::Io)?;\n    a().inspect_err(|e| { if x() { return; } error!(%e); }).map_err(E::Io)\n}\n",
+        &[2, 3, 4, 5, 6, 7],
+    ),
+];
+
+/// Every row reports exactly the failures the function makes itself.
+#[test]
+fn a_raised_failure_is_read_where_it_is_made() -> TestResult {
+    let mut wrong = Vec::new();
+    for (source, lines) in RAISE_CASES {
+        let hits = scan_source_with(source, "test.rs", &[Rule::UnloggedRaise])?;
+        let found: Vec<usize> = hits.iter().map(Hit::line).collect();
+        if found != lines {
+            wrong.push(format!("{found:?}, not {lines:?}: {source}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     Ok(())
 }

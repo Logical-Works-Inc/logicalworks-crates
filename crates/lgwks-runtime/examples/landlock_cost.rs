@@ -56,8 +56,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         format!("landlock_{}_rules", probe.full.rules().len()),
         format!("landlock_{}_rules", probe.few.rules().len()),
     ];
+    let shell = lgwks_std::process::system_tool("sh")?;
     let specs = [probe.full, probe.few].map(|rules| {
-        let mut spec = ProcessSpec::new("/bin/sh");
+        let mut spec = ProcessSpec::new(&shell);
         spec.arg("-c").arg(&probe.script);
         spec.confinement(Confinement::Landlock(rules));
         spec

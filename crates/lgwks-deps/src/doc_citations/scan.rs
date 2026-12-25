@@ -6,6 +6,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use super::lock::Rows;
+use crate::listing;
+
 use super::{CiteError, Collected, MAX_DEPTH, fail, read};
 
 /// The extensions the guides cite.
@@ -181,36 +183,10 @@ pub(super) fn unsupportive_reason(line: &str) -> Option<&'static str> {
     }
 }
 
-/// The entries of `directory`, or none for a directory that is absent.
-fn entries_of(directory: &Path) -> Result<Vec<PathBuf>, CiteError> {
-    let reader = match fs::read_dir(directory) {
-        Ok(reader) => reader,
-        Err(cause) => {
-            lgwks_std::trace::debug!(%cause, path = ?directory, "a documentation directory is absent");
-            return Ok(Vec::new());
-        }
-    };
-    let mut paths = Vec::new();
-    for entry in reader {
-        match entry {
-            Ok(entry) => paths.push(entry.path()),
-            Err(cause) => {
-                return fail(
-                    CiteError::Io {
-                        path: directory.to_path_buf(),
-                        cause,
-                    },
-                    "entries_of",
-                );
-            }
-        }
-    }
-    Ok(paths)
-}
-
 /// Whether `path` is a markdown file.
-fn is_markdown(path: &Path) -> bool {
-    path.is_file() && path.extension().is_some_and(|extension| extension == "md")
+fn is_markdown(path: &Path) -> Result<bool, CiteError> {
+    let named = path.extension().is_some_and(|extension| extension == "md");
+    Ok(named && listing::leads_to(path, fs::Metadata::is_file)?)
 }
 
 /// Every `.md` file under `directory` (any depth), added to `out`.
@@ -227,10 +203,10 @@ fn markdown_under(
             "markdown_under",
         );
     }
-    for path in entries_of(directory)? {
-        if path.is_dir() {
+    for path in listing::optional(directory)? {
+        if listing::is_directory(&path)? {
             markdown_under(&path, depth.saturating_add(1), out)?;
-        } else if is_markdown(&path) {
+        } else if is_markdown(&path)? {
             out.insert(path);
         }
     }
@@ -242,14 +218,14 @@ fn document_paths(root: &Path) -> Result<Vec<PathBuf>, CiteError> {
     let mut found = BTreeSet::new();
     markdown_under(&root.join("docs"), 0, &mut found)?;
     markdown_under(&root.join("skills"), 0, &mut found)?;
-    for path in entries_of(root)? {
-        if is_markdown(&path) {
+    for path in listing::required(root)? {
+        if is_markdown(&path)? {
             found.insert(path);
         }
     }
-    for member in entries_of(&root.join("crates"))? {
+    for member in listing::optional(&root.join("crates"))? {
         let readme = member.join("README.md");
-        if readme.is_file() {
+        if listing::leads_to(&readme, fs::Metadata::is_file)? {
             found.insert(readme);
         }
     }

@@ -14,7 +14,7 @@
 
 use std::path::Path;
 
-use super::builtins::{crate_directories, relative, tail};
+use super::builtins::{crate_directories, is_file, relative, tail};
 use super::{GateError, read};
 
 /// The crates the block names, in the order it names them. A crate directory with
@@ -113,9 +113,9 @@ pub(super) fn gaps(root: &Path) -> Result<Vec<String>, GateError> {
             found.push(format!("{}: {gap}", relative(root, &path)));
         }
     }
-    for directory in crate_directories(root) {
+    for directory in crate_directories(root)? {
         let readme = directory.join("README.md");
-        if readme.is_file() && !names_a_crate(&directory) {
+        if !names_a_crate(&directory) && is_file(&readme)? {
             found.push(format!(
                 "{}: a crate the publisher block does not name; add it to the block and to CRATES",
                 relative(root, &readme)

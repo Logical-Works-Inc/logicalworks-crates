@@ -4,9 +4,9 @@
 //! leaves default features on (#1249). Nightly cargo accepts it, so no build
 //! sees it; this rule reads the manifests instead.
 
-use super::builtins::{crate_directories, relative};
+use super::builtins::{crate_directories, is_file, relative};
 use super::toml_subset::{Value, read_tables};
-use super::{Context, GateError, read};
+use super::{Context, GateError, read, understood};
 
 /// Whether an inline TOML table `{ ... }` sets `key = expected` at top level.
 fn inline_table_has(raw: &str, key: &str, expected: &str) -> bool {
@@ -107,9 +107,13 @@ fn unset(table: &str, name: &str) -> Dependency {
 /// Every dependency under a table `is_table` accepts, in the three spellings
 /// cargo reads alike: an inline `name = { ... }` entry, dotted
 /// `name.<field> = ...` keys, and a dotted `[<table>.<name>]` table.
-fn dependency_entries(manifest: &str, is_table: fn(&str) -> bool) -> Vec<Dependency> {
+fn dependency_entries(
+    path: &str,
+    manifest: &str,
+    is_table: fn(&str) -> bool,
+) -> Result<Vec<Dependency>, GateError> {
     let mut found = Vec::new();
-    for table in read_tables(manifest) {
+    for table in understood(path, read_tables(manifest))? {
         if is_table(&table.path) {
             let mut dotted = std::collections::BTreeMap::<String, Dependency>::new();
             for entry in table.entries {
@@ -138,22 +142,24 @@ fn dependency_entries(manifest: &str, is_table: fn(&str) -> bool) -> Vec<Depende
             found.push(dependency);
         }
     }
-    found
+    Ok(found)
 }
 
 /// Every workspace-inherited dependency in `members` that sets
 /// `default-features = false` while root `[workspace.dependencies]` leaves
 /// default features on, one refusal line each.
-fn overrides(root_manifest: &str, members: &[(&str, &str)]) -> Vec<String> {
+fn overrides(root_manifest: &str, members: &[(&str, &str)]) -> Result<Vec<String>, GateError> {
     let defaults_on: std::collections::BTreeSet<String> =
-        dependency_entries(root_manifest, |path| path == "workspace.dependencies")
-            .into_iter()
-            .filter(|dependency| !dependency.defaults_off)
-            .map(|dependency| dependency.name)
-            .collect();
+        dependency_entries("Cargo.toml", root_manifest, |path| {
+            path == "workspace.dependencies"
+        })?
+        .into_iter()
+        .filter(|dependency| !dependency.defaults_off)
+        .map(|dependency| dependency.name)
+        .collect();
     let mut violations = Vec::new();
     for &(manifest_path, manifest_text) in members {
-        for dependency in dependency_entries(manifest_text, is_dependency_table) {
+        for dependency in dependency_entries(manifest_path, manifest_text, is_dependency_table)? {
             if dependency.inherits
                 && dependency.defaults_off
                 && defaults_on.contains(&dependency.name)
@@ -167,7 +173,7 @@ fn overrides(root_manifest: &str, members: &[(&str, &str)]) -> Vec<String> {
             }
         }
     }
-    violations
+    Ok(violations)
 }
 
 /// Reads the root and member manifests under `context.root` and returns every
@@ -175,9 +181,9 @@ fn overrides(root_manifest: &str, members: &[(&str, &str)]) -> Vec<String> {
 pub(super) fn check(context: &Context<'_>) -> Result<Vec<String>, GateError> {
     let root_manifest = read(&context.root.join("Cargo.toml"))?;
     let mut member_manifests = Vec::new();
-    for directory in crate_directories(context.root) {
+    for directory in crate_directories(context.root)? {
         let manifest_path = directory.join("Cargo.toml");
-        if manifest_path.is_file() {
+        if is_file(&manifest_path)? {
             member_manifests.push((
                 relative(context.root, &manifest_path),
                 read(&manifest_path)?,
@@ -188,24 +194,24 @@ pub(super) fn check(context: &Context<'_>) -> Result<Vec<String>, GateError> {
         .iter()
         .map(|entry| (entry.0.as_str(), entry.1.as_str()))
         .collect();
-    Ok(overrides(&root_manifest, &member_refs))
+    overrides(&root_manifest, &member_refs)
 }
 
 #[cfg(test)]
 mod tests {
     use std::fmt::Write as _;
 
-    use super::{dependency_entries, is_dependency_table, overrides};
+    use super::{GateError, dependency_entries, is_dependency_table, overrides};
 
     /// Requirement (#1249, second risk review of #1255): dotted keys inside a
     /// dependency table, `name.workspace = true`, are one dependency's fields,
     /// on both sides; only `workspace` and `default-features` mark it.
     #[test]
-    fn a_dotted_key_is_one_field_of_its_dependency() {
+    fn a_dotted_key_is_one_field_of_its_dependency() -> Result<(), GateError> {
         let member = "[dependencies]\nalpha.workspace = true\nalpha.default-features = false\n\
             \"beta\".workspace = true\nbeta.optional = true\ngamma.optional = true\n\
             gamma.default_features = false\n";
-        let found = dependency_entries(member, is_dependency_table);
+        let found = dependency_entries("member", member, is_dependency_table)?;
         let read: Vec<(&str, bool, bool)> = found
             .iter()
             .map(|dependency| {
@@ -226,7 +232,7 @@ mod tests {
             "each name's dotted keys are one dependency"
         );
         let root = "[workspace.dependencies]\nalpha.version = \"1.0\"\ngamma.version = \"1.0\"\n";
-        let refused = overrides(root, &[("crates/m/Cargo.toml", member)]);
+        let refused = overrides(root, &[("crates/m/Cargo.toml", member)])?;
         assert_eq!(
             refused.len(),
             1,
@@ -235,9 +241,10 @@ mod tests {
         let fixed =
             "[workspace.dependencies]\nalpha.version = \"1.0\"\nalpha.default-features = false\n";
         assert!(
-            overrides(fixed, &[("crates/m/Cargo.toml", member)]).is_empty(),
+            overrides(fixed, &[("crates/m/Cargo.toml", member)])?.is_empty(),
             "a dotted root key with defaults off admits the member"
         );
+        Ok(())
     }
 
     /// Requirement (#1249, risk review of #1255): cargo reads a dotted
@@ -245,10 +252,10 @@ mod tests {
     /// entry, so the rule reads it as one entry too, on both sides: a dotted
     /// member override of a dotted default-on root entry is refused.
     #[test]
-    fn a_dotted_dependency_table_is_read_as_one_entry() {
+    fn a_dotted_dependency_table_is_read_as_one_entry() -> Result<(), GateError> {
         let member = "[dependencies.alpha]\nworkspace = true\ndefault-features = false\n\
             [target.'cfg(unix)'.dev-dependencies.\"beta\"]\nworkspace = true\n";
-        let found = dependency_entries(member, is_dependency_table);
+        let found = dependency_entries("member", member, is_dependency_table)?;
         assert_eq!(found.len(), 2, "each dotted table is one dependency");
         assert!(
             found.first().is_some_and(|alpha| alpha.name == "alpha"
@@ -265,7 +272,7 @@ mod tests {
             "a quoted dotted name is the bare name"
         );
         let root = "[workspace.dependencies.alpha]\nversion = \"1.0\"\n";
-        let refused = overrides(root, &[("crates/m/Cargo.toml", member)]);
+        let refused = overrides(root, &[("crates/m/Cargo.toml", member)])?;
         assert_eq!(
             refused.len(),
             1,
@@ -280,7 +287,7 @@ mod tests {
             "[dev-dependencies]\ngamma = {{ workspace = true, default-features = false }}\n\
              {member}[dependencies.delta]\noptional = true\ndefault-features = false\n"
         );
-        let wide = overrides(wide_root, &[("crates/m/Cargo.toml", &wide_member)]);
+        let wide = overrides(wide_root, &[("crates/m/Cargo.toml", &wide_member)])?;
         assert_eq!(
             wide.len(),
             2,
@@ -288,9 +295,10 @@ mod tests {
         );
         let fixed = "[workspace.dependencies.alpha]\nversion = \"1.0\"\ndefault-features = false\n";
         assert!(
-            overrides(fixed, &[("crates/m/Cargo.toml", member)]).is_empty(),
+            overrides(fixed, &[("crates/m/Cargo.toml", member)])?.is_empty(),
             "a dotted root entry with defaults off admits the member"
         );
+        Ok(())
     }
 
     /// Requirement (#1249): a member overriding `default-features = false` on a
@@ -305,7 +313,7 @@ mod tests {
         let member = "[dependencies]\n\
             lgwks_ast = { workspace = true, optional = true, default-features = false }\n\
             lgwks_runtime = { workspace = true, default-features = false }\n";
-        let drifted = overrides(drifted_root, &[("crates/lgwks-runtime/Cargo.toml", member)]);
+        let drifted = overrides(drifted_root, &[("crates/lgwks-runtime/Cargo.toml", member)])?;
         assert_eq!(
             drifted.len(),
             1,
@@ -323,7 +331,7 @@ mod tests {
             lgwks_ast = { version = \"6.2.0\", path = \"crates/lgwks-ast\", default-features = false }\n\
             lgwks_runtime = { version = \"11.0.1\", path = \"crates/lgwks-runtime\", default-features = false }\n";
         assert!(
-            overrides(fixed_root, &[("crates/lgwks-runtime/Cargo.toml", member)]).is_empty(),
+            overrides(fixed_root, &[("crates/lgwks-runtime/Cargo.toml", member)])?.is_empty(),
             "once root declares default-features = false, members may inherit cleanly"
         );
 
@@ -449,7 +457,7 @@ mod tests {
                     }
                 }
                 member_lines.push_str(&member_dotted);
-                let found = overrides(&root_lines, &[("crates/sim/Cargo.toml", &member_lines)]);
+                let found = overrides(&root_lines, &[("crates/sim/Cargo.toml", &member_lines)])?;
                 assert_eq!(
                     found.len(),
                     expected_count,

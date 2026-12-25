@@ -179,6 +179,28 @@ fn entries_of(directory: &Path, site: &'static str) -> Result<Vec<fs::DirEntry>,
     Ok(entries)
 }
 
+/// Whether `path` leads to a directory; a link to nothing, or through a plain file, does not.
+fn is_directory(path: &Path) -> Result<bool, IndexError> {
+    match fs::metadata(path) {
+        Ok(metadata) => Ok(metadata.is_dir()),
+        Err(cause)
+            if matches!(
+                cause.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+            ) =>
+        {
+            Ok(false)
+        }
+        Err(cause) => fail(
+            IndexError::Io {
+                path: path.to_path_buf(),
+                cause,
+            },
+            "is_directory",
+        ),
+    }
+}
+
 /// The last cell of a row, or an empty string for a row with none.
 fn last_cell<'a>(row_cells: &[&'a str]) -> &'a str {
     match row_cells.last() {
@@ -420,7 +442,7 @@ fn markdown_under(
     }
     for entry in entries_of(directory, "markdown_under")? {
         let path = entry.path();
-        if path.is_dir() {
+        if is_directory(&path)? {
             markdown_under(&path, depth.saturating_add(1), out)?;
         } else if path.extension().is_some_and(|extension| extension == "md") {
             out.push(path);
@@ -434,7 +456,7 @@ fn markdown_under(
 fn crate_directories(root: &Path) -> Result<Vec<String>, IndexError> {
     let mut names = Vec::new();
     for entry in entries_of(&root.join("crates"), "crate_directories")? {
-        if entry.path().is_dir() {
+        if is_directory(&entry.path())? {
             names.push(entry.file_name().to_string_lossy().into_owned());
         }
     }

@@ -4,7 +4,7 @@
 //! serve, an `Ask` or a `Command` alike, whether or not the provider answers: a
 //! client that retries a failing effect pays for each try. An effect past the
 //! budget is answered [`EffectResult::Refused`](crate::cell::EffectResult) naming
-//! [`BUDGET_CAP`], and never reaches the provider or the command pool.
+//! [`BUDGET_CAP`], and never reaches a pool.
 //!
 //! A tenant owns a fixed window on the injected [`Clock`]: `allowance` units
 //! per `window`, counted from the tenant's first charge, then from the first

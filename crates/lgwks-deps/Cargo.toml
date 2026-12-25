@@ -483,6 +483,9 @@ lgwks_std = { workspace = true, default-features = false, features = ["core", "t
 # The reference the advisory SemVer port is checked against (#942): test-only,
 # already in the lock through `rustc_version`, so no crate is added.
 semver = { version = "1.0.28", default-features = false } # gap: Logical-Works-Inc/logicalworks-crates#942
+# The Rust grammar the gates' own lexer is checked against (#1270): test-only, so no
+# gate binary compiles a C grammar.
+lgwks_ast = { workspace = true, default-features = false, features = ["lang-rust"] }
 
 [lints]
 workspace = true

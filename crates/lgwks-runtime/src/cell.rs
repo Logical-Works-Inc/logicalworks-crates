@@ -35,8 +35,8 @@
 //! Effects are data. `apply` returns them and the host hands them to the
 //! [`EffectRunner`] outside the cell. The world's feed delivers the reply
 //! alone; the app SDK (#791) also serves fetch, ask, send, approval and
-//! timers through its provider, their results re-entering as messages
-//! through the mailbox. A command runs off the worker altogether, and its
+//! timers through its provider, on a pool off the workers, their results
+//! re-entering as messages through the mailbox (ADR 0134). A command's
 //! answer can complete the request that asked for it (#898, ADR 0025).
 
 use crate::app::Principal;
@@ -54,7 +54,7 @@ mod sim_cell;
 mod supervisor;
 mod worker;
 
-pub(crate) use host::{CellHost, DynHost, HostCounts};
+pub(crate) use host::{AnswerRefused, CellHost, DynHost, HostCounts};
 #[cfg(test)]
 pub(crate) use host::{shard_capacity, shard_of, worker_count};
 pub(crate) use mailbox::{Mailbox, PushRefused};
@@ -82,6 +82,22 @@ pub(crate) const MAX_CRASHES: u32 = 64;
 
 /// The window [`MAX_CRASHES`] is counted in, from a tenant's first crash.
 pub(crate) const CRASH_WINDOW: Duration = Duration::from_secs(60);
+
+/// One transition sends at most this many effects; the rest are dropped and logged.
+pub(crate) const MAX_EFFECTS_PER_APPLY: usize = 8;
+
+/// How many refusals of its own effects a tenant may have still to hear before its
+/// new requests are answered `503`. An estimate: a worker tells a tenant of up to
+/// [`MAX_EFFECTS_PER_APPLY`] after each message, so few reach it.
+pub(crate) const OWED_GATE: usize = 1_024;
+
+/// The most such refusals one tenant may have. Only a handler that answers one
+/// refusal with several more effects, refused in turn, can pass [`OWED_GATE`] by
+/// this much. Past it a refusal is dropped, with a warning, and counted.
+pub(crate) const MAX_OWED: usize = 4_096;
+
+/// What a queued answer is charged to: dropped, it gives its place back.
+pub(crate) type Room = Box<dyn Send>;
 
 /// How long an edge client is told to wait before retrying a full mailbox,
 /// in milliseconds. The edge renders whole seconds, rounding up.
@@ -349,7 +365,13 @@ pub struct ReplyTag(Box<str>);
 pub enum EffectResult {
     /// The provider's bytes, bounded by the effect that asked.
     Value(Box<[u8]>),
-    /// The dispatch was refused: the app holds no such cap.
+    /// The host refused, and the cap says why.
+    ///
+    /// The effect never ran when it names a cap the app was not granted, `app.budget`
+    /// (the tenant's budget is spent) or `app.pool` (too many effects are out). It did
+    /// run, and only its answer is lost, when it names `app.mailbox` (the tenant's
+    /// mailbox stayed full) or `app.answer` (the answer is past 2 MiB), so asking
+    /// again acts twice.
     Refused(Cap),
     /// The app's provider does not serve this effect, or failed to.
     Unavailable,
@@ -482,8 +504,26 @@ pub(crate) trait EffectRunner: Send + Sync {
     /// being served: that one is answered as lost, never served again.
     fn run(&self, outbox: &mut Outbox) -> Delivery;
 
+    /// What became of the effects this runner was handed.
+    fn effects(&self) -> EffectCounts {
+        EffectCounts::default()
+    }
+
     /// Stop what the runner owns, once the host's workers have gone. Idempotent.
     fn close(&self) {}
+}
+
+/// What became of the effects a host's messages asked for. Once none is out and
+/// nothing is being delivered, `dispatched` is `answered` plus `refused`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) struct EffectCounts {
+    /// Effects that owe an answer, commands included.
+    pub(crate) dispatched: u64,
+    /// Answers of the app's provider, queued for their `on` handlers.
+    pub(crate) answered: u64,
+    /// Answers the host made in the provider's place, for want of a cap, budget,
+    /// provider, room or time, and those a closing host had nobody to tell.
+    pub(crate) refused: u64,
 }
 
 /// What a runner did with the request a transition's effects were for.
@@ -502,8 +542,10 @@ pub(crate) enum Delivery {
 pub(crate) struct CutOff {
     /// Which `on` handler waits for its answer.
     pub(crate) reply_to: ReplyTag,
-    /// The request it held open, if it held one.
+    /// The slot it took, if it had got so far.
     pub(crate) slot: Option<Arc<ReplySlot>>,
+    /// Whether that slot is the request's own.
+    pub(crate) client: bool,
 }
 
 /// One logged message's effects, on their way out.
@@ -522,14 +564,18 @@ pub(crate) struct Outbox {
     left: std::vec::IntoIter<Effect>,
     /// Which handler waits on the effect being served.
     serving: Option<ReplyTag>,
-    /// Whether the effect being served took the request.
-    serving_holds: bool,
+    /// The slot the effect being served took, and whether it is the request's own.
+    serving_slot: Option<(Arc<ReplySlot>, bool)>,
     /// The first reply met.
     answer: Option<crate::ecs::Response>,
     /// Whether an effect may still take the request.
     free: bool,
     /// Whether an effect took the request.
     held: bool,
+    /// Refusals the tenant has still to hear, those of this message included.
+    owed: usize,
+    /// The slots of this message's effects that did not take the request.
+    out: Vec<Arc<ReplySlot>>,
 }
 
 impl Outbox {
@@ -540,6 +586,7 @@ impl Outbox {
         asker: Option<Principal>,
         reply: Arc<ReplySlot>,
         effects: Vec<Effect>,
+        owed: usize,
     ) -> Self {
         let answered = effects
             .iter()
@@ -550,11 +597,34 @@ impl Outbox {
             reply,
             left: effects.into_iter(),
             serving: None,
-            serving_holds: false,
+            serving_slot: None,
             answer: None,
             free: !answered,
             held: false,
+            owed,
+            out: Vec::new(),
         }
+    }
+
+    /// A slot for an effect that did not take the request. It keeps the tenant's
+    /// place in its shard until the answer is folded.
+    pub(crate) fn park(&mut self) -> Arc<ReplySlot> {
+        let slot = Arc::new(ReplySlot::new());
+        self.out.push(Arc::clone(&slot));
+        self.serving_slot = Some((Arc::clone(&slot), false));
+        slot
+    }
+
+    /// Count one more refusal for the tenant to hear; `false` at [`MAX_OWED`].
+    pub(crate) fn owe(&mut self) -> bool {
+        let room = self.owed < MAX_OWED;
+        self.owed = self.owed.saturating_add(usize::from(room));
+        room
+    }
+
+    /// What the tenant is owed now, and the slots of what it has just sent out.
+    fn settle_up(&mut self) -> (usize, Vec<Arc<ReplySlot>>) {
+        (self.owed, core::mem::take(&mut self.out))
     }
 
     /// Who the message was for.
@@ -576,10 +646,11 @@ impl Outbox {
     /// The effect a dead worker was serving, once.
     pub(crate) fn cut_off(&mut self) -> Option<CutOff> {
         let reply_to = self.serving.take()?;
-        let held = core::mem::take(&mut self.serving_holds);
+        let (slot, client) = self.serving_slot.take().unzip();
         Some(CutOff {
             reply_to,
-            slot: held.then(|| Arc::clone(&self.reply)),
+            slot,
+            client: client == Some(true),
         })
     }
 
@@ -587,7 +658,7 @@ impl Outbox {
     /// answer; a second one is dropped and logged.
     pub(crate) fn next(&mut self) -> Option<Effect> {
         self.serving = None;
-        self.serving_holds = false;
+        self.serving_slot = None;
         for effect in self.left.by_ref() {
             match effect {
                 Effect::Reply(response) if self.answer.is_none() => self.answer = Some(response),
@@ -617,7 +688,7 @@ impl Outbox {
             return None;
         }
         self.held = true;
-        self.serving_holds = true;
+        self.serving_slot = Some((Arc::clone(&self.reply), true));
         Some(Arc::clone(&self.reply))
     }
 

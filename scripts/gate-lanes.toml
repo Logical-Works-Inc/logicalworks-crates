@@ -582,6 +582,19 @@ command = "cargo run --locked --release -p lgwks_ast --no-default-features --fea
 ci_step = "Crates at zero keep every example"
 
 [[lane]]
+id = "raises"
+group = "quality"
+surfaces = "local ci"
+required = true
+fast = true
+# ADR 0135 (#946): a failure a change writes as `Err(..)?`, a tail `Err(..)` or
+# a `.map_err(..)` that builds one is logged where it is made, as the `scan`
+# lane already asks of `return Err(..)`. The opt-in rule judges only the lines
+# added since the base; a run with no `--base` counts the older ones.
+command = "cargo run --locked --release -p lgwks_ast --no-default-features --features tool,scan --bin lgwks-ast -- scan --rule unlogged-err-raise --base ${DOCS_BASE:-origin/main} crates bench"
+ci_step = "New failures are logged where they are made"
+
+[[lane]]
 id = "script-check"
 group = "quality"
 surfaces = "local ci"

@@ -151,6 +151,9 @@ pub mod ledger;
 /// for every approved edge (`contract/LIFECYCLE.toml`, #722).
 #[doc(hidden)]
 pub mod lifecycle;
+/// Reading a directory for a gate: a listing that fails is an error, not an empty one.
+#[path = "bin/shared/listing.rs"]
+mod listing;
 /// The register: parsing and approval lookup for `contract/APPROVED.toml`.
 #[doc(hidden)]
 pub mod lock;
