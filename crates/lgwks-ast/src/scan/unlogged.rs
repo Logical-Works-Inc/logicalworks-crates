@@ -15,7 +15,8 @@
 //! a `.map_err(..)` that calls a function (`|cause| refused(cause)`, `E::from`),
 //! for the same reason. Neither rule asks anything of a `const fn`, where no log
 //! can run. What a macro's arguments hold, what a closure or an `async` block
-//! ends in, and a failure `.ok_or(..)` makes are not read.
+//! ends in, a failure `.ok_or(..)` makes, and one a `.map_err(..)` closure holds
+//! by name before it returns it are not read.
 //!
 //! The evidence is a log *statement* that runs unconditionally on the way into
 //! the failure — earlier in the same block, or in an enclosing block before the

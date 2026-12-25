@@ -77,20 +77,12 @@ under the paths named: a swallowed error, a `return Err(..)` nothing logs, a
 silenced lint, an overlong `?` chain, and a docstring that only paraphrases its
 function. It reads Rust through the same checked parse as the rest of the crate,
 so a file past a bound is refused by name and counted, never passed.
-
-The files are read as one tree. One that only test-only modules load
-(`#[cfg(test)] #[path = "sim.rs"] mod sim;`) is test code, and the error rules
-pass it over; one that also ships is judged. So scan a whole crate, not one file.
-
-`--rule` runs only the detectors it names, and `--base` keeps only the findings
-on lines added since a git revision. Three detectors run only when named:
-`missing-example`, `raw-process` and `unlogged-err-raise`, which reads the
-failures not spelled `return Err(..)`: `Err(..)?`, an `Err(..)` a function ends
-in, and a `.map_err(..)` that builds one. To hold a whole tree to every spelling:
-
-```sh
-lgwks-ast scan --rule unlogged-err-return --rule unlogged-err-raise
-```
+Files are read as one tree: one that only test-only modules load is test code,
+and the error rules pass it over. With `--base REV`, only findings on lines added
+since `REV` stand. With `--rule`, only the detectors named run, and three run only
+so: `missing-example`, `raw-process` and `unlogged-err-raise`. The last reads
+`Err(..)?`, a tail `Err(..)` and a `.map_err(..)` that builds a failure. For every
+spelling, run `scan --rule unlogged-err-return --rule unlogged-err-raise`.
 
 The exit status is the verdict: `0` when the tree is clean, `1` when findings
 stand against a tree whose every file was read, `2` when a file could not be

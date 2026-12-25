@@ -52,8 +52,8 @@ Reading every spelling finds 1,485 sites in this repository today: 1,291 under `
 - A consumer's count drops by its test-only files. An older failure is refused once its line is edited.
 - A scan given only part of a crate knows only the declarations in that part. A file another crate ships by `#[path]`
   is passed when that crate is not scanned.
-- The rule does not read a failure made by `.ok_or(..)`, one a closure or an `async` block ends in, or one inside a
-  macro's arguments.
+- The rule does not read a failure made by `.ok_or(..)`, one a closure or an `async` block ends in, one inside a
+  macro's arguments, or one a `.map_err(..)` closure names in a `let` and then returns.
 - A whole scan here takes about 1.1 s more, and the new lane about 5 s of one job with no new build.
 - `Rule::OPT_IN` grows from two entries to three, so its array type changes.
 
