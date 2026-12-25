@@ -94,6 +94,8 @@ debug line, and its `on` handler never ran. ADR 0025 had already put commands on
   they run again. The place to wait is free once the handler has heard, so a retry at once can meet a `503` again.
 - Refusals from the pools can take a mailbox past its bound, by as many as the pools' permits. Until the worker has
   brought it below again, new requests hear `503`.
+- What a message was refused is known to the worker that serves it. When a fault of the host's own ends that worker
+  between a refusal for room and the command after it, the next worker does not know, and the command runs.
 - A pool thread that a fault ends is not replaced while the host lives, and the effect it ran is not heard of.
 - An app that set `command_limits` for its commands now has its other effects held to the same numbers. Both ceilings
   on those are at least 8, the most effects a message has, so a host with nothing out never refuses part of one.
