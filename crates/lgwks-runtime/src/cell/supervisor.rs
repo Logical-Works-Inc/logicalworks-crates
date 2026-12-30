@@ -10,9 +10,9 @@
 //! at the desk frees it, so a drop that blocks or panics holds up that desk alone.
 //!
 //! A thread the system refuses comes back the same way, since the refused closure
-//! drops its seat. It is tried again after a pause until the host closes, while
-//! its jobs wait and a full mailbox answers `503`. A seat rests alone: the dead at
-//! other desks are replaced meanwhile.
+//! drops its seat. It is tried again after a pause, while its jobs wait and a full
+//! mailbox answers `503`; once the host closes, for [`LAST_TRIES`] in a row at most.
+//! A seat rests alone: the dead at other desks are replaced meanwhile.
 
 use std::any::Any;
 use std::sync::Arc;
@@ -38,8 +38,8 @@ const FIRST_PAUSE: Duration = Duration::from_millis(5);
 /// most this much of one.
 const LONGEST_PAUSE: Duration = Duration::from_millis(320);
 
-/// Threads refused in a row, about 2.5 s of pauses, before a close gives up on a thread
-/// to free a payload.
+/// Threads in a row that were refused, or that a payload's drop ended, before a close
+/// gives a seat up: about 2.5 s of pauses.
 const LAST_TRIES: u32 = 14;
 
 /// What a panic carried. Its drop may be the tenant's own code.
@@ -53,7 +53,7 @@ struct Left<C: Cell> {
     desk: Option<Desk<C>>,
     /// What the seat still had to free, when no thread took it.
     spent: Option<Payload>,
-    /// Threads refused in a row for it.
+    /// Threads in a row that were refused, or ended by `spent`.
     refused: u32,
 }
 
@@ -69,7 +69,7 @@ struct Seat<C: Cell> {
     desk: Option<Desk<C>>,
     /// What the last panic here carried, for the next thread to free.
     spent: Option<Payload>,
-    /// Threads refused in a row for this seat; zero once one has started.
+    /// Threads in a row that were refused, or ended by `spent`; zero once one serves.
     refused: u32,
     /// The supervisor's queue.
     reports: Reports<C>,
@@ -77,10 +77,11 @@ struct Seat<C: Cell> {
 
 impl<C: Cell> Seat<C> {
     /// Free what the last panic carried, then serve the desk until its mailbox is
-    /// closed and drained. A drop that panics ends this worker as a handler's panic does.
+    /// closed and drained. A drop that panics ends this thread, and counts as a refusal:
+    /// one that never stops may not hold a close.
     fn serve(mut self) {
-        self.refused = 0;
         self.spent = None;
+        self.refused = 0;
         if let Some(desk) = self.desk.as_mut() {
             desk.serve();
         }
@@ -223,12 +224,10 @@ fn replace_dead<C: Cell>(
             desk.core.panicked.fetch_add(1, Ordering::Relaxed);
         }
         let closed = |desk: &mut Desk<C>| desk.core.closed.load(Ordering::Acquire);
-        if left.refused > 0
+        if left.refused >= LAST_TRIES
             && let Some(desk) = left.desk.take_if(closed)
         {
             desk.abandon();
-            // The workers that leave now give their threads back.
-            left.refused = 1;
         }
         if left.desk.is_none() && (spent.is_none() || left.refused >= LAST_TRIES) {
             open = open.saturating_sub(1);

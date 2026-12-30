@@ -15,9 +15,9 @@ use crate::cell::Mailbox;
 use crate::cell::host::sim_supervisor::{Act, Bench, Counter, SimFailed, broke};
 use crate::cell::mailbox::Taken;
 
-/// A seat whose last thread was refused, with one job waiting, handed back the
+/// A seat refused `refused` threads in a row, with one job waiting, handed back the
 /// way the refused closure does it. Returns the status the job hears.
-fn refused_once(closed: bool) -> Result<u16, SimFailed> {
+fn refused_for(refused: u32, closed: bool) -> Result<u16, SimFailed> {
     let bench = Bench::new();
     let waiting = bench.post("waits", Act::Bump)?;
     let reports = Arc::new(Mailbox::new(1));
@@ -25,7 +25,7 @@ fn refused_once(closed: bool) -> Result<u16, SimFailed> {
         worker: 0,
         desk: Some(bench.desk()),
         spent: None,
-        refused: 1,
+        refused,
         reports: Arc::clone(&reports),
     });
     if closed {
@@ -43,11 +43,17 @@ fn refused_once(closed: bool) -> Result<u16, SimFailed> {
     Ok(waiting.wait_blocking()?.status())
 }
 
-/// The later thread serves the queue, and a closed host answers it `503`.
+/// The later thread serves the queue. A closed host tries as well, and answers `503` once
+/// the last try is spent.
 #[test]
-fn a_refused_thread_is_tried_again_until_the_host_closes() -> Result<(), SimFailed> {
-    for (closed, status) in [(false, 200), (true, 503)] {
-        assert_eq!(refused_once(closed)?, status, "closed: {closed}");
+fn a_refused_thread_is_tried_again_and_a_close_gives_up_in_the_end() -> Result<(), SimFailed> {
+    for (refused, closed, status) in [
+        (LAST_TRIES, false, 200),
+        (1, true, 200),
+        (LAST_TRIES, true, 503),
+    ] {
+        let heard = refused_for(refused, closed)?;
+        assert_eq!(heard, status, "refused: {refused}, closed: {closed}");
     }
     Ok(())
 }
@@ -71,13 +77,11 @@ impl Drop for Loud {
 }
 
 /// Catches a payload freed late, twice, never, or two in one unwind, which would abort:
-/// at desks that serve on, at desks given up because no thread came, and at finished ones.
-/// Every drop panics, so each costs the worker that ran it and no job.
+/// at desks that serve on, at desks of a closed host, and at finished ones. Every drop
+/// panics, so each costs the thread that ran it, no job, and no second crash.
 #[test]
 fn every_seat_frees_what_its_last_panic_carried() -> Result<(), SimFailed> {
-    for (refused, closed, status, crashes) in
-        [(0, false, 200, 2), (0, true, 200, 2), (1, true, 503, 0)]
-    {
+    for (refused, closed, crashes) in [(0, false, 1), (0, true, 1), (1, true, 0)] {
         let dropped = Arc::new(AtomicU64::new(0));
         let reports = Arc::new(Mailbox::new(12));
         let mut desks = Vec::new();
@@ -106,7 +110,7 @@ fn every_seat_frees_what_its_last_panic_carried() -> Result<(), SimFailed> {
         }
         for (bench, waiting) in desks {
             let Some(job) = waiting else { continue };
-            if job.wait_blocking()?.status() != status
+            if job.wait_blocking()?.status() != 200
                 || bench.core.panicked.load(Ordering::Relaxed) != crashes
             {
                 return broke("a job lost its answer to a payload, or a crash was miscounted");

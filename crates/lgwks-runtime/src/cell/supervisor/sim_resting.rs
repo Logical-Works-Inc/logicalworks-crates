@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use lgwks_std::seeded::Seeded;
 
-use super::{Reports, Seat, pause, replace_dead};
+use super::{LAST_TRIES, Reports, Seat, replace_dead};
 use crate::cell::Mailbox;
 use crate::cell::host::sim_supervisor::{Act, Bench, Counter, SimFailed, broke};
 use crate::cell::mailbox::Taken;
@@ -89,7 +89,10 @@ fn sim_every_seat_in_a_mixed_storm_answers_its_queue() -> Result<(), SimFailed> 
         for worker in 0..count {
             let bench = Bench::new();
             let finished = stream.below(5)? == 0;
-            let refused = sized::<u32>(stream.below(5)?)?;
+            let refused = match stream.below(5)? {
+                4 => LAST_TRIES,
+                few => sized(few)?,
+            };
             let closed = stream.below(3)? == 0;
             let mut jobs = Vec::new();
             if !finished {
@@ -100,12 +103,17 @@ fn sim_every_seat_in_a_mixed_storm_answers_its_queue() -> Result<(), SimFailed> 
             bench.core.closed.store(closed, Ordering::Release);
             bench.mailbox.close();
             leave((!finished).then_some(&bench), worker, refused, &reports);
-            let status = if closed && refused > 0 { 503 } else { 200 };
+            let status = if closed && refused == LAST_TRIES {
+                503
+            } else {
+                200
+            };
             let crashes = u64::from(!finished && refused == 0);
             desks.push((bench, jobs, status, crashes));
         }
         let threads = (0..count).map(|_| None).collect();
-        if !replace_dead(&reports, threads, pause).is_empty() {
+        let short = |_refused| Duration::from_millis(1);
+        if !replace_dead(&reports, threads, short).is_empty() {
             return broke("a payload came from a seat that had none");
         }
         for (bench, jobs, status, crashes) in desks {
