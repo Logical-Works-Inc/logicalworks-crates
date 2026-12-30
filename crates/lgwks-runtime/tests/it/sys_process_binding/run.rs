@@ -366,8 +366,8 @@ fn many_processes_stay_within_the_in_flight_bound() -> TestResult {
         // flight, and the budget only bounds a supervisor that never does.
         lgwks_runtime::rt::time::timeout(BUDGET, supervisor.wait_idle())
             .await
-            .map_err(|_elapsed| {
-                std::io::Error::other("processes did not settle within the budget")
+            .map_err(|late| {
+                std::io::Error::other(format!("processes did not settle in the budget: {late:?}"))
             })?;
         let stats = supervisor.stats();
         Ok::<_, std::io::Error>((stats.completed, stats.succeeded))

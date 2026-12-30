@@ -493,10 +493,8 @@ fn held(
 
 /// Take the supervisor's handle and join it, then close the runner.
 fn join_supervisor<C: Cell>(supervisor: &Mutex<Option<JoinHandle<()>>>, core: &HostCore<C>) {
-    let handle = match held(supervisor) {
-        Ok(mut handle) => handle.take(),
-        Err(_) => None,
-    };
+    // A refusal is told where the lock is read.
+    let handle = held(supervisor).ok().and_then(|mut handle| handle.take());
     if let Some(handle) = handle
         && handle.join().is_err()
     {

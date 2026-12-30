@@ -16,7 +16,8 @@
 
 #![cfg(all(feature = "edge", feature = "ephemeral"))]
 
-use std::net::TcpListener;
+use std::io::ErrorKind;
+use std::net::{TcpListener, TcpStream, ToSocketAddrs};
 
 use lgwks_runtime::rt::edge::EdgeStop;
 use lgwks_runtime::rt::estate::{Estate, EstateError};
@@ -26,6 +27,15 @@ use crate::scratch::Scratch;
 use crate::serve_edge::{estate_bin, free_port};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+/// Require that the port at `addr` is closed: a refused start serves nothing.
+fn nothing_answers(addr: impl ToSocketAddrs) -> TestResult {
+    match TcpStream::connect(addr) {
+        Ok(_) => Err("nothing may answer on a refused start".into()),
+        Err(closed) if closed.kind() == ErrorKind::ConnectionRefused => Ok(()),
+        Err(other) => Err(other.into()),
+    }
+}
 
 /// A scratch store directory whose probe path squats under a subdirectory, so
 /// the barrier cannot persist there for any user, without permissions or mounts.
@@ -132,10 +142,7 @@ fn refused_start_serves_no_request_and_names_the_sink() -> TestResult {
         !line.contains('\n'),
         "the refusal is one line for the operator log, got: {line}"
     );
-    match std::net::TcpStream::connect(addr) {
-        Ok(_) => Err(String::from("nothing may answer on a refused start").into()),
-        Err(_) => Ok(()),
-    }
+    nothing_answers(addr)
 }
 
 /// The shipped binary exits non-zero over a dead store and serves nothing.
@@ -166,9 +173,5 @@ fn refused_start_exits_non_zero_from_the_shipped_binary() -> TestResult {
         "a dead store dir must exit non-zero, got: {}",
         output.status
     );
-    let addr = std::format!("127.0.0.1:{port}");
-    match std::net::TcpStream::connect(addr.as_str()) {
-        Ok(_) => Err(String::from("nothing may answer on a refused start").into()),
-        Err(_) => Ok(()),
-    }
+    nothing_answers(("127.0.0.1", port))
 }

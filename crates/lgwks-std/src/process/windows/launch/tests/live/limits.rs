@@ -85,7 +85,7 @@ fn start_others() -> io::Result<()> {
 /// The other half of each test: nothing to do unless the environment names a part.
 #[test]
 fn plays_the_limited_part_it_is_given() -> Outcome {
-    match std::env::var(PART).unwrap_or_default().as_str() {
+    match variable(PART)?.as_str() {
         "" => {}
         "rests" => rest(REST),
         "commits" => say(black_box(commit()).len())?,
@@ -93,7 +93,8 @@ fn plays_the_limited_part_it_is_given() -> Outcome {
             let held = commit();
             say(held.len())?;
             another("commits")?.wait()?;
-            drop(black_box(held));
+            let held = black_box(held);
+            drop(held);
         }
         "starts others" => start_others()?,
         other => {
@@ -133,10 +134,9 @@ fn numbers(start: Start<'_>, part: &str, limits: JobLimits) -> Result<Vec<usize>
 
 /// Say what was found of `limit`, whichever way it is.
 fn report(limit: &str, place: &str, free: &str, limited: &str) -> io::Result<()> {
-    writeln!(
-        io::stderr(),
+    note(format!(
         "LIMIT {limit}, {place}: without {free}; with {limited}"
-    )
+    ))
 }
 
 /// `megabytes` as a limit of memory.

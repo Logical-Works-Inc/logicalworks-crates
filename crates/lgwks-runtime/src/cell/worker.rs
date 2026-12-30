@@ -13,8 +13,8 @@
 
 use std::cell::Cell as LocalCell;
 use std::collections::VecDeque;
+use std::sync::Arc;
 use std::sync::atomic::Ordering;
-use std::sync::{Arc, PoisonError};
 
 use super::host::HostCore;
 use super::mailbox::Mailbox;
@@ -207,7 +207,8 @@ impl<C: Cell> Desk<C> {
 
     /// Drop the evicted tenant, with nothing in service: that runs its own code.
     fn discard(&mut self) {
-        drop(self.evicted.take());
+        let evicted = self.evicted.take();
+        drop(evicted);
     }
 
     /// Finish the message a dead worker was serving, from the step it died in.
@@ -257,8 +258,8 @@ impl<C: Cell> Desk<C> {
             } else {
                 // Tried again at twice the tail, so a clone that always panics
                 // ends one worker for each doubling and not one for each message.
-                let world = cell.world.get_mut().unwrap_or_else(PoisonError::into_inner);
-                cell.retry_at = world.tail.len().saturating_mul(2);
+                let logged = world_of(cell).tail.len();
+                cell.retry_at = logged.saturating_mul(2);
             }
             self.shard.filing.file(cell, false);
         }
@@ -271,7 +272,8 @@ impl<C: Cell> Desk<C> {
             return;
         };
         // Before the message runs, so whoever its answer frees finds the room free.
-        drop(job.room.take());
+        let room = job.room.take();
+        drop(room);
         if core::mem::take(&mut job.owed)
             && let Some(cell) = self.shard.table.get_mut(&tenant)
         {
@@ -484,10 +486,18 @@ fn checkpoint<S: Clone, M>(world: &mut World<S, M>) {
     world.checkpoint = checkpoint;
 }
 
+/// The world of `cell`, whether or not a panic left its lock poisoned.
+fn world_of<S, M>(cell: &mut TenantCell<S, M>) -> &mut World<S, M> {
+    match cell.world.get_mut() {
+        Ok(world) => world,
+        Err(poisoned) => poisoned.into_inner(),
+    }
+}
+
 /// Drop the logged message at `at`, which panicked in replay: its handler is not
 /// a pure function of its state and message, so it cannot be folded again.
 fn forget<C: Cell>(cell: &mut TenantCell<C::State, C::Message>, at: usize) {
-    let world = cell.world.get_mut().unwrap_or_else(PoisonError::into_inner);
+    let world = world_of(cell);
     if at >= world.tail.len() {
         return;
     }

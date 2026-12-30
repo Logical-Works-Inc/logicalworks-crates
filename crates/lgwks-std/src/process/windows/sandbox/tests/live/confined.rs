@@ -12,7 +12,7 @@ use std::net::{SocketAddr, TcpListener, TcpStream, ToSocketAddrs as _};
 use std::time::Duration;
 
 use super::super::super::super::launch::tests::live::{
-    REST, heard, holds, left_after_killing, lines_of, pid_said, rest, say, soon,
+    REST, heard, holds, left_after_killing, lines_of, note, pid_said, rest, say, soon, variable,
 };
 use super::super::super::super::launch::tests::{
     HELD, HELD_UNASSIGNED, make_inheritable, write_at,
@@ -67,7 +67,7 @@ impl Place {
         let root = within.path().canonicalize()?;
         let root = root.to_str().ok_or("a folder that is no Unicode")?;
         let place = Self {
-            root: PathBuf::from(root.strip_prefix(r"\\?\").unwrap_or(root)),
+            root: PathBuf::from(root.trim_start_matches(r"\\?\")),
         };
         std::fs::create_dir(place.at("scratch"))?;
         for folder in ["bin", "tree", r"tree\.state", "state", "other"] {
@@ -162,7 +162,10 @@ fn part_name() -> String {
 
 /// Windows' own folder.
 fn system_root() -> std::ffi::OsString {
-    std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into())
+    match std::env::var_os("SystemRoot") {
+        Some(root) => root,
+        None => r"C:\Windows".into(),
+    }
 }
 
 /// The same command in this crate's builder, its environment cleared.
@@ -205,7 +208,8 @@ fn try_every_door() -> Result<(), Failure> {
     for folder in ["other", "state", r"tree\.state", "bin", "tree"] {
         let at = place.at(folder);
         let reads = std::fs::read(at.join("secret")).is_ok();
-        let lists = std::fs::read_dir(&at).is_ok_and(|mut names| names.any(|name| name.is_ok()));
+        let mut names = std::fs::read_dir(&at).into_iter().flatten();
+        let lists = names.any(|name| name.is_ok());
         let writes = std::fs::write(at.join("new"), "new").is_ok();
         let appends = std::fs::OpenOptions::new()
             .append(true)
@@ -277,7 +281,7 @@ fn hold_a_child(before_its_job: bool) -> Result<(), Failure> {
 /// environment names a part.
 #[test]
 fn plays_the_part_it_is_given() -> Outcome {
-    match std::env::var(PART).unwrap_or_default().as_str() {
+    match variable(PART)?.as_str() {
         "rests" => rest(REST),
         "asks for a sandbox" => {
             let place = Place::of_the_part()?;
@@ -595,7 +599,7 @@ fn one_sandbox_takes_many_commands_and_outlasts_its_own_drop() -> Outcome {
         echoed("this thread")?;
         other
             .join()
-            .map_err(|_panicked| "the other thread panicked".to_owned())?
+            .map_err(|panic| format!("the other thread panicked: {panic:?}"))?
     })?;
     let mut last = place.plays("echoes").spawn_in_sandbox(&sandbox)?;
     drop(sandbox);
@@ -607,7 +611,7 @@ fn one_sandbox_takes_many_commands_and_outlasts_its_own_drop() -> Outcome {
         scope
             .spawn(move || said(last).map_err(|error| error.to_string()))
             .join()
-            .map_err(|_panicked| "the last thread panicked")
+            .map_err(|panic| format!("the last thread panicked: {panic:?}"))
     })??;
     assert_eq!(ended, ["still here"], "and ends well, let go elsewhere");
     assert!(place.nothing_runs()?, "nothing is left");

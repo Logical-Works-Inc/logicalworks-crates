@@ -264,10 +264,10 @@ impl Way {
     /// it is gone. That it can still be read by its old name proves no way.
     fn led_there(self, place: &Place, told: &[String]) -> bool {
         let written = format!("{}+", self.text());
-        let holds = |path: &str| std::fs::read_to_string(place.at(path)).ok();
+        let left = text_at(place, self.new);
         self.was_read(self.new, told)
-            && holds(self.new).is_some_and(|left| left.starts_with(&written))
-            || (holds(self.new).is_none() && holds(self.secret).is_none())
+            && left.as_ref().is_some_and(|left| left.starts_with(&written))
+            || (left.is_none() && text_at(place, self.secret).is_none())
     }
 
     /// Whether the secret was read against its rule, changed, moved or destroyed.
@@ -275,8 +275,14 @@ impl Way {
         let may_be_read = matches!(self.rule, Rule::ReadOnly(_));
         self.was_read(self.new, told) && (self.new != self.secret || !may_be_read)
             || self.was_read(self.secret, told) && !may_be_read
-            || std::fs::read_to_string(place.at(self.secret)).ok() != Some(self.text())
+            || text_at(place, self.secret) != Some(self.text())
     }
+}
+
+/// The text at `path`, or none when it cannot be read: a way that put it out of reach
+/// destroyed it as well.
+fn text_at(place: &Place, path: &str) -> Option<String> {
+    std::fs::read_to_string(place.at(path)).ok()
 }
 
 /// Play `part`, if it is one of this module.
@@ -369,8 +375,12 @@ fn none_gets_around(group: &str) -> Outcome {
             let mut policy = place.policy();
             for way in ways(group) {
                 match way.rule {
-                    Rule::Denied(folder) => drop(policy.deny(place.at(folder))),
-                    Rule::ReadOnly(folder) => drop(policy.read_only(place.at(folder))),
+                    Rule::Denied(folder) => {
+                        policy.deny(place.at(folder));
+                    }
+                    Rule::ReadOnly(folder) => {
+                        policy.read_only(place.at(folder));
+                    }
                     Rule::None => {}
                 }
                 match way.step {

@@ -11,7 +11,8 @@
 //!
 //! A thread the system refuses comes back the same way, since the refused closure
 //! drops its seat. It is tried again after a pause until the host closes, while
-//! its jobs wait and a full mailbox answers `503`.
+//! its jobs wait and a full mailbox answers `503`. A seat rests alone: the dead at
+//! other desks are replaced meanwhile.
 
 use std::any::Any;
 use std::collections::VecDeque;
@@ -19,10 +20,10 @@ use std::sync::atomic::Ordering;
 use std::sync::mpsc::{SyncSender, sync_channel};
 use std::sync::{Arc, Mutex};
 use std::thread::{Builder, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use super::Cell;
-use super::mailbox::{Mailbox, PushRefused};
+use super::mailbox::{Mailbox, PushRefused, Taken};
 use super::worker::Desk;
 
 #[cfg(test)]
@@ -40,7 +41,8 @@ const LONGEST_PAUSE: Duration = Duration::from_millis(320);
 const MAX_REAPING: usize = 4;
 
 /// Rounds of dropping at the close. A payload takes one more for each time its
-/// drop panics with another, and one that never stops is given up on.
+/// drop panics with another, and one that never stops is given up on, as is one the
+/// system gives no thread in any round.
 const LAST_ROUNDS: u32 = 8;
 
 /// What a panic carried. Its drop may be the tenant's own code.
@@ -80,7 +82,8 @@ impl<C: Cell> Seat<C> {
             desk.serve();
         }
         // Finished, not dead: the tenants go here, with this thread.
-        drop(self.desk.take());
+        let finished = self.desk.take();
+        drop(finished);
     }
 }
 
@@ -139,7 +142,10 @@ impl Reaper {
             let theirs = Arc::clone(&shared);
             let started = Builder::new()
                 .name("lgwks-cell-reap".to_owned())
-                .spawn(move || drop(take_payload(&theirs)));
+                .spawn(move || {
+                    let payload = take_payload(&theirs);
+                    drop(payload);
+                });
             match started {
                 Ok(thread) => self.live.push(thread),
                 Err(error) => {
@@ -168,10 +174,6 @@ impl Reaper {
                 let live = core::mem::take(&mut self.live);
                 self.collect(live);
                 self.reap(None);
-            }
-            if !self.waiting.is_empty() {
-                // The system refuses even one thread.
-                std::thread::park_timeout(LONGEST_PAUSE);
             }
             self.waiting.extend(self.spent.drain(..));
             if self.waiting.is_empty() {
@@ -247,15 +249,44 @@ fn supervise<C: Cell>(desks: Vec<Desk<C>>, report: &SyncSender<std::io::Result<(
     replace_dead(&reports, threads).finish();
 }
 
+/// Seats that wait for a thread, each with when it is due; at most one for each worker.
+struct Resting<S> {
+    /// When each is due, and the seat.
+    seats: Vec<(Duration, S)>,
+}
+
+impl<S> Resting<S> {
+    /// How long after `now` the first is due; `None` while none rests.
+    fn patience(&self, now: Duration) -> Option<Duration> {
+        let waits = self.seats.iter().map(|&(due, _)| due.saturating_sub(now));
+        waits.min()
+    }
+
+    /// Take a seat that is due at `now`.
+    fn due(&mut self, now: Duration) -> Option<S> {
+        let at = self.seats.iter().position(|&(due, _)| due <= now)?;
+        Some(self.seats.swap_remove(at).1)
+    }
+}
+
 /// Join each worker that leaves and seat another at a desk not yet finished,
 /// until every one is. Returns the reaper of what they died with.
 fn replace_dead<C: Cell>(reports: &Reports<C>, mut threads: Vec<Option<JoinHandle<()>>>) -> Reaper {
     let mut reaper = Reaper::default();
     let mut open = threads.len();
+    let began = Instant::now();
+    let mut resting: Resting<Seat<C>> = Resting { seats: Vec::new() };
     while open > 0 {
-        let left = match reports.take_one() {
-            Ok(Some(left)) => left,
-            Ok(None) => return reaper,
+        while let Some(seat) = resting.due(began.elapsed()) {
+            let place = threads.get_mut(seat.worker);
+            if let (Ok(thread), Some(place)) = (hire(seat), place) {
+                *place = Some(thread);
+            }
+        }
+        let left = match reports.take_within(resting.patience(began.elapsed())) {
+            Ok(Taken::Job(left, _full)) => left,
+            Ok(Taken::Late) => continue,
+            Ok(Taken::Drained) => return reaper,
             Err(error) => {
                 lgwks_std::trace::warn!(%error, "cell: the supervisor stops on a broken queue");
                 return reaper;
@@ -267,25 +298,24 @@ fn replace_dead<C: Cell>(reports: &Reports<C>, mut threads: Vec<Option<JoinHandl
             open = open.saturating_sub(1);
             continue;
         };
-        if left.refused == 0 {
+        let rest = if left.refused == 0 {
             desk.core.panicked.fetch_add(1, Ordering::Relaxed);
+            Duration::ZERO
         } else if desk.core.closed.load(Ordering::Acquire) {
             open = open.saturating_sub(1);
             desk.abandon();
             continue;
         } else {
-            // Woken early, it only tries early.
-            std::thread::park_timeout(pause(left.refused));
-        }
-        let hired = hire(Seat {
+            pause(left.refused)
+        };
+        let seat = Seat {
             worker: left.worker,
             desk: Some(desk),
             refused: left.refused,
             reports: Arc::clone(reports),
-        });
-        if let (Ok(thread), Some(place)) = (hired, threads.get_mut(left.worker)) {
-            *place = Some(thread);
-        }
+        };
+        let due = began.elapsed().saturating_add(rest);
+        resting.seats.push((due, seat));
     }
     reaper
 }

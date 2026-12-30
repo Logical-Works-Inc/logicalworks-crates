@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use super::{LONGEST_PAUSE, Payload, Reaper, Seat, pause, replace_dead};
+use super::{LONGEST_PAUSE, Payload, Reaper, Resting, Seat, pause, replace_dead};
 use crate::cell::Mailbox;
 use crate::cell::host::sim_supervisor::{Act, Bench, SimFailed, broke};
 
@@ -62,6 +62,35 @@ fn the_pause_grows_and_stays_bounded() {
     assert!(pauses.is_sorted(), "a pause shrank: {pauses:?}");
     assert_eq!(pause(1), Duration::from_millis(5));
     assert_eq!(pause(u32::MAX), LONGEST_PAUSE);
+}
+
+/// Catches a refused seat that holds up the replacement of another desk's dead worker:
+/// the dead one's seat is due at once, whichever came first.
+#[test]
+fn a_seat_that_rests_holds_up_no_other() {
+    let at = Duration::from_millis;
+    let mut resting = Resting { seats: Vec::new() };
+    assert_eq!(resting.patience(at(0)), None, "nothing rests");
+    resting
+        .seats
+        .extend([(at(320), "refused"), (at(10), "dead"), (at(15), "tried")]);
+    assert_eq!(resting.patience(at(4)), Some(at(6)));
+    assert_eq!(resting.due(at(9)), None, "none before its time");
+    assert_eq!(resting.due(at(10)), Some("dead"));
+    assert_eq!(
+        (resting.due(at(10)), resting.patience(at(10))),
+        (None, Some(at(5)))
+    );
+    assert_eq!(resting.due(at(900)), Some("refused"));
+    assert_eq!(
+        resting.patience(at(900)),
+        Some(Duration::ZERO),
+        "one is overdue"
+    );
+    assert_eq!(
+        (resting.due(at(900)), resting.due(at(900))),
+        (Some("tried"), None)
+    );
 }
 
 /// A payload whose drop always panics, even while another panic unwinds.
