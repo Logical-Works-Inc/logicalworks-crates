@@ -36,12 +36,12 @@ impl Drop for Freed {
     }
 }
 
-/// Every payload that is not text is freed while the host serves, each on a thread of its
-/// own, so one whose drop panics does not reach the supervisor or keep another waiting.
+/// Every payload that is not text is freed while the host serves, on the reaper's thread,
+/// so one whose drop panics does not reach the supervisor or keep the next from its turn.
 #[test]
 fn a_payload_is_freed_while_the_host_serves() -> Result<(), SimFailed> {
     let (test, freed) = sync_channel(50);
-    let mut reaper = Reaper::default();
+    let mut reaper = Reaper::new();
     for at in 0..50_u8 {
         let test = test.clone();
         let panics = at.is_multiple_of(5);

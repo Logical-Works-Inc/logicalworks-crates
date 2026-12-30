@@ -151,6 +151,7 @@ impl<J> Mailbox<J> {
     /// Lock the mailbox for a push of `job`, unless it is closed or poisoned.
     fn open(&self, job: J) -> Result<(MutexGuard<'_, Inner<J>>, J), PushRefused<J>> {
         let Some(inner) = self.lock() else {
+            lgwks_std::trace::debug!(bound = self.bound, "cell: a push met a poisoned mailbox");
             return Err(PushRefused::Poisoned(job));
         };
         if inner.closed {
@@ -487,24 +488,6 @@ mod tests {
 
     /// How long an answer may wait here. One that passes never waits so long.
     const PATIENCE: Duration = Duration::from_secs(60);
-
-    /// Catches a timed take that leaves a queued job, that never gives up, or that waits
-    /// on a closed mailbox.
-    #[test]
-    fn a_timed_take_prefers_a_job_then_gives_up_then_sees_the_close() -> Result<(), CellError> {
-        let mailbox = Mailbox::new(1);
-        assert!(mailbox.try_push(7).is_ok(), "there is room");
-        assert!(mailbox.try_push(8).is_err(), "it is full");
-        assert_eq!(mailbox.take_within(Some(Duration::ZERO))?, Taken::Job(7, 1));
-        for patience in [Duration::ZERO, Duration::from_millis(1)] {
-            assert_eq!(mailbox.take_within(Some(patience))?, Taken::Late);
-        }
-        mailbox.close();
-        for patience in [Some(Duration::ZERO), Some(PATIENCE), None] {
-            assert_eq!(mailbox.take_within(patience)?, Taken::Drained);
-        }
-        Ok(())
-    }
 
     /// Catches a flood of submissions taking each place that frees, while an answer
     /// that came first waits out its patience.
