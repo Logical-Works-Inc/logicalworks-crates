@@ -675,13 +675,13 @@ fn a_live_job_holds_a_grandchild_and_terminate_stops_the_tree() -> io::Result<()
 
 /// Dropping the job is enough: its kill-on-close stops a child nobody killed.
 /// Its silence tells, not the status: a job that closes may end its members with 0,
-/// and a shell nobody stopped says a word after its ten minutes. Not under Miri.
+/// and a shell nobody stopped says a word after its minute. Not under Miri.
 #[test]
 #[cfg(not(miri))]
 fn a_live_job_dropped_kills_a_child_nobody_killed() -> io::Result<()> {
     let job = ProcessJob::new()?;
     let mut child = std::process::Command::new("cmd")
-        .args(["/C", "ping -n 600 127.0.0.1 > NUL & echo finished"])
+        .args(["/C", "ping -n 60 127.0.0.1 > NUL & echo finished"])
         .stdout(std::process::Stdio::piped())
         .spawn()?;
     job.assign(i32::try_from(child.id()).map_err(io::Error::other)?)?;

@@ -31,9 +31,15 @@ type TestResult = Result<(), Box<dyn std::error::Error>>;
 /// Require that the port at `addr` is closed: a refused start serves nothing.
 fn nothing_answers(addr: impl ToSocketAddrs) -> TestResult {
     match TcpStream::connect(addr) {
-        Ok(_) => Err("nothing may answer on a refused start".into()),
+        Ok(_) => {
+            lgwks_std::trace::warn!("start_gate_edge: a refused start still answers");
+            Err("nothing may answer on a refused start".into())
+        }
         Err(closed) if closed.kind() == ErrorKind::ConnectionRefused => Ok(()),
-        Err(other) => Err(other.into()),
+        Err(other) => {
+            lgwks_std::trace::warn!(%other, "start_gate_edge: the port could not be tried");
+            Err(other.into())
+        }
     }
 }
 

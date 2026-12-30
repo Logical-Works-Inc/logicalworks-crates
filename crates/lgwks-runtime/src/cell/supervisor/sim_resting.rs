@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use lgwks_std::seeded::Seeded;
 
-use super::{Reaper, Reports, Seat, pause, replace_dead};
+use super::{Reports, Seat, pause, replace_dead};
 use crate::cell::Mailbox;
 use crate::cell::host::sim_supervisor::{Act, Bench, Counter, SimFailed, broke};
 use crate::cell::mailbox::Taken;
@@ -27,6 +27,7 @@ fn leave(bench: Option<&Bench>, worker: usize, refused: u32, reports: &Reports<C
     drop(Seat {
         worker,
         desk: bench.map(Bench::desk),
+        spent: None,
         refused,
         reports: Arc::clone(reports),
     });
@@ -51,7 +52,7 @@ fn sim_a_resting_seat_holds_up_no_dead_neighbour() -> Result<(), SimFailed> {
         std::thread::scope(|scope| {
             scope.spawn(|| {
                 let endless = |_refused| Duration::MAX;
-                replace_dead(&reports, vec![None, None], Reaper::new(), endless).finish();
+                replace_dead(&reports, vec![None, None], endless)
             });
             if late {
                 leave(Some(&dead), 1, 0, &reports);
@@ -104,7 +105,9 @@ fn sim_every_seat_in_a_mixed_storm_answers_its_queue() -> Result<(), SimFailed> 
             desks.push((bench, jobs, status, crashes));
         }
         let threads = (0..count).map(|_| None).collect();
-        replace_dead(&reports, threads, Reaper::new(), pause).finish();
+        if !replace_dead(&reports, threads, pause).is_empty() {
+            return broke("a payload came from a seat that had none");
+        }
         for (bench, jobs, status, crashes) in desks {
             for job in jobs {
                 if !job.is_settled() || job.wait_blocking()?.status() != status {
