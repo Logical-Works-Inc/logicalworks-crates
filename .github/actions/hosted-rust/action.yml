@@ -131,7 +131,9 @@ runs:
     # 52874558477, #1475). Main keeps each toolchain it installs in the Actions
     # cache, and a job restores it before the look below, which trusts only what it
     # finds. A runner that holds the toolchain, or a host not named here, restores
-    # nothing, and a miss installs as before.
+    # nothing, and a miss installs as before. ARM Windows is not named: only the
+    # weekly sandbox job runs there, and cache-budget deletes on main's next push
+    # what no push workflow touched.
     - name: Name the pinned toolchain's cache entry
       id: kept
       shell: bash
@@ -146,7 +148,6 @@ runs:
           Linux-X64) host=x86_64-unknown-linux-gnu ;;
           macOS-ARM64) host=aarch64-apple-darwin ;;
           Windows-X64) host=x86_64-pc-windows-msvc; sep='\' ;;
-          Windows-ARM64) host=aarch64-pc-windows-msvc; sep='\' ;;
           *) echo "no toolchain is kept for ${RUNNER_OS}-${RUNNER_ARCH}"; exit 0 ;;
         esac
         case "${PIN}" in *[!A-Za-z0-9.-]*) echo "no toolchain is kept under this name"; exit 0 ;; esac

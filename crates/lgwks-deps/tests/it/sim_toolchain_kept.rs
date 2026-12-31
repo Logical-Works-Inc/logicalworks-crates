@@ -23,13 +23,12 @@ const NAME: &str = "Name the pinned toolchain's cache entry";
 /// The step that sets what the skipped toolchain action would have exported.
 const MATCH: &str = "Match the toolchain action's cargo variables";
 
-/// Every runner the workflows ask for, with the host rustup installs there.
-const HOSTS: [(&str, &str, &str); 5] = [
+/// Every runner a push to main asks for, with the host rustup installs there.
+const HOSTS: [(&str, &str, &str); 4] = [
     ("Linux", "ARM64", "aarch64-unknown-linux-gnu"),
     ("Linux", "X64", "x86_64-unknown-linux-gnu"),
     ("macOS", "ARM64", "aarch64-apple-darwin"),
     ("Windows", "X64", "x86_64-pc-windows-msvc"),
-    ("Windows", "ARM64", "aarch64-pc-windows-msvc"),
 ];
 
 /// One component set as the callers spell it: repeated, spaced and reordered.

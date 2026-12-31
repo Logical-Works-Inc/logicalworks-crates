@@ -319,6 +319,9 @@ mod sim_toolchain_kept;
 /// The same steps against a cut-short restore and a runner with no entry.
 #[cfg(unix)]
 mod sim_toolchain_kept_hostile;
+/// The kept entry under the cache pruner, a dead restore and forged inputs.
+#[cfg(unix)]
+mod sim_toolchain_kept_worst;
 /// The `hosted-rust` action's resolve and install steps once the nightly is named in `rust-toolchain.toml` alone.
 #[cfg(unix)]
 mod sim_toolchain_resolve;

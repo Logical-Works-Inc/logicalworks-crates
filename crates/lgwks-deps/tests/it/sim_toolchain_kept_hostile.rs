@@ -1,5 +1,5 @@
 //! Stories against the kept toolchain of #1475: what a cut-short restore leaves,
-//! and the runner the cache never heard of.
+//! and which runners name an entry.
 
 use std::error::Error;
 use std::fs;
@@ -96,10 +96,10 @@ fn a_cut_short_restore_is_not_taken_for_a_toolchain() -> TestResult {
     Ok(())
 }
 
-// windows-sandbox.yml runs on `windows-11-arm`: the slow download server of
-// #1475 still costs that job its limit, because no entry is ever named for it.
+// The slow download server of #1475 costs a queue job its limit when no entry is
+// named for its runner.
 #[test]
-fn every_runner_the_workflows_ask_for_names_an_entry() -> TestResult {
+fn every_runner_a_push_to_main_asks_for_names_an_entry() -> TestResult {
     let body = step_body(&read(ACTION)?, "Name the pinned toolchain's cache entry")?;
     let scratch = Scratch::new("kept-runners")?;
     scratch.logging_bin("rustup", "echo /opt/rustup\n")?;
@@ -124,13 +124,6 @@ fn every_runner_the_workflows_ask_for_names_an_entry() -> TestResult {
             "Windows",
             "X64",
             "x86_64-pc-windows-msvc",
-        ),
-        (
-            "windows-sandbox.yml",
-            "windows-11-arm",
-            "Windows",
-            "ARM64",
-            "aarch64-pc-windows-msvc",
         ),
     ];
     let mut unnamed = Vec::new();
