@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crate::ci_two_speed::step_body;
+use crate::replay::refuse;
 use crate::toolchain_box::{ACTION, Scratch, TestResult, read};
 
 /// The pin the scratch rustup home holds; no runner has it installed.
@@ -17,7 +18,7 @@ const PIN: &str = "nightly-2027-03-04";
 fn printed(program: &str, args: &[&str]) -> Result<String, Box<dyn Error>> {
     let ran = Command::new(program).args(args).output()?;
     if !ran.status.success() {
-        return Err(format!("{program} {args:?} failed: {:?}", ran.status).into());
+        return refuse(format!("{program} {args:?} failed: {:?}", ran.status));
     }
     Ok(String::from_utf8(ran.stdout)?.trim().to_owned())
 }
@@ -46,7 +47,9 @@ fn records_alone(sysroot: &Path, into: &Path) -> TestResult {
 
 // The runner's disk fills while the restore unpacks: the install records land and
 // the compiler does not. The restore only warns and reports no hit, so the look
-// clears what it left and the job installs.
+// clears what it left and the job installs. The checkout names another channel, as
+// a release job's does, and the download server is gone: rustup installs that
+// channel before it lists anything unless its auto-install is off.
 #[test]
 fn a_cut_short_restore_is_not_taken_for_a_toolchain() -> TestResult {
     let sysroot = PathBuf::from(printed("rustc", &["--print", "sysroot"])?);
@@ -70,12 +73,17 @@ fn a_cut_short_restore_is_not_taken_for_a_toolchain() -> TestResult {
         } else {
             records_alone(&sysroot, &folder)?;
         }
+        scratch.put(
+            "rust-toolchain.toml",
+            "[toolchain]\nchannel = \"nightly-2027-04-05\"\n",
+        )?;
         let rustup_home = home.join("rustup-home").display().to_string();
         let kept = folder.display().to_string();
         let hit = whole.to_string();
         let env = [
             ("RUSTUP_HOME", rustup_home.as_str()),
             ("HOME", rustup_home.as_str()),
+            ("RUSTUP_DIST_SERVER", "http://127.0.0.1:9"),
             ("PIN", PIN),
             ("WANT", "clippy"),
             ("NEXTEST_WANT", "0.9.149"),
@@ -85,6 +93,10 @@ fn a_cut_short_restore_is_not_taken_for_a_toolchain() -> TestResult {
         let ran = scratch.run(&body, &env)?;
         assert_eq!(ran.code, Some(0), "{case}: {}", ran.stderr);
         assert_eq!(folder.exists(), whole, "{case}: what the restore left");
+        assert!(
+            !home.join("rustup-home/update-hashes").exists(),
+            "{case}: the look asked the download server for the channel the checkout names"
+        );
         assert_eq!(
             ran.output.lines().next(),
             Some(expected),

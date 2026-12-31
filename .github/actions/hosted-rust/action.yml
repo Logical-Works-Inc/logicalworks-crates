@@ -187,6 +187,9 @@ runs:
         set -euo pipefail
         # A restore that stops part-way only warns, and leaves a folder rustup lists.
         if [ -n "${KEPT:-}" ] && [ "${KEPT_WHOLE:-}" != "true" ]; then rm -rf -- "${KEPT}"; fi
+        # rustup installs the channel rust-toolchain.toml names before it lists anything,
+        # so a release job that restored its own toolchain still downloaded the nightly.
+        if command -v rustup >/dev/null 2>&1; then rustup set auto-install disable; fi
         toolchain=false
         nextest=false
         listed=""
