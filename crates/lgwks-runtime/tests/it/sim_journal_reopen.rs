@@ -32,6 +32,9 @@ use lgwks_runtime::journal::{
 use crate::band_family;
 use crate::sim::{self, Band, Sim, rig::ladder};
 
+#[cfg(unix)]
+mod sim_dropped_lock;
+
 type TestResult = Result<(), Box<dyn Error>>;
 
 /// The record these journals hold: seeded bytes.
