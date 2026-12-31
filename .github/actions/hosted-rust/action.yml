@@ -189,7 +189,7 @@ runs:
         if [ -n "${KEPT:-}" ] && [ "${KEPT_WHOLE:-}" != "true" ]; then rm -rf -- "${KEPT}"; fi
         # rustup installs the channel rust-toolchain.toml names before it lists anything,
         # so a release job that restored its own toolchain still downloaded the nightly.
-        if command -v rustup >/dev/null 2>&1; then rustup set auto-install disable; fi
+        export RUSTUP_AUTO_INSTALL=0
         toolchain=false
         nextest=false
         listed=""
@@ -279,15 +279,15 @@ runs:
           exit 1
         fi
         rustup default "${PIN}"
+        # The listing below and a later `+<toolchain>` or `rustup run` now install no
+        # second toolchain; one-toolchain proves none arrived another way.
+        rustup set auto-install disable
         for installed in $(rustup toolchain list --quiet); do
           case "${installed}" in
             "${PIN}"-*) ;;
             *) rustup toolchain uninstall "${installed}" ;;
           esac
         done
-        # A later `+<toolchain>` or `rustup run` now fails instead of installing a
-        # second toolchain; one-toolchain proves none arrived another way.
-        rustup set auto-install disable
     # On the nightly every pull request builds with the parallel front end, one
     # thread per core (nightly defaults to 2). Cranelift is off: on these arm64
     # runners a cranelift crate leaves `fp-armv8` off where LLVM's std has it on,

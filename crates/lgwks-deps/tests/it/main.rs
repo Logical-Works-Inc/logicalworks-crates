@@ -316,6 +316,9 @@ mod sim_toolchain_gate;
 /// The `hosted-rust` action's kept toolchain: which entry a job names, and what a restore exports.
 #[cfg(unix)]
 mod sim_toolchain_kept;
+/// Every step that reads rustup, with a counting download server behind it.
+#[cfg(unix)]
+mod sim_toolchain_kept_autoinstall;
 /// The same steps against a cut-short restore and a runner with no entry.
 #[cfg(unix)]
 mod sim_toolchain_kept_hostile;
