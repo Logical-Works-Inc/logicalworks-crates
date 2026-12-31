@@ -81,6 +81,8 @@ mod cache_budget;
 mod command;
 mod doc_path;
 mod errexit;
+#[cfg(test)]
+mod inline_gate;
 mod lane_split;
 mod lanes;
 mod neuter;

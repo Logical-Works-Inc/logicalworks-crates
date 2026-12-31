@@ -126,6 +126,44 @@ runs:
           exit 1
         fi
         echo "toolchain=${pin}" >> "${GITHUB_OUTPUT}"
+    # static.rust-lang.org took 433 s to serve one job its toolchain, against a
+    # usual 13, and the merge broke its 5 minute limit with every test passed (run
+    # 52874558477, #1475). Main keeps each toolchain it installs in the Actions
+    # cache, and a job restores it before the look below, which trusts only what it
+    # finds. A runner that holds the toolchain, or a host not named here, restores
+    # nothing, and a miss installs as before.
+    - name: Name the pinned toolchain's cache entry
+      id: kept
+      shell: bash
+      env:
+        PIN: ${{ steps.pin.outputs.toolchain }}
+        WANT: clippy${{ inputs.components != '' && ',' || '' }}${{ inputs.components }}
+      run: |
+        set -euo pipefail
+        sep=/
+        case "${RUNNER_OS}-${RUNNER_ARCH}" in
+          Linux-ARM64) host=aarch64-unknown-linux-gnu ;;
+          Linux-X64) host=x86_64-unknown-linux-gnu ;;
+          macOS-ARM64) host=aarch64-apple-darwin ;;
+          Windows-X64) host=x86_64-pc-windows-msvc; sep='\' ;;
+          *) echo "no toolchain is kept for ${RUNNER_OS}-${RUNNER_ARCH}"; exit 0 ;;
+        esac
+        case "${PIN}" in *[!A-Za-z0-9.-]*) echo "no toolchain is kept under this name"; exit 0 ;; esac
+        if ! home="$(rustup show home 2>/dev/null)"; then echo "no rustup, no kept toolchain"; exit 0; fi
+        path="${home}${sep}toolchains${sep}${PIN}-${host}"
+        if [ -d "${path}" ]; then echo "the runner holds ${PIN}"; exit 0; fi
+        components="$(printf '%s' "${WANT}" | tr -d ' ' | tr ',' '\n' | awk 'NF' | LC_ALL=C sort -u | tr '\n' '-')"
+        echo "path=${path}" >> "${GITHUB_OUTPUT}"
+        echo "key=v0-toolchain-${PIN}-${host}-${components%-}" >> "${GITHUB_OUTPUT}"
+    - name: Restore the pinned toolchain
+      if: steps.kept.outputs.key != ''
+      uses: actions/cache/restore@v6
+      env:
+        # A stalled download gives up in one minute, not ten, and the job installs.
+        SEGMENT_DOWNLOAD_TIMEOUT_MINS: "1"
+      with:
+        path: ${{ steps.kept.outputs.path }}
+        key: ${{ steps.kept.outputs.key }}
     # `.cargo/config.toml` runs every build through clippy-driver, so every
     # toolchain carries clippy whatever a caller passes: the stable Pages job
     # passed none and cargo exited 1 with no message (check-gate-parity rule 10).
@@ -176,14 +214,28 @@ runs:
       with:
         toolchain: ${{ steps.pin.outputs.toolchain }}
         components: clippy${{ inputs.components != '' && ',' || '' }}${{ inputs.components }}
-    # The toolchain action exports `CARGO_TERM_COLOR=always`, and the dependency key
-    # below hashes every `CARGO*` variable, so a row that skips the action sets the
-    # same one: without it the baked rows keyed 577fa8e7c0ac against main's
-    # 5a1e37430be3 and rebuilt every dependency (run 48155409062, ADR 0115).
-    - name: Match the toolchain action's one cargo variable
+    - name: Keep the toolchain main installed
+      if: github.ref == 'refs/heads/main' && steps.kept.outputs.key != '' && steps.baked.outputs.toolchain != 'true'
+      uses: actions/cache/save@v6
+      with:
+        path: ${{ steps.kept.outputs.path }}
+        key: ${{ steps.kept.outputs.key }}
+    # The toolchain action exports three `CARGO*` variables a job has not set, and
+    # the dependency key below hashes them all, so a row that skips the action sets
+    # the same ones: without `CARGO_TERM_COLOR` the baked rows keyed 577fa8e7c0ac
+    # against main's 5a1e37430be3 and rebuilt every dependency (run 48155409062,
+    # ADR 0115). A baked row has the other two from its image and the workflow.
+    - name: Match the toolchain action's cargo variables
       if: steps.baked.outputs.toolchain == 'true'
       shell: bash
-      run: echo "CARGO_TERM_COLOR=always" >> "${GITHUB_ENV}"
+      run: |
+        set -euo pipefail
+        if [ "${RUNNER_OS}" = "Windows" ]; then home="${USERPROFILE:-}\.cargo"; else home="${HOME:-}/.cargo"; fi
+        {
+          echo "CARGO_HOME=${CARGO_HOME:-${home}}"
+          echo "CARGO_INCREMENTAL=${CARGO_INCREMENTAL-0}"
+          echo "CARGO_TERM_COLOR=${CARGO_TERM_COLOR-always}"
+        } >> "${GITHUB_ENV}"
     # rust-cache hashes every installed toolchain, so one the image adds rotates
     # the key and throws the cache away (run 39379487172: image 20261018.339.1
     # added stable beside the pin and the std-full job compiled cold).

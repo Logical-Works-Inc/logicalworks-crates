@@ -313,6 +313,9 @@ mod sim_sqlite_first_open;
 /// The parity gate and the local runner over a tree whose workflows pin no nightly.
 #[cfg(unix)]
 mod sim_toolchain_gate;
+/// The `hosted-rust` action's kept toolchain: which entry a job names, and what a restore exports.
+#[cfg(unix)]
+mod sim_toolchain_kept;
 /// The `hosted-rust` action's resolve and install steps once the nightly is named in `rust-toolchain.toml` alone.
 #[cfg(unix)]
 mod sim_toolchain_resolve;
