@@ -46,6 +46,68 @@ fn lgwks_tls_refuses_a_stray_argument_by_name() -> TestResult {
     Ok(())
 }
 
+/// Set only in a child of the next test: which provider was there first.
+#[cfg(feature = "tls")]
+const FIRST: &str = "LGWKS_TLS_FIRST";
+
+#[cfg(feature = "tls")]
+#[test]
+fn sim_a_provider_with_a_weaker_offer_is_never_taken_for_ours() -> TestResult {
+    // A dependency installs `ring` before the first agent client. It offers our nine
+    // suites in our order and no post-quantum exchange, so a check of the suites alone
+    // called it ours and every client ran on it (rustls 0.23.49, crypto/ring/mod.rs).
+    // One process holds one provider, so each case is a child run of this test.
+    use lgwks_deps::storefront::tls::{TlsError, install};
+    use rustls::NamedGroup;
+
+    if let Some(first) = std::env::var_os(FIRST) {
+        let mut provider = rustls::crypto::aws_lc_rs::default_provider();
+        match first.to_str() {
+            Some("ours") => {}
+            Some("classical") => provider
+                .kx_groups
+                .retain(|group| group.name() != NamedGroup::X25519MLKEM768),
+            Some("classical first") => provider.kx_groups.reverse(),
+            Some("no exchange") => provider.kx_groups.clear(),
+            Some("fewer suites") => provider.cipher_suites.truncate(1),
+            other => return Err(format!("no such case: {other:?}").into()),
+        }
+        let ours = first == "ours";
+        assert!(provider.install_default().is_ok(), "installed first");
+        for call in ["first", "second"] {
+            let wanted = if ours {
+                Ok(())
+            } else {
+                Err(TlsError::OtherProviderInstalled)
+            };
+            assert_eq!(install(), wanted, "{first:?}, {call} call");
+        }
+        return Ok(());
+    }
+    for first in [
+        "ours",
+        "classical",
+        "classical first",
+        "no exchange",
+        "fewer suites",
+    ] {
+        let ran = std::process::Command::new(std::env::current_exe()?)
+            .args([
+                "--exact",
+                "lgwks_tls::sim_a_provider_with_a_weaker_offer_is_never_taken_for_ours",
+            ])
+            .env(FIRST, first)
+            .output()?;
+        let printed = String::from_utf8_lossy(&ran.stdout);
+        assert!(ran.status.success(), "{first}: {printed}");
+        assert!(
+            printed.contains("1 passed"),
+            "{first} ran no test: {printed}"
+        );
+    }
+    Ok(())
+}
+
 #[cfg(not(feature = "tls"))]
 #[test]
 fn lgwks_tls_without_its_feature_names_the_feature_to_install() -> TestResult {

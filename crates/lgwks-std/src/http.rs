@@ -45,6 +45,9 @@
 //! The implementation keeps the existing ureq engine. A hand-written
 //! `TcpStream` HTTP/TLS stack would duplicate protocol and TLS ownership;
 //! reqwest would add a second HTTP stack rather than repair this one.
+//!
+//! TLS runs on aws-lc-rs, unless the program installed another rustls provider
+//! for the process: ureq then uses that one here too.
 
 use std::fmt;
 use std::time::Duration;

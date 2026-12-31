@@ -122,9 +122,11 @@ fn run(scheme: &str, userinfo: &str, reply: &[u8]) -> Result<Run, Box<dyn std::e
         let ran = child("HTTP_PROXY", &proxy, URL);
         // Releases the accept of a child that never dialled.
         TcpStream::connect(address)?;
-        let (first, after) = server
-            .join()
-            .map_err(|panic| format!("the proxy thread panicked: {panic:?}"))??;
+        let (first, after) = server.join().map_err(|panic| {
+            #[cfg(feature = "trace")]
+            lgwks_std::trace::debug!(?panic, "the proxy thread panicked");
+            format!("the proxy thread panicked: {panic:?}")
+        })??;
         let (said, printed) = ran?;
         Ok(Run {
             said,

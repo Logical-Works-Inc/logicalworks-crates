@@ -42,6 +42,16 @@ pub mod tls {
 
     impl std::error::Error for TlsError {}
 
+    /// What a provider offers a peer, in order. The suites alone do not tell two
+    /// providers apart: `ring` lists the same nine and no post-quantum group.
+    fn offered(
+        provider: &rustls::crypto::CryptoProvider,
+    ) -> (Vec<rustls::CipherSuite>, Vec<rustls::NamedGroup>) {
+        let suites = provider.cipher_suites.iter().map(|suite| suite.suite());
+        let groups = provider.kx_groups.iter().map(|group| group.name());
+        (suites.collect(), groups.collect())
+    }
+
     /// Install aws-lc-rs as the process TLS provider; a second call is a no-op.
     ///
     /// The `model` and `otel` journeys of `tests/fixtures/storefront-matrix`
@@ -50,8 +60,8 @@ pub mod tls {
     /// # Errors
     ///
     /// [`TlsError::OtherProviderInstalled`] when a different provider was
-    /// installed first: two providers in one process would make which one a
-    /// handshake uses depend on call order.
+    /// installed first, or aws-lc-rs with other suites or key exchanges: which one
+    /// a handshake uses would depend on call order.
     ///
     /// # Examples
     ///
@@ -64,22 +74,14 @@ pub mod tls {
     /// ```
     pub fn install() -> Result<(), TlsError> {
         let provider = rustls::crypto::aws_lc_rs::default_provider();
-        let wanted: Vec<_> = provider
-            .cipher_suites
-            .iter()
-            .map(|suite| suite.suite())
-            .collect();
+        let wanted = offered(&provider);
         if provider.install_default().is_ok() {
             return Ok(());
         }
         // A refused install with no provider readable back is no proof of
         // aws-lc-rs, so it is refused like a foreign provider.
         let same = match rustls::crypto::CryptoProvider::get_default() {
-            Some(installed) => installed
-                .cipher_suites
-                .iter()
-                .map(|suite| suite.suite())
-                .eq(wanted.iter().copied()),
+            Some(installed) => offered(installed) == wanted,
             None => false,
         };
         if same {
