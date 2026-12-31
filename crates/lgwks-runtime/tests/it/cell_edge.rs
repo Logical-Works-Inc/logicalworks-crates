@@ -20,6 +20,7 @@ use lgwks_runtime::rt::edge::{EdgeStop, serve};
 use lgwks_runtime::spec::{Bot, EffectScope};
 use lgwks_runtime::verb::{Cadence, Observe};
 
+mod sim_cell_chain;
 mod sim_cell_payload;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
