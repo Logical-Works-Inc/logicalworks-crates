@@ -146,6 +146,7 @@ runs:
           Linux-X64) host=x86_64-unknown-linux-gnu ;;
           macOS-ARM64) host=aarch64-apple-darwin ;;
           Windows-X64) host=x86_64-pc-windows-msvc; sep='\' ;;
+          Windows-ARM64) host=aarch64-pc-windows-msvc; sep='\' ;;
           *) echo "no toolchain is kept for ${RUNNER_OS}-${RUNNER_ARCH}"; exit 0 ;;
         esac
         case "${PIN}" in *[!A-Za-z0-9.-]*) echo "no toolchain is kept under this name"; exit 0 ;; esac
@@ -157,6 +158,7 @@ runs:
         echo "key=v0-toolchain-${PIN}-${host}-${components%-}" >> "${GITHUB_OUTPUT}"
     - name: Restore the pinned toolchain
       if: steps.kept.outputs.key != ''
+      id: kept-restore
       uses: actions/cache/restore@v6
       env:
         # A stalled download gives up in one minute, not ten, and the job installs.
@@ -178,8 +180,12 @@ runs:
         PIN: ${{ steps.pin.outputs.toolchain }}
         WANT: clippy${{ inputs.components != '' && ',' || '' }}${{ inputs.components }}
         NEXTEST_WANT: "0.9.149"
+        KEPT: ${{ steps.kept.outputs.path }}
+        KEPT_WHOLE: ${{ steps.kept-restore.outputs.cache-hit }}
       run: |
         set -euo pipefail
+        # A restore that stops part-way only warns, and leaves a folder rustup lists.
+        if [ -n "${KEPT:-}" ] && [ "${KEPT_WHOLE:-}" != "true" ]; then rm -rf -- "${KEPT}"; fi
         toolchain=false
         nextest=false
         listed=""

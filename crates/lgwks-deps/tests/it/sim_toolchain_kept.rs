@@ -24,11 +24,12 @@ const NAME: &str = "Name the pinned toolchain's cache entry";
 const MATCH: &str = "Match the toolchain action's cargo variables";
 
 /// Every runner the workflows ask for, with the host rustup installs there.
-const HOSTS: [(&str, &str, &str); 4] = [
+const HOSTS: [(&str, &str, &str); 5] = [
     ("Linux", "ARM64", "aarch64-unknown-linux-gnu"),
     ("Linux", "X64", "x86_64-unknown-linux-gnu"),
     ("macOS", "ARM64", "aarch64-apple-darwin"),
     ("Windows", "X64", "x86_64-pc-windows-msvc"),
+    ("Windows", "ARM64", "aarch64-pc-windows-msvc"),
 ];
 
 /// One component set as the callers spell it: repeated, spaced and reordered.
@@ -185,7 +186,7 @@ fn the_restore_comes_before_the_look_and_main_alone_keeps() -> TestResult {
     for step in [
         "- name: Resolve the toolchain\n",
         "- name: Name the pinned toolchain's cache entry\n",
-        "- name: Restore the pinned toolchain\n      if: steps.kept.outputs.key != ''\n      uses: actions/cache/restore@",
+        "- name: Restore the pinned toolchain\n      if: steps.kept.outputs.key != ''\n      id: kept-restore\n      uses: actions/cache/restore@",
         "- name: Look for the baked toolchain and nextest\n",
         "- name: Pin Rust\n      if: steps.baked.outputs.toolchain != 'true'\n",
         "- name: Keep the toolchain main installed\n      if: github.ref == 'refs/heads/main' && steps.kept.outputs.key != '' && steps.baked.outputs.toolchain != 'true'\n      uses: actions/cache/save@",

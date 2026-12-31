@@ -316,6 +316,9 @@ mod sim_toolchain_gate;
 /// The `hosted-rust` action's kept toolchain: which entry a job names, and what a restore exports.
 #[cfg(unix)]
 mod sim_toolchain_kept;
+/// The same steps against a cut-short restore and a runner with no entry.
+#[cfg(unix)]
+mod sim_toolchain_kept_hostile;
 /// The `hosted-rust` action's resolve and install steps once the nightly is named in `rust-toolchain.toml` alone.
 #[cfg(unix)]
 mod sim_toolchain_resolve;
