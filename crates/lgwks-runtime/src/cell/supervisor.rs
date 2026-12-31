@@ -7,7 +7,8 @@
 //! the tenants, the queue and the message in service are never lost. While the
 //! host serves, no code of a tenant's runs on this thread, and nothing here
 //! catches a panic. That includes the drop of a panic's payload: the next worker
-//! at the desk frees it, so a drop that blocks or panics holds up that desk alone.
+//! at the desk frees it, so a drop that blocks holds up that desk alone. What a drop
+//! that panics raises waits for the close, so no chain of them keeps a desk from serving.
 //!
 //! A thread the system refuses comes back the same way, since the refused closure
 //! drops its seat. It is tried again after a pause, while its jobs wait and a full
@@ -38,8 +39,8 @@ const FIRST_PAUSE: Duration = Duration::from_millis(5);
 /// most this much of one.
 const LONGEST_PAUSE: Duration = Duration::from_millis(320);
 
-/// Threads in a row that were refused, or that a payload's drop ended, before a close
-/// gives a seat up: about 2.5 s of pauses.
+/// Threads in a row that were refused, about 2.5 s of pauses, or that one payload's drop
+/// ended, before a close gives up on it.
 const LAST_TRIES: u32 = 14;
 
 /// What a panic carried. Its drop may be the tenant's own code.
@@ -188,6 +189,35 @@ impl<S> Resting<S> {
     }
 }
 
+/// Payloads that no seat holds.
+struct Apart<P> {
+    /// Raised by the drop of another, for the seats that finish to free.
+    aside: Vec<P>,
+    /// Those the close gave up on.
+    unfreed: Vec<P>,
+}
+
+impl<P> Apart<P> {
+    /// What the next thread of a seat frees. `spent` is what the seat came back with after
+    /// `tries` in a row, `serves` whether its desk still needs a worker, and `ran` whether
+    /// its last thread started.
+    ///
+    /// A desk that serves frees one payload and never what that one raised, so no chain
+    /// keeps it from serving. A finished seat takes one after another until none is left.
+    fn next(&mut self, spent: Option<P>, tries: &mut u32, serves: bool, ran: bool) -> Option<P> {
+        if serves && ran && *tries > 0 {
+            self.aside.extend(spent);
+            return None;
+        }
+        if serves || (spent.is_some() && *tries < LAST_TRIES) {
+            return spent;
+        }
+        self.unfreed.extend(spent);
+        let refused = core::mem::take(tries) >= LAST_TRIES && !ran;
+        if refused { None } else { self.aside.pop() }
+    }
+}
+
 /// Join each worker that leaves and seat another at a desk not yet finished,
 /// until every one is; `pause` says how long a refused seat rests. Returns the payloads
 /// that no thread could be started to free.
@@ -197,7 +227,8 @@ fn replace_dead<C: Cell>(
     pause: fn(u32) -> Duration,
 ) -> Vec<Payload> {
     let mut open = threads.len();
-    let mut unfreed = Vec::new();
+    let (aside, unfreed) = (Vec::new(), Vec::new());
+    let mut apart = Apart { aside, unfreed };
     let began = Instant::now();
     let mut resting: Resting<Seat<C>> = Resting { seats: Vec::new() };
     while open > 0 {
@@ -210,14 +241,15 @@ fn replace_dead<C: Cell>(
         let mut left = match reports.take_within(resting.patience(began.elapsed())) {
             Ok(Taken::Job(left, _full)) => left,
             Ok(Taken::Late) => continue,
-            Ok(Taken::Drained) => return unfreed,
+            Ok(Taken::Drained) => break,
             Err(error) => {
                 lgwks_std::trace::warn!(%error, "cell: the supervisor stops on a broken queue");
-                return unfreed;
+                break;
             }
         };
-        let place = threads.get_mut(left.worker);
-        let spent = place.and_then(Option::take).and_then(join).or(left.spent);
+        let thread = threads.get_mut(left.worker).and_then(Option::take);
+        let ran = thread.is_some();
+        let spent = thread.and_then(join).or(left.spent);
         if left.refused == 0
             && let Some(desk) = left.desk.as_ref()
         {
@@ -229,12 +261,12 @@ fn replace_dead<C: Cell>(
         {
             desk.abandon();
         }
-        if left.desk.is_none() && (spent.is_none() || left.refused >= LAST_TRIES) {
+        let spent = apart.next(spent, &mut left.refused, left.desk.is_some(), ran);
+        if left.desk.is_none() && spent.is_none() {
             open = open.saturating_sub(1);
-            unfreed.extend(spent);
             continue;
         }
-        let rest = if left.refused == 0 {
+        let rest = if ran || left.refused == 0 {
             Duration::ZERO
         } else {
             pause(left.refused)
@@ -249,7 +281,8 @@ fn replace_dead<C: Cell>(
         let due = began.elapsed().saturating_add(rest);
         resting.seats.push((due, seat));
     }
-    unfreed
+    apart.unfreed.extend(apart.aside);
+    apart.unfreed
 }
 
 /// The pause after `refused` refusals in a row.

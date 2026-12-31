@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use lgwks_std::seeded::Seeded;
 
-use super::{LAST_TRIES, Reports, Seat, replace_dead};
+use super::{Apart, LAST_TRIES, Reports, Seat, replace_dead};
 use crate::cell::Mailbox;
 use crate::cell::host::sim_supervisor::{Act, Bench, Counter, SimFailed, broke};
 use crate::cell::mailbox::Taken;
@@ -127,6 +127,60 @@ fn sim_every_seat_in_a_mixed_storm_answers_its_queue() -> Result<(), SimFailed> 
             {
                 return broke("a crash was miscounted, or a desk was left behind");
             }
+        }
+    }
+    Ok(())
+}
+
+/// Catches a desk that frees what a payload's drop raised, or a close that loses a payload,
+/// frees one twice, or lets one that never ends keep it or a neighbour. A payload is a
+/// number here: how many more its drop raises, one from the other.
+#[test]
+fn sim_a_chain_of_payloads_keeps_no_desk_and_no_close() -> Result<(), SimFailed> {
+    for seed in 0..512_u64 {
+        let mut stream = Seeded::from_seed(seed);
+        let exhausted = stream.below(4)? == 0;
+        let mut apart = Apart {
+            aside: Vec::new(),
+            unfreed: Vec::new(),
+        };
+        let (mut ended, mut endless) = (0_usize, 0_usize);
+        let count = sized::<usize>(stream.below(40)? + 1)?;
+        for _ in 0..count {
+            let links = match stream.below(5)? {
+                0 => u64::MAX,
+                1 => u64::from(LAST_TRIES) - 1,
+                few => few - 2,
+            };
+            endless += usize::from(links == u64::MAX);
+            // The handler's own payload, freed by the desk's next thread.
+            if apart.next(Some(links), &mut 0, true, true) != Some(links) {
+                return broke("a desk did not free what its last panic carried");
+            }
+            let raised = links.checked_sub(1);
+            ended += usize::from(raised.is_none());
+            if apart.next(raised, &mut 1, true, true).is_some() {
+                return broke("a desk was kept from serving by a chain");
+            }
+        }
+        let (mut spent, mut tries, mut ran, mut starts) = (None, 0_u32, true, 0_usize);
+        while let Some(links) = apart.next(spent, &mut tries, false, ran) {
+            tries += 1;
+            starts += 1;
+            ran = !exhausted;
+            spent = if exhausted {
+                Some(links)
+            } else {
+                links.checked_sub(1)
+            };
+            ended += usize::from(spent.is_none());
+        }
+        let left = apart.aside.len() + apart.unfreed.len();
+        if ended + left != count || (!exhausted && left != endless) {
+            return broke("a payload was lost, or one that ends was given up");
+        }
+        if starts > sized::<usize>(u64::from(LAST_TRIES))? * if exhausted { 1 } else { count } {
+            return broke("a close tried for longer than its bound");
         }
     }
     Ok(())
