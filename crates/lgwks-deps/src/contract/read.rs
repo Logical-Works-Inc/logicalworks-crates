@@ -99,12 +99,8 @@ impl RawEntry {
             .map(|field| field.line)
     }
 
-    /// Returns a field that `validate_required_fields` has already proven
-    /// present, or the typed `MissingField` refusal for its absence.
-    ///
-    /// The absent branch is unreachable from `build`, which validates first;
-    /// the method exists so the invariant is carried by the return type rather
-    /// than by an `expect` that would abort the process on a parser bug.
+    /// Returns the field `key` names, or the typed `MissingField` refusal, so a
+    /// parser bug refuses the register and never aborts the process.
     pub(crate) fn require(
         &self,
         key: &'static str,

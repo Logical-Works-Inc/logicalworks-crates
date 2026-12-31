@@ -192,10 +192,28 @@ fn proxy_named(
     let Some((name, value)) = first_set(variable, names)? else {
         return Ok(None);
     };
-    match ureq::Proxy::new(&value) {
+    match ureq::Proxy::new(&value).and_then(|proxy| tunnelled(&proxy)) {
         Ok(proxy) => Ok(Some(proxy)),
         Err(source) => Err(refused(&name, &format!("is not a proxy URL ({source})"))),
     }
+}
+
+/// `proxy`, set to open a `CONNECT` tunnel for an http target too. ureq forwards
+/// such a request by default, and the proxy's own 407 or 502 would then read as
+/// the target's answer.
+fn tunnelled(proxy: &ureq::Proxy) -> Result<ureq::Proxy, ureq::Error> {
+    let mut builder = ureq::Proxy::builder(proxy.protocol())
+        .host(proxy.host())
+        .port(proxy.port())
+        .force_tunnel(true);
+    if let Some(password) = proxy.password() {
+        // The builder drops a password that has no user name beside it.
+        builder = builder.username("").password(password);
+    }
+    if let Some(username) = proxy.username() {
+        builder = builder.username(username);
+    }
+    builder.build()
 }
 
 /// A refusal naming the variable and what is wrong with it, at the request

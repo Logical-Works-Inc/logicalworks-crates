@@ -17,11 +17,13 @@ graph LR
   profile --> search
   floor[Workspace lint floor] --> flags[lgwks_std::fs::OpenFlags]
   search --> storefront[lgwks_storefront]
-  gpu[lgwks_gpu: gpui 0.3.0] --> toolchain[rust-version 1.100.1]
+  gpu[lgwks_gpu: gpui 0.3.0] --> toolchain[rust-version 1.101.0]
   ci[CI gate: pull request rows, then the merge queue] --> toolchain
   ci --> cicache[(Actions cache: dependencies + workspace layer)]
   runtime[lgwks_runtime: durable runs] --> journal[(Effect journal: fsynced file)]
   runtime --> flags
+  runtime --> tls[TLS provider: rustls on aws-lc-rs]
+  search --> tls
 ```
 
 | Node | Candidates | Chosen | Reverses when | ADR |
@@ -39,6 +41,7 @@ graph LR
 | flags | four public bool fields under a guard exception; private fields behind constructors, as `std::fs::OpenOptions` | private fields behind constructors | an estate repo sets the fields and cannot move to the constructors | 0122 |
 | gpu | a `gpui` feature on `lgwks_deps`; wgpu alone; a new crate `lgwks_gpu` | a new crate `lgwks_gpu` | a cold build of `lgwks_gpu` > 180 s on the gate host | 0123 |
 | storefront | one crate; a crate per capability; gate, storefront and gates | gate, storefront and gates | releases per month rise after the split | 0124 |
+| tls | ring, no post-quantum exchange (4.4 ms a handshake); graviola, needs newer CPU instructions (1.2 ms, 21 s cold build); aws-lc-rs (1.2 ms, 81 s cold build) | aws-lc-rs | graviola runs on every CPU a declared target covers | 0136 |
 | toolchain | bump once with no lane; a low MSRV; the newest stable held by two lanes | the newest stable held by two lanes | the newest stable fails the workspace gate | 0125 |
 | runtime | keep the old name (a bot is one use of the runtime); `lgwks_runtime`, a facade over the crates of ADR 0052, at 0.1.0 | `lgwks_runtime` at 0.1.0 | a consumer has to name a crate below the facade | 0052 |
 | journal | one fsync per record, 3 per external effect at about 3 ms each; one fsync per batch (group commit) | one fsync per record | a tick spends more than half its time in journal syncs | |

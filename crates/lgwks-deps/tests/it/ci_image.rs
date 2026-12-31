@@ -42,10 +42,17 @@ fn quoted<'text>(text: &'text str, key: &str) -> Result<&'text str, Box<dyn Erro
         .ok_or_else(|| format!("no `{key}` in the text").into())
 }
 
-/// The digest of the multi-arch index of `rust:<release>-trixie`, read from the
-/// registry on 2026-12-08. The image is built on it and the fallback row runs
-/// on it, so both routes start from the same bytes, not from a tag that moves.
-const BASE_DIGEST: &str = "sha256:df62ac7989cb1de3fe91497ed50fdb5148534baafcb75bdabef0a5f7b965f7a2";
+/// The image `dockerfile` is built on: `rust:<release>-trixie` under the digest of its
+/// multi-arch index. The fallback row must run on the same one, so both routes start
+/// from the same bytes, not from a tag that moves.
+fn base<'file>(dockerfile: &'file str, release: &str) -> Option<&'file str> {
+    let image = dockerfile
+        .lines()
+        .find_map(|line| line.strip_prefix("FROM "))?;
+    let digest = image.strip_prefix(&format!("rust:{release}-trixie@sha256:"))?;
+    let whole = digest.len() == 64 && digest.bytes().all(|byte| byte.is_ascii_hexdigit());
+    whole.then_some(image)
+}
 
 /// The files the image's pins are held to.
 struct Pins<'files> {
@@ -81,11 +88,12 @@ fn drift(pins: &Pins<'_>) -> Vec<String> {
     let (Ok(release), Ok(_)) = (quoted(lanes, "release"), quoted(toolchain, "channel")) else {
         return vec!["a pin file names no toolchain".to_owned()];
     };
-    if !dockerfile.contains(&format!("\nFROM rust:{release}-trixie@{BASE_DIGEST}\n")) {
+    let Some(base) = base(dockerfile, release) else {
         found.push(format!(
-            "the image is not built FROM rust:{release}-trixie@{BASE_DIGEST}"
+            "the image is not built FROM rust:{release}-trixie and a whole digest"
         ));
-    }
+        return found;
+    };
     if !dockerfile.contains("\nARG NIGHTLY\n") || !NIGHTLY_ARG.iter().all(|arg| image.contains(arg))
     {
         found.push("the image does not take the nightly from rust-toolchain.toml".to_owned());
@@ -132,10 +140,8 @@ fn drift(pins: &Pins<'_>) -> Vec<String> {
             "a containered job passes credentials, which a fallback row cannot parse".to_owned(),
         );
     }
-    if !ci.contains(&format!("image=\"rust:{release}-trixie@{BASE_DIGEST}\"")) {
-        found.push(format!(
-            "the image step falls back to nothing but rust:{release}-trixie@{BASE_DIGEST}"
-        ));
+    if !ci.contains(&format!("image=\"{base}\"")) {
+        found.push(format!("the image step falls back to nothing but {base}"));
     }
     for (name, text) in [("ci.yml", ci), ("ci-image.yml", image)] {
         if !text.contains(TAG_HASH) || !text.contains("${sum:0:16}") {
@@ -254,16 +260,8 @@ fn the_image_pins_what_hosted_rust_installs() -> TestResult {
             "\nARG NIGHTLY=nightly-2026-11-11\n",
             "does not take the nightly",
         ),
-        (
-            "FROM rust:1.100.1-trixie",
-            "FROM rust:1.99.1-trixie",
-            "is not built FROM",
-        ),
-        (
-            "trixie@sha256:df62ac",
-            "trixie@sha256:df62ad",
-            "is not built FROM",
-        ),
+        ("FROM rust:1.", "FROM rust:0.", "is not built FROM"),
+        ("-trixie@sha256:", "-trixie@sha256:0", "is not built FROM"),
         (
             "ARG NEXTEST=0.9.149",
             "ARG NEXTEST=0.9.148",
@@ -287,9 +285,19 @@ fn the_image_pins_what_hosted_rust_installs() -> TestResult {
             "{from} -> {to}: {found:?}"
         );
     }
+    let elsewhere = ci.replacen("-trixie@sha256:", "-trixie@sha256:0", 1);
+    assert_ne!(&elsewhere, ci, "the control edits a real line");
+    let found = drift(&Pins {
+        ci: &elsewhere,
+        ..committed
+    });
+    assert!(
+        found.iter().any(|problem| problem.contains("falls back")),
+        "{found:?}"
+    );
     let loose = ci.replacen(
         "image: ${{ needs.changes.outputs.image }}",
-        "image: \"rust:1.100.1-trixie\"",
+        "image: \"rust:trixie\"",
         1,
     );
     assert_ne!(&loose, ci, "the control edits a real line");
@@ -591,11 +599,7 @@ fn a_row_runs_in_the_baked_tag_it_can_pull_and_in_the_plain_image_when_it_cannot
                 "{case}: {image}"
             );
         } else {
-            assert_eq!(
-                image,
-                &format!("rust:{release}-trixie@{BASE_DIGEST}"),
-                "{case}"
-            );
+            assert_eq!(Some(image.as_str()), base(&dockerfile, release), "{case}");
         }
         fs::remove_dir_all(&bare.root)?;
     }

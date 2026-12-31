@@ -9,12 +9,10 @@
 # digest, provenance, expiry and a removal test.
 #
 # Sealed provider exceptions (#728) excuse the blocked providers the resolved
-# tree cannot yet avoid: ring (Apache-2.0 AND ISC) and webpki-roots
-# (CDLA-Permissive-2.0) arrive transitively behind the admitted ureq edge.
-# Inbound TLS still terminates at the OS reverse proxy; outbound in-process TLS
-# for the agent-standards clients (ADR 0015) rides the same ring through the
-# `tls-ring` feature, so the estate keeps one provider and no C toolchain.
-# Until a provider whose license passes is verified, these two rows are the
+# tree cannot yet avoid: ring, which the lock names and nothing compiles, and
+# webpki-roots (CDLA-Permissive-2.0), behind the admitted ureq and rustls edges.
+# The web client, the agent-standards clients and the app edge share one provider,
+# aws-lc-rs, whose licences the register accepts (ADR 0136). These two rows are the
 # sealed exception with owner, date, blast radius and removal path. An expired
 # row is a refusal, and a blocked provider with no live row is refused with the
 # chain that pulled it in.
@@ -70,12 +68,12 @@ patch_digest = "git:9515d410e3af803fd45efebfef8137f47d85a63d"
 crate = "ring"
 kind = "provider-exception"
 owner = "lgwks_std"
-reason = "The http feature resolves ring transitively through ureq and rustls, and lgwks_deps' tls-ring selects the same ring as the one outbound provider (ADR 0015), with no passing provider verified."
-review = "https://github.com/Logical-Works-Inc/logicalworks-crates/issues/728"
-recorded_on = "2026-10-26"
+reason = "Named in the lock and never compiled: rustls-webpki's alloc feature holds the weak entry ring?/alloc, which Cargo writes into every lock. The provider is aws-lc-rs (ADR 0136)."
+review = "https://github.com/Logical-Works-Inc/logicalworks-crates/issues/1470"
+recorded_on = "2026-12-31"
 expires_on = "2027-04-26"
-blast_radius = "Default-off features only: lgwks_std http, and lgwks_deps tls-ring with the mcp, model and otel features that select it; outbound in-process TLS, never inbound, and no direct ring edge."
-removal_trigger = "HTTP proofs pass with equal p99 and no ring in the resolved tree."
+blast_radius = "Lockfiles only; the_agent_feature_resolves_one_tls_provider refuses ring in the built tree."
+removal_trigger = "rustls-webpki drops its ring feature, or Cargo stops locking a weak optional dependency nothing selects."
 
 [[patch]]
 crate = "webpki-roots"

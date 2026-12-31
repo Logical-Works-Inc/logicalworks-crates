@@ -38,7 +38,7 @@ its cost or a declared target denies it, and the default today selects none of t
 | `p256`, `libm` | `lgwks_deps::p256`, `libm` | ECDSA over P-256 for attestation evidence; portable float maths. Drishti uses both. |
 | `desktop-preview` | `winit`, `softbuffer`, `cosmic-text` | The desktop preview window (cosmic-text 0.19). Native only. |
 | `sealed-aead` | ChaCha20-Poly1305 | The engine `lgwks_runtime`'s `sealed` feature seals records under. |
-| `tls-ring` | rustls on ring | One TLS provider, installed by `lgwks_deps::storefront::tls::install_ring`, for the agent features below. |
+| `tls` | rustls on aws-lc-rs | One TLS provider with a post-quantum key exchange, installed by `lgwks_deps::storefront::tls::install`, for the agent features below. Before 10.0 these were `tls-ring` and `install_ring`. |
 | `mcp`, `model`, `json-schema`, `oauth2`, `cose`, `merkle-log`, `otel` | rmcp, genai, jsonschema 0.62, oauth2, coset, ct-merkle, OpenTelemetry | Agent standards (ADR 0015). `agent` selects all seven. |
 | `macro`, `script`, `prettyplease`, `lgwks`, `debug-doctor` | `proc-macro2`, `quote`, `syn` | First-party tooling edges. `lgwks` and `debug-doctor` are the defaults. |
 

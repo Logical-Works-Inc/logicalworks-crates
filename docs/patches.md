@@ -29,17 +29,16 @@ digest, provenance, expiry and a removal test. If upstream rejects the patch,
 the estate either replaces the crate or records the gap with an owner and a
 date. Keeping the fork is not an option.
 
-## TLS: terminate at the proxy, gate the provider
+## TLS: one provider, gated
 
-Day 0 terminates TLS at the OS reverse proxy with zero new crates. In-process
-TLS needs `rustls` with a crypto provider whose license passes, and no
-`ring` or `webpki-roots` by default. Both providers carry licence terms the
-register does not accept, so the licence audit already refuses them as direct
-edges; the ledger's transitive scan covers the resolved tree behind the
-admitted `ureq` edge.
+In-process TLS is `rustls` on `aws-lc-rs` (ADR 0136), off by default. The
+ledger's scan covers the lockfile behind the admitted `ureq` and `rustls`
+edges, and refuses `ring`, the provider the estate left, and `webpki-roots`,
+whose licence the register does not accept.
 
 When no provider passes, the exception is sealed, not silent: owner, date,
 blast radius and removal path live in the ledger as kind
 `provider-exception`, with an expiry the quarterly review renews or removes.
-The day-0 exceptions cover `ring` and `webpki-roots` behind the default-off
-`http` feature; either crate without a live row is refused with its chain.
+The live exceptions cover both behind default-off features; either crate without
+a live row is refused with its chain. Nothing compiles `ring`: `rustls-webpki`
+names it as a weak optional feature, and Cargo writes those into the lock.

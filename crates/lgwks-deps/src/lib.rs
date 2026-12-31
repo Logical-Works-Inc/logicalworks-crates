@@ -107,8 +107,8 @@
 //! | `libm` | portable float maths for colour and motion (#837) |
 //! | `desktop-preview` | `winit`, `softbuffer` and `cosmic-text` for the preview window (#836) |
 //! | `sealed-aead` | the one AEAD the sealed records seal under (#785) |
-//! | `tls-ring` | rustls on ring for in-process TLS, installed by `tls::install_ring` |
-//! | `edge-tls` | tokio-rustls on ring, the app edge's in-process TLS (ADR 0107) |
+//! | `tls` | rustls on aws-lc-rs for in-process TLS, installed by `tls::install` |
+//! | `edge-tls` | tokio-rustls on aws-lc-rs, the app edge's in-process TLS (ADR 0107) |
 //! | `mcp` | the Model Context Protocol SDK: server, client, stdio, child-process, streamable HTTP, OAuth |
 //! | `model` | one client for every model provider |
 //! | `json-schema` | JSON Schema 2020-12 validation |
@@ -332,15 +332,13 @@ pub use jiff;
 /// The one authored SQLite edge, re-exported for the storefront.
 ///
 /// `lgwks_deps` owns this edge so no other crate declares `rusqlite` directly
-/// (`INV-DEP-EDGE-OWNED`). A service that needs durable state enables the
-/// `sqlite` storefront feature and opens it through [`sqlite`], which carries
-/// the estate's opened-connection defaults; reaching the engine without them
-/// is how every service invents its own pragma set (#696).
+/// (`INV-DEP-EDGE-OWNED`). Open a database through [`sqlite`], which carries the
+/// estate's connection defaults (#696).
 #[cfg(feature = "sqlite")]
 #[doc(hidden)]
 pub use rusqlite;
 /// TLS terminated in process for `lgwks_runtime`'s app edge (ADR 0107): the async
-/// stream over rustls on ring, which it re-exports as `tokio_rustls::rustls`.
+/// stream over rustls on aws-lc-rs, which it re-exports as `tokio_rustls::rustls`.
 #[cfg(feature = "edge-tls")]
 #[doc(hidden)]
 pub use tokio_rustls;
@@ -436,7 +434,7 @@ mod sim_advisories;
 /// Schema, OAuth 2.1, COSE, an RFC 6962 log, OpenTelemetry and the one TLS
 /// provider they share, each behind its own default-off feature.
 #[cfg(any(
-    feature = "tls-ring",
+    feature = "tls",
     feature = "mcp",
     feature = "model",
     feature = "json-schema",
@@ -447,7 +445,7 @@ mod sim_advisories;
 ))]
 mod agent_standards;
 #[cfg(any(
-    feature = "tls-ring",
+    feature = "tls",
     feature = "mcp",
     feature = "model",
     feature = "json-schema",

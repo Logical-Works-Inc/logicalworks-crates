@@ -3,7 +3,7 @@ name = "lgwks_runtime"
 description = "Resilient workflow orchestration & durable execution on one ECS world: script! flows with bounded fan-out, deadlines, retry budgets, sagas, and agent plan admission."
 version = "0.3.0"
 edition = "2024"
-rust-version = "1.100.1"
+rust-version = "1.101.0"
 # Deliberately not the workspace's Apache-2.0: the bot is the artefact the whole
 # estate embeds, so it carries file-level copyleft while its siblings stay
 # permissive. A proprietary consumer is still permitted — MPL-2.0 §3.3 — and
@@ -89,7 +89,7 @@ fs = ["io", "lgwks_deps/tokio-fs"]
 # `signal`: a served flow drains on `SIGTERM` and `SIGINT` (ADR 0078).
 edge = ["net", "script", "signal", "lgwks_deps/axum", "lgwks_std/process"]
 # `tls`: `App::serve_tls`, TLS 1.2 and 1.3 terminated in process on rustls and
-# ring through the storefront's `edge-tls`, with no reverse proxy (ADR 0107).
+# aws-lc-rs through the storefront's `edge-tls`, with no reverse proxy (ADR 0107).
 tls = ["edge", "lgwks_deps/edge-tls"]
 signal = ["rt", "lgwks_deps/tokio-signal"]
 # `inspect`: typed in-process structural code inspection (R8). Host-only, like
@@ -246,10 +246,10 @@ lgwks_ast = { workspace = true, default-features = false, features = ["tool", "s
 # stamps to: test builds only, so no build a consumer makes compiles bevy.
 lgwks_deps = { path = "../lgwks-deps", default-features = false, features = ["heap-accounting", "bevy-ecs"] }
 
-# Not under Miri: ring is C and assembly. Throwaway certificates for the TLS
+# Not under Miri: aws-lc is C and assembly. Throwaway certificates for the TLS
 # edge sims (ADR 0107), issued at test time so no key is committed.
 [target.'cfg(not(miri))'.dev-dependencies]
-rcgen = { version = "0.14", default-features = false, features = ["crypto", "ring"] }
+rcgen = { version = "0.14", default-features = false, features = ["crypto", "aws_lc_rs"] }
 
 [lints]
 workspace = true

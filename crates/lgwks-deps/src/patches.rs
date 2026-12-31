@@ -6,7 +6,7 @@
 //! repo being gated and is read with the same fail-closed line reader as the
 //! approval register. One `[[patch]]` block per pin or exception; a pin whose
 //! expiry passes is [`Refusal::PatchExpired`], and a blocked TLS provider
-//! (`ring`, `webpki-roots`) present in the resolved lockfile without a live
+//! ([`BLOCKED_PROVIDERS`]) present in the resolved lockfile without a live
 //! exception is [`Refusal::ProviderBlocked`] (#728).
 //!
 //! The ledger is opt-in: a repository without one is audited exactly as
@@ -158,12 +158,11 @@ impl Ledger {
 
 /// The crate names the TLS path refuses in-process without a sealed exception.
 ///
-/// `ring` carries `Apache-2.0 AND ISC` and `webpki-roots` carries
-/// `CDLA-Permissive-2.0`; neither term is in any register's accepted set, so a
-/// direct edge to either is already refused by the licence audit. This list is
-/// the transitive half of #728: the resolved tree may still carry them behind
-/// an admitted edge (`lgwks_std` http via `ureq` → `rustls`), and then only a
-/// live provider exception excuses them.
+/// `ring` is the provider the estate left (ADR 0136), and `webpki-roots` carries
+/// `CDLA-Permissive-2.0`, which this repository's register does not accept. This
+/// list is the transitive half of #728: the lock may still name them behind an
+/// admitted edge (`lgwks_std` http via `ureq` → `rustls`), and then only a live
+/// provider exception excuses them.
 pub(crate) const BLOCKED_PROVIDERS: [&str; 2] = ["ring", "webpki-roots"];
 
 /// Turns a fully-read draft into a `Pin`, validating every field rule for the

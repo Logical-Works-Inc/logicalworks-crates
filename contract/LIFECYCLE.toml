@@ -86,8 +86,8 @@ review = "https://github.com/Logical-Works-Inc/Braid/issues/91"
 [[lifecycle]]
 crate = "ureq"
 replacement = "An estate HTTP client in lgwks_std with a license-passing TLS provider."
-removal_trigger = "HTTP proofs pass with equal p99, no ring in the resolved tree, and no ureq edge."
-last_reviewed = "2026-10-26"
+removal_trigger = "HTTP proofs pass with equal p99, no aws-lc-rs in the resolved tree, and no ureq edge."
+last_reviewed = "2026-12-30"
 review = "https://crates.io/crates/ureq"
 
 [[lifecycle]]

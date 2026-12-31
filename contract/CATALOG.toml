@@ -117,7 +117,7 @@ file = "crates/lgwks-std/src/http.rs"
 crate = "lgwks_std"
 feature = "http"
 default = "off"
-reason = "ureq -> rustls -> ring compiles C per target, and scripts/check-target-matrix.sh builds lgwks_std with no flags as a required claim for every declared target: cargo check -p lgwks_std --target x86_64-unknown-linux-musl failed in 7 s for a missing x86_64-linux-musl-gcc. One flag: --features http, or --features full (ADR 0003)."
+reason = "ureq -> rustls -> aws-lc-rs compiles C per target, and scripts/check-target-matrix.sh builds lgwks_std with no flags as a required claim for every declared target: cargo check -p lgwks_std --target x86_64-unknown-linux-musl failed in 7 s for a missing x86_64-linux-musl-gcc. One flag: --features http, or --features full (ADR 0003)."
 words = ["http", "https", "get", "post", "request", "ureq", "reqwest", "fetch"]
 replaces = ["ureq as a direct edge", "reqwest as a direct edge"]
 
@@ -592,11 +592,11 @@ name = "in-process tls"
 path = "lgwks_deps::storefront::tls"
 file = "crates/lgwks-deps/src/agent_standards.rs"
 crate = "lgwks_deps"
-feature = "tls-ring"
+feature = "tls"
 default = "off"
-reason = "The one TLS provider every agent-standards client shares: rustls on ring, installed once per process by tls::install_ring, with no C toolchain. Selected by the features that speak HTTPS. One flag: --features tls-ring (ADR 0015)."
-words = ["tls", "https", "rustls", "ring", "crypto provider", "install_default", "in-process tls"]
-replaces = ["rustls as a direct edge", "aws-lc-rs and its cmake build", "openssl", "two TLS providers in one process"]
+reason = "The one TLS provider every agent-standards client shares: rustls on aws-lc-rs with the post-quantum exchange X25519MLKEM768, installed once per process by tls::install. Selected by the features that speak HTTPS. One flag: --features tls (ADR 0136)."
+words = ["tls", "https", "rustls", "aws-lc", "post-quantum", "crypto provider", "install_default", "in-process tls"]
+replaces = ["rustls as a direct edge", "ring", "openssl", "two TLS providers in one process"]
 
 [[capability]]
 name = "model context protocol"
@@ -605,7 +605,7 @@ file = "crates/lgwks-deps/src/agent_standards.rs"
 crate = "lgwks_deps"
 feature = "mcp"
 default = "off"
-reason = "The MCP SDK: server, client, stdio, child-process and streamable HTTP transports and the OAuth 2.1 client, on the ring provider; its upstream macros are declined. One flag: --features mcp (ADR 0015)."
+reason = "The MCP SDK: server, client, stdio, child-process and streamable HTTP transports and the OAuth 2.1 client, on the one TLS provider; its upstream macros are declined. One flag: --features mcp (ADR 0015)."
 words = ["mcp", "model context protocol", "rmcp", "tool server", "tools/call", "tools/list", "json-rpc", "agent tools"]
 replaces = ["rmcp as a direct edge", "a hand-rolled JSON-RPC tool protocol", "a bespoke stdio tool loop"]
 
@@ -616,7 +616,7 @@ file = "crates/lgwks-deps/src/agent_standards.rs"
 crate = "lgwks_deps"
 feature = "model"
 default = "off"
-reason = "One client for every model provider with streaming and tool calls, on the ring provider. One flag: --features model (ADR 0015)."
+reason = "One client for every model provider with streaming and tool calls, on the one TLS provider. One flag: --features model (ADR 0015)."
 words = ["llm", "model", "genai", "chat completion", "anthropic", "openai", "deepseek", "gemini", "model provider"]
 replaces = ["genai as a direct edge", "a hand-written provider adapter", "one HTTP client per model vendor"]
 
@@ -671,7 +671,7 @@ file = "crates/lgwks-deps/src/agent_standards.rs"
 crate = "lgwks_deps"
 feature = "otel"
 default = "off"
-reason = "OpenTelemetry API and SDK with OTLP/HTTP export and the bridge from lgwks_std::trace spans, on the ring provider. One flag: --features otel (ADR 0015)."
+reason = "OpenTelemetry API and SDK with OTLP/HTTP export and the bridge from lgwks_std::trace spans, on the one TLS provider. One flag: --features otel (ADR 0015)."
 words = ["opentelemetry", "otel", "otlp", "gen_ai spans", "traces", "metrics", "tracing bridge", "observability"]
 replaces = ["opentelemetry as a direct edge", "a bespoke span exporter", "a second tracing facade"]
 

@@ -9,6 +9,8 @@ use std::net::{SocketAddr, TcpStream};
 use std::sync::Arc;
 
 use lgwks_deps::tokio_rustls::rustls;
+use lgwks_deps::tokio_rustls::rustls::NamedGroup;
+use lgwks_deps::tokio_rustls::rustls::crypto::{CryptoProvider, aws_lc_rs};
 use lgwks_deps::tokio_rustls::rustls::pki_types::{CertificateDer, ServerName};
 use lgwks_runtime::app::{App, AppError, Tls, TlsRefusal};
 
@@ -83,15 +85,7 @@ fn tls_ask(
     request: &str,
     shown: &[Shown<'_>],
 ) -> Outcome<Heard> {
-    let mut roots = rustls::RootCertStore::empty();
-    roots.add(root.clone())?;
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
-    let config = rustls::ClientConfig::builder_with_provider(provider)
-        .with_safe_default_protocol_versions()?
-        .with_root_certificates(roots)
-        .with_no_client_auth();
-    let mut session =
-        rustls::ClientConnection::new(Arc::new(config), ServerName::try_from("localhost")?)?;
+    let mut session = caller(root, aws_lc_rs::default_provider())?;
     let mut tcp = TcpStream::connect(to)?;
     exchange(
         &mut rustls::Stream::new(&mut session, &mut tcp),
@@ -99,6 +93,46 @@ fn tls_ask(
         shown,
         b"",
     )
+}
+
+/// A caller's half of a session: it trusts `root` alone and offers what
+/// `provider` holds.
+fn caller(
+    root: &CertificateDer<'static>,
+    provider: CryptoProvider,
+) -> Outcome<rustls::ClientConnection> {
+    let mut roots = rustls::RootCertStore::empty();
+    roots.add(root.clone())?;
+    let config = rustls::ClientConfig::builder_with_provider(Arc::new(provider))
+        .with_safe_default_protocol_versions()?
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    let name = ServerName::try_from("localhost")?;
+    Ok(rustls::ClientConnection::new(Arc::new(config), name)?)
+}
+
+/// Catches an edge whose traffic, recorded today, a quantum computer reads
+/// later (draft-ietf-tls-ecdhe-mlkem), and one that turns away a caller from
+/// before that exchange.
+#[test]
+fn a_session_agrees_on_the_post_quantum_exchange_and_an_older_peer_still_connects() -> Outcome {
+    over_tls(|to, root| {
+        let mut older = aws_lc_rs::default_provider();
+        older.kx_groups = vec![aws_lc_rs::kx_group::X25519];
+        for (offered, agreed) in [
+            (aws_lc_rs::default_provider(), NamedGroup::X25519MLKEM768),
+            (older, NamedGroup::X25519),
+        ] {
+            let mut session = caller(root, offered)?;
+            let mut tcp = TcpStream::connect(to)?;
+            while session.is_handshaking() {
+                session.complete_io(&mut tcp)?;
+            }
+            let group = session.negotiated_key_exchange_group();
+            assert_eq!(group.map(|group| group.name()), Some(agreed));
+        }
+        Ok(())
+    })
 }
 
 /// The keyed app served over TLS under a fresh certificate, while `journey`

@@ -3,7 +3,7 @@ name = "lgwks_deps"
 description = "Dependency admission, supply-chain policy, and debugger-doctor CLI for a Rust workspace: every external edge and default trace install is verified."
 version = "9.4.0"
 edition = "2024"
-rust-version = "1.100.1"
+rust-version = "1.101.0"
 license = "Apache-2.0"
 repository = "https://github.com/Logical-Works-Inc/logicalworks-crates"
 documentation = "https://docs.rs/lgwks_deps"
@@ -169,12 +169,12 @@ pqc = ["dep:ml-kem", "dep:ml-dsa", "dep:slh-dsa", "dep:p384", "dep:aes-gcm", "de
 # Agent standards (ADR 0015): the open protocols an agent harness speaks, so a
 # consumer wires a standard instead of writing its boilerplate. Default-off like
 # every storefront group (ADR 0003): each one carries the tokio network driver or
-# ring, neither of which builds for `wasm32-wasip1`, and each cost is measured in
+# aws-lc, neither of which builds for `wasm32-wasip1`, and each cost is measured in
 # contract/APPROVED.toml. `agent` selects all seven.
 #
-#   * `tls-ring` — one in-process TLS provider (rustls on ring, the provider the
-#     sealed #728 exception already excuses) for every client below, installed
-#     once by `lgwks_deps::tls::install_ring`. The `reqwest` edge exists only to
+#   * `tls` — one in-process TLS provider (rustls on aws-lc-rs, with the
+#     post-quantum exchange X25519MLKEM768, ADR 0136) for every client below,
+#     installed once by `lgwks_deps::tls::install`. The `reqwest` edge exists only to
 #     select `rustls-no-provider` for the clients that bring reqwest; it is not
 #     re-exported, so `lgwks_std::http` stays the estate's HTTP client.
 #   * `mcp` — the Model Context Protocol SDK (rmcp): server, client, stdio,
@@ -189,18 +189,18 @@ pqc = ["dep:ml-kem", "dep:ml-dsa", "dep:slh-dsa", "dep:p384", "dep:aes-gcm", "de
 #     proofs, generic over its `digest` hasher (the journey uses lgwks_std's BLAKE3).
 #   * `otel` — OpenTelemetry traces, metrics and logs with OTLP/HTTP export and
 #     the bridge from `lgwks_std::trace` spans.
-tls-ring = ["dep:rustls", "dep:reqwest"]
+tls = ["dep:rustls", "dep:reqwest"]
 #   * `edge-tls` — TLS terminated in process for `lgwks_runtime`'s app edge (ADR
-#     0107): tokio-rustls on the same rustls and ring, no reqwest.
+#     0107): tokio-rustls on the same rustls and aws-lc-rs, no reqwest.
 edge-tls = ["tokio", "dep:rustls", "dep:tokio-rustls"]
-mcp = ["tls-ring", "tokio-io", "dep:rmcp"]
-model = ["tls-ring", "dep:genai"]
+mcp = ["tls", "tokio-io", "dep:rmcp"]
+model = ["tls", "dep:genai"]
 json-schema = ["dep:jsonschema"]
 oauth2 = ["dep:oauth2"]
 cose = ["dep:coset"]
 merkle-log = ["dep:ct-merkle"]
 otel = [
-    "tls-ring",
+    "tls",
     "dep:opentelemetry",
     "dep:opentelemetry_sdk",
     "dep:opentelemetry-otlp",
@@ -318,14 +318,14 @@ syn = { version = "3.0.10", default-features = false, features = ["parsing", "pr
 # `check-docs --base` judges a change's added lines with.
 lgwks_ast = { workspace = true, default-features = false, features = ["emit", "legacy", "hunks"], optional = true }
 # Agent standards (ADR 0015). Default features off, the exact releases in
-# `Cargo.lock` (ADR 0031), and one TLS provider for the lot: rustls on ring
-# with `rustls-no-provider` reqwest, so no aws-lc-sys, cmake or OpenSSL enters
-# the tree.
-rustls = { version = "0.23.46", default-features = false, features = ["std", "tls12", "ring"], optional = true }
+# `Cargo.lock` (ADR 0031), and one TLS provider for the lot: rustls on
+# aws-lc-rs with `rustls-no-provider` reqwest (ADR 0136), so no second provider
+# or OpenSSL enters the tree.
+rustls = { version = "0.23.49", default-features = false, features = ["std", "tls12", "aws_lc_rs"], optional = true }
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider"], optional = true }
 # The async TLS stream the app edge serves through (ADR 0107): default features
-# off, so aws-lc-rs stays out and ring is the one provider.
-tokio-rustls = { version = "0.26.6", default-features = false, features = ["tls12", "ring"], optional = true }
+# off, and aws-lc-rs the one provider.
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["tls12", "aws_lc_rs"], optional = true }
 rmcp = { version = "3.9.0", default-features = false, features = ["server", "client", "transport-io", "transport-child-process", "transport-streamable-http-server", "transport-streamable-http-client-reqwest", "reqwest-tls-no-provider", "auth"], optional = true }
 genai = { version = "0.7.4", default-features = false, optional = true }
 jsonschema = { version = "0.66.1", default-features = false, optional = true }

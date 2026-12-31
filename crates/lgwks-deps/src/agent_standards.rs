@@ -7,26 +7,26 @@
 ///
 /// The clients behind `mcp`, `model` and `otel` build reqwest with
 /// `rustls-no-provider`, so the process names its provider once before the
-/// first client; [`tls::install_ring`] is that one call. Ring is the provider
-/// the sealed #728 exception in `contract/PATCHES.toml` already excuses, so no
-/// second provider and no C toolchain enters the tree.
-#[cfg(feature = "tls-ring")]
+/// first client; [`tls::install`] is that one call. The provider is
+/// aws-lc-rs (ADR 0136), whose first key exchange is the post-quantum
+/// X25519MLKEM768; no name here holds it, so a later move breaks no caller.
+#[cfg(feature = "tls")]
 pub mod tls {
-    /// Why the process provider could not be set to ring.
+    /// Why the process provider could not be set to the estate's.
     ///
     /// # Examples
     ///
     /// ```rust
-    /// use lgwks_deps::storefront::tls::{TlsError, install_ring};
+    /// use lgwks_deps::storefront::tls::{TlsError, install};
     ///
     /// let refused = TlsError::OtherProviderInstalled;
-    /// assert!(refused.to_string().contains("other than ring"));
-    /// assert_eq!(install_ring(), Ok(()));
+    /// assert!(refused.to_string().contains("other than aws-lc-rs"));
+    /// assert_eq!(install(), Ok(()));
     /// ```
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[non_exhaustive]
     pub enum TlsError {
-        /// Another provider was installed first, and it is not ring.
+        /// Another provider was installed first, and it is not aws-lc-rs.
         OtherProviderInstalled,
     }
 
@@ -34,7 +34,7 @@ pub mod tls {
         fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             match *self {
                 Self::OtherProviderInstalled => formatter.write_str(
-                    "a TLS crypto provider other than ring is already installed for this process",
+                    "a TLS crypto provider other than aws-lc-rs is already installed for this process",
                 ),
             }
         }
@@ -42,7 +42,7 @@ pub mod tls {
 
     impl std::error::Error for TlsError {}
 
-    /// Install ring as the process TLS provider; a second call is a no-op.
+    /// Install aws-lc-rs as the process TLS provider; a second call is a no-op.
     ///
     /// The `model` and `otel` journeys of `tests/fixtures/storefront-matrix`
     /// call it twice and require both calls to succeed.
@@ -57,23 +57,23 @@ pub mod tls {
     ///
     /// ```rust
     /// // Once per process, before the first MCP, model or OTLP client.
-    /// lgwks_deps::storefront::tls::install_ring()?;
-    /// // A second call finds ring already installed and succeeds.
-    /// lgwks_deps::storefront::tls::install_ring()?;
+    /// lgwks_deps::storefront::tls::install()?;
+    /// // A second call finds it already installed and succeeds.
+    /// lgwks_deps::storefront::tls::install()?;
     /// # Ok::<(), lgwks_deps::storefront::tls::TlsError>(())
     /// ```
-    pub fn install_ring() -> Result<(), TlsError> {
-        let ring = rustls::crypto::ring::default_provider();
-        let wanted: Vec<_> = ring
+    pub fn install() -> Result<(), TlsError> {
+        let provider = rustls::crypto::aws_lc_rs::default_provider();
+        let wanted: Vec<_> = provider
             .cipher_suites
             .iter()
             .map(|suite| suite.suite())
             .collect();
-        if ring.install_default().is_ok() {
+        if provider.install_default().is_ok() {
             return Ok(());
         }
         // A refused install with no provider readable back is no proof of
-        // ring, so it is refused like a foreign provider.
+        // aws-lc-rs, so it is refused like a foreign provider.
         let same = match rustls::crypto::CryptoProvider::get_default() {
             Some(installed) => installed
                 .cipher_suites
@@ -101,7 +101,7 @@ pub use rmcp;
 
 /// One client for every model provider, selected through the `model` feature.
 ///
-/// Its HTTP rides the ring provider of [`tls`]; call `tls::install_ring` once
+/// Its HTTP rides the provider of [`tls`]; call `tls::install` once
 /// before the first request. `storefront_model_runs_its_journey` resolves
 /// providers offline through this path.
 #[cfg(feature = "model")]
@@ -148,7 +148,7 @@ pub use opentelemetry;
 #[cfg(feature = "otel")]
 pub use opentelemetry_sdk;
 
-/// The OTLP exporter over HTTP/protobuf, on the ring provider of [`tls`].
+/// The OTLP exporter over HTTP/protobuf, on the provider of [`tls`].
 #[cfg(feature = "otel")]
 pub use opentelemetry_otlp;
 

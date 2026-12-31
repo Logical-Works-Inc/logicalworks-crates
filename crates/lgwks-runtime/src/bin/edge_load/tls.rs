@@ -48,7 +48,7 @@ pub(super) fn hit(addr: &str, root: &str, counts: [&str; 3]) -> Result<(), LoadE
             return refused(LoadError::Tls(cause.into()));
         }
     }
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     let config = match rustls::ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
     {

@@ -7,11 +7,9 @@ single-import calls, each behind one audited dependency stack.
 The default `standard` set carries every capability but `http` (its TLS stack
 compiles C per target). `full` adds it. Each is one feature and one vetted stack.
 
-`trace` is default-on. Structured logging replaces terminal output in library
-code, so it is reachable with no feature choice. It includes the `tracing` facade
-and the default subscriber bootstrap (`LGWKS_LOG`/`RUST_LOG` filtering, compact,
-pretty and JSON-lines output). It keeps `tracing-attributes` off, so the `syn`
-macro stack stays out.
+`trace` is default-on: the `tracing` facade and a default subscriber (`LGWKS_LOG`
+or `RUST_LOG` filtering; compact, pretty or JSON-lines output). It keeps
+`tracing-attributes` off, so the `syn` macro stack stays out.
 
 **Want a zero-dependency build?**
 
@@ -93,17 +91,11 @@ Cargo metadata; Cargo.lock preserves the exact transitive provenance.
 - **ed25519-dalek**: detached seals for the `sign` feature (`alloc` and `zeroize`, no rand_core; key generation reads `lgwks_std::random`)
 - **rustix**: safe POSIX syscall surface for the `fs-raw` and `process` primitives; Unix-only, optional
 - **tracing**: default-on structured event facade for library diagnostics
-- **tracing-subscriber**: default debugger bootstrap. `install_default("service")`
-  installs env-filtered compact output, and `LGWKS_LOG_FORMAT=json` switches the
-  same stream to JSON lines. `attributes` stays off, so `#[instrument]` and its
-  proc-macro stack stay out.
-
-`core` alone carries zero external dependencies. The default build is `standard`.
+- **tracing-subscriber**: the default `install_default("service")`; `LGWKS_LOG_FORMAT=json` prints JSON lines
 
 ## Minimum supported Rust version
 
-Rust **1.100.1**, the `rust-version` in the manifest. The MSRV moves forward only
-when code, a dependency or the estate guard demands it (ADR 0122).
+The `rust-version` in the manifest, which is the newest stable Rust (ADR 0125).
 
 ## The other crates
 
@@ -112,9 +104,9 @@ when code, a dependency or the estate guard demands it (ADR 0122).
 
 | Crate | What it gives you |
 |---|---|
-| [`lgwks_runtime`](https://docs.rs/lgwks_runtime) | `script!`: orchestration with bounded fan-out, deadlines, retries under a shared budget and tenant-keyed steps |
-| [`lgwks_ast`](https://docs.rs/lgwks_ast) | Parse many languages into one AST type, with bounded traversal and typed diagnostics |
-| [`lgwks_deps`](https://docs.rs/lgwks_deps) | The audited storefront for third-party stacks, plus `lgwks-deps check` and `lgwks-deps debug` to prove dependency and debugger wiring |
+| [`lgwks_runtime`](https://docs.rs/lgwks_runtime) | `script!`: bounded fan-out, deadlines, budgeted retries |
+| [`lgwks_ast`](https://docs.rs/lgwks_ast) | Many languages parsed into one AST type |
+| [`lgwks_deps`](https://docs.rs/lgwks_deps) | Third-party stacks, audited by `lgwks-deps check` |
 
 Logical Works Incorporated publishes `lgwks_std` as one of ten independently versioned crates in [logicalworks-crates](https://github.com/Logical-Works-Inc/logicalworks-crates#readme): `lgwks_std`, `lgwks_runtime`, `lgwks_ast`, `lgwks_macros`, `lgwks_deps`, `lgwks_auth`, `lgwks_search`, `lgwks_rag`, `lgwks_gpu` and `drishti`.
 [Should I use logicalworks-crates?](https://github.com/Logical-Works-Inc/logicalworks-crates/blob/HEAD/docs/should-i-use.md) says when to use each one and when to skip it. License: Apache-2.0, Copyright 2026 Logical Works Incorporated.

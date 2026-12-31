@@ -18,8 +18,15 @@ use crate::replay::{refuse, replay_sweep};
 use crate::sim::Rng;
 use crate::toolchain_box::{Scratch, TestResult, another, pinned_body, read, repo, resolve_body};
 
-/// The release pin a job that ships carries.
-const RELEASE_PIN: &str = "toolchain: \"1.100.1\"";
+/// The release pin a job that ships carries: the lane table's `release`.
+fn release_pin() -> Result<String, Box<dyn Error>> {
+    let table = read("scripts/gate-lanes.toml")?;
+    let release = table
+        .lines()
+        .find_map(|line| line.strip_prefix("release = "))
+        .ok_or("the lane table names no release")?;
+    Ok(format!("toolchain: {release}"))
+}
 
 /// The ways a lane says whether it gates a merge: the line, and `Some(gates)` when
 /// the table's own documentation settles it, `None` where only the two readers
@@ -306,7 +313,7 @@ fn without_nth(text: &str, needle: &str, nth: usize) -> String {
 #[test]
 fn a_job_that_ships_cannot_lose_its_release_pin_without_the_gate_saying_so() -> TestResult {
     // Story: a merge conflict, or a person tidying the nightly out of ci.yml, takes
-    // the `toolchain: "1.100.1"` line from the package smoke, the docs gates or
+    // the release's `toolchain:` line from the package smoke, the docs gates or
     // the Pages deploy. hosted-rust now resolves an empty toolchain to the
     // nightly, so the job that proves the release builds on the nightly and goes
     // green. The gate must name the workflow.
@@ -315,10 +322,11 @@ fn a_job_that_ships_cannot_lose_its_release_pin_without_the_gate_saying_so() -> 
         (".github/workflows/ci.yml", "ci.yml", 1),
         (".github/workflows/pages.yml", "pages.yml", 0),
     ];
+    let pin = release_pin()?;
     let mut silent = Vec::new();
     for (index, (file, short, nth)) in committed.into_iter().enumerate() {
         let tree = Tree::new(&format!("lost-pin-{index}"))?;
-        tree.edit(file, |text| without_nth(text, RELEASE_PIN, nth))?;
+        tree.edit(file, |text| without_nth(text, &pin, nth))?;
         let verdict = tree.parity()?;
         tree.finish()?;
         if verdict.code != Some(1) || !verdict.stderr.contains(short) {
@@ -364,6 +372,7 @@ fn sim_a_pin_to_any_nightly_is_refused_in_every_workflow_that_installs_rust() ->
         (".github/workflows/pages.yml", "cache-key: pages"),
         (".github/workflows/logical_ci.yml", "cache-key: logical-ci"),
     ];
+    let pin = release_pin()?;
     let mut missed = Vec::new();
     let stale = another(&current)?;
     let spellings = [
@@ -388,7 +397,7 @@ fn sim_a_pin_to_any_nightly_is_refused_in_every_workflow_that_installs_rust() ->
             }
         }
         let tree = Tree::new("release-pin")?;
-        tree.edit(file, |text| insert_above(text, anchor, RELEASE_PIN))?;
+        tree.edit(file, |text| insert_above(text, anchor, &pin))?;
         let verdict = tree.parity()?;
         tree.finish()?;
         assert_eq!(
