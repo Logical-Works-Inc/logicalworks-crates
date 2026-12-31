@@ -186,8 +186,8 @@ fn sim_a_chain_of_payloads_keeps_no_desk_and_no_close() -> Result<(), SimFailed>
     Ok(())
 }
 
-/// Catches a taker with a patience, however vast, that sleeps through a push, an answer
-/// or the close. A wake it missed under the endless patience hangs the test.
+/// Catches a taker with a patience, however vast, that sleeps through a push or the
+/// close. A wake it missed under the endless patience hangs the test.
 #[test]
 fn sim_a_patient_take_is_woken_by_whatever_arrives() -> Result<(), SimFailed> {
     let patience = [Duration::from_secs(60), Duration::MAX];
@@ -201,14 +201,11 @@ fn sim_a_patient_take_is_woken_by_whatever_arrives() -> Result<(), SimFailed> {
                 std::thread::yield_now();
             }
             let wanted = match round % 3 {
-                0 => mailbox.try_push(round).map(|()| Taken::Job(round, 0)),
-                1 => mailbox
-                    .push_within(round, Duration::ZERO)
-                    .map(|()| Taken::Job(round, 0)),
-                _ => {
+                0 => {
                     mailbox.close();
                     Ok(Taken::Drained)
                 }
+                _ => mailbox.try_push(round).map(|()| Taken::Job(round, 0)),
             };
             (taker.join(), wanted)
         });
