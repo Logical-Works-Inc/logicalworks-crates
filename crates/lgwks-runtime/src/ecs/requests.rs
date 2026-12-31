@@ -449,7 +449,6 @@ impl RequestFeed {
             swept,
             tenants,
             panicked,
-            effects: _,
         } = self.host.counts();
         RequestCounts {
             settled,

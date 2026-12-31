@@ -14,6 +14,8 @@ use super::{
 };
 #[cfg(feature = "wire")]
 use super::{resolve_ambiguous_tail, scan, successor_is_complete};
+#[cfg(feature = "wire")]
+use crate::durable::locked::LockedFile;
 
 /// Open (creating) the journal file at `path`, take its exclusive lock, and
 /// refuse one already past [`MAX_JOURNAL_BYTES`].
@@ -22,7 +24,7 @@ use super::{resolve_ambiguous_tail, scan, successor_is_complete};
 /// than getting an unfenced journal. See [`JournalError::Locked`] for
 /// what the lock reaches.
 #[cfg(feature = "wire")]
-fn lock_within_bound(path: &Path) -> Result<std::fs::File, JournalError> {
+fn lock_within_bound(path: &Path) -> Result<LockedFile, JournalError> {
     let file = super::super::held::claim(path)?;
     let file_len = file.metadata().map_err(JournalError::Storage)?.len();
     if file_len > MAX_JOURNAL_BYTES {
@@ -333,7 +335,7 @@ impl FileJournal {
         super::super::continuation::refuse_ambiguous_base(&path)?;
         let mut file = lock_within_bound(&path)?;
         file.seek_read_zero()?;
-        let mut reader = BufReader::new(&mut file);
+        let mut reader = BufReader::new(&mut *file);
         let scanned = scan(&mut reader, MAX_JOURNAL_EVENTS, sealed)?;
         drop(reader);
         // Bound fields one by one rather than destructuring: attributes inside

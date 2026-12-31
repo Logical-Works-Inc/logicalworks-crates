@@ -22,7 +22,7 @@ is refused rather than clobbered.
 ";
 
 /// The `lgwks_runtime` release the scaffold pins, kept beside the workspace's.
-const BOT_VERSION: &str = "0.3.0";
+const BOT_VERSION: &str = "0.3.1";
 
 /// The `lgwks_std` release the scaffold pins, kept beside the workspace's.
 const STD_VERSION: &str = "8.4.0";

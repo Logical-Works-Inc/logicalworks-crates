@@ -82,7 +82,7 @@ Everything outside `script!`, `try_join!`, the `script` module and `lgwks_runtim
 is `#[doc(hidden)]` support code with no compatibility promise. Which release
 carries a symbol is in [`CHANGELOG.md`](../../CHANGELOG.md), with the 3.0.0
 migration notes under [`docs/changelog/`](../../docs/changelog). The minimum
-supported Rust version is 1.100.1.
+supported Rust version is 1.101.0.
 
 ## Boundaries and failure
 

@@ -7,6 +7,7 @@
 
 use std::collections::VecDeque;
 use std::fs::File;
+use std::ops::DerefMut;
 use std::sync::{Arc, Condvar, Mutex};
 use std::task::Waker;
 
@@ -449,7 +450,10 @@ where
     ///
     /// [`std::io::Error`] when the OS refuses to start the thread, which is the one
     /// way a store cannot be made durable at all.
-    pub(crate) fn spawn(file: File, state: S, stalled: bool) -> std::io::Result<Self> {
+    pub(crate) fn spawn<F>(file: F, state: S, stalled: bool) -> std::io::Result<Self>
+    where
+        F: DerefMut<Target = File> + Send + 'static,
+    {
         let slot = Arc::new(Mutex::new(Slot::<S, A>::default()));
         let gate = Arc::new(Mutex::new(Gate { stalled }));
         let signal = Arc::new(Condvar::new());

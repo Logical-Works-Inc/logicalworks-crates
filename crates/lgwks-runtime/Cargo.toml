@@ -1,9 +1,9 @@
 [package]
 name = "lgwks_runtime"
 description = "Resilient workflow orchestration & durable execution on one ECS world: script! flows with bounded fan-out, deadlines, retry budgets, sagas, and agent plan admission."
-version = "0.3.0"
+version = "0.3.1"
 edition = "2024"
-rust-version = "1.100.1"
+rust-version = "1.101.0"
 # Deliberately not the workspace's Apache-2.0: the bot is the artefact the whole
 # estate embeds, so it carries file-level copyleft while its siblings stay
 # permissive. A proprietary consumer is still permitted — MPL-2.0 §3.3 — and
@@ -207,13 +207,12 @@ full = [
 [dependencies]
 # `json`, `hash` and `trace` are the vocabulary every build speaks: JSON for the
 # documents, BLAKE3 for the content identities, and the tracing facade for the
-# diagnostics. `fs-raw` is the file identity the `cas` store knows its document
-# by; its `rustix` was in every build already. Default features are off, so a
+# diagnostics. Default features are off and exactly these three are named, so a
 # process-only consumer compiles no TLS stack, no archive format and no
 # subscriber (#687). `net` adds `lgwks_std/http`, `process` adds
 # `lgwks_std/process`, `ephemeral` adds `lgwks_std/random`, `wire` carries
 # the encoding; each gated module implies the feature it reads through.
-lgwks_std = { workspace = true, default-features = false, features = ["json", "hash", "trace", "random", "fs-raw"] }
+lgwks_std = { workspace = true, default-features = false, features = ["json", "hash", "trace", "random"] }
 # Optional: each driver feature (`tokio-*` and the rest) enables this
 # dependency for its own edge when it is on. The `ecs` substrate needs none of
 # it, so a process-only build compiles no storefront edge at all (#687).

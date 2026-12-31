@@ -18,6 +18,7 @@ use std::path::Path;
 use super::JournalError;
 use super::file::SealOutcome;
 use super::owner::StorageOwner;
+use crate::durable::locked::LockedFile;
 
 #[cfg(not(windows))]
 #[path = "held/advisory.rs"]
@@ -40,10 +41,10 @@ use platform::HeldView;
 ///
 /// [`JournalError::Locked`] when another handle holds the file, and
 /// [`JournalError::Storage`] when the device refuses the open or the lock.
-pub(super) fn claim(path: &Path) -> Result<File, JournalError> {
+pub(super) fn claim(path: &Path) -> Result<LockedFile, JournalError> {
     let file = platform::open(path).map_err(JournalError::Storage)?;
-    match file.try_lock() {
-        Ok(()) => Ok(file),
+    match LockedFile::by(file, File::try_lock) {
+        Ok(file) => Ok(file),
         Err(std::fs::TryLockError::WouldBlock) => {
             let refusal = Err(JournalError::Locked {
                 path: path.display().to_string(),
@@ -62,9 +63,8 @@ pub(super) fn claim(path: &Path) -> Result<File, JournalError> {
 /// The locked file of one open journal: the thread that writes it, and the view
 /// that reads it.
 ///
-/// One type owns both because letting go has an order. On Windows any duplicate of
-/// the handle can unlock the file, a view's included, and an unlock before the last
-/// queued append has run would let a second opener in beside it.
+/// The thread owns the lock, so the file unlocks once the last queued append has run
+/// and never before: an earlier unlock would let a second opener in beside it.
 pub(super) struct HeldFile {
     /// The thread that holds the locked handle, and the one door a write takes.
     storage: StorageOwner<(), SealOutcome>,
@@ -79,7 +79,7 @@ impl HeldFile {
     /// # Errors
     ///
     /// The system's refusal of the view or of the thread.
-    pub(super) fn of(file: File, path: &Path, stalled: bool) -> std::io::Result<Self> {
+    pub(super) fn of(file: LockedFile, path: &Path, stalled: bool) -> std::io::Result<Self> {
         let view = HeldView::of(&file, path)?;
         let storage = StorageOwner::spawn(file, (), stalled)?;
         Ok(Self { storage, view })
@@ -106,14 +106,6 @@ impl HeldFile {
     /// The system's refusal.
     pub(super) fn reader(&self, at: u64) -> std::io::Result<HeldReader> {
         self.view.reader(at)
-    }
-}
-
-impl Drop for HeldFile {
-    /// Every admitted write first, and only then the lock.
-    fn drop(&mut self) {
-        self.storage.finish();
-        platform::release(&self.view);
     }
 }
 

@@ -103,6 +103,7 @@ use std::time::Duration;
 use lgwks_std::hash::Digest;
 use lgwks_std::json::{Deserialize, Serialize};
 
+use crate::durable::locked::LockedFile;
 use crate::journal::owner::lock;
 
 /// The byte width of the store file's header: the magic and the version.
@@ -389,19 +390,18 @@ impl fmt::Debug for TenantStore {
 struct LockGuard {
     /// The open lock file keeping the advisory lock. Held, never written:
     /// its bytes were the stale-lock protocol's, and the protocol is gone.
-    _file: File,
+    _file: LockedFile,
+    /// Declared after the file, so it drops once the file is unlocked.
+    _wake: WakeWaiters,
 }
 
-impl Drop for LockGuard {
-    /// Release the lock by unlocking and closing the file, then wake this
-    /// process's waiters. Unlocking releases the advisory lock on every
-    /// platform this store builds for — including when the holder died, whose
-    /// close the kernel already ran — and the wake only hurries waiters in
-    /// this process; a waiter in another process notices on its next attempt.
+/// Wakes this process's waiters when it drops.
+struct WakeWaiters;
+
+impl Drop for WakeWaiters {
+    /// The wake only hurries waiters in this process; a waiter in another
+    /// process notices on its next attempt.
     fn drop(&mut self) {
-        if let Err(error) = self._file.unlock() {
-            lgwks_std::trace::debug!(%error, "tenant store: the lock file did not unlock; closing it releases the lock");
-        }
         let mut generation = lock(&RELEASES.generation);
         *generation = generation.wrapping_add(1);
         RELEASES.released.notify_all();

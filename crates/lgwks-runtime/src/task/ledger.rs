@@ -371,8 +371,8 @@ impl RunLedger {
         crate::journal::frame::ready_to_append(&mut file, index.committed)
             .map_err(StoreError::storage)?;
         let index = Arc::new(Mutex::new(index));
-        let owner =
-            StorageOwner::spawn(file, Arc::clone(&index), false).map_err(StoreError::storage)?;
+        let owner = StorageOwner::spawn(Box::new(file), Arc::clone(&index), false)
+            .map_err(StoreError::storage)?;
         Ok(Self {
             inner: Arc::new(Inner { owner, path, index }),
         })

@@ -108,13 +108,6 @@ where
     let host = Arc::clone(&edge.host);
     let served = serve_http(edge, wire, stop);
     host.close();
-    let effects = host.counts().effects;
-    lgwks_std::trace::debug!(
-        dispatched = effects.dispatched,
-        answered = effects.answered,
-        refused = effects.refused,
-        "app: the host closed"
-    );
     drop(observing);
     served
 }

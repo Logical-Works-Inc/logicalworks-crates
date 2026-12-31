@@ -11,6 +11,7 @@
 //! | `reopened` | every reopen holds each acknowledged record, repairs nothing, and refuses a second opener while it is held |
 //! | `torn_tails` | a last frame cut at every byte reopens as the frames before it, cut on the disk, and the next append lands there |
 //! | `read_while_appending` | a replay begun before an append yields its own prefix, whatever is read or appended between its steps |
+//! | `a_closed_journal_reopens` | every reopen is let in while other threads start commands |
 //! | `continued` | a sealed journal's successor holds the rest, and a held successor still supersedes its predecessor |
 //!
 //! No file is read through `std::fs` while a journal holds it: on Windows that is
@@ -18,6 +19,10 @@
 
 use std::error::Error;
 use std::path::Path;
+#[cfg(unix)]
+use std::process::Command;
+#[cfg(unix)]
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::task::{Context, Waker};
 
 use lgwks_runtime::journal::{
@@ -26,6 +31,9 @@ use lgwks_runtime::journal::{
 
 use crate::band_family;
 use crate::sim::{self, Band, Sim, rig::ladder};
+
+#[cfg(unix)]
+mod sim_dropped_lock;
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -411,6 +419,60 @@ fn a_locked_successor_too_short_for_the_seal_is_an_error_and_never_an_authority(
         "the uncommitted seal is taken back"
     );
     Ok(())
+}
+
+/// Raised when it drops, so the threads that start commands end however the reopens do.
+#[cfg(unix)]
+struct Raise<'a>(&'a AtomicBool);
+
+#[cfg(unix)]
+impl Drop for Raise<'_> {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Release);
+    }
+}
+
+/// Every reopen is let in, and holds each record, while other threads start commands: a child
+/// holds a copy of each open descriptor from its fork to its exec, and a closed journal's lock is
+/// not in it (#1467).
+#[cfg(unix)]
+#[test]
+fn a_closed_journal_reopens_while_other_threads_start_commands() -> TestResult {
+    sim::assert_replays(Band::new(0, 1), |sim| {
+        let dir = sim.scratch("forked")?;
+        let (records, effects) = (sim.journal_path(&dir, 0), sim.journal_path(&dir, 1));
+        let mut model = Vec::new();
+        let done = AtomicBool::new(false);
+        let start_commands = || -> std::io::Result<()> {
+            while !done.load(Ordering::Acquire) {
+                Command::new("true").status()?;
+            }
+            Ok(())
+        };
+        std::thread::scope(|scope| -> TestResult {
+            let starters: Vec<_> = (0..3).map(|_| scope.spawn(start_commands)).collect();
+            let raise = Raise(&done);
+            for round in 0..400 {
+                let mut journal = RecordJournal::<Bytes>::open(&records)
+                    .map_err(|refusal| format!("reopen {round}: {refusal}"))?;
+                append(sim, &mut journal, &mut model)?;
+                drop(journal);
+                let effect = FileJournal::open(&effects).map(drop);
+                assert!(effect.is_ok(), "reopen {round}: {effect:?}");
+            }
+            drop(raise);
+            for starter in starters {
+                starter
+                    .join()
+                    .map_err(|panic| format!("a starter panicked: {panic:?}"))??;
+            }
+            Ok(())
+        })?;
+        let held = streamed(&RecordJournal::<Bytes>::open(&records)?)?;
+        assert_eq!(held, model, "every record of every round");
+        sim.trace.record_number("forked-records", held.len());
+        Ok(())
+    })
 }
 
 band_family::band_family! {
