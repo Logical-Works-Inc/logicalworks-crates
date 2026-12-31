@@ -18,5 +18,9 @@ pub(crate) fn replace_durably(path: &Path, bytes: &[u8]) -> io::Result<()> {
     lgwks_std::fs::replace(path, bytes).map_err(io::Error::from)
 }
 
+/// The one file lock: journals and the tenant store hold it under `wire`, the
+/// scratch sweep under `process`.
+#[cfg(any(feature = "wire", all(unix, feature = "process")))]
+pub(crate) mod locked;
 #[cfg(test)]
 mod sim_durable;

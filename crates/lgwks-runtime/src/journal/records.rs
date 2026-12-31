@@ -334,7 +334,7 @@ impl<R: Durable> RecordJournal<R> {
         file.seek(SeekFrom::Start(0))
             .map_err(JournalError::Storage)?;
         let generation = is_generation_path(path);
-        let scanned = scan::<R>(&mut BufReader::new(&mut file), generation)?;
+        let scanned = scan::<R>(&mut BufReader::new(&mut *file), generation)?;
         // A generation's name is a claim that a predecessor sealed into it. With no
         // seal at its head, treating it as empty would start a second chain at the
         // genesis beside the one it continues.

@@ -19,7 +19,6 @@ const TAIL: &[u8] = b"in flight";
 /// a drop does before that has happened, and whatever it does after waits for this
 /// step. An unlock on the wrong side lets the open in. No clock takes part.
 ///
-/// Only Windows can fail here: elsewhere the lock ends with the writer's descriptor.
 fn a_drop_keeps_the_lock_for_its_append<H>(
     path: &Path,
     holder: H,
@@ -51,6 +50,48 @@ fn a_drop_keeps_the_lock_for_its_append<H>(
     assert!(bytes.ends_with(TAIL), "the append ran whole: {bytes:?}");
     std::fs::remove_file(path)?;
     Ok(())
+}
+
+/// Drop `holder` while a copy of its locked descriptor is open, and open the file.
+///
+/// A child another thread forks holds such a copy until it execs (#1467).
+fn a_drop_unlocks_beside_a_copy<H>(
+    path: &Path,
+    holder: H,
+    held: impl FnOnce(&H) -> &HeldFile,
+) -> TestResult {
+    let (send, sent) = std::sync::mpsc::sync_channel(1);
+    let copying = held(&holder)
+        .storage()
+        .enqueue_awaiting(move |file, _state| {
+            send.send(file.try_clone()?)
+                .map_err(std::io::Error::other)?;
+            Ok(Stage::Unsynced {
+                answer: SealOutcome::Appended,
+                bytes: 0,
+                settle: Box::new(|_state| {}),
+            })
+        });
+    let copy = sent.recv()?;
+    assert!(
+        matches!(claim(path), Err(JournalError::Locked { .. })),
+        "a second opener got in beside a live journal"
+    );
+    drop(holder);
+    drop(claim(path)?);
+    drop((copying, copy));
+    std::fs::remove_file(path)?;
+    Ok(())
+}
+
+#[test]
+fn a_closed_journal_opens_beside_a_copy_of_its_descriptor() -> TestResult {
+    let path = scratch("copied-records")?;
+    let journal = RecordJournal::<u64>::open(&path)?;
+    a_drop_unlocks_beside_a_copy(&path, journal, |journal| &journal.held)?;
+    let path = scratch("copied-effects")?;
+    let journal = FileJournal::open(&path)?;
+    a_drop_unlocks_beside_a_copy(&path, journal, |journal| &journal.held)
 }
 
 #[test]

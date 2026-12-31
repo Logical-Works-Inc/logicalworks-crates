@@ -3,6 +3,7 @@
 //! parent, which only start this loop and talk to it through the slot (#1041).
 
 use std::fs::File;
+use std::ops::DerefMut;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -20,7 +21,7 @@ use super::{
 /// performed: the bytes it would have written are the ones an acknowledgment may
 /// already name.
 pub(super) fn serve<S, A>(
-    mut file: File,
+    mut file: impl DerefMut<Target = File>,
     mut state: S,
     slot: Arc<Mutex<Slot<S, A>>>,
     gate: Arc<Mutex<Gate>>,

@@ -45,6 +45,7 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use super::start::KernelWide;
+use crate::durable::locked::LockedFile;
 use std::time::{Duration, Instant, SystemTime};
 
 /// The prefix of one supervising process's root of child directories.
@@ -172,7 +173,7 @@ struct Root {
     /// `lgwks-tmp-<16 hex>` under the temp dir it was opened in.
     path: PathBuf,
     /// The `.owner` file whose exclusive lock says this process lives.
-    owner: File,
+    owner: LockedFile,
     /// Child directories under it not yet dropped.
     live: usize,
 }
@@ -268,7 +269,7 @@ impl Drop for Scanning {
 /// machine scans it meanwhile.
 struct ScanClaim {
     /// The shared dir's stamp, locked; `None` for a private dir.
-    _stamp: Option<File>,
+    _stamp: Option<LockedFile>,
 }
 
 /// The sweep a running group's driver makes from its exit poll: due at most
@@ -356,7 +357,7 @@ fn may_scan(dir: &Path, stamp: &str, now: SystemTime) -> Option<ScanClaim> {
 /// stepped back). A win stamps `now`. A stamp another process holds, or one
 /// that cannot be opened, locked or stamped, is not won: the next interval
 /// tries again, and one stamp file is all the scan ever leaves.
-fn claim(path: &Path, now: SystemTime) -> Option<File> {
+fn claim(path: &Path, now: SystemTime) -> Option<LockedFile> {
     let (stamp, fresh) = match fs::OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -377,10 +378,10 @@ fn claim(path: &Path, now: SystemTime) -> Option<File> {
             return None;
         }
     };
-    if stamp.try_lock().is_err() {
+    let Ok(stamp) = LockedFile::by(stamp, File::try_lock) else {
         // Another process is deciding or scanning: this interval is its.
         return None;
-    }
+    };
     let due = fresh
         || match stamp.metadata().and_then(|meta| meta.modified()) {
             Ok(last) => match now.duration_since(last) {
@@ -484,12 +485,11 @@ fn sweeps_roots(parent: &Path, due: bool, now: SystemTime) -> Option<ScanClaim> 
 /// Create a fresh root under `parent`, named by 64 random bits (INV-BOT-116),
 /// holding its owner lock. The lock, not the name, says whether its owner lives;
 /// `create_dir` refuses a name that exists, so a collision is an error.
-fn open_root(parent: &Path) -> io::Result<(PathBuf, File)> {
+fn open_root(parent: &Path) -> io::Result<(PathBuf, LockedFile)> {
     let unique = lgwks_std::random::bytes::<8>().map_err(io::Error::other)?;
     let root = parent.join(format!("{ROOT_PREFIX}{:016x}", u64::from_be_bytes(unique)));
     fs::create_dir(&root)?;
-    let owner = File::create(root.join(OWNER))?;
-    owner.lock()?;
+    let owner = LockedFile::by(File::create(root.join(OWNER))?, File::lock)?;
     Ok((root, owner))
 }
 
@@ -545,7 +545,10 @@ fn sweep_dead_roots(
                 false
             }
         };
-        if idle && owner.try_lock().is_ok() && fs::remove_dir_all(&path).is_ok() {
+        if idle
+            && let Ok(_dead) = LockedFile::by(owner, File::try_lock)
+            && fs::remove_dir_all(&path).is_ok()
+        {
             removed = removed.saturating_add(1);
         }
     }

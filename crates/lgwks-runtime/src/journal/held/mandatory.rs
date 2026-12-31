@@ -3,6 +3,7 @@
 
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom};
+#[cfg(windows)]
 use std::os::windows::fs::FileExt as _;
 use std::path::Path;
 
@@ -35,8 +36,8 @@ pub(super) fn open(path: &Path) -> std::io::Result<File> {
 /// one, and offers no way to write, so the storage owner stays the only writer.
 ///
 /// The lock belongs to the file object, which lives until its last duplicate
-/// closes. A replay that outlives its journal holds one, so [`release`] unlocks the
-/// file by name instead of leaving that to the last close.
+/// closes. A replay that outlives its journal holds one, and the file still opens:
+/// the storage owner's [`LockedFile`](crate::durable::locked::LockedFile) unlocks it.
 pub(in crate::journal) struct HeldView {
     /// The duplicate of the locked handle.
     file: File,
@@ -68,15 +69,6 @@ impl HeldView {
     /// The system's refusal to duplicate the handle.
     pub(in crate::journal) fn reader(&self, at: u64) -> std::io::Result<HeldReader> {
         self.file.try_clone().map(|file| HeldReader { file, at })
-    }
-}
-
-/// Unlock the file for the next opener, through any duplicate of the locked handle.
-///
-/// [`super::HeldFile`] is the one caller, once nothing is left to write.
-pub(super) fn release(view: &HeldView) {
-    if let Err(error) = view.file.unlock() {
-        lgwks_std::trace::debug!(%error, "release: the journal did not unlock; closing its last handle releases it");
     }
 }
 
@@ -150,7 +142,9 @@ pub(in crate::journal) fn append_at(
             }
         };
         at = at.saturating_add(u64::saturating_from(written));
-        rest = rest.get(written..).unwrap_or_default();
+        rest = rest.get(written..).ok_or_else(|| {
+            std::io::Error::other("the device reports more bytes than it was given")
+        })?;
     }
     Ok(())
 }
