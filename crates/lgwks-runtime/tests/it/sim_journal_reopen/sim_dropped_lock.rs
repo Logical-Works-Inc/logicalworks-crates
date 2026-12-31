@@ -10,6 +10,7 @@ use std::time::Duration;
 use lgwks_runtime::journal::{ContinuationPolicy, FileJournal, JournalError, RecordJournal};
 use lgwks_runtime::tenant_store::{TenantStore, TenantStoreError};
 
+use super::Raise;
 use crate::sim::{self, Band};
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -28,8 +29,9 @@ fn under_commands(story: impl FnOnce() -> TestResult) -> TestResult {
             Ok(())
         };
         let starters: Vec<_> = (0..3).map(|_| scope.spawn(start)).collect();
+        let raise = Raise(&done);
         let told = story().map_err(|error| error.to_string());
-        done.store(true, Ordering::Release);
+        drop(raise);
         for starter in starters {
             starter.join().map_err(sim::panicked)??;
         }
