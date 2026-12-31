@@ -313,6 +313,18 @@ mod sim_sqlite_first_open;
 /// The parity gate and the local runner over a tree whose workflows pin no nightly.
 #[cfg(unix)]
 mod sim_toolchain_gate;
+/// The `hosted-rust` action's kept toolchain: which entry a job names, and what a restore exports.
+#[cfg(unix)]
+mod sim_toolchain_kept;
+/// Every step that reads rustup, with a counting download server behind it.
+#[cfg(unix)]
+mod sim_toolchain_kept_autoinstall;
+/// The same steps against a cut-short restore and a runner with no entry.
+#[cfg(unix)]
+mod sim_toolchain_kept_hostile;
+/// The kept entry under the cache pruner, a dead restore and forged inputs.
+#[cfg(unix)]
+mod sim_toolchain_kept_worst;
 /// The `hosted-rust` action's resolve and install steps once the nightly is named in `rust-toolchain.toml` alone.
 #[cfg(unix)]
 mod sim_toolchain_resolve;
