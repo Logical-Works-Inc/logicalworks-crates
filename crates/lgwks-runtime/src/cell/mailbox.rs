@@ -80,6 +80,17 @@ pub(crate) enum PushRefused<J> {
     Poisoned(J),
 }
 
+/// What a wait for one job came to.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Taken<J> {
+    /// The oldest job, and how many pushes the full mailbox refused since the last take.
+    Job(J, u64),
+    /// No job came in time.
+    Late,
+    /// The mailbox is closed and drained.
+    Drained,
+}
+
 impl<J> Mailbox<J> {
     /// A mailbox holding at most `bound` jobs, and at least one.
     pub(crate) fn new(bound: usize) -> Self {
@@ -125,14 +136,7 @@ impl<J> Mailbox<J> {
     ///
     /// [`PushRefused`] carrying the job back.
     pub(crate) fn try_push(&self, job: J) -> Result<(), PushRefused<J>> {
-        let Some(mut inner) = self.lock() else {
-            lgwks_std::trace::debug!(bound = self.bound, "cell: a push met a poisoned mailbox");
-            return Err(PushRefused::Poisoned(job));
-        };
-        if inner.closed {
-            lgwks_std::trace::debug!(bound = self.bound, "cell: a push met a closed mailbox");
-            return Err(PushRefused::Closed(job));
-        }
+        let (mut inner, job) = self.open(job)?;
         let held = self.held(&inner);
         if held.saturating_add(inner.waiting.len()) >= self.bound {
             inner.full = inner.full.saturating_add(1);
@@ -140,12 +144,30 @@ impl<J> Mailbox<J> {
             return Err(PushRefused::Full(job));
         }
         inner.queue.push_back(job);
+        self.ring(inner);
+        Ok(())
+    }
+
+    /// Lock the mailbox for a push of `job`, unless it is closed or poisoned.
+    fn open(&self, job: J) -> Result<(MutexGuard<'_, Inner<J>>, J), PushRefused<J>> {
+        let Some(inner) = self.lock() else {
+            lgwks_std::trace::debug!(bound = self.bound, "cell: a push met a poisoned mailbox");
+            return Err(PushRefused::Poisoned(job));
+        };
+        if inner.closed {
+            lgwks_std::trace::debug!(bound = self.bound, "cell: a push met a closed mailbox");
+            return Err(PushRefused::Closed(job));
+        }
+        Ok((inner, job))
+    }
+
+    /// Unlock the mailbox after a push, and wake one taker when any is parked.
+    fn ring(&self, inner: MutexGuard<'_, Inner<J>>) {
         let parked = inner.parked > 0;
         drop(inner);
         if parked {
             self.work.notify_one();
         }
-        Ok(())
     }
 
     /// Queue `job`, waiting at most `patience` for room, behind the answers that came
@@ -262,20 +284,9 @@ impl<J> Mailbox<J> {
         job: J,
         put: impl FnOnce(&mut Inner<J>, J),
     ) -> Result<(), PushRefused<J>> {
-        let Some(mut inner) = self.lock() else {
-            lgwks_std::trace::debug!(bound = self.bound, "cell: a refusal met a poisoned mailbox");
-            return Err(PushRefused::Poisoned(job));
-        };
-        if inner.closed {
-            lgwks_std::trace::debug!(bound = self.bound, "cell: a refusal met a closed mailbox");
-            return Err(PushRefused::Closed(job));
-        }
+        let (mut inner, job) = self.open(job)?;
         put(&mut inner, job);
-        let parked = inner.parked > 0;
-        drop(inner);
-        if parked {
-            self.work.notify_one();
-        }
+        self.ring(inner);
         Ok(())
     }
 
@@ -380,7 +391,7 @@ impl<J> Mailbox<J> {
             if inner.closed {
                 return Ok(false);
             }
-            inner = self.park(inner)?;
+            inner = self.park(inner, None)?;
         }
     }
 
@@ -403,41 +414,61 @@ impl<J> Mailbox<J> {
     ///
     /// [`CellError::Poisoned`] on a poisoned lock.
     pub(crate) fn take_one_counted(&self) -> Result<Option<(J, u64)>, CellError> {
+        Ok(match self.take_within(None)? {
+            Taken::Job(job, full) => Some((job, full)),
+            Taken::Late | Taken::Drained => None,
+        })
+    }
+
+    /// Take the oldest job, waiting at most `patience` while there are none, or as
+    /// long as it takes with `None`. A job already queued is taken whatever the patience.
+    ///
+    /// # Errors
+    ///
+    /// [`CellError::Poisoned`] on a poisoned lock.
+    pub(super) fn take_within(&self, patience: Option<Duration>) -> Result<Taken<J>, CellError> {
+        let ends = patience.and_then(|patience| Instant::now().checked_add(patience));
         let Some(mut inner) = self.lock() else {
             lgwks_std::trace::warn!(bound = self.bound, "cell: a taker met a poisoned mailbox");
             return Err(CellError::Poisoned { what: "mailbox" });
         };
         loop {
             if let Some(job) = inner.queue.pop_front() {
-                return Ok(Some((job, core::mem::take(&mut inner.full))));
+                return Ok(Taken::Job(job, core::mem::take(&mut inner.full)));
             }
             if inner.closed {
-                return Ok(None);
+                return Ok(Taken::Drained);
             }
-            inner = self.park(inner)?;
+            let left = ends.map(|ends| ends.saturating_duration_since(Instant::now()));
+            if left.is_some_and(|left| left.is_zero()) {
+                return Ok(Taken::Late);
+            }
+            inner = self.park(inner, left)?;
         }
     }
 
-    /// Wait on the work bell, counted as parked while waiting. A taker rechecks the
-    /// queue under the lock on waking, so a ring it missed cannot strand a job.
+    /// Wait on the work bell, at most `left` when that is given, counted as parked while
+    /// waiting. A taker rechecks the queue under the lock on waking, so a ring it missed
+    /// cannot strand a job.
     fn park<'lock>(
         &self,
         mut inner: MutexGuard<'lock, Inner<J>>,
+        left: Option<Duration>,
     ) -> Result<MutexGuard<'lock, Inner<J>>, CellError> {
         inner.parked = inner.parked.saturating_add(1);
-        match self.work.wait(inner) {
-            Ok(mut woke) => {
-                woke.parked = woke.parked.saturating_sub(1);
-                Ok(woke)
+        let broke = |error: &dyn std::fmt::Display| {
+            lgwks_std::trace::warn!(%error, "cell: the mailbox broke under a parked taker");
+            CellError::Poisoned { what: "mailbox" }
+        };
+        let mut woke = match left {
+            Some(left) => {
+                let woke = self.work.wait_timeout(inner, left);
+                woke.map_err(|error| broke(&error))?.0
             }
-            Err(_) => {
-                lgwks_std::trace::warn!(
-                    bound = self.bound,
-                    "cell: the mailbox broke under a parked taker"
-                );
-                Err(CellError::Poisoned { what: "mailbox" })
-            }
-        }
+            None => self.work.wait(inner).map_err(|error| broke(&error))?,
+        };
+        woke.parked = woke.parked.saturating_sub(1);
+        Ok(woke)
     }
 
     /// Refuse every later submitter and wake every waiter; queued jobs still

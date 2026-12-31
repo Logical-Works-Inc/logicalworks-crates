@@ -9,7 +9,7 @@
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{RecvTimeoutError, sync_channel};
+use std::sync::mpsc::RecvTimeoutError;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -18,7 +18,6 @@ use lgwks_std::seeded::{DrawError, Seeded};
 use super::{CellHost, HostCore};
 use crate::cell::mailbox::Mailbox;
 use crate::cell::shard::Shard;
-use crate::cell::supervisor::Reaper;
 use crate::cell::worker::{Desk, Job};
 use crate::cell::{
     CHECKPOINT_EVERY, CRASH_WINDOW, Cell, CellError, CellRefused, Delivery, DynHost, Effect,
@@ -27,21 +26,10 @@ use crate::cell::{
 use crate::clock::Clock;
 use crate::ecs::{MAX_TENANTS, Response};
 
-/// How long a simulation waits for something that must happen. One that passes
-/// never waits this long.
-const SAFETY: Duration = Duration::from_secs(20);
+mod sim_letting_go;
 
 /// The next stamp.
 static STAMPS: AtomicU64 = AtomicU64::new(1_000);
-
-/// What a panic's payload counts as it is freed.
-struct Freed(Arc<AtomicU64>);
-
-impl Drop for Freed {
-    fn drop(&mut self) {
-        self.0.fetch_add(1, Ordering::Relaxed);
-    }
-}
 
 /// Which of a state's own methods panics.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -96,18 +84,6 @@ impl Drop for Counted {
     }
 }
 
-/// A panic's payload whose own drop panics, once, with another, unless the thread
-/// is unwinding. The flag says whether this one still will.
-struct Grenade(bool);
-
-impl Drop for Grenade {
-    fn drop(&mut self) {
-        if self.0 && !std::thread::panicking() {
-            std::panic::resume_unwind(Box::new(Self(false)));
-        }
-    }
-}
-
 /// What a message does.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Act {
@@ -127,8 +103,6 @@ pub(crate) enum Act {
     Stamp,
     /// Set a trap and answer the count.
     Set(Trap),
-    /// Panic with a value whose own drop panics.
-    Grenade,
 }
 
 /// One message.
@@ -176,7 +150,6 @@ impl Cell for Counter {
                 assert_ne!(state.n, 1_000_000, "the handler panics half way");
             }
             Act::Set(trap) => state.trap = trap,
-            Act::Grenade => std::panic::resume_unwind(Box::new(Grenade(true))),
             Act::Serve(mask) => {
                 state.n = state.n.saturating_add(1);
                 for place in 0..3_u8 {
@@ -596,22 +569,6 @@ fn a_dropped_state_that_panics_ends_no_message() -> Result<(), SimFailed> {
     }
 }
 
-/// A payload whose drop panics is dropped on a thread of its own, so it ends the worker it was raised on and no other.
-#[test]
-fn a_payload_whose_drop_panics_does_not_reach_the_supervisor() -> Result<(), SimFailed> {
-    let sim = Sim::new(1, 8)?;
-    sim.ask("t", Act::Bump, 200, 1)?;
-    for _ in 0..5 {
-        sim.ask("t", Act::Grenade, 500, 0)?;
-        sim.ask("t", Act::Read, 200, 1)?;
-        sim.ask("neighbour", Act::Read, 200, 0)?;
-    }
-    match sim.host.counts().panicked {
-        5 => Ok(()),
-        _ => broke("a payload ended another worker"),
-    }
-}
-
 /// A clone that always panics costs a worker for each doubling of the log, and the
 /// tenant is served throughout.
 #[test]
@@ -669,26 +626,6 @@ fn a_quarantined_tenants_answers_are_kept() -> Result<(), SimFailed> {
     }
     sim.ask("bad", Act::Read, 200, 5)?;
     sim.ask("bad", Act::Read, 200, 5)
-}
-
-/// Every payload that is not text is freed while the host serves.
-#[test]
-fn a_payload_is_freed_while_the_host_serves() -> Result<(), SimFailed> {
-    let freed = Arc::new(AtomicU64::new(0));
-    let mut reaper = Reaper::default();
-    for _ in 0..50 {
-        reaper.reap(Some(Box::new(Freed(Arc::clone(&freed)))));
-    }
-    let began = std::time::Instant::now();
-    while freed.load(Ordering::Relaxed) < 50 {
-        if began.elapsed() > SAFETY {
-            return broke("a payload was kept");
-        }
-        reaper.reap(None);
-        std::thread::yield_now();
-    }
-    reaper.finish();
-    Ok(())
 }
 
 /// An evicted state is dropped apart from the message that evicted it, so its own
@@ -760,72 +697,6 @@ fn a_close_with_crashes_queued_answers_every_job() -> Result<(), SimFailed> {
         if slot.wait_blocking()?.status() != expected {
             return broke("a job queued before the close was not served");
         }
-    }
-    Ok(())
-}
-
-/// A runner that takes the host's last handle and drops it on the worker.
-struct LastHandle {
-    /// The handle, put here once the host has started.
-    host: Mutex<Option<CellHost<Counter>>>,
-    /// Told once the drop has returned.
-    left: std::sync::mpsc::SyncSender<()>,
-    /// Times the runner was closed.
-    closed: Arc<AtomicU64>,
-}
-
-impl EffectRunner for LastHandle {
-    fn run(&self, outbox: &mut Outbox) -> Delivery {
-        while outbox.next().is_some() {}
-        let last = match self.host.lock() {
-            Ok(mut host) => host.take(),
-            Err(_) => None,
-        };
-        drop(last);
-        if self.left.try_send(()).is_err() {
-            lgwks_std::trace::warn!("sim_supervisor: the test left");
-        }
-        outbox.delivery()
-    }
-
-    fn close(&self) {
-        self.closed.fetch_add(1, Ordering::Relaxed);
-    }
-}
-
-/// A worker that drops the last handle of its own host does not wait on itself.
-#[test]
-fn a_host_dropped_on_its_own_worker_returns_and_still_closes() -> Result<(), SimFailed> {
-    let (left, gone) = sync_channel(1);
-    let closed = Arc::new(AtomicU64::new(0));
-    let runner = Arc::new(LastHandle {
-        host: Mutex::new(None),
-        left,
-        closed: Arc::clone(&closed),
-    });
-    let erased: Arc<dyn EffectRunner> = Arc::<LastHandle>::clone(&runner);
-    let host = CellHost::start(Counter, erased, 1, 8)?;
-    let slot = Arc::new(ReplySlot::new());
-    let message = Msg {
-        tenant: "t".into(),
-        act: Act::Bump,
-    };
-    match runner.host.lock() {
-        Ok(mut place) => {
-            // Submitted under the lock, so the worker finds the handle there.
-            host.try_submit("t", message, Arc::clone(&slot))?;
-            *place = Some(host);
-        }
-        Err(_) => return broke("the runner's lock broke"),
-    }
-    gone.recv_timeout(SAFETY).map_err(SimFailed::Waited)?;
-    agree("the last message", slot.wait_blocking()?, 200, 1)?;
-    let began = std::time::Instant::now();
-    while closed.load(Ordering::Relaxed) == 0 {
-        if began.elapsed() > SAFETY {
-            return broke("the runner was never closed");
-        }
-        std::thread::yield_now();
     }
     Ok(())
 }

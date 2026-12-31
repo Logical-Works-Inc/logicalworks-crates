@@ -174,6 +174,28 @@ fn sim_wide_a_listing_reads_back_name_by_name() -> Outcome {
     Ok(())
 }
 
+/// Catches a step to the next entry that is followed to anything but an entry: every
+/// step inside the answer, onto its end, past it, and the largest there are.
+#[test]
+fn sim_wide_a_listing_step_reaches_an_entry_or_is_refused() -> Outcome {
+    let names = ["one", "two"].map(|name| name.encode_utf16().collect::<Vec<u16>>());
+    let whole = listing(&names)?;
+    assert_eq!(whole.len(), 160, "two entries of 80 bytes");
+    let [one, two] = ["one", "two"].map(|name| Some(name.to_owned()));
+    for step in (0..=240).chain([i32::MAX.unsigned_abs(), u32::MAX]) {
+        let mut answer = whole.clone();
+        answer.splice(0..4, step.to_le_bytes());
+        let read = offered(&answer).map_err(|error| error.kind());
+        let want = match step {
+            0 => Ok(vec![one.clone()]),
+            80 => Ok(vec![one.clone(), two.clone()]),
+            _ => Err(io::ErrorKind::InvalidData),
+        };
+        assert_eq!(read, want, "a step of {step}");
+    }
+    Ok(())
+}
+
 /// The bytes of a reparse point: `tag`, then its body.
 fn point(tag: u32, body: &[u8]) -> Result<Vec<u8>, std::num::TryFromIntError> {
     let mut bytes = tag.to_le_bytes().to_vec();
@@ -192,13 +214,16 @@ fn link(target: &str, flags: Option<u32>) -> Result<Vec<u8>, std::num::TryFromIn
     for size in [shown.len(), stored.len(), 0, shown.len()] {
         body.extend(u16::try_from(size)?.to_le_bytes());
     }
-    body.extend(flags.map(u32::to_le_bytes).unwrap_or_default());
-    if flags.is_none() {
-        body.truncate(8);
-    }
+    let tag = match flags {
+        Some(flags) => {
+            body.extend(flags.to_le_bytes());
+            0xA000_000C
+        }
+        None => 0xA000_0003,
+    };
     body.extend(shown);
     body.extend(stored);
-    point(flags.map_or(0xA000_0003, |_| 0xA000_000C), &body)
+    point(tag, &body)
 }
 
 /// Catches the printed name read for the stored one, the kernel's prefix left
@@ -262,8 +287,10 @@ fn sim_wide_a_damaged_answer_is_refused_or_reads_inside_itself() -> Outcome {
             if let Err(error) = read {
                 assert_eq!(error.kind(), io::ErrorKind::InvalidData, "seed {seed:#x}");
             }
-            let found = target(&damaged).map_or(0, |units| units.len() * 2);
-            assert!(found <= damaged.len(), "seed {seed:#x}: inside the answer");
+            if let Ok(units) = target(&damaged) {
+                let found = units.len() * 2;
+                assert!(found <= damaged.len(), "seed {seed:#x}: inside the answer");
+            }
         }
     }
     Ok(())

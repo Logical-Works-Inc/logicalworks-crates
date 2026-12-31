@@ -6,27 +6,32 @@
 //! The supervisor joins the dead thread and seats a new one at the same desk, so
 //! the tenants, the queue and the message in service are never lost. While the
 //! host serves, no code of a tenant's runs on this thread, and nothing here
-//! catches a panic. That includes the drop of a panic's payload: one that is not
-//! text is dropped on a thread of its own ([`Reaper`]).
+//! catches a panic. That includes the drop of a panic's payload: the next worker
+//! at the desk frees it, so a drop that blocks holds up that desk alone. What a drop
+//! that panics raises waits for the close, so no chain of them keeps a desk from serving.
+//! A close follows a chain for [`LAST_TRIES`] drops, then keeps what is left for good: one
+//! more drop would panic in the caller that closes the host.
 //!
 //! A thread the system refuses comes back the same way, since the refused closure
-//! drops its seat. It is tried again after a pause until the host closes, while
-//! its jobs wait and a full mailbox answers `503`.
+//! drops its seat. It is tried again after a pause, while its jobs wait and a full
+//! mailbox answers `503`; once the host closes, for [`LAST_TRIES`] in a row at most.
+//! A seat rests alone: the dead at other desks are replaced meanwhile.
 
 use std::any::Any;
-use std::collections::VecDeque;
+use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::{SyncSender, sync_channel};
-use std::sync::{Arc, Mutex};
 use std::thread::{Builder, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use super::Cell;
-use super::mailbox::{Mailbox, PushRefused};
+use super::mailbox::{Mailbox, PushRefused, Taken};
 use super::worker::Desk;
 
 #[cfg(test)]
 mod sim_refused;
+#[cfg(test)]
+mod sim_resting;
 
 /// The pause after the first refused thread. It doubles with each refusal in a
 /// row, up to [`LONGEST_PAUSE`].
@@ -36,12 +41,9 @@ const FIRST_PAUSE: Duration = Duration::from_millis(5);
 /// most this much of one.
 const LONGEST_PAUSE: Duration = Duration::from_millis(320);
 
-/// The most payloads dropped at once. A drop that blocks holds one of these.
-const MAX_REAPING: usize = 4;
-
-/// Rounds of dropping at the close. A payload takes one more for each time its
-/// drop panics with another, and one that never stops is given up on.
-const LAST_ROUNDS: u32 = 8;
+/// Threads in a row that were refused, about 2.5 s of pauses, or that one payload's drop
+/// ended, before a close gives up on it.
+const LAST_TRIES: u32 = 14;
 
 /// What a panic carried. Its drop may be the tenant's own code.
 pub(super) type Payload = Box<dyn Any + Send>;
@@ -52,7 +54,9 @@ struct Left<C: Cell> {
     worker: usize,
     /// The desk, when it still needs a worker; `None` when it is finished.
     desk: Option<Desk<C>>,
-    /// Threads refused in a row for it.
+    /// What the seat still had to free, when no thread took it.
+    spent: Option<Payload>,
+    /// Threads in a row that were refused, or ended by `spent`.
     refused: u32,
 }
 
@@ -66,21 +70,27 @@ struct Seat<C: Cell> {
     worker: usize,
     /// The desk; taken once its mailbox is closed and drained.
     desk: Option<Desk<C>>,
-    /// Threads refused in a row for this seat; zero once one has started.
+    /// What the last panic here carried, for the next thread to free.
+    spent: Option<Payload>,
+    /// Threads in a row that were refused, or ended by `spent`; zero once one serves.
     refused: u32,
     /// The supervisor's queue.
     reports: Reports<C>,
 }
 
 impl<C: Cell> Seat<C> {
-    /// Serve the desk until its mailbox is closed and drained.
+    /// Free what the last panic carried, then serve the desk until its mailbox is
+    /// closed and drained. A drop that panics ends this thread, and counts as a refusal:
+    /// one that never stops may not hold a close.
     fn serve(mut self) {
+        self.spent = None;
         self.refused = 0;
         if let Some(desk) = self.desk.as_mut() {
             desk.serve();
         }
         // Finished, not dead: the tenants go here, with this thread.
-        drop(self.desk.take());
+        let finished = self.desk.take();
+        drop(finished);
     }
 }
 
@@ -90,6 +100,7 @@ impl<C: Cell> Drop for Seat<C> {
         let left = Left {
             worker: self.worker,
             desk: self.desk.take(),
+            spent: self.spent.take(),
             refused: self.refused,
         };
         match self.reports.try_push(left) {
@@ -108,96 +119,8 @@ impl<C: Cell> Drop for Seat<C> {
     }
 }
 
-/// Drops panics' payloads, each on a thread of its own, since the drop is the
-/// tenant's code: it may block, or panic with another payload.
-#[derive(Default)]
-pub(super) struct Reaper {
-    /// Payloads with no thread yet.
-    waiting: VecDeque<Payload>,
-    /// The threads dropping one, at most [`MAX_REAPING`].
-    live: Vec<JoinHandle<()>>,
-    /// What came out of drops that panicked, tried no further while the host
-    /// serves.
-    spent: Vec<Payload>,
-}
-
-impl Reaper {
-    /// Take in `payload`, collect the threads that are done and start others.
-    pub(super) fn reap(&mut self, payload: Option<Payload>) {
-        self.waiting.extend(payload);
-        let (done, live) = core::mem::take(&mut self.live)
-            .into_iter()
-            .partition(JoinHandle::is_finished);
-        self.live = live;
-        self.collect(done);
-        while self.live.len() < MAX_REAPING {
-            let Some(next) = self.waiting.pop_front() else {
-                return;
-            };
-            // Shared, so a refused thread does not drop the payload here.
-            let shared = Arc::new(Mutex::new(Some(next)));
-            let theirs = Arc::clone(&shared);
-            let started = Builder::new()
-                .name("lgwks-cell-reap".to_owned())
-                .spawn(move || drop(take_payload(&theirs)));
-            match started {
-                Ok(thread) => self.live.push(thread),
-                Err(error) => {
-                    lgwks_std::trace::warn!(%error, "cell: a panic's payload waits for a thread");
-                    self.waiting.extend(take_payload(&shared));
-                    return;
-                }
-            }
-        }
-    }
-
-    /// Join `threads`, keeping what any of them died with.
-    fn collect(&mut self, threads: Vec<JoinHandle<()>>) {
-        for thread in threads {
-            self.spent.extend(join(thread));
-        }
-    }
-
-    /// Drop everything, once the host has closed, still one payload to a thread:
-    /// two drops that panic in one unwind would abort the process. What a drop
-    /// panics with is dropped in the next round.
-    pub(super) fn finish(mut self) {
-        for _ in 0..LAST_ROUNDS {
-            self.reap(None);
-            while !self.live.is_empty() {
-                let live = core::mem::take(&mut self.live);
-                self.collect(live);
-                self.reap(None);
-            }
-            if !self.waiting.is_empty() {
-                // The system refuses even one thread.
-                std::thread::park_timeout(LONGEST_PAUSE);
-            }
-            self.waiting.extend(self.spent.drain(..));
-            if self.waiting.is_empty() {
-                return;
-            }
-        }
-        lgwks_std::trace::warn!(
-            left = self.waiting.len(),
-            "cell: panic payloads could not be dropped on threads of their own"
-        );
-    }
-}
-
-/// Take the payload out of `shared`.
-fn take_payload(shared: &Mutex<Option<Payload>>) -> Option<Payload> {
-    match shared.lock() {
-        Ok(mut payload) => payload.take(),
-        Err(poisoned) => {
-            lgwks_std::trace::warn!("cell: a payload's lock is poisoned");
-            poisoned.into_inner().take()
-        }
-    }
-}
-
 /// Start the supervisor, and through it a worker for each of `desks`. Returns its
-/// handle, and the first refusal when a worker could not start: the caller then
+/// handle, and the first refusal when a thread under it could not start: the caller then
 /// closes the mailboxes and joins.
 ///
 /// # Errors
@@ -230,6 +153,7 @@ fn supervise<C: Cell>(desks: Vec<Desk<C>>, report: &SyncSender<std::io::Result<(
         let hired = hire(Seat {
             worker,
             desk: Some(desk),
+            spent: None,
             refused: 0,
             reports: Arc::clone(&reports),
         });
@@ -244,50 +168,121 @@ fn supervise<C: Cell>(desks: Vec<Desk<C>>, report: &SyncSender<std::io::Result<(
     if report.send(started).is_err() {
         lgwks_std::trace::warn!("cell: nobody waits for the supervisor's report");
     }
-    replace_dead(&reports, threads).finish();
+    replace_dead(&reports, threads, pause);
+}
+
+/// Seats that wait for a thread, each with when it is due; at most one for each worker.
+struct Resting<S> {
+    /// When each is due, and the seat.
+    seats: Vec<(Duration, S)>,
+}
+
+impl<S> Resting<S> {
+    /// How long after `now` the first is due; `None` while none rests.
+    fn patience(&self, now: Duration) -> Option<Duration> {
+        let waits = self.seats.iter().map(|&(due, _)| due.saturating_sub(now));
+        waits.min()
+    }
+
+    /// Take a seat that is due at `now`.
+    fn due(&mut self, now: Duration) -> Option<S> {
+        let at = self.seats.iter().position(|&(due, _)| due <= now)?;
+        Some(self.seats.swap_remove(at).1)
+    }
+}
+
+/// Payloads that no seat holds.
+struct Apart<P> {
+    /// Raised by the drop of another, for the seats that finish to free.
+    aside: Vec<P>,
+    /// Those the close gave up on.
+    unfreed: Vec<P>,
+}
+
+impl<P> Apart<P> {
+    /// What the next thread of a seat frees. `spent` is what the seat came back with after
+    /// `tries` in a row, `open` whether its desk still needs a worker, and `ran` whether
+    /// its last thread started.
+    ///
+    /// A desk that serves frees one payload and never what that one raised, so no chain
+    /// keeps it from serving. A finished seat takes one after another until none is left.
+    fn next(&mut self, mut spent: Option<P>, tries: &mut u32, open: bool, ran: bool) -> Option<P> {
+        let raised = open && ran && *tries > 0;
+        self.aside.extend(spent.take_if(|_| raised));
+        if open || (spent.is_some() && *tries < LAST_TRIES) {
+            return spent;
+        }
+        self.unfreed.extend(spent);
+        let started = core::mem::take(tries) < LAST_TRIES || ran;
+        started.then(|| self.aside.pop()).flatten()
+    }
 }
 
 /// Join each worker that leaves and seat another at a desk not yet finished,
-/// until every one is. Returns the reaper of what they died with.
-fn replace_dead<C: Cell>(reports: &Reports<C>, mut threads: Vec<Option<JoinHandle<()>>>) -> Reaper {
-    let mut reaper = Reaper::default();
+/// until every one is; `pause` says how long a refused seat rests. Returns the payloads
+/// that no thread could free, which are never dropped.
+fn replace_dead<C: Cell>(
+    reports: &Reports<C>,
+    mut threads: Vec<Option<JoinHandle<()>>>,
+    pause: fn(u32) -> Duration,
+) -> core::mem::ManuallyDrop<Apart<Payload>> {
     let mut open = threads.len();
+    let (aside, unfreed) = (Vec::new(), Vec::new());
+    let mut apart = core::mem::ManuallyDrop::new(Apart { aside, unfreed });
+    let began = Instant::now();
+    let mut resting: Resting<Seat<C>> = Resting { seats: Vec::new() };
     while open > 0 {
-        let left = match reports.take_one() {
-            Ok(Some(left)) => left,
-            Ok(None) => return reaper,
+        while let Some(seat) = resting.due(began.elapsed()) {
+            let place = threads.get_mut(seat.worker);
+            if let (Ok(thread), Some(place)) = (hire(seat), place) {
+                *place = Some(thread);
+            }
+        }
+        let mut left = match reports.take_within(resting.patience(began.elapsed())) {
+            Ok(Taken::Job(left, _full)) => left,
+            Ok(Taken::Late) => continue,
+            Ok(Taken::Drained) => break,
             Err(error) => {
                 lgwks_std::trace::warn!(%error, "cell: the supervisor stops on a broken queue");
-                return reaper;
+                break;
             }
         };
-        let place = threads.get_mut(left.worker);
-        reaper.reap(place.and_then(Option::take).and_then(join));
-        let Some(desk) = left.desk else {
-            open = open.saturating_sub(1);
-            continue;
-        };
-        if left.refused == 0 {
+        let thread = threads.get_mut(left.worker).and_then(Option::take);
+        let ran = thread.is_some();
+        let spent = thread.and_then(join).or(left.spent);
+        if left.refused == 0
+            && let Some(desk) = left.desk.as_ref()
+        {
             desk.core.panicked.fetch_add(1, Ordering::Relaxed);
-        } else if desk.core.closed.load(Ordering::Acquire) {
-            open = open.saturating_sub(1);
-            desk.abandon();
-            continue;
-        } else {
-            // Woken early, it only tries early.
-            std::thread::park_timeout(pause(left.refused));
         }
-        let hired = hire(Seat {
+        let closed = |desk: &mut Desk<C>| desk.core.closed.load(Ordering::Acquire);
+        if left.refused >= LAST_TRIES
+            && let Some(desk) = left.desk.take_if(closed)
+        {
+            desk.abandon();
+        }
+        let spent = apart.next(spent, &mut left.refused, left.desk.is_some(), ran);
+        if left.desk.is_none() && spent.is_none() {
+            open = open.saturating_sub(1);
+            continue;
+        }
+        let rest = if ran || left.refused == 0 {
+            Duration::ZERO
+        } else {
+            pause(left.refused)
+        };
+        let seat = Seat {
             worker: left.worker,
-            desk: Some(desk),
+            desk: left.desk,
+            spent,
             refused: left.refused,
             reports: Arc::clone(reports),
-        });
-        if let (Ok(thread), Some(place)) = (hired, threads.get_mut(left.worker)) {
-            *place = Some(thread);
-        }
+        };
+        let due = began.elapsed().saturating_add(rest);
+        resting.seats.push((due, seat));
     }
-    reaper
+    lgwks_std::trace::debug!(kept = apart.unfreed.len(), "cell: every desk is done");
+    apart
 }
 
 /// The pause after `refused` refusals in a row.

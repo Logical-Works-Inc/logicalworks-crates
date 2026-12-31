@@ -40,6 +40,17 @@ struct Till {
 }
 
 impl Till {
+    /// A till, the gate its asks wait at, and what it ran.
+    fn gated() -> (Arc<Self>, Arc<Gate>, Ran) {
+        let (gate, ran) = (Arc::new(Gate::default()), Ran::default());
+        let till = Self {
+            gate: Arc::clone(&gate),
+            slow: Arc::default(),
+            ran: Arc::clone(&ran),
+        };
+        (Arc::new(till), gate, ran)
+    }
+
     /// Note that `word` ran, and answer it with itself.
     fn note(&self, word: String) -> Option<Vec<u8>> {
         self.ran.lock().ok()?.push(word.clone());
@@ -347,9 +358,8 @@ impl Counts {
 
 impl Feedback for Counts {
     fn feed(&self, _answer: Answer, _room: Room) {
-        if self.breaks.swap(false, Ordering::AcqRel) {
-            std::panic::resume_unwind(Box::new("the thread ends here"));
-        }
+        let breaks = self.breaks.swap(false, Ordering::AcqRel);
+        assert!(!breaks, "the thread ends here");
         self.note(true);
     }
 
@@ -380,12 +390,7 @@ fn handed(work: Work, slot: &Arc<ReplySlot>) -> Request<'static> {
 /// once that effect ends, and is never run.
 #[test]
 fn sim_effects_order_a_close_answers_a_command_that_still_waits() -> Outcome {
-    let (gate, log) = (Arc::new(Gate::default()), Ran::default());
-    let provider = Arc::new(Till {
-        gate: Arc::clone(&gate),
-        slow: Arc::default(),
-        ran: Arc::clone(&log),
-    });
+    let (provider, gate, log) = Till::gated();
     let (fed, hears) = sync_channel(16);
     let counts = Counts::new(fed, false);
     let limits = CommandLimits::new(1, 8, 8, LONG);
@@ -423,16 +428,11 @@ fn sim_effects_order_a_close_answers_a_command_that_still_waits() -> Outcome {
 /// one before them ended without passing its turn on.
 #[test]
 fn sim_effects_pulled_plug_a_dying_thread_passes_its_tenants_turn_on() -> Outcome {
-    let (gate, log) = (Arc::new(Gate::default()), Ran::default());
-    let provider = Till {
-        gate: Arc::clone(&gate),
-        slow: Arc::default(),
-        ran: Arc::clone(&log),
-    };
+    let (provider, gate, log) = Till::gated();
     let (fed, hears) = sync_channel(16);
     let counts = Counts::new(fed, true);
     let limits = CommandLimits::new(2, 8, 8, LONG);
-    let pool = Pool::start("effect", &limits, Arc::new(provider), counts)?;
+    let pool = Pool::start("effect", &limits, provider, counts)?;
     for word in ["one", "two", "three"] {
         let slot = Arc::new(ReplySlot::new());
         assert!(pool.hand(handed(Work::Effect(ask(word)), &slot)).is_ok());
@@ -451,12 +451,7 @@ fn sim_effects_pulled_plug_a_dying_thread_passes_its_tenants_turn_on() -> Outcom
 /// because telling of a command that came too late went wrong.
 #[test]
 fn sim_effects_pulled_plug_a_fault_as_a_command_starts_costs_no_turn_and_no_thread() -> Outcome {
-    let (gate, log) = (Arc::new(Gate::default()), Ran::default());
-    let provider = Arc::new(Till {
-        gate: Arc::clone(&gate),
-        slow: Arc::default(),
-        ran: Arc::clone(&log),
-    });
+    let (provider, gate, log) = Till::gated();
     let (fed, hears) = sync_channel(16);
     // One thread, and a deadline that any command which waited is past.
     let limits = CommandLimits::new(1, 8, 8, std::time::Duration::ZERO);

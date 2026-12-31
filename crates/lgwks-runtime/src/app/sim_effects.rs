@@ -233,6 +233,24 @@ fn held_at(gate: &Arc<Gate>, seen: &Arc<AtomicU64>) -> impl Provider + use<> {
     })
 }
 
+/// Leaves an answer for `tenant` waiting for room, beside the reply of the message that
+/// `worker` is held in.
+fn awaited(
+    host: &Host,
+    tenant: &str,
+    service: &Gate,
+    worker: &Arc<Gate>,
+) -> Outcome<Arc<ReplySlot>> {
+    answered(&post(host, tenant, "word")?)?;
+    service.arrived(1)?;
+    let stalled = stall(host, worker)?;
+    service.open()?;
+    while !host.is_awaited(tenant) {
+        std::thread::yield_now();
+    }
+    Ok(stalled)
+}
+
 /// #816's second acceptance: the mailbox stays full past the wait, and the handler
 /// hears why it has no answer, from a call that was made once.
 #[test]
@@ -264,13 +282,7 @@ fn sim_effects_queue_jumper_an_answer_waits_for_room_and_is_heard_whole() -> Out
     let host = stalling(asking(held_at(&service, &Arc::default())), &worker)
         .patience(LONG)
         .start(1, 1)?;
-    answered(&post(&host, "patient", "word")?)?;
-    service.arrived(1)?;
-    let stalled = stall(&host, &worker)?;
-    service.open()?;
-    while !host.is_awaited("patient") {
-        std::thread::yield_now();
-    }
+    let stalled = awaited(&host, "patient", &service, &worker)?;
     worker.open()?;
     answered(&stalled)?;
     settled(&*host);
@@ -331,13 +343,7 @@ fn sim_effects_pulled_plug_a_pool_thread_with_the_last_handle_ends_the_host() ->
     let host = stalling(asking(provider), &worker)
         .patience(LONG)
         .start(1, 1)?;
-    answered(&post(&host, "last", "word")?)?;
-    service.arrived(1)?;
-    let stalled = stall(&host, &worker)?;
-    service.open()?;
-    while !host.is_awaited("last") {
-        std::thread::yield_now();
-    }
+    let stalled = awaited(&host, "last", &service, &worker)?;
     drop(host);
     worker.open()?;
     answered(&stalled)?;
@@ -447,24 +453,11 @@ fn sim_effects_neighbour_a_full_pool_refuses_at_once_and_recovers() -> Outcome {
     Ok(())
 }
 
-/// A panic's payload whose drop panics with another, a few times.
-struct Grenade(u8);
-
-impl Drop for Grenade {
-    fn drop(&mut self) {
-        if self.0 > 0 && !std::thread::panicking() {
-            std::panic::resume_unwind(Box::new(Self(self.0.saturating_sub(1))));
-        }
-    }
-}
-
-/// Catches a panic, or the drop of what it carried, that ends the pool's one thread.
+/// Catches a panic that ends the pool's one thread.
 #[test]
 fn sim_effects_liar_upstream_a_panic_costs_its_effect_and_no_thread() -> Outcome {
     let host = asking(Serves(|_: &str, word: &str| {
-        if word == "boom" {
-            std::panic::resume_unwind(Box::new(Grenade(3)));
-        }
+        assert_ne!(word, "boom", "the upstream panics");
         Some(word.into())
     }))
     .command_limits(CommandLimits::new(1, 8, 8, LONG))
@@ -643,7 +636,9 @@ fn sim_effects_load_two_thousand_requests_from_sixty_four_clients_complete() -> 
         }
         let mut done = 0_u64;
         for client in clients {
-            let ran = client.join().map_err(|_panic| "a client panicked")??;
+            let ran = client
+                .join()
+                .map_err(|panic| format!("a client panicked: {panic:?}"))??;
             done = done.saturating_add(ran);
         }
         assert_eq!(done, REQUESTS);

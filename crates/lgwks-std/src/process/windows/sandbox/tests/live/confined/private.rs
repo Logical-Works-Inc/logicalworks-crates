@@ -79,7 +79,7 @@ fn a_grant_reaches_an_owner_only_folder_or_does_not() -> Outcome {
     for tree in ["vault", "tree"] {
         let answers = inside(&place, tree)?;
         for line in &answers {
-            writeln!(io::stderr(), "REACH with {tree} as the tree: {line}")?;
+            note(format!("REACH with {tree} as the tree: {line}"))?;
         }
         assert_eq!(answers.len(), 6, "every folder was tried: {answers:?}");
         for shut in SHUT {
@@ -93,7 +93,7 @@ fn a_grant_reaches_an_owner_only_folder_or_does_not() -> Outcome {
     // Where a grant is a change of the list, the folder is its owner's no more.
     for granted in GRANTED {
         let now = private::open_dir(place.at(granted)).map(drop);
-        writeln!(io::stderr(), "REACH list of {granted} afterwards: {now:?}")?;
+        note(format!("REACH list of {granted} afterwards: {now:?}"))?;
     }
     Ok(())
 }
@@ -112,9 +112,10 @@ fn a_command_starts_in_an_owner_only_tree_or_does_not() -> Outcome {
     command.current_dir(place.at("vault"));
     let started = command.spawn_in_sandbox(&sandbox).map_err(Failure::from);
     let ended = started.and_then(|mut child| {
-        drop(child.take_stdin());
+        let input = child.take_stdin();
+        drop(input);
         said(child)
     });
-    writeln!(io::stderr(), "REACH start in a private tree: {ended:?}")?;
+    note(format!("REACH start in a private tree: {ended:?}"))?;
     Ok(())
 }

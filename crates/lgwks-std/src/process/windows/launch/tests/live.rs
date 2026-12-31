@@ -40,6 +40,14 @@ fn actor(part: &str) -> io::Result<Command> {
     Ok(command)
 }
 
+/// The text of the variable `name`, empty when it is not set.
+pub(in crate::process::windows) fn variable(name: &str) -> Result<String, std::env::VarError> {
+    match std::env::var(name) {
+        Err(std::env::VarError::NotPresent) => Ok(String::new()),
+        told => told,
+    }
+}
+
 /// Say one line the test reads, told from the test harness's own by its `@`.
 pub(in crate::process::windows) fn say(text: impl fmt::Display) -> io::Result<()> {
     let mut output = io::stdout().lock();
@@ -61,14 +69,17 @@ pub(in crate::process::windows) fn heard(
     Ok(None)
 }
 
-/// Do nothing for `time`.
+/// Say one line on the error stream, for who reads the run.
+pub(in crate::process::windows) fn note(text: impl fmt::Display) -> io::Result<()> {
+    let mut errors = io::stderr().lock();
+    writeln!(errors, "{text}")
+}
+
+/// Do nothing for `time`, or until this process is killed.
 pub(in crate::process::windows) fn rest(time: Duration) {
-    let until = Instant::now().checked_add(time);
-    while let Some(left) = until.and_then(|until| until.checked_duration_since(Instant::now())) {
-        if left.is_zero() {
-            return;
-        }
-        std::thread::park_timeout(left);
+    let started = Instant::now();
+    while started.elapsed() < time {
+        std::thread::yield_now();
     }
 }
 
@@ -81,7 +92,7 @@ pub(in crate::process::windows) fn soon(
         if done()? {
             return Ok(true);
         }
-        rest(Duration::from_millis(5));
+        std::thread::yield_now();
     }
     done()
 }
@@ -96,7 +107,7 @@ pub(super) fn hold() {
 /// environment names a part.
 #[test]
 fn plays_the_part_it_is_given() -> Outcome {
-    match std::env::var(PART).unwrap_or_default().as_str() {
+    match variable(PART)?.as_str() {
         "rests" => rest(REST),
         "echoes" => {
             let mut input = String::new();
@@ -105,7 +116,7 @@ fn plays_the_part_it_is_given() -> Outcome {
         }
         "tells where it is" => {
             say(std::env::current_dir()?.display())?;
-            say(std::env::var("LGWKS_LAUNCH_SAID").unwrap_or_default())?;
+            say(variable("LGWKS_LAUNCH_SAID")?)?;
             say(std::env::var_os("CARGO_MANIFEST_DIR").is_some())?;
         }
         "has a child" => {
@@ -248,7 +259,7 @@ fn a_child_reads_its_directory_and_its_variables() -> Outcome {
             command
                 .env_clear()
                 .env(PART, "tells where it is")
-                .env("PATH", std::env::var_os("PATH").unwrap_or_default());
+                .env("PATH", std::env::var_os("PATH").ok_or("there is a PATH")?);
         }
         let mut child = command
             .env("LGWKS_LAUNCH_SAID", "a=b ü")
@@ -320,11 +331,10 @@ fn an_extra_inheritable_handle_does_not_reach_the_child() -> Outcome {
 /// away: each launch reads its end-of-file while every resting child still runs.
 #[test]
 fn other_starts_of_this_crate_hold_no_end_of_file_back() -> Outcome {
-    let rounds = 0..8;
+    const ROUNDS: u32 = 8;
     let resting = std::thread::scope(|scope| {
         let starts = scope.spawn(|| {
-            rounds
-                .clone()
+            (0..ROUNDS)
                 .map(|_| {
                     actor("rests")?
                         .stdin(std::process::Stdio::null())
@@ -334,18 +344,22 @@ fn other_starts_of_this_crate_hold_no_end_of_file_back() -> Outcome {
                 })
                 .collect::<io::Result<Vec<_>>>()
         });
-        for _ in rounds.clone() {
+        for _ in 0..ROUNDS {
             let mut child = actor("echoes")?.spawn_in_job()?;
-            drop(child.take_stdin());
+            let input = child.take_stdin();
+            drop(input);
             let mut output = lines_of(&mut child)?;
             while heard(&mut output)?.is_some() {}
         }
         starts
             .join()
-            .map_err(|_panicked| io::Error::other("the other thread panicked"))?
+            .map_err(|panic| io::Error::other(format!("the other thread panicked: {panic:?}")))?
     })?;
     for mut child in resting {
-        assert_eq!(child.try_wait()?, None, "a resting child ended first");
+        let ended = child.try_wait()?;
+        child.kill()?;
+        child.wait()?;
+        assert_eq!(ended, None, "a resting child ended first");
     }
     Ok(())
 }

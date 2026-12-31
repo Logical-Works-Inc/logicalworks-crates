@@ -37,7 +37,11 @@ pub(super) fn is_link(tag: u32) -> bool {
 /// dot, less the spaces that end it, whatever its case. The digits after `COM`
 /// and `LPT` include the three superscripts of Latin-1.
 fn is_device(name: &str) -> bool {
-    let stem = name.split('.').next().unwrap_or(name).trim_end_matches(' ');
+    let stem = match name.split_once('.') {
+        Some((stem, _)) => stem,
+        None => name,
+    }
+    .trim_end_matches(' ');
     if DEVICES
         .iter()
         .any(|device| stem.eq_ignore_ascii_case(device))
@@ -45,9 +49,11 @@ fn is_device(name: &str) -> bool {
         return true;
     }
     let numbered = |port: &str| {
-        let front = stem.get(..port.len());
-        let mut rest = stem.get(port.len()..).unwrap_or_default().chars();
-        front.is_some_and(|front| front.eq_ignore_ascii_case(port))
+        let Some((front, rest)) = stem.split_at_checked(port.len()) else {
+            return false;
+        };
+        let mut rest = rest.chars();
+        front.eq_ignore_ascii_case(port)
             && matches!(
                 rest.next(),
                 Some('1'..='9' | '\u{b9}' | '\u{b2}' | '\u{b3}')
@@ -182,29 +188,34 @@ pub(super) fn entries(
     answer: &[u8],
     mut offer: impl FnMut(Option<&str>) -> bool,
 ) -> io::Result<bool> {
+    let outside = || refused(unreadable("a directory entry leads outside its buffer"));
     let mut at = 0_usize;
     loop {
-        let entry = answer.get(at..).unwrap_or_default();
+        let Some(entry) = answer.get(at..) else {
+            return outside();
+        };
         let name = long(entry, ENTRY_NAME_LENGTH)
             .and_then(|length| usize::try_from(length).ok())
             .and_then(|length| text(entry, ENTRY_NAME, length));
         let (Some(name), Some(next)) = (name, long(entry, 0)) else {
-            return refused(unreadable("a directory entry leads outside its buffer"));
+            return outside();
         };
-        let name = String::from_utf16(&name).ok();
-        if !matches!(name.as_deref(), Some("." | ".."))
-            && !offer(name.as_deref().filter(|name| fault(name).is_none()))
-        {
+        let name = String::from_utf16(&name);
+        let taken = name.as_deref().ok().filter(|name| fault(name).is_none());
+        if !matches!(name.as_deref(), Ok("." | "..")) && !offer(taken) {
             return Ok(false);
         }
         if next == 0 {
             return Ok(true);
         }
         // Every step goes forward, so an answer is read in one pass at most.
-        at = usize::try_from(next)
-            .ok()
-            .and_then(|next| at.checked_add(next))
-            .unwrap_or(usize::MAX);
+        let Ok(step) = usize::try_from(next) else {
+            return outside();
+        };
+        let Some(further) = at.checked_add(step) else {
+            return outside();
+        };
+        at = further;
     }
 }
 

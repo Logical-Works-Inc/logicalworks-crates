@@ -34,7 +34,7 @@ type Raw = (u8, u8, u32, Sid);
 /// there is one.
 fn bytes(owner: &Sid, entries: Option<&[Raw]>) -> Result<Vec<u8>, std::num::TryFromIntError> {
     let mut list = Vec::new();
-    for &(kind, flags, mask, ref who) in entries.unwrap_or_default() {
+    for &(kind, flags, mask, ref who) in entries.into_iter().flatten() {
         list.extend([kind, flags]);
         list.extend(u16::try_from(who.bytes().len().saturating_add(8))?.to_le_bytes());
         list.extend(mask.to_le_bytes());
@@ -116,7 +116,8 @@ fn a_list_is_told_as_it_was_read() -> Outcome {
         for flags in [0, DACL_PROTECTED, DACL_AUTO_INHERITED, 0x1400] {
             let mut found = bytes(&user, entries)?;
             let bits = (SELF_RELATIVE | DACL_PRESENT | flags).to_le_bytes();
-            drop(found.splice(2..4, bits));
+            let place = found.get_mut(2..4).ok_or("no room for the flags")?;
+            place.copy_from_slice(&bits);
             let read = AccessList::read(&found)?;
             assert_eq!(read.protected, flags & DACL_PROTECTED != 0);
             let count = read.entries.as_ref().map(Vec::len);
@@ -131,7 +132,7 @@ fn a_list_is_told_as_it_was_read() -> Outcome {
         }
     }
     let mut unlisted = bytes(&user, Some(&mixed))?;
-    drop(unlisted.splice(2..3, [0]));
+    *unlisted.get_mut(2).ok_or("no room for the flags")? = 0;
     let unlisted = AccessList::read(&unlisted)?;
     assert_eq!(
         unlisted.entries, None,
@@ -185,7 +186,7 @@ fn a_damaged_or_endless_list_is_refused() -> Outcome {
         Some(&[(0, 0, 1, user.clone()), (1, 0, 1, everyone())]),
     )?;
     for end in 0..whole.len() {
-        let cut = whole.get(..end).unwrap_or_default();
+        let cut = whole.get(..end).ok_or("a cut is in the whole")?;
         assert!(AccessList::read(cut).is_err(), "cut at {end}");
     }
     let endless = AccessList {
@@ -324,7 +325,7 @@ fn sim_acl_damaged_bytes_never_panic_and_a_prefix_never_passes() -> Outcome {
         }
         if verdict(&found, &user, &user) == "user" {
             let read = Descriptor::read(&found)?;
-            let grants = read.entries.unwrap_or_default().into_iter().any(
+            let grants = read.entries.into_iter().flatten().any(
                 |entry| matches!(entry, Entry::Allow { rights, ref who } if rights != 0 && *who != user && *who != Sid::system()),
             );
             assert!(!grants, "seed {seed}: byte {at} bit {bit}");
