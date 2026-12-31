@@ -33,8 +33,8 @@ fn refused_for(refused: u32, closed: bool) -> Result<u16, SimFailed> {
     }
     // A worker that starts leaves once its closed mailbox is drained.
     bench.mailbox.close();
-    let unfreed = replace_dead(&reports, vec![None], pause);
-    if !unfreed.is_empty()
+    let apart = replace_dead(&reports, vec![None], pause);
+    if !apart.unfreed.is_empty()
         || Arc::strong_count(&bench.core) != 1
         || bench.core.panicked.load(Ordering::Relaxed) != 0
     {
@@ -104,8 +104,8 @@ fn every_seat_frees_what_its_last_panic_carried() -> Result<(), SimFailed> {
             desks.push((bench, waiting));
         }
         let threads = (0..12).map(|_| None).collect();
-        let unfreed = replace_dead(&reports, threads, pause);
-        if !unfreed.is_empty() || dropped.load(Ordering::Relaxed) != 12 {
+        let apart = replace_dead(&reports, threads, pause);
+        if !apart.unfreed.is_empty() || dropped.load(Ordering::Relaxed) != 12 {
             return broke("a payload was kept, or freed twice");
         }
         for (bench, waiting) in desks {
@@ -120,8 +120,8 @@ fn every_seat_frees_what_its_last_panic_carried() -> Result<(), SimFailed> {
     Ok(())
 }
 
-/// Catches a close that tries for ever: once the system has refused its last thread, the
-/// payload goes back to the caller unfreed.
+/// Catches a close that tries for ever, or that frees on its own thread what no other
+/// would: that drop panics in the caller, and two of them abort the process.
 #[test]
 fn a_close_gives_up_on_a_payload_no_thread_will_free() {
     let dropped = Arc::new(AtomicU64::new(0));
@@ -134,10 +134,8 @@ fn a_close_gives_up_on_a_payload_no_thread_will_free() {
         refused: LAST_TRIES,
         reports: Arc::clone(&reports),
     });
-    let unfreed = replace_dead(&reports, vec![None], pause);
-    assert_eq!((unfreed.len(), dropped.load(Ordering::Relaxed)), (1, 0));
-    // Freed as text is: its own drop would panic here.
-    dropped.store(u64::MAX, Ordering::Relaxed);
+    let kept = replace_dead(&reports, vec![None], pause).unfreed.len();
+    assert_eq!((kept, dropped.load(Ordering::Relaxed)), (1, 0));
 }
 
 /// A payload that waits for its neighbour's before its drop returns.

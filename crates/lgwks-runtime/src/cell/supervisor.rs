@@ -9,6 +9,8 @@
 //! catches a panic. That includes the drop of a panic's payload: the next worker
 //! at the desk frees it, so a drop that blocks holds up that desk alone. What a drop
 //! that panics raises waits for the close, so no chain of them keeps a desk from serving.
+//! A close follows a chain for [`LAST_TRIES`] drops, then keeps what is left for good: one
+//! more drop would panic in the caller that closes the host.
 //!
 //! A thread the system refuses comes back the same way, since the refused closure
 //! drops its seat. It is tried again after a pause, while its jobs wait and a full
@@ -199,36 +201,34 @@ struct Apart<P> {
 
 impl<P> Apart<P> {
     /// What the next thread of a seat frees. `spent` is what the seat came back with after
-    /// `tries` in a row, `serves` whether its desk still needs a worker, and `ran` whether
+    /// `tries` in a row, `open` whether its desk still needs a worker, and `ran` whether
     /// its last thread started.
     ///
     /// A desk that serves frees one payload and never what that one raised, so no chain
     /// keeps it from serving. A finished seat takes one after another until none is left.
-    fn next(&mut self, spent: Option<P>, tries: &mut u32, serves: bool, ran: bool) -> Option<P> {
-        if serves && ran && *tries > 0 {
-            self.aside.extend(spent);
-            return None;
-        }
-        if serves || (spent.is_some() && *tries < LAST_TRIES) {
+    fn next(&mut self, mut spent: Option<P>, tries: &mut u32, open: bool, ran: bool) -> Option<P> {
+        let raised = open && ran && *tries > 0;
+        self.aside.extend(spent.take_if(|_| raised));
+        if open || (spent.is_some() && *tries < LAST_TRIES) {
             return spent;
         }
         self.unfreed.extend(spent);
-        let refused = core::mem::take(tries) >= LAST_TRIES && !ran;
-        if refused { None } else { self.aside.pop() }
+        let started = core::mem::take(tries) < LAST_TRIES || ran;
+        started.then(|| self.aside.pop()).flatten()
     }
 }
 
 /// Join each worker that leaves and seat another at a desk not yet finished,
 /// until every one is; `pause` says how long a refused seat rests. Returns the payloads
-/// that no thread could be started to free.
+/// that no thread could free, which are never dropped.
 fn replace_dead<C: Cell>(
     reports: &Reports<C>,
     mut threads: Vec<Option<JoinHandle<()>>>,
     pause: fn(u32) -> Duration,
-) -> Vec<Payload> {
+) -> core::mem::ManuallyDrop<Apart<Payload>> {
     let mut open = threads.len();
     let (aside, unfreed) = (Vec::new(), Vec::new());
-    let mut apart = Apart { aside, unfreed };
+    let mut apart = core::mem::ManuallyDrop::new(Apart { aside, unfreed });
     let began = Instant::now();
     let mut resting: Resting<Seat<C>> = Resting { seats: Vec::new() };
     while open > 0 {
@@ -281,8 +281,8 @@ fn replace_dead<C: Cell>(
         let due = began.elapsed().saturating_add(rest);
         resting.seats.push((due, seat));
     }
-    apart.unfreed.extend(apart.aside);
-    apart.unfreed
+    lgwks_std::trace::debug!(kept = apart.unfreed.len(), "cell: every desk is done");
+    apart
 }
 
 /// The pause after `refused` refusals in a row.

@@ -113,7 +113,7 @@ fn sim_every_seat_in_a_mixed_storm_answers_its_queue() -> Result<(), SimFailed> 
         }
         let threads = (0..count).map(|_| None).collect();
         let short = |_refused| Duration::from_millis(1);
-        if !replace_dead(&reports, threads, short).is_empty() {
+        if !replace_dead(&reports, threads, short).unfreed.is_empty() {
             return broke("a payload came from a seat that had none");
         }
         for (bench, jobs, status, crashes) in desks {
