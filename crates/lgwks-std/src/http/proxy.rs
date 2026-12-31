@@ -12,6 +12,8 @@
 use std::ffi::OsString;
 use std::net::IpAddr;
 
+use ureq::ProxyProtocol;
+
 use super::{Error, FailureCause, FailureKind, FailureStage, Options, PoolConfig};
 
 /// Where an exchange's hops go: straight to the target, or through the proxy
@@ -37,7 +39,8 @@ pub enum Proxy {
     /// Hops go through the proxy `HTTPS_PROXY`, `HTTP_PROXY` or `ALL_PROXY`
     /// names for their scheme, except a loopback target or one `NO_PROXY`
     /// names. For an egress site that must reach the internet through a
-    /// corporate proxy; refused beside an address rule or lookup.
+    /// corporate proxy; refused beside an address rule or lookup, and for a
+    /// SOCKS proxy.
     Environment,
 }
 
@@ -192,9 +195,24 @@ fn proxy_named(
     let Some((name, value)) = first_set(variable, names)? else {
         return Ok(None);
     };
-    match ureq::Proxy::new(&value).and_then(|proxy| tunnelled(&proxy)) {
-        Ok(proxy) => Ok(Some(proxy)),
-        Err(source) => Err(refused(&name, &format!("is not a proxy URL ({source})"))),
+    let proxy = match ureq::Proxy::new(&value).and_then(|proxy| tunnelled(&proxy)) {
+        Ok(proxy) => proxy,
+        Err(source) => return Err(refused(&name, &format!("is not a proxy URL ({source})"))),
+    };
+    match proxy.protocol() {
+        ProxyProtocol::Http | ProxyProtocol::Https => Ok(Some(proxy)),
+        // Built without its `socks-proxy` feature, ureq panics on the first request.
+        ProxyProtocol::Socks4
+        | ProxyProtocol::Socks4A
+        | ProxyProtocol::Socks5
+        | ProxyProtocol::Socks5h => Err(refused(
+            &name,
+            "names a SOCKS proxy, and only an http or https proxy is supported",
+        )),
+        other => Err(refused(
+            &name,
+            &format!("names an unsupported proxy kind ({other:?})"),
+        )),
     }
 }
 

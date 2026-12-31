@@ -6,7 +6,7 @@
 //! repo being gated and is read with the same fail-closed line reader as the
 //! approval register. One `[[patch]]` block per pin or exception; a pin whose
 //! expiry passes is [`Refusal::PatchExpired`], and a blocked TLS provider
-//! ([`BLOCKED_PROVIDERS`]) present in the resolved lockfile without a live
+//! (`BLOCKED_PROVIDERS`) present in the resolved lockfile without a live
 //! exception is [`Refusal::ProviderBlocked`] (#728).
 //!
 //! The ledger is opt-in: a repository without one is audited exactly as
