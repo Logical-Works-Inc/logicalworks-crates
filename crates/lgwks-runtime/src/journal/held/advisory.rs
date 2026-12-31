@@ -67,10 +67,6 @@ impl HeldView {
     }
 }
 
-/// Nothing to do: only the writer's descriptor carries the lock, and its owner thread
-/// has closed it by the time [`super::HeldFile`] calls this.
-pub(super) fn release(_view: &HeldView) {}
-
 /// Append `bytes` to the file, whose length the caller has just read as `_end`.
 ///
 /// `O_APPEND` places the bytes, so the offset is the other platform's to use.

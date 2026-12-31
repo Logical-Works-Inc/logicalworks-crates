@@ -17,9 +17,10 @@ use super::{
     BUSY_WAIT, HEADER_LEN, Index, KIND_LANE_DISPATCHED, LOCK_FILE, LOCK_SLICE_MS, LaneRow,
     LockGuard, MAX_CURSORS_PER_TENANT, MAX_LISTED, OpenRun, Policy, RELEASES, RunEntry, RunRow,
     RunStart, SNAPSHOT_INTERVAL_FRAMES, STORE_FILE, STORE_FORMAT, STORE_MAGIC, StoreInner,
-    TenantStore, TenantStoreError, VERSION_BYTE, close_decision, is_open_lane, is_pending,
-    lane_ready, lock_file, lock_index, tenant_runs, unknown_run,
+    TenantStore, TenantStoreError, VERSION_BYTE, WakeWaiters, close_decision, is_open_lane,
+    is_pending, lane_ready, lock_file, lock_index, tenant_runs, unknown_run,
 };
+use crate::durable::locked::LockedFile;
 use crate::journal::frame::SaturatingFrom;
 use crate::journal::owner::{lock, wait_timeout};
 
@@ -178,17 +179,21 @@ impl TenantStore {
                 .truncate(false)
                 .open(&path)
                 .map_err(TenantStoreError::storage)?;
-            let claimed = match if exclusive {
-                file.try_lock()
+            let mode = if exclusive {
+                File::try_lock
             } else {
-                file.try_lock_shared()
-            } {
-                Ok(()) => true,
+                File::try_lock_shared
+            };
+            match LockedFile::by(file, mode) {
+                Ok(file) => {
+                    return Ok(LockGuard {
+                        _file: file,
+                        _wake: WakeWaiters,
+                    });
+                }
                 Err(error) => {
                     let error = std::io::Error::from(error);
-                    if error.kind() == std::io::ErrorKind::WouldBlock {
-                        false
-                    } else {
+                    if error.kind() != std::io::ErrorKind::WouldBlock {
                         lgwks_std::trace::warn!(
                             path = %path.display(),
                             %error,
@@ -197,11 +202,7 @@ impl TenantStore {
                         return Err(TenantStoreError::storage(error));
                     }
                 }
-            };
-            if claimed {
-                return Ok(LockGuard { _file: file });
             }
-            drop(file);
             if started.elapsed() >= self.inner.busy_wait {
                 let waited = started.elapsed();
                 lgwks_std::trace::warn!(

@@ -14,6 +14,7 @@ use super::{
     Scratch, abandoned, budget_left, claim, elapsed_enough, open_root, sweep_abandoned_by,
     sweep_dead_roots, sweeps_roots,
 };
+use crate::durable::locked::LockedFile;
 use lgwks_std::seeded::Seeded;
 use std::error::Error;
 use std::fs::{self, File};
@@ -375,7 +376,7 @@ const FILLER: usize = 20_000;
 const SUFFIX: &[u8] = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
 
 /// A fresh held root to sweep, so no concurrent sweep removes it.
-fn held_dir() -> std::io::Result<(std::path::PathBuf, File)> {
+fn held_dir() -> std::io::Result<(std::path::PathBuf, LockedFile)> {
     open_root(&std::env::temp_dir())
 }
 

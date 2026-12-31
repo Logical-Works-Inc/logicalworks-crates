@@ -388,8 +388,8 @@ impl RunStore {
         // absorb. Parking on a mutex a few hundred nanoseconds wide is not
         // parking on an `fsync`; it is the second thing the fix is about.
         let index = Arc::new(Mutex::new(index));
-        let owner =
-            StorageOwner::spawn(file, Arc::clone(&index), stalled).map_err(StoreError::storage)?;
+        let owner = StorageOwner::spawn(Box::new(file), Arc::clone(&index), stalled)
+            .map_err(StoreError::storage)?;
         #[cfg(feature = "sealed")]
         let sealed = sealed.map(|open| open.provider);
         Ok(Self {

@@ -214,7 +214,7 @@ const PATIENCE: Duration = Duration::from_secs(60);
 fn an_answer_published_during_registration_still_wakes_the_poll()
 -> Result<(), Box<dyn std::error::Error>> {
     let path = crate::journal::file::tests::scratch("owner-wake")?;
-    let owner = StorageOwner::<(), u64>::spawn(File::create(&path)?, (), false)?;
+    let owner = StorageOwner::<(), u64>::spawn(Box::new(File::create(&path)?), (), false)?;
     let progress = Arc::new((Mutex::new((0_u64, false)), Condvar::new()));
     let reported = Arc::clone(&progress);
     let driver = BlockingPool::new().spawn_blocking(move || -> Result<(), String> {
