@@ -503,7 +503,7 @@ fn walk_with(
             .clone()
             .any(|header| header.0.eq_ignore_ascii_case("user-agent")))
         .then_some(options.user_agent.as_str());
-        let agent = routes.agent_for_hop(&target);
+        let agent = routes.agent_for_hop(&target)?;
         let response = send_hop(
             agent, &target, method, headers, user_agent, remaining, resolve,
         )?;

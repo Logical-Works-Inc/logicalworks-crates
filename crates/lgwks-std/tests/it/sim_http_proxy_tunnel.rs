@@ -73,12 +73,14 @@ fn head(stream: &mut TcpStream) -> std::io::Result<Vec<u8>> {
     let mut seen = Vec::new();
     let mut chunk = [0_u8; 1024];
     while !seen.windows(4).any(|four| four == b"\r\n\r\n") {
-        match stream.read(&mut chunk) {
-            Ok(0) => break,
-            Ok(read) => seen.extend(chunk.iter().take(read)),
-            Err(error) if error.kind() == std::io::ErrorKind::ConnectionReset => break,
-            Err(error) => return Err(error),
+        let read = match stream.read(&mut chunk) {
+            Err(error) if error.kind() == std::io::ErrorKind::ConnectionReset => 0,
+            other => other?,
+        };
+        if read == 0 {
+            break;
         }
+        seen.extend(chunk.iter().take(read));
     }
     Ok(seen)
 }

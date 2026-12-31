@@ -39,8 +39,8 @@ pub enum Proxy {
     /// Hops go through the proxy `HTTPS_PROXY`, `HTTP_PROXY` or `ALL_PROXY`
     /// names for their scheme, except a loopback target or one `NO_PROXY`
     /// names. For an egress site that must reach the internet through a
-    /// corporate proxy; refused beside an address rule or lookup, and for a
-    /// SOCKS proxy.
+    /// corporate proxy; refused beside an address rule or lookup. A hop whose
+    /// proxy is SOCKS is refused.
     Environment,
 }
 
@@ -54,8 +54,9 @@ const BYPASS_VARIABLES: [&str; 2] = ["NO_PROXY", "no_proxy"];
 /// One proxied route: its agent, and the proxy's host for the hop log.
 #[derive(Clone)]
 pub(super) struct Via {
-    /// The agent whose every connection goes through the proxy.
-    agent: ureq::Agent,
+    /// The agent whose every connection goes through the proxy, or the refusal
+    /// a hop on this route gets: another route still serves its own hops.
+    agent: Result<ureq::Agent, Error>,
     /// The proxy's host, never its credentials.
     pub(super) host: String,
 }
@@ -113,11 +114,16 @@ impl Routes {
             return refusal;
         }
         let via = |names: &[&str]| -> Result<Option<Via>, Error> {
-            let Some(proxy) = proxy_named(variable, names)? else {
+            let Some((name, proxy)) = proxy_named(variable, names)? else {
                 return Ok(None);
             };
             let host = proxy.host().to_owned();
-            let agent = super::exchange::agent_for(options, pool, Some(proxy))?;
+            // Built without its `socks-proxy` feature, ureq panics on a SOCKS hop.
+            let agent = if matches!(proxy.protocol(), ProxyProtocol::Http | ProxyProtocol::Https) {
+                Ok(super::exchange::agent_for(options, pool, Some(proxy))?)
+            } else {
+                Err(refused(&name, "names a proxy that is not http or https"))
+            };
             Ok(Some(Via { agent, host }))
         };
         let bypass = match first_set(variable, &BYPASS_VARIABLES)? {
@@ -144,18 +150,18 @@ impl Routes {
         (!is_loopback(&origin.host) && !self.bypass.matches(&origin.host)).then_some(via)
     }
 
-    /// The agent `target`'s hop goes out on.
-    pub(super) fn agent_for_hop(&self, target: &str) -> &ureq::Agent {
+    /// The agent `target`'s hop goes out on, or why its proxy cannot carry it.
+    pub(super) fn agent_for_hop(&self, target: &str) -> Result<&ureq::Agent, Error> {
         match self.choose(target) {
             Some(via) => {
                 #[cfg(feature = "trace")]
                 crate::trace::debug!(proxy = %via.host, "http: the hop goes through a proxy");
-                &via.agent
+                via.agent.as_ref().map_err(Error::clone)
             }
             None => {
                 #[cfg(feature = "trace")]
                 crate::trace::debug!(route = "direct", "http: the hop dials its target");
-                &self.direct
+                Ok(&self.direct)
             }
         }
     }
@@ -185,34 +191,19 @@ fn first_set(
     Ok(None)
 }
 
-/// The proxy the first set of `names` gives, refused when it is not a proxy
+/// The proxy the first set of `names` gives, with that name, refused when it is not a proxy
 /// URL. The value is never echoed: it can carry a password. ureq's reason is
 /// kept, and names the fault, never the value.
 fn proxy_named(
     variable: &dyn Fn(&str) -> Option<OsString>,
     names: &[&str],
-) -> Result<Option<ureq::Proxy>, Error> {
+) -> Result<Option<(String, ureq::Proxy)>, Error> {
     let Some((name, value)) = first_set(variable, names)? else {
         return Ok(None);
     };
-    let proxy = match ureq::Proxy::new(&value).and_then(|proxy| tunnelled(&proxy)) {
-        Ok(proxy) => proxy,
-        Err(source) => return Err(refused(&name, &format!("is not a proxy URL ({source})"))),
-    };
-    match proxy.protocol() {
-        ProxyProtocol::Http | ProxyProtocol::Https => Ok(Some(proxy)),
-        // Built without its `socks-proxy` feature, ureq panics on the first request.
-        ProxyProtocol::Socks4
-        | ProxyProtocol::Socks4A
-        | ProxyProtocol::Socks5
-        | ProxyProtocol::Socks5h => Err(refused(
-            &name,
-            "names a SOCKS proxy, and only an http or https proxy is supported",
-        )),
-        other => Err(refused(
-            &name,
-            &format!("names an unsupported proxy kind ({other:?})"),
-        )),
+    match ureq::Proxy::new(&value).and_then(|proxy| tunnelled(&proxy)) {
+        Ok(proxy) => Ok(Some((name, proxy))),
+        Err(source) => Err(refused(&name, &format!("is not a proxy URL ({source})"))),
     }
 }
 
