@@ -53,6 +53,46 @@ fn sim_a_token_behind_a_source_or_mail_escape_is_refused() -> Fallible<()> {
     Ok(())
 }
 
+/// A backslash, plain or escaped, may stand before any credential, and with the first
+/// letter of some it reads as an escape itself: `\B`, `\A`, `\f`, `\x`. No lead may eat
+/// into the credential it stands before, whether its own blank is plain or escaped.
+#[test]
+fn sim_no_lead_eats_the_first_letter_of_a_credential() -> Fallible<()> {
+    let leads = [
+        r"\", r"\\", "%5C", "%5c", "%255C", "=5C", r"\u005c", r"\x5c", r"\n", r"\t", r"\f", r"\/",
+        "%2F", "%0A",
+    ];
+    let mut state = 0x5eed_0003_u64;
+    let mut made = Vec::new();
+    for lead in leads {
+        let pair = format!("made-up:{}", body(&mut state, ALNUM, 12));
+        let login = lgwks_std::encoding::base64::encode(pair.as_bytes());
+        let forms = [
+            ("AK", "IA", body(&mut state, "A1B2C3D4", 16)),
+            ("gh", "s_", body(&mut state, ALNUM, 36)),
+            ("github_", "pat_", body(&mut state, ALNUM, 60)),
+            ("s", "k-", body(&mut state, ALNUM, 24)),
+            ("xo", "xb-", body(&mut state, ALNUM, 24)),
+            ("AI", "za", body(&mut state, ALNUM, 35)),
+            ("f", "c-", body(&mut state, "0a1b2c3d", 32)),
+            ("Ba", "sic ", login.clone()),
+            ("ba", "sic%20", login.clone()),
+            ("BA", r"SIC\u0020", login),
+        ];
+        for (head, tail, value) in forms {
+            let label = format!("{lead}{head}{tail}");
+            made.push((label.clone(), format!("v={label}{value}"), value));
+        }
+    }
+    let rows: Vec<(&str, String, String)> = made
+        .iter()
+        .map(|row| (row.0.as_str(), row.1.clone(), row.2.clone()))
+        .collect();
+    let missed = unnamed(&Repo::new("eaten")?, &rows)?;
+    assert!(missed.is_empty(), "the lane passes {missed:?}");
+    Ok(())
+}
+
 /// DeepSeek and others issue `sk-` plus lowercase hex. In a URL or a JSON string that
 /// key is behind an escape. A folder in a Windows path, named `sk-` and a ticket, looks
 /// the same once its `\t` or `\n` is undone, and refusing it would block its merge.

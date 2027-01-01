@@ -144,9 +144,10 @@ fn hex_pair(high: u8, low: u8) -> Option<u8> {
 /// The byte an escape at the start of `text` stands for, and what follows it:
 /// `%2B` in a URL (RFC 3986, section 2.1), `=3D` in a saved e-mail (RFC 2045,
 /// section 6.7), `\x2B` in source code, `\u002B`, `\/` or `\t` in JSON (RFC 8259,
-/// section 7), whose backslash doubles each time JSON holds JSON.
-fn escape(text: &[u8]) -> Option<(u8, &[u8])> {
-    if let &([b'%', hi, lo, ref left @ ..] | [b'=', hi @ b'2'..=b'3', lo, ref left @ ..]) = text {
+/// section 7), whose backslash doubles each time JSON holds JSON. One such as `\t`
+/// is undone only with `letters`, since the letter may be the next word's own.
+fn escape(text: &[u8], letters: bool) -> Option<(u8, &[u8])> {
+    if let &([b'%', hi, lo, ref left @ ..] | [b'=', hi @ b'2'..=b'7', lo, ref left @ ..]) = text {
         return hex_pair(hi, lo).map(|byte| (byte, left));
     }
     let slashes = text
@@ -159,20 +160,23 @@ fn escape(text: &[u8]) -> Option<(u8, &[u8])> {
     }
     match *text.get(slashes..)? {
         [b'/', ref left @ ..] => Some((b'/', left)),
-        [b't' | b'T', ref left @ ..] => Some((b'\t', left)),
-        [letter, ref left @ ..] if b"nNrRbBfFvVaA".contains(&letter) => Some((b'\n', left)),
+        [b't' | b'T', ref left @ ..] if letters => Some((b'\t', left)),
+        [letter, ref left @ ..] if letters && b"nNrRbBfFvVaA".contains(&letter) => {
+            Some((b'\n', left))
+        }
         [b'u' | b'U', b'0', b'0', high, low, ref left @ ..]
         | [b'x' | b'X', high, low, ref left @ ..] => hex_pair(high, low).map(|byte| (byte, left)),
         _ => None,
     }
 }
 
-/// `text` with each escape replaced by the byte it stands for.
-fn unescaped(text: &[u8]) -> Vec<u8> {
+/// `text` with each escape replaced by the byte it stands for, one such as `\t` only
+/// with `letters`.
+fn unescaped(text: &[u8], letters: bool) -> Vec<u8> {
     let mut plain = Vec::with_capacity(text.len());
     let mut rest = text;
     while let Some((first, after)) = rest.split_first() {
-        let (byte, left) = match escape(rest) {
+        let (byte, left) = match escape(rest, letters) {
             Some(found) => found,
             None => (*first, after),
         };
@@ -272,20 +276,33 @@ fn holds_login(plain: &[u8]) -> bool {
 }
 
 /// The kinds of credential `line` holds, as written or behind an escape. One
-/// escape may sit inside another, so the line is unescaped twice.
+/// escape may sit inside another, so the line is unescaped twice, and both with its
+/// letters and without: `\Basic` is a header after a backslash, `\nBasic` a new line.
 fn kinds(line: &str) -> Vec<&'static str> {
-    let plain = unescaped(&unescaped(line.as_bytes()));
-    let read = String::from_utf8_lossy(&plain);
-    let undone = *read != *line;
+    let undo = |letters| unescaped(&unescaped(line.as_bytes(), letters), letters);
+    let mut views = vec![line.as_bytes().to_vec()];
+    if line.contains(['\\', '%', '=']) {
+        views.extend([undo(false), undo(true)]);
+        views.dedup();
+    }
+    let texts: Vec<_> = views
+        .iter()
+        .map(|view| String::from_utf8_lossy(view))
+        .collect();
+    let held = |wanted: &&Token| {
+        texts
+            .iter()
+            .any(|text| holds(text, wanted, **text != *line))
+    };
     let mut found: Vec<&'static str> = TOKENS
         .iter()
-        .filter(|wanted| holds(line, wanted, false) || (undone && holds(&read, wanted, true)))
+        .filter(held)
         .map(|wanted| wanted.kind)
         .collect();
-    if opens_private_key(line) || opens_private_key(&read) {
+    if texts.iter().any(|text| opens_private_key(text)) {
         found.push("a private key");
     }
-    if holds_login(&plain) {
+    if views.iter().any(|view| holds_login(view)) {
         found.push("a Basic login");
     }
     found
