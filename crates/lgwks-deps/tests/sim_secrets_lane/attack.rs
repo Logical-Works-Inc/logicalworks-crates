@@ -61,7 +61,7 @@ fn sim_no_lead_eats_the_first_letter_of_a_credential() -> Fallible<()> {
     let atoms = [
         "", r"\", r"\\", "%5C", "%5c", "%255C", "=5C", r"\u005c", r"\x5c", r"\n", r"\t", r"\f",
         r"\/", "%2F", "%0A", r"\b", r"\r", r"\a", r"\v", "/", "%20", "%3D", "=3D", "\\\"", "\"",
-        " ", r"\u0022",
+        " ", r"\u0022", "%",
     ];
     let leads = atoms
         .iter()
@@ -81,6 +81,11 @@ fn sim_no_lead_eats_the_first_letter_of_a_credential() -> Fallible<()> {
             ("f", "c-", body(&mut state, "0a1b2c3d", 32)),
             ("Ba", "sic ", login.clone()),
             ("ba", "sic%20", login.clone()),
+            ("Ba", r"sic\t", login.clone()),
+            ("Ba", r"sic\\t", login.clone()),
+            ("ba", "sic%5Ct", login.clone()),
+            ("Ba", "sic=20", login.clone()),
+            ("ba", "sic+%2520", login.clone()),
             ("BA", r"SIC\u0020", login),
         ];
         for (head, tail, value) in forms {

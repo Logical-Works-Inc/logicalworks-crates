@@ -232,10 +232,13 @@ fn blank(byte: &u8) -> bool {
 }
 
 /// Whether `rest`, which follows the word "basic", is a gap and a login, whose
-/// token may open with a `+` of its own.
+/// token may open with a `+` of its own. Its escapes are undone here, apart from what
+/// stands before the word: in `\Basic\t` the first backslash is no escape.
 fn login_follows(rest: &[u8]) -> bool {
+    let rest = unescaped(&unescaped(rest, true), true);
     let (gap, after) = rest.split_at(rest.iter().take_while(|byte| blank(byte)).count());
-    let sextets = after.iter().take_while(|byte| sextet(byte)).count();
+    let in_token = |byte: &&u8| !gap.is_empty() && sextet(byte);
+    let sextets = after.iter().take_while(in_token).count();
     let padding = after
         .iter()
         .skip(sextets)
@@ -264,7 +267,7 @@ fn holds_login(plain: &[u8]) -> bool {
         .filter(|at| {
             plain
                 .get(at.saturating_add(scheme.len()))
-                .is_some_and(blank)
+                .is_some_and(|byte| blank(byte) || b"\\%=".contains(byte))
         })
         .collect();
     let ends = opens.iter().copied().skip(1).chain([plain.len()]);
@@ -279,30 +282,25 @@ fn holds_login(plain: &[u8]) -> bool {
 /// escape may sit inside another, so the line is unescaped twice, and both with its
 /// letters and without: `\Basic` is a header after a backslash, `\nBasic` a new line.
 fn kinds(line: &str) -> Vec<&'static str> {
-    let undo = |letters| unescaped(&unescaped(line.as_bytes(), letters), letters);
-    let mut views = vec![line.as_bytes().to_vec()];
+    let undo = |letters| {
+        let plain = unescaped(&unescaped(line.as_bytes(), letters), letters);
+        String::from_utf8_lossy(&plain).into_owned()
+    };
+    let mut views = vec![line.to_owned()];
     if line.contains(['\\', '%', '=']) {
         views.extend([undo(false), undo(true)]);
         views.dedup();
     }
-    let texts: Vec<_> = views
-        .iter()
-        .map(|view| String::from_utf8_lossy(view))
-        .collect();
-    let held = |wanted: &&Token| {
-        texts
-            .iter()
-            .any(|text| holds(text, wanted, **text != *line))
-    };
+    let held = |wanted: &&Token| views.iter().any(|view| holds(view, wanted, *view != *line));
     let mut found: Vec<&'static str> = TOKENS
         .iter()
         .filter(held)
         .map(|wanted| wanted.kind)
         .collect();
-    if texts.iter().any(|text| opens_private_key(text)) {
+    if views.iter().any(|view| opens_private_key(view)) {
         found.push("a private key");
     }
-    if views.iter().any(|view| holds_login(view)) {
+    if views.iter().any(|view| holds_login(view.as_bytes())) {
         found.push("a Basic login");
     }
     found
