@@ -193,6 +193,12 @@ fn sim_paths_and_prose_read_in_every_view_still_pass() -> Fallible<()> {
         r"C:\Basic\AKIA\ghp_\fc-\notes.txt".to_owned(),
         "%5CBasic%5Ct%5Csk-1234".to_owned(),
     ];
+    let id = body(&mut 0x5eed_0103_u64, "0a1b2c3d4e5f6789", 32);
+    for named in [
+        "id=ta", r"logs\ta", r"tmp\di", "?q=de", "%20ri", "%20a", "%20de", "/ma", r"\nta", "v2_ta",
+    ] {
+        lines.push(format!("{named}sk-{id}"));
+    }
     for lead in leads {
         for gap in gaps {
             for word in words {

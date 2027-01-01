@@ -12,6 +12,8 @@ use std::process::{Command, Output};
 
 #[path = "sim_secrets_lane/attack.rs"]
 mod attack;
+#[path = "sim_secrets_lane/eaten.rs"]
+mod eaten;
 #[path = "sim_secrets_lane/family.rs"]
 mod family;
 #[path = "sim_secrets_lane/stories.rs"]

@@ -96,19 +96,35 @@ fn sextet(byte: &u8) -> bool {
     byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'/')
 }
 
-/// Whether `line` holds `wanted` as a word of its own: it starts where a word
-/// does, and some length it may have ends where no letter, digit or `_` runs on.
-/// The name in a path such as `work\tsk-1234-login` opens with "sk-" once its
-/// escapes are `undone`, so there a secret key must hold 20 bytes with no dash.
-fn holds(line: &str, wanted: &Token, undone: bool) -> bool {
+/// Whether `before` ends in an ASCII escape that [`escape`] undoes, `\n`, `\x3d`,
+/// `\u003d`, `%3D` or `=3D`, or in one inside another, `%253D` or `%5Cn`.
+fn ends_an_escape(before: &[u8]) -> bool {
+    matches!(
+        *before,
+        [.., b'\\', _]
+            | [.., b'\\', b'x' | b'X', b'0'..=b'7', _]
+            | [.., b'\\', b'u' | b'U', b'0', b'0', b'0'..=b'7', _]
+            | [.., b'%' | b'=', b'0'..=b'7', _]
+            | [.., b'%', b'2', b'5', b'0'..=b'7', _]
+            | [.., b'%' | b'=' | b'x' | b'0' | b'5', b'5', b'c' | b'C', _]
+    )
+}
+
+/// Whether `line` holds `wanted`: some length it may have ends where no letter, digit
+/// or `_` runs on. What stands before it is never decoded, since that can eat its
+/// first letter, and is not asked about: no word ends in such a prefix. Many end in
+/// "sk-", so behind a word byte that one needs an escape there, and 20 bytes with no
+/// dash, which the folder in `work\tsk-1234-login` has not.
+fn holds(line: &str, wanted: &Token) -> bool {
     let (least, most) = wanted.length;
     line.match_indices(wanted.prefix).any(|(at, prefix)| {
-        let before = head(line, at).as_bytes().last();
+        let before = head(line, at).as_bytes();
         let rest = tail(line, at.saturating_add(prefix.len())).as_bytes();
         // A bounded look, since one line may open many such names.
         let (near, _) = rest.split_at(rest.iter().take(128).take_while(|byte| slug(byte)).count());
         let solid = near.split(|byte| *byte == b'-').any(|run| run.len() >= 20);
-        if before.is_some_and(snake) || (undone && wanted.prefix == "sk-" && !solid) {
+        let glued = wanted.prefix == "sk-" && before.last().is_some_and(snake);
+        if glued && !(solid && ends_an_escape(before)) {
             return false;
         }
         let longest = rest
@@ -144,9 +160,8 @@ fn hex_pair(high: u8, low: u8) -> Option<u8> {
 /// The byte an escape at the start of `text` stands for, and what follows it:
 /// `%2B` in a URL (RFC 3986, section 2.1), `=3D` in a saved e-mail (RFC 2045,
 /// section 6.7), `\x2B` in source code, `\u002B`, `\/` or `\t` in JSON (RFC 8259,
-/// section 7), whose backslash doubles each time JSON holds JSON. One such as `\t`
-/// is undone only with `letters`, since the letter may be the next word's own.
-fn escape(text: &[u8], letters: bool) -> Option<(u8, &[u8])> {
+/// section 7), whose backslash doubles each time JSON holds JSON.
+fn escape(text: &[u8]) -> Option<(u8, &[u8])> {
     if let &([b'%', hi, lo, ref left @ ..] | [b'=', hi @ b'2'..=b'7', lo, ref left @ ..]) = text {
         return hex_pair(hi, lo).map(|byte| (byte, left));
     }
@@ -160,23 +175,20 @@ fn escape(text: &[u8], letters: bool) -> Option<(u8, &[u8])> {
     }
     match *text.get(slashes..)? {
         [b'/', ref left @ ..] => Some((b'/', left)),
-        [b't' | b'T', ref left @ ..] if letters => Some((b'\t', left)),
-        [letter, ref left @ ..] if letters && b"nNrRbBfFvVaA".contains(&letter) => {
-            Some((b'\n', left))
-        }
+        [b't' | b'T', ref left @ ..] => Some((b'\t', left)),
+        [letter, ref left @ ..] if b"nNrRbBfFvVaA".contains(&letter) => Some((b'\n', left)),
         [b'u' | b'U', b'0', b'0', high, low, ref left @ ..]
         | [b'x' | b'X', high, low, ref left @ ..] => hex_pair(high, low).map(|byte| (byte, left)),
         _ => None,
     }
 }
 
-/// `text` with each escape replaced by the byte it stands for, one such as `\t` only
-/// with `letters`.
-fn unescaped(text: &[u8], letters: bool) -> Vec<u8> {
+/// `text` with each escape replaced by the byte it stands for.
+fn unescaped(text: &[u8]) -> Vec<u8> {
     let mut plain = Vec::with_capacity(text.len());
     let mut rest = text;
     while let Some((first, after)) = rest.split_first() {
-        let (byte, left) = match escape(rest, letters) {
+        let (byte, left) = match escape(rest) {
             Some(found) => found,
             None => (*first, after),
         };
@@ -235,7 +247,7 @@ fn blank(byte: &u8) -> bool {
 /// token may open with a `+` of its own. Its escapes are undone here, apart from what
 /// stands before the word: in `\Basic\t` the first backslash is no escape.
 fn login_follows(rest: &[u8]) -> bool {
-    let rest = unescaped(&unescaped(rest, true), true);
+    let rest = unescaped(&unescaped(rest));
     let (gap, after) = rest.split_at(rest.iter().take_while(|byte| blank(byte)).count());
     let in_token = |byte: &&u8| !gap.is_empty() && sextet(byte);
     let sextets = after.iter().take_while(in_token).count();
@@ -278,29 +290,20 @@ fn holds_login(plain: &[u8]) -> bool {
         .any(login_follows)
 }
 
-/// The kinds of credential `line` holds, as written or behind an escape. One
-/// escape may sit inside another, so the line is unescaped twice, and both with its
-/// letters and without: `\Basic` is a header after a backslash, `\nBasic` a new line.
+/// The kinds of credential `line` holds. It is judged as written, and unescaped twice,
+/// one escape inside another, for a credential with an escape in itself.
 fn kinds(line: &str) -> Vec<&'static str> {
-    let undo = |letters| {
-        let plain = unescaped(&unescaped(line.as_bytes(), letters), letters);
-        String::from_utf8_lossy(&plain).into_owned()
-    };
-    let mut views = vec![line.to_owned()];
-    if line.contains(['\\', '%', '=']) {
-        views.extend([undo(false), undo(true)]);
-        views.dedup();
-    }
-    let held = |wanted: &&Token| views.iter().any(|view| holds(view, wanted, *view != *line));
+    let plain = unescaped(&unescaped(line.as_bytes()));
+    let read = String::from_utf8_lossy(&plain);
     let mut found: Vec<&'static str> = TOKENS
         .iter()
-        .filter(held)
+        .filter(|wanted| holds(line, wanted) || (wanted.prefix != "sk-" && holds(&read, wanted)))
         .map(|wanted| wanted.kind)
         .collect();
-    if views.iter().any(|view| opens_private_key(view)) {
+    if opens_private_key(line) || opens_private_key(&read) {
         found.push("a private key");
     }
-    if views.iter().any(|view| holds_login(view.as_bytes())) {
+    if holds_login(line.as_bytes()) || holds_login(&plain) {
         found.push("a Basic login");
     }
     found
