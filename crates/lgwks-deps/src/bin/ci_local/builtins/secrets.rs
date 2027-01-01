@@ -1,18 +1,19 @@
 //! The `secrets` lane: no tracked file carries a credential.
 //!
 //! The commit hook on a developer's machine refuses the same kinds; this is the
-//! copy a pull request cannot skip. A finding names the file, the line and the
-//! kind, never the value.
+//! copy a pull request cannot skip. It reads what git stores, which is what a
+//! clone receives, and never the checkout. A finding names the file, the line
+//! and the kind, never the value.
 
-use std::fs;
-use std::io::ErrorKind;
+use std::io::{self, BufRead, BufReader, Write};
 use std::path::Path;
+use std::process::{Command, Stdio};
 
 use lgwks_std::encoding::base64;
 
 use super::{head, pass, refuse, tail};
-use crate::receipt::git;
-use crate::{Context, GateError, Verdict, fail};
+use crate::redirecting_env::REDIRECTING_ENV;
+use crate::{Context, Verdict};
 
 /// What a finding calls any GitHub token.
 const GITHUB: &str = "a GitHub token";
@@ -94,21 +95,23 @@ fn sextet(byte: &u8) -> bool {
     byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'/')
 }
 
-/// How many bytes at the start of `text` are in `alphabet`.
-fn run(text: &str, alphabet: fn(&u8) -> bool) -> usize {
-    text.bytes().take_while(alphabet).count()
-}
-
-/// Whether `line` holds `wanted` at the start of a word.
+/// Whether `line` holds `wanted` as a word of its own: it starts where a word
+/// does, and some length it may have ends where a word does.
 fn holds(line: &str, wanted: &Token) -> bool {
     let (least, most) = wanted.length;
     line.match_indices(wanted.prefix).any(|(at, prefix)| {
-        let inside_a_word = head(line, at)
-            .bytes()
-            .next_back()
-            .is_some_and(|byte| snake(&byte));
-        let length = run(tail(line, at.saturating_add(prefix.len())), wanted.alphabet);
-        !inside_a_word && (least..=most).contains(&length)
+        let before = head(line, at).as_bytes().last();
+        let rest = tail(line, at.saturating_add(prefix.len())).as_bytes();
+        let longest = rest
+            .iter()
+            .take(most)
+            .take_while(|byte| (wanted.alphabet)(byte))
+            .count();
+        let ends_a_word = |length: usize| {
+            let last = rest.get(length.saturating_sub(1));
+            last.is_some_and(snake) != rest.get(length).is_some_and(snake)
+        };
+        !before.is_some_and(snake) && (least..=longest).any(ends_a_word)
     })
 }
 
@@ -121,57 +124,142 @@ fn opens_private_key(line: &str) -> bool {
     })
 }
 
-/// Whether `token` is cased as a word is: prose after "basic", not base64.
-fn is_word(token: &str) -> bool {
-    let lower = token.bytes().skip(1).all(|byte| byte.is_ascii_lowercase());
-    let opens = token.starts_with(|glyph: char| glyph.is_ascii_alphabetic());
-    (opens && lower) || token.bytes().all(|byte| byte.is_ascii_uppercase())
+/// The byte two hexadecimal digits write.
+fn hex_pair(high: u8, low: u8) -> Option<u8> {
+    let digit = |byte: u8| char::from(byte).to_digit(16);
+    let value = digit(high)?.saturating_mul(16).saturating_add(digit(low)?);
+    u8::try_from(value).ok()
 }
 
-/// Whether `token` is the base64 of `user-id ":" password` (RFC 7617, section
-/// 2). No charset is fixed there, and the colon and the control characters are
-/// the same bytes in each of them.
-fn is_login(token: &str) -> bool {
-    let missing = token.len().next_multiple_of(4).saturating_sub(token.len());
-    let pair = match base64::decode(format!("{token}{}", "=".repeat(missing))) {
+/// The byte an escape at the start of `text` stands for, and what follows it:
+/// `%2B` in a URL (RFC 3986, section 2.1), `\u002B`, `\/` or `\t` in JSON (RFC
+/// 8259, section 7), whose backslash doubles each time JSON holds JSON.
+fn escape(text: &[u8]) -> Option<(u8, &[u8])> {
+    if let &[b'%', high, low, ref left @ ..] = text {
+        return hex_pair(high, low).map(|byte| (byte, left));
+    }
+    let slashes = text
+        .iter()
+        .take(8)
+        .take_while(|byte| **byte == b'\\')
+        .count();
+    if slashes == 0 {
+        return None;
+    }
+    match *text.get(slashes..)? {
+        [b'/', ref left @ ..] => Some((b'/', left)),
+        [b't' | b'T', ref left @ ..] => Some((b'\t', left)),
+        [b'u' | b'U', b'0', b'0', high, low, ref left @ ..] => {
+            hex_pair(high, low).map(|byte| (byte, left))
+        }
+        _ => None,
+    }
+}
+
+/// `text` with each escape replaced by the byte it stands for.
+fn unescaped(text: &[u8]) -> Vec<u8> {
+    let mut plain = Vec::with_capacity(text.len());
+    let mut rest = text;
+    while let Some((first, after)) = rest.split_first() {
+        let (byte, left) = match escape(rest) {
+            Some(found) => found,
+            None => (*first, after),
+        };
+        plain.push(byte);
+        rest = left;
+    }
+    plain
+}
+
+/// Whether `token` is cased as a word is: prose after "basic", not base64. A
+/// padded one is no word.
+fn is_word(token: &[u8]) -> bool {
+    token.split_first().is_some_and(|(first, rest)| {
+        first.is_ascii_alphabetic() && rest.iter().all(u8::is_ascii_lowercase)
+    })
+}
+
+/// Whether `token`, opened by `pluses` more `+`, is the base64 of `user-id ":"
+/// password` (RFC 7617, section 2). No charset is fixed there, and the colon and
+/// the control characters are the same bytes in each of them.
+fn is_login(pluses: usize, token: &[u8]) -> bool {
+    let mut text = "+".repeat(pluses);
+    text.push_str(String::from_utf8_lossy(token).trim_end_matches('='));
+    // Three bytes to each four characters.
+    let whole = text.len().saturating_sub(text.len().div_ceil(4));
+    // Filled up with zero bits, so a token cut anywhere still decodes.
+    while !text.len().is_multiple_of(4) {
+        text.push('A');
+    }
+    let mut pair = match base64::decode(&text) {
         Ok(pair) => pair,
         Err(error) => {
             lgwks_std::trace::debug!(%error, "the word after `basic` is not base64");
             return false;
         }
     };
+    pair.truncate(whole);
     // `echo user:pw | base64` carries the line end inside.
-    let ends = pair
+    if pair.ends_with(b"\n") {
+        pair.pop();
+        if pair.ends_with(b"\r") {
+            pair.pop();
+        }
+    }
+    let prose = is_word(token) && (pair.len() < 6 || !pair.is_ascii());
+    !prose && pair.len() > 1 && pair.contains(&b':') && !pair.iter().any(u8::is_ascii_control)
+}
+
+/// Whether `byte` is a blank between a scheme and its token. A form writes a
+/// space as `+`.
+fn blank(byte: &u8) -> bool {
+    matches!(byte, b' ' | b'\t' | b'+')
+}
+
+/// Whether `rest`, which follows the word "basic", is a gap and a login, whose
+/// token may open with a `+` of its own.
+fn login_follows(rest: &[u8]) -> bool {
+    let (gap, after) = rest.split_at(rest.iter().take_while(|byte| blank(byte)).count());
+    let sextets = after.iter().take_while(|byte| sextet(byte)).count();
+    let padding = after
+        .iter()
+        .skip(sextets)
+        .take(2)
+        .take_while(|byte| **byte == b'=')
+        .count();
+    let (token, _) = after.split_at(sextets.saturating_add(padding));
+    let pluses = gap
         .iter()
         .rev()
-        .take_while(|byte| matches!(byte, b'\r' | b'\n'))
+        .take(3)
+        .take_while(|byte| **byte == b'+')
         .count();
-    let text = pair.len().saturating_sub(ends);
-    !is_word(token)
-        && text > 1
-        && pair.contains(&b':')
-        && !pair.iter().take(text).any(u8::is_ascii_control)
+    token.len() >= 4 && (0..=pluses).any(|count| is_login(count, token))
 }
 
-/// `text` past the blanks it opens with, a URL-encoded one included, or nothing
-/// when it opens with none.
-fn past_blanks(text: &str) -> Option<&str> {
-    let mut rest = text;
-    while let Some(after) = rest
-        .strip_prefix([' ', '\t'])
-        .or_else(|| rest.strip_prefix("%20"))
-    {
-        rest = after;
-    }
-    (rest.len() < text.len()).then_some(rest)
-}
-
-/// Whether `line` holds a `Basic` header with its login filled in.
+/// Whether `line` holds a `Basic` header with its login filled in. One escape may
+/// sit inside another, so the line is unescaped twice. It is cut at each "basic",
+/// so a login is read to its end and no byte is read twice.
 fn holds_login(line: &str) -> bool {
-    line.to_ascii_lowercase()
-        .match_indices("basic")
-        .filter_map(|(at, scheme)| past_blanks(tail(line, at.saturating_add(scheme.len()))))
-        .any(|rest| is_login(head(rest, run(rest, sextet))))
+    let scheme = b"basic";
+    let plain = unescaped(&unescaped(line.as_bytes()));
+    let opens: Vec<usize> = plain
+        .windows(scheme.len())
+        .enumerate()
+        .filter(|&(_, word)| word.eq_ignore_ascii_case(scheme))
+        .map(|(at, _)| at)
+        .filter(|at| {
+            plain
+                .get(at.saturating_add(scheme.len()))
+                .is_some_and(blank)
+        })
+        .collect();
+    let ends = opens.iter().copied().skip(1).chain([plain.len()]);
+    opens
+        .iter()
+        .zip(ends)
+        .filter_map(|(at, end)| plain.get(at.saturating_add(scheme.len())..end))
+        .any(login_follows)
 }
 
 /// The kinds of credential `line` holds.
@@ -190,51 +278,113 @@ fn kinds(line: &str) -> Vec<&'static str> {
     found
 }
 
-/// The bytes of a tracked file, or nothing for a link, whose target is a path,
-/// a submodule, whose files are its own repository's, and a deleted file.
-fn contents(path: &Path) -> Result<Option<Vec<u8>>, GateError> {
-    let read = match fs::symlink_metadata(path) {
-        Ok(found) if found.is_file() => fs::read(path).map(Some),
-        Ok(_) => Ok(None),
-        Err(cause) if cause.kind() == ErrorKind::NotFound => Ok(None),
-        Err(cause) => Err(cause),
-    };
-    match read {
-        Ok(bytes) => Ok(bytes),
-        Err(cause) => fail(
-            GateError::Io {
-                path: path.to_path_buf(),
-                cause,
-            },
-            "secrets",
-        ),
+/// `git` in `root`, and in no repository a hook's variables name.
+fn git(root: &Path, args: &[&str]) -> Command {
+    let mut command = Command::new("git");
+    command.arg("-C").arg(root).args(args).stderr(Stdio::null());
+    for name in REDIRECTING_ENV {
+        command.env_remove(name);
     }
+    command
+}
+
+/// A file git tracks.
+struct Tracked {
+    /// The name of the object that holds its content.
+    object: String,
+    /// Its path, as text.
+    path: String,
+}
+
+/// An answer of `git` that is not the one its manual describes.
+fn unexpected(what: &str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, what.to_owned())
+}
+
+/// The file one entry of `git ls-files --stage` names: mode, object and stage,
+/// a tab, and the path.
+fn entry(listed: &str) -> Option<Tracked> {
+    let (stage, path) = listed.split_once('\t')?;
+    Some(Tracked {
+        object: stage.split(' ').nth(1)?.to_owned(),
+        path: path.to_owned(),
+    })
+}
+
+/// Every file git tracks in `root`, a link included, since git stores its target
+/// as content. A submodule's files are its own repository's.
+fn tracked(root: &Path) -> io::Result<Vec<Tracked>> {
+    let listed = git(root, &["ls-files", "--stage", "-z"])
+        .stdin(Stdio::null())
+        .output()?;
+    if !listed.status.success() {
+        return Err(unexpected("git could not list them"));
+    }
+    String::from_utf8_lossy(&listed.stdout)
+        .split_terminator('\0')
+        .filter(|listed| !listed.starts_with("160000 "))
+        .map(|listed| entry(listed).ok_or_else(|| unexpected("git listed one in an unknown form")))
+        .collect()
+}
+
+/// The content of `object`, asked of a running `git cat-file --batch`.
+fn content(ask: &mut impl Write, answer: &mut impl BufRead, object: &str) -> io::Result<Vec<u8>> {
+    writeln!(ask, "{object}")?;
+    ask.flush()?;
+    let mut header = String::new();
+    answer.read_line(&mut header)?;
+    let size = header
+        .trim_end()
+        .rsplit_once(" blob ")
+        .and_then(|(_, size)| size.parse().ok())
+        .ok_or_else(|| unexpected("git does not hold the content of one"))?;
+    let mut bytes = vec![0; size];
+    answer.read_exact(&mut bytes)?;
+    // A line end closes each answer.
+    answer.read_exact(&mut [0])?;
+    Ok(bytes)
+}
+
+/// A line for each credential in each of `files`.
+fn findings(root: &Path, files: &[Tracked]) -> io::Result<Vec<String>> {
+    let mut reader = git(root, &["cat-file", "--batch"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()?;
+    let found = match (reader.stdin.take(), reader.stdout.take()) {
+        (Some(mut ask), Some(answer)) => {
+            let mut answer = BufReader::new(answer);
+            files.iter().try_fold(Vec::new(), |mut hits, file| {
+                let bytes = content(&mut ask, &mut answer, &file.object)?;
+                for (index, line) in String::from_utf8_lossy(&bytes).lines().enumerate() {
+                    for kind in kinds(line) {
+                        hits.push(format!("{}:{}: {kind}", file.path, index.saturating_add(1)));
+                    }
+                }
+                Ok(hits)
+            })
+        }
+        (_, _) => Err(unexpected("git opened no pipe")),
+    };
+    reader.wait()?;
+    found
 }
 
 /// No file git tracks carries a credential.
-pub(crate) fn secrets(context: &Context<'_>) -> Result<Verdict, GateError> {
-    let Some(tracked) = git(context.root, &["ls-files", "-z"]) else {
-        return Ok(refuse(
-            "git could not list the tracked files, so none was read".to_owned(),
-        ));
-    };
-    let mut hits = Vec::new();
-    for name in tracked.split_terminator('\0') {
-        let Some(bytes) = contents(&context.root.join(name))? else {
-            continue;
-        };
-        for (index, line) in String::from_utf8_lossy(&bytes).lines().enumerate() {
-            for kind in kinds(line) {
-                hits.push(format!("{name}:{}: {kind}", index.saturating_add(1)));
-            }
+pub(crate) fn secrets(context: &Context<'_>) -> Verdict {
+    let found = tracked(context.root).and_then(|files| findings(context.root, &files));
+    let mut hits = match found {
+        Ok(hits) => hits,
+        Err(error) => {
+            return refuse(format!("the tracked files were not all read: {error}"));
         }
-    }
+    };
     if hits.is_empty() {
-        return Ok(pass("no credential in any tracked file"));
+        return pass("no credential in any tracked file");
     }
     hits.push(
         "read a credential from the environment; a test builds its made-up one at run time"
             .to_owned(),
     );
-    Ok(refuse(hits.join("\n")))
+    refuse(hits.join("\n"))
 }

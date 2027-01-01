@@ -553,6 +553,27 @@ fn sim_a_credential_in_any_tracked_file_fails_the_lane() -> TestResult {
             format!("x=Basic%20{}", login(b"rene:caf\xe9")),
         ),
         ("a Basic login", format!("\\tBasic {}", login(b"u:\x80uro"))),
+        (
+            "a Basic login",
+            format!("Basic%2520{}", login(b"\xf8ystein:made-up")),
+        ),
+        (
+            "a Basic login",
+            format!("Basic+{}", login(b"admin~:made-up").replace('+', "%2B")),
+        ),
+        (
+            "a Basic login",
+            format!(
+                "Basic\\t{}",
+                login("no\u{eb}l:made-up".as_bytes()).replace('/', "\\\\/")
+            ),
+        ),
+        ("a Basic login", format!("Basic {}", login(b"jims:kris"))),
+        ("a Basic login", format!("Basic {}", login(b"&:sk"))),
+        (
+            "a Basic login",
+            format!("Basic {}", login(format!("{}:", stem(5000)).as_bytes())),
+        ),
     ];
     for (index, &(kind, ref secret)) in planted.iter().enumerate() {
         let name = format!("deep/er/file-{index}.txt");
@@ -578,6 +599,7 @@ fn what_only_looks_like_a_credential_passes_the_lane() -> TestResult {
     let text = [
         "a basic string, basic Unicode escapes, Basic authentication",
         "a basic azote test, Basic Azonal soil, BASIC PRINT: GOTO 10",
+        "https://example.invalid/s?q=visual+basic+bluejoint&r=basic+advanced%2Fmodes",
         "format!(\"Basic {}\", encode(\"user:password\"))",
         "Basic ${token} and Basic <base64(user:password)>",
         "a task-list-with-a-very-long-name-indeed and ghp_short",
