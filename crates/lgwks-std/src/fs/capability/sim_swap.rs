@@ -12,6 +12,7 @@
 //! `windows::tests::live`'s. Requirement: larry edits a person's files by handle.
 
 use std::collections::BTreeMap;
+use std::ffi::OsString;
 use std::fs;
 use std::io::{self, Write as _};
 use std::path::PathBuf;
@@ -35,6 +36,16 @@ const MOVES: [(&str, &str); 4] = [
     ("victim", "link"),
     ("away", "victim"),
 ];
+
+/// Ends the attacker's thread however the work ends, by a failed check too: the
+/// scope waits for that thread, and one failure held a macOS job for 300 s (#1483).
+struct Stop<'flag>(&'flag AtomicBool);
+
+impl Drop for Stop<'_> {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Release);
+    }
+}
 
 /// A folder `root` with `victim` and `link` in it, and `outside`.
 struct Scene {
@@ -89,6 +100,22 @@ impl Scene {
         .into();
         assert_eq!(found, want, "nothing outside is touched");
         Ok(())
+    }
+
+    /// What `root` holds: each name with the names in it, or none for a link.
+    fn left(&self) -> io::Result<BTreeMap<OsString, Vec<OsString>>> {
+        let mut found = BTreeMap::new();
+        for entry in fs::read_dir(self.root())? {
+            let entry = entry?;
+            let mut inside = Vec::new();
+            if entry.file_type()?.is_dir() {
+                for name in fs::read_dir(entry.path())? {
+                    inside.push(name?.file_name());
+                }
+            }
+            found.insert(entry.file_name(), inside);
+        }
+        Ok(found)
     }
 
     /// The attacker's move `at`.
@@ -235,8 +262,9 @@ fn sim_swap_a_race_with_the_swap_never_leaves_the_folder() -> Outcome {
         let mut draw = Seeded::from_seed(seed);
         let done = AtomicBool::new(false);
         let (moved, first_move) = mpsc::sync_channel(1);
-        std::thread::scope(|scope| -> Outcome {
+        let worked = std::thread::scope(|scope| -> Outcome {
             let (scene, done) = (&scene, &done);
+            let _stop = Stop(done);
             scope.spawn(move || {
                 let mut at = 0_usize;
                 while !done.load(Ordering::Acquire) {
@@ -251,18 +279,22 @@ fn sim_swap_a_race_with_the_swap_never_leaves_the_folder() -> Outcome {
             });
             // The work starts once the attacker is at it.
             first_move.recv()?;
-            let worked = (0..STEPS).try_for_each(|_step| -> Outcome {
+            (0..STEPS).try_for_each(|_step| -> Outcome {
                 if let Ok(dir) = root.open_subdir("victim") {
                     let _refused = work(&dir, &mut draw)?;
                     is_inside(&dir)?;
                 }
                 // Refused each time: a folder that is not empty, or a link.
-                assert!(root.remove_dir("victim").is_err(), "victim is not removed");
+                if root.remove_dir("victim").is_ok() {
+                    return Err("victim was removed".into());
+                }
                 Ok(())
-            });
-            done.store(true, Ordering::Release);
-            worked
-        })?;
+            })
+        });
+        // Read once the attacker has stopped, so the names hold still.
+        if let Err(error) = worked {
+            return Err(format!("seed {seed:#x}: {error}; left: {:?}", scene.left()?).into());
+        }
         scene.untouched()?;
     }
     Ok(())
