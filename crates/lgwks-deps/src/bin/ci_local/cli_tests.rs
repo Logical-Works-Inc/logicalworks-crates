@@ -579,6 +579,36 @@ fn sim_a_credential_in_any_tracked_file_fails_the_lane() -> TestResult {
             format!("Basic {}", login(format!("{}:", stem(5000)).as_bytes())),
         ),
     ];
+    assert_planted(&planted)
+}
+
+/// Catches a token that an escape's last character glues to the word before it, a
+/// fixed-length key that ends in `-`, and a login of three bytes whose base64 opens
+/// with `+`.
+#[test]
+fn sim_a_credential_behind_an_escape_or_at_an_edge_fails_the_lane() -> TestResult {
+    let github = format!("gh{}{}", "p_", "a1B2".repeat(9));
+    let aws = format!("AK{}{}", "IA", "A1B2".repeat(4));
+    assert_planted(&[
+        ("a GitHub token", format!("Bearer%20{github}")),
+        ("a GitHub token", format!("token%3D{github}")),
+        ("a GitHub token", format!("TOKEN\\n{github}")),
+        ("a GitHub token", format!("TOKEN\\\\u0020{github}")),
+        ("an AWS access key", format!("key\\t{aws}")),
+        ("an AWS access key", format!("key\\r{aws}")),
+        (
+            "a Google API key",
+            format!("AI{}{}ab-", "za", "a1B2".repeat(8)),
+        ),
+        (
+            "a Basic login",
+            format!("Basic {}", lgwks_std::encoding::base64::encode(b"\xf8:K")),
+        ),
+    ])
+}
+
+/// Each credential of `planted` is refused by kind, file and line, and is not printed.
+fn assert_planted(planted: &[(&str, String)]) -> TestResult {
     for (index, &(kind, ref secret)) in planted.iter().enumerate() {
         let name = format!("deep/er/file-{index}.txt");
         let text = format!("first\n\0 \"{secret}\" tail\n");
@@ -596,7 +626,7 @@ fn sim_a_credential_in_any_tracked_file_fails_the_lane() -> TestResult {
 }
 
 /// Catches a lane that refuses prose, a template or a name that only starts as
-/// a token does.
+/// a token does, and one that counts the same long line again at each prefix in it.
 #[test]
 fn what_only_looks_like_a_credential_passes_the_lane() -> TestResult {
     let login = lgwks_std::encoding::base64::encode("no colon in this");
@@ -608,6 +638,7 @@ fn what_only_looks_like_a_credential_passes_the_lane() -> TestResult {
         "Basic ${token} and Basic <base64(user:password)>",
         "a task-list-with-a-very-long-name-indeed and ghp_short",
         "-----BEGIN PUBLIC KEY-----",
+        &"ask-".repeat(250_000),
         &format!("Basic {login}"),
     ]
     .join("\n");

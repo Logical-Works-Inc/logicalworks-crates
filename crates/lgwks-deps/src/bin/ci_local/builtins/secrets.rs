@@ -1,9 +1,9 @@
 //! The `secrets` lane: no tracked file carries a credential.
 //!
 //! The commit hook on a developer's machine refuses the same kinds; this is the
-//! copy a pull request cannot skip. It reads what git stores, which is what a
-//! clone receives, and never the checkout. A finding names the file, the line
-//! and the kind, never the value.
+//! copy a pull request cannot skip. It reads what git's index holds, never the
+//! checkout and never an older commit. A finding names the file, the line and the
+//! kind, never the value.
 
 use std::io::{self, BufRead, BufReader, Write};
 use std::path::Path;
@@ -52,7 +52,7 @@ const fn token(
 }
 
 /// The token kinds the commit hook refuses, in its order.
-const TOKENS: [Token; 15] = [
+const TOKENS: [Token; 16] = [
     token("AKIA", capital, (16, 16), "an AWS access key"),
     token("ghp_", u8::is_ascii_alphanumeric, (36, ANY), GITHUB),
     token("gho_", u8::is_ascii_alphanumeric, (36, ANY), GITHUB),
@@ -63,6 +63,7 @@ const TOKENS: [Token; 15] = [
     token("sk-", slug, (20, ANY), "an API secret key"),
     token("xoxa-", slug, (10, ANY), SLACK),
     token("xoxb-", slug, (10, ANY), SLACK),
+    token("xoxo-", slug, (10, ANY), SLACK),
     token("xoxp-", slug, (10, ANY), SLACK),
     token("xoxs-", slug, (10, ANY), SLACK),
     token("xoxr-", slug, (10, ANY), SLACK),
@@ -96,11 +97,14 @@ fn sextet(byte: &u8) -> bool {
 }
 
 /// Whether `line` holds `wanted` as a word of its own: it starts where a word
-/// does, and some length it may have ends where a word does.
+/// does, and some length it may have ends where a word does or where no byte of a
+/// token follows.
 fn holds(line: &str, wanted: &Token) -> bool {
     let (least, most) = wanted.length;
     line.match_indices(wanted.prefix).any(|(at, prefix)| {
-        let before = head(line, at).as_bytes().last();
+        if head(line, at).as_bytes().last().is_some_and(snake) {
+            return false;
+        }
         let rest = tail(line, at.saturating_add(prefix.len())).as_bytes();
         let longest = rest
             .iter()
@@ -109,9 +113,10 @@ fn holds(line: &str, wanted: &Token) -> bool {
             .count();
         let ends_a_word = |length: usize| {
             let last = rest.get(length.saturating_sub(1));
-            last.is_some_and(snake) != rest.get(length).is_some_and(snake)
+            let next = rest.get(length);
+            !next.is_some_and(slug) || last.is_some_and(snake) != next.is_some_and(snake)
         };
-        !before.is_some_and(snake) && (least..=longest).any(ends_a_word)
+        (least..=longest).any(ends_a_word)
     })
 }
 
@@ -150,6 +155,8 @@ fn escape(text: &[u8]) -> Option<(u8, &[u8])> {
     match *text.get(slashes..)? {
         [b'/', ref left @ ..] => Some((b'/', left)),
         [b't' | b'T', ref left @ ..] => Some((b'\t', left)),
+        [b'n' | b'N', ref left @ ..] => Some((b'\n', left)),
+        [b'r' | b'R', ref left @ ..] => Some((b'\r', left)),
         [b'u' | b'U', b'0', b'0', high, low, ref left @ ..] => {
             hex_pair(high, low).map(|byte| (byte, left))
         }
@@ -235,15 +242,13 @@ fn login_follows(rest: &[u8]) -> bool {
         .take(3)
         .take_while(|byte| **byte == b'+')
         .count();
-    token.len() >= 4 && (0..=pluses).any(|count| is_login(count, token))
+    (0..=pluses).any(|count| count.saturating_add(token.len()) >= 4 && is_login(count, token))
 }
 
-/// Whether `line` holds a `Basic` header with its login filled in. One escape may
-/// sit inside another, so the line is unescaped twice. It is cut at each "basic",
-/// so a login is read to its end and no byte is read twice.
-fn holds_login(line: &str) -> bool {
+/// Whether `plain` holds a `Basic` header with its login filled in. It is cut at
+/// each "basic", so a login is read to its end and no byte is read twice.
+fn holds_login(plain: &[u8]) -> bool {
     let scheme = b"basic";
-    let plain = unescaped(&unescaped(line.as_bytes()));
     let opens: Vec<usize> = plain
         .windows(scheme.len())
         .enumerate()
@@ -263,17 +268,20 @@ fn holds_login(line: &str) -> bool {
         .any(login_follows)
 }
 
-/// The kinds of credential `line` holds.
+/// The kinds of credential `line` holds, as written or behind an escape. One
+/// escape may sit inside another, so the line is unescaped twice.
 fn kinds(line: &str) -> Vec<&'static str> {
+    let plain = unescaped(&unescaped(line.as_bytes()));
+    let texts = [line, &String::from_utf8_lossy(&plain)];
     let mut found: Vec<&'static str> = TOKENS
         .iter()
-        .filter(|wanted| holds(line, wanted))
+        .filter(|wanted| texts.iter().any(|text| holds(text, wanted)))
         .map(|wanted| wanted.kind)
         .collect();
-    if opens_private_key(line) {
+    if texts.iter().any(|text| opens_private_key(text)) {
         found.push("a private key");
     }
-    if holds_login(line) {
+    if holds_login(&plain) {
         found.push("a Basic login");
     }
     found
@@ -324,6 +332,7 @@ fn tracked(root: &Path) -> io::Result<Vec<Tracked>> {
         .stdin(Stdio::null())
         .output()?;
     if !listed.status.success() {
+        lgwks_std::trace::debug!(status = %listed.status, "git could not list the tracked files");
         return Err(unexpected("git could not list them"));
     }
     String::from_utf8_lossy(&listed.stdout)

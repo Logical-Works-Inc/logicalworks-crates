@@ -30,7 +30,8 @@ impl Drop for Repo {
 
 impl Repo {
     fn new(name: &str) -> Fallible<Self> {
-        let path = std::env::temp_dir().join(format!("secrets-{name}-{}", std::process::id()));
+        let nonce = u64::from_le_bytes(lgwks_std::random::bytes::<8>()?);
+        let path = std::env::temp_dir().join(format!("secrets-{name}-{nonce:x}"));
         fs::create_dir_all(path.join("scripts"))?;
         let repo = Self(path);
         fs::write(repo.0.join("scripts/gate-lanes.toml"), TABLE)?;
@@ -173,12 +174,17 @@ fn body(state: &mut u64, alphabet: &str, count: usize) -> String {
 #[test]
 fn sim_whatever_the_commit_hook_refuses_the_lane_refuses() -> Fallible<()> {
     const ALNUM: &str = "a1B2c3D4e5F6g7H8";
-    let kinds: [(&str, &str, &str, usize); 7] = [
+    let kinds: [(&str, &str, &str, usize); 12] = [
         ("AK", "IA", "A1B2C3D4", 16),
         ("gh", "s_", ALNUM, 36),
         ("github_", "pat_", ALNUM, 60),
         ("s", "k-", ALNUM, 20),
+        ("xo", "xa-", ALNUM, 10),
+        ("xo", "xb-", ALNUM, 10),
+        ("xo", "xo-", ALNUM, 10),
         ("xo", "xp-", ALNUM, 10),
+        ("xo", "xr-", ALNUM, 10),
+        ("xo", "xs-", ALNUM, 10),
         ("AI", "za", ALNUM, 35),
         ("f", "c-", "0a1b2c3d", 32),
     ];
