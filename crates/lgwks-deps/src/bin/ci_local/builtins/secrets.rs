@@ -49,24 +49,29 @@ fn lines_with(root: &Path, pattern: &str) -> io::Result<Vec<Line>> {
         lgwks_std::trace::debug!(status = %found.status, "git grep did not read every file");
         return Err(io::Error::other("git grep did not read every file"));
     }
-    found
-        .stdout
-        .split_inclusive(|byte| *byte == b'\n')
-        .map(|line| {
-            let mut parts = line.splitn(3, |byte| *byte == 0);
-            match (parts.next(), parts.next(), parts.next()) {
-                (Some(path), Some(number), Some(text)) => Ok(Line {
-                    place: format!(
-                        "{}:{}",
-                        String::from_utf8_lossy(path).escape_debug(),
-                        String::from_utf8_lossy(number)
-                    ),
-                    text: text.to_vec(),
-                }),
-                _ => Err(io::Error::other("git grep named a line in an unknown form")),
-            }
-        })
-        .collect()
+    let mut lines = Vec::new();
+    let mut rest = found.stdout.as_slice();
+    while !rest.is_empty() {
+        let mut parts = rest.splitn(3, |byte| *byte == 0);
+        let (Some(path), Some(number), Some(after)) = (parts.next(), parts.next(), parts.next())
+        else {
+            lgwks_std::trace::debug!("git grep named a line in an unknown form");
+            return Err(io::Error::other("git grep named a line in an unknown form"));
+        };
+        // Only the matched line ends at a line end; a path may hold one.
+        let length = after.iter().take_while(|byte| **byte != b'\n').count();
+        let (text, left) = after.split_at(length.saturating_add(1).min(after.len()));
+        lines.push(Line {
+            place: format!(
+                "{}:{}",
+                String::from_utf8_lossy(path).escape_debug(),
+                String::from_utf8_lossy(number)
+            ),
+            text: text.to_vec(),
+        });
+        rest = left;
+    }
+    Ok(lines)
 }
 
 /// The byte an escape at the start of `text` stands for, and what follows it: `%2B`
@@ -106,7 +111,7 @@ fn unescaped(text: &[u8]) -> Vec<u8> {
     plain
 }
 
-/// Whether `token`, opened by `pluses` more `+`, is the base64 of `user-id ":"
+/// Whether `token`, opened by `pluses` more `+`, starts as the base64 of `user-id ":"
 /// password` (RFC 7617, section 2). No charset is fixed there, and the colon and the
 /// control characters are the same bytes in each of them. A token cased as a word is
 /// prose, "a basic azote test", unless it decodes to a plain ASCII pair.
@@ -126,18 +131,15 @@ fn is_login(pluses: usize, token: &[u8]) -> bool {
         }
     };
     pair.truncate(whole);
-    // `echo user:pw | base64` carries the line end inside.
-    if pair.ends_with(b"\n") {
-        pair.pop();
-        if pair.ends_with(b"\r") {
-            pair.pop();
-        }
-    }
+    // Text after the login may read as more base64, `+Accept` or `/verify`, and `echo`
+    // leaves a line end inside: what the login opens is judged, not where it ends.
+    let clean = pair.iter().take_while(|byte| !byte.is_ascii_control());
+    pair.truncate(clean.count());
     let word = token.split_first().is_some_and(|(first, rest)| {
         first.is_ascii_alphabetic() && rest.iter().all(u8::is_ascii_lowercase)
     });
     let prose = word && (pair.len() < 6 || !pair.is_ascii());
-    !prose && pair.len() > 1 && pair.contains(&b':') && !pair.iter().any(u8::is_ascii_control)
+    !prose && pair.len() > 1 && pair.contains(&b':')
 }
 
 /// Whether `byte` is a blank between the scheme and its token; a form writes `+`.
@@ -167,13 +169,8 @@ fn login(header: &[u8]) -> (bool, usize) {
     let (token, _) = after.split_at(length);
     let pluses = blanks.iter().rev().take(3);
     let pluses = pluses.take_while(|byte| **byte == b'+').count();
-    // A form's `+` may also be the blank that ends the token.
-    let (word, _) = token.split_at(token.iter().take_while(|byte| **byte != b'+').count());
-    let reads = |count: usize, token: &[u8]| {
-        count.saturating_add(token.len()) >= 4 && is_login(count, token)
-    };
-    let found = (0..=pluses).any(|count| reads(count, token) || reads(count, word));
-    (found, gap.saturating_add(length))
+    let reads = |count: usize| count.saturating_add(length) >= 4 && is_login(count, token);
+    ((0..=pluses).any(reads), gap.saturating_add(length))
 }
 
 /// Whether `plain` holds a login, each header read whole, or up to the next "basic"

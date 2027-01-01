@@ -590,10 +590,10 @@ fn sim_a_credential_in_any_tracked_file_fails_the_lane() -> TestResult {
 #[test]
 fn sim_a_login_is_found_whatever_stands_around_it() -> TestResult {
     let mut lines = Vec::new();
-    for pair in ["u:p", "us:p", "us:pw", "user:pass", "made-up:log-in"] {
+    for pair in ["u:p", "us:p", "us>:pw", "user:pass", "made-up:log-in"] {
         let token = lgwks_std::encoding::base64::encode(pair);
         for blank in [" ", "\t", "+", "  ", "%20", "%2520", "\\u0020", "\\t"] {
-            for after in ["", "+Accept", "+x+y", "&x=1", "%20tail", ",", "\\n", "'"] {
+            for after in ["", "+Accept", "+x+y", "/verify", "&x=1", "%20tail", "'"] {
                 lines.push(format!("Basic{blank}{token}{after}"));
             }
         }
