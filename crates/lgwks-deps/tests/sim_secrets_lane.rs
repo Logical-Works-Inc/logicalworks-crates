@@ -10,6 +10,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+#[path = "sim_secrets_lane/family.rs"]
+mod family;
 #[path = "sim_secrets_lane/stories.rs"]
 mod stories;
 

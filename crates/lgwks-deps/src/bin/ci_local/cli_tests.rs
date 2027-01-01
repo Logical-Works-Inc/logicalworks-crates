@@ -594,6 +594,10 @@ fn sim_a_credential_behind_an_escape_or_at_an_edge_fails_the_lane() -> TestResul
         ("a GitHub token", format!("token%3D{github}")),
         ("a GitHub token", format!("TOKEN\\n{github}")),
         ("a GitHub token", format!("TOKEN\\\\u0020{github}")),
+        (
+            "an API secret key",
+            format!("KEY\\ns{}{}", "k-", "a1B2".repeat(5)),
+        ),
         ("an AWS access key", format!("key\\t{aws}")),
         ("an AWS access key", format!("key\\r{aws}")),
         (

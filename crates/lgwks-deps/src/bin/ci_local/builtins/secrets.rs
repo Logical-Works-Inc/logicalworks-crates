@@ -98,8 +98,9 @@ fn sextet(byte: &u8) -> bool {
 
 /// Whether `line` holds `wanted` as a word of its own: it starts where a word
 /// does, and some length it may have ends where a word does or where no byte of a
-/// token follows.
-fn holds(line: &str, wanted: &Token) -> bool {
+/// token follows. The name in a path such as `work\tsk-1234-login` opens with
+/// "sk-" once its escapes are `undone`, so there a secret key must hold a capital.
+fn holds(line: &str, wanted: &Token, undone: bool) -> bool {
     let (least, most) = wanted.length;
     line.match_indices(wanted.prefix).any(|(at, prefix)| {
         if head(line, at).as_bytes().last().is_some_and(snake) {
@@ -116,7 +117,9 @@ fn holds(line: &str, wanted: &Token) -> bool {
             let next = rest.get(length);
             !next.is_some_and(slug) || last.is_some_and(snake) != next.is_some_and(snake)
         };
-        (least..=longest).any(ends_a_word)
+        let capital = || rest.iter().take(longest).any(u8::is_ascii_uppercase);
+        let name = undone && wanted.prefix == "sk-" && !capital();
+        !name && (least..=longest).any(ends_a_word)
     })
 }
 
@@ -155,8 +158,10 @@ fn escape(text: &[u8]) -> Option<(u8, &[u8])> {
     match *text.get(slashes..)? {
         [b'/', ref left @ ..] => Some((b'/', left)),
         [b't' | b'T', ref left @ ..] => Some((b'\t', left)),
-        [b'n' | b'N', ref left @ ..] => Some((b'\n', left)),
-        [b'r' | b'R', ref left @ ..] => Some((b'\r', left)),
+        [
+            b'n' | b'N' | b'r' | b'R' | b'b' | b'B' | b'f' | b'F',
+            ref left @ ..,
+        ] => Some((b'\n', left)),
         [b'u' | b'U', b'0', b'0', high, low, ref left @ ..] => {
             hex_pair(high, low).map(|byte| (byte, left))
         }
@@ -272,13 +277,14 @@ fn holds_login(plain: &[u8]) -> bool {
 /// escape may sit inside another, so the line is unescaped twice.
 fn kinds(line: &str) -> Vec<&'static str> {
     let plain = unescaped(&unescaped(line.as_bytes()));
-    let texts = [line, &String::from_utf8_lossy(&plain)];
+    let read = String::from_utf8_lossy(&plain);
+    let undone = *read != *line;
     let mut found: Vec<&'static str> = TOKENS
         .iter()
-        .filter(|wanted| texts.iter().any(|text| holds(text, wanted)))
+        .filter(|wanted| holds(line, wanted, false) || (undone && holds(&read, wanted, true)))
         .map(|wanted| wanted.kind)
         .collect();
-    if texts.iter().any(|text| opens_private_key(text)) {
+    if opens_private_key(line) || opens_private_key(&read) {
         found.push("a private key");
     }
     if holds_login(&plain) {
