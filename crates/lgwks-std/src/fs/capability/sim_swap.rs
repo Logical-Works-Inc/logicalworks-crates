@@ -12,7 +12,7 @@
 //! `windows::tests::live`'s. Requirement: larry edits a person's files by handle.
 
 use std::collections::BTreeMap;
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::{self, Write as _};
 use std::path::PathBuf;
@@ -102,10 +102,11 @@ impl Scene {
         Ok(())
     }
 
-    /// What `root` holds: each name with the names in it, or none for a link.
+    /// What the scene holds: each name of `root` and of `outside` with the names in
+    /// it, or none for a file or a link.
     fn left(&self) -> io::Result<BTreeMap<OsString, Vec<OsString>>> {
         let mut found = BTreeMap::new();
-        for entry in fs::read_dir(self.root())? {
+        for entry in fs::read_dir(self.root())?.chain(fs::read_dir(self.kept.path())?) {
             let entry = entry?;
             let mut inside = Vec::new();
             if entry.file_type()?.is_dir() {
@@ -116,6 +117,18 @@ impl Scene {
             found.insert(entry.file_name(), inside);
         }
         Ok(found)
+    }
+
+    /// Nothing was removed from `root`: the folder, by the file in it that no work
+    /// names, and the link are both there, whatever their names are now.
+    fn whole(&self) -> Outcome {
+        let left = self.left()?;
+        let names = left.get(OsStr::new("root")).map(Vec::len);
+        let resident = |inside: &Vec<OsString>| inside.iter().any(|name| name == "resident");
+        if names != Some(2) || !left.values().any(resident) {
+            return Err("the folder or the link was removed".into());
+        }
+        Ok(())
     }
 
     /// The attacker's move `at`.
@@ -151,10 +164,9 @@ fn work(dir: &Dir, draw: &mut Seeded) -> Result<io::Result<()>, Box<dyn std::err
 /// A listing of `dir`, which is never the one of `outside`.
 fn is_inside(dir: &Dir) -> io::Result<()> {
     let listing = dir.entry_names(ListLimits::default())?;
-    assert!(
-        !listing.names().iter().any(|name| name == "marker"),
-        "the listing is of the folder that was opened"
-    );
+    if listing.names().iter().any(|name| name == "marker") {
+        return Err(io::Error::other("the listing is not of the folder opened"));
+    }
     Ok(())
 }
 
@@ -284,16 +296,17 @@ fn sim_swap_a_race_with_the_swap_never_leaves_the_folder() -> Outcome {
                     let _refused = work(&dir, &mut draw)?;
                     is_inside(&dir)?;
                 }
-                // Refused each time: a folder that is not empty, or a link.
-                if root.remove_dir("victim").is_ok() {
-                    return Err("victim was removed".into());
-                }
+                // A folder that is not empty, or a link. What is left is judged and not
+                // the answer: for a name renamed meanwhile macOS answered `Ok` and removed
+                // nothing, in 31 of 12,771 runs (#1483).
+                let _answer = root.remove_dir("victim");
                 Ok(())
             })
         });
+        let worked = worked.and_then(|()| scene.whole());
         // Read once the attacker has stopped, so the names hold still.
         if let Err(error) = worked {
-            return Err(format!("seed {seed:#x}: {error}; left: {:?}", scene.left()?).into());
+            return Err(format!("seed {seed:#x}: {error}; left: {:?}", scene.left()).into());
         }
         scene.untouched()?;
     }
