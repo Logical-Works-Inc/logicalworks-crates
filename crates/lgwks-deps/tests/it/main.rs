@@ -305,6 +305,7 @@ mod sim_requirements_pages;
 #[cfg(feature = "lgwks")]
 mod sim_retire;
 mod sim_secrets_family;
+mod sim_secrets_stories;
 mod sim_seed_draws;
 /// The `skill-hygiene` lane, driven through `ci-local` on seeded skill trees.
 #[cfg(unix)]

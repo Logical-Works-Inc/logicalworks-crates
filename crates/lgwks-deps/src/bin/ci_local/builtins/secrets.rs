@@ -1,8 +1,8 @@
-//! The `secrets` lane: no tracked file carries a credential.
+//! The `secrets` lane: no regular file git tracks carries a credential.
 //!
 //! The commit hook on a developer's machine refuses the same kinds by the same
 //! patterns; this is the copy a pull request cannot skip. `git grep` reads what
-//! the index holds. A finding names the file, the line and the kind, never the value.
+//! the index holds, and neither a link's target nor a submodule. A finding names the file, the line and the kind, never the value.
 
 use std::io;
 use std::path::Path;
@@ -214,7 +214,7 @@ fn findings(root: &Path) -> io::Result<Vec<String>> {
     Ok(found)
 }
 
-/// No file git tracks carries a credential.
+/// No regular file git tracks carries a credential.
 pub(crate) fn secrets(context: &Context<'_>) -> Verdict {
     match findings(context.root) {
         Ok(found) if found.is_empty() => pass("no credential in any tracked file"),

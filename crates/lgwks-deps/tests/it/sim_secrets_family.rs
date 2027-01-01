@@ -10,7 +10,7 @@ use std::process::Command;
 use crate::git_env::deaf;
 use crate::lock_fixture::Scratch;
 
-type TestResult = Result<(), Box<dyn Error>>;
+pub(crate) type TestResult = Result<(), Box<dyn Error>>;
 
 const LANE: &str = "[toolchain]\nrelease = \"0.0.0\"\n\n[[lane]]\nid = \"secrets\"\n\
 surfaces = \"local\"\nrequired = true\nfast = true\nbuiltin = \"secrets\"\n";
@@ -32,7 +32,7 @@ fn git(root: &Path, args: &[&str]) -> TestResult {
 }
 
 /// A repository whose index holds the lane table and each of `files`.
-fn repository(tag: &str, files: &[(&str, String)]) -> Result<Scratch, Box<dyn Error>> {
+pub(crate) fn repository(tag: &str, files: &[(&str, String)]) -> Result<Scratch, Box<dyn Error>> {
     let scratch = Scratch::new(tag)?;
     let root = scratch.path();
     git(root, &["init", "-q", "-b", "main"])?;
@@ -46,7 +46,7 @@ fn repository(tag: &str, files: &[(&str, String)]) -> Result<Scratch, Box<dyn Er
 }
 
 /// The exit code and both streams of the lane, with `env` over the caller's.
-fn judge(root: &Path, env: &[(&str, &str)]) -> Result<(Option<i32>, String), Box<dyn Error>> {
+pub(crate) fn judge(root: &Path, env: &[(&str, &str)]) -> Result<(Option<i32>, String), Box<dyn Error>> {
     let mut command = quiet(env!("CARGO_BIN_EXE_ci-local"));
     command.arg("--root").arg(root).args(["--lane", "secrets"]);
     command.envs(env.iter().copied());
