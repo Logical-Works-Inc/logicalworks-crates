@@ -97,16 +97,20 @@ fn sextet(byte: &u8) -> bool {
 }
 
 /// Whether `line` holds `wanted` as a word of its own: it starts where a word
-/// does, and some length it may have ends where a word does or where no byte of a
-/// token follows. The name in a path such as `work\tsk-1234-login` opens with
-/// "sk-" once its escapes are `undone`, so there a secret key must hold a capital.
+/// does, and some length it may have ends where no letter, digit or `_` runs on.
+/// The name in a path such as `work\tsk-1234-login` opens with "sk-" once its
+/// escapes are `undone`, so there a secret key must hold 20 bytes with no dash.
 fn holds(line: &str, wanted: &Token, undone: bool) -> bool {
     let (least, most) = wanted.length;
     line.match_indices(wanted.prefix).any(|(at, prefix)| {
-        if head(line, at).as_bytes().last().is_some_and(snake) {
+        let before = head(line, at).as_bytes().last();
+        let rest = tail(line, at.saturating_add(prefix.len())).as_bytes();
+        // A bounded look, since one line may open many such names.
+        let (near, _) = rest.split_at(rest.iter().take(128).take_while(|byte| slug(byte)).count());
+        let solid = near.split(|byte| *byte == b'-').any(|run| run.len() >= 20);
+        if before.is_some_and(snake) || (undone && wanted.prefix == "sk-" && !solid) {
             return false;
         }
-        let rest = tail(line, at.saturating_add(prefix.len())).as_bytes();
         let longest = rest
             .iter()
             .take(most)
@@ -114,12 +118,9 @@ fn holds(line: &str, wanted: &Token, undone: bool) -> bool {
             .count();
         let ends_a_word = |length: usize| {
             let last = rest.get(length.saturating_sub(1));
-            let next = rest.get(length);
-            !next.is_some_and(slug) || last.is_some_and(snake) != next.is_some_and(snake)
+            !(last.is_some_and(snake) && rest.get(length).is_some_and(snake))
         };
-        let capital = || rest.iter().take(longest).any(u8::is_ascii_uppercase);
-        let name = undone && wanted.prefix == "sk-" && !capital();
-        !name && (least..=longest).any(ends_a_word)
+        (least..=longest).any(ends_a_word)
     })
 }
 
@@ -141,11 +142,12 @@ fn hex_pair(high: u8, low: u8) -> Option<u8> {
 }
 
 /// The byte an escape at the start of `text` stands for, and what follows it:
-/// `%2B` in a URL (RFC 3986, section 2.1), `\u002B`, `\/` or `\t` in JSON (RFC
-/// 8259, section 7), whose backslash doubles each time JSON holds JSON.
+/// `%2B` in a URL (RFC 3986, section 2.1), `=3D` in a saved e-mail (RFC 2045,
+/// section 6.7), `\x2B` in source code, `\u002B`, `\/` or `\t` in JSON (RFC 8259,
+/// section 7), whose backslash doubles each time JSON holds JSON.
 fn escape(text: &[u8]) -> Option<(u8, &[u8])> {
-    if let &[b'%', high, low, ref left @ ..] = text {
-        return hex_pair(high, low).map(|byte| (byte, left));
+    if let &([b'%', hi, lo, ref left @ ..] | [b'=', hi @ b'2'..=b'3', lo, ref left @ ..]) = text {
+        return hex_pair(hi, lo).map(|byte| (byte, left));
     }
     let slashes = text
         .iter()
@@ -158,13 +160,9 @@ fn escape(text: &[u8]) -> Option<(u8, &[u8])> {
     match *text.get(slashes..)? {
         [b'/', ref left @ ..] => Some((b'/', left)),
         [b't' | b'T', ref left @ ..] => Some((b'\t', left)),
-        [
-            b'n' | b'N' | b'r' | b'R' | b'b' | b'B' | b'f' | b'F',
-            ref left @ ..,
-        ] => Some((b'\n', left)),
-        [b'u' | b'U', b'0', b'0', high, low, ref left @ ..] => {
-            hex_pair(high, low).map(|byte| (byte, left))
-        }
+        [letter, ref left @ ..] if b"nNrRbBfFvVaA".contains(&letter) => Some((b'\n', left)),
+        [b'u' | b'U', b'0', b'0', high, low, ref left @ ..]
+        | [b'x' | b'X', high, low, ref left @ ..] => hex_pair(high, low).map(|byte| (byte, left)),
         _ => None,
     }
 }
