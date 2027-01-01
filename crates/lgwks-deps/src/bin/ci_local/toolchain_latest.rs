@@ -2,6 +2,8 @@
 //! `rust-version` at or above the release toolchain of the lane table, so a
 //! pin cannot drift below the newest stable by hand again.
 
+use std::path::Path;
+
 use super::builtins::{pass, refuse};
 use super::toml_subset::{Table, list, raw, read_tables, text};
 use super::{Context, GateError, Verdict, read, tables_of, understood};
@@ -11,7 +13,7 @@ const LANE_TABLE: &str = "scripts/gate-lanes.toml";
 
 /// The numeric parts of a version such as `1.100.1`, or `None` when a part is
 /// not a number.
-fn parts(version: &str) -> Option<Vec<u64>> {
+pub(super) fn parts(version: &str) -> Option<Vec<u64>> {
     let mut found = Vec::new();
     for part in version.split('.') {
         match part.parse::<u64>() {
@@ -26,7 +28,7 @@ fn parts(version: &str) -> Option<Vec<u64>> {
 }
 
 /// Whether `declared` is below `release`, reading a missing part as zero.
-fn is_below(declared: &[u64], release: &[u64]) -> bool {
+pub(super) fn is_below(declared: &[u64], release: &[u64]) -> bool {
     let width = declared.len().max(release.len());
     let pad = |list: &[u64]| {
         let mut padded = list.to_vec();
@@ -86,12 +88,18 @@ fn stale(
     Ok(found)
 }
 
+/// The release toolchain the lane table at `root` names.
+pub(super) fn release_of(root: &Path) -> Result<Option<String>, GateError> {
+    let lane_tables = tables_of(&root.join(LANE_TABLE))?;
+    Ok(table(&lane_tables, "toolchain")
+        .and_then(|found| text(found, "release"))
+        .map(str::to_owned))
+}
+
 /// Runs the lane: reads the release toolchain and the manifest of every entry
 /// of the root's `[workspace] members`, wherever it lives.
 pub(super) fn toolchain_latest(context: &Context<'_>) -> Result<Verdict, GateError> {
-    let lane_tables = tables_of(&context.root.join(LANE_TABLE))?;
-    let Some(release) = table(&lane_tables, "toolchain").and_then(|found| text(found, "release"))
-    else {
+    let Some(release) = release_of(context.root)? else {
         return Ok(refuse(format!("{LANE_TABLE} names no [toolchain] release")));
     };
     let root_tables = tables_of(&context.root.join("Cargo.toml"))?;
@@ -108,7 +116,7 @@ pub(super) fn toolchain_latest(context: &Context<'_>) -> Result<Verdict, GateErr
         .iter()
         .map(|entry| (entry.0.as_str(), entry.1.as_str()))
         .collect();
-    let found = stale(release, &root_tables, &members)?;
+    let found = stale(&release, &root_tables, &members)?;
     if found.is_empty() {
         return Ok(pass(&format!(
             "{} members declare rust-version {release} or newer",

@@ -304,6 +304,9 @@ mod sim_rename_majors;
 mod sim_requirements_pages;
 #[cfg(feature = "lgwks")]
 mod sim_retire;
+/// A new stable Rust moved through the tree and queued with no person.
+#[cfg(unix)]
+mod sim_rust_release_bump;
 mod sim_seed_draws;
 /// The `skill-hygiene` lane, driven through `ci-local` on seeded skill trees.
 #[cfg(unix)]

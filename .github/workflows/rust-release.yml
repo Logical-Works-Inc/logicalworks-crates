@@ -1,0 +1,106 @@
+name: rust-release
+
+# Moves the tree to each new stable Rust with no person and no agent: Dependabot
+# bumps the nightly in rust-toolchain.toml, but nothing it knows covers a stable that
+# manifests, workflow pins and an image name together (ADR 0125). Once a day this
+# asks which stable is out. A newer one becomes one pull request, written by
+# `ci-local --bump-rust`, and the merge queue lands it once the required checks pass; a
+# red one waits there for its fix.
+#
+# It runs main's code alone, never a pull request's, so it may hold the merge
+# token. The built-in token cannot do this: a pull request it opens starts no
+# checks, and it may not change a workflow file.
+
+on:
+  schedule:
+    - cron: "17 5 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rust-release
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  # The same bound as pages.yml: a stalled fetch fails and checkout tries again.
+  GIT_HTTP_LOW_SPEED_LIMIT: "1000"
+  GIT_HTTP_LOW_SPEED_TIME: "20"
+
+jobs:
+  bump:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Read the newest stable Rust
+        id: newest
+        run: |
+          set -euo pipefail
+          channel="$(curl -q --globoff --max-time 60 --fail --silent --show-error --retry 3 --retry-max-time 120 -- "https://static.rust-lang.org/dist/channel-rust-stable.toml")"
+          version="$(awk '/^\[/ { on = ($0 == "[pkg.rust]"); next } on && /^version = "/ { split($0, part, "[\" ]"); print part[4]; exit }' <<< "${channel}")"
+          if ! [[ "${version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::the stable channel names no version"
+            exit 1
+          fi
+          if grep -qxF "release = \"${version}\"" scripts/gate-lanes.toml; then
+            echo "the tree already names Rust ${version}"
+            exit 0
+          fi
+          if ! digest="$(timeout 60 docker buildx imagetools inspect "rust:${version}-trixie" --format '{{.Manifest.Digest}}')"; then
+            echo "::notice::Rust ${version} is out and its image is not; the next run asks again"
+            exit 0
+          fi
+          {
+            echo "version=${version}"
+            echo "digest=${digest}"
+          } >> "${GITHUB_OUTPUT}"
+      - uses: ./.github/actions/hosted-rust
+        if: steps.newest.outputs.version != ''
+        with:
+          cache-key: rust-release
+          save-cache: "false"
+          kache: "false"
+      - name: Move the tree to it
+        if: steps.newest.outputs.version != ''
+        env:
+          RUSTC_WORKSPACE_WRAPPER: ""
+          VERSION: ${{ steps.newest.outputs.version }}
+          DIGEST: ${{ steps.newest.outputs.digest }}
+        run: cargo run --locked -p lgwks_deps --bin ci-local -- --bump-rust "${VERSION}" "${DIGEST}"
+      - name: Open the pull request and queue it
+        if: steps.newest.outputs.version != ''
+        env:
+          GH_TOKEN: ${{ secrets.DEPENDABOT_MERGE_TOKEN }}
+          VERSION: ${{ steps.newest.outputs.version }}
+        run: |
+          set -euo pipefail
+          if [ -z "${GH_TOKEN//[[:space:]]/}" ]; then
+            echo "::error::the secret DEPENDABOT_MERGE_TOKEN is missing"
+            exit 1
+          fi
+          branch="bot/rust-${VERSION}"
+          title="chore(toolchain): Bump the release Rust to ${VERSION}"
+          # A fork may name its branch the same, so only this repository's pull requests count.
+          ours="$(gh pr list --head "${branch}" --state all --limit 100 --json isCrossRepository --jq "map(select(.isCrossRepository | not)) | length")"
+          if [ "${ours}" != 0 ]; then
+            echo "::notice::${branch} already has its pull request"
+            exit 0
+          fi
+          gh auth setup-git
+          git switch --create "${branch}"
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit --all --message "${title}"
+          # A branch that is already there holds a commit this run did not write: the push fails.
+          git push origin "${branch}"
+          url="$(gh pr create --base main --head "${branch}" --title "${title}" \
+            --body "Rust ${VERSION} is the newest stable. \`ci-local --bump-rust\` wrote every line (ADR 0125).")"
+          gh pr merge --auto --match-head-commit "$(git rev-parse HEAD)" -- "${url}"
