@@ -13,6 +13,7 @@ use super::test_gated::unwrap_lines;
 use super::toml_subset::{Table, text};
 use super::{Context, GateError, Verdict, fail, read, tables_of, understood};
 
+pub(super) mod secrets;
 #[cfg(test)]
 #[path = "sim_directory_reads.rs"]
 mod sim_directory_reads;

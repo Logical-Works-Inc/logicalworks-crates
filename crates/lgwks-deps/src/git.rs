@@ -12,8 +12,8 @@ use std::process::{Command, Output, Stdio};
 // wrong repository would be worse than one that refused.
 use crate::redirecting_env::REDIRECTING_ENV;
 
-/// Runs `git -C root args…` with no stdin, no optional locks and no
-/// redirecting environment.
+/// Runs `git -C root args…` with no stdin, no optional locks, no
+/// redirecting environment and the same locale on every machine.
 ///
 /// # Errors
 ///
@@ -25,6 +25,8 @@ pub(crate) fn git(root: &Path, args: &[&str]) -> io::Result<Output> {
         .arg(root)
         .args(args)
         .stdin(Stdio::null())
+        // In a UTF-8 locale `git grep -P` takes `é` for a letter, so a `\b` beside it fails.
+        .env("LC_ALL", "C")
         .env("GIT_OPTIONAL_LOCKS", "0");
     for name in REDIRECTING_ENV {
         command.env_remove(name);
