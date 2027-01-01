@@ -10,6 +10,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+#[path = "sim_secrets_lane/stories.rs"]
+mod stories;
+
 type Fallible<T> = Result<T, Box<dyn Error>>;
 
 const TABLE: &str = "[toolchain]\nrust = \"0.0.0\"\n\n[[lane]]\nid = \"secrets\"\nsurfaces = \"local\"\nrequired = true\nfast = true\nbuiltin = \"secrets\"\n";

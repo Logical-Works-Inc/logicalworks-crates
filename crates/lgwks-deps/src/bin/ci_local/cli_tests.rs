@@ -542,6 +542,10 @@ fn sim_a_credential_in_any_tracked_file_fails_the_lane() -> TestResult {
             "a private key",
             format!("-----BEGIN {} KEY-----", "PRIVATE"),
         ),
+        (
+            "a private key",
+            format!("-----BEGIN PGP {} KEY BLOCK-----", "PRIVATE"),
+        ),
         ("a Basic login", format!("Basic {}", login(b"us@er:p:w"))),
         ("a Basic login", format!("bAsIc\t {}", login(b"u:p@w"))),
         (

@@ -115,12 +115,13 @@ fn holds(line: &str, wanted: &Token) -> bool {
     })
 }
 
-/// Whether `line` opens a PEM private key (RFC 7468, section 10).
+/// Whether `line` opens a private key: PEM (RFC 7468, section 10), or the
+/// `PRIVATE KEY BLOCK` of OpenPGP (RFC 9580, section 6.2).
 fn opens_private_key(line: &str) -> bool {
     line.match_indices("-----BEGIN ").any(|(at, opening)| {
         tail(line, at.saturating_add(opening.len()))
             .split_once("-----")
-            .is_some_and(|(label, _)| label.ends_with("PRIVATE KEY"))
+            .is_some_and(|(label, _)| label.contains("PRIVATE KEY"))
     })
 }
 
@@ -278,10 +279,15 @@ fn kinds(line: &str) -> Vec<&'static str> {
     found
 }
 
-/// `git` in `root`, and in no repository a hook's variables name.
+/// `git` in `root`, and in no repository a hook's variables name. It reads the
+/// objects a push sends, never a stand-in that `git replace` put before them.
 fn git(root: &Path, args: &[&str]) -> Command {
     let mut command = Command::new("git");
-    command.arg("-C").arg(root).args(args).stderr(Stdio::null());
+    command
+        .args(["--no-replace-objects", "-C"])
+        .arg(root)
+        .args(args)
+        .stderr(Stdio::null());
     for name in REDIRECTING_ENV {
         command.env_remove(name);
     }
@@ -345,6 +351,48 @@ fn content(ask: &mut impl Write, answer: &mut impl BufRead, object: &str) -> io:
     Ok(bytes)
 }
 
+/// What `bytes` say: UTF-16 behind its byte order mark, which a PowerShell
+/// redirect writes, and UTF-8 otherwise.
+fn text(bytes: &[u8]) -> String {
+    let wide = |rest: &[u8], unit: fn([u8; 2]) -> u16| {
+        let (pairs, _) = rest.as_chunks::<2>();
+        let units: Vec<u16> = pairs.iter().map(|pair| unit(*pair)).collect();
+        String::from_utf16_lossy(&units)
+    };
+    match *bytes {
+        [0xFF, 0xFE, ref rest @ ..] => wide(rest, u16::from_le_bytes),
+        [0xFE, 0xFF, ref rest @ ..] => wide(rest, u16::from_be_bytes),
+        _ => String::from_utf8_lossy(bytes).into_owned(),
+    }
+}
+
+/// How a finding names `file`: by its path, or by its object when the path holds
+/// a credential itself.
+fn place(file: &Tracked) -> String {
+    if kinds(&file.path).is_empty() {
+        file.path.escape_debug().to_string()
+    } else {
+        format!("the name of object {}", file.object)
+    }
+}
+
+/// What `file`, holding `bytes`, gives away, in its name and in each line.
+fn judge(file: &Tracked, bytes: &[u8]) -> Vec<String> {
+    let place = place(file);
+    let named = kinds(&file.path)
+        .into_iter()
+        .map(|kind| format!("{place}: {kind}"));
+    let text = text(bytes);
+    let held = text.lines().enumerate().flat_map(|(index, line)| {
+        kinds(line)
+            .into_iter()
+            .map(move |kind| (index.saturating_add(1), kind))
+    });
+    named
+        .chain(held.map(|(line, kind)| format!("{place}:{line}: {kind}")))
+        .collect()
+}
+
 /// A line for each credential in each of `files`.
 fn findings(root: &Path, files: &[Tracked]) -> io::Result<Vec<String>> {
     let mut reader = git(root, &["cat-file", "--batch"])
@@ -356,11 +404,7 @@ fn findings(root: &Path, files: &[Tracked]) -> io::Result<Vec<String>> {
             let mut answer = BufReader::new(answer);
             files.iter().try_fold(Vec::new(), |mut hits, file| {
                 let bytes = content(&mut ask, &mut answer, &file.object)?;
-                for (index, line) in String::from_utf8_lossy(&bytes).lines().enumerate() {
-                    for kind in kinds(line) {
-                        hits.push(format!("{}:{}: {kind}", file.path, index.saturating_add(1)));
-                    }
-                }
+                hits.extend(judge(file, &bytes));
                 Ok(hits)
             })
         }
@@ -386,5 +430,6 @@ pub(crate) fn secrets(context: &Context<'_>) -> Verdict {
         "read a credential from the environment; a test builds its made-up one at run time"
             .to_owned(),
     );
-    refuse(hits.join("\n"))
+    // One line, since the run prints the first line of what a lane says.
+    refuse(hits.join("; "))
 }
