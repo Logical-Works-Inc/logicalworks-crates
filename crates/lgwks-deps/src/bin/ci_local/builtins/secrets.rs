@@ -167,8 +167,13 @@ fn login(header: &[u8]) -> (bool, usize) {
     let (token, _) = after.split_at(length);
     let pluses = blanks.iter().rev().take(3);
     let pluses = pluses.take_while(|byte| **byte == b'+').count();
-    let reads = |count: usize| count.saturating_add(length) >= 4 && is_login(count, token);
-    ((0..=pluses).any(reads), gap.saturating_add(length))
+    // A form's `+` may also be the blank that ends the token.
+    let (word, _) = token.split_at(token.iter().take_while(|byte| **byte != b'+').count());
+    let reads = |count: usize, token: &[u8]| {
+        count.saturating_add(token.len()) >= 4 && is_login(count, token)
+    };
+    let found = (0..=pluses).any(|count| reads(count, token) || reads(count, word));
+    (found, gap.saturating_add(length))
 }
 
 /// Whether `plain` holds a login, each header read whole, or up to the next "basic"
@@ -193,7 +198,7 @@ fn reads_login(plain: &[u8], cut: bool) -> bool {
 
 /// Whether `text` holds a `Basic` header with its login filled in. One escape may sit
 /// inside another, so it is unescaped twice. A token may spell "basic+" itself, and a
-/// form may write "basic+Basic+<token>", so it is read both ways.
+/// form may write "basic+" before the header itself, so it is read both ways.
 fn holds_login(text: &[u8]) -> bool {
     let plain = unescaped(&unescaped(text));
     reads_login(&plain, false) || reads_login(&plain, true)

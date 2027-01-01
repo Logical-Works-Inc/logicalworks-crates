@@ -558,6 +558,11 @@ fn sim_a_credential_in_any_tracked_file_fails_the_lane() -> TestResult {
         ("a Basic login", format!("Basic+{plus}")),
         ("a Basic login", format!("Basic\\t{slash}")),
         ("a Basic login", format!("Basic {json}")),
+        // Its base64 spells "basic+" itself.
+        (
+            "a Basic login",
+            format!("Basic {}", login(b"m\xab\"s\xe7:")),
+        ),
         ("a Basic login", format!("Basic {}", login(b"jims:kris"))),
         ("a Basic login", format!("Basic {long}")),
     ];
@@ -580,8 +585,30 @@ fn sim_a_credential_in_any_tracked_file_fails_the_lane() -> TestResult {
     Ok(())
 }
 
+/// Every blank before a login, with every text after it, for logins of each length
+/// modulo three. Catches a token read past its end, where a form writes a blank as `+`.
+#[test]
+fn sim_a_login_is_found_whatever_stands_around_it() -> TestResult {
+    let mut lines = Vec::new();
+    for pair in ["u:p", "us:p", "us:pw", "user:pass", "made-up:log-in"] {
+        let token = lgwks_std::encoding::base64::encode(pair);
+        for blank in [" ", "\t", "+", "  ", "%20", "%2520", "\\u0020", "\\t"] {
+            for after in ["", "+Accept", "+x+y", "&x=1", "%20tail", ",", "\\n", "'"] {
+                lines.push(format!("Basic{blank}{token}{after}"));
+            }
+        }
+    }
+    let done = judged_for_secrets(&[("forms.txt".to_owned(), lines.join("\n"))])?;
+    let said = done.both();
+    for (index, line) in lines.iter().enumerate() {
+        let finding = format!("forms.txt:{}: a Basic login", index.saturating_add(1));
+        assert!(said.contains(&finding), "{line:?} is missed");
+    }
+    Ok(())
+}
+
 /// Catches a lane that refuses prose, a template, a name that only starts as a token
-/// does, or two hex strings that only meet in one.
+/// does, two hex strings that only meet in one, or a login with neither half.
 #[test]
 fn what_only_looks_like_a_credential_passes_the_lane() -> TestResult {
     let login = lgwks_std::encoding::base64::encode("no colon in this");
@@ -591,6 +618,7 @@ fn what_only_looks_like_a_credential_passes_the_lane() -> TestResult {
         "https://example.invalid/s?q=visual+basic+bluejoint&r=basic+advanced%2Fmodes",
         "format!(\"Basic {}\", encode(\"user:password\"))",
         "Basic ${token} and Basic <base64(user:password)>",
+        "Basic Og==",
         "a task-list-with-a-very-long-name-indeed and ghp_short",
         "-----BEGIN PUBLIC KEY-----",
         &format!("0af{}{}", "c-", "0a1b".repeat(8)),
