@@ -504,3 +504,100 @@ fn header_and_receipt_record_canonical_utc_stamps() -> TestResult {
     }
     Ok(())
 }
+
+/// What the `secrets` lane says of a repository holding each of `files`, as
+/// its exit code and both streams.
+fn judged_for_secrets(files: &[(String, String)]) -> Result<Ran, Box<dyn Error>> {
+    let fixture = seeded(&manifest(&[&lane("secrets", "builtin = \"secrets\"")]))?;
+    for file in files {
+        put(fixture.path(), &file.0, &file.1)?;
+    }
+    git(fixture.path(), &["add", "-A"])?;
+    Ok(run_cli(&["--lane", "secrets"], fixture.path()))
+}
+
+/// The credential kinds of the commit hook, each made up and put together here
+/// at run time, since this file is judged too. Catches a kind the lane lost, a
+/// login it cannot read and a finding that prints the value.
+#[test]
+fn sim_a_credential_in_any_tracked_file_fails_the_lane() -> TestResult {
+    let login = |pair: &[u8]| lgwks_std::encoding::base64::encode(pair);
+    let stem = |count: usize| "a1B2".repeat(count);
+    let planted = [
+        (
+            "an AWS access key",
+            format!("AK{}{}", "IA", "A1B2".repeat(4)),
+        ),
+        ("a GitHub token", format!("gh{}{}", "p_", stem(9))),
+        ("a GitHub token", format!("github_{}{}", "pat_", stem(15))),
+        ("an API secret key", format!("s{}{}", "k-", stem(5))),
+        ("a Slack token", format!("xo{}{}", "xb-", stem(3))),
+        ("a Google API key", format!("AI{}{}abc", "za", stem(8))),
+        ("a Firecrawl key", format!("f{}{}", "c-", "0a1b".repeat(8))),
+        (
+            "a private key",
+            format!("-----BEGIN RSA {} KEY-----", "PRIVATE"),
+        ),
+        (
+            "a private key",
+            format!("-----BEGIN {} KEY-----", "PRIVATE"),
+        ),
+        ("a Basic login", format!("Basic {}", login(b"us@er:p:w"))),
+        ("a Basic login", format!("bAsIc\t {}", login(b"u:p@w"))),
+        (
+            "a Basic login",
+            format!("basic Basic {}", login(b"ci:made-up\r\n")),
+        ),
+        (
+            "a Basic login",
+            format!("x=Basic%20{}", login(b"rene:caf\xe9")),
+        ),
+        ("a Basic login", format!("\\tBasic {}", login(b"u:\x80uro"))),
+    ];
+    for (index, &(kind, ref secret)) in planted.iter().enumerate() {
+        let name = format!("deep/er/file-{index}.txt");
+        let text = format!("first\n\0 \"{secret}\" tail\n");
+        let done = judged_for_secrets(&[(name.clone(), text)])?;
+        let said = done.both();
+        assert_eq!(done.code, 1, "{kind} {index}: {said}");
+        assert!(said.contains(&format!("{name}:2: {kind}")), "{said}");
+        let value = secret.rsplit([' ', '-', '_']).next().ok_or("no value")?;
+        assert!(
+            value.is_empty() || !said.contains(value),
+            "{kind} {index} is printed"
+        );
+    }
+    Ok(())
+}
+
+/// Catches a lane that refuses prose, a template or a name that only starts as
+/// a token does.
+#[test]
+fn what_only_looks_like_a_credential_passes_the_lane() -> TestResult {
+    let login = lgwks_std::encoding::base64::encode("no colon in this");
+    let text = [
+        "a basic string, basic Unicode escapes, Basic authentication",
+        "a basic azote test, Basic Azonal soil, BASIC PRINT: GOTO 10",
+        "format!(\"Basic {}\", encode(\"user:password\"))",
+        "Basic ${token} and Basic <base64(user:password)>",
+        "a task-list-with-a-very-long-name-indeed and ghp_short",
+        "-----BEGIN PUBLIC KEY-----",
+        &format!("Basic {login}"),
+    ]
+    .join("\n");
+    let done = judged_for_secrets(&[("prose.md".to_owned(), text)])?;
+    assert_eq!(done.code, 0, "{}", done.both());
+    Ok(())
+}
+
+/// Catches a lane that passes because it read nothing.
+#[test]
+fn a_tree_git_cannot_list_fails_the_secrets_lane() -> TestResult {
+    let fixture = Fixture::claim(&std::env::temp_dir(), "lgwks-ci-local-test")?;
+    let table = manifest(&[&lane("secrets", "builtin = \"secrets\"")]);
+    put(fixture.path(), "scripts/gate-lanes.toml", &table)?;
+    put(fixture.path(), ".git", "gitdir: nowhere\n")?;
+    let done = run_cli(&["--lane", "secrets"], fixture.path());
+    assert_eq!(done.code, 1, "{}", done.both());
+    Ok(())
+}

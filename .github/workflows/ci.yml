@@ -748,6 +748,8 @@ jobs:
         # Safety bar: library code fails loud with typed errors or named
         # expects, never bare unwrap. Doc examples count as shipped surface.
         run: cargo run --locked -p lgwks_deps --bin ci-local -- --lane unwrap-scan
+      - name: No tracked file carries a credential
+        run: cargo run --locked -p lgwks_deps --bin ci-local -- --lane secrets
       - name: Validate the dependency contract alignment
         run: cargo run --locked -p lgwks_deps --bin ci-local -- --lane contract-drift
       - name: Every member declares the release toolchain
