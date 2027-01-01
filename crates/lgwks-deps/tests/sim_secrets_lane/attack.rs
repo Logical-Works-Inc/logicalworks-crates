@@ -54,14 +54,18 @@ fn sim_a_token_behind_a_source_or_mail_escape_is_refused() -> Fallible<()> {
 }
 
 /// A backslash, plain or escaped, may stand before any credential, and with the first
-/// letter of some it reads as an escape itself: `\B`, `\A`, `\f`, `\x`. No lead may eat
-/// into the credential it stands before, whether its own blank is plain or escaped.
+/// letter of some it reads as an escape itself: `\B`, `\A`, `\f`, `\x`. No lead, and no
+/// two in a row, may eat into the credential, whether its own blank is plain or escaped.
 #[test]
 fn sim_no_lead_eats_the_first_letter_of_a_credential() -> Fallible<()> {
-    let leads = [
-        r"\", r"\\", "%5C", "%5c", "%255C", "=5C", r"\u005c", r"\x5c", r"\n", r"\t", r"\f", r"\/",
-        "%2F", "%0A",
+    let atoms = [
+        "", r"\", r"\\", "%5C", "%5c", "%255C", "=5C", r"\u005c", r"\x5c", r"\n", r"\t", r"\f",
+        r"\/", "%2F", "%0A", r"\b", r"\r", r"\a", r"\v", "/", "%20", "%3D", "=3D", "\\\"", "\"",
+        " ", r"\u0022",
     ];
+    let leads = atoms
+        .iter()
+        .flat_map(|first| atoms.iter().map(move |second| format!("{first}{second}")));
     let mut state = 0x5eed_0003_u64;
     let mut made = Vec::new();
     for lead in leads {
