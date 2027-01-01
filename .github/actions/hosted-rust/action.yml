@@ -654,10 +654,15 @@ runs:
           exit 1
         fi
         case "${asset}" in
-          *.zip) 7z x -y -o"${dir}/bin" "${dir}/${asset}" >/dev/null ;;
-          *) tar -xzf "${dir}/${asset}" -C "${dir}/bin" ;;
+          *.zip) exe=.exe; 7z x -y -o"${dir}/bin" "${dir}/${asset}" >/dev/null ;;
+          *) exe=""; tar -xzf "${dir}/${asset}" -C "${dir}/bin" ;;
         esac
-        "${dir}/bin/kache" --version
+        # The `cc` crate also sends every C file through a RUSTC_WRAPPER whose
+        # file stem is `kache`: aws-lc's 343 files took 300 s on Linux, against
+        # under 43 s without it (#1481). So rustc gets kache under a name `cc` does
+        # not know. The first name stays, because kache's engine looks for it.
+        cp "${dir}/bin/kache${exe}" "${dir}/bin/rustc-kache${exe}"
+        "${dir}/bin/rustc-kache${exe}" --version
     # One store for every job: `main` pushes and merge-queue runs write it (a
     # protected branch writes by kache's own CI policy, the queue by
     # KACHE_GITHUB_WRITES), and a pull request only reads it, so no change
@@ -693,7 +698,7 @@ runs:
           exit 0
         fi
         dir="${RUNNER_TEMP}/kache"
-        bin="${dir}/bin/kache"
+        bin="${dir}/bin/rustc-kache"
         if [ "${RUNNER_OS}" = Windows ]; then bin="${bin}.exe"; fi
         cat > "${dir}/config.toml" <<'KACHE_TOML'
         [cache]

@@ -194,7 +194,7 @@ EOF
 /bin/chmod 755 "$dir/kache"
 "##;
 
-/// The `7z` of the world: `7z x -y -oDIR FILE` writes a `kache` that logs.
+/// The `7z` of the world: `7z x -y -oDIR FILE` writes a `kache.exe` that logs.
 const SEVEN_ZIP: &str = r##"#!/bin/sh
 file=""; dir=""
 for arg in "$@"; do
@@ -203,12 +203,12 @@ done
 [ -d "$dir" ] || exit 2
 payload=$(/usr/bin/tr -c 'A-Za-z0-9.@-' '_' < "$file")
 printf '7z %s\n' "$payload" >> "$FAKE_LOG/extract"
-/bin/cat > "$dir/kache" <<EOF
+/bin/cat > "$dir/kache.exe" <<EOF
 #!/bin/sh
 printf 'payload=%s args=%s\n' '$payload' "\$*" >> "$FAKE_LOG/exec"
 printf 'kache-fake %s %s\n' '$payload' "\$*"
 EOF
-/bin/chmod 755 "$dir/kache"
+/bin/chmod 755 "$dir/kache.exe"
 "##;
 
 /// A binary an earlier attempt or step left in the install directory.
@@ -391,7 +391,9 @@ fn build_world(plan: &Plan<'_>, scratch: &Path) -> Result<PathBuf, Failure> {
     }
     install_tool(&bin.join("tar"), TAR)?;
     install_tool(&bin.join("7z"), SEVEN_ZIP)?;
-    symlink("/bin/mkdir", bin.join("mkdir"))?;
+    for tool in ["mkdir", "cp"] {
+        symlink(Path::new("/bin").join(tool), bin.join(tool))?;
+    }
     if plan.planted {
         let planted = runner_temp.join("kache/bin");
         fs::create_dir_all(&planted)?;

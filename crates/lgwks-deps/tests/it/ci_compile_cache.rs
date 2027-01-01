@@ -108,6 +108,13 @@ fn problems(action: &str, report: &str, workflow: &str) -> Vec<String> {
             "echo \"RUSTC_WRAPPER=${bin}\"",
             "hosted-rust installs kache but never makes it the wrapper",
         ),
+        // `cc` takes a wrapper named `kache` for C too: aws-lc's 343 files
+        // took 300 s through it, and under 43 s without (issue 1481).
+        (
+            action,
+            "        bin=\"${dir}/bin/rustc-kache\"\n",
+            "every C file goes through kache, one process each",
+        ),
         (
             action,
             "type = \"oci\"\n        repository = \"ghcr.io/logical-works-inc/kache-cache\"\n",
@@ -210,7 +217,13 @@ fn job_problems(workflow: &str) -> Vec<String> {
 
 /// Each way of losing decisions 1 to 3: the file, the text a careless edit
 /// replaces, what it leaves, and the problem [`problems`] must name.
-const CONTROLS: [(&str, &str, &str, &str); 19] = [
+const CONTROLS: [(&str, &str, &str, &str); 20] = [
+    (
+        "action",
+        "bin=\"${dir}/bin/rustc-kache\"",
+        "bin=\"${dir}/bin/kache\"",
+        "every C file goes through kache, one process each",
+    ),
     (
         "report",
         "grep -iE 'warn|error'",
