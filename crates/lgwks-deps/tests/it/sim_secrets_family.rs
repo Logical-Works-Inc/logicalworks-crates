@@ -46,7 +46,10 @@ pub(crate) fn repository(tag: &str, files: &[(&str, String)]) -> Result<Scratch,
 }
 
 /// The exit code and both streams of the lane, with `env` over the caller's.
-pub(crate) fn judge(root: &Path, env: &[(&str, &str)]) -> Result<(Option<i32>, String), Box<dyn Error>> {
+pub(crate) fn judge(
+    root: &Path,
+    env: &[(&str, &str)],
+) -> Result<(Option<i32>, String), Box<dyn Error>> {
     let mut command = quiet(env!("CARGO_BIN_EXE_ci-local"));
     command.arg("--root").arg(root).args(["--lane", "secrets"]);
     command.envs(env.iter().copied());
