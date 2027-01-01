@@ -224,6 +224,7 @@ fn sim_each_origin_keeps_to_its_own_tunnel() -> Outcome {
 /// address or the password of any form that names one.
 fn sim_every_way_of_writing_a_proxy_still_tunnels() -> Outcome {
     let mut broken = Vec::new();
+    let login = format!("Basic {}\r\n", lgwks_std::encoding::base64::encode("u:p@w"));
     for host in ["127.0.0.1", "[::1]", "localhost"] {
         let bind = host.replace("localhost", "127.0.0.1");
         let listener = TcpListener::bind(format!("{bind}:0"))?;
@@ -240,11 +241,10 @@ fn sim_every_way_of_writing_a_proxy_still_tunnels() -> Outcome {
                     &["http://service.example.test/x"],
                 )
             })?;
-            // base64("u:p@w")
             let authed = carried
                 .iter()
                 .flatten()
-                .any(|head| head.starts_with("CONNECT ") && head.contains("Basic dTpwQHc=\r\n"));
+                .any(|head| head.starts_with("CONNECT ") && head.contains(&login));
             if said != ["ok 407"] || !authed {
                 broken.push(format!("{value:?}: {said:?} {carried:?}"));
             }

@@ -358,7 +358,8 @@ fn a_named_target_goes_through_the_proxy_on_the_wire() -> Result<(), Box<dyn std
             connect.starts_with("CONNECT service.example.test:80 "),
             "{connect}"
         );
-        assert!(connect.contains("Basic dXNAZXI6cDp3"), "{connect}");
+        let login = crate::encoding::base64::encode("us@er:p:w");
+        assert!(connect.contains(&format!("Basic {login}\r\n")), "{connect}");
         assert!(tunnelled.starts_with("GET /ping "), "{tunnelled}");
         assert!(!tunnelled.contains("Basic "), "{tunnelled}");
         Ok(())
