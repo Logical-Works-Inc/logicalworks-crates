@@ -63,8 +63,8 @@ Sources: https://bazel.build/remote/caching, https://github.com/Swatinem/rust-ca
 4. After a lockfile move `main` restores its nearest build, as a pull request does. Cargo then dates each unit it reads,
    and a job that passed drops the rest before it saves. rust-cache trims by package name alone, so without this every
    version a lockfile ever held would stay in the entry.
-5. `main` still starts empty on a stable toolchain and on the first run of a new nightly: the first cannot be trimmed,
-   and no old unit fits the second.
+5. `main` still starts empty in three cases. A stable toolchain's build cannot be trimmed, and no old unit fits the warm
+   run of a new nightly. The steps of `logical_ci.yml` continue on error, so its job status hides a build cut short.
 
 ## Alternatives rejected
 

@@ -409,7 +409,9 @@ runs:
     # compiled 17 for the same lock, and walled at 566 s (run 53191320632). What
     # the move left unread is dropped before main saves (kache-report), and only
     # a nightly cargo marks what it reads, so a stable job's main run starts empty.
-    # A toolchain bump's warm run does too, since no old unit fits it.
+    # A toolchain bump's warm run does too, since no old unit fits it, and so does
+    # logical_ci: its steps continue on error, so its job status says success after
+    # a build cut short, and the trim would drop units that build never reached.
     - name: Name the paths of main's dependency build
       if: inputs.caches == 'true'
       id: base-paths
@@ -454,7 +456,7 @@ runs:
           echo "LGWKS_PATHS"
         } >> "${GITHUB_OUTPUT}"
     - name: Restore main's nearest dependency build under a moved lockfile
-      if: steps.base-paths.outcome == 'success' && steps.rust-cache.outputs.cache-hit != 'true' && (github.ref != 'refs/heads/main' || (startsWith(steps.pin.outputs.toolchain, 'nightly-') && steps.warm.outputs.toolchain == ''))
+      if: steps.base-paths.outcome == 'success' && steps.rust-cache.outputs.cache-hit != 'true' && (github.ref != 'refs/heads/main' || (github.workflow == 'ci' && startsWith(steps.pin.outputs.toolchain, 'nightly-') && steps.warm.outputs.toolchain == ''))
       id: base-build
       uses: actions/cache/restore@v6
       with:

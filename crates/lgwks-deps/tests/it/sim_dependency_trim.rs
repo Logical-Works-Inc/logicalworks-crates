@@ -246,11 +246,30 @@ fn only_a_main_job_that_restored_a_build_arms_the_trim() -> Result<(), Failure> 
             ("WORKSPACE", "ws".to_owned()),
         ];
         let ran = run(&scratch, &body, &env)?;
-        let armed = ran.exported.contains("LGWKS_DEPS_LAID=");
+        // Without the last one cargo marks nothing it reads, and the trim would drop it all.
+        let armed = [
+            "LGWKS_DEPS_LAID=",
+            "LGWKS_DEPS_ROOT=ws",
+            "CARGO_UNSTABLE_MTIME_ON_USE=true",
+        ]
+        .iter()
+        .all(|name| ran.exported.lines().any(|line| line.starts_with(name)));
         if !ran.succeeded || armed != arms || (!arms && !ran.exported.is_empty()) {
             return refuse(format!("{git_ref} {matched:?}: {:?}", ran.exported));
         }
     }
     fs::remove_dir_all(&scratch)?;
+    Ok(())
+}
+
+#[test]
+fn the_workflow_whose_main_starts_warm_hides_no_failed_step() -> Result<(), Failure> {
+    // The review of #1490: a step that continues on error leaves the job's status at success, and
+    // the trim then drops the units a build cut short never reached.
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.github/workflows/ci.yml");
+    let text = fs::read_to_string(path)?;
+    if !text.starts_with("name: ci\n") || text.contains("continue-on-error") {
+        return refuse("ci.yml is renamed, or a step of it continues on error");
+    }
     Ok(())
 }

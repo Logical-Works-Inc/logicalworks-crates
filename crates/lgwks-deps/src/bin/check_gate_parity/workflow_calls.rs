@@ -170,12 +170,24 @@ mod tests {
             problems.push("hosted-rust restores its base build before rust-cache".to_owned());
         }
         if !action.contains(
-            "steps.rust-cache.outputs.cache-hit != 'true' && (github.ref != 'refs/heads/main' || (startsWith(steps.pin.outputs.toolchain, 'nightly-') && steps.warm.outputs.toolchain == ''))",
+            "steps.rust-cache.outputs.cache-hit != 'true' && (github.ref != 'refs/heads/main' || (github.workflow == 'ci' && startsWith(steps.pin.outputs.toolchain, 'nightly-') && steps.warm.outputs.toolchain == ''))",
         ) {
             problems.push(
                 "hosted-rust restores a base build where rust-cache already hit, or where main could not trim it"
                     .to_owned(),
             );
+        }
+        if !action.contains(
+            "BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before || '' }}\n",
+        ) {
+            problems.push("hosted-rust reads no lockfile of the commit a run builds on".to_owned());
+        }
+        if ["also-cache", "also-cache-2"].iter().any(|second| {
+            !action.contains(&format!(
+                "v0-rust-${{{{ inputs.{second} }}}}-kache-${{{{ steps.deps-key.outputs.also }}}}-\n"
+            ))
+        }) {
+            problems.push("main may read a second build of an older lockfile".to_owned());
         }
         if !action.contains(RUST_CACHE_PATHS) || !action.contains(WORKSPACE_TARGET) {
             problems.push("hosted-rust's base build names other paths than rust-cache".to_owned());
@@ -216,6 +228,21 @@ mod tests {
             ),
             (
                 " && steps.rust-cache.outputs.cache-hit != 'true'",
+                "",
+                "hosted-rust restores a base build where rust-cache already hit, or where main could not trim it",
+            ),
+            (
+                " || github.event.before",
+                "",
+                "hosted-rust reads no lockfile of the commit a run builds on",
+            ),
+            (
+                "inputs.also-cache-2 }}-kache-${{ steps.deps-key.outputs.also }}",
+                "inputs.also-cache-2 }}-kache-${{ steps.deps-key.outputs.base }}",
+                "main may read a second build of an older lockfile",
+            ),
+            (
+                "github.workflow == 'ci' && ",
                 "",
                 "hosted-rust restores a base build where rust-cache already hit, or where main could not trim it",
             ),

@@ -84,7 +84,7 @@ One owner per layer, both in `hosted-rust`:
   entry: as RUSTFLAGS it put 11 copies of one build past the 10 GB cap (ADR 0037).
   Every job saves, and `cache-budget.yml` deletes every entry main's latest runs did
   not touch, so the cache stays under 29 GiB. Main starts from its nearest build too and
-  drops the units it did not read; the docs job, on stable, starts empty (ADR 0137).
+  drops the units it did not read; the docs job and `logical_ci` start empty (ADR 0137).
 
 The app journeys (lane `app-builds`) run in `workspace_all_targets`, whose
 build makes their binary; each nests a cargo build of a whole app.
