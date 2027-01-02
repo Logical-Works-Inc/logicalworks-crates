@@ -9,6 +9,10 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, VecDeque};
 
+use super::super::list::Collector;
+use super::super::{Access, FileKind, ListLimits, OpenFlags, SymlinkPolicy};
+use super::names::*;
+use super::words::*;
 use super::*;
 use crate::fs::windows::tests::descriptor_at;
 

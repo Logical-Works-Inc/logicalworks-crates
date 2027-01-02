@@ -562,7 +562,7 @@ fn an_unanswered_look_is_not_a_missing_operation() {
 }
 
 /// The target is read up to what the kernel wrote, and a failed read, a file
-/// that is no link and a cut answer are refusals.
+/// that is no link, a cut answer and one past the buffer are refusals.
 #[test]
 fn a_link_target_is_read_from_what_was_written() -> Outcome {
     let mut stored = vec![3, 0, 0, 0xA0, 12, 0, 0, 0, 0, 0, 4, 0, 4, 0, 0, 0];
@@ -581,8 +581,10 @@ fn a_link_target_is_read_from_what_was_written() -> Outcome {
     }
     assert_eq!(code(read(LINKED, Err(5))), Some(5));
     stored.pop();
-    let cut = read(LINKED, Ok(stored));
-    assert_eq!(kind_of(cut), Some(io::ErrorKind::InvalidData));
+    for unread in [stored, vec![0; 16 * 1024 + 1]] {
+        let refused = read(LINKED, Ok(unread));
+        assert_eq!(kind_of(refused), Some(io::ErrorKind::InvalidData));
+    }
     Ok(())
 }
 

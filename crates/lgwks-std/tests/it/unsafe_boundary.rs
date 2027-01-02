@@ -268,26 +268,48 @@ fn forbids_unsafe(text: &str) -> bool {
     })
 }
 
-/// No source or test file of this crate writes `unsafe` except the five named
+/// A folder access whose decisions sit beside its system calls reopens the
+/// `unsafe` file at each change of a decision, as the Windows one did three times in
+/// two weeks. Each file beside that seam is held to safe code by the compiler.
+#[test]
+fn the_decisions_beside_a_syscall_module_are_held_to_safe_code()
+-> Result<(), Box<dyn std::error::Error>> {
+    let seam = workspace()?.join("crates/lgwks-std/src/fs/capability/windows");
+    let mut beside = Vec::new();
+    for entry in std::fs::read_dir(&seam)? {
+        let path = entry?.path();
+        if path.is_file() && !path.ends_with("tests.rs") {
+            let forbids = forbids_unsafe(&std::fs::read_to_string(&path)?);
+            assert!(forbids, "{} may write unsafe", path.display());
+            beside.push(path);
+        }
+    }
+    let names = seam.join("names.rs");
+    assert!(beside.contains(&names), "the decisions are in {beside:?}");
+    Ok(())
+}
+
+/// No source or test file of this crate writes `unsafe` except the six named
 /// syscall modules and their own tests, and a file that forbids
 /// `unsafe` code itself is held to that by the compiler.
 #[test]
 fn only_the_named_syscall_modules_use_unsafe() -> Result<(), Box<dyn std::error::Error>> {
     let crate_dir = workspace()?.join("crates/lgwks-std");
     let admitted = [
-        crate_dir.join("src/process/darwin.rs"),
-        crate_dir.join("src/process/darwin/tests.rs"),
-        crate_dir.join("src/process/windows.rs"),
-        crate_dir.join("src/process/windows/tests.rs"),
-        crate_dir.join("src/fs/windows.rs"),
-        crate_dir.join("src/fs/windows/tests.rs"),
-        crate_dir.join("src/process/windows/launch.rs"),
-        crate_dir.join("src/process/windows/launch/tests.rs"),
-        crate_dir.join("src/process/windows/sandbox.rs"),
-        crate_dir.join("src/process/windows/sandbox/tests.rs"),
-        crate_dir.join("src/fs/capability/windows.rs"),
-        crate_dir.join("src/fs/capability/windows/tests.rs"),
-    ];
+        "process/darwin",
+        "process/windows",
+        "process/windows/launch",
+        "process/windows/sandbox",
+        "fs/windows",
+        "fs/capability/windows",
+    ]
+    .map(|module| crate_dir.join("src").join(module));
+    let (modules, tests) = (
+        admitted
+            .each_ref()
+            .map(|module| module.with_extension("rs")),
+        admitted.each_ref().map(|module| module.join("tests.rs")),
+    );
     let mut files = Vec::new();
     rust_files(&crate_dir.join("src"), &mut files)?;
     rust_files(&crate_dir.join("tests"), &mut files)?;
@@ -297,7 +319,10 @@ fn only_the_named_syscall_modules_use_unsafe() -> Result<(), Box<dyn std::error:
         files.len()
     );
     let mut offenders = Vec::new();
-    for file in files.iter().filter(|file| !admitted.contains(file)) {
+    for file in files
+        .iter()
+        .filter(|file| !modules.contains(file) && !tests.contains(file))
+    {
         // This file names the spellings it looks for, as data.
         if file.ends_with("tests/it/unsafe_boundary.rs") {
             continue;
@@ -311,15 +336,16 @@ fn only_the_named_syscall_modules_use_unsafe() -> Result<(), Box<dyn std::error:
         offenders.is_empty(),
         "unsafe outside the six syscall modules: {offenders:?}"
     );
-    let darwin = std::fs::read_to_string(&admitted[0])?;
+    let [darwin, windows @ ..] = modules;
+    let darwin = std::fs::read_to_string(darwin)?;
     assert!(
         darwin.contains("unsafe extern \"C\""),
         "the admitted macOS module is the one that declares the syscall"
     );
-    for module in [&admitted[2], &admitted[4], &admitted[6], &admitted[8]] {
-        let windows = std::fs::read_to_string(module)?;
+    for module in windows {
+        let text = std::fs::read_to_string(&module)?;
         assert_eq!(
-            windows.matches("unsafe extern \"system\" {").count(),
+            text.matches("unsafe extern \"system\" {").count(),
             1,
             "each admitted Windows module declares its calls in one block: {}",
             module.display()
