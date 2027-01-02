@@ -49,7 +49,7 @@ runs:
         read_since() {
           local laid="${LGWKS_WS_LAID:-}"
           if [ ! -e "${laid}" ]; then laid="$2"; fi
-          (cd "$1" && find . -type f -newer "$2" -newer "${laid}" ! -name $'*\n*') \
+          (cd "$1" && find . -type f -newer "$2" -newer "${laid}" ! -path $'*\n*') \
             | awk "${hashed}"' { h = hash($0); if (h != "") print h }' | LC_ALL=C sort -u
         }
         # Main began from the build of an older lockfile. rust-cache trims by package name,
@@ -60,7 +60,7 @@ runs:
           used="${RUNNER_TEMP}/lgwks-deps-used"
           stale="${RUNNER_TEMP}/lgwks-deps-stale"
           read_since "${deps}" "${LGWKS_DEPS_LAID}" > "${used}"
-          (cd "${deps}" && find . -type f ! -name $'*\n*') | USED="${used}" awk "${hashed}"'
+          (cd "${deps}" && find . -type f ! -path $'*\n*') | USED="${used}" awk "${hashed}"'
             BEGIN { while ((getline h < ENVIRON["USED"]) > 0) { seen[h] = 1; n++ } }
             { h = hash($0); if (n && h != "" && !(h in seen)) print }' > "${stale}"
           if [ -s "${stale}" ]; then (cd "${deps}" && tr '\n' '\0' < "${stale}" | xargs -0 rm -f --); fi
@@ -101,13 +101,13 @@ runs:
         # The list is one name a line: a workspace unit holding a name with a
         # newline cannot be listed whole, and a unit laid without it is wrong.
         odd="${RUNNER_TEMP}/lgwks-ws-odd"
-        (cd "${root}/target" && find . -type f -name $'*\n*' -print0) | tr '\n\0' '?\n' | units > "${odd}"
+        (cd "${root}/target" && find . -type f -path $'*\n*' -print0) | tr '\n\0' '?\n' | units > "${odd}"
         if [ -s "${odd}" ]; then
           echo "workspace layer: a workspace crate's build wrote a file named with a newline; none is saved"
           exit 0
         fi
         files="${RUNNER_TEMP}/lgwks-ws-files"
-        (cd "${root}/target" && find . -type f ! -name $'*\n*') | units > "${files}"
+        (cd "${root}/target" && find . -type f ! -path $'*\n*') | units > "${files}"
         if [ ! -s "${files}" ]; then
           echo "workspace layer: no workspace crate was built"
           exit 0

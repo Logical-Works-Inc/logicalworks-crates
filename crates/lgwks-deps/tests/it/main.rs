@@ -236,6 +236,9 @@ mod sim_dependency_policy;
 /// The trim of an old dependency build on main: only the units no build read go.
 #[cfg(unix)]
 mod sim_dependency_trim;
+/// The same trim, held to what the real cargo reads and rebuilds.
+#[cfg(unix)]
+mod sim_dependency_trim_real;
 /// Every indexed member held to the docs.rs lane under seeded drift.
 mod sim_docs_index;
 mod sim_freshness_cli;

@@ -180,12 +180,13 @@ fn laying_mains_layer_is_not_a_build_reading_the_dependencies() -> Result<(), Fa
 #[test]
 fn hostile_file_names_and_a_link_out_of_the_target_cost_only_unread_units() -> Result<(), Failure> {
     // A build script names its outputs: spaces, quotes, a leading dash, a backslash, a link to the
-    // developer's file. The trim takes the unread unit's files and nothing they point at.
+    // developer's file, a folder whose newline splits its path in two, the second absolute. The trim
+    // takes the unread unit's files and nothing they point at.
     const NAMES: [&str; 6] = ["a b", "q'uo\"te", "-rf", "back\\slash", "*", "$(exit 1)"];
     let scratch = checkout("hostile-trim")?;
     replay_sweep("dependency trim names", 8, |rng, trace| {
         let (target, env, [read, unread]) = began_old(&scratch, "temp")?;
-        let victim = scratch.join("checkout/victim");
+        let victim = scratch.join("checkout/victim-00000000000000ff");
         fs::write(&victim, "kept")?;
         let name = rng.pick(&NAMES).ok_or("no name")?;
         let stale = format!("debug/build/serde-{:016x}/out/{name}", 2);
@@ -198,6 +199,13 @@ fn hostile_file_names_and_a_link_out_of_the_target_cost_only_unread_units() -> R
         if !link.is_symlink() {
             std::os::unix::fs::symlink(&victim, &link)?;
         }
+        let split = target.join(format!(
+            "debug/build/serde-{:016x}/out/a\n{}",
+            2,
+            victim.display()
+        ));
+        fs::create_dir_all(split.parent().ok_or("no parent")?)?;
+        fs::write(&split, "")?;
         pack(&scratch, &env)?;
         let kept = [read[0].clone(), read[1].clone(), fresh, plain];
         let dropped = [unread[0].clone(), unread[1].clone(), stale];
