@@ -26,8 +26,42 @@ runs:
     - name: Pack the workspace crates' build
       id: ws-pack
       shell: bash
+      env:
+        JOB: ${{ job.status }}
       run: |
         set -euo pipefail
+        # A unit's hash is a path part of 16 hex digits, or the end of one before its extension.
+        hashed='
+          BEGIN { hex = "^"; for (i = 0; i < 16; i++) hex = hex "[0-9a-f]"; hex = hex "$" }
+          function hash(path,   part, n, i, stem) {
+            n = split(path, part, "/")
+            for (i = 1; i <= n; i++) {
+              if (part[i] ~ hex) return part[i]
+              stem = part[i]; sub(/\..*$/, "", stem)
+              if (length(stem) > 17 && substr(stem, length(stem) - 16, 1) == "-" && substr(stem, length(stem) - 15) ~ hex)
+                return substr(stem, length(stem) - 15)
+            }
+            return ""
+          }'
+        # The hash of each unit in the target $1 whose fingerprint cargo read since the stamp $2.
+        read_since() {
+          (cd "$1" && find . -type f -newer "$2" ! -name $'*\n*') \
+            | awk "${hashed}"' { h = hash($0); if (h != "") print h }' | LC_ALL=C sort -u
+        }
+        # Main began from the build of an older lockfile. rust-cache trims by package name,
+        # so every version a lock ever held would stay in the entry. A job that failed may
+        # not have reached a unit it needs, so it drops none (ADR 0137).
+        deps="${LGWKS_DEPS_ROOT:-.}/target"
+        if [ "${JOB:-}" = success ] && [ -n "${LGWKS_DEPS_LAID:-}" ] && [ -e "${LGWKS_DEPS_LAID}" ] && [ -d "${deps}" ]; then
+          used="${RUNNER_TEMP}/lgwks-deps-used"
+          stale="${RUNNER_TEMP}/lgwks-deps-stale"
+          read_since "${deps}" "${LGWKS_DEPS_LAID}" > "${used}"
+          (cd "${deps}" && find . -type f ! -name $'*\n*') | awk -v used="${used}" "${hashed}"'
+            BEGIN { while ((getline h < used) > 0) seen[h] = 1 }
+            { h = hash($0); if (h != "" && !(h in seen)) print }' > "${stale}"
+          if [ -s "${used}" ]; then (cd "${deps}" && tr '\n' '\0' < "${stale}" | xargs -0 rm -f --); fi
+          echo "dependency build: $(wc -l < "${used}") units read, $(wc -l < "${stale}") files of units no build here read"
+        fi
         if [ -z "${LGWKS_WS_LAYER:-}" ]; then
           exit 0
         fi
@@ -74,26 +108,12 @@ runs:
           echo "workspace layer: no workspace crate was built"
           exit 0
         fi
-        # A unit's hash is a path part of 16 hex digits, or the end of one before its extension.
-        hashed='
-          BEGIN { hex = "^"; for (i = 0; i < 16; i++) hex = hex "[0-9a-f]"; hex = hex "$" }
-          function hash(path,   part, n, i, stem) {
-            n = split(path, part, "/")
-            for (i = 1; i <= n; i++) {
-              if (part[i] ~ hex) return part[i]
-              stem = part[i]; sub(/\..*$/, "", stem)
-              if (length(stem) > 17 && substr(stem, length(stem) - 16, 1) == "-" && substr(stem, length(stem) - 15) ~ hex)
-                return substr(stem, length(stem) - 15)
-            }
-            return ""
-          }'
         # The lay exported its stamp: a laid unit whose fingerprint cargo never read after it
         # was not checked against this commit, and is not saved under this commit's record.
         if [ -n "${LGWKS_WS_LAID:-}" ] && [ -e "${LGWKS_WS_LAID}" ]; then
           used="${RUNNER_TEMP}/lgwks-ws-used"
           kept="${RUNNER_TEMP}/lgwks-ws-kept"
-          (cd "${root}/target" && find . -type f -newer "${LGWKS_WS_LAID}" ! -name $'*\n*') \
-            | awk "${hashed}"' { h = hash($0); if (h != "") print h }' | LC_ALL=C sort -u > "${used}"
+          read_since "${root}/target" "${LGWKS_WS_LAID}" > "${used}"
           awk -v used="${used}" "${hashed}"'
             BEGIN { while ((getline h < used) > 0) seen[h] = 1 }
             { h = hash($0); if (h == "" || (h in seen)) print }' "${files}" > "${kept}"
@@ -102,8 +122,10 @@ runs:
         fi
         g ls-files -s > "${root}/target/.lgwks-ws-sources"
         echo "./.lgwks-ws-sources" >> "${files}"
-        # A list read with quoting would take `back\slash.rs` for another name.
-        (cd "${root}/target" && tar --verbatim-files-from -cf - -T -) < "${files}" > "${LGWKS_WS_LAYER}"
+        # A list read with quoting would take `back\slash.rs` for another name. macOS's
+        # tar reads a list as written and refuses the option.
+        pack() { case "$(tar --version)" in bsdtar*) tar "$@" ;; *) tar --verbatim-files-from "$@" ;; esac; }
+        (cd "${root}/target" && pack -cf - -T -) < "${files}" > "${LGWKS_WS_LAYER}"
         echo "workspace layer: $(wc -l < "${files}") files, $(du -k "${LGWKS_WS_LAYER}" | cut -f1) KiB"
         echo "layer=true" >> "${GITHUB_OUTPUT}"
     - name: Save the workspace crates' build

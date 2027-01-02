@@ -149,8 +149,9 @@ mod tests {
 
     /// What keeps a pull request whose lockfile moved off a cold build (ADR
     /// 0036): after rust-cache's step, a read-only restore of main's newest
-    /// entry for the group, on a pull request's miss only, over rust-cache's
-    /// own paths. Run 43311128730 walled at 312 s with it absent.
+    /// entry for the group, on a miss only, over rust-cache's own paths. Run
+    /// 43311128730 walled at 312 s with it absent, and main's own run 53191320632
+    /// at 566 s while main started empty (ADR 0137).
     fn base_build_problems(action: &str) -> Vec<String> {
         let mut problems = Vec::new();
         let builds = action.replacen(TOOLCHAIN_SAVE, "", 1);
@@ -169,10 +170,10 @@ mod tests {
             problems.push("hosted-rust restores its base build before rust-cache".to_owned());
         }
         if !action.contains(
-            "github.ref != 'refs/heads/main' && steps.rust-cache.outputs.cache-hit != 'true'",
+            "steps.rust-cache.outputs.cache-hit != 'true' && (github.ref != 'refs/heads/main' || (startsWith(steps.pin.outputs.toolchain, 'nightly-') && steps.warm.outputs.toolchain == ''))",
         ) {
             problems.push(
-                "hosted-rust restores a base build where rust-cache already hit or on main"
+                "hosted-rust restores a base build where rust-cache already hit, or where main could not trim it"
                     .to_owned(),
             );
         }
@@ -216,7 +217,12 @@ mod tests {
             (
                 " && steps.rust-cache.outputs.cache-hit != 'true'",
                 "",
-                "hosted-rust restores a base build where rust-cache already hit or on main",
+                "hosted-rust restores a base build where rust-cache already hit, or where main could not trim it",
+            ),
+            (
+                "startsWith(steps.pin.outputs.toolchain, 'nightly-') && ",
+                "",
+                "hosted-rust restores a base build where rust-cache already hit, or where main could not trim it",
             ),
             (
                 "registry git; do",

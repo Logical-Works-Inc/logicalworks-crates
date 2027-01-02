@@ -328,9 +328,10 @@ jobs:
           # queue's 5-minute limit (ADR 0127).
           kache: ${{ github.event_name == 'push' && 'true' || 'false' }}
           # A shard compiled the workspace crates for 73 to 101 s (queue run
-          # 50282535625). A group row's cfg is not in cargo's fingerprint, so
-          # one group's layer would pass for another's (ADR 0128).
-          workspace-cache: ${{ matrix.it_group && 'false' || 'true' }}
+          # 50282535625). A group row's cfg is not in cargo's fingerprint, so its
+          # layer is kept under its groups (ADR 0137).
+          workspace-cache: "true"
+          workspace-group: ${{ matrix.it_group }}
           nextest: "true"
       # A group row compiles its workspace wrapper before any cargo call.
       - name: Prepare the checkout
@@ -525,6 +526,8 @@ jobs:
         with:
           also-cache: ${{ matrix.also }}
           cache-key: ${{ matrix.archive }}
+          workspace-cache: "true"
+          workspace-group: ${{ matrix.it_group }}
           nextest: "true"
       - uses: ./.github/actions/use-build
         if: matrix.suite == 'core'
@@ -583,6 +586,7 @@ jobs:
         uses: ./.github/actions/hosted-rust
         with:
           cache-key: std-full
+          workspace-cache: "true"
           nextest: "true"
       - name: Install the acceptance-receipts binary
         run: |
@@ -725,6 +729,7 @@ jobs:
         uses: ./.github/actions/hosted-rust
         with:
           cache-key: gate
+          workspace-cache: "true"
           components: clippy, rustfmt
           nextest: "true"
       - name: Verify lockfile is up-to-date
@@ -825,7 +830,7 @@ jobs:
         uses: ./.github/actions/hosted-rust
         with:
           cache-key: clippy
-          save-cache: "false"
+          workspace-cache: "true"
           components: clippy
           # The workspace lint checks 728 crates, 525 of them kache hits at 1.1 s
           # each: 230 s with kache and 111 s without it, side by side on run
@@ -866,6 +871,9 @@ jobs:
         env:
           CARGO_PROFILE_RELEASE_LTO: "false"
         run: cargo run --locked --release -p lgwks_ast --no-default-features --features tool,scan --bin lgwks-ast -- script check
+      - name: Upload the compile cache
+        if: ${{ always() }}
+        uses: ./.github/actions/kache-report
 
   # The documentation lanes, apart from the lints: rustdoc builds its own output
   # for each feature set. `scripts/doc-lanes.sh` holds the commands and the
@@ -885,7 +893,6 @@ jobs:
         with:
           toolchain: "1.100.1"
           cache-key: docs
-          save-cache: "false"
           components: clippy
           # 518 hits at 1.6 s each gave back 0.3x in compile work, and the run passed
           # its wall limit on this job alone (run 51362087360).
@@ -936,6 +943,7 @@ jobs:
           # One entry for both halves held the first saver's crates alone, so the other
           # compiled its own on every run (run 51257252674).
           cache-key: ${{ matrix.part }}
+          workspace-cache: "true"
           kache: "false"
           nextest: "true"
       # Standalone consumer packages, one cargo build per storefront family,
@@ -973,7 +981,7 @@ jobs:
         uses: ./.github/actions/hosted-rust
         with:
           cache-key: targets
-          save-cache: "false"
+          workspace-cache: "true"
           kache: "false"
       - name: Check lgwks-std across the declared target matrix
         # `cargo check --target <t>` for every declared target and crate. The
@@ -1070,11 +1078,9 @@ jobs:
       - name: Pin Rust nightly
         uses: ./.github/actions/hosted-rust
         with:
-          # Cold, the grammar run and the docs.rs lane pass 150 s, so main saves their
-          # builds; the runtime rows end in 158 s cold (ADR 0041, run 51218442737).
           also-cache: ${{ matrix.also }}
           cache-key: ${{ matrix.cache }}
-          save-cache: ${{ startsWith(matrix.cache, 'feature-') }}
+          workspace-cache: "true"
           components: clippy
           # A hit downloads for 1.1 s and these units check in half that (ADR 0115).
           kache: "false"
@@ -1221,6 +1227,7 @@ jobs:
         uses: ./.github/actions/hosted-rust
         with:
           cache-key: process-windows-dev
+          workspace-cache: "true"
           nextest: "true"
       # ADR 0129 and 0132: the owner-only files and the held directory against the live kernel (lane `windows-files`).
       - name: Run the Windows owner-only file tests
@@ -1280,6 +1287,7 @@ jobs:
           # Only macOS saves one; Windows finds none and runs no step on it.
           also-cache-2: storefront-ml
           cache-key: gpu-native
+          workspace-cache: "true"
           components: clippy
           nextest: "true"
           # A cold build through kache paid an upload per unit: a row built in

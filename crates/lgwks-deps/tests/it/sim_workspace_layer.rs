@@ -21,6 +21,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, UNIX_EPOCH};
 
+use crate::ci_compile_cache::jobs;
 use crate::ci_two_speed::step_body;
 use crate::replay::{Failure, refuse, replay_sweep};
 use crate::sim::{Rng, Trace};
@@ -443,36 +444,139 @@ fn the_layer_lays_over_the_dependency_build_and_only_a_saving_run_names_it() -> 
     Ok(())
 }
 
+/// The `ci.yml` jobs that take no workspace layer, and why.
+const NO_LAYER: [(&str, &str); 2] = [
+    ("docs", "its stable cargo does not mark the units it reads"),
+    (
+        "miri_unsafe",
+        "its one cached build is the benchmark workspace's",
+    ),
+];
+
 #[test]
-fn an_it_group_row_never_reads_another_groups_layer() -> Result<(), Failure> {
-    // A group row's wrapper passes a cfg cargo does not fingerprint, so a layer
-    // saved by one group would serve its artifacts to another.
+fn every_ci_job_takes_the_layer_and_a_grouped_row_keeps_its_own() -> Result<(), Failure> {
+    // Run 53191216807: a pull request that edited one test file compiled the workspace crates
+    // again in each job that took no layer. A group row's wrapper passes a cfg cargo does not
+    // fingerprint, so its layer carries the groups.
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.github/workflows/ci.yml");
     let text = fs::read_to_string(path)?;
-    let lines: Vec<&str> = text.lines().collect();
-    let mut seen = 0_u32;
-    for (index, line) in lines.iter().enumerate() {
-        if !line.trim_start().starts_with("workspace-cache:") {
+    let (mut taking, mut grouped) = (0_u32, 0_u32);
+    for (id, body) in jobs(&text) {
+        if !body.contains("uses: ./.github/actions/hosted-rust\n") {
             continue;
         }
-        seen += 1;
-        let job_start = lines.iter().take(index).rposition(|above| {
-            above.starts_with("  ") && !above.starts_with("   ") && above.trim_end().ends_with(':')
-        });
-        let job = job_start
-            .and_then(|start| lines.get(start..index))
-            .ok_or("no job above the line")?;
-        let grouped = job.iter().any(|row| row.contains("it_group"));
-        if grouped && line.trim() != "workspace-cache: ${{ matrix.it_group && 'false' || 'true' }}"
-        {
+        let takes = body.contains("          workspace-cache: \"true\"\n");
+        let exempt = NO_LAYER.iter().find(|row| row.0 == id);
+        if takes == exempt.is_some() {
             return refuse(format!(
-                "ci.yml:{}: a grouped job takes the layer: {line}",
-                index + 1
+                "{id}: takes the layer: {takes}, exempt: {exempt:?}"
             ));
         }
+        taking += u32::from(takes);
+        if body.contains("it_group: \"") {
+            grouped += 1;
+            if !body.contains("          workspace-group: ${{ matrix.it_group }}\n") {
+                return refuse(format!("{id}: a grouped row shares its layer"));
+            }
+        }
     }
-    if seen == 0 {
-        return refuse("no row of ci.yml takes the workspace layer");
+    if taking == 0 || grouped == 0 {
+        return refuse(format!(
+            "{taking} jobs take the layer, {grouped} are grouped"
+        ));
     }
+    Ok(())
+}
+
+/// One run of the pack step on a main job that began from an older lockfile's build: `read` units
+/// carry a fingerprint newer than the stamp, `unread` units none. The files left in the target.
+fn trimmed(
+    scratch: &Path,
+    job: &str,
+    read: &[String],
+    unread: &[String],
+) -> Result<BTreeSet<String>, Failure> {
+    let target = scratch.join("checkout").join(ROOT).join("target");
+    if target.exists() {
+        fs::remove_dir_all(&target)?;
+    }
+    let stamp = scratch.join("temp/lgwks-deps-laid");
+    fs::write(&stamp, "")?;
+    let date = |path: &Path, seconds: u64| -> Result<(), Failure> {
+        let at = UNIX_EPOCH
+            .checked_add(Duration::from_secs(seconds))
+            .ok_or("the date is past this platform's clock")?;
+        fs::File::options()
+            .write(true)
+            .open(path)?
+            .set_modified(at)?;
+        Ok(())
+    };
+    date(&stamp, CHECKOUT_TIME)?;
+    for rel in read.iter().chain(unread) {
+        touch(&target, rel)?;
+        date(&target.join(rel), CHECKOUT_TIME - 60)?;
+    }
+    for rel in read.iter().filter(|rel| rel.contains("fingerprint")) {
+        date(&target.join(rel), CHECKOUT_TIME + 60)?;
+    }
+    let env = [
+        ("JOB", job.to_owned()),
+        ("LGWKS_DEPS_LAID", stamp.display().to_string()),
+        ("LGWKS_DEPS_ROOT", ROOT.to_owned()),
+    ];
+    let ran = run(scratch, &step_body(&action("kache-report")?, PACK)?, &env)?;
+    if !ran.succeeded || !ran.output.is_empty() {
+        return refuse(format!(
+            "the trim failed or named a layer: {:?}",
+            ran.output
+        ));
+    }
+    Ok(read
+        .iter()
+        .chain(unread)
+        .filter(|rel| target.join(rel).exists())
+        .cloned()
+        .collect())
+}
+
+#[test]
+fn main_drops_the_units_an_older_lockfile_left_and_no_build_read() -> Result<(), Failure> {
+    // rust-cache trims by package name, so an entry begun from an older lockfile would keep every
+    // version a lock ever held. A failed job may not have reached a unit it needs, and a job that
+    // read nothing proves nothing, so neither drops any.
+    let scratch = checkout("trim")?;
+    replay_sweep("dependency build trim", SEEDS, |rng, trace| {
+        let dir = *rng.pick(&PROFILES).ok_or("no profile")?;
+        let read = other_files(rng, dir);
+        // The same packages at other hashes: the versions the lockfile moved off.
+        let unread: Vec<String> = other_files(rng, dir)
+            .into_iter()
+            .filter(|rel| !read.contains(rel))
+            .collect();
+        let kept: BTreeSet<String> = read.iter().cloned().collect();
+        let every: BTreeSet<String> = read.iter().chain(&unread).cloned().collect();
+        for (job, used, rest, want) in [
+            ("success", read.as_slice(), unread.as_slice(), &kept),
+            ("failure", read.as_slice(), unread.as_slice(), &every),
+            ("cancelled", read.as_slice(), unread.as_slice(), &every),
+            (
+                "success",
+                &[],
+                unread.as_slice(),
+                &unread.iter().cloned().collect(),
+            ),
+        ] {
+            let got = trimmed(&scratch, job, used, rest)?;
+            if got != *want {
+                let lost: Vec<_> = want.difference(&got).collect();
+                let left: Vec<_> = got.difference(want).collect();
+                return refuse(format!("{job}: lost {lost:?}, left {left:?}"));
+            }
+            trace.record(&got.into_iter().collect::<Vec<_>>().join("|"));
+        }
+        Ok(())
+    })?;
+    fs::remove_dir_all(&scratch)?;
     Ok(())
 }

@@ -44,6 +44,7 @@ graph LR
 | journal | one fsync per record, 3 per external effect at about 3 ms each; one fsync per batch (group commit) | one fsync per record | a tick spends more than half its time in journal syncs | |
 | ci | yield and owner rows with the full suite in the merge queue, about 72 runner-minutes; postsubmit with auto-revert, 17 of 19 main runs red; crate-graph selection, 7% fewer rows; the layout tuned, about 95 runner-minutes | yield and owner rows with the full suite in the merge queue | a `queue` row evicts more than 1 in 10 queued pull requests in a week | 0127 |
 | cicache | a workspace layer with a source-time reset, 155 s to 2 s; content freshness, every switch rebuilds 52 units; kache for workspace units, 229 s against 63 s; build once from an archive, about 200 s serial | a workspace layer with a source-time reset | a laid row compiles more than 3 workspace units on a change that touches none | 0128 |
+| cicache | every job saves its build, the workspace lint 148 s to 1 s after a one-file edit; only jobs past 150 s save, about 600 unchanged crates compiled a pull request; only main starts warm, 566 s to about 255 s and no pull request faster | every job saves its build | the saved set passes 29 GiB | 0137 |
 
 The profile reranks web hits on the device, and the server never sees it.
 `lgwks_gpu` builds GPUI on macOS and Windows. Linux builds its plain parts, because gpui's Linux backend needs system fontconfig, xkbcommon and Wayland or X11 headers that the Linux gate host lacks.
