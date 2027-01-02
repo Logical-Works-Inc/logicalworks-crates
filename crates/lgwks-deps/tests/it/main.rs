@@ -233,6 +233,18 @@ mod sim_dependabot_merge_step_edges;
 #[cfg(unix)]
 mod sim_dependabot_warm;
 mod sim_dependency_policy;
+/// The trim of an old dependency build on main: only the units no build read go.
+#[cfg(unix)]
+mod sim_dependency_trim;
+/// The same trim and its keys, under hostile names, file names and base commits.
+#[cfg(unix)]
+mod sim_dependency_trim_hostile;
+/// The same trim, held to what the real cargo reads and rebuilds.
+#[cfg(unix)]
+mod sim_dependency_trim_real;
+/// The verdict the trim believes, across every workflow and job.
+#[cfg(unix)]
+mod sim_dependency_trim_verdict;
 /// Every indexed member held to the docs.rs lane under seeded drift.
 mod sim_docs_index;
 mod sim_freshness_cli;
@@ -304,6 +316,8 @@ mod sim_rename_majors;
 mod sim_requirements_pages;
 #[cfg(feature = "lgwks")]
 mod sim_retire;
+mod sim_secrets_family;
+mod sim_secrets_stories;
 mod sim_seed_draws;
 /// The `skill-hygiene` lane, driven through `ci-local` on seeded skill trees.
 #[cfg(unix)]
@@ -313,6 +327,18 @@ mod sim_sqlite_first_open;
 /// The parity gate and the local runner over a tree whose workflows pin no nightly.
 #[cfg(unix)]
 mod sim_toolchain_gate;
+/// The `hosted-rust` action's kept toolchain: which entry a job names, and what a restore exports.
+#[cfg(unix)]
+mod sim_toolchain_kept;
+/// Every step that reads rustup, with a counting download server behind it.
+#[cfg(unix)]
+mod sim_toolchain_kept_autoinstall;
+/// The same steps against a cut-short restore and a runner with no entry.
+#[cfg(unix)]
+mod sim_toolchain_kept_hostile;
+/// The kept entry under the cache pruner, a dead restore and forged inputs.
+#[cfg(unix)]
+mod sim_toolchain_kept_worst;
 /// The `hosted-rust` action's resolve and install steps once the nightly is named in `rust-toolchain.toml` alone.
 #[cfg(unix)]
 mod sim_toolchain_resolve;

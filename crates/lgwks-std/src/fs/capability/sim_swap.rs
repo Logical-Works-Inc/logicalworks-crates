@@ -12,6 +12,7 @@
 //! `windows::tests::live`'s. Requirement: larry edits a person's files by handle.
 
 use std::collections::BTreeMap;
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::{self, Write as _};
 use std::path::PathBuf;
@@ -35,6 +36,16 @@ const MOVES: [(&str, &str); 4] = [
     ("victim", "link"),
     ("away", "victim"),
 ];
+
+/// Ends the attacker's thread however the work ends, by a failed check too: the
+/// scope waits for that thread, and one failure held a macOS job for 300 s (#1483).
+struct Stop<'flag>(&'flag AtomicBool);
+
+impl Drop for Stop<'_> {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Release);
+    }
+}
 
 /// A folder `root` with `victim` and `link` in it, and `outside`.
 struct Scene {
@@ -91,6 +102,35 @@ impl Scene {
         Ok(())
     }
 
+    /// What the scene holds: each name of `root` and of `outside` with the names in
+    /// it, or none for a file or a link.
+    fn left(&self) -> io::Result<BTreeMap<OsString, Vec<OsString>>> {
+        let mut found = BTreeMap::new();
+        for entry in fs::read_dir(self.root())?.chain(fs::read_dir(self.kept.path())?) {
+            let entry = entry?;
+            let mut inside = Vec::new();
+            if entry.file_type()?.is_dir() {
+                for name in fs::read_dir(entry.path())? {
+                    inside.push(name?.file_name());
+                }
+            }
+            found.insert(entry.file_name(), inside);
+        }
+        Ok(found)
+    }
+
+    /// Nothing was removed from `root`: the folder, by the file in it that no work
+    /// names, and the link are both there, whatever their names are now.
+    fn whole(&self) -> Outcome {
+        let left = self.left()?;
+        let names = left.get(OsStr::new("root")).map(Vec::len);
+        let resident = |inside: &Vec<OsString>| inside.iter().any(|name| name == "resident");
+        if names != Some(2) || !left.values().any(resident) {
+            return Err("the folder or the link was removed".into());
+        }
+        Ok(())
+    }
+
     /// The attacker's move `at`.
     fn swap(&self, at: usize) -> io::Result<()> {
         let (from, to) = MOVES
@@ -124,10 +164,9 @@ fn work(dir: &Dir, draw: &mut Seeded) -> Result<io::Result<()>, Box<dyn std::err
 /// A listing of `dir`, which is never the one of `outside`.
 fn is_inside(dir: &Dir) -> io::Result<()> {
     let listing = dir.entry_names(ListLimits::default())?;
-    assert!(
-        !listing.names().iter().any(|name| name == "marker"),
-        "the listing is of the folder that was opened"
-    );
+    if listing.names().iter().any(|name| name == "marker") {
+        return Err(io::Error::other("the listing is not of the folder opened"));
+    }
     Ok(())
 }
 
@@ -235,8 +274,9 @@ fn sim_swap_a_race_with_the_swap_never_leaves_the_folder() -> Outcome {
         let mut draw = Seeded::from_seed(seed);
         let done = AtomicBool::new(false);
         let (moved, first_move) = mpsc::sync_channel(1);
-        std::thread::scope(|scope| -> Outcome {
+        let worked = std::thread::scope(|scope| -> Outcome {
             let (scene, done) = (&scene, &done);
+            let _stop = Stop(done);
             scope.spawn(move || {
                 let mut at = 0_usize;
                 while !done.load(Ordering::Acquire) {
@@ -251,18 +291,23 @@ fn sim_swap_a_race_with_the_swap_never_leaves_the_folder() -> Outcome {
             });
             // The work starts once the attacker is at it.
             first_move.recv()?;
-            let worked = (0..STEPS).try_for_each(|_step| -> Outcome {
+            (0..STEPS).try_for_each(|_step| -> Outcome {
                 if let Ok(dir) = root.open_subdir("victim") {
                     let _refused = work(&dir, &mut draw)?;
                     is_inside(&dir)?;
                 }
-                // Refused each time: a folder that is not empty, or a link.
-                assert!(root.remove_dir("victim").is_err(), "victim is not removed");
+                // A folder that is not empty, or a link. What is left is judged and not
+                // the answer: for a name renamed meanwhile macOS answered `Ok` and removed
+                // nothing, in 31 of 12,771 runs (#1483).
+                let _answer = root.remove_dir("victim");
                 Ok(())
-            });
-            done.store(true, Ordering::Release);
-            worked
-        })?;
+            })
+        });
+        let worked = worked.and_then(|()| scene.whole());
+        // Read once the attacker has stopped, so the names hold still.
+        if let Err(error) = worked {
+            return Err(format!("seed {seed:#x}: {error}; left: {:?}", scene.left()).into());
+        }
         scene.untouched()?;
     }
     Ok(())

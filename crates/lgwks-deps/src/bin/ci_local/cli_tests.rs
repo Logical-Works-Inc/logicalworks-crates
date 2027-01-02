@@ -504,3 +504,152 @@ fn header_and_receipt_record_canonical_utc_stamps() -> TestResult {
     }
     Ok(())
 }
+
+/// What the `secrets` lane says of a repository holding each of `files`, as
+/// its exit code and both streams.
+fn judged_for_secrets(files: &[(String, String)]) -> Result<Ran, Box<dyn Error>> {
+    let fixture = seeded(&manifest(&[&lane("secrets", "builtin = \"secrets\"")]))?;
+    for file in files {
+        put(fixture.path(), &file.0, &file.1)?;
+    }
+    git(fixture.path(), &["add", "-A"])?;
+    Ok(run_cli(&["--lane", "secrets"], fixture.path()))
+}
+
+/// The credential kinds of the commit hook, each made up and put together here at run
+/// time, since this file is judged too. Catches a pattern git reads as something else,
+/// a kind the lane lost, a login it cannot read and a finding that prints the value.
+#[test]
+fn sim_a_credential_in_any_tracked_file_fails_the_lane() -> TestResult {
+    let login = |pair: &[u8]| lgwks_std::encoding::base64::encode(pair);
+    let stem = |count: usize| "a1B2".repeat(count);
+    let (private, capitals) = ("PRIVATE", "A1B2".repeat(4));
+    let long = login(format!("{}:", stem(5000)).as_bytes());
+    let plus = login(b"admin~:made-up").replace('+', "%2B");
+    let json = login(b"\xf8:K").replace('+', "\\u002B");
+    let slash = login("no\u{eb}l:made-up".as_bytes()).replace('/', "\\\\/");
+    let planted = [
+        ("an AWS access key", format!("AK{}{capitals}", "IA")),
+        ("a GitHub token", format!("gh{}{}", "p_", stem(9))),
+        ("a GitHub token", format!("github_{}{}", "pat_", stem(15))),
+        ("an API secret key", format!("s{}{}", "k-", stem(5))),
+        ("a Slack token", format!("xo{}{}", "xb-", stem(3))),
+        ("a Google API key", format!("AI{}{}abc", "za", stem(8))),
+        ("a Firecrawl key", format!("f{}{}", "c-", "0a1b".repeat(8))),
+        (
+            "a private key",
+            format!("-----BEGIN RSA {private} KEY-----"),
+        ),
+        ("a private key", format!("-----BEGIN {private} KEY-----")),
+        ("a Basic login", format!("Basic {}", login(b"us@er:p:w"))),
+        ("a Basic login", format!("bAsIc\t {}", login(b"u:p@w"))),
+        (
+            "a Basic login",
+            format!("basic Basic {}", login(b"ci:x\r\n")),
+        ),
+        (
+            "a Basic login",
+            format!("Basic%20{}", login(b"rene:caf\xe9")),
+        ),
+        (
+            "a Basic login",
+            format!("Basic%2520{}", login(b"\xf8y:made")),
+        ),
+        ("a Basic login", format!("Basic+{plus}")),
+        ("a Basic login", format!("Basic\\t{slash}")),
+        ("a Basic login", format!("Basic {json}")),
+        // Its base64 spells "basic+" itself.
+        (
+            "a Basic login",
+            format!("Basic {}", login(b"m\xab\"s\xe7:")),
+        ),
+        ("a Basic login", format!("Basic {}", login(b"jims:kris"))),
+        ("a Basic login", format!("Basic {long}")),
+    ];
+    let place = |index: usize| format!("deep/er/file-{index}.txt");
+    let files: Vec<(String, String)> = planted
+        .iter()
+        .enumerate()
+        .map(|(index, row)| (place(index), format!("first\n\0 \"{}\" tail\n", row.1)))
+        .collect();
+    let done = judged_for_secrets(&files)?;
+    let said = done.both();
+    assert_eq!(done.code, 1, "{said}");
+    for (index, row) in planted.iter().enumerate() {
+        let finding = format!("{}:2: {}", place(index), row.0);
+        assert!(said.contains(&finding), "{finding} is missing: {said}");
+        let value = row.1.rsplit([' ', '-', '_']).next().ok_or("no value")?;
+        let printed = !value.is_empty() && said.contains(value);
+        assert!(!printed, "the value of {index} is printed");
+    }
+    Ok(())
+}
+
+/// Every blank before a login, with every text after it, for logins of each length
+/// modulo three. Catches a token read past its end, where a form writes a blank as `+`.
+#[test]
+fn sim_a_login_is_found_whatever_stands_around_it() -> TestResult {
+    let mut lines = Vec::new();
+    for pair in ["u:p", "us:p", "us>:pw", "user:pass", "made-up:log-in"] {
+        let token = lgwks_std::encoding::base64::encode(pair);
+        for blank in [" ", "\t", "+", "  ", "%20", "%2520", "\\u0020", "\\t"] {
+            for after in ["", "+Accept", "+x+y", "/verify", "&x=1", "%20tail", "'"] {
+                lines.push(format!("Basic{blank}{token}{after}"));
+            }
+        }
+    }
+    let done = judged_for_secrets(&[("forms.txt".to_owned(), lines.join("\n"))])?;
+    let said = done.both();
+    for (index, line) in lines.iter().enumerate() {
+        let finding = format!("forms.txt:{}: a Basic login", index.saturating_add(1));
+        assert!(said.contains(&finding), "{line:?} is missed");
+    }
+    Ok(())
+}
+
+/// Catches a lane that refuses prose, a template, a name that only starts as a token
+/// does, two hex strings that only meet in one, or a login with neither half.
+#[test]
+fn what_only_looks_like_a_credential_passes_the_lane() -> TestResult {
+    let login = lgwks_std::encoding::base64::encode("no colon in this");
+    let text = [
+        "a basic string, basic Unicode escapes, Basic authentication",
+        "a basic azote test, Basic Azonal soil, BASIC PRINT: GOTO 10",
+        "https://example.invalid/s?q=visual+basic+bluejoint&r=basic+advanced%2Fmodes",
+        "format!(\"Basic {}\", encode(\"user:password\"))",
+        "Basic ${token} and Basic <base64(user:password)>",
+        "Basic Og==",
+        "a task-list-with-a-very-long-name-indeed and ghp_short",
+        "-----BEGIN PUBLIC KEY-----",
+        &format!("0af{}{}", "c-", "0a1b".repeat(8)),
+        &"basic+".repeat(100_000),
+        &format!("Basic {login}"),
+    ]
+    .join("\n");
+    let done = judged_for_secrets(&[("prose.md".to_owned(), text)])?;
+    assert_eq!(done.code, 0, "{}", done.both());
+    Ok(())
+}
+
+/// Catches a lane that passes because git read nothing: a broken repository, and one
+/// whose index names an object that is gone.
+#[test]
+fn a_tree_git_cannot_read_fails_the_secrets_lane() -> TestResult {
+    let table = manifest(&[&lane("secrets", "builtin = \"secrets\"")]);
+    let broken = Fixture::claim(&std::env::temp_dir(), "lgwks-ci-local-test")?;
+    put(broken.path(), "scripts/gate-lanes.toml", &table)?;
+    put(broken.path(), ".git", "gitdir: nowhere\n")?;
+    let holed = seeded(&table)?;
+    let gone = format!("100644,{},gone.txt", "1".repeat(40));
+    git(
+        holed.path(),
+        &["update-index", "--add", "--cacheinfo", &gone],
+    )?;
+    for root in [broken.path(), holed.path()] {
+        let done = run_cli(&["--lane", "secrets"], root);
+        let said = done.both();
+        assert_eq!(done.code, 1, "{said}");
+        assert!(said.contains("were not all read"), "{said}");
+    }
+    Ok(())
+}

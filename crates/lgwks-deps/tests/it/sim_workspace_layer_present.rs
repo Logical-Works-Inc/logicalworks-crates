@@ -36,14 +36,22 @@ fn step<'a>(text: &'a str, name: &str) -> Result<Vec<&'a str>, Failure> {
     Ok(block)
 }
 
-/// Runs the naming step after rust-cache answered `exact` and the base build restored `matched`.
-fn present(label: &str, exact: &str, matched: &str) -> Result<String, Failure> {
+/// The naming step's `output` for a row of `group` whose checkout holds `wrapper`, after rust-cache
+/// answered `exact` and the base build restored `matched`.
+fn named(
+    label: &str,
+    [exact, matched]: [&str; 2],
+    [group, wrapper]: [&str; 2],
+    output: &str,
+) -> Result<String, Failure> {
     let scratch = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("sim-wsl-present-{label}"));
-    for dir in ["checkout", "temp", "home"] {
+    for dir in ["checkout/scripts", "temp", "home"] {
         fs::create_dir_all(scratch.join(dir))?;
     }
+    fs::write(scratch.join("checkout/scripts/it_group_rustc.rs"), wrapper)?;
     let env = [
         ("CACHE_KEY", "apps".to_owned()),
+        ("GROUP", group.to_owned()),
         ("EXACT", exact.to_owned()),
         ("HASH", ROW.to_owned()),
         ("BASE", matched.to_owned()),
@@ -57,21 +65,26 @@ fn present(label: &str, exact: &str, matched: &str) -> Result<String, Failure> {
     if !ran.success {
         return refuse(format!("{label}: the step failed: {}", ran.stdout));
     }
-    let named: Vec<&str> = ran
+    let wrote: Vec<&str> = ran
         .output
         .lines()
-        .filter_map(|line| line.strip_prefix("hash="))
+        .filter_map(|line| line.strip_prefix(output))
         .collect();
-    match *named.as_slice() {
+    match *wrote.as_slice() {
         [one] => Ok(one.to_owned()),
         _ => refuse(format!("{label}: the step wrote {:?}", ran.output)),
     }
 }
 
+/// The dependency build an ungrouped row's target holds.
+fn present(label: &str, exact: &str, matched: &str) -> Result<String, Failure> {
+    named(label, [exact, matched], ["", ""], "hash=")
+}
+
 /// `template` with this row's inputs and the named dependency build `hash`.
 fn fill(template: &str, hash: &str) -> Result<String, Failure> {
     let filled = template
-        .replace("${{ inputs.cache-key }}", "apps")
+        .replace("${{ steps.present.outputs.layer }}", "apps")
         .replace("${{ runner.os }}", "Linux")
         .replace("${{ steps.present.outputs.hash }}", hash)
         .replace("${{ github.sha }}", &"e".repeat(40));
@@ -171,15 +184,16 @@ fn the_build_a_target_holds_is_named_from_the_entry_restored_and_nothing_else()
         }
     }
     let text = action("hosted-rust")?;
-    let named = step(&text, NAME)?;
+    let naming = step(&text, NAME)?;
     for wired in [
         "CACHE_KEY: ${{ inputs.cache-key }}",
+        "GROUP: ${{ inputs.workspace-group }}",
         "EXACT: ${{ steps.rust-cache.outputs.cache-hit }}",
         "HASH: ${{ steps.deps-key.outputs.hash }}",
         "BASE: ${{ steps.base-build.outputs.cache-matched-key }}",
         "id: present",
     ] {
-        if !named.iter().any(|line| line.trim() == wired) {
+        if !naming.iter().any(|line| line.trim() == wired) {
             return refuse(format!("the naming step does not read {wired:?}"));
         }
     }
@@ -222,6 +236,51 @@ fn a_row_lays_only_a_layer_built_over_the_dependency_build_it_restored() -> Resu
             return refuse(format!(
                 "{label}: over {hash} the row lays {got:?}, not {want:?}"
             ));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_grouped_row_reads_only_the_layer_of_its_own_groups_and_wrapper() -> Result<(), Failure> {
+    // `lwc_it_group` reaches a unit through the workspace wrapper, outside cargo's fingerprint: one
+    // group's build, or one made by another wrapper, reads as fresh in any row of the same key.
+    let warm = ["true", ""];
+    let family = |label: &str, group: &str, wrapper: &str| {
+        named(&format!("group-{label}"), warm, [group, wrapper], "layer=")
+    };
+    let plain = family("none", "", "fn main() {}")?;
+    if plain != "apps" {
+        return refuse(format!(
+            "an ungrouped row's layer is {plain:?}, not its key"
+        ));
+    }
+    let families = [
+        plain,
+        family("three", "g3,g4,g5", "fn main() {}")?,
+        family("two", "g7,g8", "fn main() {}")?,
+        family("part", "g3", "fn main() {}")?,
+        family("rewrapped", "g3,g4,g5", "fn main() { }")?,
+    ];
+    for (at, one) in families.iter().enumerate() {
+        // A comma would end a restore key's field, and a repeat would serve another group's units.
+        if one.contains(',') || families.iter().skip(at + 1).any(|other| other == one) {
+            return refuse(format!("{one:?} is shared or unusable: {families:?}"));
+        }
+    }
+    if family("again", "g3,g4,g5", "fn main() {}")? != families[1] {
+        return refuse("one group's layer changes its name between two runs");
+    }
+    for hostile in [
+        "g1 g2",
+        "g1\nlayer=apps",
+        "$(exit 0)",
+        "../g1",
+        "G1",
+        "g1${{ x }}",
+    ] {
+        if let Ok(name) = family("hostile", hostile, "fn main() {}") {
+            return refuse(format!("the groups {hostile:?} named the layer {name:?}"));
         }
     }
     Ok(())

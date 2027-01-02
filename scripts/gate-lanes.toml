@@ -203,6 +203,18 @@ builtin = "unwrap-scan"
 ci_step = "Forbid unwrap outside tests"
 
 [[lane]]
+id = "secrets"
+surfaces = "local ci"
+required = true
+fast = true
+# The credential kinds a developer's commit hook refuses, over every tracked
+# file, where no one can skip it. Two Basic proxy headers written into tests
+# passed that hook and GitHub flagged them on this public repository
+# (secret-scanning alerts 18 and 19, 2026-12-31).
+builtin = "secrets"
+ci_step = "No tracked file carries a credential"
+
+[[lane]]
 id = "compile"
 group = "workspace"
 surfaces = "local ci"

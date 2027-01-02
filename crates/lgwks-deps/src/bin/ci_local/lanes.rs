@@ -323,6 +323,7 @@ fn child_env_from(
 pub(super) fn run_builtin(name: &str, context: &Context<'_>) -> Result<Verdict, GateError> {
     match name {
         "unwrap-scan" => builtins::unwrap_scan(context),
+        "secrets" => Ok(builtins::secrets::secrets(context)),
         "suppressions" => builtins::suppressions(context),
         "artifacts" => builtins::artifacts(context),
         "invariants" => invariants::invariants(context),

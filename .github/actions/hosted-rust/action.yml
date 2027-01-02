@@ -71,12 +71,10 @@ inputs:
     default: "true"
   save-cache:
     description: >
-      Whether main saves this job's dependency build. GitHub holds 10 GB per
-      repository and, past it, evicts by last use: 44 entries held 13.4 GB, so
-      every main run evicted a current one and the clippy, timing and feature
-      lanes logged "No cache found" three main runs in a row. A job that
-      compiles within 150 s cold, half the 300 s wall, never sets the wall,
-      so it saves nothing and leaves the room to the jobs that do (ADR 0041).
+      Whether main saves this job's dependency build. Every job of ci.yml does:
+      the five that did not compiled about 600 unchanged crates on a pull request
+      that edited one test file (run 53191216807, ADR 0137). Only a workflow no
+      push runs, or a row that repeats another's build, passes false.
     required: false
     default: "true"
   workspace-cache:
@@ -85,12 +83,17 @@ inputs:
       dependency build, and on main saves its own (ADR 0128). rust-cache saves
       dependencies alone, so every row compiled every workspace crate again:
       222 s of the all-targets job and 73 to 101 s of each Linux shard in queue
-      run 50282535625. Off by default, since each build takes room under the
-      cache cap. A row whose workspace wrapper passes a cfg cargo does not
-      fingerprint (an `it` group row) would read another group's build, so it
-      stays off.
+      run 50282535625. A row whose workspace wrapper passes a cfg cargo does not
+      fingerprint names it in `workspace-group`.
     required: false
     default: "false"
+  workspace-group:
+    description: >
+      The `it` groups the row's workspace wrapper selects (`LWC_IT_GROUP`). Cargo
+      does not fingerprint that cfg, so one group's build would pass for another's:
+      the row's layer is kept under the groups and the wrapper's own source (ADR 0137).
+    required: false
+    default: ""
 runs:
   using: composite
   steps:
@@ -126,6 +129,47 @@ runs:
           exit 1
         fi
         echo "toolchain=${pin}" >> "${GITHUB_OUTPUT}"
+    # static.rust-lang.org took 433 s to serve one job its toolchain, against a
+    # usual 13, and the merge broke its 5 minute limit with every test passed (run
+    # 52874558477, #1475). Main keeps each toolchain it installs in the Actions
+    # cache, and a job restores it before the look below, which trusts only what it
+    # finds. A runner that holds the toolchain, or a host not named here, restores
+    # nothing, and a miss installs as before. ARM Windows is not named: only the
+    # weekly sandbox job runs there, and cache-budget deletes on main's next push
+    # what no push workflow touched.
+    - name: Name the pinned toolchain's cache entry
+      id: kept
+      shell: bash
+      env:
+        PIN: ${{ steps.pin.outputs.toolchain }}
+        WANT: clippy${{ inputs.components != '' && ',' || '' }}${{ inputs.components }}
+      run: |
+        set -euo pipefail
+        sep=/
+        case "${RUNNER_OS}-${RUNNER_ARCH}" in
+          Linux-ARM64) host=aarch64-unknown-linux-gnu ;;
+          Linux-X64) host=x86_64-unknown-linux-gnu ;;
+          macOS-ARM64) host=aarch64-apple-darwin ;;
+          Windows-X64) host=x86_64-pc-windows-msvc; sep='\' ;;
+          *) echo "no toolchain is kept for ${RUNNER_OS}-${RUNNER_ARCH}"; exit 0 ;;
+        esac
+        case "${PIN}" in *[!A-Za-z0-9.-]*) echo "no toolchain is kept under this name"; exit 0 ;; esac
+        if ! home="$(rustup show home 2>/dev/null)"; then echo "no rustup, no kept toolchain"; exit 0; fi
+        path="${home}${sep}toolchains${sep}${PIN}-${host}"
+        if [ -d "${path}" ]; then echo "the runner holds ${PIN}"; exit 0; fi
+        components="$(printf '%s' "${WANT}" | tr -d ' ' | tr ',' '\n' | awk 'NF' | LC_ALL=C sort -u | tr '\n' '-')"
+        echo "path=${path}" >> "${GITHUB_OUTPUT}"
+        echo "key=v0-toolchain-${PIN}-${host}-${components%-}" >> "${GITHUB_OUTPUT}"
+    - name: Restore the pinned toolchain
+      if: steps.kept.outputs.key != ''
+      id: kept-restore
+      uses: actions/cache/restore@v6
+      env:
+        # A stalled download gives up in one minute, not ten, and the job installs.
+        SEGMENT_DOWNLOAD_TIMEOUT_MINS: "1"
+      with:
+        path: ${{ steps.kept.outputs.path }}
+        key: ${{ steps.kept.outputs.key }}
     # `.cargo/config.toml` runs every build through clippy-driver, so every
     # toolchain carries clippy whatever a caller passes: the stable Pages job
     # passed none and cargo exited 1 with no message (check-gate-parity rule 10).
@@ -140,8 +184,15 @@ runs:
         PIN: ${{ steps.pin.outputs.toolchain }}
         WANT: clippy${{ inputs.components != '' && ',' || '' }}${{ inputs.components }}
         NEXTEST_WANT: "0.9.149"
+        KEPT: ${{ steps.kept.outputs.path }}
+        KEPT_WHOLE: ${{ steps.kept-restore.outputs.cache-hit }}
       run: |
         set -euo pipefail
+        # A restore that stops part-way only warns, and leaves a folder rustup lists.
+        if [ -n "${KEPT:-}" ] && [ "${KEPT_WHOLE:-}" != "true" ]; then rm -rf -- "${KEPT}"; fi
+        # rustup installs the channel rust-toolchain.toml names before it lists anything,
+        # so a release job that restored its own toolchain still downloaded the nightly.
+        export RUSTUP_AUTO_INSTALL=0
         toolchain=false
         nextest=false
         listed=""
@@ -176,14 +227,28 @@ runs:
       with:
         toolchain: ${{ steps.pin.outputs.toolchain }}
         components: clippy${{ inputs.components != '' && ',' || '' }}${{ inputs.components }}
-    # The toolchain action exports `CARGO_TERM_COLOR=always`, and the dependency key
-    # below hashes every `CARGO*` variable, so a row that skips the action sets the
-    # same one: without it the baked rows keyed 577fa8e7c0ac against main's
-    # 5a1e37430be3 and rebuilt every dependency (run 48155409062, ADR 0115).
-    - name: Match the toolchain action's one cargo variable
+    - name: Keep the toolchain main installed
+      if: github.ref == 'refs/heads/main' && steps.kept.outputs.key != '' && steps.baked.outputs.toolchain != 'true'
+      uses: actions/cache/save@v6
+      with:
+        path: ${{ steps.kept.outputs.path }}
+        key: ${{ steps.kept.outputs.key }}
+    # The toolchain action exports three `CARGO*` variables a job has not set, and
+    # the dependency key below hashes them all, so a row that skips the action sets
+    # the same ones: without `CARGO_TERM_COLOR` the baked rows keyed 577fa8e7c0ac
+    # against main's 5a1e37430be3 and rebuilt every dependency (run 48155409062,
+    # ADR 0115). A baked row has the other two from its image and the workflow.
+    - name: Match the toolchain action's cargo variables
       if: steps.baked.outputs.toolchain == 'true'
       shell: bash
-      run: echo "CARGO_TERM_COLOR=always" >> "${GITHUB_ENV}"
+      run: |
+        set -euo pipefail
+        if [ "${RUNNER_OS}" = "Windows" ]; then home="${USERPROFILE:-}\.cargo"; else home="${HOME:-}/.cargo"; fi
+        {
+          echo "CARGO_HOME=${CARGO_HOME:-${home}}"
+          echo "CARGO_INCREMENTAL=${CARGO_INCREMENTAL-0}"
+          echo "CARGO_TERM_COLOR=${CARGO_TERM_COLOR-always}"
+        } >> "${GITHUB_ENV}"
     # rust-cache hashes every installed toolchain, so one the image adds rotates
     # the key and throws the cache away (run 39379487172: image 20261018.339.1
     # added stable beside the pin and the std-full job compiled cold).
@@ -217,15 +282,15 @@ runs:
           exit 1
         fi
         rustup default "${PIN}"
+        # The listing below and a later `+<toolchain>` or `rustup run` now install no
+        # second toolchain; one-toolchain proves none arrived another way.
+        rustup set auto-install disable
         for installed in $(rustup toolchain list --quiet); do
           case "${installed}" in
             "${PIN}"-*) ;;
             *) rustup toolchain uninstall "${installed}" ;;
           esac
         done
-        # A later `+<toolchain>` or `rustup run` now fails instead of installing a
-        # second toolchain; one-toolchain proves none arrived another way.
-        rustup set auto-install disable
     # On the nightly every pull request builds with the parallel front end, one
     # thread per core (nightly defaults to 2). Cranelift is off: on these arm64
     # runners a cranelift crate leaves `fp-armv8` off where LLVM's std has it on,
@@ -272,7 +337,7 @@ runs:
       id: deps-key
       shell: bash
       env:
-        BASE_SHA: ${{ github.ref != 'refs/heads/main' && (github.event.pull_request.base.sha || github.event.merge_group.base_sha) || '' }}
+        BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before || '' }}
         GH_TOKEN: ${{ github.token }}
         WORKSPACE: ${{ inputs.workspace }}
       run: |
@@ -303,6 +368,10 @@ runs:
         fi
         echo "base deps key ${base}"
         echo "base=${base}" >> "${GITHUB_OUTPUT}"
+        # A second build found under the old lock would stay apart, and main would save
+        # its own build without those crates: main reads a second build by its exact key alone.
+        if [ "${GITHUB_REF}" = refs/heads/main ]; then base=none; fi
+        echo "also=${base}" >> "${GITHUB_OUTPUT}"
     - name: Cache the registry and the dependency build
       if: inputs.caches == 'true'
       id: rust-cache
@@ -318,8 +387,7 @@ runs:
         # Saved from main alone, the cache is one ref's worth and a pull
         # request restores the last merged build. A pull request never saves
         # to warm its own next run: the budget holds on the run that lands
-        # cold, so a second run's cache hit proves nothing. A job whose build
-        # does not set the wall saves nothing either (`save-cache`, ADR 0041).
+        # cold, so a second run's cache hit proves nothing.
         save-if: ${{ github.ref == 'refs/heads/main' && inputs.save-cache == 'true' }}
         # A warm run that fails built only part of the bump's dependencies; saved,
         # that part would be the bump's exact hit and never be replaced. A warm
@@ -337,6 +405,13 @@ runs:
     # crates, 124 to 146 s against 66 to 79 s (ADR 0074). These are the
     # paths rust-cache saves, in its order, so the entry's version matches; a
     # read here never saves, and rust-cache stays the one owner that writes.
+    # Main does the same: started empty, it compiled 837 units where the queue
+    # compiled 17 for the same lock, and walled at 566 s (run 53191320632). What
+    # the move left unread is dropped before main saves (kache-report), and only
+    # a nightly cargo marks what it reads, so a stable job's main run starts empty.
+    # A toolchain bump's warm run does too, since no old unit fits it, and so does
+    # logical_ci: its steps continue on error, so its job status says success after
+    # a build cut short, and the trim would drop units that build never reached.
     - name: Name the paths of main's dependency build
       if: inputs.caches == 'true'
       id: base-paths
@@ -381,7 +456,7 @@ runs:
           echo "LGWKS_PATHS"
         } >> "${GITHUB_OUTPUT}"
     - name: Restore main's nearest dependency build under a moved lockfile
-      if: steps.base-paths.outcome == 'success' && github.ref != 'refs/heads/main' && steps.rust-cache.outputs.cache-hit != 'true'
+      if: steps.base-paths.outcome == 'success' && steps.rust-cache.outputs.cache-hit != 'true' && (github.ref != 'refs/heads/main' || (github.workflow == 'ci' && startsWith(steps.pin.outputs.toolchain, 'nightly-') && steps.warm.outputs.toolchain == ''))
       id: base-build
       uses: actions/cache/restore@v6
       with:
@@ -395,7 +470,22 @@ runs:
     - name: Report the base build
       if: steps.base-build.outcome == 'success'
       shell: bash
-      run: echo "base build ${{ steps.base-build.outputs.cache-matched-key || 'none' }}"
+      env:
+        MATCHED: ${{ steps.base-build.outputs.cache-matched-key }}
+        WORKSPACE: ${{ inputs.workspace }}
+      run: |
+        set -euo pipefail
+        echo "base build ${MATCHED:-none}"
+        # Cargo dates the fingerprint of each unit it reads after this stamp, and
+        # kache-report drops the rest before main saves.
+        if [ -n "${MATCHED}" ] && [ "${GITHUB_REF}" = refs/heads/main ]; then
+          touch "${RUNNER_TEMP}/lgwks-deps-laid"
+          {
+            echo "LGWKS_DEPS_LAID=${RUNNER_TEMP}/lgwks-deps-laid"
+            echo "LGWKS_DEPS_ROOT=${WORKSPACE}"
+            echo "CARGO_UNSTABLE_MTIME_ON_USE=true"
+          } >> "${GITHUB_ENV}"
+        fi
     - name: Set the job's own dependency build aside
       if: inputs.caches == 'true' && (inputs.also-cache != '' || inputs.also-cache-2 != '')
       id: own-build
@@ -417,7 +507,7 @@ runs:
         key: v0-rust-${{ inputs.also-cache }}-${{ steps.deps-key.outputs.hash }}-also
         restore-keys: |
           v0-rust-${{ inputs.also-cache }}-kache-${{ steps.deps-key.outputs.hash }}-
-          v0-rust-${{ inputs.also-cache }}-kache-${{ steps.deps-key.outputs.base }}-
+          v0-rust-${{ inputs.also-cache }}-kache-${{ steps.deps-key.outputs.also }}-
     - name: Keep the dependency build of ${{ inputs.also-cache }} apart
       if: steps.own-build.outcome == 'success' && inputs.also-cache != ''
       shell: bash
@@ -449,7 +539,7 @@ runs:
         key: v0-rust-${{ inputs.also-cache-2 }}-${{ steps.deps-key.outputs.hash }}-also
         restore-keys: |
           v0-rust-${{ inputs.also-cache-2 }}-kache-${{ steps.deps-key.outputs.hash }}-
-          v0-rust-${{ inputs.also-cache-2 }}-kache-${{ steps.deps-key.outputs.base }}-
+          v0-rust-${{ inputs.also-cache-2 }}-kache-${{ steps.deps-key.outputs.also }}-
     - name: Keep the dependency build of ${{ inputs.also-cache-2 }} apart
       if: steps.own-build.outcome == 'success' && inputs.also-cache-2 != ''
       shell: bash
@@ -500,6 +590,7 @@ runs:
       shell: bash
       env:
         CACHE_KEY: ${{ inputs.cache-key }}
+        GROUP: ${{ inputs.workspace-group }}
         EXACT: ${{ steps.rust-cache.outputs.cache-hit }}
         HASH: ${{ steps.deps-key.outputs.hash }}
         BASE: ${{ steps.base-build.outputs.cache-matched-key }}
@@ -517,6 +608,15 @@ runs:
         fi
         echo "dependency build in the target: ${present}"
         echo "hash=${present}" >> "${GITHUB_OUTPUT}"
+        layer="${CACHE_KEY}"
+        if [ -n "${GROUP:-}" ]; then
+          export LC_ALL=C
+          case "${GROUP}" in *[!a-z0-9,]*) echo "::error::'${GROUP}' names no it groups"; exit 1 ;; esac
+          # A container's root does not own the checkout, and git refuses it unless told it is safe.
+          wrapper="$(git -c safe.directory="${GITHUB_WORKSPACE:-${PWD}}" hash-object --no-filters scripts/it_group_rustc.rs)"
+          layer="${CACHE_KEY}-${GROUP//,/.}-${wrapper:0:12}"
+        fi
+        echo "layer=${layer}" >> "${GITHUB_OUTPUT}"
     # rust-cache deletes the workspace crates' files before it saves, so its
     # entry is the dependency build alone. Main packs those files at the job's
     # end (kache-report) under a key that moves with each commit, and a run
@@ -528,9 +628,9 @@ runs:
       uses: actions/cache/restore@v6
       with:
         path: ${{ runner.temp }}/lgwks-ws-layer.tar
-        key: v0-ws-${{ inputs.cache-key }}-${{ runner.os }}-${{ steps.present.outputs.hash }}-${{ github.sha }}
+        key: v0-ws-${{ steps.present.outputs.layer }}-${{ runner.os }}-${{ steps.present.outputs.hash }}-${{ github.sha }}
         restore-keys: |
-          v0-ws-${{ inputs.cache-key }}-${{ runner.os }}-${{ steps.present.outputs.hash }}-
+          v0-ws-${{ steps.present.outputs.layer }}-${{ runner.os }}-${{ steps.present.outputs.hash }}-
     # Cargo calls a unit fresh when no source or dependency is newer than it.
     # Every laid file takes one instant two seconds ago, whatever clock saved
     # the layer, so no laid unit outdates another or what this job builds. A
@@ -548,7 +648,7 @@ runs:
         LAYER: ${{ runner.temp }}/lgwks-ws-layer.tar
         MATCHED: ${{ steps.ws-layer.outputs.cache-matched-key }}
         SAVE: ${{ github.ref == 'refs/heads/main' && inputs.save-cache == 'true' }}
-        KEY: v0-ws-${{ inputs.cache-key }}-${{ runner.os }}-${{ steps.deps-key.outputs.hash }}-${{ github.sha }}
+        KEY: v0-ws-${{ steps.present.outputs.layer }}-${{ runner.os }}-${{ steps.deps-key.outputs.hash }}-${{ github.sha }}
       run: |
         set -euo pipefail
         if [ -n "${MATCHED}" ] && [ -s "${LAYER}" ]; then
