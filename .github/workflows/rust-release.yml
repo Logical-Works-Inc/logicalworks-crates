@@ -90,11 +90,12 @@ jobs:
           branch="bot/rust-${VERSION}"
           title="chore(toolchain): Bump the release Rust to ${VERSION}"
           # A fork may name its branch the same, so only this repository's pull requests count.
-          ours="$(gh pr list --head "${branch}" --state all --limit 100 --json isCrossRepository --jq "map(select(.isCrossRepository | not)) | length")"
-          if [ "${ours}" != 0 ]; then
-            echo "::notice::${branch} already has its pull request"
-            exit 0
-          fi
+          ours="$(gh pr list --head "${branch}" --state all --limit 100 --json isCrossRepository,state,autoMergeRequest --jq "map(select(.isCrossRepository | not)) | if length == 0 then \"none\" elif any(.state == \"OPEN\" and .autoMergeRequest == null) then \"unqueued\" else \"settled\" end")"
+          case "${ours}" in
+            none) ;;
+            settled) echo "::notice::${branch} already has its pull request"; exit 0 ;;
+            *) echo "::error::the pull request of ${branch} is open and nothing will merge it; queue it or close it"; exit 1 ;;
+          esac
           gh auth setup-git
           git switch --create "${branch}"
           git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \

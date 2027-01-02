@@ -10,12 +10,14 @@ use super::{GateError, fail, listing, read};
 /// The CI image's file, which holds the release's image digest.
 const IMAGE: &str = ".github/ci-image/Dockerfile";
 
-/// The files that name the release and are not found by walking a directory.
+/// The files that name the release and are not found by walking a directory. A bump
+/// reads the old digest from the image and the old release from the lane table, so
+/// it writes those two last: one cut short is finished by running it again.
 const NAMED: [&str; 4] = [
-    "scripts/gate-lanes.toml",
     "docs/candidate-architecture.md",
     "docs/workflow/ci-layout.md",
     IMAGE,
+    "scripts/gate-lanes.toml",
 ];
 
 /// Every way the tree writes the release, with `{}` where the version stands. A
@@ -57,9 +59,9 @@ fn refused<T>(why: String) -> Result<T, GateError> {
     fail(GateError::Manifest(why), "bump_rust")
 }
 
-/// The files that may name the release.
+/// The files that may name the release, in the order a bump writes them.
 fn holders(root: &Path) -> Result<Vec<PathBuf>, GateError> {
-    let mut found: Vec<PathBuf> = NAMED.iter().map(|rel| root.join(rel)).collect();
+    let mut found = Vec::new();
     for member in listing::required(&root.join("crates"))? {
         found.push(member.join("Cargo.toml"));
     }
@@ -67,6 +69,7 @@ fn holders(root: &Path) -> Result<Vec<PathBuf>, GateError> {
         found.push(action.join("action.yml"));
     }
     found.extend(listing::required(&root.join(".github/workflows"))?);
+    found.extend(NAMED.iter().map(|rel| root.join(rel)));
     found.retain(|path| path.is_file());
     Ok(found)
 }
@@ -81,7 +84,9 @@ pub(super) fn bump(root: &Path, version: &str, digest: &str) -> Result<Vec<PathB
     let (Some(new), Some(held)) = (parts(version), parts(&old)) else {
         return refused(format!("{version:?} is not a version above {old:?}"));
     };
-    if new.len() != 3 || !is_digest(digest) {
+    // `+1.102.0` and `01.102.0` read as numbers, and Cargo refuses both.
+    let plain: Vec<String> = new.iter().map(u64::to_string).collect();
+    if new.len() != 3 || plain.join(".") != version || !is_digest(digest) {
         return refused(format!(
             "{version:?} {digest:?}: wanted <major.minor.patch> sha256:<64 hex digits>"
         ));

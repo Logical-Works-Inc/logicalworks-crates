@@ -319,6 +319,9 @@ mod sim_retire;
 /// A new stable Rust moved through the tree and queued with no person.
 #[cfg(unix)]
 mod sim_rust_release_bump;
+/// The same bump and job under failed writes, odd spellings and a dropped merge.
+#[cfg(unix)]
+mod sim_rust_release_bump_hostile;
 mod sim_secrets_family;
 mod sim_secrets_stories;
 mod sim_seed_draws;

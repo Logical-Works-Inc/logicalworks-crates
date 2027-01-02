@@ -184,8 +184,8 @@ fn sim_the_job_waits_for_the_image_and_refuses_a_strange_channel() -> TestResult
     Ok(())
 }
 
-/// The queue step with `ours` pull requests already there, `push` as the push's exit code.
-fn queue_step(token: &str, ours: u8, push: u8) -> Result<Ran, Box<dyn Error>> {
+/// The queue step with `ours` as what the branch's pull requests are, `push` as the push's exit code.
+fn queue_step(token: &str, ours: &str, push: u8) -> Result<Ran, Box<dyn Error>> {
     let scratch = Scratch::new("rust-release-queue")?;
     scratch.logging_bin(
         "gh",
@@ -209,7 +209,7 @@ fn queue_step(token: &str, ours: u8, push: u8) -> Result<Ran, Box<dyn Error>> {
 fn sim_the_job_queues_only_the_commit_it_wrote() -> TestResult {
     // Anyone may open a pull request from a fork whose branch has the bot's name, and
     // a branch left by a dead run holds a commit this run did not write.
-    let ran = queue_step("token", 0, 0)?;
+    let ran = queue_step("token", "none", 0)?;
     assert_eq!(ran.code, Some(0), "{}", ran.stderr);
     let merges = ran.with_head("gh", &["pr", "merge"]);
     assert_eq!(
@@ -233,9 +233,9 @@ fn sim_the_job_queues_only_the_commit_it_wrote() -> TestResult {
     );
 
     for (token, ours, push, code) in [
-        (" \n", 0, 0, Some(1)),
-        ("token", 1, 0, Some(0)),
-        ("token", 0, 1, Some(1)),
+        (" \n", "none", 0, Some(1)),
+        ("token", "settled", 0, Some(0)),
+        ("token", "none", 1, Some(1)),
     ] {
         let ran = queue_step(token, ours, push)?;
         assert_eq!(ran.code, code, "{token:?} {ours} {push}: {}", ran.stderr);
