@@ -1,5 +1,5 @@
 //! A new stable Rust moves the whole tree with no person: `ci-local --bump-rust`
-//! over a copy of the tree, and two steps of `rust-release.yml` under fakes.
+//! over a copy of the tree, and the steps of `rust-release.yml` under fakes.
 //!
 //! Source: ADR 0125 (every crate builds on the newest Rust). Moving 1.100.1 to
 //! 1.101.0 by hand touched 18 files and stopped a release until each agreed.
@@ -18,6 +18,12 @@ const READ: &str = "Read the newest stable Rust";
 const QUEUE: &str = "Open the pull request and queue it";
 const HEAD: &str = "0123456789abcdef0123456789abcdef01234567";
 const URL: &str = "https://github.test/pull/7";
+/// The repository the queue step runs in.
+pub(crate) const HERE: [(&str, &str); 3] = [
+    ("GITHUB_REPOSITORY", "owner/repo"),
+    ("GITHUB_REPOSITORY_OWNER", "owner"),
+    ("VERSION", "1.102.0"),
+];
 
 /// An image digest made of one repeated hex digit.
 fn digest(digit: char) -> String {
@@ -165,8 +171,19 @@ fn sim_the_job_waits_for_the_image_and_refuses_a_strange_channel() -> TestResult
         format!("version=1.102.0\ndigest={}\n", digest('b'))
     );
 
-    let early = read_step("rust-release-read", &channel("1.102.0"), "exit 1\n")?;
+    let gone = "echo 'ERROR: docker.io/library/rust:1.102.0-trixie: not found' >&2\nexit 1\n";
+    let early = read_step("rust-release-read", &channel("1.102.0"), gone)?;
     assert_eq!((early.code, early.output.as_str()), (Some(0), ""));
+    // A registry that will not say is not one that says no.
+    for unsure in [
+        "echo 'toomanyrequests: 429 Too Many Requests' >&2\nexit 1\n",
+        "exit 124\n",
+        "echo sha256:beef\n",
+        "exit 0\n",
+    ] {
+        let ran = read_step("rust-release-read", &channel("1.102.0"), unsure)?;
+        assert_eq!((ran.code, ran.output.as_str()), (Some(1), ""), "{unsure}");
+    }
     let same = read_step("rust-release-read", &channel("1.101.0"), &here)?;
     assert_eq!((same.code, same.output.as_str()), (Some(0), ""));
     assert!(same.verbs("docker").is_empty(), "nothing is new");
@@ -189,18 +206,15 @@ fn queue_step(token: &str, ours: &str, push: u8) -> Result<Ran, Box<dyn Error>> 
     let scratch = Scratch::new("rust-release-queue")?;
     scratch.logging_bin(
         "gh",
-        &format!(
-            "case \"$1 $2\" in\n'pr list') echo {ours} ;;\n'pr create') echo {URL} ;;\nesac\n"
-        ),
+        &format!("case \"$1 $2\" in\n'api '*) echo {ours} ;;\n'pr create') echo {URL} ;;\nesac\n"),
     )?;
     scratch.logging_bin(
         "git",
         &format!("case \"$1\" in\npush) exit {push} ;;\nrev-parse) echo {HEAD} ;;\nesac\n"),
     )?;
-    let ran = scratch.run(
-        &step_body(&read(WORKFLOW)?, QUEUE)?,
-        &[("GH_TOKEN", token), ("VERSION", "1.102.0")],
-    )?;
+    let mut env = HERE.to_vec();
+    env.push(("GH_TOKEN", token));
+    let ran = scratch.run(&step_body(&read(WORKFLOW)?, QUEUE)?, &env)?;
     scratch.finish()?;
     Ok(ran)
 }
@@ -224,12 +238,12 @@ fn sim_the_job_queues_only_the_commit_it_wrote() -> TestResult {
             URL.to_owned(),
         ]]
     );
-    let listed = ran.with_head("gh", &["pr", "list"]);
+    let asked = ran.with_head("gh", &["api"]);
     assert!(
-        listed.iter().any(|args| args
+        asked
             .iter()
-            .any(|arg| arg.contains("select(.isCrossRepository | not)"))),
-        "a fork's pull request counts as ours: {listed:?}"
+            .any(|args| args.iter().any(|arg| arg.contains("head=owner:bot/rust-"))),
+        "a fork's pull request counts as ours: {asked:?}"
     );
 
     for (token, ours, push, code) in [

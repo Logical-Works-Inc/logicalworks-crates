@@ -5,7 +5,7 @@ use std::fs;
 
 use crate::ci_two_speed::step_body;
 use crate::sim::Rng;
-use crate::sim_rust_release_bump::read_step;
+use crate::sim_rust_release_bump::{HERE, read_step};
 use crate::sim_rust_release_bump_hostile::{bump_to, files, pinned_tree, releases};
 use crate::toolchain_box::{Scratch, TestResult, read};
 
@@ -69,7 +69,7 @@ fn sim_a_502_on_opening_the_pull_request_is_healed_the_next_day() -> TestResult 
     let scratch = Scratch::new("rust-release-502")?;
     scratch.logging_bin(
         "gh",
-        "case \"$1 $2\" in\n'pr list') echo none ;;\n'pr create') [ -e ../up ] || exit 1; echo https://github.test/pull/7 ;;\nesac\n",
+        "case \"$1 $2\" in\n'api '*) echo none ;;\n'pr create') [ -e ../up ] || exit 1; echo https://github.test/pull/7 ;;\nesac\n",
     )?;
     let quiet = [
         ("GIT_CONFIG_GLOBAL", "/dev/null"),
@@ -89,11 +89,13 @@ fn sim_a_502_on_opening_the_pull_request_is_healed_the_next_day() -> TestResult 
         "Open the pull request and queue it",
     )?;
     let day = |name: &str, date: &str| {
-        let body = format!("git clone -q origin.git {name}\ncd {name}\necho new > pin\n{step}");
+        let body = format!(
+            "git clone -q origin.git {name}\ncd {name}\necho new > pin\ngit add pin\n{step}"
+        );
         let mut env = quiet.to_vec();
+        env.extend(HERE);
         env.extend([
             ("GH_TOKEN", "token"),
-            ("VERSION", "1.102.0"),
             ("GIT_AUTHOR_DATE", date),
             ("GIT_COMMITTER_DATE", date),
         ]);
@@ -125,6 +127,7 @@ fn sim_the_release_is_read_from_its_own_table_in_any_order() -> TestResult {
         "pkg.rust.target.x86_64-unknown-linux-gnu",
         "pkg.rust-src",
     ];
+    let digest = format!("sha256:{}", "d".repeat(64));
     for seed in 0..40_u64 {
         let mut rng = Rng::new(seed);
         let mut tables: Vec<String> = decoys
@@ -140,10 +143,14 @@ fn sim_the_release_is_read_from_its_own_table_in_any_order() -> TestResult {
             at,
             format!("[pkg.rust]\nversion = \"{real} (beef 2026-01-01)\"\n"),
         );
-        let ran = read_step("rust-release-order", &tables.concat(), "echo sha256:d\n")?;
+        let ran = read_step(
+            "rust-release-order",
+            &tables.concat(),
+            &format!("echo {digest}\n"),
+        )?;
         assert_eq!(
             ran.output,
-            format!("version={real}\ndigest=sha256:d\n"),
+            format!("version={real}\ndigest={digest}\n"),
             "seed {seed}: {}",
             ran.stderr
         );

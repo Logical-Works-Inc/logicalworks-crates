@@ -9,6 +9,7 @@ use std::process::Command;
 
 use crate::ci_two_speed::step_body;
 use crate::retired_names::tracked;
+use crate::sim_rust_release_bump::HERE;
 use crate::sim_toolchain_gate::Tree;
 use crate::toolchain_box::{Scratch, TestResult, read, repo};
 
@@ -202,14 +203,12 @@ fn sim_a_merge_request_github_dropped_is_not_forgotten_the_next_day() -> TestRes
     let scratch = Scratch::new("rust-release-dropped")?;
     scratch.logging_bin(
         "gh",
-        "case \"$1 $2\" in\n'pr list') for filter; do :; done; jq -r \"$filter\" pulls.json ;;\n'pr create') cp dropped.json pulls.json; echo https://github.test/pull/7 ;;\n'pr merge') [ -e up ] || exit 1 ;;\nesac\n",
+        "case \"$1 $2\" in\n'api '*) for filter; do :; done; jq -r \"$filter\" pulls.json ;;\n'pr create') cp dropped.json pulls.json; echo https://github.test/pull/7 ;;\n'pr merge') [ -e up ] || exit 1 ;;\nesac\n",
     )?;
-    let pull = |cross: bool, state: &str, auto: &str| {
-        format!(r#"[{{"isCrossRepository":{cross},"state":"{state}","autoMergeRequest":{auto}}}]"#)
-    };
-    // A fork holds a pull request of the same name; ours opens and is then dropped.
-    scratch.put("pulls.json", &pull(true, "OPEN", "null"))?;
-    scratch.put("dropped.json", &pull(false, "OPEN", "null"))?;
+    let pull = |state: &str, auto: &str| format!(r#"[{{"state":"{state}","auto_merge":{auto}}}]"#);
+    // Ours opens and is then dropped.
+    scratch.put("pulls.json", "[]")?;
+    scratch.put("dropped.json", &pull("open", "null"))?;
     scratch.logging_bin(
         "git",
         "case \"$1\" in\nrev-parse) echo 0123456789abcdef0123456789abcdef01234567 ;;\nesac\n",
@@ -218,7 +217,8 @@ fn sim_a_merge_request_github_dropped_is_not_forgotten_the_next_day() -> TestRes
         &read(".github/workflows/rust-release.yml")?,
         "Open the pull request and queue it",
     )?;
-    let env = [("GH_TOKEN", "token"), ("VERSION", "1.102.0")];
+    let mut env = HERE.to_vec();
+    env.push(("GH_TOKEN", "token"));
     let first = scratch.run(&step, &env)?;
     assert_eq!(first.code, Some(1), "{}", first.stderr);
     scratch.put("up", "")?;
@@ -231,7 +231,7 @@ fn sim_a_merge_request_github_dropped_is_not_forgotten_the_next_day() -> TestRes
         second.stdout,
         second.stderr
     );
-    for settled in [pull(false, "OPEN", "{}"), pull(false, "MERGED", "null")] {
+    for settled in [pull("open", "{}"), pull("closed", "null")] {
         scratch.put("pulls.json", &settled)?;
         let ran = scratch.run(&step, &env)?;
         assert_eq!(ran.code, Some(0), "{settled}: {}", ran.stderr);

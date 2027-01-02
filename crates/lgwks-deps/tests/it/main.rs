@@ -325,6 +325,8 @@ mod sim_rust_release_bump_hostile;
 /// A Windows checkout, a rebuilt image, a 502 and a reordered channel file.
 #[cfg(unix)]
 mod sim_rust_release_bump_stories;
+#[cfg(unix)]
+mod sim_rust_release_jobs;
 mod sim_secrets_family;
 mod sim_secrets_stories;
 mod sim_seed_draws;

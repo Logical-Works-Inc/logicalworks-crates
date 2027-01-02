@@ -7,9 +7,11 @@ name: rust-release
 # `ci-local --bump-rust`, and the merge queue lands it once the required checks pass; a
 # red one waits there for its fix.
 #
-# It runs main's code alone, never a pull request's, so it may hold the merge
-# token. The built-in token cannot do this: a pull request it opens starts no
-# checks, and it may not change a workflow file.
+# Three jobs, because a build script of any dependency can change every later step of
+# its job: `read` names the release, `bump` compiles and holds no secret, and `queue`
+# holds the merge token, compiles nothing and takes the bump as data. The built-in
+# token cannot do this: a pull request it opens starts no checks, and it may not
+# change a workflow file.
 
 on:
   schedule:
@@ -33,10 +35,13 @@ env:
   GIT_HTTP_LOW_SPEED_TIME: "20"
 
 jobs:
-  bump:
+  read:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 5
+    outputs:
+      version: ${{ steps.newest.outputs.version }}
+      digest: ${{ steps.newest.outputs.digest }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -55,32 +60,98 @@ jobs:
             echo "the tree already names Rust ${version}"
             exit 0
           fi
-          if ! digest="$(timeout 60 docker buildx imagetools inspect "rust:${version}-trixie" --format '{{.Manifest.Digest}}')"; then
-            echo "::notice::Rust ${version} is out and its image is not; the next run asks again"
-            exit 0
+          # Only the registry's own "not found" means the image is not out: a 429 or a
+          # timeout that read as that would leave every run green and the tree behind.
+          if ! digest="$(timeout 60 docker buildx imagetools inspect "rust:${version}-trixie" --format '{{.Manifest.Digest}}' 2>&1)"; then
+            case "${digest}" in
+              *"rust:${version}-trixie: not found"*)
+                echo "::notice::Rust ${version} is out and its image is not; the next run asks again"
+                exit 0 ;;
+            esac
+            echo "::error::cannot tell whether the image of Rust ${version} is out: ${digest}"
+            exit 1
+          fi
+          if ! [[ "${digest}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::the registry gave no digest: ${digest}"
+            exit 1
           fi
           {
             echo "version=${version}"
             echo "digest=${digest}"
           } >> "${GITHUB_OUTPUT}"
+
+  bump:
+    needs: read
+    if: needs.read.outputs.version != ''
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/hosted-rust
-        if: steps.newest.outputs.version != ''
         with:
           cache-key: rust-release
           save-cache: "false"
           kache: "false"
       - name: Move the tree to it
-        if: steps.newest.outputs.version != ''
         env:
           RUSTC_WORKSPACE_WRAPPER: ""
-          VERSION: ${{ steps.newest.outputs.version }}
-          DIGEST: ${{ steps.newest.outputs.digest }}
-        run: cargo run --locked -p lgwks_deps --bin ci-local -- --bump-rust "${VERSION}" "${DIGEST}"
+          VERSION: ${{ needs.read.outputs.version }}
+          DIGEST: ${{ needs.read.outputs.digest }}
+        run: |
+          set -euo pipefail
+          cargo run --locked -p lgwks_deps --bin ci-local -- --bump-rust "${VERSION}" "${DIGEST}"
+          git diff --output="${RUNNER_TEMP}/bump.patch"
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: rust-bump
+          path: ${{ runner.temp }}/bump.patch
+          if-no-files-found: error
+          retention-days: 1
+
+  queue:
+    needs: [read, bump]
+    if: github.ref == 'refs/heads/main' && needs.read.outputs.version != ''
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
+    env:
+      VERSION: ${{ needs.read.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: rust-bump
+          path: ${{ runner.temp }}/bump
+      - name: Take the bump if it moves pins alone
+        env:
+          DIGEST: ${{ needs.read.outputs.digest }}
+          PATCH: ${{ runner.temp }}/bump/bump.patch
+        run: |
+          set -euo pipefail
+          refuse() { echo "::error::the bump is refused: $1"; exit 1; }
+          old="$(sed -n 's/^release = "\([0-9.]*\)"$/\1/p' scripts/gate-lanes.toml)"
+          held="$(sed -n 's/^FROM rust:.*@\(sha256:[0-9a-f]*\).*$/\1/p' .github/ci-image/Dockerfile)"
+          if ! [[ "${old}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "${held}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            refuse "the tree names no single release and image digest"
+          fi
+          git apply --index "${PATCH}" || refuse "it does not apply"
+          if git diff --cached --quiet; then refuse "it changes nothing"; fi
+          if [ -n "$(git diff --cached --summary)" ]; then refuse "it adds, removes or changes the mode of a file"; fi
+          # With both releases and both digests blanked, a file must read as it did.
+          blank() {
+            sed -e "s/${old//./\\.}/RELEASE/g" -e "s/${VERSION//./\\.}/RELEASE/g" -e "s/${held}/DIGEST/g" -e "s/${DIGEST}/DIGEST/g"
+          }
+          while IFS= read -r -d '' path; do
+            was="$(git show "HEAD:${path}" | blank | sha256sum)"
+            now="$(git show ":${path}" | blank | sha256sum)"
+            if [ "${was}" != "${now}" ]; then refuse "${path} changes more than a pin"; fi
+          done < <(git diff --cached --name-only -z)
       - name: Open the pull request and queue it
-        if: steps.newest.outputs.version != ''
         env:
           GH_TOKEN: ${{ secrets.DEPENDABOT_MERGE_TOKEN }}
-          VERSION: ${{ steps.newest.outputs.version }}
         run: |
           set -euo pipefail
           if [ -z "${GH_TOKEN//[[:space:]]/}" ]; then
@@ -89,8 +160,8 @@ jobs:
           fi
           branch="bot/rust-${VERSION}"
           title="chore(toolchain): Bump the release Rust to ${VERSION}"
-          # A fork may name its branch the same, so only this repository's pull requests count.
-          ours="$(gh pr list --head "${branch}" --state all --limit 100 --json isCrossRepository,state,autoMergeRequest --jq "map(select(.isCrossRepository | not)) | if length == 0 then \"none\" elif any(.state == \"OPEN\" and .autoMergeRequest == null) then \"unqueued\" else \"settled\" end")"
+          # `head=<owner>:` asks for this repository's branch: a fork may name its own the same.
+          ours="$(gh api "repos/${GITHUB_REPOSITORY}/pulls?state=all&per_page=100&head=${GITHUB_REPOSITORY_OWNER}:${branch}" --jq "if length == 0 then \"none\" elif any(.state == \"open\" and .auto_merge == null) then \"unqueued\" else \"settled\" end")"
           case "${ours}" in
             none) ;;
             settled) echo "::notice::${branch} already has its pull request"; exit 0 ;;
@@ -99,13 +170,12 @@ jobs:
           gh auth setup-git
           git switch --create "${branch}"
           git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
-            commit --all --message "${title}"
-          # A branch that is already there holds a commit this run did not write: the push fails.
-          git push origin "${branch}"
-          if ! url="$(gh pr create --base main --head "${branch}" --title "${title}" \
-            --body "Rust ${VERSION} is the newest stable. \`ci-local --bump-rust\` wrote every line (ADR 0125).")"; then
-            echo "::error::GitHub opened no pull request; this run's branch is taken back, and the next run asks again"
+            commit --message "${title}"
+          # No pull request ever used this branch, so one that is there is a dead run's.
+          if [ -n "$(git ls-remote origin "refs/heads/${branch}")" ]; then
             git push origin --delete "${branch}"
-            exit 1
           fi
+          git push origin "${branch}"
+          url="$(gh pr create --base main --head "${branch}" --title "${title}" \
+            --body "Rust ${VERSION} is the newest stable. \`ci-local --bump-rust\` wrote every line (ADR 0125).")"
           gh pr merge --auto --match-head-commit "$(git rev-parse HEAD)" -- "${url}"
