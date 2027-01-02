@@ -39,7 +39,7 @@ jobs:
       - uses: ./.github/actions/hosted-rust
         with:
           # What ships builds on `[toolchain] release`, the stable (ADR 0066).
-          toolchain: "1.100.1"
+          toolchain: "1.101.0"
           cache-key: pages
           # Main-only and off the wall: its build is no pull request's (ADR 0041).
           save-cache: "false"
@@ -65,7 +65,7 @@ jobs:
       - name: Prove one toolchain built the job
         uses: ./.github/actions/one-toolchain
         with:
-          toolchain: "1.100.1"
+          toolchain: "1.101.0"
       - uses: actions/configure-pages@v6
         if: steps.site.outputs.exists == 'true'
       - uses: actions/upload-pages-artifact@v5

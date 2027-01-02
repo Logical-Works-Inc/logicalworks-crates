@@ -306,24 +306,24 @@ fn a_per_call_option_keeps_the_clients_proxy() {
     ));
 }
 
-/// Read one request head from `reader`, and return its first line.
-fn request_line(reader: &mut impl BufRead) -> std::io::Result<String> {
-    let mut line = String::new();
-    reader.read_line(&mut line)?;
-    let mut header = String::new();
-    while reader.read_line(&mut header)? > 2 {
-        header.clear();
-    }
-    Ok(line)
+/// Read one request head from `reader`: its first line, then its headers.
+fn request_head(reader: &mut impl BufRead) -> std::io::Result<String> {
+    let mut head = String::new();
+    while reader.read_line(&mut head)? > 2 {}
+    Ok(head)
 }
 
 #[test]
 /// End to end: a hop to a name opens a `CONNECT` tunnel through the loopback
-/// proxy (ureq tunnels every HTTP-proxy hop, an http target included), and the
-/// answer sent down the tunnel is returned. The proxy is a real socket.
+/// proxy, an http target included (RFC 9110, 9.3.6), and the answer sent down
+/// the tunnel is returned. The proxy hears the credentials its URL holds, and
+/// the target does not. The proxy is a real socket.
 fn a_named_target_goes_through_the_proxy_on_the_wire() -> Result<(), Box<dyn std::error::Error>> {
     let listener = TcpListener::bind("127.0.0.1:0")?;
-    let proxy = format!("http://127.0.0.1:{}", listener.local_addr()?.port());
+    let proxy = format!(
+        "http://us%40er:p%3Aw@127.0.0.1:{}",
+        listener.local_addr()?.port()
+    );
     let options = Options::default()
         .proxy(Proxy::Environment)
         .timeout(Duration::from_secs(10));
@@ -336,9 +336,9 @@ fn a_named_target_goes_through_the_proxy_on_the_wire() -> Result<(), Box<dyn std
             stream.set_read_timeout(Some(Duration::from_secs(10)))?;
             let mut reader = BufReader::new(stream.try_clone()?);
             let mut writer = stream;
-            let connect = request_line(&mut reader)?;
+            let connect = request_head(&mut reader)?;
             writer.write_all(b"HTTP/1.1 200 Connection established\r\n\r\n")?;
-            let tunnelled = request_line(&mut reader)?;
+            let tunnelled = request_head(&mut reader)?;
             writer.write_all(
                 b"HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
             )?;
@@ -358,7 +358,10 @@ fn a_named_target_goes_through_the_proxy_on_the_wire() -> Result<(), Box<dyn std
             connect.starts_with("CONNECT service.example.test:80 "),
             "{connect}"
         );
+        let login = crate::encoding::base64::encode("us@er:p:w");
+        assert!(connect.contains(&format!("Basic {login}\r\n")), "{connect}");
         assert!(tunnelled.starts_with("GET /ping "), "{tunnelled}");
+        assert!(!tunnelled.contains("Basic "), "{tunnelled}");
         Ok(())
     })
 }

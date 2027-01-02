@@ -314,8 +314,8 @@ pub enum Refusal {
         upstream: String,
     },
     /// A blocked TLS provider is in the resolved tree with no live sealed
-    /// exception: `ring` and `webpki-roots` carry licence terms no register
-    /// accepts, so the chain that pulled one in must be recorded or removed.
+    /// exception: `ring` is the provider the estate left and `webpki-roots` carries
+    /// a licence term its register does not accept, so the chain that pulled one in must be recorded or removed.
     ProviderBlocked {
         /// Blocked provider package in the resolved lockfile.
         krate: String,

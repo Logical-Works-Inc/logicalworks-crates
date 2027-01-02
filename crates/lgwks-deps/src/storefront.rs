@@ -46,7 +46,7 @@ pub use crate::rusqlite;
 pub use crate::softbuffer;
 #[cfg(feature = "sqlite")]
 pub use crate::sqlite;
-#[cfg(feature = "tls-ring")]
+#[cfg(feature = "tls")]
 pub use crate::tls;
 #[cfg(feature = "ml-tokenizers")]
 pub use crate::tokenizers;

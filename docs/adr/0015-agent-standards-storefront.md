@@ -1,6 +1,6 @@
 # ADR 0015: the storefront sells the agent standards
 
-Status: **accepted**, 2026-11-05. Implements #869.
+Status: **accepted**, 2026-11-05; decision 2 superseded by ADR 0136, 2026-12-31. Implements #869.
 
 Stakeholders: the Director; agent-harness authors (Larry, Rocco); `lgwks_bot` maintainers; storefront consumers.
 Concerns: boilerplate every harness rewrites for each open protocol; duplicate engines beside estate owners; TLS providers that need a C toolchain.

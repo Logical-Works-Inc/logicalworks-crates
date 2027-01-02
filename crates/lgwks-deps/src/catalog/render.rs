@@ -110,22 +110,20 @@ pub(crate) fn render_document(catalog: &Catalog) -> Result<String, CatalogError>
     out.push_str(
         "Every capability this repository owns, the path that owns it, and whether it\n\
          is on by default. A row whose **Default** is `on` needs no feature flag: adding\n\
-         the crate is the decision. An `off` row states why in ADR 0003.\n\n",
+         the crate is the decision. `lgwks-deps catalog --json` also gives the crate,\n\
+         the search words, and why a row is `off` (ADR 0003).\n\n",
     );
-    out.push_str("| Capability | Owner | Crate | Feature | Default | Search words |\n");
-    out.push_str("|---|---|---|---|---|---|\n");
+    out.push_str("| Capability | Owner | Feature | Default |\n");
+    out.push_str("|---|---|---|---|\n");
     for row in &catalog.rows {
-        let words: Vec<String> = row.words.iter().map(|word| escaped(word)).collect();
+        let default = if row.default_on() { "on" } else { "off" };
         line(
             &mut out,
             format_args!(
-                "| {} | `{}` | `{}` | `{}` | {} | {} |",
+                "| {} | `{}` | `{}` | {default} |",
                 escaped(&row.name),
                 escaped(row.owner()),
-                escaped(&row.krate),
-                escaped(&row.feature),
-                default_cell(row),
-                words.join(", ")
+                escaped(&row.feature)
             ),
         )?;
     }
@@ -175,6 +173,10 @@ pub fn render_json(catalog: &Catalog) -> String {
         out.push_str(&escaped(&row.feature));
         out.push_str("\",\"default\":\"");
         out.push_str(if row.default_on { "on" } else { "off" });
+        if let Some(reason) = row.reason() {
+            out.push_str("\",\"reason\":\"");
+            out.push_str(&escaped(reason));
+        }
         out.push_str("\",\"words\":");
         json_strings(&mut out, &row.words);
         out.push_str(",\"replaces\":");

@@ -1,25 +1,18 @@
-//! The Dependabot merge workflow's group, triggers and time bound, and the dependency hold
-//! the auto-merge leans on.
+//! The Dependabot merge workflow's group, triggers and time bound.
 //!
 //! Source: the workflow queues every green bot pull request with no human, so what it may
-//! cancel, what may wake it, how long it may hold a runner, and the one `ignore:` between
-//! the lock and a rustls the Director has not admitted are each a promise to somebody who
-//! never reads the file. The group and the keys are read by indentation and evaluated over
+//! cancel, what may wake it and how long it may hold a runner are each a promise to somebody
+//! who never reads the file. The group and the keys are read by indentation and evaluated over
 //! events written for the story; `sim_dependabot_merge` holds who reaches the token.
 
 use std::collections::BTreeMap;
-use std::fs;
-use std::path::Path;
 
 use crate::gh_expr::{Ctx, Val, interpolate, put};
 use crate::replay::{Failure, refuse, replay_sweep};
 use crate::sim_dependabot_merge::{BOT, Decoy, FILE, committed, pull_request_event, swapped};
 use crate::workflow_text::{
-    self, Verdict, children, code, flow_list, indent, items, job_field, jobs_of, rows_of, unquote,
+    self, Verdict, children, code, flow_list, items, job_field, jobs_of, rows_of, unquote,
 };
-
-/// The update bot's configuration.
-const BOT_FILE: &str = ".github/dependabot.yml";
 
 /// The top-level concurrency group of a workflow, and whether it cancels.
 fn concurrency_of(text: &str) -> Option<(String, bool)> {
@@ -232,157 +225,6 @@ fn sim_a_hung_gh_cannot_hold_a_runner_for_six_hours() -> Verdict {
         .any(|job| job_field(&rows, job, "timeout-minutes").is_some())
     {
         return refuse("the reader cannot see a missing timeout");
-    }
-    Ok(())
-}
-
-/// `1.2.3` as numbers.
-fn release(text: &str) -> Option<(u64, u64, u64)> {
-    let mut parts = text.split('.').map(|part| {
-        let digits: String = part.chars().take_while(char::is_ascii_digit).collect();
-        digits.parse::<u64>().ok()
-    });
-    let major = parts.next()??;
-    let minor = parts.next()??;
-    let patch = parts.next()??;
-    Some((major, minor, patch))
-}
-
-/// A `rustls` hold the bot reads: the row, the ecosystem and directory it sits under, its range.
-type Hold = (usize, String, String, String);
-
-/// The rustls holds in the bot's file, how many rows name rustls under an `ignore:`, and the
-/// directory of every cargo entry.
-fn holds_of(bot: &str) -> (usize, Vec<Hold>, Vec<String>) {
-    let (mut ecosystem, mut directory) = (String::new(), String::new());
-    let (mut ignoring, mut dependency) = (false, String::new());
-    let (mut mentions, mut held, mut cargo) = (0_usize, Vec::new(), Vec::new());
-    for (at, row) in bot.lines().enumerate() {
-        let body = code(row).trim_start().trim_start_matches("- ");
-        let Some((key, value)) = body.split_once(':') else {
-            continue;
-        };
-        let value = unquote(value);
-        match (indent(row), key) {
-            (2, "package-ecosystem") => {
-                (ecosystem, directory, ignoring) = (value, String::new(), false);
-            }
-            (4, "directory") => {
-                if ecosystem == "cargo" {
-                    cargo.push(value.clone());
-                }
-                directory = value;
-            }
-            (4, other) => ignoring = other == "ignore",
-            (6, "dependency-name") if ignoring => {
-                mentions = mentions.saturating_add(usize::from(value == "rustls"));
-                dependency = value;
-            }
-            (8, "versions") if ignoring && dependency == "rustls" => {
-                for floor in flow_list(&value).into_iter().flatten() {
-                    held.push((at, ecosystem.clone(), directory.clone(), floor));
-                }
-            }
-            _ => {}
-        }
-    }
-    (mentions, held, cargo)
-}
-
-/// The rustls releases a lockfile holds.
-fn rustls_in(lock: &str) -> Vec<(u64, u64, u64)> {
-    let lines: Vec<&str> = lock.lines().collect();
-    lines
-        .iter()
-        .enumerate()
-        .filter(|&(_, line)| *line == "name = \"rustls\"")
-        .filter_map(|(at, _)| lines.get(at.saturating_add(1)))
-        .filter_map(|next| next.strip_prefix("version = \"")?.strip_suffix('"'))
-        .filter_map(release)
-        .collect()
-}
-
-/// Why the rustls hold does not do what it says, given the bot's file and the lockfile each
-/// entry's directory holds (`None` where there is none).
-fn hold_problems(bot: &str, lock_of: &dyn Fn(&str) -> Option<String>) -> Vec<String> {
-    let (mentions, held, cargo) = holds_of(bot);
-    let mut out = Vec::new();
-    if mentions != held.len() || held.is_empty() {
-        out.push(format!(
-            "{mentions} rustls ignore(s) the bot reads, {} with a version range",
-            held.len()
-        ));
-    }
-    for dir in &cargo {
-        let locks_rustls = lock_of(dir).is_some_and(|lock| !rustls_in(&lock).is_empty());
-        if locks_rustls && !held.iter().any(|hold| hold.1 == "cargo" && hold.2 == *dir) {
-            out.push(format!(
-                "the cargo entry `{dir}` locks rustls and holds nothing"
-            ));
-        }
-    }
-    for (at, eco, dir, floor) in held {
-        let line = at.saturating_add(1);
-        let lock = match lock_of(&dir) {
-            Some(lock) if eco == "cargo" => lock,
-            Some(_) | None => {
-                out.push(format!(
-                    "[bot:{line}] the hold sits under `{eco}` of `{dir}`, which reads no Cargo.lock"
-                ));
-                continue;
-            }
-        };
-        let locked = rustls_in(&lock);
-        let Some(wanted) = floor.strip_prefix(">=").and_then(release) else {
-            out.push(format!("[bot:{line}] `{floor}` is not a `>=` floor"));
-            continue;
-        };
-        if locked.is_empty() || locked.iter().any(|version| *version >= wanted) {
-            out.push(format!("[bot:{line}] the lock holds {locked:?}, not strictly below {wanted:?}: the hold protects nothing"));
-        }
-    }
-    out
-}
-
-#[test]
-fn sim_the_rustls_hold_sits_in_the_entry_that_reads_it_and_the_lock_is_below_it() -> Verdict {
-    // The merge workflow lands every green bot pull request, so the one thing between the lock
-    // and a ring-deprecating rustls is an `ignore:` the bot has to read: indented a level too
-    // shallow it is dead text, under another ecosystem it is read by nobody, and a lock already
-    // past the floor says the hold protects nothing.
-    let tree = workflow_text::committed()?;
-    let Some(bot) = tree.get(BOT_FILE) else {
-        return refuse(format!("{BOT_FILE} is not in the committed tree"));
-    };
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
-    let lock_of = |dir: &str| {
-        fs::read_to_string(root.join(dir.trim_start_matches('/')).join("Cargo.lock")).ok()
-    };
-    let clean = hold_problems(bot, &lock_of);
-    if !clean.is_empty() {
-        return refuse(format!("the committed hold fails: {clean:?}"));
-    }
-    for (story, broken) in [
-        (
-            "the ignore slid out of its entry",
-            swapped(bot, "    ignore:\n", "  ignore:\n")?,
-        ),
-        (
-            "the hold moved under an entry with no lockfile",
-            swapped(bot, "directory: \"/\"\n", "directory: \"/no-such-root\"\n")?,
-        ),
-        (
-            "the floor sank below the lock",
-            swapped(bot, ">=0.23.48", ">=0.23.40")?,
-        ),
-        (
-            "the floor became a caret",
-            swapped(bot, ">=0.23.48", "^0.23.48")?,
-        ),
-    ] {
-        if hold_problems(&broken, &lock_of).is_empty() {
-            return refuse(format!("{story}: nothing was refused"));
-        }
     }
     Ok(())
 }

@@ -130,15 +130,18 @@ mod sim {
         server_key: ServerKeyForm,
     ) -> Result<Served, String> {
         let (mut sock, _) = listener.accept().map_err(|error| error.to_string())?;
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
         let mut roots = rustls::RootCertStore::empty();
         for certificate in parse_certs(&pems.ca)? {
             roots.add(certificate).map_err(|error| error.to_string())?;
         }
         let verifier = if require_client_auth {
-            let verifier = rustls::server::WebPkiClientVerifier::builder(Arc::new(roots))
-                .build()
-                .map_err(|error| error.to_string())?;
+            let verifier = rustls::server::WebPkiClientVerifier::builder_with_provider(
+                Arc::new(roots),
+                Arc::clone(&provider),
+            )
+            .build()
+            .map_err(|error| error.to_string())?;
             Some(verifier)
         } else {
             None

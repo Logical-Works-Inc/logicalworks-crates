@@ -270,11 +270,10 @@ storefront_journeys! {
     storefront_script_json_schema_runs_its_journey => ("script-json-schema", "script_json_schema"),
 }
 
-/// Every agent-standards client shares rustls on ring: the `agent` tree holds
-/// no TLS provider that needs a C toolchain (aws-lc-sys and its cmake build, or
-/// OpenSSL), on the target this runs on.
+/// Every agent-standards client shares rustls on aws-lc-rs (ADR 0136): the
+/// `agent` tree holds no second TLS provider on the target this runs on.
 #[test]
-fn the_agent_feature_resolves_no_c_toolchain_provider() -> TestResult {
+fn the_agent_feature_resolves_one_tls_provider() -> TestResult {
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
     let tree = Command::new(env!("CARGO"))
         .args(["tree", "--locked", "--manifest-path"])
@@ -293,10 +292,10 @@ fn the_agent_feature_resolves_no_c_toolchain_provider() -> TestResult {
     let tree_text = output_text(&tree);
     assert!(tree.status.success(), "{tree_text}");
     assert!(
-        tree_text.contains("ring v"),
-        "the agent tree lost its ring provider:\n{tree_text}"
+        tree_text.contains("aws-lc-rs v"),
+        "the agent tree lost its TLS provider:\n{tree_text}"
     );
-    for provider in ["aws-lc-sys v", "aws-lc-rs v", "openssl-sys v", "cmake v"] {
+    for provider in ["\nring v", "openssl-sys v"] {
         assert!(
             !tree_text.contains(provider),
             "the agent tree resolved {provider}:\n{tree_text}"
@@ -431,7 +430,8 @@ fn proc_only_consumer_carries_no_deselected_crate() -> TestResult {
         "tracing-subscriber v",
         "ureq v",
         "rustls v",
-        "ring v",
+        "\nring v",
+        "aws-lc-rs v",
     ] {
         assert!(
             !tree_text.contains(absent),

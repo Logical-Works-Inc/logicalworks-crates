@@ -96,7 +96,7 @@ build makes their binary; each nests a cargo build of a whole app.
 
 Tools arrive prebuilt and pinned: baked into the `lgwks-ci` image for the Linux
 rows (tag = first 16 hex of the Dockerfile's SHA-256, built by `ci-image.yml`,
-`rust:1.100.1-trixie` when the tag cannot be pulled, ADR 0115) and through
+`rust:1.101.0-trixie` when the tag cannot be pulled, ADR 0115) and through
 `taiki-e/install-action` elsewhere (`nextest@0.9.149`, `cargo-audit@0.22.2`),
 never `cargo install`.
 

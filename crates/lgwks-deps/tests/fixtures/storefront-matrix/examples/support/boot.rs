@@ -1,9 +1,9 @@
-//! The shared start of the journeys that make TLS clients: one ring provider,
+//! The shared start of the journeys that make TLS clients: one TLS provider,
 //! installed twice to prove the second call is a no-op, and one owned runtime.
 
-/// Install ring, build the runtime, drive `journey`; false on any refusal.
+/// Install the provider, build the runtime, drive `journey`; false on any refusal.
 pub(crate) fn run_with_tls<F: std::future::Future<Output = bool>>(journey: F) -> bool {
-    let installed = lgwks_deps::tls::install_ring().and_then(|()| lgwks_deps::tls::install_ring());
+    let installed = lgwks_deps::tls::install().and_then(|()| lgwks_deps::tls::install());
     if installed.is_err() {
         return false;
     }

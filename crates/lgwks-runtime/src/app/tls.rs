@@ -4,8 +4,9 @@
 //! anything to them: a chain with no certificate, a key that does not parse, or
 //! a key that is not the leaf certificate's own is a typed [`TlsRefusal`] from
 //! [`Tls::from_pem`], never a failure on the first caller. The session is rustls
-//! on ring, the estate's one TLS provider, offering TLS 1.3 and 1.2 with its safe
-//! default suites (RFC 8446, RFC 5246) and `http/1.1` by ALPN (RFC 7301).
+//! on aws-lc-rs, the estate's one TLS provider, offering TLS 1.3 and 1.2 with its
+//! safe default suites (RFC 8446, RFC 5246), the post-quantum exchange
+//! X25519MLKEM768 first (ADR 0136), and `http/1.1` by ALPN (RFC 7301).
 //!
 //! [`TlsListener`] feeds axum finished sessions only. The accept loop and every
 //! handshake are tasks of one owned set: at most [`MAX_HANDSHAKES`] at once, each
@@ -66,7 +67,7 @@ pub enum TlsRefusal {
     BadCertificate,
     /// The key text holds no PEM private key.
     NoKey,
-    /// The private key is not well-formed, or ring cannot sign with it.
+    /// The private key is not well-formed, or aws-lc-rs cannot sign with it.
     BadKey,
     /// The key is not the private half of the leaf certificate's public key.
     KeyMismatch,
@@ -159,7 +160,7 @@ impl Tls {
                 });
             }
         };
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
         let built = ServerConfig::builder_with_provider(provider)
             .with_safe_default_protocol_versions()
             .and_then(|builder| {

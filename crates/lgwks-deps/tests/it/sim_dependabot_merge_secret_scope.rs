@@ -1,16 +1,13 @@
 //! What else in the repository decides who reaches the merge token and what the bot may queue.
 //!
 //! Source: `.github/workflows/dependabot-merge.yml` enqueues every pull request the bot opens;
-//! `.github/dependabot.yml` decides which pull requests the bot opens at all, and holds
-//! `rustls` below 0.23.48 under the cargo entry for `/`. The merge workflow's own file is held
-//! line by line by `sim_dependabot_merge`; these journeys hold the promises that live beside it:
+//! `.github/dependabot.yml` decides which pull requests the bot opens at all. The merge
+//! workflow's own file is held line by line by `sim_dependabot_merge`; these journeys hold
+//! the promises that live beside it:
 //! a re-run by a person still enqueues the bot's pull request, no other file can read or fan out
-//! the merge secret, a bad `dependabot.yml` does not silently stop the updates, and the hold on
-//! `rustls` is on every entry whose lockfile the library is in.
+//! the merge secret, and a bad `dependabot.yml` does not silently stop the updates.
 
 use std::collections::BTreeMap;
-use std::fs;
-use std::path::Path;
 
 use crate::gh_expr::{condition, put};
 use crate::merge_box::{Tree, text_of, tree};
@@ -242,48 +239,4 @@ fn sim_dependabot_yml_has_no_entry_that_silently_stops_an_update() -> Verdict {
         }
     }
     Ok(())
-}
-
-/// The version `lock` holds of the package `name`, when a `[[package]]` table names it.
-fn locked_version(lock: &str, name: &str) -> Option<String> {
-    let (_, after) = lock.split_once(&format!("\nname = \"{name}\"\nversion = \""))?;
-    let (version, _) = after.split_once('"')?;
-    Some(version.to_owned())
-}
-
-#[test]
-fn sim_the_rustls_hold_is_on_every_cargo_entry_whose_lockfile_holds_rustls() -> Verdict {
-    // The hold keeps rustls below 0.23.48 until the Director picks the provider, and the merge
-    // workflow queues every bot pull request: a second cargo entry (a bench rig, a nested
-    // workspace) whose lockfile also resolves rustls and which carries no hold opens the very
-    // bump the hold exists to stop, and the queue lands it as soon as the checks are green.
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
-    let text = text_of(&tree()?, ".github/dependabot.yml")?;
-    let mut open = Vec::new();
-    for entry in entries_of(&text) {
-        if entry.ecosystem != "cargo" {
-            continue;
-        }
-        let held =
-            entry.text.contains("dependency-name: \"rustls\"") && entry.text.contains(">=0.23.48");
-        for dir in &entry.dirs {
-            let lock = root.join(dir.trim_start_matches('/')).join("Cargo.lock");
-            if !lock.is_file() || held {
-                continue;
-            }
-            if let Some(version) = locked_version(&fs::read_to_string(&lock)?, "rustls") {
-                open.push(format!(
-                    "{dir}: its Cargo.lock holds rustls {version} and the entry has no hold"
-                ));
-            }
-        }
-    }
-    if open.is_empty() {
-        Ok(())
-    } else {
-        refuse(format!(
-            "rustls can be bumped past the hold:\n{}",
-            open.join("\n")
-        ))
-    }
 }

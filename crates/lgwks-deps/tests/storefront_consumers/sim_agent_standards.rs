@@ -148,7 +148,7 @@ fn sim_cose_saboteur_tampered_receipts_never_open() -> TestResult {
 }
 
 /// The double-clicker at 100 and 1,000 threads: each fresh process races its
-/// first `install_ring` from every thread after a seeded spin, every racer is
+/// first `install` from every thread after a seeded spin, every racer is
 /// told ring is installed, and the model journey then runs on it. Catches a
 /// loser of the install race told another provider won, and a race that
 /// installs twice.

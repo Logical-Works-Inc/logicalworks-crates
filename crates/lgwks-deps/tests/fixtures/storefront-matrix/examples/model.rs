@@ -1,8 +1,8 @@
-//! A model client on ring-backed TLS resolves providers offline: no key, no network.
+//! A model client on one TLS provider resolves providers offline: no key, no network.
 //!
 //! `sim <seed> 1` races the process's first TLS install instead: a seeded
 //! number of threads (100 or 1,000), each after a seeded spin, all call
-//! `install_ring` at once, and every one must be told ring is installed before
+//! `install` at once, and every one must be told the provider is installed before
 //! the journey runs on the provider they agreed on.
 
 #[path = "support/boot.rs"]
@@ -28,7 +28,7 @@ fn main() {
     }
 }
 
-/// Every thread of the first seed's tier calls `install_ring` at once; the
+/// Every thread of the first seed's tier calls `install` at once; the
 /// race is decided once per process, so later seeds re-race an installed one.
 fn race(range: std::ops::Range<u64>) -> bool {
     let mut trace = sim::Trace::new();
@@ -49,7 +49,7 @@ fn race(range: std::ops::Range<u64>) -> bool {
                         for _ in 0..spin {
                             std::hint::spin_loop();
                         }
-                        lgwks_deps::tls::install_ring()
+                        lgwks_deps::tls::install()
                     })
                 })
                 .collect();

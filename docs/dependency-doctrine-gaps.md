@@ -15,7 +15,7 @@ capability is neither assumed to be present nor added as an unregistered edge:
 | `toml`, `serde_yaml`, `csv` | Not provided. Use `json`/`ron` for data; the gate reads its register through its own strict TOML-subset parser, to avoid a TOML dependency. |
 | `sha2`, `hmac`, `aes-gcm`, `argon2` | Not provided (BLAKE3 hashes and `lgwks_std::sign` seals with ed25519). Other crypto is a BOUNDARY tier: register it with the concrete reason. |
 | `rand` distributions | `lgwks_std::random` is OS entropy only; derive the distribution you need or register `rand`. |
-| In-process TLS providers | Inbound terminates at the OS reverse proxy. Outbound has one provider, rustls on ring behind `tls-ring` (ADR 0015, INV-TLS-1); see [patches](patches.md). |
+| In-process TLS providers | One provider, rustls on aws-lc-rs, for the web client, the agent clients and the app edge (ADR 0136, INV-TLS-1); see [patches](patches.md). |
 | `bytes`, `byteorder` | Use slices and `from_le_bytes`/`to_le_bytes`. |
 
 ### 6.1 The print ban is a lint, not a style preference

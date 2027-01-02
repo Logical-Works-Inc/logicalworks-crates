@@ -147,7 +147,7 @@ jobs:
           set -euo pipefail
           sum="$(cat .github/ci-image/Dockerfile rust-toolchain.toml | sha256sum)"
           baked="ghcr.io/logical-works-inc/lgwks-ci:${sum:0:16}"
-          image="rust:1.100.1-trixie@sha256:df62ac7989cb1de3fe91497ed50fdb5148534baafcb75bdabef0a5f7b965f7a2"
+          image="rust:1.101.0-trixie@sha256:5acc77a1b13f4770295cabb9bec92ad15fea1f773af2e468a26af954b2fb31be"
           is_baked=false
           # The package is private until an org owner sets it public, and a
           # private package answers an anonymous pull 401 (run 48148744040). The
@@ -891,7 +891,7 @@ jobs:
       - name: Pin Rust stable for the release
         uses: ./.github/actions/hosted-rust
         with:
-          toolchain: "1.100.1"
+          toolchain: "1.101.0"
           cache-key: docs
           components: clippy
           # 518 hits at 1.6 s each gave back 0.3x in compile work, and the run passed
@@ -917,7 +917,7 @@ jobs:
       - name: Prove one toolchain built the job
         uses: ./.github/actions/one-toolchain
         with:
-          toolchain: "1.100.1"
+          toolchain: "1.101.0"
       - name: Upload the compile cache
         if: ${{ always() }}
         uses: ./.github/actions/kache-report

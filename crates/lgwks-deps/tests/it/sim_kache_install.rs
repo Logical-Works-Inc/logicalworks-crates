@@ -118,11 +118,15 @@ fn require_installed(ran: &Ran, platform: Platform, fails: u32) -> Result<(), Fa
     if !ran.stdout.contains(&shown) || ran.stdout.contains("::error") {
         return refuse(format!("the step printed {:?}", ran.stdout));
     }
-    let mut wanted: Vec<String> = ["kache/", "kache/bin/", "kache/bin/kache", "kache/store/"]
-        .iter()
-        .map(|path| (*path).to_owned())
-        .collect();
-    wanted.push(format!("kache/{}", platform.asset));
+    let exe = if tool == "7z" { ".exe" } else { "" };
+    let mut wanted = vec![
+        "kache/".to_owned(),
+        "kache/bin/".to_owned(),
+        format!("kache/bin/kache{exe}"),
+        format!("kache/bin/rustc-kache{exe}"),
+        "kache/store/".to_owned(),
+        format!("kache/{}", platform.asset),
+    ];
     wanted.sort();
     if ran.tree != wanted || !ran.cwd_left.is_empty() || ran.hung {
         return refuse(format!(
@@ -145,7 +149,7 @@ fn sim_every_platform_installs_its_own_checksummed_release() -> Result<(), Failu
     // Windows spelling), a server that drops the first requests, and a host
     // with `shasum` alone; each must fetch its own 2.3.1 asset once, hash what
     // it fetched from stdin, extract it with the right tool, run it once, and
-    // leave exactly four files and directories and the asset.
+    // leave kache under both its names, its directories and the asset.
     let names = temp_names();
     replay_sweep("install", SEEDS, |rng: &mut Rng, trace: &mut Trace| {
         let platform = *rng.pick_named("platforms", &PLATFORMS)?;

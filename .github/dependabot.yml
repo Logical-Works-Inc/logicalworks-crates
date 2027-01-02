@@ -36,12 +36,6 @@ updates:
     commit-message:
       prefix: "chore(deps)"
     open-pull-requests-limit: 10
-    # rustls 0.23.48 deprecates the ring provider (no post-quantum key
-    # exchange); its replacement, aws-lc-rs, needs the C toolchain ADR 0015
-    # declines. Held until the Director picks the provider.
-    ignore:
-      - dependency-name: "rustls"
-        versions: [">=0.23.48"]
     groups:
       rust-patch-minor:
         patterns: ["*"]
@@ -62,10 +56,6 @@ updates:
     commit-message:
       prefix: "chore(deps)"
     open-pull-requests-limit: 5
-    # The root entry's rustls hold, for the same reason: this lockfile holds rustls too.
-    ignore:
-      - dependency-name: "rustls"
-        versions: [">=0.23.48"]
 
   - package-ecosystem: cargo
     directory: "/bench/ai-authoring"

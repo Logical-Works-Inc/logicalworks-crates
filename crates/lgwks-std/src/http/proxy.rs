@@ -12,6 +12,8 @@
 use std::ffi::OsString;
 use std::net::IpAddr;
 
+use ureq::ProxyProtocol;
+
 use super::{Error, FailureCause, FailureKind, FailureStage, Options, PoolConfig};
 
 /// Where an exchange's hops go: straight to the target, or through the proxy
@@ -37,7 +39,9 @@ pub enum Proxy {
     /// Hops go through the proxy `HTTPS_PROXY`, `HTTP_PROXY` or `ALL_PROXY`
     /// names for their scheme, except a loopback target or one `NO_PROXY`
     /// names. For an egress site that must reach the internet through a
-    /// corporate proxy; refused beside an address rule or lookup.
+    /// corporate proxy, written `scheme://user:password@host:port` with the
+    /// user and password percent-encoded; refused beside an address rule or lookup. A hop whose
+    /// proxy is SOCKS is refused.
     Environment,
 }
 
@@ -45,14 +49,18 @@ pub enum Proxy {
 const HTTPS_VARIABLES: [&str; 4] = ["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"];
 /// The variables an http hop's proxy is read from, first set wins.
 const HTTP_VARIABLES: [&str; 4] = ["HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"];
+/// What a proxy value that ureq reads only in part is refused with.
+const WRITTEN_WRONG: &str = "is not scheme://user:password@host:port; the port is at most \
+    65535, and a / ? # or @ in the password is written %2F %3F %23 or %40";
 /// The variables that name hosts which go direct.
 const BYPASS_VARIABLES: [&str; 2] = ["NO_PROXY", "no_proxy"];
 
 /// One proxied route: its agent, and the proxy's host for the hop log.
 #[derive(Clone)]
 pub(super) struct Via {
-    /// The agent whose every connection goes through the proxy.
-    agent: ureq::Agent,
+    /// The agent whose every connection goes through the proxy, or the refusal
+    /// a hop on this route gets: another route still serves its own hops.
+    agent: Result<ureq::Agent, Error>,
     /// The proxy's host, never its credentials.
     pub(super) host: String,
 }
@@ -110,11 +118,16 @@ impl Routes {
             return refusal;
         }
         let via = |names: &[&str]| -> Result<Option<Via>, Error> {
-            let Some(proxy) = proxy_named(variable, names)? else {
+            let Some((name, proxy)) = proxy_named(variable, names)? else {
                 return Ok(None);
             };
             let host = proxy.host().to_owned();
-            let agent = super::exchange::agent_for(options, pool, Some(proxy))?;
+            // Built without its `socks-proxy` feature, ureq panics on a SOCKS hop.
+            let agent = if matches!(proxy.protocol(), ProxyProtocol::Http | ProxyProtocol::Https) {
+                Ok(super::exchange::agent_for(options, pool, Some(proxy))?)
+            } else {
+                Err(refused(&name, "names a proxy that is not http or https"))
+            };
             Ok(Some(Via { agent, host }))
         };
         let bypass = match first_set(variable, &BYPASS_VARIABLES)? {
@@ -141,18 +154,18 @@ impl Routes {
         (!is_loopback(&origin.host) && !self.bypass.matches(&origin.host)).then_some(via)
     }
 
-    /// The agent `target`'s hop goes out on.
-    pub(super) fn agent_for_hop(&self, target: &str) -> &ureq::Agent {
+    /// The agent `target`'s hop goes out on, or why its proxy cannot carry it.
+    pub(super) fn agent_for_hop(&self, target: &str) -> Result<&ureq::Agent, Error> {
         match self.choose(target) {
             Some(via) => {
                 #[cfg(feature = "trace")]
                 crate::trace::debug!(proxy = %via.host, "http: the hop goes through a proxy");
-                &via.agent
+                via.agent.as_ref().map_err(Error::clone)
             }
             None => {
                 #[cfg(feature = "trace")]
                 crate::trace::debug!(route = "direct", "http: the hop dials its target");
-                &self.direct
+                Ok(&self.direct)
             }
         }
     }
@@ -182,20 +195,68 @@ fn first_set(
     Ok(None)
 }
 
-/// The proxy the first set of `names` gives, refused when it is not a proxy
+/// The proxy the first set of `names` gives, with that name, refused when it is not a proxy
 /// URL. The value is never echoed: it can carry a password. ureq's reason is
 /// kept, and names the fault, never the value.
 fn proxy_named(
     variable: &dyn Fn(&str) -> Option<OsString>,
     names: &[&str],
-) -> Result<Option<ureq::Proxy>, Error> {
+) -> Result<Option<(String, ureq::Proxy)>, Error> {
     let Some((name, value)) = first_set(variable, names)? else {
         return Ok(None);
     };
-    match ureq::Proxy::new(&value) {
-        Ok(proxy) => Ok(Some(proxy)),
+    let built = match ureq::Proxy::new(&value) {
+        Ok(proxy) if !is_read_whole(&value, &proxy) => {
+            let refusal = Err(refused(&name, WRITTEN_WRONG));
+            #[cfg(feature = "trace")]
+            crate::trace::debug!(error = ?refusal.as_ref().err(), "proxy_named: returning an error to the caller");
+            return refusal;
+        }
+        parsed => parsed.and_then(|proxy| tunnelled(&proxy)),
+    };
+    match built {
+        Ok(proxy) => Ok(Some((name, proxy))),
         Err(source) => Err(refused(&name, &format!("is not a proxy URL ({source})"))),
     }
+}
+
+/// Whether ureq read `proxy` from the whole of `value`: a scheme, an authority and
+/// at most a closing slash. It drops what it cannot read, so `me:12/x@proxy` names
+/// the host `me`, and a port past 65535 becomes the scheme's default. The password
+/// then goes to a host nobody named.
+fn is_read_whole(value: &str, proxy: &ureq::Proxy) -> bool {
+    let Some(authority) = proxy.uri().authority() else {
+        return false;
+    };
+    let written = match value.split_once("://") {
+        Some((_, rest)) => rest,
+        None => value,
+    };
+    let host_and_port = match authority.as_str().rsplit_once('@') {
+        Some((_, after)) => after,
+        None => authority.as_str(),
+    };
+    let no_port = matches!(host_and_port.strip_prefix(authority.host()), Some("" | ":"));
+    matches!(written.strip_prefix(authority.as_str()), Some("" | "/"))
+        && (no_port || authority.port_u16().is_some())
+}
+
+/// `proxy`, set to open a `CONNECT` tunnel for an http target too. ureq forwards
+/// such a request by default, and the proxy's own 407 or 502 would then read as
+/// the target's answer.
+fn tunnelled(proxy: &ureq::Proxy) -> Result<ureq::Proxy, ureq::Error> {
+    let mut builder = ureq::Proxy::builder(proxy.protocol())
+        .host(proxy.host())
+        .port(proxy.port())
+        .force_tunnel(true);
+    if let Some(password) = proxy.password() {
+        // The builder drops a password that has no user name beside it.
+        builder = builder.username("").password(password);
+    }
+    if let Some(username) = proxy.username() {
+        builder = builder.username(username);
+    }
+    builder.build()
 }
 
 /// A refusal naming the variable and what is wrong with it, at the request

@@ -628,14 +628,14 @@ mod tests {
             ],
         };
         let page = render_document(&catalog)?;
-        assert!(page.contains("| hash | `lgwks_std::hash` | `lgwks_std` | `hash` | on |"));
-        assert!(page.contains("off — measured"), "an off row states why");
+        assert!(page.contains("| hash | `lgwks_std::hash` | `hash` | on |"));
         assert!(page.contains("Do not edit this page"));
         let json = render_json(&catalog);
         assert!(json.starts_with("{\"capabilities\":["));
         assert!(json.trim_end().ends_with("]}"));
         assert_eq!(json.matches("\"name\":").count(), 2);
         assert!(json.contains("\"default\":\"off\""));
+        assert!(json.contains("measured"), "an off row states why");
         Ok(())
     }
 

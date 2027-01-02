@@ -3,7 +3,7 @@ name = "lgwks_std"
 description = "Everyday Rust primitives with no async runtime required: codecs, timestamps, ids, hashing, regex, JSON/RON/wire, HTTP, and default structured-debugging install. One audited stack per feature — a stack is not always one crate (json is serde + serde_json, ron is serde + ron, http is ureq + iri-string)."
 version = "8.4.0"
 edition = "2024"
-rust-version = "1.100.1"
+rust-version = "1.101.0"
 license = "Apache-2.0"
 repository = "https://github.com/Logical-Works-Inc/logicalworks-crates"
 documentation = "https://docs.rs/lgwks_std"
@@ -60,7 +60,7 @@ keywords = ["stdlib", "json", "uuid", "http-client", "tracing"]
 #   `full`     — `standard` plus `http`.
 #
 # `http` is the only capability whose dependency stack compiles C per target
-# (`ureq` → `rustls` → `ring`), and the target matrix requires the Rust-only
+# (`ureq` → `rustls` → `aws-lc-rs`), and the target matrix requires the Rust-only
 # surface on every declared target while recording each crate's default set with
 # its C-toolchain exemption. Measured 2026-10-22:
 # `cargo check --locked -p lgwks_std --target x86_64-unknown-linux-musl` with
@@ -122,7 +122,7 @@ getrandom = { version = "0.4", optional = true }
 ed25519-dalek = { version = "3", default-features = false, features = ["alloc", "zeroize"], optional = true }
 # 3.5.2 is the floor `http::address` is built against: the resolver seam is
 # ureq's `unversioned` module (ADR 0094).
-ureq = { version = "3.5.2", default-features = false, features = ["rustls"], optional = true }
+ureq = { version = "3.6.1", default-features = false, features = ["rustls"], optional = true }
 iri-string = { version = "0.7", optional = true }
 
 # Unix only: Windows reaches its kernel through its own calls in `process/windows.rs`, `fs/windows.rs`
@@ -140,17 +140,17 @@ tempfile = "3.20"
 # Throwaway test PKI, generated at test time: the shipped client needs a
 # private-CA peer that requires client certificates, and no workspace surface
 # serves TLS. Test-only; never links into a shipped artifact. rcgen issues the
-# certificates (ring backend, no C++ toolchain), rsa generates the RSA keys
+# certificates (aws-lc-rs, the provider the client runs on), rsa generates the RSA keys
 # (pure Rust), rand_core is the RNG trait between the estate's seeded stream
 # and rsa key generation.
-rcgen = { version = "0.14", default-features = false, features = ["crypto", "ring"] }
+rcgen = { version = "0.14", default-features = false, features = ["crypto", "aws_lc_rs"] }
 rsa = { version = "0.10", default-features = false, features = ["std", "encoding"] }
 rand_core = { version = "0.10", default-features = false }
 # Loopback TLS server for the mTLS end-to-end proof (#714): the shipped
 # client needs a private-CA peer that requires client certificates, and no
 # workspace surface serves TLS. Test-only; never links into a shipped
 # artifact. Unifies with the rustls ureq already carries.
-rustls = { version = "0.23", default-features = false, features = ["std", "tls12", "ring"] }
+rustls = { version = "0.23.49", default-features = false, features = ["std", "tls12", "aws_lc_rs"] }
 
 # The loom model of the process-wide v7 generator (`src/id/loom_v7_tests.rs`), built
 # only under `RUSTFLAGS="--cfg loom"`, which logical_ci's `ci/property-and-loom`

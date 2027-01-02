@@ -19,7 +19,7 @@ mod id;
 mod legacy;
 mod new;
 mod run;
-#[cfg(feature = "tls-ring")]
+#[cfg(feature = "tls")]
 mod tls;
 
 use common::settle;
@@ -77,13 +77,13 @@ fn dispatch(
             )?;
             Ok(ExitCode::from(2))
         }
-        #[cfg(feature = "tls-ring")]
+        #[cfg(feature = "tls")]
         Some("tls") => tls::run(request.args.as_slice(), request.json, out, err),
-        #[cfg(not(feature = "tls-ring"))]
+        #[cfg(not(feature = "tls"))]
         Some("tls") => {
             writeln!(
                 err,
-                "lgwks tls: this build carries no tls-ring feature; install with --features tls-ring"
+                "lgwks tls: this build carries no tls feature; install with --features tls"
             )?;
             Ok(ExitCode::from(2))
         }

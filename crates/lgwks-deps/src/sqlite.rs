@@ -182,9 +182,10 @@ fn take_wal(connection: &rusqlite::Connection, path: &Path) -> Result<(), Sqlite
 ///
 /// `migrations[i]` is the statement batch that moves the store from version
 /// `i` to `i + 1`, so `target` must be at most `migrations.len()`. Each step
-/// and its `user_version` commit in one immediate transaction, and the version
-/// is re-read inside it, so a crash leaves no half version and an opener that
-/// lost the race to another one runs nothing twice (#872). A store already at
+/// and its `user_version` commit in one immediate transaction
+/// (`sim_sqlite_pulled_plug_failed_step_leaves_no_version_behind`), and the
+/// version is re-read inside it, so an opener that lost a race runs nothing
+/// twice (#872, `sim_sqlite_double_clicker_first_opens_run_each_step_once`). A store already at
 /// `target` runs nothing and reports its version. Because the transaction is
 /// this function's, a step cannot carry its own `BEGIN` or `COMMIT`.
 ///
