@@ -4,7 +4,10 @@
 use std::io::Write as _;
 use std::process::{Command, Stdio};
 
-use super::{contains_unsafe_opener, forbids_unsafe, rust_files, workspace};
+use super::{contains_unsafe_opener, forbids_unsafe};
+
+/// The ways past the gate that the first family did not try.
+mod escape;
 
 type Outcome = Result<(), Box<dyn std::error::Error>>;
 
@@ -130,22 +133,4 @@ fn global_assembly_is_unsafe_code_to_the_gate_too() -> Outcome {
         "core::arch::global_asm!(\"\");\n".to_owned(),
         "use core::arch::global_asm as table;\ntable!(\"\");\n".to_owned(),
     ])
-}
-
-// Story: the crate's lint admits `unsafe` everywhere, and the gate walks `src` and
-// `tests` alone, so an example is where it could land unread.
-#[test]
-fn the_examples_the_walk_skips_hold_no_unsafe() -> Outcome {
-    let mut files = Vec::new();
-    rust_files(&workspace()?.join("crates/lgwks-std/examples"), &mut files)?;
-    assert!(!files.is_empty(), "the examples were walked");
-    for file in files {
-        let text = std::fs::read_to_string(&file)?;
-        assert!(
-            forbids_unsafe(&text) || !contains_unsafe_opener(&text),
-            "{} opens unsafe",
-            file.display()
-        );
-    }
-    Ok(())
 }

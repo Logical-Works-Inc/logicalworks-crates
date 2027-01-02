@@ -97,13 +97,14 @@ fn lint_table_matches_the_workspace_but_for_unsafe() -> Result<(), Box<dyn std::
     Ok(())
 }
 
-/// Every `.rs` file under `dir`, recursively.
-fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
+/// Every file under `dir`, recursively, whatever its name: `#[path]` and `include!`
+/// compile any of them.
+fn every_file(dir: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
     for entry in std::fs::read_dir(dir)? {
         let path = entry?.path();
         if path.is_dir() {
-            rust_files(&path, out)?;
-        } else if path.extension().is_some_and(|extension| extension == "rs") {
+            every_file(&path, out)?;
+        } else {
             out.push(path);
         }
     }
@@ -137,6 +138,14 @@ fn forbids_unsafe(text: &str) -> bool {
         .is_some_and(|line| line.starts_with("#![forbid(unsafe_code)]"))
 }
 
+/// Whether the file at `path` may write `unsafe` with nothing to refuse it. Bytes that
+/// are not UTF-8 are no Rust to the compiler, so how they read decides nothing.
+fn may_write_unsafe(path: &Path) -> std::io::Result<bool> {
+    let bytes = std::fs::read(path)?;
+    let text = String::from_utf8_lossy(&bytes);
+    Ok(!forbids_unsafe(&text) && contains_unsafe_opener(&text))
+}
+
 /// A folder access whose decisions sit beside its system calls reopens the
 /// `unsafe` file at each change of a decision, as the Windows one did three times in
 /// two weeks. Each file beside that seam is held to safe code by the compiler.
@@ -166,7 +175,7 @@ fn the_decisions_beside_a_syscall_module_are_held_to_safe_code()
     Ok(())
 }
 
-/// No source or test file of this crate writes `unsafe` except the six named
+/// No source, test or example file of this crate writes `unsafe` except the six named
 /// syscall modules and their own tests, and a file that forbids
 /// `unsafe` code itself is held to that by the compiler.
 #[test]
@@ -188,8 +197,9 @@ fn only_the_named_syscall_modules_use_unsafe() -> Result<(), Box<dyn std::error:
         admitted.each_ref().map(|module| module.join("tests.rs")),
     );
     let mut files = Vec::new();
-    rust_files(&crate_dir.join("src"), &mut files)?;
-    rust_files(&crate_dir.join("tests"), &mut files)?;
+    for walked in ["src", "tests", "examples"] {
+        every_file(&crate_dir.join(walked), &mut files)?;
+    }
     assert!(
         files.len() > 20,
         "the crate's sources were walked: {}",
@@ -200,8 +210,7 @@ fn only_the_named_syscall_modules_use_unsafe() -> Result<(), Box<dyn std::error:
         .iter()
         .filter(|file| !modules.contains(file) && !tests.contains(file))
     {
-        let text = std::fs::read_to_string(file)?;
-        if !forbids_unsafe(&text) && contains_unsafe_opener(&text) {
+        if may_write_unsafe(file)? {
             offenders.push(file.display().to_string());
         }
     }
