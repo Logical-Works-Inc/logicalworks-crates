@@ -1,5 +1,7 @@
 #![doc = include_str!("lexicon.md")]
 #![cfg_attr(docsrs, feature(doc_cfg))]
+#![cfg_attr(not(any(windows, target_os = "macos")), forbid(unsafe_code))]
+#![doc(test(attr(forbid(unsafe_code))))]
 //! Zero-config primitives that replace a dozen crates.
 //!
 //! Every module is a single-import, single-call primitive (hex, base64,

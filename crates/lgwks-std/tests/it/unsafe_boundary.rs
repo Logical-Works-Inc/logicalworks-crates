@@ -11,7 +11,10 @@
 //! (work in a held directory).
 //! The compiler no longer refuses `unsafe` anywhere in this crate, so these two
 //! tests are what keep the exception to those six files: the table cannot
-//! drift from the workspace's, and no other source file may write `unsafe`. Linux reaches its kernel through `rustix` and holds none.
+//! drift from the workspace's, and no other source file may write `unsafe`.
+//! Linux reaches its kernel through `rustix` and holds none, so there `src/lib.rs`
+//! has the compiler refuse it, in the library and behind any macro; it does the same
+//! for the doc examples of every system.
 
 #![forbid(unsafe_code)]
 

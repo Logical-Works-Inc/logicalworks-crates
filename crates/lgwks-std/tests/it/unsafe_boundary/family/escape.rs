@@ -8,6 +8,9 @@ use super::super::{every_file, forbids_unsafe, may_write_unsafe};
 
 type Outcome = Result<(), Box<dyn std::error::Error>>;
 
+/// `unsafe` that no line the gate reads admits to.
+mod holes;
+
 /// A crate planted under the test's own `TMPDIR`, removed when dropped.
 struct Planted(PathBuf);
 
