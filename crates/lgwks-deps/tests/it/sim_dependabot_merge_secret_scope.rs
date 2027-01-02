@@ -50,6 +50,9 @@ fn sim_a_person_re_running_the_bots_pull_request_still_enqueues_it() -> Verdict 
     Ok(())
 }
 
+/// The daily job that opens the pull request for a new stable Rust.
+const RELEASE: &str = ".github/workflows/rust-release.yml";
+
 /// Every workflow and composite action of the committed tree with its text.
 fn automation(files: &Tree) -> Result<BTreeMap<String, String>, Failure> {
     let mut found = BTreeMap::new();
@@ -73,12 +76,14 @@ const FAN_OUT: [&str; 4] = [
 fn sim_no_other_file_can_read_or_fan_out_the_merge_secret() -> Verdict {
     // An agent adding a notify step to another workflow writes `secrets: inherit` or
     // `toJSON(secrets)` "so it just works": from then on the merge secret reaches that file's
-    // runners, and every pull request that file runs on. The secret is named once, in the merge
-    // workflow, and no row anywhere enumerates secrets.
+    // runners, and every pull request that file runs on. Two files name the secret: the merge
+    // workflow, and the Rust release job, which runs main's code and never a pull request's.
     let files = tree()?;
     let found = automation(&files)?;
-    if !found.contains_key(FILE) {
-        return refuse(format!("{FILE} is not among the files read"));
+    for holder in [FILE, RELEASE] {
+        if !found.contains_key(holder) {
+            return refuse(format!("{holder} is not among the files read"));
+        }
     }
     let mut leaks = Vec::new();
     for (rel, text) in &found {
@@ -88,7 +93,10 @@ fn sim_no_other_file_can_read_or_fan_out_the_merge_secret() -> Verdict {
             if FAN_OUT.iter().any(|spelling| lowered.contains(spelling)) {
                 leaks.push(format!("{rel}:{number} fans secrets out: {body}"));
             }
-            if rel != FILE && body.contains("DEPENDABOT_MERGE_TOKEN") {
+            if rel == RELEASE && lowered.contains("pull_request") {
+                leaks.push(format!("{rel}:{number} runs for a pull request: {body}"));
+            }
+            if rel != FILE && rel != RELEASE && body.contains("DEPENDABOT_MERGE_TOKEN") {
                 leaks.push(format!("{rel}:{number} names the merge secret"));
             }
         }
