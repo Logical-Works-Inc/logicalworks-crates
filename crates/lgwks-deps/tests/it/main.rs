@@ -328,6 +328,9 @@ mod sim_rust_release_bump_hostile;
 /// A Windows checkout, a rebuilt image, a 502 and a reordered channel file.
 #[cfg(unix)]
 mod sim_rust_release_bump_stories;
+/// Words that spell the release and are no pin, and changes nobody can see.
+#[cfg(unix)]
+mod sim_rust_release_bystanders;
 #[cfg(unix)]
 mod sim_rust_release_jobs;
 mod sim_secrets_family;
