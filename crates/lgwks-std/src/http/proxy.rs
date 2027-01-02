@@ -201,10 +201,36 @@ fn proxy_named(
     let Some((name, value)) = first_set(variable, names)? else {
         return Ok(None);
     };
-    match ureq::Proxy::new(&value).and_then(|proxy| tunnelled(&proxy)) {
+    let built = match ureq::Proxy::new(&value) {
+        Ok(proxy) if port_is_lost(&proxy) => {
+            let refusal = Err(refused(
+                &name,
+                "gives a port that is not a number up to 65535",
+            ));
+            #[cfg(feature = "trace")]
+            crate::trace::debug!(error = ?refusal.as_ref().err(), "proxy_named: returning an error to the caller");
+            return refusal;
+        }
+        parsed => parsed.and_then(|proxy| tunnelled(&proxy)),
+    };
+    match built {
         Ok(proxy) => Ok(Some((name, proxy))),
         Err(source) => Err(refused(&name, &format!("is not a proxy URL ({source})"))),
     }
+}
+
+/// Whether `proxy` was written with a port ureq cannot read. ureq then dials the
+/// scheme's default port, and whoever listens there is sent the password.
+fn port_is_lost(proxy: &ureq::Proxy) -> bool {
+    let Some(authority) = proxy.uri().authority() else {
+        return false;
+    };
+    let written = match authority.as_str().rsplit_once('@') {
+        Some((_, host_and_port)) => host_and_port,
+        None => authority.as_str(),
+    };
+    let bare = matches!(written.strip_prefix(authority.host()), Some("" | ":"));
+    !bare && authority.port_u16().is_none()
 }
 
 /// `proxy`, set to open a `CONNECT` tunnel for an http target too. ureq forwards

@@ -29,7 +29,10 @@ fn sim_http_proxy_routes_child() -> Outcome {
         .proxy(Proxy::Environment)
         .header("Authorization", TOKEN)
         .timeout(Duration::from_secs(5));
-    let client = Client::new(options.clone())?;
+    let client = match Client::new(options.clone()) {
+        Ok(client) => client,
+        Err(error) => return Ok(writeln!(std::io::stdout(), "\n{MARK}err {error}")?),
+    };
     for url in targets.split(' ') {
         let said = match client.get_with(url, &options) {
             Ok(answer) => format!("ok {}", answer.status()),

@@ -113,6 +113,7 @@ mod sim_http_proxy;
 mod sim_http_proxy_routes;
 mod sim_http_proxy_stories;
 mod sim_http_proxy_tunnel;
+mod sim_http_proxy_worst_day;
 mod sim_http_put;
 mod sim_http_stream;
 mod sim_http_tls;
