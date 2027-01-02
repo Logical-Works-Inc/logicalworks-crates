@@ -43,9 +43,13 @@ runs:
             }
             return ""
           }'
-        # The hash of each unit in the target $1 whose fingerprint cargo read since the stamp $2.
+        # A path goes to awk in the environment: `-v` reads the `\a` of a Windows `D:\a\_temp` as an escape.
+        # The hash of each unit in the target $1 whose fingerprint cargo read since the stamp $2
+        # and since the layer was laid, whose own files are newer than an earlier stamp.
         read_since() {
-          (cd "$1" && find . -type f -newer "$2" ! -name $'*\n*') \
+          local laid="${LGWKS_WS_LAID:-}"
+          if [ ! -e "${laid}" ]; then laid="$2"; fi
+          (cd "$1" && find . -type f -newer "$2" -newer "${laid}" ! -name $'*\n*') \
             | awk "${hashed}"' { h = hash($0); if (h != "") print h }' | LC_ALL=C sort -u
         }
         # Main began from the build of an older lockfile. rust-cache trims by package name,
@@ -56,10 +60,10 @@ runs:
           used="${RUNNER_TEMP}/lgwks-deps-used"
           stale="${RUNNER_TEMP}/lgwks-deps-stale"
           read_since "${deps}" "${LGWKS_DEPS_LAID}" > "${used}"
-          (cd "${deps}" && find . -type f ! -name $'*\n*') | awk -v used="${used}" "${hashed}"'
-            BEGIN { while ((getline h < used) > 0) seen[h] = 1 }
-            { h = hash($0); if (h != "" && !(h in seen)) print }' > "${stale}"
-          if [ -s "${used}" ]; then (cd "${deps}" && tr '\n' '\0' < "${stale}" | xargs -0 rm -f --); fi
+          (cd "${deps}" && find . -type f ! -name $'*\n*') | USED="${used}" awk "${hashed}"'
+            BEGIN { while ((getline h < ENVIRON["USED"]) > 0) { seen[h] = 1; n++ } }
+            { h = hash($0); if (n && h != "" && !(h in seen)) print }' > "${stale}"
+          if [ -s "${stale}" ]; then (cd "${deps}" && tr '\n' '\0' < "${stale}" | xargs -0 rm -f --); fi
           echo "dependency build: $(wc -l < "${used}") units read, $(wc -l < "${stale}") files of units no build here read"
         fi
         if [ -z "${LGWKS_WS_LAYER:-}" ]; then
@@ -82,9 +86,9 @@ runs:
         cargo metadata --no-deps --format-version 1 --locked --offline --manifest-path "${root}/Cargo.toml" \
           | jq -r '.packages[] | .name, .targets[].name' | tr -d '\r' | tr '-' '_' | LC_ALL=C sort -u > "${names}"
         units() {
-          awk -v names="${names}" '
+          NAMES="${names}" awk '
             BEGIN {
-              while ((getline name < names) > 0) want[name] = 1
+              while ((getline name < ENVIRON["NAMES"]) > 0) want[name] = 1
               hash = "-"; for (i = 0; i < 16; i++) hash = hash "[0-9a-f]"; hash = hash "$"
             }
             {
@@ -114,8 +118,8 @@ runs:
           used="${RUNNER_TEMP}/lgwks-ws-used"
           kept="${RUNNER_TEMP}/lgwks-ws-kept"
           read_since "${root}/target" "${LGWKS_WS_LAID}" > "${used}"
-          awk -v used="${used}" "${hashed}"'
-            BEGIN { while ((getline h < used) > 0) seen[h] = 1 }
+          USED="${used}" awk "${hashed}"'
+            BEGIN { while ((getline h < ENVIRON["USED"]) > 0) seen[h] = 1 }
             { h = hash($0); if (h == "" || (h in seen)) print }' "${files}" > "${kept}"
           echo "workspace layer: $(( $(wc -l < "${files}") - $(wc -l < "${kept}") )) files of units no build here read are left out"
           mv "${kept}" "${files}"

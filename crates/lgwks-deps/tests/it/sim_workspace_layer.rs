@@ -64,7 +64,7 @@ fn older_than_2001(path: &Path) -> Result<bool, Failure> {
 const PROFILES: [&str; 4] = ["debug", "ci-bot", "ci-it", "release"];
 
 /// The text of `.github/actions/<name>/action.yml`.
-fn action(name: &str) -> Result<String, Failure> {
+pub(crate) fn action(name: &str) -> Result<String, Failure> {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../.github/actions")
         .join(name)
@@ -73,17 +73,17 @@ fn action(name: &str) -> Result<String, Failure> {
 }
 
 /// What one run of a step left behind.
-struct Ran {
+pub(crate) struct Ran {
     /// Whether bash exited zero.
-    succeeded: bool,
+    pub(crate) succeeded: bool,
     /// `GITHUB_OUTPUT` afterwards.
     output: String,
     /// `GITHUB_ENV` afterwards.
-    exported: String,
+    pub(crate) exported: String,
 }
 
 /// A checkout holding a two-member workspace at [`ROOT`], with its lockfile.
-fn checkout(label: &str) -> Result<PathBuf, Failure> {
+pub(crate) fn checkout(label: &str) -> Result<PathBuf, Failure> {
     let scratch = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("sim-ws-layer-{label}"));
     if scratch.exists() {
         fs::remove_dir_all(&scratch)?;
@@ -152,7 +152,7 @@ fn git(scratch: &Path, args: &[&str]) -> Result<String, Failure> {
 }
 
 /// Runs `body` under bash in the checkout of `scratch`, with exactly `env`.
-fn run(scratch: &Path, body: &str, env: &[(&str, String)]) -> Result<Ran, Failure> {
+pub(crate) fn run(scratch: &Path, body: &str, env: &[(&str, String)]) -> Result<Ran, Failure> {
     let output = scratch.join("output");
     let exported = scratch.join("env");
     fs::write(&output, "")?;
@@ -183,7 +183,7 @@ fn run(scratch: &Path, body: &str, env: &[(&str, String)]) -> Result<Ran, Failur
 }
 
 /// Writes an empty file at `rel` under `target`.
-fn touch(target: &Path, rel: &str) -> Result<(), Failure> {
+pub(crate) fn touch(target: &Path, rel: &str) -> Result<(), Failure> {
     let path = target.join(rel);
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
