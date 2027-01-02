@@ -1,11 +1,9 @@
 //! The compile cache of every hosted job (ADR 0086): rustc runs through kache,
 //! whose one content-addressed store lives in GHCR.
 //!
-//! Source: the Director, 2026-11-24: "Crates NEEDS to use Kache". GitHub holds
-//! 10 GiB of cache per repository, and the per-group rust-cache entries already
-//! fill 9 GiB (ADR 0041), so the clippy, docs, timing and feature lanes save
-//! nothing and compile cold on every pull request. kache keys each rustc output
-//! by its inputs, so one entry serves every job that builds the same unit.
+//! Source: the Director, 2026-11-24: "Crates NEEDS to use Kache". kache keys
+//! each rustc output by its inputs, so one entry serves every job that builds
+//! the same unit.
 //! Requirement proved: every job that compiles reads that store, a pull request
 //! never writes it, the binary is the checksum-pinned release, and each job
 //! ends by flushing its uploads and printing its hit rate.
@@ -315,8 +313,8 @@ const CONTROLS: [(&str, &str, &str, &str); 19] = [
     ),
     (
         "workflow",
-        "          # 48147507208, ADR 0115.\n          kache: \"false\"\n",
-        "",
+        "-- script check\n      - name: Upload the compile cache\n        if: ${{ always() }}\n        uses: ./.github/actions/kache-report\n",
+        "-- script check\n",
         "job clippy compiles but never reports its cache",
     ),
     (

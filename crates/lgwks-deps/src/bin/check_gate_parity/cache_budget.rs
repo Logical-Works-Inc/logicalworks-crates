@@ -1,11 +1,10 @@
-//! The cache budget (ADR 0041): main saves only the dependency builds that
-//! set the 300 s wall, and `cache-budget.yml` prunes by last use after every
-//! workflow that saves.
+//! The cache budget (ADR 0137): main saves every `ci.yml` job's dependency
+//! build, and `cache-budget.yml` prunes by last use after every workflow that
+//! saves.
 //!
-//! Source: 44 current entries held 13.4 GB past GitHub's 10 GB, so each main
-//! run evicted by last use an entry a long job needed, and the clippy, timing
-//! and feature lanes logged "No cache found" three main runs in a row (runs
-//! 43345895098, 43397802234, 43399257060).
+//! Source: run 53191216807 edited one test file, and the five jobs that saved
+//! nothing compiled about 600 unchanged crates. Past the cap GitHub evicts by
+//! last use, and a long job then starts cold (runs 43345895098, 43397802234).
 
 use std::error::Error;
 use std::path::{Path, PathBuf};
@@ -23,20 +22,10 @@ pub(crate) fn ensure(holds: bool, what: impl Into<String>) -> TestResult {
     }
 }
 
-/// The jobs that do not save their dependency build: each compiled within
-/// 150 s cold on run 43397802234, half the 300 s wall, so none sets it. The
-/// value is the `save-cache` input each passes at the `nth` use of its key; a
-/// key not named here saves.
+/// The jobs that do not save their dependency build, none of them in `ci.yml`.
+/// The value is the `save-cache` input each passes at the `nth` use of its
+/// key; a key not named here saves.
 const NO_SAVE: &[(&str, &str, usize, &str)] = &[
-    ("ci.yml", "clippy", 0, "\"false\""),
-    ("ci.yml", "docs", 0, "\"false\""),
-    ("ci.yml", "targets", 0, "\"false\""),
-    (
-        "ci.yml",
-        "${{ matrix.cache }}",
-        0,
-        "${{ startsWith(matrix.cache, 'feature-') }}",
-    ),
     ("pages.yml", "pages", 0, "\"false\""),
     // Off the queue and seldom run: it restores nothing and saves nothing (ADR 0131).
     ("windows-sandbox.yml", "windows-sandbox", 0, "\"false\""),
@@ -77,7 +66,7 @@ fn cache_budget_problems(action: &str, workflows: &[(&str, &str)]) -> Vec<String
     if !action
         .contains("save-if: ${{ github.ref == 'refs/heads/main' && inputs.save-cache == 'true' }}")
     {
-        problems.push("hosted-rust saves every job's build, whatever its cold time".to_owned());
+        problems.push("hosted-rust saves a build its job opted out of".to_owned());
     }
     let Some(&(_, budget)) = workflows
         .iter()
@@ -105,7 +94,7 @@ fn cache_budget_problems(action: &str, workflows: &[(&str, &str)]) -> Vec<String
                 .map(|&(_, _, _, value)| value);
             if value != expected {
                 problems.push(format!(
-                    "{name}'s {key} build saves on {value:?}, not {expected:?} (ADR 0041)"
+                    "{name}'s {key} build saves on {value:?}, not {expected:?} (ADR 0137)"
                 ));
             }
             saves_a_build |= value != Some("\"false\"");
@@ -181,7 +170,7 @@ fn judge(
 /// The committed workflows hold the budget, and each way of losing it is
 /// named.
 #[test]
-fn the_cache_holds_only_the_builds_that_set_the_wall() -> TestResult {
+fn every_ci_job_saves_its_build_and_the_cache_holds_its_budget() -> TestResult {
     let action = std::fs::read_to_string(root().join(".github/actions/hosted-rust/action.yml"))?;
     let workflows = committed()?;
     let clean = judge(&action, &workflows, None);
@@ -193,33 +182,33 @@ fn the_cache_holds_only_the_builds_that_set_the_wall() -> TestResult {
     ensure(broken_action != action, "the save condition must exist")?;
     let saved = judge(&broken_action, &workflows, None);
     ensure(
-        saved == ["hosted-rust saves every job's build, whatever its cold time"],
+        saved == ["hosted-rust saves a build its job opted out of"],
         format!("an unconditional save is not named: {saved:?}"),
     )?;
     let controls = [
         (
             "ci.yml",
-            "cache-key: clippy\n          save-cache: \"false\"\n",
             "cache-key: clippy\n",
-            "ci.yml's clippy build saves on None, not Some(\"\\\"false\\\"\") (ADR 0041)",
+            "cache-key: clippy\n          save-cache: \"false\"\n",
+            "ci.yml's clippy build saves on Some(\"\\\"false\\\"\"), not None (ADR 0137)",
         ),
         (
             "ci.yml",
             "cache-key: ${{ matrix.it_group && 'bot-it' || matrix.archive }}\n",
             "cache-key: ${{ matrix.it_group && 'bot-it' || matrix.archive }}\n          save-cache: \"false\"\n",
-            "ci.yml's ${{ matrix.it_group && 'bot-it' || matrix.archive }} build saves on Some(\"\\\"false\\\"\"), not None (ADR 0041)",
+            "ci.yml's ${{ matrix.it_group && 'bot-it' || matrix.archive }} build saves on Some(\"\\\"false\\\"\"), not None (ADR 0137)",
         ),
         (
             "ci.yml",
-            "save-cache: ${{ startsWith(matrix.cache, 'feature-') }}",
-            "save-cache: \"false\"",
-            "ci.yml's ${{ matrix.cache }} build saves on Some(\"\\\"false\\\"\"), not Some(\"${{ startsWith(matrix.cache, 'feature-') }}\") (ADR 0041)",
+            "cache-key: ${{ matrix.cache }}\n",
+            "cache-key: ${{ matrix.cache }}\n          save-cache: ${{ startsWith(matrix.cache, 'feature-') }}\n",
+            "ci.yml's ${{ matrix.cache }} build saves on Some(\"${{ startsWith(matrix.cache, 'feature-') }}\"), not None (ADR 0137)",
         ),
         (
             "pages.yml",
             "          save-cache: \"false\"\n",
             "",
-            "pages.yml's pages build saves on None, not Some(\"\\\"false\\\"\") (ADR 0041)",
+            "pages.yml's pages build saves on None, not Some(\"\\\"false\\\"\") (ADR 0137)",
         ),
         (
             "cache-budget.yml",

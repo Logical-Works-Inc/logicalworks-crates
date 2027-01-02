@@ -233,6 +233,18 @@ mod sim_dependabot_merge_step_edges;
 #[cfg(unix)]
 mod sim_dependabot_warm;
 mod sim_dependency_policy;
+/// The trim of an old dependency build on main: only the units no build read go.
+#[cfg(unix)]
+mod sim_dependency_trim;
+/// The same trim and its keys, under hostile names, file names and base commits.
+#[cfg(unix)]
+mod sim_dependency_trim_hostile;
+/// The same trim, held to what the real cargo reads and rebuilds.
+#[cfg(unix)]
+mod sim_dependency_trim_real;
+/// The verdict the trim believes, across every workflow and job.
+#[cfg(unix)]
+mod sim_dependency_trim_verdict;
 /// Every indexed member held to the docs.rs lane under seeded drift.
 mod sim_docs_index;
 mod sim_freshness_cli;

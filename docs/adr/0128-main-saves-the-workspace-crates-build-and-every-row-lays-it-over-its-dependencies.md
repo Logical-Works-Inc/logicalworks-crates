@@ -1,6 +1,6 @@
 # ADR 0128: main saves the workspace crates' build, and every row lays it over its dependencies
 
-Status: **accepted**, 2026-12-18.
+Status: **accepted**, 2026-12-18; point 3 superseded by ADR 0137, 2027-01-01.
 Approved-By: AskUserQuestion f167ddaf-a9cb-55a9-a4bd-71eb1a966693/toolu_01KD4KKLwa2Tm9ez6fqgxeGQ
 Director answer: "Accept ADR 0128 (Recommended)"
 Node: cicache
