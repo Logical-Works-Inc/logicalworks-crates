@@ -242,6 +242,9 @@ mod sim_dependency_trim_hostile;
 /// The same trim, held to what the real cargo reads and rebuilds.
 #[cfg(unix)]
 mod sim_dependency_trim_real;
+/// The verdict the trim believes, across every workflow and job.
+#[cfg(unix)]
+mod sim_dependency_trim_verdict;
 /// Every indexed member held to the docs.rs lane under seeded drift.
 mod sim_docs_index;
 mod sim_freshness_cli;
