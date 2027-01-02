@@ -62,17 +62,19 @@ jobs:
           fi
           # Only the registry's own "not found" means the image is not out: a 429 or a
           # timeout that read as that would leave every run green and the tree behind.
-          if ! digest="$(timeout 60 docker buildx imagetools inspect "rust:${version}-trixie" --format '{{.Manifest.Digest}}' 2>&1)"; then
-            case "${digest}" in
+          if ! said="$(timeout 60 docker buildx imagetools inspect "rust:${version}-trixie" --format '{{.Manifest.Digest}}' 2>&1)"; then
+            case "${said}" in
               *"rust:${version}-trixie: not found"*)
                 echo "::notice::Rust ${version} is out and its image is not; the next run asks again"
                 exit 0 ;;
             esac
-            echo "::error::cannot tell whether the image of Rust ${version} is out: ${digest}"
+            echo "::error::cannot tell whether the image of Rust ${version} is out: ${said}"
             exit 1
           fi
+          # Docker may print a warning beside the digest; two digests are no answer.
+          digest="$(grep -xE 'sha256:[0-9a-f]{64}' <<< "${said}" || true)"
           if ! [[ "${digest}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
-            echo "::error::the registry gave no digest: ${digest}"
+            echo "::error::the registry gave no digest: ${said}"
             exit 1
           fi
           {
@@ -140,14 +142,11 @@ jobs:
           git apply --index "${PATCH}" || refuse "it does not apply"
           if git diff --cached --quiet; then refuse "it changes nothing"; fi
           if [ -n "$(git diff --cached --summary)" ]; then refuse "it adds, removes or changes the mode of a file"; fi
-          # With both releases and both digests blanked, a file must read as it did.
-          blank() {
-            sed -e "s/${old//./\\.}/RELEASE/g" -e "s/${VERSION//./\\.}/RELEASE/g" -e "s/${held}/DIGEST/g" -e "s/${DIGEST}/DIGEST/g"
-          }
+          # A file must be what it was with the old release and digest moved to the new.
           while IFS= read -r -d '' path; do
-            was="$(git show "HEAD:${path}" | blank | sha256sum)"
-            now="$(git show ":${path}" | blank | sha256sum)"
-            if [ "${was}" != "${now}" ]; then refuse "${path} changes more than a pin"; fi
+            want="$(git show "HEAD:${path}" | sed -e "s/${old//./\\.}/${VERSION}/g" -e "s/${held}/${DIGEST}/g" | sha256sum)"
+            now="$(git show ":${path}" | sha256sum)"
+            if [ "${want}" != "${now}" ]; then refuse "${path} changes more than a pin"; fi
           done < <(git diff --cached --name-only -z)
       - name: Open the pull request and queue it
         env:
