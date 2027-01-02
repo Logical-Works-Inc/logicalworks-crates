@@ -26,7 +26,7 @@ type Env = Vec<(&'static str, String)>;
 /// A unit's fingerprint file and its library.
 type Unit = [String; 2];
 
-fn date(path: &Path, seconds: u64) -> Result<(), Failure> {
+pub(crate) fn date(path: &Path, seconds: u64) -> Result<(), Failure> {
     let at = UNIX_EPOCH
         .checked_add(Duration::from_secs(seconds))
         .ok_or("the date is past this platform's clock")?;

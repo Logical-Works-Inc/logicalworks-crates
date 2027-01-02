@@ -236,6 +236,9 @@ mod sim_dependency_policy;
 /// The trim of an old dependency build on main: only the units no build read go.
 #[cfg(unix)]
 mod sim_dependency_trim;
+/// The same trim and its keys, under hostile names, file names and base commits.
+#[cfg(unix)]
+mod sim_dependency_trim_hostile;
 /// The same trim, held to what the real cargo reads and rebuilds.
 #[cfg(unix)]
 mod sim_dependency_trim_real;
