@@ -16,11 +16,11 @@
 // The probe is its own downstream package with its own feature list, so the
 // run's features cannot change its result: it runs once under `full`, not once
 // per per-feature run.
-#![cfg(feature = "full")]
 // The probe's `unsafe` is text this file writes out, never code it compiles;
-// the crate's lint table admits `unsafe` for the darwin syscall module only,
-// so this file says so itself (#345).
+// the crate's lint table admits `unsafe` for the syscall modules only, so this
+// file says so itself (#345).
 #![forbid(unsafe_code)]
+#![cfg(feature = "full")]
 
 #[path = "support/consumer_probe.rs"]
 mod consumer_probe;

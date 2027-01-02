@@ -255,12 +255,12 @@ fn contains_unsafe_opener(text: &str) -> bool {
 }
 
 /// Whether the compiler refuses `unsafe` in the whole file `text`: the attribute
-/// stands before its first item. Further down it may be in a comment, or in an
-/// inline module that it covers alone.
+/// is its first line of code. Anywhere further down it may be inside a comment, a
+/// string, or an inline module that it covers alone.
 fn forbids_unsafe(text: &str) -> bool {
     text.lines()
-        .take_while(|line| line.is_empty() || line.starts_with("//") || line.starts_with("#!["))
-        .any(|line| line.starts_with("#![forbid(unsafe_code)]"))
+        .find(|line| !line.is_empty() && !line.starts_with("//"))
+        .is_some_and(|line| line.starts_with("#![forbid(unsafe_code)]"))
 }
 
 /// A folder access whose decisions sit beside its system calls reopens the
@@ -273,6 +273,7 @@ fn the_decisions_beside_a_syscall_module_are_held_to_safe_code()
         "// #![forbid(unsafe_code)]",
         "/*\n#![forbid(unsafe_code)]\n*/",
         "mod inner {\n#![forbid(unsafe_code)]\n}",
+        "#![doc = \"\n#![forbid(unsafe_code)]\n\"]",
     ] {
         assert!(!forbids_unsafe(partial), "{partial} covers the file");
     }

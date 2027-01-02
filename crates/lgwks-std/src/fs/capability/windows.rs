@@ -668,10 +668,12 @@ fn target_at(directory: &Open<'_>, name: &Component) -> io::Result<OsString> {
         }
     })?;
     let written = usize::try_from(written).map_err(io::Error::other)?;
-    let stored = found
-        .bytes
-        .get(..written)
-        .ok_or(io::ErrorKind::InvalidData)?;
+    let Some(stored) = found.bytes.get(..written) else {
+        return refused(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "the answer for the link is longer than its buffer",
+        ));
+    };
     wide::target(stored).map(|units| OsString::from_wide(&units))
 }
 
