@@ -1050,6 +1050,8 @@ jobs:
         with:
           cache-key: bench-async
           workspace: bench/async
+      - name: The compiler finds unsafe in the admitted modules alone
+        run: cargo run --locked -p lgwks_deps --bin ci-local -- --lane unsafe-boundary
       - name: Async fairness gate and concurrency ladder
         run: cargo test --locked --manifest-path bench/async/Cargo.toml --bin lgwks-bench-async && cargo run --release --locked --manifest-path bench/async/Cargo.toml -- --mutant-check && cargo run --release --locked --manifest-path bench/async/Cargo.toml -- --tiers && cargo run --release --locked --manifest-path bench/async/Cargo.toml -- --matrix
       - name: Upload the compile cache

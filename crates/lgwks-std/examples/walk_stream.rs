@@ -27,6 +27,8 @@
 //! with-metadata 18.4 ms at 2,576 KiB, materialized 38.1 ms at 4,832 KiB,
 //! platform find 23.8 ms. The same admitted set every way.
 
+#![forbid(unsafe_code)]
+
 use std::error::Error;
 use std::hint::black_box;
 use std::io::{self, Write};
@@ -93,45 +95,34 @@ fn build_tree(root: &Path) -> io::Result<(usize, usize)> {
 }
 
 /// Resident set sampled after a walk, in KiB: peak on Linux through `VmHWM`,
-/// current on macOS through `ps`, unavailable elsewhere. `None` where the
-/// platform gave no reading, so an absent meter never reports a zero the
-/// process did not hold.
-fn rss_kib() -> Option<u64> {
+/// current on macOS through `ps`, `None` elsewhere, so an absent meter never reports
+/// a zero the process did not hold.
+fn rss_kib() -> io::Result<Option<u64>> {
     #[cfg(target_os = "linux")]
     {
-        if let Ok(status) = std::fs::read_to_string("/proc/self/status") {
-            for line in status.lines() {
-                if let Some(rest) = line.strip_prefix("VmHWM:") {
-                    let digits: String = rest.chars().filter(char::is_ascii_digit).collect();
-                    if let Ok(peak) = digits.parse::<u64>() {
-                        return Some(peak);
-                    }
-                }
-            }
-        }
-        None
+        let status = std::fs::read_to_string("/proc/self/status")?;
+        let Some(peak) = status.lines().find_map(|line| line.strip_prefix("VmHWM:")) else {
+            return Ok(None);
+        };
+        let digits: String = peak.chars().filter(char::is_ascii_digit).collect();
+        digits.parse().map(Some).map_err(io::Error::other)
     }
     #[cfg(target_os = "macos")]
     {
-        let output = lgwks_std::process::system_tool("ps").and_then(|ps| {
-            std::process::Command::new(ps)
-                .arg("-o")
-                .arg("rss=")
-                .arg("-p")
-                .arg(std::process::id().to_string())
-                .output()
-        });
-        match output {
-            Ok(answered) => String::from_utf8_lossy(&answered.stdout)
-                .trim()
-                .parse::<u64>()
-                .ok(),
-            Err(_) => None,
-        }
+        let ps = lgwks_std::process::system_tool("ps")?;
+        let answered = std::process::Command::new(ps)
+            .args(["-o", "rss=", "-p"])
+            .arg(std::process::id().to_string())
+            .output()?;
+        String::from_utf8_lossy(&answered.stdout)
+            .trim()
+            .parse()
+            .map(Some)
+            .map_err(io::Error::other)
     }
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     {
-        None
+        Ok(None)
     }
 }
 
@@ -158,7 +149,7 @@ fn stream_kinds(root: &Path, options: &WalkOptions) -> Result<Measurement, Box<d
         entries,
         wall: started.elapsed(),
         first,
-        rss_kib: rss_kib(),
+        rss_kib: rss_kib()?,
     })
 }
 
@@ -180,7 +171,7 @@ fn stream_metadata(root: &Path, options: &WalkOptions) -> Result<Measurement, Bo
         entries,
         wall: started.elapsed(),
         first,
-        rss_kib: rss_kib(),
+        rss_kib: rss_kib()?,
     })
 }
 
@@ -199,7 +190,7 @@ fn materialized(root: &Path, options: &WalkOptions) -> io::Result<Measurement> {
         entries: count,
         wall,
         first: None,
-        rss_kib: rss_kib(),
+        rss_kib: rss_kib()?,
     })
 }
 
@@ -228,7 +219,7 @@ fn platform_find(root: &Path) -> io::Result<Measurement> {
         entries,
         wall: started.elapsed(),
         first: None,
-        rss_kib: rss_kib(),
+        rss_kib: rss_kib()?,
     })
 }
 

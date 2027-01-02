@@ -21,12 +21,12 @@ use super::{Context, GateError, Verdict, read, tables_of};
 mod sim_runners;
 
 /// A command line from string slices.
-fn argv(parts: &[&str]) -> Vec<String> {
+pub(super) fn argv(parts: &[&str]) -> Vec<String> {
     parts.iter().map(|part| (*part).to_owned()).collect()
 }
 
 /// `command` run in `root` with `env`, under the gate's bound.
-fn launch<'run>(
+pub(super) fn launch<'run>(
     command: &'run [String],
     root: &'run Path,
     env: &'run BTreeMap<String, String>,
@@ -135,7 +135,7 @@ fn flag_at(report: &Value, section: &str, key: &str) -> Option<bool> {
 }
 
 /// The first `limit` characters of `text`, for a failure message.
-fn clip(text: &str, limit: usize) -> String {
+pub(super) fn clip(text: &str, limit: usize) -> String {
     text.chars().take(limit).collect()
 }
 

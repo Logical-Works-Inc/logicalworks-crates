@@ -6,6 +6,8 @@
 //!
 //! Run with `cargo run -p lgwks_std --example quickstart`.
 
+#![forbid(unsafe_code)]
+
 use std::io::Write;
 
 use lgwks_std::{encoding, glob, hex, retry, time};

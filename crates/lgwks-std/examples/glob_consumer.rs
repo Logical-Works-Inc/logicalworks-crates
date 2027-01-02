@@ -1,5 +1,7 @@
 //! Minimal executable consumer of the checked and migration glob APIs.
 
+#![forbid(unsafe_code)]
+
 use std::error::Error;
 use std::io::Write;
 

@@ -27,9 +27,7 @@ pub fn encode(bytes: impl AsRef<[u8]>) -> String {
     // is a reservation that either succeeds early or is corrected by `push`.
     let mut out = String::with_capacity(bytes.len().saturating_mul(2));
     for &byte in bytes {
-        // The high nibble is the top four bits; `char::from` on a `u8` is the
-        // lossless, panic-free widening that the lint-required `as` removal
-        // demands, and every digit `lower_digit` yields is ASCII.
+        // The high nibble is the top four bits; every digit `lower_digit` yields is ASCII.
         out.push(lower_digit(byte >> 4));
         out.push(lower_digit(byte));
     }

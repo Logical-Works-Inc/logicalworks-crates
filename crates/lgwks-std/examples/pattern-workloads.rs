@@ -1,5 +1,7 @@
 //! Matched public API costs for adversarial, literal, and empty-match patterns.
 
+#![forbid(unsafe_code)]
+
 use std::error::Error;
 use std::io::{self, Write};
 use std::time::Instant;

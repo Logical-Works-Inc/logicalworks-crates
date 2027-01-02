@@ -23,6 +23,8 @@
 //!
 //! A failure names its seed.
 
+#![forbid(unsafe_code)]
+
 // Fixtures more than one module uses, declared here once: a file loaded as a
 // module twice is two copies of every type in it, and clippy refuses it. This
 // binary is its own crate root, so it declares what it uses under the names the

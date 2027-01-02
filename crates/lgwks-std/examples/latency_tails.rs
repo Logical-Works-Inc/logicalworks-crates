@@ -23,6 +23,8 @@
 //! `cargo run --release -p lgwks_std --example latency_tails`,
 //! optionally `-- --samples N` (default 4,000).
 
+#![forbid(unsafe_code)]
+
 use std::error::Error;
 use std::hint::black_box;
 use std::io::{self, Write};
