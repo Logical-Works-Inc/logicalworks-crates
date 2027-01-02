@@ -9,6 +9,10 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, VecDeque};
 
+use super::super::list::Collector;
+use super::super::{Access, FileKind, ListLimits, OpenFlags, SymlinkPolicy};
+use super::names::*;
+use super::words::*;
 use super::*;
 use crate::fs::windows::tests::descriptor_at;
 
@@ -606,6 +610,9 @@ mod calls;
 
 /// A new file with the access list of another.
 mod like;
+
+/// A hostile or odd kernel.
+mod strange;
 
 /// The live kernel, for what Unix has no word for.
 #[cfg(not(miri))]

@@ -11,10 +11,18 @@
 //! (work in a held directory).
 //! The compiler no longer refuses `unsafe` anywhere in this crate, so these two
 //! tests are what keep the exception to those six files: the table cannot
-//! drift from the workspace's, and no other source file may write `unsafe`. Linux reaches its kernel through `rustix` and holds none.
+//! drift from the workspace's, and no other source file may write `unsafe`.
+//! Linux reaches its kernel through `rustix` and holds none, so there `src/lib.rs`
+//! has the compiler refuse it, in the library and behind any macro; it does the same
+//! for the doc examples of every system.
+
+#![forbid(unsafe_code)]
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+
+/// The family of ways past this gate, each proven against the compiler.
+mod family;
 
 /// The repository root, two levels above this crate's manifest.
 fn workspace() -> Result<PathBuf, Box<dyn std::error::Error>> {
@@ -92,218 +100,134 @@ fn lint_table_matches_the_workspace_but_for_unsafe() -> Result<(), Box<dyn std::
     Ok(())
 }
 
-/// Every `.rs` file under `dir`, recursively.
-fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
+/// Every file under `dir`, recursively, whatever its name: `#[path]` and `include!`
+/// compile any of them.
+fn every_file(dir: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
     for entry in std::fs::read_dir(dir)? {
         let path = entry?.path();
         if path.is_dir() {
-            rust_files(&path, out)?;
-        } else if path.extension().is_some_and(|extension| extension == "rs") {
+            every_file(&path, out)?;
+        } else {
             out.push(path);
         }
     }
     Ok(())
 }
 
-/// Whether a character can continue a Rust identifier.
-fn is_ident_char(value: char) -> bool {
-    value.is_ascii_alphanumeric() || value == '_'
+/// Whether `line` is a comment and nothing else. One that holds a quote or closes a
+/// block comment may end a string or a comment of the lines before it, with code
+/// behind.
+fn is_prose(line: &str) -> bool {
+    line.trim_start().starts_with("//") && !line.contains('"') && !line.contains("*/")
 }
 
-/// Whether `word` appears exactly at `pos` in `chars`.
-fn matches_at(chars: &[char], pos: usize, word: &str) -> bool {
-    for (offset, wanted) in word.chars().enumerate() {
-        let at = pos.saturating_add(offset);
-        let Some(&got) = chars.get(at) else {
-            return false;
-        };
-        if got != wanted {
-            return false;
-        }
-    }
-    true
-}
-
-/// Whether the `word` at `pos` stands alone, not inside a longer identifier.
-fn stands_alone(chars: &[char], pos: usize, word: &str) -> bool {
-    if !matches_at(chars, pos, word) {
-        return false;
-    }
-    let word_len = word.chars().count();
-    if let Some(prev) = pos.checked_sub(1).and_then(|at| chars.get(at))
-        && is_ident_char(*prev)
-    {
-        return false;
-    }
-    let after = pos.saturating_add(word_len);
-    if let Some(&next) = chars.get(after)
-        && is_ident_char(next)
-    {
-        return false;
-    }
-    true
-}
-
-/// The first position at or past `cursor` that is neither whitespace nor a
-/// comment: the compiler reads `unsafe /* */ {` as `unsafe {`, so the scanner
-/// does too.
-fn past_gap(chars: &[char], mut cursor: usize) -> usize {
-    loop {
-        match (
-            chars.get(cursor).copied(),
-            chars.get(cursor.saturating_add(1)).copied(),
-        ) {
-            (Some(gap), _) if gap.is_whitespace() => cursor = cursor.saturating_add(1),
-            (Some('/'), Some('/')) => {
-                while chars.get(cursor).is_some_and(|&ch| ch != '\n') {
-                    cursor = cursor.saturating_add(1);
-                }
-            }
-            (Some('/'), Some('*')) => {
-                cursor = cursor.saturating_add(2);
-                while chars.get(cursor).is_some()
-                    && !(chars.get(cursor) == Some(&'*')
-                        && chars.get(cursor.saturating_add(1)) == Some(&'/'))
-                {
-                    cursor = cursor.saturating_add(1);
-                }
-                cursor = cursor.saturating_add(2);
-            }
-            _ => return cursor,
-        }
-    }
-}
-
-/// Whether `text` holds `unsafe` followed by an opener, with any whitespace or
-/// comment between, or by a macro fragment (`unsafe $body`) that expands into
-/// one.
-fn has_unsafe_keyword(text: &str) -> bool {
-    let chars: Vec<char> = text.chars().collect();
-    let mut pos: usize = 0;
-    while chars.get(pos).is_some() {
-        if stands_alone(&chars, pos, "unsafe") {
-            let cursor = past_gap(&chars, pos.saturating_add("unsafe".chars().count()));
-            if let Some(&opener) = chars.get(cursor) {
-                if opener == '{' || opener == '$' {
-                    return true;
-                }
-                for word in ["fn", "extern", "impl", "trait"] {
-                    if stands_alone(&chars, cursor, word) {
-                        return true;
-                    }
-                }
-            }
-        }
-        pos = pos.saturating_add(1);
-    }
-    false
-}
-
-/// Whether `text` holds a Rust 2024 unsafe attribute, spelled `#[unsafe(`
-/// with optional whitespace between its parts.
-fn has_unsafe_attribute(text: &str) -> bool {
-    let chars: Vec<char> = text.chars().collect();
-    let mut pos: usize = 0;
-    while let Some(&hash) = chars.get(pos) {
-        if hash != '#' {
-            pos = pos.saturating_add(1);
-            continue;
-        }
-        let mut cursor = pos.saturating_add(1);
-        while let Some(&gap) = chars.get(cursor) {
-            if gap == ' ' || gap == '\t' || gap == '\n' || gap == '\r' {
-                cursor = cursor.saturating_add(1);
-            } else {
-                break;
-            }
-        }
-        if chars.get(cursor) != Some(&'[') {
-            pos = pos.saturating_add(1);
-            continue;
-        }
-        cursor = cursor.saturating_add(1);
-        while let Some(&gap) = chars.get(cursor) {
-            if gap == ' ' || gap == '\t' || gap == '\n' || gap == '\r' {
-                cursor = cursor.saturating_add(1);
-            } else {
-                break;
-            }
-        }
-        if !stands_alone(&chars, cursor, "unsafe") {
-            pos = pos.saturating_add(1);
-            continue;
-        }
-        cursor = cursor.saturating_add("unsafe".chars().count());
-        while let Some(&gap) = chars.get(cursor) {
-            if gap == ' ' || gap == '\t' || gap == '\n' || gap == '\r' {
-                cursor = cursor.saturating_add(1);
-            } else {
-                break;
-            }
-        }
-        if chars.get(cursor) == Some(&'(') {
-            return true;
-        }
-        pos = pos.saturating_add(1);
-    }
-    false
-}
-
-/// Whether `text` opens `unsafe` code: a keyword opener or an attribute.
+/// Whether `text` may write `unsafe` code: the word itself, or the one macro that
+/// needs no keyword, anywhere but in a comment line. What stands beside the word is
+/// not judged, so no spelling hides it.
 fn contains_unsafe_opener(text: &str) -> bool {
-    has_unsafe_keyword(text) || has_unsafe_attribute(text)
-}
-
-/// Whether `text` carries the compiler refusal as a real line.
-///
-/// Only a trimmed line that starts with the attribute counts: the same text
-/// inside a `//` comment names the refusal without asking the compiler for it.
-fn forbids_unsafe(text: &str) -> bool {
-    text.lines().any(|line| {
-        let trimmed = line.trim_start();
-        if trimmed.starts_with("//") {
-            return false;
-        }
-        trimmed.starts_with("#![forbid(unsafe_code)]")
+    text.lines().filter(|line| !is_prose(line)).any(|line| {
+        line.split(|ch: char| !ch.is_alphanumeric() && ch != '_')
+            .any(|word| matches!(word, "unsafe" | "global_asm"))
     })
 }
 
-/// No source or test file of this crate writes `unsafe` except the five named
-/// syscall modules and their own tests, and a file that forbids
-/// `unsafe` code itself is held to that by the compiler.
+/// Whether the compiler refuses `unsafe` in the whole file `text`: the attribute
+/// is its first line of code. Anywhere further down it may be inside a comment, a
+/// string, or an inline module that it covers alone.
+fn forbids_unsafe(text: &str) -> bool {
+    text.lines()
+        .find(|line| !line.is_empty() && !line.starts_with("//"))
+        .is_some_and(|line| line.starts_with("#![forbid(unsafe_code)]"))
+}
+
+/// Whether the file at `path` may write `unsafe`, for itself or in a macro that another
+/// file expands. Bytes that are not UTF-8 are no Rust to the compiler, so how they read
+/// decides nothing.
+fn may_write_unsafe(path: &Path) -> std::io::Result<bool> {
+    let bytes = std::fs::read(path)?;
+    Ok(contains_unsafe_opener(&String::from_utf8_lossy(&bytes)))
+}
+
+/// A folder access whose decisions sit beside its system calls reopens the
+/// `unsafe` file at each change of a decision, as the Windows one did three times in
+/// two weeks. Each file beside that seam is held to safe code by the compiler.
+#[test]
+fn the_decisions_beside_a_syscall_module_are_held_to_safe_code()
+-> Result<(), Box<dyn std::error::Error>> {
+    for partial in [
+        "// #![forbid(unsafe_code)]",
+        "/*\n#![forbid(unsafe_code)]\n*/",
+        "mod inner {\n#![forbid(unsafe_code)]\n}",
+        "#![doc = \"\n#![forbid(unsafe_code)]\n\"]",
+    ] {
+        assert!(!forbids_unsafe(partial), "{partial} covers the file");
+    }
+    let seam = workspace()?.join("crates/lgwks-std/src/fs/capability/windows");
+    let mut beside = Vec::new();
+    for entry in std::fs::read_dir(&seam)? {
+        let path = entry?.path();
+        if path.is_file() && !path.ends_with("tests.rs") {
+            let forbids = forbids_unsafe(&std::fs::read_to_string(&path)?);
+            assert!(forbids, "{} may write unsafe", path.display());
+            beside.push(path);
+        }
+    }
+    let names = seam.join("names.rs");
+    assert!(beside.contains(&names), "the decisions are in {beside:?}");
+    Ok(())
+}
+
+/// No file of this crate writes `unsafe` except the six named syscall modules and their
+/// own tests. The tests that quote it are named here, and the compiler holds each to
+/// safe code.
 #[test]
 fn only_the_named_syscall_modules_use_unsafe() -> Result<(), Box<dyn std::error::Error>> {
     let crate_dir = workspace()?.join("crates/lgwks-std");
     let admitted = [
-        crate_dir.join("src/process/darwin.rs"),
-        crate_dir.join("src/process/darwin/tests.rs"),
-        crate_dir.join("src/process/windows.rs"),
-        crate_dir.join("src/process/windows/tests.rs"),
-        crate_dir.join("src/fs/windows.rs"),
-        crate_dir.join("src/fs/windows/tests.rs"),
-        crate_dir.join("src/process/windows/launch.rs"),
-        crate_dir.join("src/process/windows/launch/tests.rs"),
-        crate_dir.join("src/process/windows/sandbox.rs"),
-        crate_dir.join("src/process/windows/sandbox/tests.rs"),
-        crate_dir.join("src/fs/capability/windows.rs"),
-        crate_dir.join("src/fs/capability/windows/tests.rs"),
-    ];
+        "process/darwin",
+        "process/windows",
+        "process/windows/launch",
+        "process/windows/sandbox",
+        "fs/windows",
+        "fs/capability/windows",
+    ]
+    .map(|module| crate_dir.join("src").join(module));
+    let (modules, tests) = (
+        admitted
+            .each_ref()
+            .map(|module| module.with_extension("rs")),
+        admitted.each_ref().map(|module| module.join("tests.rs")),
+    );
     let mut files = Vec::new();
-    rust_files(&crate_dir.join("src"), &mut files)?;
-    rust_files(&crate_dir.join("tests"), &mut files)?;
+    every_file(&crate_dir, &mut files)?;
     assert!(
         files.len() > 20,
         "the crate's sources were walked: {}",
         files.len()
     );
     let mut offenders = Vec::new();
-    for file in files.iter().filter(|file| !admitted.contains(file)) {
-        // This file names the spellings it looks for, as data.
-        if file.ends_with("tests/it/unsafe_boundary.rs") {
+    for file in files
+        .iter()
+        .filter(|file| !modules.contains(file) && !tests.contains(file))
+    {
+        let inside = file.strip_prefix(&crate_dir)?;
+        if ["Cargo.toml", "INVARIANTS.md", "target"]
+            .iter()
+            .any(|plain| inside.starts_with(plain))
+        {
             continue;
         }
-        let text = std::fs::read_to_string(file)?;
-        if !forbids_unsafe(&text) && contains_unsafe_opener(&text) {
+        let quotes = [
+            "tests/codec_contract.rs",
+            "tests/glob_allocation.rs",
+            "tests/http_alloc.rs",
+            "tests/it/unsafe_boundary.rs",
+            "tests/it/unsafe_boundary",
+        ]
+        .iter()
+        .any(|quoting| inside.starts_with(quoting));
+        let refused = quotes && forbids_unsafe(&std::fs::read_to_string(file)?);
+        if !refused && may_write_unsafe(file)? {
             offenders.push(file.display().to_string());
         }
     }
@@ -311,15 +235,16 @@ fn only_the_named_syscall_modules_use_unsafe() -> Result<(), Box<dyn std::error:
         offenders.is_empty(),
         "unsafe outside the six syscall modules: {offenders:?}"
     );
-    let darwin = std::fs::read_to_string(&admitted[0])?;
+    let [darwin, windows @ ..] = modules;
+    let darwin = std::fs::read_to_string(darwin)?;
     assert!(
         darwin.contains("unsafe extern \"C\""),
         "the admitted macOS module is the one that declares the syscall"
     );
-    for module in [&admitted[2], &admitted[4], &admitted[6], &admitted[8]] {
-        let windows = std::fs::read_to_string(module)?;
+    for module in windows {
+        let text = std::fs::read_to_string(&module)?;
         assert_eq!(
-            windows.matches("unsafe extern \"system\" {").count(),
+            text.matches("unsafe extern \"system\" {").count(),
             1,
             "each admitted Windows module declares its calls in one block: {}",
             module.display()
@@ -415,7 +340,10 @@ fn a_comment_or_a_macro_fragment_after_unsafe_still_opens_a_block() {
         assert!(contains_unsafe_opener(text), "{why}: {text}");
     }
     assert!(
-        !contains_unsafe_opener("/// Callers stay in safe code; unsafe /* x */ is refused."),
-        "the word before a plain word opens nothing"
+        !contains_unsafe_opener("/// Callers stay in safe code; unsafe is refused."),
+        "a comment line opens nothing"
     );
+    for hidden in ["let s = \"\n// \"; unsafe {}", "/*\n// */ unsafe {}"] {
+        assert!(contains_unsafe_opener(hidden), "code behind: {hidden}");
+    }
 }

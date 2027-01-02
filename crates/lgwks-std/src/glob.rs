@@ -130,8 +130,7 @@ pub(super) enum Token {
 
 /// A reusable, validated glob pattern.
 ///
-/// Pattern storage is O(M), including the token list and compiled class
-/// intervals. A caller that matches many paths should retain this value and a
+/// It stores the token list and the compiled class intervals. A caller that matches many paths should retain this value and a
 /// [`GlobScratch`] to amortize compilation and matching allocations.
 ///
 /// # Sharing one pattern across threads
@@ -218,8 +217,8 @@ impl GlobPattern {
         scratch.match_path(self, path)
     }
 
-    /// Returns the number of compiled tokens: the `O(M)` pattern storage,
-    /// reported apart from the `O(N)` matching scratch.
+    /// Returns the number of compiled tokens: the pattern storage, reported
+    /// apart from the matching scratch.
     #[must_use]
     pub const fn token_count(&self) -> usize {
         self.tokens.len()
@@ -228,7 +227,7 @@ impl GlobPattern {
 
 /// Reusable matching memory owned by the caller.
 ///
-/// Its buffers are O(N): Unicode scalar indexing plus two rolling DP rows.
+/// Its buffers follow the path: Unicode scalar indexing plus two rolling DP rows.
 /// Reusing it avoids allocating a row for each token or retaining path state in
 /// the compiled pattern.
 #[derive(Debug, Default)]
@@ -255,8 +254,8 @@ impl GlobScratch {
         }
     }
 
-    /// Returns the retained capacity of the scalar index, in scalars: `O(N)` in
-    /// the path's scalar count and the largest buffer the scratch owns.
+    /// Returns the retained capacity of the scalar index, in scalars: the
+    /// largest buffer the scratch owns.
     #[must_use]
     pub fn scalar_capacity(&self) -> usize {
         self.scalars.capacity()
@@ -277,7 +276,7 @@ impl GlobScratch {
     }
 
     /// Returns the total retained capacity across all three buffers, apart from
-    /// the pattern's own `O(M)` storage ([`GlobPattern::token_count`]).
+    /// the pattern's own storage ([`GlobPattern::token_count`]).
     #[must_use]
     pub fn storage_bytes(&self) -> usize {
         self.scalars
@@ -673,7 +672,7 @@ fn step_slash_double_star_slash(path: &[char], previous: &[u8], next: &mut [u8],
 /// This one-call convenience function retains the old behavior: `?` and
 /// classes consume one Unicode scalar, `*` stops at `/`, `**` may cross `/`,
 /// unmatched `[` is literal, and `**` may occur within a component. It compiles
-/// O(M) pattern storage and allocates O(N) scratch. For repeated matches, use
+/// the pattern and allocates scratch on each call. For repeated matches, use
 /// [`GlobPattern`] and reuse [`GlobScratch`].
 #[must_use]
 pub fn matches(pattern: &str, path: &str) -> bool {
