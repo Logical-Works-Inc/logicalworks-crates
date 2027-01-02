@@ -19,7 +19,15 @@ const SECRET: &str = "hunter2secret";
 fn sim_a_proxy_port_past_the_last_port_is_refused_never_redirected() -> Outcome {
     let mut broken = Vec::new();
     for variable in ["HTTP_PROXY", "ALL_PROXY"] {
-        for port in ["65536", "70000", "99999", "4294967377", "3128x", "-1"] {
+        for port in [
+            "65536",
+            "99999",
+            "4294967377",
+            "3128x",
+            "-1",
+            "3128/path",
+            "3128?x",
+        ] {
             let proxy = format!("http://me:{SECRET}@127.0.0.1:{port}");
             let said = child(&[(variable, &proxy)], &["http://service.example.test/"])?;
             let refused = matches!(
@@ -32,7 +40,7 @@ fn sim_a_proxy_port_past_the_last_port_is_refused_never_redirected() -> Outcome 
         }
     }
     // No port, or an empty one, still means the default port: the variable is not at fault.
-    for written in ["", ":"] {
+    for written in ["", ":", "/", ":/"] {
         let proxy = format!("http://me:{SECRET}@127.0.0.1{written}");
         let said = child(&[("HTTP_PROXY", &proxy)], &["http://service.example.test/"])?;
         if said.len() != 1 || said.iter().any(|line| line.contains("HTTP_PROXY")) {

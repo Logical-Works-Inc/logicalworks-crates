@@ -39,7 +39,8 @@ pub enum Proxy {
     /// Hops go through the proxy `HTTPS_PROXY`, `HTTP_PROXY` or `ALL_PROXY`
     /// names for their scheme, except a loopback target or one `NO_PROXY`
     /// names. For an egress site that must reach the internet through a
-    /// corporate proxy; refused beside an address rule or lookup. A hop whose
+    /// corporate proxy, written `scheme://user:password@host:port` with the
+    /// user and password percent-encoded; refused beside an address rule or lookup. A hop whose
     /// proxy is SOCKS is refused.
     Environment,
 }
@@ -48,6 +49,9 @@ pub enum Proxy {
 const HTTPS_VARIABLES: [&str; 4] = ["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"];
 /// The variables an http hop's proxy is read from, first set wins.
 const HTTP_VARIABLES: [&str; 4] = ["HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"];
+/// What a proxy value that ureq reads only in part is refused with.
+const WRITTEN_WRONG: &str = "is not scheme://user:password@host:port; the port is at most \
+    65535, and a / ? # or @ in the password is written %2F %3F %23 or %40";
 /// The variables that name hosts which go direct.
 const BYPASS_VARIABLES: [&str; 2] = ["NO_PROXY", "no_proxy"];
 
@@ -202,11 +206,8 @@ fn proxy_named(
         return Ok(None);
     };
     let built = match ureq::Proxy::new(&value) {
-        Ok(proxy) if port_is_lost(&proxy) => {
-            let refusal = Err(refused(
-                &name,
-                "gives a port that is not a number up to 65535",
-            ));
+        Ok(proxy) if !is_read_whole(&value, &proxy) => {
+            let refusal = Err(refused(&name, WRITTEN_WRONG));
             #[cfg(feature = "trace")]
             crate::trace::debug!(error = ?refusal.as_ref().err(), "proxy_named: returning an error to the caller");
             return refusal;
@@ -219,18 +220,25 @@ fn proxy_named(
     }
 }
 
-/// Whether `proxy` was written with a port ureq cannot read. ureq then dials the
-/// scheme's default port, and whoever listens there is sent the password.
-fn port_is_lost(proxy: &ureq::Proxy) -> bool {
+/// Whether ureq read `proxy` from the whole of `value`: a scheme, an authority and
+/// at most a closing slash. It drops what it cannot read, so `me:12/x@proxy` names
+/// the host `me`, and a port past 65535 becomes the scheme's default. The password
+/// then goes to a host nobody named.
+fn is_read_whole(value: &str, proxy: &ureq::Proxy) -> bool {
     let Some(authority) = proxy.uri().authority() else {
         return false;
     };
-    let written = match authority.as_str().rsplit_once('@') {
-        Some((_, host_and_port)) => host_and_port,
+    let written = match value.split_once("://") {
+        Some((_, rest)) => rest,
+        None => value,
+    };
+    let host_and_port = match authority.as_str().rsplit_once('@') {
+        Some((_, after)) => after,
         None => authority.as_str(),
     };
-    let bare = matches!(written.strip_prefix(authority.host()), Some("" | ":"));
-    !bare && authority.port_u16().is_none()
+    let no_port = matches!(host_and_port.strip_prefix(authority.host()), Some("" | ":"));
+    matches!(written.strip_prefix(authority.as_str()), Some("" | "/"))
+        && (no_port || authority.port_u16().is_some())
 }
 
 /// `proxy`, set to open a `CONNECT` tunnel for an http target too. ureq forwards

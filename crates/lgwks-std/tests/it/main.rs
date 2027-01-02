@@ -110,6 +110,7 @@ mod sim_http;
 mod sim_http_address;
 mod sim_http_pool;
 mod sim_http_proxy;
+mod sim_http_proxy_fat_finger;
 mod sim_http_proxy_routes;
 mod sim_http_proxy_stories;
 mod sim_http_proxy_tunnel;
