@@ -15,7 +15,7 @@ use super::children::{Children, Launch, forget_launched_crate, inherited_env};
 use super::toml_subset::{Table, list, raw, text};
 use super::{
     Context, GateError, LaneResult, Status, Verdict, builtins, fail, invariants, prove, runners,
-    skill_hygiene, tables_of, toolchain_latest,
+    skill_hygiene, tables_of, toolchain_latest, unsafe_boundary,
 };
 
 /// The lane table, relative to the repository root.
@@ -334,6 +334,7 @@ pub(super) fn run_builtin(name: &str, context: &Context<'_>) -> Result<Verdict, 
         "readme-quickstart" => builtins::readme_quickstart(context),
         "skill-hygiene" => skill_hygiene::skill_hygiene(context),
         "debug-e2e" => runners::debug_e2e(context),
+        "unsafe-boundary" => Ok(unsafe_boundary::unsafe_boundary(context)),
         _ => Ok(Verdict {
             code: 2,
             detail: format!("unknown builtin {name:?}"),

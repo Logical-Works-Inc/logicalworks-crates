@@ -21,6 +21,8 @@
 //! cargo run --locked --release -p lgwks_std --features legacy --example legacy_bench -- --out /tmp/legacy --access tests/fixtures/access/testPromotionV2007.accdb
 //! ```
 
+#![forbid(unsafe_code)]
+
 use std::error::Error;
 use std::io::Write;
 use std::path::{Path, PathBuf};

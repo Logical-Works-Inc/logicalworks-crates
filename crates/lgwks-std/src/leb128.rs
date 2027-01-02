@@ -313,8 +313,7 @@ fn decode_u32_byte(
     *result |= chunk << shift;
     if (byte & 0x80) == 0 {
         check_minimal_u32(index, byte)?;
-        // `index` indexes the input, so it stays below `isize::MAX`; the
-        // saturating increment cannot saturate and keeps the path panic-free.
+        // `index` indexes the input, so it stays below `isize::MAX`.
         Ok(Some(index.saturating_add(1)))
     } else {
         Ok(None)

@@ -527,6 +527,17 @@ CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER="" MIRIFLAGS=-Zmiri-strict-provenance xargs 
 ci_step = "Prove the unsafe seams under Miri"
 needs = ["bin:rustup"]
 
+# INV-STD-UNSAFE-1: the compiler names each file of lgwks_std that holds `unsafe` on macOS
+# and Windows, and the lane refuses a list that is not the admitted modules. A test that
+# read the source text missed a macro, a doc example and a file of another name (#1499).
+[[lane]]
+id = "unsafe-boundary"
+surfaces = "local ci"
+required = true
+builtin = "unsafe-boundary"
+ci_step = "The compiler finds unsafe in the admitted modules alone"
+needs = ["bin:rustup"]
+
 [[lane]]
 id = "doc-tests"
 group = "workspace"

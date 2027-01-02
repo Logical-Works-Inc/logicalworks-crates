@@ -1,5 +1,7 @@
 #![doc = include_str!("lexicon.md")]
 #![cfg_attr(docsrs, feature(doc_cfg))]
+#![cfg_attr(not(any(windows, target_os = "macos")), forbid(unsafe_code))]
+#![doc(test(attr(forbid(unsafe_code))))]
 //! Zero-config primitives that replace a dozen crates.
 //!
 //! Every module is a single-import, single-call primitive (hex, base64,
@@ -74,6 +76,7 @@ extern crate self as lgwks_std;
 /// A build script's input digest and checked cargo directives (feature `build`).
 #[cfg(feature = "build")]
 #[doc(hidden)]
+#[forbid(unsafe_code)]
 pub mod build;
 /// Single-import encoding primitives: base64 and percent-encoding.
 #[doc(hidden)]
@@ -88,6 +91,7 @@ pub mod glob;
 // The module's doc lives in `hash.rs` alone.
 #[cfg(feature = "hash")]
 #[doc(hidden)]
+#[forbid(unsafe_code)]
 pub mod hash;
 /// Hex encode and decode.
 #[doc(hidden)]
@@ -95,6 +99,7 @@ pub mod hex;
 /// Blocking HTTP exchange with strict URL validation (feature `http`).
 #[cfg(feature = "http")]
 #[doc(hidden)]
+#[forbid(unsafe_code)]
 pub mod http;
 /// UUID generation and parsing (feature `random`).
 #[cfg(feature = "random")]
@@ -145,6 +150,7 @@ mod serde_facade;
 /// Detached ed25519 seals over domain-separated records (feature `sign`).
 #[cfg(feature = "sign")]
 #[doc(hidden)]
+#[forbid(unsafe_code)]
 pub mod sign;
 /// Pure, replaceable similarity metrics and weighted composition.
 #[doc(hidden)]

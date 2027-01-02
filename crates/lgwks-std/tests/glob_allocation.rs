@@ -13,6 +13,7 @@
 //! word (65 states) falls back to the rolling rows, and there a warmed match
 //! is zero and a longer path costs one resize per buffer.
 
+#![forbid(unsafe_code)]
 // The probe is its own downstream package with its own feature list, so the
 // run's features cannot change its result: it runs once under `full`, not once
 // per per-feature run.
@@ -20,7 +21,6 @@
 // The probe's `unsafe` is text this file writes out, never code it compiles;
 // the crate's lint table admits `unsafe` for the darwin syscall module only,
 // so this file says so itself (#345).
-#![forbid(unsafe_code)]
 
 #[path = "support/consumer_probe.rs"]
 mod consumer_probe;

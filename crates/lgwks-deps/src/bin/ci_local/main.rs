@@ -75,6 +75,7 @@ mod time;
 #[path = "../shared/toml_subset.rs"]
 mod toml_subset;
 mod toolchain_latest;
+mod unsafe_boundary;
 mod workspace_defaults;
 
 #[cfg(all(test, unix))]

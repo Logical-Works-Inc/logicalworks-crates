@@ -16,6 +16,8 @@
 //! hash --example digest_timing`, optionally `-- --samples N` (per class,
 //! default 1,000,000) and `--json`.
 
+#![forbid(unsafe_code)]
+
 use std::error::Error;
 use std::hint::black_box;
 use std::io::{self, Write};

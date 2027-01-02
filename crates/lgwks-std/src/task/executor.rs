@@ -219,9 +219,7 @@ pub async fn join_all_boxed<F: Future + ?Sized>(
         }
         if remaining == 0 {
             // `remaining` falls by one exactly when a slot's output is filled,
-            // so zero means every output slot was filled. `flatten` therefore
-            // drops nothing; it is the panic-free spelling of the invariant,
-            // and it keeps the result the same length as the input.
+            // so zero means every output slot was filled and `flatten` drops none.
             Poll::Ready(done.drain(..).flatten().collect())
         } else {
             Poll::Pending

@@ -6,6 +6,8 @@
 //! Tests that must own their process stay separate binaries beside this
 //! directory; the crate's Cargo.toml or the PR names each and why.
 
+#![forbid(unsafe_code)]
+
 // Fixtures more than one module uses, declared here once: a file loaded as
 // a module twice is two copies of every type in it, and clippy refuses it.
 // Each is compiled when any module that uses it is, and those modules

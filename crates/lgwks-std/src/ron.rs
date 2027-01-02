@@ -8,7 +8,7 @@
 
 pub use serde::{self, Deserialize, Serialize};
 
-/// The encoder's error, as the functions above return it.
+/// The encoder's error, as [`to_string`] returns it.
 ///
 /// Re-exported because a facade that returns a type has to let a caller name
 /// it. Without this the type is reachable only as `ron::Error` through a crate
