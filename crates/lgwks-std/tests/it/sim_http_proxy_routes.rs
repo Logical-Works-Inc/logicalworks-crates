@@ -41,7 +41,7 @@ fn sim_http_proxy_routes_child() -> Outcome {
 }
 
 /// The child's verdict per URL under exactly these proxy variables.
-fn child(variables: &[(&str, &str)], targets: &[&str]) -> std::io::Result<Vec<String>> {
+pub(crate) fn child(variables: &[(&str, &str)], targets: &[&str]) -> std::io::Result<Vec<String>> {
     let mut command = Command::new(std::env::current_exe()?);
     command
         .args([
@@ -66,7 +66,7 @@ fn child(variables: &[(&str, &str)], targets: &[&str]) -> std::io::Result<Vec<St
 }
 
 /// One request head, or `None` at the end of the connection.
-fn head(reader: &mut BufReader<TcpStream>) -> std::io::Result<Option<String>> {
+pub(crate) fn head(reader: &mut BufReader<TcpStream>) -> std::io::Result<Option<String>> {
     let mut seen = String::new();
     while !seen.ends_with("\r\n\r\n") {
         if reader.read_line(&mut seen)? == 0 {
@@ -104,7 +104,7 @@ fn serve(stream: TcpStream) -> std::io::Result<Heads> {
 }
 
 /// Run `act` while `listener` serves; return what each connection carried.
-fn served<T>(
+pub(crate) fn served<T>(
     listener: &TcpListener,
     act: impl FnOnce() -> std::io::Result<T>,
 ) -> Result<(T, Vec<Heads>), Box<dyn std::error::Error>> {
