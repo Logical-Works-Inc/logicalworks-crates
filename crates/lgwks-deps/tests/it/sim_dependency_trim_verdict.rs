@@ -38,7 +38,7 @@ fn restore_condition() -> Result<String, Failure> {
         .find_map(|line| line.trim().strip_prefix("if: "));
     match found {
         Some(expression) => Ok(expression.to_owned()),
-        None => Err("the restore step has no condition".into()),
+        None => refuse("the restore step has no condition"),
     }
 }
 
