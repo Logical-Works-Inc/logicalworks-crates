@@ -611,6 +611,9 @@ mod calls;
 /// A new file with the access list of another.
 mod like;
 
+/// A hostile or odd kernel.
+mod strange;
+
 /// The live kernel, for what Unix has no word for.
 #[cfg(not(miri))]
 mod live;

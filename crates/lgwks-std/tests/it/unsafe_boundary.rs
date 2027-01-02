@@ -254,18 +254,13 @@ fn contains_unsafe_opener(text: &str) -> bool {
     has_unsafe_keyword(text) || has_unsafe_attribute(text)
 }
 
-/// Whether `text` carries the compiler refusal as a real line.
-///
-/// Only a trimmed line that starts with the attribute counts: the same text
-/// inside a `//` comment names the refusal without asking the compiler for it.
+/// Whether the compiler refuses `unsafe` in the whole file `text`: the attribute
+/// stands before its first item. Further down it may be in a comment, or in an
+/// inline module that it covers alone.
 fn forbids_unsafe(text: &str) -> bool {
-    text.lines().any(|line| {
-        let trimmed = line.trim_start();
-        if trimmed.starts_with("//") {
-            return false;
-        }
-        trimmed.starts_with("#![forbid(unsafe_code)]")
-    })
+    text.lines()
+        .take_while(|line| line.is_empty() || line.starts_with("//") || line.starts_with("#!["))
+        .any(|line| line.starts_with("#![forbid(unsafe_code)]"))
 }
 
 /// A folder access whose decisions sit beside its system calls reopens the
@@ -274,6 +269,13 @@ fn forbids_unsafe(text: &str) -> bool {
 #[test]
 fn the_decisions_beside_a_syscall_module_are_held_to_safe_code()
 -> Result<(), Box<dyn std::error::Error>> {
+    for partial in [
+        "// #![forbid(unsafe_code)]",
+        "/*\n#![forbid(unsafe_code)]\n*/",
+        "mod inner {\n#![forbid(unsafe_code)]\n}",
+    ] {
+        assert!(!forbids_unsafe(partial), "{partial} covers the file");
+    }
     let seam = workspace()?.join("crates/lgwks-std/src/fs/capability/windows");
     let mut beside = Vec::new();
     for entry in std::fs::read_dir(&seam)? {
