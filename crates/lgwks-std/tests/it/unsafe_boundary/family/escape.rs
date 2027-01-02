@@ -30,7 +30,7 @@ impl Planted {
         let ran = Command::new("rustc")
             .args(["--crate-type=lib", "--edition=2024", "--crate-name=probe"])
             .args(["--emit=metadata", "-o"])
-            .arg(self.0.join("probe.rmeta"))
+            .arg(self.0.with_extension("rmeta"))
             .args(flags)
             .arg(self.0.join("src/lib.rs"))
             .output()?;
@@ -40,7 +40,7 @@ impl Planted {
     /// Whether the gate, walking this crate as it walks its own, names any file.
     fn gate_names_a_file(&self) -> Result<bool, Box<dyn std::error::Error>> {
         let mut files = Vec::new();
-        every_file(&self.0.join("src"), &mut files)?;
+        every_file(&self.0, &mut files)?;
         for file in files {
             if may_write_unsafe(&file)? {
                 return Ok(true);
@@ -52,7 +52,13 @@ impl Planted {
 
 impl Drop for Planted {
     fn drop(&mut self) {
-        if let Err(error) = std::fs::remove_dir_all(&self.0) {
+        let built = self.0.with_extension("rmeta");
+        let unbuilt = if built.exists() {
+            std::fs::remove_file(&built)
+        } else {
+            Ok(())
+        };
+        if let Err(error) = unbuilt.and(std::fs::remove_dir_all(&self.0)) {
             assert!(std::thread::panicking(), "the planted crate stays: {error}");
         }
     }

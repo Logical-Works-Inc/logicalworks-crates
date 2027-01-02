@@ -123,8 +123,7 @@ fn is_prose(line: &str) -> bool {
 
 /// Whether `text` may write `unsafe` code: the word itself, or the one macro that
 /// needs no keyword, anywhere but in a comment line. What stands beside the word is
-/// not judged, so no spelling hides it; a file that only quotes it says so with the
-/// refusal [`forbids_unsafe`] reads.
+/// not judged, so no spelling hides it.
 fn contains_unsafe_opener(text: &str) -> bool {
     text.lines().filter(|line| !is_prose(line)).any(|line| {
         line.split(|ch: char| !ch.is_alphanumeric() && ch != '_')
@@ -141,12 +140,12 @@ fn forbids_unsafe(text: &str) -> bool {
         .is_some_and(|line| line.starts_with("#![forbid(unsafe_code)]"))
 }
 
-/// Whether the file at `path` may write `unsafe` with nothing to refuse it. Bytes that
-/// are not UTF-8 are no Rust to the compiler, so how they read decides nothing.
+/// Whether the file at `path` may write `unsafe`, for itself or in a macro that another
+/// file expands. Bytes that are not UTF-8 are no Rust to the compiler, so how they read
+/// decides nothing.
 fn may_write_unsafe(path: &Path) -> std::io::Result<bool> {
     let bytes = std::fs::read(path)?;
-    let text = String::from_utf8_lossy(&bytes);
-    Ok(!forbids_unsafe(&text) && contains_unsafe_opener(&text))
+    Ok(contains_unsafe_opener(&String::from_utf8_lossy(&bytes)))
 }
 
 /// A folder access whose decisions sit beside its system calls reopens the
@@ -178,9 +177,9 @@ fn the_decisions_beside_a_syscall_module_are_held_to_safe_code()
     Ok(())
 }
 
-/// No source, test or example file of this crate writes `unsafe` except the six named
-/// syscall modules and their own tests, and a file that forbids
-/// `unsafe` code itself is held to that by the compiler.
+/// No file of this crate writes `unsafe` except the six named syscall modules and their
+/// own tests. The tests that quote it are named here, and the compiler holds each to
+/// safe code.
 #[test]
 fn only_the_named_syscall_modules_use_unsafe() -> Result<(), Box<dyn std::error::Error>> {
     let crate_dir = workspace()?.join("crates/lgwks-std");
@@ -200,9 +199,7 @@ fn only_the_named_syscall_modules_use_unsafe() -> Result<(), Box<dyn std::error:
         admitted.each_ref().map(|module| module.join("tests.rs")),
     );
     let mut files = Vec::new();
-    for walked in ["src", "tests", "examples"] {
-        every_file(&crate_dir.join(walked), &mut files)?;
-    }
+    every_file(&crate_dir, &mut files)?;
     assert!(
         files.len() > 20,
         "the crate's sources were walked: {}",
@@ -213,7 +210,24 @@ fn only_the_named_syscall_modules_use_unsafe() -> Result<(), Box<dyn std::error:
         .iter()
         .filter(|file| !modules.contains(file) && !tests.contains(file))
     {
-        if may_write_unsafe(file)? {
+        let inside = file.strip_prefix(&crate_dir)?;
+        if ["Cargo.toml", "INVARIANTS.md", "target"]
+            .iter()
+            .any(|plain| inside.starts_with(plain))
+        {
+            continue;
+        }
+        let quotes = [
+            "tests/codec_contract.rs",
+            "tests/glob_allocation.rs",
+            "tests/http_alloc.rs",
+            "tests/it/unsafe_boundary.rs",
+            "tests/it/unsafe_boundary",
+        ]
+        .iter()
+        .any(|quoting| inside.starts_with(quoting));
+        let refused = quotes && forbids_unsafe(&std::fs::read_to_string(file)?);
+        if !refused && may_write_unsafe(file)? {
             offenders.push(file.display().to_string());
         }
     }

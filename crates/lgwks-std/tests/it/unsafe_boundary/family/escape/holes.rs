@@ -5,6 +5,9 @@ use std::process::Command;
 
 use super::{Outcome, Planted};
 
+/// The holes left once the compiler is asked about each of the above.
+mod worst_day;
+
 /// The refusals at the head of this crate's own `src/lib.rs`, so a case is judged
 /// by the lines that ship.
 fn shipped_refusals() -> std::io::Result<String> {
@@ -65,39 +68,6 @@ fn a_macro_cannot_carry_unsafe_into_the_library() -> Outcome {
             planted.write("lib.rs", &lib)?;
             let (built, said) = planted.rustc(&[])?;
             assert_eq!(built, builds, "{lib} {body} {said}");
-        }
-    }
-    Ok(())
-}
-
-// Story: someone adds `build.rs` or a bench beside `src`, where the walk of
-// `src`, `tests` and `examples` never looks.
-#[test]
-fn no_rust_outside_the_walked_folders_writes_unsafe() -> Outcome {
-    let crate_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    let mut files = Vec::new();
-    for entry in std::fs::read_dir(crate_dir)? {
-        let path = entry?.path();
-        let name = path.file_name().ok_or("an entry has no name")?;
-        if ["src", "tests", "examples", "target"]
-            .iter()
-            .any(|skipped| name == *skipped)
-        {
-            continue;
-        }
-        if path.is_dir() {
-            super::super::super::every_file(&path, &mut files)?;
-        } else {
-            files.push(path);
-        }
-    }
-    for file in files {
-        if file.extension().is_some_and(|extension| extension == "rs") {
-            assert!(
-                !super::super::super::may_write_unsafe(&file)?,
-                "unwalked: {}",
-                file.display()
-            );
         }
     }
     Ok(())
