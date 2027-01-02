@@ -23,6 +23,7 @@
 //! ci-local --receipt       also write evidence/ci-local-*.md
 //! ci-local --jobs 1        one lane at a time, output streamed
 //! ci-local --root PATH     gate another checkout
+//! ci-local --bump-rust VERSION DIGEST  move the release Rust, and gate nothing
 //! ```
 //!
 //! How a multi-lane run is scheduled, and why (the gate must finish in under five
@@ -65,6 +66,7 @@ mod redirecting_env;
 mod runners;
 #[path = "../shared/rust_code.rs"]
 mod rust_code;
+mod rust_release;
 mod scratch;
 mod skill_hygiene;
 mod test_gated;
@@ -314,6 +316,8 @@ struct Options {
     receipt: bool,
     /// How many groups run at once; `None` for all.
     jobs: Option<usize>,
+    /// The Rust version and image digest to move the tree to.
+    bump: Option<(String, String)>,
 }
 
 /// The value after a flag.
@@ -336,6 +340,7 @@ fn parse_options(arguments: &[String]) -> Result<Options, GateError> {
         list: false,
         receipt: false,
         jobs: None,
+        bump: None,
     };
     let mut remaining = arguments.iter();
     while let Some(argument) = remaining.next() {
@@ -345,6 +350,10 @@ fn parse_options(arguments: &[String]) -> Result<Options, GateError> {
             "--receipt" => options.receipt = true,
             "--root" => options.root = PathBuf::from(flag_value(&mut remaining, "--root")?),
             "--lane" => options.lanes.push(flag_value(&mut remaining, "--lane")?),
+            "--bump-rust" => {
+                let version = flag_value(&mut remaining, "--bump-rust")?;
+                options.bump = Some((version, flag_value(&mut remaining, "--bump-rust")?));
+            }
             "--jobs" => {
                 let text = flag_value(&mut remaining, "--jobs")?;
                 match text.parse::<usize>() {
@@ -518,6 +527,23 @@ fn write_receipt(
     }
 }
 
+/// Moves the release Rust and names each file it wrote.
+fn bump_rust(root: &Path, version: &str, digest: &str, console: &Console) -> u8 {
+    match rust_release::bump(root, version, digest) {
+        Ok(written) => {
+            for path in &written {
+                console.say(&format!("{}", path.display()));
+            }
+            console.say(&format!("{} files moved to Rust {version}", written.len()));
+            0
+        }
+        Err(error) => {
+            console.warn(&format!("ci-local: {error}"));
+            2
+        }
+    }
+}
+
 /// Runs the gate with `arguments` and reports to `console`; the code is the exit status.
 pub(crate) fn run(arguments: &[String], console: &Console) -> u8 {
     let options = match parse_options(arguments) {
@@ -534,6 +560,9 @@ pub(crate) fn run(arguments: &[String], console: &Console) -> u8 {
             return 2;
         }
     };
+    if let Some((ref version, ref digest)) = options.bump {
+        return bump_rust(&root, version, digest, console);
+    }
     let manifest = match load_lanes(&root) {
         Ok(manifest) => manifest,
         Err(error) => {

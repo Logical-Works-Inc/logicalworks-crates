@@ -316,6 +316,23 @@ mod sim_rename_majors;
 mod sim_requirements_pages;
 #[cfg(feature = "lgwks")]
 mod sim_retire;
+/// A chatty registry client, a forged pin move, and a lost reply at every call.
+#[cfg(unix)]
+mod sim_rust_release_adversary;
+/// A new stable Rust moved through the tree and queued with no person.
+#[cfg(unix)]
+mod sim_rust_release_bump;
+/// The same bump and job under failed writes, odd spellings and a dropped merge.
+#[cfg(unix)]
+mod sim_rust_release_bump_hostile;
+/// A Windows checkout, a rebuilt image, a 502 and a reordered channel file.
+#[cfg(unix)]
+mod sim_rust_release_bump_stories;
+/// Words that spell the release and are no pin, and changes nobody can see.
+#[cfg(unix)]
+mod sim_rust_release_bystanders;
+#[cfg(unix)]
+mod sim_rust_release_jobs;
 mod sim_secrets_family;
 mod sim_secrets_stories;
 mod sim_seed_draws;
