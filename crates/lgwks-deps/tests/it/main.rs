@@ -322,6 +322,9 @@ mod sim_rust_release_bump;
 /// The same bump and job under failed writes, odd spellings and a dropped merge.
 #[cfg(unix)]
 mod sim_rust_release_bump_hostile;
+/// A Windows checkout, a rebuilt image, a 502 and a reordered channel file.
+#[cfg(unix)]
+mod sim_rust_release_bump_stories;
 mod sim_secrets_family;
 mod sim_secrets_stories;
 mod sim_seed_draws;

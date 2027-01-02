@@ -8,6 +8,7 @@ use std::path::Path;
 use std::process::Command;
 
 use crate::ci_two_speed::step_body;
+use crate::retired_names::tracked;
 use crate::sim_toolchain_gate::Tree;
 use crate::toolchain_box::{Scratch, TestResult, read, repo};
 
@@ -15,7 +16,7 @@ use crate::toolchain_box::{Scratch, TestResult, read, repo};
 type Files = BTreeMap<String, Vec<u8>>;
 
 /// The release the committed lane table names, and the next minor.
-fn releases() -> Result<(String, String), Box<dyn Error>> {
+pub(crate) fn releases() -> Result<(String, String), Box<dyn Error>> {
     let table = read("scripts/gate-lanes.toml")?;
     let old = table
         .lines()
@@ -27,27 +28,13 @@ fn releases() -> Result<(String, String), Box<dyn Error>> {
     Ok((old.to_owned(), format!("{major}.{next}.0")))
 }
 
-/// The paths git tracks in this repository.
-fn tracked() -> Result<Vec<String>, Box<dyn Error>> {
-    let listed = Command::new("git")
-        .arg("-C")
-        .arg(repo())
-        .args(["ls-files", "-z"])
-        .output()?;
-    assert!(listed.status.success(), "git ls-files failed");
-    Ok(String::from_utf8(listed.stdout)?
-        .split_terminator('\0')
-        .map(str::to_owned)
-        .collect())
-}
-
 /// Whether a tracked file is a record or a test, which may name any release.
 fn is_history(rel: &str) -> bool {
     rel.starts_with("evidence/") || rel.contains("/tests/") || rel == "Cargo.lock"
 }
 
 /// A copy of every file a bump or a person would call a pin of `old`.
-fn pinned_tree(case: &str, old: &str) -> Result<(Tree, Vec<String>), Box<dyn Error>> {
+pub(crate) fn pinned_tree(case: &str, old: &str) -> Result<(Tree, Vec<String>), Box<dyn Error>> {
     let tree = Tree::new(case)?;
     let mut pins = Vec::new();
     for rel in tracked()? {
@@ -67,7 +54,7 @@ fn pinned_tree(case: &str, old: &str) -> Result<(Tree, Vec<String>), Box<dyn Err
     Ok((tree, pins))
 }
 
-fn files(root: &Path) -> Result<Files, Box<dyn Error>> {
+pub(crate) fn files(root: &Path) -> Result<Files, Box<dyn Error>> {
     let mut dirs = vec![root.to_path_buf()];
     let mut found = Files::new();
     while let Some(dir) = dirs.pop() {
@@ -86,7 +73,16 @@ fn files(root: &Path) -> Result<Files, Box<dyn Error>> {
 
 /// The exit code of a bump of the tree at `root` to `version`.
 fn bump(root: &Path, version: &str) -> Result<Option<i32>, Box<dyn Error>> {
-    let digest = format!("sha256:{}", "a".repeat(64));
+    bump_to(root, version, 'a')
+}
+
+/// The same bump to an image digest of one repeated hex digit.
+pub(crate) fn bump_to(
+    root: &Path,
+    version: &str,
+    digit: char,
+) -> Result<Option<i32>, Box<dyn Error>> {
+    let digest = format!("sha256:{}", digit.to_string().repeat(64));
     let output = Command::new(env!("CARGO_BIN_EXE_ci-local"))
         .arg("--root")
         .arg(root)

@@ -7,26 +7,24 @@ use std::path::{Path, PathBuf};
 use super::toolchain_latest::{is_below, parts, release_of};
 use super::{GateError, fail, listing, read};
 
-/// The CI image's file, which holds the release's image digest.
-const IMAGE: &str = ".github/ci-image/Dockerfile";
-
 /// The files that name the release and are not found by walking a directory. A bump
-/// reads the old digest from the image and the old release from the lane table, so
-/// it writes those two last: one cut short is finished by running it again.
+/// reads the old release from the lane table, so it writes that one last: a bump cut
+/// short is finished by running it again.
 const NAMED: [&str; 4] = [
     "docs/candidate-architecture.md",
     "docs/workflow/ci-layout.md",
-    IMAGE,
+    ".github/ci-image/Dockerfile",
     "scripts/gate-lanes.toml",
 ];
 
 /// Every way the tree writes the release, with `{}` where the version stands. A
 /// dependency at the same version matches none of them.
-const SPELLINGS: [&str; 6] = [
+const SPELLINGS: [&str; 7] = [
     "rust-version = \"{}\"",
     "release = \"{}\"",
     "toolchain: \"{}\"",
     "default: {}\n",
+    "default: {}\r\n",
     "rust:{}-trixie",
     "[rust-version {}]",
 ];
@@ -41,17 +39,21 @@ fn is_digest(text: &str) -> bool {
     })
 }
 
-/// The digest the CI image is built from.
-fn image_digest(root: &Path) -> Result<String, GateError> {
-    let image = read(&root.join(IMAGE))?;
-    let named = image
-        .lines()
-        .find_map(|line| line.strip_prefix("FROM rust:")?.split_once('@'))
-        .map(|(_, digest)| digest.trim());
-    match named {
-        Some(digest) if is_digest(digest) => Ok(digest.to_owned()),
-        Some(_) | None => refused(format!("{IMAGE} names no single rust image digest")),
+/// `text` with `digest` after each name of the image `tag` that pins one.
+fn pinned_to(text: &str, tag: &str, digest: &str) -> String {
+    let mut parts = text.split(tag);
+    let mut out = parts.next().into_iter().collect::<String>();
+    for after in parts {
+        out.push_str(tag);
+        match after.split_at_checked(digest.len()) {
+            Some((held, rest)) if is_digest(held) => {
+                out.push_str(digest);
+                out.push_str(rest);
+            }
+            Some(_) | None => out.push_str(after),
+        }
     }
+    out
 }
 
 /// Logs a refusal, then returns it.
@@ -97,17 +99,18 @@ pub(super) fn bump(root: &Path, version: &str, digest: &str) -> Result<Vec<PathB
     if new == held {
         return Ok(Vec::new());
     }
-    let image = image_digest(root)?;
+    let tag = format!("rust:{version}-trixie@");
     let mut changed = Vec::new();
     for path in holders(root)? {
         let before = read(&path)?;
-        let mut after = before.replace(&image, digest);
+        let mut after = before.clone();
         for spelling in SPELLINGS {
             after = after.replace(
                 &spelling.replace("{}", &old),
                 &spelling.replace("{}", version),
             );
         }
+        after = pinned_to(&after, &tag, digest);
         if after != before {
             changed.push((path, after));
         }

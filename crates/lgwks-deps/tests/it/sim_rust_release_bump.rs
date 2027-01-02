@@ -139,8 +139,8 @@ fn sim_one_command_moves_every_pin_and_nothing_else() -> TestResult {
 }
 
 /// The read step with `channel` as the server's answer and `docker` as the fake's body.
-fn read_step(channel: &str, docker: &str) -> Result<Ran, Box<dyn Error>> {
-    let scratch = Scratch::new("rust-release-read")?;
+pub(crate) fn read_step(case: &str, channel: &str, docker: &str) -> Result<Ran, Box<dyn Error>> {
+    let scratch = Scratch::new(case)?;
     scratch.put("channel", channel)?;
     scratch.put("scripts/gate-lanes.toml", "release = \"1.101.0\"\n")?;
     scratch.logging_bin("curl", "cat channel\n")?;
@@ -158,16 +158,16 @@ fn sim_the_job_waits_for_the_image_and_refuses_a_strange_channel() -> TestResult
         )
     };
     let here = format!("echo {}\n", digest('b'));
-    let out = read_step(&channel("1.102.0"), &here)?;
+    let out = read_step("rust-release-read", &channel("1.102.0"), &here)?;
     assert_eq!(out.code, Some(0), "{}", out.stderr);
     assert_eq!(
         out.output,
         format!("version=1.102.0\ndigest={}\n", digest('b'))
     );
 
-    let early = read_step(&channel("1.102.0"), "exit 1\n")?;
+    let early = read_step("rust-release-read", &channel("1.102.0"), "exit 1\n")?;
     assert_eq!((early.code, early.output.as_str()), (Some(0), ""));
-    let same = read_step(&channel("1.101.0"), &here)?;
+    let same = read_step("rust-release-read", &channel("1.101.0"), &here)?;
     assert_eq!((same.code, same.output.as_str()), (Some(0), ""));
     assert!(same.verbs("docker").is_empty(), "nothing is new");
 
@@ -177,7 +177,7 @@ fn sim_the_job_waits_for_the_image_and_refuses_a_strange_channel() -> TestResult
         &channel("1.102.0-beta"),
         &channel("$(id)"),
     ] {
-        let ran = read_step(strange, &here)?;
+        let ran = read_step("rust-release-read", strange, &here)?;
         assert_eq!((ran.code, ran.output.as_str()), (Some(1), ""), "{strange}");
         assert!(ran.verbs("docker").is_empty(), "{strange}");
     }

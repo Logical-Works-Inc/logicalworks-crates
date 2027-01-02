@@ -102,6 +102,10 @@ jobs:
             commit --all --message "${title}"
           # A branch that is already there holds a commit this run did not write: the push fails.
           git push origin "${branch}"
-          url="$(gh pr create --base main --head "${branch}" --title "${title}" \
-            --body "Rust ${VERSION} is the newest stable. \`ci-local --bump-rust\` wrote every line (ADR 0125).")"
+          if ! url="$(gh pr create --base main --head "${branch}" --title "${title}" \
+            --body "Rust ${VERSION} is the newest stable. \`ci-local --bump-rust\` wrote every line (ADR 0125).")"; then
+            echo "::error::GitHub opened no pull request; this run's branch is taken back, and the next run asks again"
+            git push origin --delete "${branch}"
+            exit 1
+          fi
           gh pr merge --auto --match-head-commit "$(git rev-parse HEAD)" -- "${url}"
